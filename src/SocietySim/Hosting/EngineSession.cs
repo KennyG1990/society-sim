@@ -92,11 +92,8 @@ public sealed class EngineSession : IDisposable
         image = new(world, nextMemory == null ? memory?.Capture() ?? image.Memory : null,
             nextEconomy == null ? economy?.Capture() ?? image.Economy : null,
             nextCivic == null ? civic?.Capture() ?? image.Civic : null);
-        if (!selected.Contains("retrieval"))
-        {
-            hostedContext?.Dispose();
-            hostedContext = null;
-        }
+        hostedContext?.Dispose();
+        hostedContext = null;
         replies.Clear();
         active = selected;
         memory = nextMemory;
@@ -113,19 +110,32 @@ public sealed class EngineSession : IDisposable
 
     private PersonalMemory Retrieval => Enabled(active.Contains("retrieval") ? memory : null, "retrieval");
     public bool Learn(KnowledgeCard card) => Retrieval.Learn(card);
-    public SearchResult SearchContext(ContextQuery query) => new ContextRetrieval(world, Retrieval, query).Search();
+    public AccountReading ReadAccount(ReadAccountRequest request)
+    {
+        var account = Retrieval.ReadAccount(request);
+        return account == null ? new("unknown", "I don't know.") : new("account", SourcedDialogue.Clause(account).Text, account);
+    }
+
+    public SearchResult SearchContext(ContextQuery query) => new ContextRetrieval(world, Retrieval, replies.WithTopic(query)).Search();
     public ContextPacket CompileContext(ContextQuery query)
     {
-        var search = new ContextRetrieval(world, Retrieval, query);
+        var search = new ContextRetrieval(world, Retrieval, replies.WithTopic(query));
         return search.Compile(search.Search());
     }
     public string BeginContext(HostedQuery request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        request = request with { Query = replies.WithTopic(request.Query) };
         var search = new ContextRetrieval(world, Retrieval, request.Query);
         return (hostedContext ??= new()).Begin(search, request);
     }
-    public ContextJob ContextStatus(string ticket) => Enabled(hostedContext, "hosted context ticket").Status(ticket);
+    public ContextJob ContextStatus(string ticket)
+    {
+        var job = Enabled(hostedContext, "hosted context ticket").Status(ticket);
+        return job.Packet is { } packet
+            ? job with { Packet = packet with { Evidence = packet.Evidence.ToArray(), Messages = packet.Messages.ToArray() } }
+            : job;
+    }
 
     public ReplyPrompt PrepareReply(PrepareReplyRequest request)
     {
@@ -135,12 +145,13 @@ public sealed class EngineSession : IDisposable
             throw new ArgumentException("Supply either a query or a completed hosted context ticket.");
         if (request.Query is { } query)
         {
+            query = replies.WithTopic(query);
             var search = new ContextRetrieval(world, store, query);
             var ranked = search.Search();
-            return replies.Prepare(query, ranked.Hits.Select(hit => hit.Evidence), ranked.Method, null, request.Presentation);
+            return replies.Prepare(query, ranked.Hits.Select(hit => hit.Evidence), ranked.Method, null, request.Presentation, request.Intent);
         }
         var (captured, job) = Enabled(hostedContext, "hosted context ticket").Completed(request.ContextTicket!);
-        return replies.Prepare(captured, job.Packet!.Evidence, job.Packet.Method, job.Detail, request.Presentation);
+        return replies.Prepare(captured, job.Packet!.Evidence, job.Packet.Method, job.Detail, request.Presentation, request.Intent);
     }
     public FactualReply ResolveReply(ResolveReplyRequest request)
     {

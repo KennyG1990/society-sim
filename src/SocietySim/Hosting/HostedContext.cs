@@ -76,7 +76,7 @@ internal sealed class HostedContext : IDisposable
             // A fresh query anchors every batch to the provider's actual model and dimensions.
             var ordered = search.Candidates.OrderByDescending(c => c.Lexical).ThenBy(c => c.Item.Tick)
                 .ThenBy(c => c.Item.Id, StringComparer.Ordinal).Select(c => c.Item.Text).Distinct(StringComparer.Ordinal);
-            var texts = new List<string> { search.Query.Question };
+            var texts = new List<string> { search.Query.SearchText };
             foreach (var text in ordered)
             {
                 if (texts.Count > request.MaxDocuments) break;

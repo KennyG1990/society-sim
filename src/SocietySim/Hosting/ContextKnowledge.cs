@@ -56,11 +56,22 @@ internal sealed class ContextKnowledge
         IEnumerable<KnowledgeCard> cards = publicCards;
         if (byActor.TryGetValue(query.ActorId, out var personal)) cards = cards.Concat(personal);
         foreach (var c in cards)
-        {
-            if (c.Tick > query.AsOfTick || c.UntilTick <= query.AsOfTick) continue;
-            if (c.DiscloseTo != null && query.ListenerId != query.ActorId &&
-                (query.ListenerId == null || Array.BinarySearch(c.DiscloseTo, query.ListenerId, StringComparer.Ordinal) < 0)) continue;
-            yield return new(c.RecordId, c.Domain, c.Basis, c.Source, c.Tick, c.Text, OriginId: c.OriginId);
-        }
+            if (CanDisclose(c, query.ActorId, query.ListenerId, query.AsOfTick)) yield return AsEvidence(c);
     }
+
+    public Evidence? ReadAccount(ReadAccountRequest request)
+    {
+        if (!records.TryGetValue(request.Record.Id, out var card) || card.Domain != request.Record.Domain ||
+            (!card.Public && Array.BinarySearch(card.KnownTo, request.ActorId, StringComparer.Ordinal) < 0) ||
+            !CanDisclose(card, request.ActorId, request.ListenerId, request.AsOfTick)) return null;
+        return AsEvidence(card);
+    }
+
+    private static bool CanDisclose(KnowledgeCard card, string actor, string? listener, long tick) =>
+        card.Tick <= tick && !(card.UntilTick <= tick) &&
+        (card.DiscloseTo == null || listener == actor ||
+         (listener != null && Array.BinarySearch(card.DiscloseTo, listener, StringComparer.Ordinal) >= 0));
+
+    private static Evidence AsEvidence(KnowledgeCard c) =>
+        new(c.RecordId, c.Domain, c.Basis, c.Source, c.Tick, c.Text, OriginId: c.OriginId);
 }

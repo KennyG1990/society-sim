@@ -61,6 +61,7 @@ try
     File.WriteAllBytes(checkpoint, expected);
     Reject<InvalidDataException>(() => GameWorld.Open(checkpoint));
     ContextValidation.TransportChecks();
+    SourcedContract.Check();
     BackgroundCheckpoint.Check(directory.FullName);
     Console.WriteLine("PASS: one background writer, frozen capture, live reads/writes and byte-identical snapshot.");
     ModularLoad.Check(directory.FullName);

@@ -33,6 +33,8 @@ Pass `packet["messages"]` to the host's configured conversation provider when di
 
 For factual dialogue, `prepareReply` and `resolveReply` validate one evidence choice or an explicit abstention. In `presentation="spoken"` mode, a proposed claim returns `needs-review`. Submit the supplied review messages to the hosted model and pass its verdict to `confirmReply`. Use the final text for speech and the separate citation for the journal. The [baseline-model contract and integration example](baseline-dialogue.md) covers both modes.
 
+For questions spanning several accounts, the [sourced dialogue API](sourced-dialogue.md) preserves each account's citation and supports corrections and follow-ups. A direct `readAccount` needs no provider.
+
 ## Hosted semantic search
 
 Set the chosen provider credential in the server environment. Society Sim uses a fixed HTTPS endpoint, one bounded batch, a twelve-second request deadline, and no automatic retry. There is no model to install or run on the player's computer.

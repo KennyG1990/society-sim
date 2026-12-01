@@ -17,6 +17,11 @@ def check(dotnet, archive):
         catalog = json.loads(run(dotnet, "SocietySim.Cli.dll", "modules"))
         if {m["id"] for m in catalog["modules"]} != {"memory", "economy", "law", "police", "fire", "witnessReports", "retrieval"}:
             raise ValueError("Incomplete starter catalog")
+        retrieval = next(m for m in catalog["modules"] if m["id"] == "retrieval")
+        if retrieval.get("sourcedDialogueVersion") != 1 or "readAccount" not in retrieval["operations"]:
+            raise ValueError("Starter did not advertise the sourced dialogue contract")
+        if not (Path(folder) / "sourced-dialogue.md").is_file():
+            raise ValueError("Missing sourced dialogue integration guide")
         for profile in ("memory", "economy", "civic", "witness-dispatch", "context"):
             if not json.loads(run(dotnet, "SocietySim.Cli.dll", "check-config", profile + ".json"))["ready"]:
                 raise ValueError("Packaged manifest did not validate")
@@ -54,6 +59,9 @@ def check(dotnet, archive):
         paired = run(sys.executable, "-B", "paired_save.py", "--dotnet", dotnet)
         if "PASS: paired rewind and wrong-generation rejection" not in paired:
             raise ValueError("Packaged game-save pairing example failed")
+        comparison = run(sys.executable, "-B", "sourced_dialogue.py", "--dotnet", dotnet)
+        if "Those accounts disagree." not in comparison or "I opened the west locker" not in comparison:
+            raise ValueError("Packaged sourced dialogue example failed")
         # Execute the two transcripts directly from the guide that shipped in the ZIP.
         guide = (Path(folder) / "README.md").read_text(encoding="utf-8")
         if not (Path(folder) / "module-api.md").is_file():

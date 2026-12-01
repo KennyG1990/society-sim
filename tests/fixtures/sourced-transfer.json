@@ -1,0 +1,98 @@
+[
+  {
+    "site": "tram",
+    "topic": "morning tram",
+    "accounts": [
+      [
+        "Fenn",
+        "Fenn said the morning tram terminated at Quarry Square."
+      ],
+      [
+        "Ash",
+        "Ash told me the morning tram terminated at Maple Street."
+      ]
+    ],
+    "witness": "I rode the morning tram to its terminus at Maple Street.",
+    "compare": "What was the last stop of the morning tram in Fenn's account and in Ash's account?",
+    "named": "What was the last stop according to Fenn?",
+    "verify": "Where did you personally see it finish its run?",
+    "unknown": [
+      "Who repaired the brakes on the morning tram?",
+      "How much did a tram pass cost that day?"
+    ],
+    "reverse": true,
+    "relation": "disagreement"
+  },
+  {
+    "site": "market-courier",
+    "topic": "tea crate",
+    "accounts": [
+      [
+        "Nell",
+        "Nell told me the tea crate arrived on a bicycle."
+      ],
+      [
+        "Otis",
+        "Otis said the tea crate arrived on a cart."
+      ]
+    ],
+    "witness": "I watched the tea crate arrive on a bicycle.",
+    "compare": "How did Nell say the tea crate arrived, and how did Otis say it arrived?",
+    "named": "How was the tea crate delivered according to Nell?",
+    "verify": "Did you personally see how it was delivered? What was the vehicle?",
+    "unknown": [
+      "Who grew the tea in the crate?",
+      "What did it cost to bring the tea crate here?"
+    ],
+    "reverse": false,
+    "relation": "disagreement"
+  },
+  {
+    "site": "starport",
+    "topic": "supply shuttle",
+    "accounts": [
+      [
+        "Tia",
+        "Tia said the supply shuttle used the rear airlock."
+      ],
+      [
+        "Lev",
+        "Lev told me the supply shuttle used the rear airlock."
+      ]
+    ],
+    "witness": "I saw the supply shuttle dock at the rear airlock.",
+    "compare": "Give me Tia's and Lev's accounts of which airlock the supply shuttle used.",
+    "named": "What did Tia tell you about the shuttle airlock?",
+    "verify": "Which airlock did you see it use yourself?",
+    "unknown": [
+      "Which pilot was aboard the supply shuttle?",
+      "When was the rear airlock last serviced?"
+    ],
+    "reverse": true,
+    "relation": "accounts"
+  },
+  {
+    "site": "guild",
+    "topic": "glass token",
+    "accounts": [
+      [
+        "Luz",
+        "Luz said the glass token weighed eight grams."
+      ],
+      [
+        "Bo",
+        "Bo said the glass token weighed ten grams."
+      ]
+    ],
+    "witness": "I weighed the glass token on my scale; it measured eight grams.",
+    "compare": "What weight did Luz give for the glass token and what weight did Bo give?",
+    "named": "How heavy did Luz say the glass token was?",
+    "verify": "What weight did you personally measure?",
+    "unknown": [
+      "Who calibrated the scale used for the glass token?",
+      "Which workshop made the glass token?"
+    ],
+    "reverse": false,
+    "relation": "disagreement"
+  }
+]

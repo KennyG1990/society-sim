@@ -1,7 +1,10 @@
 namespace SocietySim.Hosting;
 
 public sealed record HostManifest(int Version, string World, string[] Provides, string[] Enable);
-public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, string[] Operations, string[]? RequiresModules = null);
+public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, string[] Operations, string[]? RequiresModules = null)
+{
+    public int? SourcedDialogueVersion { get; init; }
+}
 public sealed record SetupProblem(string Module, string Code, string Detail);
 public sealed record HostPlan(bool Ready, string[] Enabled, SetupProblem[] Problems, IReadOnlyDictionary<string, string> Providers);
 
@@ -11,7 +14,7 @@ public static class ModuleCatalog
     public static ModuleSpec[] Describe() =>
     [
         new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "recall"]),
-        new("retrieval", [], ["rankedContext"], ["learn", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply"], ["memory"]),
+        new("retrieval", [], ["rankedContext"], ["learn", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply"], ["memory"]) { SourcedDialogueVersion = 1 },
         new("witnessReports", ["reportIntents"], ["incidentReports"], ["reportFromMemory"], ["memory"]),
         new("economy", ["accountIds", "openingBalances"], ["accountBalances"], ["openAccount", "transfer", "balance"]),
         new("law", ["incidentReports", "ruleDefinitions"], ["ruleReview"], ["report", "defineRule", "reviewReport"]),

@@ -56,6 +56,7 @@ Run `python paired_save.py` from the starter (in the checkout, `python examples/
 | Goal | Start with | The host must supply |
 | --- | --- | --- |
 | A character remembers the player | `memory.json` | Stable characters and observations with witnesses |
+| A character discusses what different people said | `context.json` and [the sourced dialogue guide](sourced-dialogue.md) | Character and listener IDs, observations, report delivery and a hosted chat adapter for free questions |
 | A park sells tickets | `economy.json` | Stable accounts, currency units, opening balances and a confirmed price |
 | A game already has a dispatch call feed | `civic.json` | Reports, rule definitions, units, confirmed arrival and outcome |
 | A witness can report from personal memory | `witness-dispatch.json` | Observations, report intentions, rule definitions and unit/arrival/outcome hooks |

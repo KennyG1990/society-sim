@@ -16,7 +16,7 @@ The starter also includes a [Pokémon-style save and rewind example](examples/mo
 
 The [character-context guide](docs/character-context.md) shows how to ask an NPC a question, retrieve witnessed events or attributed reports, and get messages ready for hosted dialogue. Try the packaged `ask_character.py` example.
 
-For a low-cost NPC model, the [baseline-model dialogue guide](docs/baseline-dialogue.md) includes the factual answer API, the hosted test, and what a 90% score measures.
+For NPC conversations, the [source-backed dialogue API](docs/sourced-dialogue.md) shows how to compare conflicting accounts, ask a follow-up and read a known memory with zero model calls. The [baseline-model dialogue guide](docs/baseline-dialogue.md) covers single-account answers and the hosted quality tests.
 
 ## Try the full-town host
 

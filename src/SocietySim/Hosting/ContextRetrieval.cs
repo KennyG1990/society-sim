@@ -7,7 +7,14 @@ namespace SocietySim.Hosting;
 public sealed record ContextRef(string Domain, string Id);
 public sealed record ContextQuery(string ActorId, string Question, long AsOfTick, string? ListenerId = null,
     string? Domain = null, string? RecordId = null, int Limit = 5, int MaxBytes = 4096, ContextRef[]? Anchors = null,
-    string? Kind = null, string? Subject = null, string? Site = null, string? Basis = null, bool MatchFields = false);
+    string? Kind = null, string? Subject = null, string? Site = null, string? Basis = null, bool MatchFields = false)
+{
+    public string? FollowUpTo { get; init; }
+    internal string? Topic { get; init; }
+    internal string? PreviousQuestion { get; init; }
+    internal ContextRef[] PreviousEvidence { get; init; } = [];
+    internal string SearchText => Topic == null ? Question : string.Join(" ", Question, Topic, PreviousQuestion).TrimEnd();
+}
 public sealed record Retrieved(Evidence Evidence, double Lexical, double? Cosine);
 public sealed record SearchResult(string Method, int Eligible, int WithVectors, Retrieved[] Hits);
 public sealed record PromptMessage(string Role, string Content);
@@ -61,7 +68,7 @@ internal sealed class ContextRetrieval
         ExactIdentifiers = identifiers.Count > 0;
         if (ExactIdentifiers)
             evidence = evidence.Where(e => identifiers.IsSubsetOf(Identifiers(string.Join(' ', e.Id, e.Subject, e.Site, e.Kind, e.Text)))).ToArray();
-        candidates = new(() => ScoreWords(query.Question, evidence));
+        candidates = new(() => ScoreWords(query.SearchText, evidence));
     }
 
     private static Candidate[] ScoreWords(string question, Evidence[] evidence)
@@ -77,7 +84,8 @@ internal sealed class ContextRetrieval
         {
             var e = evidence[i];
             int length = 0;
-            foreach (string term in Tokens(string.Join(' ', e.Text, e.Site, e.Kind, e.Subject)))
+            string? attribution = e.Basis == "witnessed" ? null : e.Source;
+            foreach (string term in Tokens(string.Join(' ', e.Text, e.Site, e.Kind, e.Subject, attribution)))
             {
                 length++;
                 if (positions.TryGetValue(term, out int key) && counts[key]++ == 0)
@@ -112,7 +120,7 @@ internal sealed class ContextRetrieval
     public SearchResult Search(string method = "lexical", IReadOnlyDictionary<string, float[]>? vectors = null)
     {
         float[]? q = null;
-        vectors?.TryGetValue(Query.Question, out q);
+        vectors?.TryGetValue(Query.SearchText, out q);
         var hits = new List<Retrieved>();
         int coverage = 0;
         foreach (var row in Candidates)
@@ -135,7 +143,9 @@ internal sealed class ContextRetrieval
             return (cosine - dense.Mean) / dense.Scale + .1 * wordScore;
         }
         // A relative winner alone can be entirely unrelated. Keep an absolute floor as well.
-        bool Earned(Retrieved h) => Query.MatchFields || Query.RecordId != null || ExactIdentifiers || h.Lexical > 0 || h.Cosine >= .40 ||
+        bool Earned(Retrieved h) => Query.MatchFields || Query.RecordId != null || ExactIdentifiers ||
+            (Query.PreviousEvidence.Length > 0 && Query.PreviousEvidence.Contains(new(h.Evidence.Domain, h.Evidence.Id))) ||
+            h.Lexical > 0 || h.Cosine >= .40 ||
             (coverage >= 8 && h.Cosine >= .22 && (h.Cosine - dense.Mean) / dense.Scale >= 1);
         var sorted = hits.Where(Earned).OrderByDescending(Rank).ThenByDescending(h => h.Evidence.Tick)
             .ThenBy(h => h.Evidence.Domain, StringComparer.Ordinal).ThenBy(h => h.Evidence.Id, StringComparer.Ordinal);
@@ -169,7 +179,8 @@ internal sealed class ContextRetrieval
     {
         var kept = new List<Evidence>();
         string Serialize() => JsonSerializer.Serialize(new { world, speaker = Query.ActorId, listener = Query.ListenerId,
-            asOfTick = Query.AsOfTick, question = Query.Question, evidence = kept }, EngineSession.Json);
+            asOfTick = Query.AsOfTick, precedingTopic = Query.Topic, lastQuestion = Query.PreviousQuestion,
+            question = Query.Question, evidence = kept }, EngineSession.Json);
         string content = Serialize();
         int Size(string json) => Encoding.UTF8.GetByteCount(Instruction) + Encoding.UTF8.GetByteCount(json);
         if (Size(content) > Query.MaxBytes) throw new ArgumentException("Budget too small for the question and fixed messages.");

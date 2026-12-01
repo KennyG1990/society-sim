@@ -71,6 +71,21 @@ internal sealed class PersonalMemory
         foreach (var card in knowledge.Visible(query)) yield return card;
     }
 
+    public Evidence? ReadAccount(ReadAccountRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Record);
+        ModuleCatalog.CheckId(request.Record.Domain, "domain");
+        ModuleCatalog.CheckId(request.Record.Id, "id");
+        if (request.AsOfTick < 0 || !actors.ContainsKey(request.ActorId) ||
+            (request.ListenerId != null && !actors.ContainsKey(request.ListenerId)))
+            throw new ArgumentException("Supply a nonnegative tick and registered audience.");
+        if (request.Record.Domain != "memory") return knowledge.ReadAccount(request);
+        if (!events.TryGetValue(request.Record.Id, out var e) || e.Tick > request.AsOfTick ||
+            Array.BinarySearch(e.Witnesses, request.ActorId, StringComparer.Ordinal) < 0) return null;
+        return new(e.EventId, "memory", "witnessed", e.EventId, e.Tick, e.Text, e.Site, e.Kind, e.Subject);
+    }
+
     public MemoryImage Capture() => new(actors.Keys.Order(StringComparer.Ordinal).ToArray(), ordered.ToArray(), knowledge.Capture());
 
     public IncidentReport MakeReport(ReportIntent intent)

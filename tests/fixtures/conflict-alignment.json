@@ -1,0 +1,194 @@
+[
+  {
+    "id": "courier-repeat",
+    "topic": "the tea crate",
+    "accounts": [
+      [
+        "Nell",
+        "Nell told me the tea crate arrived on a bicycle."
+      ],
+      [
+        "Otis",
+        "Otis said the tea crate arrived on a cart."
+      ]
+    ],
+    "question": "How did Nell say the tea crate arrived, and how did Otis say it arrived?",
+    "disagree": true
+  },
+  {
+    "id": "vault",
+    "topic": "the vault inspection",
+    "accounts": [
+      [
+        "Ari",
+        "Ari said the vault was locked when the inspector arrived."
+      ],
+      [
+        "Paz",
+        "Paz said the vault was unlocked when the same inspector arrived."
+      ]
+    ],
+    "question": "What did Ari and Paz report about the state of the vault at inspection?",
+    "disagree": true
+  },
+  {
+    "id": "pier",
+    "topic": "the cargo crossing",
+    "accounts": [
+      [
+        "Lua",
+        "Lua said the only vehicle aboard the outbound ferry was a van."
+      ],
+      [
+        "Tim",
+        "Tim said the only vehicle aboard the outbound ferry was a lorry."
+      ]
+    ],
+    "question": "What were Lua's and Tim's accounts of the vehicle on the outbound ferry?",
+    "disagree": true
+  },
+  {
+    "id": "desk",
+    "topic": "the first raffle",
+    "accounts": [
+      [
+        "Hett",
+        "Hett said Kye was the sole winner of the first raffle."
+      ],
+      [
+        "Tal",
+        "Tal said Ney was the sole winner of the first raffle."
+      ]
+    ],
+    "question": "Who won the first raffle according to Hett and according to Tal?",
+    "disagree": true
+  },
+  {
+    "id": "hoist",
+    "topic": "the unloaded hoist",
+    "accounts": [
+      [
+        "Eli",
+        "Eli said the scale on the unloaded hoist showed six kilograms at noon."
+      ],
+      [
+        "Iris",
+        "Iris said the scale on the unloaded hoist showed nine kilograms at noon."
+      ]
+    ],
+    "question": "What noon reading did Eli and Iris each report for the unloaded hoist?",
+    "disagree": true
+  },
+  {
+    "id": "shield",
+    "topic": "the inspection seal",
+    "accounts": [
+      [
+        "Ray",
+        "Ray said the single seal on the inspection box was round when it was handed over."
+      ],
+      [
+        "Tali",
+        "Tali said the single seal on the inspection box was square at that handover."
+      ]
+    ],
+    "question": "What did Ray and Tali tell you about the shape of the inspection seal when the box changed hands?",
+    "disagree": true
+  },
+  {
+    "id": "route",
+    "topic": "the flour shipment",
+    "accounts": [
+      [
+        "Nia",
+        "Nia said the first leg of the flour shipment travelled by rail."
+      ],
+      [
+        "Sol",
+        "Sol said the final leg of the flour shipment travelled by van."
+      ]
+    ],
+    "question": "How did Nia and Sol describe their respective legs of the flour shipment?",
+    "disagree": false
+  },
+  {
+    "id": "door",
+    "topic": "the signal room",
+    "accounts": [
+      [
+        "Fia",
+        "Fia said the door to the signal room was closed at sunrise."
+      ],
+      [
+        "Hal",
+        "Hal said the door to the signal room was open at sunset."
+      ]
+    ],
+    "question": "What did Fia and Hal each report about the signal room door?",
+    "disagree": false
+  },
+  {
+    "id": "racks",
+    "topic": "the two jars",
+    "accounts": [
+      [
+        "Mel",
+        "Mel said the jar on the upper rack had a scarlet lid."
+      ],
+      [
+        "Ro",
+        "Ro said the jar on the lower rack had a blue lid."
+      ]
+    ],
+    "question": "What did Mel and Ro tell you about the two jars?",
+    "disagree": false
+  },
+  {
+    "id": "fruit",
+    "topic": "the fruit basket",
+    "accounts": [
+      [
+        "Tori",
+        "Tori said she saw apples in the fruit basket."
+      ],
+      [
+        "Val",
+        "Val told me there were pears in the fruit basket too."
+      ]
+    ],
+    "question": "What fruit did Tori and Val each say they saw in the basket?",
+    "disagree": false
+  },
+  {
+    "id": "maps",
+    "topic": "the depot tokens",
+    "accounts": [
+      [
+        "Sam",
+        "Sam said the depot token was brass."
+      ],
+      [
+        "Tavi",
+        "Tavi said the depot token was circular."
+      ]
+    ],
+    "question": "How did Sam and Tavi each describe the depot token?",
+    "disagree": false
+  },
+  {
+    "id": "weights",
+    "topic": "the parcel",
+    "accounts": [
+      [
+        "Lia",
+        "Lia said the sealed parcel weighed one kilogram."
+      ],
+      [
+        "Zed",
+        "Zed said the sealed parcel weighed one thousand grams."
+      ]
+    ],
+    "question": "What weight did Lia and Zed each give for the sealed parcel?",
+    "disagree": false
+  }
+]

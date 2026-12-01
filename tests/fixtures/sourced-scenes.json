@@ -1,0 +1,146 @@
+[
+  {
+    "site": "race",
+    "topic": "silver sash",
+    "accounts": [
+      [
+        "Bea",
+        "Bea told me the silver sash was in the east locker before the race."
+      ],
+      [
+        "Niko",
+        "Niko told me the silver sash was in the west locker before the race."
+      ]
+    ],
+    "witness": "I opened the west locker before the race and saw the silver sash inside.",
+    "compare": "What did Bea and Niko each tell you about the locker holding the silver sash before the race?",
+    "named": "Which locker did Bea say the silver sash was in?",
+    "verify": "Which locker held it before the race, based on your own observation?",
+    "unknown": [
+      "Who put the sash in that locker?",
+      "How much did the silver sash cost?"
+    ],
+    "reverse": false,
+    "relation": "disagreement"
+  },
+  {
+    "site": "station",
+    "topic": "last ferry",
+    "accounts": [
+      [
+        "Pol",
+        "Pol told me the last ferry left from the stone quay."
+      ],
+      [
+        "Eda",
+        "Eda said the last ferry left from the wooden pier."
+      ]
+    ],
+    "witness": "I saw the last ferry depart from the stone quay.",
+    "compare": "Tell me both versions of where the last ferry departed.",
+    "named": "Where did Pol say the last ferry cast off?",
+    "verify": "Where did you personally see it depart from?",
+    "unknown": [
+      "Who sold the last ferry ticket?",
+      "What time did the last ferry arrive?"
+    ],
+    "reverse": true,
+    "relation": "disagreement"
+  },
+  {
+    "site": "stage",
+    "topic": "festival bell",
+    "accounts": [
+      [
+        "Cato",
+        "Cato said the festival bell rang twice at opening."
+      ],
+      [
+        "Zia",
+        "Zia told me the festival bell rang four times at opening."
+      ]
+    ],
+    "witness": "I heard four strokes from the festival bell at opening.",
+    "compare": "Did Cato and Zia give you the same count for the festival bell at opening? What did each say?",
+    "named": "How many strokes did Cato report at opening?",
+    "verify": "How many did you personally hear at opening?",
+    "unknown": [
+      "Who pulled the festival bell rope?",
+      "What did casting the festival bell cost?"
+    ],
+    "reverse": true,
+    "relation": "disagreement"
+  },
+  {
+    "site": "archive",
+    "topic": "tide journal",
+    "accounts": [
+      [
+        "Uma",
+        "Uma said the tide journal cover was green when it arrived."
+      ],
+      [
+        "Sen",
+        "Sen said the tide journal cover was amber when it arrived."
+      ]
+    ],
+    "witness": "I unpacked the tide journal on arrival and saw an amber cover.",
+    "compare": "What colours did Uma and Sen each report for the tide journal on arrival?",
+    "named": "Which colour did Uma mention for the journal?",
+    "verify": "What colour did you see for yourself when it arrived?",
+    "unknown": [
+      "Who dyed its cover?",
+      "How much was the tide journal insured for?"
+    ],
+    "reverse": false,
+    "relation": "disagreement"
+  },
+  {
+    "site": "workshop",
+    "topic": "delivery van",
+    "accounts": [
+      [
+        "Tess",
+        "Tess told me the delivery van carried folded canvas."
+      ],
+      [
+        "Pia",
+        "Pia said the delivery van carried kitchen tiles."
+      ]
+    ],
+    "witness": "I unloaded kitchen tiles from the delivery van.",
+    "compare": "Compare Tess's and Pia's accounts of what the delivery van carried.",
+    "named": "What cargo did Tess say the delivery van carried?",
+    "verify": "What cargo did you verify in person?",
+    "unknown": [
+      "Who owned the delivery van?",
+      "How much was the delivery van driver paid?"
+    ],
+    "reverse": true,
+    "relation": "disagreement"
+  },
+  {
+    "site": "observatory",
+    "topic": "telescope case",
+    "accounts": [
+      [
+        "Rui",
+        "Rui said the telescope case went to the north cupboard."
+      ],
+      [
+        "Mara",
+        "Mara told me the telescope case went to the north cupboard."
+      ]
+    ],
+    "witness": "I saw the telescope case being placed in the north cupboard.",
+    "compare": "Where did Rui and Mara each say the telescope case ended up?",
+    "named": "What destination did Rui report for the telescope case?",
+    "verify": "Where did you see it go yourself?",
+    "unknown": [
+      "Who made the telescope case?",
+      "How heavy was the telescope case?"
+    ],
+    "reverse": false,
+    "relation": "accounts"
+  }
+]

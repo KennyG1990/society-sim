@@ -4,6 +4,8 @@ Society Sim targets hosted OpenAI GPT-OSS-120B as a low-cost generation baseline
 
 The [measured results and transcripts](https://github.com/KennyG1990/society-sim/tree/main/docs/evidence/gpt-oss-120b) cover the factual gate and spoken dialogue on 1 December 2026.
 
+Use the [multi-source dialogue contract](sourced-dialogue.md) when the player asks about different people's accounts or follows up after learning new evidence.
+
 ## Why this design
 
 In AiLive, Laya Arek promised to transmit patrol routes even though the engine had recorded that she held no eligible secret. Replaying her precise briefing through GPT-OSS-120B produced four promises in four replies. A specific sentence about what was unavailable produced four replies acknowledging that limit. This is strong evidence about that one briefing. It also supplies a testable design rule: put the current authority and evidence beside the player's question, keep the standing instructions short, and give the model a valid way to decline. [AiLive handoff](https://github.com/KennyG1990/x4_AiLive/blob/dc630826833ec1d654640bc03fec793c8ea1d056/docs/HANDOFF-CODEX-2026-10-29.md#L62-L70) · [AiLive message-placement research](https://github.com/KennyG1990/x4_AiLive/blob/dc630826833ec1d654640bc03fec793c8ea1d056/docs/RESEARCH-player2-embedded-messages-2026-10-26.md) · [RAG research and controls](https://github.com/KennyG1990/society-sim/blob/main/docs/rag-validation-research.md)

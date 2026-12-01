@@ -101,6 +101,10 @@ To restore an exact generation, use `connect MANIFEST CHECKPOINT EXPECTED_PAYLOA
 
 For rewind support, capture the host's immutable state and start the simulation checkpoint at the same gameplay boundary. Retain both under a fresh generation and publish the host's slot pointer only when both files are durable. Preserve the prior pair until that update succeeds. Start a new save only after archiving the current generation, or the live slot may be replaced. In the extracted starter, `python paired_save.py` exercises two such generations in temporary storage with synthetic host state.
 
+## Dialogue operations
+
+`readAccount` performs an indexed lookup for a named speaker, listener, tick and source. `prepareReply` accepts `presentation="sourced"` for multiple attributed clauses. Submit the source selection to `resolveReply`; submit any requested review to `confirmReply`. Pass `followUpTo` on the next query for the same audience. The [sourced dialogue contract](sourced-dialogue.md) documents fields, receipt statuses, budgets, failure handling, and examples for both host interfaces.
+
 ## Which game owns the outcome?
 
 For a GTA-style game, the host can own people, vehicles and movement while Society Sim owns memory and dispatch. Reporting an incident, confirming arrival and recording a witnessed event are separate calls. For a park game, the host chooses what ticket was sold. Society Sim can own the money transfer. For a SimCity-style game, the existing full-town runtime additionally simulates autonomous households, jobs, production and transport. It currently runs through `world` and `GameWorld`. Its native systems are being factored into selectable modules progressively. Use one owner per balance, unit or inventory.
