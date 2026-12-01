@@ -13,6 +13,12 @@ static void Reject<T>(Action attempt) where T : Exception
     throw new Exception($"Expected {typeof(T).Name}.");
 }
 
+if (args is ["replay-context", var fixture])
+{
+    ContextValidation.Replay(fixture);
+    return;
+}
+
 if (args is ["profile-ram", var workload, var slot])
 {
     MemoryProfile.Run(workload, slot);
@@ -54,6 +60,7 @@ try
     expected[^1] ^= 1;
     File.WriteAllBytes(checkpoint, expected);
     Reject<InvalidDataException>(() => GameWorld.Open(checkpoint));
+    ContextValidation.TransportChecks();
     BackgroundCheckpoint.Check(directory.FullName);
     Console.WriteLine("PASS: one background writer, frozen capture, live reads/writes and byte-identical snapshot.");
     ModularLoad.Check(directory.FullName);

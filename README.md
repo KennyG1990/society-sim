@@ -14,6 +14,8 @@ python examples/modules/client.py
 
 The starter also includes a [Pokémon-style save and rewind example](examples/modules/paired_save.py). It runs headless with two trainers and validates the host save against its matching simulation checkpoint.
 
+The [character-context guide](docs/character-context.md) shows how to ask an NPC a question, retrieve witnessed events or attributed reports, and get messages ready for hosted dialogue. Try the packaged `ask_character.py` example.
+
 ## Try the full-town host
 
 Use the .NET 10 SDK. From a fresh checkout, run:

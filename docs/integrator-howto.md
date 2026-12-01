@@ -2,6 +2,8 @@
 
 Start with one question a player could ask. For example, “Did the dock clerk see the gate open?” You need two stable character IDs, a game event, and a way to tell who witnessed it. Add dispatch when you also want the clerk to be able to report it. This guide works with the extracted starter. The example requires the .NET 10 runtime; the optional sample adapter uses Python 3.
 
+For NPC dialogue, enable `memory` and `retrieval`. The [character-context guide](character-context.md) covers exact lookups, ranked recall, hosted semantic search and prompt assembly. Run `python ask_character.py` in the extracted starter for a working conversation fixture.
+
 ## How the simulation runs
 
 The game adapter translates a confirmed game event into a command. The enabled module validates the command, applies it to that world and returns a receipt. Queries read that state. In a memory-only world, waiting ten seconds changes nothing. A clock tick on an observation comes from the host. In a dispatch world, a busy unit stays busy across scene unload and save/reload until the game confirms what happened. An LLM can put a character’s recalled evidence into words. The model has no authority to file a report, invent a witness or change an account through dialogue text.

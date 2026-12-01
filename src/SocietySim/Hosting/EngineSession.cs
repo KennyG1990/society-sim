@@ -28,6 +28,7 @@ public sealed class EngineSession : IDisposable
     private CivicServices? civic;
     private HashSet<string> active = new(StringComparer.Ordinal);
     private bool disposed;
+    private HostedContext? hostedContext;
     private string? latestTicket;
     private Task<CheckpointReceipt>? writer;
 
@@ -90,6 +91,11 @@ public sealed class EngineSession : IDisposable
         image = new(world, nextMemory == null ? memory?.Capture() ?? image.Memory : null,
             nextEconomy == null ? economy?.Capture() ?? image.Economy : null,
             nextCivic == null ? civic?.Capture() ?? image.Civic : null);
+        if (!selected.Contains("retrieval"))
+        {
+            hostedContext?.Dispose();
+            hostedContext = null;
+        }
         active = selected;
         memory = nextMemory;
         economy = nextEconomy;
@@ -102,6 +108,22 @@ public sealed class EngineSession : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         return module ?? throw new InvalidOperationException($"Module '{id}' is disabled.");
     }
+
+    private PersonalMemory Retrieval => Enabled(active.Contains("retrieval") ? memory : null, "retrieval");
+    public bool Learn(KnowledgeCard card) => Retrieval.Learn(card);
+    public SearchResult SearchContext(ContextQuery query) => new ContextRetrieval(world, Retrieval, query).Search();
+    public ContextPacket CompileContext(ContextQuery query)
+    {
+        var search = new ContextRetrieval(world, Retrieval, query);
+        return search.Compile(search.Search());
+    }
+    public string BeginContext(HostedQuery request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var search = new ContextRetrieval(world, Retrieval, request.Query);
+        return (hostedContext ??= new()).Begin(search, request);
+    }
+    public ContextJob ContextStatus(string ticket) => Enabled(hostedContext, "hosted context ticket").Status(ticket);
 
     public bool RegisterActor(string actor) => Enabled(memory, "memory").Register(actor);
     public bool Observe(Observation value) => Enabled(memory, "memory").Observe(value);
@@ -224,6 +246,8 @@ public sealed class EngineSession : IDisposable
     public void Dispose()
     {
         disposed = true;
+        hostedContext?.Dispose();
+        hostedContext = null;
         try { writer?.GetAwaiter().GetResult(); }
         finally
         {

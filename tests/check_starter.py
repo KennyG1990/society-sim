@@ -15,15 +15,18 @@ def check(dotnet, archive):
             return subprocess.run(args, cwd=folder, capture_output=True, text=True, encoding="utf-8", check=True).stdout
 
         catalog = json.loads(run(dotnet, "SocietySim.Cli.dll", "modules"))
-        if {m["id"] for m in catalog["modules"]} != {"memory", "economy", "law", "police", "fire", "witnessReports"}:
+        if {m["id"] for m in catalog["modules"]} != {"memory", "economy", "law", "police", "fire", "witnessReports", "retrieval"}:
             raise ValueError("Incomplete starter catalog")
-        for profile in ("memory", "economy", "civic", "witness-dispatch"):
+        for profile in ("memory", "economy", "civic", "witness-dispatch", "context"):
             if not json.loads(run(dotnet, "SocietySim.Cli.dll", "check-config", profile + ".json"))["ready"]:
                 raise ValueError("Packaged manifest did not validate")
         import sys
         output = run(sys.executable, "-B", "client.py", "--dotnet", dotnet)
         if "I saw the lanterns light up." not in output or "Jo: []" not in output:
             raise ValueError("Packaged client failed the witness/reload example")
+        context = run(sys.executable, "-B", "ask_character.py", "--dotnet", dotnet)
+        if "PASS: ranked witness, attributed report and uninformed bystander" not in context:
+            raise ValueError("Packaged actor-context example failed")
         paired = run(sys.executable, "-B", "paired_save.py", "--dotnet", dotnet)
         if "PASS: paired rewind and wrong-generation rejection" not in paired:
             raise ValueError("Packaged game-save pairing example failed")
@@ -51,7 +54,7 @@ def check(dotnet, archive):
                 or first[6]["unitId"] != "unit-2" or first[7] != {"saved": True} or resumed[1] != first[6]
                 or resumed[0]["report"] != expected_report or resumed[2] != {"applied": False}):
             raise ValueError("Published walkthrough disagrees with the restored world")
-    print("PASS: extracted starter, four profiles, memory client, both guide transcripts and paired game-save rewind.")
+    print("PASS: extracted starter, five profiles, ranked context example, memory client, both guide transcripts and paired game-save rewind.")
 
 
 if __name__ == "__main__":

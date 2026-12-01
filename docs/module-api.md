@@ -33,6 +33,7 @@ The adapter chooses the stable world ID, declares what its game can actually sup
 | Module | Required inputs | Society Sim owns |
 | --- | --- | --- |
 | `memory` | Stable actor IDs and the witnesses to each observation | Personal recall by witness |
+| `retrieval` | Enabled memory, optional host-authored knowledge | Actor-scoped search, disclosures and budgeted prompts. See the [character-context API](character-context.md). |
 | `witnessReports` | Enabled memory and host-supplied report intentions | Incident reports derived from each consenting reporter’s recorded observation |
 | `economy` | Account IDs, currencies and initial balances in minor units | Account balances and accepted transfers |
 | `law` | Reports and dated local rule definitions | Matching a reported kind to the applicable rules |

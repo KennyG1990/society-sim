@@ -3,7 +3,7 @@ namespace SocietySim.Hosting;
 public sealed record Observation(string EventId, long Tick, string Text, string[] Witnesses,
     string? Site = null, string? Kind = null, string? Subject = null);
 public sealed record Recollection(string EventId, long Tick, string Text, string? Site = null, string? Kind = null, string? Subject = null);
-internal sealed record MemoryImage(string[] Actors, Observation[] Events);
+internal sealed record MemoryImage(string[] Actors, Observation[] Events, KnowledgeCard[]? Cards = null);
 
 internal sealed class PersonalMemory
 {
@@ -58,7 +58,20 @@ internal sealed class PersonalMemory
         return entries.GetRange(Math.Max(0, entries.Count - limit), Math.Min(limit, entries.Count)).ToArray();
     }
 
-    public MemoryImage Capture() => new(actors.Keys.Order(StringComparer.Ordinal).ToArray(), ordered.ToArray());
+    private readonly ContextKnowledge knowledge = new();
+    public bool Learn(KnowledgeCard card) => knowledge.Add(card, actors.ContainsKey);
+
+    public IEnumerable<Evidence> Visible(ContextQuery query)
+    {
+        if (!actors.TryGetValue(query.ActorId, out var witnessed) ||
+            (query.ListenerId != null && !actors.ContainsKey(query.ListenerId))) throw new ArgumentException("Unknown actor or listener.");
+        foreach (var e in witnessed)
+            if (e.Tick <= query.AsOfTick)
+                yield return new(e.EventId, "memory", "witnessed", e.EventId, e.Tick, e.Text, e.Site, e.Kind, e.Subject);
+        foreach (var card in knowledge.Visible(query)) yield return card;
+    }
+
+    public MemoryImage Capture() => new(actors.Keys.Order(StringComparer.Ordinal).ToArray(), ordered.ToArray(), knowledge.Capture());
 
     public IncidentReport MakeReport(ReportIntent intent)
     {
@@ -77,6 +90,7 @@ internal sealed class PersonalMemory
         var book = new PersonalMemory();
         foreach (var actor in image.Actors) if (!book.Register(actor)) throw new InvalidDataException("Duplicate actor in checkpoint.");
         foreach (var entry in image.Events) if (!book.Observe(entry)) throw new InvalidDataException("Duplicate observation in checkpoint.");
+        foreach (var card in image.Cards ?? []) if (!book.Learn(card)) throw new InvalidDataException("Duplicate knowledge in checkpoint.");
         return book;
     }
 }
