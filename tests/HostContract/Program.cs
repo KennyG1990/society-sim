@@ -13,6 +13,12 @@ static void Reject<T>(Action attempt) where T : Exception
     throw new Exception($"Expected {typeof(T).Name}.");
 }
 
+if (args is ["profile-ram", var workload, var slot])
+{
+    MemoryProfile.Run(workload, slot);
+    return;
+}
+
 var directory = Directory.CreateTempSubdirectory();
 try
 {
