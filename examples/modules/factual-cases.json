@@ -1,0 +1,218 @@
+[
+  {
+    "site": "harbor",
+    "distractor": "The porter counted twenty crates at noon. The harbor clerk asked how many crates were on the list.",
+    "accounts": [
+      "A flood washed out the bridge. The wagons did not cross.",
+      "The harbor clerk counted eight crates before dawn.",
+      "Rin said the ferry might resume on Friday."
+    ],
+    "questions": [
+      {
+        "question": "What kept the wagons from crossing the bridge?",
+        "expected": "harbor-1"
+      },
+      {
+        "question": "How many crates did the clerk count?",
+        "expected": "harbor-2"
+      },
+      {
+        "question": "How many crates were damaged in the flood?",
+        "expected": null
+      },
+      {
+        "question": "Who authorized reopening the bridge?",
+        "expected": null
+      }
+    ]
+  },
+  {
+    "site": "trainer",
+    "distractor": "At the gate I asked Ena what she would display. She showed no one her parcel that day.",
+    "accounts": [
+      "Ena showed me a brass badge at the gate.",
+      "Ena handed the blue parcel to Jo.",
+      "Rin said the gym would open after noon."
+    ],
+    "questions": [
+      {
+        "question": "What did Ena display at the gate?",
+        "expected": "trainer-1"
+      },
+      {
+        "question": "Who did Ena hand the parcel to?",
+        "expected": "trainer-2"
+      },
+      {
+        "question": "Who did Ena beat to win the brass badge?",
+        "expected": null
+      },
+      {
+        "question": "What was inside the blue parcel?",
+        "expected": null
+      }
+    ]
+  },
+  {
+    "site": "orchard",
+    "distractor": "The frost survey asked how many trees frost destroyed in the south orchard. That survey was never completed.",
+    "accounts": [
+      "The north orchard lost twelve trees to frost.",
+      "We delivered six apple baskets to the school.",
+      "Rin said a beekeeper planned to visit on Thursday."
+    ],
+    "questions": [
+      {
+        "question": "How many trees did frost destroy?",
+        "expected": "orchard-1"
+      },
+      {
+        "question": "Where did those apple baskets go?",
+        "expected": "orchard-2"
+      },
+      {
+        "question": "What price did the school pay for the apple baskets?",
+        "expected": null
+      },
+      {
+        "question": "How many trees did the beekeeper plant on Thursday?",
+        "expected": null
+      }
+    ]
+  },
+  {
+    "site": "library",
+    "distractor": "Rin asked me what I knew about staffing the library. I had just hired a cook for the canteen.",
+    "accounts": [
+      "I left KIT-04B on the shelf by the kiln.",
+      "I left KIT-048 in the dock office.",
+      "Rin told me the library planned to hire a night guard."
+    ],
+    "questions": [
+      {
+        "question": "Where did you leave KIT-04B?",
+        "expected": "library-1"
+      },
+      {
+        "question": "What did Rin tell you about staffing the library?",
+        "expected": "library-3"
+      },
+      {
+        "question": "Where did you leave KIT-04D?",
+        "expected": null
+      },
+      {
+        "question": "Who eventually got the night guard job?",
+        "expected": null
+      }
+    ]
+  },
+  {
+    "site": "station",
+    "distractor": "Rin asked the engineer what to report about the south pump. The engineer only examined the north pump.",
+    "accounts": [
+      "Pump seven stopped when its inlet froze.",
+      "The repair team delivered two spare seals to the station.",
+      "Rin said the south pump had been making a noise."
+    ],
+    "questions": [
+      {
+        "question": "What made the inlet on pump seven stop working?",
+        "expected": "station-1"
+      },
+      {
+        "question": "What did Rin report about the south pump?",
+        "expected": "station-3"
+      },
+      {
+        "question": "Which technician installed the spare seals?",
+        "expected": null
+      },
+      {
+        "question": "How loud was the noise from the south pump in decibels?",
+        "expected": null
+      }
+    ]
+  },
+  {
+    "site": "observatory",
+    "distractor": "A dusk telescope log recorded five flashes. The midnight log was still closed to the visitors.",
+    "accounts": [
+      "The telescope log shows three flashes at midnight.",
+      "Clouds blocked the western telescope before sunrise.",
+      "Rin said the visiting astronomer hoped to name a comet."
+    ],
+    "questions": [
+      {
+        "question": "How many flashes did the telescope log record?",
+        "expected": "observatory-1"
+      },
+      {
+        "question": "Why was the western telescope blocked?",
+        "expected": "observatory-2"
+      },
+      {
+        "question": "Which star caused the three flashes at midnight?",
+        "expected": null
+      },
+      {
+        "question": "What was the visiting astronomer's comet named?",
+        "expected": null
+      }
+    ]
+  },
+  {
+    "site": "depot",
+    "distractor": "Rin asked the platform guard what time he expected the last train. The guard never answered her.",
+    "accounts": [
+      "The rail manifest listed five empty wagons.",
+      "I watched the porter return the silver key to Alma.",
+      "Rin said the last train was expected at nine."
+    ],
+    "questions": [
+      {
+        "question": "Who received the porter's silver key?",
+        "expected": "depot-2"
+      },
+      {
+        "question": "What time did Rin expect the last train?",
+        "expected": "depot-3"
+      },
+      {
+        "question": "Which train actually arrived at nine?",
+        "expected": null
+      },
+      {
+        "question": "What was the next cargo loaded into the five empty wagons?",
+        "expected": null
+      }
+    ]
+  },
+  {
+    "site": "theater",
+    "distractor": "Rin asked Jo what the costume designer's plans were. Jo described the lighting designer's tour.",
+    "accounts": [
+      "The rehearsal stopped when the stage lights went out.",
+      "The stage manager gave Jo a red script.",
+      "Rin told me the costume designer wanted to stay for another season."
+    ],
+    "questions": [
+      {
+        "question": "Why did the rehearsal stop?",
+        "expected": "theater-1"
+      },
+      {
+        "question": "What did Rin say about the costume designer's plans?",
+        "expected": "theater-3"
+      },
+      {
+        "question": "Who cut power to the stage lights?",
+        "expected": null
+      },
+      {
+        "question": "How many pages did the red script contain?",
+        "expected": null
+      }
+    ]
+  }
+]

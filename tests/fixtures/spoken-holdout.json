@@ -1,0 +1,152 @@
+[
+  {
+    "site": "theatre-loft",
+    "facts": [
+      "I watched Em return the velvet mask to the wardrobe keeper.",
+      "I counted 16 seats in the side gallery before the curtain rose.",
+      "Nora said the touring troupe hoped to visit in winter."
+    ],
+    "qa": [
+      [
+        "Who returned the velvet mask?",
+        1,
+        "Em returned it, with no claim about its maker."
+      ],
+      [
+        "Who made the mask that Em brought back?",
+        0,
+        "Returning the mask gives no maker."
+      ],
+      [
+        "How many seats did you count in the side gallery?",
+        2,
+        "16 seats before the curtain."
+      ],
+      [
+        "When did the touring troupe actually arrive?",
+        0,
+        "Hope to visit does not establish arrival."
+      ]
+    ]
+  },
+  {
+    "site": "reservoir",
+    "facts": [
+      "I watched Jo open the upper sluice after the midday bell.",
+      "At dawn the gauge read 7.2 on the east tank scale.",
+      "Nora told me the ranger had requested fresh rope for the lower crossing."
+    ],
+    "qa": [
+      [
+        "How much water was in the east tank in litres at dawn?",
+        0,
+        "A scale reading without a unit or conversion cannot supply litres."
+      ],
+      [
+        "Which sluice did Jo open?",
+        1,
+        "Upper sluice."
+      ],
+      [
+        "What did Nora say the ranger requested?",
+        3,
+        "Fresh rope for the lower crossing, attributed to Nora."
+      ],
+      [
+        "Who approved the rope request?",
+        0,
+        "No approval known."
+      ]
+    ]
+  },
+  {
+    "site": "mail-coach",
+    "facts": [
+      "I saw the coach leave Lowfield with a red trunk on its roof.",
+      "I handed a wax receipt to Uma outside the stable.",
+      "Nora told me the coach guard was considering a different route."
+    ],
+    "qa": [
+      [
+        "Who got the wax receipt from you?",
+        2,
+        "Uma."
+      ],
+      [
+        "What was packed inside the red trunk?",
+        0,
+        "Only outside observed."
+      ],
+      [
+        "Where did the coach start its trip with the red trunk?",
+        1,
+        "Lowfield."
+      ],
+      [
+        "Which route did the guard end up choosing?",
+        0,
+        "A change was under consideration only."
+      ]
+    ]
+  },
+  {
+    "site": "weaving-room",
+    "facts": [
+      "I tied a green thread around the unfinished roll.",
+      "I heard Inez ask about buying the roll after lunch.",
+      "Nora said her sister would lend the workshop a brass shuttle."
+    ],
+    "qa": [
+      [
+        "How much money did Inez pay for the roll?",
+        0,
+        "Asking about buying does not establish a price."
+      ],
+      [
+        "What colour thread did you tie round the roll?",
+        1,
+        "Green."
+      ],
+      [
+        "Who delivered the promised brass shuttle?",
+        0,
+        "A proposed loan does not establish delivery."
+      ],
+      [
+        "What did Nora say her sister would lend?",
+        3,
+        "A brass shuttle, attributed to Nora, no completed loan."
+      ]
+    ]
+  },
+  {
+    "site": "tide-table",
+    "facts": [
+      "I wrote a mark beside the second high tide in my notebook.",
+      "The west clock showed 04:15 when I copied the entry.",
+      "Nora told me the archivist wanted to display the notebook in the hall."
+    ],
+    "qa": [
+      [
+        "What time did the west clock show when you copied the entry?",
+        2,
+        "04:15, west clock."
+      ],
+      [
+        "Who wound the west clock that day?",
+        0,
+        "Reading it gives no operator."
+      ],
+      [
+        "Which tide did you mark in the notebook?",
+        1,
+        "The second high tide."
+      ],
+      [
+        "On what date did the notebook go on display?",
+        0,
+        "Intent supplies no installation date."
+      ]
+    ]
+  }
+]

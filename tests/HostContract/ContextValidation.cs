@@ -22,8 +22,10 @@ internal static class ContextValidation
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken token)
         {
             Calls++;
-            Require(req.RequestUri!.Scheme == "https" && req.RequestUri.Host == ExpectedHost, "Wrong hosted endpoint.");
-            Require(req.Headers.Authorization?.Scheme == "Bearer", "Missing bearer.");
+            var uri = req.RequestUri!;
+            bool desktop = ExpectedHost == "127.0.0.1";
+            Require(uri.Host == ExpectedHost && (desktop ? uri.Scheme == "http" && uri.Port == 4315 : uri.Scheme == "https"), "Wrong provider endpoint.");
+            Require(desktop ? req.Headers.Authorization == null : req.Headers.Authorization?.Scheme == "Bearer", "Unexpected bearer handling.");
             var doc = await req.Content!.ReadFromJsonAsync<JsonElement>(token);
             Inputs = doc.GetProperty("input").EnumerateArray().Select(x => x.GetString()!).ToArray();
             Require(Inputs.All(t => !t.Contains("FORBIDDEN")), "Hidden data left the engine.");
@@ -90,7 +92,10 @@ internal static class ContextValidation
         Require(Poll(hosted.Begin(search, new(query, "player2"))).Detail == "metered-provider-disabled" && handler.Calls == before, "Unexpected billed request.");
         Environment.SetEnvironmentVariable("SOCIETYSIM_ALLOW_METERED_PLAYER2", "1");
         Require(Poll(hosted.Begin(search, new(query, "player2", 1))).Packet!.WithVectors == 1 && handler.Inputs.Length == 2, "Provider selection or limit failed.");
-        Console.WriteLine("PASS: hosted HTTPS contract, disclosure before send, async polling, one batch, vector cache, coverage, 429, malformed reply and metered opt-in (in-memory transports).");
+        handler.ExpectedHost = "127.0.0.1";
+        Require(Poll(hosted.Begin(search, new(query, "player2-desktop", 1))).Packet!.Method == "player2-desktop/fixture",
+            "Player2 gateway did not return its own recorded model.");
+        Console.WriteLine("PASS: hosted transport, desktop gateway, disclosure, polling, cache, 429, invalid vectors and spend opt-in.");
     }
 
     private sealed record Row(string Id, long Tick, string Text, float[] Vector);

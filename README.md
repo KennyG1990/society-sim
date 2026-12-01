@@ -16,6 +16,8 @@ The starter also includes a [Pokémon-style save and rewind example](examples/mo
 
 The [character-context guide](docs/character-context.md) shows how to ask an NPC a question, retrieve witnessed events or attributed reports, and get messages ready for hosted dialogue. Try the packaged `ask_character.py` example.
 
+For a low-cost NPC model, the [baseline-model dialogue guide](docs/baseline-dialogue.md) includes the factual answer API, the hosted test, and what a 90% score measures.
+
 ## Try the full-town host
 
 Use the .NET 10 SDK. From a fresh checkout, run:

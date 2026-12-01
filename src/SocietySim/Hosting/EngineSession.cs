@@ -29,6 +29,7 @@ public sealed class EngineSession : IDisposable
     private HashSet<string> active = new(StringComparer.Ordinal);
     private bool disposed;
     private HostedContext? hostedContext;
+    private readonly FactualReplies replies = new();
     private string? latestTicket;
     private Task<CheckpointReceipt>? writer;
 
@@ -96,6 +97,7 @@ public sealed class EngineSession : IDisposable
             hostedContext?.Dispose();
             hostedContext = null;
         }
+        replies.Clear();
         active = selected;
         memory = nextMemory;
         economy = nextEconomy;
@@ -124,6 +126,33 @@ public sealed class EngineSession : IDisposable
         return (hostedContext ??= new()).Begin(search, request);
     }
     public ContextJob ContextStatus(string ticket) => Enabled(hostedContext, "hosted context ticket").Status(ticket);
+
+    public ReplyPrompt PrepareReply(PrepareReplyRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var store = Retrieval;
+        if ((request.Query == null) == (request.ContextTicket == null))
+            throw new ArgumentException("Supply either a query or a completed hosted context ticket.");
+        if (request.Query is { } query)
+        {
+            var search = new ContextRetrieval(world, store, query);
+            var ranked = search.Search();
+            return replies.Prepare(query, ranked.Hits.Select(hit => hit.Evidence), ranked.Method, null, request.Presentation);
+        }
+        var (captured, job) = Enabled(hostedContext, "hosted context ticket").Completed(request.ContextTicket!);
+        return replies.Prepare(captured, job.Packet!.Evidence, job.Packet.Method, job.Detail, request.Presentation);
+    }
+    public FactualReply ResolveReply(ResolveReplyRequest request)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        return replies.Resolve(request);
+    }
+
+    public FactualReply ConfirmReply(ResolveReplyRequest request)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        return replies.Confirm(request);
+    }
 
     public bool RegisterActor(string actor) => Enabled(memory, "memory").Register(actor);
     public bool Observe(Observation value) => Enabled(memory, "memory").Observe(value);

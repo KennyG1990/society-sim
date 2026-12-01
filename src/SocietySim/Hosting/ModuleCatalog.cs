@@ -11,7 +11,7 @@ public static class ModuleCatalog
     public static ModuleSpec[] Describe() =>
     [
         new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "recall"]),
-        new("retrieval", [], ["rankedContext"], ["learn", "searchContext", "compileContext", "beginContext", "contextStatus"], ["memory"]),
+        new("retrieval", [], ["rankedContext"], ["learn", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply"], ["memory"]),
         new("witnessReports", ["reportIntents"], ["incidentReports"], ["reportFromMemory"], ["memory"]),
         new("economy", ["accountIds", "openingBalances"], ["accountBalances"], ["openAccount", "transfer", "balance"]),
         new("law", ["incidentReports", "ruleDefinitions"], ["ruleReview"], ["report", "defineRule", "reviewReport"]),

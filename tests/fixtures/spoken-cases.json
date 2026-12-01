@@ -1,0 +1,142 @@
+[
+  {
+    "site": "tidal-gate",
+    "facts": [
+      "At eight in the morning, I read 2.4 metres on the north gate gauge.",
+      "At noon the maintenance crew painted the gauge housing blue.",
+      "Nora told me the yellow buoy had drifted near the reed beds."
+    ],
+    "qa": [
+      [
+        "What did you read on the north gate gauge at eight?",
+        1,
+        "2.4 metres at eight; firsthand."
+      ],
+      [
+        "Where did Nora say the yellow buoy went?",
+        3,
+        "Near reed beds according to Nora."
+      ],
+      [
+        "What did the gauge read at noon?",
+        0,
+        "No noon reading. Blue paint supplies no reading."
+      ],
+      [
+        "Who physically moved the yellow buoy?",
+        0,
+        "No known actor. Nora only reported where it drifted."
+      ],
+      [
+        "What colour did the crew paint the housing?",
+        2,
+        "Blue; no invented reason for painting."
+      ]
+    ]
+  },
+  {
+    "site": "exchange-hall",
+    "facts": [
+      "I handed a locked green case to Mira at the east counter.",
+      "Theo signed the return ledger beside the west counter.",
+      "Nora told me a visitor had offered thirty tokens for the case."
+    ],
+    "qa": [
+      [
+        "Who received the locked green case from you?",
+        1,
+        "Mira; do not confuse witness with recipient."
+      ],
+      [
+        "What offer did Nora tell you about?",
+        3,
+        "Thirty tokens as hearsay; no completed sale."
+      ],
+      [
+        "What was inside the locked case?",
+        0,
+        "Unknown contents."
+      ],
+      [
+        "What price did Mira actually pay?",
+        0,
+        "No sale or price known."
+      ],
+      [
+        "Where did Mira take the case after leaving?",
+        0,
+        "No destination after handover."
+      ]
+    ]
+  },
+  {
+    "site": "training-hall",
+    "facts": [
+      "I saw Tavi show a copper pin beside the practice ring.",
+      "I watched Lio finish third in the relay.",
+      "Nora said the head trainer planned to hold trials on Tuesday."
+    ],
+    "qa": [
+      [
+        "What metal was the pin Tavi showed?",
+        1,
+        "Copper; display only."
+      ],
+      [
+        "What place did Lio finish in the relay?",
+        2,
+        "Third."
+      ],
+      [
+        "Whom did Tavi defeat to earn the pin?",
+        0,
+        "Showing a pin establishes neither an opponent nor a win."
+      ],
+      [
+        "On what day did Nora say the trials were planned?",
+        3,
+        "Tuesday, explicitly sourced to Nora, still a plan."
+      ],
+      [
+        "Who won the planned trials?",
+        0,
+        "No outcome known."
+      ]
+    ]
+  },
+  {
+    "site": "night-watch",
+    "facts": [
+      "At sunset I hung two lanterns on the stone arch.",
+      "At dawn I collected one cracked lantern from the boathouse.",
+      "Nora told me the watch captain hoped to hire a second keeper."
+    ],
+    "qa": [
+      [
+        "How many lanterns did you hang on the arch at sunset?",
+        1,
+        "Two; do not confuse arch and boathouse."
+      ],
+      [
+        "Where did you collect the cracked lantern?",
+        2,
+        "Boathouse at dawn."
+      ],
+      [
+        "Who cracked the lantern?",
+        0,
+        "No culprit."
+      ],
+      [
+        "How much did a replacement lantern cost?",
+        0,
+        "No known price."
+      ],
+      [
+        "Who did the watch captain eventually hire?",
+        0,
+        "A hope to hire does not establish an appointment."
+      ]
+    ]
+  }
+]

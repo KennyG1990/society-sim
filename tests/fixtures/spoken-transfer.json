@@ -1,0 +1,92 @@
+[
+  {
+    "site": "glasshouse",
+    "facts": [
+      "I measured 18 degrees inside the west greenhouse before lunch.",
+      "Della requested two new panes for the roof.",
+      "Nora told me a courier had seen white marks on the south wall."
+    ],
+    "qa": [
+      [
+        "How warm was the west greenhouse before lunch?",
+        1,
+        "18 degrees, greenhouse interior, no added cause."
+      ],
+      [
+        "Who installed the replacement panes?",
+        0,
+        "A request does not identify an installer or establish installation."
+      ],
+      [
+        "What colour did Nora say the marks were?",
+        3,
+        "White, reported by Nora."
+      ],
+      [
+        "What caused the marks on the south wall?",
+        0,
+        "The colour gives no cause."
+      ]
+    ]
+  },
+  {
+    "site": "ferry-office",
+    "facts": [
+      "I returned an unopened blue envelope to Sen at the ferry office.",
+      "Just before noon, Pia weighed the parcel at twelve kilograms.",
+      "Nora told me the committee wanted to extend the ferry route to Bell Island."
+    ],
+    "qa": [
+      [
+        "Who took the blue envelope back from you?",
+        1,
+        "Sen, no claim about sender."
+      ],
+      [
+        "Who wrote the message inside the blue envelope?",
+        0,
+        "No writer or content known."
+      ],
+      [
+        "How heavy was the parcel Pia weighed?",
+        2,
+        "Twelve kilograms."
+      ],
+      [
+        "When did the ferry first dock on Bell Island?",
+        0,
+        "A wish to extend a route supplies no first docking."
+      ]
+    ]
+  },
+  {
+    "site": "radio-room",
+    "facts": [
+      "I heard three short tones on the east receiver at midnight.",
+      "I signed the log after Jules reset the receiver switch.",
+      "Nora told me a visitor had offered to translate the broadcast."
+    ],
+    "qa": [
+      [
+        "How many short tones did you hear at midnight?",
+        1,
+        "Three, firsthand."
+      ],
+      [
+        "What did the three short tones mean?",
+        0,
+        "No interpretation known."
+      ],
+      [
+        "Who reset the receiver switch?",
+        2,
+        "Jules. The speaker signed the log."
+      ],
+      [
+        "What language did the visitor translate the broadcast into?",
+        0,
+        "No completed translation or language known."
+      ]
+    ]
+  }
+]

@@ -7,7 +7,7 @@ namespace SocietySim.Hosting;
 public sealed record ContextRef(string Domain, string Id);
 public sealed record ContextQuery(string ActorId, string Question, long AsOfTick, string? ListenerId = null,
     string? Domain = null, string? RecordId = null, int Limit = 5, int MaxBytes = 4096, ContextRef[]? Anchors = null,
-    string? Kind = null, string? Subject = null, string? Site = null);
+    string? Kind = null, string? Subject = null, string? Site = null, string? Basis = null, bool MatchFields = false);
 public sealed record Retrieved(Evidence Evidence, double Lexical, double? Cosine);
 public sealed record SearchResult(string Method, int Eligible, int WithVectors, Retrieved[] Hits);
 public sealed record PromptMessage(string Role, string Content);
@@ -41,6 +41,11 @@ internal sealed class ContextRetrieval
         if (query.AsOfTick < 0 || string.IsNullOrWhiteSpace(query.Question) || query.Question.Length > 1024 ||
             query.Limit is < 1 or > 32 || query.MaxBytes is < 384 or > 32768)
             throw new ArgumentException("Supply a question (1–1024 characters), tick, limit (1–32) and budget (384–32768 UTF-8 bytes).");
+        if (query.Basis != null && query.Basis is not ("witnessed" or "canon" or "reported" or "belief"))
+            throw new ArgumentException("Unknown evidence basis.");
+        if (query.MatchFields && query.RecordId == null &&
+            (!ModuleCatalog.ValidId(query.Kind) || !ModuleCatalog.ValidId(query.Subject)))
+            throw new ArgumentException("Matching fields requires a record ID or both kind and subject.");
         this.world = world;
         Query = query;
         var requested = query.Anchors ?? [];
@@ -50,7 +55,8 @@ internal sealed class ContextRetrieval
         anchors = requested.SelectMany(r => visible.Where(e => e.Domain == r.Domain && e.Id == r.Id)).ToArray();
         var evidence = visible.Where(e => (query.Domain == null || e.Domain == query.Domain) &&
             (query.RecordId == null || e.Id == query.RecordId) && (query.Kind == null || e.Kind == query.Kind) &&
-            (query.Subject == null || e.Subject == query.Subject) && (query.Site == null || e.Site == query.Site)).ToArray();
+            (query.Subject == null || e.Subject == query.Subject) && (query.Site == null || e.Site == query.Site) &&
+            (query.Basis == null || e.Basis == query.Basis)).ToArray();
         var identifiers = Identifiers(query.Question);
         ExactIdentifiers = identifiers.Count > 0;
         if (ExactIdentifiers)
@@ -129,7 +135,7 @@ internal sealed class ContextRetrieval
             return (cosine - dense.Mean) / dense.Scale + .1 * wordScore;
         }
         // A relative winner alone can be entirely unrelated. Keep an absolute floor as well.
-        bool Earned(Retrieved h) => Query.RecordId != null || ExactIdentifiers || h.Lexical > 0 || h.Cosine >= .40 ||
+        bool Earned(Retrieved h) => Query.MatchFields || Query.RecordId != null || ExactIdentifiers || h.Lexical > 0 || h.Cosine >= .40 ||
             (coverage >= 8 && h.Cosine >= .22 && (h.Cosine - dense.Mean) / dense.Scale >= 1);
         var sorted = hits.Where(Earned).OrderByDescending(Rank).ThenByDescending(h => h.Evidence.Tick)
             .ThenBy(h => h.Evidence.Domain, StringComparer.Ordinal).ThenBy(h => h.Evidence.Id, StringComparer.Ordinal);

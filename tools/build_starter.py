@@ -24,11 +24,13 @@ def build(dotnet, target):
                 for file in sorted(output.rglob("*")):
                     if file.is_file() and file.suffix != ".pdb":
                         bundle.write(file, file.relative_to(output))
-                for name in ("memory.json", "economy.json", "civic.json", "witness-dispatch.json", "context.json", "client.py", "paired_save.py", "ask_character.py"):
+                for name in ("memory.json", "economy.json", "civic.json", "witness-dispatch.json", "context.json", "client.py",
+                             "paired_save.py", "ask_character.py", "evaluate_replies.py", "factual-cases.json", "player2_floor.py"):
                     bundle.write(ROOT / "examples/modules" / name, name)
                 bundle.write(ROOT / "docs/integrator-howto.md", "README.md")
                 bundle.write(ROOT / "docs/module-api.md", "module-api.md")
                 bundle.write(ROOT / "docs/character-context.md", "character-context.md")
+                bundle.write(ROOT / "docs/baseline-dialogue.md", "baseline-dialogue.md")
         except FileExistsError:
             raise
         except BaseException:

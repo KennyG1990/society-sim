@@ -27,6 +27,30 @@ def check(dotnet, archive):
         context = run(sys.executable, "-B", "ask_character.py", "--dotnet", dotnet)
         if "PASS: ranked witness, attributed report and uninformed bystander" not in context:
             raise ValueError("Packaged actor-context example failed")
+        floor = json.loads(run(sys.executable, "-B", "evaluate_replies.py", "--dotnet", dotnet))
+        if floor["gate"] != "CONTROL_ONLY" or floor["correct"] != {"answerable": 16, "unknown": 16} or floor["calls"] != 0:
+            raise ValueError("Packaged factual dialogue control failed")
+        # Run the same prepare/resolve/confirm sequence exposed to an external game host.
+        # Keep one connection open so the review uses the live turn handle.
+        with subprocess.Popen([dotnet, "SocietySim.Cli.dll", "connect", "context.json"], cwd=folder,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8") as host:
+            assert json.loads(host.stdout.readline())["ready"]
+            def call(op, **fields):
+                host.stdin.write(json.dumps(dict(id=1, op=op, data=fields)) + "\n")
+                host.stdin.flush()
+                receipt = json.loads(host.stdout.readline())
+                assert receipt["ok"], receipt
+                return receipt["result"]
+            try:
+                call("registerActor", actorId="guide")
+                call("observe", eventId="bell", tick=1, witnesses=["guide"], text="I rang the bell twice.")
+                turn = call("prepareReply", query=dict(actorId="guide",question="How often did you ring it?",asOfTick=1,recordId="bell"), presentation="spoken")
+                draft = call("resolveReply",turn=turn["turn"],response='{"choice":1,"line":"I rang it twice."}')
+                assert draft["status"] == "needs-review" and "citation" not in draft
+                answer = call("confirmReply",turn=turn["turn"],response='{"supported":true,"quote":"I rang the bell twice."}')
+                assert answer["text"] == "I rang it twice." and answer["citation"]["id"] == "bell"
+            finally:
+                host.stdin.close()
         paired = run(sys.executable, "-B", "paired_save.py", "--dotnet", dotnet)
         if "PASS: paired rewind and wrong-generation rejection" not in paired:
             raise ValueError("Packaged game-save pairing example failed")
@@ -54,7 +78,7 @@ def check(dotnet, archive):
                 or first[6]["unitId"] != "unit-2" or first[7] != {"saved": True} or resumed[1] != first[6]
                 or resumed[0]["report"] != expected_report or resumed[2] != {"applied": False}):
             raise ValueError("Published walkthrough disagrees with the restored world")
-    print("PASS: extracted starter, five profiles, ranked context example, memory client, both guide transcripts and paired game-save rewind.")
+    print("PASS: extracted starter, five profiles, factual and spoken dialogue, ranked context, memory client, guide transcripts and paired rewind.")
 
 
 if __name__ == "__main__":
