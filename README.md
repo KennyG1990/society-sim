@@ -12,6 +12,8 @@ python examples/modules/client.py
 
 **[Connect Society Sim to your game](docs/connect-your-game.md)** includes a working Python-to-.NET example and wiring guides for GTA V single-player, a Pokémon Emerald ROM in mGBA, and an X4 extension.
 
+The starter also includes a [Pokémon-style save and rewind example](examples/modules/paired_save.py). It runs headless with two trainers and validates the host save against its matching simulation checkpoint.
+
 ## Try the full-town host
 
 Use the .NET 10 SDK. From a fresh checkout, run:

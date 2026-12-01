@@ -59,6 +59,8 @@ The lines above illustrate the operations. After `advance`, repeat that same abs
 
 ## A Pokémon Emerald ROM running in mGBA
 
+Before wiring emulator hooks, run the modular [paired-save example](../examples/modules/paired_save.py) or `python paired_save.py` from the starter. It verifies a trainer's memory, a bystander and two save generations. Use `beginSave` at the boundary where the adapter captures game state, wait for the durable content hash, and supply that hash on reconnect. The synthetic fixture exercises the adapter contract. The emulator-specific steps below still require validation on your chosen game.
+
 **First slice:** leave a town, return, and ask the same NPC what they have been doing.
 
 1. In an editable Emerald project, a concrete first actor is the twin in Littleroot Town. Emerald resolves an active object from its map group, map number and local object ID. Associate that tuple with a stable character key. Give a recurring trainer who moves maps an explicit alias. Persist that key and the campaign/checkpoint binding. The map's object definitions and interaction scripts are concrete hook points. [Littleroot Town and its twin](https://github.com/pret/pokeemerald/blob/master/data/maps/LittlerootTown/map.json#L22-L36) · [Field interaction](https://github.com/pret/pokeemerald/blob/master/src/field_control_avatar.c#L273-L312) · [Object lookup](https://github.com/pret/pokeemerald/blob/master/src/event_object_movement.c#L1234-L1273)

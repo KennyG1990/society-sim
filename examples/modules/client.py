@@ -10,10 +10,14 @@ if not CLI.exists():
 
 
 class GameConnection:
-    def __init__(self, manifest, checkpoint=None, dotnet="dotnet"):
+    def __init__(self, manifest, checkpoint=None, dotnet="dotnet", expected_sha256=None):
         arguments = [dotnet, CLI, "connect", manifest]
         if checkpoint is not None:
             arguments.append(checkpoint)
+        if expected_sha256 is not None:
+            if checkpoint is None:
+                raise ValueError("A paired game save needs a checkpoint path.")
+            arguments.append(expected_sha256)
         self.process = subprocess.Popen(arguments, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         encoding="utf-8", text=True)
         self.sequence = 0
@@ -39,11 +43,8 @@ class GameConnection:
 
     def close(self):
         self.process.stdin.close()
-        try:
-            self.process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.process.wait()
+        # EOF drains an accepted checkpoint. Run close off the game's rendering thread.
+        self.process.wait()
         self.process.stdout.close()
 
     def __enter__(self):

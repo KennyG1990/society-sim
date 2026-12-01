@@ -4,6 +4,8 @@ using System.Text.Json.Serialization;
 
 namespace SocietySim.Hosting;
 
+public sealed record CheckpointReceipt(string Ticket, string State, string? PayloadSha256 = null, string? Error = null);
+
 /// <summary>One host thread owns a session. A checkpoint slot admits one writer.</summary>
 public sealed class EngineSession : IDisposable
 {
@@ -26,12 +28,19 @@ public sealed class EngineSession : IDisposable
     private CivicServices? civic;
     private HashSet<string> active = new(StringComparer.Ordinal);
     private bool disposed;
+    private string? latestTicket;
+    private Task<CheckpointReceipt>? writer;
 
-    public static EngineSession Connect(HostManifest manifest, string? checkpoint = null) => new(manifest, checkpoint);
+    public static EngineSession Connect(HostManifest manifest, string? checkpoint = null) => new(manifest, checkpoint, null);
 
-    private EngineSession(HostManifest manifest, string? checkpoint)
+    public static EngineSession OpenVerified(HostManifest manifest, string checkpoint, string expectedPayloadSha256) =>
+        new(manifest, checkpoint, expectedPayloadSha256 ?? throw new ArgumentNullException(nameof(expectedPayloadSha256)));
+
+    private EngineSession(HostManifest manifest, string? checkpoint, string? expectedHash)
     {
         var plan = RequirePlan(manifest);
+        if (expectedHash != null && (checkpoint == null || expectedHash.Length != 64 || !expectedHash.All(Uri.IsHexDigit)))
+            throw new ArgumentException("A verified restore requires a checkpoint and its 64-digit SHA-256.");
         world = manifest.World;
         image = new(world);
         try
@@ -40,7 +49,7 @@ public sealed class EngineSession : IDisposable
             {
                 slot = Path.GetFullPath(checkpoint);
                 lease = new FileStream(slot + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-                if (File.Exists(slot)) image = Read(slot);
+                if (expectedHash != null || File.Exists(slot)) image = Read(slot, expectedHash);
                 if (image.World != world) throw new InvalidDataException("Checkpoint belongs to a different world or save branch.");
             }
             Apply(plan);
@@ -129,28 +138,73 @@ public sealed class EngineSession : IDisposable
         return Enabled(active.Contains(service!) ? civic : null, service!);
     }
 
-    public void Save()
+    private string AvailableSlot()
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (slot == null) throw new InvalidOperationException("Connect with a checkpoint path to save.");
-        var data = JsonSerializer.SerializeToUtf8Bytes(Capture(), Json);
-        if (data.Length > MaxCheckpointBytes) throw new InvalidDataException("Checkpoint exceeds 128 MiB.");
-        string temp = slot + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        if (writer is { IsCompleted: false }) throw new InvalidOperationException("A background checkpoint is still writing.");
+        return slot;
+    }
+
+    public void Save()
+    {
+        WriteSnapshot(AvailableSlot(), Capture());
+        latestTicket = null;
+        writer = null;
+    }
+
+    public string BeginSave() => BeginSave(TaskScheduler.Default);
+
+    internal string BeginSave(TaskScheduler scheduler)
+    {
+        string path = AvailableSlot();
+        // All module capture methods copy their indexes and expose only internally owned, immutable entries.
+        Image snapshot = Capture();
+        string ticket = Guid.NewGuid().ToString("N");
+        writer = Task.Factory.StartNew(() =>
+        {
+            try { return new CheckpointReceipt(ticket, "durable", WriteSnapshot(path, snapshot)); }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                return new CheckpointReceipt(ticket, "failed", Error: error.Message);
+            }
+        }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, scheduler);
+        latestTicket = ticket;
+        return ticket;
+    }
+
+    public CheckpointReceipt SaveStatus(string ticket)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (writer == null || latestTicket != ticket) throw new ArgumentException("Unknown or superseded checkpoint ticket.");
+        return writer.IsCompleted ? writer.GetAwaiter().GetResult() : new(ticket, "writing");
+    }
+
+    private static string WriteSnapshot(string path, Image snapshot)
+    {
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        byte[] digest;
         try
         {
             using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 output.Write(Header);
-                output.Write(SHA256.HashData(data));
-                output.Write(data);
+                output.Write(new byte[SHA256.HashSizeInBytes]);
+                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                using var payload = new CheckpointPayloadStream(output, hash, MaxCheckpointBytes);
+                JsonSerializer.Serialize(payload, snapshot, Json);
+                digest = hash.GetHashAndReset();
+                output.Position = Header.Length;
+                output.Write(digest);
                 output.Flush(flushToDisk: true);
             }
-            File.Move(temp, slot, overwrite: true);
+            File.Move(temp, path, overwrite: true);
+            return Convert.ToHexStringLower(digest);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
-    private static Image Read(string path)
+    private static Image Read(string path, string? expectedHash)
     {
         using var input = File.OpenRead(path);
         int prefix = Header.Length + SHA256.HashSizeInBytes;
@@ -162,13 +216,19 @@ public sealed class EngineSession : IDisposable
         byte[] data = new byte[checked((int)input.Length - prefix)];
         input.ReadExactly(data);
         if (!CryptographicOperations.FixedTimeEquals(expected, SHA256.HashData(data))) throw new InvalidDataException("Checkpoint checksum mismatch.");
+        if (expectedHash != null && !string.Equals(expectedHash, Convert.ToHexString(expected), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Checkpoint does not match the expected game-save generation.");
         return JsonSerializer.Deserialize<Image>(data, Json) ?? throw new InvalidDataException("Missing checkpoint state.");
     }
 
     public void Dispose()
     {
         disposed = true;
-        lease?.Dispose();
-        lease = null;
+        try { writer?.GetAwaiter().GetResult(); }
+        finally
+        {
+            lease?.Dispose();
+            lease = null;
+        }
     }
 }

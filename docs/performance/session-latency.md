@@ -30,6 +30,23 @@ A game can associate every encountered character with a durable simulation ID, t
 
 ScriptHookVDotNet exposes the current pedestrian handles. The adapter still needs a persistent mapping when an entity leaves and a game handle is reused. This fixture supplies that mapping synthetically. It measures neither actual GTA population turnover nor GTA main-thread costs, frame times, thermal behavior during a ten-hour wall-clock session, semantic search, voiced dialogue, or LLM inference. [ScriptHookVDotNet World API](https://github.com/scripthookvdotnet/scripthookvdotnet/blob/main/source/scripting_v3/GTA/World.cs)
 
+## Background checkpoint comparison
+
+The opt-in `beginSave` API now lets the engine answer the second request while a background writer persists the world. We reran the same workload through the previous packaged synchronous API and the new packaged API. Each probe sent the save request and a recall together. All six new probes reported `writing` on the first status query **after** the correct NPC answer had arrived. The tables above preserve the original baseline.
+
+| Population | Virtual hour | Recall behind prior blocking save (ms) | Recall behind background capture (ms) | Background durability observed (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Fixed | 1 | 35.635 | 5.874 | 35.266 |
+| Fixed | 5 | 104.765 | 2.083 | 96.813 |
+| Fixed | 10 | 254.346 | 1.885 | 192.899 |
+| Turnover | 1 | 36.010 | 5.380 | 41.780 |
+| Turnover | 5 | 105.656 | 1.930 | 85.965 |
+| Turnover | 10 | 209.447 | 2.425 | 162.873 |
+
+With turnover at hour ten, there were 10,000 current identities, 19,000 ever registered, 100,000 observations and 2,000 closed cases. The old and new processes peaked at **149.7 and 109.4 MiB**, respectively. File lengths and SHA-256 hashes matched at every checkpoint. Both runs restored all active identities. These are individual save probes on a single logical CPU. Capture still copies the current indexes on the owner thread; a real game's frame times and dense multi-year retention remain open. The payload limit is 128 MiB.
+
+Reproduce the control with the previous ZIP and the command below. For the candidate, use the new ZIP, a fresh results path, and append `--background`. The harness reports data-file hashes for both modes and measures durable completion by polling every millisecond after the recall. [Exact comparative measurements and file hashes](2026-12-01-background-checkpoints.json)
+
 ## Reproduce
 
 Windows x64, Ryzen 9 5900XT, .NET 10.0.15, Python with psutil. The runner and its one child share one logical CPU, below normal priority. The game stays closed. Temporary slots are removed on exit. From source, run the commands below with fresh output paths. The ZIP used for the recorded run had SHA-256 `2240f5f79d815ef40cacc1c320867f374d66ad55396ea9fb870b13a8b34bab00`.

@@ -12,11 +12,11 @@ internal static class ModuleCommands
     {
         if (args is ["modules"])
         {
-            Write(new { version = 1, modules = ModuleCatalog.Describe() });
+            Write(new { version = 1, modules = ModuleCatalog.Describe(), checkpointOperations = new[] { "save", "beginSave", "saveStatus" }, verifiedRestore = true });
             return 0;
         }
-        if (args is not (["check-config", _] or ["connect", _] or ["connect", _, _]))
-            throw new ArgumentException("Usage: modules | check-config MANIFEST | connect MANIFEST [CHECKPOINT]");
+        if (args is not (["check-config", _] or ["connect", _] or ["connect", _, _] or ["connect", _, _, _]))
+            throw new ArgumentException("Usage: modules | check-config MANIFEST | connect MANIFEST [CHECKPOINT [EXPECTED_PAYLOAD_SHA256]]");
         var manifest = JsonSerializer.Deserialize<HostManifest>(File.ReadAllText(args[1]), Json)
             ?? throw new ArgumentException("Missing host manifest.");
         var plan = ModuleCatalog.Check(manifest);
@@ -27,7 +27,18 @@ internal static class ModuleCommands
         }
         Console.InputEncoding = new UTF8Encoding(false);
         Console.OutputEncoding = new UTF8Encoding(false);
-        using var session = EngineSession.Connect(manifest, args.Length == 3 ? args[2] : null);
+        EngineSession opened;
+        try
+        {
+            opened = args.Length == 4 ? EngineSession.OpenVerified(manifest, args[2], args[3])
+                                      : EngineSession.Connect(manifest, args.Length == 3 ? args[2] : null);
+        }
+        catch (Exception error) when (args.Length == 4 && error is (IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException))
+        {
+            Write(new { ready = false, error = error.Message });
+            return 2;
+        }
+        using var session = opened;
         Write(new { ready = true, version = 1, manifest.World, plan.Enabled, plan.Providers });
         while (Console.ReadLine() is string line)
         {
@@ -59,6 +70,8 @@ internal static class ModuleCommands
                     "resolve" => new { applied = session.Resolve(Data<Resolution>(value)) },
                     "configure" => session.Configure(Data<HostManifest>(value)),
                     "save" => Save(session),
+                    "beginSave" => new { ticket = session.BeginSave() },
+                    "saveStatus" => session.SaveStatus(Data<CheckpointQuery>(value).Ticket),
                     _ => throw new ArgumentException($"Unknown operation '{op}'.")
                 };
                 Write(new { id, ok = true, result });
@@ -79,6 +92,7 @@ internal static class ModuleCommands
     private sealed record Query(string ActorId, int Limit = 16);
     private sealed record Account(string AccountId);
     private sealed record ReportQuery(string ReportId);
+    private sealed record CheckpointQuery(string Ticket);
     private static Recollection[] Recall(EngineSession session, Query query) => session.Recall(query.ActorId, query.Limit);
     private static object Save(EngineSession session) { session.Save(); return new { saved = true }; }
     private static void Write(object value) => Console.WriteLine(JsonSerializer.Serialize(value, Json));

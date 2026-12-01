@@ -24,6 +24,9 @@ def check(dotnet, archive):
         output = run(sys.executable, "-B", "client.py", "--dotnet", dotnet)
         if "I saw the lanterns light up." not in output or "Jo: []" not in output:
             raise ValueError("Packaged client failed the witness/reload example")
+        paired = run(sys.executable, "-B", "paired_save.py", "--dotnet", dotnet)
+        if "PASS: paired rewind and wrong-generation rejection" not in paired:
+            raise ValueError("Packaged game-save pairing example failed")
         # Execute the two transcripts directly from the guide that shipped in the ZIP.
         guide = (Path(folder) / "README.md").read_text(encoding="utf-8")
         if not (Path(folder) / "module-api.md").is_file():
@@ -48,7 +51,7 @@ def check(dotnet, archive):
                 or first[6]["unitId"] != "unit-2" or first[7] != {"saved": True} or resumed[1] != first[6]
                 or resumed[0]["report"] != expected_report or resumed[2] != {"applied": False}):
             raise ValueError("Published walkthrough disagrees with the restored world")
-    print("PASS: extracted starter, four profiles, memory client and both published guide transcripts across restart.")
+    print("PASS: extracted starter, four profiles, memory client, both guide transcripts and paired game-save rewind.")
 
 
 if __name__ == "__main__":

@@ -90,6 +90,16 @@ Pass a dedicated checkpoint path for persistence. A single owner thread drives a
 
 The current checkpoint has a 128 MiB payload limit and replays saved receipts into memory when the owning module opens. It is a local, single-writer API. Production-scale retention, incremental saves, network authentication and multiplayer authority are separate engineering gates.
 
+### Checkpoint while the game continues
+
+Call `beginSave` with no data to capture a generation. It returns an opaque `ticket`. On the same session, call `saveStatus` with that ticket. A `writing` status means the capture is still being serialized or written. A `durable` status supplies `payloadSha256` after the flush and atomic replacement. A `failed` status supplies an error. The previous slot remains available after a failed replacement. The C# equivalents are `BeginSave()` and `SaveStatus(ticket)`.
+
+The owner thread copies the current indexes and journal references at capture time. Further observations, payments, and changes in enabled modules affect the live world. A worker streams the frozen snapshot into a temporary file and enforces the 128 MiB payload limit while writing. Only one capture can be in flight per slot. During it, another `beginSave` or a blocking `save` returns an error. After completion, the next accepted background save supersedes the previous ticket; a successful blocking save also expires it. Tickets are session-local. Orderly shutdown drains an in-flight writer. Poll for its durable receipt before publishing a paired game save.
+
+To restore an exact generation, use `connect MANIFEST CHECKPOINT EXPECTED_PAYLOAD_SHA256`, `EngineSession.OpenVerified(manifest, path, hash)`, or `GameConnection(manifest, checkpoint, expected_sha256=hash)`. The engine checks the checksum of the actual payload, the expected hash and the world identity before admitting commands. A missing or mismatched generation fails startup. The hash identifies simulation content; identical snapshots can legitimately share it. The adapter owns any host-side integrity or save-generation ID.
+
+For rewind support, capture the host's immutable state and start the simulation checkpoint at the same gameplay boundary. Retain both under a fresh generation and publish the host's slot pointer only when both files are durable. Preserve the prior pair until that update succeeds. Start a new save only after archiving the current generation, or the live slot may be replaced. In the extracted starter, `python paired_save.py` exercises two such generations in temporary storage with synthetic host state.
+
 ## Which game owns the outcome?
 
 For a GTA-style game, the host can own people, vehicles and movement while Society Sim owns memory and dispatch. Reporting an incident, confirming arrival and recording a witnessed event are separate calls. For a park game, the host chooses what ticket was sold. Society Sim can own the money transfer. For a SimCity-style game, the existing full-town runtime additionally simulates autonomous households, jobs, production and transport. It currently runs through `world` and `GameWorld`. Its native systems are being factored into selectable modules progressively. Use one owner per balance, unit or inventory.

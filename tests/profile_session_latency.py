@@ -6,7 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
-from time import perf_counter_ns
+from time import perf_counter_ns, sleep
 
 import psutil
 
@@ -50,16 +50,17 @@ def sweep(game, population, hour):
     return {"totalMs": round(ms_since(start), 3), "recallMs": stats(timings)}
 
 
-def queued_probe(game, number, hour, saving):
+def queued_probe(game, number, hour, save_op=None):
     # Send both lines in one pipe write. Both replies are timed from this submission.
     requests = []
-    for op in (("save", "recall") if saving else ("recall", "recall")):
+    for op in (save_op or "recall", "recall"):
         game.sequence += 1
         data = {"actorId": actor(number), "limit": 1} if op == "recall" else {}
         requests.append({"id": game.sequence, "op": op, "data": data})
     payload = "".join(json.dumps(request) + "\n" for request in requests)
     before = perf_counter_ns()
     latencies = []
+    ticket = None
     for index, request in enumerate(requests):
         if index == 0:
             game.process.stdin.write(payload)
@@ -69,9 +70,23 @@ def queued_probe(game, number, hour, saving):
         require(reply["id"] == request["id"] and reply["ok"], "Pipeline reply failed")
         if request["op"] == "save":
             require(reply["result"]["saved"], "Missing durable checkpoint receipt")
+        elif request["op"] == "beginSave":
+            ticket = reply["result"]["ticket"]
         else:
             require(reply["result"][0]["eventId"] == observation(hour, number), "Queued recall changed identity")
-    return latencies
+    if ticket is None:
+        return latencies, None
+    first_state = None
+    while ms_since(before) < 30_000:
+        state = game.call("saveStatus", ticket=ticket)
+        if first_state is None:
+            first_state = state["state"]
+        if state["state"] == "durable":
+            return latencies, dict(firstStatusAfterRecall=first_state, durableObservedMs=round(ms_since(before), 3),
+                                   payloadSha256=state["payloadSha256"])
+        require(state["state"] == "writing", f"Failed background checkpoint: {state}")
+        sleep(.001)
+    raise TimeoutError("No durable checkpoint receipt")
 
 
 def civic_response(game, hour, number, index, timings):
@@ -89,7 +104,7 @@ def civic_response(game, hour, number, index, timings):
     timings.append(ms_since(before))
 
 
-def scenario(client, root, dotnet, turnover):
+def scenario(client, root, dotnet, turnover, save_op):
     slot = root / f"turnover-{turnover}.sim"
     manifest = json.loads((root / "witness-dispatch.json").read_text(encoding="utf-8"))
     manifest["enable"].append("fire")
@@ -133,8 +148,11 @@ def scenario(client, root, dotnet, turnover):
                        writesMs=stats(timings["observe"]), responseMs=stats(timings["fiveCallResponse"]))
             if hour in PROBE_HOURS:
                 row["sweep"] = sweep(game, population, hour)
-                row["ordinaryPairMs"] = queued_probe(game, offset, hour, False)
-                row["saveThenRecallMs"] = queued_probe(game, offset, hour, True)
+                row["ordinaryPairMs"], _ = queued_probe(game, offset, hour)
+                row["saveThenRecallMs"], receipt = queued_probe(game, offset, hour, save_op)
+                row["fileSha256"] = hashlib.sha256(slot.read_bytes()).hexdigest()
+                if receipt:
+                    row["background"] = receipt
                 row["saveBytes"] = slot.stat().st_size
                 row["process"] = sample(child, "afterSave")
                 print(f"{turnover=} hour={hour} saved={row['saveBytes']} "
@@ -164,6 +182,7 @@ def main():
     parser.add_argument("archive", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--dotnet", default="dotnet")
+    parser.add_argument("--background", action="store_true", help="Send beginSave, recall, then poll for durability.")
     args = parser.parse_args()
     if os.name != "nt" or args.output.exists():
         raise SystemExit("Use Windows and choose a fresh results path.")
@@ -172,8 +191,9 @@ def main():
     runner.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
     runner.cpu_affinity([runner.cpu_affinity()[-1]])
     with starter_client(args.archive) as (root, client):
-        runs = [scenario(client, root, args.dotnet, turnover) for turnover in (0, 1000)]
-    evidence = dict(packageSha256=hashlib.sha256(args.archive.read_bytes()).hexdigest(), logicalCpu=runner.cpu_affinity()[0],
+        save_op = "beginSave" if args.background else "save"
+        runs = [scenario(client, root, args.dotnet, turnover, save_op) for turnover in (0, 1000)]
+    evidence = dict(saveOperation=save_op, packageSha256=hashlib.sha256(args.archive.read_bytes()).hexdigest(), logicalCpu=runner.cpu_affinity()[0],
                     runs=runs)
     with args.output.open("x", encoding="utf-8") as output:
         json.dump(evidence, output, indent=2)
