@@ -2,7 +2,7 @@
 
 Society Sim is a modular .NET 10 simulation engine for games. A host selects memory, economy, law, police or fire and declares the facts it supplies. A memory-only game can register two characters and record an observation without creating a town. The existing full-town scenario is available separately.
 
-**[Choose modules and connect a game](docs/module-api.md)** · [Engine roadmap and readiness gates](docs/engine-roadmap.md)
+**[Start here for software engineers and AI agents](docs/integrator-howto.md)** · [API reference](docs/module-api.md) · [Engine roadmap](docs/engine-roadmap.md)
 
 ```sh
 dotnet build src/SocietySim.Cli -c Release

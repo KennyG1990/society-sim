@@ -1,7 +1,8 @@
 namespace SocietySim.Hosting;
 
-public sealed record Observation(string EventId, long Tick, string Text, string[] Witnesses);
-public sealed record Recollection(string EventId, long Tick, string Text);
+public sealed record Observation(string EventId, long Tick, string Text, string[] Witnesses,
+    string? Site = null, string? Kind = null, string? Subject = null);
+public sealed record Recollection(string EventId, long Tick, string Text, string? Site = null, string? Kind = null, string? Subject = null);
 internal sealed record MemoryImage(string[] Actors, Observation[] Events);
 
 internal sealed class PersonalMemory
@@ -20,6 +21,9 @@ internal sealed class PersonalMemory
     {
         ArgumentNullException.ThrowIfNull(observation);
         ModuleCatalog.CheckId(observation.EventId, nameof(observation.EventId));
+        if (observation.Site != null) ModuleCatalog.CheckId(observation.Site, "site");
+        if (observation.Kind != null) ModuleCatalog.CheckId(observation.Kind, "kind");
+        if (observation.Subject != null) ModuleCatalog.CheckId(observation.Subject, "subject");
         if (observation.Tick < 0 || string.IsNullOrWhiteSpace(observation.Text) || observation.Text.Length > 4096 ||
             observation.Witnesses == null)
             throw new ArgumentException("Supply a nonnegative host tick, a short account and an explicit witness list.");
@@ -33,14 +37,15 @@ internal sealed class PersonalMemory
         }
         if (events.TryGetValue(observation.EventId, out var prior))
         {
-            if (prior.Tick != observation.Tick || prior.Text != observation.Text || !prior.Witnesses.SequenceEqual(witnesses))
+            if (prior.Tick != observation.Tick || prior.Text != observation.Text || prior.Site != observation.Site ||
+                prior.Kind != observation.Kind || prior.Subject != observation.Subject || !prior.Witnesses.SequenceEqual(witnesses))
                 throw new InvalidOperationException("Event ID already identifies a different observation.");
             return false;
         }
         var stored = observation with { Witnesses = witnesses };
         events.Add(stored.EventId, stored);
         ordered.Add(stored);
-        var memory = new Recollection(stored.EventId, stored.Tick, stored.Text);
+        var memory = new Recollection(stored.EventId, stored.Tick, stored.Text, stored.Site, stored.Kind, stored.Subject);
         foreach (var witness in witnesses) actors[witness].Add(memory);
         return true;
     }
@@ -54,6 +59,19 @@ internal sealed class PersonalMemory
     }
 
     public MemoryImage Capture() => new(actors.Keys.Order(StringComparer.Ordinal).ToArray(), ordered.ToArray());
+
+    public IncidentReport MakeReport(ReportIntent intent)
+    {
+        ModuleCatalog.CheckId(intent.ActorId, "actorId");
+        ModuleCatalog.CheckId(intent.EventId, "eventId");
+        ModuleCatalog.CheckId(intent.ReportId, "reportId");
+        if (!events.TryGetValue(intent.EventId, out var observed) ||
+            Array.BinarySearch(observed.Witnesses, intent.ActorId, StringComparer.Ordinal) < 0)
+            throw new InvalidOperationException("No witnessed observation for this actor and event.");
+        if (observed.Site == null || observed.Kind == null)
+            throw new InvalidOperationException("The observation has no recorded site or incident kind.");
+        return new(intent.ReportId, intent.ActorId, observed.Site, observed.Kind, observed.Tick, observed.Subject, observed.EventId);
+    }
     public static PersonalMemory Restore(MemoryImage image)
     {
         var book = new PersonalMemory();

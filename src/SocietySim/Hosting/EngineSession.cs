@@ -76,7 +76,7 @@ public sealed class EngineSession : IDisposable
             ? memory ?? (image.Memory == null ? new PersonalMemory() : PersonalMemory.Restore(image.Memory)) : null;
         var nextEconomy = selected.Contains("economy")
             ? economy ?? (image.Economy == null ? new AccountLedger() : AccountLedger.Restore(image.Economy)) : null;
-        var nextCivic = selected.Contains("law") || selected.Any(CivicServices.IsService)
+        var nextCivic = selected.Contains("law") || selected.Contains("witnessReports") || selected.Any(CivicServices.IsService)
             ? civic ?? (image.Civic == null ? new CivicServices() : CivicServices.Restore(image.Civic)) : null;
         image = new(world, nextMemory == null ? memory?.Capture() ?? image.Memory : null,
             nextEconomy == null ? economy?.Capture() ?? image.Economy : null,
@@ -101,7 +101,20 @@ public sealed class EngineSession : IDisposable
     public bool Transfer(MoneyTransfer value) => Enabled(economy, "economy").Transfer(value);
     public AccountBalance Balance(string account) => Enabled(economy, "economy").Balance(account);
 
-    public bool Report(IncidentReport report) => Enabled(civic, "incident reporting").Report(report);
+    public bool Report(IncidentReport report)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        var desk = Enabled(civic, "incident reporting");
+        if (active.Contains("witnessReports")) throw new InvalidOperationException("witnessReports owns incidentReports. Use reportFromMemory.");
+        if (report.WitnessEventId != null) throw new ArgumentException("Only reportFromMemory can attest to a personal observation.");
+        return desk.Report(report);
+    }
+    public bool ReportFromMemory(ReportIntent intent)
+    {
+        ArgumentNullException.ThrowIfNull(intent);
+        var desk = Enabled(active.Contains("witnessReports") ? civic : null, "witnessReports");
+        return desk.Report(Enabled(memory, "memory").MakeReport(intent));
+    }
     public bool DefineRule(LocalRule rule) => Enabled(active.Contains("law") ? civic : null, "law").Define(rule);
     public ReportReview ReviewReport(string reportId) => Enabled(active.Contains("law") ? civic : null, "law").Review(reportId);
     public bool RegisterUnit(ServiceUnit unit) => Desk(unit?.Service).Register(unit!);

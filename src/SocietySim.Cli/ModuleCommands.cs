@@ -28,7 +28,7 @@ internal static class ModuleCommands
         Console.InputEncoding = new UTF8Encoding(false);
         Console.OutputEncoding = new UTF8Encoding(false);
         using var session = EngineSession.Connect(manifest, args.Length == 3 ? args[2] : null);
-        Write(new { ready = true, version = 1, manifest.World, plan.Enabled });
+        Write(new { ready = true, version = 1, manifest.World, plan.Enabled, plan.Providers });
         while (Console.ReadLine() is string line)
         {
             long? id = null;
@@ -49,6 +49,7 @@ internal static class ModuleCommands
                     "transfer" => new { applied = session.Transfer(Data<MoneyTransfer>(value)) },
                     "balance" => session.Balance(Data<Account>(value).AccountId),
                     "report" => new { applied = session.Report(Data<IncidentReport>(value)) },
+                    "reportFromMemory" => new { applied = session.ReportFromMemory(Data<ReportIntent>(value)) },
                     "defineRule" => new { applied = session.DefineRule(Data<LocalRule>(value)) },
                     "reviewReport" => session.ReviewReport(Data<ReportQuery>(value).ReportId),
                     "registerUnit" => new { applied = session.RegisterUnit(Data<ServiceUnit>(value)) },

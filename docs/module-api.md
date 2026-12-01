@@ -30,15 +30,18 @@ For development in the checkout, use `dotnet run --project src/SocietySim.Cli --
 
 The adapter chooses the stable world ID, declares what its game can actually supply, and selects the modules. `modules` lists prerequisites, ownership and operations. `check-config` checks them before creating a save and returns every missing provider, unknown module or conflicting owner. A declared provider is a promise by the adapter. Connection does not inspect the running game.
 
-| Module | Host supplies | Society Sim owns |
+| Module | Required inputs | Society Sim owns |
 | --- | --- | --- |
 | `memory` | Stable actor IDs and the witnesses to each observation | Personal recall by witness |
+| `witnessReports` | Enabled memory and host-supplied report intentions | Incident reports derived from each consenting reporter’s recorded observation |
 | `economy` | Account IDs, currencies and initial balances in minor units | Account balances and accepted transfers |
 | `law` | Reports and dated local rule definitions | Matching a reported kind to the applicable rules |
 | `police` | Reports, identifiable units, confirmed arrivals and outcomes | Police assignments, waiting calls and unit availability |
 | `fire` | The same four inputs, supplied by the game for fire response | Fire assignments, waiting calls and unit availability |
 
 A game can enable none, one, or several. Police and fire draw from a shared unit registry. A single unit ID cannot be booked into both services. Each service has its own FIFO waiting queue. Assignment uses the first available unit by ordinal ID. The host can simulate movement at any level of detail; an assigned unit stays en route until its arrival is confirmed.
+
+A valid setup returns a `providers` map. For `incidentReports`, choose the host (send `report`) or enable `witnessReports` (send `reportFromMemory`). Law, police and fire can consume either source. Declaring both owners fails preflight. The witness route copies the recorded data only when the host supplies that actor’s report intention. The store keeps the observation private until then.
 
 ## Call the API
 
@@ -68,7 +71,8 @@ Other hosts can launch `dotnet SocietySim.Cli.dll connect memory.json slot-a.sim
 | Operation | Fields in `data` | Effect |
 | --- | --- | --- |
 | `registerActor`, `recall` | `actorId`; optional `limit` for recall | Bind a character or return their latest received observations in receipt order, up to 256. |
-| `observe` | `eventId, tick, text, witnesses[]` | Record the host's account for explicitly registered witnesses only. An empty list gives nobody a memory. Use character-observable text. |
+| `observe` | `eventId, tick, text, witnesses[]` and optional `site, kind, subject` | Record only what the listed characters observed. An empty list gives nobody a memory. Send distinct events when witnesses perceived different facts. |
+| `reportFromMemory` | `reportId, actorId, eventId` | File a report from this actor’s observation. Requires a recorded site and kind. Carries over the event tick, subject if known, and witness event ID. |
 | `openAccount`, `balance` | Opening uses `account, currency, amount`. Balance uses `accountId`. | Establish the initial integer balance once, or read the current amount. |
 | `transfer` | `eventId, from, to, amount` | Transfer a positive amount within one currency, when funds exist. A failed debit leaves both balances intact. |
 | `report` | `reportId, source, site, kind, tick`; optional `subject` | File a report from a named source. A private memory alone never files one. Omit an unknown subject. |

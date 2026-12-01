@@ -10,18 +10,25 @@ internal static class ModularLoad
         var manifest = new HostManifest(1, "scale/actors", ["actorIds", "witnesses"], ["memory"]);
         var ids = Enumerable.Range(0, count).Select(i => $"actor-{i}").ToArray();
         var watch = Stopwatch.StartNew();
+        var gcBefore = GC.GetTotalPauseDuration();
+        long observationMs, saveMs, reopenMs;
         using (var session = EngineSession.Connect(manifest, path))
         {
             foreach (string actor in ids) session.RegisterActor(actor);
             for (int tick = 1; tick <= 4; tick++)
                 foreach (string actor in ids)
                     session.Observe(new($"{actor}/{tick}", tick, "I saw the lantern change.", [actor]));
+            observationMs = watch.ElapsedMilliseconds;
+            watch.Restart();
             session.Save();
+            saveMs = watch.ElapsedMilliseconds;
         }
-        var saveElapsed = watch.ElapsedMilliseconds;
+        // Report phases separately so an adapter can distinguish startup, save and hot queries.
         watch.Restart();
         using (var resumed = EngineSession.Connect(manifest, path))
         {
+            reopenMs = watch.ElapsedMilliseconds;
+            watch.Restart();
             foreach (string actor in ids)
             {
                 var entries = resumed.Recall(actor, 2);
@@ -30,6 +37,7 @@ internal static class ModularLoad
             }
         }
         Console.WriteLine($"PASS: {count} actors, {4 * count} observations, {new FileInfo(path).Length} checkpoint bytes, " +
-                          $"register/observe/save {saveElapsed} ms, reopen/query {watch.ElapsedMilliseconds} ms.");
+                          $"open/register/observe {observationMs} ms, save {saveMs} ms, reopen {reopenMs} ms, " +
+                          $"query all {watch.ElapsedMilliseconds} ms, process GC pauses {(GC.GetTotalPauseDuration() - gcBefore).TotalMilliseconds:F1} ms.");
     }
 }

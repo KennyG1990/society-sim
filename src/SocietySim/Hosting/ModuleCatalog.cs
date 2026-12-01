@@ -1,9 +1,9 @@
 namespace SocietySim.Hosting;
 
 public sealed record HostManifest(int Version, string World, string[] Provides, string[] Enable);
-public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, string[] Operations);
+public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, string[] Operations, string[]? RequiresModules = null);
 public sealed record SetupProblem(string Module, string Code, string Detail);
-public sealed record HostPlan(bool Ready, string[] Enabled, SetupProblem[] Problems);
+public sealed record HostPlan(bool Ready, string[] Enabled, SetupProblem[] Problems, IReadOnlyDictionary<string, string> Providers);
 
 /// <summary>The manifest describes what the host can supply and what Society Sim should own.</summary>
 public static class ModuleCatalog
@@ -11,6 +11,7 @@ public static class ModuleCatalog
     public static ModuleSpec[] Describe() =>
     [
         new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "recall"]),
+        new("witnessReports", ["reportIntents"], ["incidentReports"], ["reportFromMemory"], ["memory"]),
         new("economy", ["accountIds", "openingBalances"], ["accountBalances"], ["openAccount", "transfer", "balance"]),
         new("law", ["incidentReports", "ruleDefinitions"], ["ruleReview"], ["report", "defineRule", "reviewReport"]),
         ResponseModule("police"), ResponseModule("fire")
@@ -29,6 +30,12 @@ public static class ModuleCatalog
         var provides = Names(manifest.Provides, "provides");
         var enabled = Names(manifest.Enable, "enable");
         var catalog = Describe().ToDictionary(m => m.Id);
+        var owners = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var capability in provides) owners.Add(capability, "host");
+        foreach (var module in enabled.Where(catalog.ContainsKey).Select(id => catalog[id]))
+            foreach (var capability in module.Owns)
+                if (!owners.TryAdd(capability, module.Id))
+                    problems.Add(new(module.Id, "ownershipConflict", capability));
         foreach (var id in enabled)
         {
             if (!catalog.TryGetValue(id, out var module))
@@ -36,12 +43,13 @@ public static class ModuleCatalog
                 problems.Add(new(id, "unknownModule", id));
                 continue;
             }
-            foreach (var need in module.Requires.Where(p => !provides.Contains(p)))
+            foreach (var need in module.Requires.Where(p => !owners.ContainsKey(p)))
                 problems.Add(new(id, "missingProvider", need));
-            foreach (var owned in module.Owns.Where(provides.Contains))
-                problems.Add(new(id, "ownershipConflict", owned));
+            foreach (var dependency in module.RequiresModules ?? [])
+                if (!enabled.Contains(dependency)) problems.Add(new(id, "missingModule", dependency));
         }
-        return new(problems.Count == 0, problems.Count == 0 ? enabled.ToArray() : [], problems.ToArray());
+        return new(problems.Count == 0, problems.Count == 0 ? enabled.ToArray() : [], problems.ToArray(),
+            problems.Count == 0 ? owners : new SortedDictionary<string, string>(StringComparer.Ordinal));
 
         SortedSet<string> Names(string[]? values, string field)
         {

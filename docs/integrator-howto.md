@@ -1,0 +1,58 @@
+# Wire your first game to Society Sim
+
+Start with one question a player could ask. For example, “Did the dock clerk see the gate open?” You need two stable character IDs, a game event, and a way to tell who witnessed it. Add dispatch when you also want the clerk to be able to report it. This guide works with the extracted starter. The example requires the .NET 10 runtime; the optional sample adapter uses Python 3.
+
+## How the simulation runs
+
+The game adapter translates a confirmed game event into a command. The enabled module validates the command, applies it to that world and returns a receipt. Queries read that state. In a memory-only world, waiting ten seconds changes nothing. A clock tick on an observation comes from the host. In a dispatch world, a busy unit stays busy across scene unload and save/reload until the game confirms what happened. An LLM can put a character’s recalled evidence into words. The model has no authority to file a report, invent a witness or change an account through dialogue text.
+
+The full-town scenario also runs autonomous schedules, households and production. From source, use `GameWorld.AdvanceSlice` to advance it toward an absolute simulated minute, and resume that target until complete. Its `.town` checkpoint and scenario API are separate from `EngineSession` and its `.sim` slot. Choose the modular API below for a host that brings its own world.
+
+## From an empty game to a working adapter
+
+1. Extract the starter into a new directory. From there run `dotnet SocietySim.Cli.dll modules`. When using source instead, run `dotnet build src/SocietySim.Cli -c Release` from the repo root, then use `dotnet src/SocietySim.Cli/bin/Release/net10.0/SocietySim.Cli.dll` and prefix manifest paths with `examples/modules/`.
+2. Decide which system owns each fact. For a park ticket, the game can own admission and the engine can own money. For a dock, the game owns visibility and movement. The engine can own personal memory and assignments. Keep a durable map from host character and unit IDs to IDs in this save. An object pointer or a sprite slot can be reused.
+3. Copy the closest manifest. Set `world` to a stable save-branch ID. Put the selected features in `enable` and only the capabilities the adapter implements in `provides`. Run `dotnet SocietySim.Cli.dll check-config witness-dispatch.json`. Expect `ready: true` and `providers.incidentReports` equal to `witnessReports`. A missing provider or competing owner is a setup error.
+4. Run `dotnet SocietySim.Cli.dll connect witness-dispatch.json harbor.sim` in a scratch directory and wait for the ready line. In a game, launch the process once per world and communicate over its standard streams off the rendering thread. In a .NET host you can call the same operations in-process on one owner thread. The API reference includes both forms.
+5. Send the following lines in order. Use a fresh slot for this tutorial. May saw the gate open. Jo stood elsewhere. The game supplies May’s decision to file a report. The game has yet to confirm the unit arrived.
+
+```jsonl
+{"id":1,"op":"registerActor","data":{"actorId":"may"}}
+{"id":2,"op":"registerActor","data":{"actorId":"jo"}}
+{"id":3,"op":"observe","data":{"eventId":"gate-7","tick":12,"text":"I saw the east gate open.","witnesses":["may"],"site":"east-gate","kind":"gate-open"}}
+{"id":4,"op":"recall","data":{"actorId":"jo"}}
+{"id":5,"op":"reportFromMemory","data":{"reportId":"case-7","actorId":"may","eventId":"gate-7"}}
+{"id":6,"op":"registerUnit","data":{"service":"police","unitId":"unit-2"}}
+{"id":7,"op":"requestResponse","data":{"service":"police","reportId":"case-7"}}
+{"id":8,"op":"save"}
+```
+
+Every reply must have the matching `id` and `ok: true`. Reply 4 returns `[]`. Reply 5 returns `{"applied":true}`. Reply 7 returns state `enRoute` and unit `unit-2`. Reply 8 returns `{"saved":true}`. Close standard input, relaunch with the same manifest and slot, then send:
+
+```jsonl
+{"id":1,"op":"reviewReport","data":{"reportId":"case-7"}}
+{"id":2,"op":"dispatchStatus","data":{"service":"police","reportId":"case-7"}}
+{"id":3,"op":"reportFromMemory","data":{"reportId":"case-7","actorId":"may","eventId":"gate-7"}}
+```
+
+The report records May, tick 12, the east gate and source event `gate-7`. The subject is unknown. The same unit is still en route. Replaying the report returns `{"applied":false}`. To run a smaller example automatically, `python client.py` demonstrates memory-only save and restart.
+
+## Instructions for an integration agent
+
+- Start by reading the live `modules` response. Use `requires`, `requiresModules`, `owns` and `operations` to construct the manifest. Confirm the negotiated `providers` map before binding hooks. Capability and operation names are case-sensitive. Use the field names in the API reference.
+- Locate the host's real hooks for identities, observations, actions, outcome confirmation, and save/load. Record which are available and who owns each fact. If the host cannot supply a required fact, present the missing capability or disable the module. Use a scratch campaign during integration.
+- Send one JSON object per line and check the reply before acting. Persist a stable domain event ID across retries. A connection-local request ID only matches the reply. Handle `ok:false` explicitly. For a lost response, recover the paired checkpoint and replay the same domain event with the same inputs.
+- Attach one slot to one running world. Checkpoint before acknowledging durable outcomes. Keep a matching host save and simulation checkpoint for each save generation. During rollback, restore that pair. A standalone `save` only commits the simulation half.
+- Acceptance for a new adapter: reproduce the transcript, including the empty recall and identical assignment after reload. Then trigger the equivalent event inside the actual game, unload/reload the scene and save slot, and verify the same identities, witnesses and outcomes. Report packaged-protocol and in-game verification separately.
+
+## Pick the profile
+
+| Goal | Start with | The host must supply |
+| --- | --- | --- |
+| A character remembers the player | `memory.json` | Stable characters and observations with witnesses |
+| A park sells tickets | `economy.json` | Stable accounts, currency units, opening balances and a confirmed price |
+| A game already has a dispatch call feed | `civic.json` | Reports, rule definitions, units, confirmed arrival and outcome |
+| A witness can report from personal memory | `witness-dispatch.json` | Observations, report intentions, rule definitions and unit/arrival/outcome hooks |
+| A game needs the autonomous town | Use the full-town source example in the repository README | Host clock targets, save pairing and any scene mapping |
+
+[API fields and persistence reference](module-api.md)

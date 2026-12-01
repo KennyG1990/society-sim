@@ -1,6 +1,8 @@
 namespace SocietySim.Hosting;
 
-public sealed record IncidentReport(string ReportId, string Source, string Site, string Kind, long Tick, string? Subject = null);
+public sealed record IncidentReport(string ReportId, string Source, string Site, string Kind, long Tick,
+    string? Subject = null, string? WitnessEventId = null);
+public sealed record ReportIntent(string ReportId, string ActorId, string EventId);
 public sealed record LocalRule(string RuleId, string Kind, string Description, long FromTick, long? UntilTick = null);
 public sealed record ReportReview(IncidentReport Report, LocalRule[] ApplicableRules);
 public sealed record ResponseRequest(string Service, string ReportId);
