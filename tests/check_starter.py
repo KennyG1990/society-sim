@@ -1,0 +1,35 @@
+"""Verify the copied starter in a directory without source or build products."""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+
+def check(dotnet, archive):
+    with TemporaryDirectory() as folder:
+        with ZipFile(archive) as bundle:
+            bundle.extractall(folder)
+        def run(*args):
+            return subprocess.run(args, cwd=folder, capture_output=True, text=True, encoding="utf-8", check=True).stdout
+
+        catalog = json.loads(run(dotnet, "SocietySim.Cli.dll", "modules"))
+        if {m["id"] for m in catalog["modules"]} != {"memory", "economy", "law", "police", "fire"}:
+            raise ValueError("Incomplete starter catalog")
+        for profile in ("memory", "economy", "civic"):
+            if not json.loads(run(dotnet, "SocietySim.Cli.dll", "check-config", profile + ".json"))["ready"]:
+                raise ValueError("Packaged manifest did not validate")
+        import sys
+        output = run(sys.executable, "-B", "client.py", "--dotnet", dotnet)
+        if "I saw the lanterns light up." not in output or "Jo: []" not in output:
+            raise ValueError("Packaged client failed the witness/reload example")
+    print("PASS: extracted ZIP runs outside the checkout; catalog, three manifests and the example game client.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("--dotnet", default="dotnet")
+    args = parser.parse_args()
+    check(args.dotnet, args.archive)

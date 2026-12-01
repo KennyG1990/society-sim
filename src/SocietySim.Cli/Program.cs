@@ -12,6 +12,9 @@ public static partial class TownCommands
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private const string Help = """
         Society Sim — one headless simulation process, one simulated minute per tick.
+        modules       List independent game-host modules and their requirements.
+        check-config MANIFEST       Check a game's module selection and authority.
+        connect MANIFEST [CHECKPOINT]       Open the modular JSON-lines API.
         run      Advance, inspect the town summary, and optionally write a checkpoint.
         world    Play the unified headless town: households, waterworks, freight, paid food work and housing.
                  --population 384 --seed 41 --until 43200 [--save FILE] or --load FILE --at MINUTE --action ...
@@ -140,6 +143,7 @@ public static partial class TownCommands
         }
         try
         {
+            if (args[0] is "modules" or "check-config" or "connect") return ModuleCommands.Run(args);
             var options = Parse(args);
             var result = Execute(args[0], options);
             if (result is string page)

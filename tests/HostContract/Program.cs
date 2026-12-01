@@ -1,4 +1,5 @@
 using SocietySim;
+using SocietySim.Hosting;
 
 static void Require(bool ok, string message)
 {
@@ -34,10 +35,21 @@ try
     replay.Save(checkpoint);
     Require(expected.SequenceEqual(File.ReadAllBytes(checkpoint)), "Host frame budget changed the save.");
     Require(GameWorld.Open(checkpoint).LatestFrame.Tick == 720, "Could not reopen a completed save.");
+    // Read a real city receipt through the old host API. The receiving game
+    // supplies only a witness and an identity; it creates no second town.
+    var receipt = world.Ask(1).Evidence.Last();
+    string nativeId = receipt.ResidentId.ToString();
+    using var memory = EngineSession.Connect(new(1, "receipt-fixture", ["actorIds", "witnesses"], ["memory"]));
+    memory.RegisterActor(nativeId);
+    memory.RegisterActor("absent");
+    memory.Observe(new(receipt.Id.ToString(), receipt.Tick, receipt.Summary, [nativeId]));
+    Require(memory.Recall(nativeId).Single().Text == receipt.Summary && memory.Recall("absent").Length == 0,
+        "The observed town receipt did not survive the game-to-module boundary.");
     expected[^1] ^= 1;
     File.WriteAllBytes(checkpoint, expected);
     Reject<InvalidDataException>(() => GameWorld.Open(checkpoint));
-    Console.WriteLine("PASS: partial tick isolation, save protection, resident identity, deterministic slices, reload and corruption rejection.");
+    ModularLoad.Check(directory.FullName);
+    Console.WriteLine("PASS: partial tick isolation, save protection, resident identity, deterministic slices, reload, corruption rejection and town-to-memory handover.");
 }
 finally
 {

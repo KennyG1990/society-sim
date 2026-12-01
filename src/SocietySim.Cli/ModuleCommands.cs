@@ -1,0 +1,84 @@
+using System.Text.Json;
+using System.Text;
+using SocietySim.Hosting;
+
+namespace SocietySim.Cli;
+
+internal static class ModuleCommands
+{
+    private static readonly JsonSerializerOptions Json = EngineSession.Json;
+
+    public static int Run(string[] args)
+    {
+        if (args is ["modules"])
+        {
+            Write(new { version = 1, modules = ModuleCatalog.Describe() });
+            return 0;
+        }
+        if (args is not (["check-config", _] or ["connect", _] or ["connect", _, _]))
+            throw new ArgumentException("Usage: modules | check-config MANIFEST | connect MANIFEST [CHECKPOINT]");
+        var manifest = JsonSerializer.Deserialize<HostManifest>(File.ReadAllText(args[1]), Json)
+            ?? throw new ArgumentException("Missing host manifest.");
+        var plan = ModuleCatalog.Check(manifest);
+        if (args[0] == "check-config" || !plan.Ready)
+        {
+            Write(plan);
+            return plan.Ready ? 0 : 2;
+        }
+        Console.InputEncoding = new UTF8Encoding(false);
+        Console.OutputEncoding = new UTF8Encoding(false);
+        using var session = EngineSession.Connect(manifest, args.Length == 3 ? args[2] : null);
+        Write(new { ready = true, version = 1, manifest.World, plan.Enabled });
+        while (Console.ReadLine() is string line)
+        {
+            long? id = null;
+            try
+            {
+                using var parsed = JsonDocument.Parse(line);
+                var root = parsed.RootElement;
+                id = root.GetProperty("id").GetInt64();
+                if (id < 1) throw new ArgumentException("Use a positive request id.");
+                string op = root.GetProperty("op").GetString() ?? throw new ArgumentException("Missing op.");
+                JsonElement value = root.TryGetProperty("data", out var payload) ? payload : default;
+                object result = op switch
+                {
+                    "registerActor" => new { applied = session.RegisterActor(Data<Actor>(value).ActorId) },
+                    "observe" => new { applied = session.Observe(Data<Observation>(value)) },
+                    "recall" => Recall(session, Data<Query>(value)),
+                    "openAccount" => new { applied = session.OpenAccount(Data<OpeningBalance>(value)) },
+                    "transfer" => new { applied = session.Transfer(Data<MoneyTransfer>(value)) },
+                    "balance" => session.Balance(Data<Account>(value).AccountId),
+                    "report" => new { applied = session.Report(Data<IncidentReport>(value)) },
+                    "defineRule" => new { applied = session.DefineRule(Data<LocalRule>(value)) },
+                    "reviewReport" => session.ReviewReport(Data<ReportQuery>(value).ReportId),
+                    "registerUnit" => new { applied = session.RegisterUnit(Data<ServiceUnit>(value)) },
+                    "requestResponse" => session.RequestResponse(Data<ResponseRequest>(value)),
+                    "dispatchStatus" => session.DispatchStatus(Data<ResponseRequest>(value)),
+                    "arrive" => new { applied = session.Arrive(Data<Arrival>(value)) },
+                    "resolve" => new { applied = session.Resolve(Data<Resolution>(value)) },
+                    "configure" => session.Configure(Data<HostManifest>(value)),
+                    "save" => Save(session),
+                    _ => throw new ArgumentException($"Unknown operation '{op}'.")
+                };
+                Write(new { id, ok = true, result });
+            }
+            catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException or KeyNotFoundException
+                                      or IOException or InvalidDataException or UnauthorizedAccessException or OverflowException or FormatException)
+            {
+                Write(new { id, ok = false, error = e.Message });
+            }
+        }
+        return 0;
+    }
+
+    private static T Data<T>(JsonElement value) where T : class =>
+        value.ValueKind == JsonValueKind.Object ? value.Deserialize<T>(Json) ?? throw new JsonException("Missing data.")
+                                               : throw new JsonException("Expected an object in data.");
+    private sealed record Actor(string ActorId);
+    private sealed record Query(string ActorId, int Limit = 16);
+    private sealed record Account(string AccountId);
+    private sealed record ReportQuery(string ReportId);
+    private static Recollection[] Recall(EngineSession session, Query query) => session.Recall(query.ActorId, query.Limit);
+    private static object Save(EngineSession session) { session.Save(); return new { saved = true }; }
+    private static void Write(object value) => Console.WriteLine(JsonSerializer.Serialize(value, Json));
+}

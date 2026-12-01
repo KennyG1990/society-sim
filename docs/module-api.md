@@ -1,0 +1,91 @@
+# Use Society Sim in your game
+
+Pick the behavior your game wants. A game that enables memory supplies character IDs and identifies witnesses. A park that only sells tickets can work entirely with account IDs and integer balances. Neither creates a map, a population, food, physics or a clock that advances itself.
+
+## Five-minute start
+
+From an **extracted starter ZIP**, install the .NET 10 runtime and run in the extracted directory:
+
+```sh
+dotnet SocietySim.Cli.dll modules
+dotnet SocietySim.Cli.dll check-config memory.json
+python client.py
+```
+
+Python 3 is only used for the sample game adapter. May sees the lanterns light up. After the sample restarts the simulation, May recalls the event and Jo returns an empty list. The client uses a temporary save.
+
+To build the ZIP from a **source checkout**, use the .NET 10 SDK:
+
+```sh
+python tools/build_starter.py society-sim-starter.zip
+```
+
+For development in the checkout, use `dotnet run --project src/SocietySim.Cli --` in place of `dotnet SocietySim.Cli.dll`. Example manifests live in `examples/modules/`.
+
+## Select the modules
+
+```json
+{"version":1,"world":"my-game/campaign-42/branch-a","provides":["actorIds","witnesses"],"enable":["memory"]}
+```
+
+The adapter chooses the stable world ID, declares what its game can actually supply, and selects the modules. `modules` lists prerequisites, ownership and operations. `check-config` checks them before creating a save and returns every missing provider, unknown module or conflicting owner. A declared provider is a promise by the adapter. Connection does not inspect the running game.
+
+| Module | Host supplies | Society Sim owns |
+| --- | --- | --- |
+| `memory` | Stable actor IDs and the witnesses to each observation | Personal recall by witness |
+| `economy` | Account IDs, currencies and initial balances in minor units | Account balances and accepted transfers |
+| `law` | Reports and dated local rule definitions | Matching a reported kind to the applicable rules |
+| `police` | Reports, identifiable units, confirmed arrivals and outcomes | Police assignments, waiting calls and unit availability |
+| `fire` | The same four inputs, supplied by the game for fire response | Fire assignments, waiting calls and unit availability |
+
+A game can enable none, one, or several. Police and fire draw from a shared unit registry. A single unit ID cannot be booked into both services. Each service has its own FIFO waiting queue. Assignment uses the first available unit by ordinal ID. The host can simulate movement at any level of detail; an assigned unit stays en route until its arrival is confirmed.
+
+## Call the API
+
+A .NET 10 game can reference `src/SocietySim/SocietySim.csproj` directly:
+
+```csharp
+using SocietySim.Hosting;
+
+using var game = EngineSession.Connect(
+    new HostManifest(1, "my-game/slot-a", ["actorIds", "witnesses"], ["memory"]),
+    "slot-a.sim");
+game.RegisterActor("may");
+game.Observe(new Observation("gate-opened-7", 12, "I saw the gate open.", ["may"]));
+var memories = game.Recall("may");
+game.Save();
+```
+
+Other hosts can launch `dotnet SocietySim.Cli.dll connect memory.json slot-a.sim` once and use UTF-8 JSON lines. The process first emits a readiness object. Then each request receives one reply with its connection-local `id`, `ok`, and a `result` or `error`. Closing standard input ends the process. A game loop should exchange these messages asynchronously. The following lines can also be entered by hand:
+
+```jsonl
+{"id":1,"op":"registerActor","data":{"actorId":"may"}}
+{"id":2,"op":"observe","data":{"eventId":"gate-opened-7","tick":12,"text":"I saw the gate open.","witnesses":["may"]}}
+{"id":3,"op":"recall","data":{"actorId":"may","limit":8}}
+{"id":4,"op":"save"}
+```
+
+| Operation | Fields in `data` | Effect |
+| --- | --- | --- |
+| `registerActor`, `recall` | `actorId`; optional `limit` for recall | Bind a character or return their latest received observations in receipt order, up to 256. |
+| `observe` | `eventId, tick, text, witnesses[]` | Record the host's account for explicitly registered witnesses only. An empty list gives nobody a memory. Use character-observable text. |
+| `openAccount`, `balance` | Opening uses `account, currency, amount`. Balance uses `accountId`. | Establish the initial integer balance once, or read the current amount. |
+| `transfer` | `eventId, from, to, amount` | Transfer a positive amount within one currency, when funds exist. A failed debit leaves both balances intact. |
+| `report` | `reportId, source, site, kind, tick`; optional `subject` | File a report from a named source. A private memory alone never files one. Omit an unknown subject. |
+| `defineRule`, `reviewReport` | Rule uses `ruleId, kind, description, fromTick`; optional exclusive `untilTick`. Review uses `reportId`. | Return the recorded report and currently registered rules whose kind and effective dates match it. A match alone issues no conviction or penalty. |
+| `registerUnit` | `service, unitId` | Supply one available unit to `police` or `fire`. |
+| `requestResponse`, `dispatchStatus` | `service, reportId` | Request service on an actual report or look up the existing call. |
+| `arrive`, `resolve` | Both use `service, reportId, unitId`. Arrival requires `site`; resolution requires `outcome`. | Confirm arrival at the reported site and then the host-observed outcome. Resolution releases the unit for the next waiting call. |
+| `configure`, `save` | Configure accepts a complete manifest for the same world. Save takes no data. | Apply a validated module selection, or durably checkpoint current world data. |
+
+Requests that change memory or money use durable event IDs. Repeating a successful event with the same content has no second effect. Reusing its ID for different content fails. Dispatch receipts use the service, report and unit. Use the same domain IDs on retry. Request IDs alone provide only reply correlation. Persist before acknowledging an outcome outside the simulation when the game needs crash recovery.
+
+## Save, disable and resume
+
+Pass a dedicated checkpoint path for persistence. A single owner thread drives an in-process session. The sidecar serializes requests and takes an exclusive lease on the slot. Save writes a checksummed temporary file, flushes it, and replaces the slot. An empty `enable` list disables all operations except configuration and saving. Disabling a module preserves earlier data and commitments. Re-enable it in the same world to resume. Supply the intended manifest on each reconnect. The host pairs its own save, world/branch ID and matching simulation checkpoint for rewinds or save-as.
+
+The current checkpoint has a 128 MiB payload limit and replays saved receipts into memory when the owning module opens. It is a local, single-writer API. Production-scale retention, incremental saves, network authentication and multiplayer authority are separate engineering gates.
+
+## Which game owns the outcome?
+
+For a GTA-style game, the host can own people, vehicles and movement while Society Sim owns memory and dispatch. Reporting an incident, confirming arrival and recording a witnessed event are separate calls. For a park game, the host chooses what ticket was sold. Society Sim can own the money transfer. For a SimCity-style game, the existing full-town runtime additionally simulates autonomous households, jobs, production and transport. It currently runs through `world` and `GameWorld`. Its native systems are being factored into selectable modules progressively. Use one owner per balance, unit or inventory.

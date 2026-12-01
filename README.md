@@ -1,10 +1,18 @@
 # Society Sim
 
-Society Sim is a deterministic .NET 10 simulation for games with persistent residents. The library owns the clock, resident identities, economic decisions and checkpoint. A game owns rendering, controls and its mapping from simulation IDs to characters and places. Brickward City is the first consumer.
+Society Sim is a modular .NET 10 simulation engine for games. A host selects memory, economy, law, police or fire and declares the facts it supplies. A memory-only game can register two characters and record an observation without creating a town. The existing full-town scenario is available separately.
+
+**[Choose modules and connect a game](docs/module-api.md)** · [Engine roadmap and readiness gates](docs/engine-roadmap.md)
+
+```sh
+dotnet build src/SocietySim.Cli -c Release
+dotnet run --project src/SocietySim.Cli -c Release --no-build -- check-config examples/modules/memory.json
+python examples/modules/client.py
+```
 
 **[Connect Society Sim to your game](docs/connect-your-game.md)** includes a working Python-to-.NET example and wiring guides for GTA V single-player, a Pokémon Emerald ROM in mGBA, and an X4 extension.
 
-## Try it
+## Try the full-town host
 
 Use the .NET 10 SDK. From a fresh checkout, run:
 
@@ -25,6 +33,8 @@ dotnet run --project src/SocietySim.Cli -c Release -- why --load continued.town 
 
 ## Embed in a game
 
+Use `SocietySim.Hosting.EngineSession.Connect` for a selectable set of modules. The [API guide](docs/module-api.md) includes the in-process and cross-language contracts. The full-town integration follows below.
+
 Pin a revision of this repository and add a project reference to `src/SocietySim/SocietySim.csproj`. Use the `SocietySim.GameWorld` entry point. One owner thread calls `AdvanceSlice` toward an absolute simulated minute. Resume the same target until complete. During advancement the renderer can read `LatestFrame`, which contains only the last published positions and stable resident IDs. Query memories, inspect care requests, submit a care decision or save on the owner thread between completed slices. Game actions still pass through the simulation's authority checks. Track at most 64 residents in a frame.
 
 Use one simulation checkpoint per game save slot. A host that persists its own scene state must associate both with the same checkpoint before offering a resume. This first extraction includes a town setting with authored jobs, terrain, institutions and materials. A different setting still needs its own mapping and any new game-specific mechanics. The lower-level types retain their existing .NET namespace and checkpoint headers for compatibility.
@@ -38,6 +48,8 @@ dotnet run --project tests/HostContract -c Release
 dotnet build src/SocietySim.Cli -c Release
 dotnet build examples/HeadlessHost -c Release
 python tests/check_district_handover.py
+python tests/check_modules.py
+python tests/check_services.py
 ```
 
 The library has no game-engine or model-service dependency. The CLI uses the same runtime. [Brickward's unified city record](https://github.com/KennyG1990/brickward-city/issues/21) owns its game integration and scenario regressions. This private repository was extracted from [the pre-split source](https://github.com/KennyG1990/brickward-city/tree/bcd732d28bcc98b45d40bf5a45358388ef697f81/backend/town). Public distribution and license selection are pending.

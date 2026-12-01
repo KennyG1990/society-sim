@@ -1,0 +1,161 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace SocietySim.Hosting;
+
+/// <summary>One host thread owns a session. A checkpoint slot admits one writer.</summary>
+public sealed class EngineSession : IDisposable
+{
+    private static readonly byte[] Header = "SocietySim.Host/1\n"u8.ToArray();
+    private const int MaxCheckpointBytes = 128 * 1024 * 1024;
+    internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        RespectRequiredConstructorParameters = true,
+        RespectNullableAnnotations = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+    private sealed record Image(string World, MemoryImage? Memory = null, LedgerImage? Economy = null, CivicChange[]? Civic = null);
+    private readonly string world;
+    private readonly string? slot;
+    private FileStream? lease;
+    private Image image;
+    private PersonalMemory? memory;
+    private AccountLedger? economy;
+    private CivicServices? civic;
+    private HashSet<string> active = new(StringComparer.Ordinal);
+    private bool disposed;
+
+    public static EngineSession Connect(HostManifest manifest, string? checkpoint = null) => new(manifest, checkpoint);
+
+    private EngineSession(HostManifest manifest, string? checkpoint)
+    {
+        var plan = RequirePlan(manifest);
+        world = manifest.World;
+        image = new(world);
+        try
+        {
+            if (checkpoint != null)
+            {
+                slot = Path.GetFullPath(checkpoint);
+                lease = new FileStream(slot + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                if (File.Exists(slot)) image = Read(slot);
+                if (image.World != world) throw new InvalidDataException("Checkpoint belongs to a different world or save branch.");
+            }
+            Apply(plan);
+        }
+        catch
+        {
+            lease?.Dispose();
+            throw;
+        }
+    }
+
+    private static HostPlan RequirePlan(HostManifest manifest)
+    {
+        var plan = ModuleCatalog.Check(manifest);
+        if (!plan.Ready) throw new ArgumentException(string.Join("; ", plan.Problems.Select(p => $"{p.Module} {p.Code}: {p.Detail}")));
+        return plan;
+    }
+
+    public HostPlan Configure(HostManifest manifest)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        var plan = RequirePlan(manifest);
+        if (manifest.World != world) throw new ArgumentException("Reconfiguration must use the same world.");
+        Apply(plan);
+        return plan;
+    }
+
+    private void Apply(HostPlan plan)
+    {
+        // Prepare the complete change before switching either module.
+        var selected = plan.Enabled.ToHashSet(StringComparer.Ordinal);
+        var nextMemory = selected.Contains("memory")
+            ? memory ?? (image.Memory == null ? new PersonalMemory() : PersonalMemory.Restore(image.Memory)) : null;
+        var nextEconomy = selected.Contains("economy")
+            ? economy ?? (image.Economy == null ? new AccountLedger() : AccountLedger.Restore(image.Economy)) : null;
+        var nextCivic = selected.Contains("law") || selected.Any(CivicServices.IsService)
+            ? civic ?? (image.Civic == null ? new CivicServices() : CivicServices.Restore(image.Civic)) : null;
+        image = new(world, nextMemory == null ? memory?.Capture() ?? image.Memory : null,
+            nextEconomy == null ? economy?.Capture() ?? image.Economy : null,
+            nextCivic == null ? civic?.Capture() ?? image.Civic : null);
+        active = selected;
+        memory = nextMemory;
+        economy = nextEconomy;
+        civic = nextCivic;
+    }
+
+    private Image Capture() => new(world, memory?.Capture() ?? image.Memory, economy?.Capture() ?? image.Economy, civic?.Capture() ?? image.Civic);
+    private T Enabled<T>(T? module, string id) where T : class
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        return module ?? throw new InvalidOperationException($"Module '{id}' is disabled.");
+    }
+
+    public bool RegisterActor(string actor) => Enabled(memory, "memory").Register(actor);
+    public bool Observe(Observation value) => Enabled(memory, "memory").Observe(value);
+    public Recollection[] Recall(string actor, int limit = 16) => Enabled(memory, "memory").Recall(actor, limit);
+    public bool OpenAccount(OpeningBalance value) => Enabled(economy, "economy").Open(value);
+    public bool Transfer(MoneyTransfer value) => Enabled(economy, "economy").Transfer(value);
+    public AccountBalance Balance(string account) => Enabled(economy, "economy").Balance(account);
+
+    public bool Report(IncidentReport report) => Enabled(civic, "incident reporting").Report(report);
+    public bool DefineRule(LocalRule rule) => Enabled(active.Contains("law") ? civic : null, "law").Define(rule);
+    public ReportReview ReviewReport(string reportId) => Enabled(active.Contains("law") ? civic : null, "law").Review(reportId);
+    public bool RegisterUnit(ServiceUnit unit) => Desk(unit?.Service).Register(unit!);
+    public DispatchStatus RequestResponse(ResponseRequest request) => Desk(request?.Service).Request(request!);
+    public DispatchStatus DispatchStatus(ResponseRequest request) => Desk(request?.Service).Status(request!);
+    public bool Arrive(Arrival receipt) => Desk(receipt?.Service).Arrive(receipt!);
+    public bool Resolve(Resolution receipt) => Desk(receipt?.Service).Resolve(receipt!);
+
+    private CivicServices Desk(string? service)
+    {
+        if (!CivicServices.IsService(service)) throw new ArgumentException("Select a supported response service.");
+        return Enabled(active.Contains(service!) ? civic : null, service!);
+    }
+
+    public void Save()
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (slot == null) throw new InvalidOperationException("Connect with a checkpoint path to save.");
+        var data = JsonSerializer.SerializeToUtf8Bytes(Capture(), Json);
+        if (data.Length > MaxCheckpointBytes) throw new InvalidDataException("Checkpoint exceeds 128 MiB.");
+        string temp = slot + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                output.Write(Header);
+                output.Write(SHA256.HashData(data));
+                output.Write(data);
+                output.Flush(flushToDisk: true);
+            }
+            File.Move(temp, slot, overwrite: true);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
+
+    private static Image Read(string path)
+    {
+        using var input = File.OpenRead(path);
+        int prefix = Header.Length + SHA256.HashSizeInBytes;
+        if (input.Length <= prefix || input.Length - prefix > MaxCheckpointBytes) throw new InvalidDataException("Invalid checkpoint length.");
+        byte[] header = new byte[Header.Length], expected = new byte[SHA256.HashSizeInBytes];
+        input.ReadExactly(header);
+        if (!header.AsSpan().SequenceEqual(Header)) throw new InvalidDataException("Unknown host checkpoint format.");
+        input.ReadExactly(expected);
+        byte[] data = new byte[checked((int)input.Length - prefix)];
+        input.ReadExactly(data);
+        if (!CryptographicOperations.FixedTimeEquals(expected, SHA256.HashData(data))) throw new InvalidDataException("Checkpoint checksum mismatch.");
+        return JsonSerializer.Deserialize<Image>(data, Json) ?? throw new InvalidDataException("Missing checkpoint state.");
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        lease?.Dispose();
+        lease = null;
+    }
+}

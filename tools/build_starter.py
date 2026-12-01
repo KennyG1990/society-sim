@@ -1,0 +1,43 @@
+"""Build a portable, framework-dependent starter ZIP with no remote publication."""
+import argparse
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def build(dotnet, target):
+    target = target.resolve()
+    if target.exists():
+        raise FileExistsError(f"Choose a fresh output path: {target}")
+    with TemporaryDirectory() as temporary:
+        output = Path(temporary) / "publish"
+        subprocess.run([dotnet, "publish", str(ROOT / "src/SocietySim.Cli"), "-c", "Release", "--self-contained", "false",
+                        "-p:UseAppHost=false", "-p:NuGetAudit=false", "--disable-build-servers", "-m:1", "-o", output], check=True)
+        required = {"SocietySim.Cli.dll", "SocietySim.dll", "SocietySim.Cli.deps.json", "SocietySim.Cli.runtimeconfig.json"}
+        if not required.issubset(p.name for p in output.iterdir()):
+            raise RuntimeError("Incomplete publish output")
+        try:
+            with ZipFile(target, "x", compression=ZIP_DEFLATED) as bundle:
+                for file in sorted(output.rglob("*")):
+                    if file.is_file() and file.suffix != ".pdb":
+                        bundle.write(file, file.relative_to(output))
+                for name in ("memory.json", "economy.json", "civic.json", "client.py"):
+                    bundle.write(ROOT / "examples/modules" / name, name)
+                bundle.write(ROOT / "docs/module-api.md", "README.md")
+        except FileExistsError:
+            raise
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
+    print(target)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--dotnet", default="dotnet")
+    args = parser.parse_args()
+    build(args.dotnet, args.output)

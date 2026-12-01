@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "world": "harbor-town/slot-a",
+  "provides": ["actorIds", "witnesses", "incidentReports", "ruleDefinitions", "unitIds", "arrivalReceipts", "outcomeReceipts"],
+  "enable": ["memory", "law", "police", "fire"]
+}

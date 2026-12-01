@@ -1,0 +1,61 @@
+namespace SocietySim.Hosting;
+
+public sealed record HostManifest(int Version, string World, string[] Provides, string[] Enable);
+public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, string[] Operations);
+public sealed record SetupProblem(string Module, string Code, string Detail);
+public sealed record HostPlan(bool Ready, string[] Enabled, SetupProblem[] Problems);
+
+/// <summary>The manifest describes what the host can supply and what Society Sim should own.</summary>
+public static class ModuleCatalog
+{
+    public static ModuleSpec[] Describe() =>
+    [
+        new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "recall"]),
+        new("economy", ["accountIds", "openingBalances"], ["accountBalances"], ["openAccount", "transfer", "balance"]),
+        new("law", ["incidentReports", "ruleDefinitions"], ["ruleReview"], ["report", "defineRule", "reviewReport"]),
+        ResponseModule("police"), ResponseModule("fire")
+    ];
+
+    private static ModuleSpec ResponseModule(string service) => new(service,
+        ["incidentReports", "unitIds", "arrivalReceipts", "outcomeReceipts"], [service + "Dispatch"],
+        ["report", "registerUnit", "requestResponse", "dispatchStatus", "arrive", "resolve"]);
+
+    public static HostPlan Check(HostManifest manifest)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        List<SetupProblem> problems = [];
+        if (manifest.Version != 1) problems.Add(new("", "unsupportedVersion", "Use manifest version 1."));
+        if (!ValidId(manifest.World)) problems.Add(new("", "invalidWorld", "Supply a stable world or save-branch ID."));
+        var provides = Names(manifest.Provides, "provides");
+        var enabled = Names(manifest.Enable, "enable");
+        var catalog = Describe().ToDictionary(m => m.Id);
+        foreach (var id in enabled)
+        {
+            if (!catalog.TryGetValue(id, out var module))
+            {
+                problems.Add(new(id, "unknownModule", id));
+                continue;
+            }
+            foreach (var need in module.Requires.Where(p => !provides.Contains(p)))
+                problems.Add(new(id, "missingProvider", need));
+            foreach (var owned in module.Owns.Where(provides.Contains))
+                problems.Add(new(id, "ownershipConflict", owned));
+        }
+        return new(problems.Count == 0, problems.Count == 0 ? enabled.ToArray() : [], problems.ToArray());
+
+        SortedSet<string> Names(string[]? values, string field)
+        {
+            SortedSet<string> names = new(StringComparer.Ordinal);
+            if (values == null) problems.Add(new("", "missingField", field));
+            else foreach (var value in values)
+                if (!ValidId(value) || !names.Add(value)) problems.Add(new("", "invalidName", field));
+            return names;
+        }
+    }
+
+    internal static bool ValidId(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 256;
+    internal static void CheckId(string? value, string name)
+    {
+        if (!ValidId(value)) throw new ArgumentException("Supply a nonblank ID of up to 256 characters.", name);
+    }
+}

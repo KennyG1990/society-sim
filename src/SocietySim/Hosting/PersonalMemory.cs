@@ -1,0 +1,64 @@
+namespace SocietySim.Hosting;
+
+public sealed record Observation(string EventId, long Tick, string Text, string[] Witnesses);
+public sealed record Recollection(string EventId, long Tick, string Text);
+internal sealed record MemoryImage(string[] Actors, Observation[] Events);
+
+internal sealed class PersonalMemory
+{
+    private readonly Dictionary<string, List<Recollection>> actors = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Observation> events = new(StringComparer.Ordinal);
+    private readonly List<Observation> ordered = [];
+
+    public bool Register(string actor)
+    {
+        ModuleCatalog.CheckId(actor, nameof(actor));
+        return actors.TryAdd(actor, []);
+    }
+
+    public bool Observe(Observation observation)
+    {
+        ArgumentNullException.ThrowIfNull(observation);
+        ModuleCatalog.CheckId(observation.EventId, nameof(observation.EventId));
+        if (observation.Tick < 0 || string.IsNullOrWhiteSpace(observation.Text) || observation.Text.Length > 4096 ||
+            observation.Witnesses == null)
+            throw new ArgumentException("Supply a nonnegative host tick, a short account and an explicit witness list.");
+        var witnesses = observation.Witnesses.ToArray();
+        Array.Sort(witnesses, StringComparer.Ordinal);
+        for (int i = 0; i < witnesses.Length; i++)
+        {
+            if (!ModuleCatalog.ValidId(witnesses[i]) || !actors.ContainsKey(witnesses[i]))
+                throw new ArgumentException("Register every witness before reporting the event.");
+            if (i > 0 && witnesses[i] == witnesses[i - 1]) throw new ArgumentException("Duplicate witness.");
+        }
+        if (events.TryGetValue(observation.EventId, out var prior))
+        {
+            if (prior.Tick != observation.Tick || prior.Text != observation.Text || !prior.Witnesses.SequenceEqual(witnesses))
+                throw new InvalidOperationException("Event ID already identifies a different observation.");
+            return false;
+        }
+        var stored = observation with { Witnesses = witnesses };
+        events.Add(stored.EventId, stored);
+        ordered.Add(stored);
+        var memory = new Recollection(stored.EventId, stored.Tick, stored.Text);
+        foreach (var witness in witnesses) actors[witness].Add(memory);
+        return true;
+    }
+
+    public Recollection[] Recall(string actor, int limit)
+    {
+        ModuleCatalog.CheckId(actor, nameof(actor));
+        if (limit is < 1 or > 256) throw new ArgumentOutOfRangeException(nameof(limit));
+        if (!actors.TryGetValue(actor, out var entries)) throw new ArgumentException("Unknown actor.");
+        return entries.GetRange(Math.Max(0, entries.Count - limit), Math.Min(limit, entries.Count)).ToArray();
+    }
+
+    public MemoryImage Capture() => new(actors.Keys.Order(StringComparer.Ordinal).ToArray(), ordered.ToArray());
+    public static PersonalMemory Restore(MemoryImage image)
+    {
+        var book = new PersonalMemory();
+        foreach (var actor in image.Actors) if (!book.Register(actor)) throw new InvalidDataException("Duplicate actor in checkpoint.");
+        foreach (var entry in image.Events) if (!book.Observe(entry)) throw new InvalidDataException("Duplicate observation in checkpoint.");
+        return book;
+    }
+}
