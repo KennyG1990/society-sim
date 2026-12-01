@@ -2,6 +2,8 @@
 
 Society Sim is a deterministic .NET 10 simulation for games with persistent residents. The library owns the clock, resident identities, economic decisions and checkpoint. A game owns rendering, controls and its mapping from simulation IDs to characters and places. Brickward City is the first consumer.
 
+**[Connect Society Sim to your game](docs/connect-your-game.md)** includes a working Python-to-.NET example and wiring guides for GTA V single-player, a Pokémon Emerald ROM in mGBA, and an X4 extension.
+
 ## Try it
 
 Use the .NET 10 SDK. From a fresh checkout, run:
