@@ -35,9 +35,9 @@ For the first integration gate, ask “What did I show you?” after many unrela
 
 ## Original reading list
 
-- [RAG and RoleRAG deep research](https://app.notion.com/p/4054618ed15b8165b0e3f33d02d1e45a)
-- [RAG types for role-playing games](https://app.notion.com/p/4064618ed15b810b8b5ec115b7532521)
-- [SPEC-912 unified semantic retrieval and knowledge boundaries](https://app.notion.com/p/4074618ed15b81fb8136da1e3da278a7)
-- [Canonical prompt compiler](https://app.notion.com/p/3b14618ed15b81dda904e3ed0b18313e)
+- [RAG and RoleRAG deep research](research/ailive/rag-and-rolerag.md) · [upstream record](https://app.notion.com/p/4054618ed15b8165b0e3f33d02d1e45a)
+- [RAG types for role-playing games](research/ailive/rag-types-for-games.md) · [upstream record](https://app.notion.com/p/4064618ed15b810b8b5ec115b7532521)
+- [SPEC-912 unified semantic retrieval and knowledge boundaries](research/ailive/semantic-retrieval-spec-912.md) · [upstream record](https://app.notion.com/p/4074618ed15b81fb8136da1e3da278a7)
+- [Canonical prompt compiler](research/ailive/canonical-prompt-compiler.md) · [upstream record](https://app.notion.com/p/3b14618ed15b81dda904e3ed0b18313e)
 
 **Evidence boundary.** The compiler design is pinned to AiLive private master. The scorer, archive, compiler, truth labels, briefing grader and governor study linked above match the installed files after line-ending normalization at private development revision `dc630826`. The three local Lua fixture suites ran on 1 December 2026 without a live model or game. The governor figures are the study’s recorded held-out results. No Society Sim retrieval feature was implemented in this research.
