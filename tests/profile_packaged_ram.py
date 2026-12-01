@@ -1,5 +1,6 @@
 """Measure the extracted Windows starter from outside its process (optional psutil dependency)."""
 import argparse
+from contextlib import contextmanager
 import importlib.util
 import json
 import os
@@ -16,10 +17,8 @@ def sample(process, phase):
                 privateBytes=memory.private)
 
 
-def profile(archive, dotnet, repeat):
-    if os.name != "nt":
-        raise SystemExit("This observer uses Windows peak working set and private commit counters.")
-    os.environ["DOTNET_PROCESSOR_COUNT"] = "1"
+@contextmanager
+def starter_client(archive):
     with TemporaryDirectory() as directory:
         root = Path(directory)
         with ZipFile(archive) as bundle:
@@ -27,6 +26,14 @@ def profile(archive, dotnet, repeat):
         spec = importlib.util.spec_from_file_location("packaged_client", root / "client.py")
         client = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(client)
+        yield root, client
+
+
+def profile(archive, dotnet, repeat):
+    if os.name != "nt":
+        raise SystemExit("This observer uses Windows peak working set and private commit counters.")
+    os.environ["DOTNET_PROCESSOR_COUNT"] = "1"
+    with starter_client(archive) as (root, client):
         actors = [f"actor-{i}" for i in range(10_000)]
         for run in range(1, repeat + 1):
             slot = root / f"slot-{run}.sim"

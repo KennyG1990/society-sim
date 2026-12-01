@@ -1,0 +1,572 @@
+{
+  "packageSha256": "2240f5f79d815ef40cacc1c320867f374d66ad55396ea9fb870b13a8b34bab00",
+  "logicalCpu": 31,
+  "runs": [
+    {
+      "turnoverPerHour": 0,
+      "activeActors": 10000,
+      "hours": [
+        {
+          "hour": 1,
+          "identities": 10000,
+          "observations": 10000,
+          "writesMs": {
+            "n": 10000,
+            "p50": 0.0442,
+            "p95": 0.0523,
+            "p99": 0.06,
+            "max": 8.8129
+          },
+          "responseMs": {
+            "n": 200,
+            "p50": 0.2267,
+            "p95": 0.2468,
+            "p99": 0.2809,
+            "max": 8.2209
+          },
+          "sweep": {
+            "totalMs": 416.377,
+            "recallMs": {
+              "n": 10000,
+              "p50": 0.0384,
+              "p95": 0.0456,
+              "p99": 0.0545,
+              "max": 5
+            }
+          },
+          "ordinaryPairMs": [
+            0.05,
+            0.088
+          ],
+          "saveThenRecallMs": [
+            33.238,
+            33.33
+          ],
+          "saveBytes": 1391752,
+          "process": {
+            "phase": "afterSave",
+            "workingSetBytes": 70389760,
+            "peakWorkingSetBytes": 70389760,
+            "privateBytes": 46522368
+          }
+        },
+        {
+          "hour": 2,
+          "identities": 10000,
+          "observations": 20000,
+          "writesMs": {
+            "n": 10000,
+            "p50": 0.044,
+            "p95": 0.0521,
+            "p99": 0.0622,
+            "max": 6.8731
+          },
+          "responseMs": {
+            "n": 200,
+            "p50": 0.2244,
+            "p95": 0.2494,
+            "p99": 0.2735,
+            "max": 0.3279
+          }
+        },
+        {
+          "hour": 3,
+          "identities": 10000,
+          "observations": 30000,
+          "writesMs": {
+            "n": 10000,
+            "p50": 0.0439,
+            "p95": 0.0513,
+            "p99": 0.06,
+            "max": 6.1277
+          },
+          "responseMs": {
+            "n": 200,
+            "p50": 0.2227,
+            "p95": 0.2456,
+            "p99": 0.2669,
+            "max": 0.2822
+          }
+        },
+        {
+          "hour": 4,
+          "identities": 10000,
+          "observations": 40000,
+          "writesMs": {
+            "n": 10000,
+            "p50": 0.0452,
+            "p95": 0.0713,
+            "p99": 0.0799,
+            "max": 11.3304
+          },
+          "responseMs": {
+            "n": 200,
+            "p50": 0.2419,
+            "p95": 0.3373,
+            "p99": 0.3553,
+            "max": 0.3948
+          }
+        },
+        {
+          "hour": 5,
+          "identities": 10000,
+          "observations": 50000,
+          "writesMs": {
+            "n": 10000,
+            "p50": 0.0523,
+            "p95": 0.076,
+            "p99": 0.084,
+            "max": 7.3302
+          },
+          "responseMs": {
+            "n": 200,
+            "p50": 0.2705,
+            "p95": 0.3642,
+            "p99": 0.3817,
+            "max": 0.408
+          },
+          "sweep": {
+            "totalMs": 632.43,
+            "recallMs": {
+              "n": 10000,
+              "p50": 0.0538,
+              "p95": 0.0708,
+              "p99": 0.0803,
+              "max": 27.5456
+            }
+          },
+          "ordinaryPairMs": [
+            0.071,
+            0.127
+          ],
+          "saveThenRecallMs": [
+            100.543,
+            100.676
+          ],
+          "saveBytes": 6547320,
+          "process": {
+            "phase": "afterSave",
+            "workingSetBytes": 109875200,
+            "peakWorkingSetBytes": 109875200,
+            "privateBytes": 86421504
+          }
+        },
+        {
+          "hour": 6,
+          "identities": 10000,
+          "observations": 60000,
+          "writesMs": {
+            "n": 10000,
+            "p50": 0.0596,
+            "p95": 0.077,
+            "p99": 0.0883,
+            "max": 5.9319
+          },
+          "responseMs": {
+            "n": 200,
+            "p50": 0.3067,
+            "p95": 0.3702,
+            "p99": 0.3983,
+            "max": 7.0879
+          }
+        },
+        {
+          "hour": 7,
+          "identities": 10000,
+          "observations": 70000,
+          "writesMs": {
+            "n": 10000,
+            "p50": 0.0597,
+            "p95": 0.0759,
+            "p99": 0.0851,
+            "max": 14.9554
+          },
+          "responseMs": {
+            "n": 200,
+            "p50": 0.3067,
+            "p95": 0.3655,
+            "p99": 0.3967,
+            "max": 0.403
+          }
+        },
+        {
+          "hour": 8,
+          "identities": 10000,
+          "observations": 80000,
+          "writesMs": {
+            "n": 10000,
+            "p50": 0.0588,
+            "p95": 0.0743,
+            "p99": 0.0842,
+            "max": 14.1673
+          },
+          "responseMs": {
+            "n": 200,
+            "p50": 0.3087,
+            "p95": 0.3696,
+            "p99": 0.3965,
+            "max": 0.4185
+          }
+        },
+        {
+          "hour": 9,
+          "identities": 10000,
+          "observations": 90000,
+          "writesMs": {
+            "n": 10000,
+            "p50": 0.0531,
+            "p95": 0.0736,
+            "p99": 0.0812,
+            "max": 26.2531
+          },
+          "responseMs": {
+            "n": 200,
+            "p50": 0.2788,
+            "p95": 0.363,
+            "p99": 0.3838,
+            "max": 0.4135
+          }
+        },
+        {
+          "hour": 10,
+          "identities": 10000,
+          "observations": 100000,
+          "writesMs": {
+            "n": 10000,
+            "p50": 0.0578,
+            "p95": 0.0729,
+            "p99": 0.0816,
+            "max": 7.8892
+          },
+          "responseMs": {
+            "n": 200,
+            "p50": 0.3024,
+            "p95": 0.3622,
+            "p99": 0.3793,
+            "max": 0.4154
+          },
+          "sweep": {
+            "totalMs": 601.242,
+            "recallMs": {
+              "n": 10000,
+              "p50": 0.0523,
+              "p95": 0.0681,
+              "p99": 0.0777,
+              "max": 9.5291
+            }
+          },
+          "ordinaryPairMs": [
+            0.069,
+            0.124
+          ],
+          "saveThenRecallMs": [
+            227.285,
+            227.38
+          ],
+          "saveBytes": 13036670,
+          "process": {
+            "phase": "afterSave",
+            "workingSetBytes": 155959296,
+            "peakWorkingSetBytes": 155959296,
+            "privateBytes": 136572928
+          }
+        }
+      ],
+      "coldStartMs": 555.235,
+      "restoredSweep": {
+        "totalMs": 539.744,
+        "recallMs": {
+          "n": 10000,
+          "p50": 0.0426,
+          "p95": 0.0693,
+          "p99": 0.0797,
+          "max": 21.0079
+        }
+      },
+      "elapsedSeconds": 10.25
+    },
+    {
+      "turnoverPerHour": 1000,
+      "activeActors": 10000,
+      "hours": [
+        {
+          "hour": 1,
+          "identities": 10000,
+          "observations": 10000,
+          "writesMs": {
+            "n": 10000,
+            "p50": 0.0464,
+            "p95": 0.0744,
+            "p99": 0.0831,
+            "max": 14.3338
+          },
+          "responseMs": {
+            "n": 200,
+            "p50": 0.2594,
+            "p95": 0.3577,
+            "p99": 0.3934,
+            "max": 8.313
+          },
+          "sweep": {
+            "totalMs": 457.404,
+            "recallMs": {
+              "n": 10000,
+              "p50": 0.0392,
+              "p95": 0.0632,
+              "p99": 0.0726,
+              "max": 5.902
+            }
+          },
+          "ordinaryPairMs": [
+            0.062,
+            0.07
+          ],
+          "saveThenRecallMs": [
+            33.059,
+            33.161
+          ],
+          "saveBytes": 1391752,
+          "process": {
+            "phase": "afterSave",
+            "workingSetBytes": 69431296,
+            "peakWorkingSetBytes": 69431296,
+            "privateBytes": 45502464
+          }
+        },
+        {
+          "hour": 2,
+          "identities": 11000,
+          "observations": 20000,
+          "writesMs": {
+            "n": 10000,
+            "p50": 0.0442,
+            "p95": 0.0689,
+            "p99": 0.078,
+            "max": 7.724
+          },
+          "responseMs": {
+            "n": 200,
+            "p50": 0.2288,
+            "p95": 0.3037,
+            "p99": 0.3426,
+            "max": 0.3462
+          }
+        },
+        {
+          "hour": 3,
+          "identities": 12000,
+          "observations": 30000,
+          "writesMs": {
+            "n": 10000,
+            "p50": 0.0446,
+            "p95": 0.0697,
+            "p99": 0.0796,
+            "max": 8.5118
+          },
+          "responseMs": {
+            "n": 200,
+            "p50": 0.2268,
+            "p95": 0.3057,
+            "p99": 0.3268,
+            "max": 0.3404
+          }
+        },
+        {
+          "hour": 4,
+          "identities": 13000,
+          "observations": 40000,
+          "writesMs": {
+            "n": 10000,
+            "p50": 0.0599,
+            "p95": 0.0815,
+            "p99": 0.0919,
+            "max": 15.423
+          },
+          "responseMs": {
+            "n": 200,
+            "p50": 0.3089,
+            "p95": 0.4015,
+            "p99": 0.4782,
+            "max": 0.7713
+          }
+        },
+        {
+          "hour": 5,
+          "identities": 14000,
+          "observations": 50000,
+          "writesMs": {
+            "n": 10000,
+            "p50": 0.0595,
+            "p95": 0.0773,
+            "p99": 0.0896,
+            "max": 9.4701
+          },
+          "responseMs": {
+            "n": 200,
+            "p50": 0.3119,
+            "p95": 0.3752,
+            "p99": 0.3958,
+            "max": 1.6555
+          },
+          "sweep": {
+            "totalMs": 596.39,
+            "recallMs": {
+              "n": 10000,
+              "p50": 0.0529,
+              "p95": 0.0688,
+              "p99": 0.0778,
+              "max": 24.8713
+            }
+          },
+          "ordinaryPairMs": [
+            0.068,
+            0.116
+          ],
+          "saveThenRecallMs": [
+            106.934,
+            107.072
+          ],
+          "saveBytes": 6595320,
+          "process": {
+            "phase": "afterSave",
+            "workingSetBytes": 109531136,
+            "peakWorkingSetBytes": 109531136,
+            "privateBytes": 86540288
+          }
+        },
+        {
+          "hour": 6,
+          "identities": 15000,
+          "observations": 60000,
+          "writesMs": {
+            "n": 10000,
+            "p50": 0.05,
+            "p95": 0.0721,
+            "p99": 0.0833,
+            "max": 13.2271
+          },
+          "responseMs": {
+            "n": 200,
+            "p50": 0.2597,
+            "p95": 0.3524,
+            "p99": 0.3901,
+            "max": 2.7377
+          }
+        },
+        {
+          "hour": 7,
+          "identities": 16000,
+          "observations": 70000,
+          "writesMs": {
+            "n": 10000,
+            "p50": 0.0581,
+            "p95": 0.0753,
+            "p99": 0.0833,
+            "max": 10.6309
+          },
+          "responseMs": {
+            "n": 200,
+            "p50": 0.3016,
+            "p95": 0.3725,
+            "p99": 0.3884,
+            "max": 0.3895
+          }
+        },
+        {
+          "hour": 8,
+          "identities": 17000,
+          "observations": 80000,
+          "writesMs": {
+            "n": 10000,
+            "p50": 0.0492,
+            "p95": 0.0729,
+            "p99": 0.0822,
+            "max": 12.5664
+          },
+          "responseMs": {
+            "n": 200,
+            "p50": 0.2618,
+            "p95": 0.3594,
+            "p99": 0.3841,
+            "max": 0.4103
+          }
+        },
+        {
+          "hour": 9,
+          "identities": 18000,
+          "observations": 90000,
+          "writesMs": {
+            "n": 10000,
+            "p50": 0.0432,
+            "p95": 0.0702,
+            "p99": 0.0793,
+            "max": 8.7007
+          },
+          "responseMs": {
+            "n": 200,
+            "p50": 0.231,
+            "p95": 0.3245,
+            "p99": 0.3362,
+            "max": 0.3377
+          }
+        },
+        {
+          "hour": 10,
+          "identities": 19000,
+          "observations": 100000,
+          "writesMs": {
+            "n": 10000,
+            "p50": 0.0569,
+            "p95": 0.073,
+            "p99": 0.0867,
+            "max": 12.0405
+          },
+          "responseMs": {
+            "n": 200,
+            "p50": 0.2992,
+            "p95": 0.3653,
+            "p99": 0.4029,
+            "max": 1.7702
+          },
+          "sweep": {
+            "totalMs": 511.639,
+            "recallMs": {
+              "n": 10000,
+              "p50": 0.0478,
+              "p95": 0.0647,
+              "p99": 0.0732,
+              "max": 15.1378
+            }
+          },
+          "ordinaryPairMs": [
+            0.067,
+            0.12
+          ],
+          "saveThenRecallMs": [
+            228.099,
+            228.228
+          ],
+          "saveBytes": 13144670,
+          "process": {
+            "phase": "afterSave",
+            "workingSetBytes": 156721152,
+            "peakWorkingSetBytes": 156721152,
+            "privateBytes": 137502720
+          }
+        }
+      ],
+      "coldStartMs": 549.215,
+      "restoredSweep": {
+        "totalMs": 522.786,
+        "recallMs": {
+          "n": 10000,
+          "p50": 0.0419,
+          "p95": 0.0652,
+          "p99": 0.0767,
+          "max": 19.9105
+        }
+      },
+      "elapsedSeconds": 10.62
+    }
+  ]
+}
