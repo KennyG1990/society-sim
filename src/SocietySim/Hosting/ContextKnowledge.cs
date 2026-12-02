@@ -1,7 +1,12 @@
 namespace SocietySim.Hosting;
 
 public sealed record KnowledgeCard(string RecordId, string Domain, string Basis, string Source, long Tick,
-    string Text, string[] KnownTo, bool Public = false, long? UntilTick = null, string[]? DiscloseTo = null, string? OriginId = null);
+    string Text, string[] KnownTo, bool Public = false, long? UntilTick = null, string[]? DiscloseTo = null, string? OriginId = null)
+{
+    public ContextRef[]? Links { get; init; }
+}
+
+public sealed record Teaching(string LessonId, string TeacherId, string LearnerId, long Tick, ContextRef From);
 
 public sealed record Evidence(string Id, string Domain, string Basis, string Source, long Tick, string Text,
     string? Site = null, string? Kind = null, string? Subject = null, string? OriginId = null);
@@ -29,13 +34,19 @@ internal sealed class ContextKnowledge
                 throw new ArgumentException("Audience must contain distinct registered actors.");
             return ids.Order(StringComparer.Ordinal).ToArray();
         }
-        var saved = card with { KnownTo = Audience(card.KnownTo), DiscloseTo = card.DiscloseTo == null ? null : Audience(card.DiscloseTo) };
+        var links = card.Links ?? [];
+        if (links.Length > 8 || links.Any(r => r == null || !ModuleCatalog.ValidId(r.Domain) || !ModuleCatalog.ValidId(r.Id)) ||
+            links.Distinct().Count() != links.Length || links.Contains(new(card.Domain, card.RecordId)))
+            throw new ArgumentException("Supply up to eight distinct typed links to other records.");
+        var saved = card with { KnownTo = Audience(card.KnownTo), DiscloseTo = card.DiscloseTo == null ? null : Audience(card.DiscloseTo),
+            Links = links.Length == 0 ? null : links.ToArray() };
         if (saved.Public && saved.KnownTo.Length != 0) throw new ArgumentException("Public cards have no knower list.");
         if (records.TryGetValue(saved.RecordId, out var old))
         {
             if (!old.KnownTo.SequenceEqual(saved.KnownTo) || (old.DiscloseTo == null) != (saved.DiscloseTo == null) ||
                 !(old.DiscloseTo ?? []).SequenceEqual(saved.DiscloseTo ?? []) ||
-                old != (saved with { KnownTo = old.KnownTo, DiscloseTo = old.DiscloseTo }))
+                !(old.Links ?? []).SequenceEqual(saved.Links ?? []) ||
+                old != (saved with { KnownTo = old.KnownTo, DiscloseTo = old.DiscloseTo, Links = old.Links }))
                 throw new InvalidOperationException("Record ID already identifies different knowledge.");
             return false;
         }
@@ -50,6 +61,27 @@ internal sealed class ContextKnowledge
     }
 
     public KnowledgeCard[]? Capture() => records.Count == 0 ? null : records.Values.OrderBy(c => c.RecordId, StringComparer.Ordinal).ToArray();
+
+    internal ContextRef[] LinksFor(Evidence evidence) =>
+        evidence.Domain != "memory" && records.TryGetValue(evidence.Id, out var card) ? card.Links ?? [] : [];
+
+    public bool Teach(Teaching lesson, Func<string, bool> registered)
+    {
+        ArgumentNullException.ThrowIfNull(lesson);
+        ArgumentNullException.ThrowIfNull(lesson.From);
+        ModuleCatalog.CheckId(lesson.LessonId, "lessonId");
+        if (!registered(lesson.TeacherId) || !registered(lesson.LearnerId) || lesson.TeacherId == lesson.LearnerId || lesson.Tick < 0)
+            throw new ArgumentException("Teaching needs two different registered actors and a nonnegative tick.");
+        if (lesson.From.Domain is not ("skill" or "lore") ||
+            ReadAccount(new(lesson.TeacherId, lesson.Tick, lesson.From, lesson.LearnerId)) == null)
+            throw new InvalidOperationException("No shareable instruction at this tick.");
+        var source = records[lesson.From.Id];
+        // Transfer the account, its confidentiality and its lifetime. Instruction alone cannot attest to practice.
+        var learned = new KnowledgeCard(lesson.LessonId, "skill", "reported", lesson.TeacherId, lesson.Tick,
+            source.Text, [lesson.LearnerId], UntilTick: source.UntilTick, DiscloseTo: source.DiscloseTo)
+            { Links = [lesson.From] };
+        return Add(learned, registered);
+    }
 
     public IEnumerable<Evidence> Visible(ContextQuery query)
     {

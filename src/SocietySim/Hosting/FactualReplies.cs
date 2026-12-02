@@ -60,7 +60,8 @@ internal sealed class FactualReplies
             PreviousEvidence = references };
     }
 
-    public ReplyPrompt Prepare(ContextQuery q, IEnumerable<Evidence> evidence, string method, string? diagnostic, string presentation, string intent)
+    public ReplyPrompt Prepare(ContextQuery q, IEnumerable<Evidence> evidence, string method, string? diagnostic,
+        string presentation, string intent, IReadOnlyDictionary<ContextRef, ContextRef>? parents)
     {
         if (presentation is not ("account" or "spoken" or "sourced"))
             throw new ArgumentException("Choose account, spoken or sourced presentation.");
@@ -69,13 +70,16 @@ internal sealed class FactualReplies
         string instruction = presentation switch { "sourced" => SourcedDialogue.Instruction, "spoken" => SpokenInstruction, _ => Instruction };
         var anchors = (q.Anchors ?? []).ToHashSet();
         var kept = new List<ReplyOption>();
+        int? ParentOption(Evidence e) =>
+            parents != null && parents.TryGetValue(new(e.Domain, e.Id), out var parent)
+                ? kept.FirstOrDefault(o => o.Account.Domain == parent.Domain && o.Account.Id == parent.Id)?.Choice : null;
         string Serialize() => JsonSerializer.Serialize(new {
             speaker = q.ActorId, listener = q.ListenerId, asOfTick = q.AsOfTick, precedingTopic = q.Topic,
             lastQuestion = q.PreviousQuestion, question = presentation == "sourced" ? null : q.Question,
             intent = presentation == "sourced" ? intent : null,
             accounts = kept.Select(o => new { n = o.Choice, basis = o.Account.Basis,
                 source = o.Account.Basis == "witnessed" ? q.ActorId : o.Account.Source,
-                tick = o.Account.Tick, text = o.Account.Text,
+                tick = o.Account.Tick, text = o.Account.Text, linkedFrom = ParentOption(o.Account),
                 inPreviousAnswer = q.PreviousEvidence.Contains(new(o.Account.Domain, o.Account.Id)) ? (bool?)true : null }),
             unavailable = presentation == "sourced" ? (int?)null : 0,
             allowedOutcomeLabels = presentation == "sourced" ? new[] { "unknown", "accounts", "confirmed", "disagreement" } : null,
@@ -87,12 +91,18 @@ internal sealed class FactualReplies
         if (Bytes(content) > q.MaxBytes) throw new ArgumentException("Budget too small for the factual reply instructions and question.");
         foreach (var e in evidence)
         {
-            if (anchors.Contains(new(e.Domain, e.Id))) continue;
+            var key = new ContextRef(e.Domain, e.Id);
+            if (anchors.Contains(key) || (parents?.ContainsKey(key) == true && ParentOption(e) == null)) continue;
             kept.Add(new(kept.Count + 1, e));
             string attempt = Serialize();
             if (Bytes(attempt) <= q.MaxBytes) content = attempt;
             else kept.RemoveAt(kept.Count - 1);
             if (kept.Count == 5) break;
+        }
+        if (!ContextRetrieval.CoversQuestion(q.Question, kept.Select(o => o.Account)))
+        {
+            kept.Clear();
+            content = Serialize();
         }
         var id = Guid.NewGuid().ToString("N");
         if (oldest.Count == Capacity) turns.Remove(oldest.Dequeue());
@@ -118,7 +128,7 @@ internal sealed class FactualReplies
         if (turn.Presentation == "sourced")
         {
             turn.InputHash = hash;
-            var selected = SourcedDialogue.Resolve(request.Turn, request.Response, turn.Options, turn.Intent);
+            var selected = RequireCoverage(turn, SourcedDialogue.Resolve(request.Turn, request.Response, turn.Options, turn.Intent));
             if (selected.Clauses is { Length: > 0 } clauses && (clauses.Length > 1 ||
                 clauses[0].Citation.Basis is "witnessed" or "canon"))
             {
@@ -152,7 +162,8 @@ internal sealed class FactualReplies
                 (account.Basis != "reported" || proposedLine.Contains(account.Source, StringComparison.OrdinalIgnoreCase));
             var candidate = new FactualReply(request.Turn, "account", useProse ? "model-wording-reviewed" : "selected-account",
                 useProse ? proposedLine! : line, account);
-            if (!turn.Spoken) result = candidate;
+            candidate = RequireCoverage(turn, candidate);
+            if (!turn.Spoken || candidate.Status == "unknown") result = candidate;
             else
             {
                 var q = turn.Query;
@@ -173,6 +184,15 @@ internal sealed class FactualReplies
         return Snapshot(result);
     }
 
+    private static FactualReply RequireCoverage(Turn turn, FactualReply reply)
+    {
+        IEnumerable<Evidence> cited = reply.Clauses?.Select(c => c.Citation) ??
+            (reply.Citation is { } single ? [single] : []);
+        return (reply.Citation != null || reply.Clauses is { Length: > 0 }) &&
+            !ContextRetrieval.CoversQuestion(turn.Query.Question, cited)
+            ? new(reply.Turn, "unknown", "incomplete-identifiers", "I don't know.") : reply;
+    }
+
     private static FactualReply Snapshot(FactualReply receipt) =>
         receipt with { Clauses = receipt.Clauses?.ToArray(), ReviewMessages = receipt.ReviewMessages?.ToArray() };
 
@@ -190,7 +210,7 @@ internal sealed class FactualReplies
         }
         if (turn.Presentation == "sourced")
         {
-            turn.Final = SourcedDialogue.Review(turn.Proposed, request.Response, turn.Options, turn.Intent);
+            turn.Final = RequireCoverage(turn, SourcedDialogue.Review(turn.Proposed, request.Response, turn.Options, turn.Intent));
             turn.ReviewHash = hash;
             return Snapshot(turn.Final);
         }

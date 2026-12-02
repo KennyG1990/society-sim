@@ -1,9 +1,14 @@
 namespace SocietySim.Hosting;
 
-public sealed record HostManifest(int Version, string World, string[] Provides, string[] Enable);
+public sealed record HostManifest(int Version, string World, string[] Provides, string[] Enable)
+{
+    public string[]? RetrievalDomains { get; init; }
+}
 public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, string[] Operations, string[]? RequiresModules = null)
 {
     public int? SourcedDialogueVersion { get; init; }
+    public int? DomainVersion { get; init; }
+    public string[]? Domains { get; init; }
 }
 public sealed record SetupProblem(string Module, string Code, string Detail);
 public sealed record HostPlan(bool Ready, string[] Enabled, SetupProblem[] Problems, IReadOnlyDictionary<string, string> Providers);
@@ -14,7 +19,12 @@ public static class ModuleCatalog
     public static ModuleSpec[] Describe() =>
     [
         new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "recall"]),
-        new("retrieval", [], ["rankedContext"], ["learn", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply"], ["memory"]) { SourcedDialogueVersion = 1 },
+        new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply"], ["memory"])
+        {
+            SourcedDialogueVersion = 1, DomainVersion = 1,
+            Domains = ["memory", "persona", "faction", "lore", "world", "location", "relationship", "quest",
+                "conversation", "event", "intelligence", "rules", "inventory", "skill"]
+        },
         new("witnessReports", ["reportIntents"], ["incidentReports"], ["reportFromMemory"], ["memory"]),
         new("economy", ["accountIds", "openingBalances"], ["accountBalances"], ["openAccount", "transfer", "balance"]),
         new("law", ["incidentReports", "ruleDefinitions"], ["ruleReview"], ["report", "defineRule", "reviewReport"]),
@@ -33,6 +43,11 @@ public static class ModuleCatalog
         if (!ValidId(manifest.World)) problems.Add(new("", "invalidWorld", "Supply a stable world or save-branch ID."));
         var provides = Names(manifest.Provides, "provides");
         var enabled = Names(manifest.Enable, "enable");
+        if (manifest.RetrievalDomains != null)
+        {
+            Names(manifest.RetrievalDomains, "retrievalDomains");
+            if (!enabled.Contains("retrieval")) problems.Add(new("retrieval", "missingModule", "retrievalDomains requires retrieval"));
+        }
         var catalog = Describe().ToDictionary(m => m.Id);
         var owners = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (var capability in provides) owners.Add(capability, "host");

@@ -30,6 +30,7 @@ public sealed class EngineSession : IDisposable
     private bool disposed;
     private HostedContext? hostedContext;
     private readonly FactualReplies replies = new();
+    private HashSet<string>? retrievalDomains;
     private string? latestTicket;
     private Task<CheckpointReceipt>? writer;
 
@@ -54,7 +55,7 @@ public sealed class EngineSession : IDisposable
                 if (expectedHash != null || File.Exists(slot)) image = Read(slot, expectedHash);
                 if (image.World != world) throw new InvalidDataException("Checkpoint belongs to a different world or save branch.");
             }
-            Apply(plan);
+            Apply(plan, manifest.RetrievalDomains);
         }
         catch
         {
@@ -75,11 +76,11 @@ public sealed class EngineSession : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         var plan = RequirePlan(manifest);
         if (manifest.World != world) throw new ArgumentException("Reconfiguration must use the same world.");
-        Apply(plan);
+        Apply(plan, manifest.RetrievalDomains);
         return plan;
     }
 
-    private void Apply(HostPlan plan)
+    private void Apply(HostPlan plan, string[]? domains)
     {
         // Prepare the complete change before switching either module.
         var selected = plan.Enabled.ToHashSet(StringComparer.Ordinal);
@@ -96,6 +97,7 @@ public sealed class EngineSession : IDisposable
         hostedContext = null;
         replies.Clear();
         active = selected;
+        retrievalDomains = domains?.ToHashSet(StringComparer.Ordinal);
         memory = nextMemory;
         economy = nextEconomy;
         civic = nextCivic;
@@ -109,31 +111,47 @@ public sealed class EngineSession : IDisposable
     }
 
     private PersonalMemory Retrieval => Enabled(active.Contains("retrieval") ? memory : null, "retrieval");
-    public bool Learn(KnowledgeCard card) => Retrieval.Learn(card);
+    private bool Accepts(string domain) => retrievalDomains == null || retrievalDomains.Contains(domain);
+    public bool Learn(KnowledgeCard card)
+    {
+        ArgumentNullException.ThrowIfNull(card);
+        if (!Accepts(card.Domain)) throw new InvalidOperationException("Knowledge domain disabled.");
+        return Retrieval.Learn(card);
+    }
+    public bool Teach(Teaching lesson)
+    {
+        ArgumentNullException.ThrowIfNull(lesson);
+        ArgumentNullException.ThrowIfNull(lesson.From);
+        if (!Accepts("skill") || !Accepts(lesson.From.Domain)) throw new InvalidOperationException("Knowledge domain disabled.");
+        return Retrieval.Teach(lesson);
+    }
     public AccountReading ReadAccount(ReadAccountRequest request)
     {
-        var account = Retrieval.ReadAccount(request);
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(request.Record);
+        var store = Retrieval;
+        var account = Accepts(request.Record.Domain) ? store.ReadAccount(request) : null;
         return account == null ? new("unknown", "I don't know.") : new("account", SourcedDialogue.Clause(account).Text, account);
     }
 
-    public SearchResult SearchContext(ContextQuery query) => new ContextRetrieval(world, Retrieval, replies.WithTopic(query)).Search();
+    public SearchResult SearchContext(ContextQuery query) => new ContextRetrieval(world, Retrieval, replies.WithTopic(query), retrievalDomains).Search();
     public ContextPacket CompileContext(ContextQuery query)
     {
-        var search = new ContextRetrieval(world, Retrieval, replies.WithTopic(query));
+        var search = new ContextRetrieval(world, Retrieval, replies.WithTopic(query), retrievalDomains);
         return search.Compile(search.Search());
     }
     public string BeginContext(HostedQuery request)
     {
         ArgumentNullException.ThrowIfNull(request);
         request = request with { Query = replies.WithTopic(request.Query) };
-        var search = new ContextRetrieval(world, Retrieval, request.Query);
+        var search = new ContextRetrieval(world, Retrieval, request.Query, retrievalDomains);
         return (hostedContext ??= new()).Begin(search, request);
     }
     public ContextJob ContextStatus(string ticket)
     {
         var job = Enabled(hostedContext, "hosted context ticket").Status(ticket);
         return job.Packet is { } packet
-            ? job with { Packet = packet with { Evidence = packet.Evidence.ToArray(), Messages = packet.Messages.ToArray() } }
+            ? job with { Packet = packet with { Evidence = packet.Evidence.ToArray(), Messages = packet.Messages.ToArray(), Links = packet.Links?.ToArray() } }
             : job;
     }
 
@@ -146,12 +164,15 @@ public sealed class EngineSession : IDisposable
         if (request.Query is { } query)
         {
             query = replies.WithTopic(query);
-            var search = new ContextRetrieval(world, store, query);
+            var search = new ContextRetrieval(world, store, query, retrievalDomains);
             var ranked = search.Search();
-            return replies.Prepare(query, ranked.Hits.Select(hit => hit.Evidence), ranked.Method, null, request.Presentation, request.Intent);
+            return replies.Prepare(query, ranked.Hits.Select(hit => hit.Evidence), ranked.Method, null,
+                request.Presentation, request.Intent, ContextRetrieval.LinkParents(ranked));
         }
         var (captured, job) = Enabled(hostedContext, "hosted context ticket").Completed(request.ContextTicket!);
-        return replies.Prepare(captured, job.Packet!.Evidence, job.Packet.Method, job.Detail, request.Presentation, request.Intent);
+        var packet = job.Packet!;
+        return replies.Prepare(captured, packet.Evidence, packet.Method, job.Detail, request.Presentation, request.Intent,
+            packet.Links?.ToDictionary(link => link.To, link => link.From));
     }
     public FactualReply ResolveReply(ResolveReplyRequest request)
     {

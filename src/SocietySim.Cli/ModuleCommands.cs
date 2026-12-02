@@ -57,6 +57,7 @@ internal static class ModuleCommands
                     "observe" => new { applied = session.Observe(Data<Observation>(value)) },
                     "recall" => Recall(session, Data<Query>(value)),
                     "learn" => new { applied = session.Learn(Data<KnowledgeCard>(value)) },
+                    "teach" => new { applied = session.Teach(Data<Teaching>(value)) },
                     "readAccount" => session.ReadAccount(Data<ReadAccountRequest>(value)),
                     "searchContext" => session.SearchContext(Data<ContextQuery>(value)),
                     "compileContext" => session.CompileContext(Data<ContextQuery>(value)),

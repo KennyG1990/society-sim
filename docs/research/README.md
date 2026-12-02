@@ -2,6 +2,8 @@
 
 This is the reading and evidence guide for Society Sim. To understand how an NPC can answer “How do you know?”, start with the three design sources below. To see how often the implementation gave the right answer, go straight to the [held-out dialogue results](../evidence/sourced-dialogue-v1/README.md). To wire it into a game, use the [current API guide](../sourced-dialogue.md).
 
+The [RAG domain spec sheet](../rag-domains.md) maps the thirteen research categories and the procedural skill extension to the public API and executable tests.
+
 ## Memory, semantic retrieval and prompt compilation
 
 | Question | Research to read | What it contributed |

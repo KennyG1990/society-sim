@@ -1,0 +1,65 @@
+# RAG domains for game hosts
+
+**Contract v1 · 2 December 2026.** Society Sim maintains one retrieval service over a game's saved knowledge. Each game selects the domains it uses. A retrieved statement describes what a particular speaker may know or disclose at a particular time. The host owns perception, live inventory, physical actions and their outcomes. The LLM can express a recorded reason. It cannot create that reason. [Research taxonomy](https://github.com/KennyG1990/society-sim/blob/97bf751/docs/research/ailive/rag-types-for-games.md#2-rp-specific-rag-logics-definitions-and-comparisons) · [Owning issue](https://github.com/KennyG1990/society-sim/issues/3)
+
+## Domain sheet
+
+| Research domain | API name | What the host supplies |
+| --- | --- | --- |
+| Memory | `memory` | Actual observations and registered witnesses through `observe`. |
+| Role / persona | `persona` | Biography, preferences and the character's own priorities. |
+| Faction | `faction` | Dated doctrine or institutional knowledge delivered to particular members. |
+| Lore | `lore` | An accessible edition of a book, finding or setting reference. |
+| World | `world` | Discovered or public facts about the wider setting. |
+| Location | `location` | Local events, places and a resident's recorded reason for being there. |
+| Relationship | `relationship` | Who owes whom, what was promised, or what changed a relationship. |
+| Quest | `quest` | A task or contract, its participants and reported history. |
+| Conversation | `conversation` | What was said and who heard it. The host supplies proximity or STT delivery. |
+| Event / temporal | `event` | A dated change. Every domain enforces the speaker's knowledge time and card expiry. |
+| Intelligence / secret | `intelligence` | A report with named knowers and an explicit disclosure policy. |
+| Rules / mechanics | `rules` | An explanation of a rule. The owning subsystem adjudicates the action. |
+| Inventory / state | `inventory` | Historical state receipts. Query the authoritative owner for current quantities. |
+| Procedural knowledge | `skill` | A published or taught technique. The host checks capability, materials and actual use. This is an additional selectable domain from the project's discussion. |
+
+## Implementation order and gates
+
+1. **Exact cross-record comparisons.** Retrieve separate eligible records for multiple named serials and keep each identity attached to its own citation. Require coverage of all requested identifiers through ranking, budget and final selection. Missing, hidden or future identifiers must never produce a complete answer.
+2. **A resident's reason.** Allow a host to link a recorded park visit to the promise, relationship and shift behind it. A question about the park must find its evidence from the initial question, without passing the answer IDs. Each linked record must independently satisfy actor, listener, time and enabled-domain checks. Rewind to before the promise and repeat. Another resident cannot use the first resident's history.
+3. **Learned and preserved skills.** Show a notebook surviving its author's departure, a reader sharing a technique with a learner, a save/reopen, and a learner using the instruction in a host-validated task. Source attribution survives. Replayed teaching produces one learned record. Hidden or expired sources cannot teach, and a learner cannot grant wider disclosure of restricted material.
+4. **Host selection and current state.** Advertise the domains in the module catalog. Accept an optional manifest allowlist and a narrower per-query list. Existing manifests and custom domain names stay supported. Demonstrate two host configurations, reconfiguration with the same save, and history versus an authoritative live balance or quantity. Run the same API from the framework-dependent starter.
+
+## Contract boundaries
+
+Use the existing actor IDs, knowledge cards, event records, session clock and checkpoint writer. Connections between records are supplied by the host and reveal eligible supporting material. They do not establish causation beyond what the individual records say. Expand at most two links deep and respect the requested result and prompt budgets. Retrieval during an ordinary simulation tick requires no LLM call.
+
+## Wire it into a game
+
+1. Run `dotnet SocietySim.Cli.dll modules`. The `retrieval` entry advertises `domainVersion: 1`, the standard domain names and supported operations. Register the game's stable actors. Deliver witnessed events through `observe` and other accounts through `learn`.
+2. Optionally set `retrievalDomains` in the host manifest. Omitting it permits standard and host-defined domain names. An empty array disables all retrieval domains. Reconfiguring the same world preserves saved records, discards pending dialogue turns and applies the new permissions immediately. Direct chronological `recall` is an independent operation of the memory module.
+3. For a question, send its speaker, listener if applicable, and the game tick. Use `domains` to narrow the manifest selection. Use either `domains` or the original single `domain` filter. Set `linkDepth` to 1 or 2 to follow associated records. Its default is 0. Each card can supply up to eight distinct ordered links. A forward reference begins working when its target exists and the audience can access it. Cycles terminate. A private intermediate record cannot lead the listener to the next record.
+4. Use `compileContext` to inspect the evidence and its links. Use `prepareReply`, `resolveReply` and, when requested, `confirmReply` for a cited line. The packet budget is measured in UTF-8 bytes. A supporting record reached only through a link needs its parent to fit. Queries with exact serials such as GLY-17 use literal matching. Multi-serial questions require all requested IDs to survive the evidence and reply budgets. Coverage checks identity in indexed record fields. Whether the selected records answer the *question* still needs semantic review.
+5. Send `teach` when a teaching interaction actually takes place. Both actors must be registered. The source must be a visible, shareable `lore` or `skill` record at that tick. The learner receives the source words as a report attributed to their teacher, with the source's expiry, disclosure restrictions and a link to the original. The host validates materials, prerequisites, time and success when the learner uses it.
+
+For a settlement game that wants teaching and witnessed practice, a minimal manifest is
+
+```json
+{"version":1,"world":"workshop","provides":["actorIds","witnesses"],"enable":["memory","retrieval"],"retrievalDomains":["memory","lore","skill"]}
+```
+
+After registering `reader` and `apprentice`, send these JSON lines to the connected process. The third reply includes both the lesson and its public notebook.
+
+```jsonl
+{"id":1,"op":"learn","data":{"recordId":"notebook","domain":"lore","basis":"canon","source":"inventor","tick":8,"text":"Fold the reed strip 2 times.","public":true,"knownTo":[]}}
+{"id":2,"op":"teach","data":{"lessonId":"reed-lesson","teacherId":"reader","learnerId":"apprentice","tick":11,"from":{"domain":"lore","id":"notebook"}}}
+{"id":3,"op":"compileContext","data":{"actorId":"apprentice","asOfTick":12,"question":"How do I fold a reed strip?","domains":["skill","lore"],"linkDepth":1}}
+```
+
+Run `python domain_journey.py` in the extracted starter, or `python examples/modules/domain_journey.py` in a built checkout. The game adapter records Jo's promise and tests four folds against an authored material response. It reopens the save, checks the apprentice's account and spends the last reed on a band. An informed resident can cite the promise. A bystander at the same tick has no such account.
+
+The [test observations and reproduction commands](https://github.com/KennyG1990/society-sim/blob/main/docs/evidence/rag-domains-v1.md) document the old and new behavior for all four gates.
+
+## Compatibility and evidence
+
+Existing manifests and unlinked checkpoints keep their previous wire format. Keep the old binary with its original save for rollback. A checkpoint containing new link fields requires a reader that understands them. The scoped regression runs the old and new binaries on the same legacy checkpoint and exact-comparison inputs.
+
+From a built checkout, run `python tests/check_rag_domains.py`. Supply `--starter NEW.zip --previous-starter OLD.zip` to compare distributable builds using isolated saves. The tests exercise all fourteen domains, disclosure, missing evidence, exact comparisons, teaching, replay, a host-validated action and rewinding. The compiled prompt and scripted reply checks establish which facts a game can offer and cite. Live model phrasing, a specific game's perception hooks and autonomous discovery are separate measurements. [Verification record](https://github.com/KennyG1990/society-sim/issues/3)

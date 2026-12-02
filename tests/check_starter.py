@@ -22,6 +22,10 @@ def check(dotnet, archive):
             raise ValueError("Starter did not advertise the sourced dialogue contract")
         if not (Path(folder) / "sourced-dialogue.md").is_file():
             raise ValueError("Missing sourced dialogue integration guide")
+        if retrieval.get("domainVersion") != 1 or "teach" not in retrieval["operations"]:
+            raise ValueError("Starter did not advertise the domain contract")
+        if not (Path(folder) / "rag-domains.md").is_file() or not (Path(folder) / "domain_journey.py").is_file():
+            raise ValueError("Starter is missing the domain contract or its example")
         for profile in ("memory", "economy", "civic", "witness-dispatch", "context"):
             if not json.loads(run(dotnet, "SocietySim.Cli.dll", "check-config", profile + ".json"))["ready"]:
                 raise ValueError("Packaged manifest did not validate")

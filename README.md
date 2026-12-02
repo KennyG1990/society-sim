@@ -14,6 +14,8 @@ python examples/modules/client.py
 
 The starter also includes a [Pokémon-style save and rewind example](examples/modules/paired_save.py). It runs headless with two trainers and validates the host save against its matching simulation checkpoint.
 
+Choose which NPC knowledge your game supplies using the [RAG domain spec sheet](docs/rag-domains.md). The [runnable example](examples/modules/domain_journey.py) follows a park conversation across four records and a taught technique through a saved game into a workshop action.
+
 The [character-context guide](docs/character-context.md) shows how to ask an NPC a question, retrieve witnessed events or attributed reports, and get messages ready for hosted dialogue. Try the packaged `ask_character.py` example.
 
 For NPC conversations, the [source-backed dialogue API](docs/sourced-dialogue.md) shows how to compare conflicting accounts, ask a follow-up and read a known memory with zero model calls. The [baseline-model dialogue guide](docs/baseline-dialogue.md) covers single-account answers and the hosted quality tests.

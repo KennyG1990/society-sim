@@ -2,6 +2,8 @@
 
 The product is the reusable simulation. A game selects the behaviors it needs, provides what it already knows, and retains authority over its own game mechanics. Society Sim owns the facts its enabled modules produce. The private engine issue tracks the current work. [Engineering record](https://github.com/KennyG1990/society-sim/issues/2)
 
+The [RAG domain contract](rag-domains.md) covers host selection, linked evidence and teaching. Its next integration check is an actual game emitting perceptions and acting on a learned procedure.
+
 | Gate | Current scope | Acceptance for the next stage |
 | --- | --- | --- |
 | Developer setup | A versioned manifest, capability catalog, readiness check, C# library and JSON-lines process. A local starter ZIP can be built from source. | A second developer can set up a real mod using only the package, its guide and that game's mod hooks. |

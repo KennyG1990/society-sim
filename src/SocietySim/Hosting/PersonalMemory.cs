@@ -60,6 +60,8 @@ internal sealed class PersonalMemory
 
     private readonly ContextKnowledge knowledge = new();
     public bool Learn(KnowledgeCard card) => knowledge.Add(card, actors.ContainsKey);
+    public bool Teach(Teaching lesson) => knowledge.Teach(lesson, actors.ContainsKey);
+    public ContextRef[] LinksFor(Evidence evidence) => knowledge.LinksFor(evidence);
 
     public IEnumerable<Evidence> Visible(ContextQuery query)
     {

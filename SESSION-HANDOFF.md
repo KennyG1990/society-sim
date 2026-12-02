@@ -1,8 +1,8 @@
 # Society Sim engineering handoff
 
-**1 December 2026 · sourced NPC dialogue v1.** Recover live task state, current commit and package from [issue #3](https://github.com/KennyG1990/society-sim/issues/3). The backend release candidate cleared its preregistered tests. Its remaining integration check belongs to the host game developer.
+**2 December 2026 · RAG domain contract v1.** The [spec sheet](docs/rag-domains.md) is the implementation contract. Recover the current source commit, starter hash, baseline comparison and test evidence from [issue #3](https://github.com/KennyG1990/society-sim/issues/3). For a headless reproduction, run the extracted starter's `python domain_journey.py`. The host integration owner can next wire one real observation, a related account, teaching and an earlier save through their game's adapter. Measure the player's actual line, citations and latency.
 
-The [research documentation](docs/research/README.md) collects the original RAG reports, semantic-retrieval and prompt-compiler specifications, the conflict study, town reading lists and runnable evidence. The documentation update leaves the tested starter at its existing release commit.
+The [research documentation](docs/research/README.md) collects the original RAG reports, semantic-retrieval and prompt-compiler specifications, the conflict study, town reading lists and runnable evidence. The earlier sourced-dialogue starter remains the independent comparison binary.
 
 Start from the [game integration guide](docs/sourced-dialogue.md) and [question-level evidence](docs/evidence/sourced-dialogue-v1/README.md). In the extracted starter run `python sourced_dialogue.py` with .NET 10 installed. For the first game check, speak to an informed character, compare two reports, then load an earlier game save and ask again. Record the lines, citations, audience and time to first subtitle or speech.
 

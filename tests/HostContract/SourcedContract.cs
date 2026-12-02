@@ -33,6 +33,31 @@ internal static class SourcedContract
         if (session.ResolveReply(new(turn.Turn,draft)).Clauses![0].Text == "changed" ||
             session.ConfirmReply(new(turn.Turn,verdict)).Clauses![0].Text == "changed")
             throw new Exception("Caller changed a cached receipt.");
-        Console.WriteLine("PASS: in-process public C# API and immutable evidence, options, prompts and replay receipts.");
+        string[] domains = ["location","event"];
+        session.Configure(manifest with { RetrievalDomains = domains });
+        domains[0] = "other";
+        ContextRef[] links = [new("event","bell")];
+        session.Learn(new("visit","location","reported","clerk",3,"A sundial.",["clerk"]) { Links = links });
+        session.Learn(new("bell","event","reported","clerk",2,"A chime rang.",["clerk"]));
+        links[0] = new("event","wrong");
+        var scoped = new ContextQuery("clerk","sundial",5) { LinkDepth = 1, Domains = ["location","event"] };
+        if (session.CompileContext(scoped).Links?.Single().To.Id != "bell")
+            throw new Exception("Mutation of caller-owned inputs changed the saved profile or link.");
+        // Force the offline hosted path regardless of credentials present in the developer's environment.
+        var oldKey = Environment.GetEnvironmentVariable("OPENROUTER_API_KEY");
+        try
+        {
+            Environment.SetEnvironmentVariable("OPENROUTER_API_KEY", null);
+            var linkedTicket = session.BeginContext(new(scoped, "openrouter"));
+            scoped.Domains[0] = "other";
+            if (!SpinWait.SpinUntil(() => session.ContextStatus(linkedTicket).State == "ready", TimeSpan.FromSeconds(5)))
+                throw new TimeoutException("Offline context did not finish.");
+            session.ContextStatus(linkedTicket).Packet!.Links![0] = new(new("x","x"), new("y","y"));
+            if (session.ContextStatus(linkedTicket).Packet!.Links!.Single().To.Id != "bell" ||
+                session.PrepareReply(new(ContextTicket:linkedTicket)).Options.Length != 2)
+                throw new Exception("Caller changed the hosted link snapshot.");
+        }
+        finally { Environment.SetEnvironmentVariable("OPENROUTER_API_KEY", oldKey); }
+        Console.WriteLine("PASS: in-process public C# API, immutable evidence, links, domain selection, prompts and replay receipts.");
     }
 }

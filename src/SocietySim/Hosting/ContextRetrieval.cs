@@ -10,17 +10,26 @@ public sealed record ContextQuery(string ActorId, string Question, long AsOfTick
     string? Kind = null, string? Subject = null, string? Site = null, string? Basis = null, bool MatchFields = false)
 {
     public string? FollowUpTo { get; init; }
+    public string[]? Domains { get; init; }
+    public int LinkDepth { get; init; }
     internal string? Topic { get; init; }
     internal string? PreviousQuestion { get; init; }
     internal ContextRef[] PreviousEvidence { get; init; } = [];
     internal string SearchText => Topic == null ? Question : string.Join(" ", Question, Topic, PreviousQuestion).TrimEnd();
 }
-public sealed record Retrieved(Evidence Evidence, double Lexical, double? Cosine);
+public sealed record Retrieved(Evidence Evidence, double Lexical, double? Cosine)
+{
+    public ContextRef? Via { get; init; }
+}
+public sealed record EvidenceLink(ContextRef From, ContextRef To);
 public sealed record SearchResult(string Method, int Eligible, int WithVectors, Retrieved[] Hits);
 public sealed record PromptMessage(string Role, string Content);
 public sealed record ContextPacket(string Method, int Eligible, int WithVectors, int Bytes, int OmittedForBudget, string Outcome,
     string AnswerSupport,
-    Evidence[] Evidence, PromptMessage[] Messages);
+    Evidence[] Evidence, PromptMessage[] Messages)
+{
+    public EvidenceLink[]? Links { get; init; }
+}
 
 internal sealed class ContextRetrieval
 {
@@ -33,7 +42,9 @@ internal sealed class ContextRetrieval
     private readonly Lazy<Candidate[]> candidates;
     internal Candidate[] Candidates => candidates.Value;
     internal readonly ContextQuery Query;
-    internal bool ExactIdentifiers { get; }
+    private readonly HashSet<string> identifiers;
+    internal bool ExactIdentifiers => identifiers.Count != 0;
+    private readonly Dictionary<ContextRef, (Evidence Item, ContextRef[] Links)>? linkedRecords;
     // Keep neighboring serial numbers distinct even when dense vectors and subwords are nearly identical.
     private static readonly Regex Identifier = new(@"(?<![\p{L}\p{N}_-])(?=[\p{L}\p{N}_-]*\d)[\p{L}\p{N}]+(?:[-_][\p{L}\p{N}]+)+(?![\p{L}\p{N}_-])", RegexOptions.CultureInvariant);
     private static HashSet<string> Identifiers(string text) =>
@@ -41,7 +52,16 @@ internal sealed class ContextRetrieval
     private readonly string world;
     private readonly Evidence[] anchors;
 
-    public ContextRetrieval(string world, PersonalMemory memory, ContextQuery query)
+    private static HashSet<string> Identifiers(Evidence e) =>
+        Identifiers(string.Join(' ', e.Id, e.Subject, e.Site, e.Kind, e.Text));
+
+    internal static bool CoversQuestion(string question, IEnumerable<Evidence> evidence)
+    {
+        var required = Identifiers(question);
+        return required.Count < 2 || required.IsSubsetOf(evidence.SelectMany(e => Identifiers(e)));
+    }
+
+    public ContextRetrieval(string world, PersonalMemory memory, ContextQuery query, IReadOnlySet<string>? enabledDomains = null)
     {
         ArgumentNullException.ThrowIfNull(query);
         ModuleCatalog.CheckId(query.ActorId, "actorId");
@@ -54,20 +74,27 @@ internal sealed class ContextRetrieval
             (!ModuleCatalog.ValidId(query.Kind) || !ModuleCatalog.ValidId(query.Subject)))
             throw new ArgumentException("Matching fields requires a record ID or both kind and subject.");
         this.world = world;
-        Query = query;
+        if (query.LinkDepth is < 0 or > 2 || (query.Domain != null && query.Domains != null) ||
+            query.Domains is { } domains && (domains.Length > 64 || domains.Any(d => !ModuleCatalog.ValidId(d)) ||
+                domains.Distinct(StringComparer.Ordinal).Count() != domains.Length))
+            throw new ArgumentException("Use domain or up to 64 distinct domains and a linkDepth between zero and two.");
+        Query = query with { Domains = query.Domains?.ToArray(), Anchors = query.Anchors?.ToArray() };
+        var selectedDomains = query.Domains?.ToHashSet(StringComparer.Ordinal);
         var requested = query.Anchors ?? [];
         if (requested.Length > 4 || requested.Any(r => r == null || !ModuleCatalog.ValidId(r.Domain) || !ModuleCatalog.ValidId(r.Id)))
             throw new ArgumentException("Supply up to four valid context anchors.");
-        var visible = memory.Visible(query).ToArray();
+        var visible = memory.Visible(query).Where(e => (enabledDomains == null || enabledDomains.Contains(e.Domain)) &&
+            (selectedDomains == null || selectedDomains.Contains(e.Domain))).ToArray();
         anchors = requested.SelectMany(r => visible.Where(e => e.Domain == r.Domain && e.Id == r.Id)).ToArray();
         var evidence = visible.Where(e => (query.Domain == null || e.Domain == query.Domain) &&
             (query.RecordId == null || e.Id == query.RecordId) && (query.Kind == null || e.Kind == query.Kind) &&
             (query.Subject == null || e.Subject == query.Subject) && (query.Site == null || e.Site == query.Site) &&
             (query.Basis == null || e.Basis == query.Basis)).ToArray();
-        var identifiers = Identifiers(query.Question);
-        ExactIdentifiers = identifiers.Count > 0;
+        identifiers = Identifiers(query.Question);
         if (ExactIdentifiers)
-            evidence = evidence.Where(e => identifiers.IsSubsetOf(Identifiers(string.Join(' ', e.Id, e.Subject, e.Site, e.Kind, e.Text)))).ToArray();
+            evidence = evidence.Where(e => identifiers.Overlaps(Identifiers(e))).ToArray();
+        if (query.LinkDepth > 0 && !ExactIdentifiers)
+            linkedRecords = evidence.ToDictionary(e => new ContextRef(e.Domain, e.Id), e => (e, memory.LinksFor(e)));
         candidates = new(() => ScoreWords(query.SearchText, evidence));
     }
 
@@ -154,7 +181,55 @@ internal sealed class ContextRetrieval
         var unique = sorted.DistinctBy(h => (h.Evidence.Domain, h.Evidence.Basis, h.Evidence.Text, h.Evidence.Site,
             h.Evidence.Kind, h.Evidence.Subject, h.Evidence.OriginId,
             Source: h.Evidence.Basis == "witnessed" ? null : h.Evidence.Source));
-        return new(method, Candidates.Length, coverage, unique.Take(Query.Limit).ToArray());
+        Retrieved[] result;
+        if (identifiers.Count > 1)
+            result = CoverIdentifiers(sorted, unique);
+        else if (linkedRecords != null)
+            result = ExpandLinks(unique);
+        else
+            result = unique.Take(Query.Limit).ToArray();
+        return new(method, Candidates.Length, coverage, result);
+    }
+
+    private Retrieved[] CoverIdentifiers(IEnumerable<Retrieved> ranked, IEnumerable<Retrieved> distinct)
+    {
+        var candidates = ranked.Select(hit => (Hit: hit, Ids: Identifiers(hit.Evidence))).ToList();
+        if (candidates.Count == 0) return [];
+        var outstanding = new HashSet<string>(identifiers, StringComparer.OrdinalIgnoreCase);
+        var chosen = new List<Retrieved>();
+        while (outstanding.Count != 0 && chosen.Count < Query.Limit)
+        {
+            // Prefer a record covering more outstanding IDs. Ties preserve relevance order.
+            var next = candidates.MaxBy(entry => entry.Ids.Count(outstanding.Contains));
+            if (!outstanding.Overlaps(next.Ids)) return [];
+            outstanding.ExceptWith(next.Ids);
+            chosen.Add(next.Hit);
+        }
+        if (outstanding.Count != 0) return [];
+        return chosen.Concat(distinct.Except(chosen)).Take(Query.Limit).ToArray();
+    }
+
+    private Retrieved[] ExpandLinks(IEnumerable<Retrieved> seeds)
+    {
+        var seen = new HashSet<ContextRef>();
+        var results = new List<Retrieved>();
+        foreach (var seed in seeds)
+        {
+            var queue = new Queue<(Retrieved Hit, int Depth)>();
+            queue.Enqueue((seed, 0));
+            while (queue.TryDequeue(out var next))
+            {
+                var key = new ContextRef(next.Hit.Evidence.Domain, next.Hit.Evidence.Id);
+                if (!seen.Add(key)) continue;
+                results.Add(next.Hit);
+                if (results.Count == Query.Limit) return results.ToArray();
+                if (next.Depth == Query.LinkDepth) continue;
+                foreach (var link in linkedRecords![key].Links)
+                    if (linkedRecords.TryGetValue(link, out var target) && !seen.Contains(link))
+                        queue.Enqueue((new Retrieved(target.Item, 0, null) { Via = key }, next.Depth + 1));
+            }
+        }
+        return results.ToArray();
     }
 
     private static (double Mean, double Scale) Distribution(IEnumerable<double> scores)
@@ -175,26 +250,44 @@ internal sealed class ContextRetrieval
         return Math.Clamp(sum, -1, 1);
     }
 
+    internal static Dictionary<ContextRef, ContextRef> LinkParents(SearchResult search) =>
+        search.Hits.Where(h => h.Via != null).ToDictionary(h => new ContextRef(h.Evidence.Domain, h.Evidence.Id), h => h.Via!);
+
     public ContextPacket Compile(SearchResult search)
     {
         var kept = new List<Evidence>();
+        var parents = LinkParents(search);
+        EvidenceLink[]? IncludedLinks()
+        {
+            if (parents.Count == 0) return null;
+            var included = kept.Select(e => new ContextRef(e.Domain, e.Id)).ToHashSet();
+            return parents.Where(entry => included.Contains(entry.Key) && included.Contains(entry.Value))
+                .Select(entry => new EvidenceLink(entry.Value, entry.Key)).ToArray();
+        }
         string Serialize() => JsonSerializer.Serialize(new { world, speaker = Query.ActorId, listener = Query.ListenerId,
             asOfTick = Query.AsOfTick, precedingTopic = Query.Topic, lastQuestion = Query.PreviousQuestion,
-            question = Query.Question, evidence = kept }, EngineSession.Json);
+            question = Query.Question, evidence = kept, links = IncludedLinks() }, EngineSession.Json);
         string content = Serialize();
         int Size(string json) => Encoding.UTF8.GetByteCount(Instruction) + Encoding.UTF8.GetByteCount(json);
         if (Size(content) > Query.MaxBytes) throw new ArgumentException("Budget too small for the question and fixed messages.");
         var offered = anchors.Concat(search.Hits.Select(h => h.Evidence)).DistinctBy(e => (e.Domain, e.Id)).ToArray();
         foreach (var row in offered)
         {
+            if (parents.TryGetValue(new(row.Domain, row.Id), out var parent) &&
+                !kept.Any(e => e.Domain == parent.Domain && e.Id == parent.Id)) continue;
             kept.Add(row);
             string candidate = Serialize();
             if (Size(candidate) <= Query.MaxBytes) content = candidate;
             else kept.RemoveAt(kept.Count - 1);
         }
+        if (identifiers.Count > 1 && (search.Hits.Length == 0 || !CoversQuestion(Query.Question, kept)))
+        {
+            kept.Clear();
+            content = Serialize();
+        }
         string outcome = kept.Count > 0 ? "evidence" : offered.Length > 0 ? "budget" : "no-match";
         return new(search.Method, search.Eligible, search.WithVectors, Size(content), offered.Length - kept.Count, outcome,
             kept.Count == 0 ? "none" : "unassessed", kept.ToArray(),
-            [new("system", Instruction), new("user", content)]);
+            [new("system", Instruction), new("user", content)]) { Links = IncludedLinks() };
     }
 }

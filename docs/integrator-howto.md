@@ -4,6 +4,8 @@ Start with one question a player could ask. For example, “Did the dock clerk s
 
 For NPC dialogue, enable `memory` and `retrieval`. The [character-context guide](character-context.md) covers exact lookups, ranked recall, hosted semantic search and prompt assembly. Run `python ask_character.py` in the extracted starter for a working conversation fixture.
 
+Run `python domain_journey.py` in the extracted starter to follow a promise across records and teach an apprentice from a notebook. The [RAG domain spec sheet](rag-domains.md) includes the selection rules and copyable JSON requests.
+
 ## How the simulation runs
 
 The game adapter translates a confirmed game event into a command. The enabled module validates the command, applies it to that world and returns a receipt. Queries read that state. In a memory-only world, waiting ten seconds changes nothing. A clock tick on an observation comes from the host. In a dispatch world, a busy unit stays busy across scene unload and save/reload until the game confirms what happened. An LLM can put a character’s recalled evidence into words. The model has no authority to file a report, invent a witness or change an account through dialogue text.

@@ -36,7 +36,7 @@ internal sealed class HostedContext : IDisposable
         var token = stop.Token;
         pending = Task.Run(() => Run(search, request, id, token));
         ticket = id;
-        capturedQuery = request.Query with { Anchors = request.Query.Anchors?.ToArray() };
+        capturedQuery = search.Query;
         return id;
     }
 

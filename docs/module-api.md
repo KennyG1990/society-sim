@@ -2,6 +2,8 @@
 
 Pick the behavior your game wants. A game that enables memory supplies character IDs and identifies witnesses. A park that only sells tickets can work entirely with account IDs and integer balances. Neither creates a map, a population, food, physics or a clock that advances itself.
 
+The [RAG domain spec sheet](rag-domains.md) defines the catalog, manifest selection, linked records, multi-identifier comparisons and the `teach` operation.
+
 ## Five-minute start
 
 From an **extracted starter ZIP**, install the .NET 10 runtime and run in the extracted directory:
