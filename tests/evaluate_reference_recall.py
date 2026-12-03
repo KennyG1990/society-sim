@@ -1,4 +1,4 @@
-"""Replay labeled, recorded Player2 vectors through Society Sim. Reads two files; never imports AiLive or calls a model."""
+"""Replay labeled, recorded Player2 vectors through Society Sim. Reads two files; uses cached vectors without calling a model."""
 import argparse
 import ast
 import hashlib
@@ -13,12 +13,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("ailive_tools", type=Path, help="tools directory at the pinned AiLive revision in the research note")
+    parser.add_argument("reference_tools", type=Path, help="tools directory at the pinned source revision in the research note")
     parser.add_argument("--dotnet", default="dotnet")
     parser.add_argument("--check", action="store_true", help="Enforce the recorded baseline on the pinned fixture.")
     args = parser.parse_args()
-    source = (args.ailive_tools / "memeval.py").read_bytes()
-    raw = (args.ailive_tools / "memeval_vecs.json").read_bytes()
+    source = (args.reference_tools / "memeval.py").read_bytes()
+    raw = (args.reference_tools / "memeval_vecs.json").read_bytes()
     cache = json.loads(raw)
     labels = {}
     for node in ast.parse(source).body:

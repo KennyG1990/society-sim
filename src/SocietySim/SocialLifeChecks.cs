@@ -67,7 +67,7 @@ public static class SocialLifeChecks
         learned.VerifyTown();
         neutral.VerifyTown();
 
-        string directory = Path.Combine(Path.GetTempPath(), $"brickward-social-{Guid.NewGuid():N}");
+        string directory = Path.Combine(Path.GetTempPath(), $"society-sim-social-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         try
         {

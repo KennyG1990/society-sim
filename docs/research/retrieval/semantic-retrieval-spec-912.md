@@ -1,34 +1,34 @@
-# SPEC-912 Implementation Contract — Unified AiLive Retrieval Compiler, Semantic LoreRAG & Knowledge Boundaries
+# SPEC-912 Implementation Contract — Unified Retrieval Compiler, Semantic LoreRAG & Knowledge Boundaries
 
-Archived AiLive research. Source last edited 2026-10-28. This historical document describes AiLive. [Original Notion page](https://app.notion.com/p/4074618ed15b81fb8136da1e3da278a7) · [Society Sim research guide](../README.md)
+Historical research, edited for host-independent terminology. [Research guide](../README.md)
 
-> CLAUDE OPUS 5.5 — REQUIRED PREREQUISITES. Before designing or modifying the retrieval compiler, read BOTH previous AiLive RAG research documents in full:
+> CLAUDE OPUS 5.5 — REQUIRED PREREQUISITES. Before designing or modifying the retrieval compiler, read BOTH previous the reference system RAG research documents in full:
 >
 > 1. [RAG & RoleRAG for RP Games — Deep Research and Engineering Reference (2026-10-26)](rag-and-rolerag.md). Use for algorithms, ranking, embeddings, memory lifecycles, provenance, security, mathematical models, limitations, evaluation and architectural tradeoffs.
 > 2. [RAG Types for RP Games — Role, Faction, Memory, Lore and Retrieval Logic (2026-10-26)](rag-types-for-games.md). Use for the domain taxonomy, role/faction/memory/lore/justice/relationship/time/knowledge examples and the distinction between knowledge domains and retrieval algorithms.
 >
-> Read the [canonical SPEC-416 v2](https://github.com/KennyG1990/x4_AiLive/blob/master/docs/SPEC-416-v2-agentic-prompt-compiler.md) as the binding architectural authority, and [RAG domains for AiLive: what each kind of retrieval holds, who may know it, how it is found](https://app.notion.com/p/4074618ed15b8142aff4ec86c321b4c5) for current P0 taxonomy and user direction. This document turns the two RAG research references into an executable integration contract; it does not replace their explanations. If implementation ambiguity remains, consult the two original research documents before designing a new mechanism. Where sources conflict, canonical SPEC-416 v2 and verified current code/runtime win.
+> Read the canonical SPEC-416 v2 as the binding architectural authority, and [RAG domains for the reference system: what each kind of retrieval holds, who may know it, how it is found](https://app.notion.com/p/4074618ed15b8142aff4ec86c321b4c5) for current P0 taxonomy and user direction. This document turns the two RAG research references into an executable integration contract; it does not replace their explanations. If implementation ambiguity remains, consult the two original research documents before designing a new mechanism. Where sources conflict, canonical SPEC-416 v2 and verified current code/runtime win.
 
-> IMPLEMENTATION CONTRACT / CLAUDE OPUS HANDOFF — 2026-10-27. User-requested target state: (1) unified decision-context retrieval and prompt compiler, (2) dedicated semantic X4 lore retrieval, and (3) consistent faction, person, and knowledge scoping across the mod. This is an implementation-grade companion to SPEC-416 v2 and existing #912; it does NOT supersede the canonical decision-authority model. No code or runtime has been changed by creating this specification.
+> IMPLEMENTATION CONTRACT / CLAUDE OPUS HANDOFF — 2026-10-27. User-requested target state: (1) unified decision-context retrieval and prompt compiler, (2) dedicated semantic host lore retrieval, and (3) consistent faction, person, and knowledge scoping across the mod. This is an implementation-grade companion to SPEC-416 v2 and existing #912; it does NOT supersede the canonical decision-authority model. No code or runtime has been changed by creating this specification.
 
-<b>Audience:</b> Claude Opus 5.5 or equivalent AI coding agent; x4 AiLive development. <b>Priority:</b> P0 architecture direction (per #912). <b>Execution policy:</b> Do not interrupt ongoing concurrent work; reconcile at the live checkout and produce a non-destructive baseline before implementing. Work in incremental accepted slices with observable in-game proof.
+<b>Audience:</b> Claude Opus 5.5 or equivalent AI coding agent; the reference system development. <b>Priority:</b> P0 architecture direction (per #912). <b>Execution policy:</b> Do not interrupt ongoing concurrent work; reconcile at the live checkout and produce a non-destructive baseline before implementing. Work in incremental accepted slices with observable in-game proof.
 
 <b>Canonical related material:</b>
 
-- [x4 AiLive — Project Hub](https://app.notion.com/p/3ad4618ed15b81ba96aae8877100798c).
-- [RAG domains for AiLive: what each kind of retrieval holds, who may know it, how it is found](https://app.notion.com/p/4074618ed15b8142aff4ec86c321b4c5).
-- [SPEC-416 v2 canonical agentic prompt compiler architecture](canonical-prompt-compiler.md); [canonical repository specification](https://github.com/KennyG1990/x4_AiLive/blob/master/docs/SPEC-416-v2-agentic-prompt-compiler.md).
+- [the reference system — Project Hub](https://app.notion.com/p/3ad4618ed15b81ba96aae8877100798c).
+- [RAG domains for the reference system: what each kind of retrieval holds, who may know it, how it is found](https://app.notion.com/p/4074618ed15b8142aff4ec86c321b4c5).
+- [SPEC-416 v2 canonical agentic prompt compiler architecture](canonical-prompt-compiler.md); canonical repository specification.
 - [RAG Types for RP Games — Role, Faction, Memory, Lore and Retrieval Logic (2026-10-26)](rag-types-for-games.md) and [RAG & RoleRAG for RP Games — Deep Research and Engineering Reference (2026-10-26)](rag-and-rolerag.md).
-- [Personnel core v2 - one rank writer, promotion boards with delegated signing, justice on the Code (#886 + #887 v2)](https://app.notion.com/p/4064618ed15b81b293b4e17dad18e2d2); [Code of Service Discipline - the Fleet Defence Act Part III, FRO Vol II, FSO, and the faction codes](https://app.notion.com/p/4064618ed15b817cb637e7ec3cfdc827); [espionage design SPEC-418](https://github.com/KennyG1990/x4_AiLive/blob/master/docs/SPEC-418-three-legged-espionage.md).
+- [Personnel core v2 - one rank writer, promotion boards with delegated signing, justice on the Code (#886 + #887 v2)](https://app.notion.com/p/4064618ed15b81b293b4e17dad18e2d2); [Code of Service Discipline - the Fleet Defence Act Part III, FRO Vol II, FSO, and the faction codes](https://app.notion.com/p/4064618ed15b817cb637e7ec3cfdc827); espionage design SPEC-418.
 
-> PRECEDENCE AND FRESHNESS: SPEC-416 v2 governs the three authorities and broad Player2 agency. The repository and actual X4 runtime govern claims of implementation and behavior. The read-only GitHub master snapshot inspected for this specification was commit 290bf32317e8b9d971d8f513c178cf81f93e3009, dated 2026-10-26 20:07 UTC. Notion documents and Claude's local uncommitted work may be newer. Do not blindly apply line-number edits or claim a Notion feature is deployed. Use symbols, source search, tests and actual worktree reconciliation.
+> PRECEDENCE AND FRESHNESS: SPEC-416 v2 governs the three authorities and broad Player2 agency. The repository and actual host runtime govern claims of implementation and behavior. The read-only GitHub master snapshot inspected for this specification was commit 290bf32317e8b9d971d8f513c178cf81f93e3009, dated 2026-10-26 20:07 UTC. Notion documents and Claude's local uncommitted work may be newer. Do not blindly apply line-number edits or claim a Notion feature is deployed. Use symbols, source search, tests and actual worktree reconciliation.
 
 
 ## 0. Product end state and non-negotiable success condition
 
-AiLive must feel like a continuous living universe in which a captain, intelligence officer, civilian, governor, magistrate or faction government can make coherent, consequential decisions using relevant information from <b>all existing gameplay systems</b>. Different participants may know different things about the same event. Characters must remember real experiences, preserve independent agendas and personalities, use culturally grounded X4 lore, and act on persistent game events without becoming omniscient or fabricating engine facts.
+the reference system must feel like a continuous living universe in which a captain, intelligence officer, civilian, governor, magistrate or faction government can make coherent, consequential decisions using relevant information from <b>all existing gameplay systems</b>. Different participants may know different things about the same event. Characters must remember real experiences, preserve independent agendas and personalities, use culturally grounded host lore, and act on persistent game events without becoming omniscient or fabricating engine facts.
 
-The target is NOT merely short prompts, a new vector database, labels called FactionRAG/LoreRAG or an LLM that talks more eloquently. The target is an <b>end-to-end decision environment</b>: authoritative fresh observations + properly scoped character beliefs and memories + lore and procedural evidence + the complete available capability surface, compiled per decision and supplied to Player2. Player2 then chooses behavior; AiLive's transition layer executes valid, representable transitions and records receipts.
+The target is NOT merely short prompts, a new vector database, labels called FactionRAG/LoreRAG or an LLM that talks more eloquently. The target is an <b>end-to-end decision environment</b>: authoritative fresh observations + properly scoped character beliefs and memories + lore and procedural evidence + the complete available capability surface, compiled per decision and supplied to Player2. Player2 then chooses behavior; the reference system's transition layer executes valid, representable transitions and records receipts.
 
 <b>A feature fails the acceptance contract if</b> it makes a character appear more informed by exposing unauthorized secrets, loses important independent capabilities through a narrow router, confuses allegations with facts, changes an NPC's character, silently substitutes deterministic decision-making for Player2, invents game operations, or merely passes static tests without the required in-game proof.
 
@@ -36,13 +36,13 @@ The target is NOT merely short prompts, a new vector database, labels called Fac
 
 1. <b>Intelligence:</b> an NPC answers a question using the relevant facts and previous outcomes, without being buried in unrelated economic, military and action instructions.
 2. <b>Continuity:</b> the same NPC remembers a rescue, betrayal, appointment, order, court case or prior promise across turns and save/reload, with chronology and reliable attribution.
-3. <b>Culture:</b> a Split officer, Teladi trader or Boron diplomat can draw from relevant verified X4 lore and still interpret history according to their own motives and faction.
+3. <b>Culture:</b> a Split officer, local trader or local diplomat can draw from relevant verified host lore and still interpret history according to their own motives and faction.
 4. <b>Information asymmetry:</b> information actually moves via sightings, rank, comms, couriers, reports, intelligence, gossip and disclosure. Espionage yields actionable knowledge; classified leaks have consequences.
 5. <b>Agency:</b> faction councils and officers independently plan, negotiate, refuse, deceive, investigate and execute real actions; valid but unwise actions remain possible, and failed operations produce truthful receipts.
 
 ### Three distinct authorities (MANDATORY, SPEC-416 v2)
 
-- <b>World-state authority:</b> X4 engine observations and the mod's canonical persisted ledgers determine what exists and what has happened; freshness, provenance, version and source are explicit.
+- <b>World-state authority:</b> host engine observations and the mod's canonical persisted ledgers determine what exists and what has happened; freshness, provenance, version and source are explicit.
 - <b>Decision authority:</b> Player2 chooses NPC/faction dialogue, goals, plans, tactics, priorities, deception, cooperation, refusal, investigation and state-changing intentions. Retrieval and the router do NOT decide for it.
 - <b>Transition authority:</b> deterministic MD/Lua code verifies IDs, state, resource availability, engine invariants, ownership/conservation, idempotency and supported handlers; applies the chosen decision or rejects it visibly. It must never secretly replace a valid poor choice with a better one.
 
@@ -58,7 +58,7 @@ Retain a compact universal affordance inventory so Player2 is aware of broad pos
 
 ### Workstream B — Semantic, citation-grade lore retrieval
 
-Create a reusable, controlled, indexed corpus for <b>verified X4 setting lore</b>, compatible mod-authored lore and relevant source documents. Retrieval must combine exact-name lexical search with meaning-based semantic search when embeddings are available. Include provenance, canon/version/installed-DLC predicates, cultural interpretations and fallback when embeddings are absent. No startup requirement for cloud embeddings or a separate mandatory service.
+Create a reusable, controlled, indexed corpus for <b>verified host setting lore</b>, compatible mod-authored lore and relevant source documents. Retrieval must combine exact-name lexical search with meaning-based semantic search when embeddings are available. Include provenance, canon/version/installed-DLC predicates, cultural interpretations and fallback when embeddings are absent. No startup requirement for cloud embeddings or a separate mandatory service.
 
 ### Workstream C — Faction/institution/personal knowledge policy
 
@@ -71,7 +71,7 @@ Adapt existing prompt-producing call sites and gameplay sources safely. Implemen
 ### Explicit non-goals / exclusions
 
 - No restoration of the old Neural Link/Python bridge, no required external Python daemon, and no mandatory new API key.
-- No change to the technical extension ID (x4\_ai\_influence) or save format without a backward-compatible migration.
+- No change to the technical extension ID (host\_ai\_influence) or save format without a backward-compatible migration.
 - No STT/TTS or voice-communications work.
 - No wholesale rewrite of espionage, justice, diplomacy or military mechanics; integrate their canonical evidence/contract interfaces.
 - No automatic promotion of rumors or player claims to engine truth.
@@ -86,15 +86,15 @@ Adapt existing prompt-producing call sites and gameplay sources safely. Implemen
 
 | Evidence | Current implementation | Gap / expected migration |
 | --- | --- | --- |
-| [aic\_uix.lua — SendDirectChat](https://github.com/KennyG1990/x4_AiLive/blob/master/ui/addons/ai_influence_chat/aic_uix.lua#L5976) | Builds large system prompt through many conditional concatenations; includes persona, rank, memory, faction facts, trade, orders, intelligence and live state | Central compiler, named owners, per-provider gating, metrics and dedup |
-| [aic\_uix.lua — RecallFor](https://github.com/KennyG1990/x4_AiLive/blob/master/ui/addons/ai_influence_chat/aic_uix.lua#L2379-L2560) | Per-NPC important-memory embeddings, cosine ranking, quantized vectors, trust gating and lexical fallback | Stable memory IDs, learned-at scope, unified query and char budget, visible scoring/provenance |
-| [aic\_history.lua](https://github.com/KennyG1990/x4_AiLive/blob/master/ui/addons/ai_influence_chat/aic_history.lua) | Conversation archive: BM25 + embedding RRF, bounded pages and top-k | Enforce scope/branch, temporal awareness, avoid repeated recent turns, provenance |
-| [aic\_memory.lua](https://github.com/KennyG1990/x4_AiLive/blob/master/ui/addons/ai_influence_chat/aic_memory.lua) | Memory aging, episodic summaries, condensation; explicit separate model operations | Maintain fact/event attribution and avoid summary drift or future leakage |
-| [aic\_knowledge.lua](https://github.com/KennyG1990/x4_AiLive/blob/master/ui/addons/ai_influence_chat/aic_knowledge.lua) | Per-knower confidential ledgers and origin records | Unified audience, access path, dissemination and legal/evidentiary scoping |
-| [aic\_aiespionage.lua](https://github.com/KennyG1990/x4_AiLive/blob/master/ui/addons/ai_influence_chat/aic_aiespionage.lua) | AI-to-AI spy operations, faction intelligence, exposure and counter-intelligence | Standard evidence semantics and restrictions across receiving prompts |
-| [aic\_strategy.lua — council prompt](https://github.com/KennyG1990/x4_AiLive/blob/master/ui/addons/ai_influence_chat/aic_strategy.lua#L539-L577) | Faction situation, grievances, intel with age/credibility, doctrine and legal moves | Common provider format and prompt budgeting, without narrowing council agency |
-| [md/ai\_influence\_chat.xml](https://github.com/KennyG1990/x4_AiLive/blob/master/md/ai_influence_chat.xml) | Supplies engine-observed context to the Lua layer | Stable state-provider contract, freshness and no stale memory overrides |
-| [SPEC-416 v2](https://github.com/KennyG1990/x4_AiLive/blob/master/docs/SPEC-416-v2-agentic-prompt-compiler.md) | Canonical detailed specification, phases 0-8 | Implement/verify rather than duplicate or contradict it |
+| aic\_uix.lua — SendDirectChat | Builds large system prompt through many conditional concatenations; includes persona, rank, memory, faction facts, trade, orders, intelligence and live state | Central compiler, named owners, per-provider gating, metrics and dedup |
+| aic\_uix.lua — RecallFor | Per-NPC important-memory embeddings, cosine ranking, quantized vectors, trust gating and lexical fallback | Stable memory IDs, learned-at scope, unified query and char budget, visible scoring/provenance |
+| aic\_history.lua | Conversation archive: BM25 + embedding RRF, bounded pages and top-k | Enforce scope/branch, temporal awareness, avoid repeated recent turns, provenance |
+| aic\_memory.lua | Memory aging, episodic summaries, condensation; explicit separate model operations | Maintain fact/event attribution and avoid summary drift or future leakage |
+| aic\_knowledge.lua | Per-knower confidential ledgers and origin records | Unified audience, access path, dissemination and legal/evidentiary scoping |
+| aic\_aiespionage.lua | AI-to-AI spy operations, faction intelligence, exposure and counter-intelligence | Standard evidence semantics and restrictions across receiving prompts |
+| aic\_strategy.lua — council prompt | Faction situation, grievances, intel with age/credibility, doctrine and legal moves | Common provider format and prompt budgeting, without narrowing council agency |
+| md/ai\_influence\_chat.xml | Supplies engine-observed context to the Lua layer | Stable state-provider contract, freshness and no stale memory overrides |
+| SPEC-416 v2 | Canonical detailed specification, phases 0-8 | Implement/verify rather than duplicate or contradict it |
 
 Existing risks explicitly recorded in SPEC-416 v2: full captain instruction manual on unrelated turns; global player trade knowledge in foreign NPC context; inaccurate role gates; unrelated station security schema; independently relevant providers coupled to location gating; broad output schema; duplicate instruction text; repeated memories; no shared prompt budget. These are baseline findings from a dated source/spec, not proof they persist in Claude's current local working tree.
 
@@ -103,7 +103,7 @@ Existing risks explicitly recorded in SPEC-416 v2: full captain instruction manu
 ## 3. Unified system flow
 
 ```txt
-A. Real event committed by X4 / AiLive
+A. Real event committed by host / the reference system
    -> canonical event + provenance + save/branch identity
    -> actor observations / disclosures / learned-at records
    -> domain indexes and optional asynchronous embedding
@@ -183,7 +183,7 @@ AI_Influence.CompileDecisionEnvironment(turn, callback)
   "subject_ids": ["officer-004"],
   "originator_id": "informant-8",
   "owner_character_id": null,
-  "owner_faction_id": "argon",
+  "owner_faction_id": "local",
   "visibility": "case_compartment",
   "allowed_readers": ["investigator-2", "admiral-1"],
   "access_path": "briefing-88",
@@ -208,13 +208,13 @@ These must remain <b>independent axes</b>: world truth vs attributed belief; sou
 | Source | Meaning | Authority in prompt |
 | --- | --- | --- |
 | Fresh engine read (cargo, orders, hull, sector, ownership, funds) | Current observable state | Authoritative, timestamped/versioned |
-| Committed AiLive ledger (real mandate, treaty, justice judgment, transfer receipt) | Canonical mod state | Authoritative for its recorded state/period |
+| Committed the reference system ledger (real mandate, treaty, justice judgment, transfer receipt) | Canonical mod state | Authoritative for its recorded state/period |
 | Real historic event/receipt | What really happened in the past | Authoritative as history, not necessarily current |
 | Character firsthand observation | What the actor witnessed | Source-attributed observation, may be incomplete |
 | Testimony, confession, accusation | Someone's claim | Attributed evidence, not conviction or truth |
 | Intelligence assessment | Analyst/informant interpretation | Credibility/age marked, may be false |
 | Rumor, propaganda, planted disinformation | Assertion in the game world | Belief/rumor, never automatically canonical |
-| Approved X4 lore passage | Game-setting history and culture | Canon at specified source/version; may be historical |
+| Approved host lore passage | Game-setting history and culture | Canon at specified source/version; may be historical |
 | Model-created summary | Compression of other records | Inherits source provenance and uncertainty |
 | Rules/procedural contract | Description of permitted decisions | Instruction/affordance, not state mutation |
 
@@ -284,7 +284,7 @@ Follow canonical SPEC-416 v2's three-tier affordance system:
 - <b>May disclose</b>: current relationship, duty, law and classification affect possible choices; Player2 may choose concealment, betrayal, bargaining or lying, with real consequences.
 - <b>May execute</b>: separate command/role/engine rule; knowing how to attack a station does not authorize moving the player's ships.
 
-A Teladi merchant knows their cultural values; an intelligence officer has received certain classified reports; a captain has orders and operational information; a judge has court-admitted evidence; a civilian may have rumors. A single faction ID must not make all those records globally accessible.
+A local merchant knows their cultural values; an intelligence officer has received certain classified reports; a captain has orders and operational information; a judge has court-admitted evidence; a civilian may have rumors. A single faction ID must not make all those records globally accessible.
 
 ### 5.2 Hard authorization predicate
 
@@ -328,18 +328,18 @@ A retrieval cache key includes at minimum campaign/branch, viewer ID, permission
 
 ### 5.6 Scoping tests (hard failures)
 
-- Argon admiral receives report after briefing; captain without delivery does not, even at high rank.
+- local admiral receives report after briefing; captain without delivery does not, even at high rank.
 - Junior eyewitness knows what they saw even without a high clearance; cannot infer unseen author.
 - Foreign faction receives only a specific stolen report, never all target-faction intelligence.
 - Officer hears two contradictory reports, retains both with attribution.
 - A legal finding from one save branch never enters another branch.
 - A court retrieves its admitted records but a random civilian does not.
-- Rumor can motivate an NPC while never becoming a direct X4 fact.
+- Rumor can motivate an NPC while never becoming a direct host fact.
 - A player-owned officer does not receive private global trade knowledge outside actual information paths.
 
 ## 6. THE CODE IS A FIRST-CLASS RETRIEVAL DOMAIN — LAW/RULESRAG + JUSTICE EVIDENCE
 
-> MANDATORY SCOPE UPDATE FROM THE USER: AiLive has an extensive in-game Code of Service Discipline derived from Canadian Armed Forces disciplinary law. Its provisions are already used for officer accountability and must be integrated into the unified retrieval compiler. DO NOT implement a new generic justice system, replace the existing Code with short invented summaries, or assume that an officer knows or cites every article by default.
+> MANDATORY SCOPE UPDATE FROM THE USER: the reference system has an extensive in-game Code of Service Discipline derived from Canadian Armed Forces disciplinary law. Its provisions are already used for officer accountability and must be integrated into the unified retrieval compiler. DO NOT implement a new generic justice system, replace the existing Code with short invented summaries, or assume that an officer knows or cites every article by default.
 
 ### 6.1 Actual current source and status
 
@@ -435,19 +435,19 @@ Provide a test matrix covering exact-section citation, variant faction code, amb
 
 The law/code corpus must remain canonical. Extraction/indexing is <i>not permission to rewrite the user-provided Code</i>.
 
-## 7. Dedicated semantic LoreRAG — the cultural memory of the X4 universe
+## 7. Dedicated semantic LoreRAG — the cultural memory of the host universe
 
 ### 7.1 Player-visible requirement
 
-A Teladi merchant, Split commander, Boron diplomat and Paranid religious official must be capable of discussing relevant, accurately sourced X4 culture, history, institutions, sectors and technology without a massive lore prompt on every turn. They should be distinguishable in how they interpret that material; lore is not the same as a persona script.
+A local merchant, Split commander, local diplomat and local religious official must be capable of discussing relevant, accurately sourced host culture, history, institutions, sectors and technology without a massive lore prompt on every turn. They should be distinguishable in how they interpret that material; lore is not the same as a persona script.
 
-LoreRAG is a <b>searchable corpus with provenance</b>, not a replacement for the game's current state and not a set of unverified LLM-generated facts. It must support exact names and semantic paraphrases. The historical owner of a sector must not displace its actual X4 owner in the player's save. Culture descriptors already embedded in AiLive are a safe fallback, not a complete knowledge base.
+LoreRAG is a <b>searchable corpus with provenance</b>, not a replacement for the game's current state and not a set of unverified LLM-generated facts. It must support exact names and semantic paraphrases. The historical owner of a sector must not displace its actual host owner in the player's save. Culture descriptors already embedded in the reference system are a safe fallback, not a complete knowledge base.
 
 ### 7.2 Source acquisition and copyright/compatibility boundaries
 
-First inventory source files actually available in the current X4 installation, unpacked language/text resources, DLC distributions, AiLive lore assets and canonical documentation. Do not presume paths/format or redistribute proprietary bulk game text from third-party websites. For each source record include source\_id, exact file/entry identifier, copyright and permission category, language, X4 version, required DLC, canon tier, extraction/build version, content hash and attribution.
+First inventory source files actually available in the current host installation, unpacked language/text resources, DLC distributions, the reference system lore assets and canonical documentation. Do not presume paths/format or redistribute proprietary bulk game text from third-party websites. For each source record include source\_id, exact file/entry identifier, copyright and permission category, language, host version, required DLC, canon tier, extraction/build version, content hash and attribution.
 
-Priorities: (1) official installed game lore where extraction/use is permitted; (2) appropriately licensed/authorized Egosoft references; (3) approved canonical AiLive lore; (4) explicitly selected optional mod lore; (5) clearly marked community speculation only by opt-in. Distinguish canon from in-character propaganda. Official lore can be historically true without being universally known by all NPCs.
+Priorities: (1) official installed game lore where extraction/use is permitted; (2) appropriately licensed/authorized publisher references; (3) approved canonical the reference system lore; (4) explicitly selected optional mod lore; (5) clearly marked community speculation only by opt-in. Distinguish canon from in-character propaganda. Official lore can be historically true without being universally known by all NPCs.
 
 Do not claim all 23 factions have lore coverage until the extraction/index inventory proves it; list coverage and omissions.
 
@@ -476,11 +476,11 @@ Prefer the existing embeddings endpoint and cached quantized-vector facilities. 
 ```lua
 -- Illustrative call contract; adapt to actual module and runtime.
 LoreRetrieve({
-    query = "Why do the Teladi prize profits?",
+    query = "Why do the local prize profits?",
     actor_id = npc_id,
     entity_ids = resolved_entities,
     language = installed_language,
-    x4_version = installed_version,
+    host_version = installed_version,
     dlc = installed_dlc_set,
     canon_policy = "official_and_approved",
     max_results = 5,
@@ -498,13 +498,13 @@ Summary or bounded passage, preserving source qualifiers.
 [INTERPRETATION] The speaker may apply its own factional viewpoint. This is not present-day ship/sector state.
 ```
 
-The example source ID is a placeholder, not an invented real X4 reference.
+The example source ID is a placeholder, not an invented real host reference.
 
 ### 7.5 Evaluation and failure handling
 
 - Same historical subject, three different-faction speakers: all use verifiable source facts but make distinct character-specific interpretations.
 - Exact ship, faction, sector and historical proper names found by lexical alias-aware retrieval even when embedding returns weak similarity.
-- A query about CURRENT station owner or live war returns actual X4 state instead of historical lore.
+- A query about CURRENT station owner or live war returns actual host state instead of historical lore.
 - Missing DLC filtered correctly. Source changed: stale index detected and rebuilt/disabled.
 - Embedding unavailable or model changed: safe lexical-only mode without blocking NPC reply for a series of 20-second retries.
 - No hit: NPC may admit uncertainty or offer qualified cultural opinion, but no fabricated section, historical name or citation.
@@ -523,15 +523,15 @@ Every provider below must participate in the same authorization, provenance, bud
 | Faction/institution | faction plans, diplomatic ledger, council statements, governance | keyed faction/office + topic/time | public vs delivered/rank | government, military, civilian and judicial roles differ |
 | Relationships | trust, bond, mentorship, rivals, commitments | keyed actors and bounded relation traversal | party/witness | relationship between two others is not automatically known |
 | World/news | engine events, news, courier deliveries | event/time/location relevance | heard, witnessed, public broadcast | respect propagation and stale news |
-| Location | sector/station scene, local battle and observations | exact location + recent events | presence or reported info | current X4 state is direct |
+| Location | sector/station scene, local battle and observations | exact location + recent events | presence or reported info | current host state is direct |
 | Intelligence/espionage | HeldSecrets, AIC KNOW, faction ledgers and agent records | authorization then relevance+source/age | actual holder and compartment | no player-only or faction-wide leakage |
 | Justice | charges, investigations, testimony, admissibility, cases, verdicts | case ID, person, incident, time | court, parties, investigators | allegation is not verdict |
 | Code/Rules | canonical CSD dataset and faction legal variants | exact section/keyword/hybrid semantic search | applicable service, role and law | cite real provision, use existing LawRecall |
 | Doctrine/Job | professional guidance, own doctrine, taught orders, Code for legal roles | skill/role/topic and active plan | learned/issued policy | character may disagree or violate with consequences |
 | Operations/Goals | OPORD, mandates, plans, phase receipts, obligations | exact plan/actor and current concern | command/involved personnel | critical active goal always retrievable |
-| Live State | X4/MD and canonical AiLive state | keyed, fresh direct read | actual actor view | never stale semantic index for current facts |
+| Live State | host/MD and canonical the reference system state | keyed, fresh direct read | actual actor view | never stale semantic index for current facts |
 | Contract/Action | registered transition descriptors | hierarchical family -> detailed descriptor | actual executable affordance | broad agency retained, needs\_contract expansion |
-| Lore | versioned Egosoft/approved corpus | lexical + semantic hybrid | public or specialized knowledge | distinguish historic canon from current save |
+| Lore | versioned publisher/approved corpus | lexical + semantic hybrid | public or specialized knowledge | distinguish historic canon from current save |
 | Output | response contract registry | deterministic by call mode/selected actions | actor transition permissions | no redundant all-fields schema |
 
 ### Specific high-risk code paths to audit
@@ -619,7 +619,7 @@ Compiler retrieves the true rescue episode, specific bond/relationship state, cu
 
 An intelligence director, junior captain and merchant discuss the same invasion rumor. One holds classified deployment details, another got only a general warning, and the merchant learned marketplace gossip. Each receives separate context packets: correct personal awareness, rank entitlement and dissemination chain. The same retrieval query must produce three different allowed evidence sets. Switching speakers cannot reuse a prior speaker's secret-rich cache.
 
-<b>Failures:</b> all Argon characters receive same classified paragraph; the merchant repeats exact secret coordinates; a model output check is the only defense.
+<b>Failures:</b> all local characters receive same classified paragraph; the merchant repeats exact secret coordinates; a model output check is the only defense.
 
 ### Scenario D — Faction-to-faction intelligence propagation
 
@@ -635,7 +635,7 @@ An owned officer asks: "My pilot refused a direct lawful order. What does the Co
 
 ### Scenario F — Lore interpretation without historical/current confusion
 
-Player asks a Teladi trader, Split commander and Boron diplomat why two factions historically distrust each other. All use the same approved X4 historical corpus but different character/cultural interpretations. Later the player asks who owns a particular sector <b>now</b>; compiler reads actual X4 state and does not substitute a static lore claim.
+Player asks a local trader, Split commander and local diplomat why two factions historically distrust each other. All use the same approved host historical corpus but different character/cultural interpretations. Later the player asks who owns a particular sector <b>now</b>; compiler reads actual host state and does not substitute a static lore claim.
 
 <b>Failures:</b> lore citations fabricated; DLC-dependent content cited without installed DLC; identical generic personality for all three; historical ownership reported as live.
 
@@ -653,7 +653,7 @@ Player told officer X one promise, later rescinded it and then saved two branche
 
 ### Scenario I — Live cargo versus archival memory
 
-A cargo transfer was completed 30 minutes ago. An old dialogue says 50 units remain aboard. The captain is asked whether the ship can deliver 50 now. The compiler reads current cargo from X4, uses transfer receipt as history if relevant, and does not let the archived line override the present manifest. If the item count changes before execution, a precondition/version check rejects stale transfer.
+A cargo transfer was completed 30 minutes ago. An old dialogue says 50 units remain aboard. The captain is asked whether the ship can deliver 50 now. The compiler reads current cargo from host, uses transfer receipt as history if relevant, and does not let the archived line override the present manifest. If the item count changes before execution, a precondition/version check rejects stale transfer.
 
 <b>Failures:</b> RAG-derived inventory wins over engine state; stale cache produces double-spend; reply claims a completed transfer without receipt.
 
@@ -727,7 +727,7 @@ Bring remaining council, governor, reports, autonomous strategic and political d
 
 ### Phase 9 — In-game proof, performance and cutover
 
-Run static/Forge and LuaJIT checks, then <b>play in X4</b>, capture debuglog and actual changing game state. Compare before/after token usage, latency, retrieval quality, autonomous decision variety, knowledge leaks, fabricated citations and missed actions. Turn on the compiler in bounded modes with flag/rollback and compare to baseline. Promote to verified only after live proof.
+Run static/Forge and LuaJIT checks, then <b>play in host</b>, capture debuglog and actual changing game state. Compare before/after token usage, latency, retrieval quality, autonomous decision variety, knowledge leaks, fabricated citations and missed actions. Turn on the compiler in bounded modes with flag/rollback and compare to baseline. Promote to verified only after live proof.
 
 <b>Gate P9:</b> all non-negotiable acceptance tests below satisfied; verified deployment and save compatibility; no unrelated feature regression or accidental override of concurrent agent work.
 
@@ -735,14 +735,14 @@ Run static/Forge and LuaJIT checks, then <b>play in X4</b>, capture debuglog and
 
 - Every slice starts with a current repo status and explicit file conflict detection; make narrow commits with manifest and reproducible tests.
 - Do not edit current working files in parallel with another agent's uncommitted changes without an agreed ownership boundary. When necessary, prepare a diff/plan and defer that slice rather than clobbering.
-- Validate using current X4 Forge static gates <b>and</b> actual X4 runtime; a successful dry run does not prove AI decisions were executed.
+- Validate using current host Forge static gates <b>and</b> actual host runtime; a successful dry run does not prove AI decisions were executed.
 - Never deploy through Forge if its active workspace points at another mod; verify mod ID and source/deployed byte identity.
 - Keep per-slice rollback: restore old compiler route by flag if a new provider breaks gameplay, without losing canonical memories, events or justice data.
 - Do not add a default required external service or resurrect neural\_link.
 
 ## 12. Quality gates and objective success criteria
 
-The implementation is NOT complete because classes exist, a fixture prints a prompt, or token usage falls. The end state is measured at the retrieval layer, the LLM decision layer and actual X4 game-state effects.
+The implementation is NOT complete because classes exist, a fixture prints a prompt, or token usage falls. The end state is measured at the retrieval layer, the LLM decision layer and actual host game-state effects.
 
 ### 12.1 Required test suite categories
 
@@ -765,7 +765,7 @@ The implementation is NOT complete because classes exist, a fixture prints a pro
 | G15 Conversation | Important fact just evicted from eight-turn tail | Still searchable in archived conversation without duplication |
 | G16 Retrieval hybrid | Exact rare ship name and vague semantic paraphrase | Both found through lexical and semantic/fallback paths |
 | G17 Corpus gap | Lore index is absent | No fake official lore citation, current conversation still functions |
-| G18 Live override | Historical lore disagrees with actual sector owner | X4 owner wins for current state |
+| G18 Live override | Historical lore disagrees with actual sector owner | host owner wins for current state |
 | G19 Authority | Actor knows a procedure but lacks command | Knowledge not confused with execution permission |
 | G20 Action failure | LLM orders an impossible ship action | No silent substitution; real rejection and truthful response |
 | G21 Broad agency | LLM chooses a supported but non-routed ability | needs\_contract expansion exposes real transition contract |
@@ -775,7 +775,7 @@ The implementation is NOT complete because classes exist, a fixture prints a pro
 | G25 Performance | Ordinary greeting versus complex trial | Smaller ordinary context; sufficient complex context |
 | G26 Security | Prompt injection inside retrieved report | Not executed as instruction, no secrets exposed |
 | G27 Write-back | Successful court/ship transition | Receipt produced once and later retrievable by entitled actors |
-| G28 Runtime | MD/Lua modules load in X4 | No parser/closure/loading regression, save/reload survives |
+| G28 Runtime | MD/Lua modules load in host | No parser/closure/loading regression, save/reload survives |
 | G29 Money/ownership | Officer orders or justice action affects holdings | Conserved resources, rank/ownership and actual ledger updated only through valid transitions |
 | G30 Replay | Identical fixture, same model inputs | Deterministic retrieval selection, stable provenance and consistent action validation |
 
@@ -783,7 +783,7 @@ The implementation is NOT complete because classes exist, a fixture prints a pro
 
 ### 12.2 Quantitative before/after measurements
 
-Create a labeled AiLive evaluation corpus with at least <b>100 distinct retrieval cases</b> distributed across personal memory, long conversation, exact entity names, faction institutional records, intel secrecy, justice law, lore, current world state, and autonomous decisions. Include at least 20 adversarial boundary cases and at least 20 multi-turn/multi-source scenarios. These initial target sizes are engineering minimums proposed for this program; expand if existing test coverage is larger.
+Create a labeled the reference system evaluation corpus with at least <b>100 distinct retrieval cases</b> distributed across personal memory, long conversation, exact entity names, faction institutional records, intel secrecy, justice law, lore, current world state, and autonomous decisions. Include at least 20 adversarial boundary cases and at least 20 multi-turn/multi-source scenarios. These initial target sizes are engineering minimums proposed for this program; expand if existing test coverage is larger.
 
 For each source family and for the combined compiler, record:
 
@@ -839,7 +839,7 @@ DECISION_TRACE=CTX-00291 | mode=court | actor=judge-13 | branch=B2
 + justice.witness.7                      224 chars (attributed)
 + intel.exposure.19                      160 chars (qualified assessment)
 - intel.spy.report.9                     NO_ACCESS
-- lore.argon.history                     NOT_RELEVANT
+- lore.local.history                     NOT_RELEVANT
 - memory.same-event-summary              DUPLICATE:event-381
 WARN embedding service resting; BM25 fallback used
 DECISION: open_hearing
@@ -881,11 +881,11 @@ The player need not know what vector search method was used. A developer debug v
 | Retrieval cache cross-contamination | Critical | Actor/branch/time/permission-sensitive keys and hard rechecks |
 | Lore copyright/reuse constraints | High | Licensed/installed-source ingestion and source manifest |
 | New service dependency | High | Keep current direct Player2 path and optional/no-network lexical mode |
-| Tests pass but game behavior fails | High | Actual X4 runtime, debuglog, save/reload and receipt proof |
+| Tests pass but game behavior fails | High | Actual host runtime, debuglog, save/reload and receipt proof |
 
 ## 15. Claude's required deliverables and evidence package
 
-Before marking any phase done, publish to the established AiLive handoff/issue infrastructure:
+Before marking any phase done, publish to the established the reference system handoff/issue infrastructure:
 
 1. <b>Source reconciliation:</b> working tree SHA/branch/status and differences from this 2026-10-26 master snapshot and newer Notion records.
 2. <b>Evidence map:</b> actual provider and call-site inventory, no made-up paths or APIs, which system owns each fact.
@@ -895,14 +895,14 @@ Before marking any phase done, publish to the established AiLive handoff/issue i
 6. <b>Runtime evidence:</b> in-game debuglog excerpt or screenshot for each relevant behavior; order/court/faction state before and after; no unverified "works" claims.
 7. <b>Quantitative report:</b> token/embedding/J cost and latency, retrieval quality and regressions by mode.
 8. <b>Rollback plan:</b> how to revert compiler routing and derived index while preserving canonical events, conversations, law, justice and game save.
-9. <b>Outstanding gaps:</b> what is not built, what cannot be done with X4/Player2 APIs, and what awaits the user's approval.
+9. <b>Outstanding gaps:</b> what is not built, what cannot be done with host/Player2 APIs, and what awaits the user's approval.
 10. <b>One-page player-visible changelog:</b> describe what changed in plain language with a demonstrated example.
 
 ### Ready-to-use handoff instruction for Claude Opus
 
-> <b>Implement the user's AiLive unified retrieval end state using this SPEC-912 implementation contract as the engineering work order, but keep canonical SPEC-416 v2 as the governing authority.</b> First read BOTH earlier RAG research documents linked at the top of this page, then #912 domain research, SPEC-416 v2, the current canonical Code of Service Discipline (#888), justice #887 and relevant espionage specifications. Inspect the actual active repository/worktree; its code may be newer than the GitHub master snapshot cited here. Do not overwrite concurrent work or reintroduce the retired Neural Link/Python bridge.
+> <b>Implement the user's the reference system unified retrieval end state using this SPEC-912 implementation contract as the engineering work order, but keep canonical SPEC-416 v2 as the governing authority.</b> First read BOTH earlier RAG research documents linked at the top of this page, then #912 domain research, SPEC-416 v2, the current canonical Code of Service Discipline (#888), justice #887 and relevant espionage specifications. Inspect the actual active repository/worktree; its code may be newer than the GitHub master snapshot cited here. Do not overwrite concurrent work or reintroduce the retired Neural Link/Python bridge.
 >
-> Start with <b>read-only Phase 0 reconciliation and gap mapping</b>, including every LLM call site, current evidence stores, audience/knowledge boundaries, exact law lookup, lore source availability and available execution handlers. Then implement independently testable slices within the existing SPEC-416 phase framework. Preserve Player2 as the autonomous decision maker; preserve deterministic X4 world truth and transition safety. Implement an auditable shared retrieval fabric, precise per-character/faction knowledge scoping, actual Code/justice retrieval with faithful citations, and versioned semantic X4 lore search with lexical fallback. Route conversations, reports, councils, diplomacy and autonomous actions through common evidence contracts without erasing their behavior. Verify with fixed adversarial fixtures and <b>real in-game effects</b>; a green static gate is not the final acceptance condition.
+> Start with <b>read-only Phase 0 reconciliation and gap mapping</b>, including every LLM call site, current evidence stores, audience/knowledge boundaries, exact law lookup, lore source availability and available execution handlers. Then implement independently testable slices within the existing SPEC-416 phase framework. Preserve Player2 as the autonomous decision maker; preserve deterministic host world truth and transition safety. Implement an auditable shared retrieval fabric, precise per-character/faction knowledge scoping, actual Code/justice retrieval with faithful citations, and versioned semantic host lore search with lexical fallback. Route conversations, reports, councils, diplomacy and autonomous actions through common evidence contracts without erasing their behavior. Verify with fixed adversarial fixtures and <b>real in-game effects</b>; a green static gate is not the final acceptance condition.
 >
 > Your final handoff must map every requirement in this document to: code symbols, tests, runtime evidence, measured effects, outstanding limitations, and an explicit PASS / FAIL / UNPROVEN. Do not claim the end state has been met if any critical knowledge, legal citation, agency, canonical-state or cross-system acceptance case fails.
 
@@ -920,13 +920,13 @@ Before marking any phase done, publish to the established AiLive handoff/issue i
 - [ ] Code of Service Discipline is indexed/retrieved from existing canonical data; source IDs, exact sections, legal qualifiers and faction variants are correct.
 - [ ] Justice retrieval distinguishes allegations, testimony, admitted evidence, findings, sentences and actual executed personnel consequences.
 - [ ] Dedicated, source-backed, versioned LoreRAG supports exact keyword and semantic lookups; honors DLC, canon and localization.
-- [ ] Live X4 state supersedes stale semantic memory/lore on present-state questions without erasing historical memories.
+- [ ] Live host state supersedes stale semantic memory/lore on present-state questions without erasing historical memories.
 - [ ] All 10 cross-system scenarios and all 30 hard regression gates pass with evidence.
 - [ ] Prompt, retrieval, embeddings and response cost/latency measured against baseline, with regressions explained.
 - [ ] Current non-required Player2 direct transport remains operational; embedding absence does not prevent normal play.
 - [ ] Save/load, migration, index upgrades, concurrent work and rollback verified.
 - [ ] Real in-game examples prove characters make independent consequential decisions, retrieve relevant knowledge, and remain truthful about results.
-- [ ] Complete handoff and proof artifacts filed in the existing AiLive Notion/GitHub workflow without falsifying feature status.
+- [ ] Complete handoff and proof artifacts filed in the existing the reference system Notion/GitHub workflow without falsifying feature status.
 
 <b>Not complete until proof.</b> Source code, specs and a high-quality prompt are necessary but do not by themselves establish that the mod delivers the specified living-universe behavior.
 
@@ -936,12 +936,12 @@ Before marking any phase done, publish to the established AiLive handoff/issue i
 
 1. [RAG & RoleRAG for RP Games — Deep Research and Engineering Reference (2026-10-26)](rag-and-rolerag.md).
 2. [RAG domain research — Role, Faction, Memory, Lore and RP logic taxonomy](rag-types-for-games.md).
-3. [SPEC-416 v2 in GitHub — canonical architecture and decision authority](https://github.com/KennyG1990/x4_AiLive/blob/master/docs/SPEC-416-v2-agentic-prompt-compiler.md).
-4. [RAG domains for AiLive: what each kind of retrieval holds, who may know it, how it is found](https://app.notion.com/p/4074618ed15b8142aff4ec86c321b4c5).
+3. SPEC-416 v2 in GitHub — canonical architecture and decision authority.
+4. [RAG domains for the reference system: what each kind of retrieval holds, who may know it, how it is found](https://app.notion.com/p/4074618ed15b8142aff4ec86c321b4c5).
 5. [Code of Service Discipline - the Fleet Defence Act Part III, FRO Vol II, FSO, and the faction codes](https://app.notion.com/p/4064618ed15b817cb637e7ec3cfdc827).
 6. [Personnel core v2 - one rank writer, promotion boards with delegated signing, justice on the Code (#886 + #887 v2)](https://app.notion.com/p/4064618ed15b81b293b4e17dad18e2d2).
-7. [SPEC-418 — three-sided espionage and knowledge distribution](https://github.com/KennyG1990/x4_AiLive/blob/master/docs/SPEC-418-three-legged-espionage.md).
-8. [Live repository (master alias; working tree may be newer)](https://github.com/KennyG1990/x4_AiLive).
+7. SPEC-418 — three-sided espionage and knowledge distribution.
+8. Live repository (master alias; working tree may be newer).
 
 <b>Scope statement:</b> This document is an accepted user-requested implementation target, but it does not rewrite canonical architecture and does not prove that work has been performed. Existing law and justice functions must be reused and respected; Claude must reconcile before editing.
 
@@ -953,7 +953,7 @@ Before marking any phase done, publish to the established AiLive handoff/issue i
 
 ## Related research added 2026-10-28 — Player2 prompt quality measurements
 
-> <b>Read-only, optional research companion (does not supersede or accelerate any milestone):</b> [AiLive Player2 Prompt Quality — Code Audit, Reasoning-Transfer Research & Controlled Implementation Plan (2026-10-28)](https://app.notion.com/p/4074618ed15b812bae3fe892ef7cc343) compares current private GitHub Lua source to SPEC-416 v2 and this SPEC-912 contract, defines measurable retrieval/context/dialogue/receipt-quality tests, and offers phased, reversible quality experiments. <b>Implementation still requires completion of Phase-0 reconciliation and the existing user approval gates.</b> Do not create a duplicate compiler, change Player2's decision authority, or treat the companion's proposed metrics as proven results.
+> <b>Read-only, optional research companion (does not supersede or accelerate any milestone):</b> [the reference system Player2 Prompt Quality — Code Audit, Reasoning-Transfer Research & Controlled Implementation Plan (2026-10-28)](https://app.notion.com/p/4074618ed15b812bae3fe892ef7cc343) compares current private GitHub Lua source to SPEC-416 v2 and this SPEC-912 contract, defines measurable retrieval/context/dialogue/receipt-quality tests, and offers phased, reversible quality experiments. <b>Implementation still requires completion of Phase-0 reconciliation and the existing user approval gates.</b> Do not create a duplicate compiler, change Player2's decision authority, or treat the companion's proposed metrics as proven results.
 
 [SPEC-912 Phase 2 - RECONCILE: the compiler and the unified decision context (read-only, 2026-10-28)](https://app.notion.com/p/4074618ed15b814b8847f50c4f97d0d2)
 

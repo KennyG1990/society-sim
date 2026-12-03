@@ -1,9 +1,9 @@
 # Physical laws in the persistent town
 
-Archived research and design for the town scenario. The measurements and plans below belong to the cited Brickward revision. [Original at bcd732d2](https://github.com/KennyG1990/brickward-city/blob/bcd732d28bcc98b45d40bf5a45358388ef697f81/docs/simulation/physical-laws.md) · [Society Sim research guide](../README.md)
+Historical research, edited for host-independent terminology. [Research guide](../README.md)
 
 
-A Brickward world can have physical laws before it has a single scientist. Version 18 gives the shared town a fixed local gravity. It affects the weight on a support and the pressure at a water inlet. Those two systems feed public construction, household water service and irrigation. Residents have access to instruments, local observations and other people's filed work. Their hypotheses can be wrong even while every physical measurement is internally consistent.
+A town scenario world can have physical laws before it has a single scientist. Version 18 gives the shared town a fixed local gravity. It affects the weight on a support and the pressure at a water inlet. Those two systems feed public construction, household water service and irrigation. Residents have access to instruments, local observations and other people's filed work. Their hypotheses can be wrong even while every physical measurement is internally consistent.
 
 ## The rules the simulation executes
 
@@ -22,7 +22,7 @@ In the two seed-71 towns, resident 113 used the same five settings measured by t
 
 Resident 81 chose an unmeasured combination, zero flexible links and three load steps. In the standard world, the expression predicted 6 mm and its rival predicted 5. In the heavy world the forecasts were 12 and 9. The reviewer registered those forecasts at minute 2,604, then measured 6 and 12 respectively at minute 2,646. Different pupils later tested the published results. The operator can verify why the two worlds differ. The residents have established an empirical load rule; their observations alone cannot distinguish a change in gravity from a change in every spring's compliance.
 
-The reasoning code evaluates locally filed data and generic arithmetic expressions. In both new worlds the most capable search may combine up to three binary operations over the same controls and constants. The model search takes the measurement history and a complexity budget. It has no argument for the gravity or material law. The public manuscript gives instrument units and names the trial. Private water observations give the reading at the surveyor's own inlet. Cross-instrument theory formation remains open. [Comparative measurements and manuscripts](https://github.com/KennyG1990/brickward-city/blob/bcd732d28bcc98b45d40bf5a45358388ef697f81/docs/simulation/evidence/institutions/physical-laws.json)
+The reasoning code evaluates locally filed data and generic arithmetic expressions. In both new worlds the most capable search may combine up to three binary operations over the same controls and constants. The model search takes the measurement history and a complexity budget. It has no argument for the gravity or material law. The public manuscript gives instrument units and names the trial. Private water observations give the reading at the surveyor's own inlet. Cross-instrument theory formation remains open. Comparative measurements and manuscripts (source bcd732d2)
 
 ## What changes before a discovery
 
@@ -43,7 +43,7 @@ python -B check_physics.py town.cmd
 
 ## A second instrument
 
-Version 19 adds a timed vertical drop to distinguish the effects of stronger gravity and softer material. A real catch interrupts the trial. [Resident 81's three measurements and the catch fork](https://github.com/KennyG1990/brickward-city/blob/bcd732d28bcc98b45d40bf5a45358388ef697f81/docs/simulation/timed-drop.md)
+Version 19 adds a timed vertical drop to distinguish the effects of stronger gravity and softer material. A real catch interrupts the trial. Resident 81's three measurements and the catch fork (source bcd732d2)
 
 ## Extending the world's laws
 

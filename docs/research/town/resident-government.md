@@ -1,6 +1,6 @@
 # Resident government and the town economy
 
-Archived research and design for the town scenario. The measurements and plans below belong to the cited Brickward revision. [Original at bcd732d2](https://github.com/KennyG1990/brickward-city/blob/bcd732d28bcc98b45d40bf5a45358388ef697f81/docs/simulation/resident-government.md) · [Society Sim research guide](../README.md)
+Historical research, edited for host-independent terminology. [Research guide](../README.md)
 
 
 A resident government gets one specific power in this experiment. It sets which municipal service gets first claim on available workers and treasury money when housing maintenance and refuse collection compete. The current 4% wage levy, treasury, contractors, shops and households are the same accounts and residents as in the underlying town. A new administration inherits already booked wages and work. A vote can change a priority immediately. A repair or a refuse collection still requires funded work at the site.

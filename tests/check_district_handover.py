@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "src/SocietySim.Cli/bin/Release/net10.0/SocietySim.Cli.dll"
 HOST = ROOT / "examples/HeadlessHost/bin/Release/net10.0/HeadlessHost.dll"
 # Original game, seed 71, 384 founders. Both reference checkpoints were
-# generated before extraction from Brickward revision bcd732d28bcc98b45d40bf5a45358388ef697f81.
+# generated before extraction from scenario revision bcd732d28bcc98b45d40bf5a45358388ef697f81.
 AT_718 = "50fec1e260f36774c70bffbd1d14cf8b842e5d8ee4e7b8f2743ac41d176febfd"
 AT_1451 = "fb5a70992299524b80a1e37a132aae2807d261a66caf5e134be6b7a0eda29514"
 
@@ -40,6 +40,6 @@ def check(dotnet, game):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dotnet", default="dotnet")
-    parser.add_argument("--game", type=Path, help="Optional Brickward town executable or Windows launcher")
+    parser.add_argument("--game", type=Path, help="Optional town executable or Windows launcher")
     args = parser.parse_args()
     check(args.dotnet, args.game)

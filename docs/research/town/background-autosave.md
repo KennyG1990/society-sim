@@ -1,9 +1,9 @@
 # Background autosave under the 5,000-resident workload
 
-Archived town engineering report. [Original at bcd732d2](https://github.com/KennyG1990/brickward-city/blob/bcd732d28bcc98b45d40bf5a45358388ef697f81/docs/performance/background-autosave-2026-11-29.md) · [Society Sim research guide](../README.md)
+Historical research, edited for host-independent terminology. [Research guide](../README.md)
 
 
-**VERIFIED** for the local headless fixture. [Owning issue #3](https://github.com/KennyG1990/brickward-city/issues/3) · [November 28 synchronous baseline](https://github.com/KennyG1990/brickward-city/blob/bcd732d28bcc98b45d40bf5a45358388ef697f81/docs/performance/combined-resident-load-2026-11-28.md)
+**VERIFIED** for the local headless fixture. Owning issue #3 (upstream issue 3) · November 28 synchronous baseline (source bcd732d2)
 
 The background writer reduced elapsed time through the final durable drain by 6.0–9.0% against the same-build synchronous control. Overall simulated-hour p95 fell in both runs. Autosave-hour p95 remained near a second because the producer frequently filled the queue. The database writer remains the throughput bottleneck for this accelerated workload.
 
@@ -52,7 +52,7 @@ SQLite 3.53.4 ran in WAL with `synchronous=2` (FULL) and `wal_autocheckpoint=0`.
 
 AMD Ryzen 9 5900XT, 32 logical CPUs, Windows 10.0.26300, NTFS F:, SDK 10.0.404, runtime .NET 10.0.15. The operator confirmed the PC was free. A short preflight sample observed 0%, 2.49% and 2.48% process CPU before the three runs. Control ran first, followed by two background trials. No game window or provider request was used.
 
-- Local fixture `G:\DEV_ENV\projects\BrickwardCity\backend-prototype\combined-load`. Build `CombinedLoad.csproj` in Release using the pinned SDK and restored package cache. The Release build passed with zero warnings and errors.
+- Local fixture `the scenario checkout\backend-prototype\combined-load`. Build `CombinedLoad.csproj` in Release using the pinned SDK and restored package cache. The Release build passed with zero warnings and errors.
 - Run `dotnet CombinedLoad.dll --out <fresh-directory>` for background or add `--sync-writer` for the paired control. The run manifest records the exact executable and source hashes and commands. The executable SHA-256 was `2ACC322C7CE5E3431F2D4BF5AA1419564A7741DAAC2E8BF91C92CFF008FE8E69`.
 - Local raw evidence `evidence\background-20261129-014435-6a296b` contains `run-manifest.json`, all three `report.json` files and the verified cross-run `comparison.json`. Crash evidence is in `evidence\crash-20261129-014417-612279`. For a crash reproduction, run `--probe before-commit` or `--probe after-commit` with a fresh output directory, confirm `ready.json` matches the exact child PID, terminate that child before recovery, and rerun against its directory with `--probe recover-before` or `--probe recover-after`. The `--probe failure` mode uses a separate fresh directory.
-- [CPU-first resident decisions and provider budgets](https://github.com/KennyG1990/brickward-city/blob/bcd732d28bcc98b45d40bf5a45358388ef697f81/docs/npc-memory-and-prompt-compiler.md#resident-decisions-and-provider-budgets) specifies local reasons and event-driven replanning, scoped model escalation and a zero-call offline gate. The benchmark exercised the CPU and local database paths.
+- CPU-first resident decisions and provider budgets specifies local reasons and event-driven replanning, scoped model escalation and a zero-call offline gate. The benchmark exercised the CPU and local database paths.

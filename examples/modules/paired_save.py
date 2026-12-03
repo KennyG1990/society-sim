@@ -1,4 +1,4 @@
-"""Pokémon-style memory and rewind walkthrough with synthetic game state. No ROM required."""
+"""Memory and rewind walkthrough with two generations of synthetic host state."""
 import argparse
 import json
 import os

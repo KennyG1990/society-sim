@@ -1,6 +1,6 @@
 # SPEC-912 C5 - RECONCILE: the situation query, retrieval for every mode (read-only, 2026-10-28)
 
-Archived AiLive research. Source last edited 2026-10-29. This historical document describes AiLive. [Original Notion page](https://app.notion.com/p/4084618ed15b81908505f4548c49951f) · [Society Sim research guide](../README.md)
+Historical research, edited for host-independent terminology. [Research guide](../README.md)
 
 <b>Status:</b> reconcile only, read only. Nothing is built. Ken ruled on 2026-10-28: "retrieval next". Land M5, then <b>C5</b>: the retrieval query is built from the whole situation and feeds every mode. Then Phase 3 scoping. This page is the what-exists / what-is-proposed, shown to Ken before any code (the reconcile-first rule).
 
@@ -73,8 +73,8 @@ The MD cue (<code>AIC NEWSCAST cue:</code>) and the briefing record (<code>#6 ne
 | econ (stations in supply crisis) | 0 | empty this cycle |
 | trib (tributary tensions) | 0 | empty this cycle |
 
-- Only <b>47 of the 158 pairs (962 characters, 28%)</b> involve a faction that lost warships this cycle (the war line: argon, pioneers, scavenger, xenon).
-- The rest is standing background that never changes: the most frequent factions are xenon 24, khaak 24, yaki 23, buccaneers 21, terran 19 (the pirates and the machines against everyone).
+- Only <b>47 of the 158 pairs (962 characters, 28%)</b> involve a faction that lost warships this cycle (the war line: local, pioneers, scavenger, local).
+- The rest is standing background that never changes: the most frequent factions are local 24, khaak 24, yaki 23, buccaneers 21, local 19 (the pirates and the machines against everyone).
 - The same 3,427 characters went out in both measured newscasts.
 
 ### C5b proposal (news first; councils' world selection after Q3)
@@ -137,7 +137,7 @@ The census fixture has 11 moves (1,401 characters). The live text is not logged,
 
 ## 4c. C5f-0 measured live (batch 55, deployed 2026-10-29)
 
-The briefing record now breaks council.moves down by part. <b>Council 1</b> - Teladi, t=260005, 7,664 chars in all:
+The briefing record now breaks council.moves down by part. <b>Council 1</b> - local, t=260005, 7,664 chars in all:
 
 <code>council.moves=3034[moves:25 line:2839 reasons:128 terms:0 fronts:0 words:0 named:10/1236 kinds:break_alliance=2,demand_reparations=2,denounce=15,hold=1,seek_peace=2,surrender=2,ultimatum=1]</code>
 
@@ -147,7 +147,7 @@ The briefing record now breaks council.moves down by part. <b>Council 1</b> - Te
 
 <b>What this changes:</b> the C5f-1 draft trimmed detail for targets the situation does not touch. On this council that saves at most 128 characters.
 
-The bulk is repeated same-kind lines. The candidate C5f-1 instead groups the same move for many targets into ONE line: <code>"action":"denounce","target":"<one of: argon, boron, ...>"</code>. The target list is exact, and every move and target is still visible.
+The bulk is repeated same-kind lines. The candidate C5f-1 instead groups the same move for many targets into ONE line: <code>"action":"denounce","target":"<one of: local, local, ...>"</code>. The target list is exact, and every move and target is still visible.
 
 That has to be measured on the floor model. Does it still pick legal targets, and does the choice of move change?
 
@@ -172,17 +172,17 @@ Decision after 3+ councils, shown to Ken before any build.
 
 | Council | Moves block | The move lines | All detail | Most repeated kind |
 | --- | --- | --- | --- | --- |
-| Teladi | 3,034 | 2,839 (94%) | 128 (4%) | denounce x15 |
+| local | 3,034 | 2,839 (94%) | 128 (4%) | denounce x15 |
 | Buccaneers | 108 | 65 | 0 | hold x1 |
-| Holy Order | 5,277 | 4,338 (82%) | 863 (16%) | denounce x12, ultimatum x7, seek\_peace / surrender / demand\_reparations x4 each |
+| Holy Order | 5,277 | 4,338 (82%) | 863 (16%) | denounce x12, ultimatum x7, seek\_peace / surrender / demand\_reparations host each |
 
 <b>C5f-1 proposal (for Ken - nothing built):</b> group same-kind moves into ONE exact line with the legal target list. For example:
 
-<code>- "action":"denounce","target":"<one of: argon, boron, paranid, ...>" = denounce one realm at peace with you</code>
+<code>- "action":"denounce","target":"<one of: local, local, local, ...>" = denounce one realm at peace with you</code>
 
 - Every move and every target stays visible, and the JSON form stays copyable.
 - Detail is kept wherever it exists: an ultimatum keeps its dated reasons per target, peace keeps THEIR TERMS. Grouping touches only kinds whose lines differ by target alone (denounce; seek\_peace, surrender and demand\_reparations without terms).
-- <b>Expected:</b> Holy Order saves about 1,000-1,500 chars (12 denounce lines plus 12 war-move lines into 4 lines); Teladi about 1,300.
+- <b>Expected:</b> Holy Order saves about 1,000-1,500 chars (12 denounce lines plus 12 war-move lines into 4 lines); local about 1,300.
 - <b>Gate before the default:</b> the census fixtures byte for byte with the switch OFF. A floor-model probe (gpt-oss-120b, 3 councils x 2 arms) checks that the chosen move and target are legal and the move choice does not shift.
 - <b>SETTING:</b> "Council moves listed" FULL / GROUPED.
 

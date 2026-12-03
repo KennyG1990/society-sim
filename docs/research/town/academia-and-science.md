@@ -1,6 +1,6 @@
 # How a town learns a rule
 
-Archived research and design for the town scenario. The measurements and plans below belong to the cited Brickward revision. [Original at bcd732d2](https://github.com/KennyG1990/brickward-city/blob/bcd732d28bcc98b45d40bf5a45358388ef697f81/docs/simulation/academia-and-science.md) · [Society Sim research guide](../README.md)
+Historical research, edited for host-independent terminology. [Research guide](../README.md)
 
 
 The version 17 experiment asks whether a resident can turn local measurements into a reusable rule, teach it to another resident and change a civil worker's day. It runs in the unified town. Its sixteen ward shelves, existing materials benches, plaza visits, survey jobs, individual memories and simulation clock all belong to the same save. Academia is an opt-in founding profile.
@@ -17,7 +17,7 @@ In seed 71, resident 188 found five measurements in ward 4. Two came from a mate
 | Survey worker 304 | Reused that tested calibration at site 605. Starting from the same save one minute before arrival, the same worker's shift was due to finish at minute 30,768 with reuse enabled and 30,773 with it disabled. |
 | Pupils 246 and 156 | Tried the formula under different loads. One predicted 25 and measured 40. The other predicted 16 and measured 32. The ward stopped offering the old formula to new pupils and filed paper 1034. |
 
-The specific calibration remained usable after the formula failed elsewhere. The reader keeps both the successful practical result and the contrary measurements. The author and reviewer are credited separately. The supplied language turns those records into a manuscript. [Full headless receipt](https://github.com/KennyG1990/brickward-city/blob/bcd732d28bcc98b45d40bf5a45358388ef697f81/docs/simulation/evidence/institutions/academic-science.json)
+The specific calibration remained usable after the formula failed elsewhere. The reader keeps both the successful practical result and the contrary measurements. The author and reviewer are credited separately. The supplied language turns those records into a manuscript. Full headless receipt (source bcd732d2)
 
 ## Reasoning and instruction
 
@@ -31,7 +31,7 @@ Each ward can retain eight papers, 64 sessions and measurements over 45 local se
 
 The offline `voice` command accepts a question and a speaker ID. It assembles up to six personal receipts, with time, source and basis. Paper 1033 gives the future voice for resident 292 an answer to “Who taught you?” and separately records whom 292 later taught. Questions about another person's private work require a route by which the speaker learned it. The administrative report is a separate reader. The town continues offscreen without calling a model.
 
-AI Live's checked GitHub revision retrieves per-character history using the player's current turn. Its history module combines lexical ranking with vector ranking when embeddings are available. Brickward's initial reader uses deterministic text matching and explicit provenance. The packet provides an utterance-and-citations contract for a future adapter. Live generation, citation enforcement on returned text, embedding retrieval and spoken playback have separate acceptance gates. [AI Live turn assembly](https://github.com/KennyG1990/x4_AiLive/blob/a95de23037436cfec758aad378325b63ae396520/ui/addons/ai_influence_chat/aic_uix.lua#L8214) · [AI Live history retrieval](https://github.com/KennyG1990/x4_AiLive/blob/a95de23037436cfec758aad378325b63ae396520/ui/addons/ai_influence_chat/aic_history.lua#L159) · [Brickward conversation design](https://github.com/KennyG1990/brickward-city/blob/bcd732d28bcc98b45d40bf5a45358388ef697f81/docs/npc-memory-and-prompt-compiler.md)
+the reference system's checked GitHub revision retrieves per-character history using the player's current turn. Its history module combines lexical ranking with vector ranking when embeddings are available. town scenario's initial reader uses deterministic text matching and explicit provenance. The packet provides an utterance-and-citations contract for a future adapter. Live generation, citation enforcement on returned text, embedding retrieval and spoken playback have separate acceptance gates. the reference system turn assembly (source a95de230, line 8214) · the reference system history retrieval (source a95de230, line 159) · town scenario conversation design (source bcd732d2)
 
 ## How to reproduce it
 
@@ -49,7 +49,7 @@ At zero active detail, 384 residents ran for 45 days in each of two seeds. Seed 
 
 ## What changes when the physical world changes
 
-Version 18 applies one founding gravity to the support bench, installed supports and ward waterworks. The matched towns let the same author and reviewer discover different numerical rules through the same experimental settings. [World laws, limitations and paired test](https://github.com/KennyG1990/brickward-city/blob/bcd732d28bcc98b45d40bf5a45358388ef697f81/docs/simulation/physical-laws.md)
+Version 18 applies one founding gravity to the support bench, installed supports and ward waterworks. The matched towns let the same author and reviewer discover different numerical rules through the same experimental settings. World laws, limitations and paired test (source bcd732d2)
 
 ## What would count as progress toward a technological civilization
 

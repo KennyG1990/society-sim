@@ -28,7 +28,7 @@ The hour-ten turnover run stored 100,000 observations and 2,000 closed cases. It
 
 A game can associate every encountered character with a durable simulation ID, then send changes as they happen. Use a worker queue and cache the last state needed to draw nearby characters. A full serial sweep at the measured half-second cost cannot fit a 16.7 ms frame budget. A save can delay even a single interaction in the current starter. The next backend experiment is serving reads while an immutable snapshot is written, with bounded memory, identical reload state, and a receipt only after the durable write. Limiting hot history and keeping long-term records queryable is a separate requirement for dense event feeds.
 
-ScriptHookVDotNet exposes the current pedestrian handles. The adapter still needs a persistent mapping when an entity leaves and a game handle is reused. This fixture supplies that mapping synthetically. It measures neither actual GTA population turnover nor GTA main-thread costs, frame times, thermal behavior during a ten-hour wall-clock session, semantic search, voiced dialogue, or LLM inference. [ScriptHookVDotNet World API](https://github.com/scripthookvdotnet/scripthookvdotnet/blob/main/source/scripting_v3/GTA/World.cs)
+The fixture supplies persistent identities while transient actor handles change. It measures simulation calls under synthetic turnover. Host frame times, real-world population turnover, ten hours of wall-clock thermal behavior, semantic search and voiced dialogue require separate measurements.
 
 ## Background checkpoint comparison
 

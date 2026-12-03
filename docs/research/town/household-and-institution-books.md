@@ -1,6 +1,6 @@
 # Books behind the household and shift-board experiments
 
-[Original reading note](https://github.com/KennyG1990/brickward-city/issues/12#issuecomment-7254413176) · [Society Sim research guide](../README.md)
+Original reading note · [Society Sim research guide](../README.md)
 
 - Katie Salen and Eric Zimmerman, *Rules of Play*. The immediate result of a choice should be discernible and connect to the larger game. The board names the caregiver and wage immediately. Later, Noor's own dated savings feed a household decision. [MIT Press](https://mitpress.mit.edu/9780262240451/rules-of-play/)
 - Elinor Ostrom, *Governing the Commons*. Local institutions can govern scarce common resources. The game borrows this as a design question. Earning a co-op credit requires actual work and redeeming it requires someone with a posted shift. These rules are authored. [Cambridge University Press](https://www.cambridge.org/core/books/governing-the-commons/7AB7AE11BADA84409C34815CC288CD79)

@@ -1,8 +1,8 @@
 # RAG & RoleRAG for RP Games — Deep Research and Engineering Reference (2026-10-26)
 
-Archived AiLive research. Source last edited 2026-10-26. This historical document describes AiLive. [Original Notion page](https://app.notion.com/p/4054618ed15b8165b0e3f33d02d1e45a) · [Society Sim research guide](../README.md)
+Historical research, edited for host-independent terminology. [Research guide](../README.md)
 
-> Research edition of the completed Deep Research report, prepared 2026-10-26 for x4 AiLive. This page is research, not a claim that proposed RAG features are implemented or verified in X4. The complete original report remains in the ChatGPT Deep Research result; this Notion edition preserves its core analysis and references, with explicit engineering caveats.
+> Research edition of the completed Deep Research report, prepared 2026-10-26 for the reference system. This page is research, not a claim that proposed RAG features are implemented or verified in host. The complete original report remains in the ChatGPT Deep Research result; this Notion edition preserves its core analysis and references, with explicit engineering caveats.
 
 ## Executive summary
 
@@ -140,7 +140,7 @@ flowchart TD
     RC --> D2[Grounded follow-up]
 ```
 
-For x4 AiLive, this is an architectural research proposal that should preserve the documented X4 MD/Lua authority boundary and direct Player2 backend path. It is not a recommendation to restore a mandatory Python bridge. The repository and in-game evidence, not this research page, determine implementation status.
+For the reference system, this is an architectural research proposal that should preserve the documented host MD/Lua authority boundary and direct Player2 backend path. It is not a recommendation to restore a mandatory Python bridge. The repository and in-game evidence, not this research page, determine implementation status.
 
 ### Example: secrets and fog-of-war
 
@@ -276,7 +276,7 @@ A typical production data flow is: transactional event commit → outbox message
 | Graph storage | Neo4j, relational graph tables | Entity relations and explainability |
 | Orchestration | Custom pipeline, Haystack, LlamaIndex, LangChain | Control, complexity, observability |
 | Generation | Local model or hosted LLM | Dialogue quality, latency, operational constraints |
-| Source of truth | X4 MD/Lua and versioned event records | Deterministic authority and save compatibility |
+| Source of truth | host MD/Lua and versioned event records | Deterministic authority and save compatibility |
 
 These are alternatives, not required dependencies. In particular, no vector database is inherently necessary for a small campaign prototype; a simple lexical or in-memory index may suffice.
 
@@ -360,7 +360,7 @@ The player asks a civilian NPC who betrayed the faction. The actual betrayer is 
 
 The player orders a captain to retreat. The model proposes a structured retreat intent. MD/Lua checks ownership, command authority, available target and current order status. Only after an execution receipt does the NPC claim to have issued the order.
 
-## 9. Implementation roadmap for x4 AiLive
+## 9. Implementation roadmap for the reference system
 
 This is a <b>research roadmap, not an authorized build order</b>.
 
@@ -374,7 +374,7 @@ This is a <b>research roadmap, not an authorized build order</b>.
 
 <b>Stage 5 — Graph and advanced retrieval:</b> introduce entity normalization, relation traversal, multi-hop queries and corrective retrieval where measured gains justify complexity.
 
-<b>Stage 6 — Production validation:</b> test action-receipt agreement, secret leakage, index failures, stale state, latency and replay. Require real X4 runtime proof before marking any feature verified.
+<b>Stage 6 — Production validation:</b> test action-receipt agreement, secret leakage, index failures, stale state, latency and replay. Require real host runtime proof before marking any feature verified.
 
 ## 10. Research cautions and corrections
 

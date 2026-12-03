@@ -1,9 +1,9 @@
-# Culture, individual cognition and family work in Brickward City
+# Culture, individual cognition and family work in the town scenario
 
-Archived research and design for the town scenario. The measurements and plans below belong to the cited Brickward revision. [Original at bcd732d2](https://github.com/KennyG1990/brickward-city/blob/bcd732d28bcc98b45d40bf5a45358388ef697f81/docs/simulation/culture-cognition-and-roles.md) · [Society Sim research guide](../README.md)
+Historical research, edited for host-independent terminology. [Research guide](../README.md)
 
 
-[Owning task #11](https://github.com/KennyG1990/brickward-city/issues/11) · [Original resident experiment and limitations](https://github.com/KennyG1990/brickward-city/issues/10#issuecomment-7254161468)
+Owning task #11 · Original resident experiment and limitations (upstream issue 10)
 
 ## The player question
 
@@ -13,13 +13,13 @@ A player taps a tune in one settlement, leaves, and comes back years later. Who 
 
 Start residents with varied attention, memory and sensory preferences. Let them form a taste for particular experiences. A resident can acquire a local rhythm, prefer a variant and transmit it. A new resident brings a body and an individual learning profile. A community preserves a practice only if people experience or reproduce it. A lapse in performance, a resident who remembers a rhythm, and the disappearance of all its carriers are three different observations.
 
-In an experiment with human participants, independent chains of people imitating random drumming patterns developed distinct rhythmic structures. The researchers supplied the instrument and the instruction to imitate. Brickward supplies a medium and a copying mechanism too. Those are explicit starting assumptions. The first performer, differences between variants and the subsequent course of each tradition belong in the journal. [Ravignani, Delgado and Kirby](https://www.nature.com/articles/s41562-016-0007)
+In an experiment with human participants, independent chains of people imitating random drumming patterns developed distinct rhythmic structures. The researchers supplied the instrument and the instruction to imitate. town scenario supplies a medium and a copying mechanism too. Those are explicit starting assumptions. The first performer, differences between variants and the subsequent course of each tradition belong in the journal. [Ravignani, Delgado and Kirby](https://www.nature.com/articles/s41562-016-0007)
 
 ## What intelligence means here
 
 A resident can learn quickly and forget quickly. Another can require more practice and transfer what they learn to an unfamiliar example. Represent learning rate, working memory, retention and transfer separately. An optional, bounded family resemblance gives related residents correlated starting attributes while leaving room for individual differences. Test abilities using equal opportunities, then change exposure for the same learner. A resident's observable performance depends on both.
 
-Human twin research found variation in measured cognitive performance associated with genetic variation in the studied populations. A Swedish adoption study also found differences associated with the rearing environment. Neither supplies individual predictions for a fictional species. Coefficients, distributions and scores in Brickward are simulation parameters. [Haworth et al.](https://pubmed.ncbi.nlm.nih.gov/19488046/) · [Kendler et al.](https://pmc.ncbi.nlm.nih.gov/articles/PMC4403216/)
+Human twin research found variation in measured cognitive performance associated with genetic variation in the studied populations. A Swedish adoption study also found differences associated with the rearing environment. Neither supplies individual predictions for a fictional species. Coefficients, distributions and scores in the town scenario are simulation parameters. [Haworth et al.](https://pubmed.ncbi.nlm.nih.gov/19488046/) · [Kendler et al.](https://pmc.ncbi.nlm.nih.gov/articles/PMC4403216/)
 
 ## Group identity and group differences
 

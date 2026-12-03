@@ -1,13 +1,13 @@
 # SPEC-416 v2 — Agentic Prompt Compiler and Retrieval Fabric
 
-Archived project document, revision `a95de230`. The [Notion catalog entry](https://app.notion.com/p/3b14618ed15b81dda904e3ed0b18313e) points to this specification. [Original at this revision](https://github.com/KennyG1990/x4_AiLive/blob/a95de23037436cfec758aad378325b63ae396520/docs/SPEC-416-v2-agentic-prompt-compiler.md) · [Society Sim research guide](../README.md)
+Historical research, edited for host-independent terminology. Upstream revision `a95de230`. [Research guide](../README.md)
 
 
 **Status:** CANONICAL SPEC — supersedes `SPEC-416-prompt-compiler-context-routing.md`
 **Date:** 2026-08-02
 **Priority:** P1
 **Primary consumer:** Claude Code
-**Scope:** AiLive prompt construction, context retrieval, Player2 decision authority, state-transition contracts, observability, and migration
+**Scope:** The reference system prompt construction, context retrieval, Player2 decision authority, state-transition contracts, observability, and migration
 
 ---
 
@@ -15,13 +15,13 @@ Archived project document, revision `a95de230`. The [Notion catalog entry](https
 
 The original SPEC-416 used the phrase “retrieval may not manufacture authoritative state” and framed deterministic code as deciding what is authorized and what executes. That wording was incomplete and materially misleading because it blurred three different kinds of authority.
 
-AiLive is not a flavor layer over X4. Player2 is an **agentic decision layer**. The LLM decides what an NPC or faction says, believes, plans, attempts, negotiates, orders, and changes. Those decisions can produce real, persistent game-state transitions.
+the reference system is not a flavor layer over host. Player2 is an **agentic decision layer**. The LLM decides what an NPC or faction says, believes, plans, attempts, negotiates, orders, and changes. Those decisions can produce real, persistent game-state transitions.
 
 The correct model is:
 
-1. **World-state authority** — X4 and AiLive’s persisted records state what currently exists.
+1. **World-state authority** — host and the reference system’s persisted records state what currently exists.
 2. **Decision authority** — Player2’s LLM chooses what the NPC or faction does next.
-3. **Transition authority** — AiLive translates the chosen decision into valid engine operations, applies it, records receipts, and persists the result.
+3. **Transition authority** — the reference system translates the chosen decision into valid engine operations, applies it, records receipts, and persists the result.
 
 The transition layer is not a replacement decision-maker. It must not silently substitute its own preferred action for the LLM’s decision. It enforces engine reality and invariants, then either applies the decision or rejects it visibly.
 
@@ -31,7 +31,7 @@ Retrieval may absolutely provide authoritative truth when it retrieves from an a
 
 ## 1. Directive to Claude Code
 
-Rewrite AiLive’s prompt architecture so that Player2 receives the smallest complete decision environment required for the current turn without reducing Player2’s agency.
+Rewrite the reference system’s prompt architecture so that Player2 receives the smallest complete decision environment required for the current turn without reducing Player2’s agency.
 
 Do **not** turn the LLM into a classifier, narrator, advisor, or suggestion engine.
 
@@ -49,8 +49,8 @@ The LLM remains responsible for:
 
 Deterministic code remains responsible for:
 
-- reading current X4 state accurately;
-- retrieving persisted AiLive state accurately;
+- reading current host state accurately;
+- retrieving persisted the reference system state accurately;
 - exposing real affordances and constraints;
 - resolving exact IDs and game objects;
 - validating that referenced assets and resources exist;
@@ -132,7 +132,7 @@ The system prompt currently mixes:
 - job and trade knowledge;
 - world events and secrets;
 - cargo, fleet, threats, plans, and doctrine;
-- D&D/check rules;
+- skill-check rules;
 - payment, security, diplomacy, vassalage, and item contracts;
 - the full captain command and mission-planning manual;
 - a broad JSON response contract covering many unrelated output fields.
@@ -150,7 +150,7 @@ provider = {
     id = "state.ship",
     namespace = "state",
     scope = "npc_personal",
-    source = "x4_engine",
+    source = "host_engine",
     authoritative = true,
     freshness = "live",
     priority = 100,
@@ -188,7 +188,7 @@ Required metadata:
 | `doctrine` | standard, personal, and taught doctrine |
 | `authority` | rank, post, mandate, jurisdiction, obligations, and delegation |
 | `goals` | current goals, desires, pressures, mandates, and active plans |
-| `state` | live X4 and AiLive state relevant to the decision |
+| `state` | live host and the reference system state relevant to the decision |
 | `world` | public events and observations |
 | `intel` | restricted, uncertain, secret, or adversarial knowledge |
 | `capability` | what state transitions are available in the current context |
@@ -199,12 +199,12 @@ Required metadata:
 
 Examples of authoritative retrieved material:
 
-- current cargo manifest from X4;
+- current cargo manifest from host;
 - current hull, shields, sector, threats, and fleet roster;
 - a mod-owned mandate registry;
 - current balances and resource reservations;
 - persisted relationship values;
-- an active plan stored by AiLive;
+- an active plan stored by the reference system;
 - successful execution receipts;
 - real world events emitted by engine observation.
 
@@ -479,7 +479,7 @@ Validation must not ask:
 - Would another doctrine be better?
 - Is this character making a bad decision?
 
-Bad but valid decisions are part of AiLive’s agency model.
+Bad but valid decisions are part of the reference system’s agency model.
 
 On rejection:
 
@@ -581,7 +581,7 @@ Required output:
 
 ```text
 DECISION ENV total=8421 chars
-  + identity.record             authoritative x4/ailive
+  + identity.record             authoritative host/the reference system
   + character.persona
   + relationship.active
   + state.ship                  authoritative live
@@ -677,7 +677,7 @@ Observe both conversation-driven and autonomous state changes in a running game.
 5. A phased operation loads plan, command, doctrine, and relevant state without unrelated trade or vassalage prose.
 6. A valid tactically poor decision executes rather than being “corrected” by deterministic code.
 7. An impossible decision is rejected visibly without silent substitution.
-8. A successful LLM decision changes X4 state and produces a receipt.
+8. A successful LLM decision changes host state and produces a receipt.
 9. The receipt becomes retrievable context for later LLM reasoning.
 10. Autonomous NPC and faction decisions use the same authority model as player conversations.
 11. Player-organization knowledge never leaks into a foreign NPC without a real information path.

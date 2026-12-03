@@ -4,9 +4,9 @@ Suppose a shopkeeper tells the player, “I was at work.” For that line to mea
 
 ## Choose a starting point
 
-Use the [modular game API](module-api.md) for a game that already owns its characters, time, or economy. It can accept personal observations from a GTA, Emerald or X4 adapter. Supply the actual witnesses and query `recall` for the actor who was clicked. The modular API also offers an independent ledger, law review and civic dispatch. The game-specific bridge still needs to deliver the confirmed facts.
+Use the [modular game API](module-api.md) for a game that already owns its characters, time, or economy. It accepts observations from your host adapter. Supply the actual witnesses and query `recall` for the actor who was clicked. The modular API also offers an independent ledger, law review and civic dispatch. The game-specific bridge still needs to deliver the confirmed facts.
 
-Use the town host below when you want Society Sim to run the residents' daily schedules and the authored town economy. The `ask` examples in the game-specific sections refer to this town profile.
+Use the town host below when you want Society Sim to run the residents' daily schedules and the authored town economy. The `ask` operation below belongs to this town profile.
 
 ## Run the town host and client
 
@@ -49,36 +49,14 @@ The lines above illustrate the operations. After `advance`, repeat that same abs
 | What if delivery is repeated? | The sample request ID matches a reply within a connection. For production mutations that may be retried, persist a command ID and the authoritative receipt, or reconcile against the checkpoint before retrying. A timeout is an unknown outcome. |
 | What can a character say? | Read that resident's evidence. A dialogue layer can phrase what they perceived. If the game wants the character to remember an outside event, add a typed observation with source, time and witness checks. The example API does not import arbitrary lore, game events or map geometry. |
 
-## GTA V single-player
+## Three adapter patterns
 
-**First slice:** let the player talk to the same store clerk before and after driving across Los Santos.
+**A world that streams actors in and out.** Bind the character's persistent ID when its visual object appears. Release the visual handle when the scene unloads. On the next interaction resolve the same ID and request its evidence. Try a second character who missed the event to verify the boundary.
 
-1. Create a single-player ScriptHookVDotNet script for the targeted GTA build. Its scripting host uses .NET Framework; run Society Sim in a separate .NET 10 process. A script can receive tick and input events. Keep pipe I/O off the game tick and enqueue the completed result for the next tick. [ScriptHookVDotNet](https://github.com/scripthookvdotnet/scripthookvdotnet) · [Script events and examples](https://github.com/scripthookvdotnet/scripthookvdotnet/wiki/Getting-Started)
-2. Store `campaign / shop / clerk` against a simulation resident. Bind the current ped to that identity when the shop streams in. On interaction, send `ask` for the bound ID. If the shop unloads, release the ped handle and keep the binding and simulation alive.
-3. Drive away, advance time, return and talk again. Check the resident ID and the clock in both replies. A later courier adapter could give Society Sim ownership of a shipment and GTA ownership of the visible vehicle. It needs explicit pickup, interruption and delivery commands and receipts before stock or pay can change. The supplied demo covers the clerk conversation and clock on the simulation side.
+**A turn-based world with rewind.** At the save boundary, pair the host state with the durable hash returned by the simulation. On rewind, reopen the corresponding pair. Check that an event from the abandoned future disappears from the witness's memory. The [paired-save example](../examples/modules/paired_save.py) exercises both generations and rejects a mismatched pair.
 
-## A Pokémon Emerald ROM running in mGBA
-
-Before wiring emulator hooks, run the modular [paired-save example](../examples/modules/paired_save.py) or `python paired_save.py` from the starter. It verifies a trainer's memory, a bystander and two save generations. Use `beginSave` at the boundary where the adapter captures game state, wait for the durable content hash, and supply that hash on reconnect. The synthetic fixture exercises the adapter contract. The emulator-specific steps below still require validation on your chosen game.
-
-**First slice:** leave a town, return, and ask the same NPC what they have been doing.
-
-1. In an editable Emerald project, a concrete first actor is the twin in Littleroot Town. Emerald resolves an active object from its map group, map number and local object ID. Associate that tuple with a stable character key. Give a recurring trainer who moves maps an explicit alias. Persist that key and the campaign/checkpoint binding. The map's object definitions and interaction scripts are concrete hook points. [Littleroot Town and its twin](https://github.com/pret/pokeemerald/blob/master/data/maps/LittlerootTown/map.json#L22-L36) · [Field interaction](https://github.com/pret/pokeemerald/blob/master/src/field_control_avatar.c#L273-L312) · [Object lookup](https://github.com/pret/pokeemerald/blob/master/src/event_object_movement.c#L1234-L1273)
-2. Have that interaction script publish a small request in a mailbox defined by your ROM build. An mGBA Lua script can observe the mailbox on frame callbacks and relay the request to a PC companion. One option is a loopback listener in Lua and a companion that connects once, buffers complete messages, and writes the reply back via Lua. Resolve the mailbox from the exact ROM build. The companion looks up the bound resident and calls `ask`. Return bounded text or an authored text token through that same mailbox. Choose your own game's text encoding and line limits. Emit once per interaction, acknowledge its sequence number, and keep waiting off the emulation thread. [mGBA scripting API](https://mgba.io/docs/scripting.html) · [mGBA socket server example](https://github.com/mgba-emu/mgba/blob/master/res/scripts/demos/socketserver.lua)
-3. Keep battles, parties and native inventory under the ROM's authority. If a battle should influence memory, have the adapter submit the confirmed battle result to the modular observe operation with a stable event ID and explicit witnesses. A berry bought through a simulated shop needs a single transaction owner and a confirmed handover before either side awards it. On a save-state rewind, restore the matching simulation checkpoint or suspend interaction until a matching pair is loaded.
-
-This route runs the simulation on the emulator's **PC**. The mailbox, relay and dialogue script are mod code to write. An unmodified cartridge on original hardware would require a different integration and transport.
-
-## X4: Foundations extension
-
-**First slice:** speak to a station worker, leave the sector, then return to the same worker and ask what they remember.
-
-1. Use Mission Director cues for in-game interactions and observations. Key bindings by campaign and a persistent actor identity, with station/sector as location. When a ship or worker ceases to exist in X4, reconcile that identity before projecting further activity. Egosoft documents the event-driven cues and actions available to extensions. [Modding support](https://wiki.egosoft.com/X4%20Foundations%20Wiki/Modding%20Support/) · [Mission Director guide](https://wiki.egosoft.com/X%20Rebirth%20Wiki/Modding%20support/Mission%20Director%20Guide/)
-2. In an AI Live integration, reuse the existing Mission Director → Lua boundary and the save identity. Its world-sync cue already emits a save-scoped faction relations observation. Add a distinct simulation endpoint in a local companion that forwards to StdioHost. Reuse the callback-based Lua HTTP transport and keep Player2 on its existing route. Mission Director can emit with `raise_lua_event`; Lua can reply using `AddUITriggeredEvent` to a cue waiting on `event_ui_triggered`. Include a conversation/request ID to handle the player walking away before the answer arrives. The engine's offline `ask` supplies evidence that an optional dialogue model can express. [Egosoft UI ↔ MD events](https://wiki.egosoft.com/X4%20Foundations%20Wiki/Modding%20Support/UI%20Modding%20support/Talking%20with%20MD%20and%20AI%20scripts/) · [AI Live world-sync cue (private)](https://github.com/KennyG1990/x4_AiLive/blob/a95de23037436cfec758aad378325b63ae396520/md/ai_influence_worldsync.xml#L7-L24) · [AI Live HTTP transport (private)](https://github.com/KennyG1990/x4_AiLive/blob/a95de23037436cfec758aad378325b63ae396520/ui/addons/ai_influence_chat/aic_http.lua)
-3. Leave ships, wares, cargo transfers and trade completion under X4's authority. To let a resident remember a delivery, capture an actual confirmed transfer, resolve who could perceive it, and send one typed receipt. A docked ship alone establishes its location. If the ship leaves without trading, the adapter must preserve that outcome. Use the modular observe operation for each witnessed account and deduplicate the transfer in the X4 adapter. The current town profile has its own economy, so mapping simulated grocery inventory onto the same X4 station stock would create two writers.
+**A world with its own logistics.** If the host owns inventory, submit observations only after it confirms a handover. If Society Sim owns the delivery, project the returned cargo and balances into the scene. Interrupt a shipment and check which worker has the goods, whether the destination received anything and whether anyone got paid. [Portable workday](portable-workday.md)
 
 ## Acceptance test for your first port
 
 Pick one actor and one place. Bind the actor, advance time offscreen, interact, save, quit both processes, and reload. Check that their identity, time and evidence match the checkpoint. Repeat with the character unloaded and with the wrong checkpoint or a rejected action. The game should keep the last confirmed state and give an explicit unavailable or rejected response. For any financial or inventory feature, add interruption and duplicate-event cases before enabling it.
-
-The independent C# and Python hosts are runnable here. The GTA, Emerald and X4 sections are implementation designs for their respective mod environments. Live game verification and distribution licensing remain open.

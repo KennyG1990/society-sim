@@ -45,7 +45,7 @@ The report records May, tick 12, the east gate and source event `gate-7`. The su
 
 ## Try a game-save rewind
 
-Run `python paired_save.py` from the starter (in the checkout, `python examples/modules/paired_save.py`). It uses a Pokémon-style host fixture. One trainer sees a badge, and a bystander misses it. Reopening the later save restores the badge memory. Rewinding to the earlier save removes that future memory. Deliberately mixing the early game marker with the later simulation file is rejected. This example uses synthetic host state and needs Python 3 and the .NET 10 runtime. An actual game adapter still supplies identity, witnessed events, save hooks and presentation.
+Run `python paired_save.py` from the starter (in the checkout, `python examples/modules/paired_save.py`). It uses a turn-based host fixture. One trainer sees a badge, and a bystander misses it. Reopening the later save restores the badge memory. Rewinding to the earlier save removes that future memory. Deliberately mixing the early game marker with the later simulation file is rejected. This example uses synthetic host state and needs Python 3 and the .NET 10 runtime. An actual game adapter still supplies identity, witnessed events, save hooks and presentation.
 
 ## Instructions for an integration agent
 

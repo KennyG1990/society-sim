@@ -1,10 +1,10 @@
 # Combined 5,000-resident backend benchmark
 
-Archived town engineering report. [Original at bcd732d2](https://github.com/KennyG1990/brickward-city/blob/bcd732d28bcc98b45d40bf5a45358388ef697f81/docs/performance/combined-resident-load-2026-11-28.md) · [Society Sim research guide](../README.md)
+Historical research, edited for host-independent terminology. [Research guide](../README.md)
 
 
 **Recorded** — 2026-11-28
-**Evidence status** — Verified local headless fixture, repeated twice. [Owning issue #2](https://github.com/KennyG1990/brickward-city/issues/2)
+**Evidence status** — Verified local headless fixture, repeated twice. Owning issue #2 (upstream issue 2)
 
 ## Finding
 
@@ -41,7 +41,7 @@ The one-time history load and starting checkpoint took 14.96 s and 16.34 s. The 
 
 ## Reproduce and interpret
 
-Code and NuGet lockfile are under `G:\DEV_ENV\projects\BrickwardCity\backend-prototype\combined-load`. Build Release with the portable SDK, then run `dotnet .\bin\Release\net10.0\CombinedLoad.dll --out <fresh-directory>` twice. The defaults reproduce this workload. The local run evidence directory is `G:\DEV_ENV\projects\BrickwardCity\backend-prototype\combined-load\evidence\full-20261128-180335-832ed2`, with a report and SQLite database per trial plus machine samples.
+Code and NuGet lockfile are under `the scenario checkout\backend-prototype\combined-load`. Build Release with the portable SDK, then run `dotnet .\bin\Release\net10.0\CombinedLoad.dll --out <fresh-directory>` twice. The defaults reproduce this workload. The local run evidence directory is `the scenario checkout\backend-prototype\combined-load\evidence\full-20261128-180335-832ed2`, with a report and SQLite database per trial plus machine samples.
 
 The benchmark covers a synthetic city with real routing, transactions, saved state and lexical recall during the same run. Its compact road grid, repeated history templates and forced recall bursts define the test boundary. Rendering, semantic embeddings, LLM calls, resuming the transient event queue after a crash, and production autosave scheduling remain unverified.
 

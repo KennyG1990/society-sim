@@ -1,8 +1,8 @@
 # RAG Types for RP Games — Role, Faction, Memory, Lore and Retrieval Logic (2026-10-26)
 
-Archived AiLive research. Source last edited 2026-10-27. This historical document describes AiLive. [Original Notion page](https://app.notion.com/p/4064618ed15b810b8b5ec115b7532521) · [Society Sim research guide](../README.md)
+Historical research, edited for host-independent terminology. [Research guide](../README.md)
 
-> Focused Deep Research report for x4 AiLive, 2026-10-26. This is a Notion-formatted edition of the completed report on RoleRAG, FactionRAG, MemoryRAG, LoreRAG and related retrieval patterns. Terminology and performance claims are qualified where necessary. Research/design reference only; no implementation status is asserted.
+> Focused Deep Research report for the reference system, 2026-10-26. This is a Notion-formatted edition of the completed report on RoleRAG, FactionRAG, MemoryRAG, LoreRAG and related retrieval patterns. Terminology and performance claims are qualified where necessary. Research/design reference only; no implementation status is asserted.
 
 <b>Related background:</b> [RAG & RoleRAG for RP Games — Deep Research and Engineering Reference (2026-10-26)](rag-and-rolerag.md).
 
@@ -157,7 +157,7 @@ A second and separate taxonomy describes <b>how</b> a system finds evidence. Eac
 | Self-corrective retrieval | Check evidence and retry | Weak/conflicting answers | Unreliable self-assessment |
 | Multimodal retrieval | Search images, maps, audio and text | Scene visuals and maps | Provenance and modality issues |
 
-For a mixed query such as "Why does this Teladi captain distrust my faction?", a router might select RoleRAG + FactionRAG + MemoryRAG + RelationshipRAG. It might use a single shared hybrid index, a relationship graph and an authoritative faction reputation read. The labels describe <i>what knowledge is needed</i>; the algorithms describe <i>how to retrieve it</i>.
+For a mixed query such as "Why does this local captain distrust my faction?", a router might select RoleRAG + FactionRAG + MemoryRAG + RelationshipRAG. It might use a single shared hybrid index, a relationship graph and an authoritative faction reputation read. The labels describe <i>what knowledge is needed</i>; the algorithms describe <i>how to retrieve it</i>.
 
 ### Hybrid retrieval and rank fusion
 
@@ -185,7 +185,7 @@ Chunk sizes should preserve meaningful units: a biography paragraph, a quest ste
 
 For dynamic campaigns, new events should be inserted or updated without retraining the LLM. Use stable IDs, source hashes, timestamps and index versions. Index updates may be asynchronous; a newly committed event may need to be injected directly from the event ledger until the search index catches up.
 
-## 5. Example multi-module query routing for x4 AiLive
+## 5. Example multi-module query routing for the reference system
 
 <b>Player:</b> "Captain, why won't you help me attack the station? I saved your fleet last week, and our factions are allies."
 
@@ -211,7 +211,7 @@ flowchart TD
     R --> C[MemoryRAG]
     R --> D[LoreRAG]
     R --> E[RelationshipRAG]
-    S[(Authoritative X4 state)] --> F[State snapshot]
+    S[(Authoritative host state)] --> F[State snapshot]
     A --> G[Knowledge + time + provenance filters]
     B --> G
     C --> G
@@ -363,7 +363,7 @@ Measure embedding time, lexical/vector retrieval, graph traversal, reranking, pr
 
 <b>High concurrency:</b> query workers, index replicas, bounded asynchronous ingestion, batching and caching. Replica lag and stale results become first-class correctness problems. If updates must appear immediately, query the authoritative recent-event buffer until the index has incorporated them.
 
-<b>x4 AiLive integration boundary:</b> the game's existing MD/Lua state and whitelisted execution remain authoritative. A retrieval subsystem may be in-process or external depending on actual runtime constraints, but the research does not establish a need for a mandatory Python bridge or a change to the direct Player2 path. Any integration must be validated in the running game, not only in static tests.
+<b>the reference system integration boundary:</b> the game's existing MD/Lua state and whitelisted execution remain authoritative. A retrieval subsystem may be in-process or external depending on actual runtime constraints, but the research does not establish a need for a mandatory Python bridge or a change to the direct Player2 path. Any integration must be validated in the running game, not only in static tests.
 
 ## 10. Evaluation and experimental design
 
@@ -404,7 +404,7 @@ The most useful conceptual model is <b>one retrieval fabric with multiple knowle
 
 A mature RP system can therefore combine RoleRAG + FactionRAG + MemoryRAG + LoreRAG in one turn without running four separate LLMs or maintaining four separate vector databases. Physical separation may still be justified by security, tenancy, scaling or operational constraints.
 
-<b>Research status:</b> the domain names are engineering conventions unless a specific paper or implementation defines them. The paper named RoleRAG should be cited by title and authors to avoid ambiguity. The retrieval architecture is a proposal to evaluate, not proof of deployed AiLive functionality.
+<b>Research status:</b> the domain names are engineering conventions unless a specific paper or implementation defines them. The paper named RoleRAG should be cited by title and authors to avoid ambiguity. The retrieval architecture is a proposal to evaluate, not proof of deployed the reference system functionality.
 
 ## Sources and technical reading
 

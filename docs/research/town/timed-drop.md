@@ -1,9 +1,9 @@
 # A falling object distinguishes two explanations
 
-Archived research and design for the town scenario. The measurements and plans below belong to the cited Brickward revision. [Original at bcd732d2](https://github.com/KennyG1990/brickward-city/blob/bcd732d28bcc98b45d40bf5a45358388ef697f81/docs/simulation/timed-drop.md) · [Society Sim research guide](../README.md)
+Historical research, edited for host-independent terminology. [Research guide](../README.md)
 
 
-The follow-up lets the reviewer choose the instrument and release height. [Resident 81’s experimental notebook](https://github.com/KennyG1990/brickward-city/blob/bcd732d28bcc98b45d40bf5a45358388ef697f81/docs/simulation/resident-experiment-choice.md)
+The follow-up lets the reviewer choose the instrument and release height. Resident 81’s experimental notebook (source bcd732d2)
 
 Paper 1025 left reviewer 81 with a genuine ambiguity. Doubling the force on a support and doubling the displacement per unit force give the same bench reading. A spring's compliance does not enter the flight of a freely falling object. Version 19 gives a reviewer another way to investigate, using a marked 2,450 mm drop, a reusable plumb bob and a millisecond timer at their ward plaza. Each ward has one instrument and one retained investigation in this experiment.
 
@@ -17,7 +17,7 @@ Three player-free, seed-71 towns ran for 30 days with 384 residents and zero act
 | Stronger gravity | 12 mm | 495, 700 or 990 ms | 495 ms | 20 m/s² and 1 mm/N |
 | Softer supports | 12 mm | 495, 700 or 990 ms | 700 ms | 10 m/s² and 2 mm/N |
 
-Resident 81 filed their observation on a subsequent visit at minute 22788. The manuscript for paper 1025 then included the timed trial. Witness 17's private account records the landing time. The researcher's interpretation belongs to the researcher. [Native receipt for all three towns](https://github.com/KennyG1990/brickward-city/blob/bcd732d28bcc98b45d40bf5a45358388ef697f81/docs/simulation/evidence/institutions/timed-drop.json)
+Resident 81 filed their observation on a subsequent visit at minute 22788. The manuscript for paper 1025 then included the timed trial. Witness 17's private account records the landing time. The researcher's interpretation belongs to the researcher. Native receipt for all three towns (source bcd732d2)
 
 ## What their reasoning receives
 

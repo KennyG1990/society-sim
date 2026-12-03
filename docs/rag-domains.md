@@ -1,6 +1,6 @@
 # RAG domains for game hosts
 
-**Contract v1 · 2 December 2026.** Society Sim maintains one retrieval service over a game's saved knowledge. Each game selects the domains it uses. A retrieved statement describes what a particular speaker may know or disclose at a particular time. The host owns perception, live inventory, physical actions and their outcomes. The LLM can express a recorded reason. It cannot create that reason. [Research taxonomy](https://github.com/KennyG1990/society-sim/blob/97bf751/docs/research/ailive/rag-types-for-games.md#2-rp-specific-rag-logics-definitions-and-comparisons) · [Owning issue](https://github.com/KennyG1990/society-sim/issues/3)
+**Contract v1 · 2 December 2026.** Society Sim maintains one retrieval service over a game's saved knowledge. Each game selects the domains it uses. A retrieved statement describes what a particular speaker may know or disclose at a particular time. The host owns perception, live inventory, physical actions and their outcomes. The LLM can express a recorded reason. It cannot create that reason. [Research taxonomy](https://github.com/KennyG1990/society-sim/blob/main/docs/research/retrieval/rag-types-for-games.md#2-rp-specific-rag-logics-definitions-and-comparisons) · [Owning issue](https://github.com/KennyG1990/society-sim/issues/3)
 
 ## Domain sheet
 

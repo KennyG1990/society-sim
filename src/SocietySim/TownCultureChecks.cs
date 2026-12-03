@@ -29,7 +29,7 @@ internal static class TownCultureChecks
         if (city.Ask(stranger, lesson.ReceiptId).Evidence.Length != 0)
             throw new InvalidOperationException("A stranger knew a private receipt.");
 
-        string temp = Path.Combine(Path.GetTempPath(), "brickward-plaza-" + Guid.NewGuid().ToString("N") + ".town");
+        string temp = Path.Combine(Path.GetTempPath(), "society-sim-plaza-" + Guid.NewGuid().ToString("N") + ".town");
         try
         {
             TownSave.Write(city, temp);
