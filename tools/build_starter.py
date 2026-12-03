@@ -38,6 +38,8 @@ def build(dotnet, target):
                 bundle.write(ROOT / "docs/rag-domains.md", "rag-domains.md")
                 bundle.write(ROOT / "docs/portable-workday.md", "portable-workday.md")
                 bundle.write(ROOT / "docs/actor-identity.md", "actor-identity.md")
+                bundle.write(ROOT / "docs/operator-console.md", "operator-console.md")
+                bundle.write(ROOT / "Run Society Sim.cmd", "Run Society Sim.cmd")
         except FileExistsError:
             raise
         except BaseException:

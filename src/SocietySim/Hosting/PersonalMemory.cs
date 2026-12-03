@@ -10,6 +10,8 @@ internal sealed class PersonalMemory
     private readonly Dictionary<string, List<Recollection>> actors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Observation> events = new(StringComparer.Ordinal);
     private readonly List<Observation> ordered = [];
+    internal int ActorCount => actors.Count;
+    internal int ObservationCount => events.Count;
 
     public bool Register(string actor)
     {

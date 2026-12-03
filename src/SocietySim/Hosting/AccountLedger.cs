@@ -12,6 +12,7 @@ internal sealed class AccountLedger
     private readonly Dictionary<string, long> balances = new(StringComparer.Ordinal);
     private readonly Dictionary<(bool, string), LedgerPayment> transfers = [];
     private readonly List<LedgerPayment> ordered = [];
+    internal int Count => accounts.Count;
 
     public bool Open(OpeningBalance opening)
     {

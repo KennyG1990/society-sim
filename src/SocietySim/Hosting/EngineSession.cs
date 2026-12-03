@@ -5,6 +5,8 @@ using System.Text.Json.Serialization;
 namespace SocietySim.Hosting;
 
 public sealed record CheckpointReceipt(string Ticket, string State, string? PayloadSha256 = null, string? Error = null);
+public sealed record SessionStats(string World, string[] Enabled, int? BoundIdentities, int? MemoryActors,
+    int? Observations, int? Accounts, int? Workers, int? MealSchedules, long? WorkdayTick, int? CivicUnits);
 
 /// <summary>One host thread owns a session. A checkpoint slot admits one writer.</summary>
 public sealed class EngineSession : IDisposable
@@ -119,6 +121,19 @@ public sealed class EngineSession : IDisposable
 
     private Image Capture() => new(world, memory?.Capture() ?? image.Memory, economy?.Capture() ?? image.Economy,
         civic?.Capture() ?? image.Civic, workday?.Capture() ?? image.Workday, identities?.Capture() ?? image.Identities);
+
+    public SessionStats ReadStats()
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        return new(world, active.Order(StringComparer.Ordinal).ToArray(), identities?.Count, memory?.ActorCount,
+            memory?.ObservationCount, economy?.Count, workday?.WorkerCount, workday?.MealCount, workday?.Tick, civic?.UnitCount);
+    }
+
+    internal void SaveOnShutdown()
+    {
+        writer?.GetAwaiter().GetResult();
+        Save();
+    }
     private T Enabled<T>(T? module, string id) where T : class
     {
         ObjectDisposedException.ThrowIf(disposed, this);

@@ -6,6 +6,10 @@ Society Sim is a deterministic .NET 10 simulation engine for games and mods. Giv
 
 [Connect your game](docs/integrator-howto.md) · [API reference](docs/module-api.md) · [Engine roadmap](docs/engine-roadmap.md)
 
+## Launch a server
+
+On Windows, double-click **Run Society Sim.cmd** to open the operator console. Watch CPU, resident RAM, request traffic, enabled modules and entity counts while your adapter runs. A new server starts empty. Press **Q** to save and stop. The starter requires the .NET 10 runtime and the source checkout requires the .NET 10 SDK. [Launch and connect an adapter](docs/operator-console.md)
+
 ## Run the same neighborhood three ways
 
 With the .NET 10 SDK and Python 3 installed, run these two commands from the repository root.

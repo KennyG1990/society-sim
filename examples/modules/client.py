@@ -10,8 +10,15 @@ if not CLI.exists():
 
 
 class GameConnection:
-    def __init__(self, manifest, checkpoint=None, dotnet="dotnet", expected_sha256=None):
-        arguments = [dotnet, CLI, "connect", manifest]
+    def __init__(self, manifest=None, checkpoint=None, dotnet="dotnet", expected_sha256=None, *, pipe=None):
+        if pipe is not None:
+            if any(value is not None for value in (manifest, checkpoint, expected_sha256)):
+                raise ValueError("The running server owns its manifest and checkpoint.")
+            arguments = [dotnet, CLI, "attach", pipe]
+        elif manifest is not None:
+            arguments = [dotnet, CLI, "connect", manifest]
+        else:
+            raise ValueError("Supply a manifest or the running server's pipe name.")
         if checkpoint is not None:
             arguments.append(checkpoint)
         if expected_sha256 is not None:
@@ -22,7 +29,10 @@ class GameConnection:
                                         encoding="utf-8", text=True)
         self.sequence = 0
         try:
-            self.setup = json.loads(self.process.stdout.readline())
+            greeting = self.process.stdout.readline()
+            if not greeting:
+                raise ConnectionError("The simulation process exited before reporting readiness.")
+            self.setup = json.loads(greeting)
             if not self.setup.get("ready"):
                 raise ValueError(self.setup)
         except BaseException:

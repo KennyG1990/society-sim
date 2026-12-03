@@ -34,6 +34,9 @@ internal sealed partial class Workday
     private readonly Dictionary<(string, string), int> stock = [];
     private readonly Dictionary<string, StockUse> uses = new(StringComparer.Ordinal);
     private long tick;
+    internal int WorkerCount => workers.Count;
+    internal int MealCount => meals.Count;
+    internal long Tick => tick;
 
     private Workday(WorkdaySetup definition, AccountLedger ledger)
     {

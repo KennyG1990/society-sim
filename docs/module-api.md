@@ -54,7 +54,7 @@ A valid setup returns a `providers` map. For `incidentReports`, choose the host 
 
 ## Change the selection while playing
 
-The CLI's `modules` response lists each module's inputs and operations. Its top-level `sessionOperations` lists `configure`, `save`, `beginSave` and `saveStatus`. These are available independently of module selection. Checkpoint writes require a slot path, and a status lookup requires a ticket.
+The CLI's `modules` response lists each module's inputs and operations. Its top-level `sessionOperations` lists `configure`, `sessionStats`, `save`, `beginSave` and `saveStatus`. Call `sessionStats` without data to read the current world, enabled modules and entity counts. Checkpoint writes require a slot path, and a save status lookup requires a ticket. The [operator console](operator-console.md) hosts the same session behind a local named pipe.
 
 For a game with zero NPCs, this is a complete opening manifest:
 

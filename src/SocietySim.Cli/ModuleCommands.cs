@@ -13,7 +13,7 @@ internal static class ModuleCommands
         if (args is ["modules"])
         {
             string[] checkpointOperations = ["save", "beginSave", "saveStatus"];
-            string[] sessionOperations = ["configure", .. checkpointOperations];
+            string[] sessionOperations = ["configure", "sessionStats", .. checkpointOperations];
             Write(new { version = 1, modules = ModuleCatalog.Describe(), checkpointOperations, sessionOperations, verifiedRestore = true });
             return 0;
         }
@@ -43,66 +43,70 @@ internal static class ModuleCommands
         using var session = opened;
         Write(new { ready = true, version = 1, manifest.World, plan.Enabled, plan.Providers });
         while (Console.ReadLine() is string line)
-        {
-            long? id = null;
-            try
-            {
-                using var parsed = JsonDocument.Parse(line);
-                var root = parsed.RootElement;
-                id = root.GetProperty("id").GetInt64();
-                if (id < 1) throw new ArgumentException("Use a positive request id.");
-                string op = root.GetProperty("op").GetString() ?? throw new ArgumentException("Missing op.");
-                JsonElement value = root.TryGetProperty("data", out var payload) ? payload : default;
-                object result = op switch
-                {
-                    "registerActor" => new { applied = session.RegisterActor(Data<Actor>(value).ActorId) },
-                    "observe" => new { applied = session.Observe(Data<Observation>(value)) },
-                    "recall" => Recall(session, Data<Query>(value)),
-                    "learn" => new { applied = session.Learn(Data<KnowledgeCard>(value)) },
-                    "teach" => new { applied = session.Teach(Data<Teaching>(value)) },
-                    "readAccount" => session.ReadAccount(Data<ReadAccountRequest>(value)),
-                    "searchContext" => session.SearchContext(Data<ContextQuery>(value)),
-                    "compileContext" => session.CompileContext(Data<ContextQuery>(value)),
-                    "beginContext" => new { ticket = session.BeginContext(Data<HostedQuery>(value)) },
-                    "contextStatus" => session.ContextStatus(Data<CheckpointQuery>(value).Ticket),
-                    "prepareReply" => session.PrepareReply(Data<PrepareReplyRequest>(value)),
-                    "resolveReply" => session.ResolveReply(Data<ResolveReplyRequest>(value)),
-                    "confirmReply" => session.ConfirmReply(Data<ResolveReplyRequest>(value)),
-                    "bindActor" => new { applied = session.BindActor(Data<ActorBinding>(value)) },
-                    "resolveActor" => Resolve(session, Data<ActorLookup>(value)),
-                    "openAccount" => new { applied = session.OpenAccount(Data<OpeningBalance>(value)) },
-                    "transfer" => new { applied = session.Transfer(Data<MoneyTransfer>(value)) },
-                    "balance" => session.Balance(Data<Account>(value).AccountId),
-                    "setupWorkday" => new { applied = session.SetUpWorkday(Data<WorkdaySetup>(value)) },
-                    "advanceWorkday" => session.AdvanceWorkday(Data<WorkdayAdvance>(value)),
-                    "workdayStatus" => session.ReadWorkday(),
-                    "setWorkRoad" => new { applied = session.SetWorkRoad(Data<WorkRoad>(value)) },
-                    "controlHaul" => new { applied = session.ControlHaul(Data<HaulControl>(value)) },
-                    "consumeStock" => new { applied = session.ConsumeStock(Data<StockUse>(value)) },
-                    "report" => new { applied = session.Report(Data<IncidentReport>(value)) },
-                    "reportFromMemory" => new { applied = session.ReportFromMemory(Data<ReportIntent>(value)) },
-                    "defineRule" => new { applied = session.DefineRule(Data<LocalRule>(value)) },
-                    "reviewReport" => session.ReviewReport(Data<ReportQuery>(value).ReportId),
-                    "registerUnit" => new { applied = session.RegisterUnit(Data<ServiceUnit>(value)) },
-                    "requestResponse" => session.RequestResponse(Data<ResponseRequest>(value)),
-                    "dispatchStatus" => session.DispatchStatus(Data<ResponseRequest>(value)),
-                    "arrive" => new { applied = session.Arrive(Data<Arrival>(value)) },
-                    "resolve" => new { applied = session.Resolve(Data<Resolution>(value)) },
-                    "configure" => session.Configure(Data<HostManifest>(value)),
-                    "save" => Save(session),
-                    "beginSave" => new { ticket = session.BeginSave() },
-                    "saveStatus" => session.SaveStatus(Data<CheckpointQuery>(value).Ticket),
-                    _ => throw new ArgumentException($"Unknown operation '{op}'.")
-                };
-                Write(new { id, ok = true, result });
-            }
-            catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException or KeyNotFoundException
-                                      or IOException or InvalidDataException or UnauthorizedAccessException or OverflowException or FormatException)
-            {
-                Write(new { id, ok = false, error = e.Message });
-            }
-        }
+            Console.WriteLine(Reply(session, line).Text);
         return 0;
+    }
+
+    internal static (string Text, bool Accepted) Reply(EngineSession session, string line)
+    {
+        long? id = null;
+        try
+        {
+            using var parsed = JsonDocument.Parse(line);
+            var root = parsed.RootElement;
+            id = root.GetProperty("id").GetInt64();
+            if (id < 1) throw new ArgumentException("Use a positive request id.");
+            string op = root.GetProperty("op").GetString() ?? throw new ArgumentException("Missing op.");
+            JsonElement value = root.TryGetProperty("data", out var payload) ? payload : default;
+            object result = op switch
+            {
+                "registerActor" => new { applied = session.RegisterActor(Data<Actor>(value).ActorId) },
+                "observe" => new { applied = session.Observe(Data<Observation>(value)) },
+                "recall" => Recall(session, Data<Query>(value)),
+                "learn" => new { applied = session.Learn(Data<KnowledgeCard>(value)) },
+                "teach" => new { applied = session.Teach(Data<Teaching>(value)) },
+                "readAccount" => session.ReadAccount(Data<ReadAccountRequest>(value)),
+                "searchContext" => session.SearchContext(Data<ContextQuery>(value)),
+                "compileContext" => session.CompileContext(Data<ContextQuery>(value)),
+                "beginContext" => new { ticket = session.BeginContext(Data<HostedQuery>(value)) },
+                "contextStatus" => session.ContextStatus(Data<CheckpointQuery>(value).Ticket),
+                "prepareReply" => session.PrepareReply(Data<PrepareReplyRequest>(value)),
+                "resolveReply" => session.ResolveReply(Data<ResolveReplyRequest>(value)),
+                "confirmReply" => session.ConfirmReply(Data<ResolveReplyRequest>(value)),
+                "bindActor" => new { applied = session.BindActor(Data<ActorBinding>(value)) },
+                "resolveActor" => Resolve(session, Data<ActorLookup>(value)),
+                "openAccount" => new { applied = session.OpenAccount(Data<OpeningBalance>(value)) },
+                "transfer" => new { applied = session.Transfer(Data<MoneyTransfer>(value)) },
+                "balance" => session.Balance(Data<Account>(value).AccountId),
+                "setupWorkday" => new { applied = session.SetUpWorkday(Data<WorkdaySetup>(value)) },
+                "advanceWorkday" => session.AdvanceWorkday(Data<WorkdayAdvance>(value)),
+                "workdayStatus" => session.ReadWorkday(),
+                "setWorkRoad" => new { applied = session.SetWorkRoad(Data<WorkRoad>(value)) },
+                "controlHaul" => new { applied = session.ControlHaul(Data<HaulControl>(value)) },
+                "consumeStock" => new { applied = session.ConsumeStock(Data<StockUse>(value)) },
+                "report" => new { applied = session.Report(Data<IncidentReport>(value)) },
+                "reportFromMemory" => new { applied = session.ReportFromMemory(Data<ReportIntent>(value)) },
+                "defineRule" => new { applied = session.DefineRule(Data<LocalRule>(value)) },
+                "reviewReport" => session.ReviewReport(Data<ReportQuery>(value).ReportId),
+                "registerUnit" => new { applied = session.RegisterUnit(Data<ServiceUnit>(value)) },
+                "requestResponse" => session.RequestResponse(Data<ResponseRequest>(value)),
+                "dispatchStatus" => session.DispatchStatus(Data<ResponseRequest>(value)),
+                "arrive" => new { applied = session.Arrive(Data<Arrival>(value)) },
+                "resolve" => new { applied = session.Resolve(Data<Resolution>(value)) },
+                "configure" => session.Configure(Data<HostManifest>(value)),
+                "sessionStats" => session.ReadStats(),
+                "save" => Save(session),
+                "beginSave" => new { ticket = session.BeginSave() },
+                "saveStatus" => session.SaveStatus(Data<CheckpointQuery>(value).Ticket),
+                _ => throw new ArgumentException($"Unknown operation '{op}'.")
+            };
+            return (JsonSerializer.Serialize(new { id, ok = true, result }, Json), true);
+        }
+        catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException or KeyNotFoundException
+                                  or IOException or InvalidDataException or UnauthorizedAccessException or OverflowException or FormatException)
+        {
+            return (JsonSerializer.Serialize(new { id, ok = false, error = e.Message }, Json), false);
+        }
     }
 
     private static object Resolve(EngineSession session, ActorLookup lookup)

@@ -1,5 +1,7 @@
 # Wire your first game to Society Sim
 
+To connect to an operator's already-running world, open **Run Society Sim.cmd** and use `GameConnection(pipe="society-sim")`. Both ends must run as the same local user. [Operator console and metrics](operator-console.md)
+
 Start with one question a player could ask. For example, “Did the dock clerk see the gate open?” You need two stable character IDs, a game event, and a way to tell who witnessed it. Add dispatch when you also want the clerk to be able to report it. This guide works with the extracted starter. The example requires the .NET 10 runtime; the optional sample adapter uses Python 3.
 
 For NPC dialogue, enable `memory` and `retrieval`. The [character-context guide](character-context.md) covers exact lookups, ranked recall, hosted semantic search and prompt assembly. Run `python ask_character.py` in the extracted starter for a working conversation fixture.

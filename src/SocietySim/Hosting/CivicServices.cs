@@ -24,6 +24,7 @@ internal sealed class CivicServices
     private readonly Dictionary<string, Queue<ResponseRequest>> waiting = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SortedSet<string>> idle = new(StringComparer.Ordinal);
     private readonly List<CivicChange> journal = [];
+    internal int UnitCount => units.Count;
 
     public bool Report(IncidentReport report)
     {

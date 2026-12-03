@@ -13,7 +13,7 @@ def check_selection(dotnet, folder, catalog, run):
     table = guide.split("## Select the modules\n", 1)[1].split("\n## ", 1)[0]
     if set(re.findall(r"^\| `(\w+)` \|", table, re.M)) != {m["id"] for m in catalog["modules"]}:
         raise ValueError("The published module table disagrees with the packaged catalog")
-    if set(catalog["sessionOperations"]) != {"configure", "save", "beginSave", "saveStatus"}:
+    if set(catalog["sessionOperations"]) != {"configure", "sessionStats", "save", "beginSave", "saveStatus"}:
         raise ValueError("Incomplete session operation catalog")
     example = guide.split("## Change the selection while playing\n", 1)[1].split("\n## ", 1)[0]
     manifest = Path(folder) / "empty.json"
