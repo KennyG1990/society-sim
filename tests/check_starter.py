@@ -2,19 +2,44 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
+
+
+def check_selection(dotnet, folder, catalog, run):
+    guide = (Path(folder) / "module-api.md").read_text(encoding="utf-8")
+    table = guide.split("## Select the modules\n", 1)[1].split("\n## ", 1)[0]
+    if set(re.findall(r"^\| `(\w+)` \|", table, re.M)) != {m["id"] for m in catalog["modules"]}:
+        raise ValueError("The published module table disagrees with the packaged catalog")
+    if set(catalog["sessionOperations"]) != {"configure", "save", "beginSave", "saveStatus"}:
+        raise ValueError("Incomplete session operation catalog")
+    example = guide.split("## Change the selection while playing\n", 1)[1].split("\n## ", 1)[0]
+    manifest = Path(folder) / "empty.json"
+    manifest.write_text(re.search(r"```json\n(.*?)\n```", example, re.S).group(1), encoding="utf-8")
+    transcript = re.search(r"```jsonl\n(.*?)\n```", example, re.S).group(1)
+    connect = (dotnet, "SocietySim.Cli.dll", "connect", manifest.name, "empty.sim")
+    ready, *responses = map(json.loads, run(*connect, input=transcript + "\n").splitlines())
+    if ready["enabled"] != [] or len(responses) != len(transcript.splitlines()) or not all(r["ok"] for r in responses):
+        raise ValueError("Documented empty-world configuration failed")
+    queries = [transcript.splitlines()[0]]
+    for i, account in enumerate(("station", "supplier"), 2):
+        queries.append(json.dumps({"id": i, "op": "balance", "data": {"accountId": account}}))
+    ready, enabled, station, supplier = map(json.loads, run(*connect, input="\n".join(queries) + "\n").splitlines())
+    if ready["enabled"] != [] or enabled["result"]["enabled"] != ["economy"] or [r["result"]["amount"] for r in (station, supplier)] != [75, 25]:
+        raise ValueError("The documented restart changed the selected modules or the balances")
 
 
 def check(dotnet, archive):
     with TemporaryDirectory() as folder:
         with ZipFile(archive) as bundle:
             bundle.extractall(folder)
-        def run(*args):
-            return subprocess.run(args, cwd=folder, capture_output=True, text=True, encoding="utf-8", check=True).stdout
+        def run(*args, input=None):
+            return subprocess.run(args, cwd=folder, input=input, capture_output=True, text=True, encoding="utf-8", check=True).stdout
 
         catalog = json.loads(run(dotnet, "SocietySim.Cli.dll", "modules"))
+        check_selection(dotnet, folder, catalog, run)
         if {m["id"] for m in catalog["modules"]} != {"identity", "memory", "economy", "law", "police", "fire", "witnessReports", "retrieval", "workday"}:
             raise ValueError("Incomplete starter catalog")
         retrieval = next(m for m in catalog["modules"] if m["id"] == "retrieval")
@@ -30,7 +55,6 @@ def check(dotnet, archive):
             if not json.loads(run(dotnet, "SocietySim.Cli.dll", "check-config", profile + ".json"))["ready"]:
                 raise ValueError("Packaged manifest did not validate")
         import sys
-        import re
         guide = (Path(folder) / "portable-workday.md").read_text(encoding="utf-8")
         for domain in ("workday-market.json", "workday-station.json"):
             fixture = json.loads((Path(folder) / domain).read_text())

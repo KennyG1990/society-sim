@@ -38,10 +38,12 @@ The adapter chooses the stable world ID, declares what its game can actually sup
 
 | Module | Required inputs | Society Sim owns |
 | --- | --- | --- |
+| `identity` | Stable actor IDs | Persistent bindings from host keys to individuals, their kinds, roles, affiliations and capabilities |
 | `memory` | Stable actor IDs and the witnesses to each observation | Personal recall by witness |
 | `retrieval` | Enabled memory, optional host-authored knowledge | Actor-scoped search, disclosures and budgeted prompts. See the [character-context API](character-context.md). |
 | `witnessReports` | Enabled memory and host-supplied report intentions | Incident reports derived from each consenting reporter’s recorded observation |
 | `economy` | Account IDs, currencies and initial balances in minor units | Account balances and accepted transfers |
+| `workday` | Enabled economy, actor IDs, place IDs and good IDs. Supply a workday definition before advancing. | Work schedules, route progress, cargo, shop stock and scheduled meal outcomes |
 | `law` | Reports and dated local rule definitions | Matching a reported kind to the applicable rules |
 | `police` | Reports, identifiable units, confirmed arrivals and outcomes | Police assignments, waiting calls and unit availability |
 | `fire` | The same four inputs, supplied by the game for fire response | Fire assignments, waiting calls and unit availability |
@@ -49,6 +51,33 @@ The adapter chooses the stable world ID, declares what its game can actually sup
 A game can enable none, one, or several. Police and fire draw from a shared unit registry. A single unit ID cannot be booked into both services. Each service has its own FIFO waiting queue. Assignment uses the first available unit by ordinal ID. The host can simulate movement at any level of detail; an assigned unit stays en route until its arrival is confirmed.
 
 A valid setup returns a `providers` map. For `incidentReports`, choose the host (send `report`) or enable `witnessReports` (send `reportFromMemory`). Law, police and fire can consume either source. Declaring both owners fails preflight. The witness route copies the recorded data only when the host supplies that actor’s report intention. The store keeps the observation private until then.
+
+## Change the selection while playing
+
+The CLI's `modules` response lists each module's inputs and operations. Its top-level `sessionOperations` lists `configure`, `save`, `beginSave` and `saveStatus`. These are available independently of module selection. Checkpoint writes require a slot path, and a status lookup requires a ticket.
+
+For a game with zero NPCs, this is a complete opening manifest:
+
+```json
+{"version":1,"world":"station/slot-a","provides":[],"enable":[]}
+```
+
+Once connected with that manifest and a checkpoint path, send these requests on the same connection. They enable an economy, pay a supplier, then disable the economy and save.
+
+```jsonl
+{"id":1,"op":"configure","data":{"version":1,"world":"station/slot-a","provides":["accountIds","openingBalances"],"enable":["economy"]}}
+{"id":2,"op":"openAccount","data":{"account":"station","currency":"credit","amount":100}}
+{"id":3,"op":"openAccount","data":{"account":"supplier","currency":"credit","amount":0}}
+{"id":4,"op":"transfer","data":{"eventId":"shipment-1","from":"station","to":"supplier","amount":25}}
+{"id":5,"op":"configure","data":{"version":1,"world":"station/slot-a","provides":[],"enable":[]}}
+{"id":6,"op":"save"}
+```
+
+Reconnect to the saved slot with the opening manifest, send request 1 again, then call `balance` with `{"accountId":"supplier"}`. The supplier has 25 credits and the station has 75. Neither operation needs an actor.
+
+`configure` takes the complete desired selection for the same world. A rejected selection leaves the working session intact. For example, enabling `memory` without providers for `actorIds` and `witnesses` reports both omissions. With those providers declared, memory can start with zero registered actors. Reading a balance or an identity never enables another module. Active workdays progress when the host calls `advanceWorkday`. A disabled workday keeps its last simulated tick and cargo.
+
+A mod maps its native data into the supported operations. The strings in an actor's kind, roles and affiliations belong to the mod. Extra fields in a `bindActor` payload are rejected. Mechanics attached to those fields need a rule in the host or engine. [Actor mapping and capability limits](actor-identity.md)
 
 ## Call the API
 
