@@ -27,6 +27,8 @@ public static class ModuleCatalog
         },
         new("witnessReports", ["reportIntents"], ["incidentReports"], ["reportFromMemory"], ["memory"]),
         new("economy", ["accountIds", "openingBalances"], ["accountBalances"], ["openAccount", "transfer", "balance"]),
+        new("workday", ["actorIds", "placeIds", "goodIds"], ["workdaySchedule", "workdayStock"],
+            ["setupWorkday", "advanceWorkday", "workdayStatus", "controlHaul", "consumeStock"], ["economy"]),
         new("law", ["incidentReports", "ruleDefinitions"], ["ruleReview"], ["report", "defineRule", "reviewReport"]),
         ResponseModule("police"), ResponseModule("fire")
     ];

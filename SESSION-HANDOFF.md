@@ -1,5 +1,7 @@
 # Society Sim engineering handoff
 
+**Portable workday v1.** [Issue #2](https://github.com/KennyG1990/society-sim/issues/2) owns the portable simulation milestone. Read the [host integration contract](docs/portable-workday.md). Reproduce from an extracted starter with `python workday.py workday-market.json --until 10` and repeat with `workday-station.json`. The same engine and adapter handle both domains. Check the issue's latest checkpoint for the tested revision, artifact digest, limits and next actor. The earlier Pokémon dialogue work remains on #3.
+
 **2 December 2026 · RAG domain contract v1.** The [spec sheet](docs/rag-domains.md) is the implementation contract. Recover the current source commit, starter hash, baseline comparison and test evidence from [issue #3](https://github.com/KennyG1990/society-sim/issues/3). For a headless reproduction, run the extracted starter's `python domain_journey.py`. The host integration owner can next wire one real observation, a related account, teaching and an earlier save through their game's adapter. Measure the player's actual line, citations and latency.
 
 The [research documentation](docs/research/README.md) collects the original RAG reports, semantic-retrieval and prompt-compiler specifications, the conflict study, town reading lists and runnable evidence. The earlier sourced-dialogue starter remains the independent comparison binary.

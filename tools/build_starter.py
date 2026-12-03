@@ -26,7 +26,8 @@ def build(dotnet, target):
                         bundle.write(file, file.relative_to(output))
                 for name in ("memory.json", "economy.json", "civic.json", "witness-dispatch.json", "context.json", "client.py",
                              "paired_save.py", "ask_character.py", "sourced_dialogue.py", "domain_journey.py",
-                             "evaluate_replies.py", "factual-cases.json", "player2_floor.py"):
+                             "evaluate_replies.py", "factual-cases.json", "player2_floor.py", "workday.py",
+                             "workday-market.json", "workday-station.json"):
                     bundle.write(ROOT / "examples/modules" / name, name)
                 bundle.write(ROOT / "docs/integrator-howto.md", "README.md")
                 bundle.write(ROOT / "docs/module-api.md", "module-api.md")
@@ -34,6 +35,7 @@ def build(dotnet, target):
                 bundle.write(ROOT / "docs/baseline-dialogue.md", "baseline-dialogue.md")
                 bundle.write(ROOT / "docs/sourced-dialogue.md", "sourced-dialogue.md")
                 bundle.write(ROOT / "docs/rag-domains.md", "rag-domains.md")
+                bundle.write(ROOT / "docs/portable-workday.md", "portable-workday.md")
         except FileExistsError:
             raise
         except BaseException:

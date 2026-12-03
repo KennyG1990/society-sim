@@ -6,6 +6,8 @@ For NPC dialogue, enable `memory` and `retrieval`. The [character-context guide]
 
 Run `python domain_journey.py` in the extracted starter to follow a promise across records and teach an apprentice from a notebook. The [RAG domain spec sheet](rag-domains.md) includes the selection rules and copyable JSON requests.
 
+To give your game autonomous work, enable `workday` and `economy`. Declare workers, places, goods, targets, times and pay. Run `python workday.py workday-market.json --until 10` in the extracted starter. Swap in `workday-station.json` to run a second setting through identical code. [Workday API and ownership guide](portable-workday.md)
+
 ## How the simulation runs
 
 The game adapter translates a confirmed game event into a command. The enabled module validates the command, applies it to that world and returns a receipt. Queries read that state. In a memory-only world, waiting ten seconds changes nothing. A clock tick on an observation comes from the host. In a dispatch world, a busy unit stays busy across scene unload and save/reload until the game confirms what happened. An LLM can put a character’s recalled evidence into words. The model has no authority to file a report, invent a witness or change an account through dialogue text.

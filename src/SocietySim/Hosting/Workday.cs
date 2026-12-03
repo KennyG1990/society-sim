@@ -1,0 +1,212 @@
+namespace SocietySim.Hosting;
+
+public sealed record WorkResident(string Actor, string Home, string Account);
+public sealed record WorkRoute(string Id, string Source, string Destination, string Good, string Employer,
+    int TargetStock, int Batch, int ProductionTicks, int TravelTicks, long Wage, int InitialStock = 0);
+public sealed record WorkdaySetup(WorkResident[] Residents, WorkRoute[] Routes);
+public sealed record WorkdayAdvance(long TargetTick, int MaxSteps = 32);
+public sealed record HaulControl(string Actor, long Trip, long Revision, bool Pause);
+public sealed record StockUse(string EventId, string Place, string Good, int Quantity);
+public sealed record WorkAssignment(string Actor, string Phase, string? Place = null, string? Route = null,
+    long Trip = 0, int Units = 0, int Cargo = 0, long? Due = null, long Remaining = 0, long Revision = 0);
+public sealed record WorkStock(string Place, string Good, int OnHand);
+public sealed record WorkdayView(long Tick, WorkAssignment[] Workers, WorkStock[] Stock);
+public sealed record WorkdayProgress(long Tick, bool Reached);
+internal sealed record WorkdayImage(WorkdaySetup Setup, WorkdayView View, StockUse[] Uses);
+
+// All mutations run on the EngineSession owner thread. Each due-time batch is settled before the clock moves.
+internal sealed class Workday
+{
+    private readonly WorkdaySetup setup;
+    private readonly Dictionary<string, WorkRoute> routes;
+    private readonly Dictionary<string, WorkAssignment> workers = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string, string), int> stock = [];
+    private readonly Dictionary<string, StockUse> uses = new(StringComparer.Ordinal);
+    private long tick;
+
+    private Workday(WorkdaySetup definition, AccountLedger ledger)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        if (definition.Residents is not { Length: > 0 and <= 128 } || definition.Routes is not { Length: > 0 and <= 128 } ||
+            definition.Residents.Any(w => w == null) || definition.Routes.Any(r => r == null))
+            throw new ArgumentException("Supply 1–128 residents and 1–128 routes.");
+        setup = new(definition.Residents.OrderBy(w => w.Actor, StringComparer.Ordinal).ToArray(),
+            definition.Routes.OrderBy(r => r.Id, StringComparer.Ordinal).ToArray());
+        routes = setup.Routes.ToDictionary(r => r.Id, StringComparer.Ordinal);
+        foreach (var r in setup.Routes)
+        {
+            foreach (var id in new[] { r.Id, r.Source, r.Destination, r.Good }) ModuleCatalog.CheckId(id, "route");
+            if (r.Source == r.Destination || r.TargetStock < 1 || r.Batch < 1 || r.ProductionTicks < 1 ||
+                r.TravelTicks < 1 || r.Wage < 1 || r.InitialStock < 0 || !stock.TryAdd((r.Destination, r.Good), r.InitialStock))
+                throw new ArgumentException("Each route needs unique destination stock, distinct places, and positive terms.");
+            ledger.Balance(r.Employer);
+        }
+        foreach (var w in setup.Residents)
+        {
+            ModuleCatalog.CheckId(w.Actor, "actor");
+            ModuleCatalog.CheckId(w.Home, "home");
+            var account = ledger.Balance(w.Account);
+            var options = setup.Routes.Where(r => r.Source == w.Home).ToArray();
+            if (options.Length == 0 || options.Any(r => r.Employer == w.Account || ledger.Balance(r.Employer).Currency != account.Currency))
+                throw new ArgumentException("A resident needs a workplace at home and a distinct same-currency pay account.");
+            workers.Add(w.Actor, new(w.Actor, "idle", w.Home));
+        }
+    }
+
+    public static Workday Create(WorkdaySetup setup, AccountLedger ledger) => new(setup, ledger);
+    public bool SameSetup(Workday other) => setup.Residents.SequenceEqual(other.setup.Residents) && setup.Routes.SequenceEqual(other.setup.Routes);
+    public WorkdayView View() => new(tick, setup.Residents.Select(w => workers[w.Actor]).ToArray(),
+        setup.Routes.Select(r => new WorkStock(r.Destination, r.Good, stock[(r.Destination, r.Good)])).ToArray());
+    public WorkdayImage Capture() => new(new(setup.Residents.ToArray(), setup.Routes.ToArray()), View(), uses.Values.OrderBy(x => x.EventId, StringComparer.Ordinal).ToArray());
+
+    public static Workday Restore(WorkdayImage image, AccountLedger ledger)
+    {
+        var world = new Workday(image.Setup, ledger);
+        world.tick = image.View.Tick;
+        if (world.tick is < 0 or > 1_000_000_000_000 || image.View.Workers.Length != world.workers.Count ||
+            image.View.Stock.Length != world.stock.Count) throw new InvalidDataException("Invalid workday checkpoint dimensions.");
+        var actors = new HashSet<string>(StringComparer.Ordinal);
+        var busy = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var w in image.View.Workers)
+        {
+            if (!actors.Add(w.Actor) || !world.workers.TryGetValue(w.Actor, out var initial) || w.Trip < 0 ||
+                w.Revision < 0 || !(w.Phase switch
+                {
+                    "idle" => w.Route == null && w.Place == initial.Place && w.Due == null && w.Units == 0 && w.Cargo == 0 && w.Remaining == 0,
+                    _ => w.Trip > 0 && w.Route != null && world.routes.TryGetValue(w.Route, out var route) &&
+                         route.Source == initial.Place && ValidTrip(w, route, world.tick) &&
+                         (w.Phase == "returning" || busy.Add(w.Route))
+                })) throw new InvalidDataException("Invalid saved work assignment.");
+            world.workers[w.Actor] = w;
+        }
+        var sites = new HashSet<(string, string)>();
+        foreach (var s in image.View.Stock)
+        {
+            var key = (s.Place, s.Good);
+            if (s.OnHand < 0 || !world.stock.ContainsKey(key) || !sites.Add(key))
+                throw new InvalidDataException("Invalid saved receiving stock.");
+            world.stock[key] = s.OnHand;
+        }
+        foreach (var use in image.Uses)
+        {
+            if (!ModuleCatalog.ValidId(use.EventId) || use.Quantity <= 0 || !world.stock.ContainsKey((use.Place, use.Good)) ||
+                !world.uses.TryAdd(use.EventId, use)) throw new InvalidDataException("Invalid saved consumption.");
+        }
+        return world;
+    }
+
+    private static bool ValidTrip(WorkAssignment w, WorkRoute r, long now)
+    {
+        if (w.Phase == "returning")
+            return w.Due > now && w.Place == null && w.Cargo == 0 && w.Units == 0 && w.Remaining == 0;
+        if (w.Units <= 0 || w.Units > r.Batch) return false;
+        if (w.Phase == "producing")
+            return w.Due > now && w.Place == r.Source && w.Cargo == 0 && w.Remaining == 0;
+        if (w.Cargo != w.Units) return false;
+        return w.Phase switch
+        {
+            "hauling" => w.Place == null && w.Due > now && w.Remaining == 0,
+            "paused" => w.Place == null && w.Due == null && w.Remaining > 0 && w.Remaining <= r.TravelTicks,
+            "awaitingPay" => w.Place == r.Destination && w.Due == null && w.Remaining == 0,
+            _ => false
+        };
+    }
+
+    public bool Consume(StockUse use)
+    {
+        ArgumentNullException.ThrowIfNull(use);
+        ModuleCatalog.CheckId(use.EventId, "eventId");
+        if (uses.TryGetValue(use.EventId, out var previous))
+        {
+            if (previous != use) throw new InvalidOperationException("Consumption ID already applied to a different request.");
+            return false;
+        }
+        var key = (use.Place, use.Good);
+        if (use.Quantity <= 0 || !stock.TryGetValue(key, out var available) || use.Quantity > available)
+            throw new ArgumentException("Consumption needs available stock at the declared place.");
+        stock[key] = available - use.Quantity;
+        uses.Add(use.EventId, use);
+        return true;
+    }
+
+    public bool Control(HaulControl change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        if (!workers.TryGetValue(change.Actor, out var w) || w.Trip != change.Trip || w.Phase is not ("hauling" or "paused"))
+            throw new InvalidOperationException("No matching in-flight trip.");
+        string wanted = change.Pause ? "paused" : "hauling";
+        if (change.Revision < 0) throw new ArgumentException("Invalid revision.");
+        if (change.Revision == w.Revision - 1 && w.Phase == wanted) return false;
+        if (change.Revision != w.Revision || w.Phase == wanted) throw new InvalidOperationException("Stale haul revision or phase.");
+        workers[w.Actor] = w with { Phase = wanted, Revision = w.Revision + 1,
+            Remaining = change.Pause ? w.Due!.Value - tick : 0, Due = change.Pause ? null : tick + w.Remaining };
+        return true;
+    }
+
+    public WorkdayProgress Advance(WorkdayAdvance request, AccountLedger ledger)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.TargetTick < tick || request.TargetTick > 1_000_000_000_000 || request.MaxSteps is < 1 or > 256)
+            throw new ArgumentException("Use a forward absolute tick up to 10^12 and 1–256 due-time batches.");
+        Settle(ledger);
+        for (int i = 0; i < request.MaxSteps && tick < request.TargetTick; i++)
+        {
+            long next = workers.Values.Min(w => w.Due) ?? request.TargetTick;
+            tick = Math.Min(next, request.TargetTick);
+            Settle(ledger);
+        }
+        return new(tick, tick == request.TargetTick);
+    }
+
+    private void Settle(AccountLedger ledger)
+    {
+        foreach (var person in setup.Residents)
+        {
+            var w = workers[person.Actor];
+            if (w.Due != tick) continue;
+            var route = routes[w.Route!];
+            if (w.Phase == "producing")
+                workers[w.Actor] = w with { Phase = "hauling", Place = null, Cargo = w.Units, Due = tick + route.TravelTicks };
+            else if (w.Phase == "returning")
+                workers[w.Actor] = new(w.Actor, "idle", person.Home, Trip: w.Trip);
+            else
+                workers[w.Actor] = w with { Phase = "awaitingPay", Place = route.Destination, Due = null };
+        }
+        // One accepted payment can fund another employer. Finish the batch before exposing this tick.
+        bool settled;
+        do
+        {
+            settled = false;
+            foreach (var person in setup.Residents)
+            {
+                var w = workers[person.Actor];
+                if (w.Phase != "awaitingPay") continue;
+                var route = routes[w.Route!];
+                if (!CanPay(ledger, route, person)) continue;
+                ledger.PayWorkday(w.Actor, w.Trip, route.Employer, person.Account, route.Wage);
+                stock[(route.Destination, route.Good)] += w.Cargo;
+                workers[w.Actor] = w with { Phase = "returning", Place = null, Units = 0, Cargo = 0, Due = tick + route.TravelTicks };
+                settled = true;
+            }
+        } while (settled);
+        var assigned = workers.Values.Where(w => w.Phase is "producing" or "hauling" or "paused" or "awaitingPay")
+            .Select(w => w.Route!).ToHashSet(StringComparer.Ordinal);
+        foreach (var person in setup.Residents)
+        {
+            var w = workers[person.Actor];
+            if (w.Phase != "idle") continue;
+            foreach (var r in setup.Routes)
+            {
+                int missing = r.TargetStock - stock[(r.Destination, r.Good)];
+                if (missing <= 0 || person.Home != r.Source || assigned.Contains(r.Id) || !CanPay(ledger, r, person)) continue;
+                workers[w.Actor] = new(w.Actor, "producing", person.Home, r.Id, w.Trip + 1,
+                    Math.Min(r.Batch, missing), Due: tick + r.ProductionTicks);
+                assigned.Add(r.Id);
+                break;
+            }
+        }
+    }
+
+    private static bool CanPay(AccountLedger ledger, WorkRoute r, WorkResident person) =>
+        ledger.Balance(r.Employer).Amount >= r.Wage && ledger.Balance(person.Account).Amount <= long.MaxValue - r.Wage;
+}

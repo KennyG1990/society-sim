@@ -1,0 +1,52 @@
+{
+  "manifest": {
+    "version": 1,
+    "world": "market-day",
+    "provides": [
+      "actorIds",
+      "placeIds",
+      "goodIds",
+      "accountIds",
+      "openingBalances"
+    ],
+    "enable": [
+      "economy",
+      "workday"
+    ]
+  },
+  "accounts": [
+    {
+      "account": "grocer",
+      "currency": "cent",
+      "amount": 20
+    },
+    {
+      "account": "jules",
+      "currency": "cent",
+      "amount": 0
+    }
+  ],
+  "workday": {
+    "residents": [
+      {
+        "actor": "jules",
+        "home": "north-farm",
+        "account": "jules"
+      }
+    ],
+    "routes": [
+      {
+        "id": "carrot-supply",
+        "source": "north-farm",
+        "destination": "corner-shop",
+        "good": "carrot",
+        "employer": "grocer",
+        "targetStock": 4,
+        "batch": 4,
+        "productionTicks": 3,
+        "travelTicks": 7,
+        "wage": 5
+      }
+    ]
+  }
+}

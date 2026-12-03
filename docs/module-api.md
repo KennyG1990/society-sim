@@ -4,6 +4,10 @@ Pick the behavior your game wants. A game that enables memory supplies character
 
 The [RAG domain spec sheet](rag-domains.md) defines the catalog, manifest selection, linked records, multi-identifier comparisons and the `teach` operation.
 
+The optional `workday` module adds host-defined production, movement of cargo, inventory and wages. See [public operations, JSON requests and the two settings](portable-workday.md).
+
+The optional `workday` module adds host-defined production, movement of cargo, inventory and wages. See [public operations, JSON requests and the two settings](portable-workday.md).
+
 ## Five-minute start
 
 From an **extracted starter ZIP**, install the .NET 10 runtime and run in the extracted directory:

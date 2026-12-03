@@ -18,7 +18,8 @@ public sealed class EngineSession : IDisposable
         RespectNullableAnnotations = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
-    private sealed record Image(string World, MemoryImage? Memory = null, LedgerImage? Economy = null, CivicChange[]? Civic = null);
+    private sealed record Image(string World, MemoryImage? Memory = null, LedgerImage? Economy = null, CivicChange[]? Civic = null,
+        WorkdayImage? Workday = null);
     private readonly string world;
     private readonly string? slot;
     private FileStream? lease;
@@ -26,6 +27,7 @@ public sealed class EngineSession : IDisposable
     private PersonalMemory? memory;
     private AccountLedger? economy;
     private CivicServices? civic;
+    private Workday? workday;
     private HashSet<string> active = new(StringComparer.Ordinal);
     private bool disposed;
     private HostedContext? hostedContext;
@@ -90,9 +92,12 @@ public sealed class EngineSession : IDisposable
             ? economy ?? (image.Economy == null ? new AccountLedger() : AccountLedger.Restore(image.Economy)) : null;
         var nextCivic = selected.Contains("law") || selected.Contains("witnessReports") || selected.Any(CivicServices.IsService)
             ? civic ?? (image.Civic == null ? new CivicServices() : CivicServices.Restore(image.Civic)) : null;
+        var nextWorkday = selected.Contains("workday")
+            ? workday ?? (image.Workday == null ? null : Workday.Restore(image.Workday, nextEconomy!)) : null;
         image = new(world, nextMemory == null ? memory?.Capture() ?? image.Memory : null,
             nextEconomy == null ? economy?.Capture() ?? image.Economy : null,
-            nextCivic == null ? civic?.Capture() ?? image.Civic : null);
+            nextCivic == null ? civic?.Capture() ?? image.Civic : null,
+            nextWorkday == null ? workday?.Capture() ?? image.Workday : null);
         hostedContext?.Dispose();
         hostedContext = null;
         replies.Clear();
@@ -101,9 +106,11 @@ public sealed class EngineSession : IDisposable
         memory = nextMemory;
         economy = nextEconomy;
         civic = nextCivic;
+        workday = nextWorkday;
     }
 
-    private Image Capture() => new(world, memory?.Capture() ?? image.Memory, economy?.Capture() ?? image.Economy, civic?.Capture() ?? image.Civic);
+    private Image Capture() => new(world, memory?.Capture() ?? image.Memory, economy?.Capture() ?? image.Economy,
+        civic?.Capture() ?? image.Civic, workday?.Capture() ?? image.Workday);
     private T Enabled<T>(T? module, string id) where T : class
     {
         ObjectDisposedException.ThrowIf(disposed, this);
@@ -192,6 +199,21 @@ public sealed class EngineSession : IDisposable
     public bool OpenAccount(OpeningBalance value) => Enabled(economy, "economy").Open(value);
     public bool Transfer(MoneyTransfer value) => Enabled(economy, "economy").Transfer(value);
     public AccountBalance Balance(string account) => Enabled(economy, "economy").Balance(account);
+
+    public bool SetUpWorkday(WorkdaySetup setup)
+    {
+        var ledger = Enabled(active.Contains("workday") ? economy : null, "workday");
+        var candidate = Workday.Create(setup, ledger);
+        if (workday == null) { workday = candidate; return true; }
+        if (!workday.SameSetup(candidate)) throw new InvalidOperationException("This world already has different workday definitions.");
+        return false;
+    }
+
+    private Workday Work => Enabled(workday, "workday (enable and set up first)");
+    public WorkdayView ReadWorkday() => Work.View();
+    public WorkdayProgress AdvanceWorkday(WorkdayAdvance request) => Work.Advance(request, economy!);
+    public bool ControlHaul(HaulControl change) => Work.Control(change);
+    public bool ConsumeStock(StockUse use) => Work.Consume(use);
 
     public bool Report(IncidentReport report)
     {

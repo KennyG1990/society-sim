@@ -3,14 +3,15 @@ namespace SocietySim.Hosting;
 public sealed record OpeningBalance(string Account, string Currency, long Amount);
 public sealed record MoneyTransfer(string EventId, string From, string To, long Amount);
 public sealed record AccountBalance(string Account, string Currency, long Amount);
-internal sealed record LedgerImage(OpeningBalance[] Accounts, MoneyTransfer[] Transfers);
+internal sealed record LedgerPayment(string EventId, string From, string To, long Amount, bool? Workday = null);
+internal sealed record LedgerImage(OpeningBalance[] Accounts, LedgerPayment[] Transfers);
 
 internal sealed class AccountLedger
 {
     private readonly Dictionary<string, OpeningBalance> accounts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> balances = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, MoneyTransfer> transfers = new(StringComparer.Ordinal);
-    private readonly List<MoneyTransfer> ordered = [];
+    private readonly Dictionary<(bool, string), LedgerPayment> transfers = [];
+    private readonly List<LedgerPayment> ordered = [];
 
     public bool Open(OpeningBalance opening)
     {
@@ -39,7 +40,16 @@ internal sealed class AccountLedger
     {
         ArgumentNullException.ThrowIfNull(transfer);
         ModuleCatalog.CheckId(transfer.EventId, nameof(transfer.EventId));
-        if (transfers.TryGetValue(transfer.EventId, out var existing))
+        return Apply(new(transfer.EventId, transfer.From, transfer.To, transfer.Amount));
+    }
+
+    public void PayWorkday(string worker, long trip, string from, string to, long wage) =>
+        Apply(new(worker + "/" + trip.ToString(System.Globalization.CultureInfo.InvariantCulture), from, to, wage, true));
+
+    private bool Apply(LedgerPayment transfer)
+    {
+        var key = (transfer.Workday == true, transfer.EventId);
+        if (transfers.TryGetValue(key, out var existing))
         {
             if (existing != transfer) throw new InvalidOperationException("Transfer ID already identifies a different payment.");
             return false;
@@ -52,7 +62,7 @@ internal sealed class AccountLedger
         long credited = checked(to.Amount + transfer.Amount);
         balances[from.Account] = from.Amount - transfer.Amount;
         balances[to.Account] = credited;
-        transfers.Add(transfer.EventId, transfer);
+        transfers.Add(key, transfer);
         ordered.Add(transfer);
         return true;
     }
@@ -62,7 +72,11 @@ internal sealed class AccountLedger
     {
         var ledger = new AccountLedger();
         foreach (var opening in image.Accounts) if (!ledger.Open(opening)) throw new InvalidDataException("Duplicate account in checkpoint.");
-        foreach (var payment in image.Transfers) if (!ledger.Transfer(payment)) throw new InvalidDataException("Duplicate transfer in checkpoint.");
+        foreach (var payment in image.Transfers)
+        {
+            if (payment.Workday != true) ModuleCatalog.CheckId(payment.EventId, "eventId");
+            if (!ledger.Apply(payment)) throw new InvalidDataException("Duplicate transfer in checkpoint.");
+        }
         return ledger;
     }
 }

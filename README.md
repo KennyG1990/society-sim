@@ -1,5 +1,7 @@
 # Society Sim
 
+**Give your mod a working economy.** Declare the workers, places, goods and wages in a domain file. Society Sim schedules production, tracks in-flight cargo and settles deliveries. The same starter runs a farm shop and an orbital habitat. [Portable workday guide](docs/portable-workday.md)
+
 Society Sim is a modular .NET 10 simulation engine for games. A host selects memory, economy, law, police or fire and declares the facts it supplies. A memory-only game can register two characters and record an observation without creating a town. The existing full-town scenario is available separately.
 
 **[Start here for software engineers and AI agents](docs/integrator-howto.md)** · [API reference](docs/module-api.md) · [Engine roadmap](docs/engine-roadmap.md) · [Research documentation](docs/research/README.md)

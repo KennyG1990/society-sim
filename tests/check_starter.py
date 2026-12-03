@@ -15,7 +15,7 @@ def check(dotnet, archive):
             return subprocess.run(args, cwd=folder, capture_output=True, text=True, encoding="utf-8", check=True).stdout
 
         catalog = json.loads(run(dotnet, "SocietySim.Cli.dll", "modules"))
-        if {m["id"] for m in catalog["modules"]} != {"memory", "economy", "law", "police", "fire", "witnessReports", "retrieval"}:
+        if {m["id"] for m in catalog["modules"]} != {"memory", "economy", "law", "police", "fire", "witnessReports", "retrieval", "workday"}:
             raise ValueError("Incomplete starter catalog")
         retrieval = next(m for m in catalog["modules"] if m["id"] == "retrieval")
         if retrieval.get("sourcedDialogueVersion") != 1 or "readAccount" not in retrieval["operations"]:
@@ -30,6 +30,24 @@ def check(dotnet, archive):
             if not json.loads(run(dotnet, "SocietySim.Cli.dll", "check-config", profile + ".json"))["ready"]:
                 raise ValueError("Packaged manifest did not validate")
         import sys
+        import re
+        guide = (Path(folder) / "portable-workday.md").read_text(encoding="utf-8")
+        for domain in ("workday-market.json", "workday-station.json"):
+            fixture = json.loads((Path(folder) / domain).read_text())
+            view = json.loads(run(sys.executable, "-B", "workday.py", domain, "--until", "10", "--dotnet", dotnet))
+            if view["stock"][0]["good"] != fixture["workday"]["routes"][0]["good"] or view["stock"][0]["onHand"] != 4 or view["balances"][1]["amount"] != 5:
+                raise ValueError("Packaged domain example disagrees with the declared host world")
+        market = json.loads((Path(folder) / "workday-market.json").read_text())
+        profile = Path(folder) / "workday-profile.json"
+        profile.write_text(json.dumps(market["manifest"]), encoding="utf-8")
+        setup = [{"id":i,"op":"openAccount","data":a} for i,a in enumerate(market["accounts"],100)]
+        setup.append({"id":102,"op":"setupWorkday","data":market["workday"]})
+        lines = [json.dumps(row) for row in setup] + re.search(r"```jsonl\n(.*?)\n```", guide, re.S).group(1).splitlines()
+        wire = subprocess.run([dotnet,"SocietySim.Cli.dll","connect",str(profile)],cwd=folder,text=True,
+                              capture_output=True,input="\n".join(lines)+"\n",check=True)
+        ready,*rows = map(json.loads,wire.stdout.splitlines())
+        if not ready["ready"] or len(rows)!=len(lines) or not all(row["ok"] for row in rows) or rows[-1]["result"]["amount"]!=5:
+            raise ValueError("Published workday transcript failed")
         output = run(sys.executable, "-B", "client.py", "--dotnet", dotnet)
         if "I saw the lanterns light up." not in output or "Jo: []" not in output:
             raise ValueError("Packaged client failed the witness/reload example")

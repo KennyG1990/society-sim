@@ -1,0 +1,52 @@
+{
+  "manifest": {
+    "version": 1,
+    "world": "station-day",
+    "provides": [
+      "actorIds",
+      "placeIds",
+      "goodIds",
+      "accountIds",
+      "openingBalances"
+    ],
+    "enable": [
+      "economy",
+      "workday"
+    ]
+  },
+  "accounts": [
+    {
+      "account": "station-ops",
+      "currency": "credit",
+      "amount": 20
+    },
+    {
+      "account": "drone-42",
+      "currency": "credit",
+      "amount": 0
+    }
+  ],
+  "workday": {
+    "residents": [
+      {
+        "actor": "drone-42",
+        "home": "ice-processor",
+        "account": "drone-42"
+      }
+    ],
+    "routes": [
+      {
+        "id": "water-cell-supply",
+        "source": "ice-processor",
+        "destination": "habitat",
+        "good": "water-cell",
+        "employer": "station-ops",
+        "targetStock": 4,
+        "batch": 4,
+        "productionTicks": 3,
+        "travelTicks": 7,
+        "wage": 5
+      }
+    ]
+  }
+}
