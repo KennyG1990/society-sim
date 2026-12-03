@@ -66,6 +66,8 @@ internal static class ModuleCommands
                     "prepareReply" => session.PrepareReply(Data<PrepareReplyRequest>(value)),
                     "resolveReply" => session.ResolveReply(Data<ResolveReplyRequest>(value)),
                     "confirmReply" => session.ConfirmReply(Data<ResolveReplyRequest>(value)),
+                    "bindActor" => new { applied = session.BindActor(Data<ActorBinding>(value)) },
+                    "resolveActor" => Resolve(session, Data<ActorLookup>(value)),
                     "openAccount" => new { applied = session.OpenAccount(Data<OpeningBalance>(value)) },
                     "transfer" => new { applied = session.Transfer(Data<MoneyTransfer>(value)) },
                     "balance" => session.Balance(Data<Account>(value).AccountId),
@@ -99,6 +101,12 @@ internal static class ModuleCommands
             }
         }
         return 0;
+    }
+
+    private static object Resolve(EngineSession session, ActorLookup lookup)
+    {
+        var identity = session.ResolveActor(lookup);
+        return new { found = identity != null, identity };
     }
 
     private static T Data<T>(JsonElement value) where T : class =>

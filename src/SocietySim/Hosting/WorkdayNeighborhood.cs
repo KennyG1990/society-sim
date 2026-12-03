@@ -108,7 +108,20 @@ internal sealed partial class Workday
         return true;
     }
 
-    private void ServeMeals(AccountLedger ledger, PersonalMemory? memory)
+    public void CheckRoster(ActorIdentities directory)
+    {
+        foreach (var person in setup.Residents) directory.Require(person.Actor, "paidWork");
+        foreach (var buyer in setup.Meals ?? []) directory.Require(buyer.Actor, "shopMeals");
+    }
+
+    public void CheckBinding(ActorIdentity entry)
+    {
+        if ((workers.ContainsKey(entry.ActorId) && !entry.Capabilities.Contains("paidWork")) ||
+            (meals.ContainsKey(entry.ActorId) && !entry.Capabilities.Contains("shopMeals")))
+            throw new InvalidOperationException("The active workday roster still requires this capability.");
+    }
+
+    private void ServeMeals(AccountLedger ledger, PersonalMemory? memory, ActorIdentities? identities)
     {
         if (setup.Meals == null) return;
         for (int i = 0; i < setup.Meals.Length; i++)
@@ -131,7 +144,7 @@ internal sealed partial class Workday
             }
             meals[buyer.Actor] = new(buyer.Actor, tick + buyer.EveryTicks, state.Eaten + (outcome == "ate" ? 1 : 0),
                 state.Missed + (outcome != "ate" ? 1 : 0), outcome);
-            if (memory != null)
+            if (memory != null && (identities == null || identities.Allows(buyer.Actor, "witness")))
             {
                 string account = outcome switch
                 {

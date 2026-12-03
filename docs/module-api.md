@@ -6,7 +6,7 @@ The [RAG domain spec sheet](rag-domains.md) defines the catalog, manifest select
 
 The optional `workday` module adds host-defined production, movement of cargo, inventory and wages. See [public operations, JSON requests and the two settings](portable-workday.md).
 
-The optional `workday` module adds host-defined production, movement of cargo, inventory and wages. See [public operations, JSON requests and the two settings](portable-workday.md).
+The optional `identity` module binds persistent host keys to individual actors. Use `bindActor` and `resolveActor` to manage classifications, roles, affiliations and permitted behaviors. [Actor identity contract](actor-identity.md)
 
 ## Five-minute start
 

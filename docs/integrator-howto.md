@@ -10,6 +10,8 @@ To give your game autonomous work, enable `workday` and `economy`. Declare worke
 
 ## How the simulation runs
 
+If your host has multiple kinds of actors, enable `identity` and assign each persistent individual a key. Run `python actor_identity.py` in the starter to see two creatures of the same kind take different roles and keep their own history across loads. [Map your actors](actor-identity.md)
+
 For a district with buyers and paid material inputs, run `python neighborhood.py --seed 71` from the extracted starter. The domain file sets the schedules, routes, prices and eligible workers. Advance the workday and read its outcomes. The engine handles purchases, wage settlement, shortages and optional personal memory. [Neighborhood contract](portable-workday.md#household-demand-and-paid-inputs)
 
 The game adapter translates a confirmed game event into a command. The enabled module validates the command, applies it to that world and returns a receipt. Queries read that state. In a memory-only world, waiting ten seconds changes nothing. A clock tick on an observation comes from the host. In a dispatch world, a busy unit stays busy across scene unload and save/reload until the game confirms what happened. An LLM can put a character’s recalled evidence into words. The model has no authority to file a report, invent a witness or change an account through dialogue text.

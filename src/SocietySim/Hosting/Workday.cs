@@ -166,23 +166,23 @@ internal sealed partial class Workday
         return true;
     }
 
-    public WorkdayProgress Advance(WorkdayAdvance request, AccountLedger ledger, PersonalMemory? memory)
+    public WorkdayProgress Advance(WorkdayAdvance request, AccountLedger ledger, PersonalMemory? memory, ActorIdentities? identities)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (request.TargetTick < tick || request.TargetTick > 1_000_000_000_000 || request.MaxSteps is < 1 or > 256)
             throw new ArgumentException("Use a forward absolute tick up to 10^12 and 1–256 due-time batches.");
-        Settle(ledger, memory);
+        Settle(ledger, memory, identities);
         for (int i = 0; i < request.MaxSteps && tick < request.TargetTick; i++)
         {
             long next = Math.Min(workers.Values.Min(w => w.Due) ?? request.TargetTick,
                 meals.Count == 0 ? request.TargetTick : meals.Values.Min(m => m.NextTick));
             tick = Math.Min(next, request.TargetTick);
-            Settle(ledger, memory);
+            Settle(ledger, memory, identities);
         }
         return new(tick, tick == request.TargetTick);
     }
 
-    private void Settle(AccountLedger ledger, PersonalMemory? memory)
+    private void Settle(AccountLedger ledger, PersonalMemory? memory, ActorIdentities? identities)
     {
         foreach (var person in setup.Residents)
         {
@@ -199,7 +199,7 @@ internal sealed partial class Workday
                 workers[w.Actor] = w with { Phase = "awaitingPay", Place = route.Destination, Due = null };
         }
         SettleDeliveries(ledger);
-        ServeMeals(ledger, memory);
+        ServeMeals(ledger, memory, identities);
         if (hasProductionNetwork)
         {
             // A meal or input purchase can fund an outstanding wage. Resolve this tick before returning it.

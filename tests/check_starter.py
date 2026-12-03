@@ -15,7 +15,7 @@ def check(dotnet, archive):
             return subprocess.run(args, cwd=folder, capture_output=True, text=True, encoding="utf-8", check=True).stdout
 
         catalog = json.loads(run(dotnet, "SocietySim.Cli.dll", "modules"))
-        if {m["id"] for m in catalog["modules"]} != {"memory", "economy", "law", "police", "fire", "witnessReports", "retrieval", "workday"}:
+        if {m["id"] for m in catalog["modules"]} != {"identity", "memory", "economy", "law", "police", "fire", "witnessReports", "retrieval", "workday"}:
             raise ValueError("Incomplete starter catalog")
         retrieval = next(m for m in catalog["modules"] if m["id"] == "retrieval")
         if retrieval.get("sourcedDialogueVersion") != 1 or "readAccount" not in retrieval["operations"]:

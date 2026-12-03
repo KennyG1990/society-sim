@@ -6,6 +6,7 @@ The [RAG domain contract](rag-domains.md) covers host selection, linked evidence
 
 | Gate | Current scope | Acceptance for the next stage |
 | --- | --- | --- |
+| Actor identity | A host binds an individual to a stable actor ID, chooses its kind, roles, affiliations and capabilities, and restores the binding with the world. [Identity API](actor-identity.md) | Verify scene unload, recycled handles, changes of allegiance and paired save rewind through a real game adapter. Autonomous creature ecology remains open. |
 | Developer setup | A versioned manifest, capability catalog, readiness check, C# library and JSON-lines process. A local starter ZIP can be built from source. | A second developer can set up a real mod using only the package, its guide and that game's mod hooks. |
 | Memory | Ranked recall and audience-scoped evidence persist with the save. [Sourced dialogue v1](sourced-dialogue.md) adds cited disagreements, follow-ups, firsthand confirmation and indexed exact reads. [Hosted and packaged evidence](evidence/sourced-dialogue-v1/README.md) records the quality and latency limits. | Measure input-to-speech and unsupported claims in a real game. Extend attributed delivery into autonomous gossip. [Engineering record](https://github.com/KennyG1990/society-sim/issues/3) |
 | Economy | An independent ledger for opening balances, same-currency payments, insufficient-funds rejection and retry-safe settlement. | Add general inventory and trade beyond the workday’s stock balances. Exercise refunds and transfers between independent owners. |

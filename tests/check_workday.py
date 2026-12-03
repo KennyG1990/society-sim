@@ -182,7 +182,7 @@ def legacy(dotnet, archive, folder):
     for dll in (previous, CLI):
         catalog = json.loads(subprocess.check_output([dotnet, dll, "modules"], text=True))
         names.append({module["id"] for module in catalog["modules"]})
-    require(names[1] - names[0] == {"workday"} and names[0] <= names[1], "catalog compatibility")
+    require("workday" in names[1] - names[0] and names[0] <= names[1], "catalog compatibility")
     invoke(
         previous,
         [

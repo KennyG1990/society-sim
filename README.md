@@ -6,6 +6,7 @@ Society Sim is a deterministic .NET 10 simulation engine for games and interacti
 
 | Use case | What Society Sim handles | What your host supplies |
 | --- | --- | --- |
+| Track individuals across scenes | Resolves the same actor after reload and preserves its kind, roles, affiliations and capabilities. | One persistent key per individual and the behaviors your adapter permits. [Actor identity guide](docs/actor-identity.md) |
 | Give characters memories | Records witnessed events, retrieves relevant accounts, tracks who learned what, and restores those records with the save. | Stable actor IDs, event IDs, time, and who perceived or received the information. |
 | Ground dialogue in evidence | Selects what the speaker can disclose, compiles context, and returns citations. A host can display an account directly or use a hosted model to phrase it. | The speaker, listener and question. For generated speech, the host chooses the provider and presents the result. |
 | Run work and deliveries | Schedules a worker, moves goods, preserves cargo through an interruption, stocks the destination and settles wages on completed delivery. | Workers, accounts, places, goods, routes, opening balances and the target tick. |
