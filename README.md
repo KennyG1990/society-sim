@@ -24,6 +24,8 @@ python examples/modules/workday.py examples/modules/workday-market.json --until 
 
 In the first example, May sees the lanterns light up. After saving and reopening, May can recall the event and Jo’s history is empty. In the second, at tick 10 the destination holds four units and the worker has received five units of currency. Swap in `workday-station.json` to run the same adapter with different workers, goods and places. [Workday walkthrough](docs/portable-workday.md)
 
+Run `python examples/modules/neighborhood.py --seed 71` to compare a food district with its main road open, with a detour, and with both roads closed. Household purchases draw down the same stock that employers pay workers to replenish. The output includes each buyer’s memories, each account balance and the checkpoint hashes after a restart.
+
 ## Connect your own host
 
 1. Choose the modules you need in a manifest. Use `check-config` to see which inputs are missing.

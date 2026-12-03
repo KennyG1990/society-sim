@@ -1,0 +1,186 @@
+{
+  "manifest": {
+    "version": 1,
+    "world": "food-district",
+    "provides": [
+      "actorIds",
+      "witnesses",
+      "placeIds",
+      "goodIds",
+      "accountIds",
+      "openingBalances"
+    ],
+    "enable": [
+      "economy",
+      "workday",
+      "memory"
+    ]
+  },
+  "accounts": [
+    {
+      "account": "grower",
+      "currency": "coin",
+      "amount": 20
+    },
+    {
+      "account": "miller",
+      "currency": "coin",
+      "amount": 30
+    },
+    {
+      "account": "bakery",
+      "currency": "coin",
+      "amount": 36
+    },
+    {
+      "account": "Fern",
+      "currency": "coin",
+      "amount": 0
+    },
+    {
+      "account": "Ivo",
+      "currency": "coin",
+      "amount": 0
+    },
+    {
+      "account": "Mara",
+      "currency": "coin",
+      "amount": 0
+    },
+    {
+      "account": "Nia",
+      "currency": "coin",
+      "amount": 0
+    },
+    {
+      "account": "Ada",
+      "currency": "coin",
+      "amount": 36
+    },
+    {
+      "account": "Bo",
+      "currency": "coin",
+      "amount": 36
+    }
+  ],
+  "workday": {
+    "residents": [
+      {
+        "actor": "Fern",
+        "home": "farm",
+        "account": "Fern"
+      },
+      {
+        "actor": "Ivo",
+        "home": "mill",
+        "account": "Ivo"
+      },
+      {
+        "actor": "Mara",
+        "home": "bakery",
+        "account": "Mara"
+      },
+      {
+        "actor": "Nia",
+        "home": "bakery",
+        "account": "Nia"
+      }
+    ],
+    "routes": [
+      {
+        "id": "grain-run",
+        "source": "farm",
+        "destination": "mill",
+        "good": "grain",
+        "employer": "grower",
+        "targetStock": 4,
+        "batch": 2,
+        "productionTicks": 1,
+        "travelTicks": 1,
+        "wage": 1,
+        "initialStock": 4
+      },
+      {
+        "id": "flour-run",
+        "source": "mill",
+        "destination": "bakery",
+        "good": "flour",
+        "employer": "miller",
+        "targetStock": 2,
+        "batch": 2,
+        "productionTicks": 1,
+        "travelTicks": 1,
+        "wage": 1,
+        "initialStock": 2,
+        "input": {
+          "good": "grain",
+          "units": 2,
+          "unitPrice": 1,
+          "seller": "grower"
+        }
+      },
+      {
+        "id": "main-street",
+        "source": "bakery",
+        "destination": "shop",
+        "good": "bread",
+        "employer": "bakery",
+        "targetStock": 2,
+        "batch": 2,
+        "productionTicks": 1,
+        "travelTicks": 2,
+        "wage": 2,
+        "initialStock": 2,
+        "carrier": "Mara",
+        "input": {
+          "good": "flour",
+          "units": 1,
+          "unitPrice": 3,
+          "seller": "miller"
+        }
+      },
+      {
+        "id": "long-road",
+        "source": "bakery",
+        "destination": "shop",
+        "good": "bread",
+        "employer": "bakery",
+        "targetStock": 2,
+        "batch": 2,
+        "productionTicks": 1,
+        "travelTicks": 6,
+        "wage": 3,
+        "initialStock": 2,
+        "carrier": "Nia",
+        "input": {
+          "good": "flour",
+          "units": 1,
+          "unitPrice": 3,
+          "seller": "miller"
+        }
+      }
+    ],
+    "meals": [
+      {
+        "actor": "Ada",
+        "account": "Ada",
+        "shop": "shop",
+        "good": "bread",
+        "seller": "bakery",
+        "price": 6,
+        "firstTick": 1,
+        "everyTicks": 6
+      },
+      {
+        "actor": "Bo",
+        "account": "Bo",
+        "shop": "shop",
+        "good": "bread",
+        "seller": "bakery",
+        "price": 6,
+        "firstTick": 1,
+        "everyTicks": 6
+      }
+    ]
+  }
+}

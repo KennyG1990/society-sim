@@ -50,6 +50,16 @@ internal sealed class PersonalMemory
         return true;
     }
 
+    public void ObservePersonalOutcome(string receipt, long tick, string text, string actor, string? site, string good)
+    {
+        // The host can supply arbitrary event IDs, including one that resembles an engine receipt.
+        string id = receipt;
+        for (int suffix = 1; events.ContainsKey(id); suffix++)
+            id = FormattableString.Invariant($"{receipt}/{suffix}");
+        Register(actor);
+        Observe(new(id, tick, text, [actor], site, "meal", good));
+    }
+
     public Recollection[] Recall(string actor, int limit)
     {
         ModuleCatalog.CheckId(actor, nameof(actor));

@@ -211,7 +211,8 @@ public sealed class EngineSession : IDisposable
 
     private Workday Work => Enabled(workday, "workday (enable and set up first)");
     public WorkdayView ReadWorkday() => Work.View();
-    public WorkdayProgress AdvanceWorkday(WorkdayAdvance request) => Work.Advance(request, economy!);
+    public WorkdayProgress AdvanceWorkday(WorkdayAdvance request) => Work.Advance(request, economy!, memory);
+    public bool SetWorkRoad(WorkRoad change) => Work.SetRoad(change);
     public bool ControlHaul(HaulControl change) => Work.Control(change);
     public bool ConsumeStock(StockUse use) => Work.Consume(use);
 

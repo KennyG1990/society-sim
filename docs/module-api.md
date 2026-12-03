@@ -93,6 +93,8 @@ Requests that change memory or money use durable event IDs. Repeating a successf
 
 ## Save, disable and resume
 
+The `workday` catalog entry advertises `workdayVersion: 2`. Optional recipe inputs, recurring household purchases and alternate carriers share the ordinary workday schedule, ledger and checkpoint. `setWorkRoad` changes outbound access for a named route. Read `workdayStatus` for per-buyer outcomes, cargo and current road revisions. [Operation, ordering and restore rules](portable-workday.md#household-demand-and-paid-inputs)
+
 Pass a dedicated checkpoint path for persistence. A single owner thread drives an in-process session. The sidecar serializes requests and takes an exclusive lease on the slot. Save writes a checksummed temporary file, flushes it, and replaces the slot. An empty `enable` list disables all operations except configuration and saving. Disabling a module preserves earlier data and commitments. Re-enable it in the same world to resume. Supply the intended manifest on each reconnect. The host pairs its own save, world/branch ID and matching simulation checkpoint for rewinds or save-as.
 
 The current checkpoint has a 128 MiB payload limit and replays saved receipts into memory when the owning module opens. It is a local, single-writer API. Production-scale retention, incremental saves, network authentication and multiplayer authority are separate engineering gates.

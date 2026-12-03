@@ -46,6 +46,10 @@ internal sealed class AccountLedger
     public void PayWorkday(string worker, long trip, string from, string to, long wage) =>
         Apply(new(worker + "/" + trip.ToString(System.Globalization.CultureInfo.InvariantCulture), from, to, wage, true));
 
+    // Engine receipts share a private namespace. Goods receipts end in a word and wage receipts in a trip number.
+    public void PayForGoods(string receipt, string from, string to, long amount) =>
+        Apply(new(receipt, from, to, amount, true));
+
     private bool Apply(LedgerPayment transfer)
     {
         var key = (transfer.Workday == true, transfer.EventId);

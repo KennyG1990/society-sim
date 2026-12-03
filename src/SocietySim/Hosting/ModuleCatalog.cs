@@ -8,6 +8,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
 {
     public int? SourcedDialogueVersion { get; init; }
     public int? DomainVersion { get; init; }
+    public int? WorkdayVersion { get; init; }
     public string[]? Domains { get; init; }
 }
 public sealed record SetupProblem(string Module, string Code, string Detail);
@@ -28,7 +29,8 @@ public static class ModuleCatalog
         new("witnessReports", ["reportIntents"], ["incidentReports"], ["reportFromMemory"], ["memory"]),
         new("economy", ["accountIds", "openingBalances"], ["accountBalances"], ["openAccount", "transfer", "balance"]),
         new("workday", ["actorIds", "placeIds", "goodIds"], ["workdaySchedule", "workdayStock"],
-            ["setupWorkday", "advanceWorkday", "workdayStatus", "controlHaul", "consumeStock"], ["economy"]),
+            ["setupWorkday", "advanceWorkday", "workdayStatus", "controlHaul", "consumeStock", "setWorkRoad"], ["economy"])
+            { WorkdayVersion = 2 },
         new("law", ["incidentReports", "ruleDefinitions"], ["ruleReview"], ["report", "defineRule", "reviewReport"]),
         ResponseModule("police"), ResponseModule("fire")
     ];

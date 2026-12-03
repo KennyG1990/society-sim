@@ -72,6 +72,7 @@ internal static class ModuleCommands
                     "setupWorkday" => new { applied = session.SetUpWorkday(Data<WorkdaySetup>(value)) },
                     "advanceWorkday" => session.AdvanceWorkday(Data<WorkdayAdvance>(value)),
                     "workdayStatus" => session.ReadWorkday(),
+                    "setWorkRoad" => new { applied = session.SetWorkRoad(Data<WorkRoad>(value)) },
                     "controlHaul" => new { applied = session.ControlHaul(Data<HaulControl>(value)) },
                     "consumeStock" => new { applied = session.ConsumeStock(Data<StockUse>(value)) },
                     "report" => new { applied = session.Report(Data<IncidentReport>(value)) },
