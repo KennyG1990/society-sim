@@ -112,6 +112,7 @@ internal static class ModuleCommands
                 "transferOrder" => new { applied = session.TransferOrder(Data<WorkTransfer>(value)) },
                 "depositOrder" => new { applied = session.DepositOrder(Data<DepositReceipt>(value)) },
                 "reportPickup" => new { applied = session.ReportPickup(Data<PickupReport>(value)) },
+                "cancelOperation" => session.CancelOperation(Data<OperationCancellation>(value)),
                 "returnOrder" => new { applied = session.ReturnOrder(Data<WorkReturn>(value)) },
                 "orderStatus" => session.OrderStatus(Data<OrderQuery>(value)),
                 "orderFact" => new { fact = session.OrderFact(Data<FactQuery>(value)) },

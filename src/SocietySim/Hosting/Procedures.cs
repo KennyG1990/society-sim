@@ -29,7 +29,8 @@ public sealed record OrderView(WorkOrder Order,string? Holder,string SiteId,stri
 
 internal sealed record BatchState(WorkOrder Order,string Holder,string Condition,int Completed=0,long Assignment=0,
     WorkTransfer? Transfer=null,LifeEvent? Last=null,WorkProof? Proof=null,WorkFact? Fact=null,WorkReturn? Returned=null,
-    DepositReceipt? Deposit=null,PickupReport? Pickup=null,long? DepositRevision=null);
+    DepositReceipt? Deposit=null,PickupReport? Pickup=null,long? DepositRevision=null,
+    CancellationRecord? Cancellation=null);
 internal sealed record WorkImage(Procedure[] Procedures,FacilityReport[] Reports,BatchState[] Batches,string Digest);
 
 public sealed partial class EngineSession

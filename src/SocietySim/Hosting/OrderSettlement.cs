@@ -53,7 +53,8 @@ internal sealed partial class Behavior
         }
     }
 
-    private string SettleWork(Mind m,PendingStep step,HostResult receipt,ActorIdentities ids)
+    private string SettleWork(Mind m,PendingStep step,HostResult receipt,ActorIdentities ids,
+        CancellationRecord? cancellation=null)
     {
         var w=step.Work!;
         var b=batches[w.OrderId];
@@ -88,7 +89,7 @@ internal sealed partial class Behavior
                  procedures[(w.ProcedureId,w.Version)].Operations.Any(r=>r.Input==proof.Condition)),
                 "Supply a confirmed refusal or changed input condition.");
         }
-        string kind=collected?"collected":delivered?"delivered":success?"processed":"refused";
+        string kind=cancellation!=null?"cancelled":collected?"collected":delivered?"delivered":success?"processed":"refused";
         WorkFact? fact=null;
         if (proof.Witness is string witness)
         {
@@ -107,7 +108,7 @@ internal sealed partial class Behavior
         if (delivered) carrying.Remove(who);
         batches[w.OrderId]=b with { Condition=proof.Condition,Completed=b.Completed+(success && w.Operation!=null?1:0),
             Deposit=collected?null:b.Deposit,Pickup=collected?null:b.Pickup,
-            Last=new(who,tick,kind,m.Place,step),Proof=proof,Fact=fact??b.Fact };
+            Last=new(who,tick,kind,m.Place,step),Proof=proof,Fact=fact??b.Fact,Cancellation=cancellation };
         return kind;
     }
 
@@ -122,7 +123,7 @@ internal sealed partial class Behavior
 
     private string WorkDigest(WorkImage image)
     {
-        var receipts=minds.Values.Where(m=>m.LastReceipt?.Work!=null)
+        var receipts=minds.Values.Where(m=>m.LastReceipt?.Work!=null || m.LastResult?.Kind=="cancelled")
             .OrderBy(m=>m.Profile.ActorId,StringComparer.Ordinal).Select(m=>new { m.LastReceipt,m.LastResult });
         return Hash(new { world,image,receipts });
     }
@@ -145,6 +146,7 @@ internal sealed partial class Behavior
                 var o=b.Order;
                 CheckOrder(o);
                 CheckDeposit(b);
+                CheckCancellation(b);
                 Require(subjects.Add(o.SubjectId) && batches.TryAdd(o.OrderId,b) && b.Completed>=0 &&
                     minds.ContainsKey(b.Holder) && (b.Transfer==null ? b.Holder==o.ActorId && b.Assignment==0 :
                     b.Transfer.OrderId==o.OrderId && b.Transfer.Recipient==b.Holder && b.Assignment>0 &&

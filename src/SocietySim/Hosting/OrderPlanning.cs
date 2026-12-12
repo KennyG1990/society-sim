@@ -93,7 +93,8 @@ internal sealed partial class Behavior
                     if (deliver && !f.Accepting) { Missing("destinationFull",depth); continue; }
                     if (op?.Tool!=null && !f.Tools.Contains(op.Tool)) { Missing("equipment",depth); continue; }
                     if (state.Proof?.Failure is string reason && state.Last?.Step?.Work is {} failed &&
-                        state.Last.ActorId==who && state.Last.SiteId==site && failed.Survey==f.Revision &&
+                        state.Last.ActorId==who && state.Last.SiteId==site &&
+                        (state.Cancellation?.Survey??failed.Survey)==f.Revision &&
                         failed.Pickup==null && failed.Operation==op?.Id && failed.Assignment==state.Assignment)
                     { Missing(reason,depth); continue; }
                     var route=exits.FirstOrDefault(r=>r.Place==site);

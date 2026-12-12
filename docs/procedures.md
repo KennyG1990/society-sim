@@ -14,6 +14,30 @@ Each operation is atomic. A confirmed interruption releases the reservation with
 
 The transfer rules below describe carried items. For a fixed container use [stationary custody](stationary-custody.md).
 
+## Stop unconsumed work before it is due
+
+Check operationCancellationVersion 1. If the host has definitive evidence that a pending operate step incurred no effects, it can call cancelOperation before dueTick. The host must authenticate the operator and journal the absence of consumption. Missing replies, partial progress and uncertain physical outcomes must stay unresolved until reconciled.
+
+```python
+# Read privileged state for the authorized operator. The journal supplies evidence_id.
+view = game.call("orderStatus", orderId=order_id)
+w = view["pending"]
+state = game.call("autonomyStatus", actorId=actor_id)
+step = state["actor"]["step"]
+proof = dict(orderId=order_id, subjectId=w["subjectId"], quantity=w["quantity"],
+             siteId=view["siteId"], source=w["source"], condition=w["input"], failure="interrupted")
+stop = dict(actorId=actor_id, orderId=order_id, token=step["token"],
+            authority=view["order"]["authority"], assignment=w["assignment"], identity=w["identity"],
+            tick=state["tick"], evidenceId=evidence_id, unconsumed=True, work=proof)
+# In mixed execution also pass the current executionStatus sessionId and revision for this actor.
+result = game.call("cancelOperation", **stop)
+assert result["kind"] == "cancelled"
+```
+
+Allowed failure reasons are interrupted, unavailable and access. The receipt releases only this reservation. It preserves custody, levels and the deadline, and schedules the actor at the current tick. A fresh facility revision can permit retry of the same operation. A different feasible operation can compete immediately. After the due tick is reached, wait for the normal request and send the actual outcome. No early success, travel, pickup, delivery or ordinary action is supported by this command.
+
+Keep the exact request for lost acknowledgements. A retry with the same owner, assignment and identity returns the original result while it remains the latest result for that order. Refresh only the session ID after a mixed-mode restart. A new result supersedes this receipt. The adapter owns the durable journal and unique evidence IDs. See tests/check_cancel_operation.py.
+
 ## Example
 
 After binding actor a, enrolling them at site bench and making stock available at a local target, send the following messages at tick zero. The actor has the tag qualified. The depot is an observed exit. A resource called seal is already defined.
