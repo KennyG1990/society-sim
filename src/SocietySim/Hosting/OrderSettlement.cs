@@ -1,0 +1,151 @@
+namespace SocietySim.Hosting;
+
+internal sealed partial class Behavior
+{
+    private void CheckWork(Mind m,PendingStep step,BatchState b)
+    {
+        var w=step.Work!;
+        var o=b.Order;
+        Require(HostExecutes(m) && step.ActionId==null && step.Setting==null && step.TargetId==null &&
+            step.Destination==m.Place && b.Holder==m.Profile.ActorId && step.Cargo==Cargo(b.Holder) &&
+            step.Token==TripToken(m,step) && w.OrderId==o.OrderId && w.SubjectId==o.SubjectId &&
+            w.Quantity==o.Quantity && w.Input==b.Condition && w.ProcedureId==o.ProcedureId && w.Version==o.Version &&
+            w.Assignment==b.Assignment && w.Started>=0 && w.Started<=tick && step.DueTick<=o.Deadline &&
+            w.Identity>0 && reports.TryGetValue((b.Holder,m.Place),out var f) &&
+            f.Source==w.Source && w.Source==(o.Source??o.Authority) && w.Survey>0 && w.Survey<=f.Revision,"Invalid work binding.");
+        if (w.Operation==null)
+            Require(step.Purpose=="deliver" && m.Place==o.Destination && w.Input==o.Final && w.Output==o.Final &&
+                w.Tool==null && w.Target==null && w.Units==0 && step.DueTick==w.Started+1,"Invalid delivery.");
+        else
+        {
+            var op=procedures[(w.ProcedureId,w.Version)].Operations.FirstOrDefault(r=>r.Id==w.Operation);
+            Require(step.Purpose=="operate" && op!=null && op.Tool==w.Tool && w.Input==op.Input && w.Output==op.Output &&
+                step.DueTick==w.Started+op.Duration && w.Started>=op.Start && step.DueTick<=(op.End??MaxTick) &&
+                w.Units==op.Units*o.Quantity && (op.Resource==null ? w.Target==null :
+                    w.Target!=null && sites[m.Place].Targets.Contains(w.Target) &&
+                    targets[w.Target].Last.ResourceId==op.Resource),"Invalid operation.");
+        }
+    }
+
+    private string SettleWork(Mind m,PendingStep step,HostResult receipt,ActorIdentities ids)
+    {
+        var w=step.Work!;
+        var b=batches[w.OrderId];
+        CheckWork(m,step,b);
+        var proof=receipt.Work??throw new ArgumentException("Work requires physical evidence.");
+        string who=b.Holder;
+        var current=reports[(who,m.Place)];
+        bool success=receipt.Success;
+        bool delivered=success && w.Operation==null;
+        Require(proof.SiteId==m.Place && proof.SubjectId==w.SubjectId && proof.OrderId==w.OrderId &&
+            proof.Quantity==w.Quantity && proof.Source==w.Source,"Mismatched receipt.");
+        if (success)
+        {
+            var end=w.Operation==null ? null : procedures[(w.ProcedureId,w.Version)].Operations.First(r=>r.Id==w.Operation).End;
+            Require(tick<=b.Order.Deadline && tick<=(end??MaxTick) &&
+                proof.Failure==null && proof.Condition==w.Output && current.Revision==w.Survey &&
+                current.Access && (w.Operation!=null || current.Accepting) &&
+                ids.Resolve(new(ActorId:who))!.Revision==w.Identity &&
+                (w.Target==null || detachedAt.GetValueOrDefault(w.Target)<=(step.MapRevision??0)),
+                "Changed permission, input, facility or outcome. Reconcile before proceeding.");
+        }
+        else
+        {
+            Require(proof.Failure is "destinationFull" or "unavailable" or "access" or "changed" or "interrupted" &&
+                (proof.Condition==w.Input || proof.Failure=="changed" && proof.Condition!=b.Order.Final &&
+                 procedures[(w.ProcedureId,w.Version)].Operations.Any(r=>r.Input==proof.Condition)),
+                "Supply a confirmed refusal or changed input condition.");
+        }
+        string kind=delivered?"delivered":success?"processed":"refused";
+        WorkFact? fact=null;
+        if (proof.Witness is string witness)
+        {
+            ids.Require(witness,"witness");
+            Require(minds.TryGetValue(witness,out var observer) && observer.RetiredAt==null &&
+                observer.Place==m.Place && (witness==who || observer.Step==null),"Witness was not present.");
+            fact=new(witness,who,w.OrderId,w.SubjectId,w.Quantity,m.Place,tick,proof.Condition,kind,w.Source);
+        }
+        if (w.Target is string target)
+        {
+            var stock=targets[target];
+            Require(stock.Reserved>=w.Units,"Lost reserved input.");
+            targets[target]=stock with { Reserved=stock.Reserved-w.Units,Units=stock.Units-(success?w.Units:0) };
+        }
+        if (delivered) carrying.Remove(who);
+        batches[w.OrderId]=b with { Condition=proof.Condition,Completed=b.Completed+(success && !delivered?1:0),
+            Last=new(who,tick,kind,m.Place,step),Proof=proof,Fact=fact??b.Fact };
+        return kind;
+    }
+
+    private WorkImage? CaptureWork()
+    {
+        if (procedures.Count==0 && reports.Count==0) return null;
+        var image=new WorkImage(procedures.Values.OrderBy(x=>x.Id,StringComparer.Ordinal).ThenBy(x=>x.Version).ToArray(),
+            reports.Values.OrderBy(x=>x.ActorId,StringComparer.Ordinal).ThenBy(x=>x.SiteId,StringComparer.Ordinal).ToArray(),
+            batches.Values.OrderBy(x=>x.Order.OrderId,StringComparer.Ordinal).ToArray(),"");
+        return image with { Digest=WorkDigest(image) };
+    }
+
+    private string WorkDigest(WorkImage image)
+    {
+        var receipts=minds.Values.Where(m=>m.LastReceipt?.Work!=null)
+            .OrderBy(m=>m.Profile.ActorId,StringComparer.Ordinal).Select(m=>new { m.LastReceipt,m.LastResult });
+        return Hash(new { world,image,receipts });
+    }
+
+    private void RestoreWork(WorkImage? saved)
+    {
+        if (saved!=null)
+        {
+            var image=saved with { Digest="" };
+            Require(saved.Digest==WorkDigest(image) && image.Reports.Length<=8192 &&
+                image.Batches.Length<=4096,"Invalid order checkpoint.");
+            foreach (var p in image.Procedures) Require(DefineProcedure(p),"Duplicate procedure.");
+            foreach (var f in image.Reports)
+            {
+                CheckReport(f);
+                Require(reports.TryAdd((f.ActorId,f.SiteId),f),"Duplicate report.");
+            }
+            foreach (var b in image.Batches)
+            {
+                var o=b.Order;
+                CheckOrder(o);
+                Require(subjects.Add(o.SubjectId) && batches.TryAdd(o.OrderId,b) && b.Completed>=0 &&
+                    minds.ContainsKey(b.Holder) && (b.Transfer==null ? b.Holder==o.ActorId && b.Assignment==0 :
+                    b.Transfer.OrderId==o.OrderId && b.Transfer.Recipient==b.Holder && b.Assignment>0 &&
+                    b.Transfer.Revision==b.Assignment && b.Transfer.Authority==o.Authority),"Invalid saved custody.");
+                Require(b.Last==null ? b.Condition==o.Condition && b.Proof==null && b.Completed==0 :
+                    b.Last.Tick<=tick && b.Last.Step?.Work?.OrderId==o.OrderId && b.Proof?.SubjectId==o.SubjectId &&
+                    b.Proof.Condition==b.Condition && b.Proof.Quantity==o.Quantity &&
+                    b.Last.SiteId==b.Proof.SiteId && (b.Last.Kind!="delivered" ||
+                        b.Condition==o.Final && b.Last.SiteId==o.Destination && b.Proof.Failure==null),
+                    "Invalid saved order receipt.");
+                if (b.Returned is {} back)
+                    Require(b.Last?.Kind!="delivered" && back.ActorId==b.Holder && back.OrderId==o.OrderId &&
+                        back.Assignment==b.Assignment && back.Authority==o.Authority && back.Condition==b.Condition &&
+                        back.Quantity==o.Quantity && back.SubjectId==o.SubjectId && sites.ContainsKey(back.SiteId),"Bad return.");
+                else if (b.Last?.Kind!="delivered")
+                    Require(HostExecutes(minds[b.Holder]) && minds[b.Holder].RetiredAt==null &&
+                        carrying.TryAdd(b.Holder,o.OrderId),"Conflicting custody.");
+            }
+        }
+        foreach (var m in minds.Values)
+        {
+            if (m.LastReceipt?.Work is {} proof)
+            {
+                var state=batches[proof.OrderId];
+                var last=m.LastResult!;
+                var work=last.Step!.Work!;
+                Require(proof.SiteId==last.SiteId && (!m.LastReceipt.Success || proof.Condition==work.Output) &&
+                    proof.Source==work.Source && proof.Quantity==work.Quantity &&
+                    (state.Last?.Step?.Token!=last.Step.Token || state.Proof==proof && state.Last==last),
+                    "Work proof differs from recorded result.");
+            }
+            if (m.Step is not {} step) continue;
+            if (step.ActionId==null) Require(step.Cargo==Cargo(m.Profile.ActorId),"Mismatched cargo.");
+            if (step.Work is not {} pendingWork) continue;
+            CheckWork(m,step,batches[pendingWork.OrderId]);
+            ReserveWork(pendingWork);
+        }
+    }
+}

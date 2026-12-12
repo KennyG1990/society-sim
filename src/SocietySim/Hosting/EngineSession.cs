@@ -75,7 +75,8 @@ public sealed partial class EngineSession : IDisposable
                 if (image.Workday!=null && image.Behavior?.Autonomy!=null)
                 {
                     var roster=ScheduledActors(image.Workday.Setup).ToHashSet(StringComparer.Ordinal);
-                    if (image.Behavior.Autonomy.Minds.Any(m=>m.Goals!=null && roster.Contains(m.Profile.ActorId)))
+                    if (image.Behavior.Autonomy.Minds.Any(m=>m.Goals!=null && roster.Contains(m.Profile.ActorId)) ||
+                        image.Behavior.Autonomy.Work?.Batches.Any(b=>b.Returned==null && b.Last?.Kind!="delivered" && roster.Contains(b.Holder))==true)
                         throw new InvalidDataException("Duplicate workday and commitment schedule.");
                 }
                 if (image.World != world) throw new InvalidDataException("Checkpoint belongs to a different world or save branch.");

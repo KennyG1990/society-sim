@@ -6,7 +6,8 @@ internal sealed partial class Behavior
     private AutonomyImage? CaptureAutonomy() => habitat == null ? null :
         new(habitat, minds.Values.OrderBy(m => m.Profile.ActorId, StringComparer.Ordinal).ToArray(),
             passages.Values.OrderBy(p => p.From, StringComparer.Ordinal).ThenBy(p => p.To, StringComparer.Ordinal).ToArray(),
-            lastRequest, lastBatch,changes.Count==0?null:changes.ToArray());
+            lastRequest, lastBatch,changes.Count==0?null:changes.ToArray(),
+            journeys.Count==0?null:journeys.Values.OrderBy(b=>b.Policy.ActorId,StringComparer.Ordinal).ToArray(),CaptureWork());
 
     private void RestoreAutonomy(AutonomyImage image)
     {
@@ -43,7 +44,8 @@ internal sealed partial class Behavior
                 Require((step.MapRevision??0)>=0 && (step.MapRevision??0)<=changes.Count,"Invalid map revision.");
                 Require(step.Token is { Length: 64 } && step.Token.All(Uri.IsHexDigit) && step.DueTick == mind.Due &&
                     mind.Turns > 0, "Invalid saved step.");
-                if (step.ActionId == null)
+                if (step.Work!=null) Require(step.ActionId==null && HostExecutes(mind),"Invalid work owner.");
+                else if (step.ActionId == null)
                     Require(step.Purpose is "seek" or "return" or "explore" &&
                         sites[mind.Place].Neighbors.Contains(step.Destination) && TripToken(mind, step) == step.Token,
                         "Invalid saved trip.");
@@ -64,6 +66,13 @@ internal sealed partial class Behavior
             if (mind.RetiredAt!=null) minds.Add(id,mind);
             else Schedule(mind);
         }
+        LoadRoutes(image.Journeys);
+        RestoreWork(image.Work);
+        foreach (var m in minds.Values)
+            if (m.Step is {} s)
+                Require(s.ActionId==null && s.Work==null && Journey(m.Profile.ActorId) is {} book ?
+                    s.TravelTicks is >0 and <=10000 && s.DueTick>=s.TravelTicks && s.JourneyProof==book.Proof :
+                    s.TravelTicks==null && s.JourneyProof==null,"Invalid trip estimate.");
         Require(reservations == pending, "Missing autonomous reservation.");
         foreach (var mind in minds.Values)
         foreach (var skill in mind.Techniques)
@@ -97,7 +106,11 @@ internal sealed partial class Behavior
             last.Step.DueTick > 0 && last.Step.DueTick <= last.Tick && last.Tick <= tick,
             "Invalid saved host receipt.");
         var step = last!.Step!;
-        bool matches = step.ActionId == null
+        CheckElapsed(step,receipt,last.Tick);
+        bool matches = step.Work is {} work
+            ? last.Kind==(receipt.Success ? work.Operation==null?"delivered":"processed" : "refused") &&
+                receipt.Work!.SubjectId==work.SubjectId && receipt.Work.OrderId==work.OrderId
+            : step.ActionId == null
             ? last.Kind == (receipt.Success ? "arrived" : "blocked")
             : receipt.Success
                 ? last.Kind == "completed" || (step.Setting != null && last.Kind is "tooLow" or "tooHigh")

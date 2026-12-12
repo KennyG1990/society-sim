@@ -97,7 +97,7 @@ internal sealed partial class Behavior
         var seen=m.Sightings.Where(s=>tick-s.Tick<World.Retention).ToDictionary(s=>s.SiteId);
         long? visit=seen.GetValueOrDefault(q.SiteId)?.Tick;
         if (seen.Values.Any(s=>s.Removed?.Contains(q.SiteId)==true)) return new("removed",null,visit);
-        var route=Routes(m.Place,seen).FirstOrDefault(r=>r.Place==q.SiteId);
+        var route=Routes(m.Place,seen,q.ActorId).FirstOrDefault(r=>r.Place==q.SiteId);
         if (route!=null) return new("reachable",route.Distance,visit);
         return visit!=null || seen.Values.Any(s=>s.Closed?.Contains(q.SiteId)==true || s.Exits.Contains(q.SiteId))
             ? new("unreachable",null,visit) : new("unknown");
@@ -116,9 +116,9 @@ internal sealed partial class Behavior
 
     private static int Travel(Sighting s,string to) => s.Costs?.FirstOrDefault(c=>c.To==to)?.Ticks??1;
 
-    private static List<Route> WeightedRoutes(string origin,Dictionary<string,Sighting> known)
+    private List<Route> WeightedRoutes(string origin,Dictionary<string,Sighting> known,RouteBook? book)
     {
-        var order=new PriorityQueue<Route,(int,int)>();
+        var order=new PriorityQueue<Route,(long,int)>();
         var result=new List<Route>();
         var visited=new HashSet<string>();
         var removed=known.Values.SelectMany(s=>s.Removed??[]).ToHashSet(StringComparer.Ordinal);
@@ -132,8 +132,9 @@ internal sealed partial class Behavior
             foreach (string next in map.Exits)
             {
                 if (visited.Contains(next) || removed.Contains(next)) continue;
-                int distance=here.Distance+Travel(map,next);
-                order.Enqueue(new(next,here.Distance==0?next:here.First,distance),(distance,++sequence));
+                int cost=Travel(map,next);
+                long rank=here.Preference+Rank(book,here.Place,next,cost);
+                order.Enqueue(new(next,here.Distance==0?next:here.First,here.Distance+cost,rank),(rank,++sequence));
             }
         }
         return result;

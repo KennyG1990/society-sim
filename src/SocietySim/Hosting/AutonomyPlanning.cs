@@ -2,7 +2,7 @@ namespace SocietySim.Hosting;
 
 internal sealed partial class Behavior
 {
-    private sealed record Route(string Place, string First, int Distance);
+    private sealed record Route(string Place, string First, int Distance, long Preference=0);
     private sealed record Option(Route Route, SeenTarget Target, ActionRule Rule);
     private sealed record Plan(Option First, long Value, string? FollowUp = null);
 
@@ -27,9 +27,10 @@ internal sealed partial class Behavior
     }
 
     // A remembered exit is enough to explore. Stock and further exits stay hidden until a visit.
-    private static List<Route> Routes(string origin, Dictionary<string, Sighting> known)
+    private List<Route> Routes(string origin, Dictionary<string, Sighting> known,string actor)
     {
-        if (known.Values.Any(s=>s.Costs!=null || s.Removed!=null)) return WeightedRoutes(origin,known);
+        var book=Journey(actor);
+        if (book!=null || known.Values.Any(s=>s.Costs!=null || s.Removed!=null)) return WeightedRoutes(origin,known,book);
         var visited = new HashSet<string>(StringComparer.Ordinal) { origin };
         var paths = new List<Route> { new(origin, origin, 0) };
         for (int i = 0; i < paths.Count; i++)
@@ -127,7 +128,7 @@ internal sealed partial class Behavior
             {
                 if (!second.Rule.Effects.Any(b => b.Delta < 0 &&
                     first.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))) continue;
-                onward ??= Routes(first.Route.Place, known).ToDictionary(p => p.Place, p => p.Distance);
+                onward ??= Routes(first.Route.Place, known,mind.Profile.ActorId).ToDictionary(p => p.Place, p => p.Distance);
                 if (!onward.TryGetValue(second.Route.Place, out int distance)) continue;
                 long due = tick + first.Route.Distance + first.Rule.Duration + distance + second.Rule.Duration;
                 // A viable direct action doesn't need this extra preparation.
@@ -144,7 +145,7 @@ internal sealed partial class Behavior
     private Mind Think(Mind previous, string? context, ActorIdentities directory, PersonalMemory? memory)
     {
         string id = previous.Profile.ActorId;
-        if (previous.Goals!=null && previous.BusyAt==tick)
+        if ((previous.Goals!=null || carrying.ContainsKey(id)) && previous.BusyAt==tick)
             return previous with { Due=tick+1,Priority=Urgency(previous.Profile,tick+1),Choice=new(tick,"otherWork") };
         var actor = actors[id];
         var identity = directory.Resolve(new(ActorId: id))!;
@@ -170,18 +171,36 @@ internal sealed partial class Behavior
             var here = known[mind.Place];
             known[mind.Place] = here with { Exits = here.Exits.Where(x => x != blocked.Destination).ToArray() };
         }
-        var routes = Routes(mind.Place, known);
+        var routes = Routes(mind.Place, known,id);
         bool wants = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold);
         Plan? plan = wants ? Search(mind, actor, Options(mind, identity, known, routes), known) : null;
         if (wants && Planner != null) plan=Extend(ref mind,actor,identity,known,routes,plan);
         if (mind.Goals!=null)
         {
             var options=Options(mind,identity,known,routes,true);
-            plan=Arbitrate(ref mind,actor,options,plan);
+            plan=Arbitrate(ref mind,actor,options,plan,known);
         }
-        if (Coordinator != null && Coordinator.TryOrganize(mind, plan == null))
+        Route? carryingRoute=null;
+        bool assigned=carrying.TryGetValue(id,out var key);
+        if (assigned)
+        {
+            var b=batches[key!];
+            var choice=FindWork(mind,b,identity,known,routes,out string blocker);
+            long value=b.Order.Importance*100L;
+            if (choice!=null && value>(plan?.Value??0))
+            {
+                mind=mind with { Choice=new(tick,"order",key,b.Order.Deadline,value) };
+                if (choice.Path.Distance==0) return BeginWork(mind,b,choice,identity);
+                carryingRoute=choice.Path;
+                plan=null;
+            }
+            else if (plan==null)
+                return mind with { Due=tick+1,Priority=Urgency(mind.Profile,tick+1),
+                    Choice=new(tick,blocker,key,b.Order.Deadline) };
+        }
+        if (!assigned && Coordinator != null && Coordinator.TryOrganize(mind, plan == null))
             return mind with { Due = tick + 1, Priority = Urgency(mind.Profile, tick + 1) };
-        Route? route = plan?.First.Route;
+        Route? route = carryingRoute??plan?.First.Route;
         if (route == null && wants)
             route = routes.FirstOrDefault(r => !known.ContainsKey(r.Place) && society?.Avoid(id, r.Place, tick) != true)
                 ?? routes.FirstOrDefault(r => !known.ContainsKey(r.Place));
@@ -189,9 +208,11 @@ internal sealed partial class Behavior
             route = routes.FirstOrDefault(r => r.Place == mind.Profile.Home);
         if (route is { Distance: > 0 } && tick <= MaxTick-Travel(known[mind.Place],route.First))
         {
-            string purpose = plan != null ? "seek" : route.Place == mind.Profile.Home ? "return" : "explore";
+            string purpose = plan != null || carryingRoute!=null ? "seek" : route.Place == mind.Profile.Home ? "return" : "explore";
             var walk = new PendingStep("", purpose, route.First, tick + Travel(known[mind.Place],route.First), plan?.First.Target.TargetId,
-                NextAction: plan?.First.Rule.ActionId, ContextId: context) { MapRevision=changes.Count==0?null:changes.Count };
+                NextAction: plan?.First.Rule.ActionId, ContextId: context) { MapRevision=changes.Count==0?null:changes.Count,
+                    TravelTicks=Journey(id)==null?null:Travel(known[mind.Place],route.First),
+                    JourneyProof=Journey(id)?.Proof, Cargo=Cargo(id) };
             walk = walk with { Token = TripToken(mind, walk) };
             return mind with { Step = walk, Due = walk.DueTick, Priority = 0 };
         }

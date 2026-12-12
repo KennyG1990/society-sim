@@ -218,6 +218,15 @@ internal sealed partial class Behavior
     {
         if (mind.LastReceipt == result) return mind.LastResult!;
         Require(mind.Waiting && mind.Step?.Token == result.Token, "Unknown, premature or stale host receipt.");
+        CheckElapsed(mind.Step!,result,tick);
         return Finish(mind, result.Success, directory, memory, result);
+    }
+
+    private static void CheckElapsed(PendingStep step,HostResult receipt,long at)
+    {
+        Require((step.Work==null)==(receipt.Work==null),"Work receipt type mismatch.");
+        if (receipt.Elapsed is int elapsed)
+            Require(step.TravelTicks is int duration && elapsed is >0 and <=10000 &&
+                elapsed<=at-step.DueTick+duration,"Expected confirmed elapsed travel ticks.");
     }
 }

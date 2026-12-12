@@ -166,7 +166,8 @@ internal sealed partial class Behavior
         {
             if (depth>=goal.Depth || expanded>=goal.Budget) return;
             if (!distances.TryGetValue(place,out var paths))
-                distances[place]=paths=Routes(place,known).ToDictionary(x=>x.Place,x=>x.Distance);
+                distances[place]=paths=(Journey(identity.ActorId)==null ? Routes(place,known,identity.ActorId) :
+                    WeightedRoutes(place,known,null)).ToDictionary(x=>x.Place,x=>x.Distance);
             foreach (var o in options)
             {
                 if (expanded>=goal.Budget) break;
@@ -197,6 +198,8 @@ internal sealed partial class Behavior
                     score+=rule.Weight*(before*before-after*after)*(rule.NeedId==goal.NeedId?goal.Importance:1);
                 }
                 var head=first ?? o;
+                if (first==null && o.Route.Distance!=distance)
+                    head=o with { Route=WeightedRoutes(place,known,null).First(r=>r.Place==o.Route.Place) };
                 var second=depth==1 ? o.Rule.ActionId : follow;
                 // Learn from failures, but do not credit a familiar first step with
                 // more than the full utility of all its unexecuted successors.

@@ -57,9 +57,9 @@ internal sealed partial class Behavior
                     targets.ContainsKey(avoid.TargetId) && avoid.Until > 0 && avoid.Until <= tick + MaxCost, "Invalid setback.");
             ValidateDecision(actor, ids);
         }
+        if (image.Autonomy != null) RestoreAutonomy(image.Autonomy);
         foreach (var stock in image.Targets)
             Require(targets[stock.Last.TargetId].Reserved == stock.Reserved, "Reservation mismatch.");
-        if (image.Autonomy != null) RestoreAutonomy(image.Autonomy);
     }
 
     private void ValidateDecision(Participant actor, HashSet<string> ids)

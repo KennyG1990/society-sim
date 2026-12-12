@@ -22,7 +22,7 @@ internal sealed partial class Behavior
 {
     internal void CheckLabor(string who)
     {
-        if (!minds.TryGetValue(who,out var m) || m.Goals==null) return;
+        if (!minds.TryGetValue(who,out var m) || m.Goals==null && !carrying.ContainsKey(who)) return;
         Require(m.Step==null && m.BusyAt!=tick && m.RetiredAt==null,"Conflicting timeline work.");
     }
 
@@ -106,26 +106,36 @@ internal sealed partial class Behavior
             ? g with { Fulfilled=Window(g.Rule,started) } : g).ToArray() };
     }
 
-    private Plan? Arbitrate(ref Mind m,Participant actor,IEnumerable<Option> options,Plan? ordinary)
+    private Plan? Arbitrate(ref Mind m,Participant actor,IEnumerable<Option> options,Plan? ordinary,
+        Dictionary<string,Sighting> known)
     {
         var goals=m.Goals!;
+        List<Route>? fastest=null;
         Plan? best=ordinary;
         ChoiceReason report=new(tick,ordinary==null?"noFeasibleGoal":"need",Value:ordinary?.Value);
         foreach (var option in options)
         {
             var rule=option.Rule;
-            long arrival=tick+option.Route.Distance, finish=arrival+rule.Duration;
-            if (finish>MaxTick || rule.Effects.Any(e=>e.Delta<0 &&
-                Level(actor.Levels.First(l=>l.NeedId==e.NeedId),finish)+e.Delta<0)) continue;
             foreach (var g in goals)
             {
                 var c=g.Rule;
-                if (!Matches(c,rule.ActionId,option.Target.TargetId) || !Fits(g,tick,finish)) continue;
+                if (!Matches(c,rule.ActionId,option.Target.TargetId)) continue;
+                var route=option.Route;
+                long finish=tick+route.Distance+rule.Duration;
+                if (!Fits(g,tick,finish) && Journey(m.Profile.ActorId)!=null)
+                {
+                    fastest??=WeightedRoutes(m.Place,known,null);
+                    route=fastest.First(r=>r.Place==option.Route.Place);
+                    finish=tick+route.Distance+rule.Duration;
+                }
+                if (finish>MaxTick || !Fits(g,tick,finish) || rule.Effects.Any(e=>e.Delta<0 &&
+                    Level(actor.Levels.First(l=>l.NeedId==e.NeedId),finish)+e.Delta<0)) continue;
+                long arrival=finish-rule.Duration;
                 long end=Window(c,tick)+(c.End-c.Start);
                 long bonus=c.Importance*100L+c.Urgency*100L/(1+end-finish);
-                long value=Expected(m,option,Score(actor,rule,arrival,option.Route.Distance)+bonus-c.EstimatedCost);
+                long value=Expected(m,option,Score(actor,rule,arrival,route.Distance)+bonus-c.EstimatedCost);
                 if (value<=(best?.Value??0)) continue;
-                best=new(option,value);
+                best=new(option with { Route=route },value);
                 report=new(tick,"commitment",c.GoalId,end,value);
             }
         }

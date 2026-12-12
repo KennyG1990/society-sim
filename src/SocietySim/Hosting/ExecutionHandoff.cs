@@ -3,7 +3,11 @@ namespace SocietySim.Hosting;
 // Revision is per actor. SessionId is a transport fence and never part of a durable action.
 public sealed record ExecutorChange(string SessionId, string ActorId, string Executor, long Revision,
     long Batch, long Turns, string? Token = null, bool Unexecuted = false);
-public sealed record ExecutionReply(string SessionId, string ActorId, long Revision, string Token, bool Success);
+public sealed record ExecutionReply(string SessionId, string ActorId, long Revision, string Token, bool Success)
+{
+    public int? Elapsed { get; init; }
+    public WorkProof? Work { get; init; }
+}
 public sealed record ExecutionView(string SessionId, long Tick, long Batch, string? ActorId = null,
     string? Executor = null, long? Revision = null, long? Turns = null, string? Place = null,
     PendingStep? Step = null, bool? Waiting = null, HostResult? LastReceipt = null);
@@ -45,6 +49,7 @@ internal sealed partial class Behavior
         if (owner == next) return false;
         Require(request.Executor is "host" or "sim" && request.Executor != owner.Executor &&
             request.Revision - 1 == owner.Revision, "Expected the next execution owner and revision.");
+        Require(!carrying.ContainsKey(request.ActorId),"Resolve or transfer custody first.");
         Require(request.Batch == (lastRequest?.Batch ?? 0) && request.Turns == mind.Turns &&
             request.Token == mind.Step?.Token, "Stale handoff. Read executionStatus again.");
 
@@ -64,7 +69,7 @@ internal sealed partial class Behavior
         CheckSession(session, reply.SessionId);
         var mind = minds[reply.ActorId];
         Require(HostExecutes(mind) && reply.Revision == mind.Owner!.Revision, "Stale host ownership.");
-        return ApplyReceipt(new(reply.ActorId, reply.Token, reply.Success), mind, directory, memory);
+        return ApplyReceipt(new(reply.ActorId, reply.Token, reply.Success) { Elapsed=reply.Elapsed, Work=reply.Work }, mind, directory, memory);
     }
 
     private void ValidateOwner(Mind mind, long batch)

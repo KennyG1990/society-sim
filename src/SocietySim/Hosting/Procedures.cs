@@ -1,0 +1,205 @@
+namespace SocietySim.Hosting;
+
+// A procedure transforms one identifiable batch. Its vocabulary belongs to the adapter.
+public sealed record Operation(string Id,string Input,string Output,int Duration,string? Tool=null,
+    string? Resource=null,int Units=0,string? Capability=null,string? Knowledge=null,long Start=0,long? End=null);
+public sealed record Procedure(string Id,int Version,Operation[] Operations);
+public sealed record WorkOrder(string OrderId,string ActorId,string SubjectId,int Quantity,string Condition,
+    string ProcedureId,int Version,string Final,string Destination,string Authority,long Deadline,int Importance=50,
+    string? Source=null);
+public sealed record WorkReturn(string OrderId,string ActorId,string Authority,long Assignment,string SiteId,
+    string SubjectId,int Quantity,string Condition);
+public sealed record FacilityReport(string ActorId,string SiteId,string Source,long Revision,long Tick,
+    bool Access,bool Accepting,string[] Tools,string[]? Resources=null);
+public sealed record WorkTransfer(string OrderId,string ActorId,string Recipient,string Authority,long Revision);
+public sealed record OrderQuery(string OrderId);
+public sealed record WorkIntent(string OrderId,string SubjectId,int Quantity,string Input,string Output,
+    int Units,string Source,long Survey,long Assignment,long Identity,long Started,string ProcedureId,int Version,
+    string? Operation=null,string? Tool=null,string? Target=null);
+public sealed record WorkProof(string OrderId,string SubjectId,int Quantity,string Condition,string SiteId,
+    string Source,string? Failure=null,string? Witness=null);
+public sealed record WorkFact(string Witness,string ActorId,string OrderId,string SubjectId,int Quantity,
+    string SiteId,long Tick,string Condition,string Result,string Source);
+public sealed record FactQuery(string OrderId,string Witness);
+public sealed record OrderView(WorkOrder Order,string Holder,string SiteId,string Condition,int Completed,
+    long Assignment,string Status,string? Blocker,string? Recovery,WorkIntent? Pending,LifeEvent? Last);
+
+internal sealed record BatchState(WorkOrder Order,string Holder,string Condition,int Completed=0,long Assignment=0,
+    WorkTransfer? Transfer=null,LifeEvent? Last=null,WorkProof? Proof=null,WorkFact? Fact=null,WorkReturn? Returned=null);
+internal sealed record WorkImage(Procedure[] Procedures,FacilityReport[] Reports,BatchState[] Batches,string Digest);
+
+public sealed partial class EngineSession
+{
+    public bool DefineProcedure(Procedure input) => Decisions.DefineProcedure(input);
+    public bool ReportFacility(FacilityReport input) => Decisions.ReportFacility(input);
+    public bool ReturnOrder(WorkReturn receipt) => Decisions.ReturnOrder(receipt);
+    public bool OpenOrder(WorkOrder input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        if (ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(input.ActorId))
+            throw new ArgumentException("The workday owns this actor.");
+        return Decisions.OpenOrder(input);
+    }
+    public bool TransferOrder(WorkTransfer input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        if (ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(input.Recipient))
+            throw new ArgumentException("The workday owns this actor.");
+        return Decisions.TransferOrder(input);
+    }
+    public OrderView OrderStatus(OrderQuery query) => Decisions.OrderStatus(query,identities!);
+    public WorkFact? OrderFact(FactQuery query) => Decisions.OrderFact(query);
+}
+
+internal sealed partial class Behavior
+{
+    private readonly Dictionary<(string,int),Procedure> procedures=[];
+    private readonly Dictionary<(string,string),FacilityReport> reports=[];
+    private readonly Dictionary<string,BatchState> batches=new(StringComparer.Ordinal);
+    private readonly Dictionary<string,string> carrying=new(StringComparer.Ordinal);
+    private readonly HashSet<string> subjects=new(StringComparer.Ordinal);
+
+    internal bool DefineProcedure(Procedure input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        _=World;
+        ModuleCatalog.CheckId(input.Id,"procedure");
+        Require(input.Version>0 && input.Operations is { Length: >0 and <=32 },"Invalid procedure size or version.");
+        var seen=new HashSet<string>(StringComparer.Ordinal);
+        foreach (var op in input.Operations)
+        {
+            ArgumentNullException.ThrowIfNull(op);
+            foreach (var id in new[]{op.Id,op.Input,op.Output}) ModuleCatalog.CheckId(id,"operation");
+            foreach (var id in new[]{op.Tool,op.Capability,op.Knowledge}) if (id!=null) ModuleCatalog.CheckId(id,"requirement");
+            Require(seen.Add(op.Id) && op.Input!=op.Output && op.Duration is >0 and <=10000 &&
+                op.Start>=0 && op.Start<=MaxTick-op.Duration && (op.End??MaxTick)<=MaxTick &&
+                op.Start+op.Duration<=(op.End??MaxTick) &&
+                (op.Resource==null ? op.Units==0 : resources.ContainsKey(op.Resource) && op.Units is >0 and <=10000),
+                "Invalid transition, input or time window.");
+        }
+        var key=(input.Id,input.Version);
+        if (procedures.TryGetValue(key,out var prior))
+        {
+            Require(Hash(prior)==Hash(input),"Conflicting procedure version.");
+            return false;
+        }
+        Require(procedures.Count<256,"Procedure limit.");
+        procedures.Add(key,input with { Operations=[..input.Operations] });
+        return true;
+    }
+
+    private void CheckReport(FacilityReport r)
+    {
+        ModuleCatalog.CheckId(r.Source,"source");
+        Require(minds.ContainsKey(r.ActorId) && sites.ContainsKey(r.SiteId) && r.Tick>=0 && r.Tick<=tick &&
+            r.Revision>0 && r.Tools is { Length:<=32 } && r.Tools.All(ModuleCatalog.ValidId) &&
+            r.Tools.Distinct(StringComparer.Ordinal).Count()==r.Tools.Length &&
+            (r.Resources==null || r.Resources.Length<=32 && r.Resources.All(resources.ContainsKey) &&
+                r.Resources.Distinct(StringComparer.Ordinal).Count()==r.Resources.Length),"Invalid facility report.");
+    }
+
+    internal bool ReportFacility(FacilityReport input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        CheckReport(input);
+        var key=(input.ActorId,input.SiteId);
+        var last=reports.GetValueOrDefault(key);
+        if (last!=null && Hash(last)==Hash(input)) return false;
+        Require(input.Tick==tick && input.Revision-1==(last?.Revision??0) &&
+            (last!=null || reports.Count<8192) && !minds[input.ActorId].RetiredAt.HasValue,
+            "Expected current observation and next revision.");
+        if (carrying.TryGetValue(input.ActorId,out var id))
+        {
+            var o=batches[id].Order;
+            Require(input.Source==(o.Source??o.Authority),"Unexpected observation source.");
+        }
+        reports[key]=input with { Tools=[..input.Tools],Resources=input.Resources?.ToArray() };
+        WakeHolder(input.ActorId);
+        return true;
+    }
+
+    private void WakeHolder(string actor)
+    {
+        if (!carrying.ContainsKey(actor)) return;
+        var m=minds[actor];
+        if (m.Step!=null || m.Due<=tick) return;
+        Require(queue.Remove(Key(m)),"Missing scheduler entry.");
+        minds[actor]=m with { Due=tick,Priority=Urgency(m.Profile,tick) };
+        queue.Add(Key(minds[actor]));
+    }
+
+    private void CheckOrder(WorkOrder o)
+    {
+        if (o.Source!=null) ModuleCatalog.CheckId(o.Source,"source");
+        foreach (var id in new[]{o.OrderId,o.SubjectId,o.Condition,o.Final,o.Authority})
+            ModuleCatalog.CheckId(id,"order");
+        Require(o.Quantity is >0 and <=10000 && o.Importance is >=1 and <=100 && o.Deadline is >0 and <=MaxTick &&
+            sites.ContainsKey(o.Destination) && minds.ContainsKey(o.ActorId) &&
+            procedures.ContainsKey((o.ProcedureId,o.Version)),"Unknown order participants or invalid limits.");
+    }
+
+    private Mind FreeHolder(string actor)
+    {
+        var m=minds[actor];
+        Require(m.RetiredAt==null && m.Step==null && HostExecutes(m) && m.BusyAt!=tick &&
+            !carrying.ContainsKey(actor),"Needs an idle host actor with no existing custody.");
+        return m;
+    }
+
+    internal bool OpenOrder(WorkOrder o)
+    {
+        ArgumentNullException.ThrowIfNull(o);
+        CheckOrder(o);
+        if (batches.TryGetValue(o.OrderId,out var prior))
+        {
+            Require(o==prior.Order,"Conflicting order.");
+            return false;
+        }
+        FreeHolder(o.ActorId);
+        Require(batches.Count<4096 && o.Deadline>tick && !retiredSites.Contains(o.Destination) &&
+            subjects.Add(o.SubjectId),"Duplicate subject, expired order, retired destination or order limit.");
+        batches.Add(o.OrderId,new(o,o.ActorId,o.Condition));
+        carrying.Add(o.ActorId,o.OrderId);
+        WakeHolder(o.ActorId);
+        return true;
+    }
+
+    internal bool TransferOrder(WorkTransfer t)
+    {
+        ArgumentNullException.ThrowIfNull(t);
+        var state=batches[t.OrderId];
+        if (state.Transfer==t) return false;
+        var from=minds[t.ActorId];
+        var to=FreeHolder(t.Recipient);
+        Require(state.Holder==t.ActorId && carrying.GetValueOrDefault(t.ActorId)==t.OrderId &&
+            from.Step==null && from.BusyAt!=tick && from.Place==to.Place && state.Order.Authority==t.Authority &&
+            t.Revision>0 && t.Revision-1==state.Assignment,"Stale, busy or unauthorized handover.");
+        carrying.Remove(t.ActorId);
+        carrying.Add(t.Recipient,t.OrderId);
+        batches[t.OrderId]=state with { Holder=t.Recipient,Assignment=t.Revision,Transfer=t };
+        WakeHolder(t.Recipient);
+        return true;
+    }
+
+    internal WorkFact? OrderFact(FactQuery query)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        var fact=batches[query.OrderId].Fact;
+        return fact?.Witness==query.Witness ? fact : null;
+    }
+
+    internal bool ReturnOrder(WorkReturn receipt)
+    {
+        ArgumentNullException.ThrowIfNull(receipt);
+        var b=batches[receipt.OrderId];
+        if (b.Returned==receipt) return false;
+        var m=minds[b.Holder];
+        Require(carrying.GetValueOrDefault(b.Holder)==receipt.OrderId && m.Step==null &&
+            receipt.ActorId==b.Holder && receipt.SiteId==m.Place && receipt.Assignment==b.Assignment &&
+            receipt.Authority==b.Order.Authority && receipt.SubjectId==b.Order.SubjectId &&
+            receipt.Quantity==b.Order.Quantity && receipt.Condition==b.Condition,"Unconfirmed return.");
+        carrying.Remove(b.Holder);
+        batches[receipt.OrderId]=b with { Returned=receipt };
+        return true;
+    }
+}

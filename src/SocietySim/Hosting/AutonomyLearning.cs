@@ -95,12 +95,15 @@ internal sealed partial class Behavior
         var step = mind.Step!;
         string id = mind.Profile.ActorId;
         string kind;
-        if (step.ActionId == null)
+        if (step.Work!=null)
+            kind=SettleWork(mind,step,receipt??throw new ArgumentException("Host evidence required."),directory);
+        else if (step.ActionId == null)
         {
             bool open = Open(mind.Place, step.Destination) &&
                 brokenAt.GetValueOrDefault((mind.Place,step.Destination))<=(step.MapRevision??0);
             if (receipt != null && success) Require(open, "Passage closed. Refuse the crossing.");
             success &= open;
+            LearnTrip(mind,step,success,receipt);
             if (success) mind = mind with { Place = step.Destination };
             kind = success ? "arrived" : "blocked";
         }

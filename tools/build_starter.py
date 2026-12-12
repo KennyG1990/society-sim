@@ -32,7 +32,8 @@ def build(dotnet, target):
                     bundle.write(ROOT / "examples/modules" / name, name)
                 bundle.write(ROOT / "docs/integrator-howto.md", "README.md")
                 bundle.write(ROOT / "docs/module-api.md", "module-api.md")
-                for topic in ("social", "commerce", "deliberation", "institutions", "cooperation", "commitments", "progress", "habitat"):
+                for topic in ("social", "commerce", "deliberation", "institutions", "cooperation", "commitments",
+                              "progress", "habitat", "route-learning", "procedures"):
                     bundle.write(ROOT / "docs" / f"{topic}.md", f"{topic}.md")
                 bundle.write(ROOT / "docs/character-context.md", "character-context.md")
                 bundle.write(ROOT / "docs/preferences.md", "preferences.md")
