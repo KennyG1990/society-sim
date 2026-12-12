@@ -11,9 +11,11 @@ internal sealed class PersonalMemory
     private readonly Dictionary<string, Observation> events = new(StringComparer.Ordinal);
     private readonly List<Observation> ordered = [];
     internal int ActorCount => actors.Count;
+    internal bool Registered(string actor) => actors.ContainsKey(actor);
     internal int ObservationCount => events.Count;
     internal bool HasObservation(string id) => events.ContainsKey(id);
     internal bool HasLesson(string id) => knowledge.HasRecord(id);
+    internal bool HasTurnCard(string id) => knowledge.HasTurnCard(id);
 
     public bool Register(string actor)
     {
@@ -76,7 +78,7 @@ internal sealed class PersonalMemory
     internal Social? Social { get; set; }
     public bool Learn(KnowledgeCard card) => knowledge.Add(card, actors.ContainsKey);
     public bool Teach(Teaching lesson) => knowledge.Teach(lesson, actors.ContainsKey);
-    public ContextRef[] LinksFor(Evidence evidence) => knowledge.LinksFor(evidence);
+    public ContextRef[] LinksFor(Evidence evidence) => evidence.SnapshotRevision==null ? knowledge.LinksFor(evidence) : [];
 
     public IEnumerable<Evidence> Visible(ContextQuery query)
     {

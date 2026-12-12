@@ -9,6 +9,11 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 | deliberation | [Longer plans and measurements](deliberation.md) | setAmbition, measure, studyStatus |
 | institutions | [Collective decisions](institutions.md) | govern, institutionStatus |
 | cooperation | [Autonomous mutual aid](cooperation.md) | setCooperation, cooperationStatus |
+| behavior | [Competing commitments](commitments.md) | setCommitment, autonomyStatus |
+| behavior | [Partial work](progress.md) | interruptActivity, continueActivity |
+| behavior | [Changing environments](habitat.md) | reviseHabitat, knownSite |
+| retrieval | [Spoken preferences](preferences.md) | learn, prepareReply, resolveReply, confirmReply |
+| retrieval | [Temporary context](turn-context.md) | turnContextStatus, replaceTurnContext |
 
 Pick the behavior your game wants. A game that enables memory supplies character IDs and identifies witnesses. A park that only sells tickets can work entirely with account IDs and integer balances. Neither creates a map, a population, food, physics or a clock that advances itself.
 

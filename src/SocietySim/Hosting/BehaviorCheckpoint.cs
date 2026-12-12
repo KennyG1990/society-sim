@@ -76,11 +76,17 @@ internal sealed partial class Behavior
             Require(last.State == "idle" && last.Outcome == null, "Invalid idle decision.");
             return;
         }
-        var rule = actions[intent.ActionId];
+        var original = actions[intent.ActionId];
+        var rule = last.State=="pending" ? Remaining(original,intent.Offset) : original;
         var stock = targets[intent.TargetId];
         Require(intent.Score > 0 && intent.DueTick > last.Tick && intent.DueTick <= MaxTick &&
             intent.Units > 0 && intent.Version > 0 && intent.Version <= rule.Version &&
             intent.IntentId is { Length: 64 } && intent.IntentId.All(Uri.IsHexDigit), "Invalid saved intent.");
+        if (last.State=="interrupted")
+        {
+            Require(last.Outcome==null && intent.Version<=rule.Version,"Invalid interrupted intent.");
+            return;
+        }
         if (last.Outcome is { } receipt)
         {
             Require(receipt.ActorId == last.ActorId && receipt.IntentId == intent.IntentId &&
@@ -91,7 +97,7 @@ internal sealed partial class Behavior
         Require(last.State == "pending" && rule.Version == intent.Version && rule.ResourceId == stock.Last.ResourceId &&
             rule.Units == intent.Units && rule.Duration == intent.DueTick - last.Tick &&
             rule.Effects.All(e => ids.Contains(e.NeedId)) && stock.Units - stock.Reserved >= intent.Units &&
-            Token(actor.InputHash!, intent, rule) == intent.IntentId, "Invalid pending intent.");
+            Token(actor.InputHash!, intent, original) == intent.IntentId, "Invalid pending intent.");
         targets[intent.TargetId] = stock with { Reserved = stock.Reserved + intent.Units };
         activeRules[rule.ActionId] = activeRules.GetValueOrDefault(rule.ActionId) + 1;
         pending++;

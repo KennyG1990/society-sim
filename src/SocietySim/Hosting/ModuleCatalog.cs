@@ -8,10 +8,15 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
 {
     public int? SourcedDialogueVersion { get; init; }
     public int? DomainVersion { get; init; }
+    public int? PreferenceVersion { get; init; }
+    public int? TurnContextVersion { get; init; }
     public int? WorkdayVersion { get; init; }
     public int? AutonomyVersion { get; init; }
     public int? HandoffVersion { get; init; }
     public int? BehaviorVersion { get; init; }
+    public int? CommitmentVersion { get; init; }
+    public int? ProgressVersion { get; init; }
+    public int? HabitatVersion { get; init; }
     public int? IdentityVersion { get; init; }
     public int? SocialVersion { get; init; }
     public int? InstitutionVersion { get; init; }
@@ -39,13 +44,14 @@ public static class ModuleCatalog
         new("social", [], ["socialBeliefs"], ["recordSocial", "socialStatus"], ["identity"]) { SocialVersion = 1 },
         new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
             ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget",
-             "chooseAction", "resolveAction", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage",
-             "advanceAutonomy", "respondAutonomy", "autonomyStatus", "executionStatus", "setExecutor", "respondExecution"],
-            ["identity"]) { BehaviorVersion = 1, AutonomyVersion = 2, HandoffVersion = 1 },
+             "chooseAction", "resolveAction", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",
+             "advanceAutonomy", "respondAutonomy", "autonomyStatus", "executionStatus", "setExecutor", "respondExecution",
+             "interruptActivity","continueActivity","reviseHabitat","knownSite"],
+            ["identity"]) { BehaviorVersion = 1, AutonomyVersion = 2, HandoffVersion = 1, CommitmentVersion = 1, ProgressVersion = 1, HabitatVersion = 1 },
         new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "recall"]),
-        new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply"], ["memory"])
+        new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply","turnContextStatus","replaceTurnContext"], ["memory"])
         {
-            SourcedDialogueVersion = 1, DomainVersion = 1,
+            SourcedDialogueVersion = 1, DomainVersion = 1, PreferenceVersion = 1, TurnContextVersion = 1,
             Domains = ["memory", "persona", "faction", "lore", "world", "location", "relationship", "quest",
                 "conversation", "event", "intelligence", "rules", "inventory", "skill"]
         },

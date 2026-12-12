@@ -6,11 +6,12 @@ internal sealed partial class Behavior
     private AutonomyImage? CaptureAutonomy() => habitat == null ? null :
         new(habitat, minds.Values.OrderBy(m => m.Profile.ActorId, StringComparer.Ordinal).ToArray(),
             passages.Values.OrderBy(p => p.From, StringComparer.Ordinal).ThenBy(p => p.To, StringComparer.Ordinal).ToArray(),
-            lastRequest, lastBatch);
+            lastRequest, lastBatch,changes.Count==0?null:changes.ToArray());
 
     private void RestoreAutonomy(AutonomyImage image)
     {
         Install(image.Setup, true);
+        foreach (var change in image.Changes??[]) Require(Revise(change),"Duplicate habitat edit.");
         Require(image.Minds.Length <= 100000, "Invalid saved population.");
         foreach (var p in image.Passages)
         {
@@ -23,6 +24,9 @@ internal sealed partial class Behavior
         {
             ArgumentNullException.ThrowIfNull(mind);
             Validate(mind.Profile);
+            Require(mind.RetiredAt!=null || !retiredSites.Contains(mind.Place),"Occupant of a retired site.");
+            ValidateGoals(mind);
+            ValidateProgress(mind);
             ValidateOwner(mind, image.LastRequest?.Batch ?? 0);
             string id = mind.Profile.ActorId;
             Require(!minds.ContainsKey(id) && sites.ContainsKey(mind.Place) && mind.Turns >= 0 &&
@@ -36,6 +40,7 @@ internal sealed partial class Behavior
             var action = actors[id].Last;
             if (mind.Step is { } step)
             {
+                Require((step.MapRevision??0)>=0 && (step.MapRevision??0)<=changes.Count,"Invalid map revision.");
                 Require(step.Token is { Length: 64 } && step.Token.All(Uri.IsHexDigit) && step.DueTick == mind.Due &&
                     mind.Turns > 0, "Invalid saved step.");
                 if (step.ActionId == null)
@@ -46,7 +51,7 @@ internal sealed partial class Behavior
                 {
                     Require(action?.State == "pending" && action.Intent is { } intent &&
                         step.Destination == mind.Place && sites[mind.Place].Targets.Contains(step.TargetId) &&
-                        intent.TargetId == step.TargetId && intent.ActionId == step.ActionId &&
+                        intent.TargetId == step.TargetId && intent.ActionId == step.ActionId && step.MapRevision==intent.MapRevision &&
                         intent.IntentId == step.Token && intent.DueTick == mind.Due &&
                         step.Setting == TrialSetting(mind, actions[step.ActionId].ResourceId) &&
                         step.Purpose == (step.Setting == null ? "act" : "test"), "Orphan action.");
@@ -111,6 +116,11 @@ internal sealed partial class Behavior
         {
             ArgumentNullException.ThrowIfNull(sight);
             var site = sites[sight.SiteId];
+            var exits=sight.Exits.Concat(sight.Closed??[]).Concat(sight.Removed??[]).ToArray();
+            Require(exits.All(site.Neighbors.Contains) && exits.Distinct().Count()==exits.Length &&
+                (sight.Removed??[]).All(retiredSites.Contains) &&
+                (sight.Costs??[]).All(c=>sight.Exits.Contains(c.To) && c.Ticks is >1 and <=10000) &&
+                (sight.Costs??[]).Select(c=>c.To).Distinct().Count()==(sight.Costs?.Length??0),"Invalid remembered map.");
             Require(visited.Add(site.SiteId) && sight.Tick >= 0 && sight.Tick <= tick &&
                 sight.Exits.All(site.Neighbors.Contains) && sight.Exits.Distinct().Count() == sight.Exits.Length,
                 "Invalid saved sighting.");

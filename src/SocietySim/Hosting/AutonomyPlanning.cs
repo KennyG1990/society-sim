@@ -14,12 +14,14 @@ internal sealed partial class Behavior
     {
         var site = sites[mind.Place];
         var exits = site.Neighbors.Where(n => Open(site.SiteId, n)).ToArray();
-        var seen = site.Targets.Where(targets.ContainsKey).Select(id =>
+        var seen = site.Targets.Where(id=>targets.ContainsKey(id) && !detached.Contains(id)).Select(id =>
         {
             var supply = targets[id];
             return new SeenTarget(id, supply.Last.ResourceId, supply.Units - supply.Reserved);
         }).ToArray();
         var current = new Sighting(mind.Place, tick, exits, seen);
+        if (changes.Count>0 || passages.Count>0)
+            current=ObserveMap(current,site,mind.Sightings.FirstOrDefault(s=>s.SiteId==mind.Place && tick-s.Tick<World.Retention));
         var retained = mind.Sightings.Where(s => s.SiteId != mind.Place && tick - s.Tick < World.Retention);
         return mind with { Sightings = [.. retained, current] };
     }
@@ -27,6 +29,7 @@ internal sealed partial class Behavior
     // A remembered exit is enough to explore. Stock and further exits stay hidden until a visit.
     private static List<Route> Routes(string origin, Dictionary<string, Sighting> known)
     {
+        if (known.Values.Any(s=>s.Costs!=null || s.Removed!=null)) return WeightedRoutes(origin,known);
         var visited = new HashSet<string>(StringComparer.Ordinal) { origin };
         var paths = new List<Route> { new(origin, origin, 0) };
         for (int i = 0; i < paths.Count; i++)
@@ -39,7 +42,7 @@ internal sealed partial class Behavior
         return paths;
     }
 
-    private IEnumerable<Option> Options(Mind mind, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes)
+    private IEnumerable<Option> Options(Mind mind, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes, bool includeGoals=false)
     {
         var actor = actors[identity.ActorId];
         foreach (var route in routes)
@@ -49,8 +52,15 @@ internal sealed partial class Behavior
             foreach (var target in sight.Targets)
             {
                 if (!byResource.TryGetValue(target.ResourceId, out var rules)) continue;
-                foreach (var rule in rules)
+                foreach (var original in rules)
                 {
+                    var rule=original;
+                    if (mind.Progress is { State:"paused" or "ready" } p && p.ActionId==rule.ActionId && p.TargetId==target.TargetId)
+                    {
+                        if (p.State!="ready" || p.Version!=rule.Version) continue;
+                        rule=Remaining(rule,p.Completed);
+                    }
+                    if (!includeGoals && mind.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target.TargetId))==true) continue;
                     if (target.Available < rule.Units || (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag))) continue;
                     if (actor.Avoid is { } avoid && avoid.Until > tick && avoid.TargetId == target.TargetId &&
                         avoid.ActionId == rule.ActionId && avoid.Version == rule.Version) continue;
@@ -134,6 +144,8 @@ internal sealed partial class Behavior
     private Mind Think(Mind previous, string? context, ActorIdentities directory, PersonalMemory? memory)
     {
         string id = previous.Profile.ActorId;
+        if (previous.Goals!=null && previous.BusyAt==tick)
+            return previous with { Due=tick+1,Priority=Urgency(previous.Profile,tick+1),Choice=new(tick,"otherWork") };
         var actor = actors[id];
         var identity = directory.Resolve(new(ActorId: id))!;
         var mind = Listen(Look(previous), directory, memory) with { Turns = previous.Turns + 1 };
@@ -162,6 +174,11 @@ internal sealed partial class Behavior
         bool wants = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold);
         Plan? plan = wants ? Search(mind, actor, Options(mind, identity, known, routes), known) : null;
         if (wants && Planner != null) plan=Extend(ref mind,actor,identity,known,routes,plan);
+        if (mind.Goals!=null)
+        {
+            var options=Options(mind,identity,known,routes,true);
+            plan=Arbitrate(ref mind,actor,options,plan);
+        }
         if (Coordinator != null && Coordinator.TryOrganize(mind, plan == null))
             return mind with { Due = tick + 1, Priority = Urgency(mind.Profile, tick + 1) };
         Route? route = plan?.First.Route;
@@ -170,11 +187,11 @@ internal sealed partial class Behavior
                 ?? routes.FirstOrDefault(r => !known.ContainsKey(r.Place));
         if (route == null && mind.Place != mind.Profile.Home)
             route = routes.FirstOrDefault(r => r.Place == mind.Profile.Home);
-        if (route is { Distance: > 0 } && tick < MaxTick)
+        if (route is { Distance: > 0 } && tick <= MaxTick-Travel(known[mind.Place],route.First))
         {
             string purpose = plan != null ? "seek" : route.Place == mind.Profile.Home ? "return" : "explore";
-            var walk = new PendingStep("", purpose, route.First, tick + 1, plan?.First.Target.TargetId,
-                NextAction: plan?.First.Rule.ActionId, ContextId: context);
+            var walk = new PendingStep("", purpose, route.First, tick + Travel(known[mind.Place],route.First), plan?.First.Target.TargetId,
+                NextAction: plan?.First.Rule.ActionId, ContextId: context) { MapRevision=changes.Count==0?null:changes.Count };
             walk = walk with { Token = TripToken(mind, walk) };
             return mind with { Step = walk, Due = walk.DueTick, Priority = 0 };
         }
@@ -185,15 +202,33 @@ internal sealed partial class Behavior
             int? setting = TrialSetting(mind, rule.ResourceId);
             long due = tick + rule.Duration;
             string input = Hash(new { world, id, mind.Turns, tick, context, mind.Place, target, setting });
-            var intent = new Intent("", rule.ActionId, rule.Version, target, rule.Units, due, plan.Value);
+            var intent = new Intent("", rule.ActionId, rule.Version, target, rule.Units, due, plan.Value)
+                { MapRevision=changes.Count==0?null:changes.Count };
+            if (rule.Divisible==true)
+                intent=intent with { CanInterrupt=!laws.ContainsKey(rule.ResourceId) &&
+                    !(mind.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target) && Fits(g,tick,due) && !g.Rule.Interruptible)??false) };
+            if (mind.Progress is { State:"ready" } p && p.ActionId==rule.ActionId && p.TargetId==target)
+            {
+                intent=intent with { Offset=p.Completed };
+                mind=mind with { Progress=Transition(id,p,"resuming") };
+            }
             var decision = CommitChoice(actor, (actor.Last?.Turn ?? 0) + 1, tick, input, intent);
             var step = new PendingStep(decision.Intent!.IntentId, setting == null ? "act" : "test", mind.Place,
-                due, target, rule.ActionId, setting, plan.FollowUp);
+                due, target, rule.ActionId, setting, plan.FollowUp) { MapRevision=changes.Count==0?null:changes.Count };
             return mind with { Step = step, Due = due, Priority = 0 };
         }
 
         // Sleep until a need will cross its threshold, with a bounded recheck for environmental changes.
         long delay = wants ? 1 : 16;
+        foreach (var g in mind.Goals??[])
+        {
+            var c=g.Rule;
+            if (!c.Active) continue;
+            long window=Window(c,tick);
+            if (tick<window) delay=Math.Min(delay,window-tick);
+            else if (tick<window+(c.End-c.Start) && g.Fulfilled!=window) delay=1;
+            else if (c.Period>0) delay=Math.Min(delay,window+c.Period-tick);
+        }
         if (!wants)
             foreach (var l in actor.Levels)
             {

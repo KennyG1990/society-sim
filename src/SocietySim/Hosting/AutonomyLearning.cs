@@ -97,7 +97,8 @@ internal sealed partial class Behavior
         string kind;
         if (step.ActionId == null)
         {
-            bool open = Open(mind.Place, step.Destination);
+            bool open = Open(mind.Place, step.Destination) &&
+                brokenAt.GetValueOrDefault((mind.Place,step.Destination))<=(step.MapRevision??0);
             if (receipt != null && success) Require(open, "Passage closed. Refuse the crossing.");
             success &= open;
             if (success) mind = mind with { Place = step.Destination };
@@ -108,12 +109,19 @@ internal sealed partial class Behavior
             var actor = actors[id];
             var intent = actor.Last!.Intent!;
             var rule = actions[intent.ActionId];
+            if (detachedAt.GetValueOrDefault(intent.TargetId)>(step.MapRevision??0))
+            {
+                Require(receipt==null || !success,"Target was detached. Reconcile the physical outcome.");
+                success=false;
+            }
             if (receipt == null && rule.RequiredTag != null &&
                 !directory.Resolve(new(ActorId: id))!.Tags.Contains(rule.RequiredTag)) success = false;
             int result = success && step.Setting is int setting ? Measure(rule.ResourceId, setting) : 0;
             string? miss = result == 0 ? null :
                 $"I tested {rule.ResourceId} at setting {step.Setting}. The result was too {(result < 0 ? "low" : "high")}.";
             Settle(new(id, intent.IntentId, tick, success), directory, memory, miss);
+            if (intent.Offset!=null) mind=mind with { Progress=Transition(id,mind.Progress!,success?"finished":"paused") };
+            if (success && result==0) mind=Credit(mind,intent,actor.Last.Tick);
             mind = Remember(mind, intent, success && result == 0);
             if (success && step.Setting is int trial)
                 mind = RecordTrial(mind, rule.ResourceId, trial, result, directory, memory, step.Token);

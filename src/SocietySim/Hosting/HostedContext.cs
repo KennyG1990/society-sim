@@ -21,6 +21,7 @@ internal sealed class HostedContext : IDisposable
     private int cacheDimensions;
     private string? ticket;
     private ContextQuery? capturedQuery;
+    internal ContextQuery? Captured => capturedQuery;
     private Task<ContextJob>? pending;
     private readonly HttpClient? transport;
     internal HostedContext(HttpClient? transport = null) => this.transport = transport;

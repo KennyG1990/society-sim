@@ -53,7 +53,7 @@ internal sealed partial class Behavior
     {
         Require(actors.GetValueOrDefault(actor)?.Last?.State!="pending" &&
             (!minds.TryGetValue(actor,out var m) || m.RetiredAt==null && m.Step==null &&
-            !HostExecutes(m) && queue.Contains(Key(m))),"Settle work and return execution before retiring.");
+            m.Progress?.State is not ("paused" or "ready") && !HostExecutes(m) && queue.Contains(Key(m))),"Settle work and return execution before retiring.");
     }
 
     internal void Retire(string actor)

@@ -1,0 +1,135 @@
+namespace SocietySim.Hosting;
+
+// A window authorizes a specific action. One completion can satisfy multiple relevant goals.
+public sealed record Commitment(string ActorId, string GoalId, string Authority, long Revision, string ActionId,
+    long Start, long End, int Importance, string? TargetId=null, int Period=0, int Urgency=0,
+    int EstimatedCost=0, bool Interruptible=false, bool Active=true);
+public sealed record GoalState(Commitment Rule,long? Fulfilled=null,long IssuedTurn=0);
+public sealed record ChoiceReason(long Tick,string Reason,string? GoalId=null,long? WindowEnd=null,long? Value=null);
+
+public sealed partial class EngineSession
+{
+    public bool SetCommitment(Commitment input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        if (ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(input.ActorId))
+            throw new ArgumentException("The workday already owns this actor's schedule.");
+        return Decisions.SetGoal(input);
+    }
+}
+
+internal sealed partial class Behavior
+{
+    internal void CheckLabor(string who)
+    {
+        if (!minds.TryGetValue(who,out var m) || m.Goals==null) return;
+        Require(m.Step==null && m.BusyAt!=tick && m.RetiredAt==null,"Conflicting timeline work.");
+    }
+
+    internal void BookLabor(string who)
+    {
+        if (!minds.TryGetValue(who,out var m)) return;
+        minds[who]=m with { BusyAt=tick };
+    }
+
+    internal bool OnTimeline(string actor) => minds.ContainsKey(actor);
+
+    private static long Window(Commitment c,long now) =>
+        c.Period==0 || now<c.Start ? c.Start : c.Start+(now-c.Start)/c.Period*c.Period;
+
+    private void CheckGoal(Commitment c,string actor)
+    {
+        ModuleCatalog.CheckId(c.GoalId,"goal");
+        ModuleCatalog.CheckId(c.Authority,"authority");
+        if (c.TargetId!=null) ModuleCatalog.CheckId(c.TargetId,"target");
+        Require(c.ActorId==actor && c.Revision>0 && actions.ContainsKey(c.ActionId) &&
+            c.Start>=0 && c.End>c.Start && c.End<=MaxTick &&
+            c.Period is >=0 and <=MaxCost && (c.Period==0 || c.End-c.Start<=c.Period) &&
+            c.Importance is >=1 and <=100 && c.Urgency is >=0 and <=100 &&
+            c.EstimatedCost is >=0 and <=MaxCost,"Invalid commitment window, score or action.");
+    }
+
+    internal bool SetGoal(Commitment c)
+    {
+        var m=minds[c.ActorId];
+        CheckGoal(c,m.Profile.ActorId);
+        var goals=m.Goals??[];
+        var old=goals.FirstOrDefault(g=>g.Rule.GoalId==c.GoalId);
+        if (old?.Rule==c) return false;
+        Require(m.RetiredAt==null && c.Revision-1==(old?.Rule.Revision??0) &&
+            (old==null ? goals.Length<32 && c.Active :
+            old.Rule.Authority==c.Authority && c.ActionId==old.Rule.ActionId && c.TargetId==old.Rule.TargetId &&
+            c.Start==old.Rule.Start && c.Period==old.Rule.Period && c.End==old.Rule.End),
+            "Wrong owner, definition, revision or goal limit.");
+        var next=goals.Where(g=>g!=old).Append(new GoalState(c,old?.Fulfilled,m.Turns))
+            .OrderBy(g=>g.Rule.GoalId,StringComparer.Ordinal).ToArray();
+        var updated=m with { Goals=next, Choice=m.Step==null ? null : m.Choice };
+        if (m.Step==null && m.Due>tick)
+        {
+            queue.Remove(Key(m));
+            updated=updated with { Due=tick,Priority=Urgency(m.Profile,tick) };
+            queue.Add(Key(updated));
+        }
+        minds[c.ActorId]=updated;
+        return true;
+    }
+
+    private void ValidateGoals(Mind m)
+    {
+        Require(m.BusyAt is not <0 && !(m.BusyAt>tick),"Invalid labor tick.");
+        if (m.Goals==null) return;
+        Require(m.Goals.Length is >0 and <=32 && m.Goals.Select(g=>g.Rule.GoalId).Distinct().Count()==m.Goals.Length,
+            "Invalid saved agenda.");
+        foreach (var g in m.Goals)
+        {
+            CheckGoal(g.Rule,m.Profile.ActorId);
+            Require(g.IssuedTurn>=0 && g.IssuedTurn<=m.Turns,"Invalid commitment turn.");
+            if (g.Fulfilled is long at)
+                Require(at>=g.Rule.Start && at<=tick && Window(g.Rule,at)==at,"Invalid fulfilled window.");
+        }
+    }
+
+    private static bool Matches(Commitment c,string action,string target) =>
+        c.ActionId==action && (c.TargetId==null || c.TargetId==target);
+
+    private static bool Fits(GoalState g,long start,long finish)
+    {
+        var c=g.Rule;
+        long window=Window(c,start);
+        return c.Active && start>=window && g.Fulfilled!=window && finish<=window+(c.End-c.Start);
+    }
+
+    private Mind Credit(Mind m,Intent intent,long started)
+    {
+        if (m.Goals==null) return m;
+        return m with { Goals=m.Goals.Select(g=>g.IssuedTurn<m.Turns && Matches(g.Rule,intent.ActionId,intent.TargetId) && Fits(g,started,tick)
+            ? g with { Fulfilled=Window(g.Rule,started) } : g).ToArray() };
+    }
+
+    private Plan? Arbitrate(ref Mind m,Participant actor,IEnumerable<Option> options,Plan? ordinary)
+    {
+        var goals=m.Goals!;
+        Plan? best=ordinary;
+        ChoiceReason report=new(tick,ordinary==null?"noFeasibleGoal":"need",Value:ordinary?.Value);
+        foreach (var option in options)
+        {
+            var rule=option.Rule;
+            long arrival=tick+option.Route.Distance, finish=arrival+rule.Duration;
+            if (finish>MaxTick || rule.Effects.Any(e=>e.Delta<0 &&
+                Level(actor.Levels.First(l=>l.NeedId==e.NeedId),finish)+e.Delta<0)) continue;
+            foreach (var g in goals)
+            {
+                var c=g.Rule;
+                if (!Matches(c,rule.ActionId,option.Target.TargetId) || !Fits(g,tick,finish)) continue;
+                long end=Window(c,tick)+(c.End-c.Start);
+                long bonus=c.Importance*100L+c.Urgency*100L/(1+end-finish);
+                long value=Expected(m,option,Score(actor,rule,arrival,option.Route.Distance)+bonus-c.EstimatedCost);
+                if (value<=(best?.Value??0)) continue;
+                best=new(option,value);
+                report=new(tick,"commitment",c.GoalId,end,value);
+            }
+        }
+        m=m with { Choice=report };
+        return best;
+    }
+}

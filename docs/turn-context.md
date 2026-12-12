@@ -1,0 +1,10 @@
+# Temporary audience context v1
+
+Enable memory and retrieval and register both participants. Look for turnContextVersion 1 on retrieval. The turn filter selects a session overlay, separate from the catalog of persistent card domains. If you use a retrievalDomains allowlist, include turn.
+
+1. Call turnContextStatus with actorId and listenerId. Read sessionId and revision. The first revision is zero.
+2. Call replaceTurnContext with both IDs, sessionId, the next revision, tick and the full facts array. For example, facts can be [{"id":"activity","source":"sensor","text":"Traveling upstream."}]. The adapter attests the speaker can disclose this snapshot to that listener. It is attributed as reported. Each audience is ordered.
+3. Use searchContext, compileContext, prepareReply or beginContext as usual with that exact actor, listener and asOfTick. The results carry domain turn and snapshotRevision. Use a completed followUpTo with the same audience across changes. Replace the array at the same tick as often as needed. An empty array clears it. No other tick sees the overlay.
+4. After replacement, outstanding context tickets and unfinished replies for that audience are stale. Drop any result already received locally and prepare again. A running provider may still finish before another request can begin. Only send externally shareable information when explicitly requesting hosted retrieval. Selection and support review keep the existing consent and cost rules.
+
+Keep revisions consecutive and ticks nondecreasing. Repeating the current identical submission is inert. Up to 256 audience pairs per configured connection, 16 distinct entries per pair and 512 characters each. A successful reconfiguration or reopened save starts a new context session. Re-observe the environment and obtain a fresh sessionId. Do not use learn for temporary information. Existing durable cards retain their own IDs. The first replacement for an audience masks any legacy custom turn cards from retrieval for that audience until reconfiguration, even when the new snapshot is empty. No temporary text, turns or provider results enter the checkpoint.

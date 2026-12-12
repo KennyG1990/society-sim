@@ -63,7 +63,7 @@ internal sealed partial class Behavior
     internal bool HasNeed(string actor,string need) => minds.TryGetValue(actor,out var m) && m.RetiredAt==null &&
         actors[actor].Levels.Any(l=>l.NeedId==need);
     internal bool FreeAt(string actor,string site) => minds.TryGetValue(actor,out var m) && m.Step==null &&
-        !HostExecutes(m) && m.Place==site;
+        !HostExecutes(m) && m.Place==site && (m.Goals==null || m.BusyAt!=tick);
     internal string[] Attendees(string site) => contacts[site].Take(33).ToArray();
 
     internal int Surplus(string actor,string need)
@@ -88,7 +88,7 @@ internal sealed partial class Behavior
         var giver=minds[donor];
         queue.Remove(Key(giver));
         long due=Math.Min(giver.Due,tick+1);
-        minds[donor]=giver with { Due=due, Priority=Urgency(giver.Profile,due) };
+        minds[donor]=giver with { Due=due, Priority=Urgency(giver.Profile,due), BusyAt=tick };
         queue.Add(Key(minds[donor]));
     }
 }

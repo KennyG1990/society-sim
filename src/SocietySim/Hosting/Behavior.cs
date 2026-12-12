@@ -179,7 +179,7 @@ internal sealed partial class Behavior(string world)
         if (actor.Last.Outcome == outcome) return actor.Last;
         Require(actor.Last.State == "pending", "Conflicting outcome.");
         Require(outcome.Tick >= tick && outcome.Tick <= MaxTick, "Stale or out-of-range tick.");
-        var rule = actions[intent.ActionId];
+        var rule = Remaining(actions[intent.ActionId],intent.Offset);
         var target = targets[intent.TargetId];
         var levels = actor.Levels;
         if (outcome.Success)

@@ -43,6 +43,7 @@ internal sealed class FactualReplies
     private readonly Queue<string> oldest = new();
 
     public void Clear() { turns.Clear(); oldest.Clear(); }
+    internal ContextQuery? QueryFor(string turn) => turns.GetValueOrDefault(turn)?.Query;
 
     public ContextQuery WithTopic(ContextQuery query)
     {
@@ -157,7 +158,7 @@ internal sealed class FactualReplies
             string line = AccountLine(account, turn.Spoken);
             // Unknowns are rendered by the engine. For reports retain the source even if the model loses attribution.
             // Preserve the recorded units and precision in digit-bearing accounts. Spelled-out claims still need review.
-            bool useProse = proposedLine != null && account.Basis != "belief" &&
+            bool useProse = proposedLine != null && account.Basis != "belief" && account.SnapshotRevision==null &&
                 !account.Text.Any(char.IsDigit) && !proposedLine.Any(char.IsDigit) &&
                 (account.Basis != "reported" || proposedLine.Contains(account.Source, StringComparison.OrdinalIgnoreCase));
             var candidate = new FactualReply(request.Turn, "account", useProse ? "model-wording-reviewed" : "selected-account",
@@ -231,6 +232,7 @@ internal sealed class FactualReplies
     {
         "witnessed" => spoken ? account.Text : "What I remember: " + account.Text,
         "reported" => $"My source was {account.Source}: {account.Text}",
+        "belief" when spoken && account.Domain=="persona" && account.Kind=="selfPreference" => account.Text,
         "belief" => "My belief: " + account.Text,
         "canon" => $"According to {account.Source}: {account.Text}",
         _ => throw new InvalidOperationException("Unknown evidence basis.")

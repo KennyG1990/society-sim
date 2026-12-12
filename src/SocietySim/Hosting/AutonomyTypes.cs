@@ -12,13 +12,21 @@ public sealed record AdvanceRequest(long Until, int Budget, long Batch, string? 
 }
 public sealed record HostResult(string ActorId, string Token, bool Success);
 public sealed record MindQuery(string? ActorId = null);
-public sealed record Sighting(string SiteId, long Tick, string[] Exits, SeenTarget[] Targets);
+public sealed record Sighting(string SiteId, long Tick, string[] Exits, SeenTarget[] Targets)
+{
+    public RouteCost[]? Costs { get; init; }
+    public string[]? Closed { get; init; }
+    public string[]? Removed { get; init; }
+}
 public sealed record SeenTarget(string TargetId, string ResourceId, int Available);
 public sealed record Experience(string ActionId, int Version, string TargetId, int Wins, int Losses);
 public sealed record Technique(string ResourceId, int Low, int High, int Tests, int? Setting = null,
     string? Source = null, string? Teacher = null, long? LearnedAt = null, long? VerifiedAt = null);
 public sealed record PendingStep(string Token, string Purpose, string Destination, long DueTick,
-    string? TargetId = null, string? ActionId = null, int? Setting = null, string? NextAction = null, string? ContextId = null);
+    string? TargetId = null, string? ActionId = null, int? Setting = null, string? NextAction = null, string? ContextId = null)
+{
+    public int? MapRevision { get; init; }
+}
 public sealed record LifeEvent(string ActorId, long Tick, string Kind, string SiteId, PendingStep? Step = null);
 public sealed record AdvanceResult(long Batch, long Tick, bool CaughtUp, int Waiting, LifeEvent[] Events);
 public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns, int Priority,
@@ -27,13 +35,17 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
 {
     public ExecutionOwner? Owner { get; init; }
     public SearchResultView? Search { get; init; }
+    public GoalState[]? Goals { get; init; }
+    public long? BusyAt { get; init; }
+    public ActivityProgress? Progress { get; init; }
+    public ChoiceReason? Choice { get; init; }
     public string? ContactCursor { get; init; }
     public long? RetiredAt { get; init; }
 }
 public sealed record AutonomyView(long Tick, long Batch, int Population, int Waiting, long? NextTick, Mind? Actor = null);
 
 internal sealed record AutonomyImage(Habitat Setup, Mind[] Minds, Passage[] Passages,
-    AdvanceRequest? LastRequest = null, AdvanceResult? LastBatch = null);
+    AdvanceRequest? LastRequest = null, AdvanceResult? LastBatch = null, HabitatChange[]? Changes=null);
 
 internal readonly record struct Wake(long Due, int Stage, int Priority, string Actor) : IComparable<Wake>
 {

@@ -4,12 +4,16 @@ public sealed record KnowledgeCard(string RecordId, string Domain, string Basis,
     string Text, string[] KnownTo, bool Public = false, long? UntilTick = null, string[]? DiscloseTo = null, string? OriginId = null)
 {
     public ContextRef[]? Links { get; init; }
+    public bool? SelfPreference { get; init; }
 }
 
 public sealed record Teaching(string LessonId, string TeacherId, string LearnerId, long Tick, ContextRef From);
 
 public sealed record Evidence(string Id, string Domain, string Basis, string Source, long Tick, string Text,
-    string? Site = null, string? Kind = null, string? Subject = null, string? OriginId = null);
+    string? Site = null, string? Kind = null, string? Subject = null, string? OriginId = null)
+{
+    public long? SnapshotRevision { get; init; }
+}
 
 internal sealed class ContextKnowledge
 {
@@ -17,6 +21,7 @@ internal sealed class ContextKnowledge
     private readonly Dictionary<string, List<KnowledgeCard>> byActor = new(StringComparer.Ordinal);
     private readonly List<KnowledgeCard> publicCards = [];
     internal bool HasRecord(string id) => records.ContainsKey(id);
+    internal bool HasTurnCard(string id) => records.GetValueOrDefault(id)?.Domain=="turn";
 
     public bool Add(KnowledgeCard card, Func<string, bool> registered)
     {
@@ -36,6 +41,10 @@ internal sealed class ContextKnowledge
             return ids.Order(StringComparer.Ordinal).ToArray();
         }
         var links = card.Links ?? [];
+        if (card.SelfPreference==true && (card.Domain!="persona" || card.Basis!="belief" || card.Public ||
+            card.KnownTo is not [var owner] || owner!=card.Source || card.OriginId!=null || links.Length!=0 ||
+            !IsPreference(card.Text)))
+            throw new ArgumentException("Use one direct, first-person preference of the sole knower.");
         if (links.Length > 8 || links.Any(r => r == null || !ModuleCatalog.ValidId(r.Domain) || !ModuleCatalog.ValidId(r.Id)) ||
             links.Distinct().Count() != links.Length || links.Contains(new(card.Domain, card.RecordId)))
             throw new ArgumentException("Supply up to eight distinct typed links to other records.");
@@ -105,6 +114,19 @@ internal sealed class ContextKnowledge
         (card.DiscloseTo == null || listener == actor ||
          (listener != null && Array.BinarySearch(card.DiscloseTo, listener, StringComparer.Ordinal) >= 0));
 
+    private static bool IsPreference(string text)
+    {
+        if (text.Length>256 || text.Any(char.IsControl)) return false;
+        var sentence=text.EndsWith('.') ? text[..^1] : text;
+        string[] prefixes=["I like ","I prefer ","I enjoy ","I dislike ","I love "];
+        string[] conjunctions=[" and "," but "," because "," since "," although "," while "," whereas "," so "];
+        if (conjunctions.Any(c=>sentence.Contains(c,StringComparison.OrdinalIgnoreCase))) return false;
+        return prefixes.Any(p=>sentence.StartsWith(p,StringComparison.Ordinal) && sentence.Length>p.Length &&
+            sentence[p.Length..].Any(char.IsLetter)) &&
+            sentence.All(c=>char.IsLetterOrDigit(c) || c is ' ' or '-' or '\'' or '’');
+    }
+
     private static Evidence AsEvidence(KnowledgeCard c) =>
-        new(c.RecordId, c.Domain, c.Basis, c.Source, c.Tick, c.Text, OriginId: c.OriginId);
+        new(c.RecordId, c.Domain, c.Basis, c.Source, c.Tick, c.Text,
+            Kind:c.SelfPreference==true?"selfPreference":null,OriginId:c.OriginId);
 }

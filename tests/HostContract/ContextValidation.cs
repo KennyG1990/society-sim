@@ -39,11 +39,49 @@ internal static class ContextValidation
         }
     }
 
+    private static void SnapshotChecks()
+    {
+        var delayed=new Transport { Wait=new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        using var http=new HttpClient(delayed);
+        using var s=EngineSession.ConnectWithTransport(new(1,"branch",["actorIds","witnesses"],["memory","retrieval"]),http);
+        foreach (string actor in new[]{"a","b","c"}) s.RegisterActor(actor);
+        var scope=s.TurnContextStatus(new("a","b"));
+        var q=new ContextQuery("a","Which phase?",7,"b",Domain:"turn");
+        s.ReplaceTurnContext(new(scope.SessionId,"a","c",1,7,[new("now","FORBIDDEN","eye")]));
+        s.ReplaceTurnContext(new(scope.SessionId,"a","b",1,7,[new("now","Resting","eye")]));
+        var prior=s.PrepareReply(new(q with { RecordId="now" }));
+        s.ResolveReply(new(prior.Turn,"{\"choice\":1}"));
+        var next=q with { Question="What changed?",FollowUpTo=prior.Turn };
+        var stale=s.BeginContext(new(next,"openrouter"));
+        Require(SpinWait.SpinUntil(()=>delayed.Inputs.Contains("Resting"),4000),"Did not capture old snapshot.");
+        s.ReplaceTurnContext(new(scope.SessionId,"a","b",2,7,[new("now","Migrating","eye")]));
+        delayed.Wait.SetResult(true);
+        try { s.ContextStatus(stale); throw new Exception("Stale ticket was readable."); }
+        catch (InvalidOperationException) { }
+        try { s.PrepareReply(new(ContextTicket:stale)); throw new Exception("Prepared reply from stale snapshot."); }
+        catch (InvalidOperationException) { }
+        Require(s.SearchContext(next).Hits.Length==0,"Semantic probe got a lexical shortcut.");
+        string fresh="";
+        Require(SpinWait.SpinUntil(()=>
+        {
+            try { fresh=s.BeginContext(new(next,"openrouter"));return true; }
+            catch(InvalidOperationException){return false;}
+        },4000),"Old provider never drained.");
+        Require(SpinWait.SpinUntil(()=>s.ContextStatus(fresh).State=="ready",4000),"New snapshot timed out.");
+        var packet=s.ContextStatus(fresh).Packet!;
+        Require(packet.WithVectors==1 && packet.Method=="openrouter/fixture" &&
+            packet.Evidence.Single() is { Text:"Migrating",SnapshotRevision:2 } &&
+            !delayed.Inputs.Contains("Resting") && delayed.Calls==2,"Stale information in semantic follow-up.");
+        Require(s.PrepareReply(new(ContextTicket:fresh)).Options.Single().Account.Text=="Migrating","Wrong reply evidence.");
+        Console.WriteLine("PASS delayed semantic ticket, new revision, follow-up and listener isolation via in-memory transport.");
+    }
+
     public static void TransportChecks()
     {
         // Dummy credentials exist only in this test executable. It receives an in-memory handler.
         Environment.SetEnvironmentVariable("OPENROUTER_API_KEY", "fixture");
         Environment.SetEnvironmentVariable("SOCIETYSIM_OPENROUTER_EMBED_MODEL", "fixture:free");
+        SnapshotChecks();
         Environment.SetEnvironmentVariable("PLAYER2_API_KEY", "fixture");
         var memory = new PersonalMemory();
         foreach (var person in new[] { "sender", "listener", "elsewhere" }) memory.Register(person);

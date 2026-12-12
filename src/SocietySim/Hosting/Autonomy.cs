@@ -97,6 +97,7 @@ internal sealed partial class Behavior
             return false;
         }
         Require(minds.Count < 100000, "Population limit reached.");
+        Require(!retiredSites.Contains(profile.Home),"Cannot start at a retired site.");
         var actor = actors[profile.ActorId];
         Require(actor.Last?.State != "pending" && (actor.Last?.Turn ?? 0) < long.MaxValue - MaxTick,
             "Actor cannot enter autonomous scheduling.");
@@ -125,7 +126,8 @@ internal sealed partial class Behavior
         return true;
     }
 
-    private bool Open(string from, string to) => passages.GetValueOrDefault((from, to))?.Open ?? true;
+    private bool Open(string from, string to) => !retiredSites.Contains(to) && !disconnected.Contains((from,to)) &&
+        (passages.GetValueOrDefault((from, to))?.Open ?? true);
 
     public AutonomyView Status(MindQuery query)
     {
@@ -135,8 +137,10 @@ internal sealed partial class Behavior
         return new(tick, lastRequest?.Batch ?? 0, minds.Count, waiting, queue.Count == 0 ? null : queue.Min.Due,
             actor == null ? null : actor with
             {
-                Sightings = actor.Sightings.Select(s => s with { Exits = [.. s.Exits], Targets = [.. s.Targets] }).ToArray(),
-                Techniques = [.. actor.Techniques], Experience = [.. actor.Experience]
+                Sightings = actor.Sightings.Select(s => s with { Exits = [.. s.Exits], Targets = [.. s.Targets],
+                    Costs=s.Costs?.ToArray(),Closed=s.Closed?.ToArray(),Removed=s.Removed?.ToArray() }).ToArray(),
+                Techniques = [.. actor.Techniques], Experience = [.. actor.Experience],
+                Goals=actor.Goals?.ToArray()
             });
     }
 

@@ -5,7 +5,10 @@ public sealed record NeedRule(string NeedId, int Capacity, int Decay, int Weight
 public sealed record ResourceRule(string ResourceId, int Capacity);
 public sealed record NeedEffect(string NeedId, int Delta);
 public sealed record ActionRule(string ActionId, int Version, string ResourceId, int Units, int Duration,
-    NeedEffect[] Effects, string? RequiredTag = null, int Cost = 0, int RetryDelay = 0);
+    NeedEffect[] Effects, string? RequiredTag = null, int Cost = 0, int RetryDelay = 0)
+{
+    public bool? Divisible { get; init; }
+}
 public sealed record DefinitionResult(bool Applied, string[] MissingNeeds, string[] MissingResources);
 public sealed record BehaviorDefinitions(NeedRule[] Needs, ResourceRule[] Resources, ActionRule[] Actions);
 public sealed record InitialNeed(string ActorId, string NeedId, int Level);
@@ -13,7 +16,12 @@ public sealed record Supply(string TargetId, string ResourceId, int Units, long 
 public sealed record Opportunity(string TargetId, int Cost = 0);
 public sealed record ChoiceRequest(string ActorId, long Turn, long Tick, Opportunity[] Opportunities, string? ContextId = null);
 public sealed record ActionOutcome(string ActorId, string IntentId, long Tick, bool Success);
-public sealed record Intent(string IntentId, string ActionId, int Version, string TargetId, int Units, long DueTick, long Score);
+public sealed record Intent(string IntentId, string ActionId, int Version, string TargetId, int Units, long DueTick, long Score)
+{
+    public int? Offset { get; init; }
+    public bool? CanInterrupt { get; init; }
+    public int? MapRevision { get; init; }
+}
 public sealed record Decision(string ActorId, long Turn, long Tick, string State, Intent? Intent = null, ActionOutcome? Outcome = null);
 public sealed record NeedLevel(string NeedId, int Level);
 public sealed record TargetStock(string TargetId, string ResourceId, int Units, int Reserved, long Revision);
@@ -79,6 +87,8 @@ internal sealed partial class Behavior
             Require(seen.Add(effect.NeedId) && effect.Delta is >= -MaxLevel and <= MaxLevel and not 0, "Invalid or duplicate effect.");
         }
         Require(rule.Effects.Any(e => e.Delta > 0), "An action needs a positive effect.");
+        Require(rule.Divisible!=true || rule.Duration>1 && rule.Units%rule.Duration==0 &&
+            rule.Effects.All(e=>e.Delta%rule.Duration==0),"Divisible work needs whole units and effects per tick.");
         rule = rule with { Effects = rule.Effects.OrderBy(e => e.NeedId, StringComparer.Ordinal).ToArray() };
         if (actions.TryGetValue(rule.ActionId, out var prior))
         {

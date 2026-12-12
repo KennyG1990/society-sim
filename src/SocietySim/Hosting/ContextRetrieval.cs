@@ -13,6 +13,8 @@ public sealed record ContextQuery(string ActorId, string Question, long AsOfTick
     public string[]? Domains { get; init; }
     public int LinkDepth { get; init; }
     internal string? Topic { get; init; }
+    internal long AudienceRevision { get; init; }
+    internal Evidence[] Temporary { get; init; } = [];
     internal string? PreviousQuestion { get; init; }
     internal ContextRef[] PreviousEvidence { get; init; } = [];
     internal string SearchText => Topic == null ? Question : string.Join(" ", Question, Topic, PreviousQuestion).TrimEnd();
@@ -83,7 +85,9 @@ internal sealed class ContextRetrieval
         var requested = query.Anchors ?? [];
         if (requested.Length > 4 || requested.Any(r => r == null || !ModuleCatalog.ValidId(r.Domain) || !ModuleCatalog.ValidId(r.Id)))
             throw new ArgumentException("Supply up to four valid context anchors.");
-        var visible = memory.Visible(query).Where(e => (enabledDomains == null || enabledDomains.Contains(e.Domain)) &&
+        var durable = memory.Visible(query);
+        if (query.AudienceRevision>0) durable=durable.Where(e=>e.Domain!="turn");
+        var visible = durable.Concat(query.Temporary).Where(e => (enabledDomains == null || enabledDomains.Contains(e.Domain)) &&
             (selectedDomains == null || selectedDomains.Contains(e.Domain))).ToArray();
         anchors = requested.SelectMany(r => visible.Where(e => e.Domain == r.Domain && e.Id == r.Id)).ToArray();
         var evidence = visible.Where(e => (query.Domain == null || e.Domain == query.Domain) &&
@@ -94,7 +98,8 @@ internal sealed class ContextRetrieval
         if (ExactIdentifiers)
             evidence = evidence.Where(e => identifiers.Overlaps(Identifiers(e))).ToArray();
         if (query.LinkDepth > 0 && !ExactIdentifiers)
-            linkedRecords = evidence.ToDictionary(e => new ContextRef(e.Domain, e.Id), e => (e, memory.LinksFor(e)));
+            linkedRecords = evidence.ToDictionary(e => new ContextRef(e.Domain, e.Id), e => (e, memory.LinksFor(e)
+                .Where(link=>link.Domain!="turn" || !query.Temporary.Any(f=>f.Id==link.Id)).ToArray()));
         candidates = new(() => ScoreWords(query.SearchText, evidence));
     }
 
