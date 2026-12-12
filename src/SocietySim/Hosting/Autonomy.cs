@@ -19,7 +19,7 @@ internal sealed partial class Behavior
     {
         ArgumentNullException.ThrowIfNull(input);
         Require(input.Sites is { Length: > 0 and <= 128 } && input.Retention is > 0 and <= MaxCost &&
-            input.Execution is "sim" or "host" && (input.Trials?.Length ?? 0) <= 32, "Invalid habitat limits or execution mode.");
+            input.Execution is "sim" or "host" or "mixed" && (input.Trials?.Length ?? 0) <= 32, "Invalid habitat limits or execution mode.");
         var names = new HashSet<string>(StringComparer.Ordinal);
         var placed = new HashSet<string>(StringComparer.Ordinal);
         var map = new List<Site>();
@@ -100,7 +100,10 @@ internal sealed partial class Behavior
         var actor = actors[profile.ActorId];
         Require(actor.Last?.State != "pending" && (actor.Last?.Turn ?? 0) < long.MaxValue - MaxTick,
             "Actor cannot enter autonomous scheduling.");
-        var mind = new Mind(profile, profile.Home, tick, 0, Urgency(profile, tick), [], [], []);
+        var mind = new Mind(profile, profile.Home, tick, 0, Urgency(profile, tick), [], [], [])
+        {
+            Owner = World.Execution == "mixed" ? InitialOwner : null
+        };
         minds.Add(profile.ActorId, mind);
         queue.Add(Key(mind));
         return true;
@@ -146,10 +149,15 @@ internal sealed partial class Behavior
     }
 
     // Stable total order. Never move time past a deferred event, including midway through a tied group.
-    public AdvanceResult Advance(AdvanceRequest request, ActorIdentities directory, PersonalMemory? memory)
+    public AdvanceResult Advance(AdvanceRequest request, string session, ActorIdentities directory, PersonalMemory? memory)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var setup = World;
+        if (World.Execution == "mixed")
+        {
+            CheckSession(session, request.SessionId);
+            request = request with { SessionId = null };
+        }
+        else Require(request.SessionId == null, "Only mixed worlds use a session fence.");
         if (request == lastRequest) return lastBatch! with { Events = [.. lastBatch!.Events] };
         Require(request.Batch > 0 && request.Batch - 1 == (lastRequest?.Batch ?? 0), "Expected next autonomy batch.");
         Require(request.Until >= tick && request.Until <= MaxTick && request.Budget is > 0 and <= 512,
@@ -172,7 +180,7 @@ internal sealed partial class Behavior
                 Schedule(next);
                 events.Add(new(key.Actor, tick, next.Step?.Purpose ?? "idle", mind.Place, next.Step));
             }
-            else if (setup.Execution == "host")
+            else if (HostExecutes(mind))
             {
                 awaiting = true;
                 Schedule(mind with { Waiting = true });
@@ -190,9 +198,13 @@ internal sealed partial class Behavior
     public LifeEvent Respond(HostResult result, ActorIdentities directory, PersonalMemory? memory)
     {
         ArgumentNullException.ThrowIfNull(result);
-        Require(World.Execution == "host", "Simulation owns outcomes.");
+        Require(World.Execution == "host", "Only fixed host worlds accept respondAutonomy.");
         ModuleCatalog.CheckId(result.ActorId, "actorId");
-        var mind = minds[result.ActorId];
+        return ApplyReceipt(result, minds[result.ActorId], directory, memory);
+    }
+
+    private LifeEvent ApplyReceipt(HostResult result, Mind mind, ActorIdentities directory, PersonalMemory? memory)
+    {
         if (mind.LastReceipt == result) return mind.LastResult!;
         Require(mind.Waiting && mind.Step?.Token == result.Token, "Unknown, premature or stale host receipt.");
         return Finish(mind, result.Success, directory, memory, result);

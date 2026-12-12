@@ -23,11 +23,12 @@ internal sealed partial class Behavior
         {
             ArgumentNullException.ThrowIfNull(mind);
             Validate(mind.Profile);
+            ValidateOwner(mind, image.LastRequest?.Batch ?? 0);
             string id = mind.Profile.ActorId;
             Require(!minds.ContainsKey(id) && sites.ContainsKey(mind.Place) && mind.Turns >= 0 &&
                 mind.Turns <= long.MaxValue - MaxTick && mind.Priority is >= 0 and <= 101000 &&
                 mind.Due >= 0 && mind.Due <= tick + MaxCost && (mind.Waiting
-                    ? World.Execution == "host" && mind.Step != null && mind.Due <= tick : mind.Due >= tick),
+                    ? HostExecutes(mind) && mind.Step != null && mind.Due <= tick : mind.Due >= tick),
                 "Invalid saved schedule.");
             ValidateHistory(mind);
             var action = actors[id].Last;
@@ -52,8 +53,7 @@ internal sealed partial class Behavior
             }
             Require((action?.State == "pending") == (mind.Step?.ActionId != null), "Missing autonomous intent.");
             if (mind.LastReceipt is { } r)
-                Require(World.Execution == "host" && r.ActorId == id && mind.LastResult?.Step?.Token == r.Token &&
-                    mind.LastResult.ActorId == id && mind.LastResult.Tick <= tick, "Invalid saved host receipt.");
+                ValidateReceipt(mind, r, action);
             Schedule(mind);
         }
         Require(reservations == pending, "Missing autonomous reservation.");
@@ -72,11 +72,33 @@ internal sealed partial class Behavior
         lastBatch = image.LastBatch;
         Require((lastRequest == null) == (lastBatch == null), "Missing batch.");
         if (lastRequest != null)
-            Require(lastBatch!.Batch == lastRequest.Batch && lastRequest.Batch > 0 && lastRequest.Until >= tick &&
+            Require(lastRequest.SessionId == null && lastBatch!.Batch == lastRequest.Batch && lastRequest.Batch > 0 && lastRequest.Until >= tick &&
                 lastBatch.Tick == tick && lastRequest.Budget is > 0 and <= 512 &&
                 lastBatch.Events.Length <= lastRequest.Budget &&
                 lastBatch.Events.All(e => e != null && minds.ContainsKey(e.ActorId) && e.Tick <= tick),
                 "Invalid batch receipt.");
+    }
+
+    private void ValidateReceipt(Mind mind, HostResult receipt, Decision? action)
+    {
+        var last = mind.LastResult;
+        Require(HostExecutes(mind) && receipt.ActorId == mind.Profile.ActorId &&
+            receipt.Token is { Length: 64 } && receipt.Token.All(Uri.IsHexDigit) &&
+            last?.Step?.Token == receipt.Token && mind.Step?.Token != receipt.Token &&
+            last.ActorId == receipt.ActorId && last.SiteId == mind.Place &&
+            last.Step.DueTick > 0 && last.Step.DueTick <= last.Tick && last.Tick <= tick,
+            "Invalid saved host receipt.");
+        var step = last!.Step!;
+        bool matches = step.ActionId == null
+            ? last.Kind == (receipt.Success ? "arrived" : "blocked")
+            : receipt.Success
+                ? last.Kind == "completed" || (step.Setting != null && last.Kind is "tooLow" or "tooHigh")
+                : last.Kind == "declined";
+        Require(matches, "Host receipt contradicts the recorded result.");
+        // Starting another action replaces the earlier decision, but retains the last host receipt.
+        if (step.ActionId != null && action?.Intent?.IntentId == receipt.Token)
+            Require(action.Outcome?.Success == receipt.Success && action.Outcome.Tick == last.Tick,
+                "Host receipt contradicts action settlement.");
     }
 
     private void ValidateHistory(Mind mind)

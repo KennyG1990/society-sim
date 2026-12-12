@@ -1,12 +1,15 @@
 namespace SocietySim.Hosting;
 
-// Actor vocabulary and world geometry are data. The adapter chooses one executor per world.
+// Actor vocabulary and world geometry are data. Mixed execution allows per-actor handoff.
 public sealed record Site(string SiteId, string[] Neighbors, string[] Targets);
 public sealed record TrialLaw(string ResourceId, int Resistance, int Leverage);
 public sealed record Habitat(Site[] Sites, TrialLaw[]? Trials = null, string Execution = "sim", int Retention = 100);
 public sealed record Enrollment(string ActorId, string Home, int Threshold = 75, int Importance = 0, bool Share = true);
 public sealed record Passage(string From, string To, bool Open, long Revision);
-public sealed record AdvanceRequest(long Until, int Budget, long Batch, string? ContextId = null);
+public sealed record AdvanceRequest(long Until, int Budget, long Batch, string? ContextId = null)
+{
+    public string? SessionId { get; init; }
+}
 public sealed record HostResult(string ActorId, string Token, bool Success);
 public sealed record MindQuery(string? ActorId = null);
 public sealed record Sighting(string SiteId, long Tick, string[] Exits, SeenTarget[] Targets);
@@ -20,7 +23,10 @@ public sealed record LifeEvent(string ActorId, long Tick, string Kind, string Si
 public sealed record AdvanceResult(long Batch, long Tick, bool CaughtUp, int Waiting, LifeEvent[] Events);
 public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns, int Priority,
     Sighting[] Sightings, Experience[] Experience, Technique[] Techniques,
-    PendingStep? Step = null, bool Waiting = false, HostResult? LastReceipt = null, LifeEvent? LastResult = null);
+    PendingStep? Step = null, bool Waiting = false, HostResult? LastReceipt = null, LifeEvent? LastResult = null)
+{
+    public ExecutionOwner? Owner { get; init; }
+}
 public sealed record AutonomyView(long Tick, long Batch, int Population, int Waiting, long? NextTick, Mind? Actor = null);
 
 internal sealed record AutonomyImage(Habitat Setup, Mind[] Minds, Passage[] Passages,

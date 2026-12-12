@@ -10,6 +10,8 @@ The optional `identity` module binds persistent host keys to individual actors. 
 
 The `behavior` module offers [one host-directed turn](runtime-behavior.md) or [scheduled autonomy](autonomy.md). The latter is explicit per world and adds six operations. Check `autonomyVersion` on the module descriptor before use.
 
+With `handoffVersion: 1`, [mixed execution](handoff.md) adds `executionStatus`, `setExecutor` and `respondExecution`. Mixed worlds require a live session ID to advance. A reopened checkpoint keeps its step identities and issues a fresh session ID.
+
 ## Five-minute start
 
 From an **extracted starter ZIP**, install the .NET 10 runtime and run in the extracted directory:

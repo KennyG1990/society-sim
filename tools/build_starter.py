@@ -28,7 +28,7 @@ def build(dotnet, target):
                              "paired_save.py", "ask_character.py", "sourced_dialogue.py", "domain_journey.py",
                              "evaluate_replies.py", "factual-cases.json", "player2_floor.py", "workday.py",
                              "workday-market.json", "workday-station.json", "neighborhood.py", "neighborhood-food.json",
-                             "actor_identity.py", "behavior.py", "autonomy.py"):
+                             "actor_identity.py", "behavior.py", "autonomy.py", "handoff.py"):
                     bundle.write(ROOT / "examples/modules" / name, name)
                 bundle.write(ROOT / "docs/integrator-howto.md", "README.md")
                 bundle.write(ROOT / "docs/module-api.md", "module-api.md")
@@ -39,6 +39,7 @@ def build(dotnet, target):
                 bundle.write(ROOT / "docs/portable-workday.md", "portable-workday.md")
                 bundle.write(ROOT / "docs/autonomy-rules.md", "autonomy-rules.md")
                 bundle.write(ROOT / "docs/autonomy.md", "autonomy.md")
+                bundle.write(ROOT / "docs/handoff.md", "handoff.md")
                 bundle.write(ROOT / "docs/runtime-behavior.md", "runtime-behavior.md")
                 bundle.write(ROOT / "docs/actor-identity.md", "actor-identity.md")
                 bundle.write(ROOT / "docs/operator-console.md", "operator-console.md")

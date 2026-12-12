@@ -23,6 +23,7 @@ public sealed class EngineSession : IDisposable
     private sealed record Image(string World, MemoryImage? Memory = null, LedgerImage? Economy = null, CivicChange[]? Civic = null,
         WorkdayImage? Workday = null, ActorIdentity[]? Identities = null, BehaviorImage? Behavior = null);
     private readonly string world;
+    private readonly string executionSession = Guid.NewGuid().ToString("N");
     private readonly string? slot;
     private FileStream? lease;
     private Image image;
@@ -259,7 +260,10 @@ public sealed class EngineSession : IDisposable
     public bool SetupAutonomy(Habitat setup) => Decisions.Setup(setup);
     public bool EnrollActor(Enrollment enrollment) => Decisions.Enroll(enrollment);
     public bool SetPassage(Passage passage) => Decisions.ChangePassage(passage);
-    public AdvanceResult AdvanceAutonomy(AdvanceRequest request) => Decisions.Advance(request, identities!, memory);
+    public AdvanceResult AdvanceAutonomy(AdvanceRequest request) => Decisions.Advance(request, executionSession, identities!, memory);
+    public ExecutionView ReadExecution(MindQuery query) => Decisions.Execution(query, executionSession);
+    public bool SetExecutor(ExecutorChange change) => Decisions.Transfer(change, executionSession);
+    public LifeEvent RespondExecution(ExecutionReply reply) => Decisions.Reply(reply, executionSession, identities!, memory);
     public LifeEvent RespondAutonomy(HostResult result) => Decisions.Respond(result, identities!, memory);
     public AutonomyView ReadAutonomy(MindQuery query) => Decisions.Status(query);
 

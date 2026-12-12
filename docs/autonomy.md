@@ -8,6 +8,8 @@ Run `python autonomy.py` in the extracted starter. In a Release source checkout 
 
 ## Wire a host
 
+For on-screen and background actors in the same world, select [mixed execution](handoff.md) and include the current session ID with each advance.
+
 1. Use the [behavior manifest and runtime rules](runtime-behavior.md). Confirm that the `behavior` descriptor advertises `autonomyVersion: 2`. Enable identity and behavior. Supply opportunities as a map and outcomes through the execution mode. Add memory and witnesses for journals.
 2. Bind actors, define resources, needs and actions, assign initial levels and supply targets. Host-defined names carry no implicit meaning. Use one owner per quantity. This module does not reconcile a separate workday roster, inventory or position.
 3. Choose one execution mode for the world. Before `setupAutonomy`, settle every manual intent. After setup, the engine owns the behavior clock and manual `chooseAction` and `resolveAction` are unavailable for that world. Use a new slot or a pre-setup save to change modes. Enroll actors explicitly. The adapter can still register additional actors, rules and stock while running.

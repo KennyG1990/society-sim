@@ -10,6 +10,8 @@ Run `python domain_journey.py` in the extracted starter to follow a promise acro
 
 To let a population run while the host is elsewhere, run `python autonomy.py` in the starter. The [autonomy guide](autonomy.md) walks through time budgets, physical execution and learning from another individual.
 
+To take over one pending task when the player arrives, run `python handoff.py`. The [handoff guide](handoff.md) covers duplicate callbacks, temporary scene handles and a paired rewind.
+
 For an actor that chooses among visible targets, run `python behavior.py` in the starter. Follow the [runtime behavior contract](runtime-behavior.md) to supply your own needs and actions during play.
 
 To give your game autonomous work, enable `workday` and `economy`. Declare workers, places, goods, targets, times and pay. Run `python workday.py workday-market.json --until 10` in the extracted starter. Swap in `workday-station.json` to run a second setting through identical code. [Workday API and ownership guide](portable-workday.md)
