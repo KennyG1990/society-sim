@@ -45,6 +45,7 @@ internal sealed partial class Behavior
         foreach (var route in routes)
         {
             if (!known.TryGetValue(route.Place, out var sight)) continue;
+            if (route.Distance > 0 && society?.Avoid(identity.ActorId, route.Place, tick) == true) continue;
             foreach (var target in sight.Targets)
             {
                 if (!byResource.TryGetValue(target.ResourceId, out var rules)) continue;
@@ -136,6 +137,21 @@ internal sealed partial class Behavior
         var actor = actors[id];
         var identity = directory.Resolve(new(ActorId: id))!;
         var mind = Listen(Look(previous), directory, memory) with { Turns = previous.Turns + 1 };
+        if (society != null)
+        {
+            if (society.Talks(id) && contacts.TryGetValue(mind.Place, out var local))
+            {
+                var after = mind.ContactCursor;
+                var page = (after == null || string.CompareOrdinal(after,local.Max)>=0 ? local : local.GetViewBetween(after,local.Max!)
+                    .Where(x=>string.CompareOrdinal(x,after)>0)).Take(8).ToList();
+                if (page.Count < 8) page.AddRange(local.Take(8-page.Count));
+                society.Converse(id, page.Distinct(), mind.Turns, tick, directory);
+                mind=mind with { ContactCursor=page.LastOrDefault() };
+            }
+            var here = mind.Sightings[^1];
+            if (here.Targets.Length == 1 && directory.Allows(id, "witness"))
+                society.CheckAvailability(id, mind.Place, here.Targets.Any(t => t.Available > 0), tick, directory);
+        }
         var known = mind.Sightings.ToDictionary(s => s.SiteId, StringComparer.Ordinal);
         if (mind.LastResult is { Kind: "blocked", Step: { } blocked } last && last.Tick == tick)
         {
@@ -145,8 +161,11 @@ internal sealed partial class Behavior
         var routes = Routes(mind.Place, known);
         bool wants = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold);
         Plan? plan = wants ? Search(mind, actor, Options(mind, identity, known, routes), known) : null;
+        if (wants && Planner != null) plan=Extend(ref mind,actor,identity,known,routes,plan);
         Route? route = plan?.First.Route;
-        if (route == null && wants) route = routes.FirstOrDefault(r => !known.ContainsKey(r.Place));
+        if (route == null && wants)
+            route = routes.FirstOrDefault(r => !known.ContainsKey(r.Place) && society?.Avoid(id, r.Place, tick) != true)
+                ?? routes.FirstOrDefault(r => !known.ContainsKey(r.Place));
         if (route == null && mind.Place != mind.Profile.Home)
             route = routes.FirstOrDefault(r => r.Place == mind.Profile.Home);
         if (route is { Distance: > 0 } && tick < MaxTick)

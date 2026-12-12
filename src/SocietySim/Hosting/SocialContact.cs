@@ -1,0 +1,48 @@
+namespace SocietySim.Hosting;
+
+internal sealed partial class Behavior
+{
+    private Social? society;
+    private readonly Dictionary<string, SortedSet<string>> contacts = new(StringComparer.Ordinal);
+    internal long Now => tick;
+    internal void RequireExternal(string actor) =>
+        Require(!minds.ContainsKey(actor) && actors.GetValueOrDefault(actor)?.Last?.State != "pending",
+            "Retire externally managed actors only after settling pending actions.");
+    internal void RequireAvailable(string actor,string site)
+    {
+        Require(actors.GetValueOrDefault(actor)?.Last?.State != "pending","An action is pending.");
+        if (minds.TryGetValue(actor,out var worker))
+            Require(worker.Place==site && worker.Step==null,"Worker is not available at the service site.");
+    }
+
+    internal void AttachSocial(Social? network)
+    {
+        if (society == network) return;
+        society = network;
+        contacts.Clear();
+        if (network != null) foreach (var mind in minds.Values) PlaceContact(mind, true);
+    }
+
+    private void PlaceContact(Mind mind, bool present)
+    {
+        if (society == null || mind.Step is { ActionId: null }) return;
+        if (!contacts.TryGetValue(mind.Place, out var local))
+        {
+            if (!present) return;
+            contacts[mind.Place] = local = new(StringComparer.Ordinal);
+        }
+        if (present) local.Add(mind.Profile.ActorId);
+        else local.Remove(mind.Profile.ActorId);
+    }
+
+    internal void CheckContact(string who, string other, long at)
+    {
+        Require(at == tick, "Use the shared behavior tick.");
+        if (other.Length == 0) return;
+        bool a = minds.TryGetValue(who, out var one);
+        bool b = minds.TryGetValue(other, out var two);
+        if (!a && !b) return; // Adapter attests a contact for two externally positioned actors.
+        Require(a && b && one!.Place == two!.Place && one.Step is not { ActionId: null } &&
+            two.Step is not { ActionId: null }, "Participants are not together.");
+    }
+}

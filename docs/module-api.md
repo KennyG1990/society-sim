@@ -1,5 +1,14 @@
 # Use Society Sim in your game
 
+Optional capabilities share the same session and checkpoint. Read the module catalog before declaring providers.
+
+| Module | Guide | Core operations |
+| --- | --- | --- |
+| social | [Reports and relationships](social.md) | recordSocial, socialStatus |
+| commerce | [Ownership and settlement](commerce.md) | trade, tradeStatus |
+| deliberation | [Longer plans and measurements](deliberation.md) | setAmbition, measure, studyStatus |
+| institutions | [Collective decisions](institutions.md) | govern, institutionStatus |
+
 Pick the behavior your game wants. A game that enables memory supplies character IDs and identifies witnesses. A park that only sells tickets can work entirely with account IDs and integer balances. Neither creates a map, a population, food, physics or a clock that advances itself.
 
 The [RAG domain spec sheet](rag-domains.md) defines the catalog, manifest selection, linked records, multi-identifier comparisons and the `teach` operation.
@@ -52,6 +61,10 @@ The adapter chooses the stable world ID, declares what its game can actually sup
 | `law` | Reports and dated local rule definitions | Matching a reported kind to the applicable rules |
 | `police` | Reports, identifiable units, confirmed arrivals and outcomes | Police assignments, waiting calls and unit availability |
 | `fire` | The same four inputs, supplied by the game for fire response | Fire assignments, waiting calls and unit availability |
+| `social` | Enabled identity and contact evidence for externally positioned participants | Attributed reports, current beliefs, directed relationships and group membership |
+| `commerce` | No provider for barter. Enable economy for monetary transactions. | Lots, custody, commitments, escrow settlement and funded agreements |
+| `deliberation` | Enabled identity and behavior | Actor goals, bounded planning and measurement records |
+| `institutions` | Enabled identity, social and economy | Mandates, staffed services, treasury authority and archived observations |
 
 A game can enable none, one, or several. Police and fire draw from a shared unit registry. A single unit ID cannot be booked into both services. Each service has its own FIFO waiting queue. Assignment uses the first available unit by ordinal ID. The host can simulate movement at any level of detail; an assigned unit stays en route until its arrival is confirmed.
 
@@ -126,6 +139,10 @@ Other hosts can launch `dotnet SocietySim.Cli.dll connect memory.json slot-a.sim
 Requests that change memory or money use durable event IDs. Repeating a successful event with the same content has no second effect. Reusing its ID for different content fails. Dispatch receipts use the service, report and unit. Use the same domain IDs on retry. Request IDs alone provide only reply correlation. Persist before acknowledging an outcome outside the simulation when the game needs crash recovery.
 
 ## Save, disable and resume
+
+Some commitments require active providers. Settle funded orders and agreements before parking commerce. Keep economy enabled when loading monetary trade history. Keep institutions and its dependencies enabled with institutional records. To retire participants, first settle their work, custody and orders.
+
+The checkpoint payload limit is 128 MiB. Save before approaching the limit and retain the previous matched pair. Social and transaction journals grow with accepted events. [Short load test and limits](https://github.com/KennyG1990/society-sim/issues/33#issuecomment-7655300174) covers a single site, 10% active actors and 1% host confirmations. Benchmark dense histories and frame times in your adapter separately.
 
 The `workday` catalog entry advertises `workdayVersion: 2`. Optional recipe inputs, recurring household purchases and alternate carriers share the ordinary workday schedule, ledger and checkpoint. `setWorkRoad` changes outbound access for a named route. Read `workdayStatus` for per-buyer outcomes, cargo and current road revisions. [Operation, ordering and restore rules](portable-workday.md#household-demand-and-paid-inputs)
 

@@ -9,7 +9,7 @@ public sealed record SessionStats(string World, string[] Enabled, int? BoundIden
     int? Observations, int? Accounts, int? Workers, int? MealSchedules, long? WorkdayTick, int? CivicUnits);
 
 /// <summary>One host thread owns a session. A checkpoint slot admits one writer.</summary>
-public sealed class EngineSession : IDisposable
+public sealed partial class EngineSession : IDisposable
 {
     private static readonly byte[] Header = "SocietySim.Host/1\n"u8.ToArray();
     private const int MaxCheckpointBytes = 128 * 1024 * 1024;
@@ -21,7 +21,15 @@ public sealed class EngineSession : IDisposable
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
     private sealed record Image(string World, MemoryImage? Memory = null, LedgerImage? Economy = null, CivicChange[]? Civic = null,
-        WorkdayImage? Workday = null, ActorIdentity[]? Identities = null, BehaviorImage? Behavior = null);
+        WorkdayImage? Workday = null, ActorIdentity[]? Identities = null, BehaviorImage? Behavior = null,
+        SocialImage? Social = null,
+        CommerceImage? Commerce = null,
+        DeliberationImage? Deliberation = null,
+        InstitutionImage? Institution = null);
+    private Institution? institution;
+    private Deliberation? deliberation;
+    private Commerce? commerce;
+    private Social? social;
     private readonly string world;
     private readonly string executionSession = Guid.NewGuid().ToString("N");
     private readonly string? slot;
@@ -104,12 +112,38 @@ public sealed class EngineSession : IDisposable
         if (nextIds != null) nextWorkday?.CheckRoster(nextIds);
         var nextBehavior = selected.Contains("behavior")
             ? behavior ?? (image.Behavior == null ? new Behavior(world) : Behavior.Restore(world, image.Behavior, nextIds!)) : null;
+        var nextSocial = selected.Contains("social")
+            ? social ?? (image.Social == null ? new Social() : Social.Restore(image.Social, nextIds!)) : null;
+        if (nextSocial != null && nextBehavior != null && nextSocial.Tick > nextBehavior.Now)
+            throw new ArgumentException("Social history is ahead of behavior. Align clocks before activation.");
+        if (commerce?.Funded == true && (!selected.Contains("commerce") || nextEconomy == null))
+            throw new InvalidOperationException("Drain funded orders and agreements first.");
+        if (image.Commerce != null && !selected.Contains("commerce") &&
+            Commerce.Restore(image.Commerce,nextEconomy ?? economy ?? (image.Economy == null ? null : AccountLedger.Restore(image.Economy))).Funded)
+            throw new InvalidDataException("A funded market requires commerce and economy.");
+        if (commerce?.UsesAccounts == true && selected.Contains("commerce") && nextEconomy == null)
+            throw new InvalidOperationException("Keep economy enabled with monetary market history.");
+        var nextCommerce = selected.Contains("commerce") ? commerce ??
+            (image.Commerce == null ? new Commerce() : Commerce.Restore(image.Commerce,nextEconomy)) : null;
+        var nextDeliberation = selected.Contains("deliberation") ? deliberation ??
+            (image.Deliberation == null ? new Deliberation() : Deliberation.Restore(image.Deliberation,nextBehavior!,nextIds!)) : null;
+        if (!selected.Contains("institutions") && (institution?.HasRecords == true || image.Institution?.Entries.Length > 0))
+            throw new InvalidDataException("Keep the treasury authority enabled with its records.");
+        var nextInstitution = selected.Contains("institutions") ? institution ??
+            (image.Institution == null ? new Institution() : Institution.Restore(image.Institution,nextSocial!,nextEconomy!,nextIds!)) : null;
         image = new(world, nextMemory == null ? memory?.Capture() ?? image.Memory : null,
             nextEconomy == null ? economy?.Capture() ?? image.Economy : null,
             nextCivic == null ? civic?.Capture() ?? image.Civic : null,
             nextWorkday == null ? workday?.Capture() ?? image.Workday : null,
             nextIds == null ? identities?.Capture() ?? image.Identities : null,
-            nextBehavior == null ? behavior?.Capture() ?? image.Behavior : null);
+            nextBehavior == null ? behavior?.Capture() ?? image.Behavior : null,
+            nextSocial == null ? social?.Capture() ?? image.Social : null,
+            nextCommerce == null ? commerce?.Capture() ?? image.Commerce : null,
+            nextDeliberation == null ? deliberation?.Capture() ?? image.Deliberation : null,
+            nextInstitution == null ? institution?.Capture() ?? image.Institution : null);
+        institution = nextInstitution;
+        deliberation = nextDeliberation;
+        commerce = nextCommerce;
         hostedContext?.Dispose();
         hostedContext = null;
         replies.Clear();
@@ -121,13 +155,109 @@ public sealed class EngineSession : IDisposable
         workday = nextWorkday;
         identities = nextIds;
         behavior = nextBehavior;
+        social = nextSocial;
+        behavior?.AttachSocial(social);
+        if (behavior != null) behavior.Planner = deliberation;
+        if (memory != null) memory.Social = social;
         if (memory != null && identities != null)
             foreach (var actor in identities.ActorIds) memory.Register(actor);
     }
 
     private Image Capture() => new(world, memory?.Capture() ?? image.Memory, economy?.Capture() ?? image.Economy,
         civic?.Capture() ?? image.Civic, workday?.Capture() ?? image.Workday, identities?.Capture() ?? image.Identities,
-        behavior?.Capture() ?? image.Behavior);
+        behavior?.Capture() ?? image.Behavior, social?.Capture() ?? image.Social,
+        commerce?.Capture() ?? image.Commerce,
+        deliberation?.Capture() ?? image.Deliberation,
+        institution?.Capture() ?? image.Institution);
+
+    private static IEnumerable<string> WorkAccounts(WorkdaySetup roster) =>
+        roster.Residents.Select(x=>x.Account).Concat(roster.Routes.Select(x=>x.Employer))
+            .Concat((roster.Meals??[]).SelectMany(m=>new[]{m.Seller,m.Account}));
+
+    private static IEnumerable<string> ScheduledActors(WorkdaySetup? roster) =>
+        roster == null ? [] : roster.Residents.Select(r => r.Actor).Concat((roster.Meals ?? []).Select(m => m.Actor));
+
+    public bool Govern(CivicAct input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        var council = Enabled(institution,"institutions");
+        if (input.Kind=="serve") CheckPositionProvider(input.Other,input.Reference);
+        if (input.Kind=="charter" && input.Account is string account && !economy!.Protected(account))
+        {
+            var roster=workday?.Capture().Setup??image.Workday?.Setup;
+            if (commerce?.Committed(account)==true || (image.Commerce?.Events.Length??0)>0 ||
+                roster!=null && WorkAccounts(roster).Contains(account))
+                throw new InvalidOperationException("A treasury needs a dedicated account. Enable dormant trade for this check.");
+        }
+        return council.Execute(input,social!,economy!,civic,identities!,behavior);
+    }
+    public InstitutionView ReadInstitution(CivicQuery query) => Enabled(institution,"institutions").View(query,social!,economy!);
+
+    public bool SetAmbition(Ambition goal) => Enabled(deliberation,"deliberation").Set(goal, Decisions);
+    private bool Departed(string actor) => social != null ? !social.Present(actor) :
+        image.Social?.Events.Any(e=>e.Kind=="exit" && e.ActorId==actor)==true;
+    public bool Measure(Reading reading)
+    {
+        ArgumentNullException.ThrowIfNull(reading);
+        if (Departed(reading.ActorId)) throw new ArgumentException("Observer has departed.");
+        return Enabled(deliberation,"deliberation").Measure(reading,identities!);
+    }
+    public Finding ReadStudy(Inquiry query) => Enabled(deliberation,"deliberation").View(query);
+
+    private void CheckPositionProvider(string? actor,string? other)
+    {
+        if (behavior != null || image.Behavior is not { } parked) return;
+        if (parked.Autonomy?.Minds.Any(m => m.Profile.ActorId == actor || m.Profile.ActorId == other) == true ||
+            parked.Actors.Any(a => (a.ActorId == actor || a.ActorId == other) && a.Last?.State == "pending"))
+            throw new ArgumentException("Re-enable behavior for enrolled or busy participants.");
+    }
+
+    public bool Trade(Trade request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var book=Enabled(commerce,"commerce");
+        if (book.Repeated(request)) return false;
+        if (Departed(request.ActorId) || request.Other!=null && Departed(request.Other))
+            throw new ArgumentException("Trading participant has departed.");
+        if (behavior!=null && request.Tick!=behavior.Now)
+            throw new ArgumentException("Use the shared behavior tick.");
+        if (request.Kind is "pickup" or "move" or "handover" or "deliver" or "return")
+        {
+            if (request.Kind == "handover") ModuleCatalog.CheckId(request.Other, "other");
+            CheckPositionProvider(request.ActorId,request.Other);
+            behavior?.RequireAvailable(request.ActorId,book.Location(request));
+            if (request.Kind=="handover")
+            {
+                behavior?.CheckContact(request.ActorId,request.Other!,request.Tick);
+                behavior?.RequireAvailable(request.Other!,request.Site ?? "");
+            }
+        }
+        return book.Execute(request,economy,social);
+    }
+    public TradeView ReadTrade() => Enabled(commerce,"commerce").View();
+
+    public bool RecordSocial(SocialEvent e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        var network=Enabled(social,"social");
+        if (network.Repeated(e)) return false;
+        if (e.Other!=null) CheckPositionProvider(e.ActorId,e.Other);
+        if (e.Tick < (institution?.Tick??0) || e.Tick < (commerce?.Tick??0))
+            throw new ArgumentException("Social input predates an existing commitment.");
+        if (e.Kind=="exit" && (commerce?.Committed(e.ActorId)==true || (image.Commerce?.Events.Length??0)>0 ||
+            image.Behavior?.Autonomy?.Minds.Any(m=>m.Profile.ActorId==e.ActorId)==true ||
+            image.Behavior?.Actors.Any(a=>a.ActorId==e.ActorId && a.Last?.State=="pending")==true ||
+            ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(e.ActorId)))
+            throw new ArgumentException("Settle existing commitments before exit. Enable dormant commerce for this check.");
+        return network.Apply(e,identities!,behavior);
+    }
+    public SocialView ReadSocial(SocialQuery q)
+    {
+        var network = Enabled(social, "social");
+        ArgumentNullException.ThrowIfNull(q);
+        if (identities!.Resolve(new(ActorId:q.ActorId)) == null) throw new ArgumentException("Unknown actor.");
+        return network.View(q, behavior?.Now ?? network.Tick);
+    }
 
     public SessionStats ReadStats()
     {
@@ -225,6 +355,8 @@ public sealed class EngineSession : IDisposable
 
     public bool BindActor(ActorBinding request)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        if (economy?.Protected(request.ActorId)==true) throw new ArgumentException("Reserved treasury identity.");
         var directory = Enabled(identities, "identity");
         bool changed = directory.Bind(request, workday == null ? null : workday.CheckBinding);
         memory?.Register(request.ActorId);
@@ -253,12 +385,22 @@ public sealed class EngineSession : IDisposable
     public BehaviorDefinitions DescribeBehavior() => Decisions.Describe();
     public bool AddNeed(InitialNeed need) => Decisions.Add(need, identities!);
     public bool SupplyTarget(Supply change) => Decisions.SupplyTarget(change);
-    public Decision ChooseAction(ChoiceRequest request) => Decisions.Choose(request, identities!);
+    public Decision ChooseAction(ChoiceRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (Departed(request.ActorId)) throw new ArgumentException("Actor has departed.");
+        return Decisions.Choose(request, identities!);
+    }
     public Decision ResolveAction(ActionOutcome outcome) => Decisions.Resolve(outcome, identities!, memory);
     public BehaviorView ReadBehavior(BehaviorQuery query) => Decisions.View(query);
 
     public bool SetupAutonomy(Habitat setup) => Decisions.Setup(setup);
-    public bool EnrollActor(Enrollment enrollment) => Decisions.Enroll(enrollment);
+    public bool EnrollActor(Enrollment enrollment)
+    {
+        ArgumentNullException.ThrowIfNull(enrollment);
+        if (Departed(enrollment.ActorId)) throw new ArgumentException("Actor has departed.");
+        return Decisions.Enroll(enrollment);
+    }
     public bool SetPassage(Passage passage) => Decisions.ChangePassage(passage);
     public AdvanceResult AdvanceAutonomy(AdvanceRequest request) => Decisions.Advance(request, executionSession, identities!, memory);
     public ExecutionView ReadExecution(MindQuery query) => Decisions.Execution(query, executionSession);
@@ -271,6 +413,8 @@ public sealed class EngineSession : IDisposable
     {
         var ledger = Enabled(active.Contains("workday") ? economy : null, "workday");
         var candidate = Workday.Create(setup, ledger);
+        if (ScheduledActors(setup).Any(Departed)) throw new ArgumentException("Departed participant.");
+        if (WorkAccounts(setup).Any(ledger.Protected)) throw new ArgumentException("Reserved treasury account.");
         if (identities != null) candidate.CheckRoster(identities);
         if (workday == null) { workday = candidate; return true; }
         if (!workday.SameSetup(candidate)) throw new InvalidOperationException("This world already has different workday definitions.");

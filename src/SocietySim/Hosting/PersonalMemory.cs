@@ -71,6 +71,7 @@ internal sealed class PersonalMemory
     }
 
     private readonly ContextKnowledge knowledge = new();
+    internal Social? Social { get; set; }
     public bool Learn(KnowledgeCard card) => knowledge.Add(card, actors.ContainsKey);
     public bool Teach(Teaching lesson) => knowledge.Teach(lesson, actors.ContainsKey);
     public ContextRef[] LinksFor(Evidence evidence) => knowledge.LinksFor(evidence);
@@ -83,6 +84,7 @@ internal sealed class PersonalMemory
             if (e.Tick <= query.AsOfTick)
                 yield return new(e.EventId, "memory", "witnessed", e.EventId, e.Tick, e.Text, e.Site, e.Kind, e.Subject);
         foreach (var card in knowledge.Visible(query)) yield return card;
+        if (Social != null) foreach (var evidence in Social.Visible(query)) yield return evidence;
     }
 
     public Evidence? ReadAccount(ReadAccountRequest request)

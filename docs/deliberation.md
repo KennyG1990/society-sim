@@ -1,0 +1,9 @@
+# Longer plans and falsifiable measurements
+
+Enable identity, behavior and deliberation. Add needs, resources, actions and an enrolled actor as in [autonomy](autonomy.md). `setAmbition` accepts actorId, an existing needId, revision starting at 1 and an absolute deadline. Importance is 1–10. Depth is 3–6 and budget is 1–512 expansion attempts per decision. An optional suggestion must be a defined action ID. No provider is contacted.
+
+The bounded search considers up to 16 available choices from remembered sites. It projects travel, costs, decay, input levels and stock. It compares the result to the ordinary planner, commits only the next step and replans after settlement. Inspect actor.search in `autonomyStatus`. A small budget can miss a viable plan. A saved step resumes. Search scratch space is discarded. Action definitions and their effects still come from the adapter.
+
+Longer plans compete on expected gain per elapsed tick. A step must improve at least one level after decay and capacity limits. Familiarity with the first step cannot increase the projected reward above the entire sequence's gain. The ordinary plan remains the fallback.
+
+For a study call `measure` with eventId, study, actorId, input and output. Only witness-capable actors submit readings. Inspect `studyStatus` with study and optional input. The host supplies measured integers in ±1,000,000. After the initial sample, supply the requested nextInput. The original observer fits a line with two samples and checks a held-out third. A distinct observer must measure the fourth. The status progresses from sampling through predicting and awaitingReplication to replicated. A conflicting measurement returns the finding to sampling and increments contradictions. This tests a supplied linear family. A finding does not install a new world rule or modify stock.

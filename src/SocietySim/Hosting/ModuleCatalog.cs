@@ -13,6 +13,10 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? HandoffVersion { get; init; }
     public int? BehaviorVersion { get; init; }
     public int? IdentityVersion { get; init; }
+    public int? SocialVersion { get; init; }
+    public int? InstitutionVersion { get; init; }
+    public int? DeliberationVersion { get; init; }
+    public int? CommerceVersion { get; init; }
     public string[]? Domains { get; init; }
 }
 public sealed record SetupProblem(string Module, string Code, string Detail);
@@ -24,6 +28,10 @@ public static class ModuleCatalog
     public static ModuleSpec[] Describe() =>
     [
         new("identity", ["actorIds"], ["actorIdentity"], ["bindActor", "resolveActor"]) { IdentityVersion = 1 },
+        new("institutions", [], ["collectiveMandates"], ["govern", "institutionStatus"], ["identity","social","economy"]) { InstitutionVersion = 1 },
+        new("deliberation", [], ["ambitions", "experiments"], ["setAmbition", "measure", "studyStatus"], ["identity", "behavior"]) { DeliberationVersion = 1 },
+        new("commerce", [], ["tradeLots", "tradeOrders"], ["trade", "tradeStatus"]) { CommerceVersion = 1 },
+        new("social", [], ["socialBeliefs"], ["recordSocial", "socialStatus"], ["identity"]) { SocialVersion = 1 },
         new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
             ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget",
              "chooseAction", "resolveAction", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage",

@@ -1,0 +1,270 @@
+namespace SocietySim.Hosting;
+
+public sealed record SocialEvent(string EventId, long Tick, string ActorId, string Kind, string? Other = null,
+    string? Subject = null, string? Predicate = null, string? Value = null, string? Reference = null,
+    long? Until = null, bool Private = false, int Confidence = 80);
+public sealed record SocialQuery(string ActorId, string? Subject = null, string? Predicate = null);
+public sealed record SocialReport(string Origin, string Observer, string Subject, string Predicate, string Value,
+    long Observed, long Received, string Channel, string Receipt, string? Parent, string? Speaker, int Hops,
+    int Confidence, bool Private, long Until, string? Retracts);
+public sealed record Relationship(string Other, int Trust, int Affinity, int Promises, int Broken);
+public sealed record Belief(string Subject, string Predicate, string Value, int Confidence, int Sources);
+public sealed record Circle(string Name, string? Parent, string? Leader, string[] Members);
+public sealed record SocialView(long Tick, SocialReport[] Reports, Belief[] Beliefs, Relationship[] Relationships, Circle[] Groups);
+internal sealed record SocialImage(SocialEvent[] Events);
+
+// Rebuild derived indexes from accepted immutable events. No truth table is mutated by telling.
+internal sealed class Social
+{
+    private readonly Dictionary<string, SocialEvent> events = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Dictionary<string, SocialReport>> inbox = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<SocialReport>> messages = new(StringComparer.Ordinal);
+    private readonly HashSet<(string Recipient,string Origin)> retracted = [];
+    private readonly Dictionary<string, Dictionary<string, Relationship>> edges = new(StringComparer.Ordinal);
+    private readonly HashSet<string> resolved = new(StringComparer.Ordinal);
+    private readonly HashSet<string> departed = new(StringComparer.Ordinal);
+    private readonly HashSet<string> talking = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string?> parents = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Dictionary<string, string?>> members = new(StringComparer.Ordinal);
+    private readonly HashSet<(string, string)> corrected = [];
+    public long Tick { get; private set; }
+    internal int Count => events.Count;
+    internal bool Withdrawn(string who,string origin) => retracted.Contains((who,origin));
+    private static void Check(bool value)
+    {
+        if (!value) throw new ArgumentException("Invalid social event, provenance, time or audience.");
+    }
+
+    private IEnumerable<SocialReport> Mail(string who) =>
+        inbox.TryGetValue(who, out var rows) ? rows.Values : [];
+    private IEnumerable<SocialReport> Active(string who, long at)
+    {
+        var current = Mail(who).Where(r => r.Received <= at);
+        var withdrawn = current.Where(r => r.Retracts != null).Select(r => r.Retracts).ToHashSet();
+        var direct = current.Where(r => r.Hops == 0 && r.Retracts == null)
+            .GroupBy(r => (r.Subject,r.Predicate)).ToDictionary(g=>g.Key,g=>g.Max(r=>r.Observed));
+        return current.Where(r => r.Retracts == null && !withdrawn.Contains(r.Origin) && at < r.Until &&
+            (r.Hops == 0 || r.Observed > direct.GetValueOrDefault((r.Subject,r.Predicate),-1)));
+    }
+    private Relationship Edge(string who, string other) =>
+        edges.TryGetValue(who, out var map) && map.TryGetValue(other, out var edge) ? edge : new(other, 50, 0, 0, 0);
+    private void Change(string who, string other, int trust, int affinity, int obligations = 0, int broken = 0)
+    {
+        var old = Edge(who, other);
+        if (!edges.TryGetValue(who, out var map)) edges[who] = map = new(StringComparer.Ordinal);
+        map[other] = new(other, Math.Clamp(old.Trust + trust, 0, 100), Math.Clamp(old.Affinity + affinity, -100, 100),
+            old.Promises + obligations, old.Broken + broken);
+    }
+
+    public int Preference(string who, string other)
+    {
+        var r = Edge(who, other);
+        return r.Trust + r.Affinity / 4 - Math.Min(r.Promises, 5);
+    }
+    private Belief[] Beliefs(string who, long at) => Active(who, at)
+        .GroupBy(r => (r.Subject, r.Predicate))
+        .Select(g =>
+        {
+            // One vote per original observer. Newer firsthand evidence supersedes earlier reports.
+            var latest = g.GroupBy(r => r.Observer).Select(x => x.OrderBy(r => r.Observed).Last()).ToArray();
+            var own = latest.FirstOrDefault(r => r.Observer == who);
+            if (own != null && own.Observed >= latest.Max(r => r.Observed))
+                return new Belief(g.Key.Subject, g.Key.Predicate, own.Value, own.Confidence, 1);
+            return latest.GroupBy(r => r.Value).Select(v => new Belief(g.Key.Subject, g.Key.Predicate, v.Key,
+                Math.Min(100, v.Sum(r => r.Confidence * (r.Speaker == null ? 100 : Edge(who, r.Speaker).Trust) / 100)), v.Count()))
+                .OrderByDescending(b => b.Confidence).ThenBy(b => b.Value, StringComparer.Ordinal).First();
+        }).ToArray();
+
+    public bool Avoid(string who, string site, long at) => inbox.ContainsKey(who) &&
+        Beliefs(who, at).Any(b => b.Subject == site && b.Predicate == "availability" && b.Value == "empty" && b.Confidence >= 30);
+
+    private void Receive(string who, SocialReport row)
+    {
+        (inbox.TryGetValue(who, out var store) ? store : inbox[who] = new(StringComparer.Ordinal)).Add(row.Origin, row);
+        if (!messages.TryGetValue(who,out var list)) messages.Add(who,list=[]);
+        list.Add(row);
+        if (row.Retracts != null) retracted.Add((who,row.Retracts));
+    }
+
+    internal bool Repeated(SocialEvent e) => events.TryGetValue(e.EventId,out var prior) && prior==e;
+    public bool Apply(SocialEvent e, ActorIdentities ids, Behavior? world, bool restoring = false, bool archive = false)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        ModuleCatalog.CheckId(e.ActorId,"actor");
+        ModuleCatalog.CheckId(e.EventId,"event");
+        if (events.TryGetValue(e.EventId, out var old)) { Check(old == e); return false; }
+        string a = e.ActorId, b = e.Other ?? "", key = e.Subject ?? "";
+        foreach (var field in new[] { e.EventId, a, e.Other, e.Subject, e.Predicate, e.Value, e.Reference })
+            if (field != null) ModuleCatalog.CheckId(field, "social");
+        Check(e.Tick >= Tick && e.Tick <= 1_000_000_000_000 && e.Confidence is >= 1 and <= 100 &&
+            (e.Until == null || e.Until > e.Tick) && ids.Resolve(new(ActorId:a)) != null && !departed.Contains(a));
+        if (b.Length > 0) Check(b != a && ids.Resolve(new(ActorId:b)) != null && !departed.Contains(b));
+        if (world != null) world.CheckContact(a, b, e.Tick);
+        string reference = e.Reference ?? "";
+        switch (e.Kind)
+        {
+            case "reading":
+                Check((restoring || archive) && events.TryGetValue(reference,out var originalEvent) &&
+                    originalEvent.Kind=="see" && !originalEvent.Private && !resolved.Contains(reference));
+                var author=events[reference].ActorId;
+                var page=inbox[author][reference];
+                Check(page.Until>e.Tick && (!inbox.TryGetValue(a,out var prior) || !prior.ContainsKey(reference)));
+                Receive(a,page with { Channel="archive", Receipt=e.EventId, Speaker=author, Received=e.Tick,
+                    Parent=page.Receipt, Hops=1, Confidence=page.Confidence*9/10 });
+                break;
+            case "see":
+            case "withdraw":
+                if (!restoring) ids.Require(a, "witness");
+                if (e.Kind == "withdraw")
+                {
+                    Check(events.TryGetValue(reference, out var origin) && origin.ActorId == a && origin.Kind == "see" &&
+                        !resolved.Contains(reference));
+                    var original = inbox[a][reference];
+                    Receive(a, original with { Origin = e.EventId, Receipt = e.EventId, Retracts = reference,
+                        Channel = "withdrawal", Received = e.Tick, Observed = e.Tick, Until = long.MaxValue });
+                    resolved.Add(reference);
+                    break;
+                }
+                Check(key.Length > 0 && e.Predicate != null && e.Value != null && e.Reference == null);
+                foreach (var report in Active(a, e.Tick).Where(r => r.Speaker != null && r.Subject == key &&
+                             r.Predicate == e.Predicate).GroupBy(r => r.Speaker).Select(x => x.Last()))
+                    if (corrected.Add((a, report.Origin)))
+                        Change(a, report.Speaker!, report.Value == e.Value ? 4 : -8, 0);
+                Receive(a, new(e.EventId, a, key, e.Predicate!, e.Value!, e.Tick, e.Tick, "observation",
+                    e.EventId, null, null, 0, e.Confidence, e.Private, e.Until ?? long.MaxValue, null));
+                break;
+            case "tell":
+                Check(b.Length > 0 && inbox.ContainsKey(a) && inbox[a].ContainsKey(reference));
+                var r = inbox[a][reference];
+                Check(!r.Private && r.Hops < 4 && e.Tick < r.Until &&
+                    (r.Retracts == null ? !Mail(a).Any(x => x.Retracts == reference) :
+                        inbox.TryGetValue(b, out var box) && box.ContainsKey(r.Retracts)));
+                if (inbox.TryGetValue(b, out var known) && known.ContainsKey(reference)) return false;
+                Receive(b, r with { Parent = r.Receipt, Receipt = e.EventId, Speaker = a, Channel = "reported",
+                    Hops = r.Hops + 1, Received = e.Tick, Confidence = Math.Max(1, r.Confidence * 9 / 10) });
+                Change(b, a, 0, 1);
+                break;
+            case "talk": Check(e.Value is "on" or "off"); if (e.Value == "on") talking.Add(a); else talking.Remove(a); break;
+            case "help": case "deception": case "promise":
+                Check(b.Length > 0);
+                if (e.Kind == "promise") Change(b, a, 0, 0, 1);
+                else if (e.Kind == "help") Change(b, a, 10, 12);
+                else Change(b, a, -30, -25);
+                break;
+            case "kept": case "broken":
+                Check(events.TryGetValue(reference, out var p) && p.Kind == "promise" && p.ActorId == a &&
+                    p.Other == b && !resolved.Contains(reference));
+                resolved.Add(reference);
+                if (e.Kind == "kept") Change(b, a, 14, 6, -1);
+                else Change(b, a, -25, -20, -1, 1);
+                break;
+            case "found":
+                Check(key.Length > 0 && !parents.ContainsKey(key) && (e.Reference == null ||
+                    members.TryGetValue(reference, out var parent) && parent.ContainsKey(a)));
+                parents.Add(key, e.Reference); members.Add(key, new(StringComparer.Ordinal) { [a] = null }); break;
+            case "join":
+                Check(members.TryGetValue(key, out var group) && !group.ContainsKey(a));
+                members[key].Add(a, null); break;
+            case "support":
+                Check(members.TryGetValue(key, out var circle) && circle.ContainsKey(a) && (b == "" || circle.ContainsKey(b)));
+                members[key][a] = e.Other; break;
+            case "leave": Check(members.ContainsKey(key) && members[key].ContainsKey(a)); Leave(key, a); break;
+            case "exit":
+                world?.RequireExternal(a);
+                departed.Add(a); talking.Remove(a);
+                foreach (var name in members.Keys) Leave(name, a);
+                break;
+            default: throw new ArgumentException("Unknown social event kind.");
+        }
+        events.Add(e.EventId, e);
+        Tick = e.Tick;
+        return true;
+    }
+
+    private void Leave(string group, string actor)
+    {
+        var list = members[group];
+        if (!list.Remove(actor)) return;
+        foreach (var voter in list.Where(x => x.Value == actor).Select(x => x.Key).ToArray()) list[voter] = null;
+    }
+    public bool Member(string name, string who) => members.TryGetValue(name, out var m) && m.ContainsKey(who);
+    public string? Leader(string name)
+    {
+        var m = members[name];
+        return m.Values.Where(v => v != null).GroupBy(v => v).FirstOrDefault(v => v.Count() > m.Count / 2)?.Key;
+    }
+    public bool Present(string actor) => !departed.Contains(actor);
+    public bool Talks(string actor) => talking.Contains(actor);
+
+    // A decision permits one local message, with bounded fan-out and a short candidate window.
+    public void Converse(string recipient, IEnumerable<string> nearby, long turn, long tick, ActorIdentities ids)
+    {
+        if (!Talks(recipient)) return;
+        foreach (var speaker in nearby.Take(8))
+        {
+            if (speaker == recipient || !Talks(speaker) || !messages.TryGetValue(speaker, out var rows)) continue;
+            for (int i=0; i<Math.Min(rows.Count,16); i++)
+            {
+                var r=rows[(int)(((turn-1)%rows.Count+i)%rows.Count)];
+                if (r.Private || r.Hops >= 4 || tick >= r.Until || (r.Hops > 0 && r.Received == tick) ||
+                    retracted.Contains((speaker,r.Origin)) ||
+                    (inbox.TryGetValue(recipient, out var current) && current.ContainsKey(r.Origin)) ||
+                    (r.Retracts != null && (current == null || !current.ContainsKey(r.Retracts)))) continue;
+                string id = Fingerprint(recipient, r.Origin);
+                if (events.ContainsKey(id)) continue;
+                Apply(new(id, tick, speaker, "tell", recipient, Reference:r.Origin), ids, null);
+                return;
+            }
+        }
+    }
+
+    public void CheckAvailability(string actor, string site, bool available, long tick, ActorIdentities ids)
+    {
+        if (!inbox.ContainsKey(actor) || !Present(actor)) return;
+        var last = Active(actor, tick).LastOrDefault(r => r.Predicate == "availability" && r.Subject == site);
+        if (last == null || last.Speaker == null) return;
+        string id = Fingerprint(actor, "verified/" + last.Receipt);
+        if (!events.ContainsKey(id))
+            Apply(new(id, tick, actor, "see", Subject:site, Predicate:"availability", Value:available ? "available" : "empty",
+                Until:tick+16, Confidence:100), ids, null);
+    }
+
+    private static string Fingerprint(string actor, string origin) => "exchange/" +
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new[] { actor, origin })));
+
+    public SocialView View(SocialQuery q, long now)
+    {
+        var a = q.ActorId;
+        return new(now, Mail(a).Where(r => (q.Subject == null || r.Subject == q.Subject) &&
+            (q.Predicate == null || r.Predicate == q.Predicate)).ToArray(),
+            Beliefs(a, now).Where(b => (q.Subject == null || b.Subject == q.Subject) &&
+            (q.Predicate == null || b.Predicate == q.Predicate)).ToArray(),
+            edges.TryGetValue(a, out var map) ? map.Values.OrderBy(r => r.Other, StringComparer.Ordinal).ToArray() : [],
+            members.Where(m => m.Value.ContainsKey(a)).Select(m => new Circle(m.Key, parents[m.Key], Leader(m.Key),
+                m.Value.Keys.Order(StringComparer.Ordinal).ToArray())).ToArray());
+    }
+
+    public IEnumerable<Evidence> Visible(ContextQuery q)
+    {
+        foreach (var r in Active(q.ActorId, q.AsOfTick))
+            if (!r.Private || q.ListenerId == q.ActorId)
+                yield return new(Fingerprint(q.ActorId, r.Origin), "intelligence",
+                    r.Hops == 0 ? "witnessed" : "reported", r.Speaker ?? r.Observer, r.Received,
+                    $"{r.Subject} {r.Predicate} {r.Value} (confidence {r.Confidence}%)", Subject:r.Subject, OriginId:r.Origin);
+    }
+
+    internal SocialImage Capture() => new(events.Values.ToArray());
+    internal static Social Restore(SocialImage image, ActorIdentities ids)
+    {
+        var value = new Social();
+        try
+        {
+            foreach (var e in image.Events)
+                if (!value.Apply(e, ids, null, true)) throw new ArgumentException();
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or KeyNotFoundException)
+        { throw new InvalidDataException("Inconsistent social history.", e); }
+        return value;
+    }
+}

@@ -105,6 +105,7 @@ internal sealed partial class Behavior
             Owner = World.Execution == "mixed" ? InitialOwner : null
         };
         minds.Add(profile.ActorId, mind);
+        PlaceContact(mind, true);
         queue.Add(Key(mind));
         return true;
     }
@@ -141,7 +142,12 @@ internal sealed partial class Behavior
 
     private void Schedule(Mind mind)
     {
-        if (minds.TryGetValue(mind.Profile.ActorId, out var previous)) IndexTeacher(previous, false);
+        if (minds.TryGetValue(mind.Profile.ActorId, out var previous))
+        {
+            IndexTeacher(previous, false);
+            PlaceContact(previous, false);
+        }
+        PlaceContact(mind, true);
         minds[mind.Profile.ActorId] = mind;
         IndexTeacher(mind, true);
         if (mind.Waiting) waiting++;

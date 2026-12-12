@@ -36,6 +36,10 @@ The mill buys grain and the bakery buys flour. Households buy the bread that act
 | Ask two characters about the same night and get different accounts. | Your game identifies who saw the lanterns light up. Society Sim saves the event for May. Jo, who was elsewhere, has no such memory. For dialogue, the engine can retrieve the speaker’s evidence and prepare it for an optional hosted model. [Character context](docs/character-context.md) |
 | Leave a habitat running while you explore somewhere else. | Give the engine a map and a time budget. In the [autonomous example](docs/autonomy.md), one creature experiments, another learns from it, and both pay for the trials they perform. |
 | Meet someone halfway through a job. | The [handoff example](docs/handoff.md) takes over one offscreen task, loses the acknowledgement and recovers a single physical result in a small test host. |
+| Hear a bad tip and rethink the next trip. | A [report](docs/social.md) can divert an explorer. A firsthand correction can change their trust in the speaker. A broken promise can cost a supplier the next order. |
+| Interrupt a shipment and still account for every unit. | [Commerce](docs/commerce.md) tracks the owner, carrier, location and money held for an order. A part delivery pays only for what arrived. |
+| Learn from an experiment. | [Deliberation](docs/deliberation.md) explores longer sequences of host-defined actions. A separate measurement API tests linear predictions against fresh observations from a second actor. |
+| Pass knowledge to a successor. | Members can support a leader, pay a volunteer and [archive an observation](docs/institutions.md). A later reader can act on the report with its original attribution. |
 | Let a creature decide where to feed. | Supply reachable patches and their costs. With [runtime behavior](docs/runtime-behavior.md), a mod can add a new verb mid-session. A chosen visit holds stock until the host reports the result. |
 | Meet the same creature after it changes herds. | Your game supplies a persistent key, its own species and group names, and the behaviors this individual can use. A change in affiliation preserves the creature’s earlier experiences. [Actor identity](docs/actor-identity.md) |
 | Pay for a shipment in a world with no characters at all. | Enable the economy and supply account IDs and opening balances. A transfer changes the two balances and survives reload. [Economy manifest](examples/modules/economy.json) |
@@ -47,7 +51,7 @@ To try the lanterns example after building, run `python examples/modules/client.
 
 1. **Choose the systems.** A manifest declares what your adapter can supply and which modules to enable. It can start empty. Run `check-config` to find missing inputs before opening a save.
 2. **Translate the game’s data.** Map persistent game IDs, confirmed events and witnesses to engine operations. A .NET host can call `EngineSession` directly. Other hosts can exchange UTF-8 JSON lines with a local process.
-3. **Advance and read the world.** Send the target time when a workday should advance, then read the resulting cargo, stock or wages. Use `configure` to change the selection while the game is running. Disabled modules retain their saved records.
+3. **Advance and read the world.** Send the target time when a workday should advance, then read the resulting cargo, stock or wages. Use `configure` to change the selection while the game is running. Disabled modules retain their saved records. Settle funded orders first and keep treasury providers enabled while institutional records exist.
 4. **Pair the saves.** Store the matching simulation checkpoint with each game save so loading an earlier slot restores the same people, possessions and memories that the enabled modules tracked. [Adapter and save guide](docs/connect-your-game.md)
 
 ## How far does it go?

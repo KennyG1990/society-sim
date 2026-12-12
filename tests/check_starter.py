@@ -40,8 +40,22 @@ def check(dotnet, archive):
 
         catalog = json.loads(run(dotnet, "SocietySim.Cli.dll", "modules"))
         check_selection(dotnet, folder, catalog, run)
-        if {m["id"] for m in catalog["modules"]} != {"identity", "memory", "economy", "law", "police", "fire", "witnessReports", "retrieval", "workday", "behavior"}:
+        base = {"identity", "memory", "economy", "law", "police", "fire", "witnessReports", "retrieval", "workday", "behavior"}
+        added = {
+            "social": ("socialVersion", {"recordSocial", "socialStatus"}, {"identity"}),
+            "commerce": ("commerceVersion", {"trade", "tradeStatus"}, set()),
+            "deliberation": ("deliberationVersion", {"setAmbition", "measure", "studyStatus"}, {"identity", "behavior"}),
+            "institutions": ("institutionVersion", {"govern", "institutionStatus"}, {"identity", "social", "economy"}),
+        }
+        by_id = {m["id"]: m for m in catalog["modules"]}
+        if set(by_id) != base | set(added) or len(by_id) != len(catalog["modules"]):
             raise ValueError("Incomplete starter catalog")
+        for name, (version, operations, dependencies) in added.items():
+            spec = by_id[name]
+            if (spec.get(version) != 1 or set(spec["operations"]) != operations
+                    or set(spec.get("requiresModules") or []) != dependencies
+                    or not (Path(folder) / (name + ".md")).is_file()):
+                raise ValueError(f"Missing or changed {name} adapter contract")
         behavior = next(m for m in catalog["modules"] if m["id"] == "behavior")
         if (behavior.get("behaviorVersion") != 1 or "resolveAction" not in behavior["operations"]
                 or not all((Path(folder) / name).is_file() for name in ("behavior.py", "runtime-behavior.md"))):

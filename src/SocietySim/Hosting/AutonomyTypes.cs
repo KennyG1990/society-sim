@@ -26,6 +26,8 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
     PendingStep? Step = null, bool Waiting = false, HostResult? LastReceipt = null, LifeEvent? LastResult = null)
 {
     public ExecutionOwner? Owner { get; init; }
+    public SearchResultView? Search { get; init; }
+    public string? ContactCursor { get; init; }
 }
 public sealed record AutonomyView(long Tick, long Batch, int Population, int Waiting, long? NextTick, Mind? Actor = null);
 
