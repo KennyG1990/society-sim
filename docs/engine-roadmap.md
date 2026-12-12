@@ -1,5 +1,18 @@
 # A simulation engine for game developers
 
+## Portable societies
+
+[Scope and engineering records](https://github.com/KennyG1990/society-sim/issues/16) · Six equally weighted outcomes. Each sheet defines the target and how to disprove it. Run the relevant recovery and performance checks throughout.
+
+1. [Per-actor execution handoff and recovery](plans/2026-12-12-actor-handoff.md) · [#17](https://github.com/KennyG1990/society-sim/issues/17)
+2. [Beliefs, trust and social relationships](plans/2026-12-12-social-intelligence.md) · [#18](https://github.com/KennyG1990/society-sim/issues/18)
+3. [Ownership, production, trade and finance](plans/2026-12-12-ownership-trade.md) · [#19](https://github.com/KennyG1990/society-sim/issues/19)
+4. [Longer plans and reproducible experiments](plans/2026-12-12-deliberation.md) · [#20](https://github.com/KennyG1990/society-sim/issues/20)
+5. [Collective decisions and lasting institutions](plans/2026-12-12-institutions.md) · [#21](https://github.com/KennyG1990/society-sim/issues/21)
+6. [Portability and production qualification](plans/2026-12-12-qualification.md) · [#22](https://github.com/KennyG1990/society-sim/issues/22)
+
+## Current capabilities
+
 The product is the reusable simulation. A game selects the behaviors it needs, provides what it already knows, and retains authority over its own game mechanics. Society Sim owns the facts its enabled modules produce. The engine issue tracks the current work. [Engineering record](https://github.com/KennyG1990/society-sim/issues/2)
 
 The [RAG domain contract](rag-domains.md) covers host selection, linked evidence and teaching. Its next integration check is an actual game emitting perceptions and acting on a learned procedure.
