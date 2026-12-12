@@ -21,7 +21,7 @@ def check_free(folder):
             raise RuntimeError("Low available physical memory")
 
 
-def run(archive, sizes):
+def run(archive, sizes, compact):
     with TemporaryDirectory() as folder:
         root = Path(folder)
         check_free(root)
@@ -40,7 +40,8 @@ def run(archive, sizes):
                 job=root/(size+"-"+mode)
                 job.mkdir()
                 check_free(job)
-                data=subprocess.run(["dotnet",str(root/"bin/Release/net10.0/Test.dll"),size,mode],cwd=job,
+                data=subprocess.run(["dotnet",str(root/"bin/Release/net10.0/Test.dll"),size,mode,
+                                     *(["br1"] if compact else [])],cwd=job,
                                     text=True,stdout=subprocess.PIPE,timeout=240)
                 print(data.stdout, end="", flush=True)
                 data.check_returncode()
@@ -56,5 +57,6 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("archive")
     parser.add_argument("sizes",nargs="+",choices=["1000","10000","100000"])
+    parser.add_argument("--compact",action="store_true",help="Explicitly select br1 in both fixtures")
     args=parser.parse_args()
-    sys.exit(run(args.archive,args.sizes))
+    sys.exit(run(args.archive,args.sizes,args.compact))

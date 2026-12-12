@@ -153,7 +153,7 @@ Requests that change memory or money use durable event IDs. Repeating a successf
 
 Some commitments require active providers. Settle funded orders and agreements before parking commerce. Keep economy enabled when loading monetary trade history. Keep institutions and its dependencies enabled with institutional records. To retire participants, first settle their work, custody and orders.
 
-The checkpoint payload limit is 128 MiB. Save before approaching the limit and retain the previous matched pair. Social and transaction journals grow with accepted events. [Short load test and limits](https://github.com/KennyG1990/society-sim/issues/33#issuecomment-7655300174) covers a single site, 10% active actors and 1% host confirmations. Benchmark dense histories and frame times in your adapter separately.
+The stored checkpoint payload limit is 128 MiB. The [optional br1 encoding](checkpoint-encoding.md) can fit longer histories within that bound and limits decoded data to 256 MiB. Retain the previous matched pair. Social and transaction journals grow with accepted events. Benchmark dense histories and frame times in your adapter separately.
 
 The `workday` catalog entry advertises `workdayVersion: 2`. Optional recipe inputs, recurring household purchases and alternate carriers share the ordinary workday schedule, ledger and checkpoint. `setWorkRoad` changes outbound access for a named route. Read `workdayStatus` for per-buyer outcomes, cargo and current road revisions. [Operation, ordering and restore rules](portable-workday.md#household-demand-and-paid-inputs)
 

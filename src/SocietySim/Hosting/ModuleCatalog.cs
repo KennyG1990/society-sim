@@ -3,6 +3,7 @@ namespace SocietySim.Hosting;
 public sealed record HostManifest(int Version, string World, string[] Provides, string[] Enable)
 {
     public string[]? RetrievalDomains { get; init; }
+    public string? CheckpointEncoding { get; init; }
 }
 public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, string[] Operations, string[]? RequiresModules = null)
 {
@@ -82,6 +83,8 @@ public static class ModuleCatalog
         ArgumentNullException.ThrowIfNull(manifest);
         List<SetupProblem> problems = [];
         if (manifest.Version != 1) problems.Add(new("", "unsupportedVersion", "Use manifest version 1."));
+        if (manifest.CheckpointEncoding is not (null or "br1"))
+            problems.Add(new("", "unsupportedCheckpointEncoding", "Omit checkpointEncoding or select br1."));
         if (!ValidId(manifest.World)) problems.Add(new("", "invalidWorld", "Supply a stable world or save-branch ID."));
         var provides = Names(manifest.Provides, "provides");
         var enabled = Names(manifest.Enable, "enable");

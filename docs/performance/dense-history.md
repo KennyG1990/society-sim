@@ -18,3 +18,18 @@ Run `python tests/check_dense_history.py STARTER.zip 1000 10000 100000` from the
 The active 100k world completed 297,000 simulated and 3,000 physical actions. All 300,000 live receipts reached the intended actors. No completion was late by a simulated tick. Processing completions due at the same tick spanned up to 2.108 seconds of wall time. The earlier 469-byte generation survived the refusal byte-for-byte and reopened with its original receipt. The active population could **not** be restored. The runner reports this capacity failure with exit 2.
 
 Page latency covers scheduler calls. The probe also prints p99 with callbacks, allocation totals, capture time and process working set including the checking code. It retains token indexes and opens a new session in the same process. Idle rows have no completion delay sample. A 250 ms scheduler p99 budget is a diagnostic bound. These results give no host frame guarantee, ten-hour stability result or claim about histories longer than three actions.
+
+## Opt-in compressed format
+
+[Follow-up #59](https://github.com/KennyG1990/society-sim/issues/59) uses [checkpointEncoding br1](../checkpoint-encoding.md). Pass --compact to the same driver. This run used SHA-256 `223A62864F4FA91A0A79E5A6B0922A980814D6EE519FDF62F3C08D25C202D4D1`. Timings are a single sample per profile, with the same per-actor correctness checks. Changes in scheduler timings can reflect background load.
+
+| Actors | History | Page p50 / p95 / p99 / worst ms | Advance s | Peak process MiB | Capture / total save ms | File bytes | Reopen ms |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | idle | 0.77 / 8.20 / 8.20 / 8.20 | 0.014 | 58 | 2 / 32 | 29,126 | 71 |
+| 1,000 | active | 1.12 / 10.92 / 19.27 / 19.27 | 0.126 | 71 | 2 / 77 | 328,760 | 105 |
+| 10,000 | idle | 0.73 / 0.86 / 7.92 / 7.92 | 0.089 | 104 | 15 / 130 | 257,047 | 398 |
+| 10,000 | active | 1.11 / 2.23 / 17.78 / 24.17 | 1.128 | 193 | 12 / 307 | 3,237,745 | 914 |
+| 100,000 | idle | 0.88 / 1.01 / 11.80 / 33.48 | 1.095 | 396 | 234 / 1048 | 2,531,141 | 3,271 |
+| 100,000 | active | 1.48 / 3.17 / 27.27 / 99.07 | 13.628 | 1254 | 189 / 1906 | 32,302,775 | 8,334 |
+
+All six profiles passed the per-actor, authority, inventory and generation checks. With 100,000 active actors the engine restored all 300,000 observations. Completion skew was zero ticks with immediate synthetic replies. The largest wall-time span for completions at a single tick was 2.013 s. Scheduler page p99 including callback processing was 27.91 ms. The probe allocated 2,811,404,656 bytes cumulatively over the advance. Reopening the save and copying a snapshot on the host thread still cost time. The smaller file does not resolve these latency constraints.

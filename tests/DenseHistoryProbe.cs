@@ -12,7 +12,8 @@ static void Check(bool ok,string detail)
 static string Id(int i) => $"population/sector-{i%32:D2}/actor-{i:D7}";
 static void Guard()
 {
-    if(Environment.WorkingSet>2L*1024*1024*1024) throw new Exception("Working set budget exceeded.");
+    using var process=Process.GetCurrentProcess();
+    if(process.PeakWorkingSet64>2L*1024*1024*1024) throw new Exception("Working set budget exceeded.");
 }
 
 static double Ms(long start)=>Stopwatch.GetElapsedTime(start).TotalMilliseconds;
@@ -23,7 +24,7 @@ bool dense=args[1]=="dense";
 Check((n is 1000 or 10000 or 100000) && (args[1] is "idle" or "dense"),"Invalid fixture.");
 int rounds=dense?3:0;
 var manifest=new HostManifest(1,"dense",["actorIds","opportunities","actionOutcomes","witnesses"],
-    ["identity","behavior","memory"]);
+    ["identity","behavior","memory"]) { CheckpointEncoding=args.Length>2?args[2]:null };
 const string slot="history.sim";
 byte[] prior;
 long setup=Stopwatch.GetTimestamp();
@@ -162,7 +163,7 @@ using(var s=EngineSession.Connect(manifest,slot))
     Guard();
     double p99=Percentile(pages,.99);
     Console.WriteLine(JsonSerializer.Serialize(new {
-        n,dense,rounds,events,confirmed,completed,age,maxTieSpan,pages=pages.Count,prepare,advance,
+        n,dense,manifest.CheckpointEncoding,rounds,events,confirmed,completed,age,maxTieSpan,pages=pages.Count,prepare,advance,
         eventsPerSecond=events*1000/advance,p50=Percentile(pages,.5),p95=Percentile(pages,.95),
         p99,worst=pages[^1],includingCallbacksP99=Percentile(dispatch,.99),allocated,rss,
         peak=Process.GetCurrentProcess().PeakWorkingSet64,freeze,write,durable,

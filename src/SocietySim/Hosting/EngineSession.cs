@@ -63,6 +63,7 @@ public sealed partial class EngineSession : IDisposable
         if (expectedHash != null && (checkpoint == null || expectedHash.Length != 64 || !expectedHash.All(Uri.IsHexDigit)))
             throw new ArgumentException("A verified restore requires a checkpoint and its 64-digit SHA-256.");
         world = manifest.World;
+        compact = manifest.CheckpointEncoding=="br1";
         image = new(world);
         try
         {
@@ -102,6 +103,8 @@ public sealed partial class EngineSession : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         var plan = RequirePlan(manifest);
         if (manifest.World != world) throw new ArgumentException("Reconfiguration must use the same world.");
+        if (compact!=(manifest.CheckpointEncoding=="br1"))
+            throw new ArgumentException("Reconnect to change checkpoint encoding.");
         Apply(plan, manifest.RetrievalDomains);
         return plan;
     }
@@ -587,7 +590,7 @@ public sealed partial class EngineSession : IDisposable
         return writer.IsCompleted ? writer.GetAwaiter().GetResult() : new(ticket, "writing");
     }
 
-    private static string WriteSnapshot(string path, Image snapshot)
+    private string WriteSnapshot(string path, Image snapshot)
     {
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         byte[] digest;
@@ -595,11 +598,12 @@ public sealed partial class EngineSession : IDisposable
         {
             using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                output.Write(Header);
+                output.Write(compact ? CompactHeader : Header);
                 output.Write(new byte[SHA256.HashSizeInBytes]);
                 using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                 using var payload = new CheckpointPayloadStream(output, hash, MaxCheckpointBytes);
-                JsonSerializer.Serialize(payload, snapshot, Json);
+                if (compact) WriteCompact(payload,snapshot);
+                else JsonSerializer.Serialize(payload, snapshot, Json);
                 digest = hash.GetHashAndReset();
                 output.Position = Header.Length;
                 output.Write(digest);
@@ -611,21 +615,31 @@ public sealed partial class EngineSession : IDisposable
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
-    private static Image Read(string path, string? expectedHash)
+    private Image Read(string path, string? expectedHash)
     {
         using var input = File.OpenRead(path);
         int prefix = Header.Length + SHA256.HashSizeInBytes;
         if (input.Length <= prefix || input.Length - prefix > MaxCheckpointBytes) throw new InvalidDataException("Invalid checkpoint length.");
         byte[] header = new byte[Header.Length], expected = new byte[SHA256.HashSizeInBytes];
         input.ReadExactly(header);
-        if (!header.AsSpan().SequenceEqual(Header)) throw new InvalidDataException("Unknown host checkpoint format.");
+        bool encoded=header.AsSpan().SequenceEqual(CompactHeader);
+        if (encoded && !compact) throw new InvalidDataException("This checkpoint requires checkpointEncoding br1.");
+        if (!encoded && !header.AsSpan().SequenceEqual(Header)) throw new InvalidDataException("Unknown host checkpoint format.");
         input.ReadExactly(expected);
         byte[] data = new byte[checked((int)input.Length - prefix)];
         input.ReadExactly(data);
         if (!CryptographicOperations.FixedTimeEquals(expected, SHA256.HashData(data))) throw new InvalidDataException("Checkpoint checksum mismatch.");
         if (expectedHash != null && !string.Equals(expectedHash, Convert.ToHexString(expected), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Checkpoint does not match the expected game-save generation.");
-        return JsonSerializer.Deserialize<Image>(data, Json) ?? throw new InvalidDataException("Missing checkpoint state.");
+        try
+        {
+            if (encoded) return ReadCompact(data);
+            return JsonSerializer.Deserialize<Image>(data, Json) ?? throw new InvalidDataException("Missing checkpoint state.");
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException("Invalid checkpoint content or encoding.",ex);
+        }
     }
 
     public void Dispose()

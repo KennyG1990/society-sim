@@ -1,0 +1,44 @@
+using System.Buffers;
+using System.IO.Compression;
+using System.Text.Json;
+
+namespace SocietySim.Hosting;
+
+public sealed partial class EngineSession
+{
+    private static readonly byte[] CompactHeader = "SocietySim.Host/B\n"u8.ToArray();
+    private const int DecodedLimit = 256 * 1024 * 1024;
+    private readonly bool compact;
+
+    private static void WriteCompact(Stream payload,Image snapshot)
+    {
+        // Dispose the encoder before the caller finalizes the hash or publishes the file.
+        using var encoder=new BrotliStream(payload,CompressionLevel.Fastest,leaveOpen:true);
+        using var plain=new CheckpointPayloadStream(encoder,null,DecodedLimit);
+        JsonSerializer.Serialize(plain,snapshot,Json);
+    }
+
+    private static Image ReadCompact(byte[] stored)
+    {
+        // Check the entire input before materializing objects. Stream decoding alone can hide trailing bytes.
+        using (var decoder=new BrotliDecoder())
+        {
+            var scratch=new byte[64*1024];
+            var remaining=stored.AsSpan();
+            long total=0;
+            while (true)
+            {
+                var status=decoder.Decompress(remaining,scratch,out int used,out int written);
+                remaining=remaining[used..];
+                total+=written;
+                if (total>DecodedLimit) throw new InvalidDataException("Decoded checkpoint exceeds 256 MiB.");
+                if (status==OperationStatus.Done && remaining.IsEmpty) break;
+                if (status!=OperationStatus.DestinationTooSmall || used==0 && written==0)
+                    throw new InvalidDataException("Invalid, incomplete or trailing checkpoint data.");
+            }
+        }
+        using var data=new MemoryStream(stored,false);
+        using var reader=new BrotliStream(data,CompressionMode.Decompress);
+        return JsonSerializer.Deserialize<Image>(reader,Json) ?? throw new InvalidDataException("Missing checkpoint state.");
+    }
+}

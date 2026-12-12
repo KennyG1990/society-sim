@@ -39,6 +39,8 @@ def check(dotnet, archive):
             return subprocess.run(args, cwd=folder, input=input, capture_output=True, text=True, encoding="utf-8", check=True).stdout
 
         catalog = json.loads(run(dotnet, "SocietySim.Cli.dll", "modules"))
+        if "br1" not in catalog.get("checkpointEncodings",[]) or not (Path(folder)/"checkpoint-encoding.md").is_file():
+            raise ValueError("Missing opt-in checkpoint encoding or guide")
         check_selection(dotnet, folder, catalog, run)
         base = {"identity", "memory", "economy", "law", "police", "fire", "witnessReports", "retrieval", "workday", "behavior"}
         added = {

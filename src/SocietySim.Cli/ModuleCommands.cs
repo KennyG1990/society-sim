@@ -14,7 +14,8 @@ internal static class ModuleCommands
         {
             string[] checkpointOperations = ["save", "beginSave", "saveStatus"];
             string[] sessionOperations = ["configure", "sessionStats", .. checkpointOperations];
-            Write(new { version = 1, modules = ModuleCatalog.Describe(), checkpointOperations, sessionOperations, verifiedRestore = true });
+            Write(new { version = 1, modules = ModuleCatalog.Describe(), checkpointOperations,
+                sessionOperations, verifiedRestore = true, checkpointEncodings = new[] { "br1" } });
             return 0;
         }
         if (args is not (["check-config", _] or ["connect", _] or ["connect", _, _] or ["connect", _, _, _]))

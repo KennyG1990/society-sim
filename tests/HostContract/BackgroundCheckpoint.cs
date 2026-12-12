@@ -1,3 +1,4 @@
+#nullable enable
 using SocietySim.Hosting;
 
 internal static class BackgroundCheckpoint
@@ -14,13 +15,37 @@ internal static class BackgroundCheckpoint
             catch (InvalidDataException) { }
             if (target.Length != 4) throw new Exception("Limit check wrote excess data.");
         }
+        // Check the stored side of a compressed write too, including the final encoder flush.
+        using (var target = new MemoryStream())
+        using (var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256))
+        using (var limited = new CheckpointPayloadStream(target, hash, 128))
+        {
+            var bytes = new byte[4096];
+            new Random(716).NextBytes(bytes);
+            try
+            {
+                using (var encoder = new System.IO.Compression.BrotliStream(limited,
+                    System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true))
+                    encoder.Write(bytes);
+                throw new Exception("Stored compressed overflow was accepted.");
+            }
+            catch (InvalidDataException) { }
+            if (target.Length > 128) throw new Exception("Compressed size guard wrote excess data.");
+        }
+        Exercise(directory, null);
+        Exercise(directory, "br1");
+    }
+
+    private static void Exercise(string directory, string? encoding)
+    {
         // Gate a local scheduler without changing thread-pool limits for the rest of the host.
         var pair = new ConcurrentExclusiveSchedulerPair(TaskScheduler.Default, maxConcurrencyLevel: 1);
         var scheduler = pair.ExclusiveScheduler;
         using var entered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
         var manifest = new HostManifest(1, "snapshot-test", ["actorIds", "witnesses", "accountIds", "openingBalances"], ["memory", "economy"]);
-        var slot = Path.Combine(directory, "frozen.sim");
+        manifest = manifest with { CheckpointEncoding=encoding };
+        var slot = Path.Combine(directory, "frozen"+encoding+".sim");
         using (var game = EngineSession.Connect(manifest, slot))
         {
             game.RegisterActor("witness");
