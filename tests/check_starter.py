@@ -40,8 +40,12 @@ def check(dotnet, archive):
 
         catalog = json.loads(run(dotnet, "SocietySim.Cli.dll", "modules"))
         check_selection(dotnet, folder, catalog, run)
-        if {m["id"] for m in catalog["modules"]} != {"identity", "memory", "economy", "law", "police", "fire", "witnessReports", "retrieval", "workday"}:
+        if {m["id"] for m in catalog["modules"]} != {"identity", "memory", "economy", "law", "police", "fire", "witnessReports", "retrieval", "workday", "behavior"}:
             raise ValueError("Incomplete starter catalog")
+        behavior = next(m for m in catalog["modules"] if m["id"] == "behavior")
+        if (behavior.get("behaviorVersion") != 1 or "resolveAction" not in behavior["operations"]
+                or not all((Path(folder) / name).is_file() for name in ("behavior.py", "runtime-behavior.md"))):
+            raise ValueError("Missing behavior contract or starter files")
         retrieval = next(m for m in catalog["modules"] if m["id"] == "retrieval")
         if retrieval.get("sourcedDialogueVersion") != 1 or "readAccount" not in retrieval["operations"]:
             raise ValueError("Starter did not advertise the sourced dialogue contract")

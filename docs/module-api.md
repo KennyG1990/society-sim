@@ -43,6 +43,7 @@ The adapter chooses the stable world ID, declares what its game can actually sup
 | `retrieval` | Enabled memory, optional host-authored knowledge | Actor-scoped search, disclosures and budgeted prompts. See the [character-context API](character-context.md). |
 | `witnessReports` | Enabled memory and host-supplied report intentions | Incident reports derived from each consenting reporter’s recorded observation |
 | `economy` | Account IDs, currencies and initial balances in minor units | Account balances and accepted transfers |
+| `behavior` | Enabled identity and host-supplied opportunities and action outcomes | Runtime definitions, individual need levels, target stock, reservations and [action decisions](runtime-behavior.md) |
 | `workday` | Enabled economy, actor IDs, place IDs and good IDs. Supply a workday definition before advancing. | Work schedules, route progress, cargo, shop stock and scheduled meal outcomes |
 | `law` | Reports and dated local rule definitions | Matching a reported kind to the applicable rules |
 | `police` | Reports, identifiable units, confirmed arrivals and outcomes | Police assignments, waiting calls and unit availability |

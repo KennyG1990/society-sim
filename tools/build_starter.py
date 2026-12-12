@@ -28,7 +28,7 @@ def build(dotnet, target):
                              "paired_save.py", "ask_character.py", "sourced_dialogue.py", "domain_journey.py",
                              "evaluate_replies.py", "factual-cases.json", "player2_floor.py", "workday.py",
                              "workday-market.json", "workday-station.json", "neighborhood.py", "neighborhood-food.json",
-                             "actor_identity.py"):
+                             "actor_identity.py", "behavior.py"):
                     bundle.write(ROOT / "examples/modules" / name, name)
                 bundle.write(ROOT / "docs/integrator-howto.md", "README.md")
                 bundle.write(ROOT / "docs/module-api.md", "module-api.md")
@@ -37,6 +37,7 @@ def build(dotnet, target):
                 bundle.write(ROOT / "docs/sourced-dialogue.md", "sourced-dialogue.md")
                 bundle.write(ROOT / "docs/rag-domains.md", "rag-domains.md")
                 bundle.write(ROOT / "docs/portable-workday.md", "portable-workday.md")
+                bundle.write(ROOT / "docs/runtime-behavior.md", "runtime-behavior.md")
                 bundle.write(ROOT / "docs/actor-identity.md", "actor-identity.md")
                 bundle.write(ROOT / "docs/operator-console.md", "operator-console.md")
                 bundle.write(ROOT / "Run Society Sim.cmd", "Run Society Sim.cmd")

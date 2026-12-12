@@ -1,0 +1,204 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace SocietySim.Hosting;
+
+internal sealed record LevelState(string NeedId, int Initial, int Level, long At);
+internal sealed record Setback(string ActionId, int Version, string TargetId, long Until);
+internal sealed record Participant(string ActorId, LevelState[] Levels, string? InputHash = null, Decision? Last = null,
+    Setback? Avoid = null);
+internal sealed record Store(Supply Last, int Units, int Reserved);
+internal sealed record BehaviorImage(int Version, long Tick, BehaviorDefinitions Definitions, Participant[] Actors, Store[] Targets);
+
+/// <summary>Single session owner. Replace immutable rows on mutation so background saves retain their generation.</summary>
+internal sealed partial class Behavior(string world)
+{
+    private readonly Dictionary<string, Participant> actors = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Store> targets = new(StringComparer.Ordinal);
+    private long tick;
+    private int pending;
+    private const long MaxTick = 1_000_000_000_000;
+    private static string Hash<T>(T value) => Convert.ToHexStringLower(SHA256.HashData(
+        JsonSerializer.SerializeToUtf8Bytes(value, EngineSession.Json)));
+
+    public bool Add(InitialNeed input, ActorIdentities directory)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ModuleCatalog.CheckId(input.NeedId, "needId");
+        Require(directory.Resolve(new(ActorId: input.ActorId)) != null, "Unknown actor.");
+        Require(needs.TryGetValue(input.NeedId, out var rule) && input.Level >= 0 && input.Level <= rule.Capacity,
+            "Unknown need or invalid opening level.");
+        var actor = actors.GetValueOrDefault(input.ActorId) ?? new(input.ActorId, []);
+        if (actor.Levels.FirstOrDefault(l => l.NeedId == input.NeedId) is { } existing)
+        {
+            Require(existing.Initial == input.Level, "Conflicting initial level.");
+            return false;
+        }
+        Require(actor.Levels.Length < 32 && actor.Last?.State != "pending", "Too many needs or pending action.");
+        LevelState level = new(input.NeedId, input.Level, input.Level, tick);
+        actors[input.ActorId] = actor with { Levels = [.. actor.Levels, level] };
+        return true;
+    }
+
+    public bool SupplyTarget(Supply change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        ModuleCatalog.CheckId(change.TargetId, "targetId");
+        ModuleCatalog.CheckId(change.ResourceId, "resourceId");
+        if (!resources.TryGetValue(change.ResourceId, out var rule)) throw new ArgumentException("Unknown resource.");
+        var prior = targets.GetValueOrDefault(change.TargetId);
+        if (prior?.Last == change) return false;
+        Require(prior == null || prior.Last.ResourceId == change.ResourceId, "A target cannot change resource.");
+        Require(change.Revision > 0 && change.Revision - 1 == (prior?.Last.Revision ?? 0), "Expected next supply revision.");
+        int units = prior?.Units ?? 0;
+        Require(change.Units > 0 && change.Units <= rule.Capacity - units, "Invalid supply or capacity exceeded.");
+        targets[change.TargetId] = new(change, units + change.Units, prior?.Reserved ?? 0);
+        return true;
+    }
+
+    private int Level(LevelState state, long at) =>
+        (int)Math.Max(0L, state.Level - (at - state.At) * needs[state.NeedId].Decay);
+
+    public BehaviorView View(BehaviorQuery query)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        Participant? actor = query.ActorId == null ? null : actors[query.ActorId];
+        Store? store = query.TargetId == null ? null : targets[query.TargetId];
+        return new(tick, actors.Count, targets.Count, pending,
+            actor?.Levels.Select(l => new NeedLevel(l.NeedId, Level(l, tick))).ToArray(), actor?.Last,
+            store == null ? null : new(store.Last.TargetId, store.Last.ResourceId, store.Units, store.Reserved, store.Last.Revision));
+    }
+
+    // Weighted reduction in squared deficits, less the two explicit costs. Only offered targets are visible.
+    private long Score(Participant actor, ActionRule action, long at, int travel)
+    {
+        long score = -action.Cost - travel;
+        foreach (var effect in action.Effects)
+        {
+            var state = actor.Levels.FirstOrDefault(s => s.NeedId == effect.NeedId);
+            if (state == null) return 0;
+            var rule = needs[effect.NeedId];
+            int level = Level(state, at);
+            if (level + effect.Delta < 0 || (effect.Delta < 0 && Level(state, at + action.Duration) + effect.Delta < 0))
+                return 0;
+            long before = rule.Capacity - level;
+            long after = Math.Max(0, before - effect.Delta);
+            score += rule.Weight * (before * before - after * after);
+        }
+        return score;
+    }
+
+    private static bool Better(Intent candidate, Intent? best)
+    {
+        if (best == null || best.Score != candidate.Score) return best == null || candidate.Score > best.Score;
+        if (candidate.DueTick != best.DueTick) return candidate.DueTick < best.DueTick;
+        int byVerb = string.CompareOrdinal(candidate.ActionId, best.ActionId);
+        return byVerb < 0 || (byVerb == 0 && string.CompareOrdinal(candidate.TargetId, best.TargetId) < 0);
+    }
+
+    private string Token(string input, Intent intent, ActionRule rule) =>
+        Hash(new { world, input, intent = intent with { IntentId = "" }, rule });
+
+    public Decision Choose(ChoiceRequest request, ActorIdentities directory)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ModuleCatalog.CheckId(request.ActorId, "actorId");
+        if (!actors.TryGetValue(request.ActorId, out var actor)) throw new ArgumentException("No needs for actor.");
+        Require(request.Opportunities is { Length: <= 128 }, "Expected up to 128 opportunities.");
+        if (request.ContextId != null) ModuleCatalog.CheckId(request.ContextId, "contextId");
+        var unique = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var option in request.Opportunities)
+        {
+            ArgumentNullException.ThrowIfNull(option);
+            ModuleCatalog.CheckId(option.TargetId, "targetId");
+            Require(unique.Add(option.TargetId) && option.Cost is >= 0 and <= MaxCost && targets.ContainsKey(option.TargetId),
+                "Duplicate, invalid or unknown opportunity.");
+        }
+        var offered = request.Opportunities.OrderBy(o => o.TargetId, StringComparer.Ordinal).ToArray();
+        string input = Hash(request with { Opportunities = offered });
+        if (actor.Last is { } last && last.Turn == request.Turn)
+        {
+            Require(input == actor.InputHash, "Conflicting turn replay.");
+            return last;
+        }
+        Require(request.Turn > 0 && request.Turn - 1 == (actor.Last?.Turn ?? 0), "Expected next actor turn.");
+        Require(actor.Last?.State != "pending", "Resolve the pending intent first.");
+        Require(request.Tick >= tick && request.Tick <= MaxTick, "Stale or out-of-range tick.");
+        var identity = directory.Resolve(new(ActorId: request.ActorId)) ?? throw new ArgumentException("Unknown actor.");
+        Intent? best = null;
+        foreach (var offer in offered)
+        {
+            var target = targets[offer.TargetId];
+            if (!byResource.TryGetValue(target.Last.ResourceId, out var choices)) continue;
+            foreach (var rule in choices)
+            {
+                if (request.Tick > MaxTick - rule.Duration || target.Units - target.Reserved < rule.Units ||
+                    (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag))) continue;
+                if (actor.Avoid is { } avoid && request.Tick < avoid.Until && avoid.TargetId == offer.TargetId &&
+                    avoid.ActionId == rule.ActionId && avoid.Version == rule.Version) continue;
+                long score = Score(actor, rule, request.Tick, offer.Cost);
+                if (score <= 0) continue;
+                var candidate = new Intent("", rule.ActionId, rule.Version, offer.TargetId, rule.Units,
+                    request.Tick + rule.Duration, score);
+                if (Better(candidate, best)) best = candidate;
+            }
+        }
+        if (best != null)
+        {
+            best = best with { IntentId = Token(input, best, actions[best.ActionId]) };
+            var target = targets[best.TargetId];
+            targets[best.TargetId] = target with { Reserved = target.Reserved + best.Units };
+            activeRules[best.ActionId] = activeRules.GetValueOrDefault(best.ActionId) + 1;
+            pending++;
+        }
+        tick = request.Tick;
+        Decision result = new(actor.ActorId, request.Turn, tick, best == null ? "idle" : "pending", best);
+        actors[actor.ActorId] = actor with { Last = result, InputHash = input };
+        return result;
+    }
+
+    public Decision Resolve(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory)
+    {
+        ArgumentNullException.ThrowIfNull(outcome);
+        ModuleCatalog.CheckId(outcome.ActorId, "actorId");
+        if (!actors.TryGetValue(outcome.ActorId, out var actor) || actor.Last?.Intent is not { } intent ||
+            intent.IntentId != outcome.IntentId) throw new ArgumentException("Unknown or superseded intent.");
+        if (actor.Last.Outcome == outcome) return actor.Last;
+        Require(actor.Last.State == "pending", "Conflicting outcome.");
+        Require(outcome.Tick >= tick && outcome.Tick <= MaxTick, "Stale or out-of-range tick.");
+        var rule = actions[intent.ActionId];
+        var target = targets[intent.TargetId];
+        var levels = actor.Levels;
+        if (outcome.Success)
+        {
+            Require(outcome.Tick >= intent.DueTick, "Intent is not due.");
+            var identity = directory.Resolve(new(ActorId: outcome.ActorId));
+            Require(identity != null && (rule.RequiredTag == null || identity.Tags.Contains(rule.RequiredTag)),
+                "Actor is no longer eligible. Decline the intent.");
+            levels = [.. levels];
+            foreach (var effect in rule.Effects)
+            {
+                int i = Array.FindIndex(levels, l => l.NeedId == effect.NeedId);
+                int level = Level(levels[i], outcome.Tick) + effect.Delta;
+                Require(level >= 0, "Insufficient level at completion. Decline the intent.");
+                levels[i] = levels[i] with { Level = Math.Min(level, needs[effect.NeedId].Capacity), At = outcome.Tick };
+            }
+        }
+        Decision result = actor.Last with { Outcome = outcome, State = outcome.Success ? "completed" : "declined" };
+        if (memory != null && directory.Allows(actor.ActorId, "witness"))
+            memory.ObservePersonalOutcome($"behavior/{intent.IntentId}", outcome.Tick,
+                $"Action {intent.ActionId} at {intent.TargetId} was {result.State}.", actor.ActorId,
+                intent.TargetId, intent.ActionId, "behavior");
+        targets[intent.TargetId] = target with { Reserved = target.Reserved - intent.Units,
+            Units = target.Units - (outcome.Success ? intent.Units : 0) };
+        activeRules[intent.ActionId]--;
+        pending--;
+        // One bounded, private retry delay. An unrelated actor never inherits it.
+        var avoid = !outcome.Success && rule.RetryDelay > 0
+            ? new Setback(rule.ActionId, rule.Version, intent.TargetId, outcome.Tick + rule.RetryDelay)
+            : actor.Avoid;
+        actors[actor.ActorId] = actor with { Levels = levels, Last = result, Avoid = avoid };
+        tick = outcome.Tick;
+        return result;
+    }
+}

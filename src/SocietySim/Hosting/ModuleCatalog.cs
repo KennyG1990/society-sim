@@ -9,6 +9,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? SourcedDialogueVersion { get; init; }
     public int? DomainVersion { get; init; }
     public int? WorkdayVersion { get; init; }
+    public int? BehaviorVersion { get; init; }
     public int? IdentityVersion { get; init; }
     public string[]? Domains { get; init; }
 }
@@ -21,6 +22,9 @@ public static class ModuleCatalog
     public static ModuleSpec[] Describe() =>
     [
         new("identity", ["actorIds"], ["actorIdentity"], ["bindActor", "resolveActor"]) { IdentityVersion = 1 },
+        new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
+            ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget",
+             "chooseAction", "resolveAction", "behaviorStatus"], ["identity"]) { BehaviorVersion = 1 },
         new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "recall"]),
         new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply"], ["memory"])
         {

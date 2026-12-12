@@ -21,7 +21,7 @@ public sealed class EngineSession : IDisposable
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
     private sealed record Image(string World, MemoryImage? Memory = null, LedgerImage? Economy = null, CivicChange[]? Civic = null,
-        WorkdayImage? Workday = null, ActorIdentity[]? Identities = null);
+        WorkdayImage? Workday = null, ActorIdentity[]? Identities = null, BehaviorImage? Behavior = null);
     private readonly string world;
     private readonly string? slot;
     private FileStream? lease;
@@ -31,6 +31,7 @@ public sealed class EngineSession : IDisposable
     private CivicServices? civic;
     private Workday? workday;
     private ActorIdentities? identities;
+    private Behavior? behavior;
     private HashSet<string> active = new(StringComparer.Ordinal);
     private bool disposed;
     private HostedContext? hostedContext;
@@ -100,11 +101,14 @@ public sealed class EngineSession : IDisposable
         var nextIds = selected.Contains("identity")
             ? identities ?? (image.Identities == null ? new ActorIdentities() : ActorIdentities.Restore(image.Identities)) : null;
         if (nextIds != null) nextWorkday?.CheckRoster(nextIds);
+        var nextBehavior = selected.Contains("behavior")
+            ? behavior ?? (image.Behavior == null ? new Behavior(world) : Behavior.Restore(world, image.Behavior, nextIds!)) : null;
         image = new(world, nextMemory == null ? memory?.Capture() ?? image.Memory : null,
             nextEconomy == null ? economy?.Capture() ?? image.Economy : null,
             nextCivic == null ? civic?.Capture() ?? image.Civic : null,
             nextWorkday == null ? workday?.Capture() ?? image.Workday : null,
-            nextIds == null ? identities?.Capture() ?? image.Identities : null);
+            nextIds == null ? identities?.Capture() ?? image.Identities : null,
+            nextBehavior == null ? behavior?.Capture() ?? image.Behavior : null);
         hostedContext?.Dispose();
         hostedContext = null;
         replies.Clear();
@@ -115,12 +119,14 @@ public sealed class EngineSession : IDisposable
         civic = nextCivic;
         workday = nextWorkday;
         identities = nextIds;
+        behavior = nextBehavior;
         if (memory != null && identities != null)
             foreach (var actor in identities.ActorIds) memory.Register(actor);
     }
 
     private Image Capture() => new(world, memory?.Capture() ?? image.Memory, economy?.Capture() ?? image.Economy,
-        civic?.Capture() ?? image.Civic, workday?.Capture() ?? image.Workday, identities?.Capture() ?? image.Identities);
+        civic?.Capture() ?? image.Civic, workday?.Capture() ?? image.Workday, identities?.Capture() ?? image.Identities,
+        behavior?.Capture() ?? image.Behavior);
 
     public SessionStats ReadStats()
     {
@@ -238,6 +244,17 @@ public sealed class EngineSession : IDisposable
     public bool OpenAccount(OpeningBalance value) => Enabled(economy, "economy").Open(value);
     public bool Transfer(MoneyTransfer value) => Enabled(economy, "economy").Transfer(value);
     public AccountBalance Balance(string account) => Enabled(economy, "economy").Balance(account);
+
+    private Behavior Decisions => Enabled(behavior, "behavior");
+    public bool DefineNeed(NeedRule rule) => Decisions.Define(rule);
+    public bool DefineResource(ResourceRule rule) => Decisions.Define(rule);
+    public DefinitionResult DefineAction(ActionRule rule) => Decisions.Define(rule);
+    public BehaviorDefinitions DescribeBehavior() => Decisions.Describe();
+    public bool AddNeed(InitialNeed need) => Decisions.Add(need, identities!);
+    public bool SupplyTarget(Supply change) => Decisions.SupplyTarget(change);
+    public Decision ChooseAction(ChoiceRequest request) => Decisions.Choose(request, identities!);
+    public Decision ResolveAction(ActionOutcome outcome) => Decisions.Resolve(outcome, identities!, memory);
+    public BehaviorView ReadBehavior(BehaviorQuery query) => Decisions.View(query);
 
     public bool SetUpWorkday(WorkdaySetup setup)
     {

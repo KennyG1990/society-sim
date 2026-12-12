@@ -59,11 +59,15 @@ internal static class OperatorServer
                     pipe.WaitForConnectionAsync(stop.Token).GetAwaiter().GetResult();
                     monitor.Connected = true;
                     try { ServeClient(pipe, session, monitor, stop.Token); }
-                    catch (IOException) when (!stop.IsCancellationRequested) { /* Adapter disconnected mid-reply. */ }
+                    // The peer can close while quit cancels the pending read or flush. File and
+                    // checkpoint failures are handled separately, outside this transport boundary.
+                    catch (IOException) { /* Disconnected adapter, including during shutdown. */ }
                     finally
                     {
                         monitor.Connected = false;
-                        if (pipe.IsConnected) pipe.Disconnect();
+                        // A peer EOF may set IsConnected=false while the server handle is still
+                        // in the Broken state. Reset every accepted connection before waiting again.
+                        pipe.Disconnect();
                     }
                 }
             }

@@ -8,6 +8,8 @@ For NPC dialogue, enable `memory` and `retrieval`. The [character-context guide]
 
 Run `python domain_journey.py` in the extracted starter to follow a promise across records and teach an apprentice from a notebook. The [RAG domain spec sheet](rag-domains.md) includes the selection rules and copyable JSON requests.
 
+For an actor that chooses among visible targets, run `python behavior.py` in the starter. Follow the [runtime behavior contract](runtime-behavior.md) to supply your own needs and actions during play.
+
 To give your game autonomous work, enable `workday` and `economy`. Declare workers, places, goods, targets, times and pay. Run `python workday.py workday-market.json --until 10` in the extracted starter. Swap in `workday-station.json` to run a second setting through identical code. [Workday API and ownership guide](portable-workday.md)
 
 ## How the simulation runs
