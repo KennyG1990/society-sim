@@ -27,7 +27,9 @@ internal sealed partial class Behavior
             string id = mind.Profile.ActorId;
             Require(!minds.ContainsKey(id) && sites.ContainsKey(mind.Place) && mind.Turns >= 0 &&
                 mind.Turns <= long.MaxValue - MaxTick && mind.Priority is >= 0 and <= 101000 &&
-                mind.Due >= 0 && mind.Due <= tick + MaxCost && (mind.Waiting
+                mind.Due >= 0 && mind.Due <= tick + MaxCost && (mind.RetiredAt!=null
+                    ? mind.RetiredAt==mind.Due && mind.Due<=tick && mind.Step==null && !mind.Waiting && !HostExecutes(mind)
+                    : mind.Waiting
                     ? HostExecutes(mind) && mind.Step != null && mind.Due <= tick : mind.Due >= tick),
                 "Invalid saved schedule.");
             ValidateHistory(mind);
@@ -54,7 +56,8 @@ internal sealed partial class Behavior
             Require((action?.State == "pending") == (mind.Step?.ActionId != null), "Missing autonomous intent.");
             if (mind.LastReceipt is { } r)
                 ValidateReceipt(mind, r, action);
-            Schedule(mind);
+            if (mind.RetiredAt!=null) minds.Add(id,mind);
+            else Schedule(mind);
         }
         Require(reservations == pending, "Missing autonomous reservation.");
         foreach (var mind in minds.Values)

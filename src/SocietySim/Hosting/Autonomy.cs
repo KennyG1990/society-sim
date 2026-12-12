@@ -184,7 +184,8 @@ internal sealed partial class Behavior
             {
                 var next = Think(mind, request.ContextId, directory, memory);
                 Schedule(next);
-                events.Add(new(key.Actor, tick, next.Step?.Purpose ?? "idle", mind.Place, next.Step));
+                string kind = next.Step?.Purpose ?? (Coordinator?.ReceivedAid(key.Actor,tick)==true ? "shared" : "idle");
+                events.Add(new(key.Actor, tick, kind, mind.Place, next.Step));
             }
             else if (HostExecutes(mind))
             {

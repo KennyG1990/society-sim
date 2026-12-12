@@ -37,6 +37,7 @@ internal sealed partial class Behavior
         ArgumentNullException.ThrowIfNull(request);
         CheckSession(session, request.SessionId);
         var mind = minds[request.ActorId];
+        Require(mind.RetiredAt==null,"Retired actor.");
         var owner = mind.Owner!;
         var next = new ExecutionOwner(request.Executor, request.Revision, request.Batch, request.Turns,
             request.Token, request.Unexecuted);

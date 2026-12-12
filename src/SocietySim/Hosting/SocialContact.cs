@@ -25,7 +25,7 @@ internal sealed partial class Behavior
 
     private void PlaceContact(Mind mind, bool present)
     {
-        if (society == null || mind.Step is { ActionId: null }) return;
+        if (society == null || mind.RetiredAt!=null || mind.Step is { ActionId: null }) return;
         if (!contacts.TryGetValue(mind.Place, out var local))
         {
             if (!present) return;

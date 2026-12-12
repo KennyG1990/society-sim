@@ -8,6 +8,9 @@ Enable `commerce` alone for barter. For money include `economy`, accountIds and 
 | barter, give | reference identifies owned lot. Barter swaps it for the other party's whole tool lot at the same site. Give transfers units to other. |
 | produce | Consume units from reference, record waste, create good under eventId, optionally wear a tool lot and pay wage to other. The host authorizes the transformation. |
 | shortage, venture | Report site and good. Two distinct reports enable a willing owner to post a venture like an offer when price exceeds wage. Close the offer with close and reference. |
+| supplyPolicy | Give a lot owner standing permission to quote. Set reference to the lot, units to the maximum total to commit, unitCost to the owner's cost estimate and price to the maximum unit price. Requires an account and economy. |
+| satisfied | Withdraw the actor's report for site and good. |
+| retirePolicy | Owner withdraws the mandate by its event ID in reference. In-flight orders keep their agreed terms. |
 | offer | reference names a lot, units and price limit the quote. |
 | buy | Request good, units, maximum price, destination site, carrier in other, wage per unit, due tick and optional offer reference. Lowest eligible price wins. Social preferences break ties. Payment and freight move into escrow. The event ID is the order ID. |
 | pickup, move, handover | Carrier names order in reference and actual site. Pickup starts custody. Move attests arrival. Handover at the current site names replacement in other. |
@@ -16,4 +19,16 @@ Enable `commerce` alone for barter. For money include `economy`, accountIds and 
 | repay, dividend, default | Debtor references a funded agreement. Pay price or record overdue inability to pay. Mature unpaid debt blocks equity payouts. |
 | wage, tax | Move price to other for a host-authorized obligation. |
 
-The adapter must attest permission, actual movement, new stock and labor. Keep custody callbacks on the same save branch. The module does not mirror behavior targets or workday stock automatically. Never import the same inventory twice. Drain open monetary commitments before disabling commerce. Retain the paired ledger. This is a simulation contract with simplified defaults, no creditor liquidation process and no automatic business registration.
+### Automatic local quotes
+
+Look for `supplierVersion` 1 on commerce. An adapter can send this once for a willing owner through `trade` after importing their lot.
+
+```json
+{"eventId":"consent","kind":"supplyPolicy","actorId":"maker","reference":"batch","tick":0,"units":4,"unitCost":3,"price":6}
+```
+
+With no reports the goods sit idle. Two distinct other actors reporting the same good at the lot's site open a quote at 4. Each additional reporter adds one up to 6. Losing quorum withdraws the offer. Inspect `tradeStatus.supplyPolicies` for remaining mandates and `offers` for live quotes keyed by the mandate ID. The first purchase commits part or all of the allowance. Cancellation returns a separate lot and requires fresh consent to resell those units. Only full delivery on that policy removes the buyer's report at the destination. Use `satisfied` when demand ends another way, including before a reporter exits. A legacy venture consumes the area's reports.
+
+One policy per free lot, up to 64 active per world. Selling or giving away the whole idle lot ends its policy. An active quote locks the lot against other uses. Prices cover the declared estimate, which represents costs already incurred. It creates no new charge. Orders still require real buyers, escrow and custody. The engine makes the quoting decision on each accepted trade. Hosts provide distinct reporter IDs, authorize reports and purchases, and attest physical movement, stock and labor. No autonomous company hiring, registration or creditor liquidation.
+
+Keep custody callbacks on the same save branch. The module does not mirror behavior targets or workday stock automatically. Never import the same inventory twice. Drain open monetary commitments before disabling commerce. Retain the paired ledger.

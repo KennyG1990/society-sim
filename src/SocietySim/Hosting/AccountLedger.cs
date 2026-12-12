@@ -12,6 +12,11 @@ internal sealed class AccountLedger
     private readonly Dictionary<string, OpeningBalance> accounts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> balances = new(StringComparer.Ordinal);
     private readonly HashSet<string> protectedAccounts = new(StringComparer.Ordinal);
+    private readonly HashSet<string> closed = new(StringComparer.Ordinal);
+    internal void Close(string id)
+    {
+        if (Balance(id).Amount!=0 || !closed.Add(id)) throw new InvalidDataException("Invalid estate balance.");
+    }
     internal void Protect(string id)
     {
         _ = Balance(id);
@@ -21,7 +26,8 @@ internal sealed class AccountLedger
     private readonly Dictionary<string, (string Buyer, long Funds)> escrow = new(StringComparer.Ordinal);
     private readonly List<LedgerPayment> ordered = [];
     internal int Count => accounts.Count;
-    internal bool Protected(string account) => protectedAccounts.Contains(account);
+    internal bool Protected(string account) => protectedAccounts.Contains(account) || closed.Contains(account);
+    internal bool Exists(string account) => accounts.ContainsKey(account);
     internal bool Accepts(string account,string currency) =>
         !Protected(account) && accounts.TryGetValue(account,out var entry) && entry.Currency == currency;
 
@@ -72,6 +78,8 @@ internal sealed class AccountLedger
         }
         var from = Balance(transfer.From);
         var to = Balance(transfer.To);
+        if (closed.Contains(transfer.From) || closed.Contains(transfer.To))
+            throw new InvalidOperationException("Account closed after succession.");
         if (transfer.Port != "council" && (protectedAccounts.Contains(from.Account) || protectedAccounts.Contains(to.Account)))
             throw new InvalidOperationException("Use the institution for treasury payments.");
         if (transfer.Order != null)

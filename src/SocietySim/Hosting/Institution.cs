@@ -2,15 +2,15 @@ namespace SocietySim.Hosting;
 
 public sealed record CivicAct(string EventId, long Tick, string Group, string ActorId, string Kind,
     string? Site = null, string? Other = null, string? Reference = null, long Amount = 0,
-    string? Service = null, string? Account = null);
+    string? Service = null, string? Account = null, int? Units = null);
 public sealed record CivicQuery(string Group, string ActorId);
 public sealed record ServiceRecord(string Id, long Tick, string Leader, string Worker, string Recipient, long Cost, string Service);
 public sealed record InstitutionView(string Site, long Funds, string? Leader, string[] Volunteers,
     ServiceRecord[] Services, SocialReport[] Lessons, string[] Dependents, bool Closed);
-internal sealed record CivicEntry(CivicAct Act, int SocialCount);
+internal sealed record CivicEntry(CivicAct Act, int SocialCount, bool? PropertyTransfer=null);
 internal sealed record InstitutionImage(CivicEntry[] Entries);
 
-internal sealed class Institution
+internal sealed partial class Institution
 {
     private sealed class Assembly(string site, string account)
     {
@@ -30,12 +30,30 @@ internal sealed class Institution
     private readonly Dictionary<string,CivicEntry> history = new(StringComparer.Ordinal);
     internal long Tick { get; private set; }
     internal bool HasRecords => history.Count > 0;
+    internal int Count => history.Count;
+    internal bool HasEvent(string id) => history.ContainsKey(id);
+    internal bool Worked(string id,long tick) => shifts.Contains((id,tick));
+    internal bool Staffed(string group,string id) => groups[group].Staff.Contains(id);
+    internal bool Owns(string group,string account) => groups.TryGetValue(group,out var body) && body.Account==account && !body.Closed;
+    internal bool Matches(string actor,Meeting m)
+    {
+        if (m.Reason!="served") return m.Receipt==null && m.Units==0 && m.Payments==null;
+        if (m.Group==null || m.Receipt==null || m.Payments is not { Length: > 0 } || m.Units<=0 ||
+            !history.TryGetValue(m.Receipt,out var row)) return false;
+        var service=row.Act;
+        return service.Kind=="serve" && service.Group==m.Group && service.Tick==m.Tick &&
+            service.Reference==actor && service.Site==m.Site && service.Other==m.Worker &&
+            service.ActorId==m.Leader && service.Units==m.Units && service.Service=="share" &&
+            service.Amount==m.Payments.Sum(p=>(long)p.Amount) &&
+            aidPayments.TryGetValue(m.Receipt,out var payments) && payments.SequenceEqual(m.Payments);
+    }
+    private readonly Dictionary<string,List<Pledge>> aidPayments = new(StringComparer.Ordinal);
     private static void Check(bool ok)
     {
         if (!ok) throw new ArgumentException("Invalid membership, authority, jurisdiction, staffing or commitment.");
     }
     public bool Execute(CivicAct e, Social social, AccountLedger bank, CivicServices? civic, ActorIdentities ids,
-        Behavior? behavior, bool replay=false)
+        Behavior? behavior, bool replay=false, bool? propertyTransfer=null)
     {
         ArgumentNullException.ThrowIfNull(e);
         ModuleCatalog.CheckId(e.EventId,"event");
@@ -45,7 +63,7 @@ internal sealed class Institution
         Check(social.Member(name,who) && e.Tick>=Tick && e.Tick>=social.Tick && e.Tick<=1_000_000_000_000 &&
             (behavior==null || behavior.Now==e.Tick));
         bool mandated=who==social.Leader(name);
-        var saved=new CivicEntry(e,social.Count);
+        var saved=new CivicEntry(e,social.Count,propertyTransfer);
         if (e.Kind=="charter")
         {
             Check(mandated && ModuleCatalog.ValidId(e.Site) && ModuleCatalog.ValidId(e.Account) && !groups.ContainsKey(name)
@@ -60,8 +78,18 @@ internal sealed class Institution
             Check(!body.Closed);
             switch (e.Kind)
             {
+                case "nominate": case "revokeEstate": case "acceptEstate": case "settleEstate":
+                    Succession(e,body,social,bank,replay);
+                    break;
                 case "contribute":
-                    bank.Settle("council",e.EventId,who,body.Account,e.Amount,replay:replay); break;
+                    if (social.Managed(name)) Check(reference.Length>0 && e.Amount is >0 and <=1000000);
+                    bank.Settle("council",e.EventId,who,body.Account,e.Amount,replay:replay);
+                    if (social.Managed(name))
+                    {
+                        if (!aidPayments.TryGetValue(reference,out var paid)) aidPayments[reference]=paid=[];
+                        paid.Add(new(who,(int)e.Amount));
+                    }
+                    break;
                 case "volunteer":
                     Check(!body.Dependents.Contains(who) && body.Staff.Add(who)); break;
                 case "resign": Check(body.Staff.Remove(who)); break;
@@ -146,7 +174,7 @@ internal sealed class Institution
                 throw new InvalidDataException("Invalid civic history boundary.");
             while (timeline.Count<row.SocialCount)
                 if (!timeline.Apply(events[timeline.Count],ids,null,true)) throw new InvalidDataException("Invalid membership history.");
-            if (!state.Execute(row.Act,timeline,ledger,null,ids,null,true)) throw new InvalidDataException("Duplicate civic action.");
+            if (!state.Execute(row.Act,timeline,ledger,null,ids,null,true,row.PropertyTransfer)) throw new InvalidDataException("Duplicate civic action.");
         }
         return state;
     }

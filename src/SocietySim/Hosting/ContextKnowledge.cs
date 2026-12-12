@@ -16,6 +16,7 @@ internal sealed class ContextKnowledge
     private readonly Dictionary<string, KnowledgeCard> records = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<KnowledgeCard>> byActor = new(StringComparer.Ordinal);
     private readonly List<KnowledgeCard> publicCards = [];
+    internal bool HasRecord(string id) => records.ContainsKey(id);
 
     public bool Add(KnowledgeCard card, Func<string, bool> registered)
     {

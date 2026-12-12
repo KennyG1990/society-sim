@@ -12,6 +12,8 @@ internal sealed class PersonalMemory
     private readonly List<Observation> ordered = [];
     internal int ActorCount => actors.Count;
     internal int ObservationCount => events.Count;
+    internal bool HasObservation(string id) => events.ContainsKey(id);
+    internal bool HasLesson(string id) => knowledge.HasRecord(id);
 
     public bool Register(string actor)
     {

@@ -3,10 +3,19 @@ namespace SocietySim.Hosting;
 public sealed record Ambition(string ActorId, string NeedId, long Revision, long Deadline,
     int Importance = 2, int Depth = 4, int Budget = 128, string? Suggestion = null);
 public sealed record SearchResultView(int Expansions, int Depth, string Reason, long Value);
-public sealed record Reading(string EventId, string Study, string ActorId, int Input, int Output);
+public sealed record Reading(string EventId, string Study, string ActorId, int Input, int Output)
+{
+    public string? Mode { get; init; }
+}
 public sealed record Inquiry(string Study, int? Input = null);
 public sealed record Finding(string Status, int Measurements, int Contradictions, int NextInput,
-    string? Author = null, string? Replicator = null, long? Prediction = null);
+    string? Author = null, string? Replicator = null, long? Prediction = null)
+{
+    public string[]? Candidates { get; init; }
+    public int[]? Parameters { get; init; }
+    public int? Origin { get; init; }
+    public int? Direction { get; init; }
+}
 internal sealed record DeliberationImage(Ambition[] Goals, Reading[] Readings);
 
 internal sealed class Deliberation
@@ -30,8 +39,9 @@ internal sealed class Deliberation
 
     // The engine supplies a linear hypothesis family. Measurements come from the host.
     // Fit on two readings, predict a held-out input, then require an independent probe.
-    private sealed class Experiment
+    private sealed class Experiment(bool compare)
     {
+        private readonly ComparisonStudy? comparison=compare ? new() : null;
         private Reading? start, second;
         private int passed, failures, count;
         private string? peer;
@@ -55,6 +65,9 @@ internal sealed class Deliberation
         }
         public void Add(Reading reading)
         {
+            if (reading.Mode!=null && (reading.Mode!="compare" || comparison==null))
+                throw new ArgumentException("Select compare when opening a new study.");
+            if (comparison!=null) { comparison.Add(reading); return; }
             if (count >= 4096) throw new InvalidOperationException("Study full.");
             if (start != null && (reading.Input != Next() ||
                 passed == 0 && reading.ActorId != start.ActorId ||
@@ -79,7 +92,7 @@ internal sealed class Deliberation
             seen.Add(reading.Input);
             count++;
         }
-        public Finding View(int? input) => new(second==null ? "sampling" : passed==0 ? "predicting" :
+        public Finding View(int? input) => comparison?.View(input) ?? new Finding(second==null ? "sampling" : passed==0 ? "predicting" :
             passed==1 ? "awaitingReplication" : "replicated",count,failures,Next(),start?.ActorId,peer,
             Predict(input ?? Next()));
     }
@@ -97,7 +110,8 @@ internal sealed class Deliberation
         if (ids.Resolve(new(ActorId:r.ActorId))==null || r.Input is < -1000000 or > 1000000 ||
             r.Output is < -1000000 or > 1000000) throw new ArgumentException("Invalid measurement.");
         if (!restore) ids.Require(r.ActorId,"witness");
-        if (!studies.TryGetValue(r.Study,out var study)) studies.Add(r.Study,study=new());
+        if (r.Mode!=null && r.Mode!="compare") throw new ArgumentException("Unknown study mode.");
+        if (!studies.TryGetValue(r.Study,out var study)) studies.Add(r.Study,study=new(r.Mode=="compare"));
         study.Add(r);
         log.Add(r.EventId,r);
         return true;

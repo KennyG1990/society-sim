@@ -162,6 +162,8 @@ internal sealed partial class Behavior
         bool wants = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold);
         Plan? plan = wants ? Search(mind, actor, Options(mind, identity, known, routes), known) : null;
         if (wants && Planner != null) plan=Extend(ref mind,actor,identity,known,routes,plan);
+        if (Coordinator != null && Coordinator.TryOrganize(mind, plan == null))
+            return mind with { Due = tick + 1, Priority = Urgency(mind.Profile, tick + 1) };
         Route? route = plan?.First.Route;
         if (route == null && wants)
             route = routes.FirstOrDefault(r => !known.ContainsKey(r.Place) && society?.Avoid(id, r.Place, tick) != true)

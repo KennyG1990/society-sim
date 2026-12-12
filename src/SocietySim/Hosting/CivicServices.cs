@@ -25,6 +25,7 @@ internal sealed class CivicServices
     private readonly Dictionary<string, SortedSet<string>> idle = new(StringComparer.Ordinal);
     private readonly List<CivicChange> journal = [];
     internal int UnitCount => units.Count;
+    internal bool HasReport(string id) => reports.ContainsKey(id);
 
     public bool Report(IncidentReport report)
     {

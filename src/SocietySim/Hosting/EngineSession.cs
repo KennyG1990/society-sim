@@ -25,10 +25,13 @@ public sealed partial class EngineSession : IDisposable
         SocialImage? Social = null,
         CommerceImage? Commerce = null,
         DeliberationImage? Deliberation = null,
-        InstitutionImage? Institution = null);
+        InstitutionImage? Institution = null,
+        CooperationImage? Cooperation = null);
+    private Cooperation? cooperation;
     private Institution? institution;
     private Deliberation? deliberation;
     private Commerce? commerce;
+    private HashSet<string>? parkedOwners;
     private Social? social;
     private readonly string world;
     private readonly string executionSession = Guid.NewGuid().ToString("N");
@@ -68,6 +71,7 @@ public sealed partial class EngineSession : IDisposable
                 slot = Path.GetFullPath(checkpoint);
                 lease = new FileStream(slot + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                 if (expectedHash != null || File.Exists(slot)) image = Read(slot, expectedHash);
+                ValidateEstates(image);
                 if (image.World != world) throw new InvalidDataException("Checkpoint belongs to a different world or save branch.");
             }
             Apply(plan, manifest.RetrievalDomains);
@@ -118,8 +122,9 @@ public sealed partial class EngineSession : IDisposable
             throw new ArgumentException("Social history is ahead of behavior. Align clocks before activation.");
         if (commerce?.Funded == true && (!selected.Contains("commerce") || nextEconomy == null))
             throw new InvalidOperationException("Drain funded orders and agreements first.");
-        if (image.Commerce != null && !selected.Contains("commerce") &&
-            Commerce.Restore(image.Commerce,nextEconomy ?? economy ?? (image.Economy == null ? null : AccountLedger.Restore(image.Economy))).Funded)
+        var parkedBook = selected.Contains("commerce") ? null : commerce ?? (image.Commerce == null ? null :
+            Commerce.Restore(image.Commerce,nextEconomy ?? economy ?? (image.Economy == null ? null : AccountLedger.Restore(image.Economy))));
+        if (parkedBook?.Funded == true)
             throw new InvalidDataException("A funded market requires commerce and economy.");
         if (commerce?.UsesAccounts == true && selected.Contains("commerce") && nextEconomy == null)
             throw new InvalidOperationException("Keep economy enabled with monetary market history.");
@@ -131,6 +136,8 @@ public sealed partial class EngineSession : IDisposable
             throw new InvalidDataException("Keep the treasury authority enabled with its records.");
         var nextInstitution = selected.Contains("institutions") ? institution ??
             (image.Institution == null ? new Institution() : Institution.Restore(image.Institution,nextSocial!,nextEconomy!,nextIds!)) : null;
+        var nextCooperation = selected.Contains("cooperation") ? cooperation ??
+            Cooperation.Restore(image.Cooperation,nextBehavior!,nextEconomy!,nextSocial!,nextInstitution!) : null;
         image = new(world, nextMemory == null ? memory?.Capture() ?? image.Memory : null,
             nextEconomy == null ? economy?.Capture() ?? image.Economy : null,
             nextCivic == null ? civic?.Capture() ?? image.Civic : null,
@@ -140,10 +147,14 @@ public sealed partial class EngineSession : IDisposable
             nextSocial == null ? social?.Capture() ?? image.Social : null,
             nextCommerce == null ? commerce?.Capture() ?? image.Commerce : null,
             nextDeliberation == null ? deliberation?.Capture() ?? image.Deliberation : null,
-            nextInstitution == null ? institution?.Capture() ?? image.Institution : null);
+            nextInstitution == null ? institution?.Capture() ?? image.Institution : null,
+            nextCooperation == null ? cooperation?.Capture() ?? image.Cooperation : null);
+        cooperation = nextCooperation;
         institution = nextInstitution;
         deliberation = nextDeliberation;
         commerce = nextCommerce;
+        parkedOwners = parkedBook?.Commitments();
+        parkedExits = image.Social?.Events.Where(e=>e.Kind=="exit").Select(e=>e.ActorId).ToHashSet(StringComparer.Ordinal);
         hostedContext?.Dispose();
         hostedContext = null;
         replies.Clear();
@@ -158,6 +169,7 @@ public sealed partial class EngineSession : IDisposable
         social = nextSocial;
         behavior?.AttachSocial(social);
         if (behavior != null) behavior.Planner = deliberation;
+        if (behavior != null) behavior.Coordinator = cooperation == null ? null : this;
         if (memory != null) memory.Social = social;
         if (memory != null && identities != null)
             foreach (var actor in identities.ActorIds) memory.Register(actor);
@@ -168,7 +180,8 @@ public sealed partial class EngineSession : IDisposable
         behavior?.Capture() ?? image.Behavior, social?.Capture() ?? image.Social,
         commerce?.Capture() ?? image.Commerce,
         deliberation?.Capture() ?? image.Deliberation,
-        institution?.Capture() ?? image.Institution);
+        institution?.Capture() ?? image.Institution,
+        cooperation?.Capture() ?? image.Cooperation);
 
     private static IEnumerable<string> WorkAccounts(WorkdaySetup roster) =>
         roster.Residents.Select(x=>x.Account).Concat(roster.Routes.Select(x=>x.Employer))
@@ -181,11 +194,14 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(input);
         var council = Enabled(institution,"institutions");
+        if (social!.Managed(input.Group)) throw new ArgumentException("Automatic mandates are settled by the scheduler.");
+        CheckParkedClock(input.Tick);
+        if (input.Kind=="settleEstate") return SettleEstate(input,council);
         if (input.Kind=="serve") CheckPositionProvider(input.Other,input.Reference);
         if (input.Kind=="charter" && input.Account is string account && !economy!.Protected(account))
         {
             var roster=workday?.Capture().Setup??image.Workday?.Setup;
-            if (commerce?.Committed(account)==true || (image.Commerce?.Events.Length??0)>0 ||
+            if (commerce?.Committed(account)==true || parkedOwners?.Contains(account)==true ||
                 roster!=null && WorkAccounts(roster).Contains(account))
                 throw new InvalidOperationException("A treasury needs a dedicated account. Enable dormant trade for this check.");
         }
@@ -193,9 +209,19 @@ public sealed partial class EngineSession : IDisposable
     }
     public InstitutionView ReadInstitution(CivicQuery query) => Enabled(institution,"institutions").View(query,social!,economy!);
 
-    public bool SetAmbition(Ambition goal) => Enabled(deliberation,"deliberation").Set(goal, Decisions);
-    private bool Departed(string actor) => social != null ? !social.Present(actor) :
-        image.Social?.Events.Any(e=>e.Kind=="exit" && e.ActorId==actor)==true;
+    public bool SetAmbition(Ambition goal)
+    {
+        ArgumentNullException.ThrowIfNull(goal);
+        if (Departed(goal.ActorId)) throw new ArgumentException("Actor has departed.");
+        return Enabled(deliberation,"deliberation").Set(goal, Decisions);
+    }
+    private bool Departed(string actor) => social != null ? !social.Present(actor) : parkedExits?.Contains(actor)==true;
+    private HashSet<string>? parkedExits;
+    private void CheckParkedClock(long tick)
+    {
+        if (image.Behavior is {} paused && tick>paused.Tick)
+            throw new ArgumentException("Re-enable behavior before advancing the shared clock.");
+    }
     public bool Measure(Reading reading)
     {
         ArgumentNullException.ThrowIfNull(reading);
@@ -216,7 +242,10 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book=Enabled(commerce,"commerce");
+        if (request.Kind=="inherit") throw new ArgumentException("Use a consented estate settlement.");
         if (book.Repeated(request)) return false;
+        if (request.Kind=="shortage" && identities!=null && identities.Resolve(new(ActorId:request.ActorId))==null)
+            throw new ArgumentException("Unknown reporter.");
         if (Departed(request.ActorId) || request.Other!=null && Departed(request.Other))
             throw new ArgumentException("Trading participant has departed.");
         if (behavior!=null && request.Tick!=behavior.Now)
@@ -240,11 +269,15 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(e);
         var network=Enabled(social,"social");
+        if (e.Kind=="assemble" || (e.Kind is "join" or "leave" or "support" && e.Subject != null && network.Managed(e.Subject)))
+            throw new ArgumentException("Managed membership comes from cooperation policies.");
         if (network.Repeated(e)) return false;
+        CheckParkedClock(e.Tick);
+        if (e.Kind=="exit" && network.Outstanding(e.ActorId)) throw new ArgumentException("Resolve outstanding promises first.");
         if (e.Other!=null) CheckPositionProvider(e.ActorId,e.Other);
         if (e.Tick < (institution?.Tick??0) || e.Tick < (commerce?.Tick??0))
             throw new ArgumentException("Social input predates an existing commitment.");
-        if (e.Kind=="exit" && (commerce?.Committed(e.ActorId)==true || (image.Commerce?.Events.Length??0)>0 ||
+        if (e.Kind=="exit" && (commerce?.Committed(e.ActorId)==true || parkedOwners?.Contains(e.ActorId)==true ||
             image.Behavior?.Autonomy?.Minds.Any(m=>m.Profile.ActorId==e.ActorId)==true ||
             image.Behavior?.Actors.Any(a=>a.ActorId==e.ActorId && a.Last?.State=="pending")==true ||
             ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(e.ActorId)))
@@ -290,6 +323,8 @@ public sealed partial class EngineSession : IDisposable
         ArgumentNullException.ThrowIfNull(lesson);
         ArgumentNullException.ThrowIfNull(lesson.From);
         if (!Accepts("skill") || !Accepts(lesson.From.Domain)) throw new InvalidOperationException("Knowledge domain disabled.");
+        if ((Departed(lesson.TeacherId) || Departed(lesson.LearnerId)) && !Retrieval.HasLesson(lesson.LessonId))
+            throw new ArgumentException("Teaching participant has departed.");
         return Retrieval.Teach(lesson);
     }
     public AccountReading ReadAccount(ReadAccountRequest request)
@@ -369,6 +404,8 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(value);
         var store = Enabled(memory, "memory");
+        if (value.Witnesses?.Any(Departed)==true && !store.HasObservation(value.EventId))
+            throw new ArgumentException("Witness has departed.");
         if (identities != null && value.Witnesses != null)
             foreach (var actor in value.Witnesses) identities.Require(actor, "witness");
         return store.Observe(value);
@@ -383,7 +420,12 @@ public sealed partial class EngineSession : IDisposable
     public bool DefineResource(ResourceRule rule) => Decisions.Define(rule);
     public DefinitionResult DefineAction(ActionRule rule) => Decisions.Define(rule);
     public BehaviorDefinitions DescribeBehavior() => Decisions.Describe();
-    public bool AddNeed(InitialNeed need) => Decisions.Add(need, identities!);
+    public bool AddNeed(InitialNeed need)
+    {
+        ArgumentNullException.ThrowIfNull(need);
+        if (Departed(need.ActorId)) throw new ArgumentException("Actor has departed.");
+        return Decisions.Add(need,identities!);
+    }
     public bool SupplyTarget(Supply change) => Decisions.SupplyTarget(change);
     public Decision ChooseAction(ChoiceRequest request)
     {
@@ -440,6 +482,7 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(intent);
         var desk = Enabled(active.Contains("witnessReports") ? civic : null, "witnessReports");
+        if (Departed(intent.ActorId) && !desk.HasReport(intent.ReportId)) throw new ArgumentException("Witness has departed.");
         return desk.Report(Enabled(memory, "memory").MakeReport(intent));
     }
     public bool DefineRule(LocalRule rule) => Enabled(active.Contains("law") ? civic : null, "law").Define(rule);

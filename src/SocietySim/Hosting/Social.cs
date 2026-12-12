@@ -25,6 +25,16 @@ internal sealed class Social
     private readonly HashSet<string> departed = new(StringComparer.Ordinal);
     private readonly HashSet<string> talking = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string?> parents = new(StringComparer.Ordinal);
+    private readonly HashSet<string> managed = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Group,string Actor),string> admissions = [];
+    internal string? Admission(string group,string actor) => admissions.GetValueOrDefault((group,actor));
+    internal bool Managed(string group) => managed.Contains(group);
+    internal bool GroupExists(string group) => members.ContainsKey(group);
+    internal bool HasEvent(string id) => events.ContainsKey(id);
+    internal bool Outstanding(string actor) => events.Values.Any(e=>e.Kind=="promise" &&
+        (e.ActorId==actor || e.Other==actor) && !resolved.Contains(e.EventId));
+    internal string[] Members(string group) => members[group].Keys.Order(StringComparer.Ordinal).ToArray();
+    internal string? Vote(string group,string voter) => members[group][voter];
     private readonly Dictionary<string, Dictionary<string, string?>> members = new(StringComparer.Ordinal);
     private readonly HashSet<(string, string)> corrected = [];
     public long Tick { get; private set; }
@@ -158,6 +168,10 @@ internal sealed class Social
                 if (e.Kind == "kept") Change(b, a, 14, 6, -1);
                 else Change(b, a, -25, -20, -1, 1);
                 break;
+            case "assemble":
+                Check(key.Length > 0 && !parents.ContainsKey(key) && e.Reference == null);
+                managed.Add(key);
+                goto case "found";
             case "found":
                 Check(key.Length > 0 && !parents.ContainsKey(key) && (e.Reference == null ||
                     members.TryGetValue(reference, out var parent) && parent.ContainsKey(a)));
@@ -176,6 +190,7 @@ internal sealed class Social
                 break;
             default: throw new ArgumentException("Unknown social event kind.");
         }
+        if (e.Kind is "found" or "assemble" or "join") admissions[(key,a)]=e.EventId;
         events.Add(e.EventId, e);
         Tick = e.Tick;
         return true;
@@ -185,6 +200,7 @@ internal sealed class Social
     {
         var list = members[group];
         if (!list.Remove(actor)) return;
+        admissions.Remove((group,actor));
         foreach (var voter in list.Where(x => x.Value == actor).Select(x => x.Key).ToArray()) list[voter] = null;
     }
     public bool Member(string name, string who) => members.TryGetValue(name, out var m) && m.ContainsKey(who);

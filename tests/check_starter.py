@@ -46,8 +46,12 @@ def check(dotnet, archive):
             "commerce": ("commerceVersion", {"trade", "tradeStatus"}, set()),
             "deliberation": ("deliberationVersion", {"setAmbition", "measure", "studyStatus"}, {"identity", "behavior"}),
             "institutions": ("institutionVersion", {"govern", "institutionStatus"}, {"identity", "social", "economy"}),
+            "cooperation": ("cooperationVersion", {"setCooperation", "cooperationStatus"}, {"institutions", "behavior"}),
         }
         by_id = {m["id"]: m for m in catalog["modules"]}
+        for name, capability in [("commerce","supplierVersion"),("deliberation","comparisonVersion"),("institutions","successionVersion")]:
+            if by_id[name].get(capability)!=1:
+                raise ValueError(f"Missing {capability} on {name}")
         if set(by_id) != base | set(added) or len(by_id) != len(catalog["modules"]):
             raise ValueError("Incomplete starter catalog")
         for name, (version, operations, dependencies) in added.items():

@@ -28,6 +28,7 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
     public ExecutionOwner? Owner { get; init; }
     public SearchResultView? Search { get; init; }
     public string? ContactCursor { get; init; }
+    public long? RetiredAt { get; init; }
 }
 public sealed record AutonomyView(long Tick, long Batch, int Population, int Waiting, long? NextTick, Mind? Actor = null);
 
