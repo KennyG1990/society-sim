@@ -7,7 +7,8 @@ internal sealed partial class Behavior
         new(habitat, minds.Values.OrderBy(m => m.Profile.ActorId, StringComparer.Ordinal).ToArray(),
             passages.Values.OrderBy(p => p.From, StringComparer.Ordinal).ThenBy(p => p.To, StringComparer.Ordinal).ToArray(),
             lastRequest, lastBatch,changes.Count==0?null:changes.ToArray(),
-            journeys.Count==0?null:journeys.Values.OrderBy(b=>b.Policy.ActorId,StringComparer.Ordinal).ToArray(),CaptureWork());
+            journeys.Count==0?null:journeys.Values.OrderBy(b=>b.Policy.ActorId,StringComparer.Ordinal).ToArray(),
+            CaptureWork(),CaptureAgreements());
 
     private void RestoreAutonomy(AutonomyImage image)
     {
@@ -68,6 +69,7 @@ internal sealed partial class Behavior
         }
         LoadRoutes(image.Journeys);
         RestoreWork(image.Work);
+        RestoreAgreements(image.Agreements);
         foreach (var m in minds.Values)
             if (m.Step is {} s)
                 Require(s.ActionId==null && s.Work==null && Journey(m.Profile.ActorId) is {} book ?
@@ -108,7 +110,7 @@ internal sealed partial class Behavior
         var step = last!.Step!;
         CheckElapsed(step,receipt,last.Tick);
         bool matches = step.Work is {} work
-            ? last.Kind==(receipt.Success ? work.Operation==null?"delivered":"processed" : "refused") &&
+            ? last.Kind==(receipt.Success ? work.Pickup!=null?"collected":work.Operation==null?"delivered":"processed" : "refused") &&
                 receipt.Work!.SubjectId==work.SubjectId && receipt.Work.OrderId==work.OrderId
             : step.ActionId == null
             ? last.Kind == (receipt.Success ? "arrived" : "blocked")

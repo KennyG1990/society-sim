@@ -112,6 +112,9 @@ internal sealed partial class Behavior
             var actor = actors[id];
             var intent = actor.Last!.Intent!;
             var rule = actions[intent.ActionId];
+            if (success && rule.AgreementOnly==true)
+                Require(mind.Goals?.Any(g=>g.Rule.ProposalId!=null && Matches(g.Rule,rule.ActionId,intent.TargetId) &&
+                    Fits(g,actor.Last.Tick,tick))==true,"Outside the authorized window. Reconcile the result.");
             if (detachedAt.GetValueOrDefault(intent.TargetId)>(step.MapRevision??0))
             {
                 Require(receipt==null || !success,"Target was detached. Reconcile the physical outcome.");

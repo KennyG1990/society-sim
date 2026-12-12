@@ -14,6 +14,8 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 | behavior | [Changing environments](habitat.md) | reviseHabitat, knownSite |
 | behavior | [Personal route learning](route-learning.md) | setRouteLearning, routeStatus, elapsed on travel receipts |
 | behavior | [Multi-stage orders](procedures.md) | defineProcedure, openOrder, reportFacility, orderStatus, transferOrder, returnOrder, orderFact, work on execution receipts |
+| behavior | [Stationary custody](stationary-custody.md) | depositOrder, reportPickup, collect on execution receipts |
+| behavior | [Negotiated commitments](agreements.md) | submitOffer, considerOffer, authorizeOffer, withdrawOffer, offerStatus |
 | retrieval | [Spoken preferences](preferences.md) | learn, prepareReply, resolveReply, confirmReply |
 | retrieval | [Temporary context](turn-context.md) | turnContextStatus, replaceTurnContext |
 

@@ -54,7 +54,7 @@ public sealed record AutonomyView(long Tick, long Batch, int Population, int Wai
 
 internal sealed record AutonomyImage(Habitat Setup, Mind[] Minds, Passage[] Passages,
     AdvanceRequest? LastRequest = null, AdvanceResult? LastBatch = null, HabitatChange[]? Changes=null,
-    RouteBook[]? Journeys=null,WorkImage? Work=null);
+    RouteBook[]? Journeys=null,WorkImage? Work=null,AgreementImage? Agreements=null);
 
 internal readonly record struct Wake(long Due, int Stage, int Priority, string Actor) : IComparable<Wake>
 {

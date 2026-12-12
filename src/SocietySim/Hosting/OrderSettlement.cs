@@ -2,6 +2,22 @@ namespace SocietySim.Hosting;
 
 internal sealed partial class Behavior
 {
+    // Projections and confirmations use the same decay, bounds and per-batch effects.
+    private LevelState[]? OperationLevels(LevelState[] before,Operation? op,long at)
+    {
+        if (op?.Effects==null) return before;
+        var next=before.ToArray();
+        foreach (var effect in op.Effects)
+        {
+            int i=Array.FindIndex(before,l=>l.NeedId==effect.NeedId);
+            if (i<0) return null;
+            int value=Level(before[i],at)+effect.Delta;
+            if (value<0) return null;
+            next[i]=before[i] with { At=at,Level=Math.Min(value,needs[effect.NeedId].Capacity) };
+        }
+        return next;
+    }
+
     private void CheckWork(Mind m,PendingStep step,BatchState b)
     {
         var w=step.Work!;
@@ -13,13 +29,23 @@ internal sealed partial class Behavior
             w.Assignment==b.Assignment && w.Started>=0 && w.Started<=tick && step.DueTick<=o.Deadline &&
             w.Identity>0 && reports.TryGetValue((b.Holder,m.Place),out var f) &&
             f.Source==w.Source && w.Source==(o.Source??o.Authority) && w.Survey>0 && w.Survey<=f.Revision,"Invalid work binding.");
-        if (w.Operation==null)
+        Require((b.Deposit!=null)==(w.Pickup!=null),"Invalid custody.");
+        if (w.Pickup is {} pickup)
+        {
+            CheckPickup(b,pickup);
+            Require(pickup.State=="ready" && pickup.SiteId==m.Place && pickup.Survey==w.Survey &&
+                pickup.Tick<=w.Started && b.Pickup!=null && pickup.Revision<=b.Pickup.Revision &&
+                step.Purpose=="collect" && w.Operation==null && w.Input==w.Output && w.Tool==null &&
+                w.Target==null && w.Units==0 && w.EffectProof==null && step.DueTick==w.Started+1,"Invalid pickup.");
+        }
+        else if (w.Operation==null)
             Require(step.Purpose=="deliver" && m.Place==o.Destination && w.Input==o.Final && w.Output==o.Final &&
-                w.Tool==null && w.Target==null && w.Units==0 && step.DueTick==w.Started+1,"Invalid delivery.");
+                w.Tool==null && w.Target==null && w.Units==0 && w.EffectProof==null && step.DueTick==w.Started+1,"Invalid delivery.");
         else
         {
             var op=procedures[(w.ProcedureId,w.Version)].Operations.FirstOrDefault(r=>r.Id==w.Operation);
             Require(step.Purpose=="operate" && op!=null && op.Tool==w.Tool && w.Input==op.Input && w.Output==op.Output &&
+                w.EffectProof==(op.Effects==null?null:Hash(op.Effects)) &&
                 step.DueTick==w.Started+op.Duration && w.Started>=op.Start && step.DueTick<=(op.End??MaxTick) &&
                 w.Units==op.Units*o.Quantity && (op.Resource==null ? w.Target==null :
                     w.Target!=null && sites[m.Place].Targets.Contains(w.Target) &&
@@ -36,15 +62,21 @@ internal sealed partial class Behavior
         string who=b.Holder;
         var current=reports[(who,m.Place)];
         bool success=receipt.Success;
-        bool delivered=success && w.Operation==null;
+        var person=actors[who];
+        var levels=person.Levels;
+        bool collected=success && w.Pickup!=null;
+        bool delivered=success && !collected && w.Operation==null;
         Require(proof.SiteId==m.Place && proof.SubjectId==w.SubjectId && proof.OrderId==w.OrderId &&
             proof.Quantity==w.Quantity && proof.Source==w.Source,"Mismatched receipt.");
         if (success)
         {
-            var end=w.Operation==null ? null : procedures[(w.ProcedureId,w.Version)].Operations.First(r=>r.Id==w.Operation).End;
+            var op=w.Operation==null ? null : procedures[(w.ProcedureId,w.Version)].Operations.First(r=>r.Id==w.Operation);
+            var end=op?.End;
+            levels=OperationLevels(levels,op,tick)??throw new ArgumentException("Insufficient reserve on completion.");
             Require(tick<=b.Order.Deadline && tick<=(end??MaxTick) &&
                 proof.Failure==null && proof.Condition==w.Output && current.Revision==w.Survey &&
-                current.Access && (w.Operation!=null || current.Accepting) &&
+                current.Access && (!delivered || current.Accepting) &&
+                (!collected || b.Pickup==w.Pickup) &&
                 ids.Resolve(new(ActorId:who))!.Revision==w.Identity &&
                 (w.Target==null || detachedAt.GetValueOrDefault(w.Target)<=(step.MapRevision??0)),
                 "Changed permission, input, facility or outcome. Reconcile before proceeding.");
@@ -52,11 +84,11 @@ internal sealed partial class Behavior
         else
         {
             Require(proof.Failure is "destinationFull" or "unavailable" or "access" or "changed" or "interrupted" &&
-                (proof.Condition==w.Input || proof.Failure=="changed" && proof.Condition!=b.Order.Final &&
+                (proof.Condition==w.Input || w.Pickup==null && proof.Failure=="changed" && proof.Condition!=b.Order.Final &&
                  procedures[(w.ProcedureId,w.Version)].Operations.Any(r=>r.Input==proof.Condition)),
                 "Supply a confirmed refusal or changed input condition.");
         }
-        string kind=delivered?"delivered":success?"processed":"refused";
+        string kind=collected?"collected":delivered?"delivered":success?"processed":"refused";
         WorkFact? fact=null;
         if (proof.Witness is string witness)
         {
@@ -71,8 +103,10 @@ internal sealed partial class Behavior
             Require(stock.Reserved>=w.Units,"Lost reserved input.");
             targets[target]=stock with { Reserved=stock.Reserved-w.Units,Units=stock.Units-(success?w.Units:0) };
         }
+        if (levels!=person.Levels) actors[who]=person with { Levels=levels };
         if (delivered) carrying.Remove(who);
-        batches[w.OrderId]=b with { Condition=proof.Condition,Completed=b.Completed+(success && !delivered?1:0),
+        batches[w.OrderId]=b with { Condition=proof.Condition,Completed=b.Completed+(success && w.Operation!=null?1:0),
+            Deposit=collected?null:b.Deposit,Pickup=collected?null:b.Pickup,
             Last=new(who,tick,kind,m.Place,step),Proof=proof,Fact=fact??b.Fact };
         return kind;
     }
@@ -110,6 +144,7 @@ internal sealed partial class Behavior
             {
                 var o=b.Order;
                 CheckOrder(o);
+                CheckDeposit(b);
                 Require(subjects.Add(o.SubjectId) && batches.TryAdd(o.OrderId,b) && b.Completed>=0 &&
                     minds.ContainsKey(b.Holder) && (b.Transfer==null ? b.Holder==o.ActorId && b.Assignment==0 :
                     b.Transfer.OrderId==o.OrderId && b.Transfer.Recipient==b.Holder && b.Assignment>0 &&
@@ -123,6 +158,8 @@ internal sealed partial class Behavior
                 if (b.Returned is {} back)
                     Require(b.Last?.Kind!="delivered" && back.ActorId==b.Holder && back.OrderId==o.OrderId &&
                         back.Assignment==b.Assignment && back.Authority==o.Authority && back.Condition==b.Condition &&
+                        back.DepositRevision==b.DepositRevision &&
+                        (back.ReclaimedBy==null || back.DepositRevision!=null && back.ReclaimedBy==(o.Source??o.Authority)) &&
                         back.Quantity==o.Quantity && back.SubjectId==o.SubjectId && sites.ContainsKey(back.SiteId),"Bad return.");
                 else if (b.Last?.Kind!="delivered")
                     Require(HostExecutes(minds[b.Holder]) && minds[b.Holder].RetiredAt==null &&

@@ -6,6 +6,14 @@ Check procedureVersion 1 on behavior. Enable identity and behavior. Use host exe
 
 An enrolled actor can hold one active order for a uniquely identified batch. The scheduler compares that order with ordinary needs and [commitments](commitments.md). It selects a feasible operation or [journey](route-learning.md), reserves real input stock and waits for the host to confirm each result. The host authenticates the actor and authority, supplies observations and executes physical effects. Keep its inventory journal and the engine checkpoint in the same generation. Never debit the same input a second time in another engine ledger.
 
+## Effort and custody
+
+With operationEffectsVersion 1, an operation may include `"effects":[{"needId":"reserve","delta":-30}]`. Define and enroll the need first. Supply 1–32 different nonzero deltas, each within its need capacity. Effects apply once per successful **batch** to its actual operator. Positive effects saturate at capacity. Omitting the field preserves the old behavior. The planner projects decay and may seek recovery even above the usual threshold. A transfer leaves earlier costs with the person who did that work.
+
+Each operation is atomic. A confirmed interruption releases the reservation without consumption, partial credit or a need charge. Successful completion checks the actual tick again. If decay now makes payment impossible, reconcile with the host before reporting a refusal. Never invent a failure for completed physical work. See tests/check_operation_effects.py.
+
+The transfer rules below describe carried items. For a fixed container use [stationary custody](stationary-custody.md).
+
 ## Example
 
 After binding actor a, enrolling them at site bench and making stock available at a local target, send the following messages at tick zero. The actor has the tag qualified. The depot is an observed exit. A resource called seal is already defined.

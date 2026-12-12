@@ -8,6 +8,7 @@ public sealed record ActionRule(string ActionId, int Version, string ResourceId,
     NeedEffect[] Effects, string? RequiredTag = null, int Cost = 0, int RetryDelay = 0)
 {
     public bool? Divisible { get; init; }
+    public bool? AgreementOnly { get; init; }
 }
 public sealed record DefinitionResult(bool Applied, string[] MissingNeeds, string[] MissingResources);
 public sealed record BehaviorDefinitions(NeedRule[] Needs, ResourceRule[] Resources, ActionRule[] Actions);
@@ -75,6 +76,7 @@ internal sealed partial class Behavior
     {
         ArgumentNullException.ThrowIfNull(rule);
         ModuleCatalog.CheckId(rule.ActionId, "actionId");
+        Require(rule.AgreementOnly!=true || rule.Divisible!=true,"Agreed work is atomic.");
         ModuleCatalog.CheckId(rule.ResourceId, "resourceId");
         if (rule.RequiredTag != null) ModuleCatalog.CheckId(rule.RequiredTag, "requiredTag");
         Require(rule.Version > 0 && rule.Duration is > 0 and <= MaxCost && rule.Cost is >= 0 and <= MaxCost && rule.RetryDelay is >= 0 and <= MaxCost
@@ -100,6 +102,8 @@ internal sealed partial class Behavior
             }
             Require(rule.Version == (long)prior.Version + 1, "Expected next action version.");
             Require(activeRules.GetValueOrDefault(rule.ActionId) == 0, "Action has pending intents.");
+            Require(rule.AgreementOnly==prior.AgreementOnly && !PinnedAction(rule.ActionId),
+                "Authorization mode is fixed and agreed versions stay pinned through the window.");
         }
         else
         {

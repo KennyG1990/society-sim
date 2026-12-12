@@ -3,7 +3,7 @@ namespace SocietySim.Hosting;
 // A window authorizes a specific action. One completion can satisfy multiple relevant goals.
 public sealed record Commitment(string ActorId, string GoalId, string Authority, long Revision, string ActionId,
     long Start, long End, int Importance, string? TargetId=null, int Period=0, int Urgency=0,
-    int EstimatedCost=0, bool Interruptible=false, bool Active=true);
+    int EstimatedCost=0, bool Interruptible=false, bool Active=true,string? ProposalId=null);
 public sealed record GoalState(Commitment Rule,long? Fulfilled=null,long IssuedTurn=0);
 public sealed record ChoiceReason(long Tick,string Reason,string? GoalId=null,long? WindowEnd=null,long? Value=null);
 
@@ -49,13 +49,18 @@ internal sealed partial class Behavior
             c.EstimatedCost is >=0 and <=MaxCost,"Invalid commitment window, score or action.");
     }
 
-    internal bool SetGoal(Commitment c)
+    internal bool SetGoal(Commitment c,bool authorized=false)
     {
         var m=minds[c.ActorId];
         CheckGoal(c,m.Profile.ActorId);
+        Require(authorized==(c.ProposalId!=null) && authorized==(actions[c.ActionId].AgreementOnly==true),
+            "An agreement requires authorization.");
         var goals=m.Goals??[];
+        if (authorized) goals=goals.Where(g=>g.Rule.ProposalId==null || g.Rule.End>tick).ToArray();
         var old=goals.FirstOrDefault(g=>g.Rule.GoalId==c.GoalId);
         if (old?.Rule==c) return false;
+        Require(old?.Rule.ProposalId==null && (!c.Active || !goals.Any(g=>g.Rule.ProposalId!=null &&
+            g.Rule.End>tick && Overlap(g.Rule.Start,g.Rule.End,c))),"Conflicting authorized commitment.");
         Require(m.RetiredAt==null && c.Revision-1==(old?.Rule.Revision??0) &&
             (old==null ? goals.Length<32 && c.Active :
             old.Rule.Authority==c.Authority && c.ActionId==old.Rule.ActionId && c.TargetId==old.Rule.TargetId &&

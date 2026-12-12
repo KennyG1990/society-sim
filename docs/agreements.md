@@ -1,0 +1,43 @@
+# Ask an actor to choose terms
+
+Check agreementVersion 1 on behavior. Bind and enroll both parties. The actor decides whether to take on a timed responsibility offered by the other party. Each permitted exchange is one atomic action with known benefits and costs. The adapter authenticates the parties, checks legal authority and executes host-owned effects.
+
+## Define what can be exchanged
+
+Define the needs access and reserve, a slot resource and a stocked desk target visible to the actor. This example assumes a current tick of zero. The actor must have both needs.
+
+```jsonl
+{"id":1,"op":"defineAction","data":{"actionId":"shift","version":1,"agreementOnly":true,"duration":2,"resourceId":"slot","units":1,"effects":[{"needId":"access","delta":10},{"needId":"reserve","delta":-1}]}}
+{"id":2,"op":"submitOffer","data":{"proposalId":"p","revision":1,"actorId":"a","other":"b","authority":"broker","expires":4,"terms":[{"termId":"early","actionId":"shift","version":1,"targetId":"desk","start":0,"end":6},{"termId":"late","actionId":"shift","version":1,"targetId":"desk","start":6,"end":12}]}}
+{"id":3,"op":"considerOffer","data":{"proposalId":"p","revision":1,"actorId":"a","authority":"broker"}}
+```
+
+The first term is the proposal. Up to seven more terms specify permitted counters. Use distinct term IDs. Use different versioned actions to vary the exchange. Agreement-only actions cannot be picked as ordinary activities or assigned directly. Their authorization mode is fixed. Divisible work and experimental calibration are outside this contract.
+
+## Interpret the decision
+
+Read decision, reason, tick and expires. Only accept and counter include termId and token. Decline and defer provide no authorization. The same revision returns the same decision while open. To reconsider, submit the next revision. A revised offer supersedes old consent.
+
+The actor checks capabilities, observed supply, remembered routes, available time and conflicting duties. Feasible terms compete by the existing weighted reduction in need deficits less cost and travel, adjusted for experience and the relationship with the proposer. Neutral trust is 50. Below that, each missing point also raises the minimum benefit by 10. The first highest positive value wins. These are simulation policy choices. No private score, trust history or personal evidence appears in the response. An adapter can still infer preferences through repeated queries, so restrict access.
+
+If the world has never used social, the actor uses neutral trust. Restore parked social history before asking for a decision or approval. This prevents a host from bypassing remembered unreliability by disabling the module.
+
+## Authorize and settle
+
+```python
+key = dict(proposalId="p", revision=1, actorId="a", authority="broker")
+reply = game.call("considerOffer", **key)
+if reply["decision"] in ("accept", "counter"):
+    # The host must approve the exact chosen term, including any counter.
+    game.call("authorizeOffer", **key, termId=reply["termId"],
+              token=reply["token"], approved=host_approves(reply["termId"]))
+view = game.call("offerStatus", **key)
+```
+
+A false approval records a veto. Use withdrawOffer with the key before authorization. Consent binds the world, parties, revision, action definitions, chosen term and decision tick. The token detects mismatches. Host authentication and pairing saves with the correct branch remain essential.
+
+Approval rechecks the choice before expiry and adds a single timed [commitment](commitments.md). An identical authorization retry is inert. The first overlapping authorization wins. Incompatible duties and changes to the approved action stay blocked through its window. Status authorized records the agreement. Check the goal and execution result for actual fulfillment.
+
+Advance normally. No resource moves during consideration or approval. The scheduler can still choose an urgent need. A late host success requires reconciliation. Successful execution consumes the declared input and applies the signed effects once. These effects model the actor's side of the exchange. A separate settlement system must cover any counterparty payment. No automatic bilateral transfer occurs.
+
+Bounds are 4,096 proposal IDs per save and 32 agenda entries per actor. New approvals prune expired negotiated entries from that agenda. Saved receipts remain available. Run tests/check_agreements.py with a starter ZIP for both vocabularies, vetoes, conflicts and rewind.

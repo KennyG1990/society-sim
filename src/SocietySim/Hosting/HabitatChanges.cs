@@ -46,6 +46,7 @@ internal sealed partial class Behavior
                 sites.Add(id,new(id,[],[]));
                 break;
             case "retire":
+                Require(!batches.Values.Any(x=>x.Deposit?.SiteId==id),"Resolve stationary custody first.");
                 Require(!minds.Values.Any(m=>m.RetiredAt==null && m.Place==id),"Move occupants before retirement.");
                 retiredSites.Add(id);
                 break;

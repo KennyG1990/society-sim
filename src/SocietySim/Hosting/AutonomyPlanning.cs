@@ -56,6 +56,7 @@ internal sealed partial class Behavior
                 foreach (var original in rules)
                 {
                     var rule=original;
+                    if (!includeGoals && rule.AgreementOnly==true) continue;
                     if (mind.Progress is { State:"paused" or "ready" } p && p.ActionId==rule.ActionId && p.TargetId==target.TargetId)
                     {
                         if (p.State!="ready" || p.Version!=rule.Version) continue;
@@ -185,7 +186,14 @@ internal sealed partial class Behavior
         if (assigned)
         {
             var b=batches[key!];
-            var choice=FindWork(mind,b,identity,known,routes,out string blocker);
+            var required=new HashSet<string>(StringComparer.Ordinal);
+            var choice=FindWork(mind,b,identity,known,routes,out string blocker,shortages:required);
+            // A costly step can require recovery above the ordinary low-need threshold.
+            if (choice==null && plan==null && required.Count>0)
+            {
+                plan=Search(mind,actor,Options(mind,identity,known,routes).Where(o=>
+                    o.Rule.Effects.Any(e=>e.Delta>0 && required.Contains(e.NeedId))),known);
+            }
             long value=b.Order.Importance*100L;
             if (choice!=null && value>(plan?.Value??0))
             {
@@ -194,7 +202,9 @@ internal sealed partial class Behavior
                 carryingRoute=choice.Path;
                 plan=null;
             }
-            else if (plan==null)
+            else if (plan!=null && mind.Goals==null)
+                mind=mind with { Choice=new(tick,"need",Value:plan.Value) };
+            else if (plan==null && b.Deposit==null)
                 return mind with { Due=tick+1,Priority=Urgency(mind.Profile,tick+1),
                     Choice=new(tick,blocker,key,b.Order.Deadline) };
         }
@@ -223,6 +233,13 @@ internal sealed partial class Behavior
             int? setting = TrialSetting(mind, rule.ResourceId);
             long due = tick + rule.Duration;
             string input = Hash(new { world, id, mind.Turns, tick, context, mind.Place, target, setting });
+            if (rule.AgreementOnly==true)
+            {
+                var duty=mind.Goals!.Single(g=>g.Rule.GoalId==mind.Choice?.GoalId &&
+                    g.Rule.ProposalId!=null && Matches(g.Rule,rule.ActionId,target) && Fits(g,tick,due));
+                var consent=agreements[duty.Rule.ProposalId!].Receipt!;
+                input=Hash(new { input,duty.Rule.GoalId,consent.Token });
+            }
             var intent = new Intent("", rule.ActionId, rule.Version, target, rule.Units, due, plan.Value)
                 { MapRevision=changes.Count==0?null:changes.Count };
             if (rule.Divisible==true)

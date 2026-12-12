@@ -4,19 +4,21 @@ internal sealed partial class Behavior
 {
     private sealed record Offer(Route Path,Operation? Op,FacilityReport Report,string? Target,int Units);
     private sealed record SearchNode(string Place,string Condition,long At,Offer? First,HashSet<string> Visited,
-        Dictionary<string,int> Used);
+        Dictionary<string,int> Used,LevelState[] Levels);
 
-    private string? Cargo(string actor) => carrying.TryGetValue(actor,out var id)?Hash(batches[id]):null;
+    private string? Cargo(string actor) => carrying.TryGetValue(actor,out var id) && batches[id].Deposit==null
+        ? Hash(batches[id]) : null;
 
     // Explore known condition transitions. Only the first physical step may reserve anything.
     private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,
-        List<Route> routes,out string blocker,bool fastest=false)
+        List<Route> routes,out string blocker,bool fastest=false,HashSet<string>? shortages=null)
     {
         var o=state.Order;
         var rules=procedures[(o.ProcedureId,o.Version)].Operations;
         string who=state.Holder;
         blocker="deadline";
         if (tick>=o.Deadline) return null;
+        if (state.Deposit!=null) return FindPickup(m,state,routes,known,out blocker);
         var reportsHere=routes.Where(r=>reports.TryGetValue((who,r.Place),out var f) &&
                 f.Source==(o.Source??o.Authority) && tick-f.Tick<World.Retention)
             .Select(r=>known.GetValueOrDefault(r.Place)??new Sighting(r.Place,tick,[],[]))
@@ -38,7 +40,7 @@ internal sealed partial class Behavior
         var paths=new Dictionary<string,List<Route>>(StringComparer.Ordinal) { [m.Place]=routes };
         var queue=new PriorityQueue<SearchNode,(long,int)>();
         int serial=0;
-        queue.Enqueue(new(m.Place,state.Condition,tick,null,[state.Condition],new()),(tick,0));
+        queue.Enqueue(new(m.Place,state.Condition,tick,null,[state.Condition],new(),actors[who].Levels),(tick,0));
         int budget=4096;
         string failure=reportsHere.Length==0?"observation":"procedure";
         int deepest=-1;
@@ -92,7 +94,7 @@ internal sealed partial class Behavior
                     if (op?.Tool!=null && !f.Tools.Contains(op.Tool)) { Missing("equipment",depth); continue; }
                     if (state.Proof?.Failure is string reason && state.Last?.Step?.Work is {} failed &&
                         state.Last.ActorId==who && state.Last.SiteId==site && failed.Survey==f.Revision &&
-                        failed.Operation==op?.Id && failed.Assignment==state.Assignment)
+                        failed.Pickup==null && failed.Operation==op?.Id && failed.Assignment==state.Assignment)
                     { Missing(reason,depth); continue; }
                     var route=exits.FirstOrDefault(r=>r.Place==site);
                     if (route==null) { Missing("route",depth); continue; }
@@ -104,6 +106,15 @@ internal sealed partial class Behavior
                     if (start<(op?.Start??0)) { Missing("window",depth); continue; }
                     long finish=start+duration;
                     if (finish>until) { Missing("deadline",depth); continue; }
+                    var levels=OperationLevels(node.Levels,op,finish);
+                    if (levels==null)
+                    {
+                        foreach (var e in op?.Effects??[])
+                            if (e.Delta<0 && node.Levels.FirstOrDefault(l=>l.NeedId==e.NeedId) is {} l &&
+                                Level(l,finish)+e.Delta<0) shortages?.Add(e.NeedId);
+                        Missing("reserve",depth);
+                        continue;
+                    }
                     int units=(op?.Units??0)*o.Quantity;
                     string? target=null;
                     if (op?.Resource!=null)
@@ -125,14 +136,14 @@ internal sealed partial class Behavior
                     var used=new Dictionary<string,int>(node.Used);
                     if (target!=null) used[target]=used.GetValueOrDefault(target)+units;
                     var visited=new HashSet<string>(node.Visited,StringComparer.Ordinal) { op.Output };
-                    queue.Enqueue(new(site,op.Output,finish,first,visited,used),(finish,++serial));
+                    queue.Enqueue(new(site,op.Output,finish,first,visited,used,levels),(finish,++serial));
                 }
             }
         }
         // A preferred first leg can fit its own window but leave no time for the last mile.
         // Retry the whole chain before selecting partial work for a different specialist.
         if (answer==null && !fastest && Journey(who)!=null && (prefix!=null || missedDeadline))
-            return FindWork(m,state,actor,known,WeightedRoutes(m.Place,known,null),out blocker,true);
+            return FindWork(m,state,actor,known,WeightedRoutes(m.Place,known,null),out blocker,true,shortages);
         blocker=answer==null && prefix==null?failure:"";
         return answer??prefix;
     }
@@ -144,8 +155,9 @@ internal sealed partial class Behavior
         var op=offer.Op;
         var work=new WorkIntent(o.OrderId,o.SubjectId,o.Quantity,state.Condition,op?.Output??state.Condition,
             offer.Units,f.Source,f.Revision,state.Assignment,actor.Revision,tick,o.ProcedureId,o.Version,
-            op?.Id,op?.Tool,offer.Target);
-        var next=new PendingStep("",op==null?"deliver":"operate",m.Place,tick+(op?.Duration??1))
+            op?.Id,op?.Tool,offer.Target,op?.Effects==null?null:Hash(op.Effects),state.Pickup);
+        var purpose=state.Deposit!=null?"collect":op==null?"deliver":"operate";
+        var next=new PendingStep("",purpose,m.Place,tick+(op?.Duration??1))
             { Work=work,MapRevision=changes.Count==0?null:changes.Count,Cargo=Cargo(state.Holder) };
         next=next with { Token=TripToken(m,next) };
         ReserveWork(work);
@@ -179,9 +191,12 @@ internal sealed partial class Behavior
         {
             null=>null,"knowledge" or "capability"=>"teachOrTransfer","stock"=>"supplyOrResurvey",
             "route"=>"observeRoute","deadline"=>"expired","window"=>"wait","searchLimit"=>"reduceAlternatives",
+            "reserve"=>"recoverOrTransfer",
             _=>"refreshObservation"
         };
-        return new(b.Order,b.Holder,b.Returned?.SiteId??(done?b.Order.Destination:m.Place),b.Condition,b.Completed,b.Assignment,
-            status,blocker,recovery,done?null:m.Step?.Work,b.Last);
+        string? holder=b.Deposit==null?b.Holder:null;
+        return new(b.Order,holder,b.Deposit?.SiteId??b.Returned?.SiteId??(done?b.Order.Destination:m.Place),
+            b.Condition,b.Completed,b.Assignment,status,blocker,recovery,done?null:m.Step?.Work,b.Last,
+            done?null:b.Holder,done?null:holder,b.Deposit,b.Pickup,b.DepositRevision);
     }
 }

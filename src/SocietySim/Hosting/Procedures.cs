@@ -2,30 +2,34 @@ namespace SocietySim.Hosting;
 
 // A procedure transforms one identifiable batch. Its vocabulary belongs to the adapter.
 public sealed record Operation(string Id,string Input,string Output,int Duration,string? Tool=null,
-    string? Resource=null,int Units=0,string? Capability=null,string? Knowledge=null,long Start=0,long? End=null);
+    string? Resource=null,int Units=0,string? Capability=null,string? Knowledge=null,long Start=0,long? End=null,
+    NeedEffect[]? Effects=null);
 public sealed record Procedure(string Id,int Version,Operation[] Operations);
 public sealed record WorkOrder(string OrderId,string ActorId,string SubjectId,int Quantity,string Condition,
     string ProcedureId,int Version,string Final,string Destination,string Authority,long Deadline,int Importance=50,
     string? Source=null);
 public sealed record WorkReturn(string OrderId,string ActorId,string Authority,long Assignment,string SiteId,
-    string SubjectId,int Quantity,string Condition);
+    string SubjectId,int Quantity,string Condition,long? DepositRevision=null,string? ReclaimedBy=null);
 public sealed record FacilityReport(string ActorId,string SiteId,string Source,long Revision,long Tick,
     bool Access,bool Accepting,string[] Tools,string[]? Resources=null);
 public sealed record WorkTransfer(string OrderId,string ActorId,string Recipient,string Authority,long Revision);
 public sealed record OrderQuery(string OrderId);
 public sealed record WorkIntent(string OrderId,string SubjectId,int Quantity,string Input,string Output,
     int Units,string Source,long Survey,long Assignment,long Identity,long Started,string ProcedureId,int Version,
-    string? Operation=null,string? Tool=null,string? Target=null);
+    string? Operation=null,string? Tool=null,string? Target=null,string? EffectProof=null,PickupReport? Pickup=null);
 public sealed record WorkProof(string OrderId,string SubjectId,int Quantity,string Condition,string SiteId,
     string Source,string? Failure=null,string? Witness=null);
 public sealed record WorkFact(string Witness,string ActorId,string OrderId,string SubjectId,int Quantity,
     string SiteId,long Tick,string Condition,string Result,string Source);
 public sealed record FactQuery(string OrderId,string Witness);
-public sealed record OrderView(WorkOrder Order,string Holder,string SiteId,string Condition,int Completed,
-    long Assignment,string Status,string? Blocker,string? Recovery,WorkIntent? Pending,LifeEvent? Last);
+public sealed record OrderView(WorkOrder Order,string? Holder,string SiteId,string Condition,int Completed,
+    long Assignment,string Status,string? Blocker,string? Recovery,WorkIntent? Pending,LifeEvent? Last,
+    string? Assignee=null,string? PhysicalHolder=null,DepositReceipt? Deposit=null,PickupReport? Pickup=null,
+    long? DepositRevision=null);
 
 internal sealed record BatchState(WorkOrder Order,string Holder,string Condition,int Completed=0,long Assignment=0,
-    WorkTransfer? Transfer=null,LifeEvent? Last=null,WorkProof? Proof=null,WorkFact? Fact=null,WorkReturn? Returned=null);
+    WorkTransfer? Transfer=null,LifeEvent? Last=null,WorkProof? Proof=null,WorkFact? Fact=null,WorkReturn? Returned=null,
+    DepositReceipt? Deposit=null,PickupReport? Pickup=null,long? DepositRevision=null);
 internal sealed record WorkImage(Procedure[] Procedures,FacilityReport[] Reports,BatchState[] Batches,string Digest);
 
 public sealed partial class EngineSession
@@ -71,6 +75,10 @@ internal sealed partial class Behavior
             ArgumentNullException.ThrowIfNull(op);
             foreach (var id in new[]{op.Id,op.Input,op.Output}) ModuleCatalog.CheckId(id,"operation");
             foreach (var id in new[]{op.Tool,op.Capability,op.Knowledge}) if (id!=null) ModuleCatalog.CheckId(id,"requirement");
+            if (op.Effects is {} effects)
+                Require(effects.Length is >0 and <=32 && effects.All(e=>e!=null && e.Delta!=0 &&
+                    needs.TryGetValue(e.NeedId,out var rule) && Math.Abs((long)e.Delta)<=rule.Capacity) &&
+                    effects.DistinctBy(e=>e.NeedId).Count()==effects.Length,"Invalid operation effects.");
             Require(seen.Add(op.Id) && op.Input!=op.Output && op.Duration is >0 and <=10000 &&
                 op.Start>=0 && op.Start<=MaxTick-op.Duration && (op.End??MaxTick)<=MaxTick &&
                 op.Start+op.Duration<=(op.End??MaxTick) &&
@@ -84,7 +92,7 @@ internal sealed partial class Behavior
             return false;
         }
         Require(procedures.Count<256,"Procedure limit.");
-        procedures.Add(key,input with { Operations=[..input.Operations] });
+        procedures.Add(key,input with { Operations=input.Operations.Select(op=>op with { Effects=op.Effects?.ToArray() }).ToArray() });
         return true;
     }
 
@@ -172,11 +180,12 @@ internal sealed partial class Behavior
         var from=minds[t.ActorId];
         var to=FreeHolder(t.Recipient);
         Require(state.Holder==t.ActorId && carrying.GetValueOrDefault(t.ActorId)==t.OrderId &&
-            from.Step==null && from.BusyAt!=tick && from.Place==to.Place && state.Order.Authority==t.Authority &&
+            (state.Deposit!=null ? from.Step?.Work==null : from.Step==null && from.BusyAt!=tick && from.Place==to.Place) &&
+            state.Order.Authority==t.Authority &&
             t.Revision>0 && t.Revision-1==state.Assignment,"Stale, busy or unauthorized handover.");
         carrying.Remove(t.ActorId);
         carrying.Add(t.Recipient,t.OrderId);
-        batches[t.OrderId]=state with { Holder=t.Recipient,Assignment=t.Revision,Transfer=t };
+        batches[t.OrderId]=state with { Holder=t.Recipient,Assignment=t.Revision,Transfer=t,Pickup=null };
         WakeHolder(t.Recipient);
         return true;
     }
@@ -194,12 +203,15 @@ internal sealed partial class Behavior
         var b=batches[receipt.OrderId];
         if (b.Returned==receipt) return false;
         var m=minds[b.Holder];
-        Require(carrying.GetValueOrDefault(b.Holder)==receipt.OrderId && m.Step==null &&
-            receipt.ActorId==b.Holder && receipt.SiteId==m.Place && receipt.Assignment==b.Assignment &&
+        bool placeConfirmed=b.Deposit is {} d ?
+            m.Step?.Work==null && receipt.SiteId==d.SiteId && receipt.ReclaimedBy==d.Source :
+            m.Step==null && receipt.SiteId==m.Place && receipt.ReclaimedBy==null;
+        Require(placeConfirmed && carrying.GetValueOrDefault(b.Holder)==receipt.OrderId &&
+            receipt.ActorId==b.Holder && receipt.DepositRevision==b.DepositRevision && receipt.Assignment==b.Assignment &&
             receipt.Authority==b.Order.Authority && receipt.SubjectId==b.Order.SubjectId &&
             receipt.Quantity==b.Order.Quantity && receipt.Condition==b.Condition,"Unconfirmed return.");
         carrying.Remove(b.Holder);
-        batches[receipt.OrderId]=b with { Returned=receipt };
+        batches[receipt.OrderId]=b with { Returned=receipt,Deposit=null,Pickup=null };
         return true;
     }
 }

@@ -19,6 +19,9 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? HabitatVersion { get; init; }
     public int? RouteLearningVersion { get; init; }
     public int? ProcedureVersion { get; init; }
+    public int? OperationEffectsVersion { get; init; }
+    public int? StationaryCustodyVersion { get; init; }
+    public int? AgreementVersion { get; init; }
     public int? IdentityVersion { get; init; }
     public int? SocialVersion { get; init; }
     public int? InstitutionVersion { get; init; }
@@ -49,9 +52,11 @@ public static class ModuleCatalog
              "chooseAction", "resolveAction", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",
              "advanceAutonomy", "respondAutonomy", "autonomyStatus", "executionStatus", "setExecutor", "respondExecution",
              "interruptActivity","continueActivity","reviseHabitat","knownSite","setRouteLearning","routeStatus",
-             "defineProcedure","reportFacility","openOrder","transferOrder","orderStatus","orderFact","returnOrder"],
+             "defineProcedure","reportFacility","openOrder","transferOrder","orderStatus","orderFact","returnOrder",
+             "depositOrder","reportPickup","submitOffer","considerOffer","withdrawOffer","authorizeOffer","offerStatus"],
             ["identity"]) { BehaviorVersion = 1, AutonomyVersion = 2, HandoffVersion = 1, CommitmentVersion = 1,
-                ProgressVersion = 1, HabitatVersion = 1, RouteLearningVersion=1, ProcedureVersion=1 },
+                ProgressVersion = 1, HabitatVersion = 1, RouteLearningVersion=1, ProcedureVersion=1,
+                OperationEffectsVersion=1, StationaryCustodyVersion=1, AgreementVersion=1 },
         new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "recall"]),
         new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply","turnContextStatus","replaceTurnContext"], ["memory"])
         {
