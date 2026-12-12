@@ -146,7 +146,7 @@ internal sealed partial class Behavior
     private Mind Think(Mind previous, string? context, ActorIdentities directory, PersonalMemory? memory)
     {
         string id = previous.Profile.ActorId;
-        if ((previous.Goals!=null || carrying.ContainsKey(id)) && previous.BusyAt==tick)
+        if (society?.Attending(id,tick)==true || (previous.Goals!=null || carrying.ContainsKey(id)) && previous.BusyAt==tick)
             return previous with { Due=tick+1,Priority=Urgency(previous.Profile,tick+1),Choice=new(tick,"otherWork") };
         var actor = actors[id];
         var identity = directory.Resolve(new(ActorId: id))!;

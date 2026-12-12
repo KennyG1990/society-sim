@@ -63,7 +63,7 @@ internal sealed partial class Behavior
     internal bool HasNeed(string actor,string need) => minds.TryGetValue(actor,out var m) && m.RetiredAt==null &&
         actors[actor].Levels.Any(l=>l.NeedId==need);
     internal bool FreeAt(string actor,string site) => minds.TryGetValue(actor,out var m) && m.Step==null &&
-        !HostExecutes(m) && m.Place==site && (m.Goals==null || m.BusyAt!=tick);
+        !HostExecutes(m) && m.Place==site && society?.Attending(actor,tick)!=true && (m.Goals==null || m.BusyAt!=tick);
     internal string[] Attendees(string site) => contacts[site].Take(33).ToArray();
 
     internal int Surplus(string actor,string need)

@@ -20,3 +20,21 @@ Send `govern` with actorId, group, eventId, tick and kind. Query `institutionSta
 * The recipient can `review` the service by reference. Name the incumbent in other to support them or omit other to withdraw. This uses the same group votes as membership. Decisions are host inputs, including whether a recipient is satisfied.
 * A leader marks a member in other as `dependent` or `mature`. Dependents cannot volunteer. A member can `archive` their own shareable observation by reference. Another member can `study` the archive entry ID. This transfers an attributed report, never direct witness authority. An archive can outlive its author. Leaving and retirement revoke membership. A leader can `dissolve` an empty treasury.
 * Retain providers for institution records. To revert, restore the previous complete paired generation. Group acts are validated simulation primitives. Hosts still supply events for lifecycle, school attendance, service completion and political participation.
+
+## Paid instruction
+
+Check for `instructionVersion: 1` on `institutions`. The adapter sends one `govern` event when both members actually attend. Never count a registration, an offer or a missed visit as attendance. If attendance is uncertain, reconcile the host record first. Ordinary `serve` continues to pay for a service without transferring knowledge.
+
+```jsonl
+{"id":1,"op":"govern","data":{"eventId":"lesson-12","kind":"instruct","tick":12,"group":"circle","actorId":"chair","other":"guide","reference":"apprentice","origin":"observation-7","site":"hub","service":"orientation","amount":4}}
+{"id":2,"op":"socialStatus","data":{"actorId":"apprentice"}}
+{"id":3,"op":"institutionStatus","data":{"actorId":"apprentice","group":"circle"}}
+```
+
+* `actorId` holds the mandate. `other` is an adult volunteer. `reference` names a different member who attends as learner. Use the chartered site, an ordinary service name and a positive wage. Both participants use their time slot. The group needs the full wage in its existing treasury.
+* `origin` is the original observation ID in the teacher's reports. It may have reached them by contact, study or an earlier lesson. The teacher must still hold active, shareable evidence with fewer than four hops. A private, expired, locally withdrawn, unknown or already learned report cannot fund a lesson. The engine can only check corrections that reached the teacher.
+* Enrolled actors must be together, free and on site. For two externally positioned people the adapter attests their presence and availability. A workday roster owns its own schedule. It cannot overlap instruction or be started retroactively over attendance. Scheduled decisions resume on the next tick. No host pathfinding or simulated school attendance is assumed.
+* On success the teacher receives the wage and the learner gains an attributed report with its original observer, immediate speaker, parent receipt, source, expiry and reduced confidence. The group member's `lessons` shows that learner's copy. Other members learn nothing automatically. The report grants no witness capability or authority. A member who later volunteers can teach the same origin, even after the first observer leaves. A disagreement remains a belief that new evidence can change.
+* Reuse the exact event for a lost reply. Even after reopen, the retry returns `applied: false` with no second payment. A conflicting payload is rejected. To roll back, pair the previous host with its manifest and pre-lesson save.
+
+Run `python tests/check_instruction.py starter.zip` in the source checkout. It compares relevant information, equally paid unrelated information, and no lesson from the same checkpoint. The vocabulary is host data. Site availability is the existing decision rule used by this example.

@@ -74,7 +74,7 @@ The adapter chooses the stable world ID, declares what its game can actually sup
 | `social` | Enabled identity and contact evidence for externally positioned participants | Attributed reports, current beliefs, directed relationships and group membership |
 | `commerce` | No provider for barter. Enable economy for monetary transactions. | Lots, custody, opt-in shortage quotes, commitments, escrow settlement and funded agreements |
 | `deliberation` | Enabled identity and behavior | Actor goals, bounded planning and measurement records |
-| `institutions` | Enabled identity, social and economy | Mandates, staffed services, treasury authority and archived observations |
+| `institutions` | Enabled identity, social and economy | Mandates, staffed services, treasury authority, archives and [paid instruction](institutions.md#paid-instruction) with `instructionVersion` 1 |
 | `cooperation` | Enabled institutions and behavior with all their dependencies | Voluntary local elections and sharing of explicitly transferable levels |
 
 A game can enable none, one, or several. Police and fire draw from a shared unit registry. A single unit ID cannot be booked into both services. Each service has its own FIFO waiting queue. Assignment uses the first available unit by ordinal ID. The host can simulate movement at any level of detail; an assigned unit stays en route until its arrival is confirmed.

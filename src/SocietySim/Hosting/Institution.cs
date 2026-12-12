@@ -2,7 +2,10 @@ namespace SocietySim.Hosting;
 
 public sealed record CivicAct(string EventId, long Tick, string Group, string ActorId, string Kind,
     string? Site = null, string? Other = null, string? Reference = null, long Amount = 0,
-    string? Service = null, string? Account = null, int? Units = null);
+    string? Service = null, string? Account = null, int? Units = null)
+{
+    public string? Origin { get; init; }
+}
 public sealed record CivicQuery(string Group, string ActorId);
 public sealed record ServiceRecord(string Id, long Tick, string Leader, string Worker, string Recipient, long Cost, string Service);
 public sealed record InstitutionView(string Site, long Funds, string? Leader, string[] Volunteers,
@@ -58,6 +61,7 @@ internal sealed partial class Institution
         ArgumentNullException.ThrowIfNull(e);
         ModuleCatalog.CheckId(e.EventId,"event");
         if (history.TryGetValue(e.EventId,out var existing)) { Check(e==existing.Act);return false; }
+        Check(e.Kind=="instruct" ? ModuleCatalog.ValidId(e.Origin) : e.Origin==null);
         string who=e.ActorId, name=e.Group, other=e.Other??"", reference=e.Reference??"";
         ModuleCatalog.CheckId(who,"actor"); ModuleCatalog.CheckId(name,"group");
         Check(social.Member(name,who) && e.Tick>=Tick && e.Tick>=social.Tick && e.Tick<=1_000_000_000_000 &&
@@ -97,12 +101,23 @@ internal sealed partial class Institution
                     Check(mandated && social.Member(name,other) && other!=who && !body.Staff.Contains(other) &&
                         body.Dependents.Add(other)); break;
                 case "mature": Check(mandated && body.Dependents.Remove(other)); break;
+                case "instruct":
                 case "serve":
                     Check(mandated && !body.Dependents.Contains(who) && e.Site==body.Site && ModuleCatalog.ValidId(e.Service)
                         && social.Member(name,other) && social.Member(name,reference) && body.Staff.Contains(other)
                         && !shifts.Contains((other,e.Tick)) && e.Amount>0);
                     behavior?.CheckContact(other,reference,e.Tick);
                     behavior?.RequireAvailable(other,body.Site);
+                    SocialEvent? lesson=null;
+                    SocialReport? reportCard=null;
+                    if (e.Kind=="instruct")
+                    {
+                        Check(!CivicServices.IsService(e.Service!) && e.Account==null && e.Units==null &&
+                            !Worked(reference,e.Tick));
+                        behavior?.RequireAvailable(reference,body.Site);
+                        lesson=Instruction(e);
+                        reportCard=social.PrepareInstruction(lesson);
+                    }
                     if (CivicServices.IsService(e.Service!))
                     {
                         Check(ModuleCatalog.ValidId(e.Account) && !dispatched.Contains((e.Service!,e.Account!)));
@@ -116,6 +131,13 @@ internal sealed partial class Institution
                         }
                     }
                     bank.Settle("council",e.EventId,body.Account,other,e.Amount,replay:replay);
+                    if (lesson!=null)
+                    {
+                        if (!replay) social.CommitInstruction(lesson,reportCard!);
+                        if (!body.Lessons.TryGetValue(reference,out var course)) body.Lessons.Add(reference,course=[]);
+                        course.Add(reportCard!);
+                        shifts.Add((reference,e.Tick));
+                    }
                     if (CivicServices.IsService(e.Service!)) dispatched.Add((e.Service!,e.Account!));
                     shifts.Add((other,e.Tick));
                     body.Services.Add(e.EventId,new(e.EventId,e.Tick,who,other,reference,e.Amount,e.Service!));

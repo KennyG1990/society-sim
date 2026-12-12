@@ -73,6 +73,7 @@ public sealed partial class EngineSession : IDisposable
                 lease = new FileStream(slot + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                 if (expectedHash != null || File.Exists(slot)) image = Read(slot, expectedHash);
                 ValidateEstates(image);
+                ValidateInstructions(image);
                 if (image.Workday!=null && image.Behavior?.Autonomy!=null)
                 {
                     var roster=ScheduledActors(image.Workday.Setup).ToHashSet(StringComparer.Ordinal);
@@ -208,9 +209,10 @@ public sealed partial class EngineSession : IDisposable
         if (social!.Managed(input.Group)) throw new ArgumentException("Automatic mandates are settled by the scheduler.");
         CheckParkedClock(input.Tick);
         if (input.Kind=="settleEstate") return SettleEstate(input,council);
-        if (input.Kind=="serve" && !council.Repeated(input))
+        if (input.Kind is "serve" or "instruct" && !council.Repeated(input))
         {
             CheckPositionProvider(input.Other,input.Reference);
+            if (input.Kind=="instruct") CheckAttendance(input);
             behavior?.CheckLabor(input.Other!);
         }
         if (input.Kind=="charter" && input.Account is string account && !economy!.Protected(account))
@@ -221,7 +223,8 @@ public sealed partial class EngineSession : IDisposable
                 throw new InvalidOperationException("A treasury needs a dedicated account. Enable dormant trade for this check.");
         }
         var applied=council.Execute(input,social!,economy!,civic,identities!,behavior);
-        if (applied && input.Kind=="serve") behavior?.BookLabor(input.Other!);
+        if (applied && input.Kind is "serve" or "instruct") behavior?.BookLabor(input.Other!);
+        if (applied && input.Kind=="instruct") behavior?.BookLabor(input.Reference!);
         return applied;
     }
     public InstitutionView ReadInstitution(CivicQuery query) => Enabled(institution,"institutions").View(query,social!,economy!);
@@ -279,14 +282,12 @@ public sealed partial class EngineSession : IDisposable
             }
         }
         // A payment by itself is financial. Producing and moving stock consume actor time.
-        string? worker=request.Kind switch
-        {
-            "produce"=>request.Other??request.ActorId,
-            "pickup" or "move" or "handover" or "deliver" or "return"=>request.ActorId,
-            _=>null
-        };
+        string? worker=Commerce.Worker(request);
         if (worker!=null)
         {
+            if (social?.Attending(worker,request.Tick)==true ||
+                request.Kind=="handover" && social?.Attending(request.Other!,request.Tick)==true)
+                throw new ArgumentException("Instruction already occupies this tick.");
             CheckPositionProvider(worker,null);
             behavior?.CheckLabor(worker);
             if (request.Kind=="handover") behavior?.CheckLabor(request.Other!);
@@ -475,6 +476,8 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         if (Departed(request.ActorId)) throw new ArgumentException("Actor has departed.");
+        if (social?.Attending(request.ActorId,request.Tick)==true && !Decisions.ReplayedTurn(request))
+            throw new ArgumentException("Instruction already occupies this tick.");
         return Decisions.Choose(request, identities!);
     }
     public Decision ResolveAction(ActionOutcome outcome) => Decisions.Resolve(outcome, identities!, memory);
@@ -487,7 +490,10 @@ public sealed partial class EngineSession : IDisposable
         if (Departed(enrollment.ActorId)) throw new ArgumentException("Actor has departed.");
         if (ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(enrollment.ActorId))
             throw new ArgumentException("Workday owns this actor's schedule.");
-        return Decisions.Enroll(enrollment);
+        var added=Decisions.Enroll(enrollment);
+        if (added && social?.Attending(enrollment.ActorId,Decisions.Now)==true)
+            Decisions.BookLabor(enrollment.ActorId);
+        return added;
     }
     public bool SetPassage(Passage passage) => Decisions.ChangePassage(passage);
     public AdvanceResult AdvanceAutonomy(AdvanceRequest request) => Decisions.Advance(request, executionSession, identities!, memory);
@@ -501,7 +507,9 @@ public sealed partial class EngineSession : IDisposable
     {
         var ledger = Enabled(active.Contains("workday") ? economy : null, "workday");
         var candidate = Workday.Create(setup, ledger);
-        if (workday==null && ScheduledActors(setup).Any(a=>behavior?.OnTimeline(a)==true ||
+        // A newly installed workday starts at tick zero. Never backdate it over a lesson.
+        if (workday==null && ScheduledActors(setup).Any(a=>social?.Attending(a,0)==true ||
+            behavior?.OnTimeline(a)==true ||
             image.Behavior?.Autonomy?.Minds.Any(m=>m.Profile.ActorId==a)==true))
             throw new ArgumentException("An actor already has an autonomous timeline.");
         if (ScheduledActors(setup).Any(Departed)) throw new ArgumentException("Departed participant.");

@@ -27,6 +27,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? IdentityVersion { get; init; }
     public int? SocialVersion { get; init; }
     public int? InstitutionVersion { get; init; }
+    public int? InstructionVersion { get; init; }
     public int? CooperationVersion { get; init; }
     public int? SuccessionVersion { get; init; }
     public int? DeliberationVersion { get; init; }
@@ -44,7 +45,7 @@ public static class ModuleCatalog
     public static ModuleSpec[] Describe() =>
     [
         new("identity", ["actorIds"], ["actorIdentity"], ["bindActor", "resolveActor"]) { IdentityVersion = 1 },
-        new("institutions", [], ["collectiveMandates"], ["govern", "institutionStatus"], ["identity","social","economy"]) { InstitutionVersion = 1, SuccessionVersion = 1 },
+        new("institutions", [], ["collectiveMandates"], ["govern", "institutionStatus"], ["identity","social","economy"]) { InstitutionVersion = 1, SuccessionVersion = 1, InstructionVersion = 1 },
         new("cooperation", [], ["mutualAid"], ["setCooperation","cooperationStatus"], ["institutions","behavior"]) { CooperationVersion = 1 },
         new("deliberation", [], ["ambitions", "experiments"], ["setAmbition", "measure", "studyStatus"], ["identity", "behavior"]) { DeliberationVersion = 1, ComparisonVersion = 1 },
         new("commerce", [], ["tradeLots", "tradeOrders"], ["trade", "tradeStatus"]) { CommerceVersion = 1, SupplierVersion = 1 },

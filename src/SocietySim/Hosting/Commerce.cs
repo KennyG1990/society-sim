@@ -22,6 +22,14 @@ internal sealed record CommerceImage(Exchange[] Events);
 internal sealed class Commerce
 {
     private readonly Dictionary<string, Exchange> log = new(StringComparer.Ordinal);
+    private readonly Dictionary<string,long> lastWork = new(StringComparer.Ordinal);
+    internal long LastWork(string actor) => lastWork.GetValueOrDefault(actor,-1);
+    internal static string? Worker(Trade request) => request.Kind switch
+    {
+        "produce"=>request.Other??request.ActorId,
+        "pickup" or "move" or "handover" or "deliver" or "return"=>request.ActorId,
+        _=>null
+    };
     private readonly Dictionary<string, Lot> lots = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Offer> offers = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Cargo> deliveries = new(StringComparer.Ordinal);
@@ -275,6 +283,8 @@ internal sealed class Commerce
         }
         if (policies.Count!=0 || suppliers.Count!=0) Quote();
         log.Add(id,new(t,choice));
+        if (Worker(t) is string worker) lastWork[worker]=t.Tick;
+        if (t.Kind=="handover") lastWork[t.Other!]=t.Tick;
         Tick=t.Tick;
         return true;
     }

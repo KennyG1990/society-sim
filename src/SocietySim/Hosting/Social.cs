@@ -14,7 +14,7 @@ public sealed record SocialView(long Tick, SocialReport[] Reports, Belief[] Beli
 internal sealed record SocialImage(SocialEvent[] Events);
 
 // Rebuild derived indexes from accepted immutable events. No truth table is mutated by telling.
-internal sealed class Social
+internal sealed partial class Social
 {
     private readonly Dictionary<string, SocialEvent> events = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Dictionary<string, SocialReport>> inbox = new(StringComparer.Ordinal);
@@ -113,6 +113,10 @@ internal sealed class Social
         string reference = e.Reference ?? "";
         switch (e.Kind)
         {
+            case "instruction":
+                Check(restoring);
+                CommitInstruction(e, PrepareInstruction(e));
+                return true;
             case "reading":
                 Check((restoring || archive) && events.TryGetValue(reference,out var originalEvent) &&
                     originalEvent.Kind=="see" && !originalEvent.Private && !resolved.Contains(reference));
