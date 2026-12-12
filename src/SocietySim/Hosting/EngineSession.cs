@@ -256,6 +256,13 @@ public sealed class EngineSession : IDisposable
     public Decision ResolveAction(ActionOutcome outcome) => Decisions.Resolve(outcome, identities!, memory);
     public BehaviorView ReadBehavior(BehaviorQuery query) => Decisions.View(query);
 
+    public bool SetupAutonomy(Habitat setup) => Decisions.Setup(setup);
+    public bool EnrollActor(Enrollment enrollment) => Decisions.Enroll(enrollment);
+    public bool SetPassage(Passage passage) => Decisions.ChangePassage(passage);
+    public AdvanceResult AdvanceAutonomy(AdvanceRequest request) => Decisions.Advance(request, identities!, memory);
+    public LifeEvent RespondAutonomy(HostResult result) => Decisions.Respond(result, identities!, memory);
+    public AutonomyView ReadAutonomy(MindQuery query) => Decisions.Status(query);
+
     public bool SetUpWorkday(WorkdaySetup setup)
     {
         var ledger = Enabled(active.Contains("workday") ? economy : null, "workday");

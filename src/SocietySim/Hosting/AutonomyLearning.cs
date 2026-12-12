@@ -1,0 +1,130 @@
+namespace SocietySim.Hosting;
+
+internal sealed partial class Behavior
+{
+    // Index only practicing sources who are physically present. Never promote a rumor by repetition.
+    private readonly Dictionary<(string, string), SortedSet<string>> teachers = new();
+
+    private void IndexTeacher(Mind mind, bool add)
+    {
+        if (!mind.Profile.Share || mind.Step is { ActionId: null }) return;
+        foreach (var skill in mind.Techniques)
+        {
+            if (skill.VerifiedAt == null) continue;
+            var key = (mind.Place, skill.ResourceId);
+            if (!teachers.TryGetValue(key, out var group))
+            {
+                if (!add) continue;
+                teachers.Add(key, group = new(StringComparer.Ordinal));
+            }
+            if (add) group.Add(mind.Profile.ActorId);
+            else group.Remove(mind.Profile.ActorId);
+        }
+    }
+
+    private static Mind Learn(Mind mind, Technique skill) => mind with
+    {
+        Techniques = [.. mind.Techniques.Where(t => t.ResourceId != skill.ResourceId), skill]
+    };
+
+    private Mind Listen(Mind mind, ActorIdentities directory, PersonalMemory? memory)
+    {
+        if (!mind.Profile.Share) return mind;
+        string id = mind.Profile.ActorId;
+        foreach (string resource in laws.Keys)
+        {
+            if (!teachers.TryGetValue((mind.Place, resource), out var group) || group.Count == 0) continue;
+            var own = mind.Techniques.FirstOrDefault(t => t.ResourceId == resource);
+            if (own?.Setting != null) continue;
+            string teacher = group.Min!;
+            var source = minds[teacher].Techniques.First(t => t.ResourceId == resource);
+            mind = Learn(mind, new(resource, own?.Low ?? 1, own?.High ?? 100, own?.Tests ?? 0,
+                source.Setting, source.Source, teacher, tick));
+            if (memory != null && directory.Allows(id, "witness"))
+                memory.ObservePersonalOutcome($"lesson/{Hash(new { id, resource, teacher })}", tick,
+                    $"I heard from {teacher} that setting {source.Setting} worked for {resource}.",
+                    id, mind.Place, resource, "lesson");
+        }
+        return mind;
+    }
+
+    private int? TrialSetting(Mind mind, string resource)
+    {
+        if (!laws.ContainsKey(resource)) return null;
+        var skill = mind.Techniques.FirstOrDefault(t => t.ResourceId == resource);
+        return skill?.Setting ?? ((skill?.Low ?? 1) + (skill?.High ?? 100)) / 2;
+    }
+
+    // Only the executor sees material resistance. The learner receives one directional measurement.
+    private int Measure(string resource, int setting)
+    {
+        var law = laws[resource];
+        int output = setting * law.Leverage - law.Resistance;
+        return output < 0 ? -1 : output < law.Leverage ? 0 : 1;
+    }
+
+    private Mind RecordTrial(Mind mind, string resource, int setting, int result, ActorIdentities directory,
+        PersonalMemory? memory, string token)
+    {
+        string id = mind.Profile.ActorId;
+        var skill = mind.Techniques.FirstOrDefault(t => t.ResourceId == resource) ?? new(resource, 1, 100, 0);
+        if (skill.VerifiedAt != null) return mind;
+        skill = skill with { Tests = skill.Tests + 1 };
+        if (result < 0) return Learn(mind, skill with { Low = setting + 1 });
+        if (result > 0) return Learn(mind, skill with { High = setting - 1 });
+        if (memory != null && directory.Allows(id, "witness"))
+            memory.ObservePersonalOutcome($"discovery/{token}", tick,
+                $"I tested {resource}. Setting {setting} worked.", id, mind.Place, resource, "discovery");
+        return Learn(mind, skill with { Setting = setting, VerifiedAt = tick, Source = skill.Source ?? id });
+    }
+
+    private static Mind Remember(Mind mind, Intent intent, bool useful)
+    {
+        var prior = mind.Experience.FirstOrDefault(e => e.ActionId == intent.ActionId && e.Version == intent.Version &&
+            e.TargetId == intent.TargetId) ?? new(intent.ActionId, intent.Version, intent.TargetId, 0, 0);
+        int wins = prior.Wins, losses = prior.Losses;
+        if (wins + losses >= 64) { wins /= 2; losses /= 2; }
+        if (useful) wins++; else losses++;
+        // Bounded recent experience, indexed by verb revision and target, private to this actor.
+        return mind with { Experience = [.. mind.Experience.Where(e => e != prior).TakeLast(31),
+            prior with { Wins = wins, Losses = losses }] };
+    }
+
+    private LifeEvent Finish(Mind mind, bool success, ActorIdentities directory, PersonalMemory? memory, HostResult? receipt)
+    {
+        var step = mind.Step!;
+        string id = mind.Profile.ActorId;
+        string kind;
+        if (step.ActionId == null)
+        {
+            bool open = Open(mind.Place, step.Destination);
+            if (receipt != null && success) Require(open, "Passage closed. Refuse the crossing.");
+            success &= open;
+            if (success) mind = mind with { Place = step.Destination };
+            kind = success ? "arrived" : "blocked";
+        }
+        else
+        {
+            var actor = actors[id];
+            var intent = actor.Last!.Intent!;
+            var rule = actions[intent.ActionId];
+            if (receipt == null && rule.RequiredTag != null &&
+                !directory.Resolve(new(ActorId: id))!.Tags.Contains(rule.RequiredTag)) success = false;
+            int result = success && step.Setting is int setting ? Measure(rule.ResourceId, setting) : 0;
+            string? miss = result == 0 ? null :
+                $"I tested {rule.ResourceId} at setting {step.Setting}. The result was too {(result < 0 ? "low" : "high")}.";
+            Settle(new(id, intent.IntentId, tick, success), directory, memory, miss);
+            mind = Remember(mind, intent, success && result == 0);
+            if (success && step.Setting is int trial)
+                mind = RecordTrial(mind, rule.ResourceId, trial, result, directory, memory, step.Token);
+            kind = !success ? "declined" : result < 0 ? "tooLow" : result > 0 ? "tooHigh" : "completed";
+        }
+        var outcome = new LifeEvent(id, tick, kind, mind.Place, step);
+        if (mind.Waiting) waiting--;
+        // Arrival is observable now. A future autonomous turn must replan against fresh stock.
+        mind = Look(mind);
+        Schedule(mind with { Step = null, Waiting = false, Due = tick, Priority = Urgency(mind.Profile, tick),
+            LastResult = outcome, LastReceipt = receipt });
+        return outcome;
+    }
+}

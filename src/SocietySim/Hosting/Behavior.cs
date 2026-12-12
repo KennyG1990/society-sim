@@ -8,7 +8,8 @@ internal sealed record Setback(string ActionId, int Version, string TargetId, lo
 internal sealed record Participant(string ActorId, LevelState[] Levels, string? InputHash = null, Decision? Last = null,
     Setback? Avoid = null);
 internal sealed record Store(Supply Last, int Units, int Reserved);
-internal sealed record BehaviorImage(int Version, long Tick, BehaviorDefinitions Definitions, Participant[] Actors, Store[] Targets);
+internal sealed record BehaviorImage(int Version, long Tick, BehaviorDefinitions Definitions, Participant[] Actors, Store[] Targets,
+    AutonomyImage? Autonomy = null);
 
 /// <summary>Single session owner. Replace immutable rows on mutation so background saves retain their generation.</summary>
 internal sealed partial class Behavior(string world)
@@ -101,6 +102,7 @@ internal sealed partial class Behavior(string world)
 
     public Decision Choose(ChoiceRequest request, ActorIdentities directory)
     {
+        Require(habitat == null, "Autonomy owns the turn schedule.");
         ArgumentNullException.ThrowIfNull(request);
         ModuleCatalog.CheckId(request.ActorId, "actorId");
         if (!actors.TryGetValue(request.ActorId, out var actor)) throw new ArgumentException("No needs for actor.");
@@ -143,6 +145,11 @@ internal sealed partial class Behavior(string world)
                 if (Better(candidate, best)) best = candidate;
             }
         }
+        return CommitChoice(actor, request.Turn, request.Tick, input, best);
+    }
+
+    private Decision CommitChoice(Participant actor, long turn, long at, string input, Intent? best)
+    {
         if (best != null)
         {
             best = best with { IntentId = Token(input, best, actions[best.ActionId]) };
@@ -151,13 +158,19 @@ internal sealed partial class Behavior(string world)
             activeRules[best.ActionId] = activeRules.GetValueOrDefault(best.ActionId) + 1;
             pending++;
         }
-        tick = request.Tick;
-        Decision result = new(actor.ActorId, request.Turn, tick, best == null ? "idle" : "pending", best);
+        tick = at;
+        Decision result = new(actor.ActorId, turn, tick, best == null ? "idle" : "pending", best);
         actors[actor.ActorId] = actor with { Last = result, InputHash = input };
         return result;
     }
 
     public Decision Resolve(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory)
+    {
+        Require(habitat == null, "Autonomy owns these outcomes. Use respondAutonomy.");
+        return Settle(outcome, directory, memory);
+    }
+
+    private Decision Settle(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory, string? miss = null)
     {
         ArgumentNullException.ThrowIfNull(outcome);
         ModuleCatalog.CheckId(outcome.ActorId, "actorId");
@@ -178,6 +191,7 @@ internal sealed partial class Behavior(string world)
             levels = [.. levels];
             foreach (var effect in rule.Effects)
             {
+                if (miss != null && effect.Delta > 0) continue;
                 int i = Array.FindIndex(levels, l => l.NeedId == effect.NeedId);
                 int level = Level(levels[i], outcome.Tick) + effect.Delta;
                 Require(level >= 0, "Insufficient level at completion. Decline the intent.");
@@ -187,7 +201,7 @@ internal sealed partial class Behavior(string world)
         Decision result = actor.Last with { Outcome = outcome, State = outcome.Success ? "completed" : "declined" };
         if (memory != null && directory.Allows(actor.ActorId, "witness"))
             memory.ObservePersonalOutcome($"behavior/{intent.IntentId}", outcome.Tick,
-                $"Action {intent.ActionId} at {intent.TargetId} was {result.State}.", actor.ActorId,
+                miss ?? $"Action {intent.ActionId} at {intent.TargetId} was {result.State}.", actor.ActorId,
                 intent.TargetId, intent.ActionId, "behavior");
         targets[intent.TargetId] = target with { Reserved = target.Reserved - intent.Units,
             Units = target.Units - (outcome.Success ? intent.Units : 0) };

@@ -2,6 +2,8 @@
 
 An adapter can introduce a verb after the simulation starts. It supplies vocabulary, observations and physical execution. The engine owns the declared levels, stock, reservations and decisions. See [design #4](https://github.com/KennyG1990/society-sim/issues/4) and [acceptance #5](https://github.com/KennyG1990/society-sim/issues/5).
 
+For autonomous turn order, exploration, prerequisite plans, learning and local instruction, opt into [autonomy v2](autonomy.md) **before** submitting manual turns or after settling all pending work. The rules below still describe the manual API.
+
 ## Design boundaries
 
 Keep species, professions, locations, senses and resource names in the adapter. A character's kind is descriptive. A rule may require one current identity tag. Possessing an executable action never follows from merely knowing its name. A host can generate new definitions during play using these same operations. Plain text and arbitrary scripts never run.
@@ -12,7 +14,7 @@ A mod sees a new interaction. It submits the action and gets the IDs of any miss
 
 This first vocabulary covers bounded quantities, requirements, delays, access costs, tradeoffs, consumption and receipts. An observation about a flower can help an adapter decide which opportunities to present. Text recall alone grants no physical access.
 
-Further work includes budgeting turns across a large population, remembered opportunities with uncertain freshness, multi-input transformations, interactions among actors and experimentally proposed rules. Any proposed rule must pass validation before activation. A resident's hypothesis and a confirmed physical law are different records. A later contract must establish provenance, independent replication and who can adopt a new rule.
+Autonomy v2 adds scheduled turns, aging sightings, two-action plans and direct instruction. Further work includes multi-input transformations, broader interactions and experimentally proposed rules. Any proposed rule must pass validation before activation. A resident's hypothesis and a confirmed physical law are different records. A later contract must establish provenance, independent replication and who can adopt a new rule.
 
 Keep a single authority for every quantity. Never mirror money, workday stock or another module's inventory as fresh behavior stock. Cross-module transfers require an explicit transaction contract. A host that needs new physics remains responsible for calculating and reporting it.
 

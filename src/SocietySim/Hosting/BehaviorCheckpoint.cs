@@ -4,7 +4,7 @@ internal sealed partial class Behavior
 {
     public BehaviorImage Capture() => new(1, tick, Describe(),
         actors.Values.OrderBy(a => a.ActorId, StringComparer.Ordinal).ToArray(),
-        targets.Values.OrderBy(t => t.Last.TargetId, StringComparer.Ordinal).ToArray());
+        targets.Values.OrderBy(t => t.Last.TargetId, StringComparer.Ordinal).ToArray(), CaptureAutonomy());
 
     public static Behavior Restore(string world, BehaviorImage image, ActorIdentities directory)
     {
@@ -59,6 +59,7 @@ internal sealed partial class Behavior
         }
         foreach (var stock in image.Targets)
             Require(targets[stock.Last.TargetId].Reserved == stock.Reserved, "Reservation mismatch.");
+        if (image.Autonomy != null) RestoreAutonomy(image.Autonomy);
     }
 
     private void ValidateDecision(Participant actor, HashSet<string> ids)

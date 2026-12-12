@@ -8,6 +8,8 @@ The optional `workday` module adds host-defined production, movement of cargo, i
 
 The optional `identity` module binds persistent host keys to individual actors. Use `bindActor` and `resolveActor` to manage classifications, roles, affiliations and permitted behaviors. [Actor identity contract](actor-identity.md)
 
+The `behavior` module offers [one host-directed turn](runtime-behavior.md) or [scheduled autonomy](autonomy.md). The latter is explicit per world and adds six operations. Check `autonomyVersion` on the module descriptor before use.
+
 ## Five-minute start
 
 From an **extracted starter ZIP**, install the .NET 10 runtime and run in the extracted directory:

@@ -104,6 +104,7 @@ internal sealed partial class Behavior
         if (prior != null) byResource[prior.ResourceId].Remove(prior);
         if (!byResource.TryGetValue(rule.ResourceId, out var list)) byResource.Add(rule.ResourceId, list = []);
         list.Add(rule);
+        list.Sort((a, b) => string.CompareOrdinal(a.ActionId, b.ActionId));
         actions[rule.ActionId] = rule;
         return new(true, [], []);
     }

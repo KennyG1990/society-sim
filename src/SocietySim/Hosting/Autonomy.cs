@@ -1,0 +1,200 @@
+namespace SocietySim.Hosting;
+
+internal sealed partial class Behavior
+{
+    private Habitat? habitat;
+    private readonly Dictionary<string, Site> sites = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TrialLaw> laws = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string, string), Passage> passages = new();
+    private readonly Dictionary<string, Mind> minds = new(StringComparer.Ordinal);
+    private readonly SortedSet<Wake> queue = [];
+    private AdvanceRequest? lastRequest;
+    private AdvanceResult? lastBatch;
+    private int waiting;
+    private Habitat World => habitat ?? throw new InvalidOperationException("Call setupAutonomy first.");
+
+    public bool Setup(Habitat input) => Install(input, false);
+
+    private bool Install(Habitat input, bool restoring)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        Require(input.Sites is { Length: > 0 and <= 128 } && input.Retention is > 0 and <= MaxCost &&
+            input.Execution is "sim" or "host" && (input.Trials?.Length ?? 0) <= 32, "Invalid habitat limits or execution mode.");
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        var placed = new HashSet<string>(StringComparer.Ordinal);
+        var map = new List<Site>();
+        foreach (var site in input.Sites)
+        {
+            ArgumentNullException.ThrowIfNull(site);
+            ModuleCatalog.CheckId(site.SiteId, "siteId");
+            Require(names.Add(site.SiteId) && site.Neighbors is { Length: <= 16 } && site.Targets is { Length: <= 16 },
+                "Duplicate site or invalid site size.");
+            foreach (string id in site.Targets)
+            {
+                ModuleCatalog.CheckId(id, "targetId");
+                Require(placed.Add(id), "A target may occupy only one site.");
+            }
+            map.Add(new(site.SiteId, site.Neighbors.Order(StringComparer.Ordinal).ToArray(),
+                site.Targets.Order(StringComparer.Ordinal).ToArray()));
+        }
+        foreach (var site in map)
+            Require(site.Neighbors.All(s => s != site.SiteId && names.Contains(s)) &&
+                site.Neighbors.Distinct(StringComparer.Ordinal).Count() == site.Neighbors.Length, "Invalid or duplicate exit.");
+        var experiments = input.Trials ?? [];
+        var trialIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var law in experiments)
+        {
+            ArgumentNullException.ThrowIfNull(law);
+            ModuleCatalog.CheckId(law.ResourceId, "resourceId");
+            Require(trialIds.Add(law.ResourceId) && law.Leverage is > 0 and <= 10000 &&
+                law.Resistance > 0 && law.Resistance <= law.Leverage * 100, "Invalid trial law.");
+        }
+        var normalized = input with { Sites = map.OrderBy(s => s.SiteId, StringComparer.Ordinal).ToArray(),
+            Trials = experiments.OrderBy(t => t.ResourceId, StringComparer.Ordinal).ToArray() };
+        if (habitat != null)
+        {
+            Require(Hash(normalized) == Hash(habitat), "This world already has a different habitat.");
+            return false;
+        }
+        Require(restoring || pending == 0, "Settle pending manual actions first.");
+        habitat = normalized;
+        foreach (var site in normalized.Sites) sites.Add(site.SiteId, site);
+        foreach (var law in normalized.Trials) laws.Add(law.ResourceId, law);
+        return true;
+    }
+
+    private static Wake Key(Mind mind) =>
+        new(mind.Due, mind.Step == null ? 1 : 0, mind.Priority, mind.Profile.ActorId);
+
+    private int Urgency(Enrollment profile, long at)
+    {
+        int peak = 0;
+        foreach (var state in actors[profile.ActorId].Levels)
+        {
+            var rule = needs[state.NeedId];
+            int missing = rule.Capacity - Level(state, at);
+            peak = Math.Max(peak, 1000 * missing / rule.Capacity * rule.Weight);
+        }
+        return peak + profile.Importance;
+    }
+
+    private void Validate(Enrollment profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        ModuleCatalog.CheckId(profile.ActorId, "actorId");
+        ModuleCatalog.CheckId(profile.Home, "home");
+        Require(actors.ContainsKey(profile.ActorId) && sites.ContainsKey(profile.Home), "Unknown home or actor without needs.");
+        Require(profile.Threshold is > 0 and <= 100 && profile.Importance is >= 0 and <= 1000, "Invalid motivation.");
+    }
+
+    public bool Enroll(Enrollment profile)
+    {
+        _ = World;
+        Validate(profile);
+        if (minds.TryGetValue(profile.ActorId, out var prior))
+        {
+            Require(prior.Profile == profile, "Conflicting enrollment.");
+            return false;
+        }
+        Require(minds.Count < 100000, "Population limit reached.");
+        var actor = actors[profile.ActorId];
+        Require(actor.Last?.State != "pending" && (actor.Last?.Turn ?? 0) < long.MaxValue - MaxTick,
+            "Actor cannot enter autonomous scheduling.");
+        var mind = new Mind(profile, profile.Home, tick, 0, Urgency(profile, tick), [], [], []);
+        minds.Add(profile.ActorId, mind);
+        queue.Add(Key(mind));
+        return true;
+    }
+
+    public bool ChangePassage(Passage change)
+    {
+        _ = World;
+        ArgumentNullException.ThrowIfNull(change);
+        ModuleCatalog.CheckId(change.From, "from");
+        ModuleCatalog.CheckId(change.To, "to");
+        Require(sites.TryGetValue(change.From, out var site) && site.Neighbors.Contains(change.To), "Unknown passage.");
+        var key = (change.From, change.To);
+        var prior = passages.GetValueOrDefault(key);
+        if (prior == change) return false;
+        Require(change.Revision > 0 && change.Revision - 1 == (prior?.Revision ?? 0), "Expected next passage revision.");
+        passages[key] = change;
+        return true;
+    }
+
+    private bool Open(string from, string to) => passages.GetValueOrDefault((from, to))?.Open ?? true;
+
+    public AutonomyView Status(MindQuery query)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        _ = World;
+        Mind? actor = query.ActorId == null ? null : minds[query.ActorId];
+        return new(tick, lastRequest?.Batch ?? 0, minds.Count, waiting, queue.Count == 0 ? null : queue.Min.Due,
+            actor == null ? null : actor with
+            {
+                Sightings = actor.Sightings.Select(s => s with { Exits = [.. s.Exits], Targets = [.. s.Targets] }).ToArray(),
+                Techniques = [.. actor.Techniques], Experience = [.. actor.Experience]
+            });
+    }
+
+    private void Schedule(Mind mind)
+    {
+        if (minds.TryGetValue(mind.Profile.ActorId, out var previous)) IndexTeacher(previous, false);
+        minds[mind.Profile.ActorId] = mind;
+        IndexTeacher(mind, true);
+        if (mind.Waiting) waiting++;
+        else queue.Add(Key(mind));
+    }
+
+    // Stable total order. Never move time past a deferred event, including midway through a tied group.
+    public AdvanceResult Advance(AdvanceRequest request, ActorIdentities directory, PersonalMemory? memory)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var setup = World;
+        if (request == lastRequest) return lastBatch! with { Events = [.. lastBatch!.Events] };
+        Require(request.Batch > 0 && request.Batch - 1 == (lastRequest?.Batch ?? 0), "Expected next autonomy batch.");
+        Require(request.Until >= tick && request.Until <= MaxTick && request.Budget is > 0 and <= 512,
+            "Invalid autonomy time or budget.");
+        if (request.ContextId != null) ModuleCatalog.CheckId(request.ContextId, "contextId");
+        var events = new List<LifeEvent>();
+        bool awaiting = false;
+        while (events.Count < request.Budget && queue.Count > 0 && queue.Min.Due <= request.Until)
+        {
+            var key = queue.Min;
+            // Give the host a chance to settle before later events can consume a prerequisite.
+            // A new batch deliberately defers any unanswered requests.
+            if (awaiting && (key.Due != tick || key.Stage != 0)) break;
+            var mind = minds[key.Actor];
+            queue.Remove(key);
+            tick = key.Due;
+            if (mind.Step == null)
+            {
+                var next = Think(mind, request.ContextId, directory, memory);
+                Schedule(next);
+                events.Add(new(key.Actor, tick, next.Step?.Purpose ?? "idle", mind.Place, next.Step));
+            }
+            else if (setup.Execution == "host")
+            {
+                awaiting = true;
+                Schedule(mind with { Waiting = true });
+                events.Add(new(key.Actor, tick, "awaiting", mind.Place, mind.Step));
+            }
+            else events.Add(Finish(mind, true, directory, memory, null));
+        }
+        bool caught = (!awaiting || tick == request.Until) && (queue.Count == 0 || queue.Min.Due > request.Until);
+        if (caught) tick = request.Until;
+        lastRequest = request;
+        lastBatch = new(request.Batch, tick, caught, waiting, events.ToArray());
+        return lastBatch with { Events = [.. lastBatch.Events] };
+    }
+
+    public LifeEvent Respond(HostResult result, ActorIdentities directory, PersonalMemory? memory)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        Require(World.Execution == "host", "Simulation owns outcomes.");
+        ModuleCatalog.CheckId(result.ActorId, "actorId");
+        var mind = minds[result.ActorId];
+        if (mind.LastReceipt == result) return mind.LastResult!;
+        Require(mind.Waiting && mind.Step?.Token == result.Token, "Unknown, premature or stale host receipt.");
+        return Finish(mind, result.Success, directory, memory, result);
+    }
+}

@@ -46,6 +46,9 @@ def check(dotnet, archive):
         if (behavior.get("behaviorVersion") != 1 or "resolveAction" not in behavior["operations"]
                 or not all((Path(folder) / name).is_file() for name in ("behavior.py", "runtime-behavior.md"))):
             raise ValueError("Missing behavior contract or starter files")
+        if (behavior.get("autonomyVersion") != 2 or "advanceAutonomy" not in behavior["operations"]
+                or not (Path(folder) / "autonomy.py").is_file()):
+            raise ValueError("Missing autonomous behavior contract")
         retrieval = next(m for m in catalog["modules"] if m["id"] == "retrieval")
         if retrieval.get("sourcedDialogueVersion") != 1 or "readAccount" not in retrieval["operations"]:
             raise ValueError("Starter did not advertise the sourced dialogue contract")

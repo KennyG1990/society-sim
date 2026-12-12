@@ -34,6 +34,7 @@ The mill buys grain and the bakery buys flour. Households buy the bread that act
 | What you want the player to experience | What the adapter and engine do |
 | --- | --- |
 | Ask two characters about the same night and get different accounts. | Your game identifies who saw the lanterns light up. Society Sim saves the event for May. Jo, who was elsewhere, has no such memory. For dialogue, the engine can retrieve the speaker’s evidence and prepare it for an optional hosted model. [Character context](docs/character-context.md) |
+| Leave a habitat running while you explore somewhere else. | Give the engine a map and a time budget. In the [autonomous example](docs/autonomy.md), one creature experiments, another learns from it, and both pay for the trials they perform. |
 | Let a creature decide where to feed. | Supply reachable patches and their costs. With [runtime behavior](docs/runtime-behavior.md), a mod can add a new verb mid-session. A chosen visit holds stock until the host reports the result. |
 | Meet the same creature after it changes herds. | Your game supplies a persistent key, its own species and group names, and the behaviors this individual can use. A change in affiliation preserves the creature’s earlier experiences. [Actor identity](docs/actor-identity.md) |
 | Pay for a shipment in a world with no characters at all. | Enable the economy and supply account IDs and opening balances. A transfer changes the two balances and survives reload. [Economy manifest](examples/modules/economy.json) |

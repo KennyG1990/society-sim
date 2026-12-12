@@ -1,0 +1,186 @@
+namespace SocietySim.Hosting;
+
+internal sealed partial class Behavior
+{
+    private sealed record Route(string Place, string First, int Distance);
+    private sealed record Option(Route Route, SeenTarget Target, ActionRule Rule);
+    private sealed record Plan(Option First, long Value, string? FollowUp = null);
+
+    private string TripToken(Mind mind, PendingStep trip) =>
+        Hash(new { world, mind.Profile.ActorId, mind.Turns, mind.Place, trip = trip with { Token = "" } });
+
+    // Observation is the only read of actual stock during search. Remote sightings are snapshots.
+    private Mind Look(Mind mind)
+    {
+        var site = sites[mind.Place];
+        var exits = site.Neighbors.Where(n => Open(site.SiteId, n)).ToArray();
+        var seen = site.Targets.Where(targets.ContainsKey).Select(id =>
+        {
+            var supply = targets[id];
+            return new SeenTarget(id, supply.Last.ResourceId, supply.Units - supply.Reserved);
+        }).ToArray();
+        var current = new Sighting(mind.Place, tick, exits, seen);
+        var retained = mind.Sightings.Where(s => s.SiteId != mind.Place && tick - s.Tick < World.Retention);
+        return mind with { Sightings = [.. retained, current] };
+    }
+
+    // A remembered exit is enough to explore. Stock and further exits stay hidden until a visit.
+    private static List<Route> Routes(string origin, Dictionary<string, Sighting> known)
+    {
+        var visited = new HashSet<string>(StringComparer.Ordinal) { origin };
+        var paths = new List<Route> { new(origin, origin, 0) };
+        for (int i = 0; i < paths.Count; i++)
+        {
+            var here = paths[i];
+            if (!known.TryGetValue(here.Place, out var map)) continue;
+            foreach (string next in map.Exits)
+                if (visited.Add(next)) paths.Add(new(next, i == 0 ? next : here.First, here.Distance + 1));
+        }
+        return paths;
+    }
+
+    private IEnumerable<Option> Options(Mind mind, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes)
+    {
+        var actor = actors[identity.ActorId];
+        foreach (var route in routes)
+        {
+            if (!known.TryGetValue(route.Place, out var sight)) continue;
+            foreach (var target in sight.Targets)
+            {
+                if (!byResource.TryGetValue(target.ResourceId, out var rules)) continue;
+                foreach (var rule in rules)
+                {
+                    if (target.Available < rule.Units || (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag))) continue;
+                    if (actor.Avoid is { } avoid && avoid.Until > tick && avoid.TargetId == target.TargetId &&
+                        avoid.ActionId == rule.ActionId && avoid.Version == rule.Version) continue;
+                    if (!rule.Effects.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) continue;
+                    yield return new(route, target, rule);
+                }
+            }
+        }
+    }
+
+    // Project levels at the end of both steps against waiting the same number of ticks.
+    // No projected state, reward or observation enters the live world.
+    private long Project(Participant actor, Option first, Option second, int distance)
+    {
+        if (first.Target.TargetId == second.Target.TargetId &&
+            first.Target.Available < first.Rule.Units + second.Rule.Units) return 0;
+        long middle = tick + first.Route.Distance + first.Rule.Duration;
+        long end = middle + distance + second.Rule.Duration;
+        if (end > MaxTick) return 0;
+        long value = -first.Rule.Cost - second.Rule.Cost - first.Route.Distance - distance;
+        foreach (var level in actor.Levels)
+        {
+            var a = first.Rule.Effects.FirstOrDefault(e => e.NeedId == level.NeedId);
+            var b = second.Rule.Effects.FirstOrDefault(e => e.NeedId == level.NeedId);
+            if (a == null && b == null) continue;
+            var rule = needs[level.NeedId];
+            int stage = Math.Min(rule.Capacity, Level(level, middle) + (a?.Delta ?? 0));
+            if (stage < 0) return 0;
+            long final = Math.Max(0, stage - (end - middle) * rule.Decay) + (b?.Delta ?? 0);
+            if (final < 0) return 0;
+            long before = rule.Capacity - Level(level, end);
+            long after = Math.Max(0, rule.Capacity - final);
+            value += rule.Weight * (before * before - after * after);
+        }
+        return value;
+    }
+
+    private static long Expected(Mind mind, Option option, long utility)
+    {
+        if (utility <= 0) return 0;
+        var record = mind.Experience.FirstOrDefault(e => e.TargetId == option.Target.TargetId &&
+            e.ActionId == option.Rule.ActionId && e.Version == option.Rule.Version);
+        return record == null ? utility : utility * 2 * (record.Wins + 1) / (record.Wins + record.Losses + 2);
+    }
+
+    private Plan? Search(Mind mind, Participant actor, IEnumerable<Option> options, Dictionary<string, Sighting> known)
+    {
+        Plan? best = null;
+        // Direct scoring visits every known candidate. Bound only the more expensive pair expansion.
+        var beam = new List<Option>(32);
+        foreach (var option in options)
+        {
+            long arrival = tick + option.Route.Distance;
+            if (arrival + option.Rule.Duration > MaxTick) continue;
+            if (beam.Count < 32) beam.Add(option);
+            long gain = Expected(mind, option, Score(actor, option.Rule, arrival, option.Route.Distance));
+            if (gain > (best?.Value ?? 0)) best = new(option, gain);
+        }
+        // Consider enabling actions even when the first step alone has negative utility.
+        foreach (var first in beam)
+        {
+            Dictionary<string, int>? onward = null;
+            foreach (var second in beam)
+            {
+                if (!second.Rule.Effects.Any(b => b.Delta < 0 &&
+                    first.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))) continue;
+                onward ??= Routes(first.Route.Place, known).ToDictionary(p => p.Place, p => p.Distance);
+                if (!onward.TryGetValue(second.Route.Place, out int distance)) continue;
+                long due = tick + first.Route.Distance + first.Rule.Duration + distance + second.Rule.Duration;
+                // A viable direct action doesn't need this extra preparation.
+                if (!second.Rule.Effects.Any(b => b.Delta < 0 &&
+                    Level(actor.Levels.First(l => l.NeedId == b.NeedId), due) + b.Delta < 0)) continue;
+                long joint = Project(actor, first, second, distance);
+                long gain = Expected(mind, first, Expected(mind, second, joint));
+                if (gain > (best?.Value ?? 0)) best = new(first, gain, second.Rule.ActionId);
+            }
+        }
+        return best;
+    }
+
+    private Mind Think(Mind previous, string? context, ActorIdentities directory, PersonalMemory? memory)
+    {
+        string id = previous.Profile.ActorId;
+        var actor = actors[id];
+        var identity = directory.Resolve(new(ActorId: id))!;
+        var mind = Listen(Look(previous), directory, memory) with { Turns = previous.Turns + 1 };
+        var known = mind.Sightings.ToDictionary(s => s.SiteId, StringComparer.Ordinal);
+        if (mind.LastResult is { Kind: "blocked", Step: { } blocked } last && last.Tick == tick)
+        {
+            var here = known[mind.Place];
+            known[mind.Place] = here with { Exits = here.Exits.Where(x => x != blocked.Destination).ToArray() };
+        }
+        var routes = Routes(mind.Place, known);
+        bool wants = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold);
+        Plan? plan = wants ? Search(mind, actor, Options(mind, identity, known, routes), known) : null;
+        Route? route = plan?.First.Route;
+        if (route == null && wants) route = routes.FirstOrDefault(r => !known.ContainsKey(r.Place));
+        if (route == null && mind.Place != mind.Profile.Home)
+            route = routes.FirstOrDefault(r => r.Place == mind.Profile.Home);
+        if (route is { Distance: > 0 } && tick < MaxTick)
+        {
+            string purpose = plan != null ? "seek" : route.Place == mind.Profile.Home ? "return" : "explore";
+            var walk = new PendingStep("", purpose, route.First, tick + 1, plan?.First.Target.TargetId,
+                NextAction: plan?.First.Rule.ActionId, ContextId: context);
+            walk = walk with { Token = TripToken(mind, walk) };
+            return mind with { Step = walk, Due = walk.DueTick, Priority = 0 };
+        }
+        if (plan != null)
+        {
+            var rule = plan.First.Rule;
+            string target = plan.First.Target.TargetId;
+            int? setting = TrialSetting(mind, rule.ResourceId);
+            long due = tick + rule.Duration;
+            string input = Hash(new { world, id, mind.Turns, tick, context, mind.Place, target, setting });
+            var intent = new Intent("", rule.ActionId, rule.Version, target, rule.Units, due, plan.Value);
+            var decision = CommitChoice(actor, (actor.Last?.Turn ?? 0) + 1, tick, input, intent);
+            var step = new PendingStep(decision.Intent!.IntentId, setting == null ? "act" : "test", mind.Place,
+                due, target, rule.ActionId, setting, plan.FollowUp);
+            return mind with { Step = step, Due = due, Priority = 0 };
+        }
+
+        // Sleep until a need will cross its threshold, with a bounded recheck for environmental changes.
+        long delay = wants ? 1 : 16;
+        if (!wants)
+            foreach (var l in actor.Levels)
+            {
+                var rule = needs[l.NeedId];
+                if (rule.Decay == 0) continue;
+                int threshold = (rule.Capacity * mind.Profile.Threshold + 99) / 100;
+                delay = Math.Min(delay, (Level(l, tick) - threshold) / rule.Decay + 1);
+            }
+        return mind with { Due = tick + delay, Priority = Urgency(mind.Profile, tick + delay) };
+    }
+}
