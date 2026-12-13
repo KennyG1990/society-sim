@@ -51,7 +51,7 @@ def check(dotnet, archive):
             "cooperation": ("cooperationVersion", {"setCooperation", "cooperationStatus"}, {"institutions", "behavior"}),
         }
         by_id = {m["id"]: m for m in catalog["modules"]}
-        for name, capability in [("commerce","supplierVersion"),("commerce","settlementVersion"),
+        for name, capability in [("commerce","supplierVersion"),("commerce","settlementVersion"),("commerce","procurementVersion"),
                                  ("deliberation","comparisonVersion"),("institutions","successionVersion")]:
             if by_id[name].get(capability)!=1:
                 raise ValueError(f"Missing {capability} on {name}")
@@ -78,7 +78,7 @@ def check(dotnet, archive):
         if not {"turnContextStatus","replaceTurnContext"} <= set(by_id["retrieval"]["operations"]):
             raise ValueError("Missing audience operations")
         for topic in ("commitments","progress","habitat","preferences","turn-context","route-learning","procedures",
-                      "stationary-custody","agreements","help-seeking"):
+                      "stationary-custody","agreements","help-seeking","procurement"):
             if not (Path(folder)/(topic+".md")).is_file(): raise ValueError("Missing "+topic+" guide")
         if (behavior.get("behaviorVersion") != 1 or "resolveAction" not in behavior["operations"]
                 or not all((Path(folder) / name).is_file() for name in ("behavior.py", "runtime-behavior.md"))):

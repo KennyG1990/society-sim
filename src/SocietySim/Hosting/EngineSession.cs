@@ -275,6 +275,7 @@ public sealed partial class EngineSession : IDisposable
             throw new ArgumentException("Trading participant has departed.");
         if (behavior!=null && request.Tick!=behavior.Now)
             throw new ArgumentException("Use the shared behavior tick.");
+        CheckProcurement(request,book);
         if (request.Kind is "pickup" or "move" or "handover" or "deliver" or "return")
         {
             if (request.Kind == "handover") ModuleCatalog.CheckId(request.Other, "other");
@@ -297,7 +298,8 @@ public sealed partial class EngineSession : IDisposable
             behavior?.CheckLabor(worker);
             if (request.Kind=="handover") behavior?.CheckLabor(request.Other!);
         }
-        var applied=book.Execute(request,economy,social);
+        var applied=book.Execute(request,economy,social,
+            eligible:(actor,site,holder)=>CanHire(actor,site,request.Tick,holder),absent:Departed);
         if (applied && worker!=null)
         {
             behavior?.BookLabor(worker);
@@ -514,7 +516,7 @@ public sealed partial class EngineSession : IDisposable
         var candidate = Workday.Create(setup, ledger);
         // A newly installed workday starts at tick zero. Never backdate it over a lesson.
         if (workday==null && ScheduledActors(setup).Any(a=>social?.Attending(a,0)==true ||
-            behavior?.OnTimeline(a)==true ||
+            behavior?.OnTimeline(a)==true || commerce?.Hired(a)==true ||
             image.Behavior?.Autonomy?.Minds.Any(m=>m.Profile.ActorId==a)==true))
             throw new ArgumentException("An actor already has an autonomous timeline.");
         if (ScheduledActors(setup).Any(Departed)) throw new ArgumentException("Departed participant.");

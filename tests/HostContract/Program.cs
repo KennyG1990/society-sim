@@ -84,6 +84,30 @@ try
             restored.Balance("saver").Amount==8,"Discharge lost or duplicated.");
     }
     Console.WriteLine("PASS: isolated preview, paid claims, loss and C# retry.");
+    var supplySlot = Path.Combine(directory.FullName,"supply.sim");
+    var pulse = new Trade("delivery","source","purchaser",0,"mandate");
+    using (var session=EngineSession.Connect(financial,supplySlot))
+    {
+        foreach (var owner in new[]{"purchaser","seller","runner"})
+            session.OpenAccount(new(owner,"coin",owner=="purchaser"?20:0));
+        session.Trade(new("lot","stock","seller",0,Site:"a",Good:"part",Units:2));
+        session.Trade(new("quote","offer","seller",0,"lot",Units:2,Price:3));
+        session.Trade(new("mandate","procure","purchaser",0,Site:"b",Good:"part",Units:2,Price:5,Wage:2,Due:5));
+        session.Trade(new Trade("consent","freightBid","runner",0,Site:"a",Good:"part",Units:2,Wage:1,Due:5)
+            { Destination="b",Transit=1 });
+        session.ReadTrade().FreightBids![0]=pulse;
+        Require(session.Trade(pulse) && session.ReadTrade().Held==10,"No funded procurement.");
+        session.Trade(new("disrupted","supplierFailed","purchaser",1,"delivery"));
+        session.ReadTrade().Procurement![0].ExcludedSellers[0]="unrelated";
+        Require(session.ReadTrade().Procurement![0].ExcludedSellers.Single()=="seller","Mutable sourcing history.");
+        session.Save();
+    }
+    using (var session=EngineSession.Connect(financial,supplySlot))
+    {
+        Require(!session.Trade(pulse) && session.ReadTrade().Held==0 && session.Balance("purchaser").Amount==20,
+            "Old dispatch replayed after supplier failure.");
+    }
+    Console.WriteLine("PASS: C# buyer mandate, one-shot bid, source isolation, refund and receipt replay.");
     SourcedContract.Check();
     BackgroundCheckpoint.Check(directory.FullName);
     Console.WriteLine("PASS: one background writer, frozen capture, live reads/writes and byte-identical snapshot.");

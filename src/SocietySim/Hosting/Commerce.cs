@@ -6,6 +6,8 @@ public sealed record Trade(string EventId, string Kind, string ActorId, long Tic
 {
     public long? UnitCost { get; init; }
     public SettlementConsent? Settlement { get; init; }
+    public string? Destination { get; init; }
+    public int? Transit { get; init; }
 }
 public sealed record Lot(string Id, string Owner, string Holder, string Site, string Good, int Units, int Condition = 100);
 public sealed record Offer(string Id, string Seller, string LotId, long Price, int Units);
@@ -19,8 +21,10 @@ public sealed record TradeView(long Tick, Lot[] Lots, Offer[] Offers, Cargo[] Or
     decimal Held, string[] OpenFirms)
 {
     public Trade[]? SupplyPolicies { get; init; }
+    public Trade[]? FreightBids { get; init; }
+    public Procurement[]? Procurement { get; init; }
 }
-internal sealed record Exchange(Trade Input, string? Selected = null);
+internal sealed record Exchange(Trade Input, string? Selected = null, Dispatch? Dispatch = null);
 internal sealed record CommerceImage(Exchange[] Events);
 
 internal sealed partial class Commerce(string world)
@@ -49,14 +53,14 @@ internal sealed partial class Commerce(string world)
     internal string Location(Trade t) => t.Kind=="deliver" ? deliveries[t.Reference!].Destination : t.Site??"";
     internal bool Repeated(Trade t) => log.TryGetValue(t.EventId,out var prior) && prior.Input==t;
     internal HashSet<string> Commitments() => lots.Values.SelectMany(l=>new[]{l.Owner,l.Holder})
-        .Concat(shortages.Values.SelectMany(s=>s))
+        .Concat(ProcurementOwners()).Concat(shortages.Values.SelectMany(s=>s))
         .Concat(offers.Values.Select(o=>o.Seller))
         .Concat(deliveries.Values.SelectMany(o=>new[]{o.Buyer,o.Seller,o.Carrier}))
         .Concat(loans.Values.Where(l=>l.Balance>0).SelectMany(l=>new[]{l.Creditor,l.Debtor})).ToHashSet(StringComparer.Ordinal);
     internal bool Committed(string account) => deliveries.Values.Any(o=>o.Buyer==account || o.Carrier==account || o.Seller==account)
         || loans.Values.Any(l=>l.Balance>0 && (l.Creditor==account || l.Debtor==account))
         || offers.Values.Any(o=>o.Seller==account) || lots.Values.Any(l=>l.Owner==account || l.Holder==account)
-        || shortages.Values.Any(s=>s.Contains(account));
+        || shortages.Values.Any(s=>s.Contains(account)) || ProcurementOwners().Contains(account);
     private static void Check(bool ok)
     {
         if (!ok) throw new ArgumentException("Invalid terms, ownership, custody, site, deadline or quantity.");
@@ -101,7 +105,8 @@ internal sealed partial class Commerce(string world)
         }
     }
 
-    public bool Execute(Trade t, AccountLedger? ledger, Social? social, bool restore = false, string? choice = null)
+    public bool Execute(Trade t, AccountLedger? ledger, Social? social, bool restore = false, string? choice = null,
+        Dispatch? dispatch=null,Func<string,string,string?,bool>? eligible=null,Func<string,bool>? absent=null)
     {
         ArgumentNullException.ThrowIfNull(t);
         ModuleCatalog.CheckId(t.ActorId,"actorId");
@@ -116,6 +121,37 @@ internal sealed partial class Commerce(string world)
         var n = t.Units;
         Check(t.Kind=="supplyPolicy" || t.UnitCost==null);
         Check(t.Kind=="settleDebts" || t.Settlement==null);
+        Check(t.Kind=="freightBid" || t.Destination==null && t.Transit==null);
+        Check(t.Kind=="source" || dispatch==null);
+        var inputTrade=t;
+        var managed=managedOrders.GetValueOrDefault(source);
+        // Check both directions during replay too. Legacy manual-only jobs keep their old timing.
+        if (Worker(t) is {} labor) CheckLaborTick(labor,t.Tick,managed!=null);
+        if (t.Kind=="handover") CheckLaborTick(b,t.Tick,managed!=null);
+        if (t.Kind=="source")
+        {
+            var plan=plans[source];
+            dispatch=Decide(t,plan,ledger!,social,eligible,absent,restore,dispatch);
+            if (dispatch.State=="ordered")
+            {
+                var policy=plan.Policy;
+                var bid=bids[dispatch.Bid!];
+                b=bid.ActorId;
+                source=dispatch.Offer!;
+                n=plan.Remaining;
+                t=new(id,"buy",a,t.Tick,source,b,policy.Site,policy.Good,n,policy.Price,policy.Wage,policy.Due);
+                Check(!restore || source==choice);
+            }
+        }
+        if (t.Kind=="supplierFailed")
+        {
+            Check(managed!=null && !deliveries[source].Picked && Simple(t));
+            t=t with { Kind="cancel" };
+        }
+        // Only confirmation for the same shipment may consume its pending hire.
+        if (t.Kind=="buy" || t.Kind=="handover" && managed==null) Check(!Hired(b));
+        if (managed!=null && t.Kind is "pickup" or "move" or "handover" or "deliver" or "cancel")
+            CheckShipment(t,managed,deliveries[source]);
         AccountLedger Bank() => ledger ?? throw new InvalidOperationException("Enable economy for cash transactions.");
         void Pay(string from, string to, long amount, string? order = null, bool hold = false, string? worker = null, long wage = 0)
         {
@@ -125,6 +161,11 @@ internal sealed partial class Commerce(string world)
         }
         switch (t.Kind)
         {
+            case "procure": case "freightBid": case "withdrawBid": case "stopProcurement":
+            case "carrierFailed": case "source":
+                ApplyPolicy(t,Bank(),dispatch);
+                UsesAccounts=true;
+                break;
             case "settleDebts":
                 Check(choice==null);
                 SettleDebts(t,Bank(),restore);
@@ -134,7 +175,7 @@ internal sealed partial class Commerce(string world)
                 Check(n > 0 && t.Site != null && t.Good != null);
                 lots.Add(id, new(id, a, a, t.Site!, t.Good!, n)); break;
             case "inherit":
-                Check(b.Length>0 && a!=b &&
+                Check(b.Length>0 && a!=b && !ProcurementOwners().Contains(a) &&
                     !shortages.Values.Any(s=>s.Contains(a)) &&
                     !policies.Values.Any(p=>p.ActorId==a) &&
                     !deliveries.Values.Any(o=>o.Buyer==a || o.Carrier==a || o.Seller==a) &&
@@ -226,6 +267,7 @@ internal sealed partial class Commerce(string world)
                 if (selected.Units == n) offers.Remove(choice);
                 else offers[choice] = selected with { Units=selected.Units-n };
                 deliveries.Add(id,new(id,a,selected.Seller,goods.Good,n,goods.Site,t.Site!,b,selected.Price,t.Wage,t.Due!.Value,goods.Condition));
+                if (dispatch!=null) Book(plans[inputTrade.Reference!],id,dispatch);
                 break;
             case "pickup": case "move": case "handover": case "deliver": case "cancel":
                 var job = deliveries[source];
@@ -235,6 +277,7 @@ internal sealed partial class Commerce(string world)
                     Pay(a,a,checked((job.Price+job.Wage)*job.Units),source);
                     lots.Add(id,new(id,job.Seller,job.Picked ? job.Carrier : job.Seller,job.Site,job.Good,job.Units,job.Condition));
                     deliveries.Remove(source);
+                    if (managed!=null) CancelShipment(managed,job,inputTrade.Kind=="supplierFailed");
                     break;
                 }
                 Check(a == job.Carrier && (job.Picked || t.Kind == "pickup"));
@@ -242,12 +285,14 @@ internal sealed partial class Commerce(string world)
                 {
                     Check(!job.Picked && t.Site == job.Site);
                     deliveries[source] = job with { Picked=true };
+                    if (managed!=null) managed.Pickup=t.Tick;
                 }
                 else if (t.Kind == "handover")
                 {
                     Check(b.Length > 0 && b != a && t.Site == job.Site &&
                         (job.Wage == 0 || Bank().Balance(b).Currency == Bank().Balance(job.Buyer).Currency));
                     deliveries[source] = job with { Carrier=b };
+                    if (managed!=null) ConfirmRelief(managed,t.Tick);
                 }
                 else if (t.Kind == "move")
                 {
@@ -263,6 +308,7 @@ internal sealed partial class Commerce(string world)
                     lots.Add(id,new(id,job.Buyer,job.Buyer,job.Site,job.Good,n,job.Condition));
                     if (n == job.Units) deliveries.Remove(source);
                     else deliveries[source] = job with { Units=job.Units-n };
+                    if (managed!=null) CreditShipment(managed,job,n);
                 }
                 break;
             case "return":
@@ -294,9 +340,14 @@ internal sealed partial class Commerce(string world)
             default: throw new ArgumentException("Unknown trade.");
         }
         if (policies.Count!=0 || suppliers.Count!=0) Quote();
-        log.Add(id,new(t,choice));
+        log.Add(id,new(inputTrade,choice,dispatch));
         if (Worker(t) is string worker) lastWork[worker]=t.Tick;
         if (t.Kind=="handover") lastWork[t.Other!]=t.Tick;
+        if (managed!=null && Worker(t) is {} freight)
+        {
+            freightTicks[freight]=t.Tick;
+            if (t.Kind=="handover") freightTicks[t.Other!]=t.Tick;
+        }
         Tick=t.Tick;
         return true;
     }
@@ -304,7 +355,9 @@ internal sealed partial class Commerce(string world)
     public TradeView View() => new(Tick,lots.Values.ToArray(),offers.Values.ToArray(),deliveries.Values.ToArray(),
         loans.Values.ToArray(),deliveries.Values.Sum(d => (decimal)d.Units*(d.Price+d.Wage)),
         firms.Union(suppliers,StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray())
-        { SupplyPolicies=policies.Count==0 ? null : policies.Values.ToArray() };
+        { SupplyPolicies=policies.Count==0 ? null : policies.Values.ToArray(),
+            FreightBids=bids.Count==0 ? null : bids.Values.ToArray(),
+            Procurement=plans.Count==0 ? null : plans.Values.Select(p=>p.View()).ToArray() };
     public CommerceImage Capture() => new(log.Values.ToArray());
     public static Commerce Restore(CommerceImage image, AccountLedger? bank, string world)
     {
@@ -312,11 +365,11 @@ internal sealed partial class Commerce(string world)
         try
         {
             foreach (var e in image.Events)
-                if (!book.Execute(e.Input,bank,null,true,e.Selected)) throw new InvalidDataException("Duplicate trade.");
+                if (!book.Execute(e.Input,bank,null,true,e.Selected,e.Dispatch)) throw new InvalidDataException("Duplicate trade.");
             // Settle verified each expected leg by identity and amount. A surplus row has no cause.
             if (book.verifiedPayments!=(bank?.TradePaymentCount??0))
                 throw new InvalidDataException("Unmatched market payment.");
-            foreach (var e in book.log.Values.Where(x=>x.Input.Kind=="buy"))
+            foreach (var e in book.log.Values.Where(x=>x.Input.Kind=="buy" || x.Dispatch?.State=="ordered"))
             {
                 var d=book.deliveries.GetValueOrDefault(e.Input.EventId);
                 long needed=d==null?0:checked(d.Units*(d.Price+d.Wage));

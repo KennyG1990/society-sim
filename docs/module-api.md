@@ -6,6 +6,7 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 | --- | --- | --- |
 | social | [Reports and relationships](social.md) | recordSocial, socialStatus |
 | commerce | [Ownership and settlement](commerce.md) | trade, tradeStatus, [previewSettlement](commerce.md#settling-overdue-debts) |
+| commerce | [Automatic sourcing and freight hiring](procurement.md) | trade with procure, freightBid, source, supplierFailed, carrierFailed, withdrawBid or stopProcurement |
 | deliberation | [Longer plans and measurements](deliberation.md) | setAmbition, measure, studyStatus |
 | institutions | [Collective decisions](institutions.md) | govern, institutionStatus |
 | cooperation | [Autonomous mutual aid](cooperation.md) | setCooperation, cooperationStatus |
