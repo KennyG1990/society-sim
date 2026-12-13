@@ -19,6 +19,27 @@ Enable `commerce` alone for barter. For money include `economy`, accountIds and 
 | repay, dividend, default | Debtor references a funded agreement. Pay price or record overdue inability to pay. Mature unpaid debt blocks equity payouts. |
 | wage, tax | Move price to other for a host-authorized obligation. |
 
+### Settling overdue debts
+
+With `settlementVersion: 1`, commerce and economy, a trusted adapter can authorize a cash distribution when overdue claims exceed spendable cash. This ends the covered debts. Only submit it when the host has authority to discharge the unpaid amounts. A default notice by itself pays nothing.
+
+1. Call `previewSettlement` with a fresh event ID, debtor in `actorId`, current tick, priority, and a unique `authority` ID for the host's approval record. The ID should contain no secrets. Example input for an existing insolvent account follows.
+
+```json
+{"eventId":"case1","actorId":"firm","tick":6,"priority":"equal","authority":"vote-17"}
+```
+
+2. Inspect `available`, `currency` and the proposed `paid` and `loss` per agreement in `claims`. Preview has no side effects. Authenticate all required permissions in the host. The returned token detects changed terms. It provides no authentication.
+3. Call `trade` with the same event, debtor and tick and use the returned token verbatim.
+
+```json
+{"eventId":"case1","actorId":"firm","tick":6,"kind":"settleDebts","settlement":{"priority":"equal","authority":"vote-17","token":"<preview token>"}}
+```
+
+The engine covers every positive deposit or loan balance strictly past due, including prior defaults. It excludes future claims, equity and escrow. The host chooses `equal` for proportional payment across agreements or `depositsFirst` to fund deposits before loans. Each tier uses exact proportions with leftover units going to the largest fractional shares, then ordinal agreement ID. For two deposits of 40 and 20 and a loan of 100, a pool of 50 yields 13, 6 and 31 under equal rank or 33, 17 and 0 with deposit priority. The loss totals 110 either way. With no cash, every covered claim is a loss.
+
+After settlement, `tradeStatus.agreements` retains the original claims at balance zero with `settlement.eventId`, `paid` and `loss`. An exact replay returns `applied: false`. Changed terms need a fresh preview. An invalid recipient or an overflow rejects the entire operation. Inventory, future obligations, equity, employment and custody continue unchanged. No property sale or automatic bailout occurs. Restore a matched older binary and pre-settlement save together to roll back.
+
 ### Automatic local quotes
 
 Look for `supplierVersion` 1 on commerce. An adapter can send this once for a willing owner through `trade` after importing their lot.

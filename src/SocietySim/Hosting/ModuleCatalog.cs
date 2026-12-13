@@ -16,6 +16,8 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? HandoffVersion { get; init; }
     public int? BehaviorVersion { get; init; }
     public int? CommitmentVersion { get; init; }
+    public int? DirectionVersion { get; init; }
+    public int? HelpVersion { get; init; }
     public int? ProgressVersion { get; init; }
     public int? HabitatVersion { get; init; }
     public int? RouteLearningVersion { get; init; }
@@ -33,6 +35,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? DeliberationVersion { get; init; }
     public int? ComparisonVersion { get; init; }
     public int? CommerceVersion { get; init; }
+    public int? SettlementVersion { get; init; }
     public int? SupplierVersion { get; init; }
     public string[]? Domains { get; init; }
 }
@@ -48,17 +51,18 @@ public static class ModuleCatalog
         new("institutions", [], ["collectiveMandates"], ["govern", "institutionStatus"], ["identity","social","economy"]) { InstitutionVersion = 1, SuccessionVersion = 1, InstructionVersion = 1 },
         new("cooperation", [], ["mutualAid"], ["setCooperation","cooperationStatus"], ["institutions","behavior"]) { CooperationVersion = 1 },
         new("deliberation", [], ["ambitions", "experiments"], ["setAmbition", "measure", "studyStatus"], ["identity", "behavior"]) { DeliberationVersion = 1, ComparisonVersion = 1 },
-        new("commerce", [], ["tradeLots", "tradeOrders"], ["trade", "tradeStatus"]) { CommerceVersion = 1, SupplierVersion = 1 },
+        new("commerce", [], ["tradeLots", "tradeOrders"], ["trade", "tradeStatus", "previewSettlement"]) { CommerceVersion = 1, SupplierVersion = 1, SettlementVersion = 1 },
         new("social", [], ["socialBeliefs"], ["recordSocial", "socialStatus"], ["identity"]) { SocialVersion = 1 },
         new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
             ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget",
              "chooseAction", "resolveAction", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",
+             "reportDirection","setHelpPolicy","helpIntent","respondHelp",
              "advanceAutonomy", "respondAutonomy", "autonomyStatus", "executionStatus", "setExecutor", "respondExecution",
              "interruptActivity","continueActivity","reviseHabitat","knownSite","setRouteLearning","routeStatus",
              "defineProcedure","reportFacility","openOrder","transferOrder","orderStatus","orderFact","returnOrder",
              "depositOrder","reportPickup","cancelOperation","submitOffer","considerOffer","withdrawOffer","authorizeOffer","offerStatus"],
             ["identity"]) { BehaviorVersion = 1, AutonomyVersion = 2, HandoffVersion = 1, CommitmentVersion = 1,
-                ProgressVersion = 1, HabitatVersion = 1, RouteLearningVersion=1, ProcedureVersion=1,
+                DirectionVersion=1, HelpVersion=1, ProgressVersion = 1, HabitatVersion = 1, RouteLearningVersion=1, ProcedureVersion=1,
                 OperationEffectsVersion=1, OperationCancellationVersion=1, StationaryCustodyVersion=1, AgreementVersion=1 },
         new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "recall"]),
         new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply","turnContextStatus","replaceTurnContext"], ["memory"])

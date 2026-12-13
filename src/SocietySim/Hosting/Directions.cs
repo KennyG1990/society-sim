@@ -1,0 +1,150 @@
+namespace SocietySim.Hosting;
+
+// The adapter attests the sender and evidence. A direction is never an offer of stock.
+public sealed record DirectionReport(string ActorId,string GoalId,long GoalRevision,long Revision,long Tick,
+    long Until,string SiteId,string TargetId,string Source,string Basis,bool Active=true,long? FacilityRevision=null);
+public sealed record DirectionState(DirectionReport Report,string Proof,long? CheckedAt=null);
+
+public sealed partial class EngineSession
+{
+    public bool ReportDirection(DirectionReport input) => Decisions.Direction(input);
+}
+
+internal sealed partial class Behavior
+{
+    private DirectionState SealDirection(DirectionReport report,long? at=null) =>
+        new(report,Hash(new { world,report,at }),at);
+
+    private void CheckDirection(Mind m,DirectionReport d)
+    {
+        ModuleCatalog.CheckId(d.Source,"source");
+        var goal=m.Goals?.SingleOrDefault(g=>g.Rule.GoalId==d.GoalId)?.Rule;
+        Require(goal is { Active:true } && goal.Revision==d.GoalRevision && goal.TargetId==d.TargetId &&
+            d.TargetId!=null && d.ActorId==m.Profile.ActorId && sites.ContainsKey(d.SiteId) &&
+            d.Revision>0 && d.Tick>=0 && d.Tick<=tick && d.Tick<d.Until && d.Until<=MaxTick &&
+            d.Basis is "observed" or "reported" && d.FacilityRevision is not <=0,
+            "Expected a sourced direction for an active, targeted commitment.");
+    }
+
+    private void ValidateDirections(Mind m)
+    {
+        if (m.Directions is not {} rows) return;
+        Require(rows.Length is >0 and <=32 && rows.Select(r=>r.Report.GoalId).Distinct().Count()==rows.Length,
+            "Invalid direction count.");
+        foreach (var row in rows)
+        {
+            CheckDirection(m,row.Report);
+            Require(row==SealDirection(row.Report,row.CheckedAt) &&
+                (row.CheckedAt is not long at || at>=row.Report.Tick && at<=tick),"Invalid direction history.");
+        }
+    }
+
+    private void WakeDecision(Mind old,Mind next)
+    {
+        if (old.Step==null && old.Due>tick)
+        {
+            Require(queue.Remove(Key(old)),"Missing decision.");
+            next=next with { Due=tick,Priority=Urgency(old.Profile,tick) };
+            queue.Add(Key(next));
+        }
+        minds[old.Profile.ActorId]=next;
+    }
+
+    internal bool Direction(DirectionReport d)
+    {
+        ArgumentNullException.ThrowIfNull(d);
+        var m=minds[d.ActorId];
+        CheckDirection(m,d);
+        var rows=m.Directions??[];
+        var prior=rows.SingleOrDefault(r=>r.Report.GoalId==d.GoalId);
+        if (prior?.Report==d) return false;
+        Require(m.RetiredAt==null && d.Tick==tick && d.Revision-1==(prior?.Report.Revision??0) &&
+            (prior==null ? d.Active : d.Source==prior.Report.Source),"Wrong source, time or direction revision.");
+        if (d.FacilityRevision is long revision)
+            Require(reports.TryGetValue((d.ActorId,d.SiteId),out var f) && f.Source==d.Source &&
+                f.Revision==revision && f.Tick==tick && f.Access && f.Accepting &&
+                f.Resources?.Contains(actions[m.Goals!.Single(g=>g.Rule.GoalId==d.GoalId).Rule.ActionId].ResourceId)==true,
+                "Missing supporting facility report.");
+        var updated=rows.Where(r=>r!=prior).Append(SealDirection(d))
+            .OrderBy(r=>r.Report.GoalId,StringComparer.Ordinal).ToArray();
+        WakeDecision(m,m with { Directions=updated });
+        return true;
+    }
+
+    // Remember the check even after the observation falls out of the perception cache.
+    private Mind CheckDirections(Mind m,Sighting here)
+    {
+        if (m.Directions==null) return m;
+        DirectionState[]? changed=null;
+        for (int i=0;i<m.Directions.Length;i++)
+        {
+            var row=m.Directions[i];
+            var d=row.Report;
+            if (row.CheckedAt!=null || !d.Active || tick>=d.Until ||
+                here.SiteId!=d.SiteId && !here.Targets.Any(t=>t.TargetId==d.TargetId)) continue;
+            (changed??=m.Directions.ToArray())[i]=SealDirection(d,tick);
+        }
+        return changed==null ? m : m with { Directions=changed };
+    }
+
+    private bool AccessDenied(DirectionReport d) =>
+        reports.TryGetValue((d.ActorId,d.SiteId),out var f) && (!f.Access || !f.Accepting);
+
+    private Route? Investigate(ref Mind m,ActorIdentity identity,Participant actor,
+        Dictionary<string,Sighting> known,List<Route> routes,long best,ref long depart)
+    {
+        Route? chosen=null;
+        var goals=m.Goals!;
+        foreach (var row in m.Directions!)
+        {
+            var d=row.Report;
+            if (!d.Active || tick>=d.Until) continue;
+            var g=goals.Single(x=>x.Rule.GoalId==d.GoalId);
+            var c=g.Rule;
+            var rule=actions[c.ActionId];
+            // A real visit replaces the guess. An earlier positive sighting still permits timely departure.
+            if (row.CheckedAt!=null && (!known.TryGetValue(d.SiteId,out var seen) ||
+                !seen.Targets.Any(t=>t.TargetId==d.TargetId && t.ResourceId==rule.ResourceId &&
+                    t.Available>=rule.Units))) continue;
+            long start=Window(c,tick);
+            if (g.Fulfilled==start || tick+rule.Duration>start+c.End-c.Start)
+            {
+                if (c.Period==0) continue;
+                start+=c.Period;
+            }
+            long end=start+c.End-c.Start;
+            if (start>=d.Until || start>MaxTick) continue;
+            var route=routes.FirstOrDefault(r=>r.Place==d.SiteId);
+            bool unsafeSite=society?.Avoid(d.ActorId,d.SiteId,tick)==true || AccessDenied(d);
+            if (route==null || unsafeSite || rule.RequiredTag!=null && !identity.Tags.Contains(rule.RequiredTag))
+            {
+                if (best==0) m=m with { Choice=new(tick,unsafeSite?"leadUnavailable":"leadUnreachable",c.GoalId,end) };
+                continue;
+            }
+            if (route.Distance==0 || row.CheckedAt!=null && tick>=start) continue;
+            if (Journey(d.ActorId)!=null && (tick+route.Distance+rule.Duration>end || tick+route.Distance>=d.Until))
+                route=WeightedRoutes(m.Place,known,null).First(r=>r.Place==d.SiteId);
+            long arrival=Math.Max(start,tick+route.Distance);
+            long finish=arrival+rule.Duration;
+            if (finish>end || finish>MaxTick || arrival>=d.Until || rule.Effects.Any(e=>
+                actor.Levels.FirstOrDefault(l=>l.NeedId==e.NeedId) is not {} l || Level(l,finish)+e.Delta<0))
+            {
+                if (best==0) m=m with { Choice=new(tick,"leadInfeasible",c.GoalId,end) };
+                continue;
+            }
+            long value=Score(actor,rule,arrival,route.Distance)+c.Importance*100L+
+                c.Urgency*100L/(1+end-finish)-c.EstimatedCost;
+            if (d.Basis=="reported" && row.CheckedAt==null) value=value*2/3;
+            if (value<=best) continue;
+            if (tick+route.Distance<start)
+            {
+                depart=Math.Min(depart,start-route.Distance);
+                continue;
+            }
+            chosen=route;
+            best=value;
+            m=m with { Choice=new(tick,"investigate",c.GoalId,end,value) };
+        }
+        return chosen;
+    }
+}

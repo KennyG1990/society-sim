@@ -45,13 +45,14 @@ def check(dotnet, archive):
         base = {"identity", "memory", "economy", "law", "police", "fire", "witnessReports", "retrieval", "workday", "behavior"}
         added = {
             "social": ("socialVersion", {"recordSocial", "socialStatus"}, {"identity"}),
-            "commerce": ("commerceVersion", {"trade", "tradeStatus"}, set()),
+            "commerce": ("commerceVersion", {"trade", "tradeStatus", "previewSettlement"}, set()),
             "deliberation": ("deliberationVersion", {"setAmbition", "measure", "studyStatus"}, {"identity", "behavior"}),
             "institutions": ("institutionVersion", {"govern", "institutionStatus"}, {"identity", "social", "economy"}),
             "cooperation": ("cooperationVersion", {"setCooperation", "cooperationStatus"}, {"institutions", "behavior"}),
         }
         by_id = {m["id"]: m for m in catalog["modules"]}
-        for name, capability in [("commerce","supplierVersion"),("deliberation","comparisonVersion"),("institutions","successionVersion")]:
+        for name, capability in [("commerce","supplierVersion"),("commerce","settlementVersion"),
+                                 ("deliberation","comparisonVersion"),("institutions","successionVersion")]:
             if by_id[name].get(capability)!=1:
                 raise ValueError(f"Missing {capability} on {name}")
         if set(by_id) != base | set(added) or len(by_id) != len(catalog["modules"]):
@@ -64,11 +65,12 @@ def check(dotnet, archive):
                 raise ValueError(f"Missing or changed {name} adapter contract")
         behavior = next(m for m in catalog["modules"] if m["id"] == "behavior")
         for feature in ("commitment","progress","habitat","routeLearning","procedure","preference","turnContext",
-                        "operationEffects","operationCancellation","stationaryCustody","agreement"):
+                        "operationEffects","operationCancellation","stationaryCustody","agreement","direction","help"):
             spec=by_id["retrieval" if feature in ("preference","turnContext") else "behavior"]
             if spec.get(feature+"Version")!=1:
                 raise ValueError(f"Missing {feature} contract")
-        if not {"setCommitment","interruptActivity","continueActivity","reviseHabitat","knownSite",
+        if not {"setCommitment","reportDirection","setHelpPolicy","helpIntent","respondHelp",
+                "interruptActivity","continueActivity","reviseHabitat","knownSite",
                 "setRouteLearning","routeStatus","defineProcedure","openOrder","transferOrder",
                 "reportFacility","orderStatus","orderFact","returnOrder","depositOrder","reportPickup","cancelOperation",
                 "submitOffer","considerOffer","withdrawOffer","authorizeOffer","offerStatus"} <= set(behavior["operations"]):
@@ -76,7 +78,7 @@ def check(dotnet, archive):
         if not {"turnContextStatus","replaceTurnContext"} <= set(by_id["retrieval"]["operations"]):
             raise ValueError("Missing audience operations")
         for topic in ("commitments","progress","habitat","preferences","turn-context","route-learning","procedures",
-                      "stationary-custody","agreements"):
+                      "stationary-custody","agreements","help-seeking"):
             if not (Path(folder)/(topic+".md")).is_file(): raise ValueError("Missing "+topic+" guide")
         if (behavior.get("behaviorVersion") != 1 or "resolveAction" not in behavior["operations"]
                 or not all((Path(folder) / name).is_file() for name in ("behavior.py", "runtime-behavior.md"))):

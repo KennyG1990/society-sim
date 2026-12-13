@@ -8,4 +8,18 @@ Enable identity and behavior and check commitmentVersion 1. After [enrollment](a
 
 Start is inclusive. Finish by end, with travel included. Period zero means once. A positive period must cover the full window. Target is optional. Use consecutive revisions by the same authority. The trusted adapter authenticates who can use each authority. Keep the actor, authority, goal ID, action, target and window fixed. Use active=false to revoke future starts. Keep pending physical outcomes under their current executor. At most 32 goal IDs per actor, including revoked IDs. Enabling a goal takes its matching action and target out of unrestricted planning for this actor. Use a separate action ID for unrelated discretionary work.
 
+## Give one actor directions
+
+Check `directionVersion` 1. The actor above has a duty at a particular bin. The host can attest that someone gave this actor directions to a site called east.
+
+```jsonl
+{"id":1,"op":"reportDirection","data":{"actorId":"a","goalId":"route","goalRevision":1,"revision":1,"tick":0,"until":20,"siteId":"east","targetId":"bin","source":"dispatch","basis":"reported"}}
+```
+
+Use the current simulation tick and an exclusive expiry. The host authenticates the source and the actor's right to know. Use `observed` for direct external evidence. A reported lead gets two thirds of the projected value before a visit. Neither kind records a visit, discloses remote stock, reserves goods or opens a passage. Optionally bind `facilityRevision` to this actor's current, same-tick, same-source positive facility report listing the required resource. A facility survey by itself supplies no directions.
+
+Follow `autonomyStatus.actor.choice`. The actor can leave early along remembered exits, choose a more valuable action or report a barrier. An investigation issues travel only. In host execution, confirm each crossing through `respondAutonomy` before expecting a sighting or a separate action request. Current access denial can block that duty on arrival. The adapter still checks physical permission at execution. A failed visit consumes the lead. Only remembered positive observations support scheduled revisits. An actor with no lead can still explore.
+
+Send the next revision from the same source to correct the site or set `active` false. A commitment revision clears its lead. For a different target revoke the old commitment and issue a new one. Replaying the latest identical report returns `applied` false. Keep the paired checkpoint with the host save. See also [asking for help](help-seeking.md).
+
 Inspect autonomyStatus.actor.choice and goals. A feasible commitment adds 100 times importance (1–100) and 100 times urgency (0–100) divided by one plus slack, minus estimatedCost, to the normal weighted improvement. Experience adjusts the result. A stronger ordinary need wins ties. Compatible goals fulfilled by the same action share its one reservation and effect. The fulfilled value is the start tick of the last credited window. Timely success is required. The legacy workday roster and these timelines are mutually exclusive for the same actor, even while parked. Map shift work to a timed action if the actor must weigh it against other needs. It does not create wages automatically.

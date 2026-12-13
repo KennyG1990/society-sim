@@ -74,6 +74,7 @@ public sealed partial class EngineSession : IDisposable
                 if (expectedHash != null || File.Exists(slot)) image = Read(slot, expectedHash);
                 ValidateEstates(image);
                 ValidateInstructions(image);
+                ValidateSettlementHistory(image);
                 if (image.Workday!=null && image.Behavior?.Autonomy!=null)
                 {
                     var roster=ScheduledActors(image.Workday.Setup).ToHashSet(StringComparer.Ordinal);
@@ -134,13 +135,15 @@ public sealed partial class EngineSession : IDisposable
         if (commerce?.Funded == true && (!selected.Contains("commerce") || nextEconomy == null))
             throw new InvalidOperationException("Drain funded orders and agreements first.");
         var parkedBook = selected.Contains("commerce") ? null : commerce ?? (image.Commerce == null ? null :
-            Commerce.Restore(image.Commerce,nextEconomy ?? economy ?? (image.Economy == null ? null : AccountLedger.Restore(image.Economy))));
+            Commerce.Restore(image.Commerce,nextEconomy ?? economy ?? (image.Economy == null ? null : AccountLedger.Restore(image.Economy)),world));
         if (parkedBook?.Funded == true)
             throw new InvalidDataException("A funded market requires commerce and economy.");
         if (commerce?.UsesAccounts == true && selected.Contains("commerce") && nextEconomy == null)
             throw new InvalidOperationException("Keep economy enabled with monetary market history.");
         var nextCommerce = selected.Contains("commerce") ? commerce ??
-            (image.Commerce == null ? new Commerce() : Commerce.Restore(image.Commerce,nextEconomy)) : null;
+            (image.Commerce == null ? new Commerce(world) : Commerce.Restore(image.Commerce,nextEconomy,world)) : null;
+        if (nextCommerce!=null && nextEconomy==null && image.Economy?.Transfers.Any(p=>p.Port is "trade" or "settlement")==true)
+            throw new InvalidDataException("Keep economy enabled with market payments.");
         var nextDeliberation = selected.Contains("deliberation") ? deliberation ??
             (image.Deliberation == null ? new Deliberation() : Deliberation.Restore(image.Deliberation,nextBehavior!,nextIds!)) : null;
         if (!selected.Contains("institutions") && (institution?.HasRecords == true || image.Institution?.Entries.Length > 0))
@@ -180,6 +183,7 @@ public sealed partial class EngineSession : IDisposable
         behavior = nextBehavior;
         social = nextSocial;
         behavior?.AttachSocial(social);
+        if (behavior!=null) behavior.ParkedRelationships=social==null && image.Social?.Events.Length>0;
         if (behavior != null) behavior.Planner = deliberation;
         if (behavior != null) behavior.Coordinator = cooperation == null ? null : this;
         if (memory != null) memory.Social = social;
@@ -264,6 +268,7 @@ public sealed partial class EngineSession : IDisposable
         var book=Enabled(commerce,"commerce");
         if (request.Kind=="inherit") throw new ArgumentException("Use a consented estate settlement.");
         if (book.Repeated(request)) return false;
+        if (request.Kind=="settleDebts") CheckSettlementClock(request.ActorId,request.Tick);
         if (request.Kind=="shortage" && identities!=null && identities.Resolve(new(ActorId:request.ActorId))==null)
             throw new ArgumentException("Unknown reporter.");
         if (Departed(request.ActorId) || request.Other!=null && Departed(request.Other))

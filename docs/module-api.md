@@ -5,11 +5,12 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 | Module | Guide | Core operations |
 | --- | --- | --- |
 | social | [Reports and relationships](social.md) | recordSocial, socialStatus |
-| commerce | [Ownership and settlement](commerce.md) | trade, tradeStatus |
+| commerce | [Ownership and settlement](commerce.md) | trade, tradeStatus, [previewSettlement](commerce.md#settling-overdue-debts) |
 | deliberation | [Longer plans and measurements](deliberation.md) | setAmbition, measure, studyStatus |
 | institutions | [Collective decisions](institutions.md) | govern, institutionStatus |
 | cooperation | [Autonomous mutual aid](cooperation.md) | setCooperation, cooperationStatus |
-| behavior | [Competing commitments](commitments.md) | setCommitment, autonomyStatus |
+| behavior | [Competing commitments and directions](commitments.md) | setCommitment, reportDirection, autonomyStatus |
+| behavior | [Asking for help](help-seeking.md) | setHelpPolicy, helpIntent, respondHelp |
 | behavior | [Partial work](progress.md) | interruptActivity, continueActivity |
 | behavior | [Changing environments](habitat.md) | reviseHabitat, knownSite |
 | behavior | [Personal route learning](route-learning.md) | setRouteLearning, routeStatus, elapsed on travel receipts |

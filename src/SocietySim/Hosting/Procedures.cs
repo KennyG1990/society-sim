@@ -123,7 +123,10 @@ internal sealed partial class Behavior
             Require(input.Source==(o.Source??o.Authority),"Unexpected observation source.");
         }
         reports[key]=input with { Tools=[..input.Tools],Resources=input.Resources?.ToArray() };
-        WakeHolder(input.ActorId);
+        var m=minds[input.ActorId];
+        if (m.Directions?.Any(d=>d.Report.SiteId==input.SiteId && d.Report.Active && tick<d.Report.Until)==true)
+            WakeDecision(m,m);
+        else WakeHolder(input.ActorId);
         return true;
     }
 

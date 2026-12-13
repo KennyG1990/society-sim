@@ -140,7 +140,8 @@ internal sealed partial class Behavior
                 Sightings = actor.Sightings.Select(s => s with { Exits = [.. s.Exits], Targets = [.. s.Targets],
                     Costs=s.Costs?.ToArray(),Closed=s.Closed?.ToArray(),Removed=s.Removed?.ToArray() }).ToArray(),
                 Techniques = [.. actor.Techniques], Experience = [.. actor.Experience],
-                Goals=actor.Goals?.ToArray()
+                Goals=actor.Goals?.ToArray(), Directions=actor.Directions?.ToArray(),
+                Help=actor.Help is {} h ? h with { Policy=CopyHelp(h.Policy) } : null
             });
     }
 
@@ -148,6 +149,7 @@ internal sealed partial class Behavior
     {
         if (minds.TryGetValue(mind.Profile.ActorId, out var previous))
         {
+            if (mind.Help!=null) mind=CheckRelief(mind);
             IndexTeacher(previous, false);
             PlaceContact(previous, false);
         }
@@ -187,6 +189,7 @@ internal sealed partial class Behavior
             if (mind.Step == null)
             {
                 var next = Think(mind, request.ContextId, directory, memory);
+                if (next.Help!=null && next.Turns>mind.Turns) next=ConsiderHelp(next);
                 Schedule(next);
                 string kind = next.Step?.Purpose ?? (Coordinator?.ReceivedAid(key.Actor,tick)==true ? "shared" : "idle");
                 events.Add(new(key.Actor, tick, kind, mind.Place, next.Step));

@@ -111,7 +111,7 @@ public sealed partial class EngineSession
         Commerce? staged=null;
         if (commerce?.Committed(owner)==true)
         {
-            staged=Commerce.Restore(commerce.Capture(),economy);
+            staged=Commerce.Restore(commerce.Capture(),economy,world);
             if (!staged.Execute(new(e.EventId,"inherit",owner,e.Tick,Other:e.Other),economy,social))
                 throw new ArgumentException("Duplicate estate receipt.");
         }

@@ -23,7 +23,7 @@ internal sealed partial class Behavior
         if (changes.Count>0 || passages.Count>0)
             current=ObserveMap(current,site,mind.Sightings.FirstOrDefault(s=>s.SiteId==mind.Place && tick-s.Tick<World.Retention));
         var retained = mind.Sightings.Where(s => s.SiteId != mind.Place && tick - s.Tick < World.Retention);
-        return mind with { Sightings = [.. retained, current] };
+        return CheckDirections(mind with { Sightings = [.. retained, current] },current);
     }
 
     // A remembered exit is enough to explore. Stock and further exits stay hidden until a visit.
@@ -173,7 +173,10 @@ internal sealed partial class Behavior
             known[mind.Place] = here with { Exits = here.Exits.Where(x => x != blocked.Destination).ToArray() };
         }
         var routes = Routes(mind.Place, known,id);
-        bool wants = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold);
+        var watch=mind.Help?.Policy;
+        if (watch!=null && (!watch.Active || tick>=watch.Until || !DutyActive(mind,watch))) watch=null;
+        bool wants = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold)
+            || watch!=null && Measured(watch)<watch.Below;
         Plan? plan = wants ? Search(mind, actor, Options(mind, identity, known, routes), known) : null;
         if (wants && Planner != null) plan=Extend(ref mind,actor,identity,known,routes,plan);
         if (mind.Goals!=null)
@@ -208,7 +211,14 @@ internal sealed partial class Behavior
                 return mind with { Due=tick+1,Priority=Urgency(mind.Profile,tick+1),
                     Choice=new(tick,blocker,key,b.Order.Deadline) };
         }
-        if (!assigned && Coordinator != null && Coordinator.TryOrganize(mind, plan == null))
+        long depart=MaxTick;
+        if (!assigned && mind.Directions!=null &&
+            Investigate(ref mind,identity,actor,known,routes,plan?.Value??0,ref depart) is {} trip)
+        {
+            carryingRoute=trip;
+            plan=null;
+        }
+        if (!assigned && carryingRoute==null && Coordinator != null && Coordinator.TryOrganize(mind, plan == null))
             return mind with { Due = tick + 1, Priority = Urgency(mind.Profile, tick + 1) };
         Route? route = carryingRoute??plan?.First.Route;
         if (route == null && wants)
@@ -257,7 +267,7 @@ internal sealed partial class Behavior
         }
 
         // Sleep until a need will cross its threshold, with a bounded recheck for environmental changes.
-        long delay = wants ? 1 : 16;
+        long delay = depart>tick ? Math.Min(wants ? 1 : 16,depart-tick) : 1;
         foreach (var g in mind.Goals??[])
         {
             var c=g.Rule;
@@ -273,6 +283,8 @@ internal sealed partial class Behavior
                 var rule = needs[l.NeedId];
                 if (rule.Decay == 0) continue;
                 int threshold = (rule.Capacity * mind.Profile.Threshold + 99) / 100;
+                if (watch!=null && watch.NeedId==l.NeedId)
+                    threshold=Math.Max(threshold,watch.Below);
                 delay = Math.Min(delay, (Level(l, tick) - threshold) / rule.Decay + 1);
             }
         return mind with { Due = tick + delay, Priority = Urgency(mind.Profile, tick + delay) };

@@ -61,6 +61,29 @@ try
     File.WriteAllBytes(checkpoint, expected);
     Reject<InvalidDataException>(() => GameWorld.Open(checkpoint));
     ContextValidation.TransportChecks();
+    var settlementSlot = Path.Combine(directory.FullName,"claims.sim");
+    HostManifest financial = new(1,"plans",["accountIds","openingBalances"],["economy","commerce"]);
+    var request = new SettlementRequest("workout","studio",2,"equal","ledger-grant");
+    Trade settle;
+    using (var session=EngineSession.Connect(financial,settlementSlot))
+    {
+        session.OpenAccount(new("studio","unit",0));
+        session.OpenAccount(new("saver","unit",8));
+        session.Trade(new("balance","deposit","saver",0,Other:"studio",Price:8,Due:1,InterestBps:2500));
+        var preview=session.PreviewSettlement(request);
+        preview.Claims[0]=preview.Claims[0] with { Paid=0 };
+        Require(session.PreviewSettlement(request).Claims.Single().Paid==8,"Caller altered engine claims.");
+        settle=new("workout","settleDebts","studio",2) { Settlement=new("equal","ledger-grant",preview.Token) };
+        Require(session.Trade(settle) && session.Balance("studio").Amount==0,"Missing cash settlement.");
+        session.Save();
+    }
+    using (var restored=EngineSession.Connect(financial,settlementSlot))
+    {
+        var claim=restored.ReadTrade().Agreements.Single();
+        Require(!restored.Trade(settle) && claim.Settlement is { Paid:8, Loss:2 } &&
+            restored.Balance("saver").Amount==8,"Discharge lost or duplicated.");
+    }
+    Console.WriteLine("PASS: isolated preview, paid claims, loss and C# retry.");
     SourcedContract.Check();
     BackgroundCheckpoint.Check(directory.FullName);
     Console.WriteLine("PASS: one background writer, frozen capture, live reads/writes and byte-identical snapshot.");

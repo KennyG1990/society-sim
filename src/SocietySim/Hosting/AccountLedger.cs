@@ -4,10 +4,13 @@ public sealed record OpeningBalance(string Account, string Currency, long Amount
 public sealed record MoneyTransfer(string EventId, string From, string To, long Amount);
 public sealed record AccountBalance(string Account, string Currency, long Amount);
 internal sealed record LedgerPayment(string EventId, string From, string To, long Amount, bool? Workday = null,
-    string? Port = null, string? Order = null, bool? Hold = null);
+    string? Port = null, string? Order = null, bool? Hold = null)
+{
+    public DebtPlan? Settlement { get; init; }
+}
 internal sealed record LedgerImage(OpeningBalance[] Accounts, LedgerPayment[] Transfers);
 
-internal sealed class AccountLedger
+internal sealed partial class AccountLedger
 {
     private readonly Dictionary<string, OpeningBalance> accounts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> balances = new(StringComparer.Ordinal);
@@ -70,6 +73,7 @@ internal sealed class AccountLedger
 
     private bool Apply(LedgerPayment transfer)
     {
+        if (transfer.Port=="settlement" || transfer.Settlement!=null) return ApplySettlement(transfer);
         var key = (transfer.Workday == true, transfer.EventId, transfer.Port);
         if (transfers.TryGetValue(key, out var existing))
         {
@@ -121,7 +125,7 @@ internal sealed class AccountLedger
     internal void Settle(string port, string id, string from, string to, long amount,
         string? order = null, bool reserve = false, string? worker = null, long wage = 0, bool replay = false)
     {
-        string key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(id)));
+        string key = TransferKey(id);
         var first = new LedgerPayment(key, from, to, amount, Port:port, Order:order, Hold:order == null ? null : reserve);
         var second = wage == 0 ? null : new LedgerPayment(key + "/pay", from, worker!, wage, Port:port, Order:order, Hold:false);
         if (replay)
@@ -153,6 +157,9 @@ internal sealed class AccountLedger
         foreach (var opening in image.Accounts) if (!ledger.Open(opening)) throw new InvalidDataException("Duplicate account in checkpoint.");
         foreach (var payment in image.Transfers)
         {
+            if (payment.Port is not (null or "settlement" or "trade" or "council" or "estate") ||
+                payment.Workday!=null && payment.Port!=null)
+                throw new InvalidDataException("Unknown or mixed payment channel.");
             if (payment.Workday != true) ModuleCatalog.CheckId(payment.EventId, "eventId");
             if (!ledger.Apply(payment)) throw new InvalidDataException("Duplicate transfer in checkpoint.");
         }

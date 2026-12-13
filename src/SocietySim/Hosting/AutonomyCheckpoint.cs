@@ -28,6 +28,7 @@ internal sealed partial class Behavior
             Validate(mind.Profile);
             Require(mind.RetiredAt!=null || !retiredSites.Contains(mind.Place),"Occupant of a retired site.");
             ValidateGoals(mind);
+            ValidateDirections(mind);
             ValidateProgress(mind);
             ValidateOwner(mind, image.LastRequest?.Batch ?? 0);
             string id = mind.Profile.ActorId;
@@ -70,6 +71,8 @@ internal sealed partial class Behavior
         LoadRoutes(image.Journeys);
         RestoreWork(image.Work);
         RestoreAgreements(image.Agreements);
+        foreach (var m in minds.Values)
+            if (m.Help!=null) ValidateHelp(m);
         foreach (var m in minds.Values)
             if (m.Step is {} s)
                 Require(s.ActionId==null && s.Work==null && Journey(m.Profile.ActorId) is {} book ?

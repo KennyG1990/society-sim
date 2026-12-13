@@ -44,6 +44,8 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
     public ExecutionOwner? Owner { get; init; }
     public SearchResultView? Search { get; init; }
     public GoalState[]? Goals { get; init; }
+    public DirectionState[]? Directions { get; init; }
+    public HelpState? Help { get; init; }
     public long? BusyAt { get; init; }
     public ActivityProgress? Progress { get; init; }
     public ChoiceReason? Choice { get; init; }

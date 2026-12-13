@@ -68,7 +68,10 @@ internal sealed partial class Behavior
             "Wrong owner, definition, revision or goal limit.");
         var next=goals.Where(g=>g!=old).Append(new GoalState(c,old?.Fulfilled,m.Turns))
             .OrderBy(g=>g.Rule.GoalId,StringComparer.Ordinal).ToArray();
-        var updated=m with { Goals=next, Choice=m.Step==null ? null : m.Choice };
+        var kept=m.Directions?.Where(d=>next.Any(g=>g.Rule.GoalId==d.Report.GoalId &&
+            g.Rule.Revision==d.Report.GoalRevision)).ToArray();
+        var updated=m with { Goals=next, Choice=m.Step==null ? null : m.Choice,
+            Directions=kept is { Length:>0 } ? kept : null };
         if (m.Step==null && m.Due>tick)
         {
             queue.Remove(Key(m));
@@ -126,6 +129,8 @@ internal sealed partial class Behavior
                 var c=g.Rule;
                 if (!Matches(c,rule.ActionId,option.Target.TargetId)) continue;
                 var route=option.Route;
+                if (m.Directions?.Any(d=>d.Report.GoalId==c.GoalId && d.Report.Active &&
+                    d.Report.SiteId==route.Place && AccessDenied(d.Report))==true) continue;
                 long finish=tick+route.Distance+rule.Duration;
                 if (!Fits(g,tick,finish) && Journey(m.Profile.ActorId)!=null)
                 {

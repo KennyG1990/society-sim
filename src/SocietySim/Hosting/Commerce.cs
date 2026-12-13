@@ -5,12 +5,16 @@ public sealed record Trade(string EventId, string Kind, string ActorId, long Tic
     long Wage = 0, long? Due = null, int InterestBps = 0, string? Tool = null, int Waste = 0)
 {
     public long? UnitCost { get; init; }
+    public SettlementConsent? Settlement { get; init; }
 }
 public sealed record Lot(string Id, string Owner, string Holder, string Site, string Good, int Units, int Condition = 100);
 public sealed record Offer(string Id, string Seller, string LotId, long Price, int Units);
 public sealed record Cargo(string Id, string Buyer, string Seller, string Good, int Units, string Site,
     string Destination, string Carrier, long Price, long Wage, long Due, int Condition, bool Picked = false);
-public sealed record Funding(string Id, string Kind, string Creditor, string Debtor, long Balance, long Due, bool Defaulted = false);
+public sealed record Funding(string Id, string Kind, string Creditor, string Debtor, long Balance, long Due, bool Defaulted = false)
+{
+    public SettledClaim? Settlement { get; init; }
+}
 public sealed record TradeView(long Tick, Lot[] Lots, Offer[] Offers, Cargo[] Orders, Funding[] Agreements,
     decimal Held, string[] OpenFirms)
 {
@@ -19,9 +23,10 @@ public sealed record TradeView(long Tick, Lot[] Lots, Offer[] Offers, Cargo[] Or
 internal sealed record Exchange(Trade Input, string? Selected = null);
 internal sealed record CommerceImage(Exchange[] Events);
 
-internal sealed class Commerce
+internal sealed partial class Commerce(string world)
 {
     private readonly Dictionary<string, Exchange> log = new(StringComparer.Ordinal);
+    private int verifiedPayments;
     private readonly Dictionary<string,long> lastWork = new(StringComparer.Ordinal);
     internal long LastWork(string actor) => lastWork.GetValueOrDefault(actor,-1);
     internal static string? Worker(Trade request) => request.Kind switch
@@ -110,14 +115,21 @@ internal sealed class Commerce
             t.InterestBps is >= 0 and <= 10000 && (restore || social == null || social.Tick <= t.Tick && social.Present(a)));
         var n = t.Units;
         Check(t.Kind=="supplyPolicy" || t.UnitCost==null);
+        Check(t.Kind=="settleDebts" || t.Settlement==null);
         AccountLedger Bank() => ledger ?? throw new InvalidOperationException("Enable economy for cash transactions.");
         void Pay(string from, string to, long amount, string? order = null, bool hold = false, string? worker = null, long wage = 0)
         {
             Bank().Settle("trade", id, from, to, amount, order, hold, worker, wage, restore);
+            if (restore) verifiedPayments+=wage==0 ? 1 : 2;
             UsesAccounts = true;
         }
         switch (t.Kind)
         {
+            case "settleDebts":
+                Check(choice==null);
+                SettleDebts(t,Bank(),restore);
+                UsesAccounts=true;
+                break;
             case "stock":
                 Check(n > 0 && t.Site != null && t.Good != null);
                 lots.Add(id, new(id, a, a, t.Site!, t.Good!, n)); break;
@@ -294,13 +306,16 @@ internal sealed class Commerce
         firms.Union(suppliers,StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray())
         { SupplyPolicies=policies.Count==0 ? null : policies.Values.ToArray() };
     public CommerceImage Capture() => new(log.Values.ToArray());
-    public static Commerce Restore(CommerceImage image, AccountLedger? bank)
+    public static Commerce Restore(CommerceImage image, AccountLedger? bank, string world)
     {
-        var book = new Commerce();
+        var book = new Commerce(world);
         try
         {
             foreach (var e in image.Events)
                 if (!book.Execute(e.Input,bank,null,true,e.Selected)) throw new InvalidDataException("Duplicate trade.");
+            // Settle verified each expected leg by identity and amount. A surplus row has no cause.
+            if (book.verifiedPayments!=(bank?.TradePaymentCount??0))
+                throw new InvalidDataException("Unmatched market payment.");
             foreach (var e in book.log.Values.Where(x=>x.Input.Kind=="buy"))
             {
                 var d=book.deliveries.GetValueOrDefault(e.Input.EventId);
