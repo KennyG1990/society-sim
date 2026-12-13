@@ -66,6 +66,15 @@ func attach_actor(path: String, slot: String, actor: String) -> void:
 func effect_path() -> String:
     return bus.get_base_dir().path_join(timeline + "-effect.json")
 
+func project_locker(units: int) -> bool:
+    # Units include reservations. Only a committed debit changes this scene.
+    var locker := node_at("Locker")
+    if units < 1 or units > 2 or node_at("Courier").global_position != locker.global_position:
+        return false
+    if units == 1 and locker.get_child_count() == 2:
+        node_at("Locker/Spare1").free()
+    return locker.get_child_count() == units
+
 func project_effect() -> void:
     # The committed file is the authoritative wall state. Project it at most once per instance.
     if journal["placed"] and node_at("Wall").get_child_count() == 0:
@@ -98,6 +107,11 @@ func mount_scene(c: Dictionary) -> void:
         node_at("Courier").position.x = previous_scene["courier"]
         node_at("Maker/Trowel").position.y = previous_scene["tool"]
         phase = previous_scene["phase"]
+        if previous_scene["locker"] != 2 and not project_locker(int(previous_scene["locker"])):
+            district.free()
+            bindings = {}
+            reply({"blocked": "locker"})
+            return
     if FileAccess.file_exists(effect_path()):
         var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(effect_path()))
         if not saved is Dictionary or saved.get("timeline") != timeline or saved.get("digest") != digest or \
@@ -240,6 +254,13 @@ func _process(_delta: float) -> void:
             reply()
         "callback":
             deliver(c)
+        "locker":
+            var stock: Dictionary = c["stock"]
+            if phase != "paused" or not journal.is_empty() or stock["targetId"] != "locker" or \
+                    stock["resourceId"] != "cell" or not project_locker(int(stock["units"])):
+                reply({"blocked": "locker"})
+                return
+            reply()
         "inspect":
             reply()
         "timings":

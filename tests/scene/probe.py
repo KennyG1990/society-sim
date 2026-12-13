@@ -201,8 +201,14 @@ def identify(g):
 
 
 def stock(g, count=3, held=0):
-    crates = {t:call(g,"behaviorStatus",targetId=t)["stock"] for t in ("crate","locker")}
-    check([(s["units"],s["reserved"]) for s in crates.values()]==[(count,held),(2,0)],crates)
+    views = {t:call(g,"behaviorStatus",targetId=t) for t in ("crate","locker")}
+    crates = {t:v["stock"] for t,v in views.items()}
+    locker = (2,0)
+    if args.active_peer:
+        tick = views["locker"]["tick"]
+        locker = (2,0) if tick < 7 else (2,1) if tick < 9 else (1,0)
+        check(crates["locker"]["resourceId"]=="cell" and crates["crate"]["resourceId"]=="tile",crates)
+    check([(s["units"],s["reserved"]) for s in crates.values()]==[(count,held),locker],crates)
     return crates
 
 
@@ -215,7 +221,8 @@ def recall(g):
 
 
 def check_progress(g, success):
-    levels = {a: call(g,"behaviorStatus",actorId=a)["levels"][0]["level"] for a in PEOPLE}
+    levels = {a: next(v["level"] for v in call(g,"behaviorStatus",actorId=a)["levels"]
+                      if v["needId"]=="progress") for a in PEOPLE}
     check(levels == {"maker": 100 if success else 0, "courier": 100}, levels)
     return levels
 
@@ -225,12 +232,23 @@ def seed(g):
     call(g,"defineResource",resourceId="tile",capacity=3)
     call(g,"defineAction",actionId="build",version=1,resourceId="tile",units=1,
          duration=5,effects=[dict(needId="progress",delta=100)])
-    for target,n in (("crate",3),("locker",2)):
-        call(g,"supplyTarget",targetId=target,resourceId="tile",revision=1,units=n)
+    if args.active_peer:
+        call(g,"defineNeed",needId="charge",capacity=100,decay=1)
+        call(g,"defineResource",resourceId="cell",capacity=2)
+        call(g,"defineAction",actionId="recharge",version=1,resourceId="cell",units=1,
+             duration=2,effects=[dict(needId="charge",delta=28)])
+    call(g,"supplyTarget",targetId="crate",resourceId="tile",revision=1,units=3)
+    call(g,"supplyTarget",targetId="locker",resourceId="cell" if args.active_peer else "tile",revision=1,units=2)
     call(g,"setupAutonomy",execution="mixed",sites=[site("lane",["yard"]),
          site("yard",["lane"],["crate"]),site("depot",[],["locker"])])
     add_actor(g,"maker","mason","progress",0,home="lane")
-    add_actor(g,"courier","messenger","progress",100,home="depot")
+    if args.active_peer:
+        call(g,"bindActor",actorId="courier",hostKey="world/courier",kind="messenger",capabilities=["witness"])
+        call(g,"addNeed",actorId="courier",needId="progress",level=100)
+        call(g,"addNeed",actorId="courier",needId="charge",level=81)
+        call(g,"enrollActor",actorId="courier",home="depot",threshold=75)
+    else:
+        add_actor(g,"courier","messenger","progress",100,home="depot")
     for who in PEOPLE:
         call(g,"observe",eventId="private-"+who,tick=0,text="Opening note for "+who,witnesses=[who])
     stock(g)
@@ -252,9 +270,93 @@ def mount(scene,g,saved=None,*,timeline="first",token="",digest="",swap=False):
     return state
 
 
-def physical(state,placed=False):
-    check((state["crate"],state["locker"],state["wall"])==(3-int(placed),2,int(placed)),state)
+def physical(state,placed=False,*,locker=None):
+    if locker is None:
+        locker = 1 if args.active_peer else 2
+    check((state["crate"],state["locker"],state["wall"])==(3-int(placed),locker,int(placed)),state)
     check(state["courier"]==512 and state["maker"]==160,state)
+
+
+def account(g,actor,target):
+    status = current(g,actor)
+    view = call(g,"behaviorStatus",actorId=actor,targetId=target)
+    check(view["tick"]==status["tick"],view)
+    return dict(status=status,levels={v["needId"]:v["level"] for v in view["levels"]},
+                decision=view.get("lastDecision"),stock=view["stock"],recall=call(g,"recall",actorId=actor))
+
+
+def overdue(scene,g,due):
+    check(due["tick"]==due["step"]["dueTick"]==6 and due["waiting"] and due["executor"]=="host",due)
+    maker = account(g,"maker","crate")
+    courier = account(g,"courier","locker")
+    check(maker["status"]==due and maker["levels"]=={"progress":0} and
+          maker["decision"]["state"]=="pending" and maker["decision"]["intent"]["intentId"]==due["step"]["token"],maker)
+    check(not courier["decision"] and not courier["status"].get("step") and
+          courier["levels"]=={"progress":100,"charge":75} and
+          [r["eventId"] for r in courier["recall"]]==["private-courier"],courier)
+    stock(g,3,1)
+    frozen = scene.send("inspect")
+    physical(frozen,locker=2)
+    check(frozen["phase"]=="paused" and frozen["tool"]<0 and not frozen["effect"],frozen)
+    samples = [dict(maker=maker,courier=courier,scene=frozen)]
+    for tick,charge,kinds in [(7,74,["act"]),(8,73,[]),(9,100,["completed","idle"])]:
+        batch = due["batch"]+tick-6
+        request = dict(until=tick,budget=32,batch=batch,sessionId=due["sessionId"],contextId="first")
+        page = call(g,"advanceAutonomy",**request)
+        events = page["events"]
+        check(page["caughtUp"] and page["waiting"]==1 and page["tick"]==tick and page["batch"]==batch and
+              [e["kind"] for e in events]==kinds and
+              all((e["actorId"],e["tick"],e["siteId"])==("courier",tick,"depot") for e in events),page)
+        held = account(g,"maker","crate")
+        peer = account(g,"courier","locker")
+        clock = dict(tick=tick,batch=batch)
+        check(held==maker | {"status":due | clock},held)
+        check(stock(g,3,1)=={"crate":held["stock"],"locker":peer["stock"]},peer)
+        status = peer["status"]
+        check(status["executor"]=="sim" and not status["waiting"] and not status.get("lastReceipt") and
+              loc(status)=="depot" and status["tick"]==tick and status["batch"]==batch and
+              status["turns"]>courier["status"]["turns"] and peer["levels"]=={"progress":100,"charge":charge},peer)
+        if tick==7:
+            step = events[0]["step"]
+            check(step["purpose"]=="act" and step["actionId"]=="recharge" and step["targetId"]=="locker"
+                  and step["dueTick"]==9 and step["token"]!=due["step"]["token"],step)
+        decision = peer["decision"]
+        check(decision["tick"]==7 and decision["intent"]["intentId"]==step["token"] and
+              decision["intent"]["units"]==1,decision)
+        if tick<9:
+            check(status["step"]==step and decision["state"]=="pending" and not decision.get("outcome")
+                  and peer["recall"]==courier["recall"],peer)
+        else:
+            check(events[0]["step"]==step and not status.get("step") and decision["state"]=="completed" and
+                  decision["outcome"]==dict(actorId="courier",intentId=step["token"],tick=9,success=True),peer)
+            check(peer["recall"][:-1]==courier["recall"],peer)
+            memory = peer["recall"][-1]
+            check(memory["eventId"]=="behavior/"+step["token"] and memory["tick"]==9 and
+                  memory["site"]=="locker" and memory["subject"]=="recharge" and memory["kind"]=="behavior"
+                  and "completed" in memory["text"] and memory not in held["recall"],memory)
+        # Present exactly the committed stock on both deliveries of the same page.
+        projections = []
+        for attempt in range(2):
+            if attempt:
+                check(call(g,"advanceAutonomy",**request)==page,"Page retry changed the receipt")
+            check(account(g,"maker","crate")==held and account(g,"courier","locker")==peer,"Retry changed accounts")
+            view = scene.send("locker",stock=peer["stock"])
+            check(view==frozen | {"frames":view["frames"],"locker":peer["stock"]["units"]},view)
+            physical(view,locker=2 if tick<9 else 1)
+            projections.append(view)
+        samples.append(dict(page=page,maker=held,courier=peer,projections=projections))
+    report["activePeer"] = samples
+    return held["status"]
+
+
+def verify_peer(g,host,scene_state):
+    expected = host["activePeer"]
+    peer = account(g,"courier","locker")
+    status = expected["status"] | {"sessionId":peer["status"]["sessionId"]}
+    check(peer==expected | {"status":status} and peer["stock"]["units"]==scene_state["locker"]==1,peer)
+    private = peer["recall"][-1]["eventId"]
+    check(all(r["eventId"]!=private for r in call(g,"recall",actorId="maker")),"Courier memory leaked")
+    return peer
 
 
 def unload(scene):
@@ -321,6 +423,8 @@ def validate_due(g,before):
     check(s["executor"]=="host" and s["waiting"] and loc(s)=="yard" and
           s["step"]==before["step"] and s["revision"]==before["revision"] and
           s["tick"]==before["tick"] and s["sessionId"]!=before["sessionId"],s)
+    if args.active_peer:
+        check(s==before | {"sessionId":s["sessionId"]},s)
     check(loc(current(g,"courier"))=="depot", "Peer has moved")
     stock(g,3,1)
     return s
@@ -382,7 +486,7 @@ def begin():
                   new_cb["revision"]==travel_cb["revision"] and current(g)==movement,new_cb)
             end = scene.send("arrive",callback=new_cb)
             check(end["phase"]=="at_yard" and end["samples"]>5 and current(g)==movement,end)
-            physical(end)
+            physical(end,locker=2)
             at_door,_ = advance(g,1)
             check(at_door["waiting"] and at_door["step"]==movement["step"],at_door)
             arrived = call(g,"respondExecution",**respond(at_door,True))
@@ -399,18 +503,18 @@ def begin():
             animation = scene.send("start")
             check(animation["phase"]=="working" and animation["samples"]>=8,animation)
             paused = scene.send("interrupt")
-            physical(paused)
+            physical(paused,locker=2)
             check(paused["phase"]=="paused" and paused["tool"]<0,paused)
             unchanged = transfer(g,"sim",unexecuted=True)
             check(unchanged["step"]==job["step"],unchanged)
             late = scene.send("callback",callback=initial_cb,accept=True)
             check(not late["accepted"] and late["blocked"]=="task" and not late["effect"],late)
             check(current(g)==unchanged and not (OUT/"first-effect.json").exists(),late)
-            physical(late)
+            physical(late,locker=2)
             stock(g,3,1)
             fresh,ignored = recycle(scene,g,paused,initial_cb,unchanged,1)
             check(maker_slot(fresh)==maker_slot(distant) and maker_slot(fresh)!=maker_slot(end),fresh)
-            physical(ignored)
+            physical(ignored,locker=2)
             live = transfer(g,"host")
             for target in range(live["tick"]+1, live["tick"]+10):
                 due,_ = advance(g,target)
@@ -420,6 +524,8 @@ def begin():
             expired = respond(job,True)
             rejection = rejected(g,expired)
             check(current(g)==due,"Old revision changed authority")
+            if args.active_peer:
+                due = overdue(scene,g,due)
             capture = scene.send("inspect")
             physical(capture)
             check(capture["phase"]=="paused" and not capture["effect"],capture)
@@ -430,8 +536,12 @@ def begin():
                   loc(peer)=="depot" and peer["executor"]=="sim",peer)
             report["peer"] = dict(before=peer_start, after=peer)
             check_progress(g,False)
-            pair = boundary("pivot",g,slot,dict(timeline="first",due=due,scene=capture,
-                            recall=recall(g),stock=stock(g,3,1),peer=current(g,"courier")))
+            host = dict(timeline="first",due=due,scene=capture,
+                        recall=recall(g),stock=stock(g,3,1),peer=current(g,"courier"))
+            if args.active_peer:
+                host["activePeer"] = report["activePeer"][-1]["courier"]
+                verify_peer(g,host,capture)
+            pair = boundary("pivot",g,slot,host)
             cb = decide(scene,g,pair,"first",True)
             stale = respond(due,True)
             check_progress(g,False)
@@ -455,6 +565,8 @@ def settle(path,success,old_cb,stale):
                     check(current(g)==due and stock(g,3,1)==host["stock"],"Invalid journal applied")
             state = mount(scene,g,host["scene"],timeline=path,token=due["step"]["token"],digest=pair["payloadSha256"])
             physical(state,success)
+            if args.active_peer:
+                verify_peer(g,host,state)
             ignored = scene.send("callback",callback=old_cb,accept=True)
             check(not ignored["accepted"] and ignored["blocked"] in ("instance","generation"),ignored)
             physical(ignored,success)
@@ -499,6 +611,8 @@ def settle(path,success,old_cb,stale):
             state = dict(timeline=path,scene=result,stock=completed,recall=journals,levels=levels,
                         travel={a:loc(current(g,a)) for a in PEOPLE},outcome=final,
                         payloadBefore=pair["payloadSha256"],journalSha=sha(OUT/(path+"-effect.json")))
+            if args.active_peer:
+                state["activePeer"] = verify_peer(g,host,result)
             boundary(path+"-settled",g,slot,state)
             report["branches"][path]=dict(state=state,oldSessionError=stale_error)
             unload(scene)
@@ -516,6 +630,8 @@ def verify(path,success):
             check(check_progress(g,success)==host["levels"], "Progress drift")
             check(after["effect"]==effect and recall(g)==host["recall"] and
                   stock(g,3-int(success))==host["stock"],"Restoration mismatch")
+            if args.active_peer:
+                verify_peer(g,host,after)
             for a in PEOPLE:
                 s = current(g,a)
                 check(loc(s)==host["travel"][a] and s["executor"]=="sim" and not s.get("step"),s)
@@ -556,7 +672,8 @@ def run():
     from autonomy import MANIFEST,site,add_actor
     CONFIG = OUT/"host.json"
     save_json(CONFIG,MANIFEST | {"world":"godot-site-26"})
-    report = dict(adapter="District 2",starter=starter_sha,godot=GODOT_SHA256,source={f:sha(HOME/f) for f in SOURCE},
+    report = dict(adapter="District 3" if args.active_peer else "District 2",
+                  starter=starter_sha,godot=GODOT_SHA256,source={f:sha(HOME/f) for f in SOURCE},
                   frames={},pairs={},branches={},scope="Godot SceneTree in headless mode, elapsed process-frame intervals only")
     cb,stale = begin()
     settle("first",True,cb,stale)
@@ -579,6 +696,7 @@ def run():
 if __name__=="__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--godot",type=Path,required=True)
+    parser.add_argument("--active-peer",action="store_true",help="Let the simulated courier recharge during the overdue build")
     parser.add_argument("--starter",type=Path,required=True)
     parser.add_argument("--sha256",default=EXPECTED,help="Expected SHA-256 of the frozen starter")
     parser.add_argument("--dotnet",default="dotnet")

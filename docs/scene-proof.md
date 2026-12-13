@@ -20,3 +20,16 @@ The driver creates a unique folder under temporary storage, copies its own scene
 4. Rewind the same pair using a separate timeline and refuse the job. Reopen both settled pairs. In `report.json` compare maker progress (100 versus 0), tiles in the crate (2 versus 3) and on the wall (1 versus 0). Both should have zero reservations. The courier stays at the depot with two stored tiles and a private opening note. The engine records the outcome. The host separately reports a witnessed event to the maker only.
 
 The driver measures elapsed process-frame intervals across five short headless sessions. These include waiting for local commands. No rendered frame rate, full game integration, power-loss durability or protected release qualification follows from this test.
+
+## A second actor while the first is waiting
+
+The default case keeps the courier idle. Append `--active-peer` to the same command for the [overlapping work check](https://github.com/KennyG1990/society-sim/issues/105). When the maker reaches the original due tick, the host withholds the reply. Advance the same simulation while the maker is still waiting. The courier has a decaying charge level, two cells at the depot and a two-tick action. The simulation decides when to use one cell.
+
+| Tick | Locker units | Reserved | Physical cells | Courier |
+| --- | ---: | ---: | ---: | --- |
+| 6 | 2 | 0 | 2 | At the threshold |
+| 7 | 2 | 1 | 2 | Starts recharging |
+| 8 | 2 | 1 | 2 | Still working |
+| 9 | 1 | 0 | 1 | Completes and remembers |
+
+Project the confirmed stock count into the scene. Subtracting reservations here would make a cell disappear before use. The pending maker step keeps its identity, original due tick, ownership, place, progress and reservation while the clock advances. Inspect the courier’s experience on both restored branches. Changing whether the maker places the tile must leave the already settled cell use intact.
