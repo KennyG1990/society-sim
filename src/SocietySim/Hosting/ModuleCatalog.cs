@@ -19,6 +19,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? ProcurementVersion { get; init; }
     public int? WorkshopVersion { get; init; }
     public int? BusinessVersion { get; init; }
+    public int? ProcessVersion { get; init; }
     public int? DirectionVersion { get; init; }
     public int? HelpVersion { get; init; }
     public int? ExternalHelpVersion { get; init; }
@@ -41,6 +42,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? SuccessionVersion { get; init; }
     public int? DeliberationVersion { get; init; }
     public int? ComparisonVersion { get; init; }
+    public int? ProjectVersion { get; init; }
     public int? CommerceVersion { get; init; }
     public int? SettlementVersion { get; init; }
     public int? SupplierVersion { get; init; }
@@ -57,8 +59,8 @@ public static class ModuleCatalog
         new("identity", ["actorIds"], ["actorIdentity"], ["bindActor", "resolveActor"]) { IdentityVersion = 1 },
         new("institutions", [], ["collectiveMandates"], ["govern", "institutionStatus"], ["identity","social","economy"]) { InstitutionVersion = 1, SuccessionVersion = 1, InstructionVersion = 1 },
         new("cooperation", [], ["mutualAid"], ["setCooperation","cooperationStatus"], ["institutions","behavior"]) { CooperationVersion = 1 },
-        new("deliberation", [], ["ambitions", "experiments"], ["setAmbition", "measure", "studyStatus"], ["identity", "behavior"]) { DeliberationVersion = 1, ComparisonVersion = 1 },
-        new("commerce", [], ["tradeLots", "tradeOrders"], ["trade", "tradeStatus", "previewSettlement", "planWorkshop", "planBusiness"]) { CommerceVersion = 1, SupplierVersion = 1, SettlementVersion = 1, ProcurementVersion = 1, WorkshopVersion = 1, BusinessVersion = 1 },
+        new("deliberation", [], ["ambitions", "experiments"], ["setAmbition", "suggestAction", "measure", "studyStatus"], ["identity", "behavior"]) { DeliberationVersion = 1, ComparisonVersion = 1, ProjectVersion = 1 },
+        new("commerce", [], ["tradeLots", "tradeOrders"], ["trade", "tradeStatus", "previewSettlement", "planWorkshop", "planBusiness", "planProcess"]) { CommerceVersion = 1, SupplierVersion = 1, SettlementVersion = 1, ProcurementVersion = 1, WorkshopVersion = 1, BusinessVersion = 1, ProcessVersion = 1 },
         new("social", [], ["socialBeliefs"], ["recordSocial", "socialStatus"], ["identity"]) { SocialVersion = 1 },
         new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
             ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget",

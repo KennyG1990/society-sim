@@ -14,6 +14,7 @@ public sealed record Trade(string EventId, string Kind, string ActorId, long Tic
     public MethodEvidence? Evidence { get; init; }
     public BusinessPolicy? Business { get; init; }
     public EmploymentTerm? Term { get; init; }
+    public Conversion? Conversion { get; init; }
 }
 public sealed record Lot(string Id, string Owner, string Holder, string Site, string Good, int Units, int Condition = 100);
 public sealed record Offer(string Id, string Seller, string LotId, long Price, int Units);
@@ -130,7 +131,9 @@ internal sealed partial class Commerce(string world)
         Check((t.Kind=="workshop" || t.Business==null) && (t.Kind=="applyWork" || t.Term==null));
         Check(t.Kind is "supplyPolicy" or "workshop" || t.UnitCost==null);
         Check(t.Kind is "workshop" or "makeBatch" or "restock" || t.Study==null);
-        Check(t.Kind=="makeBatch" || t.Proof==null && (t.Kind=="restock" || t.BidId==null && t.Evidence==null));
+        Check(t.Conversion==null || t.Kind=="produce");
+        Check(t.Kind=="makeBatch" || (t.Proof==null || t.Conversion!=null) &&
+            (t.Kind=="restock" || t.BidId==null && t.Evidence==null));
         Check(t.Kind=="settleDebts" || t.Settlement==null);
         Check(t.Kind=="freightBid" || t.Destination==null && t.Transit==null);
         Check(t.Kind=="source" || dispatch==null);
@@ -229,7 +232,9 @@ internal sealed partial class Commerce(string world)
                 var input = Free(source, a);
                 var tool = t.Tool == null ? null : Free(t.Tool, a);
                 if (tool!=null) Check(batchTools.GetValueOrDefault(tool.Id,-1)<t.Tick);
-                Check(n > 0 && n <= input.Units && t.Good != null && t.Waste < n &&
+                var extra=t.Conversion==null ? null : ValidateConversion(t,input,tool);
+                long madeUnits=(long)n+(extra==null?0:1)-t.Waste;
+                Check(n > 0 && n <= input.Units && t.Good != null && madeUnits is >0 and <=int.MaxValue &&
                     (tool == null || tool.Id != source && tool.Site == input.Site));
                 if (t.Wage > 0) Pay(a, b, t.Wage);
                 if (tool != null)
@@ -238,7 +243,14 @@ internal sealed partial class Commerce(string world)
                     usedTools[tool.Id]=t.Tick;
                 }
                 Remove(input,n);
-                lots.Add(id,new(id, a, a, input.Site, t.Good!, n-t.Waste)); break;
+                if (extra!=null) Remove(extra,1);
+                if (t.Conversion!=null)
+                {
+                    batchTools[tool!.Id]=t.Tick;
+                    batchTicks[a]=t.Tick;
+                    freightTicks[a]=t.Tick;
+                }
+                lots.Add(id,new(id, a, a, input.Site, t.Good!, (int)madeUnits)); break;
             case "supplyPolicy":
                 var holding=Free(source,a);
                 Check(n>0 && n<=holding.Units && t.UnitCost>=0 && t.Price>t.UnitCost && policies.Count<64 &&

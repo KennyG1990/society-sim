@@ -224,9 +224,8 @@ public sealed partial class EngineSession : IDisposable
         if (input.Kind is "serve" or "instruct" && !council.Repeated(input))
         {
             CheckPositionProvider(input.Other,input.Reference);
-            if (input.Kind=="serve" && (commerce?.BatchAt(input.Other!,input.Tick)==true ||
-                image.Commerce?.Events.Any(e=>e.Input.Kind=="makeBatch" && e.Input.Other==input.Other &&
-                    e.Input.Tick>=input.Tick)==true))
+            if (ProductionShift(input.Other!,input.Tick) ||
+                input.Kind=="instruct" && ProductionShift(input.Reference!,input.Tick))
                 throw new ArgumentException("A production shift already occupied this time.");
             if (input.Kind=="instruct") CheckAttendance(input);
             behavior?.CheckLabor(input.Other!);
@@ -245,6 +244,12 @@ public sealed partial class EngineSession : IDisposable
     }
     public InstitutionView ReadInstitution(CivicQuery query) => Enabled(institution,"institutions").View(query,social!,economy!);
 
+    public bool SuggestAction(ActionAdvice input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        if (Departed(input.ActorId)) throw new ArgumentException("Actor has departed.");
+        return Enabled(deliberation,"deliberation").Suggest(input,Decisions);
+    }
     public bool SetAmbition(Ambition goal)
     {
         ArgumentNullException.ThrowIfNull(goal);
@@ -290,6 +295,7 @@ public sealed partial class EngineSession : IDisposable
             throw new ArgumentException("Use the shared behavior tick.");
         CheckProcurement(request,book);
         AuthorizeWork(request);
+        if (request.Conversion!=null) CheckConversion(request);
         if (request.Kind is "pickup" or "move" or "handover" or "deliver" or "return")
         {
             if (request.Kind == "handover") ModuleCatalog.CheckId(request.Other, "other");

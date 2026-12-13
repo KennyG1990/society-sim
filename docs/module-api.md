@@ -11,7 +11,8 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 | social | [Reports and relationships](social.md) | recordSocial, socialStatus |
 | commerce | [Ownership and settlement](commerce.md) | trade, tradeStatus, [previewSettlement](commerce.md#settling-overdue-debts), [planWorkshop](workshops.md), [planBusiness](business.md) |
 | commerce | [Automatic sourcing and freight hiring](procurement.md) | trade with procure, freightBid, source, supplierFailed, carrierFailed, withdrawBid or stopProcurement |
-| deliberation | [Longer plans and measurements](deliberation.md) | setAmbition, measure, studyStatus |
+| deliberation | [Longer plans and measurements](deliberation.md) | setAmbition, suggestAction, measure, studyStatus |
+| commerce | [Combinations of owned materials](processes.md) | planProcess, trade, tradeStatus |
 | institutions | [Collective decisions](institutions.md) | govern, institutionStatus |
 | cooperation | [Autonomous mutual aid](cooperation.md) | setCooperation, cooperationStatus |
 | behavior | [Competing commitments and directions](commitments.md) | setCommitment, reportDirection, autonomyStatus |

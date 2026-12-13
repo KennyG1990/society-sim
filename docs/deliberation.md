@@ -1,5 +1,29 @@
 # Longer plans and falsifiable measurements
 
+## Compete for time
+
+Check `projectVersion: 1` on deliberation. Keep the default one-ambition protocol below for reactive behavior. Including `rivals`, even an empty array, opts into proactive search with a saved cursor. Example `setAmbition` after enrolling x and defining both levels for x
+
+```json
+{"actorId":"x","needId":"progress","revision":1,"deadline":40,"importance":3,"budget":12,"depth":4,
+ "rivals":[{"needId":"repair","deadline":10,"importance":5,"confidence":80,"opportunityCost":20}],
+ "adviceLimit":2}
+```
+
+The primary and up to seven distinct rivals share one search budget. Each can finish on its deadline. A score uses the reduction in weighted squared deficit times importance and confidence (1–100 percent, primary 100), minus opportunity cost (0–10¹² utility points, primary zero). Count the largest positive objective benefit once. Subtract impairment to other levels, operation and travel costs. Compare expected benefit per elapsed tick. A recovery action can preempt a long first step. The existing work and duty checks still arbitrate. The decision authorizes no physical outcome.
+
+Inspect `actor.search` in `autonomyStatus`. A budget stop with cursor and frontier retains the next branch. Each turn rechecks up to depth minus one prefix edges in addition to the reported new expansions. Changed place, options, advice or revision invalidate the cursor. No unexecuted gain survives. Check objective, reason (including budget, noPlan, ordinary, urgent, deadline, satisfied and scored), depth, value, expansions and rechecked. NoPlan only covers the perceived bounded options. A new revision replaces the whole set without cancelling a pending step.
+
+## Optional asynchronous hint
+
+Leave adviceLimit absent for no external advice. The host can reserve its own spend before asking a provider and submit at most one result per actor and revision. Example `suggestAction` once a defined action called join exists
+
+```json
+{"actorId":"x","revision":1,"adviceId":"r7","actionId":"join","until":8,"cost":1}
+```
+
+Use integer cost units agreed by the adapter. Limit 0–1,000,000. Zero permits free results only. The host controls timeouts and actual charges. The engine makes no calls. It validates the result and prioritizes eligible options for that action before the 16-option cutoff. It cannot waive stock, time or capability checks. Superseding the action version or reaching until removes priority. Retrying the identical receipt during the same revision is inert even after expiry. A different result needs a new ambition revision. Never combine adviceLimit with a fixed suggestion. Offline controls and a deterministic stub are in `tests/check_projects.py`.
+
 ## Comparing rival explanations
 
 When the catalog advertises `comparisonVersion` 1, add `"mode":"compare"` to the first `measure` in a new study. The original linear protocol is still the default. The host supplies actual measurements. Each time, query `studyStatus` and measure the returned `nextInput`. Start at any allowed integer. The first observer takes four readings and all further samples until awaitingReplication. A different observer must perform that trial.
@@ -10,7 +34,7 @@ For a single remaining candidate, inspect parameters and prediction. Let n equal
 
 The comparison series keeps its initial direction after a contradiction. Skipped inputs stay behind the last probe so a new prediction trial cannot reuse an earlier reading.
 
-## Planning and the default measurement protocol
+## Original reactive planning and default measurement protocol
 
 Enable identity, behavior and deliberation. Add needs, resources, actions and an enrolled actor as in [autonomy](autonomy.md). `setAmbition` accepts actorId, an existing needId, revision starting at 1 and an absolute deadline. Importance is 1–10. Depth is 3–6 and budget is 1–512 expansion attempts per decision. An optional suggestion must be a defined action ID. No provider is contacted.
 

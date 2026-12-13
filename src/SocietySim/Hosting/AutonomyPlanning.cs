@@ -180,7 +180,14 @@ internal sealed partial class Behavior
         bool wants = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold)
             || watch!=null && Measured(watch)<watch.Below;
         Plan? plan = wants ? Search(mind, actor, Options(mind, identity, known, routes), known) : null;
-        if (wants && Planner != null) plan=Extend(ref mind,actor,identity,known,routes,plan);
+        if (Planner!=null)
+        {
+            var project=Planner.Goal(id);
+            bool active=Outstanding(actor,project);
+            if (wants || active || project?.Rivals!=null)
+                plan=Extend(ref mind,actor,identity,known,routes,plan);
+            wants|=active;
+        }
         if (mind.Goals!=null)
         {
             var options=Options(mind,identity,known,routes,true);
@@ -237,10 +244,11 @@ internal sealed partial class Behavior
         if (!assigned && carryingRoute==null && Coordinator != null && Coordinator.TryOrganize(mind, plan == null))
             return mind with { Due = tick + 1, Priority = Urgency(mind.Profile, tick + 1) };
         Route? route = carryingRoute??plan?.First.Route;
-        if (route == null && wants)
+        bool thinking=Planner?.Goal(id)?.Rivals!=null && mind.Search?.Cursor!=null;
+        if (route == null && wants && !thinking)
             route = routes.FirstOrDefault(r => !known.ContainsKey(r.Place) && society?.Avoid(id, r.Place, tick) != true)
                 ?? routes.FirstOrDefault(r => !known.ContainsKey(r.Place));
-        if (route == null && mind.Place != mind.Profile.Home)
+        if (route == null && mind.Place != mind.Profile.Home && !thinking)
             route = routes.FirstOrDefault(r => r.Place == mind.Profile.Home);
         if (route is { Distance: > 0 } && tick <= MaxTick-Travel(known[mind.Place],route.First))
         {

@@ -23,11 +23,12 @@ public sealed partial class EngineSession
     private static void ValidateProduction(Image saved)
     {
         if (saved.Commerce==null) return;
-        var batches=saved.Commerce.Events.Where(e=>e.Input.Kind=="makeBatch").Select(e=>e.Input).ToArray();
-        var shifts=batches.Select(t=>(t.Other,t.Tick)).ToHashSet();
+        var shifts=saved.Commerce.Events.Select(e=>e.Input).Where(t=>t.Kind=="makeBatch" || t.Conversion!=null)
+            .Select(t=>(Worker:Commerce.Worker(t)!,t.Tick)).ToHashSet();
         var roster=ScheduledActors(saved.Workday?.Setup).ToHashSet(StringComparer.Ordinal);
-        if (batches.Any(t=>roster.Contains(t.Other!)) || saved.Institution?.Entries.Any(r=>
-            r.Act.Kind=="serve" && shifts.Contains((r.Act.Other,r.Act.Tick)))==true)
+        if (shifts.Any(t=>roster.Contains(t.Worker)) || saved.Institution?.Entries.Any(r=>
+            (r.Act.Kind is "serve" or "instruct" && shifts.Contains((r.Act.Other!,r.Act.Tick))) ||
+            r.Act.Kind=="instruct" && shifts.Contains((r.Act.Reference!,r.Act.Tick)))==true)
             throw new InvalidDataException("Production and service overlap.");
         var usingStudy=saved.Commerce.Events.Select(e=>e.Input)
             .Where(t=>t.Kind is "makeBatch" or "restock" && t.Study!=null).ToArray();

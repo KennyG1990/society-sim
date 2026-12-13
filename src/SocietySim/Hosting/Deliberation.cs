@@ -1,8 +1,19 @@
 namespace SocietySim.Hosting;
 
 public sealed record Ambition(string ActorId, string NeedId, long Revision, long Deadline,
-    int Importance = 2, int Depth = 4, int Budget = 128, string? Suggestion = null);
-public sealed record SearchResultView(int Expansions, int Depth, string Reason, long Value);
+    int Importance = 2, int Depth = 4, int Budget = 128, string? Suggestion = null)
+{
+    public Objective[]? Rivals { get; init; }
+    public int? AdviceLimit { get; init; }
+}
+public sealed record SearchResultView(int Expansions, int Depth, string Reason, long Value)
+{
+    public int? Cursor { get; init; }
+    public string? Frontier { get; init; }
+    public string? Objective { get; init; }
+    public string? AdviceId { get; init; }
+    public int? Rechecked { get; init; }
+}
 public sealed record Reading(string EventId, string Study, string ActorId, int Input, int Output)
 {
     public string? Mode { get; init; }
@@ -16,9 +27,12 @@ public sealed record Finding(string Status, int Measurements, int Contradictions
     public int? Origin { get; init; }
     public int? Direction { get; init; }
 }
-internal sealed record DeliberationImage(Ambition[] Goals, Reading[] Readings);
+internal sealed record DeliberationImage(Ambition[] Goals, Reading[] Readings)
+{
+    public ProposalReceipt[]? Advice { get; init; }
+}
 
-internal sealed class Deliberation
+internal sealed partial class Deliberation
 {
     private readonly Dictionary<string, Ambition> goals = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Reading> log = new(StringComparer.Ordinal);
@@ -51,12 +65,16 @@ internal sealed class Deliberation
     {
         ArgumentNullException.ThrowIfNull(goal);
         var last = Goal(goal.ActorId);
-        if (last == goal) return false;
+        if (last!=null && last with { Rivals=goal.Rivals } == goal &&
+            (last.Rivals==null ? goal.Rivals==null : goal.Rivals!=null && last.Rivals.SequenceEqual(goal.Rivals))) return false;
         if (goal.Revision < 1 || !restore && goal.Revision-1 != (last?.Revision ?? 0) ||
             goal.Deadline < (restore ? 0 : behavior.Now) || goal.Deadline > 1_000_000_000_000 ||
             goal.Importance is < 1 or > 10 || goal.Depth is < 3 or > 6 || goal.Budget is < 1 or > 512 ||
             !behavior.ValidGoal(goal)) throw new ArgumentException("Invalid ambition, revision or unsupported suggestion.");
-        goals[goal.ActorId] = goal;
+        behavior.CheckProject(goal,restore);
+        goals[goal.ActorId] = goal with { Rivals=goal.Rivals?.ToArray() };
+        advice.Remove(goal.ActorId);
+        if (!restore && goal.Rivals!=null) behavior.WakeProject(goal.ActorId);
         return true;
     }
 
@@ -146,12 +164,17 @@ internal sealed class Deliberation
         if (query.Input is < -1000000 or > 1000000) throw new ArgumentException("Prediction outside bounds.");
         return studies[query.Study].View(query.Input);
     }
-    public DeliberationImage Capture() => new(goals.Values.OrderBy(g=>g.ActorId,StringComparer.Ordinal).ToArray(),log.Values.ToArray());
+    public DeliberationImage Capture() => new(goals.Values.OrderBy(g=>g.ActorId,StringComparer.Ordinal).ToArray(),log.Values.ToArray())
+    {
+        Advice=advice.Count==0 ? null : advice.Values.OrderBy(r=>r.Input.ActorId,StringComparer.Ordinal).ToArray()
+    };
     public static Deliberation Restore(DeliberationImage image, Behavior behavior, ActorIdentities ids)
     {
         var state = new Deliberation();
         foreach (var goal in image.Goals)
             if (state.goals.ContainsKey(goal.ActorId) || !state.Set(goal,behavior,true)) throw new InvalidDataException("Duplicate goal.");
+        foreach (var r in image.Advice??[])
+            if (!state.Suggest(r.Input,behavior,r)) throw new InvalidDataException("Duplicate suggestion.");
         foreach (var sample in image.Readings)
             if (!state.Measure(sample,ids,true)) throw new InvalidDataException("Duplicate reading.");
         return state;
@@ -170,12 +193,41 @@ internal sealed partial class Behavior
     {
         var goal = Planner?.Goal(identity.ActorId);
         if (goal == null) return fallback;
-        if (tick >= goal.Deadline)
+        long horizon=Deliberation.Horizon(goal);
+        bool projects=goal.Rivals!=null;
+        if (projects && !Outstanding(actor,goal))
+        {
+            bool Missed(string id,long deadline)=>deadline<=tick &&
+                Level(actor.Levels.First(l=>l.NeedId==id),tick)<needs[id].Capacity;
+            bool missed=Missed(goal.NeedId,goal.Deadline) || goal.Rivals!.Any(r=>Missed(r.NeedId,r.Deadline));
+            mind=mind with { Search=new(0,0,missed?"deadline":"satisfied",fallback?.Value??0) };
+            return fallback;
+        }
+        if (tick >= horizon)
         {
             mind = mind with { Search = new(0,0,"deadline",0) };
             return fallback;
         }
-        var options=Options(mind,identity,known,routes).Take(16).OrderByDescending(o=>o.Rule.ActionId==goal.Suggestion).ToArray();
+        if (projects && Recovery(actor,fallback))
+        {
+            mind=mind with { Search=new(0,0,"urgent",fallback!.Value) };
+            return fallback;
+        }
+        var hint=Planner!.Advice(identity.ActorId,tick,this);
+        var available=Options(mind,identity,known,routes);
+        var options=hint==null ? available.Take(16).OrderByDescending(o=>o.Rule.ActionId==goal.Suggestion).ToArray()
+            : available.OrderByDescending(o=>o.Rule.ActionId==hint.ActionId).Take(16).ToArray();
+        // Number each node in preorder. Skip entire tried subtrees without materializing them.
+        // Only a prefix of at most depth-1 edges needs to be revalidated on a later turn.
+        var spans=new int[goal.Depth];
+        spans[^1]=1;
+        for (int d=goal.Depth-2;d>=0;d--) spans[d]=1+options.Length*spans[d+1];
+        string? frontier=projects ? Hash(new { goal.Revision,mind.Place,hint,
+            options=options.Select(o=>new { o.Target.TargetId,o.Rule.ActionId,o.Rule.Version,o.Target.Available,o.Route.Distance }) }) : null;
+        int nodes=spans[0]*options.Length;
+        int resume=projects && mind.Search?.Frontier==frontier && mind.Search?.Cursor is int pos && pos>0 && pos<nodes ? pos : 0;
+        int cursor=0,rechecked=0;
+        string? selected=null;
         var used=new Dictionary<string,int>(StringComparer.Ordinal);
         var distances=new Dictionary<string,Dictionary<string,int>>(StringComparer.Ordinal);
         var history=mind;
@@ -192,15 +244,21 @@ internal sealed partial class Behavior
             if (!distances.TryGetValue(place,out var paths))
                 distances[place]=paths=(Journey(identity.ActorId)==null ? Routes(place,known,identity.ActorId) :
                     WeightedRoutes(place,known,null)).ToDictionary(x=>x.Place,x=>x.Distance);
-            foreach (var o in options)
+            int start=cursor;
+            for (int index=0;index<options.Length;index++)
             {
-                if (expanded>=goal.Budget) break;
-                expanded++;
+                int atNode=start+index*spans[depth];
+                if (atNode+spans[depth]<=resume) { cursor=atNode+spans[depth]; continue; }
+                if (expanded>=goal.Budget) { cursor=atNode; return; }
+                var o=options[index];
+                if (atNode<resume) rechecked++;
+                else expanded++;
+                cursor=atNode+spans[depth];
                 if (!paths.TryGetValue(o.Route.Place,out int distance)) continue;
                 long end=at+distance+o.Rule.Duration;
                 string id=o.Target.TargetId;
                 int prior=used.GetValueOrDefault(id);
-                if (end>goal.Deadline || prior+o.Rule.Units>o.Target.Available) continue;
+                if (end>horizon || prior+o.Rule.Units>o.Target.Available) continue;
                 var next=(LevelState[])levels.Clone();
                 bool valid=true, improves=false;
                 foreach (var effect in o.Rule.Effects)
@@ -215,12 +273,22 @@ internal sealed partial class Behavior
                 if (!valid || !improves) continue;
                 long expense=cost+distance+o.Rule.Cost;
                 long score=-expense;
+                long highest=0;
+                string? winner=null;
                 for (int i=0;i<next.Length;i++)
                 {
                     var rule=needs[next[i].NeedId];
                     long before=rule.Capacity-Level(actor.Levels[i],end), after=rule.Capacity-Level(next[i],end);
-                    score+=rule.Weight*(before*before-after*after)*(rule.NeedId==goal.NeedId?goal.Importance:1);
+                    long gain=rule.Weight*(before*before-after*after);
+                    if (!projects) { score+=gain*(rule.NeedId==goal.NeedId?goal.Importance:1); continue; }
+                    if (gain<=0) { score+=gain; continue; }
+                    var rival=goal.Rivals!.FirstOrDefault(r=>r.NeedId==rule.NeedId);
+                    if (rival==null && rule.NeedId!=goal.NeedId || end>(rival?.Deadline??goal.Deadline)) continue;
+                    long benefit=gain*(rival?.Importance??goal.Importance)*(rival?.Confidence??100)/100
+                        -(rival?.OpportunityCost??0);
+                    if (benefit>highest) { highest=benefit; winner=rule.NeedId; }
                 }
+                score+=highest;
                 var head=first ?? o;
                 if (first==null && o.Route.Distance!=distance)
                     head=o with { Route=WeightedRoutes(place,known,null).First(r=>r.Place==o.Route.Place) };
@@ -234,16 +302,43 @@ internal sealed partial class Behavior
                     bestGain=value;
                     bestTime=duration;
                     best=new(head,value,second);
+                    selected=winner;
                     length=depth+1;
                 }
                 used[id]=prior+o.Rule.Units;
+                cursor=atNode+1;
                 Explore(next,end,o.Route.Place,depth+1,expense,head,second);
                 used[id]=prior;
+                if (expanded>=goal.Budget) return;
             }
         }
         Explore(actor.Levels,tick,mind.Place,0,0,null,null);
+        if (projects && best!=null)
+        {
+            var first=best.First;
+            long end=tick+first.Route.Distance+first.Rule.Duration;
+            var threatened=actor.Levels.Where(l=>needs[l.NeedId].Decay>0 && Level(l,end)==0 &&
+                !first.Rule.Effects.Any(e=>e.NeedId==l.NeedId && e.Delta>0)).Select(l=>l.NeedId).ToHashSet();
+            if (threatened.Count>0)
+            {
+                var urgent=Search(mind,actor,available.Where(o=>o.Route.Distance+o.Rule.Duration<=end-tick &&
+                    o.Rule.Effects.Any(e=>e.Delta>0 && threatened.Contains(e.NeedId))),known);
+                if (urgent!=null)
+                {
+                    mind=mind with { Search=new(expanded,0,"urgent",urgent.Value) { Rechecked=rechecked } };
+                    return urgent;
+                }
+            }
+        }
         best ??= fallback;
-        mind=mind with { Search=new(expanded,length,expanded>=goal.Budget?"budget":best==null?"noPlan":"scored",best?.Value??0) };
+        bool pending=projects && cursor<nodes && selected==null;
+        string reason=pending || !projects && expanded>=goal.Budget ? "budget" :
+            best==null?"noPlan":projects && selected==null?"ordinary":"scored";
+        mind=mind with { Search=new(expanded,length,reason,best?.Value??0)
+        {
+            Cursor=pending?cursor:null,Frontier=pending?frontier:null,
+            Rechecked=projects?rechecked:null,Objective=selected,AdviceId=hint?.AdviceId
+        } };
         return best;
     }
 }

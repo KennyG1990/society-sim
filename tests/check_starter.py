@@ -45,14 +45,14 @@ def check(dotnet, archive):
         base = {"identity", "memory", "economy", "law", "police", "fire", "witnessReports", "retrieval", "workday", "behavior"}
         added = {
             "social": ("socialVersion", {"recordSocial", "socialStatus"}, {"identity"}),
-            "commerce": ("commerceVersion", {"trade", "tradeStatus", "previewSettlement", "planWorkshop", "planBusiness"}, set()),
-            "deliberation": ("deliberationVersion", {"setAmbition", "measure", "studyStatus"}, {"identity", "behavior"}),
+            "commerce": ("commerceVersion", {"trade", "tradeStatus", "previewSettlement", "planWorkshop", "planBusiness", "planProcess"}, set()),
+            "deliberation": ("deliberationVersion", {"setAmbition", "suggestAction", "measure", "studyStatus"}, {"identity", "behavior"}),
             "institutions": ("institutionVersion", {"govern", "institutionStatus"}, {"identity", "social", "economy"}),
             "cooperation": ("cooperationVersion", {"setCooperation", "cooperationStatus"}, {"institutions", "behavior"}),
         }
         by_id = {m["id"]: m for m in catalog["modules"]}
         for name, capability in [("commerce","supplierVersion"),("commerce","settlementVersion"),("commerce","procurementVersion"),("commerce","workshopVersion"),("commerce","businessVersion"),
-                                 ("deliberation","comparisonVersion"),("institutions","successionVersion")]:
+                                 ("commerce","processVersion"),("deliberation","comparisonVersion"),("deliberation","projectVersion"),("institutions","successionVersion")]:
             if by_id[name].get(capability)!=1:
                 raise ValueError(f"Missing {capability} on {name}")
         if set(by_id) != base | set(added) or len(by_id) != len(catalog["modules"]):
