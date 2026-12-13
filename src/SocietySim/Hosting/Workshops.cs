@@ -4,9 +4,15 @@ using System.Text.Json;
 namespace SocietySim.Hosting;
 
 public sealed record WorkshopQuery(string EventId,long Tick,string Site,string Good);
-public sealed record WorkshopDecision(string State,Trade? Batch=null);
-public sealed record WorkshopStatus(Trade Permit,int Produced,decimal Expenses,decimal Revenue,bool Closed);
-public sealed record MethodEvidence(string Digest,string? Lesson=null);
+public sealed record WorkshopDecision(string State,Trade? Batch=null,MaterialUse[]? Inputs=null);
+public sealed record WorkshopStatus(Trade Permit,int Produced,decimal Expenses,decimal Revenue,bool Closed)
+{
+    public BusinessStatus? Business { get; init; }
+}
+public sealed record MethodEvidence(string Digest,string? Lesson=null)
+{
+    public long? Until { get; init; }
+}
 
 public sealed partial class EngineSession
 {
@@ -18,29 +24,38 @@ public sealed partial class EngineSession
     {
         if (saved.Commerce==null) return;
         var batches=saved.Commerce.Events.Where(e=>e.Input.Kind=="makeBatch").Select(e=>e.Input).ToArray();
-        if (batches.Length==0) return;
         var shifts=batches.Select(t=>(t.Other,t.Tick)).ToHashSet();
         var roster=ScheduledActors(saved.Workday?.Setup).ToHashSet(StringComparer.Ordinal);
         if (batches.Any(t=>roster.Contains(t.Other!)) || saved.Institution?.Entries.Any(r=>
             r.Act.Kind=="serve" && shifts.Contains((r.Act.Other,r.Act.Tick)))==true)
             throw new InvalidDataException("Production and service overlap.");
-        var usingStudy=batches.Where(t=>t.Study!=null).ToArray();
+        var usingStudy=saved.Commerce.Events.Select(e=>e.Input)
+            .Where(t=>t.Kind is "makeBatch" or "restock" && t.Study!=null).ToArray();
         if (usingStudy.Length==0) return;
-        var lessons=(saved.Social?.Events??[]).Where(e=>e.Kind=="instruction").ToLookup(e=>e.EventId);
-        var needed=usingStudy.Select(t=>t.Study!).ToHashSet(StringComparer.Ordinal);
-        var ends=new Dictionary<string,string>(StringComparer.Ordinal);
-        var known=new HashSet<(string,string)>();
-        foreach (var r in saved.Deliberation?.Readings??[])
-            if (needed.Contains(r.Study))
-            {
-                string digest=Deliberation.Chain(ends.GetValueOrDefault(r.Study),r);
-                ends[r.Study]=digest;
-                known.Add((r.Study,digest));
-            }
+        var evidence=(saved.Social?.Events??[]).Where(e=>e.Kind is "instruction" or "see")
+            .ToDictionary(e=>e.EventId,StringComparer.Ordinal);
+        var applicants=saved.Commerce.Events.Where(e=>e.Input.Kind=="applyWork")
+            .ToDictionary(e=>e.Input.EventId,e=>e.Input.ActorId,StringComparer.Ordinal);
+        var needed=usingStudy.Where(t=>t.Evidence!=null).Select(t=>(t.Study!,t.Evidence!.Digest)).ToHashSet();
+        var known=Deliberation.HistoricalFindings(saved.Deliberation?.Readings??[],needed);
         foreach (var t in usingStudy)
-            if (t.Evidence is not {} proof || !known.Contains((t.Study!,proof.Digest)) ||
-                proof.Lesson is string receipt && !lessons[receipt].Any(e=>e.Other==t.Other && e.Tick<t.Tick))
+        {
+            string? worker=t.Kind=="makeBatch"?t.Other:applicants.GetValueOrDefault(t.BidId??"");
+            int n=t.Kind=="makeBatch"?t.Units:1;
+            if (worker==null || n<=0 || t.Waste%n!=0 || t.Evidence is not {} proof ||
+                !known.TryGetValue((t.Study!,proof.Digest),out var result) ||
+                result.Status!="replicated" || result.Prediction!=t.Waste/n)
+                throw new InvalidDataException("Unsupported production method.");
+            bool Expert(string who)=>who==result.Author || who==result.Replicator;
+            if (proof.Lesson==null ? !Expert(worker) || proof.Until!=null :
+                !evidence.TryGetValue(proof.Lesson,out var lesson) || lesson.Kind!="instruction" ||
+                lesson.Other!=worker || lesson.Tick>=t.Tick ||
+                !evidence.TryGetValue(lesson.Reference??"",out var origin) || origin.Kind!="see" ||
+                origin.Subject!=t.Study || origin.Predicate!="method" || origin.Value!="waste" ||
+                origin.Until<=t.Tick || proof.Until!=(t.Kind=="restock" && origin.Until<long.MaxValue ? origin.Until:null) ||
+                !Expert(origin.ActorId))
                 throw new InvalidDataException("Missing historical measurement or lesson.");
+        }
     }
 
     public WorkshopDecision PlanWorkshop(WorkshopQuery q)
@@ -61,7 +76,7 @@ public sealed partial class EngineSession
             (permit,worker)=>MeasuredWaste(permit,worker,q.Tick));
     }
 
-    private (int Waste,MethodEvidence? Evidence) MeasuredWaste(Trade permit,string worker,long tick)
+    private (int Waste,MethodEvidence? Evidence) MeasuredWaste(Trade permit,string worker,long tick,bool forecast=false)
     {
         var baseline=(permit.Waste,(MethodEvidence?)null);
         if (permit.Study==null || deliberation==null) return baseline;
@@ -70,17 +85,21 @@ public sealed partial class EngineSession
         catch (KeyNotFoundException) { return baseline; }
         if (result?.Status!="replicated" || result.Prediction is not long loss ||
             loss<0 || loss>=permit.Waste) return baseline;
-        string? lesson=null;
+        SocialReport? lesson=null;
         if (result.Author!=worker && result.Replicator!=worker)
         {
             lesson=social?.TaughtMethod(worker,permit.Study,result,tick);
             if (lesson==null) return baseline;
         }
-        return ((int)loss,new(deliberation.Digest(permit.Study),lesson));
+        return ((int)loss,new(deliberation.Digest(permit.Study),lesson?.Receipt)
+            { Until=forecast && lesson?.Until<long.MaxValue ? lesson.Until : null });
     }
 
     private void AuthorizeWork(Trade t)
     {
+        var permit=t.Kind=="restock"?t.Reference:t.Kind=="source"?commerce!.Supplying(t.Reference):null;
+        if (permit!=null && PlanBusiness(new(t.EventId,permit,t.Tick)).Next!=t)
+            throw new ArgumentException("Refresh the supply decision.");
         if (t.Kind is not ("workshop" or "applyWork" or "shutWorkshop" or "withdrawWork" or "makeBatch")) return;
         CheckParkedClock(t.Tick);
         if (t.Kind=="makeBatch")
@@ -100,6 +119,8 @@ internal sealed partial class Commerce
     private sealed class Shop(Trade permit)
     {
         public readonly Trade Permit=permit;
+        public Business? Company;
+        public string Tool=>Company?.Tool??Permit.Tool!;
         public int Produced;
         public decimal Expenses, Revenue;
         public bool Closed;
@@ -125,16 +146,14 @@ internal sealed partial class Commerce
         if (t.Kind=="withdrawWork")
         {
             Check(Simple(t) && applications[t.Reference!].ActorId==who);
-            applications.Remove(t.Reference!);
+            RemoveApplication(t.Reference!);
             return;
         }
         if (t.Kind=="shutWorkshop")
         {
             var shop=shops[t.Reference!];
             Check(Simple(t) && shop.Permit.ActorId==who && !shop.Closed);
-            shop.Closed=true;
-            foreach (var o in offers.Values.Where(o=>production.GetValueOrDefault(o.LotId)==shop &&
-                o.Id==o.LotId).ToArray()) offers.Remove(o.Id);
+            CloseShop(shop,"withdrawn");
             return;
         }
         Check(t.Site!=null && t.Good!=null && t.Units is >=1 and <=10000 &&
@@ -143,6 +162,7 @@ internal sealed partial class Commerce
         {
             Check(applications.Count<256 && t.Reference==null && t.Price==0 && t.Waste==0 &&
                 t.Tool==null && !applications.Values.Any(x=>x.ActorId==who && x.Site==t.Site && x.Good==t.Good));
+            Enlist(t);
             applications.Add(t.EventId,t);
             return;
         }
@@ -150,10 +170,15 @@ internal sealed partial class Commerce
             t.UnitCost is >=0 and <=1000000000 && t.Waste<=1000 &&
             shops.Values.Count(s=>!s.Closed)<64 && !shops.Values.Any(s=>!s.Closed &&
                 (s.Permit.Reference==t.Reference || s.Permit.Tool==t.Tool)));
+        if (t.Business!=null) Check(!Assigned(t.Reference!) && !Assigned(t.Tool!));
+        else Check(!shops.Values.Any(s=>!s.Closed && s.Company is {} b &&
+            (b.Tool==t.Reference || b.Tool==t.Tool || b.Costs.ContainsKey(t.Reference!) || b.Costs.ContainsKey(t.Tool!))));
         if (t.Study!=null) ModuleCatalog.CheckId(t.Study,"study");
         var input=Free(t.Reference!,who);
         Check(input.Site==t.Site && input.Good!=t.Good && Free(t.Tool!,who).Site==t.Site);
-        shops.Add(t.EventId,new(t));
+        var created=new Shop(t);
+        StartCompany(created,input,lots[t.Tool!]);
+        shops.Add(t.EventId,created);
     }
 
     private bool Ready(string id,Trade p)=>lots.TryGetValue(id,out var l) && l.Site==p.Site &&
@@ -173,10 +198,12 @@ internal sealed partial class Commerce
             .Take((int)Math.Max(0,count-supply)).ToArray();
     }
 
-    private static int Capacity(Shop s,Trade bid,int waste,int available,int gap)
+    private static int Capacity(Shop s,Trade bid,int waste,MaterialUse[] inputs,int gap)
     {
         var p=s.Permit;
-        long cost=(1L+waste)*p.UnitCost!.Value+bid.Wage;
+        if (inputs.Length==0 || !Matches(bid,p)) return 0;
+        int available=inputs.Sum(x=>x.Units);
+        long cost=(1L+waste)*inputs.Max(x=>x.UnitCost)+bid.Wage;
         if (cost>=p.Price || bid.Wage>p.Wage) return 0;
         // Risk one initial unit. Additional capacity must be backed by past realized surplus.
         decimal limit=1+decimal.Floor(Math.Max(0,s.Revenue-s.Expenses)/cost);
@@ -194,8 +221,10 @@ internal sealed partial class Commerce
         {
             var p=s.Permit;
             if (s.Closed || p.Site!=q.Site || p.Good!=q.Good || p.Due<q.Tick || p.Units<=s.Produced ||
-                usedTools.GetValueOrDefault(p.Tool!,-1)>=q.Tick ||
-                !active(p.ActorId) || bank.Protected(p.ActorId) || !Ready(p.Reference!,p) || !Ready(p.Tool!,p)) continue;
+                usedTools.GetValueOrDefault(s.Tool,-1)>=q.Tick ||
+                !active(p.ActorId) || bank.Protected(p.ActorId) || !Ready(s.Tool,p)) continue;
+            var inputs=Inputs(s);
+            if (inputs.Length==0) continue;
             var gap=Demand(q.Good,q.Site,p.ActorId);
             if (gap.Length==0) continue;
             var cash=bank.Balance(p.ActorId);
@@ -208,25 +237,27 @@ internal sealed partial class Commerce
                     workers[who]=free=!Hired(who) && !deliveries.Values.Any(d=>d.Carrier==who) && ready(who);
                 if (!free) continue;
                 var (loss,evidence)=waste(p,who);
-                int n=Capacity(s,bid,loss,lots[p.Reference!].Units,gap.Length);
+                int n=Capacity(s,bid,loss,inputs,gap.Length);
                 n=(int)Math.Min(n,Math.Min(cash.Amount,long.MaxValue-bank.Balance(who).Amount)/bid.Wage);
                 if (n<=0) continue;
                 var t=new Trade(q.EventId,"makeBatch",p.ActorId,q.Tick,p.EventId,who,p.Site,p.Good,n,
-                    p.Price,bid.Wage*n,Tool:p.Tool,Waste:n*loss)
+                    p.Price,bid.Wage*n,Tool:s.Tool,Waste:n*loss)
                     { BidId=bid.EventId,Study=loss==p.Waste?null:p.Study,Evidence=evidence };
-                pairs.Add((t,(1L+loss)*p.UnitCost!.Value+bid.Wage,social?.Recruit(p.ActorId,who,q.Tick)??50));
+                pairs.Add((t,(1L+loss)*inputs.Max(x=>x.UnitCost)+bid.Wage,social?.Recruit(p.ActorId,who,q.Tick)??50));
             }
         }
         var winner=pairs.OrderBy(r=>r.Batch.Price).ThenBy(r=>r.Cost).ThenByDescending(r=>r.Trust)
             .ThenBy(r=>r.Batch.Reference,StringComparer.Ordinal).ThenBy(r=>r.Batch.BidId,StringComparer.Ordinal)
             .FirstOrDefault().Batch;
         if (winner==null) return new("idle");
-        return new("ready",winner with { Proof=Proof(winner,shops[winner.Reference!]) });
+        var selected=shops[winner.Reference!];
+        return new("ready",winner with { Proof=Proof(winner,selected) },
+            selected.Company==null ? null : TakeInputs(Inputs(selected),winner.Units+winner.Waste));
     }
 
     private string Proof(Trade t,Shop s)=>Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-        new { world, sequence=log.Count, terms=t with { Proof=null }, permit=s.View(), bid=applications[t.BidId!],
-            input=lots[s.Permit.Reference!],tool=lots[t.Tool!],reports=Demand(t.Good!,t.Site!,t.ActorId).Take(t.Units) },
+        new { world, sequence=log.Count, terms=t with { Proof=null }, permit=Status(s), bid=CurrentBid(applications[t.BidId!]),
+            input=s.Company==null?lots[s.Permit.Reference!]:null,tool=lots[t.Tool!],reports=Demand(t.Good!,t.Site!,t.ActorId).Take(t.Units) },
         EngineSession.Json)));
 
     // Restore checks historical terms, never the final cash balance or today's social preferences.
@@ -235,15 +266,15 @@ internal sealed partial class Commerce
         var s=shops[t.Reference!];
         var p=s.Permit;
         var bid=applications[t.BidId!];
-        Check(!s.Closed && usedTools.GetValueOrDefault(p.Tool!,-1)<t.Tick &&
-            (t.Study==null)==(t.Evidence==null) && p.ActorId==t.ActorId && p.Tool==t.Tool && bid.ActorId==t.Other &&
+        Check(!s.Closed && usedTools.GetValueOrDefault(s.Tool,-1)<t.Tick &&
+            (t.Study==null)==(t.Evidence==null) && p.ActorId==t.ActorId && s.Tool==t.Tool && bid.ActorId==t.Other &&
             t.Other!=t.ActorId && t.Site==p.Site && t.Site==bid.Site && t.Good==p.Good && t.Good==bid.Good &&
             t.Price==p.Price && t.Tick<=bid.Due && t.Tick<=p.Due && t.Units is >0 and <=10000 &&
-            t.Wage==t.Units*bid.Wage && t.Waste%t.Units==0 && Ready(p.Reference!,p) && Ready(p.Tool!,p) &&
+            t.Wage==t.Units*bid.Wage && t.Waste%t.Units==0 && Ready(s.Tool,p) &&
             LastWork(bid.ActorId)<t.Tick && !Hired(bid.ActorId) && !deliveries.Values.Any(d=>d.Carrier==bid.ActorId));
         int loss=t.Waste/t.Units;
         Check((loss==p.Waste && t.Study==null || loss<p.Waste && t.Study!=null && t.Study==p.Study) &&
-            t.Units<=Capacity(s,bid,loss,lots[p.Reference!].Units,Demand(t.Good!,t.Site!,t.ActorId).Length) &&
+            t.Units<=Capacity(s,bid,loss,Inputs(s),Demand(t.Good!,t.Site!,t.ActorId).Length) &&
             t.Proof==Proof(t,s));
         return s;
     }
@@ -252,14 +283,22 @@ internal sealed partial class Commerce
     {
         foreach (string who in Demand(t.Good!,t.Site!,t.ActorId).Take(t.Units)) served.Add((t.Good!,t.Site!,who));
         var p=s.Permit;
-        Remove(lots[p.Reference!],t.Units+t.Waste);
-        var tool=lots[p.Tool!];
+        decimal cost=t.Wage;
+        foreach (var part in TakeInputs(Inputs(s),t.Units+t.Waste))
+        {
+            Remove(lots[part.LotId],part.Units);
+            if (!lots.ContainsKey(part.LotId)) s.Company?.Costs.Remove(part.LotId);
+            cost+=part.UnitCost*part.Units;
+        }
+        if (s.Company!=null) bases.Add(t.EventId,new(t.Units,cost));
+        if (shiftsLeft.ContainsKey(t.BidId!) && --shiftsLeft[t.BidId!]==0) RemoveApplication(t.BidId!);
+        var tool=lots[s.Tool];
         lots[tool.Id]=tool with { Condition=tool.Condition-1 };
         lots.Add(t.EventId,new(t.EventId,t.ActorId,t.ActorId,t.Site!,t.Good!,t.Units));
         offers.Add(t.EventId,new(t.EventId,t.ActorId,t.EventId,t.Price,t.Units));
         production[t.EventId]=s;
         s.Produced+=t.Units;
-        s.Expenses+=(decimal)(t.Units+t.Waste)*p.UnitCost!.Value+t.Wage;
+        s.Expenses+=cost;
         freightTicks[t.Other!]=t.Tick;
         batchTicks[t.Other!]=t.Tick;
         usedTools[tool.Id]=t.Tick;

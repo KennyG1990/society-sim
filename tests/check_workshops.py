@@ -28,8 +28,8 @@ def commit(g,batch):
     assert not g.call("trade",**batch)["applied"]
 
 
-def markets(g, owner="L", price=12, cost=1, waste=1, **extra):
-    trade(g,"feed"+owner,"stock",owner,site="hub",good="raw",units=24)
+def markets(g, owner="L", price=12, cost=1, waste=1, raw=24, **extra):
+    trade(g,"feed"+owner,"stock",owner,site="hub",good="raw",units=raw)
     trade(g,"machine"+owner,"stock",owner,site="hub",good="tool",units=1)
     trade(g,"permit"+owner,"workshop",owner,reference="feed"+owner,tool="machine"+owner,
           price=price,units=10,wage=3,unitCost=cost,waste=waste,due=500,**local,**extra)
@@ -391,11 +391,15 @@ def referrals():
     print("PASS isolated referrals, delivered correction, help and deception changed recruitment")
 
 
-def school():
-    spec=manifest("school",["identity","behavior","deliberation","social","institutions"])
+def school(expiry=None):
+    spec=manifest("school"+str(expiry),["identity","behavior","deliberation","social","institutions"])
     with GameConnection(*spec) as g:
         evidence(g,True)
-        markets(g,price=5,cost=2,study="yield")
+        if expiry:
+            markets(g,price=15,raw=1,study="yield",business=dict(maxInput=3,maxTool=5,freight=1,
+                    budget=4,lossLimit=2,deliveryTicks=10))
+        else:
+            markets(g,price=5,cost=2,study="yield")
         apply(g)
         gap(g)
         for x in range(3): measure(g,x)
@@ -408,7 +412,7 @@ def school():
             record(g,"vote"+a,"support",a,subject="circle",other="L")
         civic(g,"open","charter",site="hub",account="fund")
         civic(g,"teach","volunteer","A")
-        record(g,"method","see",subject="yield",predicate="method",value="waste",until=20)
+        record(g,"method","see",subject="yield",predicate="method",value="waste",until=expiry or 20)
         for a in "LAB":
             record(g,"change"+a,"support",a,subject="circle",other="C")
         lesson=dict(eventId="course",group="circle",tick=0,kind="instruct",site="hub",
@@ -425,6 +429,17 @@ def school():
         b=plan(g,tick=1)
         assert b["other"]=="B" and b["waste"]==0 and b["study"]=="yield"
         commit(g,b)
+        if expiry:
+            gap(g,"FGH",1)
+            d=g.call("planBusiness",permitId="permitL",eventId="buy",tick=1)
+            if expiry<=4:
+                assert d==dict(state="budget"),d
+            else:
+                assert d["next"]["due"]==expiry-1 and d["next"]["units"]==1,d
+                commit(g,d["next"])
+            g.call("save")
+            print("PASS taught resupply horizon",expiry,d["state"])
+            return
         assert [g.call("balance",accountId=a)["amount"] for a in ("L","A","B","fund")]==[14,104,102,0]
         v=g.call("tradeStatus")
         assert next(x["units"] for x in v["lots"] if x["id"]=="feedL")==23
@@ -439,6 +454,16 @@ def school():
     original=slot.read_bytes()
     header,raw=original.split(b"\n",1)
     data=json.loads(raw[32:])
+    altered=json.loads(raw[32:])
+    next(e for e in altered["social"]["events"] if e["eventId"]=="method")["until"]=1
+    payload=json.dumps(altered).encode()
+    slot.write_bytes(header+b"\n"+hashlib.sha256(payload).digest()+payload)
+    try:
+        with GameConnection(path,slot,expected_sha256=hashlib.sha256(payload).hexdigest()):
+            raise AssertionError("Used expired instruction on restore")
+    except ValueError:
+        pass
+    slot.write_bytes(original)
     del data["deliberation"]["readings"][3:]
     payload=json.dumps(data).encode()
     slot.write_bytes(header+b"\n"+hashlib.sha256(payload).digest()+payload)
@@ -460,7 +485,11 @@ if __name__=="__main__":
         from client import GameConnection
         people="LABCDEFGH"
         local=dict(site="hub",good="cloth")
-        if "--shifts" in sys.argv:
+        if "--expiry" in sys.argv:
+            school(4)
+            school(5)
+            school()
+        elif "--shifts" in sys.argv:
             schedules()
         elif "--chain" in sys.argv:
             chain()
@@ -480,6 +509,8 @@ if __name__=="__main__":
             science()
             referrals()
             school()
+            school(4)
+            school(5)
             schedules()
             chain()
             competition()

@@ -92,10 +92,10 @@ internal sealed partial class Social
         return Preference(owner,worker)+(report?.Value switch { "recommend"=>weight,"avoid"=>-weight,_=>0 });
     }
 
-    internal string? TaughtMethod(string worker,string study,Finding result,long tick) =>
+    internal SocialReport? TaughtMethod(string worker,string study,Finding result,long tick) =>
         Active(worker,tick).FirstOrDefault(r=>r.Subject==study && r.Predicate=="method" && r.Value=="waste" &&
             r.Channel=="instruction" && r.Received<tick &&
-            (r.Observer==result.Author || r.Observer==result.Replicator))?.Receipt;
+            (r.Observer==result.Author || r.Observer==result.Replicator));
 
     public bool Avoid(string who, string site, long at) => inbox.ContainsKey(who) &&
         Beliefs(who, at).Any(b => b.Subject == site && b.Predicate == "availability" && b.Value == "empty" && b.Confidence >= 30);

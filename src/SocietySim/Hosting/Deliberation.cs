@@ -23,6 +23,24 @@ internal sealed class Deliberation
     private readonly Dictionary<string, Ambition> goals = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Reading> log = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Experiment> studies = new(StringComparer.Ordinal);
+    internal static Dictionary<(string Study,string Digest),Finding> HistoricalFindings(
+        Reading[] readings,HashSet<(string Study,string Digest)> needed)
+    {
+        var names=needed.Select(k=>k.Study).ToHashSet(StringComparer.Ordinal);
+        var trials=new Dictionary<string,Experiment>(StringComparer.Ordinal);
+        var ends=new Dictionary<string,string>(StringComparer.Ordinal);
+        var results=new Dictionary<(string,string),Finding>();
+        foreach (var r in readings)
+        {
+            if (!names.Contains(r.Study)) continue;
+            if (!trials.TryGetValue(r.Study,out var trial)) trials.Add(r.Study,trial=new(r.Mode=="compare"));
+            trial.Add(r);
+            string digest=Chain(ends.GetValueOrDefault(r.Study),r);
+            ends[r.Study]=digest;
+            if (needed.Contains((r.Study,digest))) results.Add((r.Study,digest),trial.View(1));
+        }
+        return results;
+    }
     private readonly Dictionary<string,string> digests=new(StringComparer.Ordinal);
     internal string Digest(string study)=>digests[study];
     internal static string Chain(string? previous,Reading reading)=>Convert.ToHexString(

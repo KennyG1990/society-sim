@@ -1,5 +1,7 @@
 # Let a shortage start a workshop
 
+For repeat shifts, paid replacement inputs, tool purchases and closing after realized losses see [business operations](business.md).
+
 Use `commerce` and `economy` with `workshopVersion: 1`. A trusted host supplies observations, physical permissions and voluntary terms. Society Sim compares owners and workers. It needs no named professions, fixed products or extra town. Other modules are optional. Call the planner when supply or demand changes and at available shifts. Nothing polls a game in the background.
 
 ## A first batch

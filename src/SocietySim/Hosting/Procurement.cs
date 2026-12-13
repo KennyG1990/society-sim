@@ -26,7 +26,7 @@ public sealed partial class EngineSession
 
     private void CheckProcurement(Trade t,Commerce book)
     {
-        bool policy=t.Kind is "procure" or "freightBid" or "source" or "withdrawBid" or "stopProcurement"
+        bool policy=t.Kind is "procure" or "restock" or "freightBid" or "source" or "withdrawBid" or "stopProcurement"
             or "carrierFailed" or "supplierFailed";
         bool shipment=t.Reference!=null && book.Managed(t.Reference) &&
             t.Kind is "pickup" or "move" or "deliver" or "handover" or "cancel";
@@ -124,6 +124,7 @@ internal sealed partial class Commerce
         if (t.Tick>p.Due) return Result("expired");
         if (job!=null && plan.State!="stranded") return Result("unchanged");
         bool Valid(Offer o)=>o.Seller!=p.ActorId && o.Price<=p.Price && o.Units>=plan.Remaining &&
+            (!restocks.TryGetValue(p.EventId,out var restock) || !Equipment(restock,plan) || lots[o.LotId].Condition==100) &&
             lots[o.LotId].Good==p.Good && !plan.FailedSellers.Contains(o.Seller) &&
             bank.Balance(o.Seller).Currency==wallet.Currency;
         // Historical availability and personal preferences can change. Replay the bound decision,

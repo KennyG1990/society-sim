@@ -75,6 +75,7 @@ internal static class ModuleCommands
                 "trade" => new { applied = session.Trade(Data<Trade>(value)) },
                 "previewSettlement" => session.PreviewSettlement(Data<SettlementRequest>(value)),
                 "planWorkshop" => session.PlanWorkshop(Data<WorkshopQuery>(value)),
+                "planBusiness" => session.PlanBusiness(Data<BusinessQuery>(value)),
                 "tradeStatus" => session.ReadTrade(),
                 "recall" => Recall(session, Data<Query>(value)),
                 "learn" => new { applied = session.Learn(Data<KnowledgeCard>(value)) },
