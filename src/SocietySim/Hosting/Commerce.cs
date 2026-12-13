@@ -8,6 +8,10 @@ public sealed record Trade(string EventId, string Kind, string ActorId, long Tic
     public SettlementConsent? Settlement { get; init; }
     public string? Destination { get; init; }
     public int? Transit { get; init; }
+    public string? Study { get; init; }
+    public string? BidId { get; init; }
+    public string? Proof { get; init; }
+    public MethodEvidence? Evidence { get; init; }
 }
 public sealed record Lot(string Id, string Owner, string Holder, string Site, string Good, int Units, int Condition = 100);
 public sealed record Offer(string Id, string Seller, string LotId, long Price, int Units);
@@ -23,6 +27,8 @@ public sealed record TradeView(long Tick, Lot[] Lots, Offer[] Offers, Cargo[] Or
     public Trade[]? SupplyPolicies { get; init; }
     public Trade[]? FreightBids { get; init; }
     public Procurement[]? Procurement { get; init; }
+    public WorkshopStatus[]? Workshops { get; init; }
+    public Trade[]? Applications { get; init; }
 }
 internal sealed record Exchange(Trade Input, string? Selected = null, Dispatch? Dispatch = null);
 internal sealed record CommerceImage(Exchange[] Events);
@@ -35,7 +41,7 @@ internal sealed partial class Commerce(string world)
     internal long LastWork(string actor) => lastWork.GetValueOrDefault(actor,-1);
     internal static string? Worker(Trade request) => request.Kind switch
     {
-        "produce"=>request.Other??request.ActorId,
+        "produce" or "makeBatch"=>request.Other??request.ActorId,
         "pickup" or "move" or "handover" or "deliver" or "return"=>request.ActorId,
         _=>null
     };
@@ -53,14 +59,14 @@ internal sealed partial class Commerce(string world)
     internal string Location(Trade t) => t.Kind=="deliver" ? deliveries[t.Reference!].Destination : t.Site??"";
     internal bool Repeated(Trade t) => log.TryGetValue(t.EventId,out var prior) && prior.Input==t;
     internal HashSet<string> Commitments() => lots.Values.SelectMany(l=>new[]{l.Owner,l.Holder})
-        .Concat(ProcurementOwners()).Concat(shortages.Values.SelectMany(s=>s))
+        .Concat(ProcurementOwners()).Concat(WorkshopOwners()).Concat(shortages.Values.SelectMany(s=>s))
         .Concat(offers.Values.Select(o=>o.Seller))
         .Concat(deliveries.Values.SelectMany(o=>new[]{o.Buyer,o.Seller,o.Carrier}))
         .Concat(loans.Values.Where(l=>l.Balance>0).SelectMany(l=>new[]{l.Creditor,l.Debtor})).ToHashSet(StringComparer.Ordinal);
     internal bool Committed(string account) => deliveries.Values.Any(o=>o.Buyer==account || o.Carrier==account || o.Seller==account)
         || loans.Values.Any(l=>l.Balance>0 && (l.Creditor==account || l.Debtor==account))
         || offers.Values.Any(o=>o.Seller==account) || lots.Values.Any(l=>l.Owner==account || l.Holder==account)
-        || shortages.Values.Any(s=>s.Contains(account)) || ProcurementOwners().Contains(account);
+        || shortages.Values.Any(s=>s.Contains(account)) || ProcurementOwners().Contains(account) || WorkshopOwners().Contains(account);
     private static void Check(bool ok)
     {
         if (!ok) throw new ArgumentException("Invalid terms, ownership, custody, site, deadline or quantity.");
@@ -119,7 +125,9 @@ internal sealed partial class Commerce(string world)
         Check(t.Tick >= Tick && t.Price >= 0 && t.Wage >= 0 && t.Units >= 0 && t.Waste >= 0 &&
             t.InterestBps is >= 0 and <= 10000 && (restore || social == null || social.Tick <= t.Tick && social.Present(a)));
         var n = t.Units;
-        Check(t.Kind=="supplyPolicy" || t.UnitCost==null);
+        Check(t.Kind is "supplyPolicy" or "workshop" || t.UnitCost==null);
+        Check(t.Kind is "workshop" or "makeBatch" || t.Study==null);
+        Check(t.Kind=="makeBatch" || t.BidId==null && t.Proof==null && t.Evidence==null);
         Check(t.Kind=="settleDebts" || t.Settlement==null);
         Check(t.Kind=="freightBid" || t.Destination==null && t.Transit==null);
         Check(t.Kind=="source" || dispatch==null);
@@ -161,6 +169,16 @@ internal sealed partial class Commerce(string world)
         }
         switch (t.Kind)
         {
+            case "workshop": case "applyWork": case "withdrawWork": case "shutWorkshop":
+                RegisterWork(t,Bank());
+                UsesAccounts=true;
+                break;
+            case "makeBatch":
+                Check(choice==null);
+                var batch=CheckBatch(t);
+                Pay(a,b,t.Wage);
+                CompleteBatch(batch,t);
+                break;
             case "procure": case "freightBid": case "withdrawBid": case "stopProcurement":
             case "carrierFailed": case "source":
                 ApplyPolicy(t,Bank(),dispatch);
@@ -175,7 +193,7 @@ internal sealed partial class Commerce(string world)
                 Check(n > 0 && t.Site != null && t.Good != null);
                 lots.Add(id, new(id, a, a, t.Site!, t.Good!, n)); break;
             case "inherit":
-                Check(b.Length>0 && a!=b && !ProcurementOwners().Contains(a) &&
+                Check(b.Length>0 && a!=b && !ProcurementOwners().Contains(a) && !WorkshopOwners().Contains(a) &&
                     !shortages.Values.Any(s=>s.Contains(a)) &&
                     !policies.Values.Any(p=>p.ActorId==a) &&
                     !deliveries.Values.Any(o=>o.Buyer==a || o.Carrier==a || o.Seller==a) &&
@@ -200,10 +218,15 @@ internal sealed partial class Commerce(string world)
             case "produce":
                 var input = Free(source, a);
                 var tool = t.Tool == null ? null : Free(t.Tool, a);
+                if (tool!=null) Check(batchTools.GetValueOrDefault(tool.Id,-1)<t.Tick);
                 Check(n > 0 && n <= input.Units && t.Good != null && t.Waste < n &&
                     (tool == null || tool.Id != source && tool.Site == input.Site));
                 if (t.Wage > 0) Pay(a, b, t.Wage);
-                if (tool != null) lots[tool.Id] = tool with { Condition=tool.Condition-1 };
+                if (tool != null)
+                {
+                    lots[tool.Id] = tool with { Condition=tool.Condition-1 };
+                    usedTools[tool.Id]=t.Tick;
+                }
                 Remove(input,n);
                 lots.Add(id,new(id, a, a, input.Site, t.Good!, n-t.Waste)); break;
             case "supplyPolicy":
@@ -222,6 +245,7 @@ internal sealed partial class Commerce(string world)
             case "satisfied":
                 Check(t.Good!=null && t.Site!=null && shortages.TryGetValue((t.Good,t.Site),out var reports)
                     && reports.Remove(a));
+                ReleaseDemand(t.Good!,t.Site!,a);
                 break;
             case "shortage":
                 Check(t.Good != null && t.Site != null);
@@ -235,6 +259,7 @@ internal sealed partial class Commerce(string world)
                 {
                     Check(shortages.TryGetValue((lot.Good,lot.Site),out var gap) && gap.Count >= 2 && t.Price > t.Wage);
                     firms.Add(a);
+                    foreach (string buyer in gap!) ReleaseDemand(lot.Good,lot.Site,buyer);
                     shortages.Remove((lot.Good,lot.Site));
                 }
                 offers.Add(id,new(id,a,source,t.Price,n)); break;
@@ -267,6 +292,8 @@ internal sealed partial class Commerce(string world)
                 if (selected.Units == n) offers.Remove(choice);
                 else offers[choice] = selected with { Units=selected.Units-n };
                 deliveries.Add(id,new(id,a,selected.Seller,goods.Good,n,goods.Site,t.Site!,b,selected.Price,t.Wage,t.Due!.Value,goods.Condition));
+                if (production.TryGetValue(goods.Id,out var origin) && origin.Permit.ActorId==goods.Owner)
+                    shipments.Add(id,origin);
                 if (dispatch!=null) Book(plans[inputTrade.Reference!],id,dispatch);
                 break;
             case "pickup": case "move": case "handover": case "deliver": case "cancel":
@@ -277,6 +304,7 @@ internal sealed partial class Commerce(string world)
                     Pay(a,a,checked((job.Price+job.Wage)*job.Units),source);
                     lots.Add(id,new(id,job.Seller,job.Picked ? job.Carrier : job.Seller,job.Site,job.Good,job.Units,job.Condition));
                     deliveries.Remove(source);
+                    if (shipments.Remove(source,out var cancelled)) production[id]=cancelled;
                     if (managed!=null) CancelShipment(managed,job,inputTrade.Kind=="supplierFailed");
                     break;
                 }
@@ -303,8 +331,17 @@ internal sealed partial class Commerce(string world)
                 {
                     Check(n > 0 && n <= job.Units && job.Site == job.Destination && t.Tick <= job.Due);
                     Pay(job.Buyer,job.Seller,checked(job.Price*n),source,false,a,checked(job.Wage*n));
-                    if (n==job.Units && log[log[job.Id].Selected!].Input.Kind=="supplyPolicy")
+                    bool made=shipments.TryGetValue(source,out var seller);
+                    if (made)
+                    {
+                        seller!.Revenue+=(decimal)job.Price*n;
+                        if (n==job.Units) shipments.Remove(source);
+                    }
+                    if (n==job.Units && (made || log[log[job.Id].Selected!].Input.Kind=="supplyPolicy"))
+                    {
                         shortages.GetValueOrDefault((job.Good,job.Destination))?.Remove(job.Buyer);
+                        ReleaseDemand(job.Good,job.Destination,job.Buyer);
+                    }
                     lots.Add(id,new(id,job.Buyer,job.Buyer,job.Site,job.Good,n,job.Condition));
                     if (n == job.Units) deliveries.Remove(source);
                     else deliveries[source] = job with { Units=job.Units-n };
@@ -356,6 +393,8 @@ internal sealed partial class Commerce(string world)
         loans.Values.ToArray(),deliveries.Values.Sum(d => (decimal)d.Units*(d.Price+d.Wage)),
         firms.Union(suppliers,StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray())
         { SupplyPolicies=policies.Count==0 ? null : policies.Values.ToArray(),
+            Workshops=shops.Count==0 ? null : shops.Values.Select(s=>s.View()).ToArray(),
+            Applications=applications.Count==0 ? null : applications.Values.ToArray(),
             FreightBids=bids.Count==0 ? null : bids.Values.ToArray(),
             Procurement=plans.Count==0 ? null : plans.Values.Select(p=>p.View()).ToArray() };
     public CommerceImage Capture() => new(log.Values.ToArray());

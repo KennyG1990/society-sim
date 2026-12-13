@@ -1,5 +1,7 @@
 # Lots and settlement
 
+For voluntary production, recruitment and expansion from delivered sales see [workshops](workshops.md).
+
 Enable `commerce` alone for barter. For money include `economy`, accountIds and openingBalances. Use actor IDs as account names for monetary actions. All sums are integer units in one currency per transaction. Submit `trade` with eventId, kind, actorId and a nondecreasing tick. Use the current behavior tick when connected. Replay identical events safely. Inspect `tradeStatus` for lots, offers, orders, agreements, held funds and open firms.
 
 | Kind | Fields and effect |

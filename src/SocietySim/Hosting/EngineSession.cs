@@ -75,6 +75,7 @@ public sealed partial class EngineSession : IDisposable
                 ValidateEstates(image);
                 LoadTerminalActors(image);
                 ValidateInstructions(image);
+                ValidateProduction(image);
                 ValidateSettlementHistory(image);
                 if (image.Workday!=null && image.Behavior?.Autonomy!=null)
                 {
@@ -169,6 +170,7 @@ public sealed partial class EngineSession : IDisposable
         deliberation = nextDeliberation;
         commerce = nextCommerce;
         parkedOwners = parkedBook?.Commitments();
+        parkedShifts = parkedBook?.BatchTicks;
         parkedExits = image.Social?.Events.Where(e=>e.Kind=="exit").Select(e=>e.ActorId).ToHashSet(StringComparer.Ordinal);
         hostedContext?.Dispose();
         hostedContext = null;
@@ -184,7 +186,11 @@ public sealed partial class EngineSession : IDisposable
         behavior = nextBehavior;
         social = nextSocial;
         behavior?.AttachSocial(social);
-        if (behavior!=null) behavior.Unscheduled=Unscheduled;
+        if (behavior!=null)
+        {
+            behavior.Unscheduled=Unscheduled;
+            behavior.ProductionShift=ProductionShift;
+        }
         if (behavior!=null) behavior.ParkedRelationships=social==null && image.Social?.Events.Length>0;
         if (behavior != null) behavior.Planner = deliberation;
         if (behavior != null) behavior.Coordinator = cooperation == null ? null : this;
@@ -218,6 +224,10 @@ public sealed partial class EngineSession : IDisposable
         if (input.Kind is "serve" or "instruct" && !council.Repeated(input))
         {
             CheckPositionProvider(input.Other,input.Reference);
+            if (input.Kind=="serve" && (commerce?.BatchAt(input.Other!,input.Tick)==true ||
+                image.Commerce?.Events.Any(e=>e.Input.Kind=="makeBatch" && e.Input.Other==input.Other &&
+                    e.Input.Tick>=input.Tick)==true))
+                throw new ArgumentException("A production shift already occupied this time.");
             if (input.Kind=="instruct") CheckAttendance(input);
             behavior?.CheckLabor(input.Other!);
         }
@@ -279,6 +289,7 @@ public sealed partial class EngineSession : IDisposable
         if (behavior!=null && request.Tick!=behavior.Now)
             throw new ArgumentException("Use the shared behavior tick.");
         CheckProcurement(request,book);
+        AuthorizeWork(request);
         if (request.Kind is "pickup" or "move" or "handover" or "deliver" or "return")
         {
             if (request.Kind == "handover") ModuleCatalog.CheckId(request.Other, "other");
@@ -489,8 +500,9 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         if (Departed(request.ActorId)) throw new ArgumentException("Actor has departed.");
-        if (social?.Attending(request.ActorId,request.Tick)==true && !Decisions.ReplayedTurn(request))
-            throw new ArgumentException("Instruction already occupies this tick.");
+        if ((social?.Attending(request.ActorId,request.Tick)==true || ProductionShift(request.ActorId,request.Tick)) &&
+            !Decisions.ReplayedTurn(request))
+            throw new ArgumentException("Instruction or production already occupies this tick.");
         return Decisions.Choose(request, identities!);
     }
     public Decision ResolveAction(ActionOutcome outcome) => Decisions.Resolve(outcome, identities!, memory);
@@ -504,7 +516,8 @@ public sealed partial class EngineSession : IDisposable
         if (ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(enrollment.ActorId))
             throw new ArgumentException("Workday owns this actor's schedule.");
         var added=Decisions.Enroll(enrollment);
-        if (added && social?.Attending(enrollment.ActorId,Decisions.Now)==true)
+        if (added && (social?.Attending(enrollment.ActorId,Decisions.Now)==true ||
+            ProductionShift(enrollment.ActorId,Decisions.Now)))
             Decisions.BookLabor(enrollment.ActorId);
         return added;
     }
@@ -522,7 +535,7 @@ public sealed partial class EngineSession : IDisposable
         var candidate = Workday.Create(setup, ledger);
         // A newly installed workday starts at tick zero. Never backdate it over a lesson.
         if (workday==null && ScheduledActors(setup).Any(a=>social?.Attending(a,0)==true ||
-            behavior?.OnTimeline(a)==true || commerce?.Hired(a)==true ||
+            behavior?.OnTimeline(a)==true || commerce?.Hired(a)==true || ProductionShift(a,0) ||
             image.Behavior?.Autonomy?.Minds.Any(m=>m.Profile.ActorId==a)==true))
             throw new ArgumentException("An actor already has an autonomous timeline.");
         if (ScheduledActors(setup).Any(Departed)) throw new ArgumentException("Departed participant.");

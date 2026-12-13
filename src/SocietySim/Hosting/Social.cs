@@ -85,6 +85,18 @@ internal sealed partial class Social
                 .OrderByDescending(b => b.Confidence).ThenBy(b => b.Value, StringComparer.Ordinal).First();
         }).ToArray();
 
+    internal int Recruit(string owner,string worker,long tick)
+    {
+        var report=Beliefs(owner,tick).FirstOrDefault(b=>b.Subject==worker && b.Predicate=="work");
+        int weight=(report?.Confidence??0)/5;
+        return Preference(owner,worker)+(report?.Value switch { "recommend"=>weight,"avoid"=>-weight,_=>0 });
+    }
+
+    internal string? TaughtMethod(string worker,string study,Finding result,long tick) =>
+        Active(worker,tick).FirstOrDefault(r=>r.Subject==study && r.Predicate=="method" && r.Value=="waste" &&
+            r.Channel=="instruction" && r.Received<tick &&
+            (r.Observer==result.Author || r.Observer==result.Replicator))?.Receipt;
+
     public bool Avoid(string who, string site, long at) => inbox.ContainsKey(who) &&
         Beliefs(who, at).Any(b => b.Subject == site && b.Predicate == "availability" && b.Value == "empty" && b.Confidence >= 30);
 

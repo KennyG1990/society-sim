@@ -62,7 +62,7 @@ internal sealed partial class Behavior
             (prior==null ? d.Active : d.Source==prior.Report.Source),"Wrong source, time or direction revision.");
         if (d.FacilityRevision is long revision)
             Require(reports.TryGetValue((d.ActorId,d.SiteId),out var f) && f.Source==d.Source &&
-                f.Revision==revision && f.Tick==tick && f.Access && f.Accepting &&
+                f.Revision==revision && f.Tick==tick && f.Access &&
                 f.Resources?.Contains(actions[m.Goals!.Single(g=>g.Rule.GoalId==d.GoalId).Rule.ActionId].ResourceId)==true,
                 "Missing supporting facility report.");
         var updated=rows.Where(r=>r!=prior).Append(SealDirection(d))
@@ -88,10 +88,10 @@ internal sealed partial class Behavior
     }
 
     private bool AccessDenied(DirectionReport d) =>
-        reports.TryGetValue((d.ActorId,d.SiteId),out var f) && (!f.Access || !f.Accepting);
+        reports.TryGetValue((d.ActorId,d.SiteId),out var f) && tick-f.Tick<World.Retention && !f.Access;
 
     private Route? Investigate(ref Mind m,ActorIdentity identity,Participant actor,
-        Dictionary<string,Sighting> known,List<Route> routes,long best,ref long depart)
+        Dictionary<string,Sighting> known,List<Route> routes,long best,ref long depart,Route? detour=null)
     {
         Route? chosen=null;
         var goals=m.Goals!;
@@ -138,6 +138,13 @@ internal sealed partial class Behavior
             if (value<=best) continue;
             if (tick+route.Distance<start)
             {
+                // A short leg can still strand the worker on the wrong side of the map.
+                if (detour is { Distance: >0 })
+                {
+                    if (detour.First==route.First) continue;
+                    var onward=WeightedRoutes(detour.First,known,null).FirstOrDefault(r=>r.Place==d.SiteId);
+                    if (onward!=null && tick+Travel(known[m.Place],detour.First)+onward.Distance<=start) continue;
+                }
                 depart=Math.Min(depart,start-route.Distance);
                 continue;
             }

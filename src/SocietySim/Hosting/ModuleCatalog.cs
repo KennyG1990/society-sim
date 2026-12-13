@@ -17,6 +17,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? BehaviorVersion { get; init; }
     public int? CommitmentVersion { get; init; }
     public int? ProcurementVersion { get; init; }
+    public int? WorkshopVersion { get; init; }
     public int? DirectionVersion { get; init; }
     public int? HelpVersion { get; init; }
     public int? ExternalHelpVersion { get; init; }
@@ -56,7 +57,7 @@ public static class ModuleCatalog
         new("institutions", [], ["collectiveMandates"], ["govern", "institutionStatus"], ["identity","social","economy"]) { InstitutionVersion = 1, SuccessionVersion = 1, InstructionVersion = 1 },
         new("cooperation", [], ["mutualAid"], ["setCooperation","cooperationStatus"], ["institutions","behavior"]) { CooperationVersion = 1 },
         new("deliberation", [], ["ambitions", "experiments"], ["setAmbition", "measure", "studyStatus"], ["identity", "behavior"]) { DeliberationVersion = 1, ComparisonVersion = 1 },
-        new("commerce", [], ["tradeLots", "tradeOrders"], ["trade", "tradeStatus", "previewSettlement"]) { CommerceVersion = 1, SupplierVersion = 1, SettlementVersion = 1, ProcurementVersion = 1 },
+        new("commerce", [], ["tradeLots", "tradeOrders"], ["trade", "tradeStatus", "previewSettlement", "planWorkshop"]) { CommerceVersion = 1, SupplierVersion = 1, SettlementVersion = 1, ProcurementVersion = 1, WorkshopVersion = 1 },
         new("social", [], ["socialBeliefs"], ["recordSocial", "socialStatus"], ["identity"]) { SocialVersion = 1 },
         new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
             ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget",

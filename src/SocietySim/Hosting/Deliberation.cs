@@ -23,6 +23,11 @@ internal sealed class Deliberation
     private readonly Dictionary<string, Ambition> goals = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Reading> log = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Experiment> studies = new(StringComparer.Ordinal);
+    private readonly Dictionary<string,string> digests=new(StringComparer.Ordinal);
+    internal string Digest(string study)=>digests[study];
+    internal static string Chain(string? previous,Reading reading)=>Convert.ToHexString(
+        System.Security.Cryptography.SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+            new { previous,reading },EngineSession.Json)));
     public Ambition? Goal(string id) => goals.GetValueOrDefault(id);
     public bool Set(Ambition goal, Behavior behavior, bool restore = false)
     {
@@ -113,6 +118,7 @@ internal sealed class Deliberation
         if (r.Mode!=null && r.Mode!="compare") throw new ArgumentException("Unknown study mode.");
         if (!studies.TryGetValue(r.Study,out var study)) studies.Add(r.Study,study=new(r.Mode=="compare"));
         study.Add(r);
+        digests[r.Study]=Chain(digests.GetValueOrDefault(r.Study),r);
         log.Add(r.EventId,r);
         return true;
     }

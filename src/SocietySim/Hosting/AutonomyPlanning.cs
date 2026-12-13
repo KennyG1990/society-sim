@@ -2,6 +2,7 @@ namespace SocietySim.Hosting;
 
 internal sealed partial class Behavior
 {
+    internal Func<string,long,bool>? ProductionShift { get; set; }
     private sealed record Route(string Place, string First, int Distance, long Preference=0);
     private sealed record Option(Route Route, SeenTarget Target, ActionRule Rule);
     private sealed record Plan(Option First, long Value, string? FollowUp = null);
@@ -146,7 +147,8 @@ internal sealed partial class Behavior
     private Mind Think(Mind previous, string? context, ActorIdentities directory, PersonalMemory? memory)
     {
         string id = previous.Profile.ActorId;
-        if (society?.Attending(id,tick)==true || (previous.Goals!=null || carrying.ContainsKey(id)) && previous.BusyAt==tick)
+        if (society?.Attending(id,tick)==true || ProductionShift?.Invoke(id,tick)==true ||
+            (previous.Goals!=null || carrying.ContainsKey(id)) && previous.BusyAt==tick)
             return previous with { Due=tick+1,Priority=Urgency(previous.Profile,tick+1),Choice=new(tick,"otherWork") };
         var actor = actors[id];
         var identity = directory.Resolve(new(ActorId: id))!;
@@ -185,6 +187,7 @@ internal sealed partial class Behavior
             plan=Arbitrate(ref mind,actor,options,plan,known);
         }
         Route? carryingRoute=null;
+        long depart=MaxTick;
         bool assigned=carrying.TryGetValue(id,out var key);
         if (assigned)
         {
@@ -198,8 +201,22 @@ internal sealed partial class Behavior
                     o.Rule.Effects.Any(e=>e.Delta>0 && required.Contains(e.NeedId))),known);
             }
             long value=b.Order.Importance*100L;
-            if (choice!=null && value>(plan?.Value??0))
+            // Compare before starting work. Investigating reserves neither the operation
+            // nor the rumored target. TripToken binds the actual cargo across the detour.
+            long threshold=Math.Max(plan?.Value??0,choice==null ? 0 : value);
+            if (mind.Directions!=null &&
+                Investigate(ref mind,identity,actor,known,routes,threshold,ref depart,choice?.Path) is {} lead)
             {
+                carryingRoute=lead;
+                plan=null;
+            }
+            else if (choice!=null && value>(plan?.Value??0))
+            {
+                // A higher-valued lead may have a later opening but an earlier last departure.
+                // Do not start a non-interruptible step across that departure.
+                if (depart<MaxTick && (choice.Path.Distance>0 || depart<tick+(choice.Op?.Duration??1)))
+                    return mind with { Due=depart,Priority=Urgency(mind.Profile,depart),
+                        Choice=new(tick,"awaitDeparture",key,depart) };
                 mind=mind with { Choice=new(tick,"order",key,b.Order.Deadline,value) };
                 if (choice.Path.Distance==0) return BeginWork(mind,b,choice,identity);
                 carryingRoute=choice.Path;
@@ -211,7 +228,6 @@ internal sealed partial class Behavior
                 return mind with { Due=tick+1,Priority=Urgency(mind.Profile,tick+1),
                     Choice=new(tick,blocker,key,b.Order.Deadline) };
         }
-        long depart=MaxTick;
         if (!assigned && mind.Directions!=null &&
             Investigate(ref mind,identity,actor,known,routes,plan?.Value??0,ref depart) is {} trip)
         {
