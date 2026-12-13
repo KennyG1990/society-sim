@@ -31,10 +31,28 @@ def check_selection(dotnet, folder, catalog, run):
         raise ValueError("The documented restart changed the selected modules or the balances")
 
 
+def check_limits(guide):
+    # The pinned dense run is reference data. Never infer a host's frame rate from it.
+    section = guide.partition("## Size a host")[2].split("\n## ", 1)[0]
+    required = ("p99 below 250 ms", "128 events", "br1", "128 MiB", "256 MiB", "(checkpoint-encoding.md)",
+                "issuecomment-7674572788", "7b1d3e6", "excludes host callbacks",
+                "observed events due on the same tick up to 2.39 seconds apart, including requests still awaiting host replies",
+                "includes capture, intervening work and status polling", "decimal MB",
+                "| Actors | Scheduler p99 (ms) | Capture (ms) | Start to durable (ms) | In-process reopen (ms) | Peak working set (MB) |",
+                "| 1,000 | 20.706 | 3 | 83 | 111 | 75 |",
+                "| 10,000 | 25.948 | 13 | 339 | 946 | 209 |",
+                "| 100,000 | 33.342 | 392 | 2,653 | 8,435 | 1,370 |")
+    if any(value not in section for value in required):
+        raise ValueError("Missing or inconsistent starter performance reference")
+
+
 def check(dotnet, archive):
     with TemporaryDirectory() as folder:
         with ZipFile(archive) as bundle:
             bundle.extractall(folder)
+        readme = (Path(folder) / "README.md").read_text(encoding="utf-8")
+        check_limits(readme)
+
         def run(*args, input=None):
             return subprocess.run(args, cwd=folder, input=input, capture_output=True, text=True, encoding="utf-8", check=True).stdout
 
@@ -153,10 +171,9 @@ def check(dotnet, archive):
         if "Those accounts disagree." not in comparison or "I opened the west locker" not in comparison:
             raise ValueError("Packaged sourced dialogue example failed")
         # Execute the two transcripts directly from the guide that shipped in the ZIP.
-        guide = (Path(folder) / "README.md").read_text(encoding="utf-8")
         if not (Path(folder) / "module-api.md").is_file():
             raise ValueError("Missing API reference")
-        transcripts = [section.split("\n```", 1)[0] for section in guide.split("```jsonl\n")[1:]]
+        transcripts = [section.split("\n```", 1)[0] for section in readme.split("```jsonl\n")[1:]]
         if len(transcripts) != 2:
             raise ValueError("Expected two walkthrough transcripts")
 

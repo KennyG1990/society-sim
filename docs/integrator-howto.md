@@ -26,6 +26,22 @@ The game adapter translates a confirmed game event into a command. The enabled m
 
 The full-town scenario also runs autonomous schedules, households and production. From source, use `GameWorld.AdvanceSlice` to advance it toward an absolute simulated minute, and resume that target until complete. Its `.town` checkpoint and scenario API are separate from `EngineSession` and its `.sim` slot. Choose the modular API below for a host that brings its own world.
 
+## Size a host
+
+Measure a page of work and a save separately. The diagnostic target was **p99 below 250 ms** for scheduler calls with a budget of 128 events. This excludes host callbacks and gives no frame rate guarantee. At 100,000 actors the slowest page took 164 ms. The probe observed events due on the same tick up to 2.39 seconds apart, including requests still awaiting host replies.
+
+The [reference run](https://github.com/KennyG1990/society-sim/issues/97#issuecomment-7674572788) used starter D from revision `7b1d3e6`, Windows 11, one below-normal worker on a Ryzen 9 5900XT and .NET SDK 10.0.404. Each size ran once, with three rounds of the same action, 1% host execution and optional `br1` saves. These timings describe that workload. Full-town services, rendering and ten continuous hours remain outside this measurement.
+
+| Actors | Scheduler p99 (ms) | Capture (ms) | Start to durable (ms) | In-process reopen (ms) | Peak working set (MB) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 20.706 | 3 | 83 | 111 | 75 |
+| 10,000 | 25.948 | 13 | 339 | 946 | 209 |
+| 100,000 | 33.342 | 392 | 2,653 | 8,435 | 1,370 |
+
+Snapshot capture occupies the caller. Time to confirmed durability includes capture, intervening work and status polling. Reopen measures `OpenVerified` before the separate state audit. Memory uses decimal MB for the probe process.
+
+Both formats cap stored payloads at 128 MiB. The compact reader also caps expansion at 256 MiB. [Test conversion on a copy](checkpoint-encoding.md) and measure your own history, callbacks and reload before choosing a population.
+
 ## From an empty game to a working adapter
 
 1. Extract the starter into a new directory. From there run `dotnet SocietySim.Cli.dll modules`. When using source instead, run `dotnet build src/SocietySim.Cli -c Release` from the repo root, then use `dotnet src/SocietySim.Cli/bin/Release/net10.0/SocietySim.Cli.dll` and prefix manifest paths with `examples/modules/`.
