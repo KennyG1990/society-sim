@@ -3,7 +3,10 @@ namespace SocietySim.Hosting;
 // Each option names the complete permitted exchange. Signed effects belong to that version of the action.
 public sealed record OfferTerm(string TermId,string ActionId,int Version,string TargetId,long Start,long End);
 public sealed record Proposal(string ProposalId,long Revision,string ActorId,string Other,string Authority,
-    long Expires,OfferTerm[] Terms);
+    long Expires,OfferTerm[] Terms)
+{
+    public long? IdentityRevision { get; init; }
+}
 public sealed record ProposalRef(string ProposalId,long Revision,string ActorId,string Authority);
 public sealed record Endorsement(string ProposalId,long Revision,string ActorId,string Authority,
     string TermId,string Token,bool Approved);
@@ -68,7 +71,9 @@ internal sealed partial class Behavior
         ModuleCatalog.CheckId(p.ProposalId,"proposal");
         ModuleCatalog.CheckId(p.Authority,"authority");
         Require(p.Revision>0 && p.Expires>0 && p.Expires<=MaxTick && p.ActorId!=p.Other &&
-            minds.ContainsKey(p.ActorId) && minds.ContainsKey(p.Other) && p.Terms is { Length: >0 and <=8 },
+            minds.ContainsKey(p.ActorId) && ModuleCatalog.ValidId(p.Other) &&
+            (p.IdentityRevision is >0 || p.IdentityRevision==null && minds.ContainsKey(p.Other)) &&
+            p.Terms is { Length: >0 and <=8 },
             "Invalid proposal, expiration or parties.");
         var seen=new HashSet<string>(StringComparer.Ordinal);
         foreach (var t in p.Terms)
@@ -86,7 +91,8 @@ internal sealed partial class Behavior
 
     private void CheckParties(Proposal p,ActorIdentities ids)
     {
-        Require(minds[p.ActorId].RetiredAt==null && minds[p.Other].RetiredAt==null &&
+        Require(minds[p.ActorId].RetiredAt==null &&
+            (p.IdentityRevision is long rev ? Permitted(p,rev) : minds[p.Other].RetiredAt==null) &&
             ids.Resolve(new(ActorId:p.ActorId))!=null && ids.Resolve(new(ActorId:p.Other))!=null,"Unavailable party.");
     }
 
@@ -184,6 +190,7 @@ internal sealed partial class Behavior
     {
         var a=LookupProposal(key);
         Require(!a.Withdrawn && a.Receipt==null && tick<a.Terms.Expires,"Inactive proposal.");
+        CheckParties(a.Terms,ids);
         if (a.Response!=null) return a.Response;
         var result=Evaluate(a.Terms,ids);
         agreements[key.ProposalId]=a with { Response=result };
@@ -198,6 +205,7 @@ internal sealed partial class Behavior
         var p=a.Terms;
         Require(!a.Withdrawn && a.Receipt==null && tick<p.Expires && a.Response is { Token:not null } d &&
             d.TermId==r.TermId && d.Token==r.Token,"Consent missing, expired or mismatched.");
+        CheckParties(p,ids);
         if (r.Approved)
         {
             Require(Evaluate(p,ids).TermId==r.TermId,"Circumstances changed.");

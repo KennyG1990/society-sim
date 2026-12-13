@@ -1,5 +1,7 @@
 # Interruptions and partial settlement v1
 
+For a confirmed intermediate location during host travel, use [stopJourney](habitat.md#confirm-a-stop-between-endpoints). This settles position only. It does not grant fractional work.
+
 Look for progressVersion 1 on behavior. Set divisible=true in defineAction only for divisible work. Duration must exceed one. Units and every need delta must split evenly across duration. Experimental trials and travel remain indivisible. For timed commitments use interruptible=true.
 
 1. Start an action normally. Advance to a tick before its deadline. Confirm the executor has stopped and reconcile actual consumption first. Unknown outcomes must keep the original step pending. Silence and disconnection never imply progress.

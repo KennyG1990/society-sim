@@ -89,7 +89,8 @@ public sealed partial class EngineSession
         }
         if (titles.Count!=0) throw new InvalidDataException("Orphan estate transfer.");
         foreach (var mind in snapshot.Behavior?.Autonomy?.Minds??[])
-            if (estates.TryGetValue(mind.Profile.ActorId,out var at) ? mind.RetiredAt!=at : mind.RetiredAt!=null)
+            if (estates.TryGetValue(mind.Profile.ActorId,out var at) ?
+                mind.RetiredAt!=at || mind.Terminal!=null : mind.RetiredAt!=mind.Terminal?.Loss.Tick)
                 throw new InvalidDataException("Inconsistent estate retirement.");
     }
 

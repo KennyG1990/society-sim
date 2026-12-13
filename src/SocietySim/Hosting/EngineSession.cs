@@ -73,6 +73,7 @@ public sealed partial class EngineSession : IDisposable
                 lease = new FileStream(slot + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                 if (expectedHash != null || File.Exists(slot)) image = Read(slot, expectedHash);
                 ValidateEstates(image);
+                LoadTerminalActors(image);
                 ValidateInstructions(image);
                 ValidateSettlementHistory(image);
                 if (image.Workday!=null && image.Behavior?.Autonomy!=null)
@@ -183,6 +184,7 @@ public sealed partial class EngineSession : IDisposable
         behavior = nextBehavior;
         social = nextSocial;
         behavior?.AttachSocial(social);
+        if (behavior!=null) behavior.Unscheduled=Unscheduled;
         if (behavior!=null) behavior.ParkedRelationships=social==null && image.Social?.Events.Length>0;
         if (behavior != null) behavior.Planner = deliberation;
         if (behavior != null) behavior.Coordinator = cooperation == null ? null : this;
@@ -239,7 +241,8 @@ public sealed partial class EngineSession : IDisposable
         if (Departed(goal.ActorId)) throw new ArgumentException("Actor has departed.");
         return Enabled(deliberation,"deliberation").Set(goal, Decisions);
     }
-    private bool Departed(string actor) => social != null ? !social.Present(actor) : parkedExits?.Contains(actor)==true;
+    private bool Departed(string actor) => terminalActors.Contains(actor) ||
+        (social != null ? !social.Present(actor) : parkedExits?.Contains(actor)==true);
     private HashSet<string>? parkedExits;
     private void CheckParkedClock(long tick)
     {
@@ -316,6 +319,8 @@ public sealed partial class EngineSession : IDisposable
         if (e.Kind=="assemble" || (e.Kind is "join" or "leave" or "support" && e.Subject != null && network.Managed(e.Subject)))
             throw new ArgumentException("Managed membership comes from cooperation policies.");
         if (network.Repeated(e)) return false;
+        if (terminalActors.Contains(e.ActorId) || e.Other!=null && terminalActors.Contains(e.Other))
+            throw new ArgumentException("Actor has retired.");
         CheckParkedClock(e.Tick);
         if (e.Kind=="exit" && network.Outstanding(e.ActorId)) throw new ArgumentException("Resolve outstanding promises first.");
         if (e.Other!=null) CheckPositionProvider(e.ActorId,e.Other);
@@ -444,6 +449,7 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         if (economy?.Protected(request.ActorId)==true) throw new ArgumentException("Reserved treasury identity.");
+        if (terminalActors.Contains(request.ActorId)) throw new ArgumentException("Retired identity.");
         var directory = Enabled(identities, "identity");
         bool changed = directory.Bind(request, workday == null ? null : workday.CheckBinding);
         memory?.Register(request.ActorId);

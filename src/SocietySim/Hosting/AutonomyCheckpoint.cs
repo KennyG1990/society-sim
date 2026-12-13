@@ -8,7 +8,7 @@ internal sealed partial class Behavior
             passages.Values.OrderBy(p => p.From, StringComparer.Ordinal).ThenBy(p => p.To, StringComparer.Ordinal).ToArray(),
             lastRequest, lastBatch,changes.Count==0?null:changes.ToArray(),
             journeys.Count==0?null:journeys.Values.OrderBy(b=>b.Policy.ActorId,StringComparer.Ordinal).ToArray(),
-            CaptureWork(),CaptureAgreements());
+            CaptureWork(),CaptureAgreements(),stops.Count==0?null:stops.Values.ToArray(),CaptureFences());
 
     private void RestoreAutonomy(AutonomyImage image)
     {
@@ -31,11 +31,12 @@ internal sealed partial class Behavior
             ValidateDirections(mind);
             ValidateProgress(mind);
             ValidateOwner(mind, image.LastRequest?.Batch ?? 0);
+            RestoreTerminal(mind);
             string id = mind.Profile.ActorId;
             Require(!minds.ContainsKey(id) && sites.ContainsKey(mind.Place) && mind.Turns >= 0 &&
                 mind.Turns <= long.MaxValue - MaxTick && mind.Priority is >= 0 and <= 101000 &&
                 mind.Due >= 0 && mind.Due <= tick + MaxCost && (mind.RetiredAt!=null
-                    ? mind.RetiredAt==mind.Due && mind.Due<=tick && mind.Step==null && !mind.Waiting && !HostExecutes(mind)
+                    ? mind.RetiredAt==mind.Due && mind.Due<=tick && mind.Step==null && !mind.Waiting && HostExecutes(mind)==(mind.Terminal!=null)
                     : mind.Waiting
                     ? HostExecutes(mind) && mind.Step != null && mind.Due <= tick : mind.Due >= tick),
                 "Invalid saved schedule.");
@@ -69,6 +70,8 @@ internal sealed partial class Behavior
             else Schedule(mind);
         }
         LoadRoutes(image.Journeys);
+        RestoreStops(image.Stops);
+        RestoreFences(image.Fences);
         RestoreWork(image.Work);
         RestoreAgreements(image.Agreements);
         foreach (var m in minds.Values)

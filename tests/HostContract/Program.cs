@@ -28,6 +28,32 @@ if (args is ["profile-ram", var workload, var slot])
 var directory = Directory.CreateTempSubdirectory();
 try
 {
+    var hosting = new HostManifest(1,"crossing",["actorIds","opportunities","actionOutcomes"],["identity","behavior"]);
+    string crossing = Path.Combine(directory.FullName,"crossing.sim");
+    JourneyStop observed;
+    var loss = new ActorLoss("crossing","end","unit",1,0,1,"offline");
+    using (var s = EngineSession.Connect(hosting,crossing))
+    {
+        s.DefineNeed(new("n",100,0));
+        s.BindActor(new("body","unit","carrier"));
+        s.AddNeed(new("unit","n",5));
+        s.SetupAutonomy(new([new("a",["b"],[]),new("b",[],[])],Execution:"host"));
+        s.EnrollActor(new("unit","a"));
+        var trip = s.AdvanceAutonomy(new(0,8,1)).Events.Single().Step!;
+        s.ReviseHabitat(new(1,"add","c"));
+        s.ReviseHabitat(new(2,"connect","a","c"));
+        s.ReviseHabitat(new(3,"connect","c","b"));
+        s.AdvanceAutonomy(new(1,8,2));
+        observed = new("crossing","stop","unit",0,trip.Token,"a","b","c",1,3,"delay",1);
+        Require(s.StopJourney(observed) && s.RetireActor(loss),"Missing handoff at c.");
+        s.Save();
+    }
+    using (var s = EngineSession.Connect(hosting,crossing))
+    {
+        Require(!s.StopJourney(observed) && !s.RetireActor(loss),"Duplicate terminal effect.");
+        Require(s.ReadAutonomy(new("unit")).Actor is { Place:"c",RetiredAt:1 } &&
+            s.AdvanceAutonomy(new(10,8,3)).Events.Length==0,"Unexpected revival.");
+    }
     string checkpoint = Path.Combine(directory.FullName, "host.town");
     var world = GameWorld.FoundTown(96, 71, [1, 7]);
     world.Save(checkpoint);

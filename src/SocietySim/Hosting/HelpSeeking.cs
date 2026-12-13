@@ -1,7 +1,10 @@
 namespace SocietySim.Hosting;
 
 // Contact evidence and delivery belong to the adapter. Only HelpIntent may cross to a listener.
-public sealed record HelpContact(string ActorId,string Outcome,bool Permitted);
+public sealed record HelpContact(string ActorId,string Outcome,bool Permitted)
+{
+    public long? IdentityRevision { get; init; }
+}
 public sealed record HelpPolicy(string ActorId,long Revision,long Tick,long Until,string NeedId,int Below,
     int Delay,string Outcome,HelpContact[] Contacts,int MinimumTrust=50,string? GoalId=null,bool Active=true);
 public sealed record HelpQuery(string ActorId);
@@ -31,7 +34,8 @@ internal sealed partial class Behavior
             p.Until>p.Tick && p.Until<=MaxTick && p.Delay is >=1 and <=10000 &&
             p.MinimumTrust is >=0 and <=100 && actors[p.ActorId].Levels.Any(l=>l.NeedId==p.NeedId) &&
             p.Below>0 && p.Below<=needs[p.NeedId].Capacity && p.Contacts is { Length:<=16 } &&
-            p.Contacts.All(c=>c!=null && c.ActorId!=p.ActorId && minds.ContainsKey(c.ActorId)
+            p.Contacts.All(c=>c!=null && c.ActorId!=p.ActorId && ModuleCatalog.ValidId(c.ActorId)
+                && (c.IdentityRevision is >0 || c.IdentityRevision==null && minds.ContainsKey(c.ActorId))
                 && ModuleCatalog.ValidId(c.Outcome)) &&
             p.Contacts.Select(c=>c.ActorId).Distinct().Count()==p.Contacts.Length,"Invalid help policy.");
         if (p.GoalId!=null) ModuleCatalog.CheckId(p.GoalId,"goal");
@@ -44,6 +48,8 @@ internal sealed partial class Behavior
         CheckPolicy(m,p);
         var h=m.Help;
         if (h!=null && Hash(h.Policy)==Hash(p)) return false;
+        Require(!p.Active || p.Contacts.All(c=>c.IdentityRevision is not long rev || External(c.ActorId,rev)),
+            "External contact needs a bound unscheduled identity.");
         Require(m.RetiredAt==null && p.Tick==tick && p.Revision-1==(h?.Policy.Revision??0) &&
             (!p.Active || DutyActive(m,p)),
             "Expected current time, next policy revision and a personal duty.");
@@ -70,8 +76,9 @@ internal sealed partial class Behavior
 
     private int Trust(HelpPolicy p,string other) => society?.Preference(p.ActorId,other)??50;
     private bool Listener(Mind m,HelpPolicy p,HelpContact c) =>
-        !ParkedRelationships && c.Permitted && c.Outcome==p.Outcome && minds.TryGetValue(c.ActorId,out var peer) &&
-        peer.Place==m.Place && Available(peer) && Trust(p,c.ActorId)>=p.MinimumTrust;
+        !ParkedRelationships && c.Permitted && c.Outcome==p.Outcome && Trust(p,c.ActorId)>=p.MinimumTrust &&
+        (c.IdentityRevision is long rev ? CanReach(m,c,rev) :
+            minds.TryGetValue(c.ActorId,out var peer) && peer.Place==m.Place && Available(peer));
 
     private Mind CheckRelief(Mind m)
     {

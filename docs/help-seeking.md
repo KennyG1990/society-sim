@@ -1,5 +1,19 @@
 # Asking for help
 
+## Reach an external listener
+
+With behavior `externalHelpVersion` 1, bind the listener to a stable identity. Leave the listener outside the autonomous and workday schedules. Add `identityRevision` to that entry in the requester's `setHelpPolicy.contacts`. Omit it for peers. The requester still chooses whether and whom to ask.
+
+```python
+game.call("reportReach", world=world, actorId="unit", listener="operator",
+          identityRevision=1, revision=1, tick=now, until=now+4,
+          siteId="dock", outcome="assist", available=True, permitted=True)
+```
+
+`EngineSession.ReportReach` takes the same fields. Attest only actual contact at the actor's site. Send a higher revision immediately when the listener moves, becomes busy, changes the kind of help offered, or withdraws permission. Revisions start at 1 and advance by one per requester and listener. Use a short window, at most 1,000 ticks, exclusive of `until`. Keep the revision counter with the paired save.
+
+Read `helpIntent` again just before delivery. Only send its public signal to the selected listener. Record the existing `respondHelp` receipt. Delivery is distinct from relief. On reconnect the permission lapses. Reobserve with the next revision before retrying a pending signal using the same episode key. An old revision cannot reactivate contact. A reach report never grants authority to make an offer.
+
 Enable `identity` and `behavior`. Check `helpVersion` 1. This is an optional decision on an [enrolled actor's clock](autonomy.md). A host supplies who is in contact and what they are allowed to hear. Society Sim decides whether to ask and picks a listener. There is no broadcast, automatic transfer, generated dialogue or second clock.
 
 ## Supply a contact list

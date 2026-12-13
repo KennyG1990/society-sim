@@ -1,5 +1,9 @@
 # Use Society Sim in your game
 
+For interrupted host travel see [confirmed intermediate stops](habitat.md#confirm-a-stop-between-endpoints).
+For permanent host-confirmed loss see [ending a timeline](terminal-actors.md).
+An adapter can report [external listeners](help-seeking.md#reach-an-external-listener) and [external offers](agreements.md#offers-from-an-external-controller) separately. Embedded hosts must call `DisconnectAdapter()` whenever a controller disconnects or changes. The packaged pipe server does this on detach.
+
 Optional capabilities share the same session and checkpoint. Read the module catalog before declaring providers.
 
 | Module | Guide | Core operations |

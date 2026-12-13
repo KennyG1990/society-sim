@@ -51,12 +51,15 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
     public ChoiceReason? Choice { get; init; }
     public string? ContactCursor { get; init; }
     public long? RetiredAt { get; init; }
+    public JourneyStop? LastStop { get; init; }
+    public TerminalRecord? Terminal { get; init; }
 }
 public sealed record AutonomyView(long Tick, long Batch, int Population, int Waiting, long? NextTick, Mind? Actor = null);
 
 internal sealed record AutonomyImage(Habitat Setup, Mind[] Minds, Passage[] Passages,
     AdvanceRequest? LastRequest = null, AdvanceResult? LastBatch = null, HabitatChange[]? Changes=null,
-    RouteBook[]? Journeys=null,WorkImage? Work=null,AgreementImage? Agreements=null);
+    RouteBook[]? Journeys=null,WorkImage? Work=null,AgreementImage? Agreements=null,
+    StopRecord[]? Stops=null,ExternalFence[]? Fences=null);
 
 internal readonly record struct Wake(long Due, int Stage, int Priority, string Actor) : IComparable<Wake>
 {

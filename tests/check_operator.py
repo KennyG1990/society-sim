@@ -14,10 +14,10 @@ from zipfile import ZipFile
 
 
 class Server:
-    def __init__(self, folder, name, dotnet):
+    def __init__(self, folder, name, dotnet, slot="operator.sim"):
         self.samples = queue.Queue()
         self.errors = []
-        args = ["--pipe", name, "--manifest", "memory.json", "--slot", "operator.sim", "--json"]
+        args = ["--pipe", name, "--manifest", "memory.json", "--slot", slot, "--json"]
         env = os.environ | {"SOCIETYSIM_DOTNET": dotnet, "SOCIETYSIM_UNATTENDED": "1"}
         command = ([os.environ["COMSPEC"], "/d", "/c", "call", "Run Society Sim.cmd", *args]
                    if os.name == "nt" else [dotnet, "SocietySim.Cli.dll", "serve", *args])
@@ -51,6 +51,39 @@ class Server:
         self.process.wait(timeout=12)
         self.reader.join(2)
         assert self.process.returncode == 0, str(self.errors) + self.process.stderr.read()
+
+
+def check_reach(folder,dotnet):
+    from client import GameConnection
+    from check_commitments import base, step
+    from check_help import setup, read, receipt
+    from check_social import denied
+    name="reach-"+uuid.uuid4().hex[:12]
+    server=Server(folder,name,dotnet,"reach.sim")
+    try:
+        server.wait(lambda s: not s["connected"])
+        with GameConnection(dotnet=dotnet,pipe=name) as g:
+            world=g.setup["world"]
+            g.call("configure",**(base|dict(world=world)))
+            p=setup(g)
+            g.call("bindActor",actorId="guest",hostKey="guest",kind="outside")
+            p["contacts"]=[dict(actorId="guest",outcome="power",permitted=True,identityRevision=1)]
+            g.call("setHelpPolicy",**p)
+            reach=dict(actorId="a",listener="guest",identityRevision=1,world=world,
+                       tick=0,until=8,siteId="left",outcome="power",available=True,permitted=True)
+            g.call("reportReach",**reach,revision=1)
+            step(g,2)
+            signal=read(g)
+            assert signal["recipient"]=="guest"
+        server.wait(lambda s: not s["connected"] and s["requests"]>0)
+        with GameConnection(dotnet=dotnet,pipe=name) as g:
+            assert not read(g),"stale reach on a new pipe connection"
+            denied(g,"respondHelp",**receipt(signal,2,"delivered"))
+            g.call("reportReach",**(reach|dict(tick=2,revision=2)))
+            assert read(g)==signal
+    finally:
+        server.stop()
+    print("PASS second adapter requires fresh contact with unchanged episode")
 
 
 def check(folder, dotnet):
@@ -124,3 +157,4 @@ if __name__ == "__main__":
         with ZipFile(args.archive) as archive:
             archive.extractall(folder)
         check(folder, args.dotnet)
+        check_reach(folder,args.dotnet)

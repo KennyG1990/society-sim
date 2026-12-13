@@ -1,5 +1,25 @@
 # Ask an actor to choose terms
 
+## Offers from an external controller
+
+With behavior `externalOfferVersion` 1, bind the controller as an identity without a simulated schedule. Add its current `identityRevision` to the proposal alongside `other`. Peer offers omit this field. The host authenticates its controller and authorizes exactly one set of terms.
+
+```python
+proposal = dict(proposalId="shift", revision=1, actorId="worker", other="dispatcher",
+                identityRevision=1, authority="desk", expires=now+4,
+                terms=[dict(termId="day", actionId="sort", version=1, targetId="bay",
+                            start=now, end=now+8)])
+game.call("permitOffer", world=world, proposal=proposal, revision=1,
+          tick=now, until=now+3, permitted=True)
+game.call("submitOffer", **proposal)
+key = {k: proposal[k] for k in ("proposalId", "revision", "actorId", "authority")}
+response = game.call("considerOffer", **key)
+```
+
+Use a registered agreement-only action and matching target. `EngineSession.PermitOffer` accepts the same permission. Send the next permission revision per proposal ID and external party to renew or revoke it. A change to any term requires a new permission and the usual proposal revision. Permission ends at `until`, at most 1,000 ticks and no later than proposal expiry. An authorized duty still requires normal execution and confirmation.
+
+On reconnect, refresh the host observation with the next permission revision. Embedded hosts call `DisconnectAdapter()` before changing controllers. An old grant, reach report, or cached decision cannot authorize new work. To end an unresolved offer, withdraw it. Neither a grant nor an endorsement proves work occurred or transfers money.
+
 Check agreementVersion 1 on behavior. Bind and enroll both parties. The actor decides whether to take on a timed responsibility offered by the other party. Each permitted exchange is one atomic action with known benefits and costs. The adapter authenticates the parties, checks legal authority and executes host-owned effects.
 
 ## Define what can be exchanged

@@ -64,12 +64,12 @@ def check(dotnet, archive):
                     or not (Path(folder) / (name + ".md")).is_file()):
                 raise ValueError(f"Missing or changed {name} adapter contract")
         behavior = next(m for m in catalog["modules"] if m["id"] == "behavior")
-        for feature in ("commitment","progress","habitat","routeLearning","procedure","preference","turnContext",
+        for feature in ("externalOffer","externalHelp","retirement","journeyStop","commitment","progress","habitat","routeLearning","procedure","preference","turnContext",
                         "operationEffects","operationCancellation","stationaryCustody","agreement","direction","help"):
             spec=by_id["retrieval" if feature in ("preference","turnContext") else "behavior"]
             if spec.get(feature+"Version")!=1:
                 raise ValueError(f"Missing {feature} contract")
-        if not {"setCommitment","reportDirection","setHelpPolicy","helpIntent","respondHelp",
+        if not {"permitOffer","reportReach","retireActor","stopJourney","setCommitment","reportDirection","setHelpPolicy","helpIntent","respondHelp",
                 "interruptActivity","continueActivity","reviseHabitat","knownSite",
                 "setRouteLearning","routeStatus","defineProcedure","openOrder","transferOrder",
                 "reportFacility","orderStatus","orderFact","returnOrder","depositOrder","reportPickup","cancelOperation",

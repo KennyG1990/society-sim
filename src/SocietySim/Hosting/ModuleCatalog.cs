@@ -19,8 +19,12 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? ProcurementVersion { get; init; }
     public int? DirectionVersion { get; init; }
     public int? HelpVersion { get; init; }
+    public int? ExternalHelpVersion { get; init; }
+    public int? ExternalOfferVersion { get; init; }
     public int? ProgressVersion { get; init; }
     public int? HabitatVersion { get; init; }
+    public int? JourneyStopVersion { get; init; }
+    public int? RetirementVersion { get; init; }
     public int? RouteLearningVersion { get; init; }
     public int? ProcedureVersion { get; init; }
     public int? OperationEffectsVersion { get; init; }
@@ -57,13 +61,14 @@ public static class ModuleCatalog
         new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
             ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget",
              "chooseAction", "resolveAction", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",
-             "reportDirection","setHelpPolicy","helpIntent","respondHelp",
+             "reportDirection","setHelpPolicy","helpIntent","respondHelp","reportReach",
              "advanceAutonomy", "respondAutonomy", "autonomyStatus", "executionStatus", "setExecutor", "respondExecution",
-             "interruptActivity","continueActivity","reviseHabitat","knownSite","setRouteLearning","routeStatus",
+             "interruptActivity","continueActivity","reviseHabitat","knownSite","setRouteLearning","routeStatus","stopJourney","retireActor",
              "defineProcedure","reportFacility","openOrder","transferOrder","orderStatus","orderFact","returnOrder",
-             "depositOrder","reportPickup","cancelOperation","submitOffer","considerOffer","withdrawOffer","authorizeOffer","offerStatus"],
+             "depositOrder","reportPickup","cancelOperation","permitOffer","submitOffer","considerOffer","withdrawOffer","authorizeOffer","offerStatus"],
             ["identity"]) { BehaviorVersion = 1, AutonomyVersion = 2, HandoffVersion = 1, CommitmentVersion = 1,
-                DirectionVersion=1, HelpVersion=1, ProgressVersion = 1, HabitatVersion = 1, RouteLearningVersion=1, ProcedureVersion=1,
+                DirectionVersion=1, HelpVersion=1, ExternalHelpVersion=1, ProgressVersion = 1, HabitatVersion = 1, JourneyStopVersion=1, RetirementVersion=1,
+                RouteLearningVersion=1, ProcedureVersion=1, ExternalOfferVersion=1,
                 OperationEffectsVersion=1, OperationCancellationVersion=1, StationaryCustodyVersion=1, AgreementVersion=1 },
         new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "recall"]),
         new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply","turnContextStatus","replaceTurnContext"], ["memory"])

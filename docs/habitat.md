@@ -1,5 +1,21 @@
 # Habitat revisions v1
 
+## Confirm a stop between endpoints
+
+With `journeyStopVersion` 1, use `EngineSession.StopJourney` or `stopJourney` for observed host travel. A normal negative reply still means the actor stayed at the origin. If the outcome is unknown, retain the pending trip.
+
+The host owns geometry. Register the observed site C with `reviseHabitat` if necessary and provide directed links A → C and C → B. Attest only a stop on the actual segment. Link membership alone cannot establish physical position. Use the **current** map revision and clock, the original token from `autonomyStatus.actor.step`, and a stable event ID.
+
+```python
+game.call("stopJourney", world=world, eventId=observation_id, actorId=actor_id,
+          revision=0, token=trip["token"], origin="A", destination="B",
+          siteId="C", tick=now, mapRevision=revision, reason="accessEnded", elapsed=2)
+```
+
+Fixed hosts use revision 0. Mixed hosts supply the current host owner revision and `sessionId` from `executionStatus`. Refresh the session on reconnect. Omit elapsed if unmeasured. A confirmed stop may precede the due tick or resolve a waiting trip. `lastStop` records measured ticks without advancing the clock again. `lastResult.kind` becomes `stopped`. The original trip retains the intended destination and cargo. The actor observes C and replans there. Other actors keep their own passage decisions. No arrival, delivery, wage or destination work is inferred.
+
+An exact retry returns `applied=false`. Conflicting receipts fail. Save with the matching host journal. Use the original generation and matching executable for rollback.
+
 After setupAutonomy, check habitatVersion 1 on behavior. Send reviseHabitat with consecutive revision numbers across the map starting at 1. Repeat the identical change safely. Save the revision with the host generation.
 
 ```jsonl

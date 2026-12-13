@@ -65,6 +65,7 @@ internal static class OperatorServer
                     finally
                     {
                         monitor.Connected = false;
+                        session.DisconnectAdapter();
                         // A peer EOF may set IsConnected=false while the server handle is still
                         // in the Broken state. Reset every accepted connection before waiting again.
                         pipe.Disconnect();
