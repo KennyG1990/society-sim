@@ -66,7 +66,7 @@ internal sealed partial class Institution
         ModuleCatalog.CheckId(who,"actor"); ModuleCatalog.CheckId(name,"group");
         Check(social.Member(name,who) && e.Tick>=Tick && e.Tick>=social.Tick && e.Tick<=1_000_000_000_000 &&
             (behavior==null || behavior.Now==e.Tick));
-        bool mandated=who==social.Leader(name);
+        bool mandated=who==social.Leader(name,e.Tick);
         var saved=new CivicEntry(e,social.Count,propertyTransfer);
         if (e.Kind=="charter")
         {
@@ -174,12 +174,12 @@ internal sealed partial class Institution
         }
         history.Add(e.EventId,saved); Tick=e.Tick; return true;
     }
-    public InstitutionView View(CivicQuery q,Social social,AccountLedger bank)
+    public InstitutionView View(CivicQuery q,Social social,AccountLedger bank,long now)
     {
         ArgumentNullException.ThrowIfNull(q);
         var body=groups[q.Group];
         Check(social.Member(q.Group,q.ActorId));
-        return new(body.Site,bank.Balance(body.Account).Amount,body.Closed?null:social.Leader(q.Group),
+        return new(body.Site,bank.Balance(body.Account).Amount,body.Closed?null:social.Leader(q.Group,now),
             body.Staff.Where(a=>social.Member(q.Group,a)).Order(StringComparer.Ordinal).ToArray(),
             body.Services.Values.ToArray(),body.Lessons.GetValueOrDefault(q.ActorId)?.ToArray()??[],
             body.Dependents.Where(a=>social.Member(q.Group,a)).Order(StringComparer.Ordinal).ToArray(),body.Closed);

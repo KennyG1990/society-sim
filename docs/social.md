@@ -1,5 +1,7 @@
 # Reports, relationships and organized groups
 
+The default is strict majority. A founder may opt into [a higher voting threshold or minimum support](institutions.md). Group views include the required supporter count.
+
 ## Competition without accusations
 
 With `rivalryVersion: 1`, a witness may treat a competitor differently while still trusting their testimony. Both participants must already be in the same group. For a contest the host actually observed, send these payloads to `recordSocial`. Steps two and three are optional choices.

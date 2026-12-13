@@ -5,8 +5,11 @@ namespace SocietySim.Hosting;
 
 // Permission to share one genuinely transferable level. No group, office, vote or recipient is an input.
 public sealed record CooperationPolicy(string ActorId, string NeedId, long Revision, int Initiative,
-    int TrustFloor, int MaxContribution, long Reserve, int MaxShare, int Fee, bool Active = true);
-public sealed record Ballot(string Actor, string? Choice);
+    int TrustFloor, int MaxContribution, long Reserve, int MaxShare, int Fee, bool Active = true)
+{
+    public MandateRule? Mandate { get; init; }
+}
+public sealed record Ballot(string Actor, string? Choice=null);
 public sealed record Pledge(string Actor, int Amount);
 public sealed record Meeting(long Tick, string Site, string Reason, string? Group = null,
     string? Leader = null, string? Worker = null, int Units = 0, Ballot[]? Votes = null,
@@ -27,7 +30,7 @@ internal sealed class Cooperation
         var old = People.GetValueOrDefault(policy.ActorId);
         if (old?.Policy == policy) return false;
         if (policy.Revision < 1 || (!restore && policy.Revision-1 != (old?.Policy.Revision ?? 0)) ||
-            policy.Initiative is < 0 or > 100 || policy.TrustFloor is < 0 or > 100 ||
+            policy.Initiative is < 0 or > 100 || policy.TrustFloor is < 0 or > 100 || policy.Mandate is { Valid:false } ||
             policy.MaxContribution is < 0 or > 1000000 || policy.Reserve < 0 ||
             policy.MaxShare is < 0 or > 10000 || policy.Fee is < 0 or > 1000000 ||
             (policy.MaxShare > 0) != (policy.Fee > 0) || !world.HasNeed(policy.ActorId,policy.NeedId) ||
@@ -153,14 +156,16 @@ public sealed partial class EngineSession
             identities!.Resolve(new(ActorId:name))!=null || commerce?.Committed(name)==true ||
             parkedOwners?.Contains(name)==true)) return Refuse("occupied");
         if (local.Length<3 && !existing) return Refuse("contact");
+        var procedure=existing ? network.Procedure(name) : local[0].Mandate;
+        bool conflict=local.Any(v=>v.Mandate!=procedure);
+        if (conflict && !existing) return Refuse("procedureConflict");
         // Voters can abstain. A candidate cannot cast a vote for itself.
         var ballots=local.Select(v=>new Ballot(v.ActorId,local.Where(c=>c.Initiative>0 &&
                 c.ActorId!=v.ActorId && people[v.ActorId].WithheldFrom!=c.ActorId &&
                 network.Preference(v.ActorId,c.ActorId)>=v.TrustFloor)
             .OrderByDescending(c=>c.Initiative + network.Preference(v.ActorId,c.ActorId))
             .ThenBy(c=>c.ActorId,StringComparer.Ordinal).FirstOrDefault()?.ActorId)).ToArray();
-        string? leader=ballots.Where(v=>v.Choice!=null).GroupBy(v=>v.Choice)
-            .FirstOrDefault(g=>g.Count()>local.Length/2)?.Key;
+        string? leader=MandateRule.Winner(ballots.Select(v=>v.Choice),local.Length,procedure);
         if (leader==null && !existing) return Refuse("noMandate",ballots);
 
         // Event IDs are independent of batch boundaries, admission order and host sessions.
@@ -173,7 +178,8 @@ public sealed partial class EngineSession
             return id;
         }
         void SocialAct(string actor,string kind,string? other=null) =>
-            network.Apply(new(Next(),now,actor,kind,other,name),identities!,sim);
+            network.Apply(new(Next(),now,actor,kind,other,name)
+                { Mandate=kind=="assemble"?procedure:null },identities!,sim);
         string Act(string actor,string kind,long amount=0,string? other=null,string? reference=null,
             string? receipt=null,int? units=null)
         {
@@ -184,7 +190,8 @@ public sealed partial class EngineSession
         }
         if (!existing) SocialAct(leader!,"assemble");
         else foreach (var member in network.Members(name))
-            if (!local.Any(p=>p.ActorId==member)) SocialAct(member,"leave");
+            if (!local.Any(p=>p.ActorId==member && p.Mandate==procedure)) SocialAct(member,"leave");
+        if (conflict) return Refuse("procedureConflict");
         foreach (var v in ballots)
             if (!network.Member(name,v.Actor)) SocialAct(v.Actor,"join");
         foreach (var v in ballots)

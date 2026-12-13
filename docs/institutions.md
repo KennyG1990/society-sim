@@ -1,5 +1,20 @@
 # Collective decisions
 
+## Set a voting rule at formation
+
+With an explicit mandate, a `support` vote may include `until` as an exclusive expiry tick. An expired supporter remains a member and counts toward the denominator. A new vote replaces the old term. A default-rule group rejects new timed votes. Previously stored default votes keep their legacy interpretation.
+
+When social advertises `mandateVersion: 1`, attach a mandate to a founding event. The following group needs at least two supporters and at least two thirds of all members.
+
+```json
+{"actorId":"f","kind":"found","eventId":"begin","tick":1,"subject":"circle",
+ "mandate":{"numerator":2,"denominator":3,"minSupport":2}}
+```
+
+The required count is the larger of minSupport and the share multiplied by membership rounded up. The numerator must be more than half the denominator and less than the denominator. The denominator is 3–10,000. MinSupport defaults to 1 and cannot exceed 100,000. Omit mandate for the legacy strict majority. Members can abstain. Self-votes are forbidden. Five members need four supporters under two thirds. Three members need two. A small group can have no possible winner.
+
+Check `socialStatus.groups[].requiredSupport`, mandate and leader before attempting service. A mandate belongs to one group for its lifetime. Members may change their support or leave. Loss of office stops further spending by that actor. A departed voter can change the denominator too. An already paid service keeps its worker, benefit and original authority on reload. The same rule governs every participant. See [mutual aid](cooperation.md) for formation without a designated leader.
+
 For autonomous formation see [mutual aid](cooperation.md). For a family or community supplied by the host, check `successionVersion` 1 on institutions. A host may attest a generational transition through `govern`. Every event has a new eventId, current tick and the same group.
 
 1. A leader marks a member dependent. An adult owner in the group can `nominate` that dependent in other. Both need individual accounts in the same currency. One nomination per owner. Use `revokeEstate` with the same actors and nomination ID in reference to cancel.

@@ -13,7 +13,7 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 | commerce | [Automatic sourcing and freight hiring](procurement.md) | trade with procure, freightBid, source, supplierFailed, carrierFailed, withdrawBid or stopProcurement |
 | deliberation | [Longer plans and measurements](deliberation.md) | setAmbition, suggestAction, measure, studyStatus |
 | commerce | [Combinations of owned materials](processes.md) | planProcess, trade, tradeStatus |
-| institutions | [Collective decisions](institutions.md) | govern, institutionStatus |
+| institutions | [Voting rules, paid service and succession](institutions.md) | govern, institutionStatus |
 | cooperation | [Autonomous mutual aid](cooperation.md) | setCooperation, cooperationStatus |
 | behavior | [Competing commitments and directions](commitments.md) | setCommitment, reportDirection, autonomyStatus |
 | behavior | [Asking for help](help-seeking.md) | setHelpPolicy, helpIntent, respondHelp |

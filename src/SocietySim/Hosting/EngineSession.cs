@@ -218,6 +218,8 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(input);
         var council = Enabled(institution,"institutions");
+        if (social!.Procedure(input.Group)!=null && input.Tick<SocialNow && !council.Repeated(input))
+            throw new ArgumentException("Renew authority at the current tick.");
         if (social!.Managed(input.Group)) throw new ArgumentException("Automatic mandates are settled by the scheduler.");
         CheckParkedClock(input.Tick);
         if (input.Kind=="settleEstate") return SettleEstate(input,council);
@@ -242,7 +244,11 @@ public sealed partial class EngineSession : IDisposable
         if (applied && input.Kind=="instruct") behavior?.BookLabor(input.Reference!);
         return applied;
     }
-    public InstitutionView ReadInstitution(CivicQuery query) => Enabled(institution,"institutions").View(query,social!,economy!);
+    private long SocialNow=>Math.Max(Math.Max(behavior?.Now??image.Behavior?.Tick??0,social?.Tick??0),
+        Math.Max(institution?.Tick??image.Institution?.Entries.LastOrDefault()?.Act.Tick??0,
+            commerce?.Tick??image.Commerce?.Events.LastOrDefault()?.Input.Tick??0));
+    public InstitutionView ReadInstitution(CivicQuery query) =>
+        Enabled(institution,"institutions").View(query,social!,economy!,SocialNow);
 
     public bool SuggestAction(ActionAdvice input)
     {
@@ -336,6 +342,9 @@ public sealed partial class EngineSession : IDisposable
         if (e.Kind=="assemble" || (e.Kind is "join" or "leave" or "support" && e.Subject != null && network.Managed(e.Subject)))
             throw new ArgumentException("Managed membership comes from cooperation policies.");
         if (network.Repeated(e)) return false;
+        if (e.Subject!=null && (network.Procedure(e.Subject)!=null || e.Mandate!=null) &&
+            (e.Kind is "found" or "support" or "leave" or "join") && e.Tick<SocialNow)
+            throw new ArgumentException("Use the current tick for membership and voting.");
         if (terminalActors.Contains(e.ActorId) || e.Other!=null && terminalActors.Contains(e.Other))
             throw new ArgumentException("Actor has retired.");
         CheckParkedClock(e.Tick);
@@ -355,7 +364,7 @@ public sealed partial class EngineSession : IDisposable
         var network = Enabled(social, "social");
         ArgumentNullException.ThrowIfNull(q);
         if (identities!.Resolve(new(ActorId:q.ActorId)) == null) throw new ArgumentException("Unknown actor.");
-        return network.View(q, behavior?.Now ?? network.Tick);
+        return network.View(q,SocialNow);
     }
 
     public SessionStats ReadStats()

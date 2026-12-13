@@ -2,7 +2,25 @@ namespace SocietySim.Hosting;
 
 public sealed record SocialEvent(string EventId, long Tick, string ActorId, string Kind, string? Other = null,
     string? Subject = null, string? Predicate = null, string? Value = null, string? Reference = null,
-    long? Until = null, bool Private = false, int Confidence = 80);
+    long? Until = null, bool Private = false, int Confidence = 80)
+{
+    public MandateRule? Mandate { get; init; }
+}
+
+public sealed record MandateRule(int Numerator,int Denominator,int MinSupport=1)
+{
+    internal bool Valid => Denominator is >=3 and <=10000 && Numerator>Denominator/2 &&
+        Numerator<Denominator && MinSupport is >=1 and <=100000;
+
+    internal static int Required(int members,MandateRule? rule) => rule==null ? members/2+1 :
+        Math.Max(rule.MinSupport,(int)(((long)members*rule.Numerator+rule.Denominator-1)/rule.Denominator));
+
+    internal static string? Winner(IEnumerable<string?> ballots,int count,MandateRule? rule)
+    {
+        int needed=Required(count,rule);
+        return ballots.Where(v=>v!=null).GroupBy(v=>v).FirstOrDefault(g=>g.Count()>=needed)?.Key;
+    }
+}
 public sealed record SocialQuery(string ActorId, string? Subject = null, string? Predicate = null);
 public sealed record SocialReport(string Origin, string Observer, string Subject, string Predicate, string Value,
     long Observed, long Received, string Channel, string Receipt, string? Parent, string? Speaker, int Hops,
@@ -13,7 +31,11 @@ public sealed record Relationship(string Other, int Trust, int Affinity, int Pro
     public Rivalry? Rivalry { get; init; }
 }
 public sealed record Belief(string Subject, string Predicate, string Value, int Confidence, int Sources);
-public sealed record Circle(string Name, string? Parent, string? Leader, string[] Members);
+public sealed record Circle(string Name, string? Parent, string? Leader, string[] Members)
+{
+    public MandateRule? Mandate { get; init; }
+    public int RequiredSupport => MandateRule.Required(Members.Length,Mandate);
+}
 public sealed record SocialView(long Tick, SocialReport[] Reports, Belief[] Beliefs, Relationship[] Relationships, Circle[] Groups);
 internal sealed record SocialImage(SocialEvent[] Events);
 
@@ -30,6 +52,9 @@ internal sealed partial class Social
     private readonly HashSet<string> talking = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string?> parents = new(StringComparer.Ordinal);
     private readonly HashSet<string> managed = new(StringComparer.Ordinal);
+    private readonly Dictionary<string,MandateRule> constitutions=new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Group,string Voter),long> terms=[];
+    internal MandateRule? Procedure(string group)=>constitutions.GetValueOrDefault(group);
     private readonly Dictionary<(string Group,string Actor),string> admissions = [];
     internal string? Admission(string group,string actor) => admissions.GetValueOrDefault((group,actor));
     internal bool Managed(string group) => managed.Contains(group);
@@ -125,6 +150,7 @@ internal sealed partial class Social
         ModuleCatalog.CheckId(e.EventId,"event");
         if (events.TryGetValue(e.EventId, out var old)) { Check(old == e); return false; }
         string a = e.ActorId, b = e.Other ?? "", key = e.Subject ?? "";
+        Check(e.Mandate==null || (e.Kind is "found" or "assemble") && e.Mandate.Valid);
         foreach (var field in new[] { e.EventId, a, e.Other, e.Subject, e.Predicate, e.Value, e.Reference })
             if (field != null) ModuleCatalog.CheckId(field, "social");
         Check(e.Tick >= Tick && e.Tick <= 1_000_000_000_000 && e.Confidence is >= 1 and <= 100 &&
@@ -223,12 +249,24 @@ internal sealed partial class Social
             case "found":
                 Check(key.Length > 0 && !parents.ContainsKey(key) && (e.Reference == null ||
                     members.TryGetValue(reference, out var parent) && parent.ContainsKey(a)));
+                if (e.Mandate!=null) constitutions.Add(key,e.Mandate);
                 parents.Add(key, e.Reference); members.Add(key, new(StringComparer.Ordinal) { [a] = null }); break;
             case "join":
                 Check(members.TryGetValue(key, out var group) && !group.ContainsKey(a));
                 members[key].Add(a, null); break;
             case "support":
                 Check(members.TryGetValue(key, out var circle) && circle.ContainsKey(a) && (b == "" || circle.ContainsKey(b)));
+                // Old saves predating configurable rules ignored Until on ordinary votes.
+                if (e.Until is long until && Procedure(key)!=null)
+                {
+                    Check(b.Length>0);
+                    terms[(key,a)]=until;
+                }
+                else
+                {
+                    Check(e.Until==null || restoring);
+                    terms.Remove((key,a));
+                }
                 members[key][a] = e.Other; break;
             case "leave": Check(members.ContainsKey(key) && members[key].ContainsKey(a)); Leave(key, a); break;
             case "exit":
@@ -251,6 +289,7 @@ internal sealed partial class Social
         var list = members[group];
         if (!list.Remove(actor)) return;
         admissions.Remove((group,actor));
+        terms.Remove((group,actor));
         foreach (var peer in list.Keys)
         {
             if (Edge(peer,actor).Rivalry?.Group==group) EndRivalry(peer,actor);
@@ -259,10 +298,11 @@ internal sealed partial class Social
         foreach (var voter in list.Where(x => x.Value == actor).Select(x => x.Key).ToArray()) list[voter] = null;
     }
     public bool Member(string name, string who) => members.TryGetValue(name, out var m) && m.ContainsKey(who);
-    public string? Leader(string name)
+    public string? Leader(string name,long at)
     {
         var m = members[name];
-        return m.Values.Where(v => v != null).GroupBy(v => v).FirstOrDefault(v => v.Count() > m.Count / 2)?.Key;
+        var ballots=m.Select(v=>at<terms.GetValueOrDefault((name,v.Key),long.MaxValue)?v.Value:null);
+        return MandateRule.Winner(ballots,m.Count,Procedure(name));
     }
     public bool Present(string actor) => !departed.Contains(actor);
     public bool Talks(string actor) => talking.Contains(actor);
@@ -315,8 +355,8 @@ internal sealed partial class Social
             Beliefs(a, now).Where(b => (q.Subject == null || b.Subject == q.Subject) &&
             (q.Predicate == null || b.Predicate == q.Predicate)).ToArray(),
             edges.TryGetValue(a, out var map) ? map.Values.OrderBy(r => r.Other, StringComparer.Ordinal).ToArray() : [],
-            members.Where(m => m.Value.ContainsKey(a)).Select(m => new Circle(m.Key, parents[m.Key], Leader(m.Key),
-                m.Value.Keys.Order(StringComparer.Ordinal).ToArray())).ToArray());
+            members.Where(m => m.Value.ContainsKey(a)).Select(m => new Circle(m.Key, parents[m.Key], Leader(m.Key,now),
+                m.Value.Keys.Order(StringComparer.Ordinal).ToArray()) { Mandate=Procedure(m.Key) }).ToArray());
     }
 
     public IEnumerable<Evidence> Visible(ContextQuery q)
