@@ -19,6 +19,7 @@ Use a trusted local starter and the matching .NET 10 runtime. The C# probes also
 
 ```sh
 python -B tests/check_world_matrix.py starter.zip SHA256
+python -B tests/check_compact.py starter.zip previous-plain-starter.zip
 python -B tests/check_portability.py starter.zip 1000 10000 100000 limit
 python -B tests/check_dense_history.py starter.zip 1000 10000 100000 --compact
 python -B tests/qualify_endurance.py starter.zip SHA256
@@ -29,6 +30,10 @@ The matrix changes the host vocabulary and enabled modules. Each pair changes on
 The scale probes reference the DLL extracted from the same archive. The mixed sweep activates one in ten actors with one in a hundred under host control. The history probe runs idle and three-round dense profiles with compact saves. Compare scheduler calls in pages of 128, outside of setup, dispatch, capture, background write and reopen. Measure simulated overdue ticks separately from elapsed milliseconds between equally due actors. Cumulative allocations are distinct from peak process memory. A rejected oversized checkpoint passes the recovery check only if the previous generation can still be read. It remains an unsupported workload.
 
 Use the [qualification task](https://github.com/KennyG1990/society-sim/issues/97) for the frozen configuration, commands and candidate measurements. The diagnostic budget on that Windows worker is p99 below 250 ms per scheduler page. Begin above 4 GiB available memory and 2 GiB scratch, stop at 2 GiB process RSS or below 2 GiB available memory. Limit ordinary commands to 240 seconds. A passing scheduler result does not give a frame budget to a host.
+
+## Interrupted upgrade
+
+Supply the previous plain-format starter as the second argument to the compact check. The test uses its original client to write 2,048 observations across 16 witnesses. It converts a copy with one additional observation and stops only the converter while the new file is being written. It requires a partial compact file with a consistent header, the original committed bytes and the full original observations through the previous reader. The retry must publish exactly 2,049 observations, reopen with the new digest and reject the previous digest. If publication wins a race, the test checks the complete new generation and tries a fresh copy. Three missed windows fail the diagnostic. The harness uses temporary files only.
 
 ## Continuous operation
 
