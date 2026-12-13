@@ -1,0 +1,12 @@
+config_version=5
+[application]
+config/name="SocietySceneProbe26"
+run/main_scene="res://runner.tscn"
+config/features=PackedStringArray("4.6", "GL Compatibility")
+[display]
+window/size/viewport_width=160
+window/size/viewport_height=96
+[debug]
+file_logging/enable_file_logging=false
+[rendering]
+renderer/rendering_method="gl_compatibility"

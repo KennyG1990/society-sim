@@ -1,0 +1,21 @@
+[gd_scene format=3]
+[node name="District" type="Node2D"]
+[node name="Viewer" type="Node2D" parent="."]
+position = Vector2(-208, 0)
+[node name="Camera2D" type="Camera2D" parent="Viewer"]
+position_smoothing_enabled = false
+[node name="Maker" type="Node2D" parent="."]
+[node name="Trowel" type="Node2D" parent="Maker"]
+[node name="Courier" type="Node2D" parent="."]
+position = Vector2(512, 0)
+[node name="Crate" type="Node2D" parent="."]
+position = Vector2(160, 0)
+[node name="Tile1" type="Node2D" parent="Crate"]
+[node name="Tile2" type="Node2D" parent="Crate"]
+[node name="Tile3" type="Node2D" parent="Crate"]
+[node name="Wall" type="Node2D" parent="."]
+position = Vector2(160, 0)
+[node name="Locker" type="Node2D" parent="."]
+position = Vector2(512, 0)
+[node name="Spare1" type="Node2D" parent="Locker"]
+[node name="Spare2" type="Node2D" parent="Locker"]
