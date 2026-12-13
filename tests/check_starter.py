@@ -52,7 +52,7 @@ def check(dotnet, archive):
         }
         by_id = {m["id"]: m for m in catalog["modules"]}
         for name, capability in [("commerce","supplierVersion"),("commerce","settlementVersion"),("commerce","procurementVersion"),("commerce","workshopVersion"),("commerce","businessVersion"),
-                                 ("commerce","processVersion"),("deliberation","comparisonVersion"),("deliberation","projectVersion"),("institutions","successionVersion")]:
+                                 ("social","rivalryVersion"),("commerce","processVersion"),("deliberation","comparisonVersion"),("deliberation","projectVersion"),("institutions","successionVersion")]:
             if by_id[name].get(capability)!=1:
                 raise ValueError(f"Missing {capability} on {name}")
         if set(by_id) != base | set(added) or len(by_id) != len(catalog["modules"]):

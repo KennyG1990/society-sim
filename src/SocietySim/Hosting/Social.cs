@@ -7,7 +7,11 @@ public sealed record SocialQuery(string ActorId, string? Subject = null, string?
 public sealed record SocialReport(string Origin, string Observer, string Subject, string Predicate, string Value,
     long Observed, long Received, string Channel, string Receipt, string? Parent, string? Speaker, int Hops,
     int Confidence, bool Private, long Until, string? Retracts);
-public sealed record Relationship(string Other, int Trust, int Affinity, int Promises, int Broken);
+public sealed record Rivalry(string EventId,string Group,string Observation);
+public sealed record Relationship(string Other, int Trust, int Affinity, int Promises, int Broken)
+{
+    public Rivalry? Rivalry { get; init; }
+}
 public sealed record Belief(string Subject, string Predicate, string Value, int Confidence, int Sources);
 public sealed record Circle(string Name, string? Parent, string? Leader, string[] Members);
 public sealed record SocialView(long Tick, SocialReport[] Reports, Belief[] Beliefs, Relationship[] Relationships, Circle[] Groups);
@@ -37,6 +41,9 @@ internal sealed partial class Social
     internal string? Vote(string group,string voter) => members[group][voter];
     private readonly Dictionary<string, Dictionary<string, string?>> members = new(StringComparer.Ordinal);
     private readonly HashSet<(string, string)> corrected = [];
+    private readonly Dictionary<(string Actor,string Subject,string Predicate,bool Contest),SocialReport> firsthand = [];
+    private readonly Dictionary<string,(string? Actor,string? Other)> contests=new(StringComparer.Ordinal);
+    private readonly HashSet<string> usedContests=new(StringComparer.Ordinal);
     public long Tick { get; private set; }
     internal int Count => events.Count;
     internal bool Withdrawn(string who,string origin) => retracted.Contains((who,origin));
@@ -52,9 +59,9 @@ internal sealed partial class Social
         var current = Mail(who).Where(r => r.Received <= at);
         var withdrawn = current.Where(r => r.Retracts != null).Select(r => r.Retracts).ToHashSet();
         var direct = current.Where(r => r.Hops == 0 && r.Retracts == null)
-            .GroupBy(r => (r.Subject,r.Predicate)).ToDictionary(g=>g.Key,g=>g.Max(r=>r.Observed));
+            .GroupBy(r => (r.Subject,r.Predicate,contests.ContainsKey(r.Origin))).ToDictionary(g=>g.Key,g=>g.Max(r=>r.Observed));
         return current.Where(r => r.Retracts == null && !withdrawn.Contains(r.Origin) && at < r.Until &&
-            (r.Hops == 0 || r.Observed > direct.GetValueOrDefault((r.Subject,r.Predicate),-1)));
+            (r.Hops == 0 || r.Observed > direct.GetValueOrDefault((r.Subject,r.Predicate,contests.ContainsKey(r.Origin)),-1)));
     }
     private Relationship Edge(string who, string other) =>
         edges.TryGetValue(who, out var map) && map.TryGetValue(other, out var edge) ? edge : new(other, 50, 0, 0, 0);
@@ -63,15 +70,16 @@ internal sealed partial class Social
         var old = Edge(who, other);
         if (!edges.TryGetValue(who, out var map)) edges[who] = map = new(StringComparer.Ordinal);
         map[other] = new(other, Math.Clamp(old.Trust + trust, 0, 100), Math.Clamp(old.Affinity + affinity, -100, 100),
-            old.Promises + obligations, old.Broken + broken);
+            old.Promises + obligations, old.Broken + broken) { Rivalry=old.Rivalry };
     }
 
     public int Preference(string who, string other)
     {
         var r = Edge(who, other);
-        return r.Trust + r.Affinity / 4 - Math.Min(r.Promises, 5);
+        return r.Trust + r.Affinity / 4 - Math.Min(r.Promises, 5) - (r.Rivalry==null ? 0 : 12);
     }
     private Belief[] Beliefs(string who, long at) => Active(who, at)
+        .Where(r=>!contests.ContainsKey(r.Origin))
         .GroupBy(r => (r.Subject, r.Predicate))
         .Select(g =>
         {
@@ -105,6 +113,7 @@ internal sealed partial class Social
         (inbox.TryGetValue(who, out var store) ? store : inbox[who] = new(StringComparer.Ordinal)).Add(row.Origin, row);
         if (!messages.TryGetValue(who,out var list)) messages.Add(who,list=[]);
         list.Add(row);
+        if (row.Hops==0 && row.Retracts==null) firsthand[(who,row.Subject,row.Predicate,contests.ContainsKey(row.Origin))]=row;
         if (row.Retracts != null) retracted.Add((who,row.Retracts));
     }
 
@@ -131,21 +140,31 @@ internal sealed partial class Social
                 return true;
             case "reading":
                 Check((restoring || archive) && events.TryGetValue(reference,out var originalEvent) &&
-                    originalEvent.Kind=="see" && !originalEvent.Private && !resolved.Contains(reference));
+                    (originalEvent.Kind is "see" or "contest") && !originalEvent.Private && !resolved.Contains(reference));
                 var author=events[reference].ActorId;
                 var page=inbox[author][reference];
                 Check(page.Until>e.Tick && (!inbox.TryGetValue(a,out var prior) || !prior.ContainsKey(reference)));
                 Receive(a,page with { Channel="archive", Receipt=e.EventId, Speaker=author, Received=e.Tick,
                     Parent=page.Receipt, Hops=1, Confidence=page.Confidence*9/10 });
                 break;
+            case "contest":
+                if (!restoring) ids.Require(a,"witness");
+                Check(b.Length>0 && Member(key,a) && Member(key,b) && e.Reference==null &&
+                    e.Predicate==null && e.Value==null);
+                contests[e.EventId]=(Admission(key,a),Admission(key,b));
+                Receive(a,new(e.EventId,a,key,"contest",b,e.Tick,e.Tick,"observation",e.EventId,
+                    null,null,0,e.Confidence,e.Private,e.Until??long.MaxValue,null));
+                break;
             case "see":
             case "withdraw":
                 if (!restoring) ids.Require(a, "witness");
                 if (e.Kind == "withdraw")
                 {
-                    Check(events.TryGetValue(reference, out var origin) && origin.ActorId == a && origin.Kind == "see" &&
+                    Check(events.TryGetValue(reference, out var origin) && origin.ActorId == a && (origin.Kind is "see" or "contest") &&
                         !resolved.Contains(reference));
                     var original = inbox[a][reference];
+                    if (original.Predicate=="contest" && Edge(a,original.Value).Rivalry?.Observation==reference)
+                        EndRivalry(a,original.Value);
                     Receive(a, original with { Origin = e.EventId, Receipt = e.EventId, Retracts = reference,
                         Channel = "withdrawal", Received = e.Tick, Observed = e.Tick, Until = long.MaxValue });
                     resolved.Add(reference);
@@ -153,7 +172,7 @@ internal sealed partial class Social
                 }
                 Check(key.Length > 0 && e.Predicate != null && e.Value != null && e.Reference == null);
                 foreach (var report in Active(a, e.Tick).Where(r => r.Speaker != null && r.Subject == key &&
-                             r.Predicate == e.Predicate).GroupBy(r => r.Speaker).Select(x => x.Last()))
+                             r.Predicate == e.Predicate && !contests.ContainsKey(r.Origin)).GroupBy(r => r.Speaker).Select(x => x.Last()))
                     if (corrected.Add((a, report.Origin)))
                         Change(a, report.Speaker!, report.Value == e.Value ? 4 : -8, 0);
                 Receive(a, new(e.EventId, a, key, e.Predicate!, e.Value!, e.Tick, e.Tick, "observation",
@@ -169,6 +188,19 @@ internal sealed partial class Social
                 Receive(b, r with { Parent = r.Receipt, Receipt = e.EventId, Speaker = a, Channel = "reported",
                     Hops = r.Hops + 1, Received = e.Tick, Confidence = Math.Max(1, r.Confidence * 9 / 10) });
                 Change(b, a, 0, 1);
+                break;
+            case "rival":
+                Check(b.Length>0 && e.Until==null && Member(key,a) && Member(key,b) &&
+                    contests.TryGetValue(reference,out var joined) && joined==(Admission(key,a),Admission(key,b)) &&
+                    firsthand.TryGetValue((a,key,"contest",true),out var match) && match.Origin==reference && match.Value==b &&
+                    match.Until>e.Tick && !Withdrawn(a,reference) && Edge(a,b).Rivalry==null && usedContests.Add(reference));
+                Change(a,b,0,0);
+                edges[a][b]=Edge(a,b) with { Rivalry=new(e.EventId,key,reference) };
+                break;
+            case "standDown":
+                Check(b.Length==0 && events.TryGetValue(reference,out var started) && started.Kind=="rival" &&
+                    started.ActorId==a && Edge(a,started.Other!).Rivalry?.EventId==reference);
+                EndRivalry(a,events[reference].Other!);
                 break;
             case "talk": Check(e.Value is "on" or "off"); if (e.Value == "on") talking.Add(a); else talking.Remove(a); break;
             case "help": case "deception": case "promise":
@@ -212,11 +244,18 @@ internal sealed partial class Social
         return true;
     }
 
+    private void EndRivalry(string who,string other) => edges[who][other]=Edge(who,other) with { Rivalry=null };
+
     private void Leave(string group, string actor)
     {
         var list = members[group];
         if (!list.Remove(actor)) return;
         admissions.Remove((group,actor));
+        foreach (var peer in list.Keys)
+        {
+            if (Edge(peer,actor).Rivalry?.Group==group) EndRivalry(peer,actor);
+            if (Edge(actor,peer).Rivalry?.Group==group) EndRivalry(actor,peer);
+        }
         foreach (var voter in list.Where(x => x.Value == actor).Select(x => x.Key).ToArray()) list[voter] = null;
     }
     public bool Member(string name, string who) => members.TryGetValue(name, out var m) && m.ContainsKey(who);
@@ -238,6 +277,9 @@ internal sealed partial class Social
             for (int i=0; i<Math.Min(rows.Count,16); i++)
             {
                 var r=rows[(int)(((turn-1)%rows.Count+i)%rows.Count)];
+                // A newer direct check retires older suggestions for spontaneous speech, even if private.
+                if (r.Retracts==null && firsthand.TryGetValue((speaker,r.Subject,r.Predicate,contests.ContainsKey(r.Origin)),out var local) &&
+                    local.Value!=r.Value && local.Observed>=r.Observed) continue;
                 if (r.Private || r.Hops >= 4 || tick >= r.Until || (r.Hops > 0 && r.Received == tick) ||
                     retracted.Contains((speaker,r.Origin)) ||
                     (inbox.TryGetValue(recipient, out var current) && current.ContainsKey(r.Origin)) ||

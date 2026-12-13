@@ -1,5 +1,19 @@
 # Reports, relationships and organized groups
 
+## Competition without accusations
+
+With `rivalryVersion: 1`, a witness may treat a competitor differently while still trusting their testimony. Both participants must already be in the same group. For a contest the host actually observed, send these payloads to `recordSocial`. Steps two and three are optional choices.
+
+```jsonl
+{"eventId":"match","actorId":"a","tick":0,"kind":"contest","subject":"guild","other":"b","private":true}
+{"eventId":"choice","actorId":"a","tick":0,"kind":"rival","subject":"guild","other":"b","reference":"match"}
+{"eventId":"peace","actorId":"a","tick":1,"kind":"standDown","reference":"choice"}
+```
+
+The actor needs their latest current firsthand contest record, uninterrupted membership and contact when adopting the rivalry. Each observation supports one choice. A received report cannot substitute. Inspect `socialStatus.relationships[].rivalry` from that actor's perspective. The preference for cooperating with the rival falls by 12, affecting choices such as an equal-price purchase. Trust, obligation and the rival's own preferences stay unchanged. Observation expiry limits adoption. Standing down, withdrawing the original observation or either party leaving ends the preference change. Rejoining does not revive it.
+
+Automatic conversation skips claims contradicted by the speaker's latest firsthand check of the same subject and predicate. The check can be private. Earlier public observations that agree remain usable on their own merits. Older conflicting claims stay in history and do not resume automatic circulation when the check expires. Explicit host-directed speech remains possible under the existing permission and expiry rules. A private check cannot be forwarded.
+
 Enable `identity` and `social`, supply `actorIds` and bind stable actors. Additional modules are optional. The adapter is the trusted event source. Status queries are administrative. Give dialogue the correct speaker and listener through the retrieval module.
 
 Call `recordSocial` with a unique eventId, tick, actorId, kind and the applicable fields. Keep IDs stable across retries. When behavior is enabled use its current tick. Both participants must be co-located and out of transit if either is enrolled. For two external actors the host attests the contact. A replay with identical content returns applied=false. An event receipt belongs to its module.
