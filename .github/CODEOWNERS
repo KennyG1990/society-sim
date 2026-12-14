@@ -1,0 +1,7 @@
+# Protected verification policy, trust boundary, and expected oracle owners
+/.github/workflows/ @KennyG1990
+/.github/CODEOWNERS @KennyG1990
+/tools/verifier-policy.json @KennyG1990
+/tools/verify_candidate.py @KennyG1990
+/tests/check_district_handover.py @KennyG1990
+/WORKFLOW.md @KennyG1990

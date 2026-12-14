@@ -19,3 +19,5 @@ Under Workflow v4, same-account AI reviews provide engineering criticism only an
 ## Acceptance and recovery
 
 Requires both an independently controlled green CI verdict (with verified boundary rejections) and an uninterrupted 3,600-pulse / 10-hour endurance pass without scheduling gaps, stock drift, or RSS breach. Never stitch short or accelerated runs as a substitute. Retain prior manual workflow gates and `artifacts/portable-p107-b.zip` intact until formal release sign-off.
+
+See [the verifier architecture guide](../verifier.md), [verifier-policy.json](../../tools/verifier-policy.json), [verify_candidate.py](../../tools/verify_candidate.py), [check_verifier_boundary.py](../../tests/check_verifier_boundary.py), [CODEOWNERS](../../.github/CODEOWNERS), and [.github/workflows/verify-candidate.yml](../../.github/workflows/verify-candidate.yml).
