@@ -16,6 +16,7 @@ public sealed record FactualReply(string Turn, string Status, string Reason, str
     PromptMessage[]? ReviewMessages = null)
 {
     public ReplyClause[]? Clauses { get; init; }
+    public string? Veracity { get; init; }
 }
 
 // One owner thread. Each handle names the exact accounts shown in a single conversation turn.
@@ -130,17 +131,23 @@ internal sealed class FactualReplies
         {
             turn.InputHash = hash;
             var selected = RequireCoverage(turn, SourcedDialogue.Resolve(request.Turn, request.Response, turn.Options, turn.Intent));
-            if (selected.Clauses is { Length: > 0 } clauses && (clauses.Length > 1 ||
-                clauses[0].Citation.Basis is "witnessed" or "canon"))
+            if (selected.Clauses is { Length: > 0 } clauses)
             {
-                string input = SourcedDialogue.ReviewInput(turn.Query, turn.Options, selected, turn.Intent);
-                if (Encoding.UTF8.GetByteCount(SourcedDialogue.ReviewInstruction) + Encoding.UTF8.GetByteCount(input) > turn.Query.MaxBytes)
-                    selected = new(request.Turn, "unknown", "review-budget", "I don't know.");
+                if (clauses.Length > 1 || clauses[0].Citation.Basis is "witnessed" or "canon")
+                {
+                    string input = SourcedDialogue.ReviewInput(turn.Query, turn.Options, selected, turn.Intent);
+                    if (Encoding.UTF8.GetByteCount(SourcedDialogue.ReviewInstruction) + Encoding.UTF8.GetByteCount(input) > turn.Query.MaxBytes)
+                        selected = new(request.Turn, "unknown", "review-budget", "I don't know.");
+                    else
+                    {
+                        turn.Proposed = selected;
+                        selected = new(request.Turn, "needs-review", "pending-source-check", "I don't know.",
+                            ReviewMessages: [new("system", SourcedDialogue.ReviewInstruction), new("user", input)]);
+                    }
+                }
                 else
                 {
-                    turn.Proposed = selected;
-                    selected = new(request.Turn, "needs-review", "pending-source-check", "I don't know.",
-                        ReviewMessages: [new("system", SourcedDialogue.ReviewInstruction), new("user", input)]);
+                    selected = selected with { Veracity = SourcedVeracity(clauses) };
                 }
             }
             turn.Receipt = selected;
@@ -162,7 +169,7 @@ internal sealed class FactualReplies
                 !account.Text.Any(char.IsDigit) && !proposedLine.Any(char.IsDigit) &&
                 (account.Basis != "reported" || proposedLine.Contains(account.Source, StringComparison.OrdinalIgnoreCase));
             var candidate = new FactualReply(request.Turn, "account", useProse ? "model-wording-reviewed" : "selected-account",
-                useProse ? proposedLine! : line, account);
+                useProse ? proposedLine! : line, account) { Veracity = VeracityOf(account) };
             candidate = RequireCoverage(turn, candidate);
             if (!turn.Spoken || candidate.Status == "unknown") result = candidate;
             else
@@ -211,7 +218,9 @@ internal sealed class FactualReplies
         }
         if (turn.Presentation == "sourced")
         {
-            turn.Final = RequireCoverage(turn, SourcedDialogue.Review(turn.Proposed, request.Response, turn.Options, turn.Intent));
+            var reviewed = RequireCoverage(turn, SourcedDialogue.Review(turn.Proposed, request.Response, turn.Options, turn.Intent));
+            if (reviewed.Clauses is { Length: > 0 } clauses) reviewed = reviewed with { Veracity = SourcedVeracity(clauses) };
+            turn.Final = reviewed;
             turn.ReviewHash = hash;
             return Snapshot(turn.Final);
         }
@@ -220,12 +229,30 @@ internal sealed class FactualReplies
         turn.Final = decision switch
         {
             "supported" => turn.Proposed,
-            "account" => new(request.Turn, "account", "review-selected-account", AccountLine(account, true), account),
-            "unsupported" => new(request.Turn, "unknown", "support-rejected", "I don't know."),
+            "account" => new(request.Turn, "account", "review-selected-account", AccountLine(account, true), account) { Veracity = VeracityOf(account) },
+            "unsupported" => new(request.Turn, "unknown", "support-rejected", "I don't know.") { Veracity = "rejectedHallucination" },
             _ => new(request.Turn, "fallback", "invalid-review", "I don't know.")
         };
         turn.ReviewHash = hash;
         return turn.Final;
+    }
+
+    private static string? VeracityOf(Evidence account) => account.Basis switch
+    {
+        "deception" => account.Kind ?? "deliberateLie",
+        "witnessed" or "canon" => "truthful",
+        "reported" => "reported",
+        "belief" => "belief",
+        _ => null
+    };
+
+    private static string? SourcedVeracity(ReplyClause[] clauses)
+    {
+        var lie = clauses.FirstOrDefault(c => c.Citation.Basis == "deception");
+        if (lie != null) return lie.Citation.Kind ?? "deliberateLie";
+        if (clauses.All(c => c.Citation.Basis is "witnessed" or "canon")) return "truthful";
+        if (clauses.Any(c => c.Citation.Basis == "reported")) return "reported";
+        return "belief";
     }
 
     private static string AccountLine(Evidence account, bool spoken) => account.Basis switch
@@ -234,6 +261,7 @@ internal sealed class FactualReplies
         "reported" => $"My source was {account.Source}: {account.Text}",
         "belief" when spoken && account.Domain=="persona" && account.Kind=="selfPreference" => account.Text,
         "belief" => "My belief: " + account.Text,
+        "deception" => account.Text,
         "canon" => $"According to {account.Source}: {account.Text}",
         _ => throw new InvalidOperationException("Unknown evidence basis.")
     };

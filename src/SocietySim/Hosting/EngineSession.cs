@@ -345,11 +345,11 @@ public sealed partial class EngineSession : IDisposable
         if (e.Subject!=null && (network.Procedure(e.Subject)!=null || e.Mandate!=null) &&
             (e.Kind is "found" or "support" or "leave" or "join") && e.Tick<SocialNow)
             throw new ArgumentException("Use the current tick for membership and voting.");
-        if (terminalActors.Contains(e.ActorId) || e.Other!=null && terminalActors.Contains(e.Other))
+        if (terminalActors.Contains(e.ActorId) || (e.Kind != "expose" && e.Other != null && terminalActors.Contains(e.Other)))
             throw new ArgumentException("Actor has retired.");
         CheckParkedClock(e.Tick);
         if (e.Kind=="exit" && network.Outstanding(e.ActorId)) throw new ArgumentException("Resolve outstanding promises first.");
-        if (e.Other!=null) CheckPositionProvider(e.ActorId,e.Other);
+        if (e.Other != null && e.Kind != "expose") CheckPositionProvider(e.ActorId,e.Other);
         if (e.Tick < (institution?.Tick??0) || e.Tick < (commerce?.Tick??0))
             throw new ArgumentException("Social input predates an existing commitment.");
         if (e.Kind=="exit" && (commerce?.Committed(e.ActorId)==true || parkedOwners?.Contains(e.ActorId)==true ||
@@ -366,6 +366,7 @@ public sealed partial class EngineSession : IDisposable
         if (identities!.Resolve(new(ActorId:q.ActorId)) == null) throw new ArgumentException("Unknown actor.");
         return network.View(q,SocialNow);
     }
+    public VeracityReport ReadVeracity(VeracityQuery query) => Enabled(social, "social").Veracity(query);
 
     public SessionStats ReadStats()
     {

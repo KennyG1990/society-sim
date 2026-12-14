@@ -22,6 +22,7 @@ internal static class SourcedDialogue
                 || e.Text.StartsWith(e.Source + " said ", StringComparison.OrdinalIgnoreCase) => e.Text,
             "reported" => $"My source was {e.Source}: {e.Text}",
             "belief" => $"My belief: {e.Text}",
+            "deception" => e.Text,
             "canon" => $"According to {e.Source}: {e.Text}",
             _ => throw new InvalidOperationException("Unknown evidence basis.")
         };

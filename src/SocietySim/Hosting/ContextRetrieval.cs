@@ -70,7 +70,7 @@ internal sealed class ContextRetrieval
         if (query.AsOfTick < 0 || string.IsNullOrWhiteSpace(query.Question) || query.Question.Length > 1024 ||
             query.Limit is < 1 or > 32 || query.MaxBytes is < 384 or > 32768)
             throw new ArgumentException("Supply a question (1–1024 characters), tick, limit (1–32) and budget (384–32768 UTF-8 bytes).");
-        if (query.Basis != null && query.Basis is not ("witnessed" or "canon" or "reported" or "belief"))
+        if (query.Basis != null && query.Basis is not ("witnessed" or "canon" or "reported" or "belief" or "deception"))
             throw new ArgumentException("Unknown evidence basis.");
         if (query.MatchFields && query.RecordId == null &&
             (!ModuleCatalog.ValidId(query.Kind) || !ModuleCatalog.ValidId(query.Subject)))

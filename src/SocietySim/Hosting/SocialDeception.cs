@@ -1,0 +1,287 @@
+namespace SocietySim.Hosting;
+
+public sealed record Disposition(int Honesty = 100, int SelfInterest = 50, int Loyalty = 50, int Caution = 50)
+{
+    internal bool Valid => Honesty is >= 0 and <= 100 && SelfInterest is >= 0 and <= 100 &&
+        Loyalty is >= 0 and <= 100 && Caution is >= 0 and <= 100;
+}
+
+public sealed record DeceptionRecord(string EventId, string Speaker, string Recipient, string Subject,
+    string Predicate, string ClaimedValue, string Classification, string Motive,
+    string? ContradictedOrigin, string? KnownValue, long Tick, bool Exposed, long Until);
+
+public sealed record VeracityQuery(string EventId);
+
+public sealed record VeracityReport(string EventId, string Origin, string Speaker, string Recipient,
+    string Classification, string? Motive, string? ContradictedOrigin, string? KnownValue,
+    string ClaimedValue, bool Exposed, int SpeakerHonesty);
+
+internal sealed partial class Social
+{
+    private readonly Dictionary<string, Disposition> personalities = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DeceptionRecord> deceptions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<string>> liesBySpeaker = new(StringComparer.Ordinal);
+    private readonly HashSet<(string Victim, string Origin)> exposedLies = [];
+    private readonly Dictionary<(string Victim, string Liar), int> caughtCounts = [];
+    private readonly HashSet<(string Victim, string Speaker, string Origin)> directCorrections = [];
+    private readonly Dictionary<string, int> recordedHonesty = new(StringComparer.Ordinal);
+
+    internal Disposition PersonalityOf(string actor) => personalities.GetValueOrDefault(actor) ?? new Disposition();
+
+    internal bool HasActiveLie(string speaker, string recipient, string subject, string predicate, long tick) =>
+        liesBySpeaker.TryGetValue(speaker, out var ids) && ids.Any(id =>
+        {
+            var d = deceptions[id];
+            return d.Recipient == recipient && d.Subject == subject && d.Predicate == predicate &&
+                tick < d.Until && !d.Exposed;
+        });
+
+    private bool CanDeceive(string speaker, string recipient, string subject, string predicate, string value,
+        long tick, out string motive, out string refusal)
+    {
+        motive = "";
+        refusal = "";
+        var p = PersonalityOf(speaker);
+        if (p.Honesty >= 70)
+        {
+            refusal = "Actor personality forbids deliberate deception.";
+            return false;
+        }
+        bool hasRival = Edge(speaker, recipient).Rivalry != null;
+        bool distrust = Edge(speaker, recipient).Trust < 40 || Edge(speaker, recipient).Affinity < 0;
+        bool conceal = firsthand.TryGetValue((speaker, subject, predicate, false), out var fh) &&
+            fh.Private && fh.Until > tick && !Withdrawn(speaker, fh.Origin) && fh.Value != value;
+        string? situ = hasRival ? "rivalry" : conceal ? "concealment" : distrust ? "distrust" : null;
+        if (p.Honesty >= 35)
+        {
+            if (situ == null || (p.SelfInterest < p.Honesty && p.Loyalty > 40))
+            {
+                refusal = "Actor has no motive to deceive this listener.";
+                return false;
+            }
+            motive = situ;
+        }
+        else
+        {
+            motive = situ ?? "habitual";
+        }
+        if (p.Caution >= 70)
+        {
+            if (caughtCounts.GetValueOrDefault((recipient, speaker)) > 0)
+            {
+                refusal = "Cautious actor avoids a listener who already exposed them.";
+                return false;
+            }
+            if (inbox.TryGetValue(recipient, out var rBox) && rBox.Values.Any(r =>
+                r.Retracts == null && r.Speaker == speaker && r.Subject == subject &&
+                r.Predicate == predicate && r.Value != value &&
+                r.Received <= tick && tick < r.Until && !retracted.Contains((speaker, r.Origin)) &&
+                !rBox.Values.Any(w => w.Retracts == r.Origin && w.Received <= tick)))
+            {
+                refusal = "Cautious actor avoids self-contradiction to the same listener.";
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void ApplyPersonality(SocialEvent e)
+    {
+        Check(e.Personality != null && e.Personality.Valid && e.Other == null && e.Subject == null &&
+            e.Predicate == null && e.Value == null && e.Reference == null && e.Until == null && !e.Private);
+        personalities[e.ActorId] = e.Personality!;
+    }
+
+    private void ApplyLie(SocialEvent e)
+    {
+        string a = e.ActorId, b = e.Other ?? "", key = e.Subject ?? "";
+        Check(b.Length > 0 && key.Length > 0 && e.Predicate != null && e.Value != null && e.Personality == null);
+        if (!CanDeceive(a, b, key, e.Predicate!, e.Value!, e.Tick, out string motive, out string refusal))
+            throw new ArgumentException(refusal);
+        firsthand.TryGetValue((a, key, e.Predicate!, false), out var fh);
+        var own = fh != null && fh.Observed <= e.Tick && fh.Until > e.Tick && !Withdrawn(a, fh.Origin) ? fh : null;
+        var bel = own == null ? Beliefs(a, e.Tick).FirstOrDefault(x => x.Subject == key && x.Predicate == e.Predicate) : null;
+        SocialReport? refRow = null;
+        if (e.Reference != null)
+        {
+            Check(inbox.TryGetValue(a, out var aBox) && aBox.TryGetValue(e.Reference, out refRow) &&
+                refRow.Retracts == null && !contests.ContainsKey(refRow.Origin) &&
+                refRow.Subject == key && refRow.Predicate == e.Predicate && refRow.Until > e.Tick &&
+                !Withdrawn(a, refRow.Origin) && refRow.Value != e.Value);
+        }
+        string classification;
+        string? contradictedOrigin;
+        string? knownValue;
+        var p = PersonalityOf(a);
+        if (own != null)
+        {
+            if (own.Value == e.Value)
+                throw new ArgumentException("Claim matches speaker's current firsthand knowledge; use tell for sincere reports.");
+            if (refRow != null) Check(refRow.Value == own.Value);
+            classification = "deliberateLie";
+            contradictedOrigin = e.Reference ?? own.Origin;
+            knownValue = own.Value;
+        }
+        else if (bel != null)
+        {
+            if (bel.Value == e.Value)
+                throw new ArgumentException("Claim matches speaker's current belief; use tell for sincere reports.");
+            if (refRow != null) Check(refRow.Value == bel.Value);
+            var latestMatch = Active(a, e.Tick).Where(r => !contests.ContainsKey(r.Origin) && r.Subject == key &&
+                r.Predicate == e.Predicate && r.Value == bel.Value)
+                .OrderByDescending(r => r.Observed).ThenBy(r => r.Origin, StringComparer.Ordinal).First();
+            classification = "deliberateLie";
+            contradictedOrigin = e.Reference ?? latestMatch.Origin;
+            knownValue = bel.Value;
+        }
+        else
+        {
+            if (p.Honesty >= 35)
+                throw new ArgumentException("Situational actor cannot fabricate claims without a basis.");
+            Check(e.Reference == null);
+            classification = "fabrication";
+            contradictedOrigin = null;
+            knownValue = null;
+        }
+        Check(!inbox.TryGetValue(b, out var bBox) || !bBox.ContainsKey(e.EventId));
+        long until = e.Until ?? long.MaxValue;
+        Receive(b, new(e.EventId, a, key, e.Predicate!, e.Value!, e.Tick, e.Tick, "reported",
+            e.EventId, null, a, 1, e.Confidence, e.Private, until, null));
+        Change(b, a, 0, 1);
+        recordedHonesty[e.EventId] = p.Honesty;
+        deceptions[e.EventId] = new(e.EventId, a, b, key, e.Predicate!, e.Value!, classification, motive,
+            contradictedOrigin, knownValue, e.Tick, false, until);
+        if (!liesBySpeaker.TryGetValue(a, out var list)) liesBySpeaker[a] = list = [];
+        list.Add(e.EventId);
+    }
+
+    private void ApplyExpose(SocialEvent e)
+    {
+        string a = e.ActorId, b = e.Other ?? "", reference = e.Reference ?? "";
+        if (b.Length == 0 || reference.Length == 0 || e.Personality != null ||
+            e.Predicate != null || e.Value != null || e.Until != null || e.Private ||
+            !inbox.TryGetValue(a, out var aBox) || !aBox.TryGetValue(reference, out var received) ||
+            (received.Speaker != b && received.Observer != b) || received.Retracts != null ||
+            exposedLies.Contains((a, reference)))
+            throw new ArgumentException("Invalid social event, provenance, time or audience.");
+        bool ValidProof(SocialReport proof) =>
+            !contests.ContainsKey(proof.Origin) &&
+            !Withdrawn(a, proof.Origin) && e.Tick < proof.Until && proof.Received <= e.Tick &&
+            proof.Retracts == null && proof.Subject == received.Subject &&
+            proof.Predicate == received.Predicate && proof.Value != received.Value &&
+            (proof.Hops == 0 || (proof.Observer == b && proof.Observed <= received.Observed) ||
+             (proof.Speaker == b && proof.Origin != received.Origin));
+        if (e.Subject != null)
+        {
+            if (!aBox.TryGetValue(e.Subject, out var proof) || !ValidProof(proof))
+                throw new ArgumentException("Exposing deception requires contradicting evidence held by the accuser.");
+        }
+        else if (!Active(a, e.Tick).Any(ValidProof))
+        {
+            throw new ArgumentException("Exposing deception requires contradicting evidence held by the accuser.");
+        }
+        if (!deceptions.TryGetValue(received.Origin, out var lie) || lie.Speaker != b)
+            throw new ArgumentException("Report was not an intentional deception by this speaker.");
+        deceptions[received.Origin] = lie with { Exposed = true };
+        exposedLies.Add((a, reference));
+        int count = caughtCounts.GetValueOrDefault((a, b)) + 1;
+        caughtCounts[(a, b)] = count;
+        int trustDelta = directCorrections.Remove((a, b, received.Origin)) ? -22 : -30;
+        if (received.Speaker == b) corrected.Add((a, received.Origin));
+        Change(a, b, trustDelta, -25);
+        edges[a][b] = Edge(a, b) with { CaughtLies = count };
+    }
+
+    private bool TryAutonomousLie(string speaker, string recipient, long tick, ActorIdentities ids)
+    {
+        if (PersonalityOf(speaker).Honesty >= 70) return false;
+        var candidates = firsthand.Where(kv => kv.Key.Actor == speaker && kv.Key.Predicate == "availability" && !kv.Key.Contest)
+            .Select(kv => kv.Value)
+            .Where(r => r.Value == "available" && r.Until > tick && !Withdrawn(speaker, r.Origin))
+            .OrderBy(r => r.Subject, StringComparer.Ordinal);
+        foreach (var local in candidates)
+        {
+            string lieId = Fingerprint(recipient, "lie/" + local.Origin);
+            if (events.ContainsKey(lieId) || HasActiveLie(speaker, recipient, local.Subject, "availability", tick)) continue;
+            if (inbox.TryGetValue(recipient, out var rBox) && (rBox.ContainsKey(local.Origin) || rBox.ContainsKey(lieId)))
+                continue;
+            if (!CanDeceive(speaker, recipient, local.Subject, "availability", "empty", tick, out _, out _))
+                continue;
+            Apply(new(lieId, tick, speaker, "lie", recipient, Subject: local.Subject, Predicate: "availability",
+                Value: "empty", Reference: local.Origin, Until: local.Until, Confidence: local.Confidence), ids, null);
+            return true;
+        }
+        return false;
+    }
+
+    public VeracityReport Veracity(VeracityQuery q)
+    {
+        ArgumentNullException.ThrowIfNull(q);
+        ModuleCatalog.CheckId(q.EventId, "eventId");
+        if (!events.TryGetValue(q.EventId, out var ev))
+            throw new ArgumentException("Unknown social event.");
+        int honesty = recordedHonesty.GetValueOrDefault(ev.EventId, PersonalityOf(ev.ActorId).Honesty);
+        if (ev.Kind == "lie")
+        {
+            var d = deceptions[ev.EventId];
+            return new(d.EventId, d.EventId, d.Speaker, d.Recipient, d.Classification, d.Motive,
+                d.ContradictedOrigin, d.KnownValue, d.ClaimedValue, d.Exposed, honesty);
+        }
+        if (ev.Kind == "tell")
+        {
+            string origin = ev.Reference!;
+            string recipient = ev.Other!;
+            SocialReport? rep = inbox.TryGetValue(recipient, out var rBox) ? rBox.GetValueOrDefault(origin) : null;
+            SocialEvent? origEv = events.GetValueOrDefault(origin);
+            string subject = rep?.Subject ?? origEv?.Subject ?? "";
+            string predicate = rep?.Predicate ?? origEv?.Predicate ?? "";
+            string claimed = rep?.Value ?? origEv?.Value ?? "";
+            if (origEv?.Kind == "withdraw" || rep?.Retracts != null)
+                return new(ev.EventId, origin, ev.ActorId, recipient, "sincere", null, null, null, claimed, false, honesty);
+            string? contradictedOrigin = null;
+            string? knownTruth = null;
+            bool isFalse = false;
+            if (deceptions.TryGetValue(origin, out var lie))
+            {
+                isFalse = true;
+                contradictedOrigin = lie.ContradictedOrigin;
+                knownTruth = lie.KnownValue;
+            }
+            if (resolved.Contains(origin)) isFalse = true;
+            long originTick = rep?.Observed ?? origEv?.Tick ?? 0;
+            var recent = firsthand.Where(kv => !kv.Key.Contest && kv.Key.Subject == subject && kv.Key.Predicate == predicate)
+                .Select(kv => kv.Value)
+                .Where(r => !Withdrawn(r.Observer, r.Origin) && r.Observed <= ev.Tick && ev.Tick < r.Until)
+                .ToArray();
+            if (recent.Length > 0)
+            {
+                long maxObserved = recent.Max(r => r.Observed);
+                if (maxObserved >= originTick && !recent.Any(r => r.Observed == maxObserved && r.Value == claimed))
+                {
+                    var truth = recent.Where(r => r.Observed == maxObserved && r.Value != claimed)
+                        .OrderBy(r => r.Origin, StringComparer.Ordinal).First();
+                    isFalse = true;
+                    contradictedOrigin ??= truth.Origin;
+                    knownTruth ??= truth.Value;
+                }
+            }
+            return new(ev.EventId, origin, ev.ActorId, recipient, isFalse ? "honestError" : "sincere",
+                null, contradictedOrigin, knownTruth, claimed, false, honesty);
+        }
+        throw new ArgumentException("Veracity inspection requires a tell or lie event.");
+    }
+
+    private IEnumerable<Evidence> VisibleDeceptions(ContextQuery q)
+    {
+        if (q.ListenerId == null || q.ListenerId == q.ActorId || !liesBySpeaker.TryGetValue(q.ActorId, out var ids))
+            yield break;
+        foreach (string lieId in ids)
+        {
+            var d = deceptions[lieId];
+            if (d.Recipient == q.ListenerId && d.Tick <= q.AsOfTick && q.AsOfTick < d.Until && !d.Exposed)
+                yield return new(Fingerprint(q.ActorId, "deception/" + d.EventId), "intelligence", "deception",
+                    q.ActorId, d.Tick, $"{d.Subject} {d.Predicate} {d.ClaimedValue}", Subject: d.Subject,
+                    Kind: d.Classification, OriginId: d.EventId);
+        }
+    }
+}

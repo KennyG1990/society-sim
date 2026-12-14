@@ -11,6 +11,17 @@
 5. [Collective decisions and lasting institutions](plans/2026-12-12-institutions.md) · [#21](https://github.com/KennyG1990/society-sim/issues/21)
 6. [Portability and production qualification](plans/2026-12-12-qualification.md) · [#22](https://github.com/KennyG1990/society-sim/issues/22)
 
+## v2 Continuation: Personality, live hosts and convergence
+
+[Scope and engineering records](https://github.com/KennyG1990/society-sim/issues/111) · Six equally weighted outcomes extending the engine while keeping v1 (`#16`) intact in `Review` and preserving all five design invariants (zero host vocabulary, pay-for-what-you-enable, strict epistemic boundaries distinguishing deliberate personality-driven lies from honest errors and rejected hallucinations, single-writer conservation, and falsifiable checks). First rendered host target: Vintage Story mod (adapter strictly outside this repository).
+
+1. [Personality dispositions, intentional lying and veracity detection](plans/2026-12-14-personality-deception.md) · [#112](https://github.com/KennyG1990/society-sim/issues/112)
+2. [v1 qualification closure and independent protected verifier](plans/2026-12-14-v1-qualification-verifier.md) · [#113](https://github.com/KennyG1990/society-sim/issues/113)
+3. [Live rendered host integration and second-genre onboarding](plans/2026-12-14-live-rendered-hosts.md) · [#114](https://github.com/KennyG1990/society-sim/issues/114)
+4. [Compacted epoch persistence, workday unification and provider negotiation](plans/2026-12-14-compacted-persistence-providers.md) · [#115](https://github.com/KennyG1990/society-sim/issues/115)
+5. [Complete portable society depth and host-independent contracts](plans/2026-12-14-portable-society-depth.md) · [#116](https://github.com/KennyG1990/society-sim/issues/116)
+6. [Full-town convergence and multi-decade combined-load qualification](plans/2026-12-14-town-convergence-scale.md) · [#117](https://github.com/KennyG1990/society-sim/issues/117)
+
 ## Current capabilities
 
 The product is the reusable simulation. A game selects the behaviors it needs, provides what it already knows, and retains authority over its own game mechanics. Society Sim owns the facts its enabled modules produce. The engine issue tracks the current work. [Engineering record](https://github.com/KennyG1990/society-sim/issues/2)

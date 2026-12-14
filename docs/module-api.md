@@ -8,7 +8,7 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 
 | Module | Guide | Core operations |
 | --- | --- | --- |
-| social | [Reports, automatic conversation and directed rivalry](social.md) | recordSocial, socialStatus |
+| social | [Reports, automatic conversation, rivalry and deception](social.md) | recordSocial, socialStatus, socialVeracity |
 | commerce | [Ownership and settlement](commerce.md) | trade, tradeStatus, [previewSettlement](commerce.md#settling-overdue-debts), [planWorkshop](workshops.md), [planBusiness](business.md) |
 | commerce | [Automatic sourcing and freight hiring](procurement.md) | trade with procure, freightBid, source, supplierFailed, carrierFailed, withdrawBid or stopProcurement |
 | deliberation | [Longer plans and measurements](deliberation.md) | setAmbition, suggestAction, measure, studyStatus |

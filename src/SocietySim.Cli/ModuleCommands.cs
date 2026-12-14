@@ -65,6 +65,7 @@ internal static class ModuleCommands
                 "observe" => new { applied = session.Observe(Data<Observation>(value)) },
                 "recordSocial" => new { applied = session.RecordSocial(Data<SocialEvent>(value)) },
                 "socialStatus" => session.ReadSocial(Data<SocialQuery>(value)),
+                "socialVeracity" => session.ReadVeracity(Data<VeracityQuery>(value)),
                 "govern" => new { applied = session.Govern(Data<CivicAct>(value)) },
                 "setCooperation" => new { applied = session.SetCooperation(Data<CooperationPolicy>(value)) },
                 "cooperationStatus" => session.ReadCooperation(Data<MindQuery>(value)),

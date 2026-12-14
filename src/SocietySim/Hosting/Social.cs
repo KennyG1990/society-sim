@@ -5,6 +5,7 @@ public sealed record SocialEvent(string EventId, long Tick, string ActorId, stri
     long? Until = null, bool Private = false, int Confidence = 80)
 {
     public MandateRule? Mandate { get; init; }
+    public Disposition? Personality { get; init; }
 }
 
 public sealed record MandateRule(int Numerator,int Denominator,int MinSupport=1)
@@ -29,6 +30,7 @@ public sealed record Rivalry(string EventId,string Group,string Observation);
 public sealed record Relationship(string Other, int Trust, int Affinity, int Promises, int Broken)
 {
     public Rivalry? Rivalry { get; init; }
+    public int? CaughtLies { get; init; }
 }
 public sealed record Belief(string Subject, string Predicate, string Value, int Confidence, int Sources);
 public sealed record Circle(string Name, string? Parent, string? Leader, string[] Members)
@@ -36,7 +38,11 @@ public sealed record Circle(string Name, string? Parent, string? Leader, string[
     public MandateRule? Mandate { get; init; }
     public int RequiredSupport => MandateRule.Required(Members.Length,Mandate);
 }
-public sealed record SocialView(long Tick, SocialReport[] Reports, Belief[] Beliefs, Relationship[] Relationships, Circle[] Groups);
+public sealed record SocialView(long Tick, SocialReport[] Reports, Belief[] Beliefs, Relationship[] Relationships, Circle[] Groups)
+{
+    public Disposition? Personality { get; init; }
+    public DeceptionRecord[]? Deceptions { get; init; }
+}
 internal sealed record SocialImage(SocialEvent[] Events);
 
 // Rebuild derived indexes from accepted immutable events. No truth table is mutated by telling.
@@ -95,7 +101,7 @@ internal sealed partial class Social
         var old = Edge(who, other);
         if (!edges.TryGetValue(who, out var map)) edges[who] = map = new(StringComparer.Ordinal);
         map[other] = new(other, Math.Clamp(old.Trust + trust, 0, 100), Math.Clamp(old.Affinity + affinity, -100, 100),
-            old.Promises + obligations, old.Broken + broken) { Rivalry=old.Rivalry };
+            old.Promises + obligations, old.Broken + broken) { Rivalry=old.Rivalry, CaughtLies=old.CaughtLies };
     }
 
     public int Preference(string who, string other)
@@ -151,12 +157,13 @@ internal sealed partial class Social
         if (events.TryGetValue(e.EventId, out var old)) { Check(old == e); return false; }
         string a = e.ActorId, b = e.Other ?? "", key = e.Subject ?? "";
         Check(e.Mandate==null || (e.Kind is "found" or "assemble") && e.Mandate.Valid);
+        Check(e.Personality == null || e.Kind == "personality");
         foreach (var field in new[] { e.EventId, a, e.Other, e.Subject, e.Predicate, e.Value, e.Reference })
             if (field != null) ModuleCatalog.CheckId(field, "social");
         Check(e.Tick >= Tick && e.Tick <= 1_000_000_000_000 && e.Confidence is >= 1 and <= 100 &&
             (e.Until == null || e.Until > e.Tick) && ids.Resolve(new(ActorId:a)) != null && !departed.Contains(a));
-        if (b.Length > 0) Check(b != a && ids.Resolve(new(ActorId:b)) != null && !departed.Contains(b));
-        if (world != null) world.CheckContact(a, b, e.Tick);
+        if (b.Length > 0) Check(b != a && ids.Resolve(new(ActorId:b)) != null && (e.Kind == "expose" || !departed.Contains(b)));
+        if (world != null) world.CheckContact(a, e.Kind == "expose" ? "" : b, e.Tick);
         string reference = e.Reference ?? "";
         switch (e.Kind)
         {
@@ -200,7 +207,10 @@ internal sealed partial class Social
                 foreach (var report in Active(a, e.Tick).Where(r => r.Speaker != null && r.Subject == key &&
                              r.Predicate == e.Predicate && !contests.ContainsKey(r.Origin)).GroupBy(r => r.Speaker).Select(x => x.Last()))
                     if (corrected.Add((a, report.Origin)))
+                    {
                         Change(a, report.Speaker!, report.Value == e.Value ? 4 : -8, 0);
+                        if (report.Value != e.Value) directCorrections.Add((a, report.Speaker!, report.Origin));
+                    }
                 Receive(a, new(e.EventId, a, key, e.Predicate!, e.Value!, e.Tick, e.Tick, "observation",
                     e.EventId, null, null, 0, e.Confidence, e.Private, e.Until ?? long.MaxValue, null));
                 break;
@@ -214,6 +224,7 @@ internal sealed partial class Social
                 Receive(b, r with { Parent = r.Receipt, Receipt = e.EventId, Speaker = a, Channel = "reported",
                     Hops = r.Hops + 1, Received = e.Tick, Confidence = Math.Max(1, r.Confidence * 9 / 10) });
                 Change(b, a, 0, 1);
+                recordedHonesty[e.EventId] = PersonalityOf(a).Honesty;
                 break;
             case "rival":
                 Check(b.Length>0 && e.Until==null && Member(key,a) && Member(key,b) &&
@@ -228,6 +239,9 @@ internal sealed partial class Social
                     started.ActorId==a && Edge(a,started.Other!).Rivalry?.EventId==reference);
                 EndRivalry(a,events[reference].Other!);
                 break;
+            case "personality": ApplyPersonality(e); break;
+            case "lie": ApplyLie(e); break;
+            case "expose": ApplyExpose(e); break;
             case "talk": Check(e.Value is "on" or "off"); if (e.Value == "on") talking.Add(a); else talking.Remove(a); break;
             case "help": case "deception": case "promise":
                 Check(b.Length > 0);
@@ -313,7 +327,9 @@ internal sealed partial class Social
         if (!Talks(recipient)) return;
         foreach (var speaker in nearby.Take(8))
         {
-            if (speaker == recipient || !Talks(speaker) || !messages.TryGetValue(speaker, out var rows)) continue;
+            if (speaker == recipient || !Talks(speaker)) continue;
+            if (TryAutonomousLie(speaker, recipient, tick, ids)) return;
+            if (!messages.TryGetValue(speaker, out var rows)) continue;
             for (int i=0; i<Math.Min(rows.Count,16); i++)
             {
                 var r=rows[(int)(((turn-1)%rows.Count+i)%rows.Count)];
@@ -322,6 +338,7 @@ internal sealed partial class Social
                     local.Value!=r.Value && local.Observed>=r.Observed) continue;
                 if (r.Private || r.Hops >= 4 || tick >= r.Until || (r.Hops > 0 && r.Received == tick) ||
                     retracted.Contains((speaker,r.Origin)) ||
+                    (r.Retracts == null && HasActiveLie(speaker, recipient, r.Subject, r.Predicate, tick)) ||
                     (inbox.TryGetValue(recipient, out var current) && current.ContainsKey(r.Origin)) ||
                     (r.Retracts != null && (current == null || !current.ContainsKey(r.Retracts)))) continue;
                 string id = Fingerprint(recipient, r.Origin);
@@ -356,7 +373,11 @@ internal sealed partial class Social
             (q.Predicate == null || b.Predicate == q.Predicate)).ToArray(),
             edges.TryGetValue(a, out var map) ? map.Values.OrderBy(r => r.Other, StringComparer.Ordinal).ToArray() : [],
             members.Where(m => m.Value.ContainsKey(a)).Select(m => new Circle(m.Key, parents[m.Key], Leader(m.Key,now),
-                m.Value.Keys.Order(StringComparer.Ordinal).ToArray()) { Mandate=Procedure(m.Key) }).ToArray());
+                m.Value.Keys.Order(StringComparer.Ordinal).ToArray()) { Mandate=Procedure(m.Key) }).ToArray())
+        {
+            Personality = personalities.GetValueOrDefault(a),
+            Deceptions = liesBySpeaker.TryGetValue(a, out var ids) && ids.Count > 0 ? ids.Select(id => deceptions[id]).ToArray() : null
+        };
     }
 
     public IEnumerable<Evidence> Visible(ContextQuery q)
@@ -366,6 +387,7 @@ internal sealed partial class Social
                 yield return new(Fingerprint(q.ActorId, r.Origin), "intelligence",
                     r.Hops == 0 ? "witnessed" : "reported", r.Speaker ?? r.Observer, r.Received,
                     $"{r.Subject} {r.Predicate} {r.Value} (confidence {r.Confidence}%)", Subject:r.Subject, OriginId:r.Origin);
+        foreach (var lie in VisibleDeceptions(q)) yield return lie;
     }
 
     internal SocialImage Capture() => new(events.Values.ToArray());
