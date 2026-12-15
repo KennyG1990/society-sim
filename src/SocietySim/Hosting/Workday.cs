@@ -1,3 +1,7 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+
 namespace SocietySim.Hosting;
 
 public sealed record WorkResident(string Actor, string Home, string Account);
@@ -23,7 +27,16 @@ public sealed record WorkdayView(long Tick, WorkAssignment[] Workers, WorkStock[
     public WorkRoad[]? Roads { get; init; }
 }
 public sealed record WorkdayProgress(long Tick, bool Reached);
-internal sealed record WorkdayImage(WorkdaySetup Setup, WorkdayView View, StockUse[] Uses);
+public sealed record WorkdayStockBridge(string EventId, string Direction, string ActorId, long Tick,
+    string Place, string Good, int Units, string? LotId = null);
+internal sealed record WorkdayBridgeRecord(string EventId, string Direction, string ActorId, long Tick,
+    string Place, string Good, int Units, string? LotId = null);
+internal sealed record WorkdayCompaction(int FoldedUses, Dictionary<string, string> FoldedUseHashes);
+internal sealed record WorkdayImage(WorkdaySetup Setup, WorkdayView View, StockUse[] Uses)
+{
+    public WorkdayCompaction? Compacted { get; init; }
+    public WorkdayBridgeRecord[]? Bridges { get; init; }
+}
 
 // All mutations run on the EngineSession owner thread. Each due-time batch is settled before the clock moves.
 internal sealed partial class Workday
@@ -33,10 +46,52 @@ internal sealed partial class Workday
     private readonly Dictionary<string, WorkAssignment> workers = new(StringComparer.Ordinal);
     private readonly Dictionary<(string, string), int> stock = [];
     private readonly Dictionary<string, StockUse> uses = new(StringComparer.Ordinal);
+    private readonly List<string> useOrder = [];
+    private readonly Dictionary<string, WorkdayBridgeRecord> bridges = new(StringComparer.Ordinal);
+    private int foldedUses;
+    private readonly Dictionary<string, string> foldedUseHashes = new(StringComparer.Ordinal);
     private long tick;
+
     internal int WorkerCount => workers.Count;
     internal int MealCount => meals.Count;
     internal long Tick => tick;
+    internal int FoldedUseCount => foldedUses;
+    internal bool IsScheduledWorker(string actor) => workers.ContainsKey(actor);
+    internal int AvailableStock(string place, string good) => stock.GetValueOrDefault((place, good), -1);
+    internal WorkdayBridgeRecord? FindBridge(string eventId) => bridges.GetValueOrDefault(eventId);
+
+    internal void RecordBridgeToCommerce(WorkdayBridgeRecord record)
+    {
+        var key = (record.Place, record.Good);
+        int current = stock[key];
+        if (current < record.Units) throw new InvalidOperationException("Insufficient workday stock.");
+        stock[key] = current - record.Units;
+        bridges.Add(record.EventId, record);
+    }
+
+    internal void RecordBridgeToWorkday(WorkdayBridgeRecord record)
+    {
+        var key = (record.Place, record.Good);
+        stock[key] = checked(stock[key] + record.Units);
+        bridges.Add(record.EventId, record);
+    }
+
+    private static string UseFingerprint(StockUse use)
+    {
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        void AppendField(string s)
+        {
+            byte[] utf8 = Encoding.UTF8.GetBytes(s);
+            Span<byte> len = stackalloc byte[4];
+            BitConverter.TryWriteBytes(len, utf8.Length);
+            hasher.AppendData(len);
+            hasher.AppendData(utf8);
+        }
+        AppendField(use.Place);
+        AppendField(use.Good);
+        AppendField(use.Quantity.ToString(CultureInfo.InvariantCulture));
+        return Convert.ToHexStringLower(hasher.GetHashAndReset())[..32];
+    }
 
     private Workday(WorkdaySetup definition, AccountLedger ledger)
     {
@@ -81,7 +136,33 @@ internal sealed partial class Workday
         Meals = setup.Meals?.Select(m => meals[m.Actor]).ToArray(),
         Roads = roads.Count == 0 ? null : roads.Values.OrderBy(r => r.Route, StringComparer.Ordinal).ToArray()
     };
-    public WorkdayImage Capture() => new(setup, View(), uses.Values.OrderBy(x => x.EventId, StringComparer.Ordinal).ToArray());
+
+    public WorkdayImage Capture() =>
+        new(setup, View(), uses.Values.OrderBy(x => x.EventId, StringComparer.Ordinal).ToArray())
+        {
+            Compacted = foldedUses > 0 ? new(foldedUses, new(foldedUseHashes, StringComparer.Ordinal)) : null,
+            Bridges = bridges.Count == 0 ? null : bridges.Values.OrderBy(b => b.EventId, StringComparer.Ordinal).ToArray()
+        };
+
+    public WorkdayImage CaptureCompacted(CompactionPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        int foldCount = Math.Max(0, useOrder.Count - policy.RetainUses);
+        if (foldCount == 0) return Capture();
+        var nextHashes = new Dictionary<string, string>(foldedUseHashes, StringComparer.Ordinal);
+        List<StockUse> retained = new(useOrder.Count - foldCount);
+        for (int i = 0; i < useOrder.Count; i++)
+        {
+            var use = uses[useOrder[i]];
+            if (i < foldCount) nextHashes[use.EventId] = UseFingerprint(use);
+            else retained.Add(use);
+        }
+        return new(setup, View(), retained.OrderBy(x => x.EventId, StringComparer.Ordinal).ToArray())
+        {
+            Compacted = new(nextHashes.Count, nextHashes),
+            Bridges = bridges.Count == 0 ? null : bridges.Values.OrderBy(b => b.EventId, StringComparer.Ordinal).ToArray()
+        };
+    }
 
     public static Workday Restore(WorkdayImage image, AccountLedger ledger)
     {
@@ -111,10 +192,34 @@ internal sealed partial class Workday
                 throw new InvalidDataException("Invalid saved receiving stock.");
             world.stock[key] = s.OnHand;
         }
+        if (image.Compacted is { } compacted)
+        {
+            if (compacted.FoldedUses < 1 || compacted.FoldedUseHashes == null || compacted.FoldedUseHashes.Count != compacted.FoldedUses)
+                throw new InvalidDataException("Invalid workday epoch compaction metadata.");
+            foreach (var (eventId, hash) in compacted.FoldedUseHashes)
+            {
+                if (!ModuleCatalog.ValidId(eventId) || hash == null || hash.Length != 32 || !hash.All(Uri.IsHexDigit))
+                    throw new InvalidDataException("Invalid folded stock use fingerprint.");
+                world.foldedUseHashes.Add(eventId, hash.ToLowerInvariant());
+            }
+            world.foldedUses = compacted.FoldedUses;
+        }
         foreach (var use in image.Uses)
         {
             if (!ModuleCatalog.ValidId(use.EventId) || use.Quantity <= 0 || !world.stock.ContainsKey((use.Place, use.Good)) ||
-                !world.uses.TryAdd(use.EventId, use)) throw new InvalidDataException("Invalid saved consumption.");
+                world.foldedUseHashes.ContainsKey(use.EventId) || !world.uses.TryAdd(use.EventId, use))
+                throw new InvalidDataException("Invalid saved consumption.");
+            world.useOrder.Add(use.EventId);
+        }
+        foreach (var bridge in image.Bridges ?? [])
+        {
+            if (bridge == null || !ModuleCatalog.ValidId(bridge.EventId) || !ModuleCatalog.ValidId(bridge.ActorId) ||
+                !ModuleCatalog.ValidId(bridge.Place) || !ModuleCatalog.ValidId(bridge.Good) ||
+                bridge.Units <= 0 || bridge.Tick < 0 || bridge.Direction is not ("toCommerce" or "toWorkday") ||
+                (bridge.Direction == "toWorkday") != (bridge.LotId != null) ||
+                world.ShelfOwner(bridge.Place, bridge.Good) != bridge.ActorId ||
+                !world.bridges.TryAdd(bridge.EventId, bridge))
+                throw new InvalidDataException("Invalid saved workday bridge transfer.");
         }
         world.RestoreNeighborhood(image.View);
         return world;
@@ -141,6 +246,12 @@ internal sealed partial class Workday
     {
         ArgumentNullException.ThrowIfNull(use);
         ModuleCatalog.CheckId(use.EventId, "eventId");
+        if (foldedUseHashes.TryGetValue(use.EventId, out string? foldedHash))
+        {
+            if (foldedHash != UseFingerprint(use))
+                throw new InvalidOperationException("Consumption ID already applied to a different request.");
+            return false;
+        }
         if (uses.TryGetValue(use.EventId, out var previous))
         {
             if (previous != use) throw new InvalidOperationException("Consumption ID already applied to a different request.");
@@ -151,6 +262,7 @@ internal sealed partial class Workday
             throw new ArgumentException("Consumption needs available stock at the declared place.");
         stock[key] = available - use.Quantity;
         uses.Add(use.EventId, use);
+        useOrder.Add(use.EventId);
         return true;
     }
 

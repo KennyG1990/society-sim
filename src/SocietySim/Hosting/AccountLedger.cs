@@ -1,3 +1,8 @@
+using System.Globalization;
+using System.Numerics;
+using System.Security.Cryptography;
+using System.Text;
+
 namespace SocietySim.Hosting;
 
 public sealed record OpeningBalance(string Account, string Currency, long Amount);
@@ -8,17 +13,31 @@ internal sealed record LedgerPayment(string EventId, string From, string To, lon
 {
     public DebtPlan? Settlement { get; init; }
 }
-internal sealed record LedgerImage(OpeningBalance[] Accounts, LedgerPayment[] Transfers);
+internal sealed record EpochAccountBalance(string Account, long Amount);
+internal sealed record EpochLedger(EpochAccountBalance[] AnchoredBalances, int FoldedTransfers,
+    Dictionary<string, string>? FoldedHostHashes = null,
+    Dictionary<string, long>? FoldedWorkdayTrips = null,
+    Dictionary<string, string>? FoldedWorkdayGoodsHashes = null);
+internal sealed record LedgerImage(OpeningBalance[] Accounts, LedgerPayment[] Transfers)
+{
+    public EpochLedger? Compacted { get; init; }
+}
 
 internal sealed partial class AccountLedger
 {
     private readonly Dictionary<string, OpeningBalance> accounts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> balances = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> anchoredOpening = new(StringComparer.Ordinal);
     private readonly HashSet<string> protectedAccounts = new(StringComparer.Ordinal);
     private readonly HashSet<string> closed = new(StringComparer.Ordinal);
+    private int foldedTransfers;
+    private readonly Dictionary<string, string> foldedHostHashes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> foldedWorkdayTrips = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> foldedWorkdayGoodsHashes = new(StringComparer.Ordinal);
+
     internal void Close(string id)
     {
-        if (Balance(id).Amount!=0 || !closed.Add(id)) throw new InvalidDataException("Invalid estate balance.");
+        if (Balance(id).Amount != 0 || !closed.Add(id)) throw new InvalidDataException("Invalid estate balance.");
     }
     internal void Protect(string id)
     {
@@ -29,10 +48,44 @@ internal sealed partial class AccountLedger
     private readonly Dictionary<string, (string Buyer, long Funds)> escrow = new(StringComparer.Ordinal);
     private readonly List<LedgerPayment> ordered = [];
     internal int Count => accounts.Count;
+    internal int FoldedTransferCount => foldedTransfers;
     internal bool Protected(string account) => protectedAccounts.Contains(account) || closed.Contains(account);
     internal bool Exists(string account) => accounts.ContainsKey(account);
-    internal bool Accepts(string account,string currency) =>
-        !Protected(account) && accounts.TryGetValue(account,out var entry) && entry.Currency == currency;
+    internal bool Accepts(string account, string currency) =>
+        !Protected(account) && accounts.TryGetValue(account, out var entry) && entry.Currency == currency;
+
+    private static string TransferFingerprint(LedgerPayment p)
+    {
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        void AppendField(string s)
+        {
+            byte[] utf8 = Encoding.UTF8.GetBytes(s);
+            Span<byte> len = stackalloc byte[4];
+            BitConverter.TryWriteBytes(len, utf8.Length);
+            hasher.AppendData(len);
+            hasher.AppendData(utf8);
+        }
+        AppendField(p.From);
+        AppendField(p.To);
+        AppendField(p.Amount.ToString(CultureInfo.InvariantCulture));
+        return Convert.ToHexStringLower(hasher.GetHashAndReset())[..32];
+    }
+
+    private static bool TryParseWorkdayWage(string eventId, out string worker, out long trip)
+    {
+        if (!eventId.StartsWith("meal/", StringComparison.Ordinal) && !eventId.StartsWith("recipe/", StringComparison.Ordinal))
+        {
+            int slash = eventId.LastIndexOf('/');
+            if (slash > 0 && long.TryParse(eventId[(slash + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out trip) && trip >= 1)
+            {
+                worker = eventId[..slash];
+                return true;
+            }
+        }
+        worker = "";
+        trip = 0;
+        return false;
+    }
 
     public bool Open(OpeningBalance opening)
     {
@@ -47,6 +100,7 @@ internal sealed partial class AccountLedger
         }
         accounts.Add(opening.Account, opening);
         balances.Add(opening.Account, opening.Amount);
+        anchoredOpening.Add(opening.Account, opening.Amount);
         return true;
     }
 
@@ -65,7 +119,7 @@ internal sealed partial class AccountLedger
     }
 
     public void PayWorkday(string worker, long trip, string from, string to, long wage) =>
-        Apply(new(worker + "/" + trip.ToString(System.Globalization.CultureInfo.InvariantCulture), from, to, wage, true));
+        Apply(new(worker + "/" + trip.ToString(CultureInfo.InvariantCulture), from, to, wage, true));
 
     // Engine receipts share a private namespace. Goods receipts end in a word and wage receipts in a trip number.
     public void PayForGoods(string receipt, string from, string to, long amount) =>
@@ -73,7 +127,30 @@ internal sealed partial class AccountLedger
 
     private bool Apply(LedgerPayment transfer)
     {
-        if (transfer.Port=="settlement" || transfer.Settlement!=null) return ApplySettlement(transfer);
+        if (transfer.Port == "settlement" || transfer.Settlement != null) return ApplySettlement(transfer);
+        if (transfer.Port == null && transfer.Order == null)
+        {
+            if (transfer.Workday != true)
+            {
+                if (foldedHostHashes.TryGetValue(transfer.EventId, out string? h))
+                {
+                    if (h != TransferFingerprint(transfer))
+                        throw new InvalidOperationException("Transfer ID already identifies a different payment.");
+                    return false;
+                }
+            }
+            else if (TryParseWorkdayWage(transfer.EventId, out string wActor, out long wTrip))
+            {
+                if (wTrip <= foldedWorkdayTrips.GetValueOrDefault(wActor)) return false;
+            }
+            else if (foldedWorkdayGoodsHashes.TryGetValue(transfer.EventId, out string? gHash))
+            {
+                if (gHash != TransferFingerprint(transfer))
+                    throw new InvalidOperationException("Transfer ID already identifies a different payment.");
+                return false;
+            }
+        }
+
         var key = (transfer.Workday == true, transfer.EventId, transfer.Port);
         if (transfers.TryGetValue(key, out var existing))
         {
@@ -126,15 +203,15 @@ internal sealed partial class AccountLedger
         string? order = null, bool reserve = false, string? worker = null, long wage = 0, bool replay = false)
     {
         string key = TransferKey(id);
-        var first = new LedgerPayment(key, from, to, amount, Port:port, Order:order, Hold:order == null ? null : reserve);
-        var second = wage == 0 ? null : new LedgerPayment(key + "/pay", from, worker!, wage, Port:port, Order:order, Hold:false);
+        var first = new LedgerPayment(key, from, to, amount, Port: port, Order: order, Hold: order == null ? null : reserve);
+        var second = wage == 0 ? null : new LedgerPayment(key + "/pay", from, worker!, wage, Port: port, Order: order, Hold: false);
         if (replay)
         {
-            if (transfers.GetValueOrDefault((false,key,port)) != first ||
-                transfers.GetValueOrDefault((false,key+"/pay",port)) != second) throw new InvalidDataException("Unmatched payment.");
+            if (transfers.GetValueOrDefault((false, key, port)) != first ||
+                transfers.GetValueOrDefault((false, key + "/pay", port)) != second) throw new InvalidDataException("Unmatched payment.");
             return;
         }
-        if (transfers.ContainsKey((false,key,port)) || transfers.ContainsKey((false,key+"/pay",port)))
+        if (transfers.ContainsKey((false, key, port)) || transfers.ContainsKey((false, key + "/pay", port)))
             throw new InvalidOperationException("Reused settlement.");
         if (port == "council" ? Protected(from) == Protected(to) :
             Protected(from) || Protected(to) || (worker != null && Protected(worker)))
@@ -150,17 +227,175 @@ internal sealed partial class AccountLedger
         if (second != null) Apply(second);
     }
 
-    public LedgerImage Capture() => new(accounts.Values.OrderBy(x => x.Account, StringComparer.Ordinal).ToArray(), ordered.ToArray());
+    private EpochLedger? CurrentCompacted()
+    {
+        if (foldedTransfers == 0) return null;
+        return new(
+            anchoredOpening.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => new EpochAccountBalance(kv.Key, kv.Value)).ToArray(),
+            foldedTransfers,
+            foldedHostHashes.Count == 0 ? null : new(foldedHostHashes, StringComparer.Ordinal),
+            foldedWorkdayTrips.Count == 0 ? null : new(foldedWorkdayTrips, StringComparer.Ordinal),
+            foldedWorkdayGoodsHashes.Count == 0 ? null : new(foldedWorkdayGoodsHashes, StringComparer.Ordinal));
+    }
+
+    public LedgerImage Capture() =>
+        new(accounts.Values.OrderBy(x => x.Account, StringComparer.Ordinal).ToArray(), ordered.ToArray())
+        {
+            Compacted = CurrentCompacted()
+        };
+
+    public LedgerImage CaptureCompacted(CompactionPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        var openings = accounts.Values.OrderBy(x => x.Account, StringComparer.Ordinal).ToArray();
+        List<int> foldableIndices = [];
+        for (int i = 0; i < ordered.Count; i++)
+        {
+            var p = ordered[i];
+            if (p.Port == null && p.Order == null && p.Settlement == null) foldableIndices.Add(i);
+        }
+
+        int foldLimit = Math.Max(0, foldableIndices.Count - policy.RetainTransfers);
+        if (foldLimit == 0) return Capture();
+
+        LedgerImage? BuildCandidate(int count)
+        {
+            var foldSet = foldableIndices.Take(count).ToHashSet();
+            var nextAnchor = new Dictionary<string, long>(anchoredOpening, StringComparer.Ordinal);
+            var nextHost = new Dictionary<string, string>(foldedHostHashes, StringComparer.Ordinal);
+            var nextTrips = new Dictionary<string, long>(foldedWorkdayTrips, StringComparer.Ordinal);
+            var nextGoods = new Dictionary<string, string>(foldedWorkdayGoodsHashes, StringComparer.Ordinal);
+            List<LedgerPayment> retained = new(ordered.Count - count);
+            int nextFoldedCount = foldedTransfers;
+
+            for (int i = 0; i < ordered.Count; i++)
+            {
+                var p = ordered[i];
+                if (!foldSet.Contains(i))
+                {
+                    retained.Add(p);
+                    continue;
+                }
+                if (nextAnchor[p.From] < p.Amount || nextAnchor[p.To] > long.MaxValue - p.Amount) return null;
+                nextAnchor[p.From] -= p.Amount;
+                nextAnchor[p.To] += p.Amount;
+                nextFoldedCount++;
+                if (p.Workday != true) nextHost[p.EventId] = TransferFingerprint(p);
+                else if (TryParseWorkdayWage(p.EventId, out string wActor, out long wTrip))
+                    nextTrips[wActor] = Math.Max(nextTrips.GetValueOrDefault(wActor), wTrip);
+                else nextGoods[p.EventId] = TransferFingerprint(p);
+            }
+
+            var epoch = new EpochLedger(
+                nextAnchor.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => new EpochAccountBalance(kv.Key, kv.Value)).ToArray(),
+                nextFoldedCount,
+                nextHost.Count == 0 ? null : nextHost,
+                nextTrips.Count == 0 ? null : nextTrips,
+                nextGoods.Count == 0 ? null : nextGoods);
+            var candidate = new LedgerImage(openings, retained.ToArray()) { Compacted = epoch };
+
+            try
+            {
+                var probe = Restore(candidate);
+                if (probe.balances.Count == balances.Count &&
+                    balances.All(kv => probe.balances.TryGetValue(kv.Key, out long v) && v == kv.Value) &&
+                    probe.escrow.Count == escrow.Count &&
+                    escrow.All(kv => probe.escrow.TryGetValue(kv.Key, out var e) && e == kv.Value))
+                    return candidate;
+            }
+            catch (Exception e) when (e is InvalidDataException or InvalidOperationException or ArgumentException or OverflowException)
+            {
+            }
+            return null;
+        }
+
+        // Prefer folding all candidates; if an escrow dependency blocks the tail, fall back cleanly to the prefix.
+        if (BuildCandidate(foldLimit) is { } full) return full;
+        int firstProtected = ordered.FindIndex(p => p.Port != null || p.Order != null || p.Settlement != null);
+        if (firstProtected > 0)
+        {
+            int prefixCount = foldableIndices.Count(idx => idx < firstProtected);
+            if (prefixCount > 0 && prefixCount < foldLimit && BuildCandidate(prefixCount) is { } prefix) return prefix;
+        }
+        return Capture();
+    }
+
     public static AccountLedger Restore(LedgerImage image)
     {
         var ledger = new AccountLedger();
         foreach (var opening in image.Accounts) if (!ledger.Open(opening)) throw new InvalidDataException("Duplicate account in checkpoint.");
+
+        if (image.Compacted is { } epoch)
+        {
+            if (epoch.FoldedTransfers < 1 || epoch.AnchoredBalances == null || epoch.AnchoredBalances.Length != image.Accounts.Length)
+                throw new InvalidDataException("Invalid ledger epoch compaction metadata.");
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var expectedSums = new Dictionary<string, BigInteger>(StringComparer.Ordinal);
+            var anchoredSums = new Dictionary<string, BigInteger>(StringComparer.Ordinal);
+            foreach (var acc in image.Accounts)
+                expectedSums[acc.Currency] = expectedSums.GetValueOrDefault(acc.Currency, BigInteger.Zero) + acc.Amount;
+
+            foreach (var row in epoch.AnchoredBalances)
+            {
+                if (row == null || !ledger.accounts.TryGetValue(row.Account, out var def) || row.Amount < 0 || !seen.Add(row.Account))
+                    throw new InvalidDataException("Invalid epoch anchored balance.");
+                ledger.balances[row.Account] = row.Amount;
+                ledger.anchoredOpening[row.Account] = row.Amount;
+                anchoredSums[def.Currency] = anchoredSums.GetValueOrDefault(def.Currency, BigInteger.Zero) + row.Amount;
+            }
+            if (expectedSums.Count != anchoredSums.Count ||
+                expectedSums.Any(kv => anchoredSums.GetValueOrDefault(kv.Key, BigInteger.Zero) != kv.Value))
+                throw new InvalidDataException("Epoch balance conservation failed.");
+
+            if (epoch.FoldedHostHashes != null)
+                foreach (var (id, h) in epoch.FoldedHostHashes)
+                {
+                    if (!ModuleCatalog.ValidId(id) || h == null || h.Length != 32 || !h.All(Uri.IsHexDigit))
+                        throw new InvalidDataException("Invalid folded host transfer fingerprint.");
+                    ledger.foldedHostHashes.Add(id, h.ToLowerInvariant());
+                }
+            if (epoch.FoldedWorkdayTrips != null)
+                foreach (var (actor, trip) in epoch.FoldedWorkdayTrips)
+                {
+                    if (!ModuleCatalog.ValidId(actor) || trip < 1)
+                        throw new InvalidDataException("Invalid folded workday wage trip watermark.");
+                    ledger.foldedWorkdayTrips.Add(actor, trip);
+                }
+            if (epoch.FoldedWorkdayGoodsHashes != null)
+                foreach (var (id, h) in epoch.FoldedWorkdayGoodsHashes)
+                {
+                    if (string.IsNullOrWhiteSpace(id) || id.Length > 512 || h == null || h.Length != 32 || !h.All(Uri.IsHexDigit))
+                        throw new InvalidDataException("Invalid folded workday goods fingerprint.");
+                    ledger.foldedWorkdayGoodsHashes.Add(id, h.ToLowerInvariant());
+                }
+            if (epoch.FoldedTransfers < checked(ledger.foldedHostHashes.Count + ledger.foldedWorkdayGoodsHashes.Count + ledger.foldedWorkdayTrips.Count))
+                throw new InvalidDataException("Invalid ledger epoch compaction metadata.");
+            ledger.foldedTransfers = epoch.FoldedTransfers;
+        }
+
         foreach (var payment in image.Transfers)
         {
             if (payment.Port is not (null or "settlement" or "trade" or "council" or "estate") ||
-                payment.Workday!=null && payment.Port!=null)
+                payment.Workday != null && payment.Port != null)
                 throw new InvalidDataException("Unknown or mixed payment channel.");
             if (payment.Workday != true) ModuleCatalog.CheckId(payment.EventId, "eventId");
+            if (payment.Port == null && payment.Order == null)
+            {
+                if (payment.Workday != true)
+                {
+                    if (ledger.foldedHostHashes.ContainsKey(payment.EventId))
+                        throw new InvalidDataException("Duplicate transfer in checkpoint.");
+                }
+                else if (TryParseWorkdayWage(payment.EventId, out string wActor, out long wTrip))
+                {
+                    if (wTrip <= ledger.foldedWorkdayTrips.GetValueOrDefault(wActor))
+                        throw new InvalidDataException("Duplicate transfer in checkpoint.");
+                }
+                else if (ledger.foldedWorkdayGoodsHashes.ContainsKey(payment.EventId))
+                {
+                    throw new InvalidDataException("Duplicate transfer in checkpoint.");
+                }
+            }
             if (!ledger.Apply(payment)) throw new InvalidDataException("Duplicate transfer in checkpoint.");
         }
         return ledger;

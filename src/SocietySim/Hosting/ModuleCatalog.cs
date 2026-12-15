@@ -1,9 +1,16 @@
+using System.Reflection;
+
 namespace SocietySim.Hosting;
 
+public sealed record ProviderBinding(string Capability, string Provider, string[]? DependsOn = null);
+public sealed record CapabilityInfo(string? Module, int Version);
 public sealed record HostManifest(int Version, string World, string[] Provides, string[] Enable)
 {
     public string[]? RetrievalDomains { get; init; }
     public string? CheckpointEncoding { get; init; }
+    public CompactionPolicy? Compaction { get; init; }
+    public Dictionary<string, int>? RequiresCapabilities { get; init; }
+    public ProviderBinding[]? ProviderBindings { get; init; }
 }
 public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, string[] Operations, string[]? RequiresModules = null)
 {
@@ -12,6 +19,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? PreferenceVersion { get; init; }
     public int? TurnContextVersion { get; init; }
     public int? WorkdayVersion { get; init; }
+    public int? WorkdayCommerceBridgeVersion { get; init; }
     public int? AutonomyVersion { get; init; }
     public int? HandoffVersion { get; init; }
     public int? BehaviorVersion { get; init; }
@@ -57,28 +65,33 @@ public sealed record HostPlan(bool Ready, string[] Enabled, SetupProblem[] Probl
 /// <summary>The manifest describes what the host can supply and what Society Sim should own.</summary>
 public static class ModuleCatalog
 {
+    private static readonly PropertyInfo[] VersionProperties = typeof(ModuleSpec)
+        .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+        .Where(p => p.Name.EndsWith("Version", StringComparison.Ordinal) && p.PropertyType == typeof(int?))
+        .ToArray();
+
     public static ModuleSpec[] Describe() =>
     [
         new("identity", ["actorIds"], ["actorIdentity"], ["bindActor", "resolveActor"]) { IdentityVersion = 1 },
-        new("institutions", [], ["collectiveMandates"], ["govern", "institutionStatus"], ["identity","social","economy"]) { InstitutionVersion = 1, SuccessionVersion = 1, InstructionVersion = 1 },
-        new("cooperation", [], ["mutualAid"], ["setCooperation","cooperationStatus"], ["institutions","behavior"]) { CooperationVersion = 1 },
+        new("institutions", [], ["collectiveMandates"], ["govern", "institutionStatus"], ["identity", "social", "economy"]) { InstitutionVersion = 1, SuccessionVersion = 1, InstructionVersion = 1 },
+        new("cooperation", [], ["mutualAid"], ["setCooperation", "cooperationStatus"], ["institutions", "behavior"]) { CooperationVersion = 1 },
         new("deliberation", [], ["ambitions", "experiments"], ["setAmbition", "suggestAction", "measure", "studyStatus"], ["identity", "behavior"]) { DeliberationVersion = 1, ComparisonVersion = 1, ProjectVersion = 1 },
         new("commerce", [], ["tradeLots", "tradeOrders"], ["trade", "tradeStatus", "previewSettlement", "planWorkshop", "planBusiness", "planProcess"]) { CommerceVersion = 1, SupplierVersion = 1, SettlementVersion = 1, ProcurementVersion = 1, WorkshopVersion = 1, BusinessVersion = 1, ProcessVersion = 1 },
         new("social", [], ["socialBeliefs"], ["recordSocial", "socialStatus", "socialVeracity"], ["identity"]) { SocialVersion = 1, RivalryVersion = 1, MandateVersion = 1, DeceptionVersion = 1 },
         new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
             ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget",
              "chooseAction", "resolveAction", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",
-             "reportDirection","setHelpPolicy","helpIntent","respondHelp","reportReach",
+             "reportDirection", "setHelpPolicy", "helpIntent", "respondHelp", "reportReach",
              "advanceAutonomy", "respondAutonomy", "autonomyStatus", "executionStatus", "setExecutor", "respondExecution",
-             "interruptActivity","continueActivity","reviseHabitat","knownSite","setRouteLearning","routeStatus","stopJourney","retireActor",
-             "defineProcedure","reportFacility","openOrder","transferOrder","orderStatus","orderFact","returnOrder",
-             "depositOrder","reportPickup","cancelOperation","permitOffer","submitOffer","considerOffer","withdrawOffer","authorizeOffer","offerStatus"],
+             "interruptActivity", "continueActivity", "reviseHabitat", "knownSite", "setRouteLearning", "routeStatus", "stopJourney", "retireActor",
+             "defineProcedure", "reportFacility", "openOrder", "transferOrder", "orderStatus", "orderFact", "returnOrder",
+             "depositOrder", "reportPickup", "cancelOperation", "permitOffer", "submitOffer", "considerOffer", "withdrawOffer", "authorizeOffer", "offerStatus"],
             ["identity"]) { BehaviorVersion = 1, AutonomyVersion = 2, HandoffVersion = 1, CommitmentVersion = 1,
-                DirectionVersion=1, HelpVersion=1, ExternalHelpVersion=1, ProgressVersion = 1, HabitatVersion = 1, JourneyStopVersion=1, RetirementVersion=1,
-                RouteLearningVersion=1, ProcedureVersion=1, ExternalOfferVersion=1,
-                OperationEffectsVersion=1, OperationCancellationVersion=1, StationaryCustodyVersion=1, AgreementVersion=1 },
+                DirectionVersion = 1, HelpVersion = 1, ExternalHelpVersion = 1, ProgressVersion = 1, HabitatVersion = 1, JourneyStopVersion = 1, RetirementVersion = 1,
+                RouteLearningVersion = 1, ProcedureVersion = 1, ExternalOfferVersion = 1,
+                OperationEffectsVersion = 1, OperationCancellationVersion = 1, StationaryCustodyVersion = 1, AgreementVersion = 1 },
         new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "recall"]),
-        new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply","turnContextStatus","replaceTurnContext"], ["memory"])
+        new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply", "turnContextStatus", "replaceTurnContext"], ["memory"])
         {
             SourcedDialogueVersion = 1, DomainVersion = 1, PreferenceVersion = 1, TurnContextVersion = 1,
             Domains = ["memory", "persona", "faction", "lore", "world", "location", "relationship", "quest",
@@ -87,11 +100,35 @@ public static class ModuleCatalog
         new("witnessReports", ["reportIntents"], ["incidentReports"], ["reportFromMemory"], ["memory"]),
         new("economy", ["accountIds", "openingBalances"], ["accountBalances"], ["openAccount", "transfer", "balance"]),
         new("workday", ["actorIds", "placeIds", "goodIds"], ["workdaySchedule", "workdayStock"],
-            ["setupWorkday", "advanceWorkday", "workdayStatus", "controlHaul", "consumeStock", "setWorkRoad"], ["economy"])
-            { WorkdayVersion = 2 },
+            ["setupWorkday", "advanceWorkday", "workdayStatus", "controlHaul", "consumeStock", "setWorkRoad", "transferWorkdayStock"], ["economy"])
+            { WorkdayVersion = 2, WorkdayCommerceBridgeVersion = 1 },
         new("law", ["incidentReports", "ruleDefinitions"], ["ruleReview"], ["report", "defineRule", "reviewReport"]),
         ResponseModule("police"), ResponseModule("fire")
     ];
+
+    public static IReadOnlyDictionary<string, CapabilityInfo> Capabilities()
+    {
+        var map = new SortedDictionary<string, CapabilityInfo>(StringComparer.Ordinal)
+        {
+            ["br1"] = new(null, 1),
+            ["br2"] = new(null, 1),
+            ["epochCompaction"] = new(null, 1),
+            ["providerNegotiation"] = new(null, 1),
+        };
+        foreach (var spec in Describe())
+        {
+            foreach (var prop in VersionProperties)
+            {
+                if (prop.GetValue(spec) is int version)
+                {
+                    string stem = prop.Name[..^"Version".Length];
+                    string cap = char.ToLowerInvariant(stem[0]) + stem[1..];
+                    map[cap] = new(spec.Id, version);
+                }
+            }
+        }
+        return map;
+    }
 
     private static ModuleSpec ResponseModule(string service) => new(service,
         ["incidentReports", "unitIds", "arrivalReceipts", "outcomeReceipts"], [service + "Dispatch"],
@@ -102,8 +139,16 @@ public static class ModuleCatalog
         ArgumentNullException.ThrowIfNull(manifest);
         List<SetupProblem> problems = [];
         if (manifest.Version != 1) problems.Add(new("", "unsupportedVersion", "Use manifest version 1."));
-        if (manifest.CheckpointEncoding is not (null or "br1"))
-            problems.Add(new("", "unsupportedCheckpointEncoding", "Omit checkpointEncoding or select br1."));
+        if (manifest.CheckpointEncoding is not (null or "br1" or "br2"))
+            problems.Add(new("", "unsupportedCheckpointEncoding", "Omit checkpointEncoding or select br1 or br2."));
+        if (manifest.Compaction is { } compaction)
+        {
+            if (manifest.CheckpointEncoding != "br2" ||
+                compaction.RetainObservations is < 0 or > 100_000 ||
+                compaction.RetainTransfers is < 0 or > 100_000 ||
+                compaction.RetainUses is < 0 or > 100_000)
+                problems.Add(new("", "invalidCompaction", "Use checkpointEncoding br2 and retention counts in 0..100000."));
+        }
         if (!ValidId(manifest.World)) problems.Add(new("", "invalidWorld", "Supply a stable world or save-branch ID."));
         var provides = Names(manifest.Provides, "provides");
         var enabled = Names(manifest.Enable, "enable");
@@ -119,6 +164,21 @@ public static class ModuleCatalog
             foreach (var capability in module.Owns)
                 if (!owners.TryAdd(capability, module.Id))
                     problems.Add(new(module.Id, "ownershipConflict", capability));
+        if (provides.Contains("shifts") && enabled.Contains("workday"))
+            problems.Add(new("workday", "ownershipConflict", "shifts"));
+        if (provides.Contains("stock"))
+        {
+            if (enabled.Contains("workday")) problems.Add(new("workday", "ownershipConflict", "stock"));
+            if (enabled.Contains("commerce")) problems.Add(new("commerce", "ownershipConflict", "stock"));
+        }
+        if (provides.Contains("dispatch"))
+        {
+            if (enabled.Contains("police")) problems.Add(new("police", "ownershipConflict", "dispatch"));
+            if (enabled.Contains("fire")) problems.Add(new("fire", "ownershipConflict", "dispatch"));
+        }
+
+        ApplyBindings(manifest.ProviderBindings, catalog, enabled, provides, owners, problems);
+
         foreach (var id in enabled)
         {
             if (!catalog.TryGetValue(id, out var module))
@@ -131,6 +191,10 @@ public static class ModuleCatalog
             foreach (var dependency in module.RequiresModules ?? [])
                 if (!enabled.Contains(dependency)) problems.Add(new(id, "missingModule", dependency));
         }
+
+        CheckCapabilities(manifest.RequiresCapabilities, enabled, problems);
+        DetectCycles(enabled, catalog, owners, manifest.ProviderBindings, problems);
+
         return new(problems.Count == 0, problems.Count == 0 ? enabled.ToArray() : [], problems.ToArray(),
             problems.Count == 0 ? owners : new SortedDictionary<string, string>(StringComparer.Ordinal));
 
@@ -142,6 +206,216 @@ public static class ModuleCatalog
                 if (!ValidId(value) || !names.Add(value)) problems.Add(new("", "invalidName", field));
             return names;
         }
+    }
+
+    private static void ApplyBindings(ProviderBinding[]? bindings, Dictionary<string, ModuleSpec> catalog,
+        SortedSet<string> enabled, SortedSet<string> provides, SortedDictionary<string, string> owners, List<SetupProblem> problems)
+    {
+        if (bindings == null) return;
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        foreach (var b in bindings)
+        {
+            if (b == null || !ValidId(b.Capability) || !ValidId(b.Provider))
+            {
+                problems.Add(new("", "invalidProviderBinding", "Supply valid capability and provider IDs."));
+                continue;
+            }
+            if (!seen.Add(b.Capability))
+            {
+                problems.Add(new(b.Provider, "ownershipConflict", b.Capability));
+                continue;
+            }
+            if (b.DependsOn != null && b.DependsOn.Any(d => !ValidId(d)))
+            {
+                problems.Add(new(b.Provider, "invalidProviderBinding", b.Capability));
+                continue;
+            }
+
+            switch (b.Capability)
+            {
+                case "incidentReports":
+                    if (b.Provider == "host")
+                    {
+                        if (enabled.Contains("witnessReports")) problems.Add(new("witnessReports", "ownershipConflict", "incidentReports"));
+                        else owners["incidentReports"] = "host";
+                    }
+                    else if (b.Provider == "witnessReports")
+                    {
+                        if (!enabled.Contains("witnessReports")) problems.Add(new("witnessReports", "missingProviderModule", "incidentReports"));
+                        else if (!provides.Contains("incidentReports")) owners["incidentReports"] = "witnessReports";
+                    }
+                    else problems.Add(new(b.Provider, "invalidProviderBinding", b.Capability));
+                    break;
+
+                case "travel":
+                    if (b.Provider == "host") owners["travel"] = "host";
+                    else if (b.Provider == "behavior")
+                    {
+                        if (!enabled.Contains("behavior")) problems.Add(new("behavior", "missingProviderModule", "travel"));
+                        else if (provides.Contains("travel")) problems.Add(new("behavior", "ownershipConflict", "travel"));
+                        else owners["travel"] = "behavior";
+                    }
+                    else problems.Add(new(b.Provider, "invalidProviderBinding", b.Capability));
+                    break;
+
+                case "shifts":
+                    if (b.Provider == "host")
+                    {
+                        if (enabled.Contains("workday")) problems.Add(new("workday", "ownershipConflict", "shifts"));
+                        else owners["shifts"] = "host";
+                    }
+                    else if (b.Provider == "workday")
+                    {
+                        if (!enabled.Contains("workday")) problems.Add(new("workday", "missingProviderModule", "shifts"));
+                        else if (provides.Contains("shifts")) problems.Add(new("workday", "ownershipConflict", "shifts"));
+                        else owners["shifts"] = "workday";
+                    }
+                    else problems.Add(new(b.Provider, "invalidProviderBinding", b.Capability));
+                    break;
+
+                case "stock":
+                    if (b.Provider == "host")
+                    {
+                        if (enabled.Contains("workday")) problems.Add(new("workday", "ownershipConflict", "stock"));
+                        else if (enabled.Contains("commerce")) problems.Add(new("commerce", "ownershipConflict", "stock"));
+                        else owners["stock"] = "host";
+                    }
+                    else if (b.Provider is "workday" or "commerce")
+                    {
+                        if (!enabled.Contains(b.Provider)) problems.Add(new(b.Provider, "missingProviderModule", "stock"));
+                        else if (provides.Contains("stock")) problems.Add(new(b.Provider, "ownershipConflict", "stock"));
+                        else owners["stock"] = b.Provider;
+                    }
+                    else problems.Add(new(b.Provider, "invalidProviderBinding", b.Capability));
+                    break;
+
+                case "dispatch":
+                    if (b.Provider == "host")
+                    {
+                        if (enabled.Contains("police")) problems.Add(new("police", "ownershipConflict", "dispatch"));
+                        else if (enabled.Contains("fire")) problems.Add(new("fire", "ownershipConflict", "dispatch"));
+                        else owners["dispatch"] = "host";
+                    }
+                    else if (b.Provider is "police" or "fire")
+                    {
+                        if (!enabled.Contains(b.Provider)) problems.Add(new(b.Provider, "missingProviderModule", "dispatch"));
+                        else if (provides.Contains("dispatch")) problems.Add(new(b.Provider, "ownershipConflict", "dispatch"));
+                        else owners["dispatch"] = b.Provider;
+                    }
+                    else problems.Add(new(b.Provider, "invalidProviderBinding", b.Capability));
+                    break;
+
+                default:
+                    if (b.Provider == "host")
+                    {
+                        if (owners.TryGetValue(b.Capability, out string? existingOwner) && existingOwner != "host")
+                            problems.Add(new(existingOwner, "ownershipConflict", b.Capability));
+                        else owners[b.Capability] = "host";
+                    }
+                    else if (!catalog.TryGetValue(b.Provider, out var mod) || !mod.Owns.Contains(b.Capability))
+                    {
+                        problems.Add(new(b.Provider, "invalidProviderBinding", b.Capability));
+                    }
+                    else if (!enabled.Contains(b.Provider))
+                    {
+                        problems.Add(new(b.Provider, "missingProviderModule", b.Capability));
+                    }
+                    else if (!provides.Contains(b.Capability))
+                    {
+                        owners[b.Capability] = b.Provider;
+                    }
+                    break;
+            }
+        }
+    }
+
+    private static void CheckCapabilities(Dictionary<string, int>? requirements, SortedSet<string> enabled, List<SetupProblem> problems)
+    {
+        if (requirements == null) return;
+        var available = Capabilities();
+        foreach (var (cap, minVersion) in requirements.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        {
+            if (!ValidId(cap) || minVersion < 1)
+            {
+                problems.Add(new("", "invalidCapabilityRequirement", cap ?? ""));
+                continue;
+            }
+            if (!available.TryGetValue(cap, out var info))
+            {
+                problems.Add(new("", "unsupportedCapability", cap));
+                continue;
+            }
+            if (info.Module != null && !enabled.Contains(info.Module))
+            {
+                problems.Add(new(info.Module, "missingCapabilityModule", cap));
+                continue;
+            }
+            if (cap == "workdayCommerceBridge" && !enabled.Contains("commerce"))
+            {
+                problems.Add(new("commerce", "missingCapabilityModule", cap));
+                continue;
+            }
+            if (info.Version < minVersion)
+                problems.Add(new(info.Module ?? "", "incompatibleCapabilityVersion", $"{cap}>={minVersion} (have {info.Version})"));
+        }
+    }
+
+    private static void DetectCycles(SortedSet<string> enabled, Dictionary<string, ModuleSpec> catalog,
+        SortedDictionary<string, string> owners, ProviderBinding[]? bindings, List<SetupProblem> problems)
+    {
+        SortedDictionary<string, SortedSet<string>> edges = new(StringComparer.Ordinal);
+        void AddEdge(string from, string to)
+        {
+            if (!edges.TryGetValue(from, out var adj)) edges[from] = adj = new(StringComparer.Ordinal);
+            adj.Add(to);
+            edges.TryAdd(to, new(StringComparer.Ordinal));
+        }
+
+        foreach (string id in enabled)
+        {
+            if (!catalog.TryGetValue(id, out var mod)) continue;
+            foreach (string dep in mod.RequiresModules ?? []) AddEdge(id, dep);
+            foreach (string req in mod.Requires) AddEdge(id, req);
+            foreach (string own in mod.Owns)
+                if (owners.GetValueOrDefault(own) == id) AddEdge(own, id);
+        }
+        foreach (var (cap, owner) in owners)
+            if (owner != "host" && owner != cap) AddEdge(cap, owner);
+        foreach (var b in bindings ?? [])
+        {
+            if (b == null || !ValidId(b.Capability) || b.DependsOn == null) continue;
+            foreach (string dep in b.DependsOn)
+                if (ValidId(dep)) AddEdge(b.Capability, dep);
+        }
+
+        Dictionary<string, int> state = new(StringComparer.Ordinal);
+        List<string> stack = [];
+        HashSet<string> reported = new(StringComparer.Ordinal);
+
+        void Dfs(string node)
+        {
+            state[node] = 1;
+            stack.Add(node);
+            if (edges.TryGetValue(node, out var next))
+            {
+                foreach (string target in next)
+                {
+                    int targetState = state.GetValueOrDefault(target);
+                    if (targetState == 0) Dfs(target);
+                    else if (targetState == 1)
+                    {
+                        int idx = stack.IndexOf(target);
+                        string cycle = string.Join(" -> ", stack.Skip(idx).Append(target));
+                        if (reported.Add(cycle)) problems.Add(new("", "providerCycle", cycle));
+                    }
+                }
+            }
+            stack.RemoveAt(stack.Count - 1);
+            state[node] = 2;
+        }
+
+        foreach (string node in edges.Keys.ToArray())
+            if (state.GetValueOrDefault(node) == 0) Dfs(node);
     }
 
     internal static bool ValidId(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 256;

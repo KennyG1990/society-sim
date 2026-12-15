@@ -26,6 +26,8 @@ internal sealed class CivicServices
     private readonly List<CivicChange> journal = [];
     internal int UnitCount => units.Count;
     internal bool HasReport(string id) => reports.ContainsKey(id);
+    internal HashSet<string> ReferencedWitnessEventIds() =>
+        reports.Values.Where(r => r.WitnessEventId != null).Select(r => r.WitnessEventId!).ToHashSet(StringComparer.Ordinal);
 
     public bool Report(IncidentReport report)
     {

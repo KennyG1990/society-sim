@@ -1,19 +1,29 @@
 # Save a larger world
 
-Leave checkpointEncoding absent for the original Host/1 JSON format. With a current starter, `modules` advertises br1 in checkpointEncodings. The optional format stores a lossless Brotli stream. All actors, receipts and memories remain in the save.
+Leave checkpointEncoding absent for the original Host/1 JSON format. With a current starter, `modules` advertises `br1` and `br2` in `checkpointEncodings`. `br1` stores a lossless Brotli stream without pruning; `br2` adds epoch compaction while keeping `128 MiB` compressed and `256 MiB` decoded ceilings enforced.
 
 ## Migrate a copy
 
 1. Stop the old writer. Retain the old starter, manifest, game save, engine slot and matching payload digest together. Work on a new copy of that pair.
-2. Add `"checkpointEncoding":"br1"` to a copy of the manifest. In C# use `manifest with { CheckpointEncoding="br1" }`. Run check-config. Unknown encodings are rejected. Keep this field on every configure call for this session.
-3. Open the copy with the previous receipt using OpenVerified or the expected SHA-256 argument to connect. A br1 session accepts both formats. Its next save uses br1. The operator server saves on orderly shutdown, so merely starting and stopping that server can convert the copy.
-4. Call beginSave, then poll saveStatus with its ticket until durable. Record the new payloadSha256 with the matching game generation. Do not publish a failed or pending generation. A later write can replace the slot. Keep the paired copy in its own location.
-5. Reopen the converted pair with the new manifest and digest. Compare actor state, stock and outstanding actions. For rollback, switch to the original matched pair. A legacy reader or a default session cannot open the converted copy.
+2. Add `"checkpointEncoding":"br1"` (lossless full replay) or `"checkpointEncoding":"br2"` with optional `"compaction":{"retainObservations":64,"retainTransfers":64,"retainUses":64}` to a copy of the manifest. In C# use `manifest with { CheckpointEncoding="br2", Compaction=new(64, 64, 64) }`. Run `check-config`. Unknown encodings or negative/out-of-range compaction counts are rejected. Keep these fields on every `configure` call for this session.
+3. Open the copy with the previous receipt using `OpenVerified` or the expected SHA-256 argument to `connect`. A `br1` session opens `Host/1` or `br1`; a `br2` session opens `Host/1`, `br1` or `br2` and migrates on its next save.
+4. Call `beginSave`, then poll `saveStatus` with its ticket until `durable`. Record the new `payloadSha256` with the matching game generation. Do not publish a failed or pending generation. If an interrupted `br2` save terminates before replacing the slot, the prior `Host/1`/`br1`/`br2` slot remains intact on disk and reopens cleanly with its original digest.
+5. Reopen the converted pair with the new manifest and digest. Compare actor state, stock and outstanding actions. For rollback, switch to the original matched pair. A default reader refuses `br1` and `br2`; a `br1` reader refuses `br2`.
+
+## Epoch compaction rules (`br2`)
+
+`br2` (`SocietySim.Host/E\n`) folds closed routine history into verified anchors while preserving recovery, idempotency, and authority:
+
+- **Personal memory:** Keeps at least `retainObservations` most recent memories per witness PLUS every observation cited by civic `witnessReports` (`WitnessEventId`) and all durable `KnowledgeCard`s. Folded observation IDs retain 32-hex canonical SHA-256 fingerprints: identical replay returns `applied: false`, while conflicting payloads throw.
+- **Economy ledger:** Computes verified per-currency epoch account balances (`AnchoredBalances`), folding routine host transfers, workday wage trips (summarized by per-worker high-water mark), and workday goods receipts while keeping `RetainTransfers` recent transfers AND all `trade`, `settlement`, `council`, and `estate` escrow legs intact. On restore, `AccountLedger.Restore` re-verifies exact per-currency `BigInteger` conservation against `OpeningBalance` totals.
+- **Workday stock uses:** Retains `RetainUses` recent `consumeStock` rows and preserves fingerprints of folded uses and `Bridges` intact.
+- **`sessionStats.epoch`:** In `br2` mode, reports `encoding`, monotonic `sequence`, `foldedObservations`, `foldedTransfers`, and `foldedUses`.
 
 ## Format and limits
 
-Both formats use a header ending in a newline, then 32 binary SHA-256 bytes covering the exact stored payload, then that payload. Host/1 starts with `SocietySim.Host/1`. The compressed header is `SocietySim.Host/B`. It carries one complete Brotli stream. A digest identifies a generation within the trusted host. Protect it separately from the file if callers could change both.
+All three formats use a header ending in a newline, then 32 binary SHA-256 bytes covering the exact stored payload, then that payload:
+- `Host/1`: `SocietySim.Host/1\n` (plain JSON)
+- `br1`: `SocietySim.Host/B\n` (single complete Brotli JSON stream)
+- `br2`: `SocietySim.Host/E\n` (single complete Brotli JSON stream with `epoch` metadata and compacted anchors)
 
-Both cap stored payloads at 128 MiB. The br1 reader verifies the payload and any paired digest before checking the stream for truncation, extra data and a 256 MiB expansion ceiling. It checks the entire stream before materializing the JSON. The writer bounds both sizes before replacing the previous slot. Growing or poorly compressible histories can exceed either bound. No automatic pruning occurs.
-
-Measure peak process memory and reopen time on the host. A byte cap does not guarantee a memory ceiling. Snapshot capture still copies indexes on the caller thread. The background writer handles encoding and disk I/O. Smaller files can cost additional CPU. Use tests/check_compact.py with a starter ZIP and tests/check_dense_history.py with the same ZIP, population sizes and --compact to exercise these tradeoffs.
+All formats cap stored payloads at `128 MiB`, and `br1`/`br2` readers verify the digest before streaming up to a `256 MiB` expansion limit with trailing-byte rejection. Use `tests/check_compact.py`, `tests/check_dense_history.py`, and `tests/check_epoch_compaction.py` to test migration, conservation, folded duplicate guards, and crash recovery.

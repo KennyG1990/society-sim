@@ -42,7 +42,15 @@ A manifest advertises `actorIds`, `placeIds`, `goodIds`, `accountIds` and `openi
 | `workdayStatus` | `ReadWorkday()` | Workers, phases, cargo, destinations' on-hand balances and the tick they describe. |
 | `controlHaul` | `ControlHaul(HaulControl)` | `applied` for a pause or resume on the named trip and revision. |
 | `consumeStock` | `ConsumeStock(StockUse)` | `applied` for a withdrawal with a stable ID. Replaying the same withdrawal returns false. |
+| `transferWorkdayStock` | `TransferWorkdayStock(WorkdayStockBridge)` | Conserves goods between a `workday` shelf and a `commerce` `Lot` (`toCommerce` / `toWorkday`) for the shelf owner (`workdayCommerceBridgeVersion: 1`). |
 | `balance` | `Balance(accountId)` | Current account, currency and amount from the same ledger used for wages. |
+
+## Unified workday and market (`workdayCommerceBridgeVersion: 1`)
+
+Enabling both `workday` and `commerce` lets simple workday schedules coexist with competing market suppliers (`supplyPolicy`, `shortage`, `buy`, `deliver`) on the same world ledger while enforcing two ownership boundaries:
+
+1. **Conserved stock bridge (`transferWorkdayStock`):** `direction: "toCommerce"` deducts `units` from `(place, good)` on `workday` (for the shelf owner `actorId` only) and mints an equivalent `commerce` lot whose ID equals `eventId`. `direction: "toWorkday"` exports an unencumbered `commerce` lot (`lotId`, condition `100`, matching site/good/owner) back onto the `workday` shelf. Replaying an identical `eventId` returns `applied: false`; mismatching terms or cross-ledger checkpoint tampering fail loudly.
+2. **Schedule collision guard:** Any actor scheduled in `workday` is blocked from overlapping manual work (`produce`, `makeBatch`, `pickup`, `move`, `handover`, `deliver`, `return`) inside `commerce` (`"Workday owns this actor's schedule."`). Separate market suppliers and carriers compete cleanly on the same goods. See `tests/check_workday_commerce.py`.
 
 Setup, haul control and stock consumption wrap a Boolean as `{"applied":true}` or `{"applied":false}` on the wire. Their C# methods return the Boolean directly. A rejected JSON request returns `ok:false` and an error. An agent can run the two domain examples and compare the IDs in the returned rows to its mapping before connecting graphics.
 

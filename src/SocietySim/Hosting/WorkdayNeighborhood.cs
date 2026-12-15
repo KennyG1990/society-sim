@@ -12,8 +12,11 @@ internal sealed partial class Workday
 {
     private readonly Dictionary<string, MealStatus> meals = new(StringComparer.Ordinal);
     private readonly Dictionary<string, WorkRoad> roads = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string, string), string> shelfOwners = [];
     private bool hasProductionNetwork;
     private WorkRoute[] offers = [];
+
+    internal string? ShelfOwner(string place, string good) => shelfOwners.GetValueOrDefault((place, good));
 
     private void InitializeNeighborhood(AccountLedger ledger)
     {
@@ -22,6 +25,7 @@ internal sealed partial class Workday
         {
             var first = group.First();
             owners.Add(group.Key, first.Employer);
+            shelfOwners[group.Key] = first.Employer;
             if (group.Count() > 1 && group.Any(r => r.Carrier == null || r.InitialStock != first.InitialStock ||
                 r.TargetStock != first.TargetStock || r.Employer != first.Employer))
                 throw new ArgumentException("Alternative routes require named carriers and the same shelf owner, opening stock and target.");

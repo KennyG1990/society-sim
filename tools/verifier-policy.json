@@ -36,6 +36,7 @@
     "py:check_discovery",
     "py:check_district_handover",
     "py:check_enterprise",
+    "py:check_epoch_compaction",
     "py:check_external_help",
     "py:check_external_offers",
     "py:check_factual_replies",
@@ -62,6 +63,7 @@
     "py:check_procurement",
     "py:check_progress",
     "py:check_projects",
+    "py:check_provider_negotiation",
     "py:check_rag_domains",
     "py:check_rivalry",
     "py:check_routes",
@@ -79,6 +81,7 @@
     "py:check_verifier_boundary",
     "py:check_work_chain",
     "py:check_workday",
+    "py:check_workday_commerce",
     "py:check_workshops",
     "py:check_world_matrix",
     "py:qualify_endurance_smoke"

@@ -1,21 +1,62 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+
 namespace SocietySim.Hosting;
 
 public sealed record Observation(string EventId, long Tick, string Text, string[] Witnesses,
     string? Site = null, string? Kind = null, string? Subject = null);
 public sealed record Recollection(string EventId, long Tick, string Text, string? Site = null, string? Kind = null, string? Subject = null);
-internal sealed record MemoryImage(string[] Actors, Observation[] Events, KnowledgeCard[]? Cards = null);
+internal sealed record MemoryCompaction(int FoldedCount, long FoldedThroughTick, Dictionary<string, string> FoldedHashes);
+internal sealed record MemoryImage(string[] Actors, Observation[] Events, KnowledgeCard[]? Cards = null)
+{
+    public MemoryCompaction? Compacted { get; init; }
+}
 
 internal sealed class PersonalMemory
 {
     private readonly Dictionary<string, List<Recollection>> actors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Observation> events = new(StringComparer.Ordinal);
     private readonly List<Observation> ordered = [];
+    private int foldedCount;
+    private long foldedThroughTick;
+    private readonly Dictionary<string, string> foldedHashes = new(StringComparer.Ordinal);
+
     internal int ActorCount => actors.Count;
     internal bool Registered(string actor) => actors.ContainsKey(actor);
     internal int ObservationCount => events.Count;
-    internal bool HasObservation(string id) => events.ContainsKey(id);
+    internal int FoldedCount => foldedCount;
+    internal bool HasObservation(string id) => events.ContainsKey(id) || foldedHashes.ContainsKey(id);
     internal bool HasLesson(string id) => knowledge.HasRecord(id);
     internal bool HasTurnCard(string id) => knowledge.HasTurnCard(id);
+
+    private static string Fingerprint(Observation o)
+    {
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        void AppendField(string? value)
+        {
+            if (value == null)
+            {
+                hasher.AppendData([0xff, 0xff, 0xff, 0xff]);
+                return;
+            }
+            byte[] utf8 = Encoding.UTF8.GetBytes(value);
+            Span<byte> len = stackalloc byte[4];
+            BitConverter.TryWriteBytes(len, utf8.Length);
+            hasher.AppendData(len);
+            hasher.AppendData(utf8);
+        }
+        AppendField(o.Tick.ToString(CultureInfo.InvariantCulture));
+        AppendField(o.Text);
+        AppendField(o.Site);
+        AppendField(o.Kind);
+        AppendField(o.Subject);
+        Span<byte> wCount = stackalloc byte[4];
+        BitConverter.TryWriteBytes(wCount, o.Witnesses.Length);
+        hasher.AppendData(wCount);
+        foreach (string w in o.Witnesses) AppendField(w);
+        return Convert.ToHexStringLower(hasher.GetHashAndReset())[..32];
+    }
 
     public bool Register(string actor)
     {
@@ -41,14 +82,20 @@ internal sealed class PersonalMemory
                 throw new ArgumentException("Register every witness before reporting the event.");
             if (i > 0 && witnesses[i] == witnesses[i - 1]) throw new ArgumentException("Duplicate witness.");
         }
-        if (events.TryGetValue(observation.EventId, out var prior))
+        var stored = observation with { Witnesses = witnesses };
+        if (foldedHashes.TryGetValue(stored.EventId, out string? foldedHash))
         {
-            if (prior.Tick != observation.Tick || prior.Text != observation.Text || prior.Site != observation.Site ||
-                prior.Kind != observation.Kind || prior.Subject != observation.Subject || !prior.Witnesses.SequenceEqual(witnesses))
+            if (foldedHash != Fingerprint(stored))
                 throw new InvalidOperationException("Event ID already identifies a different observation.");
             return false;
         }
-        var stored = observation with { Witnesses = witnesses };
+        if (events.TryGetValue(stored.EventId, out var prior))
+        {
+            if (prior.Tick != stored.Tick || prior.Text != stored.Text || prior.Site != stored.Site ||
+                prior.Kind != stored.Kind || prior.Subject != stored.Subject || !prior.Witnesses.SequenceEqual(witnesses))
+                throw new InvalidOperationException("Event ID already identifies a different observation.");
+            return false;
+        }
         events.Add(stored.EventId, stored);
         ordered.Add(stored);
         var memory = new Recollection(stored.EventId, stored.Tick, stored.Text, stored.Site, stored.Kind, stored.Subject);
@@ -60,7 +107,7 @@ internal sealed class PersonalMemory
     {
         // The host can supply arbitrary event IDs, including one that resembles an engine receipt.
         string id = receipt;
-        for (int suffix = 1; events.ContainsKey(id); suffix++)
+        for (int suffix = 1; HasObservation(id); suffix++)
             id = FormattableString.Invariant($"{receipt}/{suffix}");
         Register(actor);
         Observe(new(id, tick, text, [actor], site, kind, good));
@@ -78,7 +125,7 @@ internal sealed class PersonalMemory
     internal Social? Social { get; set; }
     public bool Learn(KnowledgeCard card) => knowledge.Add(card, actors.ContainsKey);
     public bool Teach(Teaching lesson) => knowledge.Teach(lesson, actors.ContainsKey);
-    public ContextRef[] LinksFor(Evidence evidence) => evidence.SnapshotRevision==null ? knowledge.LinksFor(evidence) : [];
+    public ContextRef[] LinksFor(Evidence evidence) => evidence.SnapshotRevision == null ? knowledge.LinksFor(evidence) : [];
 
     public IEnumerable<Evidence> Visible(ContextQuery query)
     {
@@ -106,7 +153,60 @@ internal sealed class PersonalMemory
         return new(e.EventId, "memory", "witnessed", e.EventId, e.Tick, e.Text, e.Site, e.Kind, e.Subject);
     }
 
-    public MemoryImage Capture() => new(actors.Keys.Order(StringComparer.Ordinal).ToArray(), ordered.ToArray(), knowledge.Capture());
+    public MemoryImage Capture() =>
+        new(actors.Keys.Order(StringComparer.Ordinal).ToArray(), ordered.ToArray(), knowledge.Capture())
+        {
+            Compacted = foldedCount > 0 ? new(foldedCount, foldedThroughTick, new(foldedHashes, StringComparer.Ordinal)) : null
+        };
+
+    public MemoryImage CaptureCompacted(CompactionPolicy policy, HashSet<string>? protectedIds)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        bool[] keep = new bool[ordered.Count];
+        Dictionary<string, int> perActorKept = new(StringComparer.Ordinal);
+        int witnesslessKept = 0;
+
+        for (int i = ordered.Count - 1; i >= 0; i--)
+        {
+            var o = ordered[i];
+            bool isProtected = protectedIds != null && protectedIds.Contains(o.EventId);
+            bool recentForActor;
+            if (o.Witnesses.Length == 0)
+            {
+                recentForActor = witnesslessKept < policy.RetainObservations;
+            }
+            else
+            {
+                recentForActor = o.Witnesses.Any(w => perActorKept.GetValueOrDefault(w) < policy.RetainObservations);
+            }
+            if (!isProtected && !recentForActor) continue;
+            keep[i] = true;
+            if (o.Witnesses.Length == 0) witnesslessKept++;
+            else foreach (string w in o.Witnesses) perActorKept[w] = perActorKept.GetValueOrDefault(w) + 1;
+        }
+
+        List<Observation> retained = new(ordered.Count);
+        Dictionary<string, string> nextHashes = new(foldedHashes, StringComparer.Ordinal);
+        long nextThrough = foldedThroughTick;
+        for (int i = 0; i < ordered.Count; i++)
+        {
+            var o = ordered[i];
+            if (keep[i])
+            {
+                retained.Add(o);
+            }
+            else
+            {
+                nextHashes[o.EventId] = Fingerprint(o);
+                nextThrough = Math.Max(nextThrough, o.Tick);
+            }
+        }
+        int nextCount = nextHashes.Count;
+        return new(actors.Keys.Order(StringComparer.Ordinal).ToArray(), retained.ToArray(), knowledge.Capture())
+        {
+            Compacted = nextCount > 0 ? new(nextCount, nextThrough, nextHashes) : null
+        };
+    }
 
     public IncidentReport MakeReport(ReportIntent intent)
     {
@@ -120,11 +220,30 @@ internal sealed class PersonalMemory
             throw new InvalidOperationException("The observation has no recorded site or incident kind.");
         return new(intent.ReportId, intent.ActorId, observed.Site, observed.Kind, observed.Tick, observed.Subject, observed.EventId);
     }
+
     public static PersonalMemory Restore(MemoryImage image)
     {
         var book = new PersonalMemory();
+        if (image.Compacted is { } compacted)
+        {
+            if (compacted.FoldedCount < 1 || compacted.FoldedThroughTick < 0 || compacted.FoldedHashes == null ||
+                compacted.FoldedHashes.Count != compacted.FoldedCount)
+                throw new InvalidDataException("Invalid memory epoch compaction metadata.");
+            foreach (var (eventId, hash) in compacted.FoldedHashes)
+            {
+                if (!ModuleCatalog.ValidId(eventId) || hash == null || hash.Length != 32 || !hash.All(Uri.IsHexDigit))
+                    throw new InvalidDataException("Invalid folded observation fingerprint in checkpoint.");
+                book.foldedHashes.Add(eventId, hash.ToLowerInvariant());
+            }
+            book.foldedCount = compacted.FoldedCount;
+            book.foldedThroughTick = compacted.FoldedThroughTick;
+        }
         foreach (var actor in image.Actors) if (!book.Register(actor)) throw new InvalidDataException("Duplicate actor in checkpoint.");
-        foreach (var entry in image.Events) if (!book.Observe(entry)) throw new InvalidDataException("Duplicate observation in checkpoint.");
+        foreach (var entry in image.Events)
+        {
+            if (book.foldedHashes.ContainsKey(entry.EventId)) throw new InvalidDataException("Duplicate observation in checkpoint.");
+            if (!book.Observe(entry)) throw new InvalidDataException("Duplicate observation in checkpoint.");
+        }
         foreach (var card in image.Cards ?? []) if (!book.Learn(card)) throw new InvalidDataException("Duplicate knowledge in checkpoint.");
         return book;
     }

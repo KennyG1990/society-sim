@@ -6,7 +6,10 @@ namespace SocietySim.Hosting;
 
 public sealed record CheckpointReceipt(string Ticket, string State, string? PayloadSha256 = null, string? Error = null);
 public sealed record SessionStats(string World, string[] Enabled, int? BoundIdentities, int? MemoryActors,
-    int? Observations, int? Accounts, int? Workers, int? MealSchedules, long? WorkdayTick, int? CivicUnits);
+    int? Observations, int? Accounts, int? Workers, int? MealSchedules, long? WorkdayTick, int? CivicUnits)
+{
+    public EpochSummary? Epoch { get; init; }
+}
 
 /// <summary>One host thread owns a session. A checkpoint slot admits one writer.</summary>
 public sealed partial class EngineSession : IDisposable
@@ -26,7 +29,10 @@ public sealed partial class EngineSession : IDisposable
         CommerceImage? Commerce = null,
         DeliberationImage? Deliberation = null,
         InstitutionImage? Institution = null,
-        CooperationImage? Cooperation = null);
+        CooperationImage? Cooperation = null)
+    {
+        public EpochMetadata? Epoch { get; init; }
+    }
     private Cooperation? cooperation;
     private Institution? institution;
     private Deliberation? deliberation;
@@ -63,7 +69,8 @@ public sealed partial class EngineSession : IDisposable
         if (expectedHash != null && (checkpoint == null || expectedHash.Length != 64 || !expectedHash.All(Uri.IsHexDigit)))
             throw new ArgumentException("A verified restore requires a checkpoint and its 64-digit SHA-256.");
         world = manifest.World;
-        compact = manifest.CheckpointEncoding=="br1";
+        checkpointEncoding = manifest.CheckpointEncoding ?? "plain";
+        compactionPolicy = manifest.Compaction ?? new CompactionPolicy();
         image = new(world);
         try
         {
@@ -77,11 +84,17 @@ public sealed partial class EngineSession : IDisposable
                 ValidateInstructions(image);
                 ValidateProduction(image);
                 ValidateSettlementHistory(image);
-                if (image.Workday!=null && image.Behavior?.Autonomy!=null)
+                ValidateWorkdayBridges(image);
+                if (image.Workday != null)
                 {
-                    var roster=ScheduledActors(image.Workday.Setup).ToHashSet(StringComparer.Ordinal);
-                    if (image.Behavior.Autonomy.Minds.Any(m=>m.Goals!=null && roster.Contains(m.Profile.ActorId)) ||
-                        image.Behavior.Autonomy.Work?.Batches.Any(b=>b.Returned==null && b.Last?.Kind!="delivered" && roster.Contains(b.Holder))==true)
+                    var roster = ScheduledActors(image.Workday.Setup).ToHashSet(StringComparer.Ordinal);
+                    if (image.Behavior?.Autonomy != null &&
+                        (image.Behavior.Autonomy.Minds.Any(m => m.Goals != null && roster.Contains(m.Profile.ActorId)) ||
+                         image.Behavior.Autonomy.Work?.Batches.Any(b => b.Returned == null && b.Last?.Kind != "delivered" && roster.Contains(b.Holder)) == true))
+                        throw new InvalidDataException("Duplicate workday and commitment schedule.");
+                    if (image.Commerce != null && image.Commerce.Events.Any(e =>
+                        Commerce.Worker(e.Input) is { } w && roster.Contains(w) ||
+                        e.Input.Kind is "buy" or "handover" && e.Input.Other is { } wo && roster.Contains(wo)))
                         throw new InvalidDataException("Duplicate workday and commitment schedule.");
                 }
                 if (image.World != world) throw new InvalidDataException("Checkpoint belongs to a different world or save branch.");
@@ -107,7 +120,8 @@ public sealed partial class EngineSession : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         var plan = RequirePlan(manifest);
         if (manifest.World != world) throw new ArgumentException("Reconfiguration must use the same world.");
-        if (compact!=(manifest.CheckpointEncoding=="br1"))
+        if ((manifest.CheckpointEncoding ?? "plain") != checkpointEncoding ||
+            (manifest.Compaction ?? new CompactionPolicy()) != compactionPolicy)
             throw new ArgumentException("Reconnect to change checkpoint encoding.");
         Apply(plan, manifest.RetrievalDomains);
         return plan;
@@ -207,6 +221,31 @@ public sealed partial class EngineSession : IDisposable
         institution?.Capture() ?? image.Institution,
         cooperation?.Capture() ?? image.Cooperation);
 
+    private Image CaptureCompacted()
+    {
+        var protectedObs = civic?.ReferencedWitnessEventIds()
+            ?? image.Civic?.Where(c => c.Report?.WitnessEventId != null).Select(c => c.Report!.WitnessEventId!).ToHashSet(StringComparer.Ordinal);
+        var memImg = memory != null ? memory.CaptureCompacted(compactionPolicy, protectedObs) : image.Memory;
+        var ledImg = economy != null ? economy.CaptureCompacted(compactionPolicy) : image.Economy;
+        var workImg = workday != null ? workday.CaptureCompacted(compactionPolicy) : image.Workday;
+        long nextSeq = checked((Volatile.Read(ref publishedEpoch)?.Sequence ?? 0L) + 1);
+        int foldedObs = memImg?.Compacted?.FoldedCount ?? 0;
+        int foldedXfer = ledImg?.Compacted?.FoldedTransfers ?? 0;
+        int foldedUses = workImg?.Compacted?.FoldedUses ?? 0;
+        return new(world, memImg, ledImg,
+            civic?.Capture() ?? image.Civic, workImg, identities?.Capture() ?? image.Identities,
+            behavior?.Capture() ?? image.Behavior, social?.Capture() ?? image.Social,
+            commerce?.Capture() ?? image.Commerce,
+            deliberation?.Capture() ?? image.Deliberation,
+            institution?.Capture() ?? image.Institution,
+            cooperation?.Capture() ?? image.Cooperation)
+        {
+            Epoch = new(1, nextSeq, foldedObs, foldedXfer, foldedUses)
+        };
+    }
+
+    private Image CaptureForEncoding() => checkpointEncoding == "br2" ? CaptureCompacted() : Capture();
+
     private static IEnumerable<string> WorkAccounts(WorkdaySetup roster) =>
         roster.Residents.Select(x=>x.Account).Concat(roster.Routes.Select(x=>x.Employer))
             .Concat((roster.Meals??[]).SelectMany(m=>new[]{m.Seller,m.Account}));
@@ -290,7 +329,7 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book=Enabled(commerce,"commerce");
-        if (request.Kind=="inherit") throw new ArgumentException("Use a consented estate settlement.");
+        if (request.Kind is "inherit" or "exportWorkday") throw new ArgumentException("Use a consented estate settlement or workday bridge.");
         if (book.Repeated(request)) return false;
         if (request.Kind=="settleDebts") CheckSettlementClock(request.ActorId,request.Tick);
         if (request.Kind=="shortage" && identities!=null && identities.Resolve(new(ActorId:request.ActorId))==null)
@@ -315,14 +354,22 @@ public sealed partial class EngineSession : IDisposable
         }
         // A payment by itself is financial. Producing and moving stock consume actor time.
         string? worker=Commerce.Worker(request);
-        if (worker!=null)
+        bool marketBooking = worker != null || request.Kind == "buy" && request.Other != null;
+        if (marketBooking)
         {
-            if (social?.Attending(worker,request.Tick)==true ||
-                request.Kind=="handover" && social?.Attending(request.Other!,request.Tick)==true)
+            var scheduled = ScheduledActors(workday?.Capture().Setup ?? image.Workday?.Setup).ToHashSet(StringComparer.Ordinal);
+            if (worker != null && scheduled.Contains(worker) ||
+                request.Kind is "buy" or "handover" && request.Other != null && scheduled.Contains(request.Other))
+                throw new ArgumentException("Workday owns this actor's schedule.");
+        }
+        if (worker != null)
+        {
+            if (social?.Attending(worker, request.Tick) == true ||
+                request.Kind == "handover" && social?.Attending(request.Other!, request.Tick) == true)
                 throw new ArgumentException("Instruction already occupies this tick.");
-            CheckPositionProvider(worker,null);
+            CheckPositionProvider(worker, null);
             behavior?.CheckLabor(worker);
-            if (request.Kind=="handover") behavior?.CheckLabor(request.Other!);
+            if (request.Kind == "handover") behavior?.CheckLabor(request.Other!);
         }
         var applied=book.Execute(request,economy,social,
             eligible:(actor,site,holder)=>CanHire(actor,site,request.Tick,holder),absent:Departed);
@@ -371,8 +418,19 @@ public sealed partial class EngineSession : IDisposable
     public SessionStats ReadStats()
     {
         ObjectDisposedException.ThrowIf(disposed, this);
+        EpochSummary? epoch = null;
+        if (checkpointEncoding == "br2")
+        {
+            epoch = Volatile.Read(ref publishedEpoch) ?? new("br2", 0,
+                memory?.FoldedCount ?? image.Memory?.Compacted?.FoldedCount ?? 0,
+                economy?.FoldedTransferCount ?? image.Economy?.Compacted?.FoldedTransfers ?? 0,
+                workday?.FoldedUseCount ?? image.Workday?.Compacted?.FoldedUses ?? 0);
+        }
         return new(world, active.Order(StringComparer.Ordinal).ToArray(), identities?.Count, memory?.ActorCount,
-            memory?.ObservationCount, economy?.Count, workday?.WorkerCount, workday?.MealCount, workday?.Tick, civic?.UnitCount);
+            memory?.ObservationCount, economy?.Count, workday?.WorkerCount, workday?.MealCount, workday?.Tick, civic?.UnitCount)
+        {
+            Epoch = epoch
+        };
     }
 
     internal void SaveOnShutdown()
@@ -549,10 +607,8 @@ public sealed partial class EngineSession : IDisposable
     {
         var ledger = Enabled(active.Contains("workday") ? economy : null, "workday");
         var candidate = Workday.Create(setup, ledger);
-        // A newly installed workday starts at tick zero. Never backdate it over a lesson.
-        if (workday==null && ScheduledActors(setup).Any(a=>social?.Attending(a,0)==true ||
-            behavior?.OnTimeline(a)==true || commerce?.Hired(a)==true || ProductionShift(a,0) ||
-            image.Behavior?.Autonomy?.Minds.Any(m=>m.Profile.ActorId==a)==true))
+        // A newly installed workday starts at tick zero. Never backdate it over a lesson, timeline, or commerce history.
+        if (workday == null && ScheduledActors(setup).Any(HasAutonomousOrMarketHistory))
             throw new ArgumentException("An actor already has an autonomous timeline.");
         if (ScheduledActors(setup).Any(Departed)) throw new ArgumentException("Departed participant.");
         if (WorkAccounts(setup).Any(ledger.Protected)) throw new ArgumentException("Reserved treasury account.");
@@ -568,6 +624,92 @@ public sealed partial class EngineSession : IDisposable
     public bool SetWorkRoad(WorkRoad change) => Work.SetRoad(change);
     public bool ControlHaul(HaulControl change) => Work.Control(change);
     public bool ConsumeStock(StockUse use) => Work.Consume(use);
+
+    public bool TransferWorkdayStock(WorkdayStockBridge request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var book = Enabled(commerce, "commerce");
+        var work = Enabled(workday, "workday (enable and set up first)");
+        ModuleCatalog.CheckId(request.EventId, "eventId");
+        ModuleCatalog.CheckId(request.ActorId, "actorId");
+        ModuleCatalog.CheckId(request.Place, "place");
+        ModuleCatalog.CheckId(request.Good, "good");
+        if (request.LotId != null) ModuleCatalog.CheckId(request.LotId, "lotId");
+        if (request.Units <= 0 || request.Tick < 0)
+            throw new ArgumentException("Supply positive units and a nonnegative tick.");
+        if (request.Direction is not ("toCommerce" or "toWorkday"))
+            throw new ArgumentException("Select direction 'toCommerce' or 'toWorkday'.");
+        if (Departed(request.ActorId))
+            throw new ArgumentException("Participant has departed.");
+        if (behavior != null && request.Tick != behavior.Now)
+            throw new ArgumentException("Use the shared behavior tick.");
+
+        var desired = new WorkdayBridgeRecord(request.EventId, request.Direction, request.ActorId,
+            request.Tick, request.Place, request.Good, request.Units, request.LotId);
+        if (work.FindBridge(request.EventId) is { } prior)
+        {
+            if (prior != desired) throw new InvalidOperationException("Bridge event ID already identifies a different stock transfer.");
+            return false;
+        }
+        if (book.HasEvent(request.EventId))
+            throw new InvalidOperationException("Bridge event ID already exists in commerce.");
+        if (work.ShelfOwner(request.Place, request.Good) != request.ActorId)
+            throw new ArgumentException("Actor does not own this workday shelf.");
+
+        if (request.Direction == "toCommerce")
+        {
+            if (request.LotId != null || work.AvailableStock(request.Place, request.Good) < request.Units)
+                throw new ArgumentException("Insufficient workday stock or unexpected lotId for toCommerce.");
+            if (!book.Execute(new(request.EventId, "stock", request.ActorId, request.Tick,
+                Site: request.Place, Good: request.Good, Units: request.Units), economy, social))
+                throw new InvalidOperationException("Bridge event failed in commerce.");
+            work.RecordBridgeToCommerce(desired);
+        }
+        else
+        {
+            if (request.LotId == null || !book.CanExportToWorkday(request.LotId, request.ActorId, request.Place, request.Good, request.Units))
+                throw new ArgumentException("Missing or encumbered commerce lot for toWorkday.");
+            if (!book.Execute(new(request.EventId, "exportWorkday", request.ActorId, request.Tick,
+                Reference: request.LotId, Site: request.Place, Good: request.Good, Units: request.Units), economy, social))
+                throw new InvalidOperationException("Bridge event failed in commerce.");
+            work.RecordBridgeToWorkday(desired);
+        }
+        return true;
+    }
+
+    private bool HasAutonomousOrMarketHistory(string actor) =>
+        social?.Attending(actor, 0) == true ||
+        behavior?.OnTimeline(actor) == true ||
+        commerce?.HasScheduleHistory(actor) == true ||
+        ProductionShift(actor, 0) ||
+        image.Behavior?.Autonomy?.Minds.Any(m => m.Profile.ActorId == actor) == true ||
+        image.Social?.Events.Any(e => e.Kind == "instruction" && (e.ActorId == actor || e.Other == actor)) == true ||
+        image.Commerce?.Events.Any(e =>
+            Commerce.Worker(e.Input) == actor ||
+            e.Input.Kind is "buy" or "handover" && e.Input.Other == actor) == true;
+
+    private static void ValidateWorkdayBridges(Image image)
+    {
+        var bridges = image.Workday?.Bridges;
+        if (bridges == null || bridges.Length == 0)
+        {
+            if (image.Commerce?.Events.Any(e => e.Input.Kind == "exportWorkday") == true)
+                throw new InvalidDataException("Orphaned workday export in commerce log.");
+            return;
+        }
+        var events = image.Commerce?.Events.ToDictionary(e => e.Input.EventId, e => e.Input, StringComparer.Ordinal)
+            ?? throw new InvalidDataException("Missing commerce journal for workday bridge transfers.");
+        foreach (var b in bridges)
+        {
+            string expectedKind = b.Direction == "toCommerce" ? "stock" : "exportWorkday";
+            if (!events.TryGetValue(b.EventId, out var t) || t.Kind != expectedKind || t.ActorId != b.ActorId ||
+                t.Tick != b.Tick || t.Site != b.Place || t.Good != b.Good || t.Units != b.Units || t.Reference != b.LotId)
+                throw new InvalidDataException("Workday bridge disagrees with commerce journal.");
+        }
+        var bridgeIds = bridges.Select(b => b.EventId).ToHashSet(StringComparer.Ordinal);
+        if (events.Values.Any(t => t.Kind == "exportWorkday" && !bridgeIds.Contains(t.EventId)))
+            throw new InvalidDataException("Orphaned workday export in commerce log.");
+    }
 
     public bool Report(IncidentReport report)
     {
@@ -608,7 +750,7 @@ public sealed partial class EngineSession : IDisposable
 
     public void Save()
     {
-        WriteSnapshot(AvailableSlot(), Capture());
+        WriteSnapshot(AvailableSlot(), CaptureForEncoding());
         latestTicket = null;
         writer = null;
     }
@@ -619,7 +761,7 @@ public sealed partial class EngineSession : IDisposable
     {
         string path = AvailableSlot();
         // All module capture methods copy their indexes and expose only internally owned, immutable entries.
-        Image snapshot = Capture();
+        Image snapshot = CaptureForEncoding();
         string ticket = Guid.NewGuid().ToString("N");
         writer = Task.Factory.StartNew(() =>
         {
@@ -644,15 +786,17 @@ public sealed partial class EngineSession : IDisposable
     {
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         byte[] digest;
+        bool useEpoch = checkpointEncoding == "br2";
+        bool useCompact = checkpointEncoding == "br1" || useEpoch;
         try
         {
             using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                output.Write(compact ? CompactHeader : Header);
+                output.Write(useEpoch ? EpochHeader : useCompact ? CompactHeader : Header);
                 output.Write(new byte[SHA256.HashSizeInBytes]);
                 using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                 using var payload = new CheckpointPayloadStream(output, hash, MaxCheckpointBytes);
-                if (compact) WriteCompact(payload,snapshot);
+                if (useCompact) WriteCompact(payload, snapshot);
                 else JsonSerializer.Serialize(payload, snapshot, Json);
                 digest = hash.GetHashAndReset();
                 output.Position = Header.Length;
@@ -660,6 +804,8 @@ public sealed partial class EngineSession : IDisposable
                 output.Flush(flushToDisk: true);
             }
             File.Move(temp, path, overwrite: true);
+            if (useEpoch && snapshot.Epoch is { } ep)
+                Volatile.Write(ref publishedEpoch, new EpochSummary("br2", ep.Sequence, ep.FoldedObservations, ep.FoldedTransfers, ep.FoldedUses));
             return Convert.ToHexStringLower(digest);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
@@ -672,9 +818,12 @@ public sealed partial class EngineSession : IDisposable
         if (input.Length <= prefix || input.Length - prefix > MaxCheckpointBytes) throw new InvalidDataException("Invalid checkpoint length.");
         byte[] header = new byte[Header.Length], expected = new byte[SHA256.HashSizeInBytes];
         input.ReadExactly(header);
-        bool encoded=header.AsSpan().SequenceEqual(CompactHeader);
-        if (encoded && !compact) throw new InvalidDataException("This checkpoint requires checkpointEncoding br1.");
-        if (!encoded && !header.AsSpan().SequenceEqual(Header)) throw new InvalidDataException("Unknown host checkpoint format.");
+        bool epochFormat = header.AsSpan().SequenceEqual(EpochHeader);
+        bool compactFormat = header.AsSpan().SequenceEqual(CompactHeader);
+        bool plainFormat = header.AsSpan().SequenceEqual(Header);
+        if (!epochFormat && !compactFormat && !plainFormat) throw new InvalidDataException("Unknown host checkpoint format.");
+        if (epochFormat && checkpointEncoding != "br2") throw new InvalidDataException("This checkpoint requires checkpointEncoding br2.");
+        if (compactFormat && checkpointEncoding == "plain") throw new InvalidDataException("This checkpoint requires checkpointEncoding br1.");
         input.ReadExactly(expected);
         byte[] data = new byte[checked((int)input.Length - prefix)];
         input.ReadExactly(data);
@@ -683,12 +832,29 @@ public sealed partial class EngineSession : IDisposable
             throw new InvalidDataException("Checkpoint does not match the expected game-save generation.");
         try
         {
-            if (encoded) return ReadCompact(data);
-            return JsonSerializer.Deserialize<Image>(data, Json) ?? throw new InvalidDataException("Missing checkpoint state.");
+            var restored = (epochFormat || compactFormat)
+                ? ReadCompact(data)
+                : JsonSerializer.Deserialize<Image>(data, Json) ?? throw new InvalidDataException("Missing checkpoint state.");
+            if (epochFormat)
+            {
+                if (restored.Epoch is not { Version: 1, Sequence: >= 1, FoldedObservations: >= 0, FoldedTransfers: >= 0, FoldedUses: >= 0 } ||
+                    restored.Epoch.FoldedObservations != (restored.Memory?.Compacted?.FoldedCount ?? 0) ||
+                    restored.Epoch.FoldedTransfers != (restored.Economy?.Compacted?.FoldedTransfers ?? 0) ||
+                    restored.Epoch.FoldedUses != (restored.Workday?.Compacted?.FoldedUses ?? 0))
+                    throw new InvalidDataException("Invalid br2 epoch metadata.");
+                Volatile.Write(ref publishedEpoch, new EpochSummary("br2", restored.Epoch.Sequence,
+                    restored.Epoch.FoldedObservations, restored.Epoch.FoldedTransfers, restored.Epoch.FoldedUses));
+            }
+            else if (restored.Epoch != null || restored.Memory?.Compacted != null ||
+                     restored.Economy?.Compacted != null || restored.Workday?.Compacted != null)
+            {
+                throw new InvalidDataException("Unexpected epoch metadata on non-epoch checkpoint.");
+            }
+            return restored;
         }
         catch (JsonException ex)
         {
-            throw new InvalidDataException("Invalid checkpoint content or encoding.",ex);
+            throw new InvalidDataException("Invalid checkpoint content or encoding.", ex);
         }
     }
 

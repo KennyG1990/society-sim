@@ -15,7 +15,8 @@ internal static class ModuleCommands
             string[] checkpointOperations = ["save", "beginSave", "saveStatus"];
             string[] sessionOperations = ["configure", "sessionStats", .. checkpointOperations];
             Write(new { version = 1, modules = ModuleCatalog.Describe(), checkpointOperations,
-                sessionOperations, verifiedRestore = true, checkpointEncodings = new[] { "br1" } });
+                sessionOperations, verifiedRestore = true, checkpointEncodings = new[] { "br1", "br2" },
+                capabilities = ModuleCatalog.Capabilities() });
             return 0;
         }
         if (args is not (["check-config", _] or ["connect", _] or ["connect", _, _] or ["connect", _, _, _]))
@@ -152,6 +153,7 @@ internal static class ModuleCommands
                 "setWorkRoad" => new { applied = session.SetWorkRoad(Data<WorkRoad>(value)) },
                 "controlHaul" => new { applied = session.ControlHaul(Data<HaulControl>(value)) },
                 "consumeStock" => new { applied = session.ConsumeStock(Data<StockUse>(value)) },
+                "transferWorkdayStock" => new { applied = session.TransferWorkdayStock(Data<WorkdayStockBridge>(value)) },
                 "report" => new { applied = session.Report(Data<IncidentReport>(value)) },
                 "reportFromMemory" => new { applied = session.ReportFromMemory(Data<ReportIntent>(value)) },
                 "defineRule" => new { applied = session.DefineRule(Data<LocalRule>(value)) },

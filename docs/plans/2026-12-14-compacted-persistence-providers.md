@@ -19,3 +19,5 @@ Preserve byte-for-byte restoration of existing `Host/1` and `br1` saves as well 
 ## Acceptance and recovery
 
 Disprove with three probes: (a) kill compaction mid-write and assert exact recovery of the prior generation plus clean retry; (b) replay legacy `workday` and `Host/1`/`br1` saves alongside unified multi-supplier runs verifying zero phantom goods/credits; (c) feed cyclic provider graphs, incompatible versions, and dual-owner manifests to `check-config` and `configure` and assert preflight rejection with intact world state. Retain `br1` rollback pairs before migration.
+
+See [checkpoint encoding & epoch compaction](../checkpoint-encoding.md), [portable workday & commerce bridge](../portable-workday.md), [module capability negotiation](../module-api.md#capability-negotiation-and-provider-substitution-providernegotiationversion-1), `tests/check_epoch_compaction.py`, `tests/check_workday_commerce.py`, and `tests/check_provider_negotiation.py`.

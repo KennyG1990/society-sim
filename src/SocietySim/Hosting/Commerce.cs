@@ -61,6 +61,11 @@ internal sealed partial class Commerce(string world)
     internal bool UsesAccounts { get; private set; }
     internal string Location(Trade t) => t.Kind=="deliver" ? deliveries[t.Reference!].Destination : t.Site??"";
     internal bool Repeated(Trade t) => log.TryGetValue(t.EventId,out var prior) && prior.Input==t;
+    internal bool HasEvent(string id) => log.ContainsKey(id);
+    internal bool HasScheduleHistory(string actor) =>
+        lastWork.GetValueOrDefault(actor, -1) >= 0 || Hired(actor) ||
+        deliveries.Values.Any(d => d.Carrier == actor) ||
+        log.Values.Any(e => e.Input.Kind is "buy" or "handover" && e.Input.Other == actor);
     internal HashSet<string> Commitments() => lots.Values.SelectMany(l=>new[]{l.Owner,l.Holder})
         .Concat(ProcurementOwners()).Concat(WorkshopOwners()).Concat(shortages.Values.SelectMany(s=>s))
         .Concat(offers.Values.Select(o=>o.Seller))
@@ -81,6 +86,9 @@ internal sealed partial class Commerce(string world)
         Check(lot.Owner == owner && lot.Holder == owner && !Listed(id) && lot.Condition > 0);
         return lot;
     }
+    internal bool CanExportToWorkday(string lotId, string actor, string site, string good, int units) =>
+        lots.TryGetValue(lotId, out var lot) && lot.Owner == actor && lot.Holder == actor &&
+        lot.Site == site && lot.Good == good && lot.Condition == 100 && !Listed(lotId) && units > 0 && lot.Units >= units;
     private void Remove(Lot lot, int n)
     {
         if (n == lot.Units) lots.Remove(lot.Id);
@@ -205,6 +213,11 @@ internal sealed partial class Commerce(string world)
             case "stock":
                 Check(n > 0 && t.Site != null && t.Good != null);
                 lots.Add(id, new(id, a, a, t.Site!, t.Good!, n)); break;
+            case "exportWorkday":
+                Check(n > 0 && source.Length > 0);
+                var back = Free(source, a);
+                Check(back.Site == t.Site && back.Good == t.Good && back.Condition == 100 && n <= back.Units);
+                Remove(back, n); break;
             case "inherit":
                 Check(b.Length>0 && a!=b && !ProcurementOwners().Contains(a) && !WorkshopOwners().Contains(a) &&
                     !shortages.Values.Any(s=>s.Contains(a)) &&
