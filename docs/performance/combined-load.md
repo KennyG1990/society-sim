@@ -6,7 +6,7 @@ Reproduce with an independently SHA-256-verified starter archive via `python -B 
 
 - **Host CPU / OS:** AMD Ryzen 9 5900XT 16-Core Processor on Windows
 - **.NET SDK / Runtime:** `10.0.405` (`net10.0`)
-- **Measured starter archive (`artifacts/portable-c6-b.zip`):** SHA-256 `0fdfce12650e157e8b5b4d7be509fba9720d2e76b14ac18923c1cc218944b1f3`
+- **Measured starter archive (`artifacts/portable-c6-c.zip`):** SHA-256 `9c8266a1f3571eb9f6ecd287a32a89e3a9b8656e5736034f54d0007e2795ca93`
 - **Test entry point:** `tests/check_combined_multidecade.py` -> `tests/CombinedLoadProbe.cs`
 
 ## Observed Results
@@ -28,11 +28,11 @@ Exercises 1,000 bound actors partitioned across all 15 modules (`700` enrolled a
 
 | Metric | Measured Value | Budget / Gate |
 | --- | --- | --- |
-| Burst latency p50 / p95 / p99 / max | `1.524 ms` / `5.667 ms` / `5.667 ms` / `5.667 ms` | `p99 < 250 ms` |
-| Total peak burst elapsed | `0.028 s` | — |
-| `br2` Save / `OpenVerified` reopen | `22 ms` / `68 ms` | — |
+| Burst latency p50 / p95 / p99 / max | `1.341 ms` / `5.26 ms` / `5.26 ms` / `5.26 ms` | `p99 < 250 ms` |
+| Total peak burst elapsed | `0.024 s` | — |
+| `br2` Save / `OpenVerified` reopen | `22 ms` / `57 ms` | — |
 | `br2` Checkpoint file size | `69,882 B` | `< 128 MiB` |
-| Peak process working set | `87.9 MiB` | `< 2,048 MiB` |
+| Peak process working set | `90.5 MiB` | `< 2,048 MiB` |
 
 ## Scope Boundaries
 

@@ -271,6 +271,10 @@ def _verify_challenger_boundaries(root: Path, GameConnection) -> None:
                       dependentId="alice", caregiverId="sitter")["applied"]
         assert g.call("retireActor", world="townconv-edge", eventId="ret-sit-ok", actorId="sitter", identityRevision=1, revision=0, tick=0, reason="end")["applied"]
 
+        # Self-reliant non-working caregiver ("sitter2") is also blocked from assignGuardian while covering active shift!
+        assert g.call("recordLifecycle", eventId="st-sit2-ret", tick=1, actorId="sitter2", kind="stage",
+                      stage="retired", needsCare=False, canWork=False)["applied"]
+
         # Care shift [2..5) on sitter2: overlapping 2nd dependent rejected; active=True at tick=2, active=False at LastTick=6 & asOfTick=1, active=True at asOfTick=3!
         assert g.call("recordHousehold", eventId="cov-a", tick=2, householdId="hh-b", kind="coverCare",
                       dependentId="alice", caregiverId="sitter2", untilTick=5)["applied"]
@@ -278,6 +282,8 @@ def _verify_challenger_boundaries(root: Path, GameConnection) -> None:
                dependentId="child2", caregiverId="sitter2", untilTick=6)
         denied(g, "recordLifecycle", eventId="st-sit2-blk", tick=2, actorId="sitter2", kind="stage",
                stage="elder", needsCare=True, canWork=False)
+        denied(g, "recordLifecycle", eventId="ag-sit2-blk", tick=2, actorId="sitter2", kind="assignGuardian",
+               guardianId="p1", needsCare=True)
         denied(g, "recordLifecycle", eventId="d-sit2-blk", tick=2, actorId="sitter2", kind="death", reason="oldAge")
         s2_at_2 = [c for c in g.call("householdStatus", householdId="hh-b")["households"][0]["careShifts"] if c["caregiverId"] == "sitter2"]
         assert len(s2_at_2) == 1 and s2_at_2[0]["startTick"] == 2 and s2_at_2[0]["active"]

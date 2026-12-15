@@ -163,7 +163,7 @@ internal sealed class LifecycleBook
                 Check(e.CanWork != true, "Dependent needing care cannot work simultaneously.");
                 if (states.Values.Any(d => d.Status == "active" && d.NeedsCare && d.GuardianId == e.ActorId))
                     throw new InvalidOperationException("Transfer dependent care before marking guardian as needing care.");
-                if (!restore && dep!.CanWork && (hasWorkBlockers ?? hasBlockingCommitments)?.Invoke(e.ActorId) == true)
+                if (!restore && (dep!.CanWork || !dep.NeedsCare) && (hasWorkBlockers ?? hasBlockingCommitments)?.Invoke(e.ActorId) == true)
                     throw new InvalidOperationException("Settle active work commitments before revoking work eligibility.");
                 dep!.NeedsCare = true;
                 dep.CanWork = false;
