@@ -48,6 +48,7 @@ def build(dotnet, target):
                 bundle.write(ROOT / "docs/handoff.md", "handoff.md")
                 bundle.write(ROOT / "docs/runtime-behavior.md", "runtime-behavior.md")
                 bundle.write(ROOT / "docs/actor-identity.md", "actor-identity.md")
+                bundle.write(ROOT / "docs/decision-packet.md", "decision-packet.md")
                 bundle.write(ROOT / "docs/operator-console.md", "operator-console.md")
                 bundle.write(ROOT / "Run Society Sim.cmd", "Run Society Sim.cmd")
         except FileExistsError:

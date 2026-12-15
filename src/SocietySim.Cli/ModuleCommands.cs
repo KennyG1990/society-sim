@@ -67,6 +67,8 @@ internal static class ModuleCommands
                 "recordSocial" => new { applied = session.RecordSocial(Data<SocialEvent>(value)) },
                 "socialStatus" => session.ReadSocial(Data<SocialQuery>(value)),
                 "socialVeracity" => session.ReadVeracity(Data<VeracityQuery>(value)),
+                "recordContest" => new { applied = session.RecordContest(Data<ContestOutcome>(value)) },
+                "contestStatus" => session.ContestStatus(OptData<ContestQuery>(value)),
                 "govern" => new { applied = session.Govern(Data<CivicAct>(value)) },
                 "setCooperation" => new { applied = session.SetCooperation(Data<CooperationPolicy>(value)) },
                 "cooperationStatus" => session.ReadCooperation(Data<MindQuery>(value)),
@@ -75,6 +77,8 @@ internal static class ModuleCommands
                 "suggestAction" => new { applied = session.SuggestAction(Data<ActionAdvice>(value)) },
                 "measure" => new { applied = session.Measure(Data<Reading>(value)) },
                 "studyStatus" => session.ReadStudy(Data<Inquiry>(value)),
+                "prepareDecision" => session.PrepareDecision(Data<DecisionRequest>(value)),
+                "resolveDecision" => session.ResolveDecision(Data<DecisionProposal>(value)),
                 "trade" => new { applied = session.Trade(Data<Trade>(value)) },
                 "previewSettlement" => session.PreviewSettlement(Data<SettlementRequest>(value)),
                 "planWorkshop" => session.PlanWorkshop(Data<WorkshopQuery>(value)),
@@ -144,6 +148,8 @@ internal static class ModuleCommands
                 "respondExecution" => session.RespondExecution(Data<ExecutionReply>(value)),
                 "bindActor" => new { applied = session.BindActor(Data<ActorBinding>(value)) },
                 "resolveActor" => Resolve(session, Data<ActorLookup>(value)),
+                "recordLifecycle" => new { applied = session.RecordLifecycle(Data<LifecycleEvent>(value)) },
+                "lifecycleStatus" => session.LifecycleStatus(OptData<LifecycleQuery>(value)),
                 "openAccount" => new { applied = session.OpenAccount(Data<OpeningBalance>(value)) },
                 "transfer" => new { applied = session.Transfer(Data<MoneyTransfer>(value)) },
                 "balance" => session.Balance(Data<Account>(value).AccountId),
@@ -158,6 +164,9 @@ internal static class ModuleCommands
                 "reportFromMemory" => new { applied = session.ReportFromMemory(Data<ReportIntent>(value)) },
                 "defineRule" => new { applied = session.DefineRule(Data<LocalRule>(value)) },
                 "reviewReport" => session.ReviewReport(Data<ReportQuery>(value).ReportId),
+                "adjudicate" => new { applied = session.Adjudicate(Data<AdjudicationRequest>(value)) },
+                "appeal" => new { applied = session.Appeal(Data<AppealRequest>(value)) },
+                "caseStatus" => session.CaseStatus(OptData<CaseQuery>(value)),
                 "registerUnit" => new { applied = session.RegisterUnit(Data<ServiceUnit>(value)) },
                 "requestResponse" => session.RequestResponse(Data<ResponseRequest>(value)),
                 "dispatchStatus" => session.DispatchStatus(Data<ResponseRequest>(value)),
@@ -188,6 +197,8 @@ internal static class ModuleCommands
     private static T Data<T>(JsonElement value) where T : class =>
         value.ValueKind == JsonValueKind.Object ? value.Deserialize<T>(Json) ?? throw new JsonException("Missing data.")
                                                : throw new JsonException("Expected an object in data.");
+    private static T? OptData<T>(JsonElement value) where T : class =>
+        value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ? null : Data<T>(value);
     private sealed record Actor(string ActorId);
     private sealed record Query(string ActorId, int Limit = 16);
     private sealed record Account(string AccountId);

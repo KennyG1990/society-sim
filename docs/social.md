@@ -42,3 +42,8 @@ With `deceptionVersion: 1`, actors adhere to host-assigned personality dispositi
 * **Dialogue classification:** When `retrieval` is enabled, an unexposed active lie is visible in `prepareReply` only when `listenerId` matches that lie's recipient. Spoken replies preserve in-character prose without leaking meta-spoilers and report `veracity` (`deliberateLie`, `fabrication`, `truthful`, `reported`, `belief`, or `rejectedHallucination` when an unsupported model claim fails review). `"confirmed"` outcomes remain restricted to `witnessed` and `canon` evidence.
 
 Use `socialStatus` with actorId and optional subject or predicate. Reports retain disagreements. Beliefs summarize current evidence. Disable the module to suspend propagation where no active provider depends on it. Event history is save-bound and grows with accepted events.
+
+## Gossip-to-dialogue bridge and generic contests
+
+* **Gossip-to-dialogue projection (`gossipDialogueVersion: 1`):** `Social.Visible` projects unexposed attributed hearsay (`hops >= 1`) directly into `retrieval` / `SourcedDialogue` as speaker-attributed statements (`"<Speaker> told me ..."` for 1 hop, `"<Speaker> told me (via N hops from <Observer>) ..."` for multi-hop relays), while muting rumors once the listener exposes them (`expose`).
+* **Generic contest outcomes (`contestVersion: 1`):** `recordContest` and `contestStatus` record host-adjudicated contest winners, optional cash stakes (`economy`), lot stakes (`commerce`), optional witnesses (`memory`), and deterministic per-kind integer ratings (`1000` base, `+16` win / `-16` loss). All participant, witness, fund, and lot checks preflight before mutating any state, and conflicting replays fail atomically.

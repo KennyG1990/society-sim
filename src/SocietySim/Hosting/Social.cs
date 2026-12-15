@@ -66,6 +66,9 @@ internal sealed partial class Social
     internal bool Managed(string group) => managed.Contains(group);
     internal bool GroupExists(string group) => members.ContainsKey(group);
     internal bool HasEvent(string id) => events.ContainsKey(id);
+    internal bool IsDeception(string id) => deceptions.ContainsKey(id);
+    internal bool IsHearsay(string id) => events.TryGetValue(id, out var e) && e.Kind is "tell" or "reading" or "lie";
+    internal bool IsFirsthandObservation(string id) => events.TryGetValue(id, out var e) && e.Kind == "see" && !deceptions.ContainsKey(id) && !resolved.Contains(id);
     internal bool Outstanding(string actor) => events.Values.Any(e=>e.Kind=="promise" &&
         (e.ActorId==actor || e.Other==actor) && !resolved.Contains(e.EventId));
     internal string[] Members(string group) => members[group].Keys.Order(StringComparer.Ordinal).ToArray();
@@ -383,10 +386,20 @@ internal sealed partial class Social
     public IEnumerable<Evidence> Visible(ContextQuery q)
     {
         foreach (var r in Active(q.ActorId, q.AsOfTick))
-            if (!r.Private || q.ListenerId == q.ActorId)
-                yield return new(Fingerprint(q.ActorId, r.Origin), "intelligence",
-                    r.Hops == 0 ? "witnessed" : "reported", r.Speaker ?? r.Observer, r.Received,
-                    $"{r.Subject} {r.Predicate} {r.Value} (confidence {r.Confidence}%)", Subject:r.Subject, OriginId:r.Origin);
+        {
+            if (r.Private && q.ListenerId != q.ActorId) continue;
+            if (exposedLies.Contains((q.ActorId, r.Origin))) continue;
+            string speaker = r.Speaker ?? r.Observer;
+            string text = r.Hops switch
+            {
+                0 => $"{r.Subject} {r.Predicate} {r.Value} (confidence {r.Confidence}%)",
+                1 => $"{speaker} told me {r.Subject} {r.Predicate} {r.Value} (confidence {r.Confidence}%)",
+                _ => $"{speaker} told me (via {r.Hops} hops from {r.Observer}) {r.Subject} {r.Predicate} {r.Value} (confidence {r.Confidence}%)"
+            };
+            yield return new(Fingerprint(q.ActorId, r.Origin), "intelligence",
+                r.Hops == 0 ? "witnessed" : "reported", speaker, r.Received,
+                text, Subject: r.Subject, OriginId: r.Origin);
+        }
         foreach (var lie in VisibleDeceptions(q)) yield return lie;
     }
 

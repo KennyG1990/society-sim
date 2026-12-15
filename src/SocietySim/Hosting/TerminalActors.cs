@@ -34,13 +34,16 @@ public sealed partial class EngineSession
 
     private void LoadTerminalActors(Image snapshot)
     {
+        foreach (var ev in snapshot.Lifecycle?.Events ?? [])
+            if (ev.Kind == "death") terminalActors.Add(ev.ActorId);
         var lost=snapshot.Behavior?.Autonomy?.Minds.Where(m=>m.Terminal!=null).ToArray()??[];
         if (lost.Length==0) return;
         var ids=snapshot.Identities!.ToDictionary(a=>a.ActorId,StringComparer.Ordinal);
         foreach (var m in lost)
         {
             var r=m.Terminal!.Loss;
-            if (!terminalActors.Add(r.ActorId) || !ids.TryGetValue(r.ActorId,out var binding) ||
+            if ((!terminalActors.Add(r.ActorId) && snapshot.Lifecycle?.Events.Any(ev => ev.Kind == "death" && ev.ActorId == r.ActorId) != true) ||
+                !ids.TryGetValue(r.ActorId,out var binding) ||
                 binding.Revision!=r.IdentityRevision || m.Profile.ActorId!=r.ActorId ||
                 m.RetiredAt!=r.Tick || r.World!=snapshot.World || r.SessionId!=null)
                 throw new InvalidDataException("Terminal identity and clock must match the saved actor.");
@@ -51,6 +54,16 @@ public sealed partial class EngineSession
 internal sealed partial class Behavior
 {
     private readonly HashSet<string> lossEvents=new(StringComparer.Ordinal);
+    internal void CheckLifecycleBlock(string actor, bool allowEnrolled, long atTick)
+    {
+        Require(actors.GetValueOrDefault(actor)?.Last?.State != "pending", "Resolve pending behavior action first.");
+        Require(!carrying.ContainsKey(actor), "Resolve active behavior custody before lifecycle transition.");
+        if (minds.TryGetValue(actor, out var m))
+            Require(allowEnrolled && m.RetiredAt == null && !HostExecutes(m) && atTick == tick &&
+                m.Step == null && !m.Waiting && queue.Contains(Key(m)) &&
+                m.Progress?.State is not ("paused" or "ready"),
+                "Active behavior timeline prevents this lifecycle transition.");
+    }
     private string LossProof(Mind m,ActorLoss loss) =>
         Hash(new { world,loss,m.Place,m.Turns,m.LastResult,m.LastReceipt });
 

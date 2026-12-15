@@ -51,6 +51,7 @@ internal sealed partial class AccountLedger
     internal int FoldedTransferCount => foldedTransfers;
     internal bool Protected(string account) => protectedAccounts.Contains(account) || closed.Contains(account);
     internal bool Exists(string account) => accounts.ContainsKey(account);
+    internal bool HasSettlementKey(string port, string id) => transfers.ContainsKey((false, TransferKey(id), port));
     internal bool Accepts(string account, string currency) =>
         !Protected(account) && accounts.TryGetValue(account, out var entry) && entry.Currency == currency;
 
@@ -375,7 +376,7 @@ internal sealed partial class AccountLedger
 
         foreach (var payment in image.Transfers)
         {
-            if (payment.Port is not (null or "settlement" or "trade" or "council" or "estate") ||
+            if (payment.Port is not (null or "settlement" or "trade" or "council" or "estate" or "contest") ||
                 payment.Workday != null && payment.Port != null)
                 throw new InvalidDataException("Unknown or mixed payment channel.");
             if (payment.Workday != true) ModuleCatalog.CheckId(payment.EventId, "eventId");

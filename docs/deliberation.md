@@ -34,6 +34,10 @@ For a single remaining candidate, inspect parameters and prediction. Let n equal
 
 The comparison series keeps its initial direction after a contradiction. Skipped inputs stay behind the last probe so a new prediction trial cannot reuse an earlier reading.
 
+## Portable LLM decision packets (`decisionPacketVersion: 1`)
+
+With `decisionPacketVersion: 1` on `deliberation`, hosts can prepare bounded legal move sets and validate advisory LLM choices via `prepareDecision` and `resolveDecision` without delegating rule authority to the model. See [the decision-packet wire spec](decision-packet.md).
+
 ## Original reactive planning and default measurement protocol
 
 Enable identity, behavior and deliberation. Add needs, resources, actions and an enrolled actor as in [autonomy](autonomy.md). `setAmbition` accepts actorId, an existing needId, revision starting at 1 and an absolute deadline. Importance is 1–10. Depth is 3–6 and budget is 1–512 expansion attempts per decision. An optional suggestion must be a defined action ID. No provider is contacted.

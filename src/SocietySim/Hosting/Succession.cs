@@ -2,46 +2,116 @@ namespace SocietySim.Hosting;
 
 internal sealed partial class Institution
 {
-    private sealed record Appointment(CivicAct Act,string OwnerEntry,string HeirEntry);
+    private sealed record Appointment(CivicAct Act,string OwnerEntry,(string HeirId,string Entry)[] HeirEntries);
     private readonly Dictionary<string,Appointment> nominations = new(StringComparer.Ordinal);
     private readonly HashSet<string> accepted = new(StringComparer.Ordinal);
-    internal bool Repeated(CivicAct input) => history.TryGetValue(input.EventId,out var row) && row.Act==input;
+    private readonly HashSet<(string ActId,string HeirId)> acceptedHeirs = [];
+    internal bool Repeated(CivicAct input) => history.TryGetValue(input.EventId,out var row) && SameAct(row.Act, input);
+    internal HeirAllocation[]? NominatedAllocations(string owner) => nominations.GetValueOrDefault(owner)?.Act.Allocations;
+
+    private bool SameAct(CivicAct a, CivicAct b)
+    {
+        bool baseMatch = (a with { Allocations = b.Allocations, Candidates = b.Candidates, Choice = b.Choice }) == b &&
+            (a.Allocations == null ? b.Allocations == null : b.Allocations != null && a.Allocations.SequenceEqual(b.Allocations)) &&
+            (a.Candidates == null ? b.Candidates == null : b.Candidates != null && a.Candidates.SequenceEqual(b.Candidates));
+        if (!baseMatch) return false;
+        if (a.Kind == "castSecretBallot")
+            return !sessionSecretChoices.TryGetValue(a.EventId, out string? recorded) || recorded == a.Choice || recorded == b.Choice;
+        return a.Choice == b.Choice;
+    }
 
     private void Succession(CivicAct e,Assembly body,Social social,AccountLedger ledger,bool replay)
     {
         bool acceptance=e.Kind=="acceptEstate";
+        bool settling=e.Kind=="settleEstate";
         string owner=acceptance ? e.Other??"" : e.ActorId;
         string heir=acceptance ? e.ActorId : e.Other??"";
         bool Current(Appointment a) => !groups[a.Act.Group].Closed &&
             social.Admission(a.Act.Group,a.Act.ActorId)==a.OwnerEntry &&
-            social.Admission(a.Act.Group,a.Act.Other!)==a.HeirEntry;
+            a.HeirEntries.All(h=>social.Admission(a.Act.Group,h.HeirId)==h.Entry);
         if (e.Kind=="revokeEstate")
         {
             Check(nominations.TryGetValue(owner,out var prior) && prior.Act.EventId==e.Reference &&
-                prior.Act.Group==e.Group && prior.Act.Other==heir);
+                prior.Act.Group==e.Group &&
+                (prior.Act.Allocations==null ? prior.Act.Other==heir : e.Other==null));
             nominations.Remove(owner);
             accepted.Remove(e.Reference!);
+            acceptedHeirs.RemoveWhere(x=>x.ActId==e.Reference!);
             return;
         }
-        Check(owner!=heir && social.Member(e.Group,owner) && social.Member(e.Group,heir) &&
-              !body.Dependents.Contains(owner) && !ledger.Protected(owner) && !ledger.Protected(heir) &&
-              ledger.Balance(owner).Currency==ledger.Balance(heir).Currency);
+        Check(social.Member(e.Group,owner) && !body.Dependents.Contains(owner) && !ledger.Protected(owner));
         if (e.Kind=="nominate")
         {
-            Check(body.Dependents.Contains(heir) &&
-                (!nominations.TryGetValue(owner,out var old) || !Current(old)));
-            nominations[owner]=new(e,social.Admission(e.Group,owner)!,social.Admission(e.Group,heir)!);
+            string ownerCurrency=ledger.Balance(owner).Currency;
+            if (e.Allocations is { } allocs)
+            {
+                Check(e.Other==null && allocs.Length is >= 2 and <= 16 &&
+                    (!nominations.TryGetValue(owner,out var old) || !Current(old)));
+                var seenHeirs=new HashSet<string>(StringComparer.Ordinal);
+                var seenDeps=new HashSet<string>(StringComparer.Ordinal);
+                var entries=new (string,string)[allocs.Length];
+                long totalBps=0;
+                for (int i=0;i<allocs.Length;i++)
+                {
+                    Check(allocs[i]!=null);
+                    var h=allocs[i]!;
+                    Check(ModuleCatalog.ValidId(h.HeirId) && h.HeirId!=owner && seenHeirs.Add(h.HeirId) &&
+                        h.ShareBps>0 && social.Member(e.Group,h.HeirId) && body.Dependents.Contains(h.HeirId) &&
+                        !ledger.Protected(h.HeirId) && ledger.Balance(h.HeirId).Currency==ownerCurrency &&
+                        (h.CareForDependent==null || ModuleCatalog.ValidId(h.CareForDependent) &&
+                            seenDeps.Add(h.CareForDependent!) && body.Dependents.Contains(h.CareForDependent!)));
+                    totalBps+=h.ShareBps;
+                    entries[i]=(h.HeirId,social.Admission(e.Group,h.HeirId)!);
+                }
+                Check(totalBps==10000);
+                nominations[owner]=new(e,social.Admission(e.Group,owner)!,entries);
+                return;
+            }
+            Check(heir.Length>0 && owner!=heir && social.Member(e.Group,heir) &&
+                !ledger.Protected(heir) && ownerCurrency==ledger.Balance(heir).Currency &&
+                body.Dependents.Contains(heir) && (!nominations.TryGetValue(owner,out var priorSingle) || !Current(priorSingle)));
+            nominations[owner]=new(e,social.Admission(e.Group,owner)!,[(heir,social.Admission(e.Group,heir)!)]);
             return;
         }
         Check(nominations.TryGetValue(owner,out var appointment) && Current(appointment) &&
-              appointment.Act.Group==e.Group && appointment.Act.Other==heir &&
-              appointment.Act.EventId==e.Reference && !body.Dependents.Contains(heir));
-        if (acceptance)
+            appointment.Act.Group==e.Group && appointment.Act.EventId==e.Reference);
+        if (appointment!.Act.Allocations is { } multiHeirs)
         {
-            Check(accepted.Add(appointment!.Act.EventId));
+            if (acceptance)
+            {
+                Check(multiHeirs.Any(x=>x.HeirId==heir) && !body.Dependents.Contains(heir) &&
+                    !ledger.Protected(heir) && ledger.Balance(owner).Currency==ledger.Balance(heir).Currency &&
+                    acceptedHeirs.Add((appointment.Act.EventId,heir)));
+                return;
+            }
+            Check(settling && e.Other==null && e.Amount>=0 && (replay || ledger.Balance(owner).Amount==e.Amount));
+            foreach (var h in multiHeirs)
+                Check(acceptedHeirs.Contains((appointment.Act.EventId,h.HeirId)) && !body.Dependents.Contains(h.HeirId) &&
+                    social.Member(e.Group,h.HeirId) && !ledger.Protected(h.HeirId));
+            long[] payouts=new long[multiHeirs.Length];
+            long distributed=0;
+            for (int i=0;i<multiHeirs.Length;i++)
+            {
+                payouts[i]=(long)((Int128)e.Amount*multiHeirs[i].ShareBps/10000);
+                distributed+=payouts[i];
+            }
+            payouts[0]+=e.Amount-distributed;
+            for (int i=0;i<multiHeirs.Length;i++)
+                if (payouts[i]>0) ledger.Settle("estate",FormattableString.Invariant($"{e.EventId}/{i}"),owner,multiHeirs[i].HeirId,payouts[i],replay:replay);
+            foreach (var h in multiHeirs)
+                if (h.CareForDependent is {} dep && body.Dependents.Contains(dep)) body.Guardians[dep]=h.HeirId;
+            ledger.Close(owner);
             return;
         }
-        Check(accepted.Contains(appointment!.Act.EventId) && e.Amount>=0 && (replay || ledger.Balance(owner).Amount==e.Amount));
+        Check(appointment.Act.Other==heir && !body.Dependents.Contains(heir) &&
+            social.Member(e.Group,heir) && !ledger.Protected(heir) &&
+            ledger.Balance(owner).Currency==ledger.Balance(heir).Currency);
+        if (acceptance)
+        {
+            Check(accepted.Add(appointment.Act.EventId));
+            return;
+        }
+        Check(accepted.Contains(appointment.Act.EventId) && e.Amount>=0 && (replay || ledger.Balance(owner).Amount==e.Amount));
         if (e.Amount>0) ledger.Settle("estate",e.EventId,owner,heir,e.Amount,replay:replay);
         ledger.Close(owner);
     }
@@ -56,14 +126,15 @@ internal sealed partial class Behavior
             m.Progress?.State is not ("paused" or "ready") && !HostExecutes(m) && queue.Contains(Key(m))),"Settle work and return execution before retiring.");
     }
 
-    internal void Retire(string actor)
+    internal void Retire(string actor, long? atTick = null)
     {
         if (!minds.TryGetValue(actor,out var m)) return;
         queue.Remove(Key(m));
         IndexTeacher(m,false);
         PlaceContact(m,false);
         // Keep past teaching and action receipts addressable without scheduling the predecessor.
-        minds[actor]=m with { RetiredAt=tick,Due=tick };
+        long retiredAt = atTick ?? tick;
+        minds[actor]=m with { RetiredAt=retiredAt,Due=retiredAt };
     }
 }
 
@@ -73,6 +144,11 @@ public sealed partial class EngineSession
     {
         var estates=new Dictionary<string,long>(StringComparer.Ordinal);
         var titles=new Dictionary<string,Trade>(StringComparer.Ordinal);
+        var noms=new Dictionary<string,CivicAct>(StringComparer.Ordinal);
+        var lifecycleDeaths=(snapshot.Lifecycle?.Events ?? []).Where(e => e.Kind == "death")
+            .ToDictionary(e => e.ActorId, e => e.Tick, StringComparer.Ordinal);
+        foreach (var row in snapshot.Institution?.Entries??[])
+            if (row.Act.Kind=="nominate") noms[row.Act.EventId]=row.Act;
         foreach (var row in snapshot.Commerce?.Events??[])
             if (row.Input.Kind=="inherit" && !titles.TryAdd(row.Input.EventId,row.Input))
                 throw new InvalidDataException("Duplicate estate transfer.");
@@ -83,21 +159,41 @@ public sealed partial class EngineSession
             if (!estates.TryAdd(act.ActorId,act.Tick) || snapshot.Social?.Events is not {} events ||
                 (uint)row.SocialCount>=(uint)events.Length ||
                 events[row.SocialCount]!=new SocialEvent(act.EventId,act.Tick,act.ActorId,"exit") ||
-                titles.Remove(act.EventId,out var transfer)!=row.PropertyTransfer ||
-                transfer!=null && transfer!=new Trade(act.EventId,"inherit",act.ActorId,act.Tick,Other:act.Other))
+                titles.Remove(act.EventId,out var transfer)!=row.PropertyTransfer)
                 throw new InvalidDataException("Inconsistent estate records.");
+            if (transfer!=null)
+            {
+                var expectedAlloc=act.Reference!=null && noms.TryGetValue(act.Reference,out var nom) ? nom.Allocations : act.Allocations;
+                bool matches = transfer.EventId == act.EventId && transfer.Kind == "inherit" &&
+                    transfer.ActorId == act.ActorId && transfer.Tick == act.Tick && transfer.Other == act.Other &&
+                    (expectedAlloc == null ? transfer.Allocations == null :
+                        transfer.Allocations != null && transfer.Allocations.SequenceEqual(expectedAlloc));
+                if (!matches) throw new InvalidDataException("Inconsistent estate records.");
+            }
         }
         if (titles.Count!=0) throw new InvalidDataException("Orphan estate transfer.");
         foreach (var mind in snapshot.Behavior?.Autonomy?.Minds??[])
-            if (estates.TryGetValue(mind.Profile.ActorId,out var at) ?
-                mind.RetiredAt!=at || mind.Terminal!=null : mind.RetiredAt!=mind.Terminal?.Loss.Tick)
+        {
+            if (estates.TryGetValue(mind.Profile.ActorId,out var at))
+            {
+                if (mind.RetiredAt!=at || mind.Terminal!=null) throw new InvalidDataException("Inconsistent estate retirement.");
+            }
+            else if (lifecycleDeaths.TryGetValue(mind.Profile.ActorId, out var deadAt))
+            {
+                if (mind.RetiredAt!=deadAt || mind.Terminal!=null) throw new InvalidDataException("Inconsistent estate retirement.");
+            }
+            else if (mind.RetiredAt!=mind.Terminal?.Loss.Tick)
+            {
                 throw new InvalidDataException("Inconsistent estate retirement.");
+            }
+        }
     }
 
     private bool SettleEstate(CivicAct e,Institution council)
     {
         if (council.Repeated(e)) return false;
-        ModuleCatalog.CheckId(e.Other,"successor");
+        if (Departed(e.ActorId)) throw new ArgumentException("Owner has already departed or died.");
+        if (e.Other != null) ModuleCatalog.CheckId(e.Other,"successor");
         ModuleCatalog.CheckId(e.EventId,"event");
         string owner=e.ActorId;
         var roster=workday?.Capture().Setup??image.Workday?.Setup;
@@ -109,11 +205,19 @@ public sealed partial class EngineSession
         behavior?.CheckRetirement(owner);
 
         // Estate settlement is rare. Stage title changes on a separate book before touching any account.
+        var allocations = council.NominatedAllocations(owner);
+        if (e.Other != null && Departed(e.Other))
+            throw new ArgumentException("Successor has departed.");
+        if (allocations != null && allocations.Any(h => Departed(h.HeirId) || (h.CareForDependent != null && Departed(h.CareForDependent))))
+            throw new ArgumentException("Nominated heir or dependent has departed.");
         Commerce? staged=null;
         if (commerce?.Committed(owner)==true)
         {
             staged=Commerce.Restore(commerce.Capture(),economy,world);
-            if (!staged.Execute(new(e.EventId,"inherit",owner,e.Tick,Other:e.Other),economy,social))
+            var trade=allocations == null
+                ? new Trade(e.EventId,"inherit",owner,e.Tick,Other:e.Other)
+                : new Trade(e.EventId,"inherit",owner,e.Tick) { Allocations = allocations };
+            if (!staged.Execute(trade,economy,social))
                 throw new ArgumentException("Duplicate estate receipt.");
         }
         if (commerce!=null && e.Tick<commerce.Tick) throw new ArgumentException("Stale estate.");

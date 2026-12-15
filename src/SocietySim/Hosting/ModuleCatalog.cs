@@ -57,6 +57,15 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? CommerceVersion { get; init; }
     public int? SettlementVersion { get; init; }
     public int? SupplierVersion { get; init; }
+    public int? LeaseVersion { get; init; }
+    public int? MultiHeirEstateVersion { get; init; }
+    public int? FundedDispatchVersion { get; init; }
+    public int? SecretBallotVersion { get; init; }
+    public int? AdjudicationVersion { get; init; }
+    public int? LifecycleVersion { get; init; }
+    public int? ContestVersion { get; init; }
+    public int? GossipDialogueVersion { get; init; }
+    public int? DecisionPacketVersion { get; init; }
     public string[]? Domains { get; init; }
 }
 public sealed record SetupProblem(string Module, string Code, string Detail);
@@ -72,12 +81,12 @@ public static class ModuleCatalog
 
     public static ModuleSpec[] Describe() =>
     [
-        new("identity", ["actorIds"], ["actorIdentity"], ["bindActor", "resolveActor"]) { IdentityVersion = 1 },
-        new("institutions", [], ["collectiveMandates"], ["govern", "institutionStatus"], ["identity", "social", "economy"]) { InstitutionVersion = 1, SuccessionVersion = 1, InstructionVersion = 1 },
+        new("identity", ["actorIds"], ["actorIdentity"], ["bindActor", "resolveActor", "recordLifecycle", "lifecycleStatus"]) { IdentityVersion = 1, LifecycleVersion = 1 },
+        new("institutions", [], ["collectiveMandates"], ["govern", "institutionStatus"], ["identity", "social", "economy"]) { InstitutionVersion = 1, SuccessionVersion = 1, InstructionVersion = 1, MultiHeirEstateVersion = 1, FundedDispatchVersion = 1, SecretBallotVersion = 1 },
         new("cooperation", [], ["mutualAid"], ["setCooperation", "cooperationStatus"], ["institutions", "behavior"]) { CooperationVersion = 1 },
-        new("deliberation", [], ["ambitions", "experiments"], ["setAmbition", "suggestAction", "measure", "studyStatus"], ["identity", "behavior"]) { DeliberationVersion = 1, ComparisonVersion = 1, ProjectVersion = 1 },
-        new("commerce", [], ["tradeLots", "tradeOrders"], ["trade", "tradeStatus", "previewSettlement", "planWorkshop", "planBusiness", "planProcess"]) { CommerceVersion = 1, SupplierVersion = 1, SettlementVersion = 1, ProcurementVersion = 1, WorkshopVersion = 1, BusinessVersion = 1, ProcessVersion = 1 },
-        new("social", [], ["socialBeliefs"], ["recordSocial", "socialStatus", "socialVeracity"], ["identity"]) { SocialVersion = 1, RivalryVersion = 1, MandateVersion = 1, DeceptionVersion = 1 },
+        new("deliberation", [], ["ambitions", "experiments"], ["setAmbition", "suggestAction", "measure", "studyStatus", "prepareDecision", "resolveDecision"], ["identity", "behavior"]) { DeliberationVersion = 1, ComparisonVersion = 1, ProjectVersion = 1, DecisionPacketVersion = 1 },
+        new("commerce", [], ["tradeLots", "tradeOrders"], ["trade", "tradeStatus", "previewSettlement", "planWorkshop", "planBusiness", "planProcess"]) { CommerceVersion = 1, SupplierVersion = 1, SettlementVersion = 1, ProcurementVersion = 1, WorkshopVersion = 1, BusinessVersion = 1, ProcessVersion = 1, LeaseVersion = 1 },
+        new("social", [], ["socialBeliefs"], ["recordSocial", "socialStatus", "socialVeracity", "recordContest", "contestStatus"], ["identity"]) { SocialVersion = 1, RivalryVersion = 1, MandateVersion = 1, DeceptionVersion = 1, ContestVersion = 1, GossipDialogueVersion = 1 },
         new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
             ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget",
              "chooseAction", "resolveAction", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",
@@ -102,7 +111,7 @@ public static class ModuleCatalog
         new("workday", ["actorIds", "placeIds", "goodIds"], ["workdaySchedule", "workdayStock"],
             ["setupWorkday", "advanceWorkday", "workdayStatus", "controlHaul", "consumeStock", "setWorkRoad", "transferWorkdayStock"], ["economy"])
             { WorkdayVersion = 2, WorkdayCommerceBridgeVersion = 1 },
-        new("law", ["incidentReports", "ruleDefinitions"], ["ruleReview"], ["report", "defineRule", "reviewReport"]),
+        new("law", ["incidentReports", "ruleDefinitions"], ["ruleReview"], ["report", "defineRule", "reviewReport", "adjudicate", "appeal", "caseStatus"]) { AdjudicationVersion = 1 },
         ResponseModule("police"), ResponseModule("fire")
     ];
 

@@ -22,6 +22,7 @@ internal sealed class ContextKnowledge
     private readonly List<KnowledgeCard> publicCards = [];
     internal bool HasRecord(string id) => records.ContainsKey(id);
     internal bool HasTurnCard(string id) => records.GetValueOrDefault(id)?.Domain=="turn";
+    internal bool IsCanon(string id) => records.TryGetValue(id, out var card) && card.Basis == "canon";
 
     public bool Add(KnowledgeCard card, Func<string, bool> registered)
     {

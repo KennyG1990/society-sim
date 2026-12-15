@@ -14,7 +14,7 @@ public sealed partial class EngineSession
 {
     private bool CanHire(string actor,string site,long at,string? holder=null)
     {
-        if (Departed(actor) || social?.Attending(actor,at)==true || commerce!.LastWork(actor)>=at ||
+        if (Departed(actor) || !CanWorkLifecycle(actor) || social?.Attending(actor,at)==true || commerce!.LastWork(actor)>=at ||
             ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(actor)) return false;
         if (identities!=null ? !identities.Allows(actor,"paidWork") : image.Identities!=null) return false;
         if (behavior!=null) return behavior.FreightReady(actor,site) &&
@@ -33,7 +33,7 @@ public sealed partial class EngineSession
         if (!policy && !shipment) return;
         CheckParkedClock(t.Tick);
         if (economy==null) throw new ArgumentException("Enable economy for funded procurement.");
-        if (t.Kind=="freightBid" && (identities!=null ? !identities.Allows(t.ActorId,"paidWork") : image.Identities!=null))
+        if (t.Kind=="freightBid" && ((identities!=null ? !identities.Allows(t.ActorId,"paidWork") : image.Identities!=null) || !CanWorkLifecycle(t.ActorId)))
             throw new ArgumentException("A willing worker with paidWork is required.");
         if (t.Kind=="procure" && (identities!=null ? identities.Resolve(new(ActorId:t.ActorId))==null : image.Identities!=null))
             throw new ArgumentException("Unknown buyer.");

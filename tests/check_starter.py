@@ -62,17 +62,26 @@ def check(dotnet, archive):
         check_selection(dotnet, folder, catalog, run)
         base = {"identity", "memory", "economy", "law", "police", "fire", "witnessReports", "retrieval", "workday", "behavior"}
         added = {
-            "social": ("socialVersion", {"recordSocial", "socialStatus", "socialVeracity"}, {"identity"}),
+            "social": ("socialVersion", {"recordSocial", "socialStatus", "socialVeracity", "recordContest", "contestStatus"}, {"identity"}),
             "commerce": ("commerceVersion", {"trade", "tradeStatus", "previewSettlement", "planWorkshop", "planBusiness", "planProcess"}, set()),
-            "deliberation": ("deliberationVersion", {"setAmbition", "suggestAction", "measure", "studyStatus"}, {"identity", "behavior"}),
+            "deliberation": ("deliberationVersion", {"setAmbition", "suggestAction", "measure", "studyStatus", "prepareDecision", "resolveDecision"}, {"identity", "behavior"}),
             "institutions": ("institutionVersion", {"govern", "institutionStatus"}, {"identity", "social", "economy"}),
             "cooperation": ("cooperationVersion", {"setCooperation", "cooperationStatus"}, {"institutions", "behavior"}),
         }
         by_id = {m["id"]: m for m in catalog["modules"]}
-        for name, capability in [("commerce","supplierVersion"),("commerce","settlementVersion"),("commerce","procurementVersion"),("commerce","workshopVersion"),("commerce","businessVersion"),
-                                 ("social","rivalryVersion"),("social","mandateVersion"),("social","deceptionVersion"),("commerce","processVersion"),("deliberation","comparisonVersion"),("deliberation","projectVersion"),("institutions","successionVersion")]:
+        for name, capability in [("commerce","supplierVersion"),("commerce","settlementVersion"),("commerce","procurementVersion"),("commerce","workshopVersion"),("commerce","businessVersion"),("commerce","leaseVersion"),
+                                 ("social","rivalryVersion"),("social","mandateVersion"),("social","deceptionVersion"),("social","contestVersion"),("social","gossipDialogueVersion"),
+                                 ("commerce","processVersion"),("deliberation","comparisonVersion"),("deliberation","projectVersion"),("deliberation","decisionPacketVersion"),
+                                 ("institutions","successionVersion"),("institutions","multiHeirEstateVersion"),("institutions","fundedDispatchVersion"),("institutions","secretBallotVersion"),
+                                 ("law","adjudicationVersion"),("identity","lifecycleVersion")]:
             if by_id[name].get(capability)!=1:
                 raise ValueError(f"Missing {capability} on {name}")
+        if not {"bindActor", "resolveActor", "recordLifecycle", "lifecycleStatus"} <= set(by_id["identity"]["operations"]):
+            raise ValueError("Incomplete identity lifecycle operations")
+        if not {"report", "defineRule", "reviewReport", "adjudicate", "appeal", "caseStatus"} <= set(by_id["law"]["operations"]):
+            raise ValueError("Incomplete law adjudication operations")
+        if not (Path(folder) / "decision-packet.md").is_file():
+            raise ValueError("Missing decision-packet contract guide")
         if set(by_id) != base | set(added) or len(by_id) != len(catalog["modules"]):
             raise ValueError("Incomplete starter catalog")
         for name, (version, operations, dependencies) in added.items():

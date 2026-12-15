@@ -29,6 +29,7 @@ internal sealed class PersonalMemory
     internal bool HasObservation(string id) => events.ContainsKey(id) || foldedHashes.ContainsKey(id);
     internal bool HasLesson(string id) => knowledge.HasRecord(id);
     internal bool HasTurnCard(string id) => knowledge.HasTurnCard(id);
+    internal bool IsCanonCard(string id) => knowledge.IsCanon(id);
 
     private static string Fingerprint(Observation o)
     {

@@ -55,3 +55,17 @@ With no reports the goods sit idle. Two distinct other actors reporting the same
 One policy per free lot, up to 64 active per world. Selling or giving away the whole idle lot ends its policy. An active quote locks the lot against other uses. Prices cover the declared estimate, which represents costs already incurred. It creates no new charge. Orders still require real buyers, escrow and custody. The engine makes the quoting decision on each accepted trade. Hosts provide distinct reporter IDs, authorize reports and purchases, and attest physical movement, stock and labor. [Automatic sourcing and freight hiring](procurement.md) lets the buyer replace a failed supplier or recruit a willing carrier. Company registration, general recruitment and creditor liquidation remain outside this contract.
 
 Keep custody callbacks on the same save branch. The module does not mirror behavior targets or workday stock automatically. Never import the same inventory twice. Drain open monetary commitments before disabling commerce. Retain the paired ledger.
+
+### Multi-site firms and leases (`leaseVersion: 1`)
+
+With `leaseVersion: 1` on `commerce`, actors can operate multi-site firms and enforceable parcel/building leases through `trade`:
+
+* `openFirm` (`firmId`, `site`): registers a firm owned by `actorId` anchored at `site`.
+* `addBranch` (`firmId`, `site`): adds a distinct site to an active non-defaulted firm owned by `actorId`.
+* `grantLease` (`site`, `other`, `due`, `lease: { rent, period, repairCost, maxMissed, firmId? }`): leases `site` from landlord (`actorId`) to tenant (`other`, optional linked `firmId` owned by tenant). Rejects overlapping active leases on the same site.
+* `payRent` (`reference`: `leaseId`): tenant pays `rent` to landlord and advances `nextDue` (`missed` resets to `0`).
+* `payRepair` (`reference`: `leaseId`, `other`, `price`): tenant records recurring maintenance spend on the active lease.
+* `defaultLease` (`reference`: `leaseId`): landlord marks an overdue missed payment when `tick > nextDue` and the tenant is insolvent (`balance < rent`); hitting `maxMissed` closes and defaults the lease and linked firm, removes open tenant offers at that site, and conserves all physical lots and cash.
+* `endLease` (`reference`: `leaseId`): closes a matured or settled lease, freeing `site`.
+
+Inspect `tradeStatus.firms` and `tradeStatus.leases` for live firm sites, lease balances, missed counts, and default states. Multi-heir estates (`allocations` in `settleEstate`) divide free owned lots across heirs with integer rounding remainder assigned to the first heir, conserving 100% of units.

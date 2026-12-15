@@ -5,13 +5,28 @@ public sealed record CivicAct(string EventId, long Tick, string Group, string Ac
     string? Service = null, string? Account = null, int? Units = null)
 {
     public string? Origin { get; init; }
+    public HeirAllocation[]? Allocations { get; init; }
+    public long? PerCallCost { get; init; }
+    public string? BallotId { get; init; }
+    public long? CloseTick { get; init; }
+    public string[]? Candidates { get; init; }
+    public string? Choice { get; init; }
 }
 public sealed record CivicQuery(string Group, string ActorId);
 public sealed record ServiceRecord(string Id, long Tick, string Leader, string Worker, string Recipient, long Cost, string Service);
 public sealed record InstitutionView(string Site, long Funds, string? Leader, string[] Volunteers,
-    ServiceRecord[] Services, SocialReport[] Lessons, string[] Dependents, bool Closed);
+    ServiceRecord[] Services, SocialReport[] Lessons, string[] Dependents, bool Closed)
+{
+    public Dictionary<string, string>? Guardians { get; init; }
+    public AppropriationView[]? Appropriations { get; init; }
+    public SecretBallotView[]? Ballots { get; init; }
+}
 internal sealed record CivicEntry(CivicAct Act, int SocialCount, bool? PropertyTransfer=null);
-internal sealed record InstitutionImage(CivicEntry[] Entries);
+internal sealed record InstitutionImage(CivicEntry[] Entries)
+{
+    public SecretBallotImage[]? Ballots { get; init; }
+    public FundedDispatchImage[]? FundedDispatches { get; init; }
+}
 
 internal sealed partial class Institution
 {
@@ -26,6 +41,7 @@ internal sealed partial class Institution
         internal readonly Dictionary<string,List<SocialReport>> Lessons = new(StringComparer.Ordinal);
         internal readonly HashSet<string> Dependents = new(StringComparer.Ordinal);
         internal readonly HashSet<(string,string)> Reviewed = [];
+        internal readonly Dictionary<string,string> Guardians = new(StringComparer.Ordinal);
     }
     private readonly HashSet<(string,long)> shifts = [];
     private readonly HashSet<(string,string)> dispatched = [];
@@ -60,14 +76,19 @@ internal sealed partial class Institution
     {
         ArgumentNullException.ThrowIfNull(e);
         ModuleCatalog.CheckId(e.EventId,"event");
-        if (history.TryGetValue(e.EventId,out var existing)) { Check(e==existing.Act);return false; }
+        if (history.TryGetValue(e.EventId,out var existing)) { Check(SameAct(e, existing.Act)); return false; }
         Check(e.Kind=="instruct" ? ModuleCatalog.ValidId(e.Origin) : e.Origin==null);
+        Check(e.Allocations == null || e.Kind == "nominate");
+        Check(e.PerCallCost == null || e.Kind == "appropriate");
+        Check(e.BallotId == null && e.CloseTick == null && e.Candidates == null || e.Kind == "openBallot" ||
+              (e.Kind is "castSecretBallot" or "closeBallot" && e.CloseTick == null && e.Candidates == null));
+        Check(e.Choice == null || e.Kind == "castSecretBallot");
         string who=e.ActorId, name=e.Group, other=e.Other??"", reference=e.Reference??"";
         ModuleCatalog.CheckId(who,"actor"); ModuleCatalog.CheckId(name,"group");
         Check(social.Member(name,who) && e.Tick>=Tick && e.Tick>=social.Tick && e.Tick<=1_000_000_000_000 &&
             (behavior==null || behavior.Now==e.Tick));
         bool mandated=who==social.Leader(name,e.Tick);
-        var saved=new CivicEntry(e,social.Count,propertyTransfer);
+        var saved=new CivicEntry(e with { Choice = null }, social.Count, propertyTransfer);
         if (e.Kind=="charter")
         {
             Check(mandated && ModuleCatalog.ValidId(e.Site) && ModuleCatalog.ValidId(e.Account) && !groups.ContainsKey(name)
@@ -128,7 +149,13 @@ internal sealed partial class Institution
                             var call=civic.Status(new(e.Service!,e.Account!));
                             Check(report.Site==body.Site && report.WitnessEventId!=null && report.Tick<=e.Tick &&
                                 call.UnitId==other && call.State=="closed");
+                            long spendable = ValidateFundedDispatch(e.Service!, e.Account!, e.Group, e.Amount, bank, replay);
+                            Check(spendable >= e.Amount);
                         }
+                    }
+                    else if (!replay)
+                    {
+                        Check(bank.Balance(body.Account).Amount - GroupReserved(e.Group) >= e.Amount);
                     }
                     bank.Settle("council",e.EventId,body.Account,other,e.Amount,replay:replay);
                     if (lesson!=null)
@@ -138,7 +165,11 @@ internal sealed partial class Institution
                         course.Add(reportCard!);
                         shifts.Add((reference,e.Tick));
                     }
-                    if (CivicServices.IsService(e.Service!)) dispatched.Add((e.Service!,e.Account!));
+                    if (CivicServices.IsService(e.Service!))
+                    {
+                        dispatched.Add((e.Service!,e.Account!));
+                        SettleFundedDispatch(e.Service!, e.Account!, e.Group, e.Amount, replay);
+                    }
                     shifts.Add((other,e.Tick));
                     body.Services.Add(e.EventId,new(e.EventId,e.Tick,who,other,reference,e.Amount,e.Service!));
                     break;
@@ -166,8 +197,11 @@ internal sealed partial class Institution
                     lessons.Add(text with { Received=e.Tick,Channel="archive",Speaker=text.Observer,Receipt=e.EventId,
                         Parent=text.Receipt,Hops=1 });
                     break;
-                case "dissolve":
-                    Check(mandated && (replay || bank.Balance(body.Account).Amount==0));
+                case "appropriate": case "openBallot": case "castSecretBallot": case "closeBallot":
+                ApplyFundingOrBallot(e, body, social, bank, mandated, replay);
+                break;
+            case "dissolve":
+                    Check(mandated && (replay || bank.Balance(body.Account).Amount==0 && GroupReserved(e.Group)==0));
                     body.Closed=true; break;
                 default: throw new ArgumentException("Unknown institutional action.");
             }
@@ -182,9 +216,18 @@ internal sealed partial class Institution
         return new(body.Site,bank.Balance(body.Account).Amount,body.Closed?null:social.Leader(q.Group,now),
             body.Staff.Where(a=>social.Member(q.Group,a)).Order(StringComparer.Ordinal).ToArray(),
             body.Services.Values.ToArray(),body.Lessons.GetValueOrDefault(q.ActorId)?.ToArray()??[],
-            body.Dependents.Where(a=>social.Member(q.Group,a)).Order(StringComparer.Ordinal).ToArray(),body.Closed);
+            body.Dependents.Where(a=>social.Member(q.Group,a)).Order(StringComparer.Ordinal).ToArray(),body.Closed)
+        {
+            Guardians = body.Guardians.Count == 0 ? null : new(body.Guardians, StringComparer.Ordinal),
+            Appropriations = ViewAppropriations(q.Group),
+            Ballots = ViewBallots(q.Group)
+        };
     }
-    public InstitutionImage Capture() => new(history.Values.ToArray());
+    public InstitutionImage Capture() => new(history.Values.ToArray())
+    {
+        Ballots = CaptureBallots(),
+        FundedDispatches = CaptureFundedDispatches()
+    };
     public static Institution Restore(InstitutionImage image,Social social,AccountLedger ledger,ActorIdentities ids)
     {
         var state=new Institution();
@@ -198,6 +241,7 @@ internal sealed partial class Institution
                 if (!timeline.Apply(events[timeline.Count],ids,null,true)) throw new InvalidDataException("Invalid membership history.");
             if (!state.Execute(row.Act,timeline,ledger,null,ids,null,true,row.PropertyTransfer)) throw new InvalidDataException("Duplicate civic action.");
         }
+        state.RestoreBallotsAndFunding(image);
         return state;
     }
 }

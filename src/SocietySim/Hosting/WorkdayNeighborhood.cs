@@ -163,7 +163,7 @@ internal sealed partial class Workday
         }
     }
 
-    private bool AssignNetworkWork(AccountLedger ledger)
+    private bool AssignNetworkWork(AccountLedger ledger, Func<string, bool>? canSchedule = null)
     {
         bool changed = false;
         var inbound = new Dictionary<(string, string), long>();
@@ -183,7 +183,8 @@ internal sealed partial class Workday
             long shortage = route.TargetStock - stock[shelf] - inbound.GetValueOrDefault(shelf);
             if (shortage <= 0) continue;
             var person = setup.Residents.FirstOrDefault(p => p.Home == route.Source &&
-                (route.Carrier == null || p.Actor == route.Carrier) && workers[p.Actor].Phase == "idle" && CanPay(ledger, route, p));
+                (route.Carrier == null || p.Actor == route.Carrier) && workers[p.Actor].Phase == "idle" &&
+                canSchedule?.Invoke(p.Actor) != false && CanPay(ledger, route, p));
             if (person == null) continue;
             var worker = workers[person.Actor];
             int units = (int)Math.Min(shortage, route.Batch);

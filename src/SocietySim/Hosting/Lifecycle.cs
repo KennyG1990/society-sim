@@ -1,0 +1,334 @@
+namespace SocietySim.Hosting;
+
+public sealed record LifecycleEvent(string EventId, long Tick, string ActorId, string Kind,
+    string? Stage = null, string? GuardianId = null, string? HomeSite = null, string? Reason = null,
+    bool? NeedsCare = null, bool? CanWork = null);
+public sealed record LifecycleQuery(string? ActorId = null, long? PeriodStart = null, long? PeriodEnd = null);
+public sealed record ActorLifecycle(string ActorId, string Status, string Stage, bool NeedsCare, bool CanWork,
+    string? GuardianId, string? HomeSite, long UpdatedTick);
+public sealed record CareAssignment(string DependentId, string GuardianId, string? DependentSite,
+    string? GuardianSite, long SinceTick);
+public sealed record DemographicReport(long PeriodStart, long PeriodEnd, int Opening, int Births, int Arrivals,
+    int Deaths, int Departures, int Closing, bool Reconciled);
+public sealed record LifecycleView(ActorLifecycle[] Actors, CareAssignment[] Care, DemographicReport Demographics);
+internal sealed record LifecycleImage(LifecycleEvent[] Events);
+
+internal sealed class LifecycleBook
+{
+    private sealed class ActorState(string actorId, string status, string stage, bool needsCare, bool canWork,
+        string? guardianId, string? homeSite, long updatedTick, long careSinceTick)
+    {
+        internal readonly string ActorId = actorId;
+        internal string Status = status;
+        internal string Stage = stage;
+        internal bool NeedsCare = needsCare;
+        internal bool CanWork = canWork;
+        internal string? GuardianId = guardianId;
+        internal string? HomeSite = homeSite;
+        internal long UpdatedTick = updatedTick;
+        internal long CareSinceTick = careSinceTick;
+        internal ActorLifecycle View() => new(ActorId, Status, Stage, NeedsCare, CanWork, GuardianId, HomeSite, UpdatedTick);
+    }
+
+    private readonly Dictionary<string, ActorState> states = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, LifecycleEvent> history = new(StringComparer.Ordinal);
+    private readonly List<LifecycleEvent> ordered = [];
+    private long lastTick;
+    private long? seedTick;
+    private bool nonSeedSeen;
+
+    internal bool HasEvent(string id) => history.ContainsKey(id);
+    internal bool IsDeceased(string actorId) => states.TryGetValue(actorId, out var s) && s.Status == "deceased";
+    internal bool IsInactive(string actorId) => states.TryGetValue(actorId, out var s) && s.Status is "deceased" or "migrated";
+    internal bool CanWork(string actorId) => !states.TryGetValue(actorId, out var s) || (s.Status == "active" && s.CanWork);
+
+    private static void Check(bool ok, string msg = "Invalid lifecycle event, state transition, or care assignment.")
+    {
+        if (!ok) throw new ArgumentException(msg);
+    }
+
+    public bool Record(LifecycleEvent e, ActorIdentities ids, Func<string, bool>? hasBlockingCommitments = null,
+        bool restore = false)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        ModuleCatalog.CheckId(e.EventId, "eventId");
+        ModuleCatalog.CheckId(e.ActorId, "actorId");
+        if (e.Stage != null) ModuleCatalog.CheckId(e.Stage, "stage");
+        if (e.GuardianId != null) ModuleCatalog.CheckId(e.GuardianId, "guardianId");
+        if (e.HomeSite != null) ModuleCatalog.CheckId(e.HomeSite, "homeSite");
+        if (e.Reason != null) ModuleCatalog.CheckId(e.Reason, "reason");
+
+        if (history.TryGetValue(e.EventId, out var prior))
+        {
+            Check(prior == e, "Lifecycle event ID already identifies a different record.");
+            return false;
+        }
+        Check(e.Tick >= lastTick && e.Tick <= 1_000_000_000_000, "Lifecycle tick cannot move backward.");
+        Check(ids.Resolve(new(ActorId: e.ActorId)) != null, "Register actor identity before recording lifecycle events.");
+        if (e.GuardianId != null)
+        {
+            Check(e.GuardianId != e.ActorId && ids.Resolve(new(ActorId: e.GuardianId)) != null, "Invalid guardian actor.");
+            Check(states.TryGetValue(e.GuardianId, out var gState) && gState.Status == "active" && !gState.NeedsCare,
+                "Guardian must be an active self-reliant actor.");
+        }
+
+        switch (e.Kind)
+        {
+            case "seed":
+            {
+                Check(!nonSeedSeen && !states.ContainsKey(e.ActorId) && (seedTick == null || e.Tick == seedTick),
+                    "Seed initial cohort once at a shared initial tick before lifecycle transitions.");
+                seedTick ??= e.Tick;
+                bool needsCare = e.NeedsCare ?? false;
+                bool canWork = e.CanWork ?? !needsCare;
+                Check(!(needsCare && canWork), "Dependent needing care cannot work simultaneously.");
+                states.Add(e.ActorId, new(e.ActorId, "active", e.Stage ?? "adult", needsCare, canWork, e.GuardianId,
+                    e.HomeSite, e.Tick, e.GuardianId != null ? e.Tick : -1));
+                break;
+            }
+
+            case "birth":
+            {
+                nonSeedSeen = true;
+                Check(!states.ContainsKey(e.ActorId), "Actor already has lifecycle history.");
+                bool needsCare = e.NeedsCare ?? true;
+                bool canWork = e.CanWork ?? false;
+                Check(!(needsCare && canWork), "Dependent needing care cannot work simultaneously.");
+                states.Add(e.ActorId, new(e.ActorId, "active", e.Stage ?? "infant", needsCare, canWork, e.GuardianId,
+                    e.HomeSite, e.Tick, e.GuardianId != null ? e.Tick : -1));
+                break;
+            }
+
+            case "arrive":
+            {
+                nonSeedSeen = true;
+                if (states.TryGetValue(e.ActorId, out var existing))
+                {
+                    Check(existing.Status == "migrated", "Only new or previously migrated actors may arrive.");
+                    bool nextNeedsCare = e.NeedsCare ?? existing.NeedsCare;
+                    bool nextCanWork = e.CanWork ?? !nextNeedsCare;
+                    Check(!(nextNeedsCare && nextCanWork), "Dependent needing care cannot work simultaneously.");
+                    existing.Status = "active";
+                    existing.Stage = e.Stage ?? existing.Stage;
+                    existing.HomeSite = e.HomeSite ?? existing.HomeSite;
+                    existing.NeedsCare = nextNeedsCare;
+                    existing.CanWork = nextCanWork;
+                    if (!nextNeedsCare) { existing.GuardianId = null; existing.CareSinceTick = -1; }
+                    else if (e.GuardianId != null)
+                    {
+                        existing.GuardianId = e.GuardianId;
+                        existing.CareSinceTick = e.Tick;
+                    }
+                    existing.UpdatedTick = e.Tick;
+                }
+                else
+                {
+                    bool needsCare = e.NeedsCare ?? false;
+                    bool canWork = e.CanWork ?? !needsCare;
+                    Check(!(needsCare && canWork), "Dependent needing care cannot work simultaneously.");
+                    states.Add(e.ActorId, new(e.ActorId, "active", e.Stage ?? "adult", needsCare, canWork, e.GuardianId,
+                        e.HomeSite, e.Tick, e.GuardianId != null ? e.Tick : -1));
+                }
+                break;
+            }
+
+            case "stage":
+            {
+                nonSeedSeen = true;
+                Check(states.TryGetValue(e.ActorId, out var s) && s.Status == "active" && e.Stage != null,
+                    "Stage transition requires an active actor and host stage name.");
+                bool nextNeedsCare = e.NeedsCare ?? s!.NeedsCare;
+                bool nextCanWork = e.CanWork ?? !nextNeedsCare;
+                Check(!(nextNeedsCare && nextCanWork), "Dependent needing care cannot work simultaneously.");
+                if (nextNeedsCare && states.Values.Any(d => d.Status == "active" && d.NeedsCare && d.GuardianId == e.ActorId))
+                    throw new InvalidOperationException("Transfer dependent care before marking guardian as needing care.");
+                if (nextCanWork == false && !restore && hasBlockingCommitments?.Invoke(e.ActorId) == true)
+                    throw new InvalidOperationException("Settle active work commitments before revoking work eligibility.");
+                s!.Stage = e.Stage!;
+                s.NeedsCare = nextNeedsCare;
+                s.CanWork = nextCanWork;
+                if (!nextNeedsCare) { s.GuardianId = null; s.CareSinceTick = -1; }
+                else if (e.GuardianId != null) { s.GuardianId = e.GuardianId; s.CareSinceTick = e.Tick; }
+                if (e.HomeSite != null) s.HomeSite = e.HomeSite;
+                s.UpdatedTick = e.Tick;
+                break;
+            }
+
+            case "assignGuardian":
+            {
+                nonSeedSeen = true;
+                Check(states.TryGetValue(e.ActorId, out var dep) && dep.Status == "active" && e.GuardianId != null &&
+                    (dep.NeedsCare || e.NeedsCare == true), "Guardian assignment requires an active dependent.");
+                Check(e.CanWork != true, "Dependent needing care cannot work simultaneously.");
+                if (states.Values.Any(d => d.Status == "active" && d.NeedsCare && d.GuardianId == e.ActorId))
+                    throw new InvalidOperationException("Transfer dependent care before marking guardian as needing care.");
+                if (!restore && dep!.CanWork && hasBlockingCommitments?.Invoke(e.ActorId) == true)
+                    throw new InvalidOperationException("Settle active work commitments before revoking work eligibility.");
+                dep!.NeedsCare = true;
+                dep.CanWork = false;
+                dep.GuardianId = e.GuardianId!;
+                dep.CareSinceTick = e.Tick;
+                if (e.HomeSite != null) dep.HomeSite = e.HomeSite;
+                dep.UpdatedTick = e.Tick;
+                break;
+            }
+
+            case "handoffCare":
+            {
+                nonSeedSeen = true;
+                Check(states.TryGetValue(e.ActorId, out var dep) && dep.Status == "active" && dep.NeedsCare &&
+                    dep.GuardianId != null && e.GuardianId != null && e.GuardianId != dep.GuardianId,
+                    "Care handoff requires an existing guardian and a distinct active recipient guardian.");
+                dep!.GuardianId = e.GuardianId!;
+                dep.CareSinceTick = e.Tick;
+                if (e.HomeSite != null) dep.HomeSite = e.HomeSite;
+                dep.UpdatedTick = e.Tick;
+                break;
+            }
+
+            case "migrate":
+            {
+                nonSeedSeen = true;
+                Check(states.TryGetValue(e.ActorId, out var s) && s.Status == "active",
+                    "Only active actors can migrate.");
+                if (states.Values.Any(d => d.Status == "active" && d.NeedsCare && d.GuardianId == e.ActorId))
+                    throw new InvalidOperationException("Transfer dependent care before migration.");
+                if (!restore && hasBlockingCommitments?.Invoke(e.ActorId) == true)
+                    throw new InvalidOperationException("Resolve existing commitments before migration.");
+                s!.Status = "migrated";
+                s.CanWork = false;
+                s.GuardianId = null;
+                s.CareSinceTick = -1;
+                if (e.HomeSite != null) s.HomeSite = e.HomeSite;
+                s.UpdatedTick = e.Tick;
+                break;
+            }
+
+            case "death":
+            {
+                nonSeedSeen = true;
+                Check(states.TryGetValue(e.ActorId, out var s) && s.Status == "active",
+                    "Death must record an active tracked actor.");
+                if (!restore && hasBlockingCommitments?.Invoke(e.ActorId) == true)
+                    throw new InvalidOperationException("Resolve active holdings or orders before recording terminal lifecycle death.");
+                s!.Status = "deceased";
+                s.NeedsCare = false;
+                s.CanWork = false;
+                s.GuardianId = null;
+                s.CareSinceTick = -1;
+                s.UpdatedTick = e.Tick;
+                foreach (var dep in states.Values.Where(d => d.GuardianId == e.ActorId))
+                {
+                    dep.GuardianId = null;
+                    dep.CareSinceTick = -1;
+                }
+                break;
+            }
+
+            default:
+                throw new ArgumentException("Unknown lifecycle event kind.");
+        }
+
+        history.Add(e.EventId, e);
+        ordered.Add(e);
+        lastTick = e.Tick;
+        return true;
+    }
+
+    public DemographicReport Reconcile(long periodStart, long periodEnd)
+    {
+        if (periodStart < 0 || periodEnd < periodStart)
+            throw new ArgumentException("Supply a valid demographic interval (0 <= periodStart <= periodEnd).");
+        var active = new HashSet<string>(StringComparer.Ordinal);
+        int opening = 0, births = 0, arrivals = 0, deaths = 0, departures = 0;
+
+        foreach (var e in ordered)
+        {
+            if (e.Tick > periodEnd) break;
+            bool inWindow = e.Tick >= periodStart && e.Kind != "seed";
+            switch (e.Kind)
+            {
+                case "seed":
+                    if (active.Add(e.ActorId)) opening++;
+                    break;
+                case "birth":
+                    if (active.Add(e.ActorId))
+                    {
+                        if (inWindow) births++;
+                        else opening++;
+                    }
+                    break;
+                case "arrive":
+                    if (active.Add(e.ActorId))
+                    {
+                        if (inWindow) arrivals++;
+                        else opening++;
+                    }
+                    break;
+                case "death":
+                    if (active.Remove(e.ActorId))
+                    {
+                        if (inWindow) deaths++;
+                        else opening--;
+                    }
+                    break;
+                case "migrate":
+                    if (active.Remove(e.ActorId))
+                    {
+                        if (inWindow) departures++;
+                        else opening--;
+                    }
+                    break;
+            }
+        }
+
+        int closing = opening + births + arrivals - deaths - departures;
+        return new(periodStart, periodEnd, opening, births, arrivals, deaths, departures, closing, closing == active.Count);
+    }
+
+    public LifecycleView View(LifecycleQuery? query)
+    {
+        if (query?.ActorId != null) ModuleCatalog.CheckId(query.ActorId, "actorId");
+        long pStart = query?.PeriodStart ?? 0;
+        long pEnd = query?.PeriodEnd ?? lastTick;
+        var report = Reconcile(pStart, pEnd);
+        if (!report.Reconciled) throw new InvalidDataException("Demographic equation reconciliation failed.");
+
+        var actorList = states.Values
+            .Where(s => query?.ActorId == null || s.ActorId == query.ActorId)
+            .OrderBy(s => s.ActorId, StringComparer.Ordinal)
+            .Select(s => s.View())
+            .ToArray();
+
+        var careList = states.Values
+            .Where(s => s.Status == "active" && s.NeedsCare && s.GuardianId != null &&
+                        (query?.ActorId == null || s.ActorId == query.ActorId || s.GuardianId == query.ActorId))
+            .OrderBy(s => s.ActorId, StringComparer.Ordinal)
+            .Select(s => new CareAssignment(s.ActorId, s.GuardianId!, s.HomeSite,
+                states.GetValueOrDefault(s.GuardianId!)?.HomeSite, s.CareSinceTick))
+            .ToArray();
+
+        return new(actorList, careList, report);
+    }
+
+    public LifecycleImage? Capture() => ordered.Count == 0 ? null : new(ordered.ToArray());
+
+    public static LifecycleBook Restore(LifecycleImage image, ActorIdentities ids)
+    {
+        var book = new LifecycleBook();
+        try
+        {
+            foreach (var e in image.Events)
+                if (!book.Record(e, ids, restore: true))
+                    throw new InvalidDataException("Duplicate lifecycle event in checkpoint.");
+            long maxTick = book.ordered.Count == 0 ? 0 : book.ordered[^1].Tick;
+            if (!book.Reconcile(0, maxTick).Reconciled)
+                throw new InvalidDataException("Corrupted demographic population ledger in checkpoint.");
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or KeyNotFoundException)
+        {
+            throw new InvalidDataException("Inconsistent lifecycle history in checkpoint.", ex);
+        }
+        return book;
+    }
+}

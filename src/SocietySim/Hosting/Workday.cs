@@ -281,23 +281,24 @@ internal sealed partial class Workday
         return true;
     }
 
-    public WorkdayProgress Advance(WorkdayAdvance request, AccountLedger ledger, PersonalMemory? memory, ActorIdentities? identities)
+    public WorkdayProgress Advance(WorkdayAdvance request, AccountLedger ledger, PersonalMemory? memory, ActorIdentities? identities,
+        Func<string, bool>? canSchedule = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (request.TargetTick < tick || request.TargetTick > 1_000_000_000_000 || request.MaxSteps is < 1 or > 256)
             throw new ArgumentException("Use a forward absolute tick up to 10^12 and 1–256 due-time batches.");
-        Settle(ledger, memory, identities);
+        Settle(ledger, memory, identities, canSchedule);
         for (int i = 0; i < request.MaxSteps && tick < request.TargetTick; i++)
         {
             long next = Math.Min(workers.Values.Min(w => w.Due) ?? request.TargetTick,
                 meals.Count == 0 ? request.TargetTick : meals.Values.Min(m => m.NextTick));
             tick = Math.Min(next, request.TargetTick);
-            Settle(ledger, memory, identities);
+            Settle(ledger, memory, identities, canSchedule);
         }
         return new(tick, tick == request.TargetTick);
     }
 
-    private void Settle(AccountLedger ledger, PersonalMemory? memory, ActorIdentities? identities)
+    private void Settle(AccountLedger ledger, PersonalMemory? memory, ActorIdentities? identities, Func<string, bool>? canSchedule)
     {
         foreach (var person in setup.Residents)
         {
@@ -319,10 +320,10 @@ internal sealed partial class Workday
         {
             // A meal or input purchase can fund an outstanding wage. Resolve this tick before returning it.
             SettleDeliveries(ledger);
-            while (AssignNetworkWork(ledger)) SettleDeliveries(ledger);
+            while (AssignNetworkWork(ledger, canSchedule)) SettleDeliveries(ledger);
             return;
         }
-        AssignLegacyWork(ledger);
+        AssignLegacyWork(ledger, canSchedule);
     }
 
     private void SettleDeliveries(AccountLedger ledger)
@@ -346,14 +347,14 @@ internal sealed partial class Workday
         } while (settled);
     }
 
-    private void AssignLegacyWork(AccountLedger ledger)
+    private void AssignLegacyWork(AccountLedger ledger, Func<string, bool>? canSchedule)
     {
         var assigned = workers.Values.Where(w => w.Phase is "producing" or "hauling" or "paused" or "awaitingPay")
             .Select(w => w.Route!).ToHashSet(StringComparer.Ordinal);
         foreach (var person in setup.Residents)
         {
             var w = workers[person.Actor];
-            if (w.Phase != "idle") continue;
+            if (w.Phase != "idle" || canSchedule?.Invoke(person.Actor) == false) continue;
             foreach (var r in setup.Routes)
             {
                 int missing = r.TargetStock - stock[(r.Destination, r.Good)];

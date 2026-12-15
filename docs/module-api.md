@@ -8,10 +8,10 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 
 | Module | Guide | Core operations |
 | --- | --- | --- |
-| social | [Reports, automatic conversation, rivalry and deception](social.md) | recordSocial, socialStatus, socialVeracity |
-| commerce | [Ownership and settlement](commerce.md) | trade, tradeStatus, [previewSettlement](commerce.md#settling-overdue-debts), [planWorkshop](workshops.md), [planBusiness](business.md) |
+| social | [Reports, automatic conversation, rivalry, deception and contests](social.md) | recordSocial, socialStatus, socialVeracity, recordContest, contestStatus |
+| commerce | [Ownership, firms, leases and settlement](commerce.md) | trade, tradeStatus, [previewSettlement](commerce.md#settling-overdue-debts), [planWorkshop](workshops.md), [planBusiness](business.md) |
 | commerce | [Automatic sourcing and freight hiring](procurement.md) | trade with procure, freightBid, source, supplierFailed, carrierFailed, withdrawBid or stopProcurement |
-| deliberation | [Longer plans and measurements](deliberation.md) | setAmbition, suggestAction, measure, studyStatus |
+| deliberation | [Longer plans, measurements and decision packets](deliberation.md) | setAmbition, suggestAction, measure, studyStatus, [prepareDecision, resolveDecision](decision-packet.md) |
 | commerce | [Combinations of owned materials](processes.md) | planProcess, trade, tradeStatus |
 | institutions | [Voting rules, paid service and succession](institutions.md) | govern, institutionStatus |
 | cooperation | [Autonomous mutual aid](cooperation.md) | setCooperation, cooperationStatus |
@@ -32,7 +32,7 @@ The [RAG domain spec sheet](rag-domains.md) defines the catalog, manifest select
 
 The optional `workday` module adds host-defined production, movement of cargo, inventory and wages. See [public operations, JSON requests and the two settings](portable-workday.md).
 
-The optional `identity` module binds persistent host keys to individual actors. Use `bindActor` and `resolveActor` to manage classifications, roles, affiliations and permitted behaviors. [Actor identity contract](actor-identity.md)
+The optional `identity` module binds persistent host keys to individual actors and tracks host-attested lifecycle transitions, cross-address guardianship, care handoff, and reconciled demographic flows (`opening + births + arrivals - deaths - departures == closing`). Use `bindActor`, `resolveActor`, `recordLifecycle` and `lifecycleStatus`. [Actor identity contract](actor-identity.md)
 
 The `behavior` module offers [one host-directed turn](runtime-behavior.md) or [scheduled autonomy](autonomy.md). The latter is explicit per world and adds six operations. Check `autonomyVersion` on the module descriptor before use.
 

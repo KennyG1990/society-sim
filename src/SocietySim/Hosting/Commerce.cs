@@ -15,6 +15,9 @@ public sealed record Trade(string EventId, string Kind, string ActorId, long Tic
     public BusinessPolicy? Business { get; init; }
     public EmploymentTerm? Term { get; init; }
     public Conversion? Conversion { get; init; }
+    public LeaseTerms? Lease { get; init; }
+    public string? FirmId { get; init; }
+    public HeirAllocation[]? Allocations { get; init; }
 }
 public sealed record Lot(string Id, string Owner, string Holder, string Site, string Good, int Units, int Condition = 100);
 public sealed record Offer(string Id, string Seller, string LotId, long Price, int Units);
@@ -32,6 +35,8 @@ public sealed record TradeView(long Tick, Lot[] Lots, Offer[] Offers, Cargo[] Or
     public Procurement[]? Procurement { get; init; }
     public WorkshopStatus[]? Workshops { get; init; }
     public Trade[]? Applications { get; init; }
+    public FirmView[]? Firms { get; init; }
+    public LeaseView[]? Leases { get; init; }
 }
 internal sealed record Exchange(Trade Input, string? Selected = null, Dispatch? Dispatch = null);
 internal sealed record CommerceImage(Exchange[] Events);
@@ -60,18 +65,21 @@ internal sealed partial class Commerce(string world)
     internal bool Funded => deliveries.Count != 0 || loans.Values.Any(l => l.Balance > 0 && !l.Defaulted);
     internal bool UsesAccounts { get; private set; }
     internal string Location(Trade t) => t.Kind=="deliver" ? deliveries[t.Reference!].Destination : t.Site??"";
-    internal bool Repeated(Trade t) => log.TryGetValue(t.EventId,out var prior) && prior.Input==t;
+    internal bool Repeated(Trade t) => log.TryGetValue(t.EventId,out var prior) && SameTrade(prior.Input,t);
     internal bool HasEvent(string id) => log.ContainsKey(id);
     internal bool HasScheduleHistory(string actor) =>
         lastWork.GetValueOrDefault(actor, -1) >= 0 || Hired(actor) ||
         deliveries.Values.Any(d => d.Carrier == actor) ||
         log.Values.Any(e => e.Input.Kind is "buy" or "handover" && e.Input.Other == actor);
     internal HashSet<string> Commitments() => lots.Values.SelectMany(l=>new[]{l.Owner,l.Holder})
+        .Concat(firmRecords.Values.Where(f=>!f.Defaulted).Select(f=>f.Owner))
+        .Concat(leaseRecords.Values.Where(l=>l.Active).SelectMany(l=>new[]{l.Landlord,l.Tenant}))
         .Concat(ProcurementOwners()).Concat(WorkshopOwners()).Concat(shortages.Values.SelectMany(s=>s))
         .Concat(offers.Values.Select(o=>o.Seller))
         .Concat(deliveries.Values.SelectMany(o=>new[]{o.Buyer,o.Seller,o.Carrier}))
         .Concat(loans.Values.Where(l=>l.Balance>0).SelectMany(l=>new[]{l.Creditor,l.Debtor})).ToHashSet(StringComparer.Ordinal);
-    internal bool Committed(string account) => deliveries.Values.Any(o=>o.Buyer==account || o.Carrier==account || o.Seller==account)
+    internal bool Committed(string account) => HasActiveFirmOrLease(account)
+        || deliveries.Values.Any(o=>o.Buyer==account || o.Carrier==account || o.Seller==account)
         || loans.Values.Any(l=>l.Balance>0 && (l.Creditor==account || l.Debtor==account))
         || offers.Values.Any(o=>o.Seller==account) || lots.Values.Any(l=>l.Owner==account || l.Holder==account)
         || shortages.Values.Any(s=>s.Contains(account)) || ProcurementOwners().Contains(account) || WorkshopOwners().Contains(account);
@@ -128,7 +136,7 @@ internal sealed partial class Commerce(string world)
         ArgumentNullException.ThrowIfNull(t);
         ModuleCatalog.CheckId(t.ActorId,"actorId");
         ModuleCatalog.CheckId(t.EventId,"eventId");
-        if (log.TryGetValue(t.EventId, out var prior)) { Check(t == prior.Input); return false; }
+        if (log.TryGetValue(t.EventId, out var prior)) { Check(SameTrade(t, prior.Input)); return false; }
         foreach (var field in new[] { t.EventId, t.ActorId, t.Other, t.Reference, t.Site, t.Good, t.Tool })
             if (field != null) ModuleCatalog.CheckId(field, "trade");
         string id = t.EventId, a = t.ActorId, b = t.Other ?? "", source = t.Reference ?? "";
@@ -145,6 +153,9 @@ internal sealed partial class Commerce(string world)
         Check(t.Kind=="settleDebts" || t.Settlement==null);
         Check(t.Kind=="freightBid" || t.Destination==null && t.Transit==null);
         Check(t.Kind=="source" || dispatch==null);
+        Check(t.Lease==null || t.Kind=="grantLease");
+        Check(t.FirmId==null || t.Kind is "openFirm" or "addBranch");
+        Check(t.Allocations==null || t.Kind=="inherit");
         var inputTrade=t;
         var managed=managedOrders.GetValueOrDefault(source);
         // Check both directions during replay too. Legacy manual-only jobs keep their old timing.
@@ -218,17 +229,14 @@ internal sealed partial class Commerce(string world)
                 var back = Free(source, a);
                 Check(back.Site == t.Site && back.Good == t.Good && back.Condition == 100 && n <= back.Units);
                 Remove(back, n); break;
+            case "contestLot":
+                TransferContestLot(id, a, b, source, n);
+                break;
             case "inherit":
-                Check(b.Length>0 && a!=b && !ProcurementOwners().Contains(a) && !WorkshopOwners().Contains(a) &&
-                    !shortages.Values.Any(s=>s.Contains(a)) &&
-                    !policies.Values.Any(p=>p.ActorId==a) &&
-                    !deliveries.Values.Any(o=>o.Buyer==a || o.Carrier==a || o.Seller==a) &&
-                    !loans.Values.Any(l=>l.Balance>0 && (l.Creditor==a || l.Debtor==a)) &&
-                    !offers.Values.Any(o=>o.Seller==a) &&
-                    !lots.Values.Any(l=>(l.Owner==a)!=(l.Holder==a)));
-                foreach (var item in lots.Values.Where(l=>l.Owner==a).ToArray())
-                    lots[item.Id]=item with { Owner=b,Holder=b };
-                firms.Remove(a);
+                InheritLots(t, a, b);
+                break;
+            case "openFirm": case "addBranch": case "grantLease": case "payRent": case "payRepair": case "defaultLease": case "endLease":
+                ApplyFirmOrLease(t, Bank(), restore);
                 break;
             case "barter":
                 var ours = Free(source, a);
@@ -442,7 +450,9 @@ internal sealed partial class Commerce(string world)
             Workshops=shops.Count==0 ? null : shops.Values.Select(Status).ToArray(),
             Applications=applications.Count==0 ? null : applications.Values.Select(CurrentBid).ToArray(),
             FreightBids=bids.Count==0 ? null : bids.Values.ToArray(),
-            Procurement=plans.Count==0 ? null : plans.Values.Select(p=>p.View()).ToArray() };
+            Procurement=plans.Count==0 ? null : plans.Values.Select(p=>p.View()).ToArray(),
+            Firms=firmRecords.Count==0 ? null : firmRecords.Values.OrderBy(f=>f.FirmId,StringComparer.Ordinal).Select(f=>f.View()).ToArray(),
+            Leases=leaseRecords.Count==0 ? null : leaseRecords.Values.OrderBy(l=>l.LeaseId,StringComparer.Ordinal).Select(l=>l.View()).ToArray() };
     public CommerceImage Capture() => new(log.Values.ToArray());
     public static Commerce Restore(CommerceImage image, AccountLedger? bank, string world)
     {

@@ -1,0 +1,245 @@
+namespace SocietySim.Hosting;
+
+public sealed partial class EngineSession
+{
+    private bool IsAdmissibleEvidence(IncidentReport report, string evId)
+    {
+        if (social?.IsDeception(evId) == true || social?.IsHearsay(evId) == true) return false;
+        if (social == null && image.Social != null)
+        {
+            if (image.Social.Events.Any(e => e.EventId == evId && e.Kind is "tell" or "reading" or "lie") ||
+                image.Social.Events.Any(e => e.Kind == "withdraw" && e.Reference == evId))
+                return false;
+        }
+        if (report.WitnessEventId == evId) return true;
+        if (memory?.HasObservation(evId) == true || memory?.IsCanonCard(evId) == true) return true;
+        if (image.Memory?.Events.Any(o => o.EventId == evId) == true ||
+            image.Memory?.Compacted?.FoldedHashes.ContainsKey(evId) == true ||
+            image.Memory?.Cards?.Any(c => c.RecordId == evId && c.Basis == "canon") == true) return true;
+        return social?.IsFirsthandObservation(evId) == true ||
+               (social == null && image.Social?.Events.Any(e => e.EventId == evId && e.Kind == "see") == true);
+    }
+
+    private static void ValidateFundedDispatches(Image snapshot)
+    {
+        var funded = snapshot.Institution?.FundedDispatches;
+        if (funded == null || funded.Length == 0) return;
+        var civicLog = snapshot.Civic ?? throw new InvalidDataException("Missing civic dispatch journal for funded dispatches.");
+        var requested = civicLog.Where(c => c.Request != null)
+            .Select(c => (c.Request!.Service, c.Request.ReportId))
+            .ToHashSet();
+        var served = (snapshot.Institution?.Entries ?? [])
+            .Select(e => e.Act)
+            .Where(a => a.Kind == "serve" && CivicServices.IsService(a.Service) && a.Account != null)
+            .Select(a => (a.Service!, a.Account!))
+            .ToHashSet();
+        foreach (var fd in funded)
+        {
+            if (!requested.Contains((fd.Service, fd.ReportId)))
+                throw new InvalidDataException("Funded dispatch missing civic request.");
+            if (fd.Settled && !served.Contains((fd.Service, fd.ReportId)))
+                throw new InvalidDataException("Settled funded dispatch missing civic serve payment.");
+        }
+    }
+
+    private static void ValidateAdjudications(Image snapshot)
+    {
+        if (snapshot.Civic == null || snapshot.Social == null) return;
+        var badSocialIds = snapshot.Social.Events
+            .Where(e => e.Kind != "see")
+            .Select(e => e.EventId)
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var e in snapshot.Social.Events)
+            if (e.Kind == "withdraw" && e.Reference != null)
+                badSocialIds.Add(e.Reference);
+        foreach (var row in snapshot.Civic)
+        {
+            if (row.Adjudication != null && row.Adjudication.AdmissibleEvidenceIds.Any(badSocialIds.Contains))
+                throw new InvalidDataException("Adjudication checkpoint cites hearsay, deception, or withdrawn proof.");
+            if (row.Appeal != null && row.Appeal.NewEvidenceIds.Any(badSocialIds.Contains))
+                throw new InvalidDataException("Appeal checkpoint cites hearsay, deception, or withdrawn proof.");
+        }
+    }
+
+    private static void ValidateContests(Image snapshot)
+    {
+        var lots = (snapshot.Commerce?.Events ?? [])
+            .Select(e => e.Input)
+            .Where(t => t.Kind == "contestLot")
+            .ToDictionary(t => t.EventId, StringComparer.Ordinal);
+        foreach (var outcome in snapshot.Contests?.Outcomes ?? [])
+        {
+            if (outcome.Stakes == null) continue;
+            for (int i = 0; i < outcome.Stakes.Length; i++)
+            {
+                var s = outcome.Stakes[i];
+                if (s.LotId == null) continue;
+                string key = FormattableString.Invariant($"{outcome.ContestId}/lot/{i}");
+                if (!lots.Remove(key, out var t) || t.ActorId != s.From || t.Other != s.To ||
+                    t.Reference != s.LotId || t.Units != s.Units || t.Tick != outcome.Tick)
+                    throw new InvalidDataException("Inconsistent contest lot transfer.");
+            }
+        }
+        if (lots.Count != 0)
+            throw new InvalidDataException("Orphan contest lot transfer in commerce journal.");
+    }
+
+    private bool HasBlockingCommitments(string actor) =>
+        commerce?.Committed(actor) == true || parkedOwners?.Contains(actor) == true || social?.Outstanding(actor) == true ||
+        cooperation?.People.ContainsKey(actor) == true || image.Cooperation?.People.Any(p => p.Policy.ActorId == actor) == true ||
+        ScheduledActors(workday?.Capture().Setup ?? image.Workday?.Setup).Contains(actor) ||
+        image.Behavior?.Actors.Any(a => a.ActorId == actor && a.Last?.State == "pending") == true ||
+        image.Behavior?.Autonomy?.Minds.Any(m => m.Profile.ActorId == actor) == true;
+
+    public bool RecordLifecycle(LifecycleEvent input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        var book = Enabled(lifecycle, "identity");
+        if (!book.HasEvent(input.EventId))
+        {
+            if (terminalActors.Contains(input.ActorId) ||
+                (social != null ? !social.Present(input.ActorId) : parkedExits?.Contains(input.ActorId) == true))
+                throw new ArgumentException("Actor has permanently retired, exited, or died.");
+            if (input.GuardianId != null && Departed(input.GuardianId))
+                throw new ArgumentException("Guardian has departed, exited, or died.");
+            if (input.Kind is "death" or "migrate")
+                CheckPositionProvider(input.ActorId, null);
+            if (behavior != null)
+            {
+                if (input.Kind == "death")
+                    behavior.CheckLifecycleBlock(input.ActorId, allowEnrolled: true, input.Tick);
+                else if (input.Kind == "migrate")
+                    behavior.CheckLifecycleBlock(input.ActorId, allowEnrolled: false, input.Tick);
+            }
+        }
+        bool applied = book.Record(input, identities!, HasBlockingCommitments);
+        if (applied && input.Kind == "death")
+        {
+            terminalActors.Add(input.ActorId);
+            cooperation?.People.Remove(input.ActorId);
+            behavior?.Retire(input.ActorId, input.Tick);
+        }
+        return applied;
+    }
+
+    public LifecycleView LifecycleStatus(LifecycleQuery? query = null) =>
+        Enabled(lifecycle, "identity").View(query);
+
+    public bool RecordContest(ContestOutcome outcome)
+    {
+        ArgumentNullException.ThrowIfNull(outcome);
+        var book = Enabled(contests, "social");
+        return book.Record(outcome, identities!, a => Departed(a), verified =>
+        {
+            if (social != null && verified.Tick < social.Tick)
+                throw new ArgumentException("Contest tick precedes social clock.");
+            string obsId = "contest/" + verified.ContestId;
+            string? summary = null;
+            if (verified.Witnesses is { Length: > 0 } && memory != null)
+            {
+                summary = $"{verified.Kind} at {verified.Site} winners: {string.Join(", ", verified.Winners)}";
+                if (obsId.Length > 256 || summary.Length > 4096)
+                    throw new ArgumentException("Contest witness observation ID or summary exceeds length limit.");
+                if (memory.HasObservation(obsId))
+                    throw new InvalidOperationException("Contest witness observation ID already exists.");
+                if (!verified.Witnesses.All(memory.Registered))
+                    throw new ArgumentException("Register every contest witness before reporting.");
+            }
+
+            var pendingDebits = new Dictionary<string, long>(StringComparer.Ordinal);
+            var pendingCredits = new Dictionary<string, long>(StringComparer.Ordinal);
+            var seenLots = new HashSet<string>(StringComparer.Ordinal);
+            var stakes = verified.Stakes ?? [];
+            bool usesCommerce = false;
+            for (int i = 0; i < stakes.Length; i++)
+            {
+                var s = stakes[i] ?? throw new ArgumentException("Null contest stake.");
+                ModuleCatalog.CheckId(s.From, "from");
+                ModuleCatalog.CheckId(s.To, "to");
+                if (s.From == s.To || Departed(s.From) || Departed(s.To))
+                    throw new ArgumentException("Contest stakes require distinct active participants or sponsors.");
+                bool hasCash = s.Amount > 0;
+                bool hasLot = s.LotId != null;
+                if (hasCash == hasLot || s.Amount < 0 || s.Units < 0)
+                    throw new ArgumentException("Each contest stake must transfer either cash (Amount>0) or lot units (LotId+Units>0).");
+                if (hasCash)
+                {
+                    var bank = Enabled(economy, "economy");
+                    if (bank.Protected(s.From) || bank.Protected(s.To) ||
+                        bank.Balance(s.From).Currency != bank.Balance(s.To).Currency)
+                        throw new ArgumentException("Contest cash stake requires compatible non-protected accounts.");
+                    string legId = FormattableString.Invariant($"{verified.ContestId}/{i}");
+                    if (legId.Length > 256 || bank.HasSettlementKey("contest", legId))
+                        throw new InvalidOperationException("Contest cash leg ID collides or exceeds 256 characters.");
+                    long nextDebit = checked(pendingDebits.GetValueOrDefault(s.From) + s.Amount);
+                    if (bank.Balance(s.From).Amount < nextDebit)
+                        throw new InvalidOperationException("Insufficient funds for contest cash stakes.");
+                    long nextCredit = checked(pendingCredits.GetValueOrDefault(s.To) + s.Amount);
+                    if (long.MaxValue - bank.Balance(s.To).Amount < nextCredit)
+                        throw new OverflowException("Contest cash stake overflows recipient balance.");
+                    pendingDebits[s.From] = nextDebit;
+                    pendingCredits[s.To] = nextCredit;
+                }
+                else
+                {
+                    usesCommerce = true;
+                    ModuleCatalog.CheckId(s.LotId, "lotId");
+                    var market = Enabled(commerce, "commerce");
+                    if (economy != null && (economy.Protected(s.From) || economy.Protected(s.To)))
+                        throw new ArgumentException("Contest lot stake requires non-protected accounts.");
+                    if (verified.Tick < market.Tick)
+                        throw new ArgumentException("Contest tick precedes commerce clock.");
+                    string lotLegId = FormattableString.Invariant($"{verified.ContestId}/lot/{i}");
+                    if (lotLegId.Length > 256 || !seenLots.Add(s.LotId!) || market.HasEvent(lotLegId) ||
+                        market.HasLot(lotLegId) || !market.CanTransferContestLot(s.LotId!, s.From, s.Units))
+                        throw new ArgumentException("Contest lot stake is unavailable, duplicate, overlong, or encumbered.");
+                }
+            }
+            if (usesCommerce && commerce == null)
+                throw new InvalidOperationException("Enable commerce for lot stakes.");
+
+            // All preflights passed: execute ledger/lot/witness writes cleanly.
+            for (int i = 0; i < stakes.Length; i++)
+            {
+                var s = stakes[i];
+                if (s.Amount > 0)
+                    economy!.Settle("contest", FormattableString.Invariant($"{verified.ContestId}/{i}"),
+                        s.From, s.To, s.Amount);
+                else
+                    commerce!.Execute(new(FormattableString.Invariant($"{verified.ContestId}/lot/{i}"), "contestLot",
+                        s.From, verified.Tick, Reference: s.LotId, Other: s.To, Units: s.Units), economy, social);
+            }
+
+            if (verified.Witnesses is { Length: > 0 } wit && memory != null)
+                memory.Observe(new(obsId, verified.Tick, summary!, wit, verified.Site, verified.Kind, verified.ContestId));
+        });
+    }
+
+    public ContestView ContestStatus(ContestQuery? query = null) =>
+        Enabled(contests, "social").View(query);
+
+    public DecisionPacket PrepareDecision(DecisionRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (Departed(request.ActorId)) throw new ArgumentException("Actor has departed, migrated, or died.");
+        _ = Enabled(deliberation, "deliberation");
+        var decisions = Decisions;
+        if (memory != null)
+            return decisionPackets.Prepare(world, request, decisions, identities!, deliberation, memory, social);
+        var packet = decisionPackets.Prepare(world, request, decisions, identities!, deliberation, null, social);
+        if (request.MaxEvidence > 0 && social != null)
+        {
+            var q = new ContextQuery(request.ActorId, "decision", request.Tick);
+            var ev = social.Visible(q).OrderByDescending(e => e.Tick).ThenBy(e => e.Id, StringComparer.Ordinal)
+                .Take(request.MaxEvidence).ToArray();
+            return packet with { VisibleEvidence = ev };
+        }
+        return packet;
+    }
+
+    public DecisionReceipt ResolveDecision(DecisionProposal proposal)
+    {
+        _ = Enabled(deliberation, "deliberation");
+        return decisionPackets.Resolve(proposal, Decisions, a => Departed(a));
+    }
+}

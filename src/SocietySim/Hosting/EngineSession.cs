@@ -32,11 +32,16 @@ public sealed partial class EngineSession : IDisposable
         CooperationImage? Cooperation = null)
     {
         public EpochMetadata? Epoch { get; init; }
+        public LifecycleImage? Lifecycle { get; init; }
+        public ContestImage? Contests { get; init; }
     }
     private Cooperation? cooperation;
     private Institution? institution;
     private Deliberation? deliberation;
     private Commerce? commerce;
+    private LifecycleBook? lifecycle;
+    private ContestBook? contests;
+    private readonly DecisionPacketBook decisionPackets = new();
     private HashSet<string>? parkedOwners;
     private Social? social;
     private readonly string world;
@@ -85,6 +90,9 @@ public sealed partial class EngineSession : IDisposable
                 ValidateProduction(image);
                 ValidateSettlementHistory(image);
                 ValidateWorkdayBridges(image);
+                ValidateFundedDispatches(image);
+                ValidateAdjudications(image);
+                ValidateContests(image);
                 if (image.Workday != null)
                 {
                     var roster = ScheduledActors(image.Workday.Setup).ToHashSet(StringComparer.Ordinal);
@@ -168,6 +176,10 @@ public sealed partial class EngineSession : IDisposable
             (image.Institution == null ? new Institution() : Institution.Restore(image.Institution,nextSocial!,nextEconomy!,nextIds!)) : null;
         var nextCooperation = selected.Contains("cooperation") ? cooperation ??
             Cooperation.Restore(image.Cooperation,nextBehavior!,nextEconomy!,nextSocial!,nextInstitution!) : null;
+        var nextLifecycle = selected.Contains("identity") ? lifecycle ??
+            (image.Lifecycle == null ? new LifecycleBook() : LifecycleBook.Restore(image.Lifecycle, nextIds!)) : null;
+        var nextContests = selected.Contains("social") ? contests ??
+            (image.Contests == null ? new ContestBook() : ContestBook.Restore(image.Contests, nextIds!)) : null;
         image = new(world, nextMemory == null ? memory?.Capture() ?? image.Memory : null,
             nextEconomy == null ? economy?.Capture() ?? image.Economy : null,
             nextCivic == null ? civic?.Capture() ?? image.Civic : null,
@@ -178,17 +190,36 @@ public sealed partial class EngineSession : IDisposable
             nextCommerce == null ? commerce?.Capture() ?? image.Commerce : null,
             nextDeliberation == null ? deliberation?.Capture() ?? image.Deliberation : null,
             nextInstitution == null ? institution?.Capture() ?? image.Institution : null,
-            nextCooperation == null ? cooperation?.Capture() ?? image.Cooperation : null);
+            nextCooperation == null ? cooperation?.Capture() ?? image.Cooperation : null)
+        {
+            Lifecycle = nextLifecycle == null ? lifecycle?.Capture() ?? image.Lifecycle : null,
+            Contests = nextContests == null ? contests?.Capture() ?? image.Contests : null
+        };
         cooperation = nextCooperation;
         institution = nextInstitution;
         deliberation = nextDeliberation;
         commerce = nextCommerce;
+        lifecycle = nextLifecycle;
+        contests = nextContests;
         parkedOwners = parkedBook?.Commitments();
         parkedShifts = parkedBook?.BatchTicks;
         parkedExits = image.Social?.Events.Where(e=>e.Kind=="exit").Select(e=>e.ActorId).ToHashSet(StringComparer.Ordinal);
+        if (nextLifecycle == null && image.Lifecycle != null)
+        {
+            var tmpLife = LifecycleBook.Restore(image.Lifecycle, nextIds ?? identities ?? ActorIdentities.Restore(image.Identities!));
+            var seenIds = image.Lifecycle.Events.Select(e => e.ActorId).Distinct(StringComparer.Ordinal).ToArray();
+            parkedLifecycleInactive = seenIds.Where(tmpLife.IsInactive).ToHashSet(StringComparer.Ordinal);
+            parkedLifecycleNonWorkers = seenIds.Where(a => !tmpLife.CanWork(a)).ToHashSet(StringComparer.Ordinal);
+        }
+        else
+        {
+            parkedLifecycleInactive = null;
+            parkedLifecycleNonWorkers = null;
+        }
         hostedContext?.Dispose();
         hostedContext = null;
         replies.Clear();
+        decisionPackets.Clear();
         ResetSnapshots();
         active = selected;
         retrievalDomains = domains?.ToHashSet(StringComparer.Ordinal);
@@ -219,12 +250,19 @@ public sealed partial class EngineSession : IDisposable
         commerce?.Capture() ?? image.Commerce,
         deliberation?.Capture() ?? image.Deliberation,
         institution?.Capture() ?? image.Institution,
-        cooperation?.Capture() ?? image.Cooperation);
+        cooperation?.Capture() ?? image.Cooperation)
+    {
+        Lifecycle = lifecycle?.Capture() ?? image.Lifecycle,
+        Contests = contests?.Capture() ?? image.Contests
+    };
 
     private Image CaptureCompacted()
     {
         var protectedObs = civic?.ReferencedWitnessEventIds()
-            ?? image.Civic?.Where(c => c.Report?.WitnessEventId != null).Select(c => c.Report!.WitnessEventId!).ToHashSet(StringComparer.Ordinal);
+            ?? image.Civic?.Where(c => c.Report?.WitnessEventId != null).Select(c => c.Report!.WitnessEventId!)
+                .Concat(image.Civic?.Where(c => c.Adjudication != null).SelectMany(c => c.Adjudication!.AdmissibleEvidenceIds) ?? [])
+                .Concat(image.Civic?.Where(c => c.Appeal != null).SelectMany(c => c.Appeal!.NewEvidenceIds) ?? [])
+                .ToHashSet(StringComparer.Ordinal);
         var memImg = memory != null ? memory.CaptureCompacted(compactionPolicy, protectedObs) : image.Memory;
         var ledImg = economy != null ? economy.CaptureCompacted(compactionPolicy) : image.Economy;
         var workImg = workday != null ? workday.CaptureCompacted(compactionPolicy) : image.Workday;
@@ -240,6 +278,8 @@ public sealed partial class EngineSession : IDisposable
             institution?.Capture() ?? image.Institution,
             cooperation?.Capture() ?? image.Cooperation)
         {
+            Lifecycle = lifecycle?.Capture() ?? image.Lifecycle,
+            Contests = contests?.Capture() ?? image.Contests,
             Epoch = new(1, nextSeq, foldedObs, foldedXfer, foldedUses)
         };
     }
@@ -262,6 +302,13 @@ public sealed partial class EngineSession : IDisposable
         if (social!.Managed(input.Group)) throw new ArgumentException("Automatic mandates are settled by the scheduler.");
         CheckParkedClock(input.Tick);
         if (input.Kind=="settleEstate") return SettleEstate(input,council);
+        if (!council.Repeated(input))
+        {
+            if (Departed(input.ActorId) || (input.Other != null && Departed(input.Other)) ||
+                input.Allocations?.Any(h => Departed(h.HeirId) || (h.CareForDependent != null && Departed(h.CareForDependent))) == true ||
+                (input.Kind == "serve" && input.Other != null && !CanWorkLifecycle(input.Other)))
+                throw new ArgumentException("Actor is deceased, migrated, or lacks work eligibility.");
+        }
         if (input.Kind is "serve" or "instruct" && !council.Repeated(input))
         {
             CheckPositionProvider(input.Other,input.Reference);
@@ -302,8 +349,14 @@ public sealed partial class EngineSession : IDisposable
         return Enabled(deliberation,"deliberation").Set(goal, Decisions);
     }
     private bool Departed(string actor) => terminalActors.Contains(actor) ||
+        lifecycle?.IsInactive(actor) == true ||
+        parkedLifecycleInactive?.Contains(actor) == true ||
         (social != null ? !social.Present(actor) : parkedExits?.Contains(actor)==true);
+    private bool CanWorkLifecycle(string actor) =>
+        lifecycle != null ? lifecycle.CanWork(actor) : parkedLifecycleNonWorkers?.Contains(actor) != true;
     private HashSet<string>? parkedExits;
+    private HashSet<string>? parkedLifecycleInactive;
+    private HashSet<string>? parkedLifecycleNonWorkers;
     private void CheckParkedClock(long tick)
     {
         if (image.Behavior is {} paused && tick>paused.Tick)
@@ -329,7 +382,7 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book=Enabled(commerce,"commerce");
-        if (request.Kind is "inherit" or "exportWorkday") throw new ArgumentException("Use a consented estate settlement or workday bridge.");
+        if (request.Kind is "inherit" or "exportWorkday" or "contestLot") throw new ArgumentException("Use a consented estate settlement, contest, or workday bridge.");
         if (book.Repeated(request)) return false;
         if (request.Kind=="settleDebts") CheckSettlementClock(request.ActorId,request.Tick);
         if (request.Kind=="shortage" && identities!=null && identities.Resolve(new(ActorId:request.ActorId))==null)
@@ -362,6 +415,10 @@ public sealed partial class EngineSession : IDisposable
                 request.Kind is "buy" or "handover" && request.Other != null && scheduled.Contains(request.Other))
                 throw new ArgumentException("Workday owns this actor's schedule.");
         }
+        if (worker != null && !CanWorkLifecycle(worker) ||
+            request.Kind == "handover" && !CanWorkLifecycle(request.Other!) ||
+            request.Kind is "applyWork" or "freightBid" && !CanWorkLifecycle(request.ActorId))
+            throw new ArgumentException("Actor lacks work eligibility in current lifecycle stage.");
         if (worker != null)
         {
             if (social?.Attending(worker, request.Tick) == true ||
@@ -392,8 +449,9 @@ public sealed partial class EngineSession : IDisposable
         if (e.Subject!=null && (network.Procedure(e.Subject)!=null || e.Mandate!=null) &&
             (e.Kind is "found" or "support" or "leave" or "join") && e.Tick<SocialNow)
             throw new ArgumentException("Use the current tick for membership and voting.");
-        if (terminalActors.Contains(e.ActorId) || (e.Kind != "expose" && e.Other != null && terminalActors.Contains(e.Other)))
-            throw new ArgumentException("Actor has retired.");
+        if (terminalActors.Contains(e.ActorId) || lifecycle?.IsInactive(e.ActorId) == true ||
+            (e.Kind != "expose" && e.Other != null && (terminalActors.Contains(e.Other) || lifecycle?.IsInactive(e.Other) == true)))
+            throw new ArgumentException("Actor has retired, migrated, or died.");
         CheckParkedClock(e.Tick);
         if (e.Kind=="exit" && network.Outstanding(e.ActorId)) throw new ArgumentException("Resolve outstanding promises first.");
         if (e.Other != null && e.Kind != "expose") CheckPositionProvider(e.ActorId,e.Other);
@@ -610,7 +668,7 @@ public sealed partial class EngineSession : IDisposable
         // A newly installed workday starts at tick zero. Never backdate it over a lesson, timeline, or commerce history.
         if (workday == null && ScheduledActors(setup).Any(HasAutonomousOrMarketHistory))
             throw new ArgumentException("An actor already has an autonomous timeline.");
-        if (ScheduledActors(setup).Any(Departed)) throw new ArgumentException("Departed participant.");
+        if (ScheduledActors(setup).Any(a => Departed(a) || !CanWorkLifecycle(a))) throw new ArgumentException("Departed or ineligible participant.");
         if (WorkAccounts(setup).Any(ledger.Protected)) throw new ArgumentException("Reserved treasury account.");
         if (identities != null) candidate.CheckRoster(identities);
         if (workday == null) { workday = candidate; return true; }
@@ -620,7 +678,8 @@ public sealed partial class EngineSession : IDisposable
 
     private Workday Work => Enabled(workday, "workday (enable and set up first)");
     public WorkdayView ReadWorkday() => Work.View();
-    public WorkdayProgress AdvanceWorkday(WorkdayAdvance request) => Work.Advance(request, economy!, memory, identities);
+    public WorkdayProgress AdvanceWorkday(WorkdayAdvance request) =>
+        Work.Advance(request, economy!, memory, identities, actor => !Departed(actor) && CanWorkLifecycle(actor));
     public bool SetWorkRoad(WorkRoad change) => Work.SetRoad(change);
     public bool ControlHaul(HaulControl change) => Work.Control(change);
     public bool ConsumeStock(StockUse use) => Work.Consume(use);
@@ -728,8 +787,30 @@ public sealed partial class EngineSession : IDisposable
     }
     public bool DefineRule(LocalRule rule) => Enabled(active.Contains("law") ? civic : null, "law").Define(rule);
     public ReportReview ReviewReport(string reportId) => Enabled(active.Contains("law") ? civic : null, "law").Review(reportId);
+    public bool Adjudicate(AdjudicationRequest request)
+    {
+        var desk = Enabled(active.Contains("law") ? civic : null, "law");
+        return desk.Adjudicate(request, (report, evId) => IsAdmissibleEvidence(report, evId));
+    }
+    public bool Appeal(AppealRequest request)
+    {
+        var desk = Enabled(active.Contains("law") ? civic : null, "law");
+        return desk.Appeal(request, (report, evId) => IsAdmissibleEvidence(report, evId));
+    }
+    public CaseView[] CaseStatus(CaseQuery? query = null) =>
+        Enabled(active.Contains("law") ? civic : null, "law").CaseStatus(query);
     public bool RegisterUnit(ServiceUnit unit) => Desk(unit?.Service).Register(unit!);
-    public DispatchStatus RequestResponse(ResponseRequest request) => Desk(request?.Service).Request(request!);
+    public DispatchStatus RequestResponse(ResponseRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var desk = Desk(request.Service);
+        if (!desk.HasRequest(request))
+        {
+            var review = desk.Review(request.ReportId);
+            institution?.ReserveFundedDispatch(review.Report.Site, request.Service, request.ReportId, economy!);
+        }
+        return desk.Request(request);
+    }
     public DispatchStatus DispatchStatus(ResponseRequest request) => Desk(request?.Service).Status(request!);
     public bool Arrive(Arrival receipt) => Desk(receipt?.Service).Arrive(receipt!);
     public bool Resolve(Resolution receipt) => Desk(receipt?.Service).Resolve(receipt!);
