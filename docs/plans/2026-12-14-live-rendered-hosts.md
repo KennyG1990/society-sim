@@ -19,3 +19,5 @@ Keep `society-sim` 100% game-independent: all Vintage Story API bindings, block/
 ## Acceptance and recovery
 
 Disprove by triggering a live entity despawn/respawn with handle recycling, loading an older Vintage Story save slot (verifying abandoned future memories vanish), and submitting an out-of-pair `.sim` file (must fail safely). Require measured rendered frame-time histograms and real latency logs. Roll back mod integration via its pinned prior `.sim` pair without altering `society-sim` core.
+
+See [the multi-host onboarding audit](../onboarding-audit.md), [the zero-fork Host #2 reef adapter](../../examples/second_genre/reef_host.py), and [the Host #2 verification check](../../tests/check_second_genre_host.py).

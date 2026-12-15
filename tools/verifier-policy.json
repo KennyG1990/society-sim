@@ -65,6 +65,7 @@
     "py:check_rag_domains",
     "py:check_rivalry",
     "py:check_routes",
+    "py:check_second_genre_host",
     "py:check_services",
     "py:check_settlement",
     "py:check_social",
