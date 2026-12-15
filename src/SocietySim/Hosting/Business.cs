@@ -17,7 +17,8 @@ public sealed partial class EngineSession
         var book=Enabled(commerce,"commerce");
         var bank=Enabled(economy,"economy");
         CheckParkedClock(request.Tick);
-        if (behavior!=null && request.Tick!=behavior.Now || social?.Tick>request.Tick || institution?.Tick>request.Tick)
+        if (behavior!=null && request.Tick!=behavior.Now || social?.Tick>request.Tick ||
+            institution?.Tick>request.Tick || CoalitionsTick>request.Tick)
             throw new ArgumentException("Use the shared tick.");
         return book.Review(request,bank,forecast:(p,who)=>
         {

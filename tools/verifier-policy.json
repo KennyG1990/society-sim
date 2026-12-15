@@ -24,6 +24,7 @@
     "py:check_cancel_operation",
     "py:check_checkpoint_errors",
     "py:check_chronicle",
+    "py:check_coalitions_norms",
     "py:check_combined_multidecade",
     "py:check_commerce",
     "py:check_commitments",

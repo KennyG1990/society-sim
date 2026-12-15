@@ -30,6 +30,17 @@ internal sealed class PersonalMemory
     internal bool WitnessedAtOrBefore(string actor, string eventId, long asOfTick) =>
         events.TryGetValue(eventId, out var e) && e.Tick <= asOfTick &&
         Array.BinarySearch(e.Witnesses, actor, StringComparer.Ordinal) >= 0;
+    internal bool TryGetWitnessedAtOrBefore(string actor, string eventId, long asOfTick, out Observation? observation)
+    {
+        if (events.TryGetValue(eventId, out var e) && e.Tick <= asOfTick &&
+            Array.BinarySearch(e.Witnesses, actor, StringComparer.Ordinal) >= 0)
+        {
+            observation = e;
+            return true;
+        }
+        observation = null;
+        return false;
+    }
     internal bool HasLesson(string id) => knowledge.HasRecord(id);
     internal bool HasTurnCard(string id) => knowledge.HasTurnCard(id);
     internal bool IsCanonCard(string id) => knowledge.IsCanon(id);

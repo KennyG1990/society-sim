@@ -351,7 +351,8 @@ internal sealed class MarketsBook
         Func<string, bool> isDeparted,
         bool restore = false,
         Func<string, string, long, string?>? resolveTreasury = null,
-        int? institutionCount = null)
+        int? institutionCount = null,
+        Func<string, string, string?, string?, bool>? blockedTrade = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ModuleCatalog.CheckId(input.EventId, "eventId");
@@ -426,6 +427,9 @@ internal sealed class MarketsBook
                 throw new ArgumentException("Trade participant has departed, migrated, or died.");
             if (!social.Present(normalized.Buyer) || !social.Present(normalized.Seller))
                 throw new ArgumentException("Buyer or seller has exited social presence.");
+            if (blockedTrade?.Invoke(normalized.Buyer, normalized.Seller, normalized.Site, normalized.Good) == true ||
+                blockedTrade?.Invoke(normalized.Seller, normalized.Buyer, normalized.Site, normalized.Good) == true)
+                throw new InvalidOperationException("Active boycott or ostracism blocks market trade.");
             if (isKnownActor != null && (!isKnownActor(normalized.Buyer) || !isKnownActor(normalized.Seller)))
                 throw new ArgumentException("Buyer and seller must resolve to bound actors.");
             foreach (string w in normalizedWitnesses)

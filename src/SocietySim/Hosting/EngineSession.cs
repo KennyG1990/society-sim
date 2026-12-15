@@ -37,6 +37,7 @@ public sealed partial class EngineSession : IDisposable
         public HouseholdImage? Households { get; init; }
         public ChronicleImage? Chronicle { get; init; }
         public MarketsImage? Markets { get; init; }
+        public CoalitionsImage? Coalitions { get; init; }
     }
     private Cooperation? cooperation;
     private Institution? institution;
@@ -47,6 +48,7 @@ public sealed partial class EngineSession : IDisposable
     private HouseholdBook? households;
     private ChronicleBook? chronicle;
     private MarketsBook? markets;
+    private CoalitionsBook? coalitions;
     private readonly DecisionPacketBook decisionPackets = new();
     private HashSet<string>? parkedOwners;
     private Social? social;
@@ -101,6 +103,7 @@ public sealed partial class EngineSession : IDisposable
                 ValidateContests(image);
                 if (image.Chronicle != null) ChronicleBook.Restore(image.Chronicle);
                 ValidateMarkets(image, world);
+                ValidateCoalitions(image);
                 if (image.Workday != null)
                 {
                     var roster = ScheduledActors(image.Workday.Setup).ToHashSet(StringComparer.Ordinal);
@@ -196,6 +199,15 @@ public sealed partial class EngineSession : IDisposable
             (image.Markets == null ? new MarketsBook() : MarketsBook.Restore(
                 image.Markets, nextEconomy!, nextCommerce!, nextInstitution!, nextSocial!,
                 nextCivic ?? (image.Civic == null ? null : CivicServices.Restore(image.Civic)), nextIds!)) : null;
+        var nextCoalitions = selected.Contains("coalitions") ? coalitions ??
+            (image.Coalitions == null ? new CoalitionsBook() : CoalitionsBook.Restore(
+                image.Coalitions, nextIds!, nextSocial!, nextLifecycle,
+                RetiredWithoutExit(nextBehavior, image, nextSocial!, nextLifecycle),
+                (obs, off, ev, at, reqSite, breachSite, sc) =>
+                    CoalitionEvidenceBasis(obs, off, ev, at, reqSite, breachSite,
+                        nextMemory ?? (image.Memory == null ? null : PersonalMemory.Restore(image.Memory)), nextSocial!, sc))) : null;
+        if (nextCoalitions != null && nextBehavior != null && nextCoalitions.Tick > nextBehavior.Now)
+            throw new ArgumentException("Coalition history is ahead of behavior. Align clocks before activation.");
         image = new(world, nextMemory == null ? memory?.Capture() ?? image.Memory : null,
             nextEconomy == null ? economy?.Capture() ?? image.Economy : null,
             nextCivic == null ? civic?.Capture() ?? image.Civic : null,
@@ -212,7 +224,8 @@ public sealed partial class EngineSession : IDisposable
             Contests = nextContests == null ? contests?.Capture() ?? image.Contests : null,
             Households = nextHouseholds == null ? households?.Capture() ?? image.Households : null,
             Chronicle = nextChronicle == null ? chronicle?.Capture() ?? image.Chronicle : null,
-            Markets = nextMarkets == null ? markets?.Capture() ?? image.Markets : null
+            Markets = nextMarkets == null ? markets?.Capture() ?? image.Markets : null,
+            Coalitions = nextCoalitions == null ? coalitions?.Capture() ?? image.Coalitions : null
         };
         cooperation = nextCooperation;
         institution = nextInstitution;
@@ -223,6 +236,7 @@ public sealed partial class EngineSession : IDisposable
         contests = nextContests;
         chronicle = nextChronicle;
         markets = nextMarkets;
+        coalitions = nextCoalitions;
         parkedOwners = parkedBook?.Commitments();
         parkedShifts = parkedBook?.BatchTicks;
         parkedExits = image.Social?.Events.Where(e=>e.Kind=="exit").Select(e=>e.ActorId).ToHashSet(StringComparer.Ordinal);
@@ -263,6 +277,11 @@ public sealed partial class EngineSession : IDisposable
         identities = nextIds;
         behavior = nextBehavior;
         social = nextSocial;
+        if (social != null)
+        {
+            social.NormImpact = coalitions == null ? null : coalitions.NormImpact;
+            social.NormTargets = coalitions == null ? null : coalitions.NormTargets;
+        }
         behavior?.AttachSocial(social);
         if (behavior!=null)
         {
@@ -289,7 +308,8 @@ public sealed partial class EngineSession : IDisposable
         Contests = contests?.Capture() ?? image.Contests,
         Households = households?.Capture() ?? image.Households,
         Chronicle = chronicle?.Capture() ?? image.Chronicle,
-        Markets = markets?.Capture() ?? image.Markets
+        Markets = markets?.Capture() ?? image.Markets,
+        Coalitions = coalitions?.Capture() ?? image.Coalitions
     };
 
     private Image CaptureCompacted()
@@ -303,6 +323,10 @@ public sealed partial class EngineSession : IDisposable
             StringComparer.Ordinal);
         foreach (string id in chronicle?.ReferencedEvidenceIds()
             ?? image.Chronicle?.Entries.SelectMany(e => (e.EvidenceIds ?? []).Append(e.EntryId))
+            ?? [])
+            protectedObs.Add(id);
+        foreach (string id in coalitions?.ReferencedEvidenceIds()
+            ?? image.Coalitions?.Events.Where(e => e.Breach != null).Select(e => e.Breach!.EvidenceId)
             ?? [])
             protectedObs.Add(id);
         var memImg = memory != null ? memory.CaptureCompacted(compactionPolicy, protectedObs) : image.Memory;
@@ -325,6 +349,7 @@ public sealed partial class EngineSession : IDisposable
             Households = households?.Capture() ?? image.Households,
             Chronicle = chronicle?.Capture() ?? image.Chronicle,
             Markets = markets?.Capture() ?? image.Markets,
+            Coalitions = coalitions?.Capture() ?? image.Coalitions,
             Epoch = new(1, nextSeq, foldedObs, foldedXfer, foldedUses)
         };
     }
@@ -355,6 +380,8 @@ public sealed partial class EngineSession : IDisposable
                 (input.Kind is "serve" or "maintainUtility" or "serveFacility" or "staffFacility" && input.Other != null && !CanWorkLifecycle(input.Other)))
                 throw new ArgumentException("Actor is deceased, migrated, or lacks work eligibility.");
         }
+        if (input.Kind == "instruct" && !council.Repeated(input) && input.Tick < CoalitionsTick)
+            throw new ArgumentException("Instruction predates an existing coalition action.");
         if (input.Kind is "serve" or "instruct" or "maintainUtility" or "serveFacility" && !council.Repeated(input))
         {
             ModuleCatalog.CheckId(input.Other, "other");
@@ -390,11 +417,24 @@ public sealed partial class EngineSession : IDisposable
                 _ => 0
             }
             : 0;
+    private static long CoalitionImageTick(CoalitionsImage? img) =>
+        img?.Events is { Length: > 0 } ev
+            ? ev[^1] switch
+            {
+                { Form: { } f } => f.Tick,
+                { Pledge: { } p } => p.Tick,
+                { Action: { } a } => a.Tick,
+                { Norm: { } n } => n.Tick,
+                { Breach: { } b } => b.Tick,
+                _ => 0
+            }
+            : 0;
     private long SocialNow => Math.Max(Math.Max(behavior?.Now ?? image.Behavior?.Tick ?? 0, social?.Tick ?? 0),
         Math.Max(
             Math.Max(institution?.Tick ?? image.Institution?.Entries.LastOrDefault()?.Act.Tick ?? 0,
                 commerce?.Tick ?? image.Commerce?.Events.LastOrDefault()?.Input.Tick ?? 0),
-            markets?.Tick ?? MarketImageTick(image.Markets)));
+            Math.Max(markets?.Tick ?? MarketImageTick(image.Markets),
+                coalitions?.Tick ?? CoalitionImageTick(image.Coalitions))));
     public InstitutionView ReadInstitution(CivicQuery query) =>
         Enabled(institution,"institutions").View(query,social!,economy!,SocialNow);
 
@@ -447,6 +487,8 @@ public sealed partial class EngineSession : IDisposable
         var book=Enabled(commerce,"commerce");
         if (request.Kind is "inherit" or "exportWorkday" or "contestLot" or "marketLot") throw new ArgumentException("Use a consented estate settlement, contest, market trade, or workday bridge.");
         if (book.Repeated(request)) return false;
+        if (request.Tick < CoalitionsTick)
+            throw new ArgumentException("Trade predates an existing coalition action.");
         if (request.Kind=="settleDebts") CheckSettlementClock(request.ActorId,request.Tick);
         if (request.Kind=="shortage" && identities!=null && identities.Resolve(new(ActorId:request.ActorId))==null)
             throw new ArgumentException("Unknown reporter.");
@@ -496,7 +538,10 @@ public sealed partial class EngineSession : IDisposable
             : 1;
         var applied=book.Execute(request,economy,social,
             eligible:(actor,site,holder)=>CanHire(actor,site,request.Tick,holder),absent:Departed,
-            maxSiteConcessions:maxSiteConcessions);
+            maxSiteConcessions:maxSiteConcessions,
+            blockedTrade:(a,b,site,good)=>coalitions?.BlocksTrade(a,b,site,good,request.Tick,ActiveDepSeq)==true,
+            blockedLabor:(worker,employer,site,wage)=>coalitions?.BlocksLabor(worker,employer,site,null,wage,request.Tick,ActiveDepSeq)==true,
+            blockedPair:(a,b,site)=>coalitions?.BlocksUnrestricted(a,b,site,request.Tick,ActiveDepSeq)==true);
         if (applied && worker!=null)
         {
             behavior?.BookLabor(worker);
@@ -524,7 +569,9 @@ public sealed partial class EngineSession : IDisposable
             throw new ArgumentException("Release facility staff and enrollment roles before leaving group.");
         if (e.Kind=="exit" && network.Outstanding(e.ActorId)) throw new ArgumentException("Resolve outstanding promises first.");
         if (e.Other != null && e.Kind != "expose") CheckPositionProvider(e.ActorId,e.Other);
-        if (e.Tick < (institution?.Tick??0) || e.Tick < (commerce?.Tick??0) || e.Tick < (markets?.Tick ?? MarketImageTick(image.Markets)))
+        if (e.Tick < (institution?.Tick??0) || e.Tick < (commerce?.Tick??0) ||
+            e.Tick < (markets?.Tick ?? MarketImageTick(image.Markets)) ||
+            e.Tick < (coalitions?.Tick ?? CoalitionImageTick(image.Coalitions)))
             throw new ArgumentException("Social input predates an existing commitment.");
         if (e.Kind=="exit" && (commerce?.Committed(e.ActorId)==true || parkedOwners?.Contains(e.ActorId)==true ||
             image.Behavior?.Autonomy?.Minds.Any(m=>m.Profile.ActorId==e.ActorId)==true ||
@@ -715,7 +762,7 @@ public sealed partial class EngineSession : IDisposable
         MarketsBook.Restore(snapshot.Markets, bank, market, inst, soc, civ, ids);
     }
 
-    private void CheckMarketClock(long tick)
+    private void CheckSharedClock(long tick)
     {
         if (behavior != null && tick != behavior.Now)
             throw new ArgumentException("Use the shared behavior tick.");
@@ -726,7 +773,7 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(markets, "markets");
-        if (!book.HasEvent(request.EventId)) CheckMarketClock(request.Tick);
+        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
         return book.ConfigureMarket(request);
     }
 
@@ -734,7 +781,7 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(markets, "markets");
-        if (!book.HasEvent(request.EventId)) CheckMarketClock(request.Tick);
+        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
         return book.RecordSignal(request);
     }
 
@@ -742,7 +789,7 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(markets, "markets");
-        if (!book.HasEvent(request.EventId)) CheckMarketClock(request.Tick);
+        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
         return book.SetTaxPolicy(request, institution!, social!, a => Departed(a));
     }
 
@@ -750,7 +797,12 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(markets, "markets");
-        if (!book.HasEvent(request.EventId)) CheckMarketClock(request.Tick);
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < CoalitionsTick)
+                throw new ArgumentException("Market trade predates an existing coalition action.");
+        }
         return book.ExecuteTrade(
             request,
             economy!,
@@ -759,14 +811,15 @@ public sealed partial class EngineSession : IDisposable
             social!,
             identities != null ? identities.Known : null,
             identities != null ? (w => identities.Allows(w, "witness")) : (memory != null ? memory.Registered : null),
-            a => Departed(a));
+            a => Departed(a),
+            blockedTrade: (a, b, site, good) => coalitions?.BlocksTrade(a, b, site, good, request.Tick, ActiveDepSeq) == true);
     }
 
     public bool SeizeCovert(CovertSeizureRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(markets, "markets");
-        if (!book.HasEvent(request.EventId)) CheckMarketClock(request.Tick);
+        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
         return book.SeizeCovert(
             request,
             economy!,
@@ -778,6 +831,125 @@ public sealed partial class EngineSession : IDisposable
 
     public MarketStatusView MarketStatus(MarketQuery? query = null) =>
         Enabled(markets, "markets").View(query, institution!);
+
+    private long CoalitionsTick => coalitions?.Tick ?? CoalitionImageTick(image.Coalitions);
+    private long LifecycleTick => lifecycle?.LastTick ?? image.Lifecycle?.Events.LastOrDefault()?.Tick ?? 0;
+    private int LifecycleEventCount => lifecycle?.EventCount ?? image.Lifecycle?.Events.Length ?? 0;
+
+    private int? ActiveDepSeq(string actorId)
+    {
+        if (Departed(actorId)) return null;
+        int count = 0;
+        foreach (var ev in lifecycle?.EventsSnapshot() ?? image.Lifecycle?.Events ?? [])
+            if (ev.ActorId == actorId && ev.Kind is "migrate" or "death") count++;
+        foreach (var ev in social?.EventsSnapshot() ?? image.Social?.Events ?? [])
+            if (ev.ActorId == actorId && ev.Kind == "exit") count++;
+        return count;
+    }
+
+    private static Dictionary<string, long> RetiredWithoutExit(Behavior? liveBehavior, Image snapshot, Social soc, LifecycleBook? life)
+    {
+        var dict = new Dictionary<string, long>(StringComparer.Ordinal);
+        var minds = (liveBehavior?.Capture() ?? snapshot.Behavior)?.Autonomy?.Minds;
+        if (minds == null) return dict;
+        var exited = soc.EventsSnapshot().Where(e => e.Kind == "exit").Select(e => e.ActorId).ToHashSet(StringComparer.Ordinal);
+        var dead = (life?.EventsSnapshot() ?? snapshot.Lifecycle?.Events ?? [])
+            .Where(e => e.Kind == "death").Select(e => e.ActorId).ToHashSet(StringComparer.Ordinal);
+        foreach (var m in minds)
+            if (m.Terminal != null && m.RetiredAt is long rt && !exited.Contains(m.Profile.ActorId) && !dead.Contains(m.Profile.ActorId))
+                dict[m.Profile.ActorId] = rt;
+        return dict;
+    }
+
+    private static (string? Basis, string? CanonicalId) CoalitionEvidenceBasis(
+        string observer,
+        string offender,
+        string evidenceId,
+        long asOfTick,
+        string? requiredSite,
+        string? breachSite,
+        PersonalMemory? mem,
+        Social soc,
+        int? socialEventCount = null)
+    {
+        string? expectedSite = requiredSite ?? breachSite;
+        if (mem?.TryGetWitnessedAtOrBefore(observer, evidenceId, asOfTick, out var obs) == true &&
+            obs!.Subject == offender &&
+            (expectedSite == null || obs.Site == expectedSite))
+            return ("witnessed", "mem:" + obs.EventId);
+        if (expectedSite != null) return (null, null);
+        var (basis, canonical) = soc.NormEvidenceBasis(observer, offender, evidenceId, asOfTick, socialEventCount);
+        return basis != null && canonical != null ? (basis, "soc:" + canonical) : (null, null);
+    }
+
+    private static void ValidateCoalitions(Image snapshot)
+    {
+        if (snapshot.Coalitions == null) return;
+        if (snapshot.Identities == null || snapshot.Social == null)
+            throw new InvalidDataException("Missing module state for stored coalitions history.");
+        var ids = ActorIdentities.Restore(snapshot.Identities);
+        var soc = Social.Restore(snapshot.Social, ids);
+        var mem = snapshot.Memory == null ? null : PersonalMemory.Restore(snapshot.Memory);
+        var life = snapshot.Lifecycle == null ? null : LifecycleBook.Restore(snapshot.Lifecycle, ids);
+        CoalitionsBook.Restore(
+            snapshot.Coalitions,
+            ids,
+            soc,
+            life,
+            RetiredWithoutExit(null, snapshot, soc, life),
+            (obs, off, ev, at, reqSite, bSite, sc) => CoalitionEvidenceBasis(obs, off, ev, at, reqSite, bSite, mem, soc, sc));
+    }
+
+    public bool FormCoalition(CoalitionFormRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var book = Enabled(coalitions, "coalitions");
+        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        return book.Form(request, social!, identities!.Known, ActiveDepSeq, LifecycleTick, social!.Count, LifecycleEventCount);
+    }
+
+    public bool PledgeCoalition(CoalitionPledgeRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var book = Enabled(coalitions, "coalitions");
+        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        return book.Pledge(request, social!, identities!.Known, ActiveDepSeq, LifecycleTick, social!.Count, LifecycleEventCount);
+    }
+
+    public bool DeclareCoalitionAction(CoalitionActionRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var book = Enabled(coalitions, "coalitions");
+        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        return book.DeclareAction(request, social!, identities!.Known, ActiveDepSeq, LifecycleTick, social!.Count, LifecycleEventCount);
+    }
+
+    public bool DefineNorm(NormRuleRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var book = Enabled(coalitions, "coalitions");
+        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        return book.DefineNorm(request, social!, identities!.Known, ActiveDepSeq, LifecycleTick, social!.Count, LifecycleEventCount);
+    }
+
+    public bool ReportNormBreach(NormBreachRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var book = Enabled(coalitions, "coalitions");
+        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        return book.ReportBreach(
+            request,
+            social!,
+            identities!.Known,
+            ActiveDepSeq,
+            (obs, off, ev, at, reqSite, bSite) => CoalitionEvidenceBasis(obs, off, ev, at, reqSite, bSite, memory, social!),
+            LifecycleTick,
+            social!.Count,
+            LifecycleEventCount);
+    }
+
+    public CoalitionStatusView CoalitionStatus(CoalitionQuery? query = null) =>
+        Enabled(coalitions, "coalitions").View(query, ActiveDepSeq);
     public bool Observe(Observation value)
     {
         ArgumentNullException.ThrowIfNull(value);
@@ -855,8 +1027,17 @@ public sealed partial class EngineSession : IDisposable
 
     private Workday Work => Enabled(workday, "workday (enable and set up first)");
     public WorkdayView ReadWorkday() => Work.View();
-    public WorkdayProgress AdvanceWorkday(WorkdayAdvance request) =>
-        Work.Advance(request, economy!, memory, identities, actor => !Departed(actor) && CanWorkLifecycle(actor));
+    public WorkdayProgress AdvanceWorkday(WorkdayAdvance request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (Work.Tick < CoalitionsTick)
+            throw new ArgumentException("Workday clock precedes existing coalition history.");
+        return Work.Advance(request, economy!, memory, identities,
+            (actor, route, tick) => !Departed(actor) && CanWorkLifecycle(actor) &&
+                coalitions?.BlocksLabor(actor, route.Employer, route.Source, route.Destination, route.Wage, tick, ActiveDepSeq) != true &&
+                coalitions?.BlocksUnrestricted(route.Employer, actor, route.Source, tick, ActiveDepSeq) != true &&
+                coalitions?.BlocksUnrestricted(route.Employer, actor, route.Destination, tick, ActiveDepSeq) != true);
+    }
     public bool SetWorkRoad(WorkRoad change) => Work.SetRoad(change);
     public bool ControlHaul(HaulControl change) => Work.Control(change);
     public bool ConsumeStock(StockUse use) => Work.Consume(use);

@@ -146,7 +146,10 @@ internal sealed partial class Commerce(string world)
 
     public bool Execute(Trade t, AccountLedger? ledger, Social? social, bool restore = false, string? choice = null,
         Dispatch? dispatch=null,Func<string,string,string?,bool>? eligible=null,Func<string,bool>? absent=null,
-        int maxSiteConcessions = 1)
+        int maxSiteConcessions = 1,
+        Func<string, string, string?, string?, bool>? blockedTrade = null,
+        Func<string, string, string?, long, bool>? blockedLabor = null,
+        Func<string, string, string?, bool>? blockedPair = null)
     {
         ArgumentNullException.ThrowIfNull(t);
         ModuleCatalog.CheckId(t.ActorId,"actorId");
@@ -181,7 +184,7 @@ internal sealed partial class Commerce(string world)
             var plan=plans[source];
             if (plan.Order==null && restocks.TryGetValue(source,out var shop))
                 Check(Review(new(t.EventId,shop.Permit.EventId,t.Tick),ledger!,restore).Next==t);
-            dispatch=Decide(t,plan,ledger!,social,eligible,absent,restore,dispatch);
+            dispatch=Decide(t,plan,ledger!,social,eligible,absent,restore,dispatch,blockedTrade,blockedLabor,blockedPair);
             if (dispatch.State=="ordered")
             {
                 var policy=plan.Policy;
@@ -257,6 +260,11 @@ internal sealed partial class Commerce(string world)
                 var ours = Free(source, a);
                 var theirs = Free(t.Tool!, b);
                 Check(a != b && ours.Site == theirs.Site);
+                if (!restore && (blockedTrade?.Invoke(a, b, ours.Site, ours.Good) == true ||
+                    blockedTrade?.Invoke(a, b, theirs.Site, theirs.Good) == true ||
+                    blockedTrade?.Invoke(b, a, ours.Site, ours.Good) == true ||
+                    blockedTrade?.Invoke(b, a, theirs.Site, theirs.Good) == true))
+                    throw new InvalidOperationException("Active boycott or ostracism blocks barter.");
                 lots[source] = ours with { Owner=b, Holder=b };
                 lots[theirs.Id] = theirs with { Owner=a, Holder=a }; break;
             case "give":
@@ -332,11 +340,18 @@ internal sealed partial class Commerce(string world)
                     lots[o.LotId].Good == t.Good && (t.Reference == null || t.Reference == o.Id));
                 var selected = restore ? available.FirstOrDefault(o => o.Id == choice) :
                     available.Where(o => social?.Present(o.Seller) != false &&
+                        blockedTrade?.Invoke(a, o.Seller, lots[o.LotId].Site, lots[o.LotId].Good) != true &&
+                        blockedTrade?.Invoke(o.Seller, a, lots[o.LotId].Site, lots[o.LotId].Good) != true &&
                         Bank().Accepts(o.Seller,Bank().Balance(a).Currency)).OrderBy(o => o.Price)
                     .ThenByDescending(o => social?.Preference(a,o.Seller) ?? 50).ThenBy(o => o.Id,StringComparer.Ordinal).FirstOrDefault();
                 if (selected == null) throw new InvalidOperationException("No matching offer.");
                 choice = selected.Id;
                 var goods = lots[selected.LotId];
+                if (!restore && (blockedLabor?.Invoke(b, a, t.Site, t.Wage) == true ||
+                    blockedLabor?.Invoke(b, a, goods.Site, t.Wage) == true ||
+                    blockedPair?.Invoke(a, b, t.Site) == true ||
+                    blockedPair?.Invoke(a, b, goods.Site) == true))
+                    throw new InvalidOperationException("Active strike, boycott, or ostracism blocks carrier hiring.");
                 Check(Bank().Balance(a).Currency == Bank().Balance(selected.Seller).Currency &&
                     (t.Wage == 0 || Bank().Balance(a).Currency == Bank().Balance(b).Currency));
                 Pay(a,a,checked((selected.Price+t.Wage)*n),id,true);
@@ -384,6 +399,9 @@ internal sealed partial class Commerce(string world)
                 {
                     Check(b.Length > 0 && b != a && t.Site == job.Site &&
                         (job.Wage == 0 || Bank().Balance(b).Currency == Bank().Balance(job.Buyer).Currency));
+                    if (!restore && (blockedLabor?.Invoke(b, job.Buyer, t.Site, job.Wage) == true ||
+                        blockedPair?.Invoke(job.Buyer, b, t.Site) == true))
+                        throw new InvalidOperationException("Active strike, boycott, or ostracism blocks carrier handover.");
                     deliveries[source] = job with { Carrier=b };
                     if (managed!=null) ConfirmRelief(managed,t.Tick);
                 }

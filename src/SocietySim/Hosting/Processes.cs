@@ -16,7 +16,8 @@ public sealed partial class EngineSession
         ArgumentNullException.ThrowIfNull(q);
         CheckParkedClock(q.Tick);
         if (behavior!=null && behavior.Now!=q.Tick || Departed(q.ActorId) || social?.Tick>q.Tick ||
-            institution?.Tick>q.Tick || identities!=null && identities.Resolve(new(ActorId:q.ActorId))==null)
+            institution?.Tick>q.Tick || CoalitionsTick>q.Tick ||
+            identities!=null && identities.Resolve(new(ActorId:q.ActorId))==null)
             throw new ArgumentException("Use a current participant and the shared tick.");
         var book=Enabled(commerce,"commerce");
         var decision=book.Process(q);

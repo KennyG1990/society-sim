@@ -105,6 +105,8 @@ public sealed partial class EngineSession
         var book = Enabled(lifecycle, "identity");
         if (!book.HasEvent(input.EventId))
         {
+            if (input.Tick < CoalitionsTick)
+                throw new ArgumentException("Lifecycle event predates existing coalition history.");
             if (terminalActors.Contains(input.ActorId) ||
                 (social != null ? !social.Present(input.ActorId) : parkedExits?.Contains(input.ActorId) == true))
                 throw new ArgumentException("Actor has permanently retired, exited, or died.");

@@ -57,7 +57,11 @@ internal sealed partial class Social
     private readonly HashSet<string> departed = new(StringComparer.Ordinal);
     private readonly HashSet<string> talking = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string?> parents = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> eventIndex = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (long Tick, int EventIndex)> withdrawnAt = new(StringComparer.Ordinal);
     private readonly HashSet<string> managed = new(StringComparer.Ordinal);
+    internal Func<string, string, (int TrustPenalty, int AffinityPenalty, bool Ostracized)>? NormImpact { get; set; }
+    internal Func<string, IEnumerable<string>>? NormTargets { get; set; }
     private readonly Dictionary<string,MandateRule> constitutions=new(StringComparer.Ordinal);
     private readonly Dictionary<(string Group,string Voter),long> terms=[];
     internal MandateRule? Procedure(string group)=>constitutions.GetValueOrDefault(group);
@@ -112,6 +116,50 @@ internal sealed partial class Social
         }
         return null;
     }
+
+    internal (string? Basis, string? CanonicalId) NormEvidenceBasis(
+        string observer,
+        string offender,
+        string evidenceId,
+        long asOfTick,
+        int? socialEventCount = null)
+    {
+        bool Available(string id) =>
+            socialEventCount == null || (eventIndex.TryGetValue(id, out int idx) && idx < socialEventCount.Value);
+        bool IsOriginWithdrawn(string origin) =>
+            withdrawnAt.TryGetValue(origin, out var wd) &&
+            (socialEventCount == null ? asOfTick >= wd.Tick : wd.EventIndex < socialEventCount.Value);
+
+        if (events.TryGetValue(evidenceId, out var ev) && ev.Tick <= asOfTick && Available(ev.EventId) &&
+            ev.Kind == "expose" && ev.ActorId == observer && ev.Other == offender && ev.Reference != null)
+            return ("witnessed", ev.Reference);
+        if (inbox.TryGetValue(observer, out var box))
+        {
+            foreach (var r in box.Values)
+            {
+                if ((r.Origin != evidenceId && r.Receipt != evidenceId) || r.Retracts != null ||
+                    r.Received > asOfTick || !Available(r.Receipt))
+                    continue;
+                if (deceptions.TryGetValue(r.Origin, out var originLie))
+                {
+                    if (originLie.Speaker == offender &&
+                        events.Values.Any(ex => ex.Kind == "expose" && ex.ActorId == observer &&
+                            ex.Reference == r.Origin && ex.Tick <= asOfTick &&
+                            Available(ex.EventId) && ex.Other == offender))
+                        return ("witnessed", r.Origin);
+                    continue;
+                }
+                if ((r.Until < long.MaxValue && asOfTick >= r.Until) ||
+                    IsOriginWithdrawn(r.Origin) ||
+                    (socialEventCount == null && IsWithdrawnAt(observer, r.Origin, asOfTick)))
+                    continue;
+                bool targetMatches = contests.ContainsKey(r.Origin) ? r.Value == offender : r.Subject == offender;
+                if (!targetMatches) continue;
+                return (r.Hops == 0 ? "witnessed" : "hearsay", r.Origin);
+            }
+        }
+        return (null, null);
+    }
     internal bool Outstanding(string actor) => events.Values.Any(e=>e.Kind=="promise" &&
         (e.ActorId==actor || e.Other==actor) && !resolved.Contains(e.EventId));
     internal string[] Members(string group) => members[group].Keys.Order(StringComparer.Ordinal).ToArray();
@@ -150,12 +198,22 @@ internal sealed partial class Social
             old.Promises + obligations, old.Broken + broken) { Rivalry=old.Rivalry, CaughtLies=old.CaughtLies };
     }
 
-    public int Preference(string who, string other)
+    private Relationship EffectiveEdge(string who, string other)
     {
         var r = Edge(who, other);
-        return r.Trust + r.Affinity / 4 - Math.Min(r.Promises, 5) - (r.Rivalry==null ? 0 : 12);
+        if (NormImpact == null) return r;
+        var (tp, ap, _) = NormImpact(who, other);
+        if (tp == 0 && ap == 0) return r;
+        return r with { Trust = Math.Clamp(r.Trust - tp, 0, 100), Affinity = Math.Clamp(r.Affinity - ap, -100, 100) };
     }
-    private Belief[] Beliefs(string who, long at) => Active(who, at)
+
+    public int Preference(string who, string other)
+    {
+        var r = EffectiveEdge(who, other);
+        int ostracized = NormImpact?.Invoke(who, other).Ostracized == true ? 25 : 0;
+        return r.Trust + r.Affinity / 4 - Math.Min(r.Promises, 5) - (r.Rivalry==null ? 0 : 12) - ostracized;
+    }
+    private Belief[] Beliefs(string who, long at, bool effective = true) => Active(who, at)
         .Where(r=>!contests.ContainsKey(r.Origin))
         .GroupBy(r => (r.Subject, r.Predicate))
         .Select(g =>
@@ -166,7 +224,7 @@ internal sealed partial class Social
             if (own != null && own.Observed >= latest.Max(r => r.Observed))
                 return new Belief(g.Key.Subject, g.Key.Predicate, own.Value, own.Confidence, 1);
             return latest.GroupBy(r => r.Value).Select(v => new Belief(g.Key.Subject, g.Key.Predicate, v.Key,
-                Math.Min(100, v.Sum(r => r.Confidence * (r.Speaker == null ? 100 : Edge(who, r.Speaker).Trust) / 100)), v.Count()))
+                Math.Min(100, v.Sum(r => r.Confidence * (r.Speaker == null ? 100 : (effective ? EffectiveEdge(who, r.Speaker) : Edge(who, r.Speaker)).Trust) / 100)), v.Count()))
                 .OrderByDescending(b => b.Confidence).ThenBy(b => b.Value, StringComparer.Ordinal).First();
         }).ToArray();
 
@@ -247,6 +305,7 @@ internal sealed partial class Social
                     Receive(a, original with { Origin = e.EventId, Receipt = e.EventId, Retracts = reference,
                         Channel = "withdrawal", Received = e.Tick, Observed = e.Tick, Until = long.MaxValue });
                     resolved.Add(reference);
+                    withdrawnAt[reference] = (e.Tick, events.Count);
                     break;
                 }
                 Check(key.Length > 0 && e.Predicate != null && e.Value != null && e.Reference == null);
@@ -337,6 +396,7 @@ internal sealed partial class Social
             default: throw new ArgumentException("Unknown social event kind.");
         }
         if (e.Kind is "found" or "assemble" or "join") admissions[(key,a)]=e.EventId;
+        eventIndex[e.EventId] = events.Count;
         events.Add(e.EventId, e);
         Tick = e.Tick;
         return true;
@@ -413,11 +473,13 @@ internal sealed partial class Social
     public SocialView View(SocialQuery q, long now)
     {
         var a = q.ActorId;
+        var relPeers = edges.TryGetValue(a, out var map) ? map.Keys : Enumerable.Empty<string>();
+        if (NormTargets != null) relPeers = relPeers.Concat(NormTargets(a)).Distinct(StringComparer.Ordinal);
         return new(now, Mail(a).Where(r => (q.Subject == null || r.Subject == q.Subject) &&
             (q.Predicate == null || r.Predicate == q.Predicate)).ToArray(),
             Beliefs(a, now).Where(b => (q.Subject == null || b.Subject == q.Subject) &&
             (q.Predicate == null || b.Predicate == q.Predicate)).ToArray(),
-            edges.TryGetValue(a, out var map) ? map.Values.OrderBy(r => r.Other, StringComparer.Ordinal).ToArray() : [],
+            relPeers.Order(StringComparer.Ordinal).Select(other => EffectiveEdge(a, other)).ToArray(),
             members.Where(m => m.Value.ContainsKey(a)).Select(m => new Circle(m.Key, parents[m.Key], Leader(m.Key,now),
                 m.Value.Keys.Order(StringComparer.Ordinal).ToArray()) { Mandate=Procedure(m.Key) }).ToArray())
         {
@@ -446,6 +508,7 @@ internal sealed partial class Social
         foreach (var lie in VisibleDeceptions(q)) yield return lie;
     }
 
+    internal SocialEvent[] EventsSnapshot() => events.Values.ToArray();
     internal SocialImage Capture() => new(events.Values.ToArray());
     internal static Social Restore(SocialImage image, ActorIdentities ids)
     {

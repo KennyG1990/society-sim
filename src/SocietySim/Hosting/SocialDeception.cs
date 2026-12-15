@@ -47,8 +47,9 @@ internal sealed partial class Social
             refusal = "Actor personality forbids deliberate deception.";
             return false;
         }
-        bool hasRival = Edge(speaker, recipient).Rivalry != null;
-        bool distrust = Edge(speaker, recipient).Trust < 40 || Edge(speaker, recipient).Affinity < 0;
+        var rel = Edge(speaker, recipient);
+        bool hasRival = rel.Rivalry != null;
+        bool distrust = rel.Trust < 40 || rel.Affinity < 0;
         bool conceal = firsthand.TryGetValue((speaker, subject, predicate, false), out var fh) &&
             fh.Private && fh.Until > tick && !Withdrawn(speaker, fh.Origin) && fh.Value != value;
         string? situ = hasRival ? "rivalry" : conceal ? "concealment" : distrust ? "distrust" : null;
@@ -100,7 +101,7 @@ internal sealed partial class Social
             throw new ArgumentException(refusal);
         firsthand.TryGetValue((a, key, e.Predicate!, false), out var fh);
         var own = fh != null && fh.Observed <= e.Tick && fh.Until > e.Tick && !Withdrawn(a, fh.Origin) ? fh : null;
-        var bel = own == null ? Beliefs(a, e.Tick).FirstOrDefault(x => x.Subject == key && x.Predicate == e.Predicate) : null;
+        var bel = own == null ? Beliefs(a, e.Tick, effective: false).FirstOrDefault(x => x.Subject == key && x.Predicate == e.Predicate) : null;
         SocialReport? refRow = null;
         if (e.Reference != null)
         {

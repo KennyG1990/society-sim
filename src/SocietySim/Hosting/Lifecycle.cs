@@ -40,6 +40,9 @@ internal sealed class LifecycleBook
     internal bool HasEvent(string id) => history.ContainsKey(id);
     internal bool IsDeceased(string actorId) => states.TryGetValue(actorId, out var s) && s.Status == "deceased";
     internal bool IsInactive(string actorId) => states.TryGetValue(actorId, out var s) && s.Status is "deceased" or "migrated";
+    internal LifecycleEvent[] EventsSnapshot() => ordered.ToArray();
+    internal int EventCount => ordered.Count;
+    internal long LastTick => lastTick;
     internal bool CanWork(string actorId) => !states.TryGetValue(actorId, out var s) || (s.Status == "active" && s.CanWork);
     internal bool NeedsCare(string actorId) => states.TryGetValue(actorId, out var s) && s.Status == "active" && s.NeedsCare;
 

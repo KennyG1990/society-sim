@@ -24,6 +24,7 @@ internal sealed partial class Social
     {
         Receive(e.Other!,report);
         lastLesson[e.ActorId]=lastLesson[e.Other!]=e.Tick;
+        eventIndex[e.EventId] = events.Count;
         events.Add(e.EventId,e);
         Tick=e.Tick;
     }

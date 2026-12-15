@@ -66,7 +66,7 @@ public sealed partial class EngineSession
         var wallet=Enabled(economy,"economy");
         CheckParkedClock(q.Tick);
         if (behavior!=null && q.Tick!=behavior.Now || social?.Tick>q.Tick ||
-            institution?.Tick>q.Tick || image.Social?.Events.LastOrDefault()?.Tick>q.Tick)
+            institution?.Tick>q.Tick || CoalitionsTick>q.Tick || image.Social?.Events.LastOrDefault()?.Tick>q.Tick)
             throw new ArgumentException("Align production with the shared clock.");
         return book.Plan(q,wallet,social,actor=>!Departed(actor) &&
             (identities!=null ? identities.Resolve(new(ActorId:actor))!=null : image.Identities==null),
@@ -74,7 +74,9 @@ public sealed partial class EngineSession
                 image.Institution?.Entries.Any(e=>e.Act.Tick==q.Tick &&
                     (e.Act.Kind is "serve" or "maintainUtility" or "serveFacility" && e.Act.Other==worker ||
                     e.Act.Kind=="instruct" && (e.Act.Other==worker || e.Act.Reference==worker)))!=true,
-            (permit,worker)=>MeasuredWaste(permit,worker,q.Tick));
+            (permit,worker)=>MeasuredWaste(permit,worker,q.Tick),
+            blockedPair: (a, b, site) => coalitions?.BlocksUnrestricted(a, b, site, q.Tick, ActiveDepSeq) == true,
+            blockedLabor: (worker, employer, site, wage) => coalitions?.BlocksLabor(worker, employer, site, null, wage, q.Tick, ActiveDepSeq) == true);
     }
 
     private (int Waste,MethodEvidence? Evidence) MeasuredWaste(Trade permit,string worker,long tick,bool forecast=false)
@@ -212,7 +214,9 @@ internal sealed partial class Commerce
     }
 
     internal WorkshopDecision Plan(WorkshopQuery q,AccountLedger bank,Social? social,Func<string,bool> active,
-        Func<string,bool> ready,Func<Trade,string,(int Waste,MethodEvidence? Evidence)> waste)
+        Func<string,bool> ready,Func<Trade,string,(int Waste,MethodEvidence? Evidence)> waste,
+        Func<string,string,string?,bool>? blockedPair=null,
+        Func<string,string,string?,long,bool>? blockedLabor=null)
     {
         foreach (string value in new[]{q.EventId,q.Site,q.Good}) ModuleCatalog.CheckId(value,"workshop");
         Check(q.Tick>=Tick && !log.ContainsKey(q.EventId));
@@ -233,7 +237,10 @@ internal sealed partial class Commerce
             {
                 string who=bid.ActorId;
                 if (who==p.ActorId || bid.Site!=p.Site || bid.Good!=p.Good || bid.Due<q.Tick ||
-                    !bank.Accepts(who,cash.Currency)) continue;
+                    !bank.Accepts(who,cash.Currency) ||
+                    blockedLabor?.Invoke(who,p.ActorId,p.Site,bid.Wage)==true ||
+                    blockedPair?.Invoke(p.ActorId,who,p.Site)==true ||
+                    blockedPair?.Invoke(who,p.ActorId,p.Site)==true) continue;
                 if (!workers.TryGetValue(who,out bool free))
                     workers[who]=free=!Hired(who) && !deliveries.Values.Any(d=>d.Carrier==who) && ready(who);
                 if (!free) continue;
