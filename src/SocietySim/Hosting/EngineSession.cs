@@ -36,6 +36,7 @@ public sealed partial class EngineSession : IDisposable
         public ContestImage? Contests { get; init; }
         public HouseholdImage? Households { get; init; }
         public ChronicleImage? Chronicle { get; init; }
+        public MarketsImage? Markets { get; init; }
     }
     private Cooperation? cooperation;
     private Institution? institution;
@@ -45,6 +46,7 @@ public sealed partial class EngineSession : IDisposable
     private ContestBook? contests;
     private HouseholdBook? households;
     private ChronicleBook? chronicle;
+    private MarketsBook? markets;
     private readonly DecisionPacketBook decisionPackets = new();
     private HashSet<string>? parkedOwners;
     private Social? social;
@@ -98,6 +100,7 @@ public sealed partial class EngineSession : IDisposable
                 ValidateAdjudications(image);
                 ValidateContests(image);
                 if (image.Chronicle != null) ChronicleBook.Restore(image.Chronicle);
+                ValidateMarkets(image, world);
                 if (image.Workday != null)
                 {
                     var roster = ScheduledActors(image.Workday.Setup).ToHashSet(StringComparer.Ordinal);
@@ -171,7 +174,7 @@ public sealed partial class EngineSession : IDisposable
             throw new InvalidOperationException("Keep economy enabled with monetary market history.");
         var nextCommerce = selected.Contains("commerce") ? commerce ??
             (image.Commerce == null ? new Commerce(world) : Commerce.Restore(image.Commerce,nextEconomy,world)) : null;
-        if (nextCommerce!=null && nextEconomy==null && image.Economy?.Transfers.Any(p=>p.Port is "trade" or "settlement")==true)
+        if (nextCommerce!=null && nextEconomy==null && image.Economy?.Transfers.Any(p=>p.Port is "trade" or "settlement" or "market" or "marketTax")==true)
             throw new InvalidDataException("Keep economy enabled with market payments.");
         var nextDeliberation = selected.Contains("deliberation") ? deliberation ??
             (image.Deliberation == null ? new Deliberation() : Deliberation.Restore(image.Deliberation,nextBehavior!,nextIds!)) : null;
@@ -189,6 +192,10 @@ public sealed partial class EngineSession : IDisposable
             (image.Contests == null ? new ContestBook() : ContestBook.Restore(image.Contests, nextIds!)) : null;
         var nextChronicle = selected.Contains("chronicle") ? chronicle ??
             (image.Chronicle == null ? new ChronicleBook() : ChronicleBook.Restore(image.Chronicle)) : null;
+        var nextMarkets = selected.Contains("markets") ? markets ??
+            (image.Markets == null ? new MarketsBook() : MarketsBook.Restore(
+                image.Markets, nextEconomy!, nextCommerce!, nextInstitution!, nextSocial!,
+                nextCivic ?? (image.Civic == null ? null : CivicServices.Restore(image.Civic)), nextIds!)) : null;
         image = new(world, nextMemory == null ? memory?.Capture() ?? image.Memory : null,
             nextEconomy == null ? economy?.Capture() ?? image.Economy : null,
             nextCivic == null ? civic?.Capture() ?? image.Civic : null,
@@ -204,7 +211,8 @@ public sealed partial class EngineSession : IDisposable
             Lifecycle = nextLifecycle == null ? lifecycle?.Capture() ?? image.Lifecycle : null,
             Contests = nextContests == null ? contests?.Capture() ?? image.Contests : null,
             Households = nextHouseholds == null ? households?.Capture() ?? image.Households : null,
-            Chronicle = nextChronicle == null ? chronicle?.Capture() ?? image.Chronicle : null
+            Chronicle = nextChronicle == null ? chronicle?.Capture() ?? image.Chronicle : null,
+            Markets = nextMarkets == null ? markets?.Capture() ?? image.Markets : null
         };
         cooperation = nextCooperation;
         institution = nextInstitution;
@@ -214,6 +222,7 @@ public sealed partial class EngineSession : IDisposable
         households = nextHouseholds;
         contests = nextContests;
         chronicle = nextChronicle;
+        markets = nextMarkets;
         parkedOwners = parkedBook?.Commitments();
         parkedShifts = parkedBook?.BatchTicks;
         parkedExits = image.Social?.Events.Where(e=>e.Kind=="exit").Select(e=>e.ActorId).ToHashSet(StringComparer.Ordinal);
@@ -279,7 +288,8 @@ public sealed partial class EngineSession : IDisposable
         Lifecycle = lifecycle?.Capture() ?? image.Lifecycle,
         Contests = contests?.Capture() ?? image.Contests,
         Households = households?.Capture() ?? image.Households,
-        Chronicle = chronicle?.Capture() ?? image.Chronicle
+        Chronicle = chronicle?.Capture() ?? image.Chronicle,
+        Markets = markets?.Capture() ?? image.Markets
     };
 
     private Image CaptureCompacted()
@@ -314,6 +324,7 @@ public sealed partial class EngineSession : IDisposable
             Contests = contests?.Capture() ?? image.Contests,
             Households = households?.Capture() ?? image.Households,
             Chronicle = chronicle?.Capture() ?? image.Chronicle,
+            Markets = markets?.Capture() ?? image.Markets,
             Epoch = new(1, nextSeq, foldedObs, foldedXfer, foldedUses)
         };
     }
@@ -367,9 +378,23 @@ public sealed partial class EngineSession : IDisposable
         if (applied && input.Kind=="instruct") behavior?.BookLabor(input.Reference!);
         return applied;
     }
-    private long SocialNow=>Math.Max(Math.Max(behavior?.Now??image.Behavior?.Tick??0,social?.Tick??0),
-        Math.Max(institution?.Tick??image.Institution?.Entries.LastOrDefault()?.Act.Tick??0,
-            commerce?.Tick??image.Commerce?.Events.LastOrDefault()?.Input.Tick??0));
+    private static long MarketImageTick(MarketsImage? img) =>
+        img?.Events is { Length: > 0 } ev
+            ? ev[^1] switch
+            {
+                { Config: { } c } => c.Tick,
+                { Signal: { } s } => s.Tick,
+                { Policy: { } p } => p.Tick,
+                { Trade: { } t } => t.Tick,
+                { Seizure: { } z } => z.Tick,
+                _ => 0
+            }
+            : 0;
+    private long SocialNow => Math.Max(Math.Max(behavior?.Now ?? image.Behavior?.Tick ?? 0, social?.Tick ?? 0),
+        Math.Max(
+            Math.Max(institution?.Tick ?? image.Institution?.Entries.LastOrDefault()?.Act.Tick ?? 0,
+                commerce?.Tick ?? image.Commerce?.Events.LastOrDefault()?.Input.Tick ?? 0),
+            markets?.Tick ?? MarketImageTick(image.Markets)));
     public InstitutionView ReadInstitution(CivicQuery query) =>
         Enabled(institution,"institutions").View(query,social!,economy!,SocialNow);
 
@@ -420,7 +445,7 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book=Enabled(commerce,"commerce");
-        if (request.Kind is "inherit" or "exportWorkday" or "contestLot") throw new ArgumentException("Use a consented estate settlement, contest, or workday bridge.");
+        if (request.Kind is "inherit" or "exportWorkday" or "contestLot" or "marketLot") throw new ArgumentException("Use a consented estate settlement, contest, market trade, or workday bridge.");
         if (book.Repeated(request)) return false;
         if (request.Kind=="settleDebts") CheckSettlementClock(request.ActorId,request.Tick);
         if (request.Kind=="shortage" && identities!=null && identities.Resolve(new(ActorId:request.ActorId))==null)
@@ -499,7 +524,7 @@ public sealed partial class EngineSession : IDisposable
             throw new ArgumentException("Release facility staff and enrollment roles before leaving group.");
         if (e.Kind=="exit" && network.Outstanding(e.ActorId)) throw new ArgumentException("Resolve outstanding promises first.");
         if (e.Other != null && e.Kind != "expose") CheckPositionProvider(e.ActorId,e.Other);
-        if (e.Tick < (institution?.Tick??0) || e.Tick < (commerce?.Tick??0))
+        if (e.Tick < (institution?.Tick??0) || e.Tick < (commerce?.Tick??0) || e.Tick < (markets?.Tick ?? MarketImageTick(image.Markets)))
             throw new ArgumentException("Social input predates an existing commitment.");
         if (e.Kind=="exit" && (commerce?.Committed(e.ActorId)==true || parkedOwners?.Contains(e.ActorId)==true ||
             image.Behavior?.Autonomy?.Minds.Any(m=>m.Profile.ActorId==e.ActorId)==true ||
@@ -667,6 +692,92 @@ public sealed partial class EngineSession : IDisposable
 
     public ChronicleStatusView ChronicleStatus(ChronicleQuery? query = null) =>
         Enabled(chronicle, "chronicle").Query(query ?? new(), ChronicleEvidenceBasis);
+
+    private static void ValidateMarkets(Image snapshot, string worldName)
+    {
+        if (snapshot.Markets == null)
+        {
+            if (snapshot.Commerce?.Events.Any(e => e.Input.Kind == "marketLot") == true)
+                throw new InvalidDataException("Orphaned marketLot transfer in commerce journal.");
+            if (snapshot.Economy?.Transfers.Any(p => p.Port is "market" or "marketTax") == true)
+                throw new InvalidDataException("Orphaned market ledger payment.");
+            return;
+        }
+        if (snapshot.Economy == null || snapshot.Commerce == null || snapshot.Institution == null ||
+            snapshot.Social == null || snapshot.Identities == null)
+            throw new InvalidDataException("Missing module state for stored markets history.");
+        var ids = ActorIdentities.Restore(snapshot.Identities);
+        var bank = AccountLedger.Restore(snapshot.Economy);
+        var market = Commerce.Restore(snapshot.Commerce, bank, worldName);
+        var soc = Social.Restore(snapshot.Social, ids);
+        var inst = Institution.Restore(snapshot.Institution, soc, bank, ids);
+        var civ = snapshot.Civic == null ? null : CivicServices.Restore(snapshot.Civic);
+        MarketsBook.Restore(snapshot.Markets, bank, market, inst, soc, civ, ids);
+    }
+
+    private void CheckMarketClock(long tick)
+    {
+        if (behavior != null && tick != behavior.Now)
+            throw new ArgumentException("Use the shared behavior tick.");
+        CheckParkedClock(tick);
+    }
+
+    public bool ConfigureMarket(MarketConfigRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var book = Enabled(markets, "markets");
+        if (!book.HasEvent(request.EventId)) CheckMarketClock(request.Tick);
+        return book.ConfigureMarket(request);
+    }
+
+    public bool RecordMarketSignal(MarketSignalRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var book = Enabled(markets, "markets");
+        if (!book.HasEvent(request.EventId)) CheckMarketClock(request.Tick);
+        return book.RecordSignal(request);
+    }
+
+    public bool SetTaxPolicy(TaxPolicyRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var book = Enabled(markets, "markets");
+        if (!book.HasEvent(request.EventId)) CheckMarketClock(request.Tick);
+        return book.SetTaxPolicy(request, institution!, social!, a => Departed(a));
+    }
+
+    public bool MarketTrade(MarketTradeRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var book = Enabled(markets, "markets");
+        if (!book.HasEvent(request.EventId)) CheckMarketClock(request.Tick);
+        return book.ExecuteTrade(
+            request,
+            economy!,
+            commerce!,
+            institution!,
+            social!,
+            identities != null ? identities.Known : null,
+            identities != null ? (w => identities.Allows(w, "witness")) : (memory != null ? memory.Registered : null),
+            a => Departed(a));
+    }
+
+    public bool SeizeCovert(CovertSeizureRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var book = Enabled(markets, "markets");
+        if (!book.HasEvent(request.EventId)) CheckMarketClock(request.Tick);
+        return book.SeizeCovert(
+            request,
+            economy!,
+            institution!,
+            social!,
+            active.Contains("law") ? civic : null,
+            a => Departed(a));
+    }
+
+    public MarketStatusView MarketStatus(MarketQuery? query = null) =>
+        Enabled(markets, "markets").View(query, institution!);
     public bool Observe(Observation value)
     {
         ArgumentNullException.ThrowIfNull(value);

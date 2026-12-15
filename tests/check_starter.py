@@ -63,6 +63,7 @@ def check(dotnet, archive):
         base = {"identity", "memory", "economy", "law", "police", "fire", "witnessReports", "retrieval", "workday", "behavior"}
         added = {
             "chronicle": ("chronicleVersion", {"recordChronicle", "explainChronicle", "chronicleStatus"}, set()),
+            "markets": ("marketDynamicsVersion", {"configureMarket", "setTaxPolicy", "marketTrade", "recordMarketSignal", "seizeCovert", "marketStatus"}, {"economy", "commerce", "institutions"}),
             "social": ("socialVersion", {"recordSocial", "socialStatus", "socialVeracity", "recordContest", "contestStatus"}, {"identity"}),
             "commerce": ("commerceVersion", {"trade", "tradeStatus", "previewSettlement", "planWorkshop", "planBusiness", "planProcess"}, set()),
             "deliberation": ("deliberationVersion", {"setAmbition", "suggestAction", "measure", "studyStatus", "prepareDecision", "resolveDecision"}, {"identity", "behavior"}),
@@ -75,6 +76,7 @@ def check(dotnet, archive):
                                  ("commerce","processVersion"),("deliberation","comparisonVersion"),("deliberation","projectVersion"),("deliberation","decisionPacketVersion"),
                                  ("institutions","successionVersion"),("institutions","multiHeirEstateVersion"),("institutions","fundedDispatchVersion"),("institutions","secretBallotVersion"),
                                  ("institutions","utilityVersion"),("institutions","facilityVersion"),("institutions","marketZoneVersion"),
+                                 ("markets","taxationVersion"),("markets","covertMarketVersion"),
                                  ("law","adjudicationVersion"),("identity","lifecycleVersion"),("identity","householdVersion")]:
             if by_id[name].get(capability)!=1:
                 raise ValueError(f"Missing {capability} on {name}")

@@ -50,8 +50,13 @@ internal sealed partial class AccountLedger
     internal int Count => accounts.Count;
     internal int FoldedTransferCount => foldedTransfers;
     internal bool Protected(string account) => protectedAccounts.Contains(account) || closed.Contains(account);
+    internal bool IsClosed(string account) => closed.Contains(account);
+    internal int MarketPaymentCount => ordered.Count(p => p.Port is "market" or "marketTax");
     internal bool Exists(string account) => accounts.ContainsKey(account);
     internal bool HasSettlementKey(string port, string id) => transfers.ContainsKey((false, TransferKey(id), port));
+    internal bool HasExactSettlement(string port, string id, string from, string to, long amount) =>
+        transfers.TryGetValue((false, TransferKey(id), port), out var p) &&
+        p.From == from && p.To == to && p.Amount == amount;
     internal bool Accepts(string account, string currency) =>
         !Protected(account) && accounts.TryGetValue(account, out var entry) && entry.Currency == currency;
 
@@ -162,7 +167,7 @@ internal sealed partial class AccountLedger
         var to = Balance(transfer.To);
         if (closed.Contains(transfer.From) || closed.Contains(transfer.To))
             throw new InvalidOperationException("Account closed after succession.");
-        if (transfer.Port != "council" && (protectedAccounts.Contains(from.Account) || protectedAccounts.Contains(to.Account)))
+        if (transfer.Port is not ("council" or "marketTax") && (protectedAccounts.Contains(from.Account) || protectedAccounts.Contains(to.Account)))
             throw new InvalidOperationException("Use the institution for treasury payments.");
         if (transfer.Order != null)
         {
@@ -214,7 +219,7 @@ internal sealed partial class AccountLedger
         }
         if (transfers.ContainsKey((false, key, port)) || transfers.ContainsKey((false, key + "/pay", port)))
             throw new InvalidOperationException("Reused settlement.");
-        if (port == "council" ? Protected(from) == Protected(to) :
+        if (port is "council" or "marketTax" ? Protected(from) == Protected(to) :
             Protected(from) || Protected(to) || (worker != null && Protected(worker)))
             throw new InvalidOperationException("Payment lacks treasury authority.");
         if (second != null)
@@ -376,7 +381,7 @@ internal sealed partial class AccountLedger
 
         foreach (var payment in image.Transfers)
         {
-            if (payment.Port is not (null or "settlement" or "trade" or "council" or "estate" or "contest") ||
+            if (payment.Port is not (null or "settlement" or "trade" or "council" or "estate" or "contest" or "market" or "marketTax") ||
                 payment.Workday != null && payment.Port != null)
                 throw new InvalidDataException("Unknown or mixed payment channel.");
             if (payment.Workday != true) ModuleCatalog.CheckId(payment.EventId, "eventId");

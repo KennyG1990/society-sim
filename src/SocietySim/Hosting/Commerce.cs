@@ -67,6 +67,17 @@ internal sealed partial class Commerce(string world)
     internal string Location(Trade t) => t.Kind=="deliver" ? deliveries[t.Reference!].Destination : t.Site??"";
     internal bool Repeated(Trade t) => log.TryGetValue(t.EventId,out var prior) && SameTrade(prior.Input,t);
     internal bool HasEvent(string id) => log.ContainsKey(id);
+    internal bool TryGetTrade(string eventId, out Trade trade)
+    {
+        if (log.TryGetValue(eventId, out var ex))
+        {
+            trade = ex.Input;
+            return true;
+        }
+        trade = null!;
+        return false;
+    }
+    internal IEnumerable<Trade> MarketLotTrades => log.Values.Select(e => e.Input).Where(t => t.Kind == "marketLot");
     internal bool HasScheduleHistory(string actor) =>
         lastWork.GetValueOrDefault(actor, -1) >= 0 || Hired(actor) ||
         deliveries.Values.Any(d => d.Carrier == actor) ||
@@ -94,6 +105,9 @@ internal sealed partial class Commerce(string world)
         Check(lot.Owner == owner && lot.Holder == owner && !Listed(id) && lot.Condition > 0);
         return lot;
     }
+    internal bool CanTransferFreeLot(string lotId, string owner, string site, string good, int units) =>
+        lots.TryGetValue(lotId, out var lot) && lot.Owner == owner && lot.Holder == owner &&
+        lot.Site == site && lot.Good == good && lot.Condition > 0 && !Listed(lotId) && units > 0 && lot.Units >= units;
     internal bool CanExportToWorkday(string lotId, string actor, string site, string good, int units) =>
         lots.TryGetValue(lotId, out var lot) && lot.Owner == actor && lot.Holder == actor &&
         lot.Site == site && lot.Good == good && lot.Condition == 100 && !Listed(lotId) && units > 0 && lot.Units >= units;
@@ -230,7 +244,7 @@ internal sealed partial class Commerce(string world)
                 var back = Free(source, a);
                 Check(back.Site == t.Site && back.Good == t.Good && back.Condition == 100 && n <= back.Units);
                 Remove(back, n); break;
-            case "contestLot":
+            case "contestLot": case "marketLot":
                 TransferContestLot(id, a, b, source, n);
                 break;
             case "inherit":

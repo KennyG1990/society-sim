@@ -11,6 +11,7 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 | chronicle | [Causal chronicle and epistemic POV explain API](chronicle.md) | recordChronicle, explainChronicle, chronicleStatus |
 | social | [Reports, automatic conversation, rivalry, deception and contests](social.md) | recordSocial, socialStatus, socialVeracity, recordContest, contestStatus |
 | commerce | [Ownership, firms, leases and settlement](commerce.md) | trade, tradeStatus, [previewSettlement](commerce.md#settling-overdue-debts), [planWorkshop](workshops.md), [planBusiness](business.md) |
+| markets | [Dynamic prices, civic taxation and covert markets](markets.md) | configureMarket, recordMarketSignal, setTaxPolicy, marketTrade, seizeCovert, marketStatus |
 | commerce | [Automatic sourcing and freight hiring](procurement.md) | trade with procure, freightBid, source, supplierFailed, carrierFailed, withdrawBid or stopProcurement |
 | deliberation | [Longer plans, measurements and decision packets](deliberation.md) | setAmbition, suggestAction, measure, studyStatus, [prepareDecision, resolveDecision](decision-packet.md) |
 | commerce | [Combinations of owned materials](processes.md) | planProcess, trade, tradeStatus |
@@ -82,6 +83,7 @@ The adapter chooses the stable world ID, declares what its game can actually sup
 | `fire` | The same four inputs, supplied by the game for fire response | Fire assignments, waiting calls and unit availability |
 | `social` | Enabled identity and contact evidence for externally positioned participants | Attributed reports, current beliefs, directed relationships and group membership |
 | `commerce` | No provider for barter. Enable economy for monetary transactions. | Lots, custody, opt-in shortage quotes, commitments, escrow settlement and funded agreements |
+| `markets` | Enabled `economy`, `commerce` and `institutions` | Bounded price discovery, mandate taxation/prohibitions, and covert trading with due-process seizure |
 | `deliberation` | Enabled identity and behavior | Actor goals, bounded planning and measurement records |
 | `institutions` | Enabled identity, social and economy | Mandates, staffed services, treasury authority, archives and [paid instruction](institutions.md#paid-instruction) with `instructionVersion` 1 |
 | `cooperation` | Enabled institutions and behavior with all their dependencies | Voluntary local elections and sharing of explicitly transferable levels |
