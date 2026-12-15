@@ -160,6 +160,96 @@ internal sealed partial class Social
         }
         return (null, null);
     }
+
+    internal int BaseTrust(string who, string other) => Edge(who, other).Trust;
+    internal bool HasRivalry(string who, string other) => Edge(who, other).Rivalry != null;
+
+    internal bool HasVisibleReport(string listener, string evidenceId, long asOfTick)
+    {
+        if (events.TryGetValue(evidenceId, out var ev) && ev.Tick <= asOfTick &&
+            ev.Kind is "help" or "kept" or "broken" or "deception" or "expose" &&
+            (ev.ActorId == listener || ev.Other == listener))
+            return true;
+        string? originRef = events.TryGetValue(evidenceId, out var rel) && rel.Kind is "tell" or "reading" ? rel.Reference : null;
+        if (inbox.TryGetValue(listener, out var box))
+        {
+            foreach (var r in box.Values)
+            {
+                if ((r.Origin != evidenceId && r.Receipt != evidenceId && (originRef == null || r.Origin != originRef)) ||
+                    r.Retracts != null || r.Received > asOfTick)
+                    continue;
+                if (deceptions.TryGetValue(r.Origin, out _))
+                {
+                    if (events.Values.Any(ex => ex.Kind == "expose" && ex.ActorId == listener &&
+                        ex.Reference == r.Origin && ex.Tick <= asOfTick))
+                        return true;
+                    continue;
+                }
+                if ((r.Until < long.MaxValue && asOfTick >= r.Until) ||
+                    IsWithdrawnAt(listener, r.Origin, asOfTick) ||
+                    (withdrawnAt.TryGetValue(r.Origin, out var wd) && asOfTick >= wd.Tick))
+                    continue;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    internal (string? Basis, string? CanonicalId) AffectEvidenceBasis(
+        string actorId,
+        string kind,
+        string evidenceId,
+        string? otherActorId,
+        long asOfTick)
+    {
+        if (events.TryGetValue(evidenceId, out var ev) && ev.Tick <= asOfTick)
+        {
+            if (kind == "betrayal")
+            {
+                if (ev.Kind == "expose" && ev.ActorId == actorId &&
+                    (otherActorId == null || ev.Other == otherActorId) && ev.Reference != null)
+                    return ("witnessed", ev.Reference);
+                if (ev.Kind is "broken" or "deception" && ev.Other == actorId &&
+                    (otherActorId == null || ev.ActorId == otherActorId))
+                    return ("witnessed", ev.EventId);
+            }
+            else if (kind is "rescue" or "recognition" && ev.Kind is "help" or "kept" &&
+                     (ev.Other == actorId || ev.ActorId == actorId) &&
+                     (otherActorId == null || ev.ActorId == otherActorId || ev.Other == otherActorId))
+            {
+                return ("witnessed", ev.EventId);
+            }
+        }
+        if (inbox.TryGetValue(actorId, out var box))
+        {
+            foreach (var r in box.Values)
+            {
+                if ((r.Origin != evidenceId && r.Receipt != evidenceId) || r.Retracts != null || r.Received > asOfTick)
+                    continue;
+                if (deceptions.TryGetValue(r.Origin, out var originLie))
+                {
+                    if (kind == "betrayal" && (otherActorId == null || originLie.Speaker == otherActorId) &&
+                        events.Values.Any(ex => ex.Kind == "expose" && ex.ActorId == actorId &&
+                            ex.Reference == r.Origin && ex.Tick <= asOfTick))
+                        return ("witnessed", r.Origin);
+                    continue;
+                }
+                if ((r.Until < long.MaxValue && asOfTick >= r.Until) ||
+                    IsWithdrawnAt(actorId, r.Origin, asOfTick) ||
+                    (withdrawnAt.TryGetValue(r.Origin, out var wd) && asOfTick >= wd.Tick))
+                    continue;
+                if (otherActorId != null)
+                {
+                    bool match = contests.ContainsKey(r.Origin)
+                        ? r.Value == otherActorId
+                        : r.Subject == otherActorId || r.Observer == otherActorId;
+                    if (!match) continue;
+                }
+                return (r.Hops == 0 ? "witnessed" : "hearsay", r.Origin);
+            }
+        }
+        return (null, null);
+    }
     internal bool Outstanding(string actor) => events.Values.Any(e=>e.Kind=="promise" &&
         (e.ActorId==actor || e.Other==actor) && !resolved.Contains(e.EventId));
     internal string[] Members(string group) => members[group].Keys.Order(StringComparer.Ordinal).ToArray();

@@ -32,6 +32,7 @@ internal sealed class LifecycleBook
 
     private readonly Dictionary<string, ActorState> states = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LifecycleEvent> history = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string DeceasedActor, long Tick, string? HomeSite, HashSet<string> Linked)> deathLinks = new(StringComparer.Ordinal);
     private readonly List<LifecycleEvent> ordered = [];
     private long lastTick;
     private long? seedTick;
@@ -43,6 +44,30 @@ internal sealed class LifecycleBook
     internal LifecycleEvent[] EventsSnapshot() => ordered.ToArray();
     internal int EventCount => ordered.Count;
     internal long LastTick => lastTick;
+    internal string[] GuardianAndWardsOf(string actorId)
+    {
+        var related = new HashSet<string>(StringComparer.Ordinal);
+        if (states.TryGetValue(actorId, out var s) && s.GuardianId != null &&
+            states.TryGetValue(s.GuardianId, out var g) && g.Status == "active")
+            related.Add(s.GuardianId);
+        foreach (var dep in states.Values)
+            if (dep.Status == "active" && dep.GuardianId == actorId)
+                related.Add(dep.ActorId);
+        return related.Order(StringComparer.Ordinal).ToArray();
+    }
+    internal bool TryGetDeathBereavement(string deathEventId, string actorId, long asOfTick, string? site, out string deceasedActor)
+    {
+        if (deathLinks.TryGetValue(deathEventId, out var info) && info.Tick <= asOfTick &&
+            info.Linked.Contains(actorId) && (site == null || info.HomeSite == site))
+        {
+            deceasedActor = info.DeceasedActor;
+            return true;
+        }
+        deceasedActor = "";
+        return false;
+    }
+    internal string? DeathHomeSite(string deathEventId) =>
+        deathLinks.TryGetValue(deathEventId, out var info) ? info.HomeSite : null;
     internal bool CanWork(string actorId) => !states.TryGetValue(actorId, out var s) || (s.Status == "active" && s.CanWork);
     internal bool NeedsCare(string actorId) => states.TryGetValue(actorId, out var s) && s.Status == "active" && s.NeedsCare;
 
@@ -215,6 +240,8 @@ internal sealed class LifecycleBook
                     "Death must record an active tracked actor.");
                 if (!restore && hasBlockingCommitments?.Invoke(e.ActorId) == true)
                     throw new InvalidOperationException("Resolve active holdings or orders before recording terminal lifecycle death.");
+                deathLinks[e.EventId] = (e.ActorId, e.Tick, e.HomeSite ?? s!.HomeSite,
+                    new(GuardianAndWardsOf(e.ActorId), StringComparer.Ordinal));
                 s!.Status = "deceased";
                 s.NeedsCare = false;
                 s.CanWork = false;

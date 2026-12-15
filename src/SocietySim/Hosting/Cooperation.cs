@@ -146,7 +146,7 @@ public sealed partial class EngineSession
             return false;
         }
         if (nearby.Length>32) return Refuse("crowded");
-        if (now<council.Tick || now<network.Tick || now<(commerce?.Tick??0) || now<CoalitionsTick) return Refuse("clock");
+        if (now<council.Tick || now<network.Tick || now<(commerce?.Tick??0) || now<CoalitionsTick || now<AffectTick) return Refuse("clock");
         var local=nearby.Where(a=>people.TryGetValue(a,out var p) && p.Policy.Active &&
                 p.Policy.NeedId==need && sim.FreeAt(a,site) && ledger.Accepts(a,currency))
             .Select(a=>people[a].Policy).ToArray();

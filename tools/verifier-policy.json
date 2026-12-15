@@ -16,6 +16,7 @@
   "requiredSuites": [
     "csharp:HostContract",
     "py:check_actor_identity",
+    "py:check_affect_morale",
     "py:check_agreements",
     "py:check_autonomy",
     "py:check_autonomy_soak",

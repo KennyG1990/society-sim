@@ -32,6 +32,8 @@ internal sealed class ContextKnowledge
         ModuleCatalog.CheckId(card.Source, "source");
         if (card.OriginId != null) ModuleCatalog.CheckId(card.OriginId, "originId");
         if (card.Domain == "memory" || card.Basis is not ("canon" or "reported" or "belief") ||
+            (card.Domain == "persona" && card.RecordId.StartsWith("affect/", StringComparison.Ordinal) &&
+             card.RecordId.EndsWith("/summary", StringComparison.Ordinal)) ||
             card.Tick < 0 || card.UntilTick <= card.Tick || string.IsNullOrWhiteSpace(card.Text) || card.Text.Length > 4096)
             throw new ArgumentException("Supply a named knowledge domain, basis, source, valid time and text.");
         string[] Audience(string[] ids)

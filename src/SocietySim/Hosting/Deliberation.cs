@@ -289,6 +289,8 @@ internal sealed partial class Behavior
                     if (benefit>highest) { highest=benefit; winner=rule.NeedId; }
                 }
                 score+=highest;
+                if (score > 0 && AffectBias != null)
+                    score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * AffectBias(identity.ActorId, o.Rule, tick) / 10_000));
                 var head=first ?? o;
                 if (first==null && o.Route.Distance!=distance)
                     head=o with { Route=WeightedRoutes(place,known,null).First(r=>r.Place==o.Route.Place) };

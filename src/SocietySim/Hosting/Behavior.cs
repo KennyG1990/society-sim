@@ -16,6 +16,7 @@ internal sealed partial class Behavior(string world)
 {
     private readonly Dictionary<string, Participant> actors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Store> targets = new(StringComparer.Ordinal);
+    internal Func<string, ActionRule, long, int>? AffectBias { get; set; }
     private long tick;
     private int pending;
     private const long MaxTick = 1_000_000_000_000;
@@ -86,6 +87,8 @@ internal sealed partial class Behavior(string world)
             long after = Math.Max(0, before - effect.Delta);
             score += rule.Weight * (before * before - after * after);
         }
+        if (score > 0 && AffectBias != null)
+            score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * AffectBias(actor.ActorId, action, at) / 10_000));
         return score;
     }
 

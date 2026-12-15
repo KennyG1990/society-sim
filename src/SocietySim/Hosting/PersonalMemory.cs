@@ -138,6 +138,8 @@ internal sealed class PersonalMemory
 
     private readonly ContextKnowledge knowledge = new();
     internal Social? Social { get; set; }
+    internal AffectBook? Affect { get; set; }
+    internal Func<string, string, long, bool>? AffectListenerCanSee { get; set; }
     public bool Learn(KnowledgeCard card) => knowledge.Add(card, actors.ContainsKey);
     public bool Teach(Teaching lesson) => knowledge.Teach(lesson, actors.ContainsKey);
     public ContextRef[] LinksFor(Evidence evidence) => evidence.SnapshotRevision == null ? knowledge.LinksFor(evidence) : [];
@@ -151,6 +153,9 @@ internal sealed class PersonalMemory
                 yield return new(e.EventId, "memory", "witnessed", e.EventId, e.Tick, e.Text, e.Site, e.Kind, e.Subject);
         foreach (var card in knowledge.Visible(query)) yield return card;
         if (Social != null) foreach (var evidence in Social.Visible(query)) yield return evidence;
+        if (Affect != null)
+            foreach (var evidence in Affect.Visible(query, AffectListenerCanSee ?? ((_, _, _) => false)))
+                yield return evidence;
     }
 
     public Evidence? ReadAccount(ReadAccountRequest request)
@@ -162,6 +167,12 @@ internal sealed class PersonalMemory
         if (request.AsOfTick < 0 || !actors.ContainsKey(request.ActorId) ||
             (request.ListenerId != null && !actors.ContainsKey(request.ListenerId)))
             throw new ArgumentException("Supply a nonnegative tick and registered audience.");
+        if (request.Record.Domain == "persona" && Affect != null && request.Record.Id == $"affect/{request.ActorId}/summary")
+        {
+            var card = Affect.Visible(new(request.ActorId, "affect", request.AsOfTick, ListenerId: request.ListenerId),
+                AffectListenerCanSee ?? ((_, _, _) => false)).FirstOrDefault();
+            if (card != null) return card;
+        }
         if (request.Record.Domain != "memory") return knowledge.ReadAccount(request);
         if (!events.TryGetValue(request.Record.Id, out var e) || e.Tick > request.AsOfTick ||
             Array.BinarySearch(e.Witnesses, request.ActorId, StringComparer.Ordinal) < 0) return null;

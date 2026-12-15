@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -38,6 +39,7 @@ public sealed partial class EngineSession : IDisposable
         public ChronicleImage? Chronicle { get; init; }
         public MarketsImage? Markets { get; init; }
         public CoalitionsImage? Coalitions { get; init; }
+        public AffectImage? Affect { get; init; }
     }
     private Cooperation? cooperation;
     private Institution? institution;
@@ -49,6 +51,7 @@ public sealed partial class EngineSession : IDisposable
     private ChronicleBook? chronicle;
     private MarketsBook? markets;
     private CoalitionsBook? coalitions;
+    private AffectBook? affect;
     private readonly DecisionPacketBook decisionPackets = new();
     private HashSet<string>? parkedOwners;
     private Social? social;
@@ -104,6 +107,7 @@ public sealed partial class EngineSession : IDisposable
                 if (image.Chronicle != null) ChronicleBook.Restore(image.Chronicle);
                 ValidateMarkets(image, world);
                 ValidateCoalitions(image);
+                ValidateAffect(image);
                 if (image.Workday != null)
                 {
                     var roster = ScheduledActors(image.Workday.Setup).ToHashSet(StringComparer.Ordinal);
@@ -206,8 +210,20 @@ public sealed partial class EngineSession : IDisposable
                 (obs, off, ev, at, reqSite, breachSite, sc) =>
                     CoalitionEvidenceBasis(obs, off, ev, at, reqSite, breachSite,
                         nextMemory ?? (image.Memory == null ? null : PersonalMemory.Restore(image.Memory)), nextSocial!, sc))) : null;
-        if (nextCoalitions != null && nextBehavior != null && nextCoalitions.Tick > nextBehavior.Now)
+        if (nextBehavior != null && (nextCoalitions?.Tick ?? CoalitionImageTick(image.Coalitions)) > nextBehavior.Now)
             throw new ArgumentException("Coalition history is ahead of behavior. Align clocks before activation.");
+        var affectSocial = selected.Contains("affect") && affect == null && image.Affect != null
+            ? nextSocial ?? (image.Social == null ? null : Social.Restore(image.Social, nextIds!))
+            : nextSocial;
+        var affectMem = selected.Contains("affect") && affect == null && image.Affect != null
+            ? nextMemory ?? (image.Memory == null ? null : PersonalMemory.Restore(image.Memory))
+            : nextMemory;
+        var nextAffect = selected.Contains("affect") ? affect ??
+            (image.Affect == null ? new AffectBook() : AffectBook.Restore(
+                image.Affect, nextIds!, affectSocial, nextLifecycle, affectMem,
+                RetiredWithoutExit(nextBehavior, image, affectSocial, nextLifecycle))) : null;
+        if (nextBehavior != null && (nextAffect?.Tick ?? AffectImageTick(image.Affect)) > nextBehavior.Now)
+            throw new ArgumentException("Affect history is ahead of behavior. Align clocks before activation.");
         image = new(world, nextMemory == null ? memory?.Capture() ?? image.Memory : null,
             nextEconomy == null ? economy?.Capture() ?? image.Economy : null,
             nextCivic == null ? civic?.Capture() ?? image.Civic : null,
@@ -225,7 +241,8 @@ public sealed partial class EngineSession : IDisposable
             Households = nextHouseholds == null ? households?.Capture() ?? image.Households : null,
             Chronicle = nextChronicle == null ? chronicle?.Capture() ?? image.Chronicle : null,
             Markets = nextMarkets == null ? markets?.Capture() ?? image.Markets : null,
-            Coalitions = nextCoalitions == null ? coalitions?.Capture() ?? image.Coalitions : null
+            Coalitions = nextCoalitions == null ? coalitions?.Capture() ?? image.Coalitions : null,
+            Affect = nextAffect == null ? affect?.Capture() ?? image.Affect : null
         };
         cooperation = nextCooperation;
         institution = nextInstitution;
@@ -237,6 +254,7 @@ public sealed partial class EngineSession : IDisposable
         chronicle = nextChronicle;
         markets = nextMarkets;
         coalitions = nextCoalitions;
+        affect = nextAffect;
         parkedOwners = parkedBook?.Commitments();
         parkedShifts = parkedBook?.BatchTicks;
         parkedExits = image.Social?.Events.Where(e=>e.Kind=="exit").Select(e=>e.ActorId).ToHashSet(StringComparer.Ordinal);
@@ -291,7 +309,13 @@ public sealed partial class EngineSession : IDisposable
         if (behavior!=null) behavior.ParkedRelationships=social==null && image.Social?.Events.Length>0;
         if (behavior != null) behavior.Planner = deliberation;
         if (behavior != null) behavior.Coordinator = cooperation == null ? null : this;
-        if (memory != null) memory.Social = social;
+        if (behavior != null) behavior.AffectBias = affect == null ? null : affect.ScoreMultiplierBps;
+        if (memory != null)
+        {
+            memory.Social = social;
+            memory.Affect = affect;
+            memory.AffectListenerCanSee = CanListenerSeeAffectEvidence;
+        }
         if (memory != null && identities != null)
             foreach (var actor in identities.ActorIds) memory.Register(actor);
     }
@@ -309,7 +333,8 @@ public sealed partial class EngineSession : IDisposable
         Households = households?.Capture() ?? image.Households,
         Chronicle = chronicle?.Capture() ?? image.Chronicle,
         Markets = markets?.Capture() ?? image.Markets,
-        Coalitions = coalitions?.Capture() ?? image.Coalitions
+        Coalitions = coalitions?.Capture() ?? image.Coalitions,
+        Affect = affect?.Capture() ?? image.Affect
     };
 
     private Image CaptureCompacted()
@@ -327,6 +352,10 @@ public sealed partial class EngineSession : IDisposable
             protectedObs.Add(id);
         foreach (string id in coalitions?.ReferencedEvidenceIds()
             ?? image.Coalitions?.Events.Where(e => e.Breach != null).Select(e => e.Breach!.EvidenceId)
+            ?? [])
+            protectedObs.Add(id);
+        foreach (string id in affect?.ReferencedEvidenceIds()
+            ?? image.Affect?.Events.Select(e => e.Event?.EvidenceId ?? e.Support?.EvidenceId).Where(id => id != null).Select(id => id!)
             ?? [])
             protectedObs.Add(id);
         var memImg = memory != null ? memory.CaptureCompacted(compactionPolicy, protectedObs) : image.Memory;
@@ -350,6 +379,7 @@ public sealed partial class EngineSession : IDisposable
             Chronicle = chronicle?.Capture() ?? image.Chronicle,
             Markets = markets?.Capture() ?? image.Markets,
             Coalitions = coalitions?.Capture() ?? image.Coalitions,
+            Affect = affect?.Capture() ?? image.Affect,
             Epoch = new(1, nextSeq, foldedObs, foldedXfer, foldedUses)
         };
     }
@@ -371,6 +401,9 @@ public sealed partial class EngineSession : IDisposable
             throw new ArgumentException("Renew authority at the current tick.");
         if (social!.Managed(input.Group)) throw new ArgumentException("Automatic mandates are settled by the scheduler.");
         CheckParkedClock(input.Tick);
+        if (input.Kind is "instruct" or "review" or "study" or "settleEstate" && !council.Repeated(input) &&
+            (input.Tick < CoalitionsTick || input.Tick < AffectTick))
+            throw new ArgumentException("Civic action predates an existing coalition or affect action.");
         if (input.Kind=="settleEstate") return SettleEstate(input,council);
         if (!council.Repeated(input))
         {
@@ -380,8 +413,6 @@ public sealed partial class EngineSession : IDisposable
                 (input.Kind is "serve" or "maintainUtility" or "serveFacility" or "staffFacility" && input.Other != null && !CanWorkLifecycle(input.Other)))
                 throw new ArgumentException("Actor is deceased, migrated, or lacks work eligibility.");
         }
-        if (input.Kind == "instruct" && !council.Repeated(input) && input.Tick < CoalitionsTick)
-            throw new ArgumentException("Instruction predates an existing coalition action.");
         if (input.Kind is "serve" or "instruct" or "maintainUtility" or "serveFacility" && !council.Repeated(input))
         {
             ModuleCatalog.CheckId(input.Other, "other");
@@ -429,12 +460,17 @@ public sealed partial class EngineSession : IDisposable
                 _ => 0
             }
             : 0;
+    private static long AffectImageTick(AffectImage? img) =>
+        img?.Events is { Length: > 0 } ev
+            ? ev[^1].Event?.Tick ?? ev[^1].Support!.Tick
+            : 0;
     private long SocialNow => Math.Max(Math.Max(behavior?.Now ?? image.Behavior?.Tick ?? 0, social?.Tick ?? 0),
         Math.Max(
             Math.Max(institution?.Tick ?? image.Institution?.Entries.LastOrDefault()?.Act.Tick ?? 0,
                 commerce?.Tick ?? image.Commerce?.Events.LastOrDefault()?.Input.Tick ?? 0),
             Math.Max(markets?.Tick ?? MarketImageTick(image.Markets),
-                coalitions?.Tick ?? CoalitionImageTick(image.Coalitions))));
+                Math.Max(coalitions?.Tick ?? CoalitionImageTick(image.Coalitions),
+                    affect?.Tick ?? AffectImageTick(image.Affect)))));
     public InstitutionView ReadInstitution(CivicQuery query) =>
         Enabled(institution,"institutions").View(query,social!,economy!,SocialNow);
 
@@ -571,8 +607,12 @@ public sealed partial class EngineSession : IDisposable
         if (e.Other != null && e.Kind != "expose") CheckPositionProvider(e.ActorId,e.Other);
         if (e.Tick < (institution?.Tick??0) || e.Tick < (commerce?.Tick??0) ||
             e.Tick < (markets?.Tick ?? MarketImageTick(image.Markets)) ||
-            e.Tick < (coalitions?.Tick ?? CoalitionImageTick(image.Coalitions)))
+            e.Tick < (coalitions?.Tick ?? CoalitionImageTick(image.Coalitions)) ||
+            e.Tick < AffectTick)
             throw new ArgumentException("Social input predates an existing commitment.");
+        if (e.Kind == "expose" && affect != null &&
+            (e.Tick < SocialTick || e.Tick < LifecycleTick || (behavior != null && e.Tick > behavior.Now)))
+            throw new ArgumentException("Expose clock conflicts with active affect, social, lifecycle, or behavior clock.");
         if (e.Kind=="exit" && (commerce?.Committed(e.ActorId)==true || parkedOwners?.Contains(e.ActorId)==true ||
             image.Behavior?.Autonomy?.Minds.Any(m=>m.Profile.ActorId==e.ActorId)==true ||
             image.Behavior?.Actors.Any(a=>a.ActorId==e.ActorId && a.Last?.State=="pending")==true ||
@@ -581,7 +621,22 @@ public sealed partial class EngineSession : IDisposable
             parkedHouseholdActors?.Contains(e.ActorId)==true ||
             institution?.HasFacilityRole(e.ActorId)==true))
             throw new ArgumentException("Settle existing commitments before exit. Enable dormant commerce for this check.");
-        return network.Apply(e,identities!,behavior);
+        bool applied = network.Apply(e,identities!,behavior);
+        if (applied && e.Kind == "expose" && affect != null && !Departed(e.ActorId))
+        {
+            affect.Record(
+                new(AffectHookId("auto/expose/" + e.EventId), e.Tick, e.ActorId, "betrayal", e.EventId,
+                    OtherActorId: e.Other, Intensity: 2, Private: true),
+                identities!.Known,
+                ActiveDepSeq,
+                (obs, kind, ev, other, site, at) => AffectEvidenceBasis(obs, kind, ev, other, site, at, memory, social, lifecycle),
+                SocialTick,
+                LifecycleTick,
+                SocialEventCount,
+                LifecycleEventCount,
+                autoHook: true);
+        }
+        return applied;
     }
     public SocialView ReadSocial(SocialQuery q)
     {
@@ -833,6 +888,9 @@ public sealed partial class EngineSession : IDisposable
         Enabled(markets, "markets").View(query, institution!);
 
     private long CoalitionsTick => coalitions?.Tick ?? CoalitionImageTick(image.Coalitions);
+    private long AffectTick => affect?.Tick ?? AffectImageTick(image.Affect);
+    private long SocialTick => social?.Tick ?? image.Social?.Events.LastOrDefault()?.Tick ?? 0;
+    private int SocialEventCount => social?.Count ?? image.Social?.Events.Length ?? 0;
     private long LifecycleTick => lifecycle?.LastTick ?? image.Lifecycle?.Events.LastOrDefault()?.Tick ?? 0;
     private int LifecycleEventCount => lifecycle?.EventCount ?? image.Lifecycle?.Events.Length ?? 0;
 
@@ -847,18 +905,62 @@ public sealed partial class EngineSession : IDisposable
         return count;
     }
 
-    private static Dictionary<string, long> RetiredWithoutExit(Behavior? liveBehavior, Image snapshot, Social soc, LifecycleBook? life)
+    private static Dictionary<string, long> RetiredWithoutExit(Behavior? liveBehavior, Image snapshot, Social? soc, LifecycleBook? life)
     {
         var dict = new Dictionary<string, long>(StringComparer.Ordinal);
         var minds = (liveBehavior?.Capture() ?? snapshot.Behavior)?.Autonomy?.Minds;
         if (minds == null) return dict;
-        var exited = soc.EventsSnapshot().Where(e => e.Kind == "exit").Select(e => e.ActorId).ToHashSet(StringComparer.Ordinal);
+        var exited = (soc?.EventsSnapshot() ?? snapshot.Social?.Events ?? [])
+            .Where(e => e.Kind == "exit").Select(e => e.ActorId).ToHashSet(StringComparer.Ordinal);
         var dead = (life?.EventsSnapshot() ?? snapshot.Lifecycle?.Events ?? [])
             .Where(e => e.Kind == "death").Select(e => e.ActorId).ToHashSet(StringComparer.Ordinal);
         foreach (var m in minds)
             if (m.Terminal != null && m.RetiredAt is long rt && !exited.Contains(m.Profile.ActorId) && !dead.Contains(m.Profile.ActorId))
                 dict[m.Profile.ActorId] = rt;
         return dict;
+    }
+
+    private static string AffectHookId(string raw) => raw.Length <= 256 ? raw :
+        "auto/" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(raw)));
+
+    private bool CanListenerSeeAffectEvidence(string listenerId, string evidenceId, long asOfTick) =>
+        memory?.WitnessedAtOrBefore(listenerId, evidenceId, asOfTick) == true ||
+        social?.HasVisibleReport(listenerId, evidenceId, asOfTick) == true ||
+        lifecycle?.TryGetDeathBereavement(evidenceId, listenerId, asOfTick, null, out _) == true;
+
+    private static (string? Basis, string? CanonicalId) AffectEvidenceBasis(
+        string actorId,
+        string kind,
+        string evidenceId,
+        string? otherActorId,
+        string? site,
+        long asOfTick,
+        PersonalMemory? mem,
+        Social? soc,
+        LifecycleBook? life)
+    {
+        if (kind == "bereavement" && life?.TryGetDeathBereavement(evidenceId, actorId, asOfTick, site, out string deceased) == true &&
+            (otherActorId == null || deceased == otherActorId))
+            return ("witnessed", "lc:" + evidenceId);
+        if (mem?.TryGetWitnessedAtOrBefore(actorId, evidenceId, asOfTick, out var obs) == true &&
+            (site == null || obs!.Site == site) &&
+            (otherActorId == null || obs!.Subject == otherActorId))
+            return ("witnessed", "mem:" + obs!.EventId);
+        if (site != null || soc == null) return (null, null);
+        var (sBasis, sCanonical) = soc.AffectEvidenceBasis(actorId, kind, evidenceId, otherActorId, asOfTick);
+        return sBasis != null && sCanonical != null ? (sBasis, "soc:" + sCanonical) : (null, null);
+    }
+
+    private static void ValidateAffect(Image snapshot)
+    {
+        if (snapshot.Affect == null) return;
+        if (snapshot.Identities == null)
+            throw new InvalidDataException("Missing identity state for stored affect history.");
+        var ids = ActorIdentities.Restore(snapshot.Identities);
+        var soc = snapshot.Social == null ? null : Social.Restore(snapshot.Social, ids);
+        var mem = snapshot.Memory == null ? null : PersonalMemory.Restore(snapshot.Memory);
+        var life = snapshot.Lifecycle == null ? null : LifecycleBook.Restore(snapshot.Lifecycle, ids);
+        AffectBook.Restore(snapshot.Affect, ids, soc, life, mem, RetiredWithoutExit(null, snapshot, soc, life));
     }
 
     private static (string? Basis, string? CanonicalId) CoalitionEvidenceBasis(
@@ -950,6 +1052,47 @@ public sealed partial class EngineSession : IDisposable
 
     public CoalitionStatusView CoalitionStatus(CoalitionQuery? query = null) =>
         Enabled(coalitions, "coalitions").View(query, ActiveDepSeq);
+
+    public bool RecordAffect(AffectEventRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var book = Enabled(affect, "affect");
+        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        return book.Record(
+            request,
+            identities!.Known,
+            ActiveDepSeq,
+            (obs, kind, ev, other, site, at) => AffectEvidenceBasis(obs, kind, ev, other, site, at, memory, social, lifecycle),
+            SocialTick,
+            LifecycleTick,
+            SocialEventCount,
+            LifecycleEventCount);
+    }
+
+    public bool SupportAffect(AffectSupportRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var book = Enabled(affect, "affect");
+        if (!book.HasEvent(request.EventId))
+        {
+            if (social == null && image.Social?.Events.Length > 0)
+                throw new InvalidOperationException("Enable parked social module before recording affect support.");
+            CheckSharedClock(request.Tick);
+        }
+        return book.Support(
+            request,
+            social,
+            identities!.Known,
+            ActiveDepSeq,
+            (obs, kind, ev, other, site, at) => AffectEvidenceBasis(obs, kind, ev, other, site, at, memory, social, lifecycle),
+            SocialTick,
+            LifecycleTick,
+            SocialEventCount,
+            LifecycleEventCount);
+    }
+
+    public AffectStatusView AffectStatus(AffectQuery? query = null) =>
+        Enabled(affect, "affect").View(query, CanListenerSeeAffectEvidence);
     public bool Observe(Observation value)
     {
         ArgumentNullException.ThrowIfNull(value);

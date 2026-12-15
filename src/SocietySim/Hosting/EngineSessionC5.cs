@@ -107,6 +107,14 @@ public sealed partial class EngineSession
         {
             if (input.Tick < CoalitionsTick)
                 throw new ArgumentException("Lifecycle event predates existing coalition history.");
+            if (input.Tick < AffectTick)
+                throw new ArgumentException("Lifecycle event predates existing affect history.");
+            if (input.Kind == "death" && affect != null)
+            {
+                CheckParkedClock(input.Tick);
+                if (input.Tick < SocialTick || input.Tick < LifecycleTick || (behavior != null && input.Tick > behavior.Now))
+                    throw new ArgumentException("Lifecycle death clock conflicts with active affect, social, lifecycle, or behavior clock.");
+            }
             if (terminalActors.Contains(input.ActorId) ||
                 (social != null ? !social.Present(input.ActorId) : parkedExits?.Contains(input.ActorId) == true))
                 throw new ArgumentException("Actor has permanently retired, exited, or died.");
@@ -122,6 +130,9 @@ public sealed partial class EngineSession
                     behavior.CheckLifecycleBlock(input.ActorId, allowEnrolled: false, input.Tick);
             }
         }
+        string[]? grieving = input.Kind == "death" && affect != null && !book.HasEvent(input.EventId)
+            ? book.GuardianAndWardsOf(input.ActorId)
+            : null;
         bool applied = book.Record(input, identities!, a => HasBlockingCommitments(a, input.Tick),
             hasWorkBlockers: a => HasWorkEligibilityBlockers(a, input.Tick));
         if (applied && input.Kind == "death")
@@ -129,6 +140,25 @@ public sealed partial class EngineSession
             terminalActors.Add(input.ActorId);
             cooperation?.People.Remove(input.ActorId);
             behavior?.Retire(input.ActorId, input.Tick);
+            if (affect != null && grieving is { Length: > 0 })
+            {
+                string? site = input.HomeSite ?? book.DeathHomeSite(input.EventId);
+                foreach (string related in grieving)
+                {
+                    if (Departed(related)) continue;
+                    affect.Record(
+                        new(AffectHookId("auto/death/" + input.EventId + "/" + related), input.Tick, related,
+                            "bereavement", input.EventId, OtherActorId: input.ActorId, Site: site, Intensity: 2, Private: false),
+                        identities!.Known,
+                        ActiveDepSeq,
+                        (obs, kind, ev, other, evSite, at) => AffectEvidenceBasis(obs, kind, ev, other, evSite, at, memory, social, lifecycle),
+                        SocialTick,
+                        LifecycleTick,
+                        SocialEventCount,
+                        LifecycleEventCount,
+                        autoHook: true);
+                }
+            }
         }
         return applied;
     }
@@ -255,11 +285,13 @@ public sealed partial class EngineSession
         _ = Enabled(deliberation, "deliberation");
         var decisions = Decisions;
         if (memory != null)
-            return decisionPackets.Prepare(world, request, decisions, identities!, deliberation, memory, social);
-        var packet = decisionPackets.Prepare(world, request, decisions, identities!, deliberation, null, social);
+            return decisionPackets.Prepare(world, request, decisions, identities!, deliberation, memory, social, affect,
+                CanListenerSeeAffectEvidence);
+        var packet = decisionPackets.Prepare(world, request, decisions, identities!, deliberation, null, social, affect,
+            CanListenerSeeAffectEvidence);
         if (request.MaxEvidence > 0 && social != null)
         {
-            var q = new ContextQuery(request.ActorId, "decision", request.Tick);
+            var q = new ContextQuery(request.ActorId, "decision", request.Tick, ListenerId: request.ListenerId);
             var ev = social.Visible(q).OrderByDescending(e => e.Tick).ThenBy(e => e.Id, StringComparer.Ordinal)
                 .Take(request.MaxEvidence).ToArray();
             return packet with { VisibleEvidence = ev };

@@ -20,7 +20,8 @@ Input (`DecisionRequest`):
   "actorId": "a1",
   "tick": 0,
   "maxCandidates": 8,
-  "maxEvidence": 5
+  "maxEvidence": 5,
+  "listenerId": null
 }
 ```
 
@@ -31,6 +32,7 @@ Output (`DecisionPacket`):
 * `legalMoves[]` — deterministic list of `{ choice, actionId, targetId, site, cost, duration, deterministicScore }` (`choice` starts at `1`).
 * `visibleEvidence[]` — up to `maxEvidence` non-private evidence rows visible to `actorId`.
 * `personality` — actor's `Disposition` when `social` is enabled, otherwise `null`.
+* `affect` — audience-scoped `AffectSnapshot` (`stress`, `grief`, `resentment`, `morale`, `mood`, `visibleCauses`) when `affect` is enabled, otherwise `null`.
 * `responseSchema` — JSON Schema string enforcing exact `choice` integer and optional short `reason` (`<= 256` chars), with `additionalProperties: false`.
 
 ```json
