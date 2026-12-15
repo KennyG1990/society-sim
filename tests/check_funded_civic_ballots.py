@@ -160,6 +160,14 @@ def _run_suite(root: Path, GameConnection, encoding: str | None) -> None:
         iv2 = g.call("institutionStatus", group="city", actorId="alice")
         tie_bal = next(b for b in iv2["ballots"] if b["ballotId"] == "order-vote")
         assert list(tie_bal["tallies"].keys()) == ["opt-A", "opt-B"] and tie_bal.get("winner") is None, tie_bal
+        # Saving while an open or tied secret ballot has Winner == null must succeed and reopen cleanly!
+        assert g.call("govern", eventId="bal-open2", kind="openBallot", actorId="mayor", group="city", tick=7,
+                      ballotId="open-save-vote", closeTick=9, candidates=["x", "y"])["applied"]
+        sha_null_winner = _save(g)
+    with GameConnection(cfg, slot, expected_sha256=sha_null_winner) as g:
+        iv3 = g.call("institutionStatus", group="city", actorId="alice")
+        assert next(b for b in iv3["ballots"] if b["ballotId"] == "order-vote").get("winner") is None
+        assert not next(b for b in iv3["ballots"] if b["ballotId"] == "open-save-vote")["closed"]
     print(f"PASS funded civic dispatch, admissible appeals & un-leakable secret ballots across {label}")
 
 

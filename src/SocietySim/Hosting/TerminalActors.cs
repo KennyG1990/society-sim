@@ -16,13 +16,15 @@ public sealed partial class EngineSession
         if (!book.CanRetire(input,executionSession,identities!)) return false;
         string id=input.ActorId;
         if (commerce?.Committed(id)==true || parkedOwners?.Contains(id)==true ||
-            ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(id))
+            ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(id) ||
+            households?.HasActiveMembershipOrShift(id, input.Tick)==true || parkedHouseholdActors?.Contains(id)==true ||
+            institution?.HasFacilityRole(id)==true)
             throw new InvalidOperationException("Resolve custody, trade and scheduled work before retirement.");
         if (image.Cooperation?.People.Any(p=>p.Policy.ActorId==id)==true)
             throw new InvalidOperationException("Restore the actor's cooperation policy before retirement.");
         if (image.Social?.Events.Length>0 || social?.Outstanding(id)==true ||
             (commerce?.Tick??0)>input.Tick || (institution?.Tick??0)>input.Tick ||
-            social?.HasEvent(input.EventId)==true)
+            (households?.LastTick??0)>input.Tick || social?.HasEvent(input.EventId)==true)
             throw new InvalidOperationException("Restore social context and resolve existing obligations first.");
         // This is the last fallible step. Preserve exit semantics if a social authority is present.
         social?.Apply(new(input.EventId,input.Tick,id,"exit"),identities!,null);

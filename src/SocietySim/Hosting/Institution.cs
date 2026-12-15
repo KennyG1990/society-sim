@@ -11,6 +11,9 @@ public sealed record CivicAct(string EventId, long Tick, string Group, string Ac
     public long? CloseTick { get; init; }
     public string[]? Candidates { get; init; }
     public string? Choice { get; init; }
+    public string? UtilityId { get; init; }
+    public string? FacilityId { get; init; }
+    public int? StaffMin { get; init; }
 }
 public sealed record CivicQuery(string Group, string ActorId);
 public sealed record ServiceRecord(string Id, long Tick, string Leader, string Worker, string Recipient, long Cost, string Service);
@@ -20,6 +23,9 @@ public sealed record InstitutionView(string Site, long Funds, string? Leader, st
     public Dictionary<string, string>? Guardians { get; init; }
     public AppropriationView[]? Appropriations { get; init; }
     public SecretBallotView[]? Ballots { get; init; }
+    public UtilityView[]? Utilities { get; init; }
+    public FacilityView[]? Facilities { get; init; }
+    public MarketZoneView[]? MarketZones { get; init; }
 }
 internal sealed record CivicEntry(CivicAct Act, int SocialCount, bool? PropertyTransfer=null);
 internal sealed record InstitutionImage(CivicEntry[] Entries)
@@ -83,6 +89,9 @@ internal sealed partial class Institution
         Check(e.BallotId == null && e.CloseTick == null && e.Candidates == null || e.Kind == "openBallot" ||
               (e.Kind is "castSecretBallot" or "closeBallot" && e.CloseTick == null && e.Candidates == null));
         Check(e.Choice == null || e.Kind == "castSecretBallot");
+        Check(e.UtilityId == null || e.Kind is "defineUtility" or "recordOutage" or "maintainUtility");
+        Check(e.FacilityId == null || e.Kind is "openFacility" or "staffFacility" or "relieveFacility" or "enrollFacility" or "releaseFacility" or "serveFacility" or "missFacility");
+        Check(e.StaffMin == null || e.Kind == "openFacility");
         string who=e.ActorId, name=e.Group, other=e.Other??"", reference=e.Reference??"";
         ModuleCatalog.CheckId(who,"actor"); ModuleCatalog.CheckId(name,"group");
         Check(social.Member(name,who) && e.Tick>=Tick && e.Tick>=social.Tick && e.Tick<=1_000_000_000_000 &&
@@ -117,7 +126,7 @@ internal sealed partial class Institution
                     break;
                 case "volunteer":
                     Check(!body.Dependents.Contains(who) && body.Staff.Add(who)); break;
-                case "resign": Check(body.Staff.Remove(who)); break;
+                case "resign": Check(!HasFacilityStaffRole(e.Group, who) && body.Staff.Remove(who)); break;
                 case "dependent":
                     Check(mandated && social.Member(name,other) && other!=who && !body.Staff.Contains(other) &&
                         body.Dependents.Add(other)); break;
@@ -198,10 +207,16 @@ internal sealed partial class Institution
                         Parent=text.Receipt,Hops=1 });
                     break;
                 case "appropriate": case "openBallot": case "castSecretBallot": case "closeBallot":
-                ApplyFundingOrBallot(e, body, social, bank, mandated, replay);
-                break;
-            case "dissolve":
-                    Check(mandated && (replay || bank.Balance(body.Account).Amount==0 && GroupReserved(e.Group)==0));
+                    ApplyFundingOrBallot(e, body, social, bank, mandated, replay);
+                    break;
+                case "defineUtility": case "recordOutage": case "maintainUtility":
+                case "openFacility": case "staffFacility": case "relieveFacility":
+                case "enrollFacility": case "releaseFacility": case "serveFacility": case "missFacility":
+                case "zoneMarket": case "unzoneMarket":
+                    ApplyInfrastructure(e, body, social, bank, behavior, mandated, replay);
+                    break;
+                case "dissolve":
+                    Check(mandated && (replay || bank.Balance(body.Account).Amount==0 && GroupReserved(e.Group)==0 && !HasActiveInfrastructure(e.Group)));
                     body.Closed=true; break;
                 default: throw new ArgumentException("Unknown institutional action.");
             }
@@ -220,7 +235,10 @@ internal sealed partial class Institution
         {
             Guardians = body.Guardians.Count == 0 ? null : new(body.Guardians, StringComparer.Ordinal),
             Appropriations = ViewAppropriations(q.Group),
-            Ballots = ViewBallots(q.Group)
+            Ballots = ViewBallots(q.Group),
+            Utilities = ViewUtilities(q.Group),
+            Facilities = ViewFacilities(q.Group),
+            MarketZones = ViewMarketZones(q.Group)
         };
     }
     public InstitutionImage Capture() => new(history.Values.ToArray())

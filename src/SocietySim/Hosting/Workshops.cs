@@ -27,7 +27,7 @@ public sealed partial class EngineSession
             .Select(t=>(Worker:Commerce.Worker(t)!,t.Tick)).ToHashSet();
         var roster=ScheduledActors(saved.Workday?.Setup).ToHashSet(StringComparer.Ordinal);
         if (shifts.Any(t=>roster.Contains(t.Worker)) || saved.Institution?.Entries.Any(r=>
-            (r.Act.Kind is "serve" or "instruct" && shifts.Contains((r.Act.Other!,r.Act.Tick))) ||
+            (r.Act.Kind is "serve" or "instruct" or "maintainUtility" or "serveFacility" && shifts.Contains((r.Act.Other!,r.Act.Tick))) ||
             r.Act.Kind=="instruct" && shifts.Contains((r.Act.Reference!,r.Act.Tick)))==true)
             throw new InvalidDataException("Production and service overlap.");
         var usingStudy=saved.Commerce.Events.Select(e=>e.Input)
@@ -72,7 +72,7 @@ public sealed partial class EngineSession
             (identities!=null ? identities.Resolve(new(ActorId:actor))!=null : image.Identities==null),
             worker=>CanHire(worker,q.Site,q.Tick) && institution?.Worked(worker,q.Tick)!=true &&
                 image.Institution?.Entries.Any(e=>e.Act.Tick==q.Tick &&
-                    (e.Act.Kind=="serve" && e.Act.Other==worker ||
+                    (e.Act.Kind is "serve" or "maintainUtility" or "serveFacility" && e.Act.Other==worker ||
                     e.Act.Kind=="instruct" && (e.Act.Other==worker || e.Act.Reference==worker)))!=true,
             (permit,worker)=>MeasuredWaste(permit,worker,q.Tick));
     }

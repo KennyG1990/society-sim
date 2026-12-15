@@ -23,6 +23,8 @@ A manifest with `{"version":1,"world":"reserve","provides":["actorIds"],"enable"
 
 A new binding starts at revision 1. A lookup accepts either key and returns `found` plus the identity when present. An update is a full replacement of the descriptor. Supply the revision you read and repeat the lists you want to retain. An omitted list becomes empty. The engine rejects key reassignment and stale edits. Replaying the latest accepted request returns `applied: false`. Roles, affiliations, tags and capabilities are case-sensitive sets. In-process hosts use `EngineSession.BindActor` and `ResolveActor`.
 
+With `householdVersion: 1`, `identity` also provides `recordHousehold` and `householdStatus` (`form`, `join`, `leave`, `relocate`, `coverCare`, `releaseCare`, `missCare`, `dissolve`) to group bound individuals into households with bounded cross-household care coverage and non-overlapping caregiver shifts across save/reopen.
+
 ## How identity affects behavior
 
 | Capability | Engine checks | Host or module still supplies |

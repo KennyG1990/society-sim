@@ -41,6 +41,7 @@ internal sealed class LifecycleBook
     internal bool IsDeceased(string actorId) => states.TryGetValue(actorId, out var s) && s.Status == "deceased";
     internal bool IsInactive(string actorId) => states.TryGetValue(actorId, out var s) && s.Status is "deceased" or "migrated";
     internal bool CanWork(string actorId) => !states.TryGetValue(actorId, out var s) || (s.Status == "active" && s.CanWork);
+    internal bool NeedsCare(string actorId) => states.TryGetValue(actorId, out var s) && s.Status == "active" && s.NeedsCare;
 
     private static void Check(bool ok, string msg = "Invalid lifecycle event, state transition, or care assignment.")
     {
@@ -48,7 +49,7 @@ internal sealed class LifecycleBook
     }
 
     public bool Record(LifecycleEvent e, ActorIdentities ids, Func<string, bool>? hasBlockingCommitments = null,
-        bool restore = false)
+        bool restore = false, Func<string, bool>? hasWorkBlockers = null)
     {
         ArgumentNullException.ThrowIfNull(e);
         ModuleCatalog.CheckId(e.EventId, "eventId");
@@ -142,7 +143,7 @@ internal sealed class LifecycleBook
                 Check(!(nextNeedsCare && nextCanWork), "Dependent needing care cannot work simultaneously.");
                 if (nextNeedsCare && states.Values.Any(d => d.Status == "active" && d.NeedsCare && d.GuardianId == e.ActorId))
                     throw new InvalidOperationException("Transfer dependent care before marking guardian as needing care.");
-                if (nextCanWork == false && !restore && hasBlockingCommitments?.Invoke(e.ActorId) == true)
+                if (nextCanWork == false && !restore && (hasWorkBlockers ?? hasBlockingCommitments)?.Invoke(e.ActorId) == true)
                     throw new InvalidOperationException("Settle active work commitments before revoking work eligibility.");
                 s!.Stage = e.Stage!;
                 s.NeedsCare = nextNeedsCare;
@@ -162,7 +163,7 @@ internal sealed class LifecycleBook
                 Check(e.CanWork != true, "Dependent needing care cannot work simultaneously.");
                 if (states.Values.Any(d => d.Status == "active" && d.NeedsCare && d.GuardianId == e.ActorId))
                     throw new InvalidOperationException("Transfer dependent care before marking guardian as needing care.");
-                if (!restore && dep!.CanWork && hasBlockingCommitments?.Invoke(e.ActorId) == true)
+                if (!restore && dep!.CanWork && (hasWorkBlockers ?? hasBlockingCommitments)?.Invoke(e.ActorId) == true)
                     throw new InvalidOperationException("Settle active work commitments before revoking work eligibility.");
                 dep!.NeedsCare = true;
                 dep.CanWork = false;

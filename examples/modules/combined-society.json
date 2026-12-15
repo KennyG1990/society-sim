@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "world": "combined-society/town-convergence",
+  "checkpointEncoding": "br2",
+  "compaction": {
+    "retainObservations": 32,
+    "retainTransfers": 64,
+    "retainUses": 64
+  },
+  "provides": [
+    "actorIds",
+    "witnesses",
+    "reportIntents",
+    "ruleDefinitions",
+    "accountIds",
+    "openingBalances",
+    "placeIds",
+    "goodIds",
+    "opportunities",
+    "actionOutcomes",
+    "unitIds",
+    "arrivalReceipts",
+    "outcomeReceipts"
+  ],
+  "enable": [
+    "identity",
+    "memory",
+    "retrieval",
+    "witnessReports",
+    "economy",
+    "behavior",
+    "workday",
+    "law",
+    "police",
+    "fire",
+    "social",
+    "commerce",
+    "deliberation",
+    "institutions",
+    "cooperation"
+  ]
+}

@@ -71,7 +71,8 @@ public sealed partial class EngineSession
         var events=saved.Social?.Events??[];
         var entries=saved.Institution?.Entries??[];
         if ((saved.Economy?.Transfers.Count(p=>p.Port=="council")??0)!=
-            entries.Count(row=>row.Act.Kind is "contribute" or "serve" or "instruct"))
+            entries.Count(row=>row.Act.Kind is "contribute" or "serve" or "instruct" or "maintainUtility" ||
+                row.Act.Kind == "serveFacility" && row.Act.Amount > 0))
             throw new InvalidDataException("Orphan or missing treasury payment.");
         int matched=0;
         var attendees=new Dictionary<string,long>(StringComparer.Ordinal);

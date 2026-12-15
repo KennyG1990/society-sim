@@ -34,6 +34,7 @@ public sealed partial class EngineSession : IDisposable
         public EpochMetadata? Epoch { get; init; }
         public LifecycleImage? Lifecycle { get; init; }
         public ContestImage? Contests { get; init; }
+        public HouseholdImage? Households { get; init; }
     }
     private Cooperation? cooperation;
     private Institution? institution;
@@ -41,6 +42,7 @@ public sealed partial class EngineSession : IDisposable
     private Commerce? commerce;
     private LifecycleBook? lifecycle;
     private ContestBook? contests;
+    private HouseholdBook? households;
     private readonly DecisionPacketBook decisionPackets = new();
     private HashSet<string>? parkedOwners;
     private Social? social;
@@ -178,6 +180,8 @@ public sealed partial class EngineSession : IDisposable
             Cooperation.Restore(image.Cooperation,nextBehavior!,nextEconomy!,nextSocial!,nextInstitution!) : null;
         var nextLifecycle = selected.Contains("identity") ? lifecycle ??
             (image.Lifecycle == null ? new LifecycleBook() : LifecycleBook.Restore(image.Lifecycle, nextIds!)) : null;
+        var nextHouseholds = selected.Contains("identity") ? households ??
+            (image.Households == null ? new HouseholdBook() : HouseholdBook.Restore(image.Households, nextIds!)) : null;
         var nextContests = selected.Contains("social") ? contests ??
             (image.Contests == null ? new ContestBook() : ContestBook.Restore(image.Contests, nextIds!)) : null;
         image = new(world, nextMemory == null ? memory?.Capture() ?? image.Memory : null,
@@ -193,13 +197,15 @@ public sealed partial class EngineSession : IDisposable
             nextCooperation == null ? cooperation?.Capture() ?? image.Cooperation : null)
         {
             Lifecycle = nextLifecycle == null ? lifecycle?.Capture() ?? image.Lifecycle : null,
-            Contests = nextContests == null ? contests?.Capture() ?? image.Contests : null
+            Contests = nextContests == null ? contests?.Capture() ?? image.Contests : null,
+            Households = nextHouseholds == null ? households?.Capture() ?? image.Households : null
         };
         cooperation = nextCooperation;
         institution = nextInstitution;
         deliberation = nextDeliberation;
         commerce = nextCommerce;
         lifecycle = nextLifecycle;
+        households = nextHouseholds;
         contests = nextContests;
         parkedOwners = parkedBook?.Commitments();
         parkedShifts = parkedBook?.BatchTicks;
@@ -215,6 +221,17 @@ public sealed partial class EngineSession : IDisposable
         {
             parkedLifecycleInactive = null;
             parkedLifecycleNonWorkers = null;
+        }
+        if (nextHouseholds == null && image.Households != null)
+        {
+            var tmpHh = HouseholdBook.Restore(image.Households, nextIds ?? identities ?? ActorIdentities.Restore(image.Identities!));
+            var hhIds = image.Households.Events.SelectMany(e => new[] { e.ActorId, e.DependentId, e.CaregiverId })
+                .Where(a => a != null).Select(a => a!).Distinct(StringComparer.Ordinal).ToArray();
+            parkedHouseholdActors = hhIds.Where(a => tmpHh.HasActiveMembershipOrShift(a)).ToHashSet(StringComparer.Ordinal);
+        }
+        else
+        {
+            parkedHouseholdActors = null;
         }
         hostedContext?.Dispose();
         hostedContext = null;
@@ -253,7 +270,8 @@ public sealed partial class EngineSession : IDisposable
         cooperation?.Capture() ?? image.Cooperation)
     {
         Lifecycle = lifecycle?.Capture() ?? image.Lifecycle,
-        Contests = contests?.Capture() ?? image.Contests
+        Contests = contests?.Capture() ?? image.Contests,
+        Households = households?.Capture() ?? image.Households
     };
 
     private Image CaptureCompacted()
@@ -280,6 +298,7 @@ public sealed partial class EngineSession : IDisposable
         {
             Lifecycle = lifecycle?.Capture() ?? image.Lifecycle,
             Contests = contests?.Capture() ?? image.Contests,
+            Households = households?.Capture() ?? image.Households,
             Epoch = new(1, nextSeq, foldedObs, foldedXfer, foldedUses)
         };
     }
@@ -305,13 +324,15 @@ public sealed partial class EngineSession : IDisposable
         if (!council.Repeated(input))
         {
             if (Departed(input.ActorId) || (input.Other != null && Departed(input.Other)) ||
+                (input.Kind is "enrollFacility" or "missFacility" && input.Reference != null && Departed(input.Reference)) ||
                 input.Allocations?.Any(h => Departed(h.HeirId) || (h.CareForDependent != null && Departed(h.CareForDependent))) == true ||
-                (input.Kind == "serve" && input.Other != null && !CanWorkLifecycle(input.Other)))
+                (input.Kind is "serve" or "maintainUtility" or "serveFacility" or "staffFacility" && input.Other != null && !CanWorkLifecycle(input.Other)))
                 throw new ArgumentException("Actor is deceased, migrated, or lacks work eligibility.");
         }
-        if (input.Kind is "serve" or "instruct" && !council.Repeated(input))
+        if (input.Kind is "serve" or "instruct" or "maintainUtility" or "serveFacility" && !council.Repeated(input))
         {
-            CheckPositionProvider(input.Other,input.Reference);
+            ModuleCatalog.CheckId(input.Other, "other");
+            CheckPositionProvider(input.Other, input.Kind is "instruct" or "serveFacility" ? input.Reference : null);
             if (ProductionShift(input.Other!,input.Tick) ||
                 input.Kind=="instruct" && ProductionShift(input.Reference!,input.Tick))
                 throw new ArgumentException("A production shift already occupied this time.");
@@ -322,11 +343,12 @@ public sealed partial class EngineSession : IDisposable
         {
             var roster=workday?.Capture().Setup??image.Workday?.Setup;
             if (commerce?.Committed(account)==true || parkedOwners?.Contains(account)==true ||
+                households?.HasActiveAccount(account)==true ||
                 roster!=null && WorkAccounts(roster).Contains(account))
                 throw new InvalidOperationException("A treasury needs a dedicated account. Enable dormant trade for this check.");
         }
         var applied=council.Execute(input,social!,economy!,civic,identities!,behavior);
-        if (applied && input.Kind is "serve" or "instruct") behavior?.BookLabor(input.Other!);
+        if (applied && input.Kind is "serve" or "instruct" or "maintainUtility" or "serveFacility") behavior?.BookLabor(input.Other!);
         if (applied && input.Kind=="instruct") behavior?.BookLabor(input.Reference!);
         return applied;
     }
@@ -357,6 +379,7 @@ public sealed partial class EngineSession : IDisposable
     private HashSet<string>? parkedExits;
     private HashSet<string>? parkedLifecycleInactive;
     private HashSet<string>? parkedLifecycleNonWorkers;
+    private HashSet<string>? parkedHouseholdActors;
     private void CheckParkedClock(long tick)
     {
         if (image.Behavior is {} paused && tick>paused.Tick)
@@ -428,8 +451,12 @@ public sealed partial class EngineSession : IDisposable
             behavior?.CheckLabor(worker);
             if (request.Kind == "handover") behavior?.CheckLabor(request.Other!);
         }
+        int maxSiteConcessions = request.Kind == "grantLease" && request.Site != null
+            ? (institution?.MarketConcessionLimit(request.Site) ?? 1)
+            : 1;
         var applied=book.Execute(request,economy,social,
-            eligible:(actor,site,holder)=>CanHire(actor,site,request.Tick,holder),absent:Departed);
+            eligible:(actor,site,holder)=>CanHire(actor,site,request.Tick,holder),absent:Departed,
+            maxSiteConcessions:maxSiteConcessions);
         if (applied && worker!=null)
         {
             behavior?.BookLabor(worker);
@@ -453,6 +480,8 @@ public sealed partial class EngineSession : IDisposable
             (e.Kind != "expose" && e.Other != null && (terminalActors.Contains(e.Other) || lifecycle?.IsInactive(e.Other) == true)))
             throw new ArgumentException("Actor has retired, migrated, or died.");
         CheckParkedClock(e.Tick);
+        if (e.Kind == "leave" && e.Subject != null && institution?.HasFacilityRoleInGroup(e.Subject, e.ActorId) == true)
+            throw new ArgumentException("Release facility staff and enrollment roles before leaving group.");
         if (e.Kind=="exit" && network.Outstanding(e.ActorId)) throw new ArgumentException("Resolve outstanding promises first.");
         if (e.Other != null && e.Kind != "expose") CheckPositionProvider(e.ActorId,e.Other);
         if (e.Tick < (institution?.Tick??0) || e.Tick < (commerce?.Tick??0))
@@ -460,7 +489,10 @@ public sealed partial class EngineSession : IDisposable
         if (e.Kind=="exit" && (commerce?.Committed(e.ActorId)==true || parkedOwners?.Contains(e.ActorId)==true ||
             image.Behavior?.Autonomy?.Minds.Any(m=>m.Profile.ActorId==e.ActorId)==true ||
             image.Behavior?.Actors.Any(a=>a.ActorId==e.ActorId && a.Last?.State=="pending")==true ||
-            ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(e.ActorId)))
+            ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(e.ActorId) ||
+            households?.HasActiveMembershipOrShift(e.ActorId, e.Tick)==true ||
+            parkedHouseholdActors?.Contains(e.ActorId)==true ||
+            institution?.HasFacilityRole(e.ActorId)==true))
             throw new ArgumentException("Settle existing commitments before exit. Enable dormant commerce for this check.");
         return network.Apply(e,identities!,behavior);
     }

@@ -84,12 +84,20 @@ public sealed partial class EngineSession
             throw new InvalidDataException("Orphan contest lot transfer in commerce journal.");
     }
 
-    private bool HasBlockingCommitments(string actor) =>
+    private bool HasWorkEligibilityBlockers(string actor, long? asOfTick = null) =>
         commerce?.Committed(actor) == true || parkedOwners?.Contains(actor) == true || social?.Outstanding(actor) == true ||
         cooperation?.People.ContainsKey(actor) == true || image.Cooperation?.People.Any(p => p.Policy.ActorId == actor) == true ||
         ScheduledActors(workday?.Capture().Setup ?? image.Workday?.Setup).Contains(actor) ||
         image.Behavior?.Actors.Any(a => a.ActorId == actor && a.Last?.State == "pending") == true ||
-        image.Behavior?.Autonomy?.Minds.Any(m => m.Profile.ActorId == actor) == true;
+        image.Behavior?.Autonomy?.Minds.Any(m => m.Profile.ActorId == actor) == true ||
+        households?.HasActiveCaregiverDuty(actor, asOfTick) == true ||
+        institution?.HasActiveFacilityStaffRole(actor) == true;
+
+    private bool HasBlockingCommitments(string actor, long? asOfTick = null) =>
+        HasWorkEligibilityBlockers(actor, asOfTick) ||
+        households?.HasActiveMembershipOrShift(actor, asOfTick) == true ||
+        parkedHouseholdActors?.Contains(actor) == true ||
+        institution?.HasFacilityRole(actor) == true;
 
     public bool RecordLifecycle(LifecycleEvent input)
     {
@@ -112,7 +120,8 @@ public sealed partial class EngineSession
                     behavior.CheckLifecycleBlock(input.ActorId, allowEnrolled: false, input.Tick);
             }
         }
-        bool applied = book.Record(input, identities!, HasBlockingCommitments);
+        bool applied = book.Record(input, identities!, a => HasBlockingCommitments(a, input.Tick),
+            hasWorkBlockers: a => HasWorkEligibilityBlockers(a, input.Tick));
         if (applied && input.Kind == "death")
         {
             terminalActors.Add(input.ActorId);
@@ -124,6 +133,25 @@ public sealed partial class EngineSession
 
     public LifecycleView LifecycleStatus(LifecycleQuery? query = null) =>
         Enabled(lifecycle, "identity").View(query);
+
+    public bool RecordHousehold(HouseholdEvent input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        var book = Enabled(households, "identity");
+        if (!book.HasEvent(input.EventId))
+        {
+            if (input.ActorId != null && Departed(input.ActorId) ||
+                input.DependentId != null && Departed(input.DependentId) ||
+                input.CaregiverId != null && Departed(input.CaregiverId))
+                throw new ArgumentException("Household participant has departed, migrated, or died.");
+            if (input.Kind == "form" && input.Account != null && institution?.HasGroupAccount(input.Account) == true)
+                throw new ArgumentException("Cannot bind a civic treasury account to a household.");
+        }
+        return book.Record(input, identities!, lifecycle, economy);
+    }
+
+    public HouseholdView HouseholdStatus(HouseholdQuery? query = null) =>
+        Enabled(households, "identity").View(query);
 
     public bool RecordContest(ContestOutcome outcome)
     {

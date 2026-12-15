@@ -4,7 +4,10 @@ public sealed record AppropriationView(string Service, long PerCallCost, long Bu
 public sealed record SecretBallotView(string BallotId, string Group, string[] Candidates, long OpenedTick,
     long CloseTick, int VotesCast, bool Closed, Dictionary<string, int>? Tallies = null, string? Winner = null);
 internal sealed record SecretBallotImage(string BallotId, string Group, string[] Candidates, long OpenedTick,
-    long CloseTick, bool Closed, string? Winner, string[] Voters, Dictionary<string, int> Tallies);
+    long CloseTick, bool Closed, string[] Voters, Dictionary<string, int> Tallies)
+{
+    public string? Winner { get; init; }
+}
 internal sealed record FundedDispatchImage(string Group, string Service, string ReportId, long Cost, bool Settled);
 
 internal sealed partial class Institution
@@ -35,7 +38,11 @@ internal sealed partial class Institution
         internal SecretBallotView View() => new(BallotId, Group, [.. Candidates], OpenedTick, CloseTick,
             Voters.Count, Closed, Closed ? Tallies.OrderBy(kv => kv.Key, StringComparer.Ordinal).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal) : null, Winner);
         internal SecretBallotImage Capture() => new(BallotId, Group, [.. Candidates], OpenedTick, CloseTick, Closed,
-            Winner, Voters.Order(StringComparer.Ordinal).ToArray(), Tallies.OrderBy(kv => kv.Key, StringComparer.Ordinal).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal));
+            Voters.Order(StringComparer.Ordinal).ToArray(),
+            Tallies.OrderBy(kv => kv.Key, StringComparer.Ordinal).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal))
+        {
+            Winner = Winner
+        };
     }
 
     private readonly Dictionary<(string Group, string Service), AppropriationState> appropriations = [];

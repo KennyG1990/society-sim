@@ -73,15 +73,16 @@ def check(dotnet, archive):
                                  ("social","rivalryVersion"),("social","mandateVersion"),("social","deceptionVersion"),("social","contestVersion"),("social","gossipDialogueVersion"),
                                  ("commerce","processVersion"),("deliberation","comparisonVersion"),("deliberation","projectVersion"),("deliberation","decisionPacketVersion"),
                                  ("institutions","successionVersion"),("institutions","multiHeirEstateVersion"),("institutions","fundedDispatchVersion"),("institutions","secretBallotVersion"),
-                                 ("law","adjudicationVersion"),("identity","lifecycleVersion")]:
+                                 ("institutions","utilityVersion"),("institutions","facilityVersion"),("institutions","marketZoneVersion"),
+                                 ("law","adjudicationVersion"),("identity","lifecycleVersion"),("identity","householdVersion")]:
             if by_id[name].get(capability)!=1:
                 raise ValueError(f"Missing {capability} on {name}")
-        if not {"bindActor", "resolveActor", "recordLifecycle", "lifecycleStatus"} <= set(by_id["identity"]["operations"]):
-            raise ValueError("Incomplete identity lifecycle operations")
+        if not {"bindActor", "resolveActor", "recordLifecycle", "lifecycleStatus", "recordHousehold", "householdStatus"} <= set(by_id["identity"]["operations"]):
+            raise ValueError("Incomplete identity lifecycle and household operations")
         if not {"report", "defineRule", "reviewReport", "adjudicate", "appeal", "caseStatus"} <= set(by_id["law"]["operations"]):
             raise ValueError("Incomplete law adjudication operations")
-        if not (Path(folder) / "decision-packet.md").is_file():
-            raise ValueError("Missing decision-packet contract guide")
+        if not (Path(folder) / "decision-packet.md").is_file() or not (Path(folder) / "town-convergence.md").is_file():
+            raise ValueError("Missing decision-packet or town-convergence contract guide")
         if set(by_id) != base | set(added) or len(by_id) != len(catalog["modules"]):
             raise ValueError("Incomplete starter catalog")
         for name, (version, operations, dependencies) in added.items():

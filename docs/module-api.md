@@ -32,7 +32,7 @@ The [RAG domain spec sheet](rag-domains.md) defines the catalog, manifest select
 
 The optional `workday` module adds host-defined production, movement of cargo, inventory and wages. See [public operations, JSON requests and the two settings](portable-workday.md).
 
-The optional `identity` module binds persistent host keys to individual actors and tracks host-attested lifecycle transitions, cross-address guardianship, care handoff, and reconciled demographic flows (`opening + births + arrivals - deaths - departures == closing`). Use `bindActor`, `resolveActor`, `recordLifecycle` and `lifecycleStatus`. [Actor identity contract](actor-identity.md)
+The optional `identity` module binds persistent host keys to individual actors and tracks host-attested lifecycle transitions, households, care shifts (`householdVersion: 1`), cross-address guardianship, care handoff, and reconciled demographic flows (`opening + births + arrivals - deaths - departures == closing`). Use `bindActor`, `resolveActor`, `recordLifecycle`, `lifecycleStatus`, `recordHousehold` and `householdStatus`. [Actor identity contract](actor-identity.md) · [Town convergence](town-convergence.md)
 
 The `behavior` module offers [one host-directed turn](runtime-behavior.md) or [scheduled autonomy](autonomy.md). The latter is explicit per world and adds six operations. Check `autonomyVersion` on the module descriptor before use.
 
@@ -184,7 +184,7 @@ For rewind support, capture the host's immutable state and start the simulation 
 
 ## Which game owns the outcome?
 
-For a open-world game, the host can own people, vehicles and movement while Society Sim owns memory and dispatch. Reporting an incident, confirming arrival and recording a witnessed event are separate calls. For a park game, the host chooses what ticket was sold. Society Sim can own the money transfer. For a city-building game, the existing full-town runtime additionally simulates autonomous households, jobs, production and transport. It currently runs through `world` and `GameWorld`. Its native systems are being factored into selectable modules progressively. Use one owner per balance, unit or inventory.
+For an open-world game, the host can own people, vehicles and movement while Society Sim owns memory and dispatch. Reporting an incident, confirming arrival and recording a witnessed event are separate calls. For a park game, the host chooses what ticket was sold. Society Sim can own the money transfer. For a city-building game, the legacy `.town` `world`/`GameWorld` runtime remains compatible while all town systems (`households`, care shifts, utilities, public facilities, market zoning, multi-site firms, workday/commerce, institutions, social, deliberation) compose cleanly on `EngineSession` ([Town convergence](town-convergence.md)). Use one owner per balance, unit or inventory.
 
 ## Capability negotiation and provider substitution (`providerNegotiationVersion: 1`)
 

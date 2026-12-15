@@ -150,6 +150,8 @@ internal static class ModuleCommands
                 "resolveActor" => Resolve(session, Data<ActorLookup>(value)),
                 "recordLifecycle" => new { applied = session.RecordLifecycle(Data<LifecycleEvent>(value)) },
                 "lifecycleStatus" => session.LifecycleStatus(OptData<LifecycleQuery>(value)),
+                "recordHousehold" => new { applied = session.RecordHousehold(Data<HouseholdEvent>(value)) },
+                "householdStatus" => session.HouseholdStatus(OptData<HouseholdQuery>(value)),
                 "openAccount" => new { applied = session.OpenAccount(Data<OpeningBalance>(value)) },
                 "transfer" => new { applied = session.Transfer(Data<MoneyTransfer>(value)) },
                 "balance" => session.Balance(Data<Account>(value).AccountId),

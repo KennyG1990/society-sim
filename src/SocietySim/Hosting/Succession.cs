@@ -199,7 +199,9 @@ public sealed partial class EngineSession
         var roster=workday?.Capture().Setup??image.Workday?.Setup;
         if (social!.HasEvent(e.EventId) || council.HasEvent(e.EventId) || social.Outstanding(owner) ||
             roster!=null && (ScheduledActors(roster).Contains(owner) || WorkAccounts(roster).Contains(owner)) ||
-            image.Cooperation?.People.Any(p=>p.Policy.ActorId==owner)==true || parkedOwners?.Contains(owner)==true)
+            image.Cooperation?.People.Any(p=>p.Policy.ActorId==owner)==true || parkedOwners?.Contains(owner)==true ||
+            households?.HasActiveMembershipOrShift(owner, e.Tick) == true || parkedHouseholdActors?.Contains(owner) == true ||
+            council.HasFacilityRole(owner))
             throw new ArgumentException("Conflicting receipt, schedule or parked commitments.");
         CheckPositionProvider(owner,null);
         behavior?.CheckRetirement(owner);

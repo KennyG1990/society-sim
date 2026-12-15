@@ -131,7 +131,8 @@ internal sealed partial class Commerce(string world)
     }
 
     public bool Execute(Trade t, AccountLedger? ledger, Social? social, bool restore = false, string? choice = null,
-        Dispatch? dispatch=null,Func<string,string,string?,bool>? eligible=null,Func<string,bool>? absent=null)
+        Dispatch? dispatch=null,Func<string,string,string?,bool>? eligible=null,Func<string,bool>? absent=null,
+        int maxSiteConcessions = 1)
     {
         ArgumentNullException.ThrowIfNull(t);
         ModuleCatalog.CheckId(t.ActorId,"actorId");
@@ -236,7 +237,7 @@ internal sealed partial class Commerce(string world)
                 InheritLots(t, a, b);
                 break;
             case "openFirm": case "addBranch": case "grantLease": case "payRent": case "payRepair": case "defaultLease": case "endLease":
-                ApplyFirmOrLease(t, Bank(), restore);
+                ApplyFirmOrLease(t, Bank(), restore, maxSiteConcessions);
                 break;
             case "barter":
                 var ours = Free(source, a);

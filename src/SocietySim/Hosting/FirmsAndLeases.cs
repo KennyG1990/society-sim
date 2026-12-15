@@ -50,7 +50,10 @@ internal sealed partial class Commerce
 
     private readonly Dictionary<string, FirmRecord> firmRecords = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LeaseState> leaseRecords = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> activeSiteLeases = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, HashSet<string>> activeSiteLeases = new(StringComparer.Ordinal);
+
+    internal int ActiveSiteLeaseCount(string site) =>
+        activeSiteLeases.TryGetValue(site, out var set) ? set.Count : 0;
 
     private static bool SameTrade(Trade a, Trade b) =>
         (a with { Allocations = b.Allocations }) == b &&
@@ -131,7 +134,7 @@ internal sealed partial class Commerce
         }
     }
 
-    private void ApplyFirmOrLease(Trade t, AccountLedger bank, bool restore)
+    private void ApplyFirmOrLease(Trade t, AccountLedger bank, bool restore, int maxSiteConcessions = 1)
     {
         string id = t.EventId, a = t.ActorId, b = t.Other ?? "", source = t.Reference ?? "";
         switch (t.Kind)
@@ -152,7 +155,8 @@ internal sealed partial class Commerce
 
             case "grantLease":
             {
-                Check(t.Site != null && b.Length > 0 && b != a && t.Due > t.Tick && !activeSiteLeases.ContainsKey(t.Site));
+                Check(t.Site != null && b.Length > 0 && b != a && t.Due > t.Tick &&
+                    (restore || ActiveSiteLeaseCount(t.Site) < maxSiteConcessions));
                 string site = t.Site!;
                 var terms = t.Lease ?? throw new ArgumentException("Lease terms required.");
                 Check(terms.Rent > 0 && terms.Period > 0 && terms.RepairCost >= 0 && terms.MaxMissed is >= 1 and <= 100);
@@ -172,7 +176,9 @@ internal sealed partial class Commerce
                 var state = new LeaseState(id, a, b, site, terms.FirmId, terms.Rent, terms.Period,
                     terms.RepairCost, nextDue, t.Due!.Value, terms.MaxMissed);
                 leaseRecords.Add(id, state);
-                activeSiteLeases.Add(site, id);
+                if (!activeSiteLeases.TryGetValue(site, out var siteLeases))
+                    activeSiteLeases[site] = siteLeases = new(StringComparer.Ordinal);
+                siteLeases.Add(id);
                 break;
             }
 
@@ -213,7 +219,8 @@ internal sealed partial class Commerce
                 {
                     lease.Active = false;
                     lease.Defaulted = true;
-                    activeSiteLeases.Remove(lease.Site);
+                    if (activeSiteLeases.TryGetValue(lease.Site, out var defSet) && defSet.Remove(lease.LeaseId) && defSet.Count == 0)
+                        activeSiteLeases.Remove(lease.Site);
                     if (lease.FirmId != null) firmRecords[lease.FirmId].Defaulted = true;
                     foreach (var p in policies.Values.Where(p => p.ActorId == lease.Tenant &&
                         lots.TryGetValue(p.Reference!, out var pl) && pl.Site == lease.Site).ToArray())
@@ -234,7 +241,8 @@ internal sealed partial class Commerce
                 Check(lease.Active && (lease.Tenant == a || lease.Landlord == a) &&
                     (t.Tick >= lease.TermEnd || (a == lease.Landlord && lease.Missed == 0)));
                 lease.Active = false;
-                activeSiteLeases.Remove(lease.Site);
+                if (activeSiteLeases.TryGetValue(lease.Site, out var endSet) && endSet.Remove(lease.LeaseId) && endSet.Count == 0)
+                    activeSiteLeases.Remove(lease.Site);
                 break;
             }
         }
