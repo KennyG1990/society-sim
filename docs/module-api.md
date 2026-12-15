@@ -84,6 +84,7 @@ The adapter chooses the stable world ID, declares what its game can actually sup
 | `fire` | The same four inputs, supplied by the game for fire response | Fire assignments, waiting calls and unit availability |
 | `social` | Enabled identity and contact evidence for externally positioned participants | Attributed reports, current beliefs, directed relationships and group membership |
 | `affect` | Enabled `identity` (optional `memory`, `social`, `lifecycle`) | Event-grounded stress, grief, resentment, morale momentum, decay, scoring bias, and audience-scoped [affect](affect.md) context |
+| `skills` | Enabled `identity` (optional `workday`, `behavior`, `commerce`, `economy`) | Verified-work [skill mastery and rust, multi-shift apprenticeships, and crew projects](skills-crews.md) with pooled material escrow |
 | `coalitions` | Enabled `social` (`identity`) | Informal coalitions, boycotts, labor strikes, voting-bloc endorsements, and evidence-grounded norm penalties/ostracism |
 | `commerce` | No provider for barter. Enable economy for monetary transactions. | Lots, custody, opt-in shortage quotes, commitments, escrow settlement and funded agreements |
 | `markets` | Enabled `economy`, `commerce` and `institutions` | Bounded price discovery, mandate taxation/prohibitions, and covert trading with due-process seizure |

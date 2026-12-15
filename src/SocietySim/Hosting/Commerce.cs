@@ -40,6 +40,8 @@ public sealed record TradeView(long Tick, Lot[] Lots, Offer[] Offers, Cargo[] Or
 }
 internal sealed record Exchange(Trade Input, string? Selected = null, Dispatch? Dispatch = null);
 internal sealed record CommerceImage(Exchange[] Events);
+internal sealed record CrewPoolLot(string CommitId, string ProjectId, string StageId, string ContributorId,
+    string Site, string Good, int Units, int Condition);
 
 internal sealed partial class Commerce(string world)
 {
@@ -57,6 +59,8 @@ internal sealed partial class Commerce(string world)
     private readonly Dictionary<string, Offer> offers = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Cargo> deliveries = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Funding> loans = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CrewPoolLot> crewPool = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string ContractId, string Owner, string Apprentice)> apprenticeTools = new(StringComparer.Ordinal);
     private readonly Dictionary<(string, string), HashSet<string>> shortages = [];
     private readonly HashSet<string> firms = new(StringComparer.Ordinal);
     private readonly Dictionary<string,Trade> policies = new(StringComparer.Ordinal);
@@ -78,6 +82,16 @@ internal sealed partial class Commerce(string world)
         return false;
     }
     internal IEnumerable<Trade> MarketLotTrades => log.Values.Select(e => e.Input).Where(t => t.Kind == "marketLot");
+    internal IEnumerable<Trade> SkillsTrades => log.Values.Select(e => e.Input)
+        .Where(t => t.Kind is "crewCommit" or "crewConsume" or "crewRefund" or "apprenticeLoan" or "apprenticeReturn");
+    internal bool TryGetCrewPoolLot(string commitId, out CrewPoolLot lot) => crewPool.TryGetValue(commitId, out lot!);
+    internal bool HasFreeToolLot(string lotId, string owner, string site) =>
+        lots.TryGetValue(lotId, out var lot) && lot.Owner == owner && lot.Holder == owner &&
+        lot.Site == site && lot.Condition > 0 && !Listed(lotId) && !apprenticeTools.ContainsKey(lotId) &&
+        !policies.Values.Any(p => p.Reference == lotId);
+    internal bool HasSkillsOrShiftWorkAt(string actor, long tick) =>
+        log.Values.Any(e => e.Input.Tick == tick && (Worker(e.Input) == actor ||
+            (e.Input.Kind == "handover" && e.Input.Other == actor)));
     internal bool HasScheduleHistory(string actor) =>
         lastWork.GetValueOrDefault(actor, -1) >= 0 || Hired(actor) ||
         deliveries.Values.Any(d => d.Carrier == actor) ||
@@ -250,6 +264,51 @@ internal sealed partial class Commerce(string world)
             case "contestLot": case "marketLot":
                 TransferContestLot(id, a, b, source, n);
                 break;
+            case "crewCommit":
+            {
+                var poolSrc = Free(source, a);
+                Check(n > 0 && n <= poolSrc.Units && t.Site != null && poolSrc.Site == t.Site &&
+                    t.Good != null && poolSrc.Good == t.Good && !string.IsNullOrEmpty(t.Tool) && b.Length > 0);
+                Remove(poolSrc, n);
+                crewPool.Add(id, new(id, t.Tool!, b, a, poolSrc.Site, poolSrc.Good, n, poolSrc.Condition));
+                break;
+            }
+            case "crewConsume":
+            {
+                if (!crewPool.TryGetValue(source, out var pooled) || pooled.ProjectId != t.Tool ||
+                    pooled.StageId != b || pooled.Site != t.Site || pooled.Good != t.Good || pooled.Units != n)
+                    throw new ArgumentException("Invalid crew pool consume request.");
+                crewPool.Remove(source);
+                break;
+            }
+            case "crewRefund":
+            {
+                if (!crewPool.TryGetValue(source, out var pooled) || pooled.ProjectId != t.Tool ||
+                    pooled.StageId != b || pooled.Site != t.Site || pooled.Good != t.Good || pooled.Units != n)
+                    throw new ArgumentException("Invalid crew pool refund request.");
+                crewPool.Remove(source);
+                lots.Add(id, new(id, a, a, pooled.Site, pooled.Good, pooled.Units, pooled.Condition));
+                break;
+            }
+            case "apprenticeLoan":
+            {
+                var toolLot = Free(source, a);
+                Check(a != b && b.Length > 0 && toolLot.Site == t.Site && !string.IsNullOrEmpty(t.Tool) &&
+                    !apprenticeTools.ContainsKey(source));
+                lots[source] = toolLot with { Holder = b };
+                apprenticeTools[source] = (t.Tool!, a, b);
+                break;
+            }
+            case "apprenticeReturn":
+            {
+                if (!apprenticeTools.TryGetValue(source, out var loan) || loan.ContractId != t.Tool ||
+                    loan.Apprentice != b || !lots.TryGetValue(source, out var heldTool) ||
+                    heldTool.Holder != b || heldTool.Site != t.Site)
+                    throw new ArgumentException("Invalid apprenticeship tool return request.");
+                apprenticeTools.Remove(source);
+                lots[source] = heldTool with { Owner = a, Holder = a };
+                break;
+            }
             case "inherit":
                 InheritLots(t, a, b);
                 break;
@@ -437,7 +496,7 @@ internal sealed partial class Commerce(string world)
                 break;
             case "return":
                 var held = lots[source];
-                Check(held.Holder == a && held.Owner != a && held.Site == t.Site);
+                Check(held.Holder == a && held.Owner != a && held.Site == t.Site && !apprenticeTools.ContainsKey(source));
                 lots[source] = held with { Holder=held.Owner }; break;
             case "loan": case "deposit": case "equity":
                 Check(t.Due > t.Tick && t.Price > 0 && (t.Kind != "equity" || t.InterestBps == 0));

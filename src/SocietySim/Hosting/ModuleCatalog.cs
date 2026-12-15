@@ -77,6 +77,9 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? CoalitionVersion { get; init; }
     public int? NormVersion { get; init; }
     public int? AffectVersion { get; init; }
+    public int? SkillMasteryVersion { get; init; }
+    public int? ApprenticeshipVersion { get; init; }
+    public int? CrewProjectVersion { get; init; }
     public string[]? Domains { get; init; }
 }
 public sealed record SetupProblem(string Module, string Code, string Detail);
@@ -102,6 +105,11 @@ public static class ModuleCatalog
         new("social", [], ["socialBeliefs"], ["recordSocial", "socialStatus", "socialVeracity", "recordContest", "contestStatus"], ["identity"]) { SocialVersion = 1, RivalryVersion = 1, MandateVersion = 1, DeceptionVersion = 1, ContestVersion = 1, GossipDialogueVersion = 1 },
         new("coalitions", [], ["informalCoalitions", "socialNorms"], ["formCoalition", "pledgeCoalition", "declareAction", "defineNorm", "reportNormBreach", "coalitionStatus"], ["social"]) { CoalitionVersion = 1, NormVersion = 1 },
         new("affect", [], ["affectState"], ["recordAffect", "supportAffect", "affectStatus"], ["identity"]) { AffectVersion = 1 },
+        new("skills", [], ["skillMastery", "apprenticeships", "crewProjects"],
+            ["recordSkillGain", "skillStatus", "startApprenticeship", "completeApprenticeshipShift",
+             "manageApprenticeship", "apprenticeshipStatus", "createCrewProject", "assignCrewMember",
+             "commitCrewPool", "completeCrewStage", "manageCrewProject", "crewProjectStatus"],
+            ["identity"]) { SkillMasteryVersion = 1, ApprenticeshipVersion = 1, CrewProjectVersion = 1 },
         new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
             ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget",
              "chooseAction", "resolveAction", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",

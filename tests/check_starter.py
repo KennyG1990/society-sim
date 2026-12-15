@@ -64,6 +64,7 @@ def check(dotnet, archive):
         added = {
             "chronicle": ("chronicleVersion", {"recordChronicle", "explainChronicle", "chronicleStatus"}, set()),
             "affect": ("affectVersion", {"recordAffect", "supportAffect", "affectStatus"}, {"identity"}),
+            "skills": ("skillMasteryVersion", {"recordSkillGain", "skillStatus", "startApprenticeship", "completeApprenticeshipShift", "manageApprenticeship", "apprenticeshipStatus", "createCrewProject", "assignCrewMember", "commitCrewPool", "completeCrewStage", "manageCrewProject", "crewProjectStatus"}, {"identity"}),
             "coalitions": ("coalitionVersion", {"formCoalition", "pledgeCoalition", "declareAction", "defineNorm", "reportNormBreach", "coalitionStatus"}, {"social"}),
             "markets": ("marketDynamicsVersion", {"configureMarket", "setTaxPolicy", "marketTrade", "recordMarketSignal", "seizeCovert", "marketStatus"}, {"economy", "commerce", "institutions"}),
             "social": ("socialVersion", {"recordSocial", "socialStatus", "socialVeracity", "recordContest", "contestStatus"}, {"identity"}),
@@ -80,7 +81,8 @@ def check(dotnet, archive):
                                  ("institutions","successionVersion"),("institutions","multiHeirEstateVersion"),("institutions","fundedDispatchVersion"),("institutions","secretBallotVersion"),
                                  ("institutions","utilityVersion"),("institutions","facilityVersion"),("institutions","marketZoneVersion"),
                                  ("markets","taxationVersion"),("markets","covertMarketVersion"),
-                                 ("law","adjudicationVersion"),("identity","lifecycleVersion"),("identity","householdVersion")]:
+                                 ("law","adjudicationVersion"),("identity","lifecycleVersion"),("identity","householdVersion"),
+                                 ("skills","apprenticeshipVersion"),("skills","crewProjectVersion")]:
             if by_id[name].get(capability)!=1:
                 raise ValueError(f"Missing {capability} on {name}")
         if not {"bindActor", "resolveActor", "recordLifecycle", "lifecycleStatus", "recordHousehold", "householdStatus"} <= set(by_id["identity"]["operations"]):
@@ -93,9 +95,10 @@ def check(dotnet, archive):
             raise ValueError("Incomplete starter catalog")
         for name, (version, operations, dependencies) in added.items():
             spec = by_id[name]
+            doc_file = "skills-crews.md" if name == "skills" else name + ".md"
             if (spec.get(version) != 1 or set(spec["operations"]) != operations
                     or set(spec.get("requiresModules") or []) != dependencies
-                    or not (Path(folder) / (name + ".md")).is_file()):
+                    or not (Path(folder) / doc_file).is_file()):
                 raise ValueError(f"Missing or changed {name} adapter contract")
         behavior = next(m for m in catalog["modules"] if m["id"] == "behavior")
         for feature in ("externalOffer","externalHelp","retirement","journeyStop","commitment","progress","habitat","routeLearning","procedure","preference","turnContext",

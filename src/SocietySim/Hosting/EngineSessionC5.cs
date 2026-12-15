@@ -97,6 +97,7 @@ public sealed partial class EngineSession
         HasWorkEligibilityBlockers(actor, asOfTick) ||
         households?.HasActiveMembershipOrShift(actor, asOfTick) == true ||
         parkedHouseholdActors?.Contains(actor) == true ||
+        ActiveCrewCoordinator(actor) ||
         institution?.HasFacilityRole(actor) == true;
 
     public bool RecordLifecycle(LifecycleEvent input)
@@ -109,6 +110,8 @@ public sealed partial class EngineSession
                 throw new ArgumentException("Lifecycle event predates existing coalition history.");
             if (input.Tick < AffectTick)
                 throw new ArgumentException("Lifecycle event predates existing affect history.");
+            if (input.Tick < SkillsTick)
+                throw new ArgumentException("Lifecycle event predates existing skills history.");
             if (input.Kind == "death" && affect != null)
             {
                 CheckParkedClock(input.Tick);

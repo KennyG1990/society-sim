@@ -201,6 +201,7 @@ public sealed partial class EngineSession
             roster!=null && (ScheduledActors(roster).Contains(owner) || WorkAccounts(roster).Contains(owner)) ||
             image.Cooperation?.People.Any(p=>p.Policy.ActorId==owner)==true || parkedOwners?.Contains(owner)==true ||
             households?.HasActiveMembershipOrShift(owner, e.Tick) == true || parkedHouseholdActors?.Contains(owner) == true ||
+            ActiveCrewCoordinator(owner) ||
             council.HasFacilityRole(owner))
             throw new ArgumentException("Conflicting receipt, schedule or parked commitments.");
         CheckPositionProvider(owner,null);

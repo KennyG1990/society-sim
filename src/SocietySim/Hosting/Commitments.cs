@@ -32,6 +32,17 @@ internal sealed partial class Behavior
         minds[who]=m with { BusyAt=tick };
     }
 
+    internal bool HasSkillsConflict(string who, long atTick) =>
+        actors.GetValueOrDefault(who)?.Last?.State == "pending" ||
+        (minds.TryGetValue(who, out var m) && (m.Step != null || m.BusyAt == atTick || m.RetiredAt != null));
+
+    internal bool HasSkillsRestoreConflict(string who, long atTick) =>
+        (actors.TryGetValue(who, out var actor) && actor.Last?.State == "pending" && actor.Last.Tick <= atTick) ||
+        (minds.TryGetValue(who, out var m) &&
+            ((atTick == tick && (m.Step != null || m.BusyAt != atTick)) ||
+             (m.Step?.Work is { } w && w.Started <= atTick) ||
+             (m.RetiredAt != null && m.RetiredAt < atTick)));
+
     internal bool OnTimeline(string actor) => minds.ContainsKey(actor);
 
     private static long Window(Commitment c,long now) =>

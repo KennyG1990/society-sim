@@ -3,6 +3,7 @@ namespace SocietySim.Hosting;
 internal sealed partial class Behavior
 {
     internal Func<string,long,bool>? ProductionShift { get; set; }
+    internal Func<string,long,bool>? SkillsShift { get; set; }
     private sealed record Route(string Place, string First, int Distance, long Preference=0);
     private sealed record Option(Route Route, SeenTarget Target, ActionRule Rule);
     private sealed record Plan(Option First, long Value, string? FollowUp = null);
@@ -148,6 +149,7 @@ internal sealed partial class Behavior
     {
         string id = previous.Profile.ActorId;
         if (society?.Attending(id,tick)==true || ProductionShift?.Invoke(id,tick)==true ||
+            SkillsShift?.Invoke(id,tick)==true ||
             (previous.Goals!=null || carrying.ContainsKey(id)) && previous.BusyAt==tick)
             return previous with { Due=tick+1,Priority=Urgency(previous.Profile,tick+1),Choice=new(tick,"otherWork") };
         var actor = actors[id];

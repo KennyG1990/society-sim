@@ -31,7 +31,11 @@ internal sealed record BatchState(WorkOrder Order,string Holder,string Condition
     WorkTransfer? Transfer=null,LifeEvent? Last=null,WorkProof? Proof=null,WorkFact? Fact=null,WorkReturn? Returned=null,
     DepositReceipt? Deposit=null,PickupReport? Pickup=null,long? DepositRevision=null,
     CancellationRecord? Cancellation=null);
-internal sealed record WorkImage(Procedure[] Procedures,FacilityReport[] Reports,BatchState[] Batches,string Digest);
+internal sealed record WorkCompletionRecord(string OrderId, string Token, string ActorId, int Quantity, long Tick, string? OperationId = null);
+internal sealed record WorkImage(Procedure[] Procedures,FacilityReport[] Reports,BatchState[] Batches,string Digest)
+{
+    public WorkCompletionRecord[]? Completions { get; init; }
+}
 
 public sealed partial class EngineSession
 {
@@ -63,6 +67,13 @@ internal sealed partial class Behavior
     private readonly Dictionary<string,BatchState> batches=new(StringComparer.Ordinal);
     private readonly Dictionary<string,string> carrying=new(StringComparer.Ordinal);
     private readonly HashSet<string> subjects=new(StringComparer.Ordinal);
+    internal bool TrackWorkCompletions { get; set; }
+    private readonly Dictionary<(string OrderId, string Token), WorkCompletionRecord> workCompletions = [];
+    private readonly List<WorkCompletionRecord> workCompletionOrder = [];
+    internal bool HasVerifiedCompletion(string orderId, string token, string actorId, long atTick) =>
+        workCompletions.TryGetValue((orderId, token), out var rec) &&
+        rec.ActorId == actorId &&
+        rec.Tick <= atTick;
 
     internal bool DefineProcedure(Procedure input)
     {

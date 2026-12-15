@@ -52,6 +52,10 @@ internal sealed partial class AccountLedger
     internal bool Protected(string account) => protectedAccounts.Contains(account) || closed.Contains(account);
     internal bool IsClosed(string account) => closed.Contains(account);
     internal int MarketPaymentCount => ordered.Count(p => p.Port is "market" or "marketTax");
+    internal int ApprenticeshipPaymentCount => ordered.Count(p => p.Port == "apprenticeship");
+    internal bool HasCompletedWorkdayTrip(string actorId, long trip) =>
+        trip >= 1 && (trip <= foldedWorkdayTrips.GetValueOrDefault(actorId) ||
+            transfers.ContainsKey((true, actorId + "/" + trip.ToString(CultureInfo.InvariantCulture), null)));
     internal bool Exists(string account) => accounts.ContainsKey(account);
     internal bool HasSettlementKey(string port, string id) => transfers.ContainsKey((false, TransferKey(id), port));
     internal bool HasExactSettlement(string port, string id, string from, string to, long amount) =>
@@ -381,7 +385,7 @@ internal sealed partial class AccountLedger
 
         foreach (var payment in image.Transfers)
         {
-            if (payment.Port is not (null or "settlement" or "trade" or "council" or "estate" or "contest" or "market" or "marketTax") ||
+            if (payment.Port is not (null or "settlement" or "trade" or "council" or "estate" or "contest" or "market" or "marketTax" or "apprenticeship") ||
                 payment.Workday != null && payment.Port != null)
                 throw new InvalidDataException("Unknown or mixed payment channel.");
             if (payment.Workday != true) ModuleCatalog.CheckId(payment.EventId, "eventId");
