@@ -22,6 +22,18 @@
 5. [Complete portable society depth and host-independent contracts](plans/2026-12-14-portable-society-depth.md) · [#116](https://github.com/KennyG1990/society-sim/issues/116)
 6. [Full-town convergence and multi-decade combined-load qualification](plans/2026-12-14-town-convergence-scale.md) · [#117](https://github.com/KennyG1990/society-sim/issues/117)
 
+## v3 Expansion: Causality, living markets, coalitions, affect and host ergonomics
+
+[Scope and engineering records](https://github.com/KennyG1990/society-sim/issues/143) · Seven equally weighted opt-in capabilities on `v3/universal-sim` preserving zero host vocabulary, strict epistemic and authority boundaries, pay-for-what-you-enable, single-writer `BigInteger` conservation, `.town` compatibility, and Workflow v4 independent verification on PRs.
+
+1. [Causal Chronicle & Epistemic POV Explain API](plans/2026-12-15-causal-chronicle.md) · [#144](https://github.com/KennyG1990/society-sim/issues/144)
+2. [Dynamic Price Discovery, Civic Taxation & Covert Markets](plans/2026-12-15-markets-taxation-covert.md) · [#145](https://github.com/KennyG1990/society-sim/issues/145)
+3. [Informal Coalitions, Boycotts, Strikes & Social Norms](plans/2026-12-15-coalitions-norms.md) · [#146](https://github.com/KennyG1990/society-sim/issues/146)
+4. [Event-Grounded Affect, Stress, Grief & Morale Momentum](plans/2026-12-15-affect-morale.md) · [#147](https://github.com/KennyG1990/society-sim/issues/147)
+5. [Skill Mastery, Multi-Shift Apprenticeships & Crew Projects](plans/2026-12-15-skills-apprenticeships-crews.md) · [#148](https://github.com/KennyG1990/society-sim/issues/148)
+6. [Inter-Settlement Networks, Caravans & Delayed Rumors](plans/2026-12-15-settlement-networks.md) · [#149](https://github.com/KennyG1990/society-sim/issues/149)
+7. [Host Ergonomics: Typed Delta Feed, Counterfactual Forking & Inspector](plans/2026-12-15-host-ergonomics-deltas-forks.md) · [#150](https://github.com/KennyG1990/society-sim/issues/150)
+
 ## Current capabilities
 
 The product is the reusable simulation. A game selects the behaviors it needs, provides what it already knows, and retains authority over its own game mechanics. Society Sim owns the facts its enabled modules produce. The engine issue tracks the current work. [Engineering record](https://github.com/KennyG1990/society-sim/issues/2)

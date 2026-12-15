@@ -35,6 +35,7 @@ public sealed partial class EngineSession : IDisposable
         public LifecycleImage? Lifecycle { get; init; }
         public ContestImage? Contests { get; init; }
         public HouseholdImage? Households { get; init; }
+        public ChronicleImage? Chronicle { get; init; }
     }
     private Cooperation? cooperation;
     private Institution? institution;
@@ -43,6 +44,7 @@ public sealed partial class EngineSession : IDisposable
     private LifecycleBook? lifecycle;
     private ContestBook? contests;
     private HouseholdBook? households;
+    private ChronicleBook? chronicle;
     private readonly DecisionPacketBook decisionPackets = new();
     private HashSet<string>? parkedOwners;
     private Social? social;
@@ -95,6 +97,7 @@ public sealed partial class EngineSession : IDisposable
                 ValidateFundedDispatches(image);
                 ValidateAdjudications(image);
                 ValidateContests(image);
+                if (image.Chronicle != null) ChronicleBook.Restore(image.Chronicle);
                 if (image.Workday != null)
                 {
                     var roster = ScheduledActors(image.Workday.Setup).ToHashSet(StringComparer.Ordinal);
@@ -184,6 +187,8 @@ public sealed partial class EngineSession : IDisposable
             (image.Households == null ? new HouseholdBook() : HouseholdBook.Restore(image.Households, nextIds!)) : null;
         var nextContests = selected.Contains("social") ? contests ??
             (image.Contests == null ? new ContestBook() : ContestBook.Restore(image.Contests, nextIds!)) : null;
+        var nextChronicle = selected.Contains("chronicle") ? chronicle ??
+            (image.Chronicle == null ? new ChronicleBook() : ChronicleBook.Restore(image.Chronicle)) : null;
         image = new(world, nextMemory == null ? memory?.Capture() ?? image.Memory : null,
             nextEconomy == null ? economy?.Capture() ?? image.Economy : null,
             nextCivic == null ? civic?.Capture() ?? image.Civic : null,
@@ -198,7 +203,8 @@ public sealed partial class EngineSession : IDisposable
         {
             Lifecycle = nextLifecycle == null ? lifecycle?.Capture() ?? image.Lifecycle : null,
             Contests = nextContests == null ? contests?.Capture() ?? image.Contests : null,
-            Households = nextHouseholds == null ? households?.Capture() ?? image.Households : null
+            Households = nextHouseholds == null ? households?.Capture() ?? image.Households : null,
+            Chronicle = nextChronicle == null ? chronicle?.Capture() ?? image.Chronicle : null
         };
         cooperation = nextCooperation;
         institution = nextInstitution;
@@ -207,6 +213,7 @@ public sealed partial class EngineSession : IDisposable
         lifecycle = nextLifecycle;
         households = nextHouseholds;
         contests = nextContests;
+        chronicle = nextChronicle;
         parkedOwners = parkedBook?.Commitments();
         parkedShifts = parkedBook?.BatchTicks;
         parkedExits = image.Social?.Events.Where(e=>e.Kind=="exit").Select(e=>e.ActorId).ToHashSet(StringComparer.Ordinal);
@@ -271,16 +278,23 @@ public sealed partial class EngineSession : IDisposable
     {
         Lifecycle = lifecycle?.Capture() ?? image.Lifecycle,
         Contests = contests?.Capture() ?? image.Contests,
-        Households = households?.Capture() ?? image.Households
+        Households = households?.Capture() ?? image.Households,
+        Chronicle = chronicle?.Capture() ?? image.Chronicle
     };
 
     private Image CaptureCompacted()
     {
-        var protectedObs = civic?.ReferencedWitnessEventIds()
+        var protectedObs = new HashSet<string>(
+            civic?.ReferencedWitnessEventIds()
             ?? image.Civic?.Where(c => c.Report?.WitnessEventId != null).Select(c => c.Report!.WitnessEventId!)
                 .Concat(image.Civic?.Where(c => c.Adjudication != null).SelectMany(c => c.Adjudication!.AdmissibleEvidenceIds) ?? [])
                 .Concat(image.Civic?.Where(c => c.Appeal != null).SelectMany(c => c.Appeal!.NewEvidenceIds) ?? [])
-                .ToHashSet(StringComparer.Ordinal);
+                ?? [],
+            StringComparer.Ordinal);
+        foreach (string id in chronicle?.ReferencedEvidenceIds()
+            ?? image.Chronicle?.Entries.SelectMany(e => (e.EvidenceIds ?? []).Append(e.EntryId))
+            ?? [])
+            protectedObs.Add(id);
         var memImg = memory != null ? memory.CaptureCompacted(compactionPolicy, protectedObs) : image.Memory;
         var ledImg = economy != null ? economy.CaptureCompacted(compactionPolicy) : image.Economy;
         var workImg = workday != null ? workday.CaptureCompacted(compactionPolicy) : image.Workday;
@@ -299,6 +313,7 @@ public sealed partial class EngineSession : IDisposable
             Lifecycle = lifecycle?.Capture() ?? image.Lifecycle,
             Contests = contests?.Capture() ?? image.Contests,
             Households = households?.Capture() ?? image.Households,
+            Chronicle = chronicle?.Capture() ?? image.Chronicle,
             Epoch = new(1, nextSeq, foldedObs, foldedXfer, foldedUses)
         };
     }
@@ -633,6 +648,25 @@ public sealed partial class EngineSession : IDisposable
 
     public ActorIdentity? ResolveActor(ActorLookup lookup) => Enabled(identities, "identity").Resolve(lookup);
     public bool RegisterActor(string actor) => Enabled(memory, "memory").Register(actor);
+
+    private string? ChronicleEvidenceBasis(string actorId, string evidenceId, long asOfTick)
+    {
+        if (memory?.WitnessedAtOrBefore(actorId, evidenceId, asOfTick) == true)
+            return "witnessed";
+        return social?.EvidenceBasis(actorId, evidenceId, asOfTick);
+    }
+
+    public bool RecordChronicle(ChronicleEntry entry) =>
+        Enabled(chronicle, "chronicle").Record(
+            entry,
+            identities != null ? identities.Known : null,
+            identities == null && memory != null ? memory.Registered : null);
+
+    public ChronicleExplanation ExplainChronicle(ChronicleExplainQuery query) =>
+        Enabled(chronicle, "chronicle").Explain(query, ChronicleEvidenceBasis);
+
+    public ChronicleStatusView ChronicleStatus(ChronicleQuery? query = null) =>
+        Enabled(chronicle, "chronicle").Query(query ?? new(), ChronicleEvidenceBasis);
     public bool Observe(Observation value)
     {
         ArgumentNullException.ThrowIfNull(value);

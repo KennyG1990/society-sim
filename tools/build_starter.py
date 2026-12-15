@@ -33,7 +33,7 @@ def build(dotnet, target):
                 bundle.write(ROOT / "docs/integrator-howto.md", "README.md")
                 bundle.write(ROOT / "docs/module-api.md", "module-api.md")
                 bundle.write(ROOT / "docs/checkpoint-encoding.md", "checkpoint-encoding.md")
-                for topic in ("terminal-actors", "social", "commerce", "workshops", "business", "processes", "procurement", "deliberation", "institutions", "cooperation", "commitments", "help-seeking",
+                for topic in ("terminal-actors", "chronicle", "social", "commerce", "workshops", "business", "processes", "procurement", "deliberation", "institutions", "cooperation", "commitments", "help-seeking",
                               "progress", "habitat", "route-learning", "procedures", "stationary-custody", "agreements"):
                     bundle.write(ROOT / "docs" / f"{topic}.md", f"{topic}.md")
                 bundle.write(ROOT / "docs/character-context.md", "character-context.md")

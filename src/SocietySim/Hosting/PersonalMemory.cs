@@ -27,6 +27,9 @@ internal sealed class PersonalMemory
     internal int ObservationCount => events.Count;
     internal int FoldedCount => foldedCount;
     internal bool HasObservation(string id) => events.ContainsKey(id) || foldedHashes.ContainsKey(id);
+    internal bool WitnessedAtOrBefore(string actor, string eventId, long asOfTick) =>
+        events.TryGetValue(eventId, out var e) && e.Tick <= asOfTick &&
+        Array.BinarySearch(e.Witnesses, actor, StringComparer.Ordinal) >= 0;
     internal bool HasLesson(string id) => knowledge.HasRecord(id);
     internal bool HasTurnCard(string id) => knowledge.HasTurnCard(id);
     internal bool IsCanonCard(string id) => knowledge.IsCanon(id);

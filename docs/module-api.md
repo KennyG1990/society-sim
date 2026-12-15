@@ -8,6 +8,7 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 
 | Module | Guide | Core operations |
 | --- | --- | --- |
+| chronicle | [Causal chronicle and epistemic POV explain API](chronicle.md) | recordChronicle, explainChronicle, chronicleStatus |
 | social | [Reports, automatic conversation, rivalry, deception and contests](social.md) | recordSocial, socialStatus, socialVeracity, recordContest, contestStatus |
 | commerce | [Ownership, firms, leases and settlement](commerce.md) | trade, tradeStatus, [previewSettlement](commerce.md#settling-overdue-debts), [planWorkshop](workshops.md), [planBusiness](business.md) |
 | commerce | [Automatic sourcing and freight hiring](procurement.md) | trade with procure, freightBid, source, supplierFailed, carrierFailed, withdrawBid or stopProcurement |
@@ -69,6 +70,7 @@ The adapter chooses the stable world ID, declares what its game can actually sup
 | Module | Required inputs | Society Sim owns |
 | --- | --- | --- |
 | `identity` | Stable actor IDs | Persistent bindings from host keys to individuals, their kinds, roles, affiliations and capabilities |
+| `chronicle` | None (optional `identity`, `memory`, `social`) | Causal event DAG, `br2` evidence pinning, and strict `world` vs. `actor` POV explanations |
 | `memory` | Stable actor IDs and the witnesses to each observation | Personal recall by witness |
 | `retrieval` | Enabled memory, optional host-authored knowledge | Actor-scoped search, disclosures and budgeted prompts. See the [character-context API](character-context.md). |
 | `witnessReports` | Enabled memory and host-supplied report intentions | Incident reports derived from each consenting reporter’s recorded observation |

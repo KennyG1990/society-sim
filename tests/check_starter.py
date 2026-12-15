@@ -62,6 +62,7 @@ def check(dotnet, archive):
         check_selection(dotnet, folder, catalog, run)
         base = {"identity", "memory", "economy", "law", "police", "fire", "witnessReports", "retrieval", "workday", "behavior"}
         added = {
+            "chronicle": ("chronicleVersion", {"recordChronicle", "explainChronicle", "chronicleStatus"}, set()),
             "social": ("socialVersion", {"recordSocial", "socialStatus", "socialVeracity", "recordContest", "contestStatus"}, {"identity"}),
             "commerce": ("commerceVersion", {"trade", "tradeStatus", "previewSettlement", "planWorkshop", "planBusiness", "planProcess"}, set()),
             "deliberation": ("deliberationVersion", {"setAmbition", "suggestAction", "measure", "studyStatus", "prepareDecision", "resolveDecision"}, {"identity", "behavior"}),

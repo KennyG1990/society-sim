@@ -63,6 +63,9 @@ internal static class ModuleCommands
             object result = op switch
             {
                 "registerActor" => new { applied = session.RegisterActor(Data<Actor>(value).ActorId) },
+                "recordChronicle" => new { applied = session.RecordChronicle(Data<ChronicleEntry>(value)) },
+                "explainChronicle" => session.ExplainChronicle(Data<ChronicleExplainQuery>(value)),
+                "chronicleStatus" => session.ChronicleStatus(OptData<ChronicleQuery>(value)),
                 "observe" => new { applied = session.Observe(Data<Observation>(value)) },
                 "recordSocial" => new { applied = session.RecordSocial(Data<SocialEvent>(value)) },
                 "socialStatus" => session.ReadSocial(Data<SocialQuery>(value)),
