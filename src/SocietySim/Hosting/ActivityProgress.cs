@@ -74,27 +74,39 @@ internal sealed partial class Behavior
             intent.CanInterrupt==true,
             "Invalid progress or indivisible work.");
         int delta=r.Completed-priorTicks;
+        var levels=TryComputeInterruptedLevels(actor,rule,delta) ?? throw new ArgumentException("Missing input.");
+        CommitInterruption(m,actor,last,intent,rule,levels,r.Token,r.Completed,delta,r.Reason,r.Executor,r.Revision,"paused");
+        return true;
+    }
+
+    private LevelState[]? TryComputeInterruptedLevels(Participant actor,ActionRule rule,int delta)
+    {
         var levels=actor.Levels.ToArray();
         foreach (var e in rule.Effects)
         {
             int i=Array.FindIndex(levels,l=>l.NeedId==e.NeedId);
             int level=Level(levels[i],tick)+e.Delta/rule.Duration*delta;
-            Require(level>=0,"Missing input.");
+            if (level<0) return null;
             levels[i]=levels[i] with { At=tick,Level=Math.Min(level,needs[e.NeedId].Capacity) };
         }
+        return levels;
+    }
+
+    private void CommitInterruption(Mind m,Participant actor,Decision last,Intent intent,ActionRule rule,
+        LevelState[] levels,string token,int completed,int delta,string reason,string executor,long revision,string targetState)
+    {
         var t=targets[intent.TargetId];
         int units=rule.Units/rule.Duration;
-        var p=new ActivityProgress(r.Token,rule.ActionId,rule.Version,intent.TargetId,r.Completed,
-            units*r.Completed,tick,r.Reason,r.Executor,r.Revision,"paused","");
-        p=p with { Proof=ProgressHash(r.ActorId,p) };
+        var p=new ActivityProgress(token,rule.ActionId,rule.Version,intent.TargetId,completed,
+            units*completed,tick,reason,executor,revision,targetState,"");
+        p=p with { Proof=ProgressHash(m.Profile.ActorId,p) };
         Require(queue.Remove(Key(m)),"Missing activity.");
         targets[intent.TargetId]=t with { Units=t.Units-units*delta,Reserved=t.Reserved-intent.Units };
-        actors[r.ActorId]=actor with { Levels=levels,Last=last with { State="interrupted" } };
+        actors[m.Profile.ActorId]=actor with { Levels=levels,Last=last with { State="interrupted" } };
         activeRules[rule.ActionId]--;
         pending--;
         Schedule(m with { Step=null,Due=tick,Priority=Urgency(m.Profile,tick),Progress=p,LastReceipt=null,
-            LastResult=new(r.ActorId,tick,"interrupted",m.Place,m.Step) });
-        return true;
+            LastResult=new(m.Profile.ActorId,tick,"interrupted",m.Place,m.Step) });
     }
 
     internal bool Continue(Continuation r,string session)

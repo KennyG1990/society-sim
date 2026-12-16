@@ -83,6 +83,8 @@ internal sealed partial class Behavior
             targetSiteMap: c.Kind == "attach" ? EnsureTargetSiteCache() : null);
         changes.Add(c);
         if (c.Kind == "detach" && shortages.Count > 0) EvaluateThresholdShortages();
+        if (hazards.Count > 0 && c.Kind is "connect" or "shelter" or "expose")
+            OnShelterTopologyChanged(c.SiteId, clearCheckedSites: c.Kind != "expose");
         return true;
     }
 
@@ -154,6 +156,14 @@ internal sealed partial class Behavior
                     sitesMap[id] = place with { Targets = place.Targets.Append(b).Order(StringComparer.Ordinal).ToArray() };
                     if (targetSiteMap != null) targetSiteMap[b] = id;
                 }
+                break;
+            case "shelter":
+                Require(sitesMap[id].Sheltered != true, "Site is already sheltered.");
+                sitesMap[id] = sitesMap[id] with { Sheltered = true };
+                break;
+            case "expose":
+                Require(sitesMap[id].Sheltered == true, "Site is not sheltered.");
+                sitesMap[id] = sitesMap[id] with { Sheltered = null };
                 break;
             default:
                 throw new ArgumentException("Unknown habitat change.");

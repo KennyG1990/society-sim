@@ -1,7 +1,10 @@
 namespace SocietySim.Hosting;
 
 // Actor vocabulary and world geometry are data. Mixed execution allows per-actor handoff.
-public sealed record Site(string SiteId, string[] Neighbors, string[] Targets);
+public sealed record Site(string SiteId, string[] Neighbors, string[] Targets)
+{
+    public bool? Sheltered { get; init; }
+}
 public sealed record TrialLaw(string ResourceId, int Resistance, int Leverage);
 public sealed record Habitat(Site[] Sites, TrialLaw[]? Trials = null, string Execution = "sim", int Retention = 100);
 public sealed record Enrollment(string ActorId, string Home, int Threshold = 75, int Importance = 0, bool Share = true);
@@ -21,6 +24,7 @@ public sealed record Sighting(string SiteId, long Tick, string[] Exits, SeenTarg
     public RouteCost[]? Costs { get; init; }
     public string[]? Closed { get; init; }
     public string[]? Removed { get; init; }
+    public bool? Sheltered { get; init; }
 }
 public sealed record SeenTarget(string TargetId, string ResourceId, int Available);
 public sealed record Experience(string ActionId, int Version, string TargetId, int Wins, int Losses);
@@ -53,6 +57,7 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
     public long? RetiredAt { get; init; }
     public JourneyStop? LastStop { get; init; }
     public TerminalRecord? Terminal { get; init; }
+    public ShelterState? Shelter { get; init; }
 }
 public sealed record AutonomyView(long Tick, long Batch, int Population, int Waiting, long? NextTick, Mind? Actor = null);
 
@@ -77,6 +82,7 @@ internal sealed record AutonomyImage(Habitat Setup, Mind[] Minds, Passage[] Pass
     StopRecord[]? Stops=null,ExternalFence[]? Fences=null)
 {
     public FoldedHabitat? FoldedMap { get; init; }
+    public HazardRecord[]? Hazards { get; init; }
 }
 
 internal readonly record struct Wake(long Due, int Stage, int Priority, string Actor) : IComparable<Wake>

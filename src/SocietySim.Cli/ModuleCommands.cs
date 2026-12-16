@@ -215,6 +215,8 @@ internal static class ModuleCommands
                 "shortageStatus" => session.ShortageStatus(OptData<ShortageQuery>(value)),
                 "interruptActivity" => new { applied = session.InterruptActivity(Data<Interruption>(value)) },
                 "continueActivity" => new { applied = session.ContinueActivity(Data<Continuation>(value)) },
+                "reportHazard" => new { applied = session.ReportHazard(Data<HazardReport>(value)) },
+                "hazardStatus" => session.HazardStatus(OptData<HazardQuery>(value)),
                 "setPassage" => new { applied = session.SetPassage(Data<Passage>(value)) },
                 "reviseHabitat" => new { applied = session.ReviseHabitat(Data<HabitatChange>(value)) },
                 "knownSite" => session.KnownSite(Data<SiteQuery>(value)),

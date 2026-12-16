@@ -10,7 +10,8 @@ internal sealed partial class Behavior
             journeys.Count==0?null:journeys.Values.OrderBy(b=>b.Policy.ActorId,StringComparer.Ordinal).ToArray(),
             CaptureWork(),CaptureAgreements(),stops.Count==0?null:stops.Values.ToArray(),CaptureFences())
         {
-            FoldedMap = foldedMap
+            FoldedMap = foldedMap,
+            Hazards = CaptureHazards()
         };
 
     private AutonomyImage? CaptureAutonomyCompacted(int? retainHabitatChanges)
@@ -55,7 +56,10 @@ internal sealed partial class Behavior
         else
         {
             foreach (var s in habitat.Sites)
-                sSites.Add(s.SiteId, new(s.SiteId, [.. s.Neighbors.Order(StringComparer.Ordinal)], [.. s.Targets.Order(StringComparer.Ordinal)]));
+                sSites.Add(s.SiteId, new(s.SiteId, [.. s.Neighbors.Order(StringComparer.Ordinal)], [.. s.Targets.Order(StringComparer.Ordinal)])
+                {
+                    Sheltered = s.Sheltered == true ? true : null
+                });
         }
 
         var sTargetSites = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -94,7 +98,8 @@ internal sealed partial class Behavior
             journeys.Count == 0 ? null : journeys.Values.OrderBy(b => b.Policy.ActorId, StringComparer.Ordinal).ToArray(),
             CaptureWork(), CaptureAgreements(), stops.Count == 0 ? null : stops.Values.ToArray(), CaptureFences())
         {
-            FoldedMap = nextFolded
+            FoldedMap = nextFolded,
+            Hazards = CaptureHazards()
         };
     }
 
@@ -120,6 +125,7 @@ internal sealed partial class Behavior
         {
             ArgumentNullException.ThrowIfNull(raw);
             ModuleCatalog.CheckId(raw.SiteId, "siteId");
+            Require(raw.Sheltered != false, "Invalid folded shelter flag.");
             Require(!sites.ContainsKey(raw.SiteId) && raw.Neighbors is { Length: <= MaxNeighborsPerSite } &&
                 raw.Targets is { Length: <= MaxTargetsPerSite }, "Duplicate or oversized folded site.");
             var nSet = new HashSet<string>(StringComparer.Ordinal);
@@ -136,7 +142,10 @@ internal sealed partial class Behavior
                     "Invalid or missing folded target.");
             }
             sites.Add(raw.SiteId, new(raw.SiteId, raw.Neighbors.Order(StringComparer.Ordinal).ToArray(),
-                raw.Targets.Order(StringComparer.Ordinal).ToArray()));
+                raw.Targets.Order(StringComparer.Ordinal).ToArray())
+            {
+                Sheltered = raw.Sheltered == true ? true : null
+            });
             foldedSets.Add(raw.SiteId, (nSet, tSet));
         }
         foreach (var site in sites.Values)
@@ -197,6 +206,7 @@ internal sealed partial class Behavior
         Install(image.Setup, true);
         if (image.FoldedMap is { } fm) ApplyFoldedMap(fm, image.Setup);
         foreach (var change in image.Changes??[]) Require(Revise(change),"Duplicate habitat edit.");
+        RestoreHazards(image.Hazards);
         Require(image.Minds.Length <= 100000, "Invalid saved population.");
         foreach (var p in image.Passages)
         {
@@ -214,6 +224,7 @@ internal sealed partial class Behavior
             ValidateDirections(mind);
             ValidateProgress(mind);
             ValidateOwner(mind, image.LastRequest?.Batch ?? 0);
+            ValidateShelter(mind);
             RestoreTerminal(mind);
             string id = mind.Profile.ActorId;
             Require(!minds.ContainsKey(id) && sites.ContainsKey(mind.Place) && mind.Turns >= 0 &&
@@ -233,7 +244,7 @@ internal sealed partial class Behavior
                     mind.Turns > 0, "Invalid saved step.");
                 if (step.Work!=null) Require(step.ActionId==null && HostExecutes(mind),"Invalid work owner.");
                 else if (step.ActionId == null)
-                    Require(step.Purpose is "seek" or "return" or "explore" &&
+                    Require(step.Purpose is "seek" or "return" or "explore" or "shelter" &&
                         sites[mind.Place].Neighbors.Contains(step.Destination) && TripToken(mind, step) == step.Token,
                         "Invalid saved trip.");
                 else
@@ -320,6 +331,7 @@ internal sealed partial class Behavior
         foreach (var sight in mind.Sightings)
         {
             ArgumentNullException.ThrowIfNull(sight);
+            Require(sight.Sheltered != false, "Invalid saved sighting shelter flag.");
             var site = sites[sight.SiteId];
             var exits=sight.Exits.Concat(sight.Closed??[]).Concat(sight.Removed??[]).ToArray();
             Require(exits.All(site.Neighbors.Contains) && exits.Distinct().Count()==exits.Length &&

@@ -93,6 +93,7 @@ internal sealed partial class Behavior
         ValidateStop(r,m,trip,m.Turns);
         var record=new StopRecord(r,trip,m.Turns,"");
         var next=Look(m with { Place=r.SiteId,Due=tick,Waiting=false,Step=null,LastReceipt=null,
+            Shelter=m.Shelter?.Status=="sheltered"?null:m.Shelter,
             LastStop=r,Priority=Urgency(m.Profile,tick),LastResult=new(r.ActorId,tick,"stopped",r.SiteId,trip) });
         if (m.Waiting) waiting--;
         else Require(queue.Remove(Key(m)),"Missing journey.");

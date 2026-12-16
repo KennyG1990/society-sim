@@ -522,7 +522,8 @@ internal sealed partial class Behavior
         return changed;
     }
 
-    private void TryClaimAutonomousShortage(Mind mind, ActorIdentity identity, long minScore)
+    private void TryClaimAutonomousShortage(Mind mind, ActorIdentity identity, long minScore,
+        Dictionary<string, Sighting>? known = null, bool hazardActive = false, long hereHazardScore = 0)
     {
         if (shortages.Count == 0 || !HostExecutes(mind)) return;
         string actorId = mind.Profile.ActorId;
@@ -540,7 +541,17 @@ internal sealed partial class Behavior
         {
             if (st.Status != "open") continue;
             if (tick >= st.Order.Deadline || retiredSites.Contains(st.Order.Destination)) continue;
-            if (st.Order.Importance * 100L <= minScore) continue;
+            long ticketScore = st.Order.Importance * 100L;
+            if (ticketScore <= minScore) continue;
+            if (hazardActive && known != null)
+            {
+                string dest = batches.TryGetValue(st.Order.OrderId, out var sb)
+                    ? (sb.Deposit?.SiteId ?? sb.PickupSiteId ?? st.Order.Destination)
+                    : st.Order.Destination;
+                if (!HazardAllows(dest, ticketScore, known, hereHazardScore) ||
+                    (dest != st.Order.Destination && !HazardAllows(st.Order.Destination, ticketScore, known, hereHazardScore)))
+                    continue;
+            }
             if (st.LastTimeoutActor == actorId && st.LastTimeoutTick is long lt &&
                 tick < lt + Math.Max(1L, st.Order.ClaimTimeout ?? 1L))
                 continue;

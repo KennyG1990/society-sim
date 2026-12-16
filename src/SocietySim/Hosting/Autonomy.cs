@@ -31,6 +31,7 @@ internal sealed partial class Behavior
         {
             ArgumentNullException.ThrowIfNull(site);
             ModuleCatalog.CheckId(site.SiteId, "siteId");
+            if (restoring) Require(site.Sheltered != false, "Invalid saved site shelter flag.");
             Require(names.Add(site.SiteId) && site.Neighbors is { Length: <= MaxNeighborsPerSite } &&
                 site.Targets is { Length: <= MaxTargetsPerSite },
                 "Duplicate site or invalid site size.");
@@ -40,7 +41,10 @@ internal sealed partial class Behavior
                 Require(placed.Add(id), "A target may occupy only one site.");
             }
             map.Add(new(site.SiteId, site.Neighbors.Order(StringComparer.Ordinal).ToArray(),
-                site.Targets.Order(StringComparer.Ordinal).ToArray()));
+                site.Targets.Order(StringComparer.Ordinal).ToArray())
+            {
+                Sheltered = site.Sheltered == true ? true : null
+            });
         }
         foreach (var site in map)
             Require(site.Neighbors.All(s => s != site.SiteId && names.Contains(s)) &&
@@ -128,6 +132,7 @@ internal sealed partial class Behavior
         if (prior == change) return false;
         Require(change.Revision > 0 && change.Revision - 1 == (prior?.Revision ?? 0), "Expected next passage revision.");
         passages[key] = change;
+        if (change.Open && hazards.Count > 0) OnShelterTopologyChanged(change.From, clearCheckedSites: true);
         return true;
     }
 
@@ -146,7 +151,8 @@ internal sealed partial class Behavior
                     Costs=s.Costs?.ToArray(),Closed=s.Closed?.ToArray(),Removed=s.Removed?.ToArray() }).ToArray(),
                 Techniques = [.. actor.Techniques], Experience = [.. actor.Experience],
                 Goals=actor.Goals?.ToArray(), Directions=actor.Directions?.ToArray(),
-                Help=actor.Help is {} h ? h with { Policy=CopyHelp(h.Policy) } : null
+                Help=actor.Help is {} h ? h with { Policy=CopyHelp(h.Policy) } : null,
+                Shelter=actor.Shelter is {} sh ? sh with { CheckedSites=sh.CheckedSites?.ToArray() } : null
             });
     }
 
@@ -188,18 +194,36 @@ internal sealed partial class Behavior
         Require(request.Until >= tick && request.Until <= MaxTick && request.Budget is > 0 and <= 512,
             "Invalid autonomy time or budget.");
         if (request.ContextId != null) ModuleCatalog.CheckId(request.ContextId, "contextId");
+        if (hazards.Count > 0) RefreshHazards();
         if (shortages.Count > 0) RefreshShortagePool(directory);
         var events = new List<LifeEvent>();
         bool awaiting = false;
         bool refreshedAtUntil = false;
         while (events.Count < request.Budget)
         {
+            long nextHazard = hazards.Count > 0 ? NextHazardEventTick(request.Until) : long.MaxValue;
+            long nextQueue = queue.Count > 0 ? queue.Min.Due : long.MaxValue;
+            if (!awaiting && nextHazard <= request.Until && nextHazard < nextQueue)
+            {
+                tick = nextHazard;
+                bool refreshed = RefreshHazards();
+                if (shortages.Count > 0 && nextHazard == request.Until && !refreshedAtUntil)
+                {
+                    refreshedAtUntil = true;
+                    refreshed |= RefreshShortagePool(directory);
+                }
+                if (queue.Count > 0 && queue.Min.Due <= request.Until) continue;
+                if (nextHazard == request.Until || !refreshed) break;
+                continue;
+            }
             if (queue.Count == 0 || queue.Min.Due > request.Until)
             {
-                if (awaiting || shortages.Count == 0 || refreshedAtUntil) break;
+                if (awaiting || (shortages.Count == 0 && hazards.Count == 0) || refreshedAtUntil) break;
                 tick = request.Until;
                 refreshedAtUntil = true;
-                if (!RefreshShortagePool(directory) || queue.Count == 0 || queue.Min.Due > request.Until) break;
+                bool anyWake = hazards.Count > 0 && RefreshHazards();
+                if (shortages.Count > 0) anyWake |= RefreshShortagePool(directory);
+                if (!anyWake || queue.Count == 0 || queue.Min.Due > request.Until) break;
                 continue;
             }
             var key = queue.Min;
@@ -208,6 +232,7 @@ internal sealed partial class Behavior
             if (awaiting && (key.Due != tick || key.Stage != 0)) break;
             queue.Remove(key);
             tick = key.Due;
+            if (hazards.Count > 0) RefreshHazards();
             if (shortages.Count > 0) RefreshShortagePool(directory);
             var mind = minds[key.Actor];
             if (mind.Step == null)
@@ -226,14 +251,17 @@ internal sealed partial class Behavior
             }
             else events.Add(Finish(mind, true, directory, memory, null));
         }
-        bool caught = (!awaiting || tick == request.Until) && (queue.Count == 0 || queue.Min.Due > request.Until);
+        bool earlierHazard = hazards.Count > 0 && NextHazardEventTick(request.Until) < request.Until;
+        bool caught = (!awaiting || tick == request.Until) && (queue.Count == 0 || queue.Min.Due > request.Until) && !earlierHazard;
         if (caught)
         {
             tick = request.Until;
-            if (shortages.Count > 0 && !refreshedAtUntil)
+            if ((shortages.Count > 0 || hazards.Count > 0) && !refreshedAtUntil)
             {
-                RefreshShortagePool(directory);
-                caught = (!awaiting || tick == request.Until) && (queue.Count == 0 || queue.Min.Due > request.Until);
+                if (hazards.Count > 0) RefreshHazards();
+                if (shortages.Count > 0) RefreshShortagePool(directory);
+                caught = (!awaiting || tick == request.Until) && (queue.Count == 0 || queue.Min.Due > request.Until) &&
+                    (hazards.Count == 0 || NextHazardEventTick(request.Until) > request.Until);
             }
         }
         lastRequest = request;

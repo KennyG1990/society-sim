@@ -23,7 +23,7 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 | behavior | [Competing commitments and directions](commitments.md) | setCommitment, reportDirection, autonomyStatus |
 | behavior | [Asking for help](help-seeking.md) | setHelpPolicy, helpIntent, respondHelp |
 | behavior | [Partial work](progress.md) | interruptActivity, continueActivity |
-| behavior | [Changing environments](habitat.md) | reviseHabitat, knownSite |
+| behavior | [Changing environments](habitat.md) | reviseHabitat, knownSite, reportHazard, hazardStatus |
 | behavior | [Personal route learning](route-learning.md) | setRouteLearning, routeStatus, elapsed on travel receipts |
 | behavior | [Multi-stage orders](procedures.md) | defineProcedure, openOrder, reportFacility, orderStatus, transferOrder, returnOrder, orderFact, cancelOperation, postShortageOrder, claimShortageOrder, releaseShortageOrder, cancelShortageOrder, shortageStatus, work on execution receipts |
 | behavior | [Stationary custody](stationary-custody.md) | depositOrder, reportPickup, collect on execution receipts |
@@ -39,7 +39,7 @@ The optional `workday` module adds host-defined production, movement of cargo, i
 
 The optional `identity` module binds persistent host keys to individual actors and tracks host-attested lifecycle transitions, households, care shifts (`householdVersion: 1`), cross-address guardianship, care handoff, and reconciled demographic flows (`opening + births + arrivals - deaths - departures == closing`). Use `bindActor`, `resolveActor`, `recordLifecycle`, `lifecycleStatus`, `recordHousehold` and `householdStatus`. [Actor identity contract](actor-identity.md) · [Town convergence](town-convergence.md)
 
-The `behavior` module offers [one host-directed turn](runtime-behavior.md) or [scheduled autonomy](autonomy.md). The latter is explicit per world and adds six operations. Check `autonomyVersion` on the module descriptor before use. For external stock synchronization (`reconcileTarget`, `targetReconciliationVersion: 1`) and audited external need adjustments (`reportNeedDelta`, `needDeltaVersion: 1`), see [runtime behavior](runtime-behavior.md#rules-and-ownership); for scaled habitat limits (`2,048` sites) and opt-in `br2` habitat folding (`retainHabitatChanges`, `habitatCompactionVersion: 1`), see [habitat revisions](habitat.md).
+The `behavior` module offers [one host-directed turn](runtime-behavior.md) or [scheduled autonomy](autonomy.md). The latter is explicit per world and adds six operations. Check `autonomyVersion` on the module descriptor before use. For external stock synchronization (`reconcileTarget`, `targetReconciliationVersion: 1`) and audited external need adjustments (`reportNeedDelta`, `needDeltaVersion: 1`), see [runtime behavior](runtime-behavior.md#rules-and-ownership); for host-attested transient hazards and shelter-seeking (`reportHazard`, `hazardStatus`, `transientHazardsVersion: 1`), see [autonomy rules](autonomy-rules.md#transient-hazards-and-shelter-seeking-transienthazardsversion-1); for scaled habitat limits (`2,048` sites) and opt-in `br2` habitat folding (`retainHabitatChanges`, `habitatCompactionVersion: 1`), see [habitat revisions](habitat.md).
 
 With `handoffVersion: 1`, [mixed execution](handoff.md) adds `executionStatus`, `setExecutor` and `respondExecution`. Mixed worlds require a live session ID to advance. A reopened checkpoint keeps its step identities and issues a fresh session ID.
 

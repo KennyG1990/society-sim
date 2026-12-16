@@ -134,7 +134,7 @@ internal sealed partial class Behavior
         PlaceContact(m,false);
         // Keep past teaching and action receipts addressable without scheduling the predecessor.
         long retiredAt = atTick ?? tick;
-        minds[actor]=m with { RetiredAt=retiredAt,Due=retiredAt };
+        minds[actor]=m with { RetiredAt=retiredAt,Due=retiredAt,Shelter=null };
     }
 }
 

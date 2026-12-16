@@ -143,6 +143,7 @@ try
     TargetReconciliationContract.Check(directory.FullName);
     NeedDeltasContract.Check(directory.FullName);
     BomShortageDispatchContract.Check(directory.FullName);
+    TransientHazardsContract.Check(directory.FullName);
 }
 finally
 {

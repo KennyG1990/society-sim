@@ -104,7 +104,8 @@ internal sealed partial class Behavior
             if (receipt != null && success) Require(open, "Passage closed. Refuse the crossing.");
             success &= open;
             LearnTrip(mind,step,success,receipt);
-            if (success) mind = mind with { Place = step.Destination };
+            if (success)
+                mind = mind with { Place = step.Destination, Shelter = mind.Shelter?.Status == "sheltered" ? null : mind.Shelter };
             kind = success ? "arrived" : "blocked";
         }
         else

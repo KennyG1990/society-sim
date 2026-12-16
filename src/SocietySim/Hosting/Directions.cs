@@ -98,7 +98,8 @@ internal sealed partial class Behavior
         reports.TryGetValue((d.ActorId,d.SiteId),out var f) && tick-f.Tick<World.Retention && !f.Access;
 
     private Route? Investigate(ref Mind m,ActorIdentity identity,Participant actor,
-        Dictionary<string,Sighting> known,List<Route> routes,long best,ref long depart,Route? detour=null)
+        Dictionary<string,Sighting> known,List<Route> routes,long best,ref long depart,Route? detour=null,
+        bool hazardActive=false,long hereHazardScore=0)
     {
         Route? chosen=null;
         var goals=m.Goals!;
@@ -142,6 +143,7 @@ internal sealed partial class Behavior
             long value=Score(actor,rule,arrival,route.Distance)+c.Importance*100L+
                 c.Urgency*100L/(1+end-finish)-c.EstimatedCost;
             if (d.Basis=="reported" && row.CheckedAt==null) value=value*2/3;
+            if (hazardActive && !HazardAllows(route.Place,value,known,hereHazardScore)) continue;
             if (value<=best) continue;
             if (tick+route.Distance<start)
             {

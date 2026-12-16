@@ -22,7 +22,10 @@ internal sealed partial class Behavior
             var supply = targets[id];
             return new SeenTarget(id, supply.Last.ResourceId, supply.Units - supply.Reserved);
         }).ToArray();
-        var current = new Sighting(mind.Place, tick, exits, seen);
+        var current = new Sighting(mind.Place, tick, exits, seen)
+        {
+            Sheltered = site.Sheltered == true ? true : null
+        };
         if (CurrentMapRevision > 0 || passages.Count > 0)
             current=ObserveMap(current,site,mind.Sightings.FirstOrDefault(s=>s.SiteId==mind.Place && tick-s.Tick<World.Retention));
         var retained = mind.Sightings.Where(s => s.SiteId != mind.Place && tick - s.Tick < World.Retention);
@@ -111,7 +114,8 @@ internal sealed partial class Behavior
         return record == null ? utility : utility * 2 * (record.Wins + 1) / (record.Wins + record.Losses + 2);
     }
 
-    private Plan? Search(Mind mind, Participant actor, IEnumerable<Option> options, Dictionary<string, Sighting> known)
+    private Plan? Search(Mind mind, Participant actor, IEnumerable<Option> options, Dictionary<string, Sighting> known,
+        bool hazardActive = false, long hereHazardScore = 0)
     {
         Plan? best = null;
         // Direct scoring visits every known candidate. Bound only the more expensive pair expansion.
@@ -122,6 +126,7 @@ internal sealed partial class Behavior
             if (arrival + option.Rule.Duration > MaxTick) continue;
             if (beam.Count < 32) beam.Add(option);
             long gain = Expected(mind, option, Score(actor, option.Rule, arrival, option.Route.Distance));
+            if (hazardActive && !HazardAllows(option.Route.Place, gain, known, hereHazardScore)) continue;
             if (gain > (best?.Value ?? 0)) best = new(option, gain);
         }
         // Consider enabling actions even when the first step alone has negative utility.
@@ -140,6 +145,8 @@ internal sealed partial class Behavior
                     Level(actor.Levels.First(l => l.NeedId == b.NeedId), due) + b.Delta < 0)) continue;
                 long joint = Project(actor, first, second, distance);
                 long gain = Expected(mind, first, Expected(mind, second, joint));
+                if (hazardActive && (!HazardAllows(first.Route.Place, gain, known, hereHazardScore) ||
+                    !HazardAllows(second.Route.Place, gain, known, hereHazardScore))) continue;
                 if (gain > (best?.Value ?? 0)) best = new(first, gain, second.Rule.ActionId);
             }
         }
@@ -178,30 +185,59 @@ internal sealed partial class Behavior
             known[mind.Place] = here with { Exits = here.Exits.Where(x => x != blocked.Destination).ToArray() };
         }
         var routes = Routes(mind.Place, known,id);
+        bool hazardActive = false;
+        HazardRecord? hereHazard = null;
+        int hereSeverity = 0;
+        long hereHazardScore = 0;
+        if (hazards.Count > 0)
+        {
+            RefreshHazards();
+            hazardActive = AnyActiveHazards();
+            if (!hazardActive && mind.Shelter != null)
+                mind = mind with { Shelter = null };
+            else if (hazardActive)
+            {
+                hereSeverity = PerceivedHazardSeverity(mind.Place, known, out hereHazard);
+                hereHazardScore = HazardScore(hereSeverity);
+                if (hereSeverity == 0 && (sites[mind.Place].Sheltered == true || mind.Shelter != null))
+                {
+                    var domOut = DominantEffectiveHazard();
+                    mind = mind with
+                    {
+                        Shelter = domOut != null
+                            ? new(domOut.ConditionId, domOut.Revision, "sheltered", mind.Place, null, CurrentMapRevision)
+                            : null
+                    };
+                }
+            }
+        }
         var watch=mind.Help?.Policy;
         if (watch!=null && (!watch.Active || tick>=watch.Until || !DutyActive(mind,watch))) watch=null;
         bool wants = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold)
             || watch!=null && Measured(watch)<watch.Below;
-        Plan? plan = wants ? Search(mind, actor, Options(mind, identity, known, routes), known) : null;
+        Plan? plan = wants ? Search(mind, actor, Options(mind, identity, known, routes), known, hazardActive, hereHazardScore) : null;
         if (Planner!=null)
         {
             var project=Planner.Goal(id);
             bool active=Outstanding(actor,project);
             if (wants || active || project?.Rivals!=null)
                 plan=Extend(ref mind,actor,identity,known,routes,plan);
+            if (hazardActive && plan != null && !HazardAllows(plan.First.Route.Place, plan.Value, known, hereHazardScore))
+                plan = null;
             wants|=active;
         }
         if (mind.Goals!=null)
         {
             var options=Options(mind,identity,known,routes,true);
-            plan=Arbitrate(ref mind,actor,options,plan,known);
+            plan=Arbitrate(ref mind,actor,options,plan,known,hazardActive,hereHazardScore);
         }
         Route? carryingRoute=null;
         long depart=MaxTick;
         if (shortages.Count>0)
         {
             RefreshShortagePool(directory);
-            if (!carrying.ContainsKey(id)) TryClaimAutonomousShortage(mind,identity,plan?.Value??0);
+            if (!carrying.ContainsKey(id))
+                TryClaimAutonomousShortage(mind,identity,plan?.Value??0,known,hazardActive,hereHazardScore);
         }
         bool assigned=carrying.TryGetValue(id,out var key);
         if (assigned)
@@ -213,19 +249,20 @@ internal sealed partial class Behavior
             if (choice==null && plan==null && required.Count>0)
             {
                 plan=Search(mind,actor,Options(mind,identity,known,routes).Where(o=>
-                    o.Rule.Effects.Any(e=>e.Delta>0 && required.Contains(e.NeedId))),known);
+                    o.Rule.Effects.Any(e=>e.Delta>0 && required.Contains(e.NeedId))),known,hazardActive,hereHazardScore);
             }
             long value=b.Order.Importance*100L;
             // Compare before starting work. Investigating reserves neither the operation
             // nor the rumored target. TripToken binds the actual cargo across the detour.
             long threshold=Math.Max(plan?.Value??0,choice==null ? 0 : value);
             if (mind.Directions!=null &&
-                Investigate(ref mind,identity,actor,known,routes,threshold,ref depart,choice?.Path) is {} lead)
+                Investigate(ref mind,identity,actor,known,routes,threshold,ref depart,choice?.Path,hazardActive,hereHazardScore) is {} lead)
             {
                 carryingRoute=lead;
                 plan=null;
             }
-            else if (choice!=null && value>(plan?.Value??0))
+            else if (choice!=null && value>(plan?.Value??0) &&
+                     (!hazardActive || HazardAllows(choice.Path.Place,value,known,hereHazardScore)))
             {
                 // A higher-valued lead may have a later opening but an earlier last departure.
                 // Do not start a non-interruptible step across that departure.
@@ -241,34 +278,59 @@ internal sealed partial class Behavior
                     return mind with { Due=wakeAt,Priority=Urgency(mind.Profile,wakeAt),
                         Choice=new(tick,"awaitDeparture",key,depart) };
                 }
-                mind=mind with { Choice=new(tick,"order",key,b.Order.Deadline,value) };
+                mind=mind with { Choice=new(tick,"order",key,b.Order.Deadline,value),
+                    Shelter=hazardActive && hereSeverity>0 ? null : mind.Shelter };
                 if (choice.Path.Distance==0) return BeginWork(mind,b,choice,identity);
                 carryingRoute=choice.Path;
                 plan=null;
             }
             else if (plan!=null && mind.Goals==null)
                 mind=mind with { Choice=new(tick,"need",Value:plan.Value) };
-            else if (plan==null && b.Deposit==null)
+            else if (!hazardActive && plan==null && b.Deposit==null)
                 return mind with { Due=tick+1,Priority=Urgency(mind.Profile,tick+1),
                     Choice=new(tick,blocker,key,b.Order.Deadline) };
         }
         if (!assigned && mind.Directions!=null &&
-            Investigate(ref mind,identity,actor,known,routes,plan?.Value??0,ref depart) is {} trip)
+            Investigate(ref mind,identity,actor,known,routes,plan?.Value??0,ref depart,null,hazardActive,hereHazardScore) is {} trip)
         {
             carryingRoute=trip;
             plan=null;
         }
-        if (!assigned && carryingRoute==null && Coordinator != null && Coordinator.TryOrganize(mind, plan == null))
-            return mind with { Due = tick + 1, Priority = Urgency(mind.Profile, tick + 1) };
+        bool blockedForShelter = false;
         Route? route = carryingRoute??plan?.First.Route;
+        if (hazardActive && route == null)
+        {
+            if (hereSeverity > 0)
+            {
+                var shelterPlan = TryPlanShelter(mind, known, routes, hereHazard!, hereHazardScore, context);
+                if (shelterPlan.Step != null) return shelterPlan;
+                mind = shelterPlan;
+                blockedForShelter = true;
+            }
+            else if (sites[mind.Place].Sheltered == true || mind.Shelter != null)
+            {
+                var domOut = DominantEffectiveHazard();
+                if (domOut != null)
+                    mind = mind with
+                    {
+                        Choice = new(tick, "sheltered", domOut.ConditionId, domOut.Until, HazardScore(domOut.Severity)),
+                        Shelter = new(domOut.ConditionId, domOut.Revision, "sheltered", mind.Place, null, CurrentMapRevision)
+                    };
+            }
+        }
+        if (!assigned && carryingRoute==null && !blockedForShelter && Coordinator != null && Coordinator.TryOrganize(mind, plan == null))
+            return mind with { Due = tick + 1, Priority = Urgency(mind.Profile, tick + 1) };
         bool thinking=Planner?.Goal(id)?.Rivals!=null && mind.Search?.Cursor!=null;
-        if (route == null && wants && !thinking)
-            route = routes.FirstOrDefault(r => !known.ContainsKey(r.Place) && society?.Avoid(id, r.Place, tick) != true)
-                ?? routes.FirstOrDefault(r => !known.ContainsKey(r.Place));
-        if (route == null && mind.Place != mind.Profile.Home && !thinking)
+        if (route == null && wants && !thinking && !blockedForShelter)
+            route = routes.FirstOrDefault(r => !known.ContainsKey(r.Place) && society?.Avoid(id, r.Place, tick) != true && (!hazardActive || SafeToExplore(r.Place, known)))
+                ?? routes.FirstOrDefault(r => !known.ContainsKey(r.Place) && (!hazardActive || SafeToExplore(r.Place, known)));
+        if (route == null && mind.Place != mind.Profile.Home && !thinking && !blockedForShelter &&
+            (!hazardActive || PerceivedHazardSeverity(mind.Profile.Home, known, out _) == 0))
             route = routes.FirstOrDefault(r => r.Place == mind.Profile.Home);
         if (route is { Distance: > 0 } && tick <= MaxTick-Travel(known[mind.Place],route.First))
         {
+            if (mind.Shelter != null)
+                mind = mind with { Shelter = null };
             string purpose = plan != null || carryingRoute!=null ? "seek" : route.Place == mind.Profile.Home ? "return" : "explore";
             var walk = new PendingStep("", purpose, route.First, tick + Travel(known[mind.Place],route.First), plan?.First.Target.TargetId,
                 NextAction: plan?.First.Rule.ActionId, ContextId: context) { MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,
@@ -279,6 +341,8 @@ internal sealed partial class Behavior
         }
         if (plan != null)
         {
+            if (hazardActive && hereSeverity > 0)
+                mind = mind with { Shelter = null };
             var rule = plan.First.Rule;
             string target = plan.First.Target.TargetId;
             int? setting = TrialSetting(mind, rule.ResourceId);
@@ -308,7 +372,7 @@ internal sealed partial class Behavior
         }
 
         // Sleep until a need will cross its threshold, with a bounded recheck for environmental changes.
-        long delay = depart>tick ? Math.Min(wants ? 1 : 16,depart-tick) : 1;
+        long delay = depart>tick ? Math.Min(!blockedForShelter && wants ? 1 : 16,depart-tick) : 1;
         foreach (var g in mind.Goals??[])
         {
             var c=g.Rule;
@@ -331,6 +395,8 @@ internal sealed partial class Behavior
         if (carrying.TryGetValue(id,out var heldOrderId) && batches.TryGetValue(heldOrderId,out var heldBatch) &&
             heldBatch.ShortageTicketId!=null && heldBatch.Order.Deadline>tick)
             delay=Math.Min(delay,heldBatch.Order.Deadline-tick);
+        if (hazardActive && EarliestActiveHazardUntil() is long nextHazardUntil && nextHazardUntil > tick)
+            delay = Math.Min(delay, nextHazardUntil - tick);
         return mind with { Due = tick + delay, Priority = Urgency(mind.Profile, tick + delay) };
     }
 }

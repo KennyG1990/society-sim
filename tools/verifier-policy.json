@@ -93,6 +93,7 @@
     "py:check_target_reconciliation_topology",
     "py:check_terminal",
     "py:check_town_convergence",
+    "py:check_transient_hazards",
     "py:check_turn_context",
     "py:check_verifier_boundary",
     "py:check_work_chain",
