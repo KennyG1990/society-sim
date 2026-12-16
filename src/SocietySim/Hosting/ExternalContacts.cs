@@ -16,9 +16,20 @@ public sealed partial class EngineSession
         image.Commerce?.Events.Any(e=>e.Input.Tick==Decisions.Now &&
             (Commerce.Worker(e.Input)==id || e.Input.Kind=="handover" && e.Input.Other==id))!=true);
 
-    public void DisconnectAdapter() => behavior?.ClearExternalEvidence();
+    public void DisconnectAdapter()
+    {
+        behavior?.ClearExternalEvidence();
+        DisposeForks();
+    }
 
-    public bool ReportReach(ContactReach observation) => Decisions.ReportReach(observation);
+    public bool ReportReach(ContactReach observation)
+    {
+        ArgumentNullException.ThrowIfNull(observation);
+        CheckForkMutation(observation.Tick);
+        return RecordApplied(Decisions.ReportReach(observation), observation.Tick, "behavior", "reach",
+            actorId: observation.ActorId, otherActorId: observation.Listener, siteId: observation.SiteId,
+            subjectId: observation.Outcome);
+    }
 }
 
 internal sealed partial class Behavior

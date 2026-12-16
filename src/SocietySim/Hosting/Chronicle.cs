@@ -165,6 +165,7 @@ internal sealed class ChronicleBook
         return true;
     }
 
+    internal long LastTick => ordered.Count == 0 ? 0 : ordered.Max(e => e.Tick);
     internal bool HasEntry(string entryId) => byId.ContainsKey(entryId);
     internal bool TryGetEntry(string entryId, out ChronicleEntry entry) => byId.TryGetValue(entryId, out entry!);
 

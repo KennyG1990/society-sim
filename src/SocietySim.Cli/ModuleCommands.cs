@@ -13,9 +13,16 @@ internal static class ModuleCommands
         if (args is ["modules"])
         {
             string[] checkpointOperations = ["save", "beginSave", "saveStatus"];
-            string[] sessionOperations = ["configure", "sessionStats", .. checkpointOperations];
+            string[] sessionOperations = [
+                "configure", "sessionStats",
+                "beginDeltaFeed", "pollDeltas", "endDeltaFeed", "deltaFeedStatus",
+                "forkSession", "forkCall", "forkStatus", "closeFork",
+                "inspectActor",
+                .. checkpointOperations
+            ];
             Write(new { version = 1, modules = ModuleCatalog.Describe(), checkpointOperations,
                 sessionOperations, verifiedRestore = true, checkpointEncodings = new[] { "br1", "br2" },
+                deltaFeedVersion = 1, forkSessionVersion = 1, inspectorVersion = 1,
                 capabilities = ModuleCatalog.Capabilities() });
             return 0;
         }
@@ -60,8 +67,34 @@ internal static class ModuleCommands
             if (id < 1) throw new ArgumentException("Use a positive request id.");
             string op = root.GetProperty("op").GetString() ?? throw new ArgumentException("Missing op.");
             JsonElement value = root.TryGetProperty("data", out var payload) ? payload : default;
-            object result = op switch
-            {
+            object result = Dispatch(session, op, value, allowForkOps: true);
+            return (JsonSerializer.Serialize(new { id, ok = true, result }, Json), true);
+        }
+        catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException or KeyNotFoundException
+                                  or IOException or InvalidDataException or UnauthorizedAccessException or OverflowException or FormatException)
+        {
+            return (JsonSerializer.Serialize(new { id, ok = false, error = e.Message }, Json), false);
+        }
+    }
+
+    private sealed record ForkCallRequest(string ForkId, string Op, JsonElement Data = default);
+
+    private static object DispatchForkCall(EngineSession session, JsonElement value)
+    {
+        var req = Data<ForkCallRequest>(value);
+        if (string.IsNullOrWhiteSpace(req.Op))
+            throw new ArgumentException("Missing forkCall op.");
+        var fork = session.RequireFork(req.ForkId);
+        JsonElement payload = req.Data.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ? default : req.Data;
+        return Dispatch(fork, req.Op, payload, allowForkOps: false);
+    }
+
+    private static object Dispatch(EngineSession session, string op, JsonElement value, bool allowForkOps)
+    {
+        if (!allowForkOps && op is "forkSession" or "forkCall" or "forkStatus" or "closeFork")
+            throw new InvalidOperationException("Nested counterfactual forks are not supported.");
+        return op switch
+        {
                 "registerActor" => new { applied = session.RegisterActor(Data<Actor>(value).ActorId) },
                 "recordChronicle" => new { applied = session.RecordChronicle(Data<ChronicleEntry>(value)) },
                 "explainChronicle" => session.ExplainChronicle(Data<ChronicleExplainQuery>(value)),
@@ -216,18 +249,20 @@ internal static class ModuleCommands
                 "resolve" => new { applied = session.Resolve(Data<Resolution>(value)) },
                 "configure" => session.Configure(Data<HostManifest>(value)),
                 "sessionStats" => session.ReadStats(),
+                "beginDeltaFeed" => session.BeginDeltaFeed(OptData<DeltaFeedOptions>(value)),
+                "pollDeltas" => session.PollDeltas(OptData<DeltaQuery>(value)),
+                "endDeltaFeed" => new { ended = session.EndDeltaFeed() },
+                "deltaFeedStatus" => session.DeltaFeedStatus(),
+                "forkSession" => session.OpenFork(OptData<ForkOptions>(value)),
+                "forkCall" => DispatchForkCall(session, value),
+                "forkStatus" => session.ForkStatus(OptData<ForkQuery>(value)?.ForkId),
+                "closeFork" => new { closed = session.CloseFork(Data<ForkQuery>(value).ForkId ?? throw new ArgumentException("Missing forkId.")) },
+                "inspectActor" => session.InspectActor(Data<InspectActorRequest>(value)),
                 "save" => Save(session),
                 "beginSave" => new { ticket = session.BeginSave() },
                 "saveStatus" => session.SaveStatus(Data<CheckpointQuery>(value).Ticket),
                 _ => throw new ArgumentException($"Unknown operation '{op}'.")
-            };
-            return (JsonSerializer.Serialize(new { id, ok = true, result }, Json), true);
-        }
-        catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException or KeyNotFoundException
-                                  or IOException or InvalidDataException or UnauthorizedAccessException or OverflowException or FormatException)
-        {
-            return (JsonSerializer.Serialize(new { id, ok = false, error = e.Message }, Json), false);
-        }
+        };
     }
 
     private static object Resolve(EngineSession session, ActorLookup lookup)

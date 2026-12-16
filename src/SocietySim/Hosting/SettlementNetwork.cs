@@ -477,6 +477,7 @@ internal sealed class NetworkBook
     internal bool HasActiveCaravans => caravans.Values.Any(c => c.Status == "inTransit");
     internal bool HasEvent(string eventId) => eventsById.ContainsKey(eventId);
     internal bool IsInTransit(string actorId) => inTransit.ContainsKey(actorId);
+    internal string? InTransitCaravanId(string actorId) => inTransit.GetValueOrDefault(actorId);
     internal bool HasActorHistory(string actorId) => actorHistory.Contains(actorId);
     internal HashSet<string> ActiveParticipantsCopy() => new(inTransit.Keys, StringComparer.Ordinal);
     internal HashSet<string> ActorsWithHistoryCopy() => new(actorHistory, StringComparer.Ordinal);

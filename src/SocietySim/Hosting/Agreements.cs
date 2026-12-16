@@ -22,9 +22,11 @@ public sealed partial class EngineSession
     public bool SubmitOffer(Proposal proposal)
     {
         ArgumentNullException.ThrowIfNull(proposal);
+        CheckForkMutation();
         if (ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(proposal.ActorId))
             throw new ArgumentException("The workday owns this actor.");
-        return Decisions.SubmitOffer(proposal,identities!);
+        return RecordApplied(Decisions.SubmitOffer(proposal,identities!), CurrentMaxTick(), "behavior",
+            "submitOffer", actorId: proposal.ActorId, otherActorId: proposal.Other, referenceId: proposal.ProposalId);
     }
     private void CheckAgreementContext()
     {
@@ -34,15 +36,27 @@ public sealed partial class EngineSession
 
     public OfferDecision ConsiderOffer(ProposalRef request)
     {
+        CheckForkMutation();
         CheckAgreementContext();
-        return Decisions.ConsiderOffer(request,identities!);
+        var dec = Decisions.ConsiderOffer(request, identities!, out bool replayed);
+        if (replayed) return dec;
+        return RecordMutation(dec, dec.Tick, "behavior", "considerOffer", actorId: dec.ActorId,
+            otherActorId: dec.Other, subjectId: dec.Decision, referenceId: dec.ProposalId);
     }
-    public bool WithdrawOffer(ProposalRef request) => Decisions.WithdrawOffer(request);
+    public bool WithdrawOffer(ProposalRef request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation();
+        return RecordApplied(Decisions.WithdrawOffer(request), CurrentMaxTick(), "behavior",
+            "withdrawOffer", actorId: request.ActorId, referenceId: request.ProposalId);
+    }
     public bool AuthorizeOffer(Endorsement receipt)
     {
         ArgumentNullException.ThrowIfNull(receipt);
+        CheckForkMutation();
         if (receipt.Approved) CheckAgreementContext();
-        return Decisions.AuthorizeOffer(receipt,identities!);
+        return RecordApplied(Decisions.AuthorizeOffer(receipt,identities!), CurrentMaxTick(), "behavior",
+            "authorizeOffer", actorId: receipt.ActorId, subjectId: receipt.TermId, referenceId: receipt.ProposalId);
     }
     public ProposalView OfferStatus(ProposalRef request) => Decisions.OfferStatus(request);
 }
@@ -187,12 +201,20 @@ internal sealed partial class Behavior
             Decide(p,tick,"counter","alternative",best.TermId);
     }
 
-    internal OfferDecision ConsiderOffer(ProposalRef key,ActorIdentities ids)
+    internal OfferDecision ConsiderOffer(ProposalRef key, ActorIdentities ids) =>
+        ConsiderOffer(key, ids, out _);
+
+    internal OfferDecision ConsiderOffer(ProposalRef key, ActorIdentities ids, out bool replayed)
     {
+        replayed = false;
         var a=LookupProposal(key);
         Require(!a.Withdrawn && a.Receipt==null && tick<a.Terms.Expires,"Inactive proposal.");
         CheckParties(a.Terms,ids);
-        if (a.Response!=null) return a.Response;
+        if (a.Response!=null)
+        {
+            replayed = true;
+            return a.Response;
+        }
         var result=Evaluate(a.Terms,ids);
         agreements[key.ProposalId]=a with { Response=result };
         return result;

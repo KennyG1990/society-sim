@@ -104,8 +104,13 @@ public sealed partial class EngineSession
     internal bool ReceivedAid(string actor,long tick) =>
         cooperation?.People.GetValueOrDefault(actor)?.Last is { Reason:"served" } meeting && meeting.Tick==tick;
 
-    public bool SetCooperation(CooperationPolicy policy) =>
-        Enabled(cooperation,"cooperation").Set(policy,Decisions,economy!);
+    public bool SetCooperation(CooperationPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        CheckForkMutation();
+        return RecordApplied(Enabled(cooperation,"cooperation").Set(policy,Decisions,economy!),
+            CurrentMaxTick(), "cooperation", "policy", actorId: policy.ActorId, subjectId: policy.NeedId);
+    }
 
     public CooperationView ReadCooperation(MindQuery query)
     {

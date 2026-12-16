@@ -105,6 +105,7 @@ public sealed partial class EngineSession
     public bool RecordLifecycle(LifecycleEvent input)
     {
         ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation(input.Tick);
         var book = Enabled(lifecycle, "identity");
         if (!book.HasEvent(input.EventId))
         {
@@ -160,7 +161,7 @@ public sealed partial class EngineSession
                 foreach (string related in grieving)
                 {
                     if (Departed(related)) continue;
-                    affect.Record(
+                    bool autoApplied = affect.Record(
                         new(AffectHookId("auto/death/" + input.EventId + "/" + related), input.Tick, related,
                             "bereavement", input.EventId, OtherActorId: input.ActorId, Site: site, Intensity: 2, Private: false),
                         identities!.Known,
@@ -171,10 +172,16 @@ public sealed partial class EngineSession
                         SocialEventCount,
                         LifecycleEventCount,
                         autoHook: true);
+                    if (autoApplied)
+                        EmitDelta(input.Tick, "affect", "bereavement",
+                            eventId: AffectHookId("auto/death/" + input.EventId + "/" + related),
+                            actorId: related, otherActorId: input.ActorId, siteId: site, referenceId: input.EventId);
                 }
             }
         }
-        return applied;
+        return RecordApplied(applied, input.Tick, "lifecycle", input.Kind, eventId: input.EventId,
+            actorId: input.ActorId, otherActorId: input.GuardianId, siteId: input.HomeSite,
+            subjectId: input.Stage, referenceId: input.Reason);
     }
 
     public LifecycleView LifecycleStatus(LifecycleQuery? query = null) =>
@@ -183,6 +190,7 @@ public sealed partial class EngineSession
     public bool RecordHousehold(HouseholdEvent input)
     {
         ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation(input.Tick);
         var book = Enabled(households, "identity");
         if (!book.HasEvent(input.EventId))
         {
@@ -202,7 +210,9 @@ public sealed partial class EngineSession
                 (settlementNetwork?.UsesAccount(input.Account) == true || parkedNetworkAccounts?.Contains(input.Account) == true))
                 throw new ArgumentException("Cannot bind an active settlement network account to a household.");
         }
-        return book.Record(input, identities!, lifecycle, economy);
+        return RecordApplied(book.Record(input, identities!, lifecycle, economy), input.Tick,
+            "household", input.Kind, eventId: input.EventId, actorId: input.ActorId ?? input.CaregiverId,
+            otherActorId: input.DependentId, siteId: input.Site, subjectId: input.HouseholdId);
     }
 
     public HouseholdView HouseholdStatus(HouseholdQuery? query = null) =>
@@ -211,8 +221,9 @@ public sealed partial class EngineSession
     public bool RecordContest(ContestOutcome outcome)
     {
         ArgumentNullException.ThrowIfNull(outcome);
+        CheckForkMutation(outcome.Tick);
         var book = Enabled(contests, "social");
-        return book.Record(outcome, identities!, a => Departed(a) || NetworkInTransit(a), verified =>
+        bool applied = book.Record(outcome, identities!, a => Departed(a) || NetworkInTransit(a), verified =>
         {
             if (social != null && verified.Tick < social.Tick)
                 throw new ArgumentException("Contest tick precedes social clock.");
@@ -299,6 +310,9 @@ public sealed partial class EngineSession
             if (verified.Witnesses is { Length: > 0 } wit && memory != null)
                 memory.Observe(new(obsId, verified.Tick, summary!, wit, verified.Site, verified.Kind, verified.ContestId));
         });
+        return RecordApplied(applied, outcome.Tick, "social", "contest_" + outcome.Kind, eventId: outcome.ContestId,
+            actorId: outcome.Participants.FirstOrDefault(), siteId: outcome.Site,
+            referenceId: outcome.Winners.FirstOrDefault());
     }
 
     public ContestView ContestStatus(ContestQuery? query = null) =>
@@ -331,7 +345,13 @@ public sealed partial class EngineSession
 
     public DecisionReceipt ResolveDecision(DecisionProposal proposal)
     {
+        ArgumentNullException.ThrowIfNull(proposal);
+        CheckForkMutation();
         _ = Enabled(deliberation, "deliberation");
-        return decisionPackets.Resolve(proposal, Decisions, a => Departed(a));
+        var receipt = decisionPackets.Resolve(proposal, Decisions, a => Departed(a), out bool replayed);
+        if (replayed) return receipt;
+        return RecordMutation(receipt, CurrentMaxTick(), "deliberation", "resolveDecision",
+            eventId: proposal.PacketId, actorId: decisionPackets.ActorFor(proposal.PacketId),
+            siteId: receipt.Selected?.Site, subjectId: receipt.Selected?.ActionId, referenceId: receipt.Status);
     }
 }

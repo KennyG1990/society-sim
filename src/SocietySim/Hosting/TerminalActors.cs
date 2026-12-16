@@ -12,6 +12,7 @@ public sealed partial class EngineSession
     public bool RetireActor(ActorLoss input)
     {
         ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation(input.Tick);
         var book=Decisions;
         if (!book.CanRetire(input,executionSession,identities!)) return false;
         string id=input.ActorId;
@@ -43,7 +44,8 @@ public sealed partial class EngineSession
         book.CommitRetirement(input with { SessionId=null });
         terminalActors.Add(id);
         cooperation?.People.Remove(id);
-        return true;
+        return RecordApplied(true, input.Tick, "behavior", "retire", eventId: input.EventId,
+            actorId: input.ActorId, referenceId: input.Reason);
     }
 
     private void LoadTerminalActors(Image snapshot)

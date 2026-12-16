@@ -150,7 +150,10 @@ public static class ModuleCatalog
         {
             ["br1"] = new(null, 1),
             ["br2"] = new(null, 1),
+            ["deltaFeed"] = new(null, 1),
             ["epochCompaction"] = new(null, 1),
+            ["forkSession"] = new(null, 1),
+            ["inspector"] = new(null, 1),
             ["providerNegotiation"] = new(null, 1),
         };
         foreach (var spec in Describe())

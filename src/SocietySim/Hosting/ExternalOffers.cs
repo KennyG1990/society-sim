@@ -5,7 +5,13 @@ public sealed record OfferPermit(string World,Proposal Proposal,long Revision,lo
 
 public sealed partial class EngineSession
 {
-    public bool PermitOffer(OfferPermit grant) => Decisions.PermitOffer(grant);
+    public bool PermitOffer(OfferPermit grant)
+    {
+        ArgumentNullException.ThrowIfNull(grant);
+        CheckForkMutation(grant.Tick);
+        return RecordApplied(Decisions.PermitOffer(grant), grant.Tick, "behavior", "permitOffer",
+            actorId: grant.Proposal?.ActorId, otherActorId: grant.Proposal?.Other, referenceId: grant.Proposal?.ProposalId);
+    }
 }
 
 internal sealed partial class Behavior

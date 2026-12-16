@@ -8,7 +8,14 @@ internal sealed record StopRecord(JourneyStop Stop, PendingStep Trip, long Turns
 
 public sealed partial class EngineSession
 {
-    public bool StopJourney(JourneyStop receipt) => Decisions.StopJourney(receipt, executionSession);
+    public bool StopJourney(JourneyStop receipt)
+    {
+        ArgumentNullException.ThrowIfNull(receipt);
+        CheckForkMutation(receipt.Tick);
+        return RecordApplied(Decisions.StopJourney(receipt, executionSession), receipt.Tick, "behavior",
+            "stopJourney", eventId: receipt.EventId, actorId: receipt.ActorId, siteId: receipt.SiteId,
+            referenceId: receipt.Reason);
+    }
 }
 
 internal sealed partial class Behavior

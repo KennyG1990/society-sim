@@ -12,9 +12,11 @@ public sealed partial class EngineSession
     public bool SetCommitment(Commitment input)
     {
         ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation();
         if (ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(input.ActorId))
             throw new ArgumentException("The workday already owns this actor's schedule.");
-        return Decisions.SetGoal(input);
+        return RecordApplied(Decisions.SetGoal(input), CurrentMaxTick(), "behavior", "commitment",
+            actorId: input.ActorId, subjectId: input.ActionId, referenceId: input.GoalId);
     }
 }
 

@@ -25,6 +25,31 @@ internal sealed class PersonalMemory
     internal int ActorCount => actors.Count;
     internal bool Registered(string actor) => actors.ContainsKey(actor);
     internal int ObservationCount => events.Count;
+    private long lastObsTick;
+    internal long LastTick => Math.Max(lastObsTick, Math.Max(foldedThroughTick, knowledge.LastTick));
+    internal void NoteObservationTick(long tick) { if (tick > lastObsTick) lastObsTick = tick; }
+
+    internal int ActorMemoryCount(string actor, long? asOfTick = null)
+    {
+        if (!actors.TryGetValue(actor, out var list)) return 0;
+        if (asOfTick == null) return list.Count;
+        int count = 0;
+        foreach (var o in ordered)
+            if (o.Tick <= asOfTick.Value && Array.BinarySearch(o.Witnesses, actor, StringComparer.Ordinal) >= 0)
+                count++;
+        return count;
+    }
+
+    internal Recollection[] RecallAsOf(string actor, long asOfTick, int limit)
+    {
+        if (limit <= 0 || !actors.ContainsKey(actor)) return [];
+        var matches = new List<Recollection>();
+        foreach (var o in ordered)
+            if (o.Tick <= asOfTick && Array.BinarySearch(o.Witnesses, actor, StringComparer.Ordinal) >= 0)
+                matches.Add(new(o.EventId, o.Tick, o.Text, o.Site, o.Kind, o.Subject));
+        if (matches.Count > limit) matches.RemoveRange(0, matches.Count - limit);
+        return [.. matches];
+    }
     internal int FoldedCount => foldedCount;
     internal bool HasObservation(string id) => events.ContainsKey(id) || foldedHashes.ContainsKey(id);
     internal bool WitnessedAtOrBefore(string actor, string eventId, long asOfTick) =>
@@ -269,6 +294,7 @@ internal sealed class PersonalMemory
         {
             if (book.foldedHashes.ContainsKey(entry.EventId)) throw new InvalidDataException("Duplicate observation in checkpoint.");
             if (!book.Observe(entry)) throw new InvalidDataException("Duplicate observation in checkpoint.");
+            book.NoteObservationTick(entry.Tick);
         }
         foreach (var card in image.Cards ?? []) if (!book.Learn(card)) throw new InvalidDataException("Duplicate knowledge in checkpoint.");
         return book;

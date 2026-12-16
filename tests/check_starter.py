@@ -13,8 +13,21 @@ def check_selection(dotnet, folder, catalog, run):
     table = guide.split("## Select the modules\n", 1)[1].split("\n## ", 1)[0]
     if set(re.findall(r"^\| `(\w+)` \|", table, re.M)) != {m["id"] for m in catalog["modules"]}:
         raise ValueError("The published module table disagrees with the packaged catalog")
-    if set(catalog["sessionOperations"]) != {"configure", "sessionStats", "save", "beginSave", "saveStatus"}:
+    expected_ops = {
+        "configure", "sessionStats",
+        "beginDeltaFeed", "pollDeltas", "endDeltaFeed", "deltaFeedStatus",
+        "forkSession", "forkCall", "forkStatus", "closeFork",
+        "inspectActor",
+        "save", "beginSave", "saveStatus",
+    }
+    if set(catalog["sessionOperations"]) != expected_ops:
         raise ValueError("Incomplete session operation catalog")
+    if catalog.get("deltaFeedVersion") != 1 or catalog.get("forkSessionVersion") != 1 or catalog.get("inspectorVersion") != 1:
+        raise ValueError("Missing host ergonomics protocol versions")
+    caps = catalog.get("capabilities", {})
+    for cap in ("deltaFeed", "forkSession", "inspector"):
+        if caps.get(cap, {}).get("version") != 1:
+            raise ValueError(f"Missing capability {cap}")
     example = guide.split("## Change the selection while playing\n", 1)[1].split("\n## ", 1)[0]
     manifest = Path(folder) / "empty.json"
     manifest.write_text(re.search(r"```json\n(.*?)\n```", example, re.S).group(1), encoding="utf-8")
@@ -59,6 +72,8 @@ def check(dotnet, archive):
         catalog = json.loads(run(dotnet, "SocietySim.Cli.dll", "modules"))
         if "br1" not in catalog.get("checkpointEncodings",[]) or not (Path(folder)/"checkpoint-encoding.md").is_file():
             raise ValueError("Missing opt-in checkpoint encoding or guide")
+        if not (Path(folder) / "host-ergonomics.md").is_file():
+            raise ValueError("Missing host-ergonomics guide in starter")
         check_selection(dotnet, folder, catalog, run)
         base = {"identity", "memory", "economy", "law", "police", "fire", "witnessReports", "retrieval", "workday", "behavior"}
         added = {

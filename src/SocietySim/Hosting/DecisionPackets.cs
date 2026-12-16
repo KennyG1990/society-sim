@@ -132,8 +132,15 @@ internal sealed class DecisionPacketBook
         return packet;
     }
 
-    public DecisionReceipt Resolve(DecisionProposal proposal, Behavior behavior, Func<string, bool> isUnavailable)
+    internal string? ActorFor(string packetId) =>
+        packets.TryGetValue(packetId, out var handle) ? handle.Packet.ActorId : null;
+
+    public DecisionReceipt Resolve(DecisionProposal proposal, Behavior behavior, Func<string, bool> isUnavailable) =>
+        Resolve(proposal, behavior, isUnavailable, out _);
+
+    internal DecisionReceipt Resolve(DecisionProposal proposal, Behavior behavior, Func<string, bool> isUnavailable, out bool replayed)
     {
+        replayed = false;
         ArgumentNullException.ThrowIfNull(proposal);
         if (string.IsNullOrWhiteSpace(proposal.PacketId) || !packets.TryGetValue(proposal.PacketId, out var handle))
             throw new ArgumentException("Unknown, expired, or superseded decision packet.");
@@ -145,6 +152,7 @@ internal sealed class DecisionPacketBook
         {
             if (!hash.AsSpan().SequenceEqual(handle.ResponseHash))
                 throw new InvalidOperationException("Decision packet already resolved with a different response.");
+            replayed = true;
             return handle.Receipt;
         }
 

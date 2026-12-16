@@ -7,7 +7,13 @@ public sealed record DirectionState(DirectionReport Report,string Proof,long? Ch
 
 public sealed partial class EngineSession
 {
-    public bool ReportDirection(DirectionReport input) => Decisions.Direction(input);
+    public bool ReportDirection(DirectionReport input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation(input.Tick);
+        return RecordApplied(Decisions.Direction(input), input.Tick, "behavior", "direction",
+            actorId: input.ActorId, siteId: input.SiteId, subjectId: input.TargetId, referenceId: input.GoalId);
+    }
 }
 
 internal sealed partial class Behavior

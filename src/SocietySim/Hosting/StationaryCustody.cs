@@ -10,20 +10,24 @@ public sealed partial class EngineSession
     public bool DepositOrder(DepositReceipt input)
     {
         ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation(input.Tick);
         if (NetworkInTransit(input.ActorId))
             throw new ArgumentException("In-transit participant cannot deposit local work orders.");
         if (input.Tick < NetworkTick)
             throw new ArgumentException("Deposit predates existing settlement network history.");
-        return Decisions.DepositOrder(input);
+        return RecordApplied(Decisions.DepositOrder(input), input.Tick, "behavior", "depositOrder",
+            actorId: input.ActorId, siteId: input.SiteId, subjectId: input.SubjectId, referenceId: input.OrderId);
     }
     public bool ReportPickup(PickupReport input)
     {
         ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation(input.Tick);
         if (NetworkInTransit(input.ActorId))
             throw new ArgumentException("In-transit participant cannot report local pickups.");
         if (input.Tick < NetworkTick)
             throw new ArgumentException("Pickup report predates existing settlement network history.");
-        return Decisions.ReportPickup(input);
+        return RecordApplied(Decisions.ReportPickup(input), input.Tick, "behavior", "reportPickup",
+            actorId: input.ActorId, siteId: input.SiteId, subjectId: input.SubjectId, referenceId: input.OrderId);
     }
 }
 

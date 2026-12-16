@@ -50,6 +50,7 @@
     "py:check_habitat",
     "py:check_handoff",
     "py:check_help",
+    "py:check_host_ergonomics",
     "py:check_institutions",
     "py:check_instruction",
     "py:check_journey_stops",

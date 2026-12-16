@@ -16,9 +16,21 @@ public sealed record HelpState(HelpPolicy Policy,string State,string Proof,long?
 
 public sealed partial class EngineSession
 {
-    public bool SetHelpPolicy(HelpPolicy policy) => Decisions.SetHelp(policy);
+    public bool SetHelpPolicy(HelpPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        CheckForkMutation(policy.Tick);
+        return RecordApplied(Decisions.SetHelp(policy), policy.Tick, "behavior", "helpPolicy",
+            actorId: policy.ActorId, subjectId: policy.NeedId, referenceId: policy.Outcome);
+    }
     public HelpIntent? ReadHelpIntent(HelpQuery query) => Decisions.HelpFor(query.ActorId,identities!);
-    public bool RespondHelp(HelpReceipt receipt) => Decisions.ReportHelp(receipt,identities!);
+    public bool RespondHelp(HelpReceipt receipt)
+    {
+        ArgumentNullException.ThrowIfNull(receipt);
+        CheckForkMutation(receipt.Tick);
+        return RecordApplied(Decisions.ReportHelp(receipt,identities!), receipt.Tick, "behavior", "helpReceipt",
+            actorId: receipt.ActorId, otherActorId: receipt.Recipient, subjectId: receipt.Result, referenceId: receipt.EpisodeId);
+    }
 }
 
 internal sealed partial class Behavior

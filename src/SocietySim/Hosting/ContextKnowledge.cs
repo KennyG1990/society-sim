@@ -20,6 +20,7 @@ internal sealed class ContextKnowledge
     private readonly Dictionary<string, KnowledgeCard> records = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<KnowledgeCard>> byActor = new(StringComparer.Ordinal);
     private readonly List<KnowledgeCard> publicCards = [];
+    internal long LastTick { get; private set; }
     internal bool HasRecord(string id) => records.ContainsKey(id);
     internal bool HasTurnCard(string id) => records.GetValueOrDefault(id)?.Domain=="turn";
     internal bool IsCanon(string id) => records.TryGetValue(id, out var card) && card.Basis == "canon";
@@ -64,6 +65,7 @@ internal sealed class ContextKnowledge
             return false;
         }
         records.Add(saved.RecordId, saved);
+        if (saved.Tick > LastTick) LastTick = saved.Tick;
         if (saved.Public) publicCards.Add(saved);
         foreach (var actor in saved.KnownTo)
         {

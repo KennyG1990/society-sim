@@ -283,6 +283,42 @@ internal sealed partial class Social
             null, contradictedOrigin, knownTruth, claimed, false, honesty);
     }
 
+    internal bool IsEventPrivate(string eventId) =>
+        events.TryGetValue(eventId, out var ev) &&
+        (ev.Private || ev.FalseClaim == true || ev.Kind is "lie" or "deception" or "personality");
+
+    internal bool KnowsActor(string actorId) =>
+        edges.ContainsKey(actorId) ||
+        inbox.ContainsKey(actorId) ||
+        personalities.ContainsKey(actorId) ||
+        liesBySpeaker.ContainsKey(actorId) ||
+        departed.Contains(actorId) ||
+        members.Values.Any(m => m.ContainsKey(actorId)) ||
+        events.Values.Any(e => e.ActorId == actorId || e.Other == actorId || e.Subject == actorId || e.Observer == actorId);
+
+    internal DeceptionRecord[] AllDeceptionsForActor(string actorId, long asOfTick) =>
+        deceptions
+            .Where(kv => kv.Value.Speaker == actorId && kv.Value.Tick <= asOfTick)
+            .Select(kv =>
+            {
+                bool exposedAsOf = events.Values.Any(ex => ex.Kind == "expose" && ex.Tick <= asOfTick &&
+                    (ex.Reference == kv.Key || ex.Reference == kv.Value.EventId));
+                return kv.Value with { Exposed = exposedAsOf };
+            })
+            .OrderBy(d => d.Tick)
+            .ThenBy(d => d.EventId, StringComparer.Ordinal)
+            .ToArray();
+
+    internal DeceptionRecord[] ExposedDeceptionsForViewer(string actorId, string viewerId, long asOfTick) =>
+        deceptions
+            .Where(kv => kv.Value.Speaker == actorId && kv.Value.Tick <= asOfTick &&
+                events.Values.Any(ex => ex.Kind == "expose" && ex.ActorId == viewerId &&
+                    ex.Tick <= asOfTick && (ex.Reference == kv.Key || ex.Reference == kv.Value.EventId)))
+            .Select(kv => kv.Value with { Exposed = true })
+            .OrderBy(d => d.Tick)
+            .ThenBy(d => d.EventId, StringComparer.Ordinal)
+            .ToArray();
+
     private IEnumerable<Evidence> VisibleDeceptions(ContextQuery q)
     {
         if (q.ListenerId == null || q.ListenerId == q.ActorId || !liesBySpeaker.TryGetValue(q.ActorId, out var ids))

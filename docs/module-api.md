@@ -101,7 +101,7 @@ A valid setup returns a `providers` map. For `incidentReports`, choose the host 
 
 ## Change the selection while playing
 
-The CLI's `modules` response lists each module's inputs and operations. Its top-level `sessionOperations` lists `configure`, `sessionStats`, `save`, `beginSave` and `saveStatus`. Call `sessionStats` without data to read the current world, enabled modules and entity counts. Checkpoint writes require a slot path, and a save status lookup requires a ticket. The [operator console](operator-console.md) hosts the same session behind a local named pipe.
+The CLI's `modules` response lists each module's inputs and operations. Its top-level `sessionOperations` lists `configure`, `sessionStats`, `beginDeltaFeed`, `pollDeltas`, `endDeltaFeed`, `deltaFeedStatus`, `forkSession`, `forkCall`, `forkStatus`, `closeFork`, `inspectActor`, `save`, `beginSave` and `saveStatus`. Call `sessionStats` without data to read the current world, enabled modules and entity counts. See [host ergonomics](host-ergonomics.md) for opt-in delta streaming, counterfactual forks and epistemic inspection. Checkpoint writes require a slot path, and a save status lookup requires a ticket. The [operator console](operator-console.md) hosts the same session behind a local named pipe.
 
 For a game with zero NPCs, this is a complete opening manifest:
 
