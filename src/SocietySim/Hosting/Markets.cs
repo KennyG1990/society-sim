@@ -184,6 +184,55 @@ internal sealed class MarketsBook
     internal IReadOnlySet<string> ExpectedTradeLotIds => expectedTradeLotIds;
     internal bool HasRecords => ordered.Count > 0;
     internal bool HasEvent(string eventId) => byEventId.ContainsKey(eventId);
+    internal int SiteStressScore(string siteId, long? asOfTick = null)
+    {
+        IEnumerable<(long BasePrice, long MinPrice, long MaxPrice, int StepBps, long CurrentPrice)> siteQuotes;
+        if (asOfTick == null || asOfTick.Value >= Tick)
+        {
+            siteQuotes = quotes.Values
+                .Where(q => q.Site == siteId && q.BasePrice > 0)
+                .Select(q => (q.BasePrice, q.MinPrice, q.MaxPrice, q.StepBps, q.CurrentPrice));
+        }
+        else
+        {
+            long cutoff = asOfTick.Value;
+            var replay = new Dictionary<string, (long BasePrice, long MinPrice, long MaxPrice, int StepBps, long CurrentPrice)>(StringComparer.Ordinal);
+            foreach (var entry in ordered)
+            {
+                long entryTick = entry.Config?.Tick ?? entry.Signal?.Tick ?? entry.Trade?.Tick ?? entry.Policy?.Tick ?? entry.Seizure?.Tick ?? 0;
+                if (entryTick > cutoff) break;
+                if (entry.Config is { } cfg && cfg.Site == siteId)
+                {
+                    replay[cfg.Good] = (cfg.BasePrice, cfg.MinPrice, cfg.MaxPrice, cfg.StepBps, cfg.BasePrice);
+                }
+                else if (entry.Signal is { } sig && sig.Site == siteId && replay.TryGetValue(sig.Good, out var sq))
+                {
+                    long step = Math.Max(1L, (long)((BigInteger)sq.CurrentPrice * sq.StepBps / 10_000));
+                    long nextPrice = sig.Kind == "shortage"
+                        ? Math.Min(sq.MaxPrice, sq.CurrentPrice + step)
+                        : Math.Max(sq.MinPrice, sq.CurrentPrice - step);
+                    replay[sig.Good] = sq with { CurrentPrice = nextPrice };
+                }
+                else if (entry.Trade is { } tr && !tr.Covert && tr.Site == siteId && replay.TryGetValue(tr.Good, out var tq))
+                {
+                    long blended = (long)(((BigInteger)tq.CurrentPrice + tr.UnitPrice) / 2);
+                    replay[tr.Good] = tq with { CurrentPrice = Math.Clamp(blended, tq.MinPrice, tq.MaxPrice) };
+                }
+            }
+            siteQuotes = replay.Values.Where(q => q.BasePrice > 0);
+        }
+
+        long sumPct = 0;
+        int count = 0;
+        foreach (var q in siteQuotes)
+        {
+            long diff = q.CurrentPrice - q.BasePrice;
+            if (diff > 0) sumPct += Math.Min(100L, diff * 100L / q.BasePrice);
+            count++;
+        }
+        if (count == 0) return 0;
+        return (int)Math.Clamp(sumPct / count, 0L, 100L);
+    }
 
     private static string[] NormalizeWitnesses(string[]? raw)
     {

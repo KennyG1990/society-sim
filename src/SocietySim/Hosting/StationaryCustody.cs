@@ -7,8 +7,24 @@ public sealed record PickupReport(string OrderId,string ActorId,string SubjectId
 
 public sealed partial class EngineSession
 {
-    public bool DepositOrder(DepositReceipt input) => Decisions.DepositOrder(input);
-    public bool ReportPickup(PickupReport input) => Decisions.ReportPickup(input);
+    public bool DepositOrder(DepositReceipt input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        if (NetworkInTransit(input.ActorId))
+            throw new ArgumentException("In-transit participant cannot deposit local work orders.");
+        if (input.Tick < NetworkTick)
+            throw new ArgumentException("Deposit predates existing settlement network history.");
+        return Decisions.DepositOrder(input);
+    }
+    public bool ReportPickup(PickupReport input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        if (NetworkInTransit(input.ActorId))
+            throw new ArgumentException("In-transit participant cannot report local pickups.");
+        if (input.Tick < NetworkTick)
+            throw new ArgumentException("Pickup report predates existing settlement network history.");
+        return Decisions.ReportPickup(input);
+    }
 }
 
 internal sealed partial class Behavior

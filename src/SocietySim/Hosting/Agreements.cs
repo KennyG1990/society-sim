@@ -91,7 +91,8 @@ internal sealed partial class Behavior
 
     private void CheckParties(Proposal p,ActorIdentities ids)
     {
-        Require(minds[p.ActorId].RetiredAt==null &&
+        Require(NetworkTransit?.Invoke(p.ActorId)!=true && NetworkTransit?.Invoke(p.Other)!=true &&
+            minds[p.ActorId].RetiredAt==null &&
             (p.IdentityRevision is long rev ? Permitted(p,rev) : minds[p.Other].RetiredAt==null) &&
             ids.Resolve(new(ActorId:p.ActorId))!=null && ids.Resolve(new(ActorId:p.Other))!=null,"Unavailable party.");
     }

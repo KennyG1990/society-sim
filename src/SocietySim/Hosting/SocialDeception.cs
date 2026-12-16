@@ -229,47 +229,58 @@ internal sealed partial class Social
                 d.ContradictedOrigin, d.KnownValue, d.ClaimedValue, d.Exposed, honesty);
         }
         if (ev.Kind == "tell")
+            return CheckForwardedVeracity(ev, ev.Reference!, ev.Other!, honesty);
+        if (ev.Kind == "courier")
         {
-            string origin = ev.Reference!;
-            string recipient = ev.Other!;
-            SocialReport? rep = inbox.TryGetValue(recipient, out var rBox) ? rBox.GetValueOrDefault(origin) : null;
-            SocialEvent? origEv = events.GetValueOrDefault(origin);
-            string subject = rep?.Subject ?? origEv?.Subject ?? "";
-            string predicate = rep?.Predicate ?? origEv?.Predicate ?? "";
-            string claimed = rep?.Value ?? origEv?.Value ?? "";
-            if (origEv?.Kind == "withdraw" || rep?.Retracts != null)
-                return new(ev.EventId, origin, ev.ActorId, recipient, "sincere", null, null, null, claimed, false, honesty);
-            string? contradictedOrigin = null;
-            string? knownTruth = null;
-            bool isFalse = false;
-            if (deceptions.TryGetValue(origin, out var lie))
+            string origin = ev.Reference ?? ev.EventId;
+            if (ev.FalseClaim == true && deceptions.TryGetValue(origin, out var cd))
             {
-                isFalse = true;
-                contradictedOrigin = lie.ContradictedOrigin;
-                knownTruth = lie.KnownValue;
+                return new(ev.EventId, origin, cd.Speaker, cd.Recipient, cd.Classification, cd.Motive,
+                    cd.ContradictedOrigin, cd.KnownValue, cd.ClaimedValue, cd.Exposed, honesty);
             }
-            if (resolved.Contains(origin)) isFalse = true;
-            long originTick = rep?.Observed ?? origEv?.Tick ?? 0;
-            var recent = firsthand.Where(kv => !kv.Key.Contest && kv.Key.Subject == subject && kv.Key.Predicate == predicate)
-                .Select(kv => kv.Value)
-                .Where(r => !Withdrawn(r.Observer, r.Origin) && r.Observed <= ev.Tick && ev.Tick < r.Until)
-                .ToArray();
-            if (recent.Length > 0)
-            {
-                long maxObserved = recent.Max(r => r.Observed);
-                if (maxObserved >= originTick && !recent.Any(r => r.Observed == maxObserved && r.Value == claimed))
-                {
-                    var truth = recent.Where(r => r.Observed == maxObserved && r.Value != claimed)
-                        .OrderBy(r => r.Origin, StringComparer.Ordinal).First();
-                    isFalse = true;
-                    contradictedOrigin ??= truth.Origin;
-                    knownTruth ??= truth.Value;
-                }
-            }
-            return new(ev.EventId, origin, ev.ActorId, recipient, isFalse ? "honestError" : "sincere",
-                null, contradictedOrigin, knownTruth, claimed, false, honesty);
+            return CheckForwardedVeracity(ev, origin, ev.Other!, honesty);
         }
-        throw new ArgumentException("Veracity inspection requires a tell or lie event.");
+        throw new ArgumentException("Veracity inspection requires a tell, lie, or courier event.");
+    }
+
+    private VeracityReport CheckForwardedVeracity(SocialEvent ev, string origin, string recipient, int honesty)
+    {
+        SocialReport? rep = inbox.TryGetValue(recipient, out var rBox) ? rBox.GetValueOrDefault(origin) : null;
+        SocialEvent? origEv = events.GetValueOrDefault(origin);
+        string subject = rep?.Subject ?? origEv?.Subject ?? "";
+        string predicate = rep?.Predicate ?? origEv?.Predicate ?? "";
+        string claimed = rep?.Value ?? origEv?.Value ?? "";
+        if (ev.Retracts != null || origEv?.Kind == "withdraw" || rep?.Retracts != null)
+            return new(ev.EventId, origin, ev.ActorId, recipient, "sincere", null, null, null, claimed, false, honesty);
+        string? contradictedOrigin = null;
+        string? knownTruth = null;
+        bool isFalse = false;
+        if (deceptions.TryGetValue(origin, out var lie))
+        {
+            isFalse = true;
+            contradictedOrigin = lie.ContradictedOrigin;
+            knownTruth = lie.KnownValue;
+        }
+        if (resolved.Contains(origin)) isFalse = true;
+        long originTick = ev.OriginTick ?? rep?.Observed ?? origEv?.Tick ?? 0;
+        var recent = firsthand.Where(kv => !kv.Key.Contest && kv.Key.Subject == subject && kv.Key.Predicate == predicate)
+            .Select(kv => kv.Value)
+            .Where(r => !Withdrawn(r.Observer, r.Origin) && r.Observed <= ev.Tick && ev.Tick < r.Until)
+            .ToArray();
+        if (recent.Length > 0)
+        {
+            long maxObserved = recent.Max(r => r.Observed);
+            if (maxObserved >= originTick && !recent.Any(r => r.Observed == maxObserved && r.Value == claimed))
+            {
+                var truth = recent.Where(r => r.Observed == maxObserved && r.Value != claimed)
+                    .OrderBy(r => r.Origin, StringComparer.Ordinal).First();
+                isFalse = true;
+                contradictedOrigin ??= truth.Origin;
+                knownTruth ??= truth.Value;
+            }
+        }
+        return new(ev.EventId, origin, ev.ActorId, recipient, isFalse ? "honestError" : "sincere",
+            null, contradictedOrigin, knownTruth, claimed, false, honesty);
     }
 
     private IEnumerable<Evidence> VisibleDeceptions(ContextQuery q)

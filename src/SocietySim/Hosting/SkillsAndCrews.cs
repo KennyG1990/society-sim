@@ -311,6 +311,45 @@ internal sealed class SkillsBook
         projects.Values.Any(p => p.CoordinatorId == actorId || p.OrderedStages.Any(s => s.AssignedActor == actorId) ||
             p.AllCommits.Any(c => c.ContributorId == actorId));
 
+    internal bool TryGetApprenticeshipParties(string contractId, out string masterId, out string apprenticeId)
+    {
+        if (contracts.TryGetValue(contractId, out var c))
+        {
+            masterId = c.MasterId;
+            apprenticeId = c.ApprenticeId;
+            return true;
+        }
+        masterId = "";
+        apprenticeId = "";
+        return false;
+    }
+
+    internal bool TryGetCrewProjectCoordinator(string projectId, out string coordinatorId)
+    {
+        if (projects.TryGetValue(projectId, out var p))
+        {
+            coordinatorId = p.CoordinatorId;
+            return true;
+        }
+        coordinatorId = "";
+        return false;
+    }
+
+    internal string[] GetCrewRefundParticipants(string projectId, string? commitId)
+    {
+        if (!projects.TryGetValue(projectId, out var p)) return [];
+        if (commitId != null)
+        {
+            var commit = p.AllCommits.FirstOrDefault(c => c.CommitId == commitId);
+            return commit == null ? [] : [commit.ContributorId];
+        }
+        return p.AllCommits
+            .Where(c => !c.Consumed && !c.Refunded)
+            .Select(c => c.ContributorId)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+    }
+
     private static void CheckTick(long tick)
     {
         if (tick is < 0 or > MaxTick)

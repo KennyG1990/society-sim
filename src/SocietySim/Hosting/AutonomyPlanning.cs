@@ -4,6 +4,7 @@ internal sealed partial class Behavior
 {
     internal Func<string,long,bool>? ProductionShift { get; set; }
     internal Func<string,long,bool>? SkillsShift { get; set; }
+    internal Func<string,bool>? NetworkTransit { get; set; }
     private sealed record Route(string Place, string First, int Distance, long Preference=0);
     private sealed record Option(Route Route, SeenTarget Target, ActionRule Rule);
     private sealed record Plan(Option First, long Value, string? FollowUp = null);
@@ -149,7 +150,7 @@ internal sealed partial class Behavior
     {
         string id = previous.Profile.ActorId;
         if (society?.Attending(id,tick)==true || ProductionShift?.Invoke(id,tick)==true ||
-            SkillsShift?.Invoke(id,tick)==true ||
+            SkillsShift?.Invoke(id,tick)==true || NetworkTransit?.Invoke(id)==true ||
             (previous.Goals!=null || carrying.ContainsKey(id)) && previous.BusyAt==tick)
             return previous with { Due=tick+1,Priority=Urgency(previous.Profile,tick+1),Choice=new(tick,"otherWork") };
         var actor = actors[id];
@@ -163,7 +164,7 @@ internal sealed partial class Behavior
                 var page = (after == null || string.CompareOrdinal(after,local.Max)>=0 ? local : local.GetViewBetween(after,local.Max!)
                     .Where(x=>string.CompareOrdinal(x,after)>0)).Take(8).ToList();
                 if (page.Count < 8) page.AddRange(local.Take(8-page.Count));
-                society.Converse(id, page.Distinct(), mind.Turns, tick, directory);
+                society.Converse(id, page.Distinct().Where(x => NetworkTransit?.Invoke(x) != true), mind.Turns, tick, directory);
                 mind=mind with { ContactCursor=page.LastOrDefault() };
             }
             var here = mind.Sightings[^1];

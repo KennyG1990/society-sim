@@ -39,6 +39,8 @@ internal sealed partial class Behavior
     {
         Require(at == tick, "Use the shared behavior tick.");
         if (other.Length == 0) return;
+        Require(NetworkTransit?.Invoke(who) != true && NetworkTransit?.Invoke(other) != true,
+            "Participants are not together.");
         bool a = minds.TryGetValue(who, out var one);
         bool b = minds.TryGetValue(other, out var two);
         if (!a && !b) return; // Adapter attests a contact for two externally positioned actors.

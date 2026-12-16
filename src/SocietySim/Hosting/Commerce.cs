@@ -42,6 +42,8 @@ internal sealed record Exchange(Trade Input, string? Selected = null, Dispatch? 
 internal sealed record CommerceImage(Exchange[] Events);
 internal sealed record CrewPoolLot(string CommitId, string ProjectId, string StageId, string ContributorId,
     string Site, string Good, int Units, int Condition);
+internal sealed record CaravanCargoLot(string Key, string CaravanId, string OriginalLotId, string Owner,
+    string OriginSite, string DestinationSite, string Good, int RemainingUnits, int Condition);
 
 internal sealed partial class Commerce(string world)
 {
@@ -60,13 +62,14 @@ internal sealed partial class Commerce(string world)
     private readonly Dictionary<string, Cargo> deliveries = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Funding> loans = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CrewPoolLot> crewPool = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CaravanCargoLot> caravanCargo = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string ContractId, string Owner, string Apprentice)> apprenticeTools = new(StringComparer.Ordinal);
     private readonly Dictionary<(string, string), HashSet<string>> shortages = [];
     private readonly HashSet<string> firms = new(StringComparer.Ordinal);
     private readonly Dictionary<string,Trade> policies = new(StringComparer.Ordinal);
     private readonly HashSet<string> suppliers = new(StringComparer.Ordinal);
     internal long Tick { get; private set; }
-    internal bool Funded => deliveries.Count != 0 || loans.Values.Any(l => l.Balance > 0 && !l.Defaulted);
+    internal bool Funded => deliveries.Count != 0 || caravanCargo.Count != 0 || loans.Values.Any(l => l.Balance > 0 && !l.Defaulted);
     internal bool UsesAccounts { get; private set; }
     internal string Location(Trade t) => t.Kind=="deliver" ? deliveries[t.Reference!].Destination : t.Site??"";
     internal bool Repeated(Trade t) => log.TryGetValue(t.EventId,out var prior) && SameTrade(prior.Input,t);
@@ -84,7 +87,14 @@ internal sealed partial class Commerce(string world)
     internal IEnumerable<Trade> MarketLotTrades => log.Values.Select(e => e.Input).Where(t => t.Kind == "marketLot");
     internal IEnumerable<Trade> SkillsTrades => log.Values.Select(e => e.Input)
         .Where(t => t.Kind is "crewCommit" or "crewConsume" or "crewRefund" or "apprenticeLoan" or "apprenticeReturn");
+    internal IEnumerable<Trade> NetworkTrades => log.Values.Select(e => e.Input)
+        .Where(t => t.Kind is "caravanLoad" or "caravanLoss" or "caravanDeliver" or "caravanReturn");
     internal bool TryGetCrewPoolLot(string commitId, out CrewPoolLot lot) => crewPool.TryGetValue(commitId, out lot!);
+    internal bool TryGetCaravanCargoLot(string key, out CaravanCargoLot lot) => caravanCargo.TryGetValue(key, out lot!);
+    internal bool HasFreeCargoLot(string lotId, string owner, string site, string good, int units) =>
+        lots.TryGetValue(lotId, out var lot) && lot.Owner == owner && lot.Holder == owner &&
+        lot.Site == site && lot.Good == good && lot.Condition > 0 && units > 0 && lot.Units >= units &&
+        !Listed(lotId) && !apprenticeTools.ContainsKey(lotId) && !policies.Values.Any(p => p.Reference == lotId);
     internal bool HasFreeToolLot(string lotId, string owner, string site) =>
         lots.TryGetValue(lotId, out var lot) && lot.Owner == owner && lot.Holder == owner &&
         lot.Site == site && lot.Condition > 0 && !Listed(lotId) && !apprenticeTools.ContainsKey(lotId) &&
@@ -101,10 +111,12 @@ internal sealed partial class Commerce(string world)
         .Concat(leaseRecords.Values.Where(l=>l.Active).SelectMany(l=>new[]{l.Landlord,l.Tenant}))
         .Concat(ProcurementOwners()).Concat(WorkshopOwners()).Concat(shortages.Values.SelectMany(s=>s))
         .Concat(offers.Values.Select(o=>o.Seller))
+        .Concat(caravanCargo.Values.Select(c => c.Owner))
         .Concat(deliveries.Values.SelectMany(o=>new[]{o.Buyer,o.Seller,o.Carrier}))
         .Concat(loans.Values.Where(l=>l.Balance>0).SelectMany(l=>new[]{l.Creditor,l.Debtor})).ToHashSet(StringComparer.Ordinal);
     internal bool Committed(string account) => HasActiveFirmOrLease(account)
         || deliveries.Values.Any(o=>o.Buyer==account || o.Carrier==account || o.Seller==account)
+        || caravanCargo.Values.Any(c => c.Owner == account)
         || loans.Values.Any(l=>l.Balance>0 && (l.Creditor==account || l.Debtor==account))
         || offers.Values.Any(o=>o.Seller==account) || lots.Values.Any(l=>l.Owner==account || l.Holder==account)
         || shortages.Values.Any(s=>s.Contains(account)) || ProcurementOwners().Contains(account) || WorkshopOwners().Contains(account);
@@ -172,7 +184,8 @@ internal sealed partial class Commerce(string world)
         foreach (var field in new[] { t.EventId, t.ActorId, t.Other, t.Reference, t.Site, t.Good, t.Tool })
             if (field != null) ModuleCatalog.CheckId(field, "trade");
         string id = t.EventId, a = t.ActorId, b = t.Other ?? "", source = t.Reference ?? "";
-        Check(restore || ledger == null || !ledger.Protected(a) && !ledger.Protected(b));
+        Check(restore || ledger == null || !ledger.Protected(a) &&
+            (t.Kind is "caravanLoad" or "caravanLoss" or "caravanDeliver" or "caravanReturn" || !ledger.Protected(b)));
         Check(t.Tick >= Tick && t.Price >= 0 && t.Wage >= 0 && t.Units >= 0 && t.Waste >= 0 &&
             t.InterestBps is >= 0 and <= 10000 && (restore || social == null || social.Tick <= t.Tick && social.Present(a)));
         var n = t.Units;
@@ -307,6 +320,42 @@ internal sealed partial class Commerce(string world)
                     throw new ArgumentException("Invalid apprenticeship tool return request.");
                 apprenticeTools.Remove(source);
                 lots[source] = heldTool with { Owner = a, Holder = a };
+                break;
+            }
+            case "caravanLoad":
+            {
+                var cargoSrc = Free(source, a);
+                Check(n > 0 && n <= cargoSrc.Units && t.Site != null && cargoSrc.Site == t.Site &&
+                    t.Good != null && cargoSrc.Good == t.Good && !string.IsNullOrEmpty(t.Tool) && b.Length > 0);
+                Remove(cargoSrc, n);
+                caravanCargo.Add(id, new(id, t.Tool!, source, a, cargoSrc.Site, b, cargoSrc.Good, n, cargoSrc.Condition));
+                break;
+            }
+            case "caravanLoss":
+            {
+                if (!caravanCargo.TryGetValue(source, out var cargo) || cargo.CaravanId != t.Tool ||
+                    cargo.Owner != a || cargo.Good != t.Good || n <= 0 || n > cargo.RemainingUnits)
+                    throw new ArgumentException("Invalid caravan cargo loss request.");
+                if (n == cargo.RemainingUnits) caravanCargo.Remove(source);
+                else caravanCargo[source] = cargo with { RemainingUnits = cargo.RemainingUnits - n };
+                break;
+            }
+            case "caravanDeliver":
+            {
+                if (!caravanCargo.TryGetValue(source, out var cargo) || cargo.CaravanId != t.Tool ||
+                    cargo.Owner != a || cargo.Good != t.Good || cargo.DestinationSite != t.Site || n <= 0 || n != cargo.RemainingUnits)
+                    throw new ArgumentException("Invalid caravan cargo delivery request.");
+                caravanCargo.Remove(source);
+                lots.Add(id, new(id, a, a, cargo.DestinationSite, cargo.Good, n, cargo.Condition));
+                break;
+            }
+            case "caravanReturn":
+            {
+                if (!caravanCargo.TryGetValue(source, out var cargo) || cargo.CaravanId != t.Tool ||
+                    cargo.Owner != a || cargo.Good != t.Good || cargo.OriginSite != t.Site || n <= 0 || n != cargo.RemainingUnits)
+                    throw new ArgumentException("Invalid caravan cargo return request.");
+                caravanCargo.Remove(source);
+                lots.Add(id, new(id, a, a, cargo.OriginSite, cargo.Good, n, cargo.Condition));
                 break;
             }
             case "inherit":

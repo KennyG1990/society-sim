@@ -50,9 +50,16 @@ internal sealed partial class AccountLedger
     internal int Count => accounts.Count;
     internal int FoldedTransferCount => foldedTransfers;
     internal bool Protected(string account) => protectedAccounts.Contains(account) || closed.Contains(account);
+    internal bool IsTreasury(string account) => protectedAccounts.Contains(account);
     internal bool IsClosed(string account) => closed.Contains(account);
     internal int MarketPaymentCount => ordered.Count(p => p.Port is "market" or "marketTax");
     internal int ApprenticeshipPaymentCount => ordered.Count(p => p.Port == "apprenticeship");
+    internal int CaravanPaymentCount => ordered.Count(p => p.Port == "caravan");
+    internal long HeldOrZero(string order) => escrow.TryGetValue(order, out var pool) ? pool.Funds : 0;
+    internal IEnumerable<(string Order, string Buyer, long Funds)> CaravanEscrows =>
+        escrow.Where(kv => kv.Key.StartsWith("caravan/", StringComparison.Ordinal) && kv.Value.Funds > 0)
+            .OrderBy(kv => kv.Key, StringComparer.Ordinal)
+            .Select(kv => (kv.Key, kv.Value.Buyer, kv.Value.Funds));
     internal bool HasCompletedWorkdayTrip(string actorId, long trip) =>
         trip >= 1 && (trip <= foldedWorkdayTrips.GetValueOrDefault(actorId) ||
             transfers.ContainsKey((true, actorId + "/" + trip.ToString(CultureInfo.InvariantCulture), null)));
@@ -175,7 +182,7 @@ internal sealed partial class AccountLedger
             throw new InvalidOperationException("Use the institution for treasury payments.");
         if (transfer.Order != null)
         {
-            if (transfer.Port != "trade" || transfer.Workday != null || transfer.Amount <= 0 ||
+            if (transfer.Port is not ("trade" or "caravan") || transfer.Workday != null || transfer.Amount <= 0 ||
                 from.Currency != to.Currency || transfer.Hold == null) throw new InvalidDataException("Invalid escrow leg.");
             if (transfer.Hold.Value)
             {
@@ -385,7 +392,7 @@ internal sealed partial class AccountLedger
 
         foreach (var payment in image.Transfers)
         {
-            if (payment.Port is not (null or "settlement" or "trade" or "council" or "estate" or "contest" or "market" or "marketTax" or "apprenticeship") ||
+            if (payment.Port is not (null or "settlement" or "trade" or "council" or "estate" or "contest" or "market" or "marketTax" or "apprenticeship" or "caravan") ||
                 payment.Workday != null && payment.Port != null)
                 throw new InvalidDataException("Unknown or mixed payment channel.");
             if (payment.Workday != true) ModuleCatalog.CheckId(payment.EventId, "eventId");

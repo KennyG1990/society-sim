@@ -6,6 +6,11 @@ public sealed record SocialEvent(string EventId, long Tick, string ActorId, stri
 {
     public MandateRule? Mandate { get; init; }
     public Disposition? Personality { get; init; }
+    public long? OriginTick { get; init; }
+    public string? Channel { get; init; }
+    public string? Retracts { get; init; }
+    public string? Observer { get; init; }
+    public bool? FalseClaim { get; init; }
 }
 
 public sealed record MandateRule(int Numerator,int Denominator,int MinSupport=1)
@@ -70,8 +75,9 @@ internal sealed partial class Social
     internal bool Managed(string group) => managed.Contains(group);
     internal bool GroupExists(string group) => members.ContainsKey(group);
     internal bool HasEvent(string id) => events.ContainsKey(id);
-    internal bool IsDeception(string id) => deceptions.ContainsKey(id);
-    internal bool IsHearsay(string id) => events.TryGetValue(id, out var e) && e.Kind is "tell" or "reading" or "lie";
+    internal bool IsDeception(string id) =>
+        deceptions.ContainsKey(id) || (events.TryGetValue(id, out var e) && e.Kind == "courier" && e.FalseClaim == true);
+    internal bool IsHearsay(string id) => events.TryGetValue(id, out var e) && e.Kind is "tell" or "reading" or "lie" or "courier";
     internal bool IsFirsthandObservation(string id) => events.TryGetValue(id, out var e) && e.Kind == "see" && !deceptions.ContainsKey(id) && !resolved.Contains(id);
 
     private bool IsWithdrawnAt(string actorId, string originId, long at) =>
@@ -261,6 +267,20 @@ internal sealed partial class Social
     private readonly HashSet<string> usedContests=new(StringComparer.Ordinal);
     public long Tick { get; private set; }
     internal int Count => events.Count;
+    internal IEnumerable<SocialEvent> CourierEvents => events.Values.Where(e => e.Kind == "courier");
+    internal bool TryGetShareableReport(string actorId, string originId, long atTick, out SocialReport report)
+    {
+        if (inbox.TryGetValue(actorId, out var box) && box.TryGetValue(originId, out var found) &&
+            !found.Private && found.Retracts == null && found.Received <= atTick && atTick < found.Until &&
+            !IsWithdrawnAt(actorId, found.Origin, atTick) && !deceptions.ContainsKey(found.Origin) &&
+            !(withdrawnAt.TryGetValue(found.Origin, out var wd) && wd.Tick <= atTick))
+        {
+            report = found;
+            return true;
+        }
+        report = null!;
+        return false;
+    }
     internal bool Withdrawn(string who,string origin) => retracted.Contains((who,origin));
     private static void Check(bool value)
     {
@@ -343,7 +363,7 @@ internal sealed partial class Social
     }
 
     internal bool Repeated(SocialEvent e) => events.TryGetValue(e.EventId,out var prior) && prior==e;
-    public bool Apply(SocialEvent e, ActorIdentities ids, Behavior? world, bool restoring = false, bool archive = false)
+    public bool Apply(SocialEvent e, ActorIdentities ids, Behavior? world, bool restoring = false, bool archive = false, bool courier = false)
     {
         ArgumentNullException.ThrowIfNull(e);
         ModuleCatalog.CheckId(e.ActorId,"actor");
@@ -352,15 +372,59 @@ internal sealed partial class Social
         string a = e.ActorId, b = e.Other ?? "", key = e.Subject ?? "";
         Check(e.Mandate==null || (e.Kind is "found" or "assemble") && e.Mandate.Valid);
         Check(e.Personality == null || e.Kind == "personality");
-        foreach (var field in new[] { e.EventId, a, e.Other, e.Subject, e.Predicate, e.Value, e.Reference })
+        Check((e.OriginTick == null && e.Channel == null && e.Retracts == null && e.Observer == null && e.FalseClaim == null) || e.Kind == "courier");
+        foreach (var field in new[] { e.EventId, a, e.Other, e.Subject, e.Predicate, e.Value, e.Reference, e.Channel, e.Retracts, e.Observer })
             if (field != null) ModuleCatalog.CheckId(field, "social");
         Check(e.Tick >= Tick && e.Tick <= 1_000_000_000_000 && e.Confidence is >= 1 and <= 100 &&
-            (e.Until == null || e.Until > e.Tick) && ids.Resolve(new(ActorId:a)) != null && !departed.Contains(a));
+            (e.Until == null || e.Until > e.Tick) && ids.Resolve(new(ActorId:a)) != null && (e.Kind == "courier" || !departed.Contains(a)));
         if (b.Length > 0) Check(b != a && ids.Resolve(new(ActorId:b)) != null && (e.Kind == "expose" || !departed.Contains(b)));
-        if (world != null) world.CheckContact(a, e.Kind == "expose" ? "" : b, e.Tick);
+        if (world != null) world.CheckContact(a, e.Kind is "expose" or "courier" ? "" : b, e.Tick);
         string reference = e.Reference ?? "";
         switch (e.Kind)
         {
+            case "courier":
+            {
+                Check((restoring || courier) && b.Length > 0 && key.Length > 0 && e.Predicate != null && e.Value != null &&
+                    e.OriginTick is long && e.OriginTick.Value >= 0 && e.OriginTick.Value <= e.Tick && !e.Private &&
+                    (e.FalseClaim == null || (e.FalseClaim == true && e.Retracts == null && (e.Observer == null || e.Observer == a))));
+                long origTick = e.OriginTick!.Value;
+                string msgOrigin = e.Reference ?? e.EventId;
+                string msgObserver = e.Observer ?? a;
+                string msgChannel = e.Channel ?? "courier";
+                if (e.Retracts != null)
+                {
+                    if ((inbox.TryGetValue(b, out var rBox) && rBox.ContainsKey(msgOrigin)) || retracted.Contains((b, e.Retracts)))
+                        return false;
+                    if (rBox != null && rBox.TryGetValue(e.Retracts, out var targetRep))
+                    {
+                        Receive(b, targetRep with { Origin = msgOrigin, Receipt = e.EventId, Retracts = e.Retracts,
+                            Speaker = a, Channel = msgChannel, Observed = origTick, Received = e.Tick, Hops = 1,
+                            Until = long.MaxValue });
+                    }
+                    else
+                    {
+                        Receive(b, new(msgOrigin, msgObserver, key, e.Predicate!, e.Value!, origTick, e.Tick,
+                            msgChannel, e.EventId, null, a, 1, e.Confidence, false, long.MaxValue, e.Retracts));
+                    }
+                }
+                else
+                {
+                    if ((inbox.TryGetValue(b, out var bBox) && bBox.ContainsKey(msgOrigin)) || retracted.Contains((b, msgOrigin)))
+                        return false;
+                    long courierUntil = e.Until ?? long.MaxValue;
+                    Receive(b, new(msgOrigin, msgObserver, key, e.Predicate!, e.Value!, origTick, e.Tick,
+                        msgChannel, e.EventId, e.Reference, a, 1, e.Confidence, false, courierUntil, null));
+                    if (e.FalseClaim == true)
+                    {
+                        deceptions[msgOrigin] = new(e.EventId, a, b, key, e.Predicate!, e.Value!,
+                            "fabrication", "courier", null, null, e.Tick, false, courierUntil);
+                        if (!liesBySpeaker.TryGetValue(a, out var cLies)) liesBySpeaker[a] = cLies = [];
+                        cLies.Add(msgOrigin);
+                    }
+                }
+                recordedHonesty[e.EventId] = PersonalityOf(a).Honesty;
+                break;
+            }
             case "instruction":
                 Check(restoring);
                 CommitInstruction(e, PrepareInstruction(e));

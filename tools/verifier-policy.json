@@ -79,6 +79,7 @@
     "py:check_second_genre_host",
     "py:check_services",
     "py:check_settlement",
+    "py:check_settlement_networks",
     "py:check_skills_crews",
     "py:check_social",
     "py:check_society_chain",

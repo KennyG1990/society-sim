@@ -48,6 +48,7 @@ internal sealed partial class Behavior
         CheckPolicy(m,p);
         var h=m.Help;
         if (h!=null && Hash(h.Policy)==Hash(p)) return false;
+        Require(NetworkTransit?.Invoke(p.ActorId) != true, "In-transit participant cannot modify local help policy.");
         Require(!p.Active || p.Contacts.All(c=>c.IdentityRevision is not long rev || External(c.ActorId,rev)),
             "External contact needs a bound unscheduled identity.");
         Require(m.RetiredAt==null && p.Tick==tick && p.Revision-1==(h?.Policy.Revision??0) &&
@@ -72,7 +73,7 @@ internal sealed partial class Behavior
         m.Goals?.Any(g=>g.Rule.GoalId==p.GoalId && g.Rule.Active)==true;
 
     private bool Available(Mind m) => m.Step==null && m.RetiredAt==null &&
-        m.BusyAt!=tick && society?.Attending(m.Profile.ActorId,tick)!=true;
+        m.BusyAt!=tick && society?.Attending(m.Profile.ActorId,tick)!=true && NetworkTransit?.Invoke(m.Profile.ActorId)!=true;
 
     private int Trust(HelpPolicy p,string other) => society?.Preference(p.ActorId,other)??50;
     private bool Listener(Mind m,HelpPolicy p,HelpContact c) =>

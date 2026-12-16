@@ -66,11 +66,11 @@ public sealed partial class EngineSession
         var wallet=Enabled(economy,"economy");
         CheckParkedClock(q.Tick);
         if (behavior!=null && q.Tick!=behavior.Now || social?.Tick>q.Tick ||
-            institution?.Tick>q.Tick || CoalitionsTick>q.Tick || SkillsTick>q.Tick || image.Social?.Events.LastOrDefault()?.Tick>q.Tick)
+            institution?.Tick>q.Tick || CoalitionsTick>q.Tick || SkillsTick>q.Tick || NetworkTick>q.Tick || image.Social?.Events.LastOrDefault()?.Tick>q.Tick)
             throw new ArgumentException("Align production with the shared clock.");
         return book.Plan(q,wallet,social,actor=>!Departed(actor) &&
             (identities!=null ? identities.Resolve(new(ActorId:actor))!=null : image.Identities==null),
-            worker=>CanHire(worker,q.Site,q.Tick) && !SkillsBusyAt(worker, q.Tick) && institution?.Worked(worker,q.Tick)!=true &&
+            worker=>CanHire(worker,q.Site,q.Tick) && !SkillsBusyAt(worker, q.Tick) && !NetworkInTransit(worker) && institution?.Worked(worker,q.Tick)!=true &&
                 image.Institution?.Entries.Any(e=>e.Act.Tick==q.Tick &&
                     (e.Act.Kind is "serve" or "maintainUtility" or "serveFacility" && e.Act.Other==worker ||
                     e.Act.Kind=="instruct" && (e.Act.Other==worker || e.Act.Reference==worker)))!=true,

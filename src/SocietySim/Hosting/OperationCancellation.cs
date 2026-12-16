@@ -8,8 +8,15 @@ internal sealed record CancellationRecord(OperationCancellation Request,long Sur
 
 public sealed partial class EngineSession
 {
-    public LifeEvent CancelOperation(OperationCancellation request) =>
-        Decisions.CancelOperation(request,executionSession,identities!);
+    public LifeEvent CancelOperation(OperationCancellation request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (NetworkInTransit(request.ActorId))
+            throw new ArgumentException("In-transit participant cannot cancel local operations.");
+        if (request.Tick < NetworkTick)
+            throw new ArgumentException("Operation cancellation predates existing settlement network history.");
+        return Decisions.CancelOperation(request,executionSession,identities!);
+    }
 }
 
 internal sealed partial class Behavior

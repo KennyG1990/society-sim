@@ -41,6 +41,7 @@ public sealed partial class EngineSession : IDisposable
         public CoalitionsImage? Coalitions { get; init; }
         public AffectImage? Affect { get; init; }
         public SkillsImage? Skills { get; init; }
+        public NetworkImage? Network { get; init; }
     }
     private Cooperation? cooperation;
     private Institution? institution;
@@ -57,6 +58,10 @@ public sealed partial class EngineSession : IDisposable
     private HashSet<(string ActorId, long Tick)>? parkedSkillsBusy;
     private HashSet<string>? parkedSkillsActors;
     private HashSet<string>? parkedSkillsCoordinators;
+    private NetworkBook? settlementNetwork;
+    private HashSet<string>? parkedNetworkTransit;
+    private HashSet<string>? parkedNetworkActors;
+    private HashSet<string>? parkedNetworkAccounts;
     private readonly DecisionPacketBook decisionPackets = new();
     private HashSet<string>? parkedOwners;
     private Social? social;
@@ -114,6 +119,7 @@ public sealed partial class EngineSession : IDisposable
                 ValidateCoalitions(image);
                 ValidateAffect(image);
                 ValidateSkills(image);
+                ValidateNetwork(image);
                 if (image.Workday != null)
                 {
                     var roster = ScheduledActors(image.Workday.Setup).ToHashSet(StringComparer.Ordinal);
@@ -187,8 +193,20 @@ public sealed partial class EngineSession : IDisposable
             throw new InvalidOperationException("Keep economy enabled with monetary market history.");
         var nextCommerce = selected.Contains("commerce") ? commerce ??
             (image.Commerce == null ? new Commerce(world) : Commerce.Restore(image.Commerce,nextEconomy,world)) : null;
-        if (nextCommerce!=null && nextEconomy==null && image.Economy?.Transfers.Any(p=>p.Port is "trade" or "settlement" or "market" or "marketTax")==true)
+        if (nextCommerce!=null && nextEconomy==null && image.Economy?.Transfers.Any(p=>p.Port is "trade" or "settlement" or "market" or "marketTax" or "caravan")==true)
             throw new InvalidDataException("Keep economy enabled with market payments.");
+        if (selected.Contains("network") && nextEconomy == null &&
+            (economy?.CaravanPaymentCount > 0 || image.Economy?.Transfers.Any(p => p.Port == "caravan") == true))
+            throw new InvalidDataException("Keep economy enabled with caravan coin history.");
+        if (selected.Contains("network") && nextCommerce == null &&
+            (commerce?.NetworkTrades.Any() == true ||
+             image.Commerce?.Events.Any(e =>
+                 e.Input.Kind is "caravanLoad" or "caravanLoss" or "caravanDeliver" or "caravanReturn") == true))
+            throw new InvalidDataException("Keep commerce enabled with caravan cargo history.");
+        if (selected.Contains("network") && nextSocial == null &&
+            (social?.CourierEvents.Any() == true ||
+             image.Social?.Events.Any(e => e.Kind == "courier") == true))
+            throw new InvalidDataException("Keep social enabled with courier message history.");
         var nextDeliberation = selected.Contains("deliberation") ? deliberation ??
             (image.Deliberation == null ? new Deliberation() : Deliberation.Restore(image.Deliberation,nextBehavior!,nextIds!)) : null;
         if (!selected.Contains("institutions") && (institution?.HasRecords == true || image.Institution?.Entries.Length > 0))
@@ -268,6 +286,42 @@ public sealed partial class EngineSession : IDisposable
             nextParkedSkillsActors = parkedSkills.ActorsWithHistory();
             nextParkedSkillsCoordinators = parkedSkills.ActiveCrewCoordinatorsCopy();
         }
+        var netSoc = nextSocial ?? social;
+        var netLife = nextLifecycle ?? lifecycle;
+        var netEcon = nextEconomy ?? economy;
+        var netComm = nextCommerce ?? commerce;
+        var netChron = nextChronicle ?? chronicle;
+        var netBeh = nextBehavior ?? behavior;
+        var netInst = nextInstitution ?? institution;
+        NetworkBook? nextNetwork = null;
+        if (selected.Contains("network"))
+        {
+            nextNetwork = settlementNetwork ?? (image.Network == null
+                ? new NetworkBook()
+                : RestoreNetworkFromImage(
+                    image, nextIds!, netSoc, netLife, netEcon, netComm, netChron, netBeh, netInst));
+        }
+        long activeNetworkTick = nextNetwork?.Tick ?? settlementNetwork?.Tick ?? NetworkImageTick(image.Network);
+        if (nextBehavior != null && activeNetworkTick > nextBehavior.Now)
+            throw new ArgumentException("Settlement network history is ahead of behavior. Align clocks before activation.");
+        HashSet<string>? nextParkedNetworkTransit = null;
+        HashSet<string>? nextParkedNetworkActors = null;
+        HashSet<string>? nextParkedNetworkAccounts = null;
+        if (nextNetwork == null && settlementNetwork != null)
+        {
+            nextParkedNetworkTransit = settlementNetwork.ActiveParticipantsCopy();
+            nextParkedNetworkActors = settlementNetwork.ActorsWithHistoryCopy();
+            nextParkedNetworkAccounts = settlementNetwork.ActiveAccountsCopy();
+        }
+        else if (nextNetwork == null && image.Network != null)
+        {
+            var idsForNet = nextIds ?? identities ?? ActorIdentities.Restore(image.Identities!);
+            var parkedNet = RestoreNetworkFromImage(
+                image, idsForNet, netSoc, netLife, netEcon, netComm, netChron, netBeh, netInst);
+            nextParkedNetworkTransit = parkedNet.ActiveParticipantsCopy();
+            nextParkedNetworkActors = parkedNet.ActorsWithHistoryCopy();
+            nextParkedNetworkAccounts = parkedNet.ActiveAccountsCopy();
+        }
         image = new(world, nextMemory == null ? memory?.Capture() ?? image.Memory : null,
             nextEconomy == null ? economy?.Capture() ?? image.Economy : null,
             nextCivic == null ? civic?.Capture() ?? image.Civic : null,
@@ -287,7 +341,8 @@ public sealed partial class EngineSession : IDisposable
             Markets = nextMarkets == null ? markets?.Capture() ?? image.Markets : null,
             Coalitions = nextCoalitions == null ? coalitions?.Capture() ?? image.Coalitions : null,
             Affect = nextAffect == null ? affect?.Capture() ?? image.Affect : null,
-            Skills = nextSkills == null ? skills?.Capture() ?? image.Skills : null
+            Skills = nextSkills == null ? skills?.Capture() ?? image.Skills : null,
+            Network = nextNetwork == null ? settlementNetwork?.Capture() ?? image.Network : null
         };
         cooperation = nextCooperation;
         institution = nextInstitution;
@@ -301,9 +356,13 @@ public sealed partial class EngineSession : IDisposable
         coalitions = nextCoalitions;
         affect = nextAffect;
         skills = nextSkills;
+        settlementNetwork = nextNetwork;
         parkedSkillsBusy = nextParkedSkillsBusy;
         parkedSkillsActors = nextParkedSkillsActors;
         parkedSkillsCoordinators = nextParkedSkillsCoordinators;
+        parkedNetworkTransit = nextParkedNetworkTransit;
+        parkedNetworkActors = nextParkedNetworkActors;
+        parkedNetworkAccounts = nextParkedNetworkAccounts;
         parkedOwners = parkedBook?.Commitments();
         parkedShifts = parkedBook?.BatchTicks;
         parkedExits = image.Social?.Events.Where(e=>e.Kind=="exit").Select(e=>e.ActorId).ToHashSet(StringComparer.Ordinal);
@@ -355,6 +414,7 @@ public sealed partial class EngineSession : IDisposable
             behavior.Unscheduled=Unscheduled;
             behavior.ProductionShift=ProductionShift;
             behavior.SkillsShift=SkillsBusyAt;
+            behavior.NetworkTransit=NetworkInTransit;
         }
         if (behavior!=null) behavior.ParkedRelationships=social==null && image.Social?.Events.Length>0;
         if (behavior != null) behavior.Planner = deliberation;
@@ -385,7 +445,8 @@ public sealed partial class EngineSession : IDisposable
         Markets = markets?.Capture() ?? image.Markets,
         Coalitions = coalitions?.Capture() ?? image.Coalitions,
         Affect = affect?.Capture() ?? image.Affect,
-        Skills = skills?.Capture() ?? image.Skills
+        Skills = skills?.Capture() ?? image.Skills,
+        Network = settlementNetwork?.Capture() ?? image.Network
     };
 
     private Image CaptureCompacted()
@@ -432,6 +493,7 @@ public sealed partial class EngineSession : IDisposable
             Coalitions = coalitions?.Capture() ?? image.Coalitions,
             Affect = affect?.Capture() ?? image.Affect,
             Skills = skills?.Capture() ?? image.Skills,
+            Network = settlementNetwork?.Capture() ?? image.Network,
             Epoch = new(1, nextSeq, foldedObs, foldedXfer, foldedUses)
         };
     }
@@ -454,32 +516,40 @@ public sealed partial class EngineSession : IDisposable
         if (social!.Managed(input.Group)) throw new ArgumentException("Automatic mandates are settled by the scheduler.");
         CheckParkedClock(input.Tick);
         if (input.Kind is "instruct" or "review" or "study" or "settleEstate" && !council.Repeated(input) &&
-            (input.Tick < CoalitionsTick || input.Tick < AffectTick || input.Tick < SkillsTick))
-            throw new ArgumentException("Civic action predates an existing coalition, affect, or skills action.");
+            (input.Tick < CoalitionsTick || input.Tick < AffectTick || input.Tick < SkillsTick || input.Tick < NetworkTick))
+            throw new ArgumentException("Civic action predates an existing coalition, affect, skills, or network action.");
         if (input.Kind=="settleEstate") return SettleEstate(input,council);
         if (!council.Repeated(input))
         {
+            if (input.Tick < NetworkTick)
+                throw new ArgumentException("Civic action predates an existing settlement network action.");
             if (Departed(input.ActorId) || (input.Other != null && Departed(input.Other)) ||
                 (input.Kind is "enrollFacility" or "missFacility" && input.Reference != null && Departed(input.Reference)) ||
                 input.Allocations?.Any(h => Departed(h.HeirId) || (h.CareForDependent != null && Departed(h.CareForDependent))) == true ||
                 (input.Kind is "serve" or "maintainUtility" or "serveFacility" or "staffFacility" && input.Other != null && !CanWorkLifecycle(input.Other)))
                 throw new ArgumentException("Actor is deceased, migrated, or lacks work eligibility.");
+            if (input.Kind is "enrollFacility" or "missFacility" && input.Reference != null && NetworkInTransit(input.Reference))
+                throw new ArgumentException("In-transit participant cannot hold local facility enrollment.");
         }
         if (input.Kind is "serve" or "instruct" or "maintainUtility" or "serveFacility" && !council.Repeated(input))
         {
             ModuleCatalog.CheckId(input.Other, "other");
             CheckPositionProvider(input.Other, input.Kind is "instruct" or "serveFacility" ? input.Reference : null);
-            if (ProductionShift(input.Other!,input.Tick) || SkillsBusyAt(input.Other!, input.Tick) ||
-                input.Kind=="instruct" && (ProductionShift(input.Reference!,input.Tick) || SkillsBusyAt(input.Reference!, input.Tick)))
-                throw new ArgumentException("A production or skills shift already occupied this time.");
+            if (ProductionShift(input.Other!,input.Tick) || SkillsBusyAt(input.Other!, input.Tick) || NetworkInTransit(input.Other!) ||
+                (input.Kind=="instruct" && (ProductionShift(input.Reference!,input.Tick) || SkillsBusyAt(input.Reference!, input.Tick) || NetworkInTransit(input.Reference!))) ||
+                (input.Kind == "serveFacility" && input.Reference != null && NetworkInTransit(input.Reference)))
+                throw new ArgumentException("A production, skills, or caravan shift already occupied this time.");
             if (input.Kind=="instruct") CheckAttendance(input);
             behavior?.CheckLabor(input.Other!);
         }
+        if (input.Kind == "staffFacility" && !council.Repeated(input) && input.Other != null && NetworkInTransit(input.Other))
+            throw new ArgumentException("In-transit participant cannot assume facility staffing role.");
         if (input.Kind=="charter" && input.Account is string account && !economy!.Protected(account))
         {
             var roster=workday?.Capture().Setup??image.Workday?.Setup;
             if (commerce?.Committed(account)==true || parkedOwners?.Contains(account)==true ||
                 households?.HasActiveAccount(account)==true ||
+                settlementNetwork?.UsesAccount(account)==true || parkedNetworkAccounts?.Contains(account)==true ||
                 roster!=null && WorkAccounts(roster).Contains(account))
                 throw new InvalidOperationException("A treasury needs a dedicated account. Enable dormant trade for this check.");
         }
@@ -529,7 +599,8 @@ public sealed partial class EngineSession : IDisposable
             Math.Max(markets?.Tick ?? MarketImageTick(image.Markets),
                 Math.Max(coalitions?.Tick ?? CoalitionImageTick(image.Coalitions),
                     Math.Max(affect?.Tick ?? AffectImageTick(image.Affect),
-                        skills?.Tick ?? SkillsImageTick(image.Skills))))));
+                        Math.Max(skills?.Tick ?? SkillsImageTick(image.Skills),
+                            NetworkTick))))));
     public InstitutionView ReadInstitution(CivicQuery query) =>
         Enabled(institution,"institutions").View(query,social!,economy!,SocialNow);
 
@@ -537,12 +608,16 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(input);
         if (Departed(input.ActorId)) throw new ArgumentException("Actor has departed.");
+        if (NetworkInTransit(input.ActorId)) throw new ArgumentException("In-transit actor cannot accept local action advice.");
+        if (behavior != null && behavior.Now < NetworkTick) throw new ArgumentException("Behavior clock precedes existing settlement network history.");
         return Enabled(deliberation,"deliberation").Suggest(input,Decisions);
     }
     public bool SetAmbition(Ambition goal)
     {
         ArgumentNullException.ThrowIfNull(goal);
         if (Departed(goal.ActorId)) throw new ArgumentException("Actor has departed.");
+        if (NetworkInTransit(goal.ActorId)) throw new ArgumentException("In-transit actor cannot set local ambitions.");
+        if (behavior != null && behavior.Now < NetworkTick) throw new ArgumentException("Behavior clock precedes existing settlement network history.");
         return Enabled(deliberation,"deliberation").Set(goal, Decisions);
     }
     private bool Departed(string actor) => terminalActors.Contains(actor) ||
@@ -564,6 +639,8 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(reading);
         if (Departed(reading.ActorId)) throw new ArgumentException("Observer has departed.");
+        if (NetworkInTransit(reading.ActorId)) throw new ArgumentException("In-transit observer cannot record local measurements.");
+        if (behavior != null && behavior.Now < NetworkTick) throw new ArgumentException("Behavior clock precedes existing settlement network history.");
         return Enabled(deliberation,"deliberation").Measure(reading,identities!);
     }
     public Finding ReadStudy(Inquiry query) => Enabled(deliberation,"deliberation").View(query);
@@ -581,18 +658,23 @@ public sealed partial class EngineSession : IDisposable
         ArgumentNullException.ThrowIfNull(request);
         var book=Enabled(commerce,"commerce");
         if (request.Kind is "inherit" or "exportWorkday" or "contestLot" or "marketLot"
-            or "crewCommit" or "crewConsume" or "crewRefund" or "apprenticeLoan" or "apprenticeReturn")
-            throw new ArgumentException("Use a consented estate settlement, contest, market trade, crew/apprenticeship, or workday bridge.");
+            or "crewCommit" or "crewConsume" or "crewRefund" or "apprenticeLoan" or "apprenticeReturn"
+            or "caravanLoad" or "caravanLoss" or "caravanDeliver" or "caravanReturn")
+            throw new ArgumentException("Use a consented estate settlement, contest, market trade, crew/apprenticeship, caravan, or workday bridge.");
         if (book.Repeated(request)) return false;
         if (request.Tick < CoalitionsTick)
             throw new ArgumentException("Trade predates an existing coalition action.");
         if (request.Tick < SkillsTick)
             throw new ArgumentException("Trade predates an existing skills action.");
+        if (request.Tick < NetworkTick)
+            throw new ArgumentException("Trade predates an existing settlement network action.");
         if (request.Kind=="settleDebts") CheckSettlementClock(request.ActorId,request.Tick);
         if (request.Kind=="shortage" && identities!=null && identities.Resolve(new(ActorId:request.ActorId))==null)
             throw new ArgumentException("Unknown reporter.");
         if (Departed(request.ActorId) || request.Other!=null && Departed(request.Other))
             throw new ArgumentException("Trading participant has departed.");
+        if (NetworkInTransit(request.ActorId) || (request.Other != null && NetworkInTransit(request.Other)))
+            throw new ArgumentException("In-transit caravan participant cannot execute local trades.");
         if (behavior!=null && request.Tick!=behavior.Now)
             throw new ArgumentException("Use the shared behavior tick.");
         CheckProcurement(request,book);
@@ -628,8 +710,10 @@ public sealed partial class EngineSession : IDisposable
             if (social?.Attending(worker, request.Tick) == true ||
                 request.Kind == "handover" && social?.Attending(request.Other!, request.Tick) == true ||
                 SkillsBusyAt(worker, request.Tick) ||
-                request.Kind == "handover" && SkillsBusyAt(request.Other!, request.Tick))
-                throw new ArgumentException("Instruction or skills shift already occupies this tick.");
+                request.Kind == "handover" && SkillsBusyAt(request.Other!, request.Tick) ||
+                NetworkInTransit(worker) ||
+                request.Kind == "handover" && NetworkInTransit(request.Other!))
+                throw new ArgumentException("Instruction, skills shift, or caravan transit already occupies this tick.");
             CheckPositionProvider(worker, null);
             behavior?.CheckLabor(worker);
             if (request.Kind == "handover") behavior?.CheckLabor(request.Other!);
@@ -669,12 +753,19 @@ public sealed partial class EngineSession : IDisposable
         if (e.Kind == "leave" && e.Subject != null && institution?.HasFacilityRoleInGroup(e.Subject, e.ActorId) == true)
             throw new ArgumentException("Release facility staff and enrollment roles before leaving group.");
         if (e.Kind=="exit" && network.Outstanding(e.ActorId)) throw new ArgumentException("Resolve outstanding promises first.");
+        if (e.Kind is "instruct" or "tell" or "lie" or "help" or "deception" or "promise" or "kept" or "broken" or "contest" or "rival" ||
+            (e.Other != null && e.Kind is not ("expose" or "courier")))
+        {
+            if (NetworkInTransit(e.ActorId) || (e.Other != null && NetworkInTransit(e.Other)))
+                throw new ArgumentException("In-transit participant cannot hold local social contact.");
+        }
         if (e.Other != null && e.Kind != "expose") CheckPositionProvider(e.ActorId,e.Other);
         if (e.Tick < (institution?.Tick??0) || e.Tick < (commerce?.Tick??0) ||
             e.Tick < (markets?.Tick ?? MarketImageTick(image.Markets)) ||
             e.Tick < (coalitions?.Tick ?? CoalitionImageTick(image.Coalitions)) ||
             e.Tick < AffectTick ||
-            e.Tick < SkillsTick)
+            e.Tick < SkillsTick ||
+            e.Tick < NetworkTick)
             throw new ArgumentException("Social input predates an existing commitment.");
         if (e.Kind == "expose" && affect != null &&
             (e.Tick < SocialTick || e.Tick < LifecycleTick || (behavior != null && e.Tick > behavior.Now)))
@@ -686,6 +777,7 @@ public sealed partial class EngineSession : IDisposable
             households?.HasActiveMembershipOrShift(e.ActorId, e.Tick)==true ||
             parkedHouseholdActors?.Contains(e.ActorId)==true ||
             ActiveCrewCoordinator(e.ActorId) ||
+            NetworkInTransit(e.ActorId) ||
             institution?.HasFacilityRole(e.ActorId)==true))
             throw new ArgumentException("Settle existing commitments before exit. Enable dormant commerce for this check.");
         bool applied = network.Apply(e,identities!,behavior);
@@ -758,8 +850,15 @@ public sealed partial class EngineSession : IDisposable
         ArgumentNullException.ThrowIfNull(lesson);
         ArgumentNullException.ThrowIfNull(lesson.From);
         if (!Accepts("skill") || !Accepts(lesson.From.Domain)) throw new InvalidOperationException("Knowledge domain disabled.");
-        if ((Departed(lesson.TeacherId) || Departed(lesson.LearnerId)) && !Retrieval.HasLesson(lesson.LessonId))
-            throw new ArgumentException("Teaching participant has departed.");
+        if (!Retrieval.HasLesson(lesson.LessonId))
+        {
+            if (Departed(lesson.TeacherId) || Departed(lesson.LearnerId))
+                throw new ArgumentException("Teaching participant has departed.");
+            if (NetworkInTransit(lesson.TeacherId) || NetworkInTransit(lesson.LearnerId))
+                throw new ArgumentException("In-transit participant cannot participate in local teaching.");
+            if (lesson.Tick < NetworkTick)
+                throw new ArgumentException("Teaching lesson predates an existing settlement network action.");
+        }
         return Retrieval.Teach(lesson);
     }
     public AccountReading ReadAccount(ReadAccountRequest request)
@@ -895,7 +994,12 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(markets, "markets");
-        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+        }
         return book.ConfigureMarket(request);
     }
 
@@ -903,7 +1007,12 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(markets, "markets");
-        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+        }
         return book.RecordSignal(request);
     }
 
@@ -911,7 +1020,14 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(markets, "markets");
-        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+            if (NetworkInTransit(request.ActorId))
+                throw new ArgumentException("In-transit participant cannot enact local tax policies.");
+        }
         return book.SetTaxPolicy(request, institution!, social!, a => Departed(a));
     }
 
@@ -924,6 +1040,11 @@ public sealed partial class EngineSession : IDisposable
             CheckSharedClock(request.Tick);
             if (request.Tick < CoalitionsTick)
                 throw new ArgumentException("Market trade predates an existing coalition action.");
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Market trade predates an existing settlement network action.");
+            if (NetworkInTransit(request.Buyer) || NetworkInTransit(request.Seller) ||
+                request.Witnesses?.Any(NetworkInTransit) == true)
+                throw new ArgumentException("In-transit participant cannot execute or witness local market trades.");
         }
         return book.ExecuteTrade(
             request,
@@ -941,7 +1062,14 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(markets, "markets");
-        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+            if (NetworkInTransit(request.ActorId) || NetworkInTransit(request.TargetActor))
+                throw new ArgumentException("In-transit participant cannot execute or undergo local covert seizure.");
+        }
         return book.SeizeCovert(
             request,
             economy!,
@@ -957,6 +1085,15 @@ public sealed partial class EngineSession : IDisposable
     private long CoalitionsTick => coalitions?.Tick ?? CoalitionImageTick(image.Coalitions);
     private long AffectTick => affect?.Tick ?? AffectImageTick(image.Affect);
     private long SkillsTick => skills?.Tick ?? SkillsImageTick(image.Skills);
+    private static long NetworkImageTick(NetworkImage? img) =>
+        img?.Summary.Tick ?? 0;
+    private long NetworkTick => settlementNetwork?.Tick ?? NetworkImageTick(image.Network);
+    private long CommerceTick =>
+        commerce?.Tick ?? (image.Commerce?.Events.Length > 0 ? image.Commerce.Events.Max(e => e.Input.Tick) : 0);
+    private bool NetworkInTransit(string actor) =>
+        settlementNetwork?.IsInTransit(actor) == true || parkedNetworkTransit?.Contains(actor) == true;
+    private bool NetworkHasActorHistory(string actor) =>
+        settlementNetwork?.HasActorHistory(actor) == true || parkedNetworkActors?.Contains(actor) == true;
     private bool SkillsBusyAt(string actor, long atTick) =>
         skills?.BusyAt(actor, atTick) == true || parkedSkillsBusy?.Contains((actor, atTick)) == true;
     private bool ActiveCrewCoordinator(string actor) =>
@@ -1078,7 +1215,12 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(coalitions, "coalitions");
-        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+        }
         return book.Form(request, social!, identities!.Known, ActiveDepSeq, LifecycleTick, social!.Count, LifecycleEventCount);
     }
 
@@ -1086,7 +1228,12 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(coalitions, "coalitions");
-        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+        }
         return book.Pledge(request, social!, identities!.Known, ActiveDepSeq, LifecycleTick, social!.Count, LifecycleEventCount);
     }
 
@@ -1094,7 +1241,12 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(coalitions, "coalitions");
-        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+        }
         return book.DeclareAction(request, social!, identities!.Known, ActiveDepSeq, LifecycleTick, social!.Count, LifecycleEventCount);
     }
 
@@ -1102,7 +1254,12 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(coalitions, "coalitions");
-        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+        }
         return book.DefineNorm(request, social!, identities!.Known, ActiveDepSeq, LifecycleTick, social!.Count, LifecycleEventCount);
     }
 
@@ -1110,7 +1267,12 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(coalitions, "coalitions");
-        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+        }
         return book.ReportBreach(
             request,
             social!,
@@ -1129,7 +1291,12 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(affect, "affect");
-        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+        }
         return book.Record(
             request,
             identities!.Known,
@@ -1150,6 +1317,10 @@ public sealed partial class EngineSession : IDisposable
             if (social == null && image.Social?.Events.Length > 0)
                 throw new InvalidOperationException("Enable parked social module before recording affect support.");
             CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+            if (NetworkInTransit(request.SupporterId) || NetworkInTransit(request.RecipientId))
+                throw new ArgumentException("In-transit participant cannot exchange local affect support.");
         }
         return book.Support(
             request,
@@ -1256,15 +1427,179 @@ public sealed partial class EngineSession : IDisposable
                   (m.BusyAt == atTick || m.Step != null || m.RetiredAt != null ||
                    parkedBeh.Tick == atTick)) == true)))
             throw new ArgumentException("Behavior or autonomy already occupies this tick.");
+        if (behavior?.HasOpenWorkOrder(actor) == true ||
+            (behavior == null && image.Behavior?.Autonomy?.Work?.Batches.Any(b =>
+                b.Holder == actor && b.Returned == null && b.Last?.Kind != "delivered") == true))
+            throw new ArgumentException("Actor holds an open local work order.");
         behavior?.CheckAttendance(actor);
         behavior?.CheckLabor(actor);
+        if (NetworkInTransit(actor))
+            throw new ArgumentException("In-transit caravan participant cannot take local work.");
     }
+
+    private void CheckCaravanParticipantFree(string actor, long atTick)
+    {
+        CheckSkillsParticipantFree(actor, atTick);
+        if (households?.HasActiveCaregiverDuty(actor, atTick) == true ||
+            households?.HasActiveMembershipOrShift(actor, atTick) == true ||
+            parkedHouseholdActors?.Contains(actor) == true)
+            throw new ArgumentException("Actor has an active local household membership or caregiver duty.");
+    }
+
+    private static NetworkBook RestoreNetworkFromImage(
+        Image snapshot,
+        ActorIdentities ids,
+        Social? soc,
+        LifecycleBook? life,
+        AccountLedger? econ,
+        Commerce? comm,
+        ChronicleBook? chron,
+        Behavior? beh,
+        Institution? inst)
+    {
+        var effSoc = soc ?? (snapshot.Social == null ? null : Social.Restore(snapshot.Social, ids));
+        var effLife = life ?? (snapshot.Lifecycle == null ? null : LifecycleBook.Restore(snapshot.Lifecycle, ids));
+        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy));
+        var effComm = comm ?? (snapshot.Commerce == null ? null : Commerce.Restore(snapshot.Commerce, effEcon, snapshot.World));
+        var effChron = chron ?? (snapshot.Chronicle == null ? null : ChronicleBook.Restore(snapshot.Chronicle));
+        var effBeh = beh ?? (snapshot.Behavior == null ? null : Behavior.Restore(snapshot.World, snapshot.Behavior, ids));
+        if (snapshot.Institution != null && (effSoc == null || effEcon == null))
+            throw new InvalidDataException("Missing social or economy state for stored institution history.");
+        _ = inst ?? (snapshot.Institution == null ? null : Institution.Restore(snapshot.Institution, effSoc!, effEcon!, ids));
+        return NetworkBook.Restore(
+            snapshot.Network!,
+            ids,
+            effSoc,
+            effLife,
+            effEcon,
+            effComm,
+            effChron,
+            RetiredWithoutExit(effBeh, snapshot, effSoc, effLife));
+    }
+
+    private static void ValidateNetwork(Image snapshot)
+    {
+        if (snapshot.Network == null)
+        {
+            if (snapshot.Economy?.Transfers.Any(p => p.Port == "caravan") == true ||
+                snapshot.Commerce?.Events.Any(e => e.Input.Kind is "caravanLoad" or "caravanLoss" or "caravanDeliver" or "caravanReturn") == true ||
+                snapshot.Social?.Events.Any(e => e.Kind == "courier") == true ||
+                snapshot.Lifecycle?.Events.Any(e => e.Reason != null &&
+                    (e.Reason.StartsWith("caravan:", StringComparison.Ordinal) ||
+                     e.Reason.StartsWith("caravanAbort:", StringComparison.Ordinal))) == true)
+                throw new InvalidDataException("Orphaned caravan or courier entry without settlement network state.");
+            return;
+        }
+        if (snapshot.Identities == null)
+            throw new InvalidDataException("Missing identity state for stored settlement network history.");
+        var ids = ActorIdentities.Restore(snapshot.Identities);
+        RestoreNetworkFromImage(snapshot, ids, null, null, null, null, null, null, null);
+    }
+
+    private void CheckMigrantEligible(string actorId, long tick)
+    {
+        if (HasBlockingCommitments(actorId, tick))
+            throw new InvalidOperationException($"Resolve existing commitments before migrating '{actorId}'.");
+        CheckPositionProvider(actorId, null);
+        behavior?.CheckLifecycleBlock(actorId, allowEnrolled: false, tick);
+    }
+
+    public bool DefineSettlement(SettlementDefRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var book = Enabled(settlementNetwork, "network");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.TariffAccount != null && households?.HasActiveAccount(request.TariffAccount) == true)
+                throw new ArgumentException("Cannot bind an active household account as a settlement tariff account.");
+        }
+        return book.DefineSettlement(request, social, economy, SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
+    }
+
+    public bool DefineRoute(NetworkRouteRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var book = Enabled(settlementNetwork, "network");
+        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        return book.DefineRoute(request, SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
+    }
+
+    public bool SetSettlementRelation(SettlementRelationRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var book = Enabled(settlementNetwork, "network");
+        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        return book.SetRelation(request, identities!.Known, ActiveDepSeq, social, chronicle,
+            SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
+    }
+
+    public bool DispatchCaravan(CaravanDispatchRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var book = Enabled(settlementNetwork, "network");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.CoinAccount != null && households?.HasActiveAccount(request.CoinAccount) == true)
+                throw new ArgumentException("Cannot bind an active household account as a caravan coin account.");
+        }
+        return book.DispatchCaravan(request, identities!, ActiveDepSeq, CheckCaravanParticipantFree, CheckMigrantEligible,
+            economy, commerce, lifecycle, chronicle, SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
+    }
+
+    public bool ReportCaravanEvent(CaravanEventRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var book = Enabled(settlementNetwork, "network");
+        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        return book.ReportCaravanEvent(request, identities!, economy, commerce, lifecycle, chronicle,
+            SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
+    }
+
+    public bool ArriveCaravan(CaravanArriveRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var book = Enabled(settlementNetwork, "network");
+        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        return book.ArriveCaravan(request, identities!, economy, commerce, lifecycle, chronicle,
+            SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
+    }
+
+    public bool SendDelayedMessage(DelayedMessageRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var book = Enabled(settlementNetwork, "network");
+        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        return book.SendDelayedMessage(request, identities!.Known, ActiveDepSeq, social, chronicle,
+            SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
+    }
+
+    public DeliverMessagesResult DeliverDelayedMessages(DeliverMessagesRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var book = Enabled(settlementNetwork, "network");
+        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        return book.DeliverDelayedMessages(request, identities!, ActiveDepSeq, social,
+            SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
+    }
+
+    public NetworkStatusView NetworkStatus(NetworkQuery? query = null) =>
+        Enabled(settlementNetwork, "network").View(query);
+
+    public SettlementSignalsView SettlementSignals(SettlementSignalQuery? query = null) =>
+        Enabled(settlementNetwork, "network").Signals(query, lifecycle, markets);
 
     public bool RecordSkillGain(SkillGainRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(skills, "skills");
-        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+        }
         return book.RecordSkillGain(
             request,
             identities!.Known,
@@ -1283,7 +1618,14 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(skills, "skills");
-        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+            if (NetworkInTransit(request.MasterId) || NetworkInTransit(request.ApprenticeId))
+                throw new ArgumentException("In-transit participant cannot start a local apprenticeship.");
+        }
         return book.StartApprenticeship(
             request,
             economy,
@@ -1301,7 +1643,12 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(skills, "skills");
-        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+        }
         return book.CompleteShift(
             request,
             economy,
@@ -1320,7 +1667,17 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(skills, "skills");
-        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+            if ((request.NewMasterId != null && NetworkInTransit(request.NewMasterId)) ||
+                (request.ToolRecipientId != null && NetworkInTransit(request.ToolRecipientId)) ||
+                (book.TryGetApprenticeshipParties(request.ContractId, out var mId, out var aId) &&
+                 (NetworkInTransit(mId) || NetworkInTransit(aId))))
+                throw new ArgumentException("In-transit participant cannot modify a local apprenticeship.");
+        }
         return book.ManageApprenticeship(
             request,
             economy,
@@ -1341,7 +1698,14 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(skills, "skills");
-        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+            if (NetworkInTransit(request.CoordinatorId))
+                throw new ArgumentException("In-transit participant cannot create a local crew project.");
+        }
         return book.CreateCrewProject(
             request,
             identities!.Known,
@@ -1356,7 +1720,14 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(skills, "skills");
-        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+            if (NetworkInTransit(request.ActorId) || NetworkInTransit(request.AssignedBy))
+                throw new ArgumentException("In-transit participant cannot assign or accept local crew project work.");
+        }
         return book.AssignCrewMember(
             request,
             identities!.Known,
@@ -1372,7 +1743,14 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(skills, "skills");
-        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+            if (NetworkInTransit(request.ContributorId))
+                throw new ArgumentException("In-transit participant cannot commit materials to a local crew project.");
+        }
         return book.CommitCrewPool(
             request,
             commerce,
@@ -1388,7 +1766,12 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(skills, "skills");
-        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+        }
         return book.CompleteCrewStage(
             request,
             commerce,
@@ -1406,7 +1789,18 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         var book = Enabled(skills, "skills");
-        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+            if ((request.ActorId != null && NetworkInTransit(request.ActorId)) ||
+                (request.RecipientId != null && NetworkInTransit(request.RecipientId)) ||
+                (book.TryGetCrewProjectCoordinator(request.ProjectId, out var coordId) && NetworkInTransit(coordId)) ||
+                (request.Kind is "refund" or "cancel" &&
+                 book.GetCrewRefundParticipants(request.ProjectId, request.CommitId).Any(NetworkInTransit)))
+                throw new ArgumentException("In-transit participant cannot manage or settle a local crew project.");
+        }
         return book.ManageCrewProject(
             request,
             commerce,
@@ -1451,10 +1845,15 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         if (Departed(request.ActorId)) throw new ArgumentException("Actor has departed.");
-        if ((social?.Attending(request.ActorId,request.Tick)==true || ProductionShift(request.ActorId,request.Tick) ||
-             SkillsBusyAt(request.ActorId, request.Tick)) &&
-            !Decisions.ReplayedTurn(request))
-            throw new ArgumentException("Instruction, production, or skills shift already occupies this tick.");
+        if (NetworkInTransit(request.ActorId)) throw new ArgumentException("In-transit participant cannot choose local actions.");
+        if (!Decisions.ReplayedTurn(request))
+        {
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Choice tick predates existing settlement network history.");
+            if (social?.Attending(request.ActorId,request.Tick)==true || ProductionShift(request.ActorId,request.Tick) ||
+                SkillsBusyAt(request.ActorId, request.Tick))
+                throw new ArgumentException("Instruction, production, or skills shift already occupies this tick.");
+        }
         return Decisions.Choose(request, identities!);
     }
     public Decision ResolveAction(ActionOutcome outcome) => Decisions.Resolve(outcome, identities!, memory);
@@ -1465,6 +1864,7 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(enrollment);
         if (Departed(enrollment.ActorId)) throw new ArgumentException("Actor has departed.");
+        if (NetworkInTransit(enrollment.ActorId)) throw new ArgumentException("In-transit participant cannot enroll locally.");
         if (ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(enrollment.ActorId))
             throw new ArgumentException("Workday owns this actor's schedule.");
         var added=Decisions.Enroll(enrollment);
@@ -1504,8 +1904,10 @@ public sealed partial class EngineSession : IDisposable
         ArgumentNullException.ThrowIfNull(request);
         if (Work.Tick < CoalitionsTick)
             throw new ArgumentException("Workday clock precedes existing coalition history.");
+        if (Work.Tick < NetworkTick)
+            throw new ArgumentException("Workday clock precedes existing settlement network history.");
         return Work.Advance(request, economy!, memory, identities,
-            (actor, route, tick) => !Departed(actor) && CanWorkLifecycle(actor) &&
+            (actor, route, tick) => !Departed(actor) && CanWorkLifecycle(actor) && !NetworkInTransit(actor) &&
                 coalitions?.BlocksLabor(actor, route.Employer, route.Source, route.Destination, route.Wage, tick, ActiveDepSeq) != true &&
                 coalitions?.BlocksUnrestricted(route.Employer, actor, route.Source, tick, ActiveDepSeq) != true &&
                 coalitions?.BlocksUnrestricted(route.Employer, actor, route.Destination, tick, ActiveDepSeq) != true);
@@ -1542,6 +1944,10 @@ public sealed partial class EngineSession : IDisposable
         }
         if (book.HasEvent(request.EventId))
             throw new InvalidOperationException("Bridge event ID already exists in commerce.");
+        if (NetworkInTransit(request.ActorId))
+            throw new ArgumentException("In-transit participant cannot transfer local workday stock.");
+        if (request.Tick < NetworkTick)
+            throw new ArgumentException("Bridge transfer predates existing settlement network history.");
         if (work.ShelfOwner(request.Place, request.Good) != request.ActorId)
             throw new ArgumentException("Actor does not own this workday shelf.");
 
@@ -1573,6 +1979,7 @@ public sealed partial class EngineSession : IDisposable
         ProductionShift(actor, 0) ||
         skills?.HasActorHistory(actor) == true ||
         parkedSkillsActors?.Contains(actor) == true ||
+        NetworkHasActorHistory(actor) ||
         image.Behavior?.Autonomy?.Minds.Any(m => m.Profile.ActorId == actor) == true ||
         image.Social?.Events.Any(e => e.Kind == "instruction" && (e.ActorId == actor || e.Other == actor)) == true ||
         image.Commerce?.Events.Any(e =>

@@ -19,16 +19,17 @@ public sealed partial class EngineSession
             ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(id) ||
             households?.HasActiveMembershipOrShift(id, input.Tick)==true || parkedHouseholdActors?.Contains(id)==true ||
             ActiveCrewCoordinator(id) ||
+            NetworkInTransit(id) ||
             institution?.HasFacilityRole(id)==true)
             throw new InvalidOperationException("Resolve custody, trade and scheduled work before retirement.");
         if (image.Cooperation?.People.Any(p=>p.Policy.ActorId==id)==true)
             throw new InvalidOperationException("Restore the actor's cooperation policy before retirement.");
         if (image.Social?.Events.Length>0 || image.Coalitions?.Events.Length>0 || image.Affect?.Events.Length>0 ||
-            image.Skills?.Events.Length>0 ||
+            image.Skills?.Events.Length>0 || image.Network?.Events.Length>0 ||
             social?.Outstanding(id)==true ||
             (commerce?.Tick??0)>input.Tick || (institution?.Tick??0)>input.Tick ||
             (households?.LastTick??0)>input.Tick || CoalitionsTick>input.Tick || AffectTick>input.Tick ||
-            SkillsTick>input.Tick ||
+            SkillsTick>input.Tick || NetworkTick>input.Tick ||
             social?.HasEvent(input.EventId)==true)
             throw new InvalidOperationException("Restore social context and resolve existing obligations first.");
         // This is the last fallible step. Preserve exit semantics if a social authority is present.
@@ -37,6 +38,7 @@ public sealed partial class EngineSession
         {
             affect?.MarkRetiredWithoutExit(id);
             skills?.MarkRetiredWithoutExit(id);
+            settlementNetwork?.MarkRetiredWithoutExit(id);
         }
         book.CommitRetirement(input with { SessionId=null });
         terminalActors.Add(id);

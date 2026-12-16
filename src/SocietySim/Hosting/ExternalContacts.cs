@@ -8,6 +8,7 @@ public sealed partial class EngineSession
 {
     private bool Unscheduled(string id,long revision,bool withdraw) =>
         identities?.Resolve(new(ActorId:id))?.Revision==revision && (withdraw || !Departed(id) &&
+        !NetworkInTransit(id) &&
         !ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(id) &&
         commerce?.Hired(id)!=true && parkedOwners?.Contains(id)!=true &&
         social?.Attending(id,Decisions.Now)!=true && institution?.Worked(id,Decisions.Now)!=true &&
@@ -69,7 +70,8 @@ internal sealed partial class Behavior
         ArgumentNullException.ThrowIfNull(r);
         var m=minds[r.ActorId];
         Require(r.World==world && r.Tick==tick && r.Until>tick && r.Until<=Math.Min(MaxTick,tick+1000) &&
-            m.RetiredAt==null && sites.ContainsKey(r.SiteId) && !retiredSites.Contains(r.SiteId) &&
+            m.RetiredAt==null && ((!r.Permitted || !r.Available) || NetworkTransit?.Invoke(r.ActorId)!=true) &&
+            sites.ContainsKey(r.SiteId) && !retiredSites.Contains(r.SiteId) &&
             ModuleCatalog.ValidId(r.Outcome) && External(r.Listener,r.IdentityRevision,!r.Permitted || !r.Available) &&
             m.Help?.Policy.Contacts.Any(c=>c.ActorId==r.Listener && c.IdentityRevision==r.IdentityRevision)==true,
             "Expected current scoped contact evidence.");

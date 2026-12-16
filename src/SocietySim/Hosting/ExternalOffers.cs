@@ -21,7 +21,8 @@ internal sealed partial class Behavior
         CheckProposal(p,false);
         Require(grant.World==world && grant.Tick==tick && grant.Until>tick &&
             grant.Until<=Math.Min(p.Expires,tick+1000) && p.IdentityRevision is long rev &&
-            External(p.Other,rev,!grant.Permitted) && minds[p.ActorId].RetiredAt==null,
+            External(p.Other,rev,!grant.Permitted) && minds[p.ActorId].RetiredAt==null &&
+            (!grant.Permitted || NetworkTransit?.Invoke(p.ActorId)!=true),
             "Expected live external offer authority.");
         var key=(p.ProposalId,p.Other);
         var terms=Hash(p);

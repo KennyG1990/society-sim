@@ -29,6 +29,8 @@ internal sealed class Cooperation
         ArgumentNullException.ThrowIfNull(policy);
         var old = People.GetValueOrDefault(policy.ActorId);
         if (old?.Policy == policy) return false;
+        if (!restore && world.NetworkTransit?.Invoke(policy.ActorId) == true)
+            throw new ArgumentException("In-transit participant cannot modify local cooperation policy.");
         if (policy.Revision < 1 || (!restore && policy.Revision-1 != (old?.Policy.Revision ?? 0)) ||
             policy.Initiative is < 0 or > 100 || policy.TrustFloor is < 0 or > 100 || policy.Mandate is { Valid:false } ||
             policy.MaxContribution is < 0 or > 1000000 || policy.Reserve < 0 ||
@@ -67,8 +69,8 @@ internal sealed partial class Behavior
         actors[actor].Levels.Any(l=>l.NeedId==need);
     internal bool FreeAt(string actor,string site) => minds.TryGetValue(actor,out var m) && m.Step==null &&
         !HostExecutes(m) && m.Place==site && society?.Attending(actor,tick)!=true &&
-        ProductionShift?.Invoke(actor,tick)!=true && SkillsShift?.Invoke(actor,tick)!=true && (m.Goals==null || m.BusyAt!=tick);
-    internal string[] Attendees(string site) => contacts[site].Take(33).ToArray();
+        ProductionShift?.Invoke(actor,tick)!=true && SkillsShift?.Invoke(actor,tick)!=true && NetworkTransit?.Invoke(actor)!=true && (m.Goals==null || m.BusyAt!=tick);
+    internal string[] Attendees(string site) => contacts[site].Where(a => NetworkTransit?.Invoke(a) != true).Take(33).ToArray();
 
     internal int Surplus(string actor,string need)
     {
@@ -146,7 +148,7 @@ public sealed partial class EngineSession
             return false;
         }
         if (nearby.Length>32) return Refuse("crowded");
-        if (now<council.Tick || now<network.Tick || now<(commerce?.Tick??0) || now<CoalitionsTick || now<AffectTick || now<SkillsTick) return Refuse("clock");
+        if (now<council.Tick || now<network.Tick || now<(commerce?.Tick??0) || now<CoalitionsTick || now<AffectTick || now<SkillsTick || now<NetworkTick) return Refuse("clock");
         var local=nearby.Where(a=>people.TryGetValue(a,out var p) && p.Policy.Active &&
                 p.Policy.NeedId==need && sim.FreeAt(a,site) && ledger.Accepts(a,currency))
             .Select(a=>people[a].Policy).ToArray();

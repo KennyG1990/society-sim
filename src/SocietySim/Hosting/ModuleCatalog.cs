@@ -80,6 +80,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? SkillMasteryVersion { get; init; }
     public int? ApprenticeshipVersion { get; init; }
     public int? CrewProjectVersion { get; init; }
+    public int? SettlementNetworkVersion { get; init; }
     public string[]? Domains { get; init; }
 }
 public sealed record SetupProblem(string Module, string Code, string Detail);
@@ -110,6 +111,11 @@ public static class ModuleCatalog
              "manageApprenticeship", "apprenticeshipStatus", "createCrewProject", "assignCrewMember",
              "commitCrewPool", "completeCrewStage", "manageCrewProject", "crewProjectStatus"],
             ["identity"]) { SkillMasteryVersion = 1, ApprenticeshipVersion = 1, CrewProjectVersion = 1 },
+        new("network", [], ["settlementNetwork"],
+            ["defineSettlement", "defineRoute", "setSettlementRelation", "dispatchCaravan",
+             "reportCaravanEvent", "arriveCaravan", "sendDelayedMessage", "deliverDelayedMessages",
+             "networkStatus", "settlementSignals"],
+            ["identity"]) { SettlementNetworkVersion = 1 },
         new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
             ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget",
              "chooseAction", "resolveAction", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",

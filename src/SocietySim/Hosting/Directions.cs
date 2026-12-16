@@ -58,6 +58,7 @@ internal sealed partial class Behavior
         var rows=m.Directions??[];
         var prior=rows.SingleOrDefault(r=>r.Report.GoalId==d.GoalId);
         if (prior?.Report==d) return false;
+        Require(NetworkTransit?.Invoke(d.ActorId) != true, "In-transit participant cannot receive local directions.");
         Require(m.RetiredAt==null && d.Tick==tick && d.Revision-1==(prior?.Report.Revision??0) &&
             (prior==null ? d.Active : d.Source==prior.Report.Source),"Wrong source, time or direction revision.");
         if (d.FacilityRevision is long revision)

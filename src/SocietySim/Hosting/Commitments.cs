@@ -22,9 +22,12 @@ internal sealed partial class Behavior
 {
     internal void CheckLabor(string who)
     {
+        Require(NetworkTransit?.Invoke(who) != true, "Participant is in transit.");
         if (!minds.TryGetValue(who,out var m) || m.Goals==null && !carrying.ContainsKey(who)) return;
         Require(m.Step==null && m.BusyAt!=tick && m.RetiredAt==null,"Conflicting timeline work.");
     }
+
+    internal bool HasOpenWorkOrder(string who) => carrying.ContainsKey(who);
 
     internal void BookLabor(string who)
     {
@@ -70,6 +73,7 @@ internal sealed partial class Behavior
         if (authorized) goals=goals.Where(g=>g.Rule.ProposalId==null || g.Rule.End>tick).ToArray();
         var old=goals.FirstOrDefault(g=>g.Rule.GoalId==c.GoalId);
         if (old?.Rule==c) return false;
+        Require(NetworkTransit?.Invoke(c.ActorId) != true, "In-transit participant cannot accept local commitments.");
         Require(old?.Rule.ProposalId==null && (!c.Active || !goals.Any(g=>g.Rule.ProposalId!=null &&
             g.Rule.End>tick && Overlap(g.Rule.Start,g.Rule.End,c))),"Conflicting authorized commitment.");
         Require(m.RetiredAt==null && c.Revision-1==(old?.Rule.Revision??0) &&

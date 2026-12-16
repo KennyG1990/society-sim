@@ -165,6 +165,9 @@ internal sealed class ChronicleBook
         return true;
     }
 
+    internal bool HasEntry(string entryId) => byId.ContainsKey(entryId);
+    internal bool TryGetEntry(string entryId, out ChronicleEntry entry) => byId.TryGetValue(entryId, out entry!);
+
     public HashSet<string> ReferencedEvidenceIds()
     {
         var ids = new HashSet<string>(StringComparer.Ordinal);

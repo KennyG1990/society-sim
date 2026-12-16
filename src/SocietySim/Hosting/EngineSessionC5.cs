@@ -7,7 +7,7 @@ public sealed partial class EngineSession
         if (social?.IsDeception(evId) == true || social?.IsHearsay(evId) == true) return false;
         if (social == null && image.Social != null)
         {
-            if (image.Social.Events.Any(e => e.EventId == evId && e.Kind is "tell" or "reading" or "lie") ||
+            if (image.Social.Events.Any(e => e.EventId == evId && e.Kind is "tell" or "reading" or "lie" or "courier") ||
                 image.Social.Events.Any(e => e.Kind == "withdraw" && e.Reference == evId))
                 return false;
         }
@@ -91,6 +91,7 @@ public sealed partial class EngineSession
         image.Behavior?.Actors.Any(a => a.ActorId == actor && a.Last?.State == "pending") == true ||
         image.Behavior?.Autonomy?.Minds.Any(m => m.Profile.ActorId == actor) == true ||
         households?.HasActiveCaregiverDuty(actor, asOfTick) == true ||
+        NetworkInTransit(actor) ||
         institution?.HasActiveFacilityStaffRole(actor) == true;
 
     private bool HasBlockingCommitments(string actor, long? asOfTick = null) =>
@@ -98,6 +99,7 @@ public sealed partial class EngineSession
         households?.HasActiveMembershipOrShift(actor, asOfTick) == true ||
         parkedHouseholdActors?.Contains(actor) == true ||
         ActiveCrewCoordinator(actor) ||
+        NetworkInTransit(actor) ||
         institution?.HasFacilityRole(actor) == true;
 
     public bool RecordLifecycle(LifecycleEvent input)
@@ -106,12 +108,19 @@ public sealed partial class EngineSession
         var book = Enabled(lifecycle, "identity");
         if (!book.HasEvent(input.EventId))
         {
+            if (input.Reason != null && (input.Reason.StartsWith("caravan:", StringComparison.Ordinal) ||
+                input.Reason.StartsWith("caravanAbort:", StringComparison.Ordinal)))
+                throw new ArgumentException("Lifecycle reason prefixes 'caravan:' and 'caravanAbort:' are reserved for settlement networks.");
             if (input.Tick < CoalitionsTick)
                 throw new ArgumentException("Lifecycle event predates existing coalition history.");
             if (input.Tick < AffectTick)
                 throw new ArgumentException("Lifecycle event predates existing affect history.");
             if (input.Tick < SkillsTick)
                 throw new ArgumentException("Lifecycle event predates existing skills history.");
+            if (input.Tick < NetworkTick)
+                throw new ArgumentException("Lifecycle event predates existing settlement network history.");
+            if (input.Kind is "arrive" or "migrate" or "death" or "stage" or "assignGuardian" or "handoffCare" && NetworkInTransit(input.ActorId))
+                throw new ArgumentException("In-transit actor cannot undergo local lifecycle arrival, migration, death, stage, or care transitions.");
             if (input.Kind == "death" && affect != null)
             {
                 CheckParkedClock(input.Tick);
@@ -123,6 +132,8 @@ public sealed partial class EngineSession
                 throw new ArgumentException("Actor has permanently retired, exited, or died.");
             if (input.GuardianId != null && Departed(input.GuardianId))
                 throw new ArgumentException("Guardian has departed, exited, or died.");
+            if (input.GuardianId != null && NetworkInTransit(input.GuardianId))
+                throw new ArgumentException("In-transit participant cannot be assigned as local guardian.");
             if (input.Kind is "death" or "migrate")
                 CheckPositionProvider(input.ActorId, null);
             if (behavior != null)
@@ -175,12 +186,21 @@ public sealed partial class EngineSession
         var book = Enabled(households, "identity");
         if (!book.HasEvent(input.EventId))
         {
+            if (input.Tick < NetworkTick)
+                throw new ArgumentException("Household event predates existing settlement network history.");
+            if ((input.ActorId != null && NetworkInTransit(input.ActorId)) ||
+                (input.DependentId != null && NetworkInTransit(input.DependentId)) ||
+                (input.CaregiverId != null && NetworkInTransit(input.CaregiverId)))
+                throw new ArgumentException("In-transit participant cannot undergo local household or care changes.");
             if (input.ActorId != null && Departed(input.ActorId) ||
                 input.DependentId != null && Departed(input.DependentId) ||
                 input.CaregiverId != null && Departed(input.CaregiverId))
                 throw new ArgumentException("Household participant has departed, migrated, or died.");
             if (input.Kind == "form" && input.Account != null && institution?.HasGroupAccount(input.Account) == true)
                 throw new ArgumentException("Cannot bind a civic treasury account to a household.");
+            if (input.Kind == "form" && input.Account != null &&
+                (settlementNetwork?.UsesAccount(input.Account) == true || parkedNetworkAccounts?.Contains(input.Account) == true))
+                throw new ArgumentException("Cannot bind an active settlement network account to a household.");
         }
         return book.Record(input, identities!, lifecycle, economy);
     }
@@ -192,10 +212,12 @@ public sealed partial class EngineSession
     {
         ArgumentNullException.ThrowIfNull(outcome);
         var book = Enabled(contests, "social");
-        return book.Record(outcome, identities!, a => Departed(a), verified =>
+        return book.Record(outcome, identities!, a => Departed(a) || NetworkInTransit(a), verified =>
         {
             if (social != null && verified.Tick < social.Tick)
                 throw new ArgumentException("Contest tick precedes social clock.");
+            if (verified.Tick < NetworkTick)
+                throw new ArgumentException("Contest tick precedes settlement network clock.");
             string obsId = "contest/" + verified.ContestId;
             string? summary = null;
             if (verified.Witnesses is { Length: > 0 } && memory != null)
@@ -219,7 +241,8 @@ public sealed partial class EngineSession
                 var s = stakes[i] ?? throw new ArgumentException("Null contest stake.");
                 ModuleCatalog.CheckId(s.From, "from");
                 ModuleCatalog.CheckId(s.To, "to");
-                if (s.From == s.To || Departed(s.From) || Departed(s.To))
+                if (s.From == s.To || Departed(s.From) || Departed(s.To) ||
+                    NetworkInTransit(s.From) || NetworkInTransit(s.To))
                     throw new ArgumentException("Contest stakes require distinct active participants or sponsors.");
                 bool hasCash = s.Amount > 0;
                 bool hasLot = s.LotId != null;
@@ -285,6 +308,10 @@ public sealed partial class EngineSession
     {
         ArgumentNullException.ThrowIfNull(request);
         if (Departed(request.ActorId)) throw new ArgumentException("Actor has departed, migrated, or died.");
+        if (NetworkInTransit(request.ActorId) || (request.ListenerId != null && NetworkInTransit(request.ListenerId)))
+            throw new ArgumentException("In-transit participant cannot prepare local decisions.");
+        if (request.Tick < NetworkTick)
+            throw new ArgumentException("Decision tick precedes settlement network clock.");
         _ = Enabled(deliberation, "deliberation");
         var decisions = Decisions;
         if (memory != null)
