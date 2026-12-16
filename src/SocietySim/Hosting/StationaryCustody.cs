@@ -58,7 +58,7 @@ internal sealed partial class Behavior
         var b=batches[d.OrderId];
         if (b.Deposit==d) return false;
         var m=minds[b.Holder];
-        Require(b.Deposit==null && d.ActorId==b.Holder && d.Assignment==b.Assignment &&
+        Require(b.Unclaimed!=true && b.Deposit==null && d.ActorId==b.Holder && d.Assignment==b.Assignment &&
             carrying.GetValueOrDefault(b.Holder)==d.OrderId && m.Place==d.SiteId && m.Step==null &&
             m.BusyAt!=tick && d.Tick==tick && d.Revision>0 && d.Revision-1==(b.DepositRevision??0) &&
             reports.TryGetValue((b.Holder,m.Place),out var f) && f.Access && f.Source==d.Source &&
@@ -86,6 +86,7 @@ internal sealed partial class Behavior
         ArgumentNullException.ThrowIfNull(p);
         var b=batches[p.OrderId];
         if (b.Pickup==p) return false;
+        Require(b.Unclaimed!=true,"Invalid pickup observation.");
         CheckPickup(b,p);
         var f=reports[(b.Holder,p.SiteId)];
         Require(p.Tick==tick && p.Revision-1==(b.Pickup?.Revision??0) && p.Survey==f.Revision &&

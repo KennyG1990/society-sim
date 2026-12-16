@@ -102,12 +102,13 @@ internal sealed partial class Behavior
         Require(m.Step==null && !m.Waiting && queue.Contains(Key(m)) &&
             actors[input.ActorId].Last?.State!="pending" && m.Progress?.State is not ("paused" or "ready"),
             "Reconcile the pending operation with confirmed evidence before retiring.");
-        Require(!carrying.ContainsKey(input.ActorId),"Resolve the actor's order or custody before retiring.");
+        Require(CanAutoRequeueShortageOnRetire(input.ActorId),"Resolve partial order custody before retiring.");
         return true;
     }
 
     internal void CommitRetirement(ActorLoss loss)
     {
+        RequeueShortageOnRetire(loss.ActorId);
         var m=minds[loss.ActorId];
         lossEvents.Add(loss.EventId);
         Retire(loss.ActorId);

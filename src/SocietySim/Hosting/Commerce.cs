@@ -74,6 +74,14 @@ internal sealed partial class Commerce(string world)
     internal string Location(Trade t) => t.Kind=="deliver" ? deliveries[t.Reference!].Destination : t.Site??"";
     internal bool Repeated(Trade t) => log.TryGetValue(t.EventId,out var prior) && SameTrade(prior.Input,t);
     internal bool HasEvent(string id) => log.ContainsKey(id);
+    internal bool HasOpenShortage(string referenceId)
+    {
+        if (plans.TryGetValue(referenceId, out var plan))
+            return plan.State is not ("fulfilled" or "stopped" or "expired");
+        if (log.TryGetValue(referenceId, out var entry) && entry.Input is { Kind: "shortage", Good: not null, Site: not null } t)
+            return shortages.TryGetValue((t.Good!, t.Site!), out var demand) && demand.Contains(t.ActorId);
+        return false;
+    }
     internal bool TryGetTrade(string eventId, out Trade trade)
     {
         if (log.TryGetValue(eventId, out var ex))

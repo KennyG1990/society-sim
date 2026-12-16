@@ -49,7 +49,7 @@ internal sealed partial class Behavior
         if (World.Execution=="mixed") CheckSession(session,r.SessionId);
         else Require(r.SessionId==null,"Unexpected execution session.");
         var b=batches[r.OrderId];
-        Require(HostExecutes(m) && r.Revision==m.Owner?.Revision && b.Holder==r.ActorId &&
+        Require(b.Unclaimed!=true && HostExecutes(m) && r.Revision==m.Owner?.Revision && b.Holder==r.ActorId &&
             carrying.GetValueOrDefault(r.ActorId)==r.OrderId && r.Assignment==b.Assignment &&
             ids.Resolve(new(ActorId:r.ActorId))?.Revision==r.Identity,"Stale assignment or execution owner.");
         var durable=r with { SessionId=null };

@@ -198,6 +198,11 @@ internal sealed partial class Behavior
         }
         Route? carryingRoute=null;
         long depart=MaxTick;
+        if (shortages.Count>0)
+        {
+            RefreshShortagePool(directory);
+            if (!carrying.ContainsKey(id)) TryClaimAutonomousShortage(mind,identity,plan?.Value??0);
+        }
         bool assigned=carrying.TryGetValue(id,out var key);
         if (assigned)
         {
@@ -225,8 +230,17 @@ internal sealed partial class Behavior
                 // A higher-valued lead may have a later opening but an earlier last departure.
                 // Do not start a non-interruptible step across that departure.
                 if (depart<MaxTick && (choice.Path.Distance>0 || depart<tick+(choice.Op?.Duration??1)))
-                    return mind with { Due=depart,Priority=Urgency(mind.Profile,depart),
+                {
+                    long wakeAt=depart;
+                    if (b.ShortageTicketId is string depTid && shortages.TryGetValue(depTid,out var depTicket) &&
+                        IsUntouchedShortageBatch(b,depTicket.Order,mind))
+                    {
+                        if (depTicket.Order.Deadline>tick) wakeAt=Math.Min(wakeAt,depTicket.Order.Deadline);
+                        if (depTicket.ClaimExpiresAt is long exp && exp>tick) wakeAt=Math.Min(wakeAt,exp);
+                    }
+                    return mind with { Due=wakeAt,Priority=Urgency(mind.Profile,wakeAt),
                         Choice=new(tick,"awaitDeparture",key,depart) };
+                }
                 mind=mind with { Choice=new(tick,"order",key,b.Order.Deadline,value) };
                 if (choice.Path.Distance==0) return BeginWork(mind,b,choice,identity);
                 carryingRoute=choice.Path;
@@ -314,6 +328,9 @@ internal sealed partial class Behavior
                     threshold=Math.Max(threshold,watch.Below);
                 delay = Math.Min(delay, (Level(l, tick) - threshold) / rule.Decay + 1);
             }
+        if (carrying.TryGetValue(id,out var heldOrderId) && batches.TryGetValue(heldOrderId,out var heldBatch) &&
+            heldBatch.ShortageTicketId!=null && heldBatch.Order.Deadline>tick)
+            delay=Math.Min(delay,heldBatch.Order.Deadline-tick);
         return mind with { Due = tick + delay, Priority = Urgency(mind.Profile, tick + delay) };
     }
 }

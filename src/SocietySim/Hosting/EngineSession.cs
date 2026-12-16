@@ -125,7 +125,8 @@ public sealed partial class EngineSession : IDisposable
                     var roster = ScheduledActors(image.Workday.Setup).ToHashSet(StringComparer.Ordinal);
                     if (image.Behavior?.Autonomy != null &&
                         (image.Behavior.Autonomy.Minds.Any(m => m.Goals != null && roster.Contains(m.Profile.ActorId)) ||
-                         image.Behavior.Autonomy.Work?.Batches.Any(b => b.Returned == null && b.Last?.Kind != "delivered" && roster.Contains(b.Holder)) == true))
+                         image.Behavior.Autonomy.Work?.Batches.Any(b => b.Returned == null && b.Last?.Kind != "delivered" &&
+                             b.Unclaimed != true && roster.Contains(b.Holder)) == true))
                         throw new InvalidDataException("Duplicate workday and commitment schedule.");
                     if (image.Commerce != null && image.Commerce.Events.Any(e =>
                         Commerce.Worker(e.Input) is { } w && roster.Contains(w) ||
@@ -420,6 +421,11 @@ public sealed partial class EngineSession : IDisposable
             behavior.ProductionShift=ProductionShift;
             behavior.SkillsShift=SkillsBusyAt;
             behavior.NetworkTransit=NetworkInTransit;
+            behavior.WorkdayOwned=actor=>ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(actor);
+            behavior.ActorDeparted=Departed;
+            behavior.ActorCanWork=CanWorkLifecycle;
+            behavior.ShortageDelta=(atTick,kind,actorId,siteId,ticketId)=>
+                EmitDelta(atTick,"behavior",kind,actorId:actorId,siteId:siteId,referenceId:ticketId);
         }
         if (behavior!=null) behavior.ParkedRelationships=social==null && image.Social?.Events.Length>0;
         if (behavior != null) behavior.Planner = deliberation;
@@ -1580,7 +1586,7 @@ public sealed partial class EngineSession : IDisposable
             throw new ArgumentException("Behavior or autonomy already occupies this tick.");
         if (behavior?.HasOpenWorkOrder(actor) == true ||
             (behavior == null && image.Behavior?.Autonomy?.Work?.Batches.Any(b =>
-                b.Holder == actor && b.Returned == null && b.Last?.Kind != "delivered") == true))
+                b.Holder == actor && b.Returned == null && b.Last?.Kind != "delivered" && b.Unclaimed != true) == true))
             throw new ArgumentException("Actor holds an open local work order.");
         behavior?.CheckAttendance(actor);
         behavior?.CheckLabor(actor);
@@ -2335,12 +2341,15 @@ public sealed partial class EngineSession : IDisposable
     private bool HasAutonomousOrMarketHistory(string actor) =>
         social?.Attending(actor, 0) == true ||
         behavior?.OnTimeline(actor) == true ||
+        behavior?.HasShortageHistory(actor) == true ||
         commerce?.HasScheduleHistory(actor) == true ||
         ProductionShift(actor, 0) ||
         skills?.HasActorHistory(actor) == true ||
         parkedSkillsActors?.Contains(actor) == true ||
         NetworkHasActorHistory(actor) ||
         image.Behavior?.Autonomy?.Minds.Any(m => m.Profile.ActorId == actor) == true ||
+        image.Behavior?.Autonomy?.Work?.ShortagePool?.Any(st => st.Claimant == actor ||
+            st.LastClaim?.ActorId == actor || st.LastRelease?.ActorId == actor) == true ||
         image.Social?.Events.Any(e => e.Kind == "instruction" && (e.ActorId == actor || e.Other == actor)) == true ||
         image.Commerce?.Events.Any(e =>
             Commerce.Worker(e.Input) == actor ||

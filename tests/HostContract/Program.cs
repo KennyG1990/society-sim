@@ -142,6 +142,7 @@ try
     HostErgonomics.Check(directory.FullName);
     TargetReconciliationContract.Check(directory.FullName);
     NeedDeltasContract.Check(directory.FullName);
+    BomShortageDispatchContract.Check(directory.FullName);
 }
 finally
 {

@@ -97,6 +97,7 @@ internal sealed partial class Behavior(string world)
         Require(input.Units >= 0 && input.Units <= rule.Capacity, "Invalid target reconciliation units.");
         Require(input.Units >= prior.Reserved, "Cannot reconcile target below active reserved units.");
         targets[input.TargetId] = prior with { Units = input.Units, LastReconciliation = input };
+        if (shortages.Count > 0) EvaluateThresholdShortages();
         return true;
     }
 
@@ -294,6 +295,7 @@ internal sealed partial class Behavior(string world)
             targets[best.TargetId] = target with { Reserved = target.Reserved + best.Units };
             activeRules[best.ActionId] = activeRules.GetValueOrDefault(best.ActionId) + 1;
             pending++;
+            if (shortages.Count > 0) EvaluateThresholdShortages();
         }
         tick = at;
         Decision result = new(actor.ActorId, turn, tick, best == null ? "idle" : "pending", best);
@@ -353,6 +355,7 @@ internal sealed partial class Behavior(string world)
                 intent.TargetId, intent.ActionId, "behavior");
         targets[intent.TargetId] = target with { Reserved = target.Reserved - intent.Units,
             Units = target.Units - (outcome.Success ? intent.Units : 0) };
+        if (outcome.Success && shortages.Count > 0) EvaluateThresholdShortages();
         activeRules[intent.ActionId]--;
         pending--;
         // One bounded, private retry delay. An unrelated actor never inherits it.

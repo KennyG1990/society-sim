@@ -1,9 +1,15 @@
 namespace SocietySim.Hosting;
 
 // A procedure transforms one identifiable batch. Its vocabulary belongs to the adapter.
+public sealed record OperationInput(string ResourceId,int Units);
+public sealed record WorkInputReservation(string ResourceId,string TargetId,int Units);
 public sealed record Operation(string Id,string Input,string Output,int Duration,string? Tool=null,
     string? Resource=null,int Units=0,string? Capability=null,string? Knowledge=null,long Start=0,long? End=null,
-    NeedEffect[]? Effects=null);
+    NeedEffect[]? Effects=null)
+{
+    public OperationInput[]? Inputs { get; init; }
+    public string[]? Tools { get; init; }
+}
 public sealed record Procedure(string Id,int Version,Operation[] Operations);
 public sealed record WorkOrder(string OrderId,string ActorId,string SubjectId,int Quantity,string Condition,
     string ProcedureId,int Version,string Final,string Destination,string Authority,long Deadline,int Importance=50,
@@ -16,7 +22,60 @@ public sealed record WorkTransfer(string OrderId,string ActorId,string Recipient
 public sealed record OrderQuery(string OrderId);
 public sealed record WorkIntent(string OrderId,string SubjectId,int Quantity,string Input,string Output,
     int Units,string Source,long Survey,long Assignment,long Identity,long Started,string ProcedureId,int Version,
-    string? Operation=null,string? Tool=null,string? Target=null,string? EffectProof=null,PickupReport? Pickup=null);
+    string? Operation=null,string? Tool=null,string? Target=null,string? EffectProof=null,PickupReport? Pickup=null)
+{
+    public string[]? Tools { get; init; }
+    public WorkInputReservation[]? InputReservations { get; init; }
+
+    public bool Equals(WorkIntent? other) =>
+        other is not null &&
+        OrderId == other.OrderId &&
+        SubjectId == other.SubjectId &&
+        Quantity == other.Quantity &&
+        Input == other.Input &&
+        Output == other.Output &&
+        Units == other.Units &&
+        Source == other.Source &&
+        Survey == other.Survey &&
+        Assignment == other.Assignment &&
+        Identity == other.Identity &&
+        Started == other.Started &&
+        ProcedureId == other.ProcedureId &&
+        Version == other.Version &&
+        Operation == other.Operation &&
+        Tool == other.Tool &&
+        Target == other.Target &&
+        EffectProof == other.EffectProof &&
+        Pickup == other.Pickup &&
+        (Tools == null ? other.Tools == null : other.Tools != null && Tools.SequenceEqual(other.Tools, StringComparer.Ordinal)) &&
+        (InputReservations == null ? other.InputReservations == null : other.InputReservations != null && InputReservations.SequenceEqual(other.InputReservations));
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(OrderId, StringComparer.Ordinal);
+        hash.Add(SubjectId, StringComparer.Ordinal);
+        hash.Add(Quantity);
+        hash.Add(Input, StringComparer.Ordinal);
+        hash.Add(Output, StringComparer.Ordinal);
+        hash.Add(Units);
+        hash.Add(Source, StringComparer.Ordinal);
+        hash.Add(Survey);
+        hash.Add(Assignment);
+        hash.Add(Identity);
+        hash.Add(Started);
+        hash.Add(ProcedureId, StringComparer.Ordinal);
+        hash.Add(Version);
+        hash.Add(Operation, StringComparer.Ordinal);
+        hash.Add(Tool, StringComparer.Ordinal);
+        hash.Add(Target, StringComparer.Ordinal);
+        hash.Add(EffectProof, StringComparer.Ordinal);
+        hash.Add(Pickup);
+        if (Tools != null) foreach (var t in Tools) hash.Add(t, StringComparer.Ordinal);
+        if (InputReservations != null) foreach (var r in InputReservations) hash.Add(r);
+        return hash.ToHashCode();
+    }
+}
 public sealed record WorkProof(string OrderId,string SubjectId,int Quantity,string Condition,string SiteId,
     string Source,string? Failure=null,string? Witness=null);
 public sealed record WorkFact(string Witness,string ActorId,string OrderId,string SubjectId,int Quantity,
@@ -30,11 +89,17 @@ public sealed record OrderView(WorkOrder Order,string? Holder,string SiteId,stri
 internal sealed record BatchState(WorkOrder Order,string Holder,string Condition,int Completed=0,long Assignment=0,
     WorkTransfer? Transfer=null,LifeEvent? Last=null,WorkProof? Proof=null,WorkFact? Fact=null,WorkReturn? Returned=null,
     DepositReceipt? Deposit=null,PickupReport? Pickup=null,long? DepositRevision=null,
-    CancellationRecord? Cancellation=null);
+    CancellationRecord? Cancellation=null)
+{
+    public string? ShortageTicketId { get; init; }
+    public bool? Unclaimed { get; init; }
+    public string? PickupSiteId { get; init; }
+}
 internal sealed record WorkCompletionRecord(string OrderId, string Token, string ActorId, int Quantity, long Tick, string? OperationId = null);
 internal sealed record WorkImage(Procedure[] Procedures,FacilityReport[] Reports,BatchState[] Batches,string Digest)
 {
     public WorkCompletionRecord[]? Completions { get; init; }
+    public ShortageTicketState[]? ShortagePool { get; init; }
 }
 
 public sealed partial class EngineSession
@@ -129,6 +194,25 @@ internal sealed partial class Behavior
                 Require(effects.Length is >0 and <=32 && effects.All(e=>e!=null && e.Delta!=0 &&
                     needs.TryGetValue(e.NeedId,out var rule) && Math.Abs((long)e.Delta)<=rule.Capacity) &&
                     effects.DistinctBy(e=>e.NeedId).Count()==effects.Length,"Invalid operation effects.");
+            if (op.Tools is { } reqTools)
+            {
+                Require(op.Tool==null && reqTools.Length is >0 and <=16,"Invalid operation tools.");
+                foreach (var tool in reqTools) ModuleCatalog.CheckId(tool,"requirement");
+                Require(reqTools.Distinct(StringComparer.Ordinal).Count()==reqTools.Length,"Duplicate operation tool.");
+            }
+            if (op.Inputs is { } bomInputs)
+            {
+                Require(op.Resource==null && op.Units==0 && bomInputs.Length is >0 and <=16,
+                    "Invalid operation bill of materials.");
+                var seenRes=new HashSet<string>(StringComparer.Ordinal);
+                foreach (var entry in bomInputs)
+                {
+                    ArgumentNullException.ThrowIfNull(entry);
+                    ModuleCatalog.CheckId(entry.ResourceId,"resource");
+                    Require(resources.ContainsKey(entry.ResourceId) && entry.Units is >0 and <=10000 &&
+                        seenRes.Add(entry.ResourceId),"Invalid operation bill of materials.");
+                }
+            }
             Require(seen.Add(op.Id) && op.Input!=op.Output && op.Duration is >0 and <=10000 &&
                 op.Start>=0 && op.Start<=MaxTick-op.Duration && (op.End??MaxTick)<=MaxTick &&
                 op.Start+op.Duration<=(op.End??MaxTick) &&
@@ -142,7 +226,11 @@ internal sealed partial class Behavior
             return false;
         }
         Require(procedures.Count<256,"Procedure limit.");
-        procedures.Add(key,input with { Operations=input.Operations.Select(op=>op with { Effects=op.Effects?.ToArray() }).ToArray() });
+        procedures.Add(key,input with { Operations=input.Operations.Select(op=>op with {
+            Effects=op.Effects?.ToArray(),
+            Inputs=op.Inputs?.ToArray(),
+            Tools=op.Tools?.ToArray()
+        }).ToArray() });
         return true;
     }
 
@@ -211,14 +299,16 @@ internal sealed partial class Behavior
     {
         ArgumentNullException.ThrowIfNull(o);
         CheckOrder(o);
+        Require(!shortageOrderIds.Contains(o.OrderId),"Conflicting shortage order.");
         if (batches.TryGetValue(o.OrderId,out var prior))
         {
             Require(o==prior.Order,"Conflicting order.");
             return false;
         }
         FreeHolder(o.ActorId);
-        Require(batches.Count<4096 && o.Deadline>tick && !retiredSites.Contains(o.Destination) &&
-            subjects.Add(o.SubjectId),"Duplicate subject, expired order, retired destination or order limit.");
+        Require(ReservedBatchSlots<4096 && o.Deadline>tick && !retiredSites.Contains(o.Destination) &&
+            subjects.Add(o.SubjectId),
+            "Duplicate subject, expired order, retired destination or order limit.");
         batches.Add(o.OrderId,new(o,o.ActorId,o.Condition));
         carrying.Add(o.ActorId,o.OrderId);
         WakeHolder(o.ActorId);
@@ -232,13 +322,19 @@ internal sealed partial class Behavior
         if (state.Transfer==t) return false;
         var from=minds[t.ActorId];
         var to=FreeHolder(t.Recipient);
-        Require(state.Holder==t.ActorId && carrying.GetValueOrDefault(t.ActorId)==t.OrderId &&
+        Require(state.Unclaimed!=true && state.Holder==t.ActorId && carrying.GetValueOrDefault(t.ActorId)==t.OrderId &&
             (state.Deposit!=null ? from.Step?.Work==null : from.Step==null && from.BusyAt!=tick && from.Place==to.Place) &&
             state.Order.Authority==t.Authority &&
             t.Revision>0 && t.Revision-1==state.Assignment,"Stale, busy or unauthorized handover.");
         carrying.Remove(t.ActorId);
         carrying.Add(t.Recipient,t.OrderId);
         batches[t.OrderId]=state with { Holder=t.Recipient,Assignment=t.Revision,Transfer=t,Pickup=null };
+        if (state.ShortageTicketId is string tid)
+        {
+            var st=shortages[tid];
+            shortages[tid]=st with { Claimant=t.Recipient,BatchAssignment=t.Revision,ClaimRevision=st.ClaimRevision+1,
+                ClaimExpiresAt=null,LastClaim=null };
+        }
         WakeHolder(t.Recipient);
         return true;
     }
@@ -259,12 +355,18 @@ internal sealed partial class Behavior
         bool placeConfirmed=b.Deposit is {} d ?
             m.Step?.Work==null && receipt.SiteId==d.SiteId && receipt.ReclaimedBy==d.Source :
             m.Step==null && receipt.SiteId==m.Place && receipt.ReclaimedBy==null;
-        Require(placeConfirmed && carrying.GetValueOrDefault(b.Holder)==receipt.OrderId &&
+        Require(b.Unclaimed!=true && placeConfirmed && carrying.GetValueOrDefault(b.Holder)==receipt.OrderId &&
             receipt.ActorId==b.Holder && receipt.DepositRevision==b.DepositRevision && receipt.Assignment==b.Assignment &&
             receipt.Authority==b.Order.Authority && receipt.SubjectId==b.Order.SubjectId &&
             receipt.Quantity==b.Order.Quantity && receipt.Condition==b.Condition,"Unconfirmed return.");
         carrying.Remove(b.Holder);
         batches[receipt.OrderId]=b with { Returned=receipt,Deposit=null,Pickup=null };
+        if (b.ShortageTicketId is string tid)
+        {
+            var st=shortages[tid];
+            shortages[tid]=st with { Status="returned",Claimant=null,ClaimedAt=null,ClaimExpiresAt=null,
+                LastClaim=null,LastRelease=null,LastReleaseReason="returned",LastTimeoutActor=null,LastTimeoutTick=null };
+        }
         return true;
     }
 }

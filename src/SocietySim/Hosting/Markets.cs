@@ -184,6 +184,8 @@ internal sealed class MarketsBook
     internal IReadOnlySet<string> ExpectedTradeLotIds => expectedTradeLotIds;
     internal bool HasRecords => ordered.Count > 0;
     internal bool HasEvent(string eventId) => byEventId.ContainsKey(eventId);
+    internal bool HasShortageSignal(string eventId) =>
+        byEventId.TryGetValue(eventId, out var entry) && entry.Signal?.Kind == "shortage";
     internal int SiteStressScore(string siteId, long? asOfTick = null)
     {
         IEnumerable<(long BasePrice, long MinPrice, long MaxPrice, int StepBps, long CurrentPrice)> siteQuotes;

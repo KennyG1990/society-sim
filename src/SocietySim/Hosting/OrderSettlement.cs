@@ -22,7 +22,7 @@ internal sealed partial class Behavior
     {
         var w=step.Work!;
         var o=b.Order;
-        Require(HostExecutes(m) && step.ActionId==null && step.Setting==null && step.TargetId==null &&
+        Require(b.Unclaimed!=true && HostExecutes(m) && step.ActionId==null && step.Setting==null && step.TargetId==null &&
             step.Destination==m.Place && b.Holder==m.Profile.ActorId && step.Cargo==Cargo(b.Holder) &&
             step.Token==TripToken(m,step) && w.OrderId==o.OrderId && w.SubjectId==o.SubjectId &&
             w.Quantity==o.Quantity && w.Input==b.Condition && w.ProcedureId==o.ProcedureId && w.Version==o.Version &&
@@ -36,20 +36,44 @@ internal sealed partial class Behavior
             Require(pickup.State=="ready" && pickup.SiteId==m.Place && pickup.Survey==w.Survey &&
                 pickup.Tick<=w.Started && b.Pickup!=null && pickup.Revision<=b.Pickup.Revision &&
                 step.Purpose=="collect" && w.Operation==null && w.Input==w.Output && w.Tool==null &&
-                w.Target==null && w.Units==0 && w.EffectProof==null && step.DueTick==w.Started+1,"Invalid pickup.");
+                w.Tools==null && w.Target==null && w.InputReservations==null && w.Units==0 &&
+                w.EffectProof==null && step.DueTick==w.Started+1,"Invalid pickup.");
         }
         else if (w.Operation==null)
             Require(step.Purpose=="deliver" && m.Place==o.Destination && w.Input==o.Final && w.Output==o.Final &&
-                w.Tool==null && w.Target==null && w.Units==0 && w.EffectProof==null && step.DueTick==w.Started+1,"Invalid delivery.");
+                w.Tool==null && w.Tools==null && w.Target==null && w.InputReservations==null &&
+                w.Units==0 && w.EffectProof==null && step.DueTick==w.Started+1,"Invalid delivery.");
         else
         {
-            var op=procedures[(w.ProcedureId,w.Version)].Operations.FirstOrDefault(r=>r.Id==w.Operation);
-            Require(step.Purpose=="operate" && op!=null && op.Tool==w.Tool && w.Input==op.Input && w.Output==op.Output &&
+            if (procedures[(w.ProcedureId,w.Version)].Operations.FirstOrDefault(r=>r.Id==w.Operation) is not { } op)
+                throw new ArgumentException("Invalid operation.");
+            Require(step.Purpose=="operate" && op.Tool==w.Tool &&
+                (op.Tools==null ? w.Tools==null : w.Tools!=null && op.Tools.SequenceEqual(w.Tools,StringComparer.Ordinal)) &&
+                w.Input==op.Input && w.Output==op.Output &&
                 w.EffectProof==(op.Effects==null?null:Hash(op.Effects)) &&
-                step.DueTick==w.Started+op.Duration && w.Started>=op.Start && step.DueTick<=(op.End??MaxTick) &&
-                w.Units==op.Units*o.Quantity && (op.Resource==null ? w.Target==null :
+                step.DueTick==w.Started+op.Duration && w.Started>=op.Start && step.DueTick<=(op.End??MaxTick),"Invalid operation.");
+            if (op.Inputs is { } bomInputs)
+            {
+                if (w.Target!=null || w.Units!=0 || w.InputReservations is not { } res || res.Length!=bomInputs.Length)
+                    throw new ArgumentException("Invalid operation bill of materials.");
+                var seenTargets=new HashSet<string>(StringComparer.Ordinal);
+                for (int i=0;i<bomInputs.Length;i++)
+                {
+                    var req=bomInputs[i];
+                    var got=res[i];
+                    Require(got!=null && seenTargets.Add(got.TargetId) && got.ResourceId==req.ResourceId &&
+                        got.Units==req.Units*o.Quantity && sites[m.Place].Targets.Contains(got.TargetId) &&
+                        targets.TryGetValue(got.TargetId,out var stock) && stock.Last.ResourceId==got.ResourceId,
+                        "Invalid operation bill of materials.");
+                }
+            }
+            else
+            {
+                Require(w.InputReservations==null && w.Units==op.Units*o.Quantity &&
+                    (op.Resource==null ? w.Target==null :
                     w.Target!=null && sites[m.Place].Targets.Contains(w.Target) &&
                     targets[w.Target].Last.ResourceId==op.Resource),"Invalid operation.");
+            }
         }
     }
 
@@ -79,7 +103,8 @@ internal sealed partial class Behavior
                 current.Access && (!delivered || current.Accepting) &&
                 (!collected || b.Pickup==w.Pickup) &&
                 ids.Resolve(new(ActorId:who))!.Revision==w.Identity &&
-                (w.Target==null || detachedAt.GetValueOrDefault(w.Target)<=(step.MapRevision??0)),
+                (w.Target==null || detachedAt.GetValueOrDefault(w.Target)<=(step.MapRevision??0)) &&
+                (w.InputReservations==null || w.InputReservations.All(r=>detachedAt.GetValueOrDefault(r.TargetId)<=(step.MapRevision??0))),
                 "Changed permission, input, facility or outcome. Reconcile before proceeding.");
         }
         else
@@ -98,6 +123,19 @@ internal sealed partial class Behavior
                 observer.Place==m.Place && (witness==who || observer.Step==null),"Witness was not present.");
             fact=new(witness,who,w.OrderId,w.SubjectId,w.Quantity,m.Place,tick,proof.Condition,kind,w.Source);
         }
+        if (w.InputReservations is { } reservations)
+        {
+            foreach (var r in reservations)
+            {
+                Require(targets.TryGetValue(r.TargetId,out var stock) && stock.Reserved>=r.Units &&
+                    (!success || stock.Units>=r.Units),"Lost reserved input.");
+            }
+            foreach (var r in reservations)
+            {
+                var stock=targets[r.TargetId];
+                targets[r.TargetId]=stock with { Reserved=stock.Reserved-r.Units,Units=stock.Units-(success?r.Units:0) };
+            }
+        }
         if (w.Target is string target)
         {
             var stock=targets[target];
@@ -105,10 +143,19 @@ internal sealed partial class Behavior
             targets[target]=stock with { Reserved=stock.Reserved-w.Units,Units=stock.Units-(success?w.Units:0) };
         }
         if (levels!=person.Levels) actors[who]=person with { Levels=levels };
+        if (b.ShortageTicketId is string tid)
+        {
+            var st=shortages[tid];
+            if (delivered)
+                shortages[tid]=st with { Status="delivered",ClaimExpiresAt=null,LastTimeoutActor=null,LastTimeoutTick=null };
+            else if (success && w.Operation!=null && st.ClaimExpiresAt!=null)
+                shortages[tid]=st with { ClaimExpiresAt=null };
+        }
         if (delivered) carrying.Remove(who);
         batches[w.OrderId]=b with { Condition=proof.Condition,Completed=b.Completed+(success && w.Operation!=null?1:0),
             Deposit=collected?null:b.Deposit,Pickup=collected?null:b.Pickup,
             Last=new(who,tick,kind,m.Place,step),Proof=proof,Fact=fact??b.Fact,Cancellation=cancellation };
+        if (shortages.Count>0 && (w.Target!=null || w.InputReservations!=null)) EvaluateThresholdShortages();
         if (TrackWorkCompletions && success && cancellation == null && (w.Operation != null || delivered))
         {
             var rec = new WorkCompletionRecord(w.OrderId, step.Token, who, w.Quantity, tick, w.Operation);
@@ -120,12 +167,13 @@ internal sealed partial class Behavior
 
     private WorkImage? CaptureWork()
     {
-        if (procedures.Count==0 && reports.Count==0) return null;
+        if (procedures.Count==0 && reports.Count==0 && shortages.Count==0) return null;
         var image=new WorkImage(procedures.Values.OrderBy(x=>x.Id,StringComparer.Ordinal).ThenBy(x=>x.Version).ToArray(),
             reports.Values.OrderBy(x=>x.ActorId,StringComparer.Ordinal).ThenBy(x=>x.SiteId,StringComparer.Ordinal).ToArray(),
             batches.Values.OrderBy(x=>x.Order.OrderId,StringComparer.Ordinal).ToArray(),"")
         {
-            Completions = workCompletionOrder.Count == 0 ? null : workCompletionOrder.ToArray()
+            Completions = workCompletionOrder.Count == 0 ? null : workCompletionOrder.ToArray(),
+            ShortagePool = shortages.Count == 0 ? null : shortages.Values.OrderBy(x => x.Order.TicketId, StringComparer.Ordinal).ToArray()
         };
         return image with { Digest=WorkDigest(image) };
     }
@@ -150,6 +198,7 @@ internal sealed partial class Behavior
                 CheckReport(f);
                 Require(reports.TryAdd((f.ActorId,f.SiteId),f),"Duplicate report.");
             }
+            RestoreShortages(image.ShortagePool);
             foreach (var b in image.Batches)
             {
                 var o=b.Order;
@@ -157,9 +206,33 @@ internal sealed partial class Behavior
                 CheckDeposit(b);
                 CheckCancellation(b);
                 Require(subjects.Add(o.SubjectId) && batches.TryAdd(o.OrderId,b) && b.Completed>=0 &&
-                    minds.ContainsKey(b.Holder) && (b.Transfer==null ? b.Holder==o.ActorId && b.Assignment==0 :
-                    b.Transfer.OrderId==o.OrderId && b.Transfer.Recipient==b.Holder && b.Assignment>0 &&
-                    b.Transfer.Revision==b.Assignment && b.Transfer.Authority==o.Authority),"Invalid saved custody.");
+                    minds.ContainsKey(b.Holder),"Invalid saved custody.");
+                if (b.ShortageTicketId is string tid)
+                {
+                    if (!shortages.TryGetValue(tid,out var st))
+                        throw new ArgumentException("Unknown saved shortage ticket.");
+                    Require(MatchesShortageOrder(o,st.Order) &&
+                        (b.Transfer==null ? b.Assignment==st.BatchAssignment :
+                        b.Transfer.OrderId==o.OrderId && b.Transfer.Recipient==b.Holder && b.Assignment>0 &&
+                        b.Transfer.Revision==b.Assignment && b.Transfer.Revision==st.BatchAssignment &&
+                        b.Transfer.Authority==o.Authority),"Invalid saved shortage custody.");
+                    if (b.Unclaimed==true)
+                    {
+                        Require(b.Returned==null && b.Last?.Kind!="delivered" &&
+                            st.Status is "open" or "expired" or "cancelled" && st.Claimant==null &&
+                            (b.PickupSiteId==null || b.Deposit==null && sites.ContainsKey(b.PickupSiteId) &&
+                                !retiredSites.Contains(b.PickupSiteId)),
+                            "Invalid unclaimed shortage batch.");
+                    }
+                    else Require(b.Unclaimed==null && b.PickupSiteId==null,"Invalid batch claim flag.");
+                }
+                else
+                {
+                    Require(b.Unclaimed==null && b.PickupSiteId==null &&
+                        (b.Transfer==null ? b.Holder==o.ActorId && b.Assignment==0 :
+                        b.Transfer.OrderId==o.OrderId && b.Transfer.Recipient==b.Holder && b.Assignment>0 &&
+                        b.Transfer.Revision==b.Assignment && b.Transfer.Authority==o.Authority),"Invalid saved custody.");
+                }
                 Require(b.Last==null ? b.Condition==o.Condition && b.Proof==null && b.Completed==0 :
                     b.Last.Tick<=tick && b.Last.Step?.Work?.OrderId==o.OrderId && b.Proof?.SubjectId==o.SubjectId &&
                     b.Proof.Condition==b.Condition && b.Proof.Quantity==o.Quantity &&
@@ -167,15 +240,16 @@ internal sealed partial class Behavior
                         b.Condition==o.Final && b.Last.SiteId==o.Destination && b.Proof.Failure==null),
                     "Invalid saved order receipt.");
                 if (b.Returned is {} back)
-                    Require(b.Last?.Kind!="delivered" && back.ActorId==b.Holder && back.OrderId==o.OrderId &&
+                    Require(b.Unclaimed!=true && b.Last?.Kind!="delivered" && back.ActorId==b.Holder && back.OrderId==o.OrderId &&
                         back.Assignment==b.Assignment && back.Authority==o.Authority && back.Condition==b.Condition &&
                         back.DepositRevision==b.DepositRevision &&
                         (back.ReclaimedBy==null || back.DepositRevision!=null && back.ReclaimedBy==(o.Source??o.Authority)) &&
                         back.Quantity==o.Quantity && back.SubjectId==o.SubjectId && sites.ContainsKey(back.SiteId),"Bad return.");
-                else if (b.Last?.Kind!="delivered")
+                else if (b.Last?.Kind!="delivered" && b.Unclaimed!=true)
                     Require(HostExecutes(minds[b.Holder]) && minds[b.Holder].RetiredAt==null &&
                         carrying.TryAdd(b.Holder,o.OrderId),"Conflicting custody.");
             }
+            ValidateShortagesAfterBatches();
             if (image.Completions is { } comps)
             {
                 var deliveredCounts = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -224,7 +298,7 @@ internal sealed partial class Behavior
             if (step.ActionId==null) Require(step.Cargo==Cargo(m.Profile.ActorId),"Mismatched cargo.");
             if (step.Work is not {} pendingWork) continue;
             CheckWork(m,step,batches[pendingWork.OrderId]);
-            ReserveWork(pendingWork);
+            ReserveWork(pendingWork, restore: true);
         }
     }
 }

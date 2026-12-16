@@ -2,7 +2,8 @@ namespace SocietySim.Hosting;
 
 internal sealed partial class Behavior
 {
-    private sealed record Offer(Route Path,Operation? Op,FacilityReport Report,string? Target,int Units);
+    private sealed record Offer(Route Path,Operation? Op,FacilityReport Report,string? Target,int Units,
+        WorkInputReservation[]? InputReservations=null);
     private sealed record SearchNode(string Place,string Condition,long At,Offer? First,HashSet<string> Visited,
         Dictionary<string,int> Used,LevelState[] Levels);
 
@@ -92,6 +93,8 @@ internal sealed partial class Behavior
                     if (!f.Access) { Missing("access",depth); continue; }
                     if (deliver && !f.Accepting) { Missing("destinationFull",depth); continue; }
                     if (op?.Tool!=null && !f.Tools.Contains(op.Tool)) { Missing("equipment",depth); continue; }
+                    if (op?.Tools is { } reqTools && !reqTools.All(t=>f.Tools.Contains(t)))
+                    { Missing("equipment",depth); continue; }
                     if (state.Proof?.Failure is string reason && state.Last?.Step?.Work is {} failed &&
                         state.Last.ActorId==who && state.Last.SiteId==site &&
                         (state.Cancellation?.Survey??failed.Survey)==f.Revision &&
@@ -118,7 +121,36 @@ internal sealed partial class Behavior
                     }
                     int units=(op?.Units??0)*o.Quantity;
                     string? target=null;
-                    if (op?.Resource!=null)
+                    WorkInputReservation[]? inputReservations=null;
+                    Dictionary<string,int>? stepUsed=null;
+                    if (op?.Inputs is { } bomInputs)
+                    {
+                        stepUsed=new Dictionary<string,int>(node.Used,StringComparer.Ordinal);
+                        var resolved=new List<WorkInputReservation>(bomInputs.Length);
+                        bool missingStock=false;
+                        bool needsInspection=false;
+                        foreach (var inp in bomInputs)
+                        {
+                            int reqUnits=inp.Units*o.Quantity;
+                            var chosen=sight.Targets.FirstOrDefault(t=>t.ResourceId==inp.ResourceId &&
+                                t.Available-stepUsed.GetValueOrDefault(t.TargetId)>=reqUnits);
+                            if (chosen!=null)
+                            {
+                                stepUsed[chosen.TargetId]=stepUsed.GetValueOrDefault(chosen.TargetId)+reqUnits;
+                                resolved.Add(new(inp.ResourceId,chosen.TargetId,reqUnits));
+                            }
+                            else if (site==m.Place || f.Resources?.Contains(inp.ResourceId)!=true ||
+                                known.ContainsKey(site) && f.Tick<=sight.Tick)
+                            {
+                                missingStock=true;
+                                break;
+                            }
+                            else needsInspection=true;
+                        }
+                        if (missingStock) { Missing("stock",depth); continue; }
+                        if (!needsInspection) inputReservations=resolved.ToArray();
+                    }
+                    else if (op?.Resource!=null)
                     {
                         target=sight.Targets.FirstOrDefault(t=>t.ResourceId==op.Resource &&
                             t.Available-node.Used.GetValueOrDefault(t.TargetId)>=units)?.TargetId;
@@ -126,7 +158,7 @@ internal sealed partial class Behavior
                         if (target==null && (site==m.Place || f.Resources?.Contains(op.Resource)!=true ||
                             known.ContainsKey(site) && f.Tick<=sight.Tick)) { Missing("stock",depth); continue; }
                     }
-                    Offer first=node.First??new(route,op,f,target,units);
+                    Offer first=node.First??new(route,op,f,target,units,inputReservations);
                     if (op==null) { blocker="";return first; }
                     if (node.First==null && finish+remaining[op.Output]<estimate &&
                         (op.Output!=o.Final || !known.ContainsKey(site)) &&
@@ -134,7 +166,7 @@ internal sealed partial class Behavior
                     { prefix=first; estimate=finish+remaining[op.Output]; }
                     if (finish>=best) continue;
                     if (serial>=256) { blocker="searchLimit";return answer; }
-                    var used=new Dictionary<string,int>(node.Used);
+                    var used=stepUsed??new Dictionary<string,int>(node.Used);
                     if (target!=null) used[target]=used.GetValueOrDefault(target)+units;
                     var visited=new HashSet<string>(node.Visited,StringComparer.Ordinal) { op.Output };
                     queue.Enqueue(new(site,op.Output,finish,first,visited,used,levels),(finish,++serial));
@@ -156,7 +188,11 @@ internal sealed partial class Behavior
         var op=offer.Op;
         var work=new WorkIntent(o.OrderId,o.SubjectId,o.Quantity,state.Condition,op?.Output??state.Condition,
             offer.Units,f.Source,f.Revision,state.Assignment,actor.Revision,tick,o.ProcedureId,o.Version,
-            op?.Id,op?.Tool,offer.Target,op?.Effects==null?null:Hash(op.Effects),state.Pickup);
+            op?.Id,op?.Tool,offer.Target,op?.Effects==null?null:Hash(op.Effects),state.Pickup)
+        {
+            Tools=op?.Tools?.ToArray(),
+            InputReservations=offer.InputReservations
+        };
         var purpose=state.Deposit!=null?"collect":op==null?"deliver":"operate";
         var next=new PendingStep("",purpose,m.Place,tick+(op?.Duration??1))
             { Work=work,MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,Cargo=Cargo(state.Holder) };
@@ -165,18 +201,55 @@ internal sealed partial class Behavior
         return m with { Step=next,Due=next.DueTick,Priority=0 };
     }
 
-    private void ReserveWork(WorkIntent work)
+    private void ReserveWork(WorkIntent work,bool restore=false)
     {
+        if (work.InputReservations is { } reservations)
+        {
+            var seen=new HashSet<string>(StringComparer.Ordinal);
+            foreach (var r in reservations)
+            {
+                ArgumentNullException.ThrowIfNull(r);
+                Require(seen.Add(r.TargetId) && r.Units>0 && targets.TryGetValue(r.TargetId,out var store) &&
+                    store.Last.ResourceId==r.ResourceId && store.Units-store.Reserved>=r.Units,
+                    "Unavailable work input.");
+            }
+            foreach (var r in reservations)
+            {
+                var store=targets[r.TargetId];
+                targets[r.TargetId]=store with { Reserved=store.Reserved+r.Units };
+            }
+            if (!restore && shortages.Count>0) EvaluateThresholdShortages();
+        }
         if (work.Target is not string key) return;
-        var store=targets[key];
-        Require(work.Units>0 && store.Units-store.Reserved>=work.Units,"Unavailable work input.");
-        targets[key]=store with { Reserved=store.Reserved+work.Units };
+        var single=targets[key];
+        Require(work.Units>0 && single.Units-single.Reserved>=work.Units,"Unavailable work input.");
+        targets[key]=single with { Reserved=single.Reserved+work.Units };
+        if (!restore && shortages.Count>0) EvaluateThresholdShortages();
     }
 
     internal OrderView OrderStatus(OrderQuery q,ActorIdentities ids)
     {
         ArgumentNullException.ThrowIfNull(q);
-        var b=batches[q.OrderId];
+        if (!batches.TryGetValue(q.OrderId,out var b))
+        {
+            if (shortagesByOrderId.TryGetValue(q.OrderId,out var tid) && shortages.TryGetValue(tid,out var st))
+            {
+                var so=st.Order;
+                var emptyOrder=new WorkOrder(so.OrderId,"",so.SubjectId,so.Quantity,so.Condition,so.ProcedureId,
+                    so.Version,so.Final,so.Destination,so.Authority,so.Deadline,so.Importance,so.Source);
+                return new(emptyOrder,null,so.Destination,so.Condition,0,st.BatchAssignment,st.Status,null,null,
+                    null,null,null,null,null,null,null);
+            }
+            throw new KeyNotFoundException($"Unknown order '{q.OrderId}'.");
+        }
+        if (b.Unclaimed==true)
+        {
+            var st=shortages[b.ShortageTicketId!];
+            return new(b.Order with { ActorId="" },null,
+                b.Deposit?.SiteId??b.PickupSiteId??st.LastRelease?.SiteId??b.Last?.SiteId??b.Order.Destination,
+                b.Condition,b.Completed,b.Assignment,st.Status,null,null,null,b.Last,null,null,b.Deposit,b.Pickup,
+                b.DepositRevision);
+        }
         var m=minds[b.Holder];
         bool done=b.Returned!=null || b.Last?.Kind=="delivered";
         string? blocker=null;

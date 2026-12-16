@@ -188,17 +188,28 @@ internal sealed partial class Behavior
         Require(request.Until >= tick && request.Until <= MaxTick && request.Budget is > 0 and <= 512,
             "Invalid autonomy time or budget.");
         if (request.ContextId != null) ModuleCatalog.CheckId(request.ContextId, "contextId");
+        if (shortages.Count > 0) RefreshShortagePool(directory);
         var events = new List<LifeEvent>();
         bool awaiting = false;
-        while (events.Count < request.Budget && queue.Count > 0 && queue.Min.Due <= request.Until)
+        bool refreshedAtUntil = false;
+        while (events.Count < request.Budget)
         {
+            if (queue.Count == 0 || queue.Min.Due > request.Until)
+            {
+                if (awaiting || shortages.Count == 0 || refreshedAtUntil) break;
+                tick = request.Until;
+                refreshedAtUntil = true;
+                if (!RefreshShortagePool(directory) || queue.Count == 0 || queue.Min.Due > request.Until) break;
+                continue;
+            }
             var key = queue.Min;
             // Give the host a chance to settle before later events can consume a prerequisite.
             // A new batch deliberately defers any unanswered requests.
             if (awaiting && (key.Due != tick || key.Stage != 0)) break;
-            var mind = minds[key.Actor];
             queue.Remove(key);
             tick = key.Due;
+            if (shortages.Count > 0) RefreshShortagePool(directory);
+            var mind = minds[key.Actor];
             if (mind.Step == null)
             {
                 var next = Think(mind, request.ContextId, directory, memory);
@@ -216,7 +227,15 @@ internal sealed partial class Behavior
             else events.Add(Finish(mind, true, directory, memory, null));
         }
         bool caught = (!awaiting || tick == request.Until) && (queue.Count == 0 || queue.Min.Due > request.Until);
-        if (caught) tick = request.Until;
+        if (caught)
+        {
+            tick = request.Until;
+            if (shortages.Count > 0 && !refreshedAtUntil)
+            {
+                RefreshShortagePool(directory);
+                caught = (!awaiting || tick == request.Until) && (queue.Count == 0 || queue.Min.Due > request.Until);
+            }
+        }
         lastRequest = request;
         lastBatch = new(request.Batch, tick, caught, waiting, events.ToArray());
         return lastBatch with { Events = [.. lastBatch.Events] };
