@@ -36,6 +36,7 @@
     "py:check_cooperation_upgrade",
     "py:check_deception",
     "py:check_deliberation",
+    "py:check_delivery_endpoints",
     "py:check_dense_history",
     "py:check_directions",
     "py:check_discovery",

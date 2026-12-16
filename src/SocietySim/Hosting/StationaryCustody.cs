@@ -38,7 +38,7 @@ public sealed partial class EngineSession
 
 internal sealed partial class Behavior
 {
-    private void CheckDeposit(BatchState b)
+    private void CheckDeposit(BatchState b,bool restoring=false)
     {
         Require(b.DepositRevision is null or >0,"Invalid deposit generation.");
         if (b.Deposit is not {} d)
@@ -47,11 +47,12 @@ internal sealed partial class Behavior
             return;
         }
         var o=b.Order;
+        long maxReadyAt=restoring && b.EndpointRevision!=null ? MaxTick : EffectiveDeadline(b);
         Require(b.Returned==null && b.Last?.Kind!="delivered" && d.OrderId==o.OrderId &&
             d.SubjectId==o.SubjectId && d.Quantity==o.Quantity &&
             d.Source==(o.Source??o.Authority) && d.Assignment>=0 && d.Assignment<=b.Assignment &&
             d.Revision==b.DepositRevision && d.Tick>=0 && d.Tick<=tick &&
-            d.ReadyAt>=d.Tick && d.ReadyAt<o.Deadline && !retiredSites.Contains(d.SiteId) &&
+            d.ReadyAt>=d.Tick && d.ReadyAt<maxReadyAt && !retiredSites.Contains(d.SiteId) &&
             reports.TryGetValue((d.ActorId,d.SiteId),out var f) && d.Survey>0 &&
             f.Revision>=d.Survey && (d.Assignment!=b.Assignment || d.ActorId==b.Holder),"Invalid deposit.");
         var chain=DepositPassiveChain(o.OrderId,d.Revision);
@@ -184,22 +185,37 @@ internal sealed partial class Behavior
         if (blocker!="") return null;
         var route=routes.FirstOrDefault(r=>r.Place==site);
         if (route==null) { blocker="route"; return null; }
-        long MinFirstStep(bool fast) => b.Condition==o.Final
-            ? (site==o.Destination ? 1 : ((fast
-                ? WeightedRoutes(site,known,null)
-                : Routes(site,known,b.Holder))
-                .FirstOrDefault(r=>r.Place==o.Destination)?.Distance??1)+1)
-            : proc.Operations.Where(op=>op.Input==b.Condition && remaining.ContainsKey(op.Output)).Min(op=>op.Duration);
+        long effDeadline=EffectiveDeadline(b);
+        var activeEndpoints=ActiveEndpoints(b);
+        long MinFirstStep(bool fast)
+        {
+            if (b.Condition!=o.Final)
+                return proc.Operations.Where(op=>op.Input==b.Condition && remaining.ContainsKey(op.Output)).Min(op=>op.Duration);
+            if (o.Endpoints==null)
+                return site==o.Destination ? 1 : ((fast
+                    ? WeightedRoutes(site,known,null)
+                    : Routes(site,known,b.Holder))
+                    .FirstOrDefault(r=>r.Place==o.Destination)?.Distance??1)+1;
+            var rs=fast ? WeightedRoutes(site,known,null) : Routes(site,known,b.Holder);
+            int? bestDist=null;
+            foreach (var ep in activeEndpoints)
+            {
+                if (retiredSites.Contains(ep.SiteId)) continue;
+                int? d=ep.SiteId==site ? 0 : rs.FirstOrDefault(r=>r.Place==ep.SiteId)?.Distance;
+                if (d!=null && (bestDist==null || d.Value<bestDist.Value)) bestDist=d.Value;
+            }
+            return (bestDist??1)+1;
+        }
         long collectEnd=tick+route.Distance+1;
         long minFirstStep=MinFirstStep(false);
-        bool deadlineFail=collectEnd>o.Deadline;
+        bool deadlineFail=collectEnd>effDeadline;
         bool expiryFail=b.ConditionExpiresAt is long exp && (collectEnd>=exp || collectEnd+minFirstStep>=exp);
         if ((deadlineFail || expiryFail) && Journey(b.Holder)!=null)
         {
             route=WeightedRoutes(m.Place,known,null).First(r=>r.Place==site);
             collectEnd=tick+route.Distance+1;
             minFirstStep=MinFirstStep(true);
-            deadlineFail=collectEnd>o.Deadline;
+            deadlineFail=collectEnd>effDeadline;
             expiryFail=b.ConditionExpiresAt is long expFast && (collectEnd>=expFast || collectEnd+minFirstStep>=expFast);
         }
         if (deadlineFail) { blocker="deadline"; return null; }

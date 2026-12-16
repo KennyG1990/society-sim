@@ -22,11 +22,18 @@ internal sealed partial class Behavior
     {
         var w=step.Work!;
         var o=b.Order;
+        var effEndpointRev=EffectiveEndpointRevision(b);
+        bool validWorkDeadline=o.Endpoints==null
+            ? w.EndpointRevision==null && w.EndpointDeadline==null && step.DueTick<=o.Deadline
+            : w.EndpointRevision is long wRev && wRev>=0 && wRev<=effEndpointRev!.Value &&
+              (wRev<effEndpointRev.Value || w.EndpointDeadline==b.EndpointDeadline) &&
+              (w.EndpointDeadline==null || w.EndpointDeadline.Value is >0 and <=MaxTick) &&
+              step.DueTick<=(w.EndpointDeadline??o.Deadline);
         Require(b.Unclaimed!=true && HostExecutes(m) && step.ActionId==null && step.Setting==null && step.TargetId==null &&
             step.Destination==m.Place && b.Holder==m.Profile.ActorId && step.Cargo==Cargo(b.Holder) &&
             step.Token==TripToken(m,step) && w.OrderId==o.OrderId && w.SubjectId==o.SubjectId &&
             w.Quantity==o.Quantity && w.Input==b.Condition && w.ProcedureId==o.ProcedureId && w.Version==o.Version &&
-            w.Assignment==b.Assignment && w.Started>=0 && w.Started<=tick && step.DueTick<=o.Deadline &&
+            w.Assignment==b.Assignment && w.Started>=0 && w.Started<=tick && validWorkDeadline &&
             b.ConditionTerminal!=true && (b.ConditionExpiresAt is not long ce || (w.Started<ce && step.DueTick<ce)) &&
             w.Identity>0 && reports.TryGetValue((b.Holder,m.Place),out var f) &&
             f.Source==w.Source && w.Source==(o.Source??o.Authority) && w.Survey>0 && w.Survey<=f.Revision,"Invalid work binding.");
@@ -46,11 +53,32 @@ internal sealed partial class Behavior
         }
         else if (w.Operation==null)
         {
-            Require(step.Purpose=="deliver" && m.Place==o.Destination && w.Input==o.Final && w.Output==o.Final &&
+            var depEp=o.Endpoints==null ? null : FindEndpoint(ActiveEndpoints(b),m.Place);
+            bool validPlace=o.Endpoints==null
+                ? m.Place==o.Destination
+                : (w.EndpointRevision==effEndpointRev ? depEp!=null && !retiredSites.Contains(m.Place) : sites.ContainsKey(m.Place));
+            Require(step.Purpose=="deliver" && validPlace && w.Input==o.Final && w.Output==o.Final &&
                 w.Tool==null && w.Tools==null && w.Target==null && w.InputReservations==null &&
                 w.Units==0 && w.EffectProof==null && step.DueTick==w.Started+1,"Invalid delivery.");
-            Require(w.CapacityClaim==null && ActiveClaimForOrder(b.Order.OrderId)==null,
-                "Invalid delivery capacity binding.");
+            bool expectCap=o.Endpoints!=null &&
+                (w.EndpointRevision==effEndpointRev ? depEp?.Capacity!=null : w.CapacityClaim!=null);
+            if (expectCap)
+            {
+                Require(w.CapacityClaim is {} dc && dc.OrderId==o.OrderId && dc.ActorId==b.Holder &&
+                    dc.OperationId==null && dc.Assignment==b.Assignment && dc.SiteId==m.Place &&
+                    dc.State=="active" && dc.DepositRevision==null && dc.Revoked==null &&
+                    capacityClaims.TryGetValue(dc.ClaimId,out var liveCap) && liveCap.State=="active" &&
+                    dc==(liveCap with { Revoked=null }) &&
+                    capacityReports.TryGetValue((dc.SiteId,dc.CapacityId),out var cap) &&
+                    cap.Source==w.Source && dc.CapacityRevision<=cap.Revision &&
+                    (w.EndpointRevision<effEndpointRev ||
+                     (depEp?.Capacity is {} capReq && CapacityMatches(cap,capReq.CapacityId) &&
+                      dc.Slots==RequiredCapacitySlots(capReq,o.Quantity))),
+                    "Invalid delivery capacity binding.");
+            }
+            else
+                Require(w.CapacityClaim==null && ActiveClaimForOrder(b.Order.OrderId)==null,
+                    "Invalid delivery capacity binding.");
         }
         else
         {
@@ -124,7 +152,8 @@ internal sealed partial class Behavior
             levels=OperationLevels(levels,op,tick)??throw new ArgumentException("Insufficient reserve on completion.");
             Require(b.ConditionTerminal!=true && (b.ConditionExpiresAt is not long condExp || tick<condExp),
                 "Expired or unrecoverable batch cannot succeed. Refuse and return custody.");
-            Require(tick<=b.Order.Deadline && tick<=(end??MaxTick) &&
+            Require(tick<=EffectiveDeadline(b) && tick<=(end??MaxTick) &&
+                (!delivered || (w.EndpointRevision==EffectiveEndpointRevision(b) && CanDeliverToEndpoint(b,m.Place))) &&
                 proof.Failure==null && proof.Condition==w.Output && current.Revision==w.Survey &&
                 current.Access && (!delivered || current.Accepting) &&
                 (!collected || b.Pickup==w.Pickup) &&
@@ -132,7 +161,7 @@ internal sealed partial class Behavior
                 (w.Target==null || detachedAt.GetValueOrDefault(w.Target)<=(step.MapRevision??0)) &&
                 (w.InputReservations==null || w.InputReservations.All(r=>detachedAt.GetValueOrDefault(r.TargetId)<=(step.MapRevision??0))),
                 "Changed permission, input, facility or outcome. Reconcile before proceeding.");
-            if (w.Operation!=null && w.CapacityClaim is {} wc)
+            if (w.Pickup==null && w.CapacityClaim is {} wc)
             {
                 var liveCap=capacityClaims[wc.ClaimId];
                 var cap=capacityReports[(liveCap.SiteId,liveCap.CapacityId)];
@@ -194,10 +223,10 @@ internal sealed partial class Behavior
             ConditionExpiresAt=clearPassive?null:b.ConditionExpiresAt,
             ConditionTerminal=clearPassive?null:b.ConditionTerminal,
             LastPassiveChange=clearPassive?null:b.LastPassiveChange };
-        if (w.Operation!=null && w.CapacityClaim is {} doneClaim)
+        if (w.Pickup==null && w.CapacityClaim is {} doneClaim)
         {
             var liveCap=capacityClaims[doneClaim.ClaimId];
-            if (success && liveCap.Scope=="custody")
+            if (w.Operation!=null && success && liveCap.Scope=="custody")
                 capacityClaims[liveCap.ClaimId]=liveCap with { State="held" };
             else
             {
@@ -275,7 +304,8 @@ internal sealed partial class Behavior
             {
                 var o=b.Order;
                 CheckOrder(o);
-                CheckDeposit(b);
+                ValidateBatchEndpoints(b);
+                CheckDeposit(b,restoring:true);
                 CheckCancellation(b);
                 Require(subjects.Add(o.SubjectId) && batches.TryAdd(o.OrderId,b) && b.Completed>=0 &&
                     minds.ContainsKey(b.Holder),"Invalid saved custody.");
@@ -283,7 +313,7 @@ internal sealed partial class Behavior
                 {
                     if (!shortages.TryGetValue(tid,out var st))
                         throw new ArgumentException("Unknown saved shortage ticket.");
-                    Require(MatchesShortageOrder(o,st.Order) &&
+                    Require(MatchesShortageOrder(o,st.Order) && MatchesShortageEndpoints(b,st) &&
                         (b.Transfer==null ? b.Assignment==st.BatchAssignment :
                         b.Transfer.OrderId==o.OrderId && b.Transfer.Recipient==b.Holder && b.Assignment>0 &&
                         b.Transfer.Revision==b.Assignment && b.Transfer.Revision==st.BatchAssignment &&

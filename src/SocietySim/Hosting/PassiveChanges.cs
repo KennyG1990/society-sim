@@ -275,7 +275,7 @@ internal sealed partial class Behavior
                 proof.Quantity == o.Quantity && b.Last.SiteId == proof.SiteId &&
                 (b.Last.Kind != "delivered" ||
                     b.Condition == o.Final && proof.Condition == b.Condition &&
-                    b.Last.SiteId == o.Destination && proof.Failure == null),
+                    FindEndpoint(ActiveEndpoints(b), b.Last.SiteId) != null && proof.Failure == null),
                 "Invalid saved order receipt.");
             if (proof.Condition != b.Condition)
             {

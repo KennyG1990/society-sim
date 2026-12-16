@@ -150,6 +150,7 @@ try
     PassiveChangesContract.Check(directory.FullName);
     InclinationsContract.Check(directory.FullName);
     LinkedAgreementsContract.Check(directory.FullName);
+    DeliveryEndpointsContract.Check(directory.FullName);
 }
 finally
 {

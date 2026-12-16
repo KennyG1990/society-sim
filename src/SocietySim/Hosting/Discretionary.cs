@@ -521,16 +521,23 @@ internal sealed partial class Behavior
         foreach (var st in shortages.Values)
         {
             if (st.Status != "open") continue;
-            if (tick >= st.Order.Deadline || retiredSites.Contains(st.Order.Destination)) continue;
+            var activeEndpoints = ActiveShortageEndpoints(st);
+            if (tick >= EffectiveShortageDeadline(st) || AllEndpointsRetired(activeEndpoints)) continue;
             long ticketScore = st.Order.Importance * 100L;
             if (hazardActive && sightMap != null)
             {
-                string dest = batches.TryGetValue(st.Order.OrderId, out var sb)
-                    ? (sb.Deposit?.SiteId ?? sb.PickupSiteId ?? st.Order.Destination)
-                    : st.Order.Destination;
-                if (!HazardAllows(dest, ticketScore, sightMap, hereHazardScore) ||
-                    (dest != st.Order.Destination && !HazardAllows(st.Order.Destination, ticketScore, sightMap, hereHazardScore)))
+                string? pickupDest = batches.TryGetValue(st.Order.OrderId, out var sb)
+                    ? (sb.Deposit?.SiteId ?? sb.PickupSiteId)
+                    : null;
+                if (pickupDest != null && !HazardAllows(pickupDest, ticketScore, sightMap, hereHazardScore))
                     continue;
+                bool anyEndpointSafe = false;
+                foreach (var ep in activeEndpoints)
+                {
+                    if (!retiredSites.Contains(ep.SiteId) && HazardAllows(ep.SiteId, ticketScore, sightMap, hereHazardScore))
+                    { anyEndpointSafe = true; break; }
+                }
+                if (!anyEndpointSafe) continue;
             }
             if (st.LastTimeoutActor == actorId && st.LastTimeoutTick is long lt &&
                 tick < lt + Math.Max(1L, st.Order.ClaimTimeout ?? 1L))
@@ -739,8 +746,8 @@ internal sealed partial class Behavior
         }
         if (carrying.TryGetValue(mind.Profile.ActorId, out var heldOrderId) &&
             batches.TryGetValue(heldOrderId, out var heldBatch) &&
-            heldBatch.ShortageTicketId != null && heldBatch.Order.Deadline > tick)
-            delay = Math.Min(delay, heldBatch.Order.Deadline - tick);
+            heldBatch.ShortageTicketId != null && EffectiveDeadline(heldBatch) > tick)
+            delay = Math.Min(delay, EffectiveDeadline(heldBatch) - tick);
         if (hazards.Count > 0 && AnyActiveHazards() && EarliestActiveHazardUntil() is long nextHazardUntil && nextHazardUntil > tick)
             delay = Math.Min(delay, nextHazardUntil - tick);
         if (mind.Discretionary?.Active?.DwellUntil is long du && du > tick)

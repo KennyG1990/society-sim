@@ -268,11 +268,12 @@ internal sealed partial class Behavior
         if (assigned)
         {
             var b=batches[key!];
+            long bDeadline=EffectiveDeadline(b);
             var required=new HashSet<string>(StringComparer.Ordinal);
             var choice=FindWork(mind,b,identity,known,routes,out string blocker,shortages:required);
             if (blocker=="capacityHeld" && b.Deposit==null)
                 return mind with { Due=tick+1,Priority=Urgency(mind.Profile,tick+1),
-                    Choice=new(tick,"capacityHeld",key,b.Order.Deadline) };
+                    Choice=new(tick,"capacityHeld",key,bDeadline) };
             // A costly step can require recovery above the ordinary low-need threshold.
             if (choice==null && plan==null && required.Count>0)
             {
@@ -302,13 +303,14 @@ internal sealed partial class Behavior
                     if (b.ShortageTicketId is string depTid && shortages.TryGetValue(depTid,out var depTicket) &&
                         IsUntouchedShortageBatch(b,depTicket.Order,mind))
                     {
-                        if (depTicket.Order.Deadline>tick) wakeAt=Math.Min(wakeAt,depTicket.Order.Deadline);
+                        long depDeadline=EffectiveShortageDeadline(depTicket);
+                        if (depDeadline>tick) wakeAt=Math.Min(wakeAt,depDeadline);
                         if (depTicket.ClaimExpiresAt is long exp && exp>tick) wakeAt=Math.Min(wakeAt,exp);
                     }
                     return mind with { Due=wakeAt,Priority=Urgency(mind.Profile,wakeAt),
                         Choice=new(tick,"awaitDeparture",key,depart) };
                 }
-                mind=mind with { Choice=new(tick,"order",key,b.Order.Deadline,value),
+                mind=mind with { Choice=new(tick,"order",key,bDeadline,value),
                     Shelter=hazardActive && hereSeverity>0 ? null : mind.Shelter };
                 if (choice.Path.Distance==0) return BeginWork(mind,b,choice,identity);
                 carryingRoute=choice.Path;
@@ -318,7 +320,7 @@ internal sealed partial class Behavior
                 mind=mind with { Choice=new(tick,"need",Value:plan.Value) };
             else if (!hazardActive && plan==null && b.Deposit==null)
                 return mind with { Due=tick+1,Priority=Urgency(mind.Profile,tick+1),
-                    Choice=new(tick,blocker,key,b.Order.Deadline) };
+                    Choice=new(tick,blocker,key,bDeadline) };
         }
         if (!assigned && mind.Directions!=null &&
             Investigate(ref mind,identity,actor,known,routes,plan?.Value??0,ref depart,null,hazardActive,hereHazardScore) is {} trip)

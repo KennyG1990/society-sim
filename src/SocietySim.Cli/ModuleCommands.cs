@@ -209,6 +209,7 @@ internal static class ModuleCommands
                 "capacityStatus" => session.CapacityStatus(OptData<CapacityQuery>(value)),
                 "openOrder" => new { applied = session.OpenOrder(Data<WorkOrder>(value)) },
                 "transferOrder" => new { applied = session.TransferOrder(Data<WorkTransfer>(value)) },
+                "updateOrderEndpoints" => new { applied = session.UpdateOrderEndpoints(Data<OrderEndpointsUpdate>(value)) },
                 "depositOrder" => new { applied = session.DepositOrder(Data<DepositReceipt>(value)) },
                 "reportPickup" => new { applied = session.ReportPickup(Data<PickupReport>(value)) },
                 "reportPassiveChange" => new { applied = session.ReportPassiveChange(Data<PassiveChangeReport>(value)) },

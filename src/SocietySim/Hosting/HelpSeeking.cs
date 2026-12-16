@@ -696,8 +696,9 @@ internal sealed partial class Behavior
             int urgency=Math.Clamp((c.Importance*60+c.Urgency*30)/100+(int)Math.Min(10,1+overdue/2),1,100);
             return ("missedDuty",urgency);
         }
-        var o=batches[p.OrderId!].Order;
-        long ticksLeft=Math.Max(0,o.Deadline-tick);
+        var heldBatch=batches[p.OrderId!];
+        var o=heldBatch.Order;
+        long ticksLeft=Math.Max(0,EffectiveDeadline(heldBatch)-tick);
         int timePressure=ticksLeft==0 ? 40 : ticksLeft<=20 ? (int)((20-ticksLeft)*2) : 0;
         return ("blockedOrder",Math.Clamp(o.Importance*60/100+timePressure,1,100));
     }

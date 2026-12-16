@@ -18,7 +18,47 @@ public sealed record Procedure(string Id,int Version,Operation[] Operations)
 }
 public sealed record WorkOrder(string OrderId,string ActorId,string SubjectId,int Quantity,string Condition,
     string ProcedureId,int Version,string Final,string Destination,string Authority,long Deadline,int Importance=50,
-    string? Source=null);
+    string? Source=null)
+{
+    public DeliveryEndpoint[]? Endpoints { get; init; }
+
+    public bool Equals(WorkOrder? other) =>
+        other is not null &&
+        OrderId == other.OrderId &&
+        ActorId == other.ActorId &&
+        SubjectId == other.SubjectId &&
+        Quantity == other.Quantity &&
+        Condition == other.Condition &&
+        ProcedureId == other.ProcedureId &&
+        Version == other.Version &&
+        Final == other.Final &&
+        Destination == other.Destination &&
+        Authority == other.Authority &&
+        Deadline == other.Deadline &&
+        Importance == other.Importance &&
+        Source == other.Source &&
+        (Endpoints == null ? other.Endpoints == null : other.Endpoints != null && Endpoints.SequenceEqual(other.Endpoints));
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(OrderId, StringComparer.Ordinal);
+        hash.Add(ActorId, StringComparer.Ordinal);
+        hash.Add(SubjectId, StringComparer.Ordinal);
+        hash.Add(Quantity);
+        hash.Add(Condition, StringComparer.Ordinal);
+        hash.Add(ProcedureId, StringComparer.Ordinal);
+        hash.Add(Version);
+        hash.Add(Final, StringComparer.Ordinal);
+        hash.Add(Destination, StringComparer.Ordinal);
+        hash.Add(Authority, StringComparer.Ordinal);
+        hash.Add(Deadline);
+        hash.Add(Importance);
+        hash.Add(Source, StringComparer.Ordinal);
+        if (Endpoints != null) foreach (var ep in Endpoints) hash.Add(ep);
+        return hash.ToHashCode();
+    }
+}
 public sealed record WorkReturn(string OrderId,string ActorId,string Authority,long Assignment,string SiteId,
     string SubjectId,int Quantity,string Condition,long? DepositRevision=null,string? ReclaimedBy=null);
 public sealed record FacilityReport(string ActorId,string SiteId,string Source,long Revision,long Tick,
@@ -32,6 +72,8 @@ public sealed record WorkIntent(string OrderId,string SubjectId,int Quantity,str
     public string[]? Tools { get; init; }
     public WorkInputReservation[]? InputReservations { get; init; }
     public CapacityClaim? CapacityClaim { get; init; }
+    public long? EndpointRevision { get; init; }
+    public long? EndpointDeadline { get; init; }
 
     public bool Equals(WorkIntent? other) =>
         other is not null &&
@@ -54,6 +96,8 @@ public sealed record WorkIntent(string OrderId,string SubjectId,int Quantity,str
         EffectProof == other.EffectProof &&
         Pickup == other.Pickup &&
         CapacityClaim == other.CapacityClaim &&
+        EndpointRevision == other.EndpointRevision &&
+        EndpointDeadline == other.EndpointDeadline &&
         (Tools == null ? other.Tools == null : other.Tools != null && Tools.SequenceEqual(other.Tools, StringComparer.Ordinal)) &&
         (InputReservations == null ? other.InputReservations == null : other.InputReservations != null && InputReservations.SequenceEqual(other.InputReservations));
 
@@ -79,6 +123,8 @@ public sealed record WorkIntent(string OrderId,string SubjectId,int Quantity,str
         hash.Add(EffectProof, StringComparer.Ordinal);
         hash.Add(Pickup);
         hash.Add(CapacityClaim);
+        hash.Add(EndpointRevision);
+        hash.Add(EndpointDeadline);
         if (Tools != null) foreach (var t in Tools) hash.Add(t, StringComparer.Ordinal);
         if (InputReservations != null) foreach (var r in InputReservations) hash.Add(r);
         return hash.ToHashCode();
@@ -97,6 +143,10 @@ public sealed record OrderView(WorkOrder Order,string? Holder,string SiteId,stri
     public CapacityClaim? CapacityClaim { get; init; }
     public long? ConditionExpiresAt { get; init; }
     public PassiveChangeReport? LastPassiveChange { get; init; }
+    public DeliveryEndpoint[]? Endpoints { get; init; }
+    public long? EndpointRevision { get; init; }
+    public long? EffectiveDeadline { get; init; }
+    public string? DeliveredSiteId { get; init; }
 }
 
 internal sealed record BatchState(WorkOrder Order,string Holder,string Condition,int Completed=0,long Assignment=0,
@@ -110,6 +160,10 @@ internal sealed record BatchState(WorkOrder Order,string Holder,string Condition
     public long? ConditionExpiresAt { get; init; }
     public bool? ConditionTerminal { get; init; }
     public PassiveChangeReport? LastPassiveChange { get; init; }
+    public long? EndpointRevision { get; init; }
+    public DeliveryEndpoint[]? Endpoints { get; init; }
+    public long? EndpointDeadline { get; init; }
+    public OrderEndpointsUpdate? LastEndpointUpdate { get; init; }
 }
 internal sealed record WorkCompletionRecord(string OrderId, string Token, string ActorId, int Quantity, long Tick, string? OperationId = null);
 internal sealed record WorkImage(Procedure[] Procedures,FacilityReport[] Reports,BatchState[] Batches,string Digest)
@@ -330,6 +384,7 @@ internal sealed partial class Behavior
         Require(o.Quantity is >0 and <=10000 && o.Importance is >=1 and <=100 && o.Deadline is >0 and <=MaxTick &&
             sites.ContainsKey(o.Destination) && minds.ContainsKey(o.ActorId) &&
             procedures.ContainsKey((o.ProcedureId,o.Version)),"Unknown order participants or invalid limits.");
+        if (o.Endpoints!=null) NormalizeDeliveryEndpoints(o.Endpoints,allowRetired:true);
     }
 
     private Mind FreeHolder(string actor)
@@ -350,13 +405,15 @@ internal sealed partial class Behavior
             Require(o==prior.Order,"Conflicting order.");
             return false;
         }
-        FreeHolder(o.ActorId);
-        Require(ReservedBatchSlots<4096 && o.Deadline>tick && !retiredSites.Contains(o.Destination) &&
-            subjects.Add(o.SubjectId),
+        var stored=o.Endpoints==null ? o : o with { Endpoints=NormalizeDeliveryEndpoints(o.Endpoints,allowRetired:false) };
+        FreeHolder(stored.ActorId);
+        Require(ReservedBatchSlots<4096 && stored.Deadline>tick &&
+            (stored.Endpoints!=null || !retiredSites.Contains(stored.Destination)) &&
+            subjects.Add(stored.SubjectId),
             "Duplicate subject, expired order, retired destination or order limit.");
-        batches.Add(o.OrderId,new(o,o.ActorId,o.Condition));
-        carrying.Add(o.ActorId,o.OrderId);
-        WakeHolder(o.ActorId);
+        batches.Add(stored.OrderId,new(stored,stored.ActorId,stored.Condition));
+        carrying.Add(stored.ActorId,stored.OrderId);
+        WakeHolder(stored.ActorId);
         return true;
     }
 

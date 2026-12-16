@@ -496,11 +496,22 @@ internal sealed partial class Behavior
                 switch (c.State)
                 {
                     case "active":
-                        Require(c.ActorId != null && c.OperationId != null && c.DepositRevision == null &&
-                            b.Unclaimed != true && b.Holder == c.ActorId && b.Deposit == null &&
-                            minds[c.ActorId].Step?.Work is { } pw && pw.OrderId == c.OrderId &&
-                            pw.CapacityClaim == (c with { Revoked = null }),
-                            "Invalid active capacity claim.");
+                        if (c.ActorId == null || c.DepositRevision != null ||
+                            b.Unclaimed == true || b.Holder != c.ActorId || b.Deposit != null ||
+                            minds[c.ActorId].Step?.Work is not { } pw || pw.OrderId != c.OrderId ||
+                            pw.Pickup != null || pw.Operation != c.OperationId ||
+                            pw.CapacityClaim != (c with { Revoked = null }))
+                            throw new InvalidDataException("Invalid active capacity claim.");
+                        if (c.OperationId == null)
+                        {
+                            var activePlace = minds[c.ActorId].Place;
+                            bool staleRev = (pw.EndpointRevision ?? 0) < (EffectiveEndpointRevision(b) ?? 0);
+                            Require(staleRev ||
+                                (FindEndpoint(ActiveEndpoints(b), activePlace)?.Capacity is { } depCap &&
+                                 CapacityMatches(cap, depCap.CapacityId) &&
+                                 c.Slots == RequiredCapacitySlots(depCap, b.Order.Quantity)),
+                                "Invalid active delivery capacity claim.");
+                        }
                         break;
                     case "held":
                         Require(cap.Scope == "custody" && c.ActorId != null && c.OperationId != null &&

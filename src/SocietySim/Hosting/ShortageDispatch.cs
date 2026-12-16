@@ -20,7 +20,61 @@ public sealed record ShortageOrder(
     string? ShortageTargetId = null,
     int? ShortageThreshold = null,
     string? CommerceReference = null,
-    long? ClaimTimeout = null);
+    long? ClaimTimeout = null)
+{
+    public DeliveryEndpoint[]? Endpoints { get; init; }
+
+    public bool Equals(ShortageOrder? other) =>
+        other is not null &&
+        TicketId == other.TicketId &&
+        OrderId == other.OrderId &&
+        SubjectId == other.SubjectId &&
+        Quantity == other.Quantity &&
+        Condition == other.Condition &&
+        ProcedureId == other.ProcedureId &&
+        Version == other.Version &&
+        Final == other.Final &&
+        Destination == other.Destination &&
+        Authority == other.Authority &&
+        Deadline == other.Deadline &&
+        Importance == other.Importance &&
+        Source == other.Source &&
+        RequiredCapability == other.RequiredCapability &&
+        RequiredKnowledge == other.RequiredKnowledge &&
+        RequirePaidWork == other.RequirePaidWork &&
+        ShortageTargetId == other.ShortageTargetId &&
+        ShortageThreshold == other.ShortageThreshold &&
+        CommerceReference == other.CommerceReference &&
+        ClaimTimeout == other.ClaimTimeout &&
+        (Endpoints == null ? other.Endpoints == null : other.Endpoints != null && Endpoints.SequenceEqual(other.Endpoints));
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(TicketId, StringComparer.Ordinal);
+        hash.Add(OrderId, StringComparer.Ordinal);
+        hash.Add(SubjectId, StringComparer.Ordinal);
+        hash.Add(Quantity);
+        hash.Add(Condition, StringComparer.Ordinal);
+        hash.Add(ProcedureId, StringComparer.Ordinal);
+        hash.Add(Version);
+        hash.Add(Final, StringComparer.Ordinal);
+        hash.Add(Destination, StringComparer.Ordinal);
+        hash.Add(Authority, StringComparer.Ordinal);
+        hash.Add(Deadline);
+        hash.Add(Importance);
+        hash.Add(Source, StringComparer.Ordinal);
+        hash.Add(RequiredCapability, StringComparer.Ordinal);
+        hash.Add(RequiredKnowledge, StringComparer.Ordinal);
+        hash.Add(RequirePaidWork);
+        hash.Add(ShortageTargetId, StringComparer.Ordinal);
+        hash.Add(ShortageThreshold);
+        hash.Add(CommerceReference, StringComparer.Ordinal);
+        hash.Add(ClaimTimeout);
+        if (Endpoints != null) foreach (var ep in Endpoints) hash.Add(ep);
+        return hash.ToHashCode();
+    }
+}
 
 public sealed record ShortageClaim(string TicketId, string ActorId, string Authority, long ClaimRevision, long Tick);
 
@@ -56,7 +110,13 @@ public sealed record ShortageTicketView(
     string? LastReleaseReason,
     string Condition,
     int Completed,
-    string? Blocker);
+    string? Blocker)
+{
+    public DeliveryEndpoint[]? Endpoints { get; init; }
+    public long? EndpointRevision { get; init; }
+    public long? EffectiveDeadline { get; init; }
+    public string? DeliveredSiteId { get; init; }
+}
 
 public sealed record ShortageStatusView(ShortageTicketView[] Tickets);
 
@@ -73,7 +133,13 @@ internal sealed record ShortageTicketState(
     ShortageCancel? LastCancel = null,
     string? LastReleaseReason = null,
     string? LastTimeoutActor = null,
-    long? LastTimeoutTick = null);
+    long? LastTimeoutTick = null)
+{
+    public long? EndpointRevision { get; init; }
+    public DeliveryEndpoint[]? Endpoints { get; init; }
+    public long? EndpointDeadline { get; init; }
+    public OrderEndpointsUpdate? LastEndpointUpdate { get; init; }
+}
 
 public sealed partial class EngineSession
 {
@@ -176,7 +242,8 @@ internal sealed partial class Behavior
         w.Authority == s.Authority &&
         w.Deadline == s.Deadline &&
         w.Importance == s.Importance &&
-        w.Source == s.Source;
+        w.Source == s.Source &&
+        (w.Endpoints == null ? s.Endpoints == null : s.Endpoints != null && w.Endpoints.SequenceEqual(s.Endpoints));
 
     private string CurrentShortageCondition(ShortageTicketState st) =>
         batches.TryGetValue(st.Order.OrderId, out var b) ? b.Condition : st.Order.Condition;
@@ -201,6 +268,7 @@ internal sealed partial class Behavior
             "Invalid shortage order limits.");
         Require(sites.ContainsKey(input.Destination) && procedures.ContainsKey((input.ProcedureId, input.Version)),
             "Unknown shortage destination or procedure.");
+        if (input.Endpoints != null) NormalizeDeliveryEndpoints(input.Endpoints, allowRetired: allowDetached);
         Require((input.ShortageTargetId == null) == (input.ShortageThreshold == null),
             "Supply both shortageTargetId and shortageThreshold or omit both.");
         if (input.ShortageTargetId is string targetId)
@@ -224,23 +292,26 @@ internal sealed partial class Behavior
             return false;
         }
         ValidateShortageOrder(input);
-        Require(input.Deadline > tick && !retiredSites.Contains(input.Destination),
+        var stored = input.Endpoints == null
+            ? input
+            : input with { Endpoints = NormalizeDeliveryEndpoints(input.Endpoints, allowRetired: false) };
+        Require(stored.Deadline > tick && (stored.Endpoints != null || !retiredSites.Contains(stored.Destination)),
             "Expired shortage order or retired destination.");
         Require(shortages.Count < 4096 && ReservedBatchSlots < 4096 &&
-            !batches.ContainsKey(input.OrderId) && !shortageOrderIds.Contains(input.OrderId) &&
-            subjects.Add(input.SubjectId),
+            !batches.ContainsKey(stored.OrderId) && !shortageOrderIds.Contains(stored.OrderId) &&
+            subjects.Add(stored.SubjectId),
             "Duplicate shortage order, subject, or order limit reached.");
 
         string initialStatus = "open";
-        if (input.ShortageTargetId is string tid &&
-            targets[tid].Units - targets[tid].Reserved >= input.ShortageThreshold!.Value)
+        if (stored.ShortageTargetId is string tid &&
+            targets[tid].Units - targets[tid].Reserved >= stored.ShortageThreshold!.Value)
         {
             initialStatus = "waiting";
         }
-        var created = new ShortageTicketState(input, initialStatus);
-        shortages.Add(input.TicketId, created);
-        shortagesByOrderId.Add(input.OrderId, input.TicketId);
-        shortageOrderIds.Add(input.OrderId);
+        var created = new ShortageTicketState(stored, initialStatus);
+        shortages.Add(stored.TicketId, created);
+        shortagesByOrderId.Add(stored.OrderId, stored.TicketId);
+        shortageOrderIds.Add(stored.OrderId);
         if (initialStatus == "open") WakeEligibleShortageWorkers(created);
         return true;
     }
@@ -288,7 +359,7 @@ internal sealed partial class Behavior
             throw new InvalidOperationException("Conflicting claim token.");
         Require(st.Status == "open" && claim.Authority == st.Order.Authority &&
             claim.ClaimRevision > 0 && claim.ClaimRevision - 1 == st.ClaimRevision &&
-            tick < st.Order.Deadline && !retiredSites.Contains(st.Order.Destination),
+            tick < EffectiveShortageDeadline(st) && !AllEndpointsRetired(ActiveShortageEndpoints(st)),
             "Shortage ticket is not claimable at this revision or tick.");
         var m = FreeHolder(claim.ActorId);
         var identity = ids.Resolve(new(ActorId: claim.ActorId));
@@ -320,11 +391,22 @@ internal sealed partial class Behavior
         {
             Require(batches.Count < 4096, "Order limit reached.");
             var wo = new WorkOrder(o.OrderId, actorId, o.SubjectId, o.Quantity, o.Condition, o.ProcedureId,
-                o.Version, o.Final, o.Destination, o.Authority, o.Deadline, o.Importance, o.Source);
-            batches.Add(o.OrderId, new(wo, actorId, o.Condition) { ShortageTicketId = o.TicketId });
+                o.Version, o.Final, o.Destination, o.Authority, o.Deadline, o.Importance, o.Source)
+            {
+                Endpoints = CopyEndpoints(o.Endpoints)
+            };
+            batches.Add(o.OrderId, new(wo, actorId, o.Condition)
+            {
+                ShortageTicketId = o.TicketId,
+                EndpointRevision = st.EndpointRevision,
+                Endpoints = CopyEndpoints(st.Endpoints),
+                EndpointDeadline = st.EndpointDeadline,
+                LastEndpointUpdate = st.LastEndpointUpdate
+            });
         }
         carrying.Add(actorId, o.OrderId);
-        long? expires = o.ClaimTimeout is long timeout ? Math.Min(o.Deadline, tick + timeout) : null;
+        long effDeadline = EffectiveShortageDeadline(st);
+        long? expires = o.ClaimTimeout is long timeout ? Math.Min(effDeadline, tick + timeout) : null;
         var (toActor, toTick) = KeepActiveTimeout(st, claim != null ? actorId : null);
         shortages[o.TicketId] = st with
         {
@@ -386,7 +468,7 @@ internal sealed partial class Behavior
 
         carrying.Remove(rel.ActorId);
         long nextAssign = checked(b.Assignment + 1);
-        bool expired = tick >= st.Order.Deadline || retiredSites.Contains(st.Order.Destination);
+        bool expired = tick >= EffectiveShortageDeadline(st) || AllEndpointsRetired(ActiveShortageEndpoints(st));
         bool keepDeposit = b.Deposit != null && !clearDeposit;
         string? pickupSite = !keepDeposit && hasPartial ? rel.SiteId : null;
         batches[b.Order.OrderId] = b with
@@ -488,7 +570,7 @@ internal sealed partial class Behavior
         {
             var st = shortages[tid];
             if (st.Status != "waiting" || st.Order.ShortageTargetId is not string targetId) continue;
-            if (tick >= st.Order.Deadline || retiredSites.Contains(st.Order.Destination))
+            if (tick >= EffectiveShortageDeadline(st) || AllEndpointsRetired(ActiveShortageEndpoints(st)))
             {
                 shortages[tid] = st with { Status = "expired" };
                 changed = true;
@@ -501,7 +583,7 @@ internal sealed partial class Behavior
                 {
                     var opened = st with { Status = "open" };
                     shortages[tid] = opened;
-                    ShortageDelta?.Invoke(tick, "shortageOpened", null, st.Order.Destination, tid);
+                    ShortageDelta?.Invoke(tick, "shortageOpened", null, PreferredEndpointSite(ActiveShortageEndpoints(opened), opened.Order.Destination), tid);
                     WakeEligibleShortageWorkers(opened);
                     changed = true;
                 }
@@ -517,10 +599,10 @@ internal sealed partial class Behavior
         foreach (var tid in shortages.Keys.Order(StringComparer.Ordinal).ToArray())
         {
             var st = shortages[tid];
-            if (st.Status == "open" && (tick >= st.Order.Deadline || retiredSites.Contains(st.Order.Destination)))
+            if (st.Status == "open" && (tick >= EffectiveShortageDeadline(st) || AllEndpointsRetired(ActiveShortageEndpoints(st))))
             {
                 shortages[tid] = st with { Status = "expired" };
-                ShortageDelta?.Invoke(tick, "shortageExpired", null, st.Order.Destination, tid);
+                ShortageDelta?.Invoke(tick, "shortageExpired", null, PreferredEndpointSite(ActiveShortageEndpoints(st), st.Order.Destination), tid);
                 changed = true;
                 continue;
             }
@@ -529,7 +611,7 @@ internal sealed partial class Behavior
             var cm = minds[claimant];
             if (!IsUntouchedShortageBatch(b, st.Order, cm)) continue;
 
-            bool expiredDeadline = tick >= st.Order.Deadline || retiredSites.Contains(st.Order.Destination);
+            bool expiredDeadline = tick >= EffectiveShortageDeadline(st) || AllEndpointsRetired(ActiveShortageEndpoints(st));
             bool timedOut = st.ClaimExpiresAt is long exp && tick >= exp;
             var identity = directory.Resolve(new(ActorId: claimant));
             bool ineligible = !EligibleForShortage(cm, identity, st, b.Condition);
@@ -559,7 +641,7 @@ internal sealed partial class Behavior
             };
             shortages[tid] = nextState;
             ShortageDelta?.Invoke(tick, expiredDeadline ? "shortageExpired" : "shortageRequeued",
-                claimant, st.Order.Destination, tid);
+                claimant, PreferredEndpointSite(ActiveShortageEndpoints(nextState), st.Order.Destination), tid);
             changed = true;
             if (!expiredDeadline) WakeEligibleShortageWorkers(nextState);
         }
@@ -604,21 +686,28 @@ internal sealed partial class Behavior
         long bestScore = -1;
         foreach (var st in shortages.Values
             .OrderByDescending(x => x.Order.Importance)
-            .ThenBy(x => x.Order.Deadline)
+            .ThenBy(x => EffectiveShortageDeadline(x))
             .ThenBy(x => x.Order.TicketId, StringComparer.Ordinal))
         {
             if (st.Status != "open") continue;
-            if (tick >= st.Order.Deadline || retiredSites.Contains(st.Order.Destination)) continue;
+            var activeEndpoints = ActiveShortageEndpoints(st);
+            if (tick >= EffectiveShortageDeadline(st) || AllEndpointsRetired(activeEndpoints)) continue;
             long ticketScore = st.Order.Importance * 100L;
             if (!hasPref && ticketScore <= minScore) continue;
             if (hazardActive && known != null)
             {
-                string dest = batches.TryGetValue(st.Order.OrderId, out var sb)
-                    ? (sb.Deposit?.SiteId ?? sb.PickupSiteId ?? st.Order.Destination)
-                    : st.Order.Destination;
-                if (!HazardAllows(dest, ticketScore, known, hereHazardScore) ||
-                    (dest != st.Order.Destination && !HazardAllows(st.Order.Destination, ticketScore, known, hereHazardScore)))
+                string? pickupDest = batches.TryGetValue(st.Order.OrderId, out var sb)
+                    ? (sb.Deposit?.SiteId ?? sb.PickupSiteId)
+                    : null;
+                if (pickupDest != null && !HazardAllows(pickupDest, ticketScore, known, hereHazardScore))
                     continue;
+                bool anyEndpointSafe = false;
+                foreach (var ep in activeEndpoints)
+                {
+                    if (!retiredSites.Contains(ep.SiteId) && HazardAllows(ep.SiteId, ticketScore, known, hereHazardScore))
+                    { anyEndpointSafe = true; break; }
+                }
+                if (!anyEndpointSafe) continue;
             }
             if (st.LastTimeoutActor == actorId && st.LastTimeoutTick is long lt &&
                 tick < lt + Math.Max(1L, st.Order.ClaimTimeout ?? 1L))
@@ -641,7 +730,7 @@ internal sealed partial class Behavior
         if (chosen == null) return;
 
         ApplyShortageClaim(chosen, actorId, checked(chosen.ClaimRevision + 1), null);
-        ShortageDelta?.Invoke(tick, "claimShortageOrder", actorId, chosen.Order.Destination, chosen.Order.TicketId);
+        ShortageDelta?.Invoke(tick, "claimShortageOrder", actorId, PreferredEndpointSite(ActiveShortageEndpoints(chosen), chosen.Order.Destination), chosen.Order.TicketId);
     }
 
     private void WakeEligibleShortageWorkers(ShortageTicketState st)
@@ -686,7 +775,7 @@ internal sealed partial class Behavior
             "Resolve partial order custody before retiring.");
         carrying.Remove(actorId);
         long nextAssign = checked(b.Assignment + 1);
-        bool expired = tick >= st.Order.Deadline || retiredSites.Contains(st.Order.Destination);
+        bool expired = tick >= EffectiveShortageDeadline(st) || AllEndpointsRetired(ActiveShortageEndpoints(st));
         batches[orderId] = b with { Unclaimed = true, Assignment = nextAssign, Transfer = null, Pickup = null };
         if (m.HelpConcerns != null) minds[actorId] = CheckRelief(m);
         var (toActor, toTick) = expired ? (null, null) : KeepActiveTimeout(st, actorId);
@@ -705,7 +794,7 @@ internal sealed partial class Behavior
             LastTimeoutTick = toTick
         };
         shortages[tid] = nextState;
-        ShortageDelta?.Invoke(tick, expired ? "shortageExpired" : "shortageRequeued", actorId, st.Order.Destination, tid);
+        ShortageDelta?.Invoke(tick, expired ? "shortageExpired" : "shortageRequeued", actorId, PreferredEndpointSite(ActiveShortageEndpoints(nextState), st.Order.Destination), tid);
         if (!expired) WakeEligibleShortageWorkers(nextState);
     }
 
@@ -735,8 +824,9 @@ internal sealed partial class Behavior
             string? blocker = null;
             if (st.Status == "claimed")
                 blocker = OrderStatus(new(st.Order.OrderId), ids).Blocker;
+            bool hasFlex = st.Order.Endpoints != null || st.EndpointRevision != null;
             list.Add(new(
-                st.Order,
+                CopyShortageOrder(st.Order),
                 st.Status,
                 st.ClaimRevision,
                 st.Claimant,
@@ -745,7 +835,13 @@ internal sealed partial class Behavior
                 st.LastReleaseReason,
                 b?.Condition ?? st.Order.Condition,
                 b?.Completed ?? 0,
-                blocker));
+                blocker)
+            {
+                Endpoints = hasFlex ? CopyEndpoints(ActiveShortageEndpoints(st)) : null,
+                EndpointRevision = EffectiveShortageEndpointRevision(st),
+                EffectiveDeadline = hasFlex ? EffectiveShortageDeadline(st) : null,
+                DeliveredSiteId = b?.Last?.Kind == "delivered" ? b.Last.SiteId : null
+            });
         }
         return new(list.ToArray());
     }
@@ -759,9 +855,10 @@ internal sealed partial class Behavior
             ArgumentNullException.ThrowIfNull(st);
             ArgumentNullException.ThrowIfNull(st.Order);
             ValidateShortageOrder(st.Order, allowDetached: true);
+            ValidateShortageEndpoints(st);
             Require(st.Status is "waiting" or "open" or "claimed" or "delivered" or "expired" or "cancelled" or "returned" &&
                 st.ClaimRevision >= 0 && st.BatchAssignment >= 0 &&
-                (st.ClaimExpiresAt == null || st.ClaimExpiresAt >= st.ClaimedAt && st.ClaimExpiresAt <= st.Order.Deadline) &&
+                (st.ClaimExpiresAt == null || st.ClaimExpiresAt >= st.ClaimedAt && st.ClaimExpiresAt <= EffectiveShortageDeadline(st)) &&
                 (st.LastTimeoutActor == null) == (st.LastTimeoutTick == null) &&
                 (st.LastTimeoutActor == null || (st.Order.ClaimTimeout != null && minds.ContainsKey(st.LastTimeoutActor) && st.LastTimeoutTick is >= 0 && st.LastTimeoutTick <= tick)) &&
                 shortages.TryAdd(st.Order.TicketId, st) &&

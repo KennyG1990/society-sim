@@ -34,7 +34,7 @@ def build(dotnet, target):
                 bundle.write(ROOT / "docs/module-api.md", "module-api.md")
                 bundle.write(ROOT / "docs/checkpoint-encoding.md", "checkpoint-encoding.md")
                 for topic in ("terminal-actors", "chronicle", "social", "affect", "skills-crews", "network", "coalitions", "commerce", "markets", "workshops", "business", "processes", "procurement", "deliberation", "institutions", "cooperation", "commitments", "help-seeking",
-                              "progress", "habitat", "route-learning", "procedures", "stationary-custody", "passive-changes", "reusable-capacity", "agreements", "inclinations", "host-ergonomics"):
+                              "progress", "habitat", "route-learning", "procedures", "stationary-custody", "passive-changes", "reusable-capacity", "agreements", "inclinations", "delivery-endpoints", "host-ergonomics"):
                     bundle.write(ROOT / "docs" / f"{topic}.md", f"{topic}.md")
                 bundle.write(ROOT / "docs/character-context.md", "character-context.md")
                 bundle.write(ROOT / "docs/preferences.md", "preferences.md")
