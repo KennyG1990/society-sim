@@ -11,7 +11,10 @@ public sealed record Operation(string Id,string Input,string Output,int Duration
     public string[]? Tools { get; init; }
     public OperationCapacity? Capacity { get; init; }
 }
-public sealed record Procedure(string Id,int Version,Operation[] Operations);
+public sealed record Procedure(string Id,int Version,Operation[] Operations)
+{
+    public PassiveTransition[]? PassiveTransitions { get; init; }
+}
 public sealed record WorkOrder(string OrderId,string ActorId,string SubjectId,int Quantity,string Condition,
     string ProcedureId,int Version,string Final,string Destination,string Authority,long Deadline,int Importance=50,
     string? Source=null);
@@ -91,6 +94,8 @@ public sealed record OrderView(WorkOrder Order,string? Holder,string SiteId,stri
     long? DepositRevision=null)
 {
     public CapacityClaim? CapacityClaim { get; init; }
+    public long? ConditionExpiresAt { get; init; }
+    public PassiveChangeReport? LastPassiveChange { get; init; }
 }
 
 internal sealed record BatchState(WorkOrder Order,string Holder,string Condition,int Completed=0,long Assignment=0,
@@ -101,6 +106,9 @@ internal sealed record BatchState(WorkOrder Order,string Holder,string Condition
     public string? ShortageTicketId { get; init; }
     public bool? Unclaimed { get; init; }
     public string? PickupSiteId { get; init; }
+    public long? ConditionExpiresAt { get; init; }
+    public bool? ConditionTerminal { get; init; }
+    public PassiveChangeReport? LastPassiveChange { get; init; }
 }
 internal sealed record WorkCompletionRecord(string OrderId, string Token, string ActorId, int Quantity, long Tick, string? OperationId = null);
 internal sealed record WorkImage(Procedure[] Procedures,FacilityReport[] Reports,BatchState[] Batches,string Digest)
@@ -110,6 +118,7 @@ internal sealed record WorkImage(Procedure[] Procedures,FacilityReport[] Reports
     public CapacityReport[]? Capacities { get; init; }
     public CapacityClaim[]? CapacityClaims { get; init; }
     public ReleasedCapacityRecord[]? ReleasedCapacities { get; init; }
+    public PassiveChangeReport[]? PassiveChanges { get; init; }
 }
 
 public sealed partial class EngineSession
@@ -234,6 +243,23 @@ internal sealed partial class Behavior
                 (op.Resource==null ? op.Units==0 : resources.ContainsKey(op.Resource) && op.Units is >0 and <=10000),
                 "Invalid transition, input or time window.");
         }
+        if (input.PassiveTransitions is { } passive)
+        {
+            Require(passive.Length is >0 and <=32,"Invalid passive transition count.");
+            var seenPassiveIds=new HashSet<string>(StringComparer.Ordinal);
+            var seenEdges=new HashSet<(string,string)>();
+            foreach (var pt in passive)
+            {
+                ArgumentNullException.ThrowIfNull(pt);
+                ModuleCatalog.CheckId(pt.Id,"passiveTransitionId");
+                ModuleCatalog.CheckId(pt.Input,"passiveInput");
+                ModuleCatalog.CheckId(pt.Output,"passiveOutput");
+                Require(seenPassiveIds.Add(pt.Id) && pt.Input!=pt.Output &&
+                    seenEdges.Add((pt.Input,pt.Output)) &&
+                    (pt.MinElapsed==null || pt.MinElapsed is >=0 and <=MaxTick),
+                    "Invalid passive condition transition.");
+            }
+        }
         var key=(input.Id,input.Version);
         if (procedures.TryGetValue(key,out var prior))
         {
@@ -245,7 +271,7 @@ internal sealed partial class Behavior
             Effects=op.Effects?.ToArray(),
             Inputs=op.Inputs?.ToArray(),
             Tools=op.Tools?.ToArray()
-        }).ToArray() });
+        }).ToArray(), PassiveTransitions=input.PassiveTransitions?.ToArray() });
         return true;
     }
 

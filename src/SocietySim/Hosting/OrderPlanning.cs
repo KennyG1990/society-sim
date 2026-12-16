@@ -21,6 +21,8 @@ internal sealed partial class Behavior
         blocker="deadline";
         if (tick>=o.Deadline) return null;
         if (state.Deposit!=null) return FindPickup(m,state,routes,known,out blocker);
+        if (state.ConditionTerminal==true) { blocker="unrecoverable"; return null; }
+        if (state.ConditionExpiresAt is long expNow && tick>=expNow) { blocker="expired"; return null; }
         if (ActiveClaimForOrder(o.OrderId) is { State: "held" }) { blocker="capacityHeld"; return null; }
         var reportsHere=routes.Where(r=>reports.TryGetValue((who,r.Place),out var f) &&
                 f.Source==(o.Source??o.Authority) && tick-f.Tick<World.Retention)
@@ -38,6 +40,8 @@ internal sealed partial class Behavior
                 { remaining[r.Input]=cost+r.Duration; changed=true; }
             if (!changed) break;
         }
+        if (state.Condition!=o.Final && !remaining.ContainsKey(state.Condition) && HasAnyPassiveHistory(o.OrderId))
+        { blocker="unrecoverable"; return null; }
         Offer? prefix=null;
         long estimate=long.MaxValue;
         var paths=new Dictionary<string,List<Route>>(StringComparer.Ordinal) { [m.Place]=routes };
@@ -50,7 +54,7 @@ internal sealed partial class Behavior
         bool missedDeadline=false;
         void Missing(string reason,int depth)
         {
-            if (reason=="deadline") missedDeadline=true;
+            if (reason is "deadline" or "expired") missedDeadline=true;
             if (depth<deepest) return;
             if (depth==deepest && !(failure=="noCapacity" && reason!="noCapacity")) return;
             deepest=depth;
@@ -151,12 +155,20 @@ internal sealed partial class Behavior
                     if (route==null) { Missing("route",depth); continue; }
                     int duration=op?.Duration??1;
                     long until=Math.Min(o.Deadline-(op==null?0:remaining[op.Output]),op?.End??MaxTick);
-                    if (node.At+route.Distance+duration>until && Journey(who)!=null)
+                    long maxFinish=node.First==null && state.ConditionExpiresAt is long condExp
+                        ? Math.Min(until,condExp-1)
+                        : until;
+                    if (node.At+route.Distance+duration>maxFinish && Journey(who)!=null)
                         route=WeightedRoutes(node.Place,known,null).First(r=>r.Place==site);
                     long start=node.At+route.Distance;
                     if (start<(op?.Start??0)) { Missing("window",depth); continue; }
                     long finish=start+duration;
-                    if (finish>until) { Missing("deadline",depth); continue; }
+                    if (finish>maxFinish)
+                    {
+                        Missing(node.First==null && state.ConditionExpiresAt is long ce && finish>=ce && finish<=until
+                            ? "expired" : "deadline",depth);
+                        continue;
+                    }
                     var levels=OperationLevels(node.Levels,op,finish);
                     if (levels==null)
                     {
@@ -313,7 +325,9 @@ internal sealed partial class Behavior
                 b.Condition,b.Completed,b.Assignment,st.Status,null,null,null,b.Last,null,null,b.Deposit,b.Pickup,
                 b.DepositRevision)
             {
-                CapacityClaim=ActiveClaimForOrder(q.OrderId)
+                CapacityClaim=ActiveClaimForOrder(q.OrderId),
+                ConditionExpiresAt=b.ConditionExpiresAt,
+                LastPassiveChange=b.LastPassiveChange
             };
         }
         var m=minds[b.Holder];
@@ -330,7 +344,7 @@ internal sealed partial class Behavior
         string? recovery=blocker switch
         {
             null=>null,"knowledge" or "capability"=>"teachOrTransfer","stock"=>"supplyOrResurvey",
-            "route"=>"observeRoute","deadline"=>"expired","window"=>"wait","searchLimit"=>"reduceAlternatives",
+            "route"=>"observeRoute","deadline"=>"expired","expired" or "unrecoverable"=>"returnOrder","window"=>"wait","searchLimit"=>"reduceAlternatives",
             "reserve"=>"recoverOrTransfer","capacity"=>"waitOrRelease","capacityHeld"=>"depositOrRelease",
             _=>"refreshObservation"
         };
@@ -339,7 +353,9 @@ internal sealed partial class Behavior
             b.Condition,b.Completed,b.Assignment,status,blocker,recovery,done?null:m.Step?.Work,b.Last,
             done?null:b.Holder,done?null:holder,b.Deposit,b.Pickup,b.DepositRevision)
         {
-            CapacityClaim=ActiveClaimForOrder(b.Order.OrderId)
+            CapacityClaim=ActiveClaimForOrder(b.Order.OrderId),
+            ConditionExpiresAt=done?null:b.ConditionExpiresAt,
+            LastPassiveChange=b.LastPassiveChange
         };
     }
 }

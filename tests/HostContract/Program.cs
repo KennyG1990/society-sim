@@ -147,6 +147,7 @@ try
     DiscretionaryContract.Check(directory.FullName);
     HelpArbitrationContract.Check(directory.FullName);
     ReusableCapacityContract.Check(directory.FullName);
+    PassiveChangesContract.Check(directory.FullName);
 }
 finally
 {

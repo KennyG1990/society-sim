@@ -35,7 +35,14 @@ public sealed record ShortageRelease(
     long? DepositRevision = null,
     string? ReclaimedBy = null);
 
-public sealed record ShortageCancel(string TicketId, string Authority, long Tick, string Reason);
+public sealed record ShortageCancel(
+    string TicketId,
+    string Authority,
+    long Tick,
+    string Reason,
+    string? SiteId = null,
+    long? DepositRevision = null,
+    string? ReclaimedBy = null);
 
 public sealed record ShortageQuery(string? TicketId = null, string? Status = null);
 
@@ -126,10 +133,12 @@ public sealed partial class EngineSession
     {
         ArgumentNullException.ThrowIfNull(input);
         CheckForkMutation(input.Tick);
+        if (input.ReclaimedBy != null && NetworkInTransit(input.ReclaimedBy))
+            throw new ArgumentException("In-transit participant cannot reclaim local shortage custody.");
         if (input.Tick < NetworkTick)
             throw new ArgumentException("Shortage cancellation predates existing settlement network history.");
         return RecordApplied(Decisions.CancelShortageOrder(input), input.Tick, "behavior", "cancelShortageOrder",
-            referenceId: input.TicketId);
+            otherActorId: input.ReclaimedBy, siteId: input.SiteId, referenceId: input.TicketId);
     }
 
     public ShortageStatusView ShortageStatus(ShortageQuery? query = null) =>
@@ -244,6 +253,9 @@ internal sealed partial class Behavior
             ActorCanWork?.Invoke(actorId) == false || NetworkTransit?.Invoke(actorId) == true)
             return false;
         var o = st.Order;
+        if (batches.TryGetValue(o.OrderId, out var pb) &&
+            (pb.ConditionTerminal == true || (pb.ConditionExpiresAt is long pe && tick >= pe)))
+            return false;
         if (batches.TryGetValue(o.OrderId, out var cb) && cb.Deposit == null &&
             cb.PickupSiteId is string custodySite &&
             (retiredSites.Contains(custodySite) || m.Place != custodySite))
@@ -417,6 +429,8 @@ internal sealed partial class Behavior
         ArgumentNullException.ThrowIfNull(cancel);
         ModuleCatalog.CheckId(cancel.TicketId, "ticketId");
         ModuleCatalog.CheckId(cancel.Authority, "authority");
+        if (cancel.SiteId != null) ModuleCatalog.CheckId(cancel.SiteId, "site");
+        if (cancel.ReclaimedBy != null) ModuleCatalog.CheckId(cancel.ReclaimedBy, "reclaimedBy");
         if (string.IsNullOrWhiteSpace(cancel.Reason) || cancel.Reason.Length > 256)
             throw new ArgumentException("Supply a cancellation reason up to 256 characters.");
 
@@ -428,9 +442,27 @@ internal sealed partial class Behavior
             "Claimed, delivered, or already cancelled shortage tickets cannot be cancelled directly.");
         if (batches.TryGetValue(st.Order.OrderId, out var releasedBatch))
         {
-            Require(releasedBatch.Deposit == null, "Reclaim stationary custody before cancelling shortage ticket.");
-            if (releasedBatch.PickupSiteId != null)
-                batches[st.Order.OrderId] = releasedBatch with { PickupSiteId = null };
+            if (releasedBatch.Deposit is { } dep)
+            {
+                Require(cancel.SiteId == dep.SiteId &&
+                    cancel.DepositRevision == releasedBatch.DepositRevision &&
+                    cancel.ReclaimedBy == dep.Source,
+                    "Reclaim stationary custody before cancelling shortage ticket.");
+                batches[st.Order.OrderId] = releasedBatch with { Deposit = null, Pickup = null, PickupSiteId = null };
+                ReleaseOrderCapacityClaim(st.Order.OrderId);
+            }
+            else
+            {
+                Require(cancel.SiteId == null && cancel.DepositRevision == null && cancel.ReclaimedBy == null,
+                    "Unmatched stationary custody reclaim on shortage cancellation.");
+                if (releasedBatch.PickupSiteId != null)
+                    batches[st.Order.OrderId] = releasedBatch with { PickupSiteId = null };
+            }
+        }
+        else
+        {
+            Require(cancel.SiteId == null && cancel.DepositRevision == null && cancel.ReclaimedBy == null,
+                "Unmatched stationary custody reclaim on shortage cancellation.");
         }
         shortages[st.Order.TicketId] = st with
         {
@@ -714,10 +746,14 @@ internal sealed partial class Behavior
                     minds.ContainsKey(lr.ActorId),
                     "Invalid saved shortage release receipt.");
             if (st.LastCancel is { } lx)
+            {
+                if (lx.SiteId != null) ModuleCatalog.CheckId(lx.SiteId, "site");
+                if (lx.ReclaimedBy != null) ModuleCatalog.CheckId(lx.ReclaimedBy, "reclaimedBy");
                 Require(lx.TicketId == st.Order.TicketId && lx.Authority == st.Order.Authority &&
                     st.Status == "cancelled" && lx.Tick >= 0 && lx.Tick <= tick &&
                     !string.IsNullOrWhiteSpace(lx.Reason) && lx.Reason.Length <= 256,
                     "Invalid saved shortage cancellation receipt.");
+            }
         }
     }
 
@@ -758,7 +794,7 @@ internal sealed partial class Behavior
                     break;
                 default:
                     Require(st.Claimant == null && st.ClaimedAt == null && st.ClaimExpiresAt == null &&
-                        (!hasBatch || b!.Unclaimed == true),
+                        (!hasBatch || (b!.Unclaimed == true && (st.Status != "cancelled" || b.Deposit == null))),
                         "Invalid unclaimed shortage state.");
                     break;
             }

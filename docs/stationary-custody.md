@@ -17,6 +17,7 @@ Send each message at its stated tick. Advance the normal clock between them. The
 - Read assignee, physicalHolder, siteId, condition, deposit, depositRevision and pickup on orderStatus. Absent fields have no current value. Legacy holder is absent during a deposit and denotes the last handler on a closed order. The original order.actorId stays historical.
 - While deposited, transferOrder reassigns responsibility remotely to an idle eligible worker, including during an unrelated trip. The new worker needs their own facility and pickup reports. Unknown collection prevents transfer. A retired site cannot hold stock.
 
+- With `passiveChangeVersion: 1` on `behavior`, an unattended deposited batch may change condition via host-attested `reportPassiveChange` against `Procedure.passiveTransitions`, triggering replanning, early recovery before `readyAt`, or `"expired"` / `"unrecoverable"` return without inventing product or labor credit. See [passive changes](passive-changes.md).
 - When combining stationary custody with scarce exclusive pools or unique assets (`reusableCapacityVersion: 1`), `depositOrder` can bind either an operation's `"held"` `capacityClaimId` or a fresh `"custody"` `capacityId` (`capacitySlots`), keeping the slot occupied across departure, `transferOrder`, or shortage release until confirmed `collect`, `returnOrder`, or `releaseCapacity`. See [reusable capacity](reusable-capacity.md).
 
 ## Collect or recover

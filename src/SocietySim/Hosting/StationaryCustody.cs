@@ -48,19 +48,34 @@ internal sealed partial class Behavior
         }
         var o=b.Order;
         Require(b.Returned==null && b.Last?.Kind!="delivered" && d.OrderId==o.OrderId &&
-            d.SubjectId==o.SubjectId && d.Quantity==o.Quantity && d.Condition==b.Condition &&
+            d.SubjectId==o.SubjectId && d.Quantity==o.Quantity &&
             d.Source==(o.Source??o.Authority) && d.Assignment>=0 && d.Assignment<=b.Assignment &&
             d.Revision==b.DepositRevision && d.Tick>=0 && d.Tick<=tick &&
             d.ReadyAt>=d.Tick && d.ReadyAt<o.Deadline && !retiredSites.Contains(d.SiteId) &&
             reports.TryGetValue((d.ActorId,d.SiteId),out var f) && d.Survey>0 &&
             f.Revision>=d.Survey && (d.Assignment!=b.Assignment || d.ActorId==b.Holder),"Invalid deposit.");
+        var chain=DepositPassiveChain(o.OrderId,d.Revision);
+        if (chain==null || chain.Count==0)
+            Require(d.Condition==b.Condition,"Invalid deposit.");
+        else
+        {
+            var firstTrans=procedures[(o.ProcedureId,o.Version)].PassiveTransitions?.FirstOrDefault(t=>
+                t.Input==chain[0].PriorCondition && t.Output==chain[0].ObservedCondition);
+            Require(chain[0].PriorCondition==d.Condition && chain[^1].ObservedCondition==b.Condition &&
+                chain[0].Tick>=d.Tick &&
+                (firstTrans?.MinElapsed==null || chain[0].Tick-d.Tick>=firstTrans.MinElapsed.Value) &&
+                chain.All(x=>x.SiteId==d.SiteId && x.Source==d.Source && x.SubjectId==d.SubjectId &&
+                    x.Quantity==d.Quantity && (x.ExpiresAt==null || x.ExpiresAt.Value>=d.Tick)) &&
+                b.LastPassiveChange==chain[^1],
+                "Invalid deposit.");
+        }
         Require(!(d.CapacityClaimId!=null && d.CapacityId!=null),
             "Specify either capacityClaimId or capacityId on deposit, not both.");
         if (d.CapacityClaimId!=null) ModuleCatalog.CheckId(d.CapacityClaimId,"capacityClaimId");
         if (d.CapacityId!=null) ModuleCatalog.CheckId(d.CapacityId,"capacityId");
         Require(d.CapacitySlots==null || (d.CapacityId!=null && d.CapacitySlots is >=1 and <=10000),
             "Invalid deposit capacity slots.");
-        if (b.Pickup is {} p) CheckPickup(b,p);
+        if (b.Pickup is {} p) CheckPickup(b,p,live:false);
     }
 
     internal bool DepositOrder(DepositReceipt d)
@@ -74,7 +89,10 @@ internal sealed partial class Behavior
             m.BusyAt!=tick && d.Tick==tick && d.Revision>0 && d.Revision-1==(b.DepositRevision??0) &&
             reports.TryGetValue((b.Holder,m.Place),out var f) && f.Access && f.Source==d.Source &&
             f.Revision==d.Survey && tick-f.Tick<World.Retention,"Unconfirmed deposit.");
-        var next=b with { Deposit=d,DepositRevision=d.Revision };
+        Require(b.ConditionTerminal!=true && (b.ConditionExpiresAt is not long exp || tick<exp),
+            "Cannot deposit an expired or unrecoverable batch.");
+        var next=b with { Deposit=d,DepositRevision=d.Revision,
+            LastPassiveChange=b.ConditionExpiresAt==null ? null : b.LastPassiveChange };
         CheckDeposit(next);
         CheckDepositCapacityBinding(next,d);
         batches[d.OrderId]=next;
@@ -83,13 +101,24 @@ internal sealed partial class Behavior
         return true;
     }
 
-    private void CheckPickup(BatchState b,PickupReport p)
+    private void CheckPickup(BatchState b,PickupReport p,bool live=true)
     {
-        Require(b.Deposit is {} d && p.OrderId==d.OrderId && p.ActorId==b.Holder &&
-            p.SubjectId==d.SubjectId && p.Quantity==d.Quantity && p.Condition==d.Condition &&
+        if (b.Deposit is not {} d) throw new ArgumentException("Invalid pickup observation.");
+        bool conditionOk=p.Condition==b.Condition;
+        if (!conditionOk && !live && DepositPassiveChain(d.OrderId,d.Revision) is { Count:>0 } chain)
+        {
+            conditionOk=p.Condition==d.Condition && p.Tick<=chain[0].Tick;
+            for (int i=0;!conditionOk && i<chain.Count;i++)
+                if (chain[i].ObservedCondition==p.Condition && p.Tick>=chain[i].Tick &&
+                    (i+1==chain.Count || p.Tick<=chain[i+1].Tick))
+                    conditionOk=true;
+        }
+        bool readyTimeOk=p.State!="ready" || p.Tick>=d.ReadyAt || HasPassiveChangeForDeposit(d.OrderId,d.Revision);
+        Require(p.OrderId==d.OrderId && p.ActorId==b.Holder &&
+            p.SubjectId==d.SubjectId && p.Quantity==d.Quantity && conditionOk &&
             p.SiteId==d.SiteId && p.Source==d.Source && p.Assignment==b.Assignment &&
             p.DepositRevision==d.Revision && p.Revision>0 && p.Tick>=d.Tick && p.Tick<=tick &&
-            p.State is "ready" or "missing" or "waiting" && (p.State!="ready" || p.Tick>=d.ReadyAt) &&
+            p.State is "ready" or "missing" or "waiting" && readyTimeOk &&
             reports.TryGetValue((b.Holder,d.SiteId),out var f) && p.Survey>0 && p.Survey<=f.Revision,
             "Invalid pickup observation.");
     }
@@ -112,10 +141,12 @@ internal sealed partial class Behavior
     private string? PickupBlocker(BatchState b)
     {
         var d=b.Deposit!;
+        if (b.ConditionTerminal==true) return "unrecoverable";
+        if (b.ConditionExpiresAt is long exp && tick>=exp) return "expired";
         if (!reports.TryGetValue((b.Holder,d.SiteId),out var f) || f.Source!=d.Source ||
             tick-f.Tick>=World.Retention) return "observation";
         if (!f.Access) return "access";
-        if (b.Pickup is not {} p || p.Survey!=f.Revision || tick-p.Tick>=World.Retention)
+        if (b.Pickup is not {} p || p.Condition!=b.Condition || p.Survey!=f.Revision || tick-p.Tick>=World.Retention)
             return "observation";
         if (p.State!="ready") return p.State;
         if (b.Last?.Step?.Work?.Pickup==p && b.Proof?.Failure is {} why) return why;
@@ -124,14 +155,55 @@ internal sealed partial class Behavior
 
     private Offer? FindPickup(Mind m,BatchState b,List<Route> routes,Dictionary<string,Sighting> known,out string blocker)
     {
+        var o=b.Order;
+        var proc=procedures[(o.ProcedureId,o.Version)];
+        var remaining=new Dictionary<string,long>(StringComparer.Ordinal) { [o.Final]=1 };
+        for (int i=0;i<proc.Operations.Length;i++)
+        {
+            bool changed=false;
+            foreach (var r in proc.Operations)
+                if (remaining.TryGetValue(r.Output,out long cost) &&
+                    remaining.GetValueOrDefault(r.Input,long.MaxValue)>cost+r.Duration)
+                { remaining[r.Input]=cost+r.Duration; changed=true; }
+            if (!changed) break;
+        }
+        if (b.ConditionTerminal==true) { blocker="unrecoverable"; return null; }
+        if (b.ConditionExpiresAt is long expNow && tick>=expNow) { blocker="expired"; return null; }
         string site=b.Deposit!.SiteId;
+        if (!remaining.ContainsKey(b.Condition))
+        {
+            if (CanReachViaPassive(proc,b.Condition,[..remaining.Keys]))
+            {
+                blocker=PickupBlocker(b)??"waiting";
+                return null;
+            }
+            blocker="unrecoverable";
+            return null;
+        }
         blocker=PickupBlocker(b)??"";
         if (blocker!="") return null;
         var route=routes.FirstOrDefault(r=>r.Place==site);
         if (route==null) { blocker="route"; return null; }
-        if (tick+route.Distance+1>b.Order.Deadline && Journey(b.Holder)!=null)
+        long MinFirstStep(bool fast) => b.Condition==o.Final
+            ? (site==o.Destination ? 1 : ((fast
+                ? WeightedRoutes(site,known,null)
+                : Routes(site,known,b.Holder))
+                .FirstOrDefault(r=>r.Place==o.Destination)?.Distance??1)+1)
+            : proc.Operations.Where(op=>op.Input==b.Condition && remaining.ContainsKey(op.Output)).Min(op=>op.Duration);
+        long collectEnd=tick+route.Distance+1;
+        long minFirstStep=MinFirstStep(false);
+        bool deadlineFail=collectEnd>o.Deadline;
+        bool expiryFail=b.ConditionExpiresAt is long exp && (collectEnd>=exp || collectEnd+minFirstStep>=exp);
+        if ((deadlineFail || expiryFail) && Journey(b.Holder)!=null)
+        {
             route=WeightedRoutes(m.Place,known,null).First(r=>r.Place==site);
-        if (tick+route.Distance+1>b.Order.Deadline) { blocker="deadline"; return null; }
+            collectEnd=tick+route.Distance+1;
+            minFirstStep=MinFirstStep(true);
+            deadlineFail=collectEnd>o.Deadline;
+            expiryFail=b.ConditionExpiresAt is long expFast && (collectEnd>=expFast || collectEnd+minFirstStep>=expFast);
+        }
+        if (deadlineFail) { blocker="deadline"; return null; }
+        if (expiryFail) { blocker="expired"; return null; }
         return new(route,null,reports[(b.Holder,site)],null,0);
     }
 }

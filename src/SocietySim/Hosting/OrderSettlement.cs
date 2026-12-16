@@ -27,6 +27,7 @@ internal sealed partial class Behavior
             step.Token==TripToken(m,step) && w.OrderId==o.OrderId && w.SubjectId==o.SubjectId &&
             w.Quantity==o.Quantity && w.Input==b.Condition && w.ProcedureId==o.ProcedureId && w.Version==o.Version &&
             w.Assignment==b.Assignment && w.Started>=0 && w.Started<=tick && step.DueTick<=o.Deadline &&
+            b.ConditionTerminal!=true && (b.ConditionExpiresAt is not long ce || (w.Started<ce && step.DueTick<ce)) &&
             w.Identity>0 && reports.TryGetValue((b.Holder,m.Place),out var f) &&
             f.Source==w.Source && w.Source==(o.Source??o.Authority) && w.Survey>0 && w.Survey<=f.Revision,"Invalid work binding.");
         Require((b.Deposit!=null)==(w.Pickup!=null),"Invalid custody.");
@@ -121,6 +122,8 @@ internal sealed partial class Behavior
             var op=w.Operation==null ? null : procedures[(w.ProcedureId,w.Version)].Operations.First(r=>r.Id==w.Operation);
             var end=op?.End;
             levels=OperationLevels(levels,op,tick)??throw new ArgumentException("Insufficient reserve on completion.");
+            Require(b.ConditionTerminal!=true && (b.ConditionExpiresAt is not long condExp || tick<condExp),
+                "Expired or unrecoverable batch cannot succeed. Refuse and return custody.");
             Require(tick<=b.Order.Deadline && tick<=(end??MaxTick) &&
                 proof.Failure==null && proof.Condition==w.Output && current.Revision==w.Survey &&
                 current.Access && (!delivered || current.Accepting) &&
@@ -142,6 +145,7 @@ internal sealed partial class Behavior
         {
             Require(proof.Failure is "destinationFull" or "unavailable" or "access" or "changed" or "interrupted" &&
                 (proof.Condition==w.Input || w.Pickup==null && proof.Failure=="changed" && proof.Condition!=b.Order.Final &&
+                 (b.ConditionExpiresAt is not long exp || tick<exp) &&
                  procedures[(w.ProcedureId,w.Version)].Operations.Any(r=>r.Input==proof.Condition)),
                 "Supply a confirmed refusal or changed input condition.");
         }
@@ -183,9 +187,13 @@ internal sealed partial class Behavior
                 shortages[tid]=st with { ClaimExpiresAt=null };
         }
         if (delivered) carrying.Remove(who);
+        bool clearPassive=(success && w.Operation!=null) || proof.Condition!=b.Condition;
         batches[w.OrderId]=b with { Condition=proof.Condition,Completed=b.Completed+(success && w.Operation!=null?1:0),
             Deposit=collected?null:b.Deposit,Pickup=collected?null:b.Pickup,
-            Last=new(who,tick,kind,m.Place,step),Proof=proof,Fact=fact??b.Fact,Cancellation=cancellation };
+            Last=new(who,tick,kind,m.Place,step),Proof=proof,Fact=fact??b.Fact,Cancellation=cancellation,
+            ConditionExpiresAt=clearPassive?null:b.ConditionExpiresAt,
+            ConditionTerminal=clearPassive?null:b.ConditionTerminal,
+            LastPassiveChange=clearPassive?null:b.LastPassiveChange };
         if (w.Operation!=null && w.CapacityClaim is {} doneClaim)
         {
             var liveCap=capacityClaims[doneClaim.ClaimId];
@@ -213,7 +221,8 @@ internal sealed partial class Behavior
 
     private WorkImage? CaptureWork()
     {
-        if (procedures.Count==0 && reports.Count==0 && shortages.Count==0 && capacityReports.Count==0) return null;
+        if (procedures.Count==0 && reports.Count==0 && shortages.Count==0 && capacityReports.Count==0 &&
+            passiveHistory.Count==0) return null;
         var image=new WorkImage(procedures.Values.OrderBy(x=>x.Id,StringComparer.Ordinal).ThenBy(x=>x.Version).ToArray(),
             reports.Values.OrderBy(x=>x.ActorId,StringComparer.Ordinal).ThenBy(x=>x.SiteId,StringComparer.Ordinal).ToArray(),
             batches.Values.OrderBy(x=>x.Order.OrderId,StringComparer.Ordinal).ToArray(),"")
@@ -230,7 +239,8 @@ internal sealed partial class Behavior
                 .ToArray(),
             ReleasedCapacities = releasedCapacityClaims.Count == 0 ? null : releasedCapacityClaims.Values
                 .OrderBy(x => x.ClaimId, StringComparer.Ordinal)
-                .ToArray()
+                .ToArray(),
+            PassiveChanges = passiveHistory.Count == 0 ? null : passiveHistory.ToArray()
         };
         return image with { Digest=WorkDigest(image) };
     }
@@ -256,6 +266,7 @@ internal sealed partial class Behavior
                 Require(reports.TryAdd((f.ActorId,f.SiteId),f),"Duplicate report.");
             }
             RestoreCapacities(image.Capacities);
+            LoadPassiveChanges(image.PassiveChanges);
             RestoreShortages(image.ShortagePool);
             foreach (var b in image.Batches)
             {
@@ -291,12 +302,7 @@ internal sealed partial class Behavior
                         b.Transfer.OrderId==o.OrderId && b.Transfer.Recipient==b.Holder && b.Assignment>0 &&
                         b.Transfer.Revision==b.Assignment && b.Transfer.Authority==o.Authority),"Invalid saved custody.");
                 }
-                Require(b.Last==null ? b.Condition==o.Condition && b.Proof==null && b.Completed==0 :
-                    b.Last.Tick<=tick && b.Last.Step?.Work?.OrderId==o.OrderId && b.Proof?.SubjectId==o.SubjectId &&
-                    b.Proof.Condition==b.Condition && b.Proof.Quantity==o.Quantity &&
-                    b.Last.SiteId==b.Proof.SiteId && (b.Last.Kind!="delivered" ||
-                        b.Condition==o.Final && b.Last.SiteId==o.Destination && b.Proof.Failure==null),
-                    "Invalid saved order receipt.");
+                ValidateBatchConditionHistory(b);
                 if (b.Returned is {} back)
                     Require(b.Unclaimed!=true && b.Last?.Kind!="delivered" && back.ActorId==b.Holder && back.OrderId==o.OrderId &&
                         back.Assignment==b.Assignment && back.Authority==o.Authority && back.Condition==b.Condition &&
@@ -308,6 +314,7 @@ internal sealed partial class Behavior
                         carrying.TryAdd(b.Holder,o.OrderId),"Conflicting custody.");
             }
             ValidateShortagesAfterBatches();
+            ValidatePassiveChangesAfterBatches();
             RestoreCapacityClaims(image.CapacityClaims,image.ReleasedCapacities);
             if (image.Completions is { } comps)
             {
