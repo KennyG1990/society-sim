@@ -15,7 +15,7 @@ internal static class RankingChecks
             new("transport", "target", "wagons travel", .94f, "clouds", .03f),
             new("scarcity", "target", "empty supplies", .92f, "cold nights", null),
             new("repairs", "target", "repairs due", null, "unrelated", .05f),
-            new("wheat harvest", "target", "wheat harvest", .81f, "harvest moon", .96f),
+            new("wheat harvest", "target", "wheat harvest report", .81f, "harvest moon", .96f),
             new("repaired bridge", "target", "bridge now usable", .85f, "repaired shoes", .57f),
             new("seal", "target", "seal document", .74f, "marine animal", .88f),
             new("archive", "target", "archive shelf", .7f, "archive annex building", .7f),
@@ -39,7 +39,7 @@ internal static class RankingChecks
                 void Add(string id, string text, float? score, string who = "actor")
                 {
                     memory.Observe(new(id, 1, text, [who]));
-                    if (score is float c) vectors[text] = [c, MathF.Sqrt(1 - c * c)];
+                    if (score is float c) vectors.Add(text, [c, MathF.Sqrt(1 - c * c)]);
                 }
                 Add("target", item.Text, item.Score);
                 Add("other", item.Distractor, item.Other);
@@ -54,6 +54,10 @@ internal static class RankingChecks
                     var search = new ContextRetrieval("study", memory, query);
                     var result = mode == "lexical" ? search.Search() : search.Search("fixed", vectors);
                     var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                    if (mode != "lexical" && item.Expected != null && item.Score is float expected &&
+                        result.Hits.FirstOrDefault(h => h.Evidence.Id == "target") is { } target &&
+                        (target.Cosine == null || Math.Abs(target.Cosine.Value - expected) > 1e-5))
+                        throw new Exception("Synthetic cosine differs from its declared score");
                     var found = result.Hits.Select(h => h.Evidence.Id).ToArray();
                     if (repeat > 0) timings.Add(elapsed);
                     first ??= found;

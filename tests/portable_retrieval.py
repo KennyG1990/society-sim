@@ -260,13 +260,21 @@ def version_change(root, client):
     cfg, slot = world(root, "version")
     with client(cfg, slot) as g:
         setup(g)
+        pending = decision(g, actorId="peer", listenerId="guest")
+        g.call("bindActor", hostKey="guest", actorId="guest", kind="agent", capabilities=["witness"],
+               roles=["auditor"], expectedRevision=1)
+        denied(g, "resolveDecision", packetId=pending["packetId"], response='{"choice":0}')
+        pending = decision(g)
+        g.call("setCommitment", actorId="writer", goalId="promise-21", authority="peer", revision=2,
+               actionId="carry", targetId="bench-78", start=1, end=30, importance=25)
+        denied(g, "resolveDecision", packetId=pending["packetId"], response='{"choice":0}')
         packet = decision(g, actorId="peer")
         assert packet["legalMoves"]
         g.call("defineAction", actionId="carry", version=2, resourceId="supply", units=2,
                duration=1, effects=[dict(needId="focus", delta=1)])
         assert packet["legalMoves"] == decision(g, actorId="peer")["legalMoves"]
         denied(g, "resolveDecision", packetId=packet["packetId"], response='{"choice":1}')
-    print("PASS same-tick change to an action behind an unchanged legal menu")
+    print("PASS same-tick changes to listener identity, commitment and action behind an unchanged menu")
 
 
 def continuations(root, client):
