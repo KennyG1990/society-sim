@@ -336,6 +336,12 @@ internal sealed partial class Behavior
         if (o.RequiredKnowledge != null && !identity.Tags.Contains(o.RequiredKnowledge)) return false;
         if (condition == o.Final) return true;
         var ops = procedures[(o.ProcedureId, o.Version)].Operations;
+        if (pb?.OperationProgress is { View.State: "paused" or "ready" } prog)
+        {
+            var resOp = ops.First(op => op.Id == prog.View.OperationId);
+            return (resOp.Capability == null || identity.Tags.Contains(resOp.Capability)) &&
+                   (resOp.Knowledge == null || identity.Tags.Contains(resOp.Knowledge));
+        }
         return ops.Any(op => op.Input == condition &&
             (op.Capability == null || identity.Tags.Contains(op.Capability)) &&
             (op.Knowledge == null || identity.Tags.Contains(op.Knowledge)));
@@ -343,6 +349,7 @@ internal sealed partial class Behavior
 
     private bool IsUntouchedShortageBatch(BatchState b, ShortageOrder o, Mind claimantMind) =>
         b.Completed == 0 && b.Deposit == null && b.Transfer == null &&
+        b.OperationProgress == null && b.CheckpointHistory == null &&
         b.Condition == o.Condition && (b.Last == null || b.Last.Kind is "refused" or "cancelled") &&
         claimantMind.Step == null && !claimantMind.Waiting;
 
@@ -406,7 +413,8 @@ internal sealed partial class Behavior
         }
         carrying.Add(actorId, o.OrderId);
         long effDeadline = EffectiveShortageDeadline(st);
-        long? expires = o.ClaimTimeout is long timeout ? Math.Min(effDeadline, tick + timeout) : null;
+        long? expires = o.ClaimTimeout is long timeout && (existing == null || (existing.OperationProgress == null && existing.CheckpointHistory == null))
+            ? Math.Min(effDeadline, tick + timeout) : null;
         var (toActor, toTick) = KeepActiveTimeout(st, claim != null ? actorId : null);
         shortages[o.TicketId] = st with
         {
@@ -451,7 +459,8 @@ internal sealed partial class Behavior
             throw new ArgumentException("Deposit or release held capacity before releasing shortage order.");
 
         bool clearDeposit = false;
-        bool hasPartial = b.Completed > 0 || b.Condition != st.Order.Condition || b.Transfer != null;
+        bool hasPartial = b.Completed > 0 || b.Condition != st.Order.Condition || b.Transfer != null ||
+            b.OperationProgress != null || b.CheckpointHistory != null;
         if (b.Deposit is { } dep)
         {
             Require(rel.SiteId == dep.SiteId && rel.DepositRevision == b.DepositRevision &&
@@ -471,6 +480,9 @@ internal sealed partial class Behavior
         bool expired = tick >= EffectiveShortageDeadline(st) || AllEndpointsRetired(ActiveShortageEndpoints(st));
         bool keepDeposit = b.Deposit != null && !clearDeposit;
         string? pickupSite = !keepDeposit && hasPartial ? rel.SiteId : null;
+        var nextProg = b.OperationProgress is { } opProg
+            ? opProg with { View = opProg.View with { Assignment = nextAssign } }
+            : null;
         batches[b.Order.OrderId] = b with
         {
             Unclaimed = true,
@@ -478,7 +490,8 @@ internal sealed partial class Behavior
             Transfer = null,
             Deposit = clearDeposit ? null : b.Deposit,
             Pickup = null,
-            PickupSiteId = pickupSite
+            PickupSiteId = pickupSite,
+            OperationProgress = nextProg
         };
         if (b.Deposit != null)
         {
@@ -657,13 +670,24 @@ internal sealed partial class Behavior
         if (cond == st.Order.Final) return ticketScore;
         var ops = procedures[(st.Order.ProcedureId, st.Order.Version)].Operations;
         int? bestFamBps = null;
-        foreach (var op in ops)
+        if (batches.TryGetValue(st.Order.OrderId, out var pb) &&
+            pb.OperationProgress is { View.State: "paused" or "ready" } prog)
         {
-            if (op.Input != cond) continue;
-            if (op.Capability != null && !identity.Tags.Contains(op.Capability)) continue;
-            if (op.Knowledge != null && !identity.Tags.Contains(op.Knowledge)) continue;
-            int bps = op.Family != null ? FamilyPreferenceBps(actorId, op.Family, tick) : 10_000;
-            if (bestFamBps == null || bps > bestFamBps.Value) bestFamBps = bps;
+            var resOp = ops.First(op => op.Id == prog.View.OperationId);
+            if ((resOp.Capability == null || identity.Tags.Contains(resOp.Capability)) &&
+                (resOp.Knowledge == null || identity.Tags.Contains(resOp.Knowledge)))
+                bestFamBps = resOp.Family != null ? FamilyPreferenceBps(actorId, resOp.Family, tick) : 10_000;
+        }
+        else
+        {
+            foreach (var op in ops)
+            {
+                if (op.Input != cond) continue;
+                if (op.Capability != null && !identity.Tags.Contains(op.Capability)) continue;
+                if (op.Knowledge != null && !identity.Tags.Contains(op.Knowledge)) continue;
+                int bps = op.Family != null ? FamilyPreferenceBps(actorId, op.Family, tick) : 10_000;
+                if (bestFamBps == null || bps > bestFamBps.Value) bestFamBps = bps;
+            }
         }
         return bestFamBps is int famBps && famBps != 10_000
             ? Math.Max(1L, ticketScore * famBps / 10_000L)

@@ -76,6 +76,7 @@
     "py:check_planner_forks",
     "py:check_portability",
     "py:check_preferences",
+    "py:check_procedure_progress",
     "py:check_procedures",
     "py:check_processes",
     "py:check_procurement",

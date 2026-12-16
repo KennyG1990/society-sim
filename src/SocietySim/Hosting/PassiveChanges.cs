@@ -190,7 +190,8 @@ internal sealed partial class Behavior
             Condition = input.ObservedCondition,
             ConditionExpiresAt = input.ExpiresAt,
             ConditionTerminal = nextTerminal,
-            LastPassiveChange = input
+            LastPassiveChange = input,
+            OperationProgress = null
         };
 
         if (b.Unclaimed != true)

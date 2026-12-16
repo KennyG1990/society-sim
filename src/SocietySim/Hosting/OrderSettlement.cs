@@ -3,11 +3,11 @@ namespace SocietySim.Hosting;
 internal sealed partial class Behavior
 {
     // Projections and confirmations use the same decay, bounds and per-batch effects.
-    private LevelState[]? OperationLevels(LevelState[] before,Operation? op,long at)
+    private LevelState[]? ApplyNeedEffects(LevelState[] before,NeedEffect[]? effects,long at)
     {
-        if (op?.Effects==null) return before;
+        if (effects==null) return before;
         var next=before.ToArray();
-        foreach (var effect in op.Effects)
+        foreach (var effect in effects)
         {
             int i=Array.FindIndex(before,l=>l.NeedId==effect.NeedId);
             if (i<0) return null;
@@ -17,6 +17,9 @@ internal sealed partial class Behavior
         }
         return next;
     }
+
+    private LevelState[]? OperationLevels(LevelState[] before,Operation? op,long at) =>
+        ApplyNeedEffects(before,op?.Effects,at);
 
     private void CheckWork(Mind m,PendingStep step,BatchState b)
     {
@@ -40,6 +43,7 @@ internal sealed partial class Behavior
         Require((b.Deposit!=null)==(w.Pickup!=null),"Invalid custody.");
         if (w.Pickup is {} pickup)
         {
+            Require(w.CheckpointId==null,"Unexpected checkpoint on pickup step.");
             CheckPickup(b,pickup);
             Require(pickup.State=="ready" && pickup.SiteId==m.Place && pickup.Survey==w.Survey &&
                 pickup.Tick<=w.Started && b.Pickup!=null && pickup.Revision<=b.Pickup.Revision &&
@@ -58,8 +62,8 @@ internal sealed partial class Behavior
                 ? m.Place==o.Destination
                 : (w.EndpointRevision==effEndpointRev ? depEp!=null && !retiredSites.Contains(m.Place) : sites.ContainsKey(m.Place));
             Require(step.Purpose=="deliver" && validPlace && w.Input==o.Final && w.Output==o.Final &&
-                w.Tool==null && w.Tools==null && w.Target==null && w.InputReservations==null &&
-                w.Units==0 && w.EffectProof==null && step.DueTick==w.Started+1,"Invalid delivery.");
+                w.CheckpointId==null && w.Tool==null && w.Tools==null && w.Target==null &&
+                w.InputReservations==null && w.Units==0 && w.EffectProof==null && step.DueTick==w.Started+1,"Invalid delivery.");
             bool expectCap=o.Endpoints!=null &&
                 (w.EndpointRevision==effEndpointRev ? depEp?.Capacity!=null : w.CapacityClaim!=null);
             if (expectCap)
@@ -84,32 +88,85 @@ internal sealed partial class Behavior
         {
             if (procedures[(w.ProcedureId,w.Version)].Operations.FirstOrDefault(r=>r.Id==w.Operation) is not { } op)
                 throw new ArgumentException("Invalid operation.");
-            Require(step.Purpose=="operate" && op.Tool==w.Tool &&
-                (op.Tools==null ? w.Tools==null : w.Tools!=null && op.Tools.SequenceEqual(w.Tools,StringComparer.Ordinal)) &&
-                w.Input==op.Input && w.Output==op.Output &&
-                w.EffectProof==(op.Effects==null?null:Hash(op.Effects)) &&
-                step.DueTick==w.Started+op.Duration && w.Started>=op.Start && step.DueTick<=(op.End??MaxTick),"Invalid operation.");
-            if (op.Inputs is { } bomInputs)
+            if (w.CheckpointId is string cpId)
             {
-                if (w.Target!=null || w.Units!=0 || w.InputReservations is not { } res || res.Length!=bomInputs.Length)
-                    throw new ArgumentException("Invalid operation bill of materials.");
-                var seenTargets=new HashSet<string>(StringComparer.Ordinal);
-                for (int i=0;i<bomInputs.Length;i++)
+                if (b.OperationProgress is not { View.State: "ready" } prog ||
+                    prog.View.CheckpointId!=cpId || prog.View.OperationId!=op.Id || op.Resumable!=true)
+                    throw new ArgumentException("Invalid or inactive resumed operation checkpoint.");
+                Require(step.Purpose=="operate" && op.Tool==w.Tool &&
+                    (op.Tools==null ? w.Tools==null : w.Tools!=null && op.Tools.SequenceEqual(w.Tools,StringComparer.Ordinal)) &&
+                    w.Input==prog.View.IntermediateCondition && w.Output==op.Output &&
+                    w.EffectProof==(prog.View.RemainingEffects==null?null:Hash(prog.View.RemainingEffects)) &&
+                    step.DueTick==w.Started+prog.View.RemainingDuration && w.Started>=op.Start &&
+                    step.DueTick<=(op.End??MaxTick),"Invalid resumed operation.");
+                if (op.Inputs is { } bomInputs)
                 {
-                    var req=bomInputs[i];
-                    var got=res[i];
-                    Require(got!=null && seenTargets.Add(got.TargetId) && got.ResourceId==req.ResourceId &&
-                        got.Units==req.Units*o.Quantity && sites[m.Place].Targets.Contains(got.TargetId) &&
-                        targets.TryGetValue(got.TargetId,out var stock) && stock.Last.ResourceId==got.ResourceId,
-                        "Invalid operation bill of materials.");
+                    var expected=new List<(string ResourceId,int Units)>();
+                    for (int idx=0;idx<bomInputs.Length;idx++)
+                    {
+                        int rem=prog.View.RemainingInputs![idx].Units;
+                        if (rem>0) expected.Add((bomInputs[idx].ResourceId,rem));
+                    }
+                    if (expected.Count==0)
+                    {
+                        Require(w.Target==null && w.Units==0 && w.InputReservations==null,
+                            "Unexpected reservations for already-consumed resumed bill of materials.");
+                    }
+                    else
+                    {
+                        if (w.Target!=null || w.Units!=0 || w.InputReservations is not { } res || res.Length!=expected.Count)
+                            throw new ArgumentException("Invalid resumed operation bill of materials.");
+                        var seenTargets=new HashSet<string>(StringComparer.Ordinal);
+                        for (int i=0;i<expected.Count;i++)
+                        {
+                            var req=expected[i];
+                            var got=res[i];
+                            Require(got!=null && seenTargets.Add(got.TargetId) && got.ResourceId==req.ResourceId &&
+                                got.Units==req.Units && sites[m.Place].Targets.Contains(got.TargetId) &&
+                                targets.TryGetValue(got.TargetId,out var stock) && stock.Last.ResourceId==got.ResourceId,
+                                "Invalid resumed operation bill of materials.");
+                        }
+                    }
+                }
+                else
+                {
+                    Require(w.InputReservations==null && w.Units==prog.View.RemainingUnits &&
+                        (prog.View.RemainingUnits==0 ? w.Target==null :
+                        w.Target!=null && sites[m.Place].Targets.Contains(w.Target) &&
+                        targets[w.Target].Last.ResourceId==op.Resource),"Invalid resumed operation inputs.");
                 }
             }
             else
             {
-                Require(w.InputReservations==null && w.Units==op.Units*o.Quantity &&
-                    (op.Resource==null ? w.Target==null :
-                    w.Target!=null && sites[m.Place].Targets.Contains(w.Target) &&
-                    targets[w.Target].Last.ResourceId==op.Resource),"Invalid operation.");
+                Require(b.OperationProgress is not { View.State: "paused" or "ready" },
+                    "Resume or abandon active operation progress first.");
+                Require(step.Purpose=="operate" && op.Tool==w.Tool &&
+                    (op.Tools==null ? w.Tools==null : w.Tools!=null && op.Tools.SequenceEqual(w.Tools,StringComparer.Ordinal)) &&
+                    w.Input==op.Input && w.Output==op.Output &&
+                    w.EffectProof==(op.Effects==null?null:Hash(op.Effects)) &&
+                    step.DueTick==w.Started+op.Duration && w.Started>=op.Start && step.DueTick<=(op.End??MaxTick),"Invalid operation.");
+                if (op.Inputs is { } bomInputs)
+                {
+                    if (w.Target!=null || w.Units!=0 || w.InputReservations is not { } res || res.Length!=bomInputs.Length)
+                        throw new ArgumentException("Invalid operation bill of materials.");
+                    var seenTargets=new HashSet<string>(StringComparer.Ordinal);
+                    for (int i=0;i<bomInputs.Length;i++)
+                    {
+                        var req=bomInputs[i];
+                        var got=res[i];
+                        Require(got!=null && seenTargets.Add(got.TargetId) && got.ResourceId==req.ResourceId &&
+                            got.Units==req.Units*o.Quantity && sites[m.Place].Targets.Contains(got.TargetId) &&
+                            targets.TryGetValue(got.TargetId,out var stock) && stock.Last.ResourceId==got.ResourceId,
+                            "Invalid operation bill of materials.");
+                    }
+                }
+                else
+                {
+                    Require(w.InputReservations==null && w.Units==op.Units*o.Quantity &&
+                        (op.Resource==null ? w.Target==null :
+                        w.Target!=null && sites[m.Place].Targets.Contains(w.Target) &&
+                        targets[w.Target].Last.ResourceId==op.Resource),"Invalid operation.");
+                }
             }
             if (op.Capacity is {} capReq)
             {
@@ -149,7 +206,9 @@ internal sealed partial class Behavior
         {
             var op=w.Operation==null ? null : procedures[(w.ProcedureId,w.Version)].Operations.First(r=>r.Id==w.Operation);
             var end=op?.End;
-            levels=OperationLevels(levels,op,tick)??throw new ArgumentException("Insufficient reserve on completion.");
+            var stepEffects=w.Operation!=null && w.CheckpointId!=null
+                ? b.OperationProgress!.View.RemainingEffects : op?.Effects;
+            levels=ApplyNeedEffects(levels,stepEffects,tick)??throw new ArgumentException("Insufficient reserve on completion.");
             Require(b.ConditionTerminal!=true && (b.ConditionExpiresAt is not long condExp || tick<condExp),
                 "Expired or unrecoverable batch cannot succeed. Refuse and return custody.");
             Require(tick<=EffectiveDeadline(b) && tick<=(end??MaxTick) &&
@@ -173,9 +232,9 @@ internal sealed partial class Behavior
         else
         {
             Require(proof.Failure is "destinationFull" or "unavailable" or "access" or "changed" or "interrupted" &&
-                (proof.Condition==w.Input || w.Pickup==null && proof.Failure=="changed" && proof.Condition!=b.Order.Final &&
+                (proof.Condition==w.Input || (w.CheckpointId==null && w.Pickup==null && proof.Failure=="changed" && proof.Condition!=b.Order.Final &&
                  (b.ConditionExpiresAt is not long exp || tick<exp) &&
-                 procedures[(w.ProcedureId,w.Version)].Operations.Any(r=>r.Input==proof.Condition)),
+                 procedures[(w.ProcedureId,w.Version)].Operations.Any(r=>r.Input==proof.Condition))),
                 "Supply a confirmed refusal or changed input condition.");
         }
         string kind=cancellation!=null?"cancelled":collected?"collected":delivered?"delivered":success?"processed":"refused";
@@ -220,6 +279,7 @@ internal sealed partial class Behavior
         batches[w.OrderId]=b with { Condition=proof.Condition,Completed=b.Completed+(success && w.Operation!=null?1:0),
             Deposit=collected?null:b.Deposit,Pickup=collected?null:b.Pickup,
             Last=new(who,tick,kind,m.Place,step),Proof=proof,Fact=fact??b.Fact,Cancellation=cancellation,
+            OperationProgress=success && (w.Operation!=null || delivered) ? null : b.OperationProgress,
             ConditionExpiresAt=clearPassive?null:b.ConditionExpiresAt,
             ConditionTerminal=clearPassive?null:b.ConditionTerminal,
             LastPassiveChange=clearPassive?null:b.LastPassiveChange };
@@ -279,13 +339,14 @@ internal sealed partial class Behavior
 
     private string WorkDigest(WorkImage image)
     {
-        var receipts=minds.Values.Where(m=>m.LastReceipt?.Work!=null || m.LastResult?.Kind=="cancelled")
+        var receipts=minds.Values.Where(m=>m.LastReceipt?.Work!=null || m.LastResult?.Kind is "cancelled" or "checkpointed")
             .OrderBy(m=>m.Profile.ActorId,StringComparer.Ordinal).Select(m=>new { m.LastReceipt,m.LastResult });
         return Hash(new { world,image,receipts });
     }
 
     private void RestoreWork(WorkImage? saved)
     {
+        usedOperationCheckpoints.Clear();
         if (saved!=null)
         {
             var image=saved with { Digest="" };
@@ -307,6 +368,7 @@ internal sealed partial class Behavior
                 ValidateBatchEndpoints(b);
                 CheckDeposit(b,restoring:true);
                 CheckCancellation(b);
+                ValidateOperationProgress(b);
                 Require(subjects.Add(o.SubjectId) && batches.TryAdd(o.OrderId,b) && b.Completed>=0 &&
                     minds.ContainsKey(b.Holder),"Invalid saved custody.");
                 if (b.ShortageTicketId is string tid)

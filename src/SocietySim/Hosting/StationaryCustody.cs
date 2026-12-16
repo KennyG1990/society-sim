@@ -170,10 +170,19 @@ internal sealed partial class Behavior
         }
         if (b.ConditionTerminal==true) { blocker="unrecoverable"; return null; }
         if (b.ConditionExpiresAt is long expNow && tick>=expNow) { blocker="expired"; return null; }
+        if (b.OperationProgress is { View.State: "paused" }) { blocker="paused"; return null; }
+        if (b.OperationProgress is { View.State: "ready" } resProg &&
+            proc.Operations.FirstOrDefault(r=>r.Id==resProg.View.OperationId) is {} resOp &&
+            remaining.TryGetValue(resOp.Output,out long resOutCost))
+        {
+            long resNeed=resOutCost+resProg.View.RemainingDuration;
+            if (remaining.GetValueOrDefault(resProg.View.IntermediateCondition,long.MaxValue)>resNeed)
+                remaining[resProg.View.IntermediateCondition]=resNeed;
+        }
         string site=b.Deposit!.SiteId;
         if (!remaining.ContainsKey(b.Condition))
         {
-            if (CanReachViaPassive(proc,b.Condition,[..remaining.Keys]))
+            if (b.OperationProgress?.View.State!="abandoned" && CanReachViaPassive(proc,b.Condition,[..remaining.Keys]))
             {
                 blocker=PickupBlocker(b)??"waiting";
                 return null;
@@ -190,7 +199,9 @@ internal sealed partial class Behavior
         long MinFirstStep(bool fast)
         {
             if (b.Condition!=o.Final)
-                return proc.Operations.Where(op=>op.Input==b.Condition && remaining.ContainsKey(op.Output)).Min(op=>op.Duration);
+                return b.OperationProgress is { View.State: "ready" } rp
+                    ? rp.View.RemainingDuration
+                    : proc.Operations.Where(op=>op.Input==b.Condition && remaining.ContainsKey(op.Output)).Min(op=>op.Duration);
             if (o.Endpoints==null)
                 return site==o.Destination ? 1 : ((fast
                     ? WeightedRoutes(site,known,null)

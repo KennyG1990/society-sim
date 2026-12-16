@@ -9,7 +9,12 @@ internal sealed partial class Behavior
         Dictionary<string,int> Used,LevelState[] Levels,long PrefScore=0);
 
     private string? Cargo(string actor) => carrying.TryGetValue(actor,out var id) && batches[id].Deposit==null
-        ? Hash(batches[id] with { EndpointRevision=null,Endpoints=null,EndpointDeadline=null,LastEndpointUpdate=null }) : null;
+        ? Hash(batches[id] with {
+            EndpointRevision=null,Endpoints=null,EndpointDeadline=null,LastEndpointUpdate=null,
+            OperationProgress=batches[id].OperationProgress is { } opProg
+                ? opProg with { View=opProg.View with { State="paused" },LastContinuation=null }
+                : null })
+        : null;
 
     // Explore known condition transitions. Only the first physical step may reserve anything.
     private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,
@@ -27,6 +32,9 @@ internal sealed partial class Behavior
         if (state.ConditionTerminal==true) { blocker="unrecoverable"; return null; }
         if (state.ConditionExpiresAt is long expNow && tick>=expNow) { blocker="expired"; return null; }
         if (ActiveClaimForOrder(o.OrderId) is { State: "held" }) { blocker="capacityHeld"; return null; }
+        if (state.OperationProgress is { View.State: "paused" }) { blocker="paused"; return null; }
+        var resumingProg=state.OperationProgress is { View.State: "ready" } rp ? rp : null;
+        var resumingOp=resumingProg!=null ? rules.FirstOrDefault(r=>r.Id==resumingProg.View.OperationId) : null;
         var reportsHere=routes.Where(r=>reports.TryGetValue((who,r.Place),out var f) &&
                 f.Source==(o.Source??o.Authority) && tick-f.Tick<World.Retention)
             .Select(r=>known.GetValueOrDefault(r.Place)??new Sighting(r.Place,tick,[],[]))
@@ -43,7 +51,14 @@ internal sealed partial class Behavior
                 { remaining[r.Input]=cost+r.Duration; changed=true; }
             if (!changed) break;
         }
-        if (state.Condition!=o.Final && !remaining.ContainsKey(state.Condition) && HasAnyPassiveHistory(o.OrderId))
+        if (resumingOp!=null && remaining.TryGetValue(resumingOp.Output,out long resOutCost))
+        {
+            long resNeed=resOutCost+resumingProg!.View.RemainingDuration;
+            if (remaining.GetValueOrDefault(resumingProg.View.IntermediateCondition,long.MaxValue)>resNeed)
+                remaining[resumingProg.View.IntermediateCondition]=resNeed;
+        }
+        if (state.Condition!=o.Final && !remaining.ContainsKey(state.Condition) &&
+            (HasAnyPassiveHistory(o.OrderId) || state.OperationProgress?.View.State=="abandoned"))
         { blocker="unrecoverable"; return null; }
         Offer? prefix=null;
         long estimate=long.MaxValue;
@@ -144,9 +159,11 @@ internal sealed partial class Behavior
                     Missing("observation",depth);
             }
             IEnumerable<Operation?> candidates=deliver ? new Operation?[]{null} :
-                rules.Where(r=>r.Input==node.Condition).Cast<Operation?>();
+                (node.First==null && resumingOp!=null ? new Operation?[]{resumingOp} :
+                 rules.Where(r=>r.Input==node.Condition).Cast<Operation?>());
             foreach (var op in candidates)
             {
+                bool isResuming=node.First==null && !deliver && resumingOp!=null && op==resumingOp;
                 if (op!=null)
                 {
                     if (node.Visited.Contains(op.Output) || !remaining.ContainsKey(op.Output)) continue;
@@ -177,9 +194,10 @@ internal sealed partial class Behavior
                     { Missing("equipment",depth); continue; }
                     var capReq=op?.Capacity ?? (deliver ? depEp!.Capacity : null);
                     if (capReq==null && state.Proof?.Failure is string reason && state.Last?.Step?.Work is {} failed &&
-                        state.Last.ActorId==who && state.Last.SiteId==site &&
+                        state.Last.Kind!="checkpointed" && state.Last.ActorId==who && state.Last.SiteId==site &&
                         (state.Cancellation?.Survey??failed.Survey)==f.Revision &&
                         failed.Pickup==null && failed.Operation==op?.Id && failed.Assignment==state.Assignment &&
+                        failed.CheckpointId==(isResuming?resumingProg!.View.CheckpointId:null) &&
                         (!deliver || (failed.EndpointRevision??0)==(effEndpointRev??0)))
                     { Missing(reason,depth); continue; }
                     CapacityOffer? capOffer=null;
@@ -201,9 +219,10 @@ internal sealed partial class Behavior
                         foreach (var c in permitted)
                         {
                             if (state.Proof?.Failure is string capFailReason && state.Last?.Step?.Work is {} prevWork &&
-                                state.Last.ActorId==who && state.Last.SiteId==site &&
+                                state.Last.Kind!="checkpointed" && state.Last.ActorId==who && state.Last.SiteId==site &&
                                 (state.Cancellation?.Survey??prevWork.Survey)==f.Revision &&
                                 prevWork.Pickup==null && prevWork.Operation==op?.Id && prevWork.Assignment==state.Assignment &&
+                                prevWork.CheckpointId==(isResuming?resumingProg!.View.CheckpointId:null) &&
                                 (!deliver || (prevWork.EndpointRevision??0)==(effEndpointRev??0)) &&
                                 (prevWork.CapacityClaim is not {} fc ||
                                  (fc.CapacityId==c.CapacityId && (state.Cancellation?.CapacityRevision??fc.CapacityRevision)==c.Revision)))
@@ -227,7 +246,7 @@ internal sealed partial class Behavior
                     }
                     var route=exits.FirstOrDefault(r=>r.Place==site);
                     if (route==null) { Missing("route",depth); continue; }
-                    int duration=op?.Duration??1;
+                    int duration=isResuming ? resumingProg!.View.RemainingDuration : (op?.Duration??1);
                     long until=Math.Min(effDeadline-(op==null?0:remaining[op.Output]),op?.End??MaxTick);
                     long maxFinish=node.First==null && state.ConditionExpiresAt is long condExp
                         ? Math.Min(until,condExp-1)
@@ -243,16 +262,17 @@ internal sealed partial class Behavior
                             ? "expired" : "deadline",depth);
                         continue;
                     }
-                    var levels=OperationLevels(node.Levels,op,finish);
+                    var stepEffects=isResuming ? resumingProg!.View.RemainingEffects : op?.Effects;
+                    var levels=ApplyNeedEffects(node.Levels,stepEffects,finish);
                     if (levels==null)
                     {
-                        foreach (var e in op?.Effects??[])
+                        foreach (var e in stepEffects??[])
                             if (e.Delta<0 && node.Levels.FirstOrDefault(l=>l.NeedId==e.NeedId) is {} l &&
                                 Level(l,finish)+e.Delta<0) shortages?.Add(e.NeedId);
                         Missing("reserve",depth);
                         continue;
                     }
-                    int units=(op?.Units??0)*o.Quantity;
+                    int units=isResuming ? resumingProg!.View.RemainingUnits : (op?.Units??0)*o.Quantity;
                     string? target=null;
                     WorkInputReservation[]? inputReservations=null;
                     Dictionary<string,int>? stepUsed=null;
@@ -262,9 +282,11 @@ internal sealed partial class Behavior
                         var resolved=new List<WorkInputReservation>(bomInputs.Length);
                         bool missingStock=false;
                         bool needsInspection=false;
-                        foreach (var inp in bomInputs)
+                        for (int idx=0;idx<bomInputs.Length;idx++)
                         {
-                            int reqUnits=inp.Units*o.Quantity;
+                            var inp=bomInputs[idx];
+                            int reqUnits=isResuming ? resumingProg!.View.RemainingInputs![idx].Units : inp.Units*o.Quantity;
+                            if (reqUnits==0) continue;
                             var chosen=sight.Targets.FirstOrDefault(t=>t.ResourceId==inp.ResourceId &&
                                 t.Available-stepUsed.GetValueOrDefault(t.TargetId)>=reqUnits);
                             if (chosen!=null)
@@ -281,9 +303,9 @@ internal sealed partial class Behavior
                             else needsInspection=true;
                         }
                         if (missingStock) { Missing("stock",depth); continue; }
-                        if (!needsInspection) inputReservations=resolved.ToArray();
+                        if (!needsInspection && resolved.Count>0) inputReservations=resolved.ToArray();
                     }
-                    else if (op?.Resource!=null)
+                    else if (op?.Resource!=null && units>0)
                     {
                         target=sight.Targets.FirstOrDefault(t=>t.ResourceId==op.Resource &&
                             t.Available-node.Used.GetValueOrDefault(t.TargetId)>=units)?.TargetId;
@@ -309,7 +331,7 @@ internal sealed partial class Behavior
                     long opPref=hasFamilyPref && op.Family!=null ? FamilyPreferenceBps(who,op.Family,start)-10_000L : 0L;
                     long nextPref=node.PrefScore+opPref;
                     if (node.First==null && (op.Output!=o.Final || !known.ContainsKey(site)) &&
-                        remaining[op.Output]<remaining[node.Condition])
+                        (isResuming || remaining[op.Output]<remaining[node.Condition]))
                     {
                         long candEst=hasFamilyPref ? (finish+remaining[op.Output])*2_000L-opPref : finish+remaining[op.Output];
                         if (candEst<estimate) { prefix=first; estimate=candEst; }
@@ -338,6 +360,10 @@ internal sealed partial class Behavior
         var o=state.Order;
         var f=offer.Report;
         var op=offer.Op;
+        var resumingProg=op!=null && state.OperationProgress is { View.State: "ready" } rp &&
+            rp.View.OperationId==op.Id ? rp : null;
+        int duration=resumingProg!=null ? resumingProg.View.RemainingDuration : (op?.Duration??1);
+        var stepEffects=resumingProg!=null ? resumingProg.View.RemainingEffects : op?.Effects;
         CapacityClaim? capClaim=state.Deposit!=null
             ? (ActiveClaimForOrder(o.OrderId) is {} depClaim ? depClaim with { Revoked=null } : null)
             : offer.Capacity is {} capOffer
@@ -346,16 +372,17 @@ internal sealed partial class Behavior
                 : null;
         var work=new WorkIntent(o.OrderId,o.SubjectId,o.Quantity,state.Condition,op?.Output??state.Condition,
             offer.Units,f.Source,f.Revision,state.Assignment,actor.Revision,tick,o.ProcedureId,o.Version,
-            op?.Id,op?.Tool,offer.Target,op?.Effects==null?null:Hash(op.Effects),state.Pickup)
+            op?.Id,op?.Tool,offer.Target,stepEffects==null?null:Hash(stepEffects),state.Pickup)
         {
             Tools=op?.Tools?.ToArray(),
             InputReservations=offer.InputReservations,
             CapacityClaim=capClaim,
             EndpointRevision=EffectiveEndpointRevision(state),
-            EndpointDeadline=state.EndpointDeadline
+            EndpointDeadline=state.EndpointDeadline,
+            CheckpointId=resumingProg?.View.CheckpointId
         };
         var purpose=state.Deposit!=null?"collect":op==null?"deliver":"operate";
-        var next=new PendingStep("",purpose,m.Place,tick+(op?.Duration??1))
+        var next=new PendingStep("",purpose,m.Place,tick+duration)
             { Work=work,MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,Cargo=Cargo(state.Holder) };
         next=next with { Token=TripToken(m,next) };
         ReserveWork(work);
@@ -436,7 +463,8 @@ internal sealed partial class Behavior
                 LastPassiveChange=b.LastPassiveChange,
                 Endpoints=hasFlexUnclaimed?CopyEndpoints(activeUnclaimed):null,
                 EndpointRevision=EffectiveEndpointRevision(b),
-                EffectiveDeadline=hasFlexUnclaimed?EffectiveDeadline(b):null
+                EffectiveDeadline=hasFlexUnclaimed?EffectiveDeadline(b):null,
+                OperationProgress=CopyOperationProgressView(b.OperationProgress?.View)
             };
         }
         var m=minds[b.Holder];
@@ -454,7 +482,7 @@ internal sealed partial class Behavior
         {
             null=>null,"knowledge" or "capability"=>"teachOrTransfer","stock"=>"supplyOrResurvey",
             "route"=>"observeRoute","deadline"=>"expired","expired" or "unrecoverable"=>"returnOrder","window"=>"wait","searchLimit"=>"reduceAlternatives",
-            "reserve"=>"recoverOrTransfer","capacity"=>"waitOrRelease","capacityHeld"=>"depositOrRelease",
+            "reserve"=>"recoverOrTransfer","capacity"=>"waitOrRelease","capacityHeld"=>"depositOrRelease","paused"=>"resumeOrAbandon",
             _=>"refreshObservation"
         };
         string? holder=b.Deposit==null?b.Holder:null;
@@ -470,7 +498,8 @@ internal sealed partial class Behavior
             Endpoints=hasFlex?CopyEndpoints(ActiveEndpoints(b)):null,
             EndpointRevision=EffectiveEndpointRevision(b),
             EffectiveDeadline=hasFlex?EffectiveDeadline(b):null,
-            DeliveredSiteId=deliveredSite
+            DeliveredSiteId=deliveredSite,
+            OperationProgress=CopyOperationProgressView(b.OperationProgress?.View)
         };
     }
 }

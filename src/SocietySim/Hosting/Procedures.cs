@@ -11,6 +11,7 @@ public sealed record Operation(string Id,string Input,string Output,int Duration
     public string[]? Tools { get; init; }
     public OperationCapacity? Capacity { get; init; }
     public string? Family { get; init; }
+    public bool? Resumable { get; init; }
 }
 public sealed record Procedure(string Id,int Version,Operation[] Operations)
 {
@@ -74,6 +75,7 @@ public sealed record WorkIntent(string OrderId,string SubjectId,int Quantity,str
     public CapacityClaim? CapacityClaim { get; init; }
     public long? EndpointRevision { get; init; }
     public long? EndpointDeadline { get; init; }
+    public string? CheckpointId { get; init; }
 
     public bool Equals(WorkIntent? other) =>
         other is not null &&
@@ -98,6 +100,7 @@ public sealed record WorkIntent(string OrderId,string SubjectId,int Quantity,str
         CapacityClaim == other.CapacityClaim &&
         EndpointRevision == other.EndpointRevision &&
         EndpointDeadline == other.EndpointDeadline &&
+        CheckpointId == other.CheckpointId &&
         (Tools == null ? other.Tools == null : other.Tools != null && Tools.SequenceEqual(other.Tools, StringComparer.Ordinal)) &&
         (InputReservations == null ? other.InputReservations == null : other.InputReservations != null && InputReservations.SequenceEqual(other.InputReservations));
 
@@ -125,6 +128,7 @@ public sealed record WorkIntent(string OrderId,string SubjectId,int Quantity,str
         hash.Add(CapacityClaim);
         hash.Add(EndpointRevision);
         hash.Add(EndpointDeadline);
+        hash.Add(CheckpointId, StringComparer.Ordinal);
         if (Tools != null) foreach (var t in Tools) hash.Add(t, StringComparer.Ordinal);
         if (InputReservations != null) foreach (var r in InputReservations) hash.Add(r);
         return hash.ToHashCode();
@@ -147,6 +151,7 @@ public sealed record OrderView(WorkOrder Order,string? Holder,string SiteId,stri
     public long? EndpointRevision { get; init; }
     public long? EffectiveDeadline { get; init; }
     public string? DeliveredSiteId { get; init; }
+    public OperationProgressView? OperationProgress { get; init; }
 }
 
 internal sealed record BatchState(WorkOrder Order,string Holder,string Condition,int Completed=0,long Assignment=0,
@@ -164,6 +169,8 @@ internal sealed record BatchState(WorkOrder Order,string Holder,string Condition
     public DeliveryEndpoint[]? Endpoints { get; init; }
     public long? EndpointDeadline { get; init; }
     public OrderEndpointsUpdate? LastEndpointUpdate { get; init; }
+    public OperationProgressState? OperationProgress { get; init; }
+    public string[]? CheckpointHistory { get; init; }
 }
 internal sealed record WorkCompletionRecord(string OrderId, string Token, string ActorId, int Quantity, long Tick, string? OperationId = null);
 internal sealed record WorkImage(Procedure[] Procedures,FacilityReport[] Reports,BatchState[] Batches,string Digest)
@@ -293,6 +300,7 @@ internal sealed partial class Behavior
                 Require(capReq.Slots is >=1 and <=10000,"Invalid operation capacity.");
             }
             if (op.Family!=null) ModuleCatalog.CheckId(op.Family,"family");
+            if (op.Resumable==true) Require(op.Duration>=2,"Resumable operation duration must be at least 2.");
             Require(seen.Add(op.Id) && op.Input!=op.Output && op.Duration is >0 and <=10000 &&
                 op.Start>=0 && op.Start<=MaxTick-op.Duration && (op.End??MaxTick)<=MaxTick &&
                 op.Start+op.Duration<=(op.End??MaxTick) &&
@@ -432,7 +440,10 @@ internal sealed partial class Behavior
             "Deposit or release held capacity before transferring.");
         carrying.Remove(t.ActorId);
         carrying.Add(t.Recipient,t.OrderId);
-        batches[t.OrderId]=state with { Holder=t.Recipient,Assignment=t.Revision,Transfer=t,Pickup=null };
+        var nextProg=state.OperationProgress is { } opProg
+            ? opProg with { View=opProg.View with { Assignment=t.Revision } }
+            : state.OperationProgress;
+        batches[t.OrderId]=state with { Holder=t.Recipient,Assignment=t.Revision,Transfer=t,Pickup=null,OperationProgress=nextProg };
         TransferDepositedCapacityClaim(t.OrderId,t.Recipient,t.Revision);
         if (from.HelpConcerns!=null) minds[t.ActorId]=CheckRelief(from);
         if (state.ShortageTicketId is string tid)
@@ -466,7 +477,7 @@ internal sealed partial class Behavior
             receipt.Authority==b.Order.Authority && receipt.SubjectId==b.Order.SubjectId &&
             receipt.Quantity==b.Order.Quantity && receipt.Condition==b.Condition,"Unconfirmed return.");
         carrying.Remove(b.Holder);
-        batches[receipt.OrderId]=b with { Returned=receipt,Deposit=null,Pickup=null };
+        batches[receipt.OrderId]=b with { Returned=receipt,Deposit=null,Pickup=null,OperationProgress=null };
         ReleaseOrderCapacityClaim(receipt.OrderId);
         if (m.HelpConcerns!=null) minds[b.Holder]=CheckRelief(m);
         if (b.ShortageTicketId is string tid)

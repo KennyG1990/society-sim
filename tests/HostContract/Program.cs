@@ -151,6 +151,7 @@ try
     InclinationsContract.Check(directory.FullName);
     LinkedAgreementsContract.Check(directory.FullName);
     DeliveryEndpointsContract.Check(directory.FullName);
+    ProcedureProgressContract.Check(directory.FullName);
 }
 finally
 {
