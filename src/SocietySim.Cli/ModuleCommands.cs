@@ -187,6 +187,7 @@ internal static class ModuleCommands
                 "setCommitment" => new { applied = session.SetCommitment(Data<Commitment>(value)) },
                 "reportDirection" => new { applied = session.ReportDirection(Data<DirectionReport>(value)) },
                 "setHelpPolicy" => new { applied = session.SetHelpPolicy(Data<HelpPolicy>(value)) },
+                "setHelpConcern" => new { applied = session.SetHelpConcern(Data<HelpConcern>(value)) },
                 "helpIntent" => new { intent = session.ReadHelpIntent(Data<HelpQuery>(value)) },
                 "reportReach" => new { applied = session.ReportReach(Data<ContactReach>(value)) },
                 "respondHelp" => new { applied = session.RespondHelp(Data<HelpReceipt>(value)) },

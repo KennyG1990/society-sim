@@ -158,16 +158,17 @@ internal sealed partial class Behavior
                 Techniques = [.. actor.Techniques], Experience = [.. actor.Experience],
                 Goals=actor.Goals?.ToArray(), Directions=actor.Directions?.ToArray(),
                 Help=actor.Help is {} h ? h with { Policy=CopyHelp(h.Policy) } : null,
+                HelpConcerns=actor.HelpConcerns?.Select(CopyConcernState).ToArray(),
                 Shelter=actor.Shelter is {} sh ? sh with { CheckedSites=sh.CheckedSites?.ToArray() } : null,
                 Discretionary=actor.Discretionary is {} disc ? CopyDiscretionaryState(disc) : null
             });
     }
 
-    private void Schedule(Mind mind)
+    private void Schedule(Mind mind, ActorIdentities? directory = null)
     {
         if (minds.TryGetValue(mind.Profile.ActorId, out var previous))
         {
-            if (mind.Help!=null) mind=CheckRelief(mind);
+            if (mind.Help!=null || mind.HelpConcerns!=null) mind=CheckRelief(mind, directory);
             IndexTeacher(previous, false);
             PlaceContact(previous, false);
         }
@@ -251,8 +252,9 @@ internal sealed partial class Behavior
             if (mind.Step == null)
             {
                 var next = Think(mind, request.ContextId, directory, memory);
-                if (next.Help!=null && next.Turns>mind.Turns) next=ConsiderHelp(next);
-                Schedule(next);
+                if ((next.Help!=null || next.HelpConcerns!=null) && next.Turns>mind.Turns)
+                    next=ConsiderHelp(next, directory);
+                Schedule(next, directory);
                 string kind = next.Step?.Purpose ??
                     (Coordinator?.ReceivedAid(key.Actor,tick)==true ? "shared" :
                      next.Choice?.Reason == "discretionary" && next.Discretionary?.Active != null ? "discretionary" : "idle");

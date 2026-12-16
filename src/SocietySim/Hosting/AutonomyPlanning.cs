@@ -218,10 +218,8 @@ internal sealed partial class Behavior
                 }
             }
         }
-        var watch=mind.Help?.Policy;
-        if (watch!=null && (!watch.Active || tick>=watch.Until || !DutyActive(mind,watch))) watch=null;
         bool wants = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold)
-            || watch!=null && Measured(watch)<watch.Below;
+            || HasActiveNeedWatchBelow(mind, actor, tick);
         Plan? plan = wants ? Search(mind, actor, Options(mind, identity, known, routes), known, hazardActive, hereHazardScore) : null;
         if (Planner!=null)
         {
@@ -347,7 +345,7 @@ internal sealed partial class Behavior
         else if (route == null && plan == null && !thinking && IsDiscretionaryEnabled(mind))
         {
             var (discRoute, discPlan, dwellingMind) = TryPlanDiscretionary(
-                mind, actor, identity, known, memory, watch, hazardActive, depart, out mind, out discretionaryWalk);
+                mind, actor, identity, known, memory, hazardActive, depart, out mind, out discretionaryWalk);
             if (dwellingMind != null) return dwellingMind;
             if (discPlan != null) plan = discPlan;
             else if (discRoute != null) route = discRoute;
@@ -404,7 +402,7 @@ internal sealed partial class Behavior
         }
 
         // Sleep until a need will cross its threshold, with a bounded recheck for environmental changes.
-        long delay = ComputeSleepDelay(mind, actor, watch, wants, blockedForShelter, depart);
+        long delay = ComputeSleepDelay(mind, actor, wants, blockedForShelter, depart);
         return mind with { Due = tick + delay, Priority = Urgency(mind.Profile, tick + delay) };
     }
 }

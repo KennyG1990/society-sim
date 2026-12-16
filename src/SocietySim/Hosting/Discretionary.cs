@@ -492,15 +492,9 @@ internal sealed partial class Behavior
         return next;
     }
 
-    private bool HasUrgentNeedOrWatch(Mind m, Participant actor, long atTick)
-    {
-        var watch = m.Help?.Policy;
-        if (watch != null && (!watch.Active || atTick >= watch.Until || !DutyActive(m, watch)))
-            watch = null;
-        return actor.Levels.Any(l => Level(l, atTick) * 100 < needs[l.NeedId].Capacity * m.Profile.Threshold) ||
-               (watch != null && actor.Levels.FirstOrDefault(l => l.NeedId == watch.NeedId) is { } wl &&
-                Level(wl, atTick) < watch.Below);
-    }
+    private bool HasUrgentNeedOrWatch(Mind m, Participant actor, long atTick) =>
+        actor.Levels.Any(l => Level(l, atTick) * 100 < needs[l.NeedId].Capacity * m.Profile.Threshold) ||
+        HasActiveNeedWatchBelow(m, actor, atTick);
 
     private bool HasClaimableOpenShortage(Mind mind, ActorIdentities directory, Dictionary<string, Sighting>? known = null)
     {
@@ -654,29 +648,12 @@ internal sealed partial class Behavior
             }
 
             long cand = long.MaxValue;
-            var watch = m.Help?.Policy;
-            if (watch != null && (!watch.Active || minTick >= watch.Until || !DutyActive(m, watch)))
-                watch = null;
             foreach (var l in actor.Levels)
             {
                 var nr = needs[l.NeedId];
                 int baseCutoff = (nr.Capacity * m.Profile.Threshold + 99) / 100;
-                int cutoff = watch != null && watch.NeedId == l.NeedId ? Math.Max(baseCutoff, watch.Below) : baseCutoff;
-                if (Level(l, minTick) < cutoff)
-                {
-                    cand = Math.Min(cand, minTick);
-                }
-                else if (nr.Decay > 0)
-                {
-                    long tCross = l.At + (l.Level - cutoff) / nr.Decay + 1;
-                    long bounded = Math.Max(minTick, tCross);
-                    if (watch != null && watch.NeedId == l.NeedId && cutoff > baseCutoff && bounded >= watch.Until)
-                    {
-                        long baseCross = l.At + (l.Level - baseCutoff) / nr.Decay + 1;
-                        bounded = Math.Max(watch.Until, Math.Max(minTick, baseCross));
-                    }
-                    if (bounded <= maxTick) cand = Math.Min(cand, bounded);
-                }
+                long bounded = WatchCrossingTick(m, l, baseCutoff, minTick, maxTick, nr.Decay);
+                if (bounded <= maxTick) cand = Math.Min(cand, bounded);
             }
             if (m.Goals != null)
             {
@@ -689,7 +666,7 @@ internal sealed partial class Behavior
         return earliest;
     }
 
-    private long ComputeSleepDelay(Mind mind, Participant actor, HelpPolicy? watch, bool wants, bool blockedForShelter, long depart)
+    private long ComputeSleepDelay(Mind mind, Participant actor, bool wants, bool blockedForShelter, long depart)
     {
         long delay = depart > tick ? Math.Min(!blockedForShelter && wants ? 1 : 16, depart - tick) : 1;
         foreach (var g in mind.Goals ?? [])
@@ -707,10 +684,43 @@ internal sealed partial class Behavior
                 var rule = needs[l.NeedId];
                 if (rule.Decay == 0) continue;
                 int threshold = (rule.Capacity * mind.Profile.Threshold + 99) / 100;
-                if (watch != null && watch.NeedId == l.NeedId)
-                    threshold = Math.Max(threshold, watch.Below);
+                int watchFloor = WatchBelow(mind, l.NeedId, tick);
+                if (watchFloor > threshold) threshold = watchFloor;
                 delay = Math.Min(delay, (Level(l, tick) - threshold) / rule.Decay + 1);
             }
+        if (mind.HelpConcerns != null)
+        {
+            foreach (var hc in mind.HelpConcerns)
+            {
+                if (hc.State is "withdrawn" or "expired" or "resolved" or "delivered") continue;
+                if (hc.State is "acknowledged" or "declined" or "deferred")
+                {
+                    if (hc.CooldownUntil is long cd && cd > tick) delay = Math.Min(delay, cd - tick);
+                    continue;
+                }
+                var hp = hc.Policy;
+                if (!hp.Active || tick >= hp.Until) continue;
+                if (hc.Since != null)
+                {
+                    delay = 1;
+                    break;
+                }
+                if (hp.NeedId == null && hp.GoalId != null)
+                {
+                    if (Missed(mind, hp.GoalId)) { delay = 1; break; }
+                    if (mind.Goals?.FirstOrDefault(g => g.Rule.GoalId == hp.GoalId && g.Rule.Active) is { } gs)
+                    {
+                        long wEnd = Window(gs.Rule, tick) + (gs.Rule.End - gs.Rule.Start);
+                        if (wEnd > tick) delay = Math.Min(delay, wEnd - tick);
+                    }
+                }
+                else if (hp.OrderId != null && OrderConcernActive(mind, hp.OrderId))
+                {
+                    delay = 1;
+                    break;
+                }
+            }
+        }
         if (carrying.TryGetValue(mind.Profile.ActorId, out var heldOrderId) &&
             batches.TryGetValue(heldOrderId, out var heldBatch) &&
             heldBatch.ShortageTicketId != null && heldBatch.Order.Deadline > tick)
@@ -744,7 +754,6 @@ internal sealed partial class Behavior
         ActorIdentity identity,
         Dictionary<string, Sighting> known,
         PersonalMemory? memory,
-        HelpPolicy? watch,
         bool hazardActive,
         long depart,
         out Mind updatedMind,
@@ -821,7 +830,7 @@ internal sealed partial class Behavior
                                 SocialExchangeDelta?.Invoke(tick, id, peerId, mind.Place, "greet", null);
                             return (null, null, null);
                         }
-                        long delay = ComputeSleepDelay(mind, actor, watch, wants: false, blockedForShelter: false, depart);
+                        long delay = ComputeSleepDelay(mind, actor, wants: false, blockedForShelter: false, depart);
                         long wake = tick + delay;
                         updatedMind = mind with
                         {
@@ -839,7 +848,7 @@ internal sealed partial class Behavior
                     }
                     var dwellingActive = active with { DwellUntil = nextDwell };
                     updatedMind = mind with { Discretionary = dState with { Active = dwellingActive } };
-                    long dwellDelay = ComputeSleepDelay(updatedMind, actor, watch, wants: false, blockedForShelter: false, depart);
+                    long dwellDelay = ComputeSleepDelay(updatedMind, actor, wants: false, blockedForShelter: false, depart);
                     long dwellWake = tick + dwellDelay;
                     updatedMind = updatedMind with
                     {
@@ -910,7 +919,7 @@ internal sealed partial class Behavior
                             DiscretionaryDelta?.Invoke(tick, "discretionaryCompleted", id, mind.Place, "gathering", active.TargetSiteId, active.Score);
                             return (null, null, null);
                         }
-                        long delay = ComputeSleepDelay(mind, actor, watch, wants: false, blockedForShelter: false, depart);
+                        long delay = ComputeSleepDelay(mind, actor, wants: false, blockedForShelter: false, depart);
                         long wake = tick + delay;
                         updatedMind = mind with
                         {
@@ -928,7 +937,7 @@ internal sealed partial class Behavior
                     }
                     var dwellingActive = active with { DwellUntil = nextDwell };
                     updatedMind = mind with { Discretionary = dState with { Active = dwellingActive } };
-                    long dwellDelay = ComputeSleepDelay(updatedMind, actor, watch, wants: false, blockedForShelter: false, depart);
+                    long dwellDelay = ComputeSleepDelay(updatedMind, actor, wants: false, blockedForShelter: false, depart);
                     long dwellWake = tick + dwellDelay;
                     updatedMind = updatedMind with
                     {
@@ -1226,7 +1235,7 @@ internal sealed partial class Behavior
             long nextDwell = Math.Min(tick + policy.DwellTicks, departCap);
             var dwellingActive = bestIntent with { DwellUntil = nextDwell };
             updatedMind = updatedMind with { Discretionary = updatedMind.Discretionary! with { Active = dwellingActive } };
-            long dwellDelay = ComputeSleepDelay(updatedMind, actor, watch, wants: false, blockedForShelter: false, depart);
+            long dwellDelay = ComputeSleepDelay(updatedMind, actor, wants: false, blockedForShelter: false, depart);
             long dwellWake = tick + dwellDelay;
             updatedMind = updatedMind with
             {

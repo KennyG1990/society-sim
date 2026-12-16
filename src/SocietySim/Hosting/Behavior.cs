@@ -160,11 +160,10 @@ internal sealed partial class Behavior(string world)
         if (minds.TryGetValue(input.ActorId, out var m) && m.RetiredAt == null)
         {
             int threshold = (rule.Capacity * m.Profile.Threshold + 99) / 100;
-            bool helpWatching = m.Help is { Policy: { Active: true } hp } && tick < hp.Until &&
-                DutyActive(m, hp) && hp.NeedId == input.NeedId;
-            int wakeFloor = helpWatching ? Math.Max(threshold, m.Help!.Policy.Below) : threshold;
+            int watchFloor = WatchBelow(m, input.NeedId, tick);
+            int wakeFloor = Math.Max(threshold, watchFloor);
             bool shouldWake = input.Wake && nextLevel < wakeFloor;
-            var nextMind = m.Help != null ? CheckRelief(m) : m;
+            var nextMind = m.Help != null || m.HelpConcerns != null ? CheckRelief(m) : m;
             if (m.Step == null && !m.Waiting)
             {
                 long nextDue = m.Due;

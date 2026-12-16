@@ -84,7 +84,8 @@ internal sealed partial class Behavior
             m.RetiredAt==null && ((!r.Permitted || !r.Available) || NetworkTransit?.Invoke(r.ActorId)!=true) &&
             sites.ContainsKey(r.SiteId) && !retiredSites.Contains(r.SiteId) &&
             ModuleCatalog.ValidId(r.Outcome) && External(r.Listener,r.IdentityRevision,!r.Permitted || !r.Available) &&
-            m.Help?.Policy.Contacts.Any(c=>c.ActorId==r.Listener && c.IdentityRevision==r.IdentityRevision)==true,
+            (m.Help?.Policy.Contacts.Any(c=>c.ActorId==r.Listener && c.IdentityRevision==r.IdentityRevision)==true ||
+             m.HelpConcerns?.Any(h=>h.Policy.Contacts.Any(c=>c.ActorId==r.Listener && c.IdentityRevision==r.IdentityRevision))==true),
             "Expected current scoped contact evidence.");
         var key=(r.ActorId,r.Listener);
         if (!ObserveFence("reach",r.ActorId,r.Listener,r.Revision,Hash(r),reach.ContainsKey(key))) return false;

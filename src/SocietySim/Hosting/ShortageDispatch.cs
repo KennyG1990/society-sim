@@ -381,6 +381,7 @@ internal sealed partial class Behavior
             Pickup = null,
             PickupSiteId = pickupSite
         };
+        if (m.HelpConcerns != null) minds[rel.ActorId] = CheckRelief(m);
         var (toActor, toTick) = expired ? (null, null) : KeepActiveTimeout(st);
         var nextState = st with
         {
@@ -496,6 +497,7 @@ internal sealed partial class Behavior
             carrying.Remove(claimant);
             long nextAssign = checked(b.Assignment + 1);
             batches[b.Order.OrderId] = b with { Unclaimed = true, Assignment = nextAssign, Transfer = null, Pickup = null };
+            if (cm.HelpConcerns != null) { cm = CheckRelief(cm); minds[claimant] = cm; }
             var (toActor, toTick) = expiredDeadline ? (null, null)
                 : timedOut ? (claimant, (long?)tick)
                 : KeepActiveTimeout(st);
@@ -609,6 +611,7 @@ internal sealed partial class Behavior
         long nextAssign = checked(b.Assignment + 1);
         bool expired = tick >= st.Order.Deadline || retiredSites.Contains(st.Order.Destination);
         batches[orderId] = b with { Unclaimed = true, Assignment = nextAssign, Transfer = null, Pickup = null };
+        if (m.HelpConcerns != null) minds[actorId] = CheckRelief(m);
         var (toActor, toTick) = expired ? (null, null) : KeepActiveTimeout(st, actorId);
         var nextState = st with
         {

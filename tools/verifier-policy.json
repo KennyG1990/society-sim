@@ -52,6 +52,7 @@
     "py:check_habitat",
     "py:check_handoff",
     "py:check_help",
+    "py:check_help_arbitration",
     "py:check_host_ergonomics",
     "py:check_institutions",
     "py:check_instruction",

@@ -31,6 +31,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? DirectionVersion { get; init; }
     public int? HelpVersion { get; init; }
     public int? ExternalHelpVersion { get; init; }
+    public int? HelpArbitrationVersion { get; init; }
     public int? ExternalOfferVersion { get; init; }
     public int? ProgressVersion { get; init; }
     public int? HabitatVersion { get; init; }
@@ -127,7 +128,7 @@ public static class ModuleCatalog
         new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
             ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget", "reconcileTarget", "reportNeedDelta",
              "chooseAction", "resolveAction", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",
-             "reportDirection", "setHelpPolicy", "helpIntent", "respondHelp", "reportReach",
+             "reportDirection", "setHelpPolicy", "setHelpConcern", "helpIntent", "respondHelp", "reportReach",
              "advanceAutonomy", "respondAutonomy", "autonomyStatus", "executionStatus", "setExecutor", "respondExecution",
              "interruptActivity", "continueActivity", "reviseHabitat", "knownSite", "setRouteLearning", "routeStatus", "stopJourney", "retireActor",
              "reportHazard", "hazardStatus", "setDiscretionaryPolicy", "discretionaryStatus",
@@ -135,7 +136,7 @@ public static class ModuleCatalog
              "postShortageOrder", "claimShortageOrder", "releaseShortageOrder", "cancelShortageOrder", "shortageStatus",
              "depositOrder", "reportPickup", "cancelOperation", "permitOffer", "submitOffer", "considerOffer", "withdrawOffer", "authorizeOffer", "offerStatus"],
             ["identity"]) { BehaviorVersion = 1, AutonomyVersion = 2, HandoffVersion = 1, CommitmentVersion = 1,
-                DirectionVersion = 1, HelpVersion = 1, ExternalHelpVersion = 1, ProgressVersion = 1, HabitatVersion = 1, JourneyStopVersion = 1, RetirementVersion = 1,
+                DirectionVersion = 1, HelpVersion = 1, ExternalHelpVersion = 1, HelpArbitrationVersion = 1, ProgressVersion = 1, HabitatVersion = 1, JourneyStopVersion = 1, RetirementVersion = 1,
                 RouteLearningVersion = 1, ProcedureVersion = 1, ExternalOfferVersion = 1,
                 OperationEffectsVersion = 1, OperationCancellationVersion = 1, StationaryCustodyVersion = 1, AgreementVersion = 1,
                 TargetReconciliationVersion = 1, HabitatCompactionVersion = 1, NeedDeltaVersion = 1,

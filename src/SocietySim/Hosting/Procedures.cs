@@ -329,6 +329,7 @@ internal sealed partial class Behavior
         carrying.Remove(t.ActorId);
         carrying.Add(t.Recipient,t.OrderId);
         batches[t.OrderId]=state with { Holder=t.Recipient,Assignment=t.Revision,Transfer=t,Pickup=null };
+        if (from.HelpConcerns!=null) minds[t.ActorId]=CheckRelief(from);
         if (state.ShortageTicketId is string tid)
         {
             var st=shortages[tid];
@@ -361,6 +362,7 @@ internal sealed partial class Behavior
             receipt.Quantity==b.Order.Quantity && receipt.Condition==b.Condition,"Unconfirmed return.");
         carrying.Remove(b.Holder);
         batches[receipt.OrderId]=b with { Returned=receipt,Deposit=null,Pickup=null };
+        if (m.HelpConcerns!=null) minds[b.Holder]=CheckRelief(m);
         if (b.ShortageTicketId is string tid)
         {
             var st=shortages[tid];

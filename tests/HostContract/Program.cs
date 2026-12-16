@@ -145,6 +145,7 @@ try
     BomShortageDispatchContract.Check(directory.FullName);
     TransientHazardsContract.Check(directory.FullName);
     DiscretionaryContract.Check(directory.FullName);
+    HelpArbitrationContract.Check(directory.FullName);
 }
 finally
 {

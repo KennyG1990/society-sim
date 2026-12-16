@@ -55,6 +55,7 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
     public GoalState[]? Goals { get; init; }
     public DirectionState[]? Directions { get; init; }
     public HelpState? Help { get; init; }
+    public HelpConcernState[]? HelpConcerns { get; init; }
     public long? BusyAt { get; init; }
     public ActivityProgress? Progress { get; init; }
     public ChoiceReason? Choice { get; init; }

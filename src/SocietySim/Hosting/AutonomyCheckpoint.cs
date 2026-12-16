@@ -287,7 +287,7 @@ internal sealed partial class Behavior
         RestoreWork(image.Work);
         RestoreAgreements(image.Agreements);
         foreach (var m in minds.Values)
-            if (m.Help!=null) ValidateHelp(m);
+            if (m.Help!=null || m.HelpConcerns!=null) ValidateHelp(m);
         foreach (var m in minds.Values)
             if (m.Step is {} s)
                 Require(s.ActionId==null && s.Work==null && Journey(m.Profile.ActorId) is {} book ?

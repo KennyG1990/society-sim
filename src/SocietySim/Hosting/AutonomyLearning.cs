@@ -178,7 +178,7 @@ internal sealed partial class Behavior
         // Arrival is observable now. A future autonomous turn must replan against fresh stock.
         mind = Look(mind);
         Schedule(mind with { Step = null, Waiting = false, Due = tick, Priority = Urgency(mind.Profile, tick),
-            LastResult = outcome, LastReceipt = receipt });
+            LastResult = outcome, LastReceipt = receipt }, directory);
         return outcome;
     }
 }
