@@ -121,7 +121,8 @@ internal sealed partial class Behavior
 {
     internal void CheckRetirement(string actor)
     {
-        Require(actors.GetValueOrDefault(actor)?.Last?.State!="pending" &&
+        Require(!HasActorCapacityClaim(actor) && !HasActiveExclusiveAgreement(actor) &&
+            actors.GetValueOrDefault(actor)?.Last?.State!="pending" &&
             (!minds.TryGetValue(actor,out var m) || m.RetiredAt==null && m.Step==null &&
             m.Progress?.State is not ("paused" or "ready") && !HostExecutes(m) && queue.Contains(Key(m))),"Settle work and return execution before retiring.");
     }

@@ -460,31 +460,35 @@ internal sealed partial class Behavior
         return rec == null ? score : ApplyPreferenceRatio(score, rec.Wins, rec.Losses);
     }
 
-    private static bool HasActiveCommitment(Mind m, long atTick)
+    private bool HasActiveCommitment(Mind m, long atTick, ActorIdentity? identity = null)
     {
         if (m.Goals == null) return false;
         foreach (var g in m.Goals)
         {
             var c = g.Rule;
-            if (!c.Active) continue;
+            if (!IsGoalLiveAt(c, atTick, identity)) continue;
+            long horizon = GoalHorizonEnd(c);
             long window = Window(c, atTick);
-            if (atTick >= window && atTick < window + (c.End - c.Start) && g.Fulfilled != window)
+            long winEnd = Math.Min(window + (c.End - c.Start), horizon);
+            if (atTick >= window && atTick < winEnd && g.Fulfilled != window)
                 return true;
         }
         return false;
     }
 
-    private long NextCommitmentStart(Mind m, long atTick)
+    private long NextCommitmentStart(Mind m, long atTick, ActorIdentity? identity = null)
     {
         if (m.Goals == null) return MaxTick;
         long next = MaxTick;
         foreach (var g in m.Goals)
         {
             var c = g.Rule;
-            if (!c.Active) continue;
+            long horizon = GoalHorizonEnd(c);
+            if (!c.Active || atTick >= horizon || !IsGoalLiveAt(c, atTick, identity)) continue;
             long window = Window(c, atTick);
-            if (atTick < window) next = Math.Min(next, window);
-            else if ((atTick >= window + (c.End - c.Start) || g.Fulfilled == window) && c.Period > 0)
+            long winEnd = Math.Min(window + (c.End - c.Start), horizon);
+            if (atTick < window && window < horizon) next = Math.Min(next, window);
+            else if ((atTick >= winEnd || g.Fulfilled == window) && c.Period > 0 && window + c.Period < horizon)
                 next = Math.Min(next, window + c.Period);
         }
         return next;
@@ -556,8 +560,9 @@ internal sealed partial class Behavior
                 return "hazard";
         }
         var actor = actors[m.Profile.ActorId];
+        var identity = directory.Resolve(new(ActorId: m.Profile.ActorId));
         if (HasUrgentNeedOrWatch(m, actor, tick)) return "need";
-        if (HasActiveCommitment(m, tick)) return "commitment";
+        if (HasActiveCommitment(m, tick, identity)) return "commitment";
         if (carrying.ContainsKey(m.Profile.ActorId)) return "order";
         if (HasClaimableOpenShortage(m, directory, known)) return "shortage";
         return null;
@@ -655,26 +660,34 @@ internal sealed partial class Behavior
             }
             if (m.Goals != null)
             {
-                long nextGoal = NextCommitmentStart(m, minTick);
+                var identity = directory.Resolve(new(ActorId: id));
+                long nextGoal = NextCommitmentStart(m, minTick, identity);
                 if (nextGoal <= maxTick) cand = Math.Min(cand, Math.Max(minTick, nextGoal));
-                else if (HasActiveCommitment(m, minTick)) cand = Math.Min(cand, minTick);
+                else if (HasActiveCommitment(m, minTick, identity)) cand = Math.Min(cand, minTick);
             }
             if (cand <= maxTick) earliest = Math.Min(earliest, cand);
         }
         return earliest;
     }
 
-    private long ComputeSleepDelay(Mind mind, Participant actor, bool wants, bool blockedForShelter, long depart)
+    private long ComputeSleepDelay(Mind mind, Participant actor, bool wants, bool blockedForShelter, long depart,
+        ActorIdentity? identity = null, ActorIdentities? directory = null)
     {
+        identity ??= directory?.Resolve(new(ActorId: mind.Profile.ActorId));
         long delay = depart > tick ? Math.Min(!blockedForShelter && wants ? 1 : 16, depart - tick) : 1;
         foreach (var g in mind.Goals ?? [])
         {
             var c = g.Rule;
-            if (!c.Active) continue;
+            long horizon = GoalHorizonEnd(c);
+            if (!c.Active || tick >= horizon || !IsGoalLiveAt(c, tick, identity)) continue;
             long window = Window(c, tick);
-            if (tick < window) delay = Math.Min(delay, window - tick);
-            else if (tick < window + (c.End - c.Start) && g.Fulfilled != window) delay = 1;
-            else if (c.Period > 0) delay = Math.Min(delay, window + c.Period - tick);
+            if (window < horizon)
+            {
+                long winEnd = Math.Min(window + (c.End - c.Start), horizon);
+                if (tick < window) delay = Math.Min(delay, window - tick);
+                else if (tick < winEnd && g.Fulfilled != window) delay = 1;
+                else if (c.Period > 0 && window + c.Period < horizon) delay = Math.Min(delay, window + c.Period - tick);
+            }
         }
         if (!wants)
             foreach (var l in actor.Levels)
@@ -682,9 +695,8 @@ internal sealed partial class Behavior
                 var rule = needs[l.NeedId];
                 if (rule.Decay == 0) continue;
                 int threshold = (rule.Capacity * mind.Profile.Threshold + 99) / 100;
-                int watchFloor = WatchBelow(mind, l.NeedId, tick);
-                if (watchFloor > threshold) threshold = watchFloor;
-                delay = Math.Min(delay, (Level(l, tick) - threshold) / rule.Decay + 1);
+                long cross = WatchCrossingTick(mind, l, threshold, tick, tick + delay, rule.Decay);
+                if (cross < long.MaxValue) delay = Math.Min(delay, cross - tick);
             }
         if (mind.HelpConcerns != null)
         {
@@ -705,11 +717,17 @@ internal sealed partial class Behavior
                 }
                 if (hp.NeedId == null && hp.GoalId != null)
                 {
-                    if (Missed(mind, hp.GoalId)) { delay = 1; break; }
-                    if (mind.Goals?.FirstOrDefault(g => g.Rule.GoalId == hp.GoalId && g.Rule.Active) is { } gs)
+                    if (Missed(mind, hp.GoalId, directory)) { delay = 1; break; }
+                    if (mind.Goals?.FirstOrDefault(g => g.Rule.GoalId == hp.GoalId && g.Rule.Active) is { } gs &&
+                        IsGoalLiveAt(gs.Rule, tick, identity))
                     {
-                        long wEnd = Window(gs.Rule, tick) + (gs.Rule.End - gs.Rule.Start);
-                        if (wEnd > tick) delay = Math.Min(delay, wEnd - tick);
+                        long wStart = Window(gs.Rule, tick);
+                        long wHorizon = GoalHorizonEnd(gs.Rule);
+                        if (wStart < wHorizon)
+                        {
+                            long wEnd = Math.Min(wStart + (gs.Rule.End - gs.Rule.Start), wHorizon);
+                            if (wEnd > tick) delay = Math.Min(delay, wEnd - tick);
+                        }
                     }
                 }
                 else if (hp.OrderId != null && OrderConcernActive(mind, hp.OrderId))
@@ -755,14 +773,15 @@ internal sealed partial class Behavior
         bool hazardActive,
         long depart,
         out Mind updatedMind,
-        out bool discretionaryWalk)
+        out bool discretionaryWalk,
+        ActorIdentities? directory = null)
     {
         updatedMind = mind;
         discretionaryWalk = false;
         var dState = mind.Discretionary!;
         var policy = dState.Policy;
         string id = mind.Profile.ActorId;
-        long nextCommit = NextCommitmentStart(mind, tick);
+        long nextCommit = NextCommitmentStart(mind, tick, identity);
         long departCap = Math.Min(depart, nextCommit);
         if (departCap <= tick) return (null, null, null);
 
@@ -828,7 +847,7 @@ internal sealed partial class Behavior
                                 SocialExchangeDelta?.Invoke(tick, id, peerId, mind.Place, "greet", null);
                             return (null, null, null);
                         }
-                        long delay = ComputeSleepDelay(mind, actor, wants: false, blockedForShelter: false, depart);
+                        long delay = ComputeSleepDelay(mind, actor, wants: false, blockedForShelter: false, depart, identity, directory);
                         long wake = tick + delay;
                         updatedMind = mind with
                         {
@@ -846,7 +865,7 @@ internal sealed partial class Behavior
                     }
                     var dwellingActive = active with { DwellUntil = nextDwell };
                     updatedMind = mind with { Discretionary = dState with { Active = dwellingActive } };
-                    long dwellDelay = ComputeSleepDelay(updatedMind, actor, wants: false, blockedForShelter: false, depart);
+                    long dwellDelay = ComputeSleepDelay(updatedMind, actor, wants: false, blockedForShelter: false, depart, identity, directory);
                     long dwellWake = tick + dwellDelay;
                     updatedMind = updatedMind with
                     {
@@ -917,7 +936,7 @@ internal sealed partial class Behavior
                             DiscretionaryDelta?.Invoke(tick, "discretionaryCompleted", id, mind.Place, "gathering", active.TargetSiteId, active.Score);
                             return (null, null, null);
                         }
-                        long delay = ComputeSleepDelay(mind, actor, wants: false, blockedForShelter: false, depart);
+                        long delay = ComputeSleepDelay(mind, actor, wants: false, blockedForShelter: false, depart, identity, directory);
                         long wake = tick + delay;
                         updatedMind = mind with
                         {
@@ -935,7 +954,7 @@ internal sealed partial class Behavior
                     }
                     var dwellingActive = active with { DwellUntil = nextDwell };
                     updatedMind = mind with { Discretionary = dState with { Active = dwellingActive } };
-                    long dwellDelay = ComputeSleepDelay(updatedMind, actor, wants: false, blockedForShelter: false, depart);
+                    long dwellDelay = ComputeSleepDelay(updatedMind, actor, wants: false, blockedForShelter: false, depart, identity, directory);
                     long dwellWake = tick + dwellDelay;
                     updatedMind = updatedMind with
                     {
@@ -1238,7 +1257,7 @@ internal sealed partial class Behavior
             long nextDwell = Math.Min(tick + policy.DwellTicks, departCap);
             var dwellingActive = bestIntent with { DwellUntil = nextDwell };
             updatedMind = updatedMind with { Discretionary = updatedMind.Discretionary! with { Active = dwellingActive } };
-            long dwellDelay = ComputeSleepDelay(updatedMind, actor, wants: false, blockedForShelter: false, depart);
+            long dwellDelay = ComputeSleepDelay(updatedMind, actor, wants: false, blockedForShelter: false, depart, identity, directory);
             long dwellWake = tick + dwellDelay;
             updatedMind = updatedMind with
             {

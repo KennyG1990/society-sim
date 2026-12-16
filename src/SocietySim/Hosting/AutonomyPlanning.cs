@@ -6,7 +6,7 @@ internal sealed partial class Behavior
     internal Func<string,long,bool>? SkillsShift { get; set; }
     internal Func<string,bool>? NetworkTransit { get; set; }
     private sealed record Route(string Place, string First, int Distance, long Preference=0);
-    private sealed record Option(Route Route, SeenTarget Target, ActionRule Rule);
+    private sealed record Option(Route Route, SeenTarget Target, ActionRule Rule, string? FamilyOverride = null);
     private sealed record Plan(Option First, long Value, string? FollowUp = null);
 
     private string TripToken(Mind mind, PendingStep trip) =>
@@ -52,7 +52,7 @@ internal sealed partial class Behavior
         return paths;
     }
 
-    private IEnumerable<Option> Options(Mind mind, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes, bool includeGoals=false)
+    private IEnumerable<Option> Options(Mind mind, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes, bool includeGoals=false, bool includeRights=false)
     {
         var actor = actors[identity.ActorId];
         foreach (var route in routes)
@@ -66,18 +66,25 @@ internal sealed partial class Behavior
                 {
                     var rule=original;
                     if (rule.Discretionary==true) continue;
-                    if (!includeGoals && rule.AgreementOnly==true) continue;
+                    LinkedRight? liveRight = null;
+                    if (!includeGoals && rule.AgreementOnly==true)
+                    {
+                        if (!includeRights || !FindLiveLinkedRight(identity.ActorId, rule.ActionId, rule.Version,
+                            target.TargetId, tick + route.Distance, tick + route.Distance + rule.Duration,
+                            route.Place, out _, out liveRight, identity))
+                            continue;
+                    }
                     if (mind.Progress is { State:"paused" or "ready" } p && p.ActionId==rule.ActionId && p.TargetId==target.TargetId)
                     {
                         if (p.State!="ready" || p.Version!=rule.Version) continue;
                         rule=Remaining(rule,p.Completed);
                     }
-                    if (!includeGoals && mind.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target.TargetId))==true) continue;
+                    if (!includeGoals && liveRight==null && mind.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target.TargetId))==true) continue;
                     if (target.Available < rule.Units || (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag))) continue;
                     if (actor.Avoid is { } avoid && avoid.Until > tick && avoid.TargetId == target.TargetId &&
                         avoid.ActionId == rule.ActionId && avoid.Version == rule.Version) continue;
                     if (!rule.Effects.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) continue;
-                    yield return new(route, target, rule);
+                    yield return new(route, target, rule, liveRight?.Family);
                 }
             }
         }
@@ -129,7 +136,7 @@ internal sealed partial class Behavior
             long arrival = tick + option.Route.Distance;
             if (arrival + option.Rule.Duration > MaxTick) continue;
             if (beam.Count < 32) beam.Add(option);
-            long gain = Expected(mind, option, Score(actor, option.Rule, arrival, option.Route.Distance));
+            long gain = Expected(mind, option, Score(actor, option.Rule, arrival, option.Route.Distance, option.FamilyOverride));
             if (hazardActive && !HazardAllows(option.Route.Place, gain, known, hereHazardScore)) continue;
             if (gain > (best?.Value ?? 0)) best = new(option, gain);
         }
@@ -150,12 +157,12 @@ internal sealed partial class Behavior
                 long joint = Project(actor, first, second, distance);
                 if (joint > 0)
                 {
-                    if (first.Rule.Family is string f1)
+                    if ((first.FamilyOverride ?? first.Rule.Family) is string f1)
                     {
                         int bps1 = FamilyPreferenceBps(mind.Profile.ActorId, f1, tick + first.Route.Distance);
                         if (bps1 != 10_000) joint = Math.Max(1L, (long)((System.Numerics.BigInteger)joint * bps1 / 10_000));
                     }
-                    if (second.Rule.Family is string f2)
+                    if ((second.FamilyOverride ?? second.Rule.Family) is string f2)
                     {
                         int bps2 = FamilyPreferenceBps(mind.Profile.ActorId, f2, tick + first.Route.Distance + first.Rule.Duration + distance);
                         if (bps2 != 10_000) joint = Math.Max(1L, (long)((System.Numerics.BigInteger)joint * bps2 / 10_000));
@@ -233,7 +240,7 @@ internal sealed partial class Behavior
         }
         bool wants = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold)
             || HasActiveNeedWatchBelow(mind, actor, tick);
-        Plan? plan = wants ? Search(mind, actor, Options(mind, identity, known, routes), known, hazardActive, hereHazardScore) : null;
+        Plan? plan = wants ? Search(mind, actor, Options(mind, identity, known, routes, includeRights: agreements.Count > 0), known, hazardActive, hereHazardScore) : null;
         if (Planner!=null)
         {
             var project=Planner.Goal(id);
@@ -247,7 +254,7 @@ internal sealed partial class Behavior
         if (mind.Goals!=null)
         {
             var options=Options(mind,identity,known,routes,true);
-            plan=Arbitrate(ref mind,actor,options,plan,known,hazardActive,hereHazardScore);
+            plan=Arbitrate(ref mind,actor,options,plan,known,hazardActive,hereHazardScore,identity);
         }
         Route? carryingRoute=null;
         long depart=MaxTick;
@@ -269,7 +276,7 @@ internal sealed partial class Behavior
             // A costly step can require recovery above the ordinary low-need threshold.
             if (choice==null && plan==null && required.Count>0)
             {
-                plan=Search(mind,actor,Options(mind,identity,known,routes).Where(o=>
+                plan=Search(mind,actor,Options(mind,identity,known,routes,includeRights:agreements.Count>0).Where(o=>
                     o.Rule.Effects.Any(e=>e.Delta>0 && required.Contains(e.NeedId))),known,hazardActive,hereHazardScore);
             }
             long value = b.ShortageTicketId is string tid && shortages.TryGetValue(tid, out var shortageState)
@@ -348,14 +355,14 @@ internal sealed partial class Behavior
             route = routes.FirstOrDefault(r => !known.ContainsKey(r.Place) && society?.Avoid(id, r.Place, tick) != true && (!hazardActive || SafeToExplore(r.Place, known)))
                 ?? routes.FirstOrDefault(r => !known.ContainsKey(r.Place) && (!hazardActive || SafeToExplore(r.Place, known)));
         bool higherPriorityActive = wants || assigned || plan != null || carryingRoute != null || blockedForShelter ||
-            HasActiveCommitment(mind, tick) || (hazardActive && (hereSeverity > 0 || AnyGlobalHazardActive()));
+            HasActiveCommitment(mind, tick, identity) || (hazardActive && (hereSeverity > 0 || AnyGlobalHazardActive()));
         bool discretionaryWalk = false;
         if (higherPriorityActive)
         {
             string preemptReason = blockedForShelter || (hazardActive && hereSeverity > 0) ? "hazard"
                 : wants ? "need"
                 : assigned ? (batches[key!].ShortageTicketId != null ? "shortage" : "order")
-                : HasActiveCommitment(mind, tick) ? "commitment"
+                : HasActiveCommitment(mind, tick, identity) ? "commitment"
                 : hazardActive ? "hazard"
                 : "priority";
             mind = ClearDiscretionaryForPreemption(mind, preemptReason);
@@ -363,7 +370,7 @@ internal sealed partial class Behavior
         else if (route == null && plan == null && !thinking && IsDiscretionaryEnabled(mind))
         {
             var (discRoute, discPlan, dwellingMind) = TryPlanDiscretionary(
-                mind, actor, identity, known, memory, hazardActive, depart, out mind, out discretionaryWalk);
+                mind, actor, identity, known, memory, hazardActive, depart, out mind, out discretionaryWalk, directory);
             if (dwellingMind != null) return dwellingMind;
             if (discPlan != null) plan = discPlan;
             else if (discRoute != null) route = discRoute;
@@ -396,18 +403,34 @@ internal sealed partial class Behavior
             int? setting = TrialSetting(mind, rule.ResourceId);
             long due = tick + rule.Duration;
             string input = Hash(new { world, id, mind.Turns, tick, context, mind.Place, target, setting });
+            string? rightProposalId = null;
+            string? rightId = null;
             if (rule.AgreementOnly==true)
             {
-                var duty=mind.Goals!.Single(g=>g.Rule.GoalId==mind.Choice?.GoalId &&
-                    g.Rule.ProposalId!=null && Matches(g.Rule,rule.ActionId,target) && Fits(g,tick,due));
-                var consent=agreements[duty.Rule.ProposalId!].Receipt!;
-                input=Hash(new { input,duty.Rule.GoalId,consent.Token });
+                GoalState? duty=mind.Choice?.Reason=="commitment"
+                    ? mind.Goals?.FirstOrDefault(g=>g.Rule.GoalId==mind.Choice.GoalId &&
+                        g.Rule.ProposalId!=null && Matches(g.Rule,rule.ActionId,target) && Fits(g,tick,due,identity))
+                    : null;
+                if (duty!=null)
+                {
+                    var consent=agreements[duty.Rule.ProposalId!].Receipt!;
+                    input=Hash(new { input,duty.Rule.GoalId,consent.Token });
+                }
+                else
+                {
+                    Require(FindLiveLinkedRight(id,rule.ActionId,rule.Version,target,tick,due,mind.Place,
+                        out var rightAgreement,out var linkedRight,identity),"Missing active agreement right.");
+                    var consent=rightAgreement.Receipt!;
+                    rightProposalId=rightAgreement.Terms.ProposalId;
+                    rightId=linkedRight.RightId;
+                    input=Hash(new { input,rightAgreement.Terms.ProposalId,linkedRight.RightId,consent.Token });
+                }
             }
             var intent = new Intent("", rule.ActionId, rule.Version, target, rule.Units, due, plan.Value)
                 { MapRevision=CurrentMapRevision==0?null:CurrentMapRevision };
             if (rule.Divisible==true)
                 intent=intent with { CanInterrupt=!laws.ContainsKey(rule.ResourceId) &&
-                    !(mind.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target) && Fits(g,tick,due) && !g.Rule.Interruptible)??false) };
+                    !(mind.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target) && Fits(g,tick,due,identity) && !g.Rule.Interruptible)??false) };
             if (mind.Progress is { State:"ready" } p && p.ActionId==rule.ActionId && p.TargetId==target)
             {
                 intent=intent with { Offset=p.Completed };
@@ -415,12 +438,17 @@ internal sealed partial class Behavior
             }
             var decision = CommitChoice(actor, (actor.Last?.Turn ?? 0) + 1, tick, input, intent);
             var step = new PendingStep(decision.Intent!.IntentId, setting == null ? "act" : "test", mind.Place,
-                due, target, rule.ActionId, setting, plan.FollowUp) { MapRevision=CurrentMapRevision==0?null:CurrentMapRevision };
+                due, target, rule.ActionId, setting, plan.FollowUp)
+            {
+                MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,
+                RightProposalId=rightProposalId,
+                RightId=rightId
+            };
             return mind with { Step = step, Due = due, Priority = 0 };
         }
 
         // Sleep until a need will cross its threshold, with a bounded recheck for environmental changes.
-        long delay = ComputeSleepDelay(mind, actor, wants, blockedForShelter, depart);
+        long delay = ComputeSleepDelay(mind, actor, wants, blockedForShelter, depart, identity, directory);
         return mind with { Due = tick + delay, Priority = Urgency(mind.Profile, tick + delay) };
     }
 }

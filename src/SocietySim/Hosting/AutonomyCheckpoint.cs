@@ -250,10 +250,11 @@ internal sealed partial class Behavior
                     (step.MapRevision is not > 0 || step.MapRevision.Value >= foldedThrough), "Invalid map revision.");
                 Require(step.Token is { Length: 64 } && step.Token.All(Uri.IsHexDigit) && step.DueTick == mind.Due &&
                     mind.Turns > 0, "Invalid saved step.");
-                if (step.Work!=null) Require(step.ActionId==null && HostExecutes(mind),"Invalid work owner.");
+                if (step.Work!=null) Require(step.ActionId==null && step.RightProposalId==null && step.RightId==null && HostExecutes(mind),"Invalid work owner.");
                 else if (step.ActionId == null)
                 {
-                    Require(step.Purpose is "seek" or "return" or "explore" or "shelter" or "discretionary" &&
+                    Require(step.RightProposalId == null && step.RightId == null &&
+                        step.Purpose is "seek" or "return" or "explore" or "shelter" or "discretionary" &&
                         sites[mind.Place].Neighbors.Contains(step.Destination) && TripToken(mind, step) == step.Token,
                         "Invalid saved trip.");
                     if (step.Purpose == "discretionary")
@@ -262,7 +263,9 @@ internal sealed partial class Behavior
                 }
                 else
                 {
-                    Require(action?.State == "pending" && action.Intent is { } intent &&
+                    Require((step.RightProposalId == null) == (step.RightId == null) &&
+                        (step.RightProposalId == null || actions[step.ActionId].AgreementOnly == true) &&
+                        action?.State == "pending" && action.Intent is { } intent &&
                         step.Destination == mind.Place && sites[mind.Place].Targets.Contains(step.TargetId) &&
                         intent.TargetId == step.TargetId && intent.ActionId == step.ActionId && step.MapRevision==intent.MapRevision &&
                         intent.IntentId == step.Token && intent.DueTick == mind.Due &&

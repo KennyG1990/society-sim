@@ -6,6 +6,7 @@ public sealed record Commitment(string ActorId, string GoalId, string Authority,
     int EstimatedCost=0, bool Interruptible=false, bool Active=true,string? ProposalId=null)
 {
     public string? Family { get; init; }
+    public long? Until { get; init; }
 }
 public sealed record GoalState(Commitment Rule,long? Fulfilled=null,long IssuedTurn=0);
 public sealed record ChoiceReason(long Tick,string Reason,string? GoalId=null,long? WindowEnd=null,long? Value=null);
@@ -18,7 +19,7 @@ public sealed partial class EngineSession
         CheckForkMutation();
         if (ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(input.ActorId))
             throw new ArgumentException("The workday already owns this actor's schedule.");
-        return RecordApplied(Decisions.SetGoal(input), CurrentMaxTick(), "behavior", "commitment",
+        return RecordApplied(Decisions.SetGoal(input, ids: identities), CurrentMaxTick(), "behavior", "commitment",
             actorId: input.ActorId, subjectId: input.ActionId, referenceId: input.GoalId);
     }
 }
@@ -67,22 +68,25 @@ internal sealed partial class Behavior
             c.Start>=0 && c.End>c.Start && c.End<=MaxTick &&
             c.Period is >=0 and <=MaxCost && (c.Period==0 || c.End-c.Start<=c.Period) &&
             c.Importance is >=1 and <=100 && c.Urgency is >=0 and <=100 &&
-            c.EstimatedCost is >=0 and <=MaxCost,"Invalid commitment window, score or action.");
+            c.EstimatedCost is >=0 and <=MaxCost &&
+            (c.Until == null || (c.ProposalId != null && c.Until >= c.End && c.Until <= MaxTick)),
+            "Invalid commitment window, score or action.");
     }
 
-    internal bool SetGoal(Commitment c,bool authorized=false)
+    internal bool SetGoal(Commitment c,bool authorized=false,ActorIdentities? ids=null)
     {
         var m=minds[c.ActorId];
         CheckGoal(c,m.Profile.ActorId);
-        Require(authorized==(c.ProposalId!=null) && authorized==(actions[c.ActionId].AgreementOnly==true),
+        Require(authorized==(c.ProposalId!=null) && authorized==(actions[c.ActionId].AgreementOnly==true) &&
+            (authorized || c.Until == null),
             "An agreement requires authorization.");
         var goals=m.Goals??[];
-        if (authorized) goals=goals.Where(g=>g.Rule.ProposalId==null || g.Rule.End>tick).ToArray();
+        if (authorized) goals=goals.Where(g=>g.Rule.ProposalId==null || IsGoalLiveForCap(g.Rule,tick)).ToArray();
         var old=goals.FirstOrDefault(g=>g.Rule.GoalId==c.GoalId);
         if (old?.Rule==c) return false;
         Require(NetworkTransit?.Invoke(c.ActorId) != true, "In-transit participant cannot accept local commitments.");
         Require(old?.Rule.ProposalId==null && (!c.Active || !goals.Any(g=>g.Rule.ProposalId!=null &&
-            g.Rule.End>tick && Overlap(g.Rule.Start,g.Rule.End,c))),"Conflicting authorized commitment.");
+            IsGoalLiveForCap(g.Rule,tick) && CommitmentsOverlap(g.Rule,c,tick))),"Conflicting authorized commitment.");
         Require(m.RetiredAt==null && c.Revision-1==(old?.Rule.Revision??0) &&
             (old==null ? goals.Length<32 && c.Active :
             old.Rule.Authority==c.Authority && c.ActionId==old.Rule.ActionId && c.TargetId==old.Rule.TargetId &&
@@ -102,7 +106,8 @@ internal sealed partial class Behavior
             queue.Add(Key(updated));
         }
         minds[c.ActorId]=updated;
-        if (discretionaryActors.Count > 0 && IsRunningDiscretionaryAction(updated) && HasActiveCommitment(updated, tick))
+        if (discretionaryActors.Count > 0 && IsRunningDiscretionaryAction(updated) &&
+            HasActiveCommitment(updated, tick, ids?.Resolve(new(ActorId: c.ActorId))))
             TryPreemptDiscretionaryStep(updated, "commitment");
         return true;
     }
@@ -125,22 +130,29 @@ internal sealed partial class Behavior
     private static bool Matches(Commitment c,string action,string target) =>
         c.ActionId==action && (c.TargetId==null || c.TargetId==target);
 
-    private static bool Fits(GoalState g,long start,long finish)
+    private bool Fits(GoalState g,long start,long finish,ActorIdentity? identity=null)
     {
         var c=g.Rule;
+        if (!c.Active) return false;
+        long horizon=GoalHorizonEnd(c);
+        if (start>=horizon || finish>horizon) return false;
+        if (c.ProposalId!=null && (!agreements.TryGetValue(c.ProposalId,out var a) ||
+            !IsAgreementLiveAtRange(a,start,finish,identity)))
+            return false;
         long window=Window(c,start);
-        return c.Active && start>=window && g.Fulfilled!=window && finish<=window+(c.End-c.Start);
+        long winEnd=Math.Min(window+(c.End-c.Start),horizon);
+        return start>=window && g.Fulfilled!=window && finish<=winEnd;
     }
 
-    private Mind Credit(Mind m,Intent intent,long started)
+    private Mind Credit(Mind m,Intent intent,long started,ActorIdentity? identity=null)
     {
         if (m.Goals==null) return m;
-        return m with { Goals=m.Goals.Select(g=>g.IssuedTurn<m.Turns && Matches(g.Rule,intent.ActionId,intent.TargetId) && Fits(g,started,tick)
+        return m with { Goals=m.Goals.Select(g=>g.IssuedTurn<m.Turns && Matches(g.Rule,intent.ActionId,intent.TargetId) && Fits(g,started,tick,identity)
             ? g with { Fulfilled=Window(g.Rule,started) } : g).ToArray() };
     }
 
     private Plan? Arbitrate(ref Mind m,Participant actor,IEnumerable<Option> options,Plan? ordinary,
-        Dictionary<string,Sighting> known,bool hazardActive=false,long hereHazardScore=0)
+        Dictionary<string,Sighting> known,bool hazardActive=false,long hereHazardScore=0,ActorIdentity? identity=null)
     {
         var goals=m.Goals!;
         List<Route>? fastest=null;
@@ -157,16 +169,16 @@ internal sealed partial class Behavior
                 if (m.Directions?.Any(d=>d.Report.GoalId==c.GoalId && d.Report.Active &&
                     d.Report.SiteId==route.Place && AccessDenied(d.Report))==true) continue;
                 long finish=tick+route.Distance+rule.Duration;
-                if (!Fits(g,tick,finish) && Journey(m.Profile.ActorId)!=null)
+                if (!Fits(g,tick,finish,identity) && Journey(m.Profile.ActorId)!=null)
                 {
                     fastest??=WeightedRoutes(m.Place,known,null);
                     route=fastest.First(r=>r.Place==option.Route.Place);
                     finish=tick+route.Distance+rule.Duration;
                 }
-                if (finish>MaxTick || !Fits(g,tick,finish) || rule.Effects.Any(e=>e.Delta<0 &&
+                if (finish>MaxTick || !Fits(g,tick,finish,identity) || rule.Effects.Any(e=>e.Delta<0 &&
                     Level(actor.Levels.First(l=>l.NeedId==e.NeedId),finish)+e.Delta<0)) continue;
                 long arrival=finish-rule.Duration;
-                long end=Window(c,tick)+(c.End-c.Start);
+                long end=Math.Min(Window(c,tick)+(c.End-c.Start),GoalHorizonEnd(c));
                 long bonus=c.Importance*100L+c.Urgency*100L/(1+end-finish);
                 long value=Expected(m,option,Score(actor,rule,arrival,route.Distance,c.Family)+bonus-c.EstimatedCost);
                 if (hazardActive && !HazardAllows(route.Place,value,known,hereHazardScore)) continue;

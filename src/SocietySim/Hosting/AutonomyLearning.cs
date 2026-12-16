@@ -128,9 +128,31 @@ internal sealed partial class Behavior
             var actor = actors[id];
             var intent = actor.Last!.Intent!;
             var rule = actions[intent.ActionId];
+            var identity = directory.Resolve(new(ActorId: id));
             if (success && rule.AgreementOnly==true)
-                Require(mind.Goals?.Any(g=>g.Rule.ProposalId!=null && Matches(g.Rule,rule.ActionId,intent.TargetId) &&
-                    Fits(g,actor.Last.Tick,tick))==true,"Outside the authorized window. Reconcile the result.");
+            {
+                if (step.RightProposalId != null)
+                {
+                    bool rightValid = step.RightId != null &&
+                        IsLinkedRightExecutionValid(id, step.RightProposalId, step.RightId, intent.ActionId, intent.Version,
+                            intent.TargetId, actor.Last.Tick, tick, mind.Place, identity);
+                    if (!rightValid)
+                    {
+                        Require(receipt == null, "Entitlement is no longer active. Reconcile the result.");
+                        success = false;
+                    }
+                }
+                else
+                {
+                    bool dutyValid = mind.Goals?.Any(g => g.Rule.ProposalId != null && Matches(g.Rule, rule.ActionId, intent.TargetId) &&
+                        Fits(g, actor.Last.Tick, tick, identity)) == true;
+                    if (!dutyValid)
+                    {
+                        Require(receipt == null, "Outside the authorized window. Reconcile the result.");
+                        success = false;
+                    }
+                }
+            }
             if (detachedAt.GetValueOrDefault(intent.TargetId)>(step.MapRevision??0))
             {
                 Require(receipt==null || !success,"Target was detached. Reconcile the physical outcome.");
@@ -138,7 +160,7 @@ internal sealed partial class Behavior
             }
             if (receipt == null && success)
             {
-                if (rule.RequiredTag != null && !directory.Resolve(new(ActorId: id))!.Tags.Contains(rule.RequiredTag))
+                if (rule.RequiredTag != null && !identity!.Tags.Contains(rule.RequiredTag))
                     success = false;
                 else
                 {
@@ -154,23 +176,35 @@ internal sealed partial class Behavior
             bool GoalActiveForIntent(GoalState g) =>
                 g.IssuedTurn < mind.Turns &&
                 Matches(g.Rule, intent.ActionId, intent.TargetId) &&
-                (Fits(g, actor.Last.Tick, tick) ||
-                 (!success && g.Rule.Active && g.Fulfilled != Window(g.Rule, actor.Last.Tick) &&
+                (Fits(g, actor.Last.Tick, tick, identity) ||
+                 (!success && IsGoalLiveAt(g.Rule, actor.Last.Tick, identity) && g.Fulfilled != Window(g.Rule, actor.Last.Tick) &&
                   actor.Last.Tick >= Window(g.Rule, actor.Last.Tick) &&
-                  actor.Last.Tick < Window(g.Rule, actor.Last.Tick) + (g.Rule.End - g.Rule.Start)));
+                  actor.Last.Tick < Math.Min(Window(g.Rule, actor.Last.Tick) + (g.Rule.End - g.Rule.Start), GoalHorizonEnd(g.Rule))));
 
-            GoalState? winningGoal = mind.Goals != null && mind.Choice?.Reason == "commitment" && mind.Choice.GoalId is string chosenGoalId
-                ? mind.Goals.FirstOrDefault(g => g.Rule.GoalId == chosenGoalId && GoalActiveForIntent(g))
-                : null;
-            string? matchedGoalFam = winningGoal != null
-                ? winningGoal.Rule.Family
-                : mind.Goals?.Where(g => g.Rule.Family != null && GoalActiveForIntent(g))
-                    .OrderBy(g => g.Rule.GoalId, StringComparer.Ordinal)
-                    .Select(g => g.Rule.Family)
-                    .FirstOrDefault();
+            string? matchedGoalFam;
+            if (step.RightProposalId != null)
+            {
+                matchedGoalFam = FindRightSpec(step.RightProposalId, step.RightId!)?.Family;
+            }
+            else
+            {
+                GoalState? winningGoal = mind.Goals != null && mind.Choice?.Reason == "commitment" && mind.Choice.GoalId is string chosenGoalId
+                    ? mind.Goals.FirstOrDefault(g => g.Rule.GoalId == chosenGoalId && GoalActiveForIntent(g))
+                    : null;
+                matchedGoalFam = winningGoal != null
+                    ? winningGoal.Rule.Family
+                    : mind.Goals?.Where(g => g.Rule.Family != null && GoalActiveForIntent(g))
+                        .OrderBy(g => g.Rule.GoalId, StringComparer.Ordinal)
+                        .Select(g => g.Rule.Family)
+                        .FirstOrDefault();
+            }
             Settle(new(id, intent.IntentId, tick, success), directory, memory, miss, matchedGoalFam);
             if (intent.Offset!=null) mind=mind with { Progress=Transition(id,mind.Progress!,success?"finished":"paused") };
-            if (success && result==0) mind=Credit(mind,intent,actor.Last.Tick);
+            if (success && result==0)
+            {
+                if (step.RightProposalId != null) RecordRightUse(step.RightProposalId, step.RightId!);
+                else mind = Credit(mind, intent, actor.Last.Tick, identity);
+            }
             mind = Remember(mind, intent, success && result == 0);
             if (success && step.Setting is int trial)
                 mind = RecordTrial(mind, rule.ResourceId, trial, result, directory, memory, step.Token);

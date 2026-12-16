@@ -539,7 +539,7 @@ internal sealed partial class Behavior
             carrying.Remove(claimant);
             long nextAssign = checked(b.Assignment + 1);
             batches[b.Order.OrderId] = b with { Unclaimed = true, Assignment = nextAssign, Transfer = null, Pickup = null };
-            if (cm.HelpConcerns != null) { cm = CheckRelief(cm); minds[claimant] = cm; }
+            if (cm.HelpConcerns != null) { cm = CheckRelief(cm, directory); minds[claimant] = cm; }
             var (toActor, toTick) = expiredDeadline ? (null, null)
                 : timedOut ? (claimant, (long?)tick)
                 : KeepActiveTimeout(st);

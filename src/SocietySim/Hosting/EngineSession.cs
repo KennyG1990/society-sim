@@ -439,6 +439,7 @@ public sealed partial class EngineSession : IDisposable
             behavior.SocialExchangeActive=()=>IsDeltaFeedActive("social","socialExchange");
             behavior.SocialExchangeDelta=(atTick,speakerId,listenerId,siteId,exchangeKind,subjectId)=>
                 EmitSocialExchange(atTick,speakerId,listenerId,siteId,exchangeKind,subjectId,isPrivate:false);
+            behavior.ResolveIdentity=actorId=>identities?.Resolve(new(ActorId:actorId));
         }
         if (behavior!=null) behavior.ParkedRelationships=social==null && image.Social?.Events.Length>0;
         if (behavior != null) behavior.Planner = deliberation;
@@ -1059,6 +1060,7 @@ public sealed partial class EngineSession : IDisposable
         var directory = Enabled(identities, "identity");
         bool changed = directory.Bind(request, workday == null ? null : workday.CheckBinding);
         memory?.Register(request.ActorId);
+        if (changed) behavior?.OnActorIdentityChanged(request.ActorId, directory);
         return RecordApplied(changed, CurrentMaxTick(), "identity", "bindActor", actorId: request.ActorId, subjectId: request.Kind);
     }
 

@@ -73,7 +73,7 @@ internal sealed partial class Behavior
         var result=batches[r.OrderId].Last!;
         queue.Remove(Key(m));
         Schedule(m with { Step=null,Due=tick,Priority=Urgency(m.Profile,tick),Choice=null,
-            LastResult=result,LastReceipt=null });
+            LastResult=result,LastReceipt=null }, ids);
         return result;
     }
 

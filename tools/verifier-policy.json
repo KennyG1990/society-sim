@@ -59,6 +59,7 @@
     "py:check_instruction",
     "py:check_journey_stops",
     "py:check_lifecycle_care",
+    "py:check_linked_agreements",
     "py:check_mandates",
     "py:check_markets_taxation",
     "py:check_modules",

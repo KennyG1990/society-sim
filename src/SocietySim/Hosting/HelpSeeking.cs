@@ -126,7 +126,7 @@ internal sealed partial class Behavior
         Require(!p.Active || p.Contacts.All(c=>c.IdentityRevision is not long rev || External(c.ActorId,rev)),
             "External contact needs a bound unscheduled identity.");
         Require(m.RetiredAt==null && p.Tick==tick && p.Revision-1==(h?.Policy.Revision??0) &&
-            (!p.Active || DutyActive(m,p.GoalId)),
+            (!p.Active || DutyWatchActive(m,p.GoalId,tick)),
             "Expected current time, next policy revision and a personal duty.");
         // A contact refresh cannot start a new episode or replay a delivered message.
         bool same=h!=null && h.Policy.Active && tick<h.Policy.Until && p.Active &&
@@ -189,15 +189,44 @@ internal sealed partial class Behavior
     private int Measured(string actorId,string needId) =>
         Level(actors[actorId].Levels.Single(l=>l.NeedId==needId),tick);
 
-    private static bool DutyActive(Mind m,string? goalId) => goalId==null ||
-        m.Goals?.Any(g=>g.Rule.GoalId==goalId && g.Rule.Active)==true;
+    private bool DutyActive(Mind m,string? goalId)
+    {
+        if (goalId==null) return true;
+        var g=m.Goals?.FirstOrDefault(x=>x.Rule.GoalId==goalId && x.Rule.Active);
+        if (g==null) return false;
+        if (g.Rule.ProposalId is string pid && agreements.TryGetValue(pid,out var ag))
+            return !IsAgreementTerminatedAt(ag,tick);
+        return true;
+    }
+
+    private bool DutyWatchActive(Mind m,string? goalId,long atTick)
+    {
+        if (goalId==null) return true;
+        var g=m.Goals?.FirstOrDefault(x=>x.Rule.GoalId==goalId && x.Rule.Active);
+        if (g==null) return false;
+        if (g.Rule.ProposalId is string pid && agreements.TryGetValue(pid,out var ag))
+        {
+            if (IsAgreementTerminatedAt(ag,atTick)) return false;
+            if (g.Rule.Until!=null && atTick>=AgreementEffectiveEnd(ag)) return false;
+        }
+        return true;
+    }
+
+    private long DutyWatchExpiry(Mind m,string? goalId,long policyUntil)
+    {
+        if (goalId!=null && m.Goals?.FirstOrDefault(x=>x.Rule.GoalId==goalId && x.Rule.Active) is { } g &&
+            g.Rule.ProposalId is string pid && g.Rule.Until!=null &&
+            agreements.TryGetValue(pid,out var ag))
+            return Math.Min(policyUntil,AgreementEffectiveEnd(ag));
+        return policyUntil;
+    }
 
     private bool OrderConcernActive(Mind m,string? orderId) => orderId==null ||
         (batches.TryGetValue(orderId,out var b) && b.Unclaimed!=true && b.Holder==m.Profile.ActorId &&
          carrying.GetValueOrDefault(m.Profile.ActorId)==orderId && b.Returned==null && b.Last?.Kind!="delivered");
 
     private bool ConcernSubjectActive(Mind m,HelpConcern c) =>
-        DutyActive(m,c.GoalId) && OrderConcernActive(m,c.OrderId);
+        (c.NeedId!=null ? DutyWatchActive(m,c.GoalId,tick) : DutyActive(m,c.GoalId)) && OrderConcernActive(m,c.OrderId);
 
     private static bool SameConcernSubject(HelpConcern a,HelpConcern b) =>
         a.NeedId==b.NeedId && a.Below==b.Below && a.GoalId==b.GoalId &&
@@ -215,7 +244,7 @@ internal sealed partial class Behavior
     {
         int below=0;
         if (m.Help is { Policy: { Active: true } hp } && atTick<hp.Until &&
-            hp.NeedId==needId && DutyActive(m,hp.GoalId))
+            hp.NeedId==needId && DutyWatchActive(m,hp.GoalId,atTick))
             below=hp.Below;
         if (m.HelpConcerns!=null)
         {
@@ -223,7 +252,7 @@ internal sealed partial class Behavior
             {
                 var p=h.Policy;
                 if (p.Active && atTick<p.Until && p.NeedId==needId &&
-                    p.Below is int b && DutyActive(m,p.GoalId) && b>below)
+                    p.Below is int b && DutyWatchActive(m,p.GoalId,atTick) && b>below)
                     below=b;
             }
         }
@@ -253,15 +282,15 @@ internal sealed partial class Behavior
         {
             long earliestExpiry=long.MaxValue;
             if (m.Help is { Policy: { Active: true } hp } && minTick<hp.Until && hp.NeedId==l.NeedId &&
-                hp.Below==w && DutyActive(m,hp.GoalId))
-                earliestExpiry=hp.Until;
+                hp.Below==w && DutyWatchActive(m,hp.GoalId,minTick))
+                earliestExpiry=Math.Min(earliestExpiry,DutyWatchExpiry(m,hp.GoalId,hp.Until));
             if (m.HelpConcerns!=null)
             {
                 foreach (var h in m.HelpConcerns)
                 {
                     var p=h.Policy;
-                    if (p.Active && minTick<p.Until && p.NeedId==l.NeedId && p.Below==w && DutyActive(m,p.GoalId))
-                        earliestExpiry=Math.Min(earliestExpiry,p.Until);
+                    if (p.Active && minTick<p.Until && p.NeedId==l.NeedId && p.Below==w && DutyWatchActive(m,p.GoalId,minTick))
+                        earliestExpiry=Math.Min(earliestExpiry,DutyWatchExpiry(m,p.GoalId,p.Until));
                 }
             }
             if (bounded>=earliestExpiry && earliestExpiry<=maxTick)
@@ -288,7 +317,7 @@ internal sealed partial class Behavior
         {
             var p=h.Policy;
             if (h.State is "withdrawn" or "expired" or "resolved") return m;
-            string? end=!DutyActive(m,p.GoalId) ? "withdrawn" : tick>=p.Until ? "expired" :
+            string? end=!DutyWatchActive(m,p.GoalId,tick) ? "withdrawn" : tick>=p.Until ? "expired" :
                 h.Since!=null && Measured(p.ActorId,p.NeedId)>=p.Below ? "resolved" : null;
             return end==null ? m : m with { Help=SealHelp(h with { State=end,Since=null,Signal=null }) };
         }
@@ -301,7 +330,7 @@ internal sealed partial class Behavior
             var p=c.Policy;
             string? end=null;
             if (!p.Active) end="withdrawn";
-            else if (p.GoalId!=null && !DutyActive(m,p.GoalId)) end="withdrawn";
+            else if (p.GoalId!=null && !(p.NeedId!=null ? DutyWatchActive(m,p.GoalId,tick) : DutyActive(m,p.GoalId))) end="withdrawn";
             else if (p.OrderId!=null)
             {
                 var b=batches[p.OrderId];
@@ -313,20 +342,61 @@ internal sealed partial class Behavior
             }
             else if (tick>=p.Until) end="expired";
             else if (p.NeedId!=null && c.Since!=null && Measured(p.ActorId,p.NeedId)>=p.Below!.Value) end="resolved";
-            else if (p.NeedId==null && p.GoalId!=null && c.Since!=null && !Missed(m,p.GoalId)) end="resolved";
+            else if (p.NeedId==null && p.GoalId!=null && c.Since!=null && !Missed(m,p.GoalId,directory)) end="resolved";
             if (end!=null)
                 (updated??=[..concerns])[i]=SealConcern(c with { State=end,Since=null,Signal=null,CooldownUntil=null });
         }
         return updated==null ? m : m with { HelpConcerns=updated };
     }
 
-    private bool Missed(Mind m,string? goalId)
+    private bool TryLastEndedGoalWindow(Commitment c, long effectiveTick, out long lastStart, out long lastEnd)
+    {
+        lastStart = 0;
+        lastEnd = 0;
+        long dur = c.End - c.Start;
+        long horizon = GoalHorizonEnd(c);
+        if (c.Period == 0)
+        {
+            long clippedEnd = Math.Min(c.End, horizon);
+            if (effectiveTick < clippedEnd || clippedEnd - c.Start < actions[c.ActionId].Duration) return false;
+            lastStart = c.Start;
+            lastEnd = clippedEnd;
+            return true;
+        }
+        long fullK = effectiveTick < c.End ? -1 : (effectiveTick - c.End) / c.Period;
+        if (effectiveTick >= horizon)
+        {
+            long clipK = horizon <= c.Start ? -1 : (horizon - 1 - c.Start) / c.Period;
+            if (clipK > fullK)
+            {
+                long clipStart = c.Start + clipK * c.Period;
+                long clipEnd = Math.Min(clipStart + dur, horizon);
+                if (clipEnd - clipStart >= actions[c.ActionId].Duration)
+                {
+                    lastStart = clipStart;
+                    lastEnd = clipEnd;
+                    return true;
+                }
+            }
+        }
+        if (fullK < 0) return false;
+        lastStart = c.Start + fullK * c.Period;
+        lastEnd = c.End + fullK * c.Period;
+        return lastEnd <= horizon && lastEnd - lastStart >= actions[c.ActionId].Duration;
+    }
+
+    private bool Missed(Mind m,string? goalId,ActorIdentities? directory=null)
     {
         if (goalId==null || m.Goals?.FirstOrDefault(x=>x.Rule.GoalId==goalId) is not {} g ||
-            !g.Rule.Active || tick<g.Rule.End) return false;
+            !g.Rule.Active) return false;
         var c=g.Rule;
-        long lastEnd=c.Period==0 ? c.End : c.End+(tick-c.End)/c.Period*c.Period;
-        return g.Fulfilled==null || g.Fulfilled<lastEnd-(c.End-c.Start);
+        long effectiveTick=Math.Min(tick,GoalHorizonEnd(c));
+        if (!TryLastEndedGoalWindow(c,effectiveTick,out long lastStart,out long lastEnd)) return false;
+        var identity=directory?.Resolve(new(ActorId:m.Profile.ActorId));
+        if (c.ProposalId!=null && (!agreements.TryGetValue(c.ProposalId,out var ag) ||
+            IsAgreementTerminatedAt(ag,tick) || !IsAgreementLive(ag,lastEnd-1,identity)))
+            return false;
+        return g.Fulfilled==null || g.Fulfilled<lastStart;
     }
 
     private sealed record HelpCandidate(int Index,HelpContact Listener,int ListenerTrust,string Reason,int Urgency,
@@ -334,7 +404,7 @@ internal sealed partial class Behavior
 
     private Mind ConsiderHelp(Mind m,ActorIdentities directory)
     {
-        if (m.Help!=null) return ConsiderLegacyHelp(m);
+        if (m.Help!=null) return ConsiderLegacyHelp(m,directory);
         if (m.HelpConcerns==null) return m;
         m=CheckRelief(m,directory);
         var arr=m.HelpConcerns!.ToArray();
@@ -430,7 +500,7 @@ internal sealed partial class Behavior
                 }
                 continue;
             }
-            var (reason,urgency)=ComputeConcernUrgency(m,p,blocker);
+            var (reason,urgency)=ComputeConcernUrgency(m,p,blocker,directory);
             int lTrust=Trust(p.ActorId,listener.ActorId);
             candidates.Add(new(i,listener,lTrust,reason,urgency,tick-h.Since.Value,blocker,switched));
         }
@@ -495,12 +565,12 @@ internal sealed partial class Behavior
         return m;
     }
 
-    private Mind ConsiderLegacyHelp(Mind m)
+    private Mind ConsiderLegacyHelp(Mind m,ActorIdentities? directory=null)
     {
-        m=CheckRelief(m);
+        m=CheckRelief(m,directory);
         var h=m.Help!;
         var p=h.Policy;
-        if (!p.Active || !DutyActive(m,p.GoalId) || tick>=p.Until || Measured(p.ActorId,p.NeedId)>=p.Below ||
+        if (!p.Active || !DutyWatchActive(m,p.GoalId,tick) || tick>=p.Until || Measured(p.ActorId,p.NeedId)>=p.Below ||
             h.State is "delivered" or "acknowledged" or "declined" or "deferred") return m;
         if (h.Since==null)
         {
@@ -521,7 +591,7 @@ internal sealed partial class Behavior
                 m=m with { Due=tick+1,Priority=Urgency(m.Profile,tick+1) };
             return m with { Help=SealHelp(h with { State=state,Signal=null }) };
         }
-        string reason=Missed(m,p.GoalId) ? "missedDuty" : "need";
+        string reason=Missed(m,p.GoalId,directory) ? "missedDuty" : "need";
         int urgency=Math.Max(1,100*(p.Below-Measured(p.ActorId,p.NeedId))/p.Below);
         string evidence=Hash(new { world,h.EpisodeId,p.Revision,m.Turns,tick,m.LastResult,m.Choice });
         var signal=new HelpIntent(p.ActorId,h.EpisodeId!,p.Revision,listener.ActorId,reason,urgency,p.Outcome,evidence);
@@ -539,9 +609,10 @@ internal sealed partial class Behavior
         var options=Options(m,identity,known,[new(m.Place,m.Place,0)],true)
             .Where(o=>o.Rule.Effects.Any(e=>e.NeedId==needId && e.Delta>0)).ToArray();
         if (options.Length==0) return false;
-        if (m.Goals!=null && Arbitrate(ref m,actor,options,null,known)!=null) return true;
-        return options.Any(o=>o.Rule.AgreementOnly!=true && tick+o.Rule.Duration<=MaxTick &&
-            m.Goals?.Any(g=>Matches(g.Rule,o.Rule.ActionId,o.Target.TargetId))!=true &&
+        if (m.Goals!=null && Arbitrate(ref m,actor,options,null,known,identity:identity)!=null) return true;
+        return options.Any(o=>(o.Rule.AgreementOnly!=true || HasLiveLinkedRight(actorId,o.Rule.ActionId,o.Rule.Version,o.Target.TargetId,tick,tick+o.Rule.Duration,m.Place,identity)) &&
+            tick+o.Rule.Duration<=MaxTick &&
+            (o.Rule.AgreementOnly==true || m.Goals?.Any(g=>Matches(g.Rule,o.Rule.ActionId,o.Target.TargetId))!=true) &&
             Expected(m,o,Score(actor,o.Rule,tick,0))>0);
     }
 
@@ -559,7 +630,7 @@ internal sealed partial class Behavior
             if (m.Directions?.Any(d=>d.Report.GoalId==c.GoalId && d.Report.Active &&
                 d.Report.SiteId==m.Place && AccessDenied(d.Report))==true) continue;
             long finish=tick+o.Rule.Duration;
-            if (finish>MaxTick || !Fits(g,tick,finish)) continue;
+            if (finish>MaxTick || !Fits(g,tick,finish,identity)) continue;
             if (o.Rule.Effects.Any(e=>e.Delta<0 &&
                 Level(actor.Levels.First(l=>l.NeedId==e.NeedId),finish)+e.Delta<0)) continue;
             return true;
@@ -588,7 +659,7 @@ internal sealed partial class Behavior
         blocker=null;
         shortages=null;
         if (p.NeedId!=null) return Measured(p.ActorId,p.NeedId)<p.Below!.Value;
-        if (p.GoalId!=null) return Missed(m,p.GoalId);
+        if (p.GoalId!=null) return Missed(m,p.GoalId,directory);
         blocker=OrderBlocker(m,p.OrderId!,directory,out shortages);
         return blocker!=null && (p.Blockers==null || p.Blockers.Contains(blocker,StringComparer.Ordinal));
     }
@@ -602,11 +673,11 @@ internal sealed partial class Behavior
             shortages.Any(nid=>LocalRemedy(m,p.ActorId,nid,directory));
     }
 
-    private (string Reason,int Urgency) ComputeConcernUrgency(Mind m,HelpConcern p,string? blocker)
+    private (string Reason,int Urgency) ComputeConcernUrgency(Mind m,HelpConcern p,string? blocker,ActorIdentities? directory=null)
     {
         if (p.NeedId!=null)
         {
-            string reason=p.GoalId!=null && Missed(m,p.GoalId) ? "missedDuty" : "need";
+            string reason=p.GoalId!=null && Missed(m,p.GoalId,directory) ? "missedDuty" : "need";
             int level=Measured(p.ActorId,p.NeedId);
             int below=p.Below!.Value;
             int decay=needs[p.NeedId].Decay;
@@ -619,7 +690,8 @@ internal sealed partial class Behavior
         if (p.GoalId!=null)
         {
             var c=m.Goals!.First(g=>g.Rule.GoalId==p.GoalId).Rule;
-            long lastEnd=c.Period==0 ? c.End : c.End+(tick-c.End)/c.Period*c.Period;
+            long effectiveTick=Math.Min(tick,GoalHorizonEnd(c));
+            long lastEnd=TryLastEndedGoalWindow(c,effectiveTick,out _,out long foundEnd) ? foundEnd : c.End;
             long overdue=Math.Max(0,tick-lastEnd);
             int urgency=Math.Clamp((c.Importance*60+c.Urgency*30)/100+(int)Math.Min(10,1+overdue/2),1,100);
             return ("missedDuty",urgency);
@@ -642,14 +714,14 @@ internal sealed partial class Behavior
             if (!p.Active || tick>=p.Until || !ConcernSubjectActive(m,p) ||
                 !IsConcernTriggered(m,p,directory,out var blocker,out var shortages) ||
                 HasSelfRemedy(m,p,directory,blocker,shortages) ||
-                (signal.Reason=="missedDuty" && !Missed(m,p.GoalId)) ||
+                (signal.Reason=="missedDuty" && !Missed(m,p.GoalId,directory)) ||
                 !p.Contacts.Any(c=>c.ActorId==signal.Recipient && Listener(m,p.ActorId,p.Outcome,p.MinimumTrust,c)))
                 return null;
             return signal;
         }
         if (m.Help is not { State:"pending",Signal:{} legacy } lh || !Available(m) ||
-            tick>=lh.Policy.Until || !DutyActive(m,lh.Policy.GoalId) || Measured(lh.Policy.ActorId,lh.Policy.NeedId)>=lh.Policy.Below ||
-            legacy.Reason=="missedDuty" && !Missed(m,lh.Policy.GoalId) || LocalRemedy(m,lh.Policy.ActorId,lh.Policy.NeedId,directory) ||
+            tick>=lh.Policy.Until || !DutyWatchActive(m,lh.Policy.GoalId,tick) || Measured(lh.Policy.ActorId,lh.Policy.NeedId)>=lh.Policy.Below ||
+            legacy.Reason=="missedDuty" && !Missed(m,lh.Policy.GoalId,directory) || LocalRemedy(m,lh.Policy.ActorId,lh.Policy.NeedId,directory) ||
             !lh.Policy.Contacts.Any(c=>c.ActorId==legacy.Recipient && Listener(m,lh.Policy.ActorId,lh.Policy.Outcome,lh.Policy.MinimumTrust,c))) return null;
         return legacy;
     }
@@ -693,7 +765,7 @@ internal sealed partial class Behavior
             long minWake=long.MaxValue;
             if (updatedArr.Any(x=>x.Policy.Active && tick<x.Policy.Until &&
                 x.State is "watching" or "busy" or "noListener" &&
-                (x.Since!=null || (x.Policy.NeedId==null && x.Policy.GoalId!=null && Missed(m,x.Policy.GoalId)) ||
+                (x.Since!=null || (x.Policy.NeedId==null && x.Policy.GoalId!=null && Missed(m,x.Policy.GoalId,directory)) ||
                  (x.Policy.OrderId!=null && OrderConcernActive(m,x.Policy.OrderId)))))
                 minWake=tick+1;
             if (cooldownUntil is long cd) minWake=Math.Min(minWake,cd);
@@ -705,7 +777,7 @@ internal sealed partial class Behavior
         if (input==lh.Receipt) return false;
         var lp=lh.Policy;
         bool lfollow=lh.State=="delivered" && input.Result is "acknowledged" or "declined";
-        Require(input.Tick==tick && tick<lp.Until && DutyActive(m,lp.GoalId) && lh.Signal is {} ls && input.EpisodeId==ls.EpisodeId &&
+        Require(input.Tick==tick && tick<lp.Until && DutyWatchActive(m,lp.GoalId,tick) && lh.Signal is {} ls && input.EpisodeId==ls.EpisodeId &&
             input.Revision==ls.Revision && input.Recipient==ls.Recipient &&
             (lfollow ? Available(m) && Measured(lp.ActorId,lp.NeedId)<lp.Below &&
                 lp.Contacts.Any(c=>c.ActorId==input.Recipient && Listener(m,lp.ActorId,lp.Outcome,lp.MinimumTrust,c)) :

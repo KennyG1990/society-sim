@@ -17,7 +17,7 @@ public sealed partial class EngineSession
         if (Departed(actor) || !CanWorkLifecycle(actor) || social?.Attending(actor,at)==true || commerce!.LastWork(actor)>=at ||
             ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(actor)) return false;
         if (identities!=null ? !identities.Allows(actor,"paidWork") : image.Identities!=null) return false;
-        if (behavior!=null) return behavior.FreightReady(actor,site) &&
+        if (behavior!=null) return behavior.FreightReady(actor,site,identities) &&
             (holder==null || behavior.OnTimeline(actor)==behavior.OnTimeline(holder));
         if (holder!=null && image.Behavior?.Autonomy?.Minds.Any(m=>m.Profile.ActorId==holder)==true) return false;
         return image.Behavior?.Autonomy?.Minds.Any(m=>m.Profile.ActorId==actor)!=true &&
@@ -47,14 +47,12 @@ public sealed partial class EngineSession
 
 internal sealed partial class Behavior
 {
-    internal bool FreightReady(string actor,string place)
+    internal bool FreightReady(string actor,string place,ActorIdentities? ids=null)
     {
         if (actors.GetValueOrDefault(actor)?.Last?.State=="pending") return false;
         if (!minds.TryGetValue(actor,out var m)) return true;
         return m.Place==place && m.RetiredAt==null && m.Step==null && m.BusyAt!=tick &&
-            !carrying.ContainsKey(actor) && !(m.Goals?.Any(g=>g.Rule.Active &&
-                tick>=g.Rule.Start && tick<Window(g.Rule,tick)+g.Rule.End-g.Rule.Start &&
-                g.Fulfilled!=Window(g.Rule,tick))??false);
+            !carrying.ContainsKey(actor) && !HasActiveCommitment(m,tick,ids?.Resolve(new(ActorId:actor)));
     }
 }
 

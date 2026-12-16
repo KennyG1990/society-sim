@@ -304,7 +304,9 @@ internal sealed partial class Behavior
         }
         reports[key]=input with { Tools=[..input.Tools],Resources=input.Resources?.ToArray() };
         var m=minds[input.ActorId];
-        if (m.Directions?.Any(d=>d.Report.SiteId==input.SiteId && d.Report.Active && tick<d.Report.Until)==true)
+        if (!m.RetiredAt.HasValue &&
+            (m.Directions?.Any(d=>d.Report.SiteId==input.SiteId && d.Report.Active && tick<d.Report.Until)==true ||
+             HasActiveAgreementAtSite(input.ActorId,input.SiteId)))
             WakeDecision(m,m);
         else WakeHolder(input.ActorId);
         return true;

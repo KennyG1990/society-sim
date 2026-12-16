@@ -43,6 +43,8 @@ public sealed record PendingStep(string Token, string Purpose, string Destinatio
     public string? JourneyProof { get; init; }
     public string? Cargo { get; init; }
     public WorkIntent? Work { get; init; }
+    public string? RightProposalId { get; init; }
+    public string? RightId { get; init; }
 }
 public sealed record LifeEvent(string ActorId, long Tick, string Kind, string SiteId, PendingStep? Step = null);
 public sealed record AdvanceResult(long Batch, long Tick, bool CaughtUp, int Waiting, LifeEvent[] Events);

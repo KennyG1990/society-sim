@@ -33,7 +33,7 @@ public sealed partial class EngineSession
             image.Institution?.Entries.Any(e=>e.Act.Tick==t.Tick && (e.Act.Kind=="serve" && e.Act.Other==id ||
                 e.Act.Kind=="instruct" && (e.Act.Other==id || e.Act.Reference==id)))==true ||
             ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(id) ||
-            behavior?.FreightReady(id,t.Site??"")==false || behavior==null &&
+            behavior?.FreightReady(id,t.Site??"",identities)==false || behavior==null &&
                 image.Behavior?.Autonomy?.Minds.Any(m=>m.Profile.ActorId==id)==true)
             throw new ArgumentException("The maker is unavailable.");
     }

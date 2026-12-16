@@ -263,7 +263,7 @@ internal sealed partial class Behavior
             else if (HostExecutes(mind))
             {
                 awaiting = true;
-                Schedule(mind with { Waiting = true });
+                Schedule(mind with { Waiting = true }, directory);
                 events.Add(new(key.Actor, tick, "awaiting", mind.Place, mind.Step));
             }
             else events.Add(Finish(mind, true, directory, memory, null));

@@ -110,18 +110,20 @@ internal sealed partial class Behavior
             var g=goals.Single(x=>x.Rule.GoalId==d.GoalId);
             var c=g.Rule;
             var rule=actions[c.ActionId];
+            long horizon=GoalHorizonEnd(c);
+            if (!c.Active || tick>=horizon) continue;
             // A real visit replaces the guess. An earlier positive sighting still permits timely departure.
             if (row.CheckedAt!=null && (!known.TryGetValue(d.SiteId,out var seen) ||
                 !seen.Targets.Any(t=>t.TargetId==d.TargetId && t.ResourceId==rule.ResourceId &&
                     t.Available>=rule.Units))) continue;
             long start=Window(c,tick);
-            if (g.Fulfilled==start || tick+rule.Duration>start+c.End-c.Start)
+            if (g.Fulfilled==start || tick+rule.Duration>Math.Min(start+c.End-c.Start,horizon))
             {
                 if (c.Period==0) continue;
                 start+=c.Period;
             }
-            long end=start+c.End-c.Start;
-            if (start>=d.Until || start>MaxTick) continue;
+            long end=Math.Min(start+c.End-c.Start,horizon);
+            if (start>=d.Until || start>=horizon || start>MaxTick) continue;
             var route=routes.FirstOrDefault(r=>r.Place==d.SiteId);
             bool unsafeSite=society?.Avoid(d.ActorId,d.SiteId,tick)==true || AccessDenied(d);
             if (route==null || unsafeSite || rule.RequiredTag!=null && !identity.Tags.Contains(rule.RequiredTag))
@@ -134,6 +136,11 @@ internal sealed partial class Behavior
                 route=WeightedRoutes(m.Place,known,null).First(r=>r.Place==d.SiteId);
             long arrival=Math.Max(start,tick+route.Distance);
             long finish=arrival+rule.Duration;
+            if (c.ProposalId!=null && (!agreements.TryGetValue(c.ProposalId,out var ag) || !IsAgreementLiveAtRange(ag,arrival,finish,identity)))
+            {
+                if (best==0) m=m with { Choice=new(tick,"leadUnavailable",c.GoalId,end) };
+                continue;
+            }
             if (finish>end || finish>MaxTick || arrival>=d.Until || rule.Effects.Any(e=>
                 actor.Levels.FirstOrDefault(l=>l.NeedId==e.NeedId) is not {} l || Level(l,finish)+e.Delta<0))
             {
