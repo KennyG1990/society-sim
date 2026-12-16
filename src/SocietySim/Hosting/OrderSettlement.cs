@@ -38,11 +38,19 @@ internal sealed partial class Behavior
                 step.Purpose=="collect" && w.Operation==null && w.Input==w.Output && w.Tool==null &&
                 w.Tools==null && w.Target==null && w.InputReservations==null && w.Units==0 &&
                 w.EffectProof==null && step.DueTick==w.Started+1,"Invalid pickup.");
+            var liveCap=ActiveClaimForOrder(b.Order.OrderId);
+            Require(w.CapacityClaim==null ? liveCap==null : liveCap!=null && liveCap.State=="deposited" &&
+                liveCap.DepositRevision==pickup.DepositRevision && w.CapacityClaim==(liveCap with { Revoked=null }),
+                "Invalid pickup capacity binding.");
         }
         else if (w.Operation==null)
+        {
             Require(step.Purpose=="deliver" && m.Place==o.Destination && w.Input==o.Final && w.Output==o.Final &&
                 w.Tool==null && w.Tools==null && w.Target==null && w.InputReservations==null &&
                 w.Units==0 && w.EffectProof==null && step.DueTick==w.Started+1,"Invalid delivery.");
+            Require(w.CapacityClaim==null && ActiveClaimForOrder(b.Order.OrderId)==null,
+                "Invalid delivery capacity binding.");
+        }
         else
         {
             if (procedures[(w.ProcedureId,w.Version)].Operations.FirstOrDefault(r=>r.Id==w.Operation) is not { } op)
@@ -74,6 +82,21 @@ internal sealed partial class Behavior
                     w.Target!=null && sites[m.Place].Targets.Contains(w.Target) &&
                     targets[w.Target].Last.ResourceId==op.Resource),"Invalid operation.");
             }
+            if (op.Capacity is {} capReq)
+            {
+                Require(w.CapacityClaim is {} wc && wc.OrderId==o.OrderId && wc.ActorId==b.Holder &&
+                    wc.OperationId==op.Id && wc.Assignment==b.Assignment && wc.SiteId==m.Place &&
+                    wc.Slots==RequiredCapacitySlots(capReq,o.Quantity) && wc.State=="active" &&
+                    wc.DepositRevision==null && wc.Revoked==null &&
+                    capacityClaims.TryGetValue(wc.ClaimId,out var liveCap) && liveCap.State=="active" &&
+                    wc==(liveCap with { Revoked=null }) &&
+                    capacityReports.TryGetValue((wc.SiteId,wc.CapacityId),out var cap) &&
+                    CapacityMatches(cap,capReq.CapacityId) && cap.Source==w.Source &&
+                    wc.CapacityRevision<=cap.Revision,
+                    "Invalid operation capacity claim.");
+            }
+            else
+                Require(w.CapacityClaim==null,"Unexpected operation capacity claim.");
         }
     }
 
@@ -106,6 +129,14 @@ internal sealed partial class Behavior
                 (w.Target==null || detachedAt.GetValueOrDefault(w.Target)<=(step.MapRevision??0)) &&
                 (w.InputReservations==null || w.InputReservations.All(r=>detachedAt.GetValueOrDefault(r.TargetId)<=(step.MapRevision??0))),
                 "Changed permission, input, facility or outcome. Reconcile before proceeding.");
+            if (w.Operation!=null && w.CapacityClaim is {} wc)
+            {
+                var liveCap=capacityClaims[wc.ClaimId];
+                var cap=capacityReports[(liveCap.SiteId,liveCap.CapacityId)];
+                Require(liveCap.Revoked!=true && CapacityPermitted(cap,who) &&
+                    OccupiedSlots(liveCap.SiteId,liveCap.CapacityId)<=cap.Slots,
+                    "Changed permission, capacity, facility or outcome. Reconcile before proceeding.");
+            }
         }
         else
         {
@@ -155,6 +186,21 @@ internal sealed partial class Behavior
         batches[w.OrderId]=b with { Condition=proof.Condition,Completed=b.Completed+(success && w.Operation!=null?1:0),
             Deposit=collected?null:b.Deposit,Pickup=collected?null:b.Pickup,
             Last=new(who,tick,kind,m.Place,step),Proof=proof,Fact=fact??b.Fact,Cancellation=cancellation };
+        if (w.Operation!=null && w.CapacityClaim is {} doneClaim)
+        {
+            var liveCap=capacityClaims[doneClaim.ClaimId];
+            if (success && liveCap.Scope=="custody")
+                capacityClaims[liveCap.ClaimId]=liveCap with { State="held" };
+            else
+            {
+                capacityClaims.Remove(liveCap.ClaimId);
+                WakeCapacityWaiters(liveCap.SiteId);
+            }
+        }
+        else if (collected)
+        {
+            ReleaseOrderCapacityClaim(w.OrderId);
+        }
         if (shortages.Count>0 && (w.Target!=null || w.InputReservations!=null)) EvaluateThresholdShortages();
         if (TrackWorkCompletions && success && cancellation == null && (w.Operation != null || delivered))
         {
@@ -167,13 +213,24 @@ internal sealed partial class Behavior
 
     private WorkImage? CaptureWork()
     {
-        if (procedures.Count==0 && reports.Count==0 && shortages.Count==0) return null;
+        if (procedures.Count==0 && reports.Count==0 && shortages.Count==0 && capacityReports.Count==0) return null;
         var image=new WorkImage(procedures.Values.OrderBy(x=>x.Id,StringComparer.Ordinal).ThenBy(x=>x.Version).ToArray(),
             reports.Values.OrderBy(x=>x.ActorId,StringComparer.Ordinal).ThenBy(x=>x.SiteId,StringComparer.Ordinal).ToArray(),
             batches.Values.OrderBy(x=>x.Order.OrderId,StringComparer.Ordinal).ToArray(),"")
         {
             Completions = workCompletionOrder.Count == 0 ? null : workCompletionOrder.ToArray(),
-            ShortagePool = shortages.Count == 0 ? null : shortages.Values.OrderBy(x => x.Order.TicketId, StringComparer.Ordinal).ToArray()
+            ShortagePool = shortages.Count == 0 ? null : shortages.Values.OrderBy(x => x.Order.TicketId, StringComparer.Ordinal).ToArray(),
+            Capacities = capacityReports.Count == 0 ? null : capacityReports.Values
+                .OrderBy(x => x.SiteId, StringComparer.Ordinal)
+                .ThenBy(x => x.CapacityId, StringComparer.Ordinal)
+                .Select(CopyCapacityReport)
+                .ToArray(),
+            CapacityClaims = capacityClaims.Count == 0 ? null : capacityClaims.Values
+                .OrderBy(x => x.ClaimId, StringComparer.Ordinal)
+                .ToArray(),
+            ReleasedCapacities = releasedCapacityClaims.Count == 0 ? null : releasedCapacityClaims.Values
+                .OrderBy(x => x.ClaimId, StringComparer.Ordinal)
+                .ToArray()
         };
         return image with { Digest=WorkDigest(image) };
     }
@@ -198,6 +255,7 @@ internal sealed partial class Behavior
                 CheckReport(f);
                 Require(reports.TryAdd((f.ActorId,f.SiteId),f),"Duplicate report.");
             }
+            RestoreCapacities(image.Capacities);
             RestoreShortages(image.ShortagePool);
             foreach (var b in image.Batches)
             {
@@ -250,6 +308,7 @@ internal sealed partial class Behavior
                         carrying.TryAdd(b.Holder,o.OrderId),"Conflicting custody.");
             }
             ValidateShortagesAfterBatches();
+            RestoreCapacityClaims(image.CapacityClaims,image.ReleasedCapacities);
             if (image.Completions is { } comps)
             {
                 var deliveredCounts = new Dictionary<string, int>(StringComparer.Ordinal);

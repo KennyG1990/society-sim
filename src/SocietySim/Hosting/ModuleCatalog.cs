@@ -39,6 +39,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? RetirementVersion { get; init; }
     public int? RouteLearningVersion { get; init; }
     public int? ProcedureVersion { get; init; }
+    public int? ReusableCapacityVersion { get; init; }
     public int? OperationEffectsVersion { get; init; }
     public int? OperationCancellationVersion { get; init; }
     public int? StationaryCustodyVersion { get; init; }
@@ -132,12 +133,13 @@ public static class ModuleCatalog
              "advanceAutonomy", "respondAutonomy", "autonomyStatus", "executionStatus", "setExecutor", "respondExecution",
              "interruptActivity", "continueActivity", "reviseHabitat", "knownSite", "setRouteLearning", "routeStatus", "stopJourney", "retireActor",
              "reportHazard", "hazardStatus", "setDiscretionaryPolicy", "discretionaryStatus",
-             "defineProcedure", "reportFacility", "openOrder", "transferOrder", "orderStatus", "orderFact", "returnOrder",
+             "defineProcedure", "reportFacility", "reportCapacity", "releaseCapacity", "capacityStatus",
+             "openOrder", "transferOrder", "orderStatus", "orderFact", "returnOrder",
              "postShortageOrder", "claimShortageOrder", "releaseShortageOrder", "cancelShortageOrder", "shortageStatus",
              "depositOrder", "reportPickup", "cancelOperation", "permitOffer", "submitOffer", "considerOffer", "withdrawOffer", "authorizeOffer", "offerStatus"],
             ["identity"]) { BehaviorVersion = 1, AutonomyVersion = 2, HandoffVersion = 1, CommitmentVersion = 1,
                 DirectionVersion = 1, HelpVersion = 1, ExternalHelpVersion = 1, HelpArbitrationVersion = 1, ProgressVersion = 1, HabitatVersion = 1, JourneyStopVersion = 1, RetirementVersion = 1,
-                RouteLearningVersion = 1, ProcedureVersion = 1, ExternalOfferVersion = 1,
+                RouteLearningVersion = 1, ProcedureVersion = 1, ReusableCapacityVersion = 1, ExternalOfferVersion = 1,
                 OperationEffectsVersion = 1, OperationCancellationVersion = 1, StationaryCustodyVersion = 1, AgreementVersion = 1,
                 TargetReconciliationVersion = 1, HabitatCompactionVersion = 1, NeedDeltaVersion = 1,
                 MultiInputBomVersion = 1, ShortageDispatchVersion = 1, TransientHazardsVersion = 1, DiscretionaryIntentsVersion = 1 },

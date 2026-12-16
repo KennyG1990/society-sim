@@ -302,6 +302,7 @@ internal sealed partial class Behavior
             Require(existing.Unclaimed == true && existing.Assignment == st.BatchAssignment,
                 "Inconsistent unclaimed shortage batch.");
             batches[o.OrderId] = existing with { Holder = actorId, Unclaimed = null, Pickup = null, PickupSiteId = null };
+            TransferDepositedCapacityClaim(o.OrderId, actorId, existing.Assignment);
         }
         else
         {
@@ -351,6 +352,10 @@ internal sealed partial class Behavior
             (b.Deposit != null ? m.Step?.Work == null : m.Step == null) && !m.Waiting && m.BusyAt != tick,
             "Invalid, stale, or busy shortage release.");
 
+        bool hasHeldOrDeposit = ActiveClaimForOrder(b.Order.OrderId) != null;
+        if (b.Deposit == null && hasHeldOrDeposit)
+            throw new ArgumentException("Deposit or release held capacity before releasing shortage order.");
+
         bool clearDeposit = false;
         bool hasPartial = b.Completed > 0 || b.Condition != st.Order.Condition || b.Transfer != null;
         if (b.Deposit is { } dep)
@@ -381,6 +386,11 @@ internal sealed partial class Behavior
             Pickup = null,
             PickupSiteId = pickupSite
         };
+        if (b.Deposit != null)
+        {
+            if (clearDeposit) ReleaseOrderCapacityClaim(b.Order.OrderId);
+            else TransferDepositedCapacityClaim(b.Order.OrderId, null, nextAssign);
+        }
         if (m.HelpConcerns != null) minds[rel.ActorId] = CheckRelief(m);
         var (toActor, toTick) = expired ? (null, null) : KeepActiveTimeout(st);
         var nextState = st with

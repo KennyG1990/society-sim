@@ -250,6 +250,9 @@ internal sealed partial class Behavior
             var b=batches[key!];
             var required=new HashSet<string>(StringComparer.Ordinal);
             var choice=FindWork(mind,b,identity,known,routes,out string blocker,shortages:required);
+            if (blocker=="capacityHeld" && b.Deposit==null)
+                return mind with { Due=tick+1,Priority=Urgency(mind.Profile,tick+1),
+                    Choice=new(tick,"capacityHeld",key,b.Order.Deadline) };
             // A costly step can require recovery above the ordinary low-need threshold.
             if (choice==null && plan==null && required.Count>0)
             {

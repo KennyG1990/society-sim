@@ -1,7 +1,12 @@
 namespace SocietySim.Hosting;
 
 public sealed record DepositReceipt(string OrderId,string ActorId,string SubjectId,int Quantity,string Condition,
-    string SiteId,string Source,long Assignment,long Revision,long Tick,long ReadyAt,long Survey);
+    string SiteId,string Source,long Assignment,long Revision,long Tick,long ReadyAt,long Survey)
+{
+    public string? CapacityClaimId { get; init; }
+    public string? CapacityId { get; init; }
+    public int? CapacitySlots { get; init; }
+}
 public sealed record PickupReport(string OrderId,string ActorId,string SubjectId,int Quantity,string Condition,
     string SiteId,string Source,long Assignment,long DepositRevision,long Revision,long Tick,long Survey,string State);
 
@@ -49,6 +54,12 @@ internal sealed partial class Behavior
             d.ReadyAt>=d.Tick && d.ReadyAt<o.Deadline && !retiredSites.Contains(d.SiteId) &&
             reports.TryGetValue((d.ActorId,d.SiteId),out var f) && d.Survey>0 &&
             f.Revision>=d.Survey && (d.Assignment!=b.Assignment || d.ActorId==b.Holder),"Invalid deposit.");
+        Require(!(d.CapacityClaimId!=null && d.CapacityId!=null),
+            "Specify either capacityClaimId or capacityId on deposit, not both.");
+        if (d.CapacityClaimId!=null) ModuleCatalog.CheckId(d.CapacityClaimId,"capacityClaimId");
+        if (d.CapacityId!=null) ModuleCatalog.CheckId(d.CapacityId,"capacityId");
+        Require(d.CapacitySlots==null || (d.CapacityId!=null && d.CapacitySlots is >=1 and <=10000),
+            "Invalid deposit capacity slots.");
         if (b.Pickup is {} p) CheckPickup(b,p);
     }
 
@@ -65,7 +76,9 @@ internal sealed partial class Behavior
             f.Revision==d.Survey && tick-f.Tick<World.Retention,"Unconfirmed deposit.");
         var next=b with { Deposit=d,DepositRevision=d.Revision };
         CheckDeposit(next);
+        CheckDepositCapacityBinding(next,d);
         batches[d.OrderId]=next;
+        ApplyDepositCapacityBinding(next,d,m.Turns);
         WakeHolder(b.Holder);
         return true;
     }

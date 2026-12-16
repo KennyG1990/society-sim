@@ -73,7 +73,8 @@ internal sealed partial class Behavior
     internal void CheckLifecycleBlock(string actor, bool allowEnrolled, long atTick)
     {
         Require(actors.GetValueOrDefault(actor)?.Last?.State != "pending", "Resolve pending behavior action first.");
-        Require(!carrying.ContainsKey(actor), "Resolve active behavior custody before lifecycle transition.");
+        Require(!carrying.ContainsKey(actor) && !HasActorCapacityClaim(actor),
+            "Resolve active behavior custody before lifecycle transition.");
         if (minds.TryGetValue(actor, out var m))
             Require(allowEnrolled && m.RetiredAt == null && !HostExecutes(m) && atTick == tick &&
                 m.Step == null && !m.Waiting && queue.Contains(Key(m)) &&
@@ -102,7 +103,8 @@ internal sealed partial class Behavior
         Require(m.Step==null && !m.Waiting && queue.Contains(Key(m)) &&
             actors[input.ActorId].Last?.State!="pending" && m.Progress?.State is not ("paused" or "ready"),
             "Reconcile the pending operation with confirmed evidence before retiring.");
-        Require(CanAutoRequeueShortageOnRetire(input.ActorId),"Resolve partial order custody before retiring.");
+        Require(!HasActorCapacityClaim(input.ActorId) && CanAutoRequeueShortageOnRetire(input.ActorId),
+            "Resolve partial order custody before retiring.");
         return true;
     }
 

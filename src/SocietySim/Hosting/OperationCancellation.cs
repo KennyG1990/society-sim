@@ -4,7 +4,10 @@ namespace SocietySim.Hosting;
 public sealed record OperationCancellation(string ActorId,string Token,string OrderId,string Authority,
     long Assignment,long Identity,long Tick,string EvidenceId,bool Unconsumed,WorkProof Work,
     string? SessionId=null,long? Revision=null);
-internal sealed record CancellationRecord(OperationCancellation Request,long Survey);
+internal sealed record CancellationRecord(OperationCancellation Request,long Survey)
+{
+    public long? CapacityRevision { get; init; }
+}
 
 public sealed partial class EngineSession
 {
@@ -64,7 +67,8 @@ internal sealed partial class Behavior
             b.Cancellation?.Request.EvidenceId!=r.EvidenceId,"Stale or conflicting cancellation.");
 
         // Only after validation release the requested reservation. No early completion, learning or credit.
-        var record=new CancellationRecord(durable,reports[(r.ActorId,m.Place)].Revision);
+        long? capRev=step.Work?.CapacityClaim is {} wc ? capacityReports[(wc.SiteId,wc.CapacityId)].Revision : null;
+        var record=new CancellationRecord(durable,reports[(r.ActorId,m.Place)].Revision) { CapacityRevision=capRev };
         SettleWork(m,step,new HostResult(r.ActorId,r.Token,false) { Work=r.Work },ids,record);
         var result=batches[r.OrderId].Last!;
         queue.Remove(Key(m));
@@ -86,5 +90,12 @@ internal sealed partial class Behavior
             reports.TryGetValue((r.ActorId,last.SiteId),out var f) &&
             record.Survey>=last.Step!.Work!.Survey && record.Survey<=f.Revision,
             "Invalid saved cancellation.");
+        if (last.Step!.Work!.CapacityClaim is {} wc)
+            Require(record.CapacityRevision is long cr &&
+                capacityReports.TryGetValue((wc.SiteId,wc.CapacityId),out var cap) &&
+                cr>=wc.CapacityRevision && cr<=cap.Revision,
+                "Invalid saved capacity cancellation revision.");
+        else
+            Require(record.CapacityRevision==null,"Unexpected saved capacity cancellation revision.");
     }
 }

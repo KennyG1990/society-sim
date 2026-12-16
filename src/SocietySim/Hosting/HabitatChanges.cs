@@ -78,7 +78,7 @@ internal sealed partial class Behavior
             (sites.ContainsKey(id) || c.Kind=="add") && !retiredSites.Contains(id),"Invalid habitat revision.");
         ApplyHabitatChange(c, sites, retiredSites, disconnected, travel, brokenAt, detached, detachedAt,
             checkRetireGuards: true, targetExists: targets.ContainsKey,
-            activeCustodyAt: sId => batches.Values.Any(x => x.Deposit?.SiteId == sId || x.PickupSiteId == sId),
+            activeCustodyAt: sId => batches.Values.Any(x => x.Deposit?.SiteId == sId || x.PickupSiteId == sId) || HasActiveCapacityAt(sId),
             activeOccupantAt: sId => minds.Values.Any(m => m.RetiredAt == null && m.Place == sId),
             targetSiteMap: c.Kind == "attach" ? EnsureTargetSiteCache() : null);
         changes.Add(c);

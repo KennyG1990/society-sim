@@ -17,6 +17,8 @@ Send each message at its stated tick. Advance the normal clock between them. The
 - Read assignee, physicalHolder, siteId, condition, deposit, depositRevision and pickup on orderStatus. Absent fields have no current value. Legacy holder is absent during a deposit and denotes the last handler on a closed order. The original order.actorId stays historical.
 - While deposited, transferOrder reassigns responsibility remotely to an idle eligible worker, including during an unrelated trip. The new worker needs their own facility and pickup reports. Unknown collection prevents transfer. A retired site cannot hold stock.
 
+- When combining stationary custody with scarce exclusive pools or unique assets (`reusableCapacityVersion: 1`), `depositOrder` can bind either an operation's `"held"` `capacityClaimId` or a fresh `"custody"` `capacityId` (`capacitySlots`), keeping the slot occupied across departure, `transferOrder`, or shortage release until confirmed `collect`, `returnOrder`, or `releaseCapacity`. See [reusable capacity](reusable-capacity.md).
+
 ## Collect or recover
 
 The worker needs a known route, current access and fresh matching observations to start collection. Refresh pickup after changing the facility revision. On arrival, expect a one-tick collect step carrying work.pickup. Use the existing work receipt with unchanged condition, site and exact token. The engine checks freshness at dispatch and rejects changed reports or access on success. A missing response remains pending across reopen. Resolve any conflict against the physical journal. Never retry the physical movement just because an acknowledgement was lost.
