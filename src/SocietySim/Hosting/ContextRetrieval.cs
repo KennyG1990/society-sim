@@ -9,6 +9,8 @@ public sealed record ContextQuery(string ActorId, string Question, long AsOfTick
     string? Domain = null, string? RecordId = null, int Limit = 5, int MaxBytes = 4096, ContextRef[]? Anchors = null,
     string? Kind = null, string? Subject = null, string? Site = null, string? Basis = null, bool MatchFields = false)
 {
+    public string[]? AdditionalListeners { get; init; }
+    internal bool Automatic { get; init; }
     public string? FollowUpTo { get; init; }
     public string[]? Domains { get; init; }
     public int LinkDepth { get; init; }
@@ -63,7 +65,7 @@ internal sealed class ContextRetrieval
         return required.Count < 2 || required.IsSubsetOf(evidence.SelectMany(e => Identifiers(e)));
     }
 
-    public ContextRetrieval(string world, PersonalMemory memory, ContextQuery query, IReadOnlySet<string>? enabledDomains = null)
+    public ContextRetrieval(string world, PersonalMemory? memory, ContextQuery query, IReadOnlySet<string>? enabledDomains = null, Social? social = null)
     {
         ArgumentNullException.ThrowIfNull(query);
         ModuleCatalog.CheckId(query.ActorId, "actorId");
@@ -80,13 +82,26 @@ internal sealed class ContextRetrieval
             query.Domains is { } domains && (domains.Length > 64 || domains.Any(d => !ModuleCatalog.ValidId(d)) ||
                 domains.Distinct(StringComparer.Ordinal).Count() != domains.Length))
             throw new ArgumentException("Use domain or up to 64 distinct domains and a linkDepth between zero and two.");
-        Query = query with { Domains = query.Domains?.ToArray(), Anchors = query.Anchors?.ToArray() };
+        if (query.AdditionalListeners is { } group &&
+            (query.ListenerId == null || group.Length is < 1 or > 15 || group.Contains(query.ListenerId) ||
+             group.Any(id => !ModuleCatalog.ValidId(id)) || group.Distinct().Count() != group.Length))
+            throw new ArgumentException("Use a primary listener and 1–15 distinct additional listeners.");
+        Query = query with { AdditionalListeners = query.AdditionalListeners?.Order(StringComparer.Ordinal).ToArray(), Domains = query.Domains?.ToArray(), Anchors = query.Anchors?.ToArray() };
         var selectedDomains = query.Domains?.ToHashSet(StringComparer.Ordinal);
         var requested = query.Anchors ?? [];
         if (requested.Length > 4 || requested.Any(r => r == null || !ModuleCatalog.ValidId(r.Domain) || !ModuleCatalog.ValidId(r.Id)))
             throw new ArgumentException("Supply up to four valid context anchors.");
-        var durable = memory.Visible(query);
-        if (query.AudienceRevision>0) durable=durable.Where(e=>e.Domain!="turn");
+        IEnumerable<Evidence> Read(ContextQuery q) => memory?.Visible(q) ?? social?.Visible(q) ?? [];
+        var durable = Read(query);
+        if (query.AdditionalListeners != null)
+        {
+            // The same ID can render differently for different listeners. Intersect whole accounts.
+            var common = durable.Where(e => e.Domain != "turn").ToHashSet();
+            foreach (string listener in query.AdditionalListeners)
+                common.IntersectWith(Read(query with { ListenerId = listener }));
+            durable = common;
+        }
+        else if (query.AudienceRevision > 0) durable = durable.Where(e => e.Domain != "turn");
         var visible = durable.Concat(query.Temporary).Where(e => (enabledDomains == null || enabledDomains.Contains(e.Domain)) &&
             (selectedDomains == null || selectedDomains.Contains(e.Domain))).ToArray();
         anchors = requested.SelectMany(r => visible.Where(e => e.Domain == r.Domain && e.Id == r.Id)).ToArray();
@@ -94,16 +109,16 @@ internal sealed class ContextRetrieval
             (query.RecordId == null || e.Id == query.RecordId) && (query.Kind == null || e.Kind == query.Kind) &&
             (query.Subject == null || e.Subject == query.Subject) && (query.Site == null || e.Site == query.Site) &&
             (query.Basis == null || e.Basis == query.Basis)).ToArray();
-        identifiers = Identifiers(query.Question);
+        identifiers = query.Automatic ? new(StringComparer.OrdinalIgnoreCase) : Identifiers(query.Question);
         if (ExactIdentifiers)
             evidence = evidence.Where(e => identifiers.Overlaps(Identifiers(e))).ToArray();
         if (query.LinkDepth > 0 && !ExactIdentifiers)
-            linkedRecords = evidence.ToDictionary(e => new ContextRef(e.Domain, e.Id), e => (e, memory.LinksFor(e)
+            linkedRecords = evidence.ToDictionary(e => new ContextRef(e.Domain, e.Id), e => (e, (memory?.LinksFor(e) ?? [])
                 .Where(link=>link.Domain!="turn" || !query.Temporary.Any(f=>f.Id==link.Id)).ToArray()));
-        candidates = new(() => ScoreWords(query.SearchText, evidence));
+        candidates = new(() => ScoreWords(query.SearchText, evidence, query.Automatic));
     }
 
-    private static Candidate[] ScoreWords(string question, Evidence[] evidence)
+    private static Candidate[] ScoreWords(string question, Evidence[] evidence, bool includeIds)
     {
         var keys = Tokens(question).Distinct().ToArray();
         var positions = keys.Select((word, index) => (word, index)).ToDictionary(x => x.word, x => x.index, StringComparer.Ordinal);
@@ -117,7 +132,7 @@ internal sealed class ContextRetrieval
             var e = evidence[i];
             int length = 0;
             string? attribution = e.Basis == "witnessed" ? null : e.Source;
-            foreach (string term in Tokens(string.Join(' ', e.Text, e.Site, e.Kind, e.Subject, attribution)))
+            foreach (string term in Tokens(string.Join(' ', e.Text, e.Site, e.Kind, e.Subject, attribution, includeIds ? e.Id : null)))
             {
                 length++;
                 if (positions.TryGetValue(term, out int key) && counts[key]++ == 0)

@@ -1,0 +1,106 @@
+"""Offline package-level retrieval contract. Use only disposable synthetic checkpoints."""
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+from check_social import denied
+
+
+def world(root, label, *, encoding=None, modules=None):
+    cfg = root / (label + ".json")
+    data = dict(version=1, world=label, enable=modules or [
+        "identity", "memory", "retrieval", "behavior", "deliberation", "chronicle"],
+        provides=["actorIds", "witnesses", "opportunities", "actionOutcomes"])
+    if encoding:
+        data["checkpointEncoding"] = encoding
+    cfg.write_text(json.dumps(data), encoding="utf8")
+    return cfg, cfg.with_suffix(".sim")
+
+
+def setup(g):
+    for who in ("writer", "peer", "guest", "successor"):
+        g.call("bindActor", actorId=who, hostKey=who, kind="agent", capabilities=["witness"])
+    g.call("defineNeed", needId="focus", capacity=100, decay=0)
+    g.call("defineResource", resourceId="supply", capacity=50)
+    g.call("defineAction", actionId="carry", version=1, resourceId="supply", units=1,
+           duration=1, effects=[dict(needId="focus", delta=1)])
+    g.call("supplyTarget", targetId="bench-78", resourceId="supply", units=32, revision=1)
+    g.call("setupAutonomy", sites=[dict(siteId="home", neighbors=[], targets=["bench-78"])])
+    for who in ("writer", "peer"):
+        g.call("addNeed", actorId=who, needId="focus", level=50)
+    g.call("enrollActor", actorId="writer", home="home")
+    g.call("setCommitment", actorId="writer", goalId="promise-21", authority="peer", revision=1,
+           actionId="carry", targetId="bench-78", start=1, end=30, importance=99)
+
+
+def learn(g, key, text, **opts):
+    data = dict(recordId=key, domain="quest", basis="canon", source="journal", tick=0,
+                text=text, knownTo=["writer"])
+    return g.call("learn", **(data | opts))
+
+
+def decision(g, **opts):
+    return g.call("prepareDecision", **(dict(actorId="writer", tick=0) | opts))
+
+
+def dialogue(g, question, **opts):
+    return g.call("compileContext", **(dict(actorId="writer", asOfTick=0, question=question) | opts))
+
+
+def ids(packet):
+    return [e["id"] for e in packet.get("visibleEvidence", packet.get("evidence", []))]
+
+
+def unified(root, client):
+    cfg, slot = world(root, "decision")
+    with client(cfg, slot) as g:
+        setup(g)
+        learn(g, "owed", "I promised to carry medicine.", tick=0)
+        g.call("advanceAutonomy", batch=1, until=1, budget=128)
+        for i in range(14):
+            learn(g, f"news{i}", f"Cloud formation {i}", tick=1)
+        q = "Who promised to carry medicine?"
+        focus = decision(g, tick=1)
+        spoken = dialogue(g, q, asOfTick=1)
+        print("buried promise", ids(focus), ids(spoken), flush=True)
+        assert ids(spoken) == ["owed"] and ids(focus)[:1] == ["owed"], focus
+        assert ids(decision(g, tick=1, question=q)) == ids(spoken)
+        assert not ids(decision(g, tick=1, question="amphibians"))
+        assert not ids(decision(g, tick=1, maxEvidence=0))
+        assert not ids(decision(g, tick=1, domains=["lore"]))
+        assert decision(g, tick=1, question=q)["legalMoves"] == focus["legalMoves"]
+        learn(g, "private", "scarlet", discloseTo=["peer"])
+        learn(g, "both", "scarlet shared", discloseTo=["peer", "guest"])
+        learn(g, "expired", "scarlet expired", untilTick=1)
+        pair = dict(listenerId="peer")
+        group = dict(listenerId="peer", additionalListeners=["guest"])
+        assert set(ids(decision(g, tick=1, question="scarlet", **pair))) == {"private", "both"}
+        assert ids(decision(g, tick=1, question="scarlet", **group)) == ["both"]
+        assert ids(dialogue(g, "scarlet", asOfTick=1, **group)) == ["both"]
+        denied(g, "prepareDecision", actorId="writer", tick=1, additionalListeners=["ghost"])
+        denied(g, "prepareDecision", actorId="writer", tick=1, domains=["quest", "quest"])
+        learn(g, "huge", "ocean " * 500)
+        assert not ids(decision(g, tick=1, question="ocean", maxBytes=512))
+        stale = decision(g, tick=1, actorId="peer")
+        assert stale["legalMoves"]
+        g.call("reconcileTarget", targetId="bench-78", world="decision", units=1, revision=1,
+               tick=1, source="host", reason="empty")
+        denied(g, "resolveDecision", packetId=stale["packetId"], response='{"choice":1}')
+    print("PASS unified focus, opt-out, bounded audience and stale menu")
+
+
+def main():
+    if not __debug__:
+        raise RuntimeError("Enable assertions")
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        with ZipFile(sys.argv[1]) as zf:
+            zf.extractall(root)
+        sys.path.insert(0, str(root))
+        from client import GameConnection
+        unified(root, GameConnection)
+
+
+if __name__ == "__main__":
+    main()

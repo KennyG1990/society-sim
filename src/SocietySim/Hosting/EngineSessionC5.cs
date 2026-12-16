@@ -327,20 +327,18 @@ public sealed partial class EngineSession
         if (request.Tick < NetworkTick)
             throw new ArgumentException("Decision tick precedes settlement network clock.");
         _ = Enabled(deliberation, "deliberation");
-        var decisions = Decisions;
-        if (memory != null)
-            return decisionPackets.Prepare(world, request, decisions, identities!, deliberation, memory, social, affect,
-                CanListenerSeeAffectEvidence);
-        var packet = decisionPackets.Prepare(world, request, decisions, identities!, deliberation, null, social, affect,
-            CanListenerSeeAffectEvidence);
-        if (request.MaxEvidence > 0 && social != null)
+        ContextQuery Project(ContextQuery query)
         {
-            var q = new ContextQuery(request.ActorId, "decision", request.Tick, ListenerId: request.ListenerId);
-            var ev = social.Visible(q).OrderByDescending(e => e.Tick).ThenBy(e => e.Id, StringComparer.Ordinal)
-                .Take(request.MaxEvidence).ToArray();
-            return packet with { VisibleEvidence = ev };
+            foreach (var listener in query.AdditionalListeners ?? [])
+                if (identities!.Resolve(new(ActorId: listener)) == null || Departed(listener) || NetworkInTransit(listener))
+                    throw new ArgumentException("Unavailable additional listener.");
+            if (NetworkInTransit(query.ActorId) || (query.ListenerId != null &&
+                (NetworkInTransit(query.ListenerId) || Departed(query.ListenerId))) || query.AsOfTick < NetworkTick)
+                throw new InvalidOperationException("Decision audience or timeline changed.");
+            return ContextAt(query);
         }
-        return packet;
+        return decisionPackets.Prepare(world, request, Decisions, identities!, deliberation, memory, social, affect,
+            CanListenerSeeAffectEvidence, retrievalDomains, Project);
     }
 
     public DecisionReceipt ResolveDecision(DecisionProposal proposal)

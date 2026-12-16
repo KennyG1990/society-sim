@@ -51,7 +51,9 @@ internal sealed class FactualReplies
         ArgumentNullException.ThrowIfNull(query);
         if (query.FollowUpTo == null) return query;
         if (!turns.TryGetValue(query.FollowUpTo, out var prior) || prior.Query.ActorId != query.ActorId ||
-            prior.Query.ListenerId != query.ListenerId || prior.Query.AsOfTick > query.AsOfTick ||
+            prior.Query.ListenerId != query.ListenerId ||
+            !(prior.Query.AdditionalListeners ?? []).SequenceEqual((query.AdditionalListeners ?? []).Order(StringComparer.Ordinal)) ||
+            prior.Query.AsOfTick > query.AsOfTick ||
             (prior.Final ?? prior.Receipt)?.Status is null or "needs-review" or "fallback")
             throw new ArgumentException("Follow-up requires a completed turn for the same audience and timeline.");
         string topic = prior.Query.Topic ?? prior.Query.Question;

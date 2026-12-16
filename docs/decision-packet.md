@@ -25,6 +25,10 @@ Input (`DecisionRequest`):
 }
 ```
 
+Optional `question` requests the same lexical retrieval as `compileContext`. Without it the engine derives search terms from current commitments, ambition and legal moves. It can return no evidence. Set `maxEvidence: 0` to omit evidence. `domains` narrows the enabled domains. `maxBytes` (384–32768, default 4096) budgets the shared context messages, including complete evidence records. The host budgets the legal menu, tool schema and response separately.
+
+Use `listenerId` set to the actor for private recall. For a shared reply use the intended primary listener and up to 15 distinct `additionalListeners` on both calls. Only identical accounts disclosable to all survive. Pair conversation snapshots and affect snapshots are omitted for groups. Hosted group searches use local ranking. A packet is private advisory input. Compile speech separately for the actual listeners. Re-prepare if the live menu or evidence changes before first resolution.
+
 Output (`DecisionPacket`):
 
 * `packetId` — single-turn handle bound to the live session (capacity `64`, cleared on `configure`).

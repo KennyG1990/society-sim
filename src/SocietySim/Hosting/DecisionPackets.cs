@@ -4,7 +4,13 @@ using System.Text.Json;
 
 namespace SocietySim.Hosting;
 
-public sealed record DecisionRequest(string ActorId, long Tick, int MaxCandidates = 8, int MaxEvidence = 5, string? ListenerId = null);
+public sealed record DecisionRequest(string ActorId, long Tick, int MaxCandidates = 8, int MaxEvidence = 5, string? ListenerId = null)
+{
+    public string? Question { get; init; }
+    public string[]? Domains { get; init; }
+    public string[]? AdditionalListeners { get; init; }
+    public int MaxBytes { get; init; } = 4096;
+}
 public sealed record DecisionCandidate(int Choice, string ActionId, string TargetId, string Site,
     int Cost, int Duration, long DeterministicScore);
 public sealed record DecisionPacket(string PacketId, string World, string ActorId, long Tick, long GoalRevision,
@@ -17,6 +23,30 @@ public sealed record DecisionReceipt(string PacketId, string Status, DecisionCan
 
 internal sealed partial class Behavior
 {
+    internal string DecisionFocus(string actorId, Ambition? ambition, DecisionCandidate[] moves)
+    {
+        // Derived IDs are search terms, never an exact user request for every serial number.
+        IEnumerable<string?> Terms()
+        {
+            if (minds.TryGetValue(actorId, out var mind) && mind.Goals != null)
+                foreach (var goal in mind.Goals.Where(g => Fits(g, tick, tick))
+                             .OrderByDescending(g => g.Rule.Importance))
+                {
+                    yield return goal.Rule.GoalId;
+                    yield return goal.Rule.ActionId;
+                    yield return goal.Rule.TargetId;
+                }
+            if (ambition != null && ambition.Deadline >= tick) yield return ambition.NeedId;
+            foreach (var move in moves)
+            {
+                yield return move.ActionId;
+                yield return move.TargetId;
+            }
+        }
+        var text = string.Join(" ", Terms().Where(x => x != null).Distinct());
+        return text.Length == 0 ? "?" : text[..Math.Min(text.Length, 768)];
+    }
+
     internal DecisionCandidate[] LegalCandidates(string actorId, ActorIdentities directory, int maxCandidates)
     {
         if (!actors.TryGetValue(actorId, out var participant))
@@ -74,9 +104,10 @@ internal sealed class DecisionPacketBook
     internal const string Schema = "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"choice\"],\"properties\":{\"choice\":{\"type\":\"integer\"},\"reason\":{\"type\":\"string\",\"maxLength\":256}}}";
     private const int Capacity = 64;
 
-    private sealed class Handle(DecisionPacket packet)
+    private sealed class Handle(DecisionPacket packet, Func<bool> stillCurrent)
     {
-        internal readonly DecisionPacket Packet = packet;
+        internal readonly DecisionPacket Packet = packet with { LegalMoves = packet.LegalMoves.ToArray() };
+        internal readonly Func<bool> StillCurrent = stillCurrent;
         internal byte[]? ResponseHash;
         internal DecisionReceipt? Receipt;
     }
@@ -88,7 +119,8 @@ internal sealed class DecisionPacketBook
 
     public DecisionPacket Prepare(string world, DecisionRequest request, Behavior behavior, ActorIdentities ids,
         Deliberation? deliberation, PersonalMemory? memory, Social? social,
-        AffectBook? affect = null, Func<string, string, long, bool>? listenerCanSee = null)
+        AffectBook? affect, Func<string, string, long, bool> listenerCanSee,
+        IReadOnlySet<string>? domains, Func<ContextQuery, ContextQuery> project)
     {
         ArgumentNullException.ThrowIfNull(request);
         ModuleCatalog.CheckId(request.ActorId, "actorId");
@@ -103,32 +135,36 @@ internal sealed class DecisionPacketBook
         if (request.MaxCandidates is < 1 or > 32 || request.MaxEvidence is < 0 or > 16)
             throw new ArgumentException("MaxCandidates must be 1..32 and MaxEvidence must be 0..16.");
 
-        var legal = behavior.LegalCandidates(request.ActorId, ids, request.MaxCandidates);
-        long goalRevision = deliberation?.Goal(request.ActorId)?.Revision ?? 0;
-        Disposition? personality = social?.PersonalityOf(request.ActorId);
-
-        Evidence[] evidence = [];
-        if (request.MaxEvidence > 0 && memory != null)
-        {
-            var q = new ContextQuery(request.ActorId, "decision", request.Tick, ListenerId: request.ListenerId);
-            evidence = memory.Visible(q)
-                .OrderByDescending(e => e.Tick)
-                .ThenBy(e => e.Id, StringComparer.Ordinal)
-                .Take(request.MaxEvidence)
-                .ToArray();
-        }
-
-        var affectSnap = affect?.SnapshotFor(request.ActorId, request.Tick, request.ListenerId,
-            listenerCanSee ?? ((_, _, _) => false));
-
+        var listeners = request.AdditionalListeners?.ToArray();
+        var selected = request.Domains?.ToArray();
         string id = Guid.NewGuid().ToString("N");
+        DecisionPacket Snapshot()
+        {
+            var legal = behavior.LegalCandidates(request.ActorId, ids, request.MaxCandidates);
+            var goal = deliberation?.Goal(request.ActorId);
+            var question = request.Question ?? behavior.DecisionFocus(request.ActorId, goal, legal);
+            var query = project(new(request.ActorId, question, request.Tick, request.ListenerId,
+                Limit: Math.Max(1, request.MaxEvidence), MaxBytes: request.MaxBytes)
+            {
+                Automatic = request.Question == null, Domains = selected, AdditionalListeners = listeners
+            });
+            var retrieval = new ContextRetrieval(world, memory, query, domains, social);
+            Evidence[] evidence = request.MaxEvidence == 0 ? [] : retrieval.Compile(retrieval.Search()).Evidence;
+            return new(id, world, request.ActorId, request.Tick, goal?.Revision ?? 0, legal, evidence, Schema,
+                social?.PersonalityOf(request.ActorId))
+            {
+                Affect = listeners == null ? affect?.SnapshotFor(request.ActorId, request.Tick,
+                    request.ListenerId, listenerCanSee) : null
+            };
+        }
+        var packet = Snapshot();
+        // Rebuild the same bounded projection at resolve. Unrelated world edits need not invalidate it.
+        byte[] Digest(DecisionPacket value) =>
+            SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, EngineSession.Json));
+        var digest = Digest(packet);
         if (oldest.Count == Capacity) packets.Remove(oldest.Dequeue());
         oldest.Enqueue(id);
-        var packet = new DecisionPacket(id, world, request.ActorId, request.Tick, goalRevision, legal, evidence, Schema, personality)
-        {
-            Affect = affectSnap
-        };
-        packets.Add(id, new(packet));
+        packets.Add(id, new(packet, () => digest.AsSpan().SequenceEqual(Digest(Snapshot()))));
         return packet;
     }
 
@@ -161,6 +197,8 @@ internal sealed class DecisionPacketBook
         if (behavior.Now != handle.Packet.Tick)
             throw new ArgumentException("Stale decision packet: simulation clock has advanced.");
 
+        if (!handle.StillCurrent())
+            throw new InvalidOperationException("Stale decision packet: evidence or legal choices changed.");
         int choice;
         string? reason = null;
         try
