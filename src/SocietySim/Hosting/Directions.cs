@@ -7,7 +7,13 @@ public sealed record DirectionState(DirectionReport Report,string Proof,long? Ch
 
 public sealed partial class EngineSession
 {
-    public bool ReportDirection(DirectionReport input) => Decisions.Direction(input);
+    public bool ReportDirection(DirectionReport input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation(input.Tick);
+        return RecordApplied(Decisions.Direction(input), input.Tick, "behavior", "direction",
+            actorId: input.ActorId, siteId: input.SiteId, subjectId: input.TargetId, referenceId: input.GoalId);
+    }
 }
 
 internal sealed partial class Behavior
@@ -58,6 +64,7 @@ internal sealed partial class Behavior
         var rows=m.Directions??[];
         var prior=rows.SingleOrDefault(r=>r.Report.GoalId==d.GoalId);
         if (prior?.Report==d) return false;
+        Require(NetworkTransit?.Invoke(d.ActorId) != true, "In-transit participant cannot receive local directions.");
         Require(m.RetiredAt==null && d.Tick==tick && d.Revision-1==(prior?.Report.Revision??0) &&
             (prior==null ? d.Active : d.Source==prior.Report.Source),"Wrong source, time or direction revision.");
         if (d.FacilityRevision is long revision)
@@ -91,7 +98,8 @@ internal sealed partial class Behavior
         reports.TryGetValue((d.ActorId,d.SiteId),out var f) && tick-f.Tick<World.Retention && !f.Access;
 
     private Route? Investigate(ref Mind m,ActorIdentity identity,Participant actor,
-        Dictionary<string,Sighting> known,List<Route> routes,long best,ref long depart,Route? detour=null)
+        Dictionary<string,Sighting> known,List<Route> routes,long best,ref long depart,Route? detour=null,
+        bool hazardActive=false,long hereHazardScore=0)
     {
         Route? chosen=null;
         var goals=m.Goals!;
@@ -135,6 +143,7 @@ internal sealed partial class Behavior
             long value=Score(actor,rule,arrival,route.Distance)+c.Importance*100L+
                 c.Urgency*100L/(1+end-finish)-c.EstimatedCost;
             if (d.Basis=="reported" && row.CheckedAt==null) value=value*2/3;
+            if (hazardActive && !HazardAllows(route.Place,value,known,hereHazardScore)) continue;
             if (value<=best) continue;
             if (tick+route.Distance<start)
             {

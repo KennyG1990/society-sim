@@ -7,7 +7,13 @@ public sealed record SiteKnowledge(string State,int? TravelTicks=null,long? Last
 
 public sealed partial class EngineSession
 {
-    public bool ReviseHabitat(HabitatChange change) => Decisions.Revise(change);
+    public bool ReviseHabitat(HabitatChange change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        CheckForkMutation();
+        return RecordApplied(Decisions.Revise(change), CurrentMaxTick(), "behavior", "reviseHabitat",
+            siteId: change.SiteId, subjectId: change.Kind, referenceId: change.Other);
+    }
     public SiteKnowledge KnownSite(SiteQuery query) => Decisions.KnownSite(query);
 }
 
@@ -21,72 +27,163 @@ internal sealed partial class Behavior
     private readonly Dictionary<(string,string),int> brokenAt=[];
     private readonly HashSet<string> detached=new(StringComparer.Ordinal);
     private readonly Dictionary<string,int> detachedAt=new(StringComparer.Ordinal);
+    private FoldedHabitat? foldedMap;
+    private int foldedThrough;
+    private readonly Dictionary<int, string> foldedChangeHashes = [];
+    private Habitat? cachedTargetHabitat;
+    private Dictionary<string, string>? targetSiteCache;
+    internal int CurrentMapRevision => foldedThrough + changes.Count;
+    internal int FoldedHabitatChanges => foldedThrough;
+
+    private Dictionary<string, string>? EnsureTargetSiteCache()
+    {
+        if (habitat == null) return null;
+        if (!ReferenceEquals(cachedTargetHabitat, habitat) || targetSiteCache == null)
+        {
+            var map = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var s in sites.Values)
+                foreach (var tid in s.Targets)
+                    map[tid] = s.SiteId;
+            targetSiteCache = map;
+            cachedTargetHabitat = habitat;
+        }
+        return targetSiteCache;
+    }
+
+    private string ChangeFingerprint(HabitatChange c) => Hash(c)[..32];
 
     internal bool Revise(HabitatChange c)
     {
         _=World;
         ArgumentNullException.ThrowIfNull(c);
-        if (c.Revision>0 && c.Revision<=changes.Count)
+        if (c.Revision > 0 && c.Revision <= foldedThrough)
         {
-            Require(changes[c.Revision-1]==c,"Conflicting habitat revision.");
+            Require(foldedChangeHashes.TryGetValue(c.Revision, out var fh) && fh == ChangeFingerprint(c),
+                "Conflicting habitat revision.");
+            return false;
+        }
+        if (c.Revision > foldedThrough && c.Revision <= CurrentMapRevision)
+        {
+            Require(changes[c.Revision - foldedThrough - 1] == c, "Conflicting habitat revision.");
             return false;
         }
         string id=c.SiteId;
         ModuleCatalog.CheckId(id,"site");
-        bool needsOther=c.Kind is "connect" or "disconnect" or "attach" or "detach";
+        bool needsOther=c.Kind is "connect" or "disconnect" or "attach" or "detach" or "tag" or "untag";
         if (needsOther) ModuleCatalog.CheckId(c.Other,"other");
         string b=c.Other??"";
-        Require(changes.Count<4096 && c.Revision==changes.Count+1 && needsOther==(c.Other!=null) &&
+        Require(changes.Count < MaxHabitatChanges && CurrentMapRevision < int.MaxValue &&
+            c.Revision == CurrentMapRevision + 1 && needsOther == (c.Other != null) &&
             c.Cost is >=1 and <=10000 && (c.Kind=="connect" || c.Cost==1) &&
             (sites.ContainsKey(id) || c.Kind=="add") && !retiredSites.Contains(id),"Invalid habitat revision.");
+        ApplyHabitatChange(c, sites, retiredSites, disconnected, travel, brokenAt, detached, detachedAt,
+            checkRetireGuards: true, targetExists: targets.ContainsKey,
+            activeCustodyAt: sId => batches.Values.Any(x => x.Deposit?.SiteId == sId || x.PickupSiteId == sId),
+            activeOccupantAt: sId => minds.Values.Any(m => m.RetiredAt == null && m.Place == sId),
+            targetSiteMap: c.Kind == "attach" ? EnsureTargetSiteCache() : null);
+        changes.Add(c);
+        if (c.Kind == "detach" && shortages.Count > 0) EvaluateThresholdShortages();
+        if (hazards.Count > 0 && c.Kind is "connect" or "shelter" or "expose")
+            OnShelterTopologyChanged(c.SiteId, clearCheckedSites: c.Kind != "expose");
+        return true;
+    }
+
+    private static void ApplyHabitatChange(
+        HabitatChange c,
+        Dictionary<string, Site> sitesMap,
+        HashSet<string> retiredMap,
+        HashSet<(string, string)> disconnectedMap,
+        Dictionary<(string, string), int> travelMap,
+        Dictionary<(string, string), int> brokenAtMap,
+        HashSet<string> detachedMap,
+        Dictionary<string, int> detachedAtMap,
+        bool checkRetireGuards,
+        Func<string, bool>? targetExists,
+        Func<string, bool>? activeCustodyAt = null,
+        Func<string, bool>? activeOccupantAt = null,
+        Dictionary<string, string>? targetSiteMap = null)
+    {
+        string id = c.SiteId;
+        string b = c.Other ?? "";
         switch (c.Kind)
         {
             case "add":
-                Require(sites.Count<128 && !sites.ContainsKey(id),"Duplicate or excess site.");
-                sites.Add(id,new(id,[],[]));
+                Require(sitesMap.Count < MaxSites && !sitesMap.ContainsKey(id), "Duplicate or excess site.");
+                sitesMap.Add(id, new(id, [], []));
                 break;
             case "retire":
-                Require(!batches.Values.Any(x=>x.Deposit?.SiteId==id),"Resolve stationary custody first.");
-                Require(!minds.Values.Any(m=>m.RetiredAt==null && m.Place==id),"Move occupants before retirement.");
-                retiredSites.Add(id);
-                break;
-            case "connect": case "disconnect":
-                var s=sites[id];
-                Require(id!=b && sites.ContainsKey(b) && !retiredSites.Contains(b),"Missing endpoint.");
-                if (c.Kind=="disconnect")
+                if (checkRetireGuards)
                 {
-                    Require(s.Neighbors.Contains(b) && disconnected.Add((id,b)),"Not connected.");
-                    brokenAt[(id,b)]=c.Revision;
+                    if (activeCustodyAt != null) Require(!activeCustodyAt(id), "Resolve stationary custody first.");
+                    if (activeOccupantAt != null) Require(!activeOccupantAt(id), "Move occupants before retirement.");
+                }
+                retiredMap.Add(id);
+                break;
+            case "connect":
+            case "disconnect":
+                var s = sitesMap[id];
+                Require(id != b && sitesMap.ContainsKey(b) && !retiredMap.Contains(b), "Missing endpoint.");
+                if (c.Kind == "disconnect")
+                {
+                    Require(s.Neighbors.Contains(b) && disconnectedMap.Add((id, b)), "Not connected.");
+                    brokenAtMap[(id, b)] = c.Revision;
                     break;
                 }
                 if (!s.Neighbors.Contains(b))
                 {
-                    Require(s.Neighbors.Length<16,"Exit limit.");
-                    sites[id]=s with { Neighbors=s.Neighbors.Append(b).Order(StringComparer.Ordinal).ToArray() };
+                    Require(s.Neighbors.Length < MaxNeighborsPerSite, "Exit limit.");
+                    sitesMap[id] = s with { Neighbors = s.Neighbors.Append(b).Order(StringComparer.Ordinal).ToArray() };
                 }
-                disconnected.Remove((id,b));
-                travel[(id,b)]=c.Cost;
+                disconnectedMap.Remove((id, b));
+                travelMap[(id, b)] = c.Cost;
                 break;
-            case "attach": case "detach":
-                var place=sites[id];
-                if (c.Kind=="detach")
+            case "attach":
+            case "detach":
+                var place = sitesMap[id];
+                if (c.Kind == "detach")
                 {
-                    Require(place.Targets.Contains(b) && detached.Add(b),"Missing active target.");
-                    detachedAt[b]=c.Revision;
+                    Require(place.Targets.Contains(b) && detachedMap.Add(b), "Missing active target.");
+                    detachedAtMap[b] = c.Revision;
                     break;
                 }
-                Require(targets.ContainsKey(b),"Supply this target first.");
-                if (place.Targets.Contains(b)) Require(detached.Remove(b),"Target already attached.");
+                if (targetExists != null) Require(targetExists(b), "Supply this target first.");
+                if (place.Targets.Contains(b)) Require(detachedMap.Remove(b), "Target already attached.");
                 else
                 {
-                    Require(place.Targets.Length<16 && !sites.Values.Any(x=>x.Targets.Contains(b)),"Occupied or duplicate target.");
-                    sites[id]=place with { Targets=place.Targets.Append(b).Order(StringComparer.Ordinal).ToArray() };
+                    Require(place.Targets.Length < MaxTargetsPerSite &&
+                        (targetSiteMap != null ? !targetSiteMap.ContainsKey(b) : !sitesMap.Values.Any(x => x.Targets.Contains(b))),
+                        "Occupied or duplicate target.");
+                    sitesMap[id] = place with { Targets = place.Targets.Append(b).Order(StringComparer.Ordinal).ToArray() };
+                    if (targetSiteMap != null) targetSiteMap[b] = id;
                 }
                 break;
-            default: throw new ArgumentException("Unknown habitat change.");
+            case "shelter":
+                Require(sitesMap[id].Sheltered != true, "Site is already sheltered.");
+                sitesMap[id] = sitesMap[id] with { Sheltered = true };
+                break;
+            case "expose":
+                Require(sitesMap[id].Sheltered == true, "Site is not sheltered.");
+                sitesMap[id] = sitesMap[id] with { Sheltered = null };
+                break;
+            case "tag":
+            {
+                var cur = sitesMap[id].Tags ?? [];
+                Require(!cur.Contains(b, StringComparer.Ordinal) && cur.Length < MaxSiteTags,
+                    "Duplicate or excess site tag.");
+                sitesMap[id] = sitesMap[id] with { Tags = [.. cur.Append(b).Order(StringComparer.Ordinal)] };
+                break;
+            }
+            case "untag":
+            {
+                var cur = sitesMap[id].Tags;
+                Require(cur != null && cur.Contains(b, StringComparer.Ordinal), "Missing site tag.");
+                var next = cur!.Where(t => t != b).ToArray();
+                sitesMap[id] = sitesMap[id] with { Tags = next.Length == 0 ? null : next };
+                break;
+            }
+            default:
+                throw new ArgumentException("Unknown habitat change.");
         }
-        changes.Add(c);
-        return true;
     }
 
     internal SiteKnowledge KnownSite(SiteQuery q)

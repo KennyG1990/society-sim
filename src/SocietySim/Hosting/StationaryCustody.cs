@@ -7,8 +7,28 @@ public sealed record PickupReport(string OrderId,string ActorId,string SubjectId
 
 public sealed partial class EngineSession
 {
-    public bool DepositOrder(DepositReceipt input) => Decisions.DepositOrder(input);
-    public bool ReportPickup(PickupReport input) => Decisions.ReportPickup(input);
+    public bool DepositOrder(DepositReceipt input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation(input.Tick);
+        if (NetworkInTransit(input.ActorId))
+            throw new ArgumentException("In-transit participant cannot deposit local work orders.");
+        if (input.Tick < NetworkTick)
+            throw new ArgumentException("Deposit predates existing settlement network history.");
+        return RecordApplied(Decisions.DepositOrder(input), input.Tick, "behavior", "depositOrder",
+            actorId: input.ActorId, siteId: input.SiteId, subjectId: input.SubjectId, referenceId: input.OrderId);
+    }
+    public bool ReportPickup(PickupReport input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation(input.Tick);
+        if (NetworkInTransit(input.ActorId))
+            throw new ArgumentException("In-transit participant cannot report local pickups.");
+        if (input.Tick < NetworkTick)
+            throw new ArgumentException("Pickup report predates existing settlement network history.");
+        return RecordApplied(Decisions.ReportPickup(input), input.Tick, "behavior", "reportPickup",
+            actorId: input.ActorId, siteId: input.SiteId, subjectId: input.SubjectId, referenceId: input.OrderId);
+    }
 }
 
 internal sealed partial class Behavior
@@ -38,7 +58,7 @@ internal sealed partial class Behavior
         var b=batches[d.OrderId];
         if (b.Deposit==d) return false;
         var m=minds[b.Holder];
-        Require(b.Deposit==null && d.ActorId==b.Holder && d.Assignment==b.Assignment &&
+        Require(b.Unclaimed!=true && b.Deposit==null && d.ActorId==b.Holder && d.Assignment==b.Assignment &&
             carrying.GetValueOrDefault(b.Holder)==d.OrderId && m.Place==d.SiteId && m.Step==null &&
             m.BusyAt!=tick && d.Tick==tick && d.Revision>0 && d.Revision-1==(b.DepositRevision??0) &&
             reports.TryGetValue((b.Holder,m.Place),out var f) && f.Access && f.Source==d.Source &&
@@ -66,6 +86,7 @@ internal sealed partial class Behavior
         ArgumentNullException.ThrowIfNull(p);
         var b=batches[p.OrderId];
         if (b.Pickup==p) return false;
+        Require(b.Unclaimed!=true,"Invalid pickup observation.");
         CheckPickup(b,p);
         var f=reports[(b.Holder,p.SiteId)];
         Require(p.Tick==tick && p.Revision-1==(b.Pickup?.Revision??0) && p.Survey==f.Revision &&

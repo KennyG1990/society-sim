@@ -104,7 +104,23 @@ internal sealed partial class Behavior
             if (receipt != null && success) Require(open, "Passage closed. Refuse the crossing.");
             success &= open;
             LearnTrip(mind,step,success,receipt);
-            if (success) mind = mind with { Place = step.Destination };
+            if (success)
+                mind = mind with { Place = step.Destination, Shelter = mind.Shelter?.Status == "sheltered" ? null : mind.Shelter };
+            else if (step.Purpose == "discretionary" && mind.Discretionary is { Active: { } missedAct } ds)
+            {
+                string prefKind = missedAct.Kind == "socialVisit" ? "peer"
+                    : missedAct.Kind == "gathering" ? "site" : "action";
+                string prefKey = missedAct.PeerActorId ?? missedAct.ActionId ?? missedAct.TargetSiteId;
+                mind = mind with
+                {
+                    Discretionary = RecordPreference(ds, prefKind, prefKey, win: false, tick) with
+                    {
+                        Active = null,
+                        LastDiscretionaryTick = tick
+                    }
+                };
+                DiscretionaryDelta?.Invoke(tick, "discretionaryMissed", id, mind.Place, missedAct.Kind, prefKey, missedAct.Score);
+            }
             kind = success ? "arrived" : "blocked";
         }
         else
@@ -120,8 +136,18 @@ internal sealed partial class Behavior
                 Require(receipt==null || !success,"Target was detached. Reconcile the physical outcome.");
                 success=false;
             }
-            if (receipt == null && rule.RequiredTag != null &&
-                !directory.Resolve(new(ActorId: id))!.Tags.Contains(rule.RequiredTag)) success = false;
+            if (receipt == null && success)
+            {
+                if (rule.RequiredTag != null && !directory.Resolve(new(ActorId: id))!.Tags.Contains(rule.RequiredTag))
+                    success = false;
+                else
+                {
+                    var activeRule = Remaining(rule, intent.Offset);
+                    if (activeRule.Effects.Any(e => e.Delta < 0 &&
+                        Level(actor.Levels.First(l => l.NeedId == e.NeedId), tick) + e.Delta < 0))
+                        success = false;
+                }
+            }
             int result = success && step.Setting is int setting ? Measure(rule.ResourceId, setting) : 0;
             string? miss = result == 0 ? null :
                 $"I tested {rule.ResourceId} at setting {step.Setting}. The result was too {(result < 0 ? "low" : "high")}.";
@@ -131,6 +157,20 @@ internal sealed partial class Behavior
             mind = Remember(mind, intent, success && result == 0);
             if (success && step.Setting is int trial)
                 mind = RecordTrial(mind, rule.ResourceId, trial, result, directory, memory, step.Token);
+            if (mind.Discretionary is { Active: { Kind: "selfMaintenance" } smAct } dsm)
+            {
+                bool win = success && result == 0;
+                mind = mind with
+                {
+                    Discretionary = RecordPreference(dsm, "action", smAct.ActionId!, win, tick) with
+                    {
+                        Active = null,
+                        LastDiscretionaryTick = tick
+                    }
+                };
+                DiscretionaryDelta?.Invoke(tick, win ? "discretionaryCompleted" : "discretionaryMissed",
+                    id, mind.Place, "selfMaintenance", smAct.ActionId, smAct.Score);
+            }
             kind = !success ? "declined" : result < 0 ? "tooLow" : result > 0 ? "tooHigh" : "completed";
         }
         var outcome = new LifeEvent(id, tick, kind, mind.Place, step);

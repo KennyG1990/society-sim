@@ -107,7 +107,10 @@ internal sealed partial class Commerce
 
     // Choose a pair, never pay the cheapest seller before checking the route and worker.
     private Dispatch Decide(Trade t,Mandate plan,AccountLedger bank,Social? social,
-        Func<string,string,string?,bool>? eligible,Func<string,bool>? absent,bool restore,Dispatch? saved)
+        Func<string,string,string?,bool>? eligible,Func<string,bool>? absent,bool restore,Dispatch? saved,
+        Func<string,string,string?,string?,bool>? blockedTrade=null,
+        Func<string,string,string?,long,bool>? blockedLabor=null,
+        Func<string,string,string?,bool>? blockedPair=null)
     {
         var p=plan.Policy;
         Check(Simple(t) && t.ActorId==p.ActorId && plan.State is not ("fulfilled" or "stopped"));
@@ -150,7 +153,11 @@ internal sealed partial class Commerce
         }
         int Preference(string actor)=>social?.Preference(p.ActorId,actor)??50;
         var willing=bids.Values.Where(b=>bank.Accepts(b.ActorId,wallet.Currency) &&
-            eligible!(b.ActorId,b.Site!,job?.Picked==true?job.Carrier:null)).OrderByDescending(b=>Preference(b.ActorId))
+            eligible!(b.ActorId,b.Site!,job?.Picked==true?job.Carrier:null) &&
+            blockedLabor?.Invoke(b.ActorId,p.ActorId,b.Site,b.Wage)!=true &&
+            blockedLabor?.Invoke(b.ActorId,p.ActorId,p.Site,b.Wage)!=true &&
+            blockedPair?.Invoke(p.ActorId,b.ActorId,b.Site)!=true &&
+            blockedPair?.Invoke(p.ActorId,b.ActorId,p.Site)!=true).OrderByDescending(b=>Preference(b.ActorId))
             .ThenBy(b=>b.Wage).ThenBy(b=>b.EventId,StringComparer.Ordinal).ToLookup(b=>b.Site!,StringComparer.Ordinal);
         Trade? Candidate(string site,string seller)=>willing[site].FirstOrDefault(b=>FitsBid(plan,b,site,seller,t.Tick));
         if (job!=null)
@@ -159,7 +166,9 @@ internal sealed partial class Commerce
             return relief==null ? Result("noCarrier") : Result(job.Picked?"handover":"rehired",bid:relief);
         }
         var suppliers=offers.Values.Where(o=>bank.Accepts(o.Seller,wallet.Currency) && Valid(o) &&
-            !absent!(o.Seller)).ToArray();
+            !absent!(o.Seller) &&
+            blockedTrade?.Invoke(p.ActorId,o.Seller,lots[o.LotId].Site,p.Good)!=true &&
+            blockedTrade?.Invoke(o.Seller,p.ActorId,lots[o.LotId].Site,p.Good)!=true).ToArray();
         if (suppliers.Length==0) return Result("noSupplier");
         var pair=suppliers.Select(o=>(offer:o,hire:Candidate(lots[o.LotId].Site,o.Seller)))
             .Where(x=>x.hire!=null).OrderBy(x=>x.offer.Price)

@@ -17,11 +17,12 @@ public sealed partial class EngineSession
         var book=Enabled(commerce,"commerce");
         var bank=Enabled(economy,"economy");
         CheckParkedClock(request.Tick);
-        if (behavior!=null && request.Tick!=behavior.Now || social?.Tick>request.Tick || institution?.Tick>request.Tick)
+        if (behavior!=null && request.Tick!=behavior.Now || social?.Tick>request.Tick ||
+            institution?.Tick>request.Tick || CoalitionsTick>request.Tick || NetworkTick>request.Tick)
             throw new ArgumentException("Use the shared tick.");
         return book.Review(request,bank,forecast:(p,who)=>
         {
-            if (Departed(who) || ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(who) ||
+            if (Departed(who) || NetworkInTransit(who) || ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(who) ||
                 (identities!=null ? !identities.Allows(who,"paidWork") : image.Identities!=null)) return null;
             return MeasuredWaste(p,who,request.Tick,forecast:true);
         });
