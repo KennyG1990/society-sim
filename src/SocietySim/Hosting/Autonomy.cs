@@ -3,6 +3,10 @@ namespace SocietySim.Hosting;
 internal sealed partial class Behavior
 {
     private Habitat? habitat;
+    internal const int MaxSites = 2048;
+    internal const int MaxNeighborsPerSite = 64;
+    internal const int MaxTargetsPerSite = 256;
+    internal const int MaxHabitatChanges = 65_536;
     private readonly Dictionary<string, Site> sites = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TrialLaw> laws = new(StringComparer.Ordinal);
     private readonly Dictionary<(string, string), Passage> passages = new();
@@ -18,7 +22,7 @@ internal sealed partial class Behavior
     private bool Install(Habitat input, bool restoring)
     {
         ArgumentNullException.ThrowIfNull(input);
-        Require(input.Sites is { Length: > 0 and <= 128 } && input.Retention is > 0 and <= MaxCost &&
+        Require(input.Sites is { Length: > 0 and <= MaxSites } && input.Retention is > 0 and <= MaxCost &&
             input.Execution is "sim" or "host" or "mixed" && (input.Trials?.Length ?? 0) <= 32, "Invalid habitat limits or execution mode.");
         var names = new HashSet<string>(StringComparer.Ordinal);
         var placed = new HashSet<string>(StringComparer.Ordinal);
@@ -27,7 +31,8 @@ internal sealed partial class Behavior
         {
             ArgumentNullException.ThrowIfNull(site);
             ModuleCatalog.CheckId(site.SiteId, "siteId");
-            Require(names.Add(site.SiteId) && site.Neighbors is { Length: <= 16 } && site.Targets is { Length: <= 16 },
+            Require(names.Add(site.SiteId) && site.Neighbors is { Length: <= MaxNeighborsPerSite } &&
+                site.Targets is { Length: <= MaxTargetsPerSite },
                 "Duplicate site or invalid site size.");
             foreach (string id in site.Targets)
             {

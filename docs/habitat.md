@@ -31,4 +31,4 @@ Actors see changes when they observe the relevant place. knownSite answers here,
 
 If a job already produced partial effects, confirm them with [interruptActivity](progress.md) before detaching its target. A detached token cannot claim new progress.
 
-Bounds include historical IDs. Up to 128 sites, 16 outgoing edges and 16 targets per site and 4096 edits per save. Physical coordinates and navigation remain in the adapter.
+Bounds include historical IDs. Up to 2,048 sites, 64 outgoing edges and 256 targets per site and 65,536 edits per save. Physical coordinates and navigation remain in the adapter. With opt-in `br2` compaction (`retainHabitatChanges`, `habitatCompactionVersion: 1`), `reviseHabitat` entries strictly older than `retainHabitatChanges` and every active `Step.MapRevision`, intent, and `JourneyStop` pin fold into compacted topology state while keeping SHA-256 revision fingerprints for replay validation.

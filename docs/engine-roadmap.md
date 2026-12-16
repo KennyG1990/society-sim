@@ -34,6 +34,17 @@
 6. [Inter-Settlement Networks, Caravans & Delayed Rumors](plans/2026-12-15-settlement-networks.md) · [#149](https://github.com/KennyG1990/society-sim/issues/149)
 7. [Host Ergonomics: Typed Delta Feed, Counterfactual Forking & Inspector](plans/2026-12-15-host-ergonomics-deltas-forks.md) · [#150](https://github.com/KennyG1990/society-sim/issues/150)
 
+## v4 Expansion: Real-time living-settlement capabilities
+
+[Scope and engineering records](https://github.com/KennyG1990/society-sim/issues/174) · Origin: [#172](https://github.com/KennyG1990/society-sim/issues/172) · Six equally weighted domain-agnostic capabilities on `v4/living-settlement` enabling dynamic stock reconciliation, scaled topology & compaction, audited external need adjustments, multi-input shortage orders, transient hazards, off-duty leisure/social intents, and privacy-safe social exchange deltas without weakening v1/v2/v3 conservation, epistemic boundaries, or `.town` compatibility.
+
+1. [Reconcilable Target Stock & Scaled Dynamic Habitat Topology](plans/2026-12-16-reconcilable-targets-topology.md) · [#175](https://github.com/KennyG1990/society-sim/issues/175)
+2. [Audited Host-Attested External Need / Condition Deltas](plans/2026-12-16-audited-need-deltas.md) · [#176](https://github.com/KennyG1990/society-sim/issues/176)
+3. [Multi-Input Bills of Materials & Shortage-to-Order Dispatch](plans/2026-12-16-multi-input-bom-shortage-dispatch.md) · [#177](https://github.com/KennyG1990/society-sim/issues/177)
+4. [Host-Attested Transient Hazards & Shelter-Seeking](plans/2026-12-16-transient-hazards-shelter.md) · [#178](https://github.com/KennyG1990/society-sim/issues/178)
+5. [Discretionary Off-Duty Social, Leisure & Self-Maintenance Intents](plans/2026-12-16-discretionary-social-leisure.md) · [#179](https://github.com/KennyG1990/society-sim/issues/179)
+6. [Host-Observable Inter-Actor Social Exchange Events](plans/2026-12-16-social-exchange-deltas.md) · [#180](https://github.com/KennyG1990/society-sim/issues/180)
+
 ## Current capabilities
 
 The product is the reusable simulation. A game selects the behaviors it needs, provides what it already knows, and retains authority over its own game mechanics. Society Sim owns the facts its enabled modules produce. The engine issue tracks the current work. [Engineering record](https://github.com/KennyG1990/society-sim/issues/2)

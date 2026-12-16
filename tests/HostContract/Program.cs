@@ -140,6 +140,7 @@ try
     ModularLoad.Check(directory.FullName);
     Console.WriteLine("PASS: partial tick isolation, save protection, resident identity, deterministic slices, reload, corruption rejection and town-to-memory handover.");
     HostErgonomics.Check(directory.FullName);
+    TargetReconciliationContract.Check(directory.FullName);
 }
 finally
 {

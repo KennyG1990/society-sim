@@ -7,7 +7,10 @@ internal sealed record LevelState(string NeedId, int Initial, int Level, long At
 internal sealed record Setback(string ActionId, int Version, string TargetId, long Until);
 internal sealed record Participant(string ActorId, LevelState[] Levels, string? InputHash = null, Decision? Last = null,
     Setback? Avoid = null);
-internal sealed record Store(Supply Last, int Units, int Reserved);
+internal sealed record Store(Supply Last, int Units, int Reserved)
+{
+    public TargetReconciliation? LastReconciliation { get; init; }
+}
 internal sealed record BehaviorImage(int Version, long Tick, BehaviorDefinitions Definitions, Participant[] Actors, Store[] Targets,
     AutonomyImage? Autonomy = null);
 
@@ -54,8 +57,42 @@ internal sealed partial class Behavior(string world)
         Require(change.Revision > 0 && change.Revision - 1 == (prior?.Last.Revision ?? 0), "Expected next supply revision.");
         int units = prior?.Units ?? 0;
         Require(change.Units > 0 && change.Units <= rule.Capacity - units, "Invalid supply or capacity exceeded.");
-        targets[change.TargetId] = new(change, units + change.Units, prior?.Reserved ?? 0);
+        targets[change.TargetId] = new(change, units + change.Units, prior?.Reserved ?? 0)
+        {
+            LastReconciliation = prior?.LastReconciliation
+        };
         return true;
+    }
+
+    public bool ReconcileTarget(TargetReconciliation input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ModuleCatalog.CheckId(input.TargetId, "targetId");
+        ModuleCatalog.CheckId(input.Source, "source");
+        if (input.World != world) throw new ArgumentException("Target reconciliation world mismatch.");
+        if (string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length > 256)
+            throw new ArgumentException("Supply a reconciliation reason up to 256 characters.");
+        if (!targets.TryGetValue(input.TargetId, out var prior)) throw new ArgumentException("Unknown target.");
+        if (prior.LastReconciliation is { } prev && input.Revision == prev.Revision)
+        {
+            Require(prev == input, "Conflicting target reconciliation revision.");
+            return false;
+        }
+        if (input.Tick != tick) throw new ArgumentException("Target reconciliation tick must match the behavior clock.");
+        Require(input.Revision > 0 && input.Revision - 1 == (prior.LastReconciliation?.Revision ?? 0),
+            "Expected next target reconciliation revision.");
+        var rule = resources[prior.Last.ResourceId];
+        Require(input.Units >= 0 && input.Units <= rule.Capacity, "Invalid target reconciliation units.");
+        Require(input.Units >= prior.Reserved, "Cannot reconcile target below active reserved units.");
+        targets[input.TargetId] = prior with { Units = input.Units, LastReconciliation = input };
+        return true;
+    }
+
+    internal string? SiteOfTarget(string targetId)
+    {
+        if (detached.Contains(targetId)) return null;
+        var map = EnsureTargetSiteCache();
+        return map != null && map.TryGetValue(targetId, out string? sid) && !retiredSites.Contains(sid) ? sid : null;
     }
 
     private int Level(LevelState state, long at) =>
@@ -68,7 +105,8 @@ internal sealed partial class Behavior(string world)
         Store? store = query.TargetId == null ? null : targets[query.TargetId];
         return new(tick, actors.Count, targets.Count, pending,
             actor?.Levels.Select(l => new NeedLevel(l.NeedId, Level(l, tick))).ToArray(), actor?.Last,
-            store == null ? null : new(store.Last.TargetId, store.Last.ResourceId, store.Units, store.Reserved, store.Last.Revision));
+            store == null ? null : new(store.Last.TargetId, store.Last.ResourceId, store.Units, store.Reserved,
+                store.Last.Revision, store.LastReconciliation?.Revision));
     }
 
     // Weighted reduction in squared deficits, less the two explicit costs. Only offered targets are visible.

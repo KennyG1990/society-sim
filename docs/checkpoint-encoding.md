@@ -17,7 +17,8 @@ Leave checkpointEncoding absent for the original Host/1 JSON format. With a curr
 - **Personal memory:** Keeps at least `retainObservations` most recent memories per witness PLUS every observation cited by civic `witnessReports` (`WitnessEventId`) and all durable `KnowledgeCard`s. Folded observation IDs retain 32-hex canonical SHA-256 fingerprints: identical replay returns `applied: false`, while conflicting payloads throw.
 - **Economy ledger:** Computes verified per-currency epoch account balances (`AnchoredBalances`), folding routine host transfers, workday wage trips (summarized by per-worker high-water mark), and workday goods receipts while keeping `RetainTransfers` recent transfers AND all `trade`, `settlement`, `council`, and `estate` escrow legs intact. On restore, `AccountLedger.Restore` re-verifies exact per-currency `BigInteger` conservation against `OpeningBalance` totals.
 - **Workday stock uses:** Retains `RetainUses` recent `consumeStock` rows and preserves fingerprints of folded uses and `Bridges` intact.
-- **`sessionStats.epoch`:** In `br2` mode, reports `encoding`, monotonic `sequence`, `foldedObservations`, `foldedTransfers`, and `foldedUses`.
+- **Habitat topology (opt-in):** When `compaction.retainHabitatChanges` (`0..65536`) is configured, `reviseHabitat` changes strictly older than both the retention window and every active `Step.MapRevision`, `Intent.MapRevision`, and `JourneyStop` `MapRevision` fold into `Autonomy.FoldedMap` with per-revision SHA-256 hashes (omitted completely when `retainHabitatChanges` is absent).
+- **`sessionStats.epoch`:** In `br2` mode, reports `encoding`, monotonic `sequence`, `foldedObservations`, `foldedTransfers`, `foldedUses`, and optional `foldedHabitatChanges` when habitat revisions have folded.
 
 ## Format and limits
 

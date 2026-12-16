@@ -23,7 +23,7 @@ internal sealed partial class Behavior
             return new SeenTarget(id, supply.Last.ResourceId, supply.Units - supply.Reserved);
         }).ToArray();
         var current = new Sighting(mind.Place, tick, exits, seen);
-        if (changes.Count>0 || passages.Count>0)
+        if (CurrentMapRevision > 0 || passages.Count > 0)
             current=ObserveMap(current,site,mind.Sightings.FirstOrDefault(s=>s.SiteId==mind.Place && tick-s.Tick<World.Retention));
         var retained = mind.Sightings.Where(s => s.SiteId != mind.Place && tick - s.Tick < World.Retention);
         return CheckDirections(mind with { Sightings = [.. retained, current] },current);
@@ -257,7 +257,7 @@ internal sealed partial class Behavior
         {
             string purpose = plan != null || carryingRoute!=null ? "seek" : route.Place == mind.Profile.Home ? "return" : "explore";
             var walk = new PendingStep("", purpose, route.First, tick + Travel(known[mind.Place],route.First), plan?.First.Target.TargetId,
-                NextAction: plan?.First.Rule.ActionId, ContextId: context) { MapRevision=changes.Count==0?null:changes.Count,
+                NextAction: plan?.First.Rule.ActionId, ContextId: context) { MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,
                     TravelTicks=Journey(id)==null?null:Travel(known[mind.Place],route.First),
                     JourneyProof=Journey(id)?.Proof, Cargo=Cargo(id) };
             walk = walk with { Token = TripToken(mind, walk) };
@@ -278,7 +278,7 @@ internal sealed partial class Behavior
                 input=Hash(new { input,duty.Rule.GoalId,consent.Token });
             }
             var intent = new Intent("", rule.ActionId, rule.Version, target, rule.Units, due, plan.Value)
-                { MapRevision=changes.Count==0?null:changes.Count };
+                { MapRevision=CurrentMapRevision==0?null:CurrentMapRevision };
             if (rule.Divisible==true)
                 intent=intent with { CanInterrupt=!laws.ContainsKey(rule.ResourceId) &&
                     !(mind.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target) && Fits(g,tick,due) && !g.Rule.Interruptible)??false) };
@@ -289,7 +289,7 @@ internal sealed partial class Behavior
             }
             var decision = CommitChoice(actor, (actor.Last?.Turn ?? 0) + 1, tick, input, intent);
             var step = new PendingStep(decision.Intent!.IntentId, setting == null ? "act" : "test", mind.Place,
-                due, target, rule.ActionId, setting, plan.FollowUp) { MapRevision=changes.Count==0?null:changes.Count };
+                due, target, rule.ActionId, setting, plan.FollowUp) { MapRevision=CurrentMapRevision==0?null:CurrentMapRevision };
             return mind with { Step = step, Due = due, Priority = 0 };
         }
 

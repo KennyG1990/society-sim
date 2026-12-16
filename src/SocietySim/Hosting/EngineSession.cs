@@ -478,13 +478,15 @@ public sealed partial class EngineSession : IDisposable
         var memImg = memory != null ? memory.CaptureCompacted(compactionPolicy, protectedObs) : image.Memory;
         var ledImg = economy != null ? economy.CaptureCompacted(compactionPolicy) : image.Economy;
         var workImg = workday != null ? workday.CaptureCompacted(compactionPolicy) : image.Workday;
+        var behImg = behavior != null ? behavior.CaptureCompacted(compactionPolicy.RetainHabitatChanges) : image.Behavior;
         long nextSeq = checked((Volatile.Read(ref publishedEpoch)?.Sequence ?? 0L) + 1);
         int foldedObs = memImg?.Compacted?.FoldedCount ?? 0;
         int foldedXfer = ledImg?.Compacted?.FoldedTransfers ?? 0;
         int foldedUses = workImg?.Compacted?.FoldedUses ?? 0;
+        int foldedHab = behImg?.Autonomy?.FoldedMap?.FoldedThroughRevision ?? 0;
         return new(world, memImg, ledImg,
             civic?.Capture() ?? image.Civic, workImg, identities?.Capture() ?? image.Identities,
-            behavior?.Capture() ?? image.Behavior, social?.Capture() ?? image.Social,
+            behImg, social?.Capture() ?? image.Social,
             commerce?.Capture() ?? image.Commerce,
             deliberation?.Capture() ?? image.Deliberation,
             institution?.Capture() ?? image.Institution,
@@ -500,6 +502,9 @@ public sealed partial class EngineSession : IDisposable
             Skills = skills?.Capture() ?? image.Skills,
             Network = settlementNetwork?.Capture() ?? image.Network,
             Epoch = new(1, nextSeq, foldedObs, foldedXfer, foldedUses)
+            {
+                FoldedHabitatChanges = foldedHab > 0 ? foldedHab : null
+            }
         };
     }
 
@@ -888,10 +893,14 @@ public sealed partial class EngineSession : IDisposable
         EpochSummary? epoch = null;
         if (checkpointEncoding == "br2")
         {
+            int foldedHab = behavior?.FoldedHabitatChanges ?? image.Behavior?.Autonomy?.FoldedMap?.FoldedThroughRevision ?? 0;
             epoch = Volatile.Read(ref publishedEpoch) ?? new("br2", 0,
                 memory?.FoldedCount ?? image.Memory?.Compacted?.FoldedCount ?? 0,
                 economy?.FoldedTransferCount ?? image.Economy?.Compacted?.FoldedTransfers ?? 0,
-                workday?.FoldedUseCount ?? image.Workday?.Compacted?.FoldedUses ?? 0);
+                workday?.FoldedUseCount ?? image.Workday?.Compacted?.FoldedUses ?? 0)
+            {
+                FoldedHabitatChanges = foldedHab > 0 ? foldedHab : null
+            };
         }
         return new(world, active.Order(StringComparer.Ordinal).ToArray(), identities?.Count, memory?.ActorCount,
             memory?.ObservationCount, economy?.Count, workday?.WorkerCount, workday?.MealCount, workday?.Tick, civic?.UnitCount)
@@ -2086,6 +2095,16 @@ public sealed partial class EngineSession : IDisposable
         return RecordApplied(Decisions.SupplyTarget(change), CurrentMaxTick(), "behavior", "supplyTarget",
             subjectId: change.TargetId, referenceId: change.ResourceId, amount: change.Units);
     }
+    public bool ReconcileTarget(TargetReconciliation request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        bool applied = Decisions.ReconcileTarget(request);
+        if (!applied) return false;
+        return RecordApplied(true, request.Tick, "behavior", "reconcileTarget",
+            siteId: deltaFeed != null ? Decisions.SiteOfTarget(request.TargetId) : null,
+            subjectId: request.TargetId, referenceId: request.Source, amount: request.Units);
+    }
     public Decision ChooseAction(ChoiceRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -2494,7 +2513,10 @@ public sealed partial class EngineSession : IDisposable
             }
             File.Move(temp, path, overwrite: true);
             if (useEpoch && snapshot.Epoch is { } ep)
-                Volatile.Write(ref publishedEpoch, new EpochSummary("br2", ep.Sequence, ep.FoldedObservations, ep.FoldedTransfers, ep.FoldedUses));
+                Volatile.Write(ref publishedEpoch, new EpochSummary("br2", ep.Sequence, ep.FoldedObservations, ep.FoldedTransfers, ep.FoldedUses)
+                {
+                    FoldedHabitatChanges = ep.FoldedHabitatChanges
+                });
             return Convert.ToHexStringLower(digest);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
@@ -2527,15 +2549,21 @@ public sealed partial class EngineSession : IDisposable
             if (epochFormat)
             {
                 if (restored.Epoch is not { Version: 1, Sequence: >= 1, FoldedObservations: >= 0, FoldedTransfers: >= 0, FoldedUses: >= 0 } ||
+                    restored.Epoch.FoldedHabitatChanges is not (null or >= 1) ||
                     restored.Epoch.FoldedObservations != (restored.Memory?.Compacted?.FoldedCount ?? 0) ||
                     restored.Epoch.FoldedTransfers != (restored.Economy?.Compacted?.FoldedTransfers ?? 0) ||
-                    restored.Epoch.FoldedUses != (restored.Workday?.Compacted?.FoldedUses ?? 0))
+                    restored.Epoch.FoldedUses != (restored.Workday?.Compacted?.FoldedUses ?? 0) ||
+                    (restored.Epoch.FoldedHabitatChanges ?? 0) != (restored.Behavior?.Autonomy?.FoldedMap?.FoldedThroughRevision ?? 0))
                     throw new InvalidDataException("Invalid br2 epoch metadata.");
                 Volatile.Write(ref publishedEpoch, new EpochSummary("br2", restored.Epoch.Sequence,
-                    restored.Epoch.FoldedObservations, restored.Epoch.FoldedTransfers, restored.Epoch.FoldedUses));
+                    restored.Epoch.FoldedObservations, restored.Epoch.FoldedTransfers, restored.Epoch.FoldedUses)
+                {
+                    FoldedHabitatChanges = restored.Epoch.FoldedHabitatChanges
+                });
             }
             else if (restored.Epoch != null || restored.Memory?.Compacted != null ||
-                     restored.Economy?.Compacted != null || restored.Workday?.Compacted != null)
+                     restored.Economy?.Compacted != null || restored.Workday?.Compacted != null ||
+                     restored.Behavior?.Autonomy?.FoldedMap != null)
             {
                 throw new InvalidDataException("Unexpected epoch metadata on non-epoch checkpoint.");
             }

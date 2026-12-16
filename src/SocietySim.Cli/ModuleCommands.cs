@@ -177,6 +177,7 @@ internal static class ModuleCommands
                 "behaviorDefinitions" => session.DescribeBehavior(),
                 "addNeed" => new { applied = session.AddNeed(Data<InitialNeed>(value)) },
                 "supplyTarget" => new { applied = session.SupplyTarget(Data<Supply>(value)) },
+                "reconcileTarget" => new { applied = session.ReconcileTarget(Data<TargetReconciliation>(value)) },
                 "chooseAction" => session.ChooseAction(Data<ChoiceRequest>(value)),
                 "resolveAction" => session.ResolveAction(Data<ActionOutcome>(value)),
                 "behaviorStatus" => session.ReadBehavior(Data<BehaviorQuery>(value)),

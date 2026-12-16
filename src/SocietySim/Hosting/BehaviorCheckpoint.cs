@@ -6,6 +6,11 @@ internal sealed partial class Behavior
         actors.Values.OrderBy(a => a.ActorId, StringComparer.Ordinal).ToArray(),
         targets.Values.OrderBy(t => t.Last.TargetId, StringComparer.Ordinal).ToArray(), CaptureAutonomy());
 
+    internal BehaviorImage CaptureCompacted(int? retainHabitatChanges) => new(1, tick, Describe(),
+        actors.Values.OrderBy(a => a.ActorId, StringComparer.Ordinal).ToArray(),
+        targets.Values.OrderBy(t => t.Last.TargetId, StringComparer.Ordinal).ToArray(),
+        CaptureAutonomyCompacted(retainHabitatChanges));
+
     public static Behavior Restore(string world, BehaviorImage image, ActorIdentities directory)
     {
         var result = new Behavior(world);
@@ -37,6 +42,11 @@ internal sealed partial class Behavior
             Require(supply.Revision > 0 && supply.Units > 0 && supply.Units <= rule.Capacity &&
                 stock.Units >= 0 && stock.Units <= rule.Capacity && stock.Reserved >= 0 && stock.Reserved <= stock.Units &&
                 targets.TryAdd(supply.TargetId, stock with { Reserved = 0 }), "Invalid saved supply.");
+            if (stock.LastReconciliation is { } rec)
+                Require(rec.World == world && rec.TargetId == supply.TargetId && rec.Revision > 0 &&
+                    rec.Units >= 0 && rec.Units <= rule.Capacity && rec.Tick >= 0 && rec.Tick <= tick &&
+                    ModuleCatalog.ValidId(rec.Source) && !string.IsNullOrWhiteSpace(rec.Reason) && rec.Reason.Length <= 256,
+                    "Invalid saved target reconciliation.");
         }
         foreach (var actor in image.Actors)
         {
