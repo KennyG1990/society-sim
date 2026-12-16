@@ -4,11 +4,14 @@ using System.Text.Json;
 
 namespace SocietySim.Hosting;
 
-public sealed record DecisionRequest(string ActorId, long Tick, int MaxCandidates = 8, int MaxEvidence = 5);
+public sealed record DecisionRequest(string ActorId, long Tick, int MaxCandidates = 8, int MaxEvidence = 5, string? ListenerId = null);
 public sealed record DecisionCandidate(int Choice, string ActionId, string TargetId, string Site,
     int Cost, int Duration, long DeterministicScore);
 public sealed record DecisionPacket(string PacketId, string World, string ActorId, long Tick, long GoalRevision,
-    DecisionCandidate[] LegalMoves, Evidence[] VisibleEvidence, string ResponseSchema, Disposition? Personality = null);
+    DecisionCandidate[] LegalMoves, Evidence[] VisibleEvidence, string ResponseSchema, Disposition? Personality = null)
+{
+    public AffectSnapshot? Affect { get; init; }
+}
 public sealed record DecisionProposal(string PacketId, string Response);
 public sealed record DecisionReceipt(string PacketId, string Status, DecisionCandidate? Selected = null, string? Reason = null);
 
@@ -84,10 +87,17 @@ internal sealed class DecisionPacketBook
     public void Clear() { packets.Clear(); oldest.Clear(); }
 
     public DecisionPacket Prepare(string world, DecisionRequest request, Behavior behavior, ActorIdentities ids,
-        Deliberation? deliberation, PersonalMemory? memory, Social? social)
+        Deliberation? deliberation, PersonalMemory? memory, Social? social,
+        AffectBook? affect = null, Func<string, string, long, bool>? listenerCanSee = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         ModuleCatalog.CheckId(request.ActorId, "actorId");
+        if (request.ListenerId != null)
+        {
+            ModuleCatalog.CheckId(request.ListenerId, "listenerId");
+            if (ids.Resolve(new(ActorId: request.ListenerId)) == null)
+                throw new ArgumentException("Unknown listener.");
+        }
         if (request.Tick != behavior.Now || request.Tick < 0)
             throw new ArgumentException("Use the current behavior simulation tick.");
         if (request.MaxCandidates is < 1 or > 32 || request.MaxEvidence is < 0 or > 16)
@@ -100,7 +110,7 @@ internal sealed class DecisionPacketBook
         Evidence[] evidence = [];
         if (request.MaxEvidence > 0 && memory != null)
         {
-            var q = new ContextQuery(request.ActorId, "decision", request.Tick);
+            var q = new ContextQuery(request.ActorId, "decision", request.Tick, ListenerId: request.ListenerId);
             evidence = memory.Visible(q)
                 .OrderByDescending(e => e.Tick)
                 .ThenBy(e => e.Id, StringComparer.Ordinal)
@@ -108,16 +118,29 @@ internal sealed class DecisionPacketBook
                 .ToArray();
         }
 
+        var affectSnap = affect?.SnapshotFor(request.ActorId, request.Tick, request.ListenerId,
+            listenerCanSee ?? ((_, _, _) => false));
+
         string id = Guid.NewGuid().ToString("N");
         if (oldest.Count == Capacity) packets.Remove(oldest.Dequeue());
         oldest.Enqueue(id);
-        var packet = new DecisionPacket(id, world, request.ActorId, request.Tick, goalRevision, legal, evidence, Schema, personality);
+        var packet = new DecisionPacket(id, world, request.ActorId, request.Tick, goalRevision, legal, evidence, Schema, personality)
+        {
+            Affect = affectSnap
+        };
         packets.Add(id, new(packet));
         return packet;
     }
 
-    public DecisionReceipt Resolve(DecisionProposal proposal, Behavior behavior, Func<string, bool> isUnavailable)
+    internal string? ActorFor(string packetId) =>
+        packets.TryGetValue(packetId, out var handle) ? handle.Packet.ActorId : null;
+
+    public DecisionReceipt Resolve(DecisionProposal proposal, Behavior behavior, Func<string, bool> isUnavailable) =>
+        Resolve(proposal, behavior, isUnavailable, out _);
+
+    internal DecisionReceipt Resolve(DecisionProposal proposal, Behavior behavior, Func<string, bool> isUnavailable, out bool replayed)
     {
+        replayed = false;
         ArgumentNullException.ThrowIfNull(proposal);
         if (string.IsNullOrWhiteSpace(proposal.PacketId) || !packets.TryGetValue(proposal.PacketId, out var handle))
             throw new ArgumentException("Unknown, expired, or superseded decision packet.");
@@ -129,6 +152,7 @@ internal sealed class DecisionPacketBook
         {
             if (!hash.AsSpan().SequenceEqual(handle.ResponseHash))
                 throw new InvalidOperationException("Decision packet already resolved with a different response.");
+            replayed = true;
             return handle.Receipt;
         }
 

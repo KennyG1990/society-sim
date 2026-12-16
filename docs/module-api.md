@@ -8,8 +8,13 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 
 | Module | Guide | Core operations |
 | --- | --- | --- |
+| chronicle | [Causal chronicle and epistemic POV explain API](chronicle.md) | recordChronicle, explainChronicle, chronicleStatus |
 | social | [Reports, automatic conversation, rivalry, deception and contests](social.md) | recordSocial, socialStatus, socialVeracity, recordContest, contestStatus |
+| coalitions | [Informal coalitions, boycotts, strikes and social norms](coalitions.md) | formCoalition, pledgeCoalition, declareAction, defineNorm, reportNormBreach, coalitionStatus |
+| skills | [Skill mastery, apprenticeships and DAG crew projects](skills-crews.md) | recordSkillGain, skillStatus, startApprenticeship, completeApprenticeshipShift, manageApprenticeship, apprenticeshipStatus, createCrewProject, assignCrewMember, commitCrewPool, completeCrewStage, manageCrewProject, crewProjectStatus |
+| network | [Multi-settlement routes, caravans and delayed rumors](network.md) | defineSettlement, defineRoute, setSettlementRelation, dispatchCaravan, reportCaravanEvent, arriveCaravan, sendDelayedMessage, deliverDelayedMessages, networkStatus, settlementSignals |
 | commerce | [Ownership, firms, leases and settlement](commerce.md) | trade, tradeStatus, [previewSettlement](commerce.md#settling-overdue-debts), [planWorkshop](workshops.md), [planBusiness](business.md) |
+| markets | [Dynamic prices, civic taxation and covert markets](markets.md) | configureMarket, recordMarketSignal, setTaxPolicy, marketTrade, seizeCovert, marketStatus |
 | commerce | [Automatic sourcing and freight hiring](procurement.md) | trade with procure, freightBid, source, supplierFailed, carrierFailed, withdrawBid or stopProcurement |
 | deliberation | [Longer plans, measurements and decision packets](deliberation.md) | setAmbition, suggestAction, measure, studyStatus, [prepareDecision, resolveDecision](decision-packet.md) |
 | commerce | [Combinations of owned materials](processes.md) | planProcess, trade, tradeStatus |
@@ -69,6 +74,7 @@ The adapter chooses the stable world ID, declares what its game can actually sup
 | Module | Required inputs | Society Sim owns |
 | --- | --- | --- |
 | `identity` | Stable actor IDs | Persistent bindings from host keys to individuals, their kinds, roles, affiliations and capabilities |
+| `chronicle` | None (optional `identity`, `memory`, `social`) | Causal event DAG, `br2` evidence pinning, and strict `world` vs. `actor` POV explanations |
 | `memory` | Stable actor IDs and the witnesses to each observation | Personal recall by witness |
 | `retrieval` | Enabled memory, optional host-authored knowledge | Actor-scoped search, disclosures and budgeted prompts. See the [character-context API](character-context.md). |
 | `witnessReports` | Enabled memory and host-supplied report intentions | Incident reports derived from each consenting reporter’s recorded observation |
@@ -79,7 +85,12 @@ The adapter chooses the stable world ID, declares what its game can actually sup
 | `police` | Reports, identifiable units, confirmed arrivals and outcomes | Police assignments, waiting calls and unit availability |
 | `fire` | The same four inputs, supplied by the game for fire response | Fire assignments, waiting calls and unit availability |
 | `social` | Enabled identity and contact evidence for externally positioned participants | Attributed reports, current beliefs, directed relationships and group membership |
+| `affect` | Enabled `identity` (optional `memory`, `social`, `lifecycle`) | Event-grounded stress, grief, resentment, morale momentum, decay, scoring bias, and audience-scoped [affect](affect.md) context |
+| `skills` | Enabled `identity` (optional `workday`, `behavior`, `commerce`, `economy`) | Verified-work [skill mastery and rust, multi-shift apprenticeships, and crew projects](skills-crews.md) with pooled material escrow |
+| `network` | Enabled `identity` (optional `commerce`, `economy`, `social`, `chronicle`, `markets`, `workday`, `behavior`) | [Settlement topology, treaties/embargoes, conserved caravan cargo/coin escrow, and delayed courier rumors](network.md) |
+| `coalitions` | Enabled `social` (`identity`) | Informal coalitions, boycotts, labor strikes, voting-bloc endorsements, and evidence-grounded norm penalties/ostracism |
 | `commerce` | No provider for barter. Enable economy for monetary transactions. | Lots, custody, opt-in shortage quotes, commitments, escrow settlement and funded agreements |
+| `markets` | Enabled `economy`, `commerce` and `institutions` | Bounded price discovery, mandate taxation/prohibitions, and covert trading with due-process seizure |
 | `deliberation` | Enabled identity and behavior | Actor goals, bounded planning and measurement records |
 | `institutions` | Enabled identity, social and economy | Mandates, staffed services, treasury authority, archives and [paid instruction](institutions.md#paid-instruction) with `instructionVersion` 1 |
 | `cooperation` | Enabled institutions and behavior with all their dependencies | Voluntary local elections and sharing of explicitly transferable levels |
@@ -90,7 +101,7 @@ A valid setup returns a `providers` map. For `incidentReports`, choose the host 
 
 ## Change the selection while playing
 
-The CLI's `modules` response lists each module's inputs and operations. Its top-level `sessionOperations` lists `configure`, `sessionStats`, `save`, `beginSave` and `saveStatus`. Call `sessionStats` without data to read the current world, enabled modules and entity counts. Checkpoint writes require a slot path, and a save status lookup requires a ticket. The [operator console](operator-console.md) hosts the same session behind a local named pipe.
+The CLI's `modules` response lists each module's inputs and operations. Its top-level `sessionOperations` lists `configure`, `sessionStats`, `beginDeltaFeed`, `pollDeltas`, `endDeltaFeed`, `deltaFeedStatus`, `forkSession`, `forkCall`, `forkStatus`, `closeFork`, `inspectActor`, `save`, `beginSave` and `saveStatus`. Call `sessionStats` without data to read the current world, enabled modules and entity counts. See [host ergonomics](host-ergonomics.md) for opt-in delta streaming, counterfactual forks and epistemic inspection. Checkpoint writes require a slot path, and a save status lookup requires a ticket. The [operator console](operator-console.md) hosts the same session behind a local named pipe.
 
 For a game with zero NPCs, this is a complete opening manifest:
 

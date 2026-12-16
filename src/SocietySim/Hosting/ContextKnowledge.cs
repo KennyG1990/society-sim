@@ -20,6 +20,7 @@ internal sealed class ContextKnowledge
     private readonly Dictionary<string, KnowledgeCard> records = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<KnowledgeCard>> byActor = new(StringComparer.Ordinal);
     private readonly List<KnowledgeCard> publicCards = [];
+    internal long LastTick { get; private set; }
     internal bool HasRecord(string id) => records.ContainsKey(id);
     internal bool HasTurnCard(string id) => records.GetValueOrDefault(id)?.Domain=="turn";
     internal bool IsCanon(string id) => records.TryGetValue(id, out var card) && card.Basis == "canon";
@@ -32,6 +33,8 @@ internal sealed class ContextKnowledge
         ModuleCatalog.CheckId(card.Source, "source");
         if (card.OriginId != null) ModuleCatalog.CheckId(card.OriginId, "originId");
         if (card.Domain == "memory" || card.Basis is not ("canon" or "reported" or "belief") ||
+            (card.Domain == "persona" && card.RecordId.StartsWith("affect/", StringComparison.Ordinal) &&
+             card.RecordId.EndsWith("/summary", StringComparison.Ordinal)) ||
             card.Tick < 0 || card.UntilTick <= card.Tick || string.IsNullOrWhiteSpace(card.Text) || card.Text.Length > 4096)
             throw new ArgumentException("Supply a named knowledge domain, basis, source, valid time and text.");
         string[] Audience(string[] ids)
@@ -62,6 +65,7 @@ internal sealed class ContextKnowledge
             return false;
         }
         records.Add(saved.RecordId, saved);
+        if (saved.Tick > LastTick) LastTick = saved.Tick;
         if (saved.Public) publicCards.Add(saved);
         foreach (var actor in saved.KnownTo)
         {

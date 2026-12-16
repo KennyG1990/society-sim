@@ -30,6 +30,7 @@ public sealed partial class EngineSession
     public bool ReplaceTurnContext(TurnSnapshot input)
     {
         ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation(input.Tick);
         var key=new Audience(input.ActorId,input.ListenerId);
         var scope=TurnContextStatus(key);
         if (input.SessionId!=turnSession || input.Tick<0 || input.Tick<scope.Tick ||
@@ -51,7 +52,8 @@ public sealed partial class EngineSession
         if (scope.Revision!=input.Revision-1 || scope.Revision==0 && snapshots.Count>=256)
             throw new ArgumentException("Use the next context revision within the audience limit.");
         snapshots[key]=normalized;
-        return true;
+        return RecordApplied(true, input.Tick, "memory", "turnContext", actorId: input.ActorId,
+            otherActorId: input.ListenerId, isPrivate: true);
     }
 
     private TurnSnapshot? Current(ContextQuery q) => q.ListenerId==null ? null :

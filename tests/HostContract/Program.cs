@@ -139,6 +139,7 @@ try
     Console.WriteLine("PASS: one background writer, frozen capture, live reads/writes and byte-identical snapshot.");
     ModularLoad.Check(directory.FullName);
     Console.WriteLine("PASS: partial tick isolation, save protection, resident identity, deterministic slices, reload, corruption rejection and town-to-memory handover.");
+    HostErgonomics.Check(directory.FullName);
 }
 finally
 {

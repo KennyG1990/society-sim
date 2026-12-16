@@ -70,6 +70,17 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? ContestVersion { get; init; }
     public int? GossipDialogueVersion { get; init; }
     public int? DecisionPacketVersion { get; init; }
+    public int? ChronicleVersion { get; init; }
+    public int? MarketDynamicsVersion { get; init; }
+    public int? TaxationVersion { get; init; }
+    public int? CovertMarketVersion { get; init; }
+    public int? CoalitionVersion { get; init; }
+    public int? NormVersion { get; init; }
+    public int? AffectVersion { get; init; }
+    public int? SkillMasteryVersion { get; init; }
+    public int? ApprenticeshipVersion { get; init; }
+    public int? CrewProjectVersion { get; init; }
+    public int? SettlementNetworkVersion { get; init; }
     public string[]? Domains { get; init; }
 }
 public sealed record SetupProblem(string Module, string Code, string Detail);
@@ -86,11 +97,25 @@ public static class ModuleCatalog
     public static ModuleSpec[] Describe() =>
     [
         new("identity", ["actorIds"], ["actorIdentity"], ["bindActor", "resolveActor", "recordLifecycle", "lifecycleStatus", "recordHousehold", "householdStatus"]) { IdentityVersion = 1, LifecycleVersion = 1, HouseholdVersion = 1 },
+        new("chronicle", [], ["causalChronicle"], ["recordChronicle", "explainChronicle", "chronicleStatus"]) { ChronicleVersion = 1 },
         new("institutions", [], ["collectiveMandates"], ["govern", "institutionStatus"], ["identity", "social", "economy"]) { InstitutionVersion = 1, SuccessionVersion = 1, InstructionVersion = 1, MultiHeirEstateVersion = 1, FundedDispatchVersion = 1, SecretBallotVersion = 1, UtilityVersion = 1, FacilityVersion = 1, MarketZoneVersion = 1 },
         new("cooperation", [], ["mutualAid"], ["setCooperation", "cooperationStatus"], ["institutions", "behavior"]) { CooperationVersion = 1 },
         new("deliberation", [], ["ambitions", "experiments"], ["setAmbition", "suggestAction", "measure", "studyStatus", "prepareDecision", "resolveDecision"], ["identity", "behavior"]) { DeliberationVersion = 1, ComparisonVersion = 1, ProjectVersion = 1, DecisionPacketVersion = 1 },
         new("commerce", [], ["tradeLots", "tradeOrders"], ["trade", "tradeStatus", "previewSettlement", "planWorkshop", "planBusiness", "planProcess"]) { CommerceVersion = 1, SupplierVersion = 1, SettlementVersion = 1, ProcurementVersion = 1, WorkshopVersion = 1, BusinessVersion = 1, ProcessVersion = 1, LeaseVersion = 1 },
+        new("markets", [], ["marketDynamics", "civicTaxation", "covertMarkets"], ["configureMarket", "setTaxPolicy", "marketTrade", "recordMarketSignal", "seizeCovert", "marketStatus"], ["economy", "commerce", "institutions"]) { MarketDynamicsVersion = 1, TaxationVersion = 1, CovertMarketVersion = 1 },
         new("social", [], ["socialBeliefs"], ["recordSocial", "socialStatus", "socialVeracity", "recordContest", "contestStatus"], ["identity"]) { SocialVersion = 1, RivalryVersion = 1, MandateVersion = 1, DeceptionVersion = 1, ContestVersion = 1, GossipDialogueVersion = 1 },
+        new("coalitions", [], ["informalCoalitions", "socialNorms"], ["formCoalition", "pledgeCoalition", "declareAction", "defineNorm", "reportNormBreach", "coalitionStatus"], ["social"]) { CoalitionVersion = 1, NormVersion = 1 },
+        new("affect", [], ["affectState"], ["recordAffect", "supportAffect", "affectStatus"], ["identity"]) { AffectVersion = 1 },
+        new("skills", [], ["skillMastery", "apprenticeships", "crewProjects"],
+            ["recordSkillGain", "skillStatus", "startApprenticeship", "completeApprenticeshipShift",
+             "manageApprenticeship", "apprenticeshipStatus", "createCrewProject", "assignCrewMember",
+             "commitCrewPool", "completeCrewStage", "manageCrewProject", "crewProjectStatus"],
+            ["identity"]) { SkillMasteryVersion = 1, ApprenticeshipVersion = 1, CrewProjectVersion = 1 },
+        new("network", [], ["settlementNetwork"],
+            ["defineSettlement", "defineRoute", "setSettlementRelation", "dispatchCaravan",
+             "reportCaravanEvent", "arriveCaravan", "sendDelayedMessage", "deliverDelayedMessages",
+             "networkStatus", "settlementSignals"],
+            ["identity"]) { SettlementNetworkVersion = 1 },
         new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
             ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget",
              "chooseAction", "resolveAction", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",
@@ -125,7 +150,10 @@ public static class ModuleCatalog
         {
             ["br1"] = new(null, 1),
             ["br2"] = new(null, 1),
+            ["deltaFeed"] = new(null, 1),
             ["epochCompaction"] = new(null, 1),
+            ["forkSession"] = new(null, 1),
+            ["inspector"] = new(null, 1),
             ["providerNegotiation"] = new(null, 1),
         };
         foreach (var spec in Describe())

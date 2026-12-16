@@ -63,13 +63,16 @@ internal sealed partial class Behavior
         return true;
     }
 
-    public LifeEvent Reply(ExecutionReply reply, string session, ActorIdentities directory, PersonalMemory? memory)
+    public LifeEvent Reply(ExecutionReply reply, string session, ActorIdentities directory, PersonalMemory? memory) =>
+        Reply(reply, session, directory, memory, out _);
+
+    internal LifeEvent Reply(ExecutionReply reply, string session, ActorIdentities directory, PersonalMemory? memory, out bool replayed)
     {
         ArgumentNullException.ThrowIfNull(reply);
         CheckSession(session, reply.SessionId);
         var mind = minds[reply.ActorId];
         Require(HostExecutes(mind) && reply.Revision == mind.Owner!.Revision, "Stale host ownership.");
-        return ApplyReceipt(new(reply.ActorId, reply.Token, reply.Success) { Elapsed=reply.Elapsed, Work=reply.Work }, mind, directory, memory);
+        return ApplyReceipt(new(reply.ActorId, reply.Token, reply.Success) { Elapsed=reply.Elapsed, Work=reply.Work }, mind, directory, memory, out replayed);
     }
 
     private void ValidateOwner(Mind mind, long batch)

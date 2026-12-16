@@ -7,7 +7,13 @@ public sealed record SiteKnowledge(string State,int? TravelTicks=null,long? Last
 
 public sealed partial class EngineSession
 {
-    public bool ReviseHabitat(HabitatChange change) => Decisions.Revise(change);
+    public bool ReviseHabitat(HabitatChange change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        CheckForkMutation();
+        return RecordApplied(Decisions.Revise(change), CurrentMaxTick(), "behavior", "reviseHabitat",
+            siteId: change.SiteId, subjectId: change.Kind, referenceId: change.Other);
+    }
     public SiteKnowledge KnownSite(SiteQuery query) => Decisions.KnownSite(query);
 }
 

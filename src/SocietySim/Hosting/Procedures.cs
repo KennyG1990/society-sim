@@ -31,26 +31,68 @@ internal sealed record BatchState(WorkOrder Order,string Holder,string Condition
     WorkTransfer? Transfer=null,LifeEvent? Last=null,WorkProof? Proof=null,WorkFact? Fact=null,WorkReturn? Returned=null,
     DepositReceipt? Deposit=null,PickupReport? Pickup=null,long? DepositRevision=null,
     CancellationRecord? Cancellation=null);
-internal sealed record WorkImage(Procedure[] Procedures,FacilityReport[] Reports,BatchState[] Batches,string Digest);
+internal sealed record WorkCompletionRecord(string OrderId, string Token, string ActorId, int Quantity, long Tick, string? OperationId = null);
+internal sealed record WorkImage(Procedure[] Procedures,FacilityReport[] Reports,BatchState[] Batches,string Digest)
+{
+    public WorkCompletionRecord[]? Completions { get; init; }
+}
 
 public sealed partial class EngineSession
 {
-    public bool DefineProcedure(Procedure input) => Decisions.DefineProcedure(input);
-    public bool ReportFacility(FacilityReport input) => Decisions.ReportFacility(input);
-    public bool ReturnOrder(WorkReturn receipt) => Decisions.ReturnOrder(receipt);
+    public bool DefineProcedure(Procedure input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation();
+        return RecordApplied(Decisions.DefineProcedure(input), CurrentMaxTick(), "behavior", "defineProcedure",
+            subjectId: input.Id);
+    }
+    public bool ReportFacility(FacilityReport input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation(input.Tick);
+        if (NetworkInTransit(input.ActorId))
+            throw new ArgumentException("In-transit participant cannot report local facility state.");
+        if (input.Tick < NetworkTick)
+            throw new ArgumentException("Facility report predates existing settlement network history.");
+        return RecordApplied(Decisions.ReportFacility(input), input.Tick, "behavior", "reportFacility",
+            actorId: input.ActorId, siteId: input.SiteId, referenceId: input.Source);
+    }
+    public bool ReturnOrder(WorkReturn receipt)
+    {
+        ArgumentNullException.ThrowIfNull(receipt);
+        CheckForkMutation();
+        if (NetworkInTransit(receipt.ActorId) || (receipt.ReclaimedBy != null && NetworkInTransit(receipt.ReclaimedBy)))
+            throw new ArgumentException("In-transit participant cannot return local work orders.");
+        if (behavior != null && behavior.Now < NetworkTick)
+            throw new ArgumentException("Behavior clock precedes existing settlement network history.");
+        return RecordApplied(Decisions.ReturnOrder(receipt), CurrentMaxTick(), "behavior", "returnOrder",
+            actorId: receipt.ActorId, otherActorId: receipt.ReclaimedBy, referenceId: receipt.OrderId);
+    }
     public bool OpenOrder(WorkOrder input)
     {
         ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation();
         if (ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(input.ActorId))
             throw new ArgumentException("The workday owns this actor.");
-        return Decisions.OpenOrder(input);
+        if (NetworkInTransit(input.ActorId))
+            throw new ArgumentException("In-transit participant cannot open local work orders.");
+        if (behavior != null && behavior.Now < NetworkTick)
+            throw new ArgumentException("Behavior clock precedes existing settlement network history.");
+        return RecordApplied(Decisions.OpenOrder(input), CurrentMaxTick(), "behavior", "openOrder",
+            actorId: input.ActorId, siteId: input.Destination, subjectId: input.SubjectId, referenceId: input.OrderId);
     }
     public bool TransferOrder(WorkTransfer input)
     {
         ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation();
         if (ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(input.Recipient))
             throw new ArgumentException("The workday owns this actor.");
-        return Decisions.TransferOrder(input);
+        if (NetworkInTransit(input.ActorId) || NetworkInTransit(input.Recipient))
+            throw new ArgumentException("In-transit participant cannot transfer or receive local work orders.");
+        if (behavior != null && behavior.Now < NetworkTick)
+            throw new ArgumentException("Behavior clock precedes existing settlement network history.");
+        return RecordApplied(Decisions.TransferOrder(input), CurrentMaxTick(), "behavior", "transferOrder",
+            actorId: input.ActorId, otherActorId: input.Recipient, referenceId: input.OrderId);
     }
     public OrderView OrderStatus(OrderQuery query) => Decisions.OrderStatus(query,identities!);
     public WorkFact? OrderFact(FactQuery query) => Decisions.OrderFact(query);
@@ -63,6 +105,13 @@ internal sealed partial class Behavior
     private readonly Dictionary<string,BatchState> batches=new(StringComparer.Ordinal);
     private readonly Dictionary<string,string> carrying=new(StringComparer.Ordinal);
     private readonly HashSet<string> subjects=new(StringComparer.Ordinal);
+    internal bool TrackWorkCompletions { get; set; }
+    private readonly Dictionary<(string OrderId, string Token), WorkCompletionRecord> workCompletions = [];
+    private readonly List<WorkCompletionRecord> workCompletionOrder = [];
+    internal bool HasVerifiedCompletion(string orderId, string token, string actorId, long atTick) =>
+        workCompletions.TryGetValue((orderId, token), out var rec) &&
+        rec.ActorId == actorId &&
+        rec.Tick <= atTick;
 
     internal bool DefineProcedure(Procedure input)
     {
@@ -154,7 +203,7 @@ internal sealed partial class Behavior
     {
         var m=minds[actor];
         Require(m.RetiredAt==null && m.Step==null && HostExecutes(m) && m.BusyAt!=tick &&
-            !carrying.ContainsKey(actor),"Needs an idle host actor with no existing custody.");
+            !carrying.ContainsKey(actor) && NetworkTransit?.Invoke(actor) != true,"Needs an idle host actor with no existing custody.");
         return m;
     }
 

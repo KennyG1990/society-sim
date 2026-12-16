@@ -16,6 +16,7 @@ internal sealed partial class Behavior(string world)
 {
     private readonly Dictionary<string, Participant> actors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Store> targets = new(StringComparer.Ordinal);
+    internal Func<string, ActionRule, long, int>? AffectBias { get; set; }
     private long tick;
     private int pending;
     private const long MaxTick = 1_000_000_000_000;
@@ -86,6 +87,8 @@ internal sealed partial class Behavior(string world)
             long after = Math.Max(0, before - effect.Delta);
             score += rule.Weight * (before * before - after * after);
         }
+        if (score > 0 && AffectBias != null)
+            score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * AffectBias(actor.ActorId, action, at) / 10_000));
         return score;
     }
 
@@ -165,19 +168,30 @@ internal sealed partial class Behavior(string world)
         return result;
     }
 
-    public Decision Resolve(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory)
+    public Decision Resolve(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory) =>
+        Resolve(outcome, directory, memory, out _);
+
+    internal Decision Resolve(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory, out bool replayed)
     {
         Require(habitat == null, "Autonomy owns these outcomes. Use respondAutonomy.");
-        return Settle(outcome, directory, memory);
+        return Settle(outcome, directory, memory, null, out replayed);
     }
 
-    private Decision Settle(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory, string? miss = null)
+    private Decision Settle(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory, string? miss = null) =>
+        Settle(outcome, directory, memory, miss, out _);
+
+    private Decision Settle(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory, string? miss, out bool replayed)
     {
+        replayed = false;
         ArgumentNullException.ThrowIfNull(outcome);
         ModuleCatalog.CheckId(outcome.ActorId, "actorId");
         if (!actors.TryGetValue(outcome.ActorId, out var actor) || actor.Last?.Intent is not { } intent ||
             intent.IntentId != outcome.IntentId) throw new ArgumentException("Unknown or superseded intent.");
-        if (actor.Last.Outcome == outcome) return actor.Last;
+        if (actor.Last.Outcome == outcome)
+        {
+            replayed = true;
+            return actor.Last;
+        }
         Require(actor.Last.State == "pending", "Conflicting outcome.");
         Require(outcome.Tick >= tick && outcome.Tick <= MaxTick, "Stale or out-of-range tick.");
         var rule = Remaining(actions[intent.ActionId],intent.Offset);

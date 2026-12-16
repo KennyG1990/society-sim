@@ -161,8 +161,12 @@ internal sealed partial class Behavior
     }
 
     // Stable total order. Never move time past a deferred event, including midway through a tied group.
-    public AdvanceResult Advance(AdvanceRequest request, string session, ActorIdentities directory, PersonalMemory? memory)
+    public AdvanceResult Advance(AdvanceRequest request, string session, ActorIdentities directory, PersonalMemory? memory) =>
+        Advance(request, session, directory, memory, out _);
+
+    internal AdvanceResult Advance(AdvanceRequest request, string session, ActorIdentities directory, PersonalMemory? memory, out bool replayed)
     {
+        replayed = false;
         ArgumentNullException.ThrowIfNull(request);
         if (World.Execution == "mixed")
         {
@@ -170,7 +174,11 @@ internal sealed partial class Behavior
             request = request with { SessionId = null };
         }
         else Require(request.SessionId == null, "Only mixed worlds use a session fence.");
-        if (request == lastRequest) return lastBatch! with { Events = [.. lastBatch!.Events] };
+        if (request == lastRequest)
+        {
+            replayed = true;
+            return lastBatch! with { Events = [.. lastBatch!.Events] };
+        }
         Require(request.Batch > 0 && request.Batch - 1 == (lastRequest?.Batch ?? 0), "Expected next autonomy batch.");
         Require(request.Until >= tick && request.Until <= MaxTick && request.Budget is > 0 and <= 512,
             "Invalid autonomy time or budget.");
@@ -209,17 +217,25 @@ internal sealed partial class Behavior
         return lastBatch with { Events = [.. lastBatch.Events] };
     }
 
-    public LifeEvent Respond(HostResult result, ActorIdentities directory, PersonalMemory? memory)
+    public LifeEvent Respond(HostResult result, ActorIdentities directory, PersonalMemory? memory) =>
+        Respond(result, directory, memory, out _);
+
+    internal LifeEvent Respond(HostResult result, ActorIdentities directory, PersonalMemory? memory, out bool replayed)
     {
         ArgumentNullException.ThrowIfNull(result);
         Require(World.Execution == "host", "Only fixed host worlds accept respondAutonomy.");
         ModuleCatalog.CheckId(result.ActorId, "actorId");
-        return ApplyReceipt(result, minds[result.ActorId], directory, memory);
+        return ApplyReceipt(result, minds[result.ActorId], directory, memory, out replayed);
     }
 
-    private LifeEvent ApplyReceipt(HostResult result, Mind mind, ActorIdentities directory, PersonalMemory? memory)
+    private LifeEvent ApplyReceipt(HostResult result, Mind mind, ActorIdentities directory, PersonalMemory? memory, out bool replayed)
     {
-        if (mind.LastReceipt == result) return mind.LastResult!;
+        if (mind.LastReceipt == result)
+        {
+            replayed = true;
+            return mind.LastResult!;
+        }
+        replayed = false;
         Require(mind.Waiting && mind.Step?.Token == result.Token, "Unknown, premature or stale host receipt.");
         CheckElapsed(mind.Step!,result,tick);
         return Finish(mind, result.Success, directory, memory, result);

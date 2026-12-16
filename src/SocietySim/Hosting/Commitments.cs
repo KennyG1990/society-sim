@@ -12,9 +12,11 @@ public sealed partial class EngineSession
     public bool SetCommitment(Commitment input)
     {
         ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation();
         if (ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(input.ActorId))
             throw new ArgumentException("The workday already owns this actor's schedule.");
-        return Decisions.SetGoal(input);
+        return RecordApplied(Decisions.SetGoal(input), CurrentMaxTick(), "behavior", "commitment",
+            actorId: input.ActorId, subjectId: input.ActionId, referenceId: input.GoalId);
     }
 }
 
@@ -22,15 +24,29 @@ internal sealed partial class Behavior
 {
     internal void CheckLabor(string who)
     {
+        Require(NetworkTransit?.Invoke(who) != true, "Participant is in transit.");
         if (!minds.TryGetValue(who,out var m) || m.Goals==null && !carrying.ContainsKey(who)) return;
         Require(m.Step==null && m.BusyAt!=tick && m.RetiredAt==null,"Conflicting timeline work.");
     }
+
+    internal bool HasOpenWorkOrder(string who) => carrying.ContainsKey(who);
 
     internal void BookLabor(string who)
     {
         if (!minds.TryGetValue(who,out var m)) return;
         minds[who]=m with { BusyAt=tick };
     }
+
+    internal bool HasSkillsConflict(string who, long atTick) =>
+        actors.GetValueOrDefault(who)?.Last?.State == "pending" ||
+        (minds.TryGetValue(who, out var m) && (m.Step != null || m.BusyAt == atTick || m.RetiredAt != null));
+
+    internal bool HasSkillsRestoreConflict(string who, long atTick) =>
+        (actors.TryGetValue(who, out var actor) && actor.Last?.State == "pending" && actor.Last.Tick <= atTick) ||
+        (minds.TryGetValue(who, out var m) &&
+            ((atTick == tick && (m.Step != null || m.BusyAt != atTick)) ||
+             (m.Step?.Work is { } w && w.Started <= atTick) ||
+             (m.RetiredAt != null && m.RetiredAt < atTick)));
 
     internal bool OnTimeline(string actor) => minds.ContainsKey(actor);
 
@@ -59,6 +75,7 @@ internal sealed partial class Behavior
         if (authorized) goals=goals.Where(g=>g.Rule.ProposalId==null || g.Rule.End>tick).ToArray();
         var old=goals.FirstOrDefault(g=>g.Rule.GoalId==c.GoalId);
         if (old?.Rule==c) return false;
+        Require(NetworkTransit?.Invoke(c.ActorId) != true, "In-transit participant cannot accept local commitments.");
         Require(old?.Rule.ProposalId==null && (!c.Active || !goals.Any(g=>g.Rule.ProposalId!=null &&
             g.Rule.End>tick && Overlap(g.Rule.Start,g.Rule.End,c))),"Conflicting authorized commitment.");
         Require(m.RetiredAt==null && c.Revision-1==(old?.Rule.Revision??0) &&

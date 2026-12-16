@@ -13,7 +13,7 @@ In an extracted starter, run `python sourced_dialogue.py` with .NET 10 installed
 | Player wants a conversational paraphrase of one account | `presentation="spoken"` | 0–2 |
 | Game wants the evidence packet and its own roleplay prompt flow | `compileContext` or `beginContext` | Host decides |
 
-A hosted semantic search can add one embedding batch before chat. Local keyword retrieval is the default. Exact reads use the event/card index and enforce the same identity, time and disclosure rules.
+A hosted semantic search can add one embedding batch before chat. Local keyword retrieval is the default. Exact reads use the event/card index and enforce the same identity, time and disclosure rules. When `affect` (`affectVersion: 1`) is enabled, actor-scoped `persona` affect summaries (`affect/<actorId>/summary`) expose mood and audience-visible causes without leaking private or unwitnessed causes.
 
 ## Wire the game
 

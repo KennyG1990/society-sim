@@ -52,7 +52,7 @@ Check for `instructionVersion: 1` on `institutions`. The adapter sends one `gove
 * On success the teacher receives the wage and the learner gains an attributed report with its original observer, immediate speaker, parent receipt, source, expiry and reduced confidence. The group member's `lessons` shows that learner's copy. Other members learn nothing automatically. The report grants no witness capability or authority. A member who later volunteers can teach the same origin, even after the first observer leaves. A disagreement remains a belief that new evidence can change.
 * Reuse the exact event for a lost reply. Even after reopen, the retry returns `applied: false` with no second payment. A conflicting payload is rejected. To roll back, pair the previous host with its manifest and pre-lesson save.
 
-Run `python tests/check_instruction.py starter.zip` in the source checkout. It compares relevant information, equally paid unrelated information, and no lesson from the same checkpoint. The vocabulary is host data. Site availability is the existing decision rule used by this example.
+Run `python tests/check_instruction.py starter.zip` in the source checkout. It compares relevant information, equally paid unrelated information, and no lesson from the same checkpoint. The vocabulary is host data. Site availability is the existing decision rule used by this example. For paid multi-shift master–apprentice contracts with tool custody and schedule conflict checks across modules, enable opt-in `skills` ([skills-crews](skills-crews.md), `apprenticeshipVersion: 1`).
 
 ## Funded dispatch, secret ballots, multi-heir estates and adjudication
 
