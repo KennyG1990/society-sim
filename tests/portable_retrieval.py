@@ -108,6 +108,8 @@ def episode(root, client):
         event("accepted", "requested", witnesses=["writer", "peer"])
         event("unrelated")
         assert ids(decision(g, **audience)) == ["accepted", "requested", "shortage"]
+        prompt = g.call("prepareReply", query=dict(actorId="writer", asOfTick=0, question="why?", **audience))
+        assert '"causeOf":"accepted"' in prompt["messages"][1]["content"]
         assert not ids(dialogue(g, "material", episodeId="missing"))
         assert not ids(dialogue(g, "material", episodeId="accepted", listenerId="guest"))
         assert ids(dialogue(g, "material", episodeId="accepted", listenerId="peer")) == ["accepted"]
@@ -202,6 +204,9 @@ def legacy(root, client):
         assert len(evidence) == 1, evidence
         e = evidence[0]
         assert (e["originId"], e["source"], e["lessonDepth"], e["basis"]) == ("source", "peer", 2, "reported")
+        prompt = g.call("prepareReply", query=dict(question="catalogue", asOfTick=0, **q))
+        assert '"lessonDepth":2' in prompt["messages"][1]["content"]
+        assert '"originId":"source"' in prompt["messages"][1]["content"]
         assert not ids(dialogue(g, "catalogue", **q, asOfTick=8))
         assert not ids(dialogue(g, "catalogue", **(q | dict(listenerId="guest"))))
         assert not ids(dialogue(g, "catalogue", **(q | dict(actorId="guest"))))
@@ -210,6 +215,138 @@ def legacy(root, client):
               knownTo=["successor"], practice=scope, basis="reported")
         assert set(ids(dialogue(g, "catalogue", **q))) == {"after", "dispute"}
     print("PASS two teaching hops, teacher retired, report and restriction retained, no skill authorization")
+
+
+def boundaries(root, client):
+    cfg, slot = world(root, "parked")
+    with client(cfg, slot) as g:
+        setup(g)
+        scope = dict(actionId="carry")
+        learn(g, "policy", "carry the parcel", practice=scope)
+        learn(g, "notes", "carry supplies")
+        g.call("observe", eventId="direct", tick=0, witnesses=["writer"], text="carry cases")
+        g.call("recordChronicle", entryId="order-77", tick=0, kind="arrival", salience=5,
+               summary="The parcel arrived", witnesses=["writer"])
+        query = dict(listenerId="writer", episodeId="order-77")
+        assert ids(decision(g, question="Did order-77 arrive?", **query)) == ["order-77"]
+        wrong = "Did order-79 arrive?"
+        d = ids(decision(g, question=wrong, **query))
+        c = ids(dialogue(g, wrong, **query))
+        r = g.call("prepareReply", query=dict(actorId="writer", question=wrong, asOfTick=0, **query))
+        parked = json.loads(cfg.read_text(encoding="utf8"))
+        parked["enable"].remove("retrieval")
+        g.call("configure", **parked)
+        ordinary = ids(decision(g, question="carry"))
+        print("near ID decision/dialogue/options", d, c, len(r["options"]), "parked", ordinary)
+        assert not d and not c and not r["options"]
+        assert ordinary == ["direct"]
+        denied(g, "prepareDecision", actorId="writer", tick=0, practice=scope)
+        denied(g, "prepareDecision", actorId="writer", tick=0, **query)
+        g.call("configure", **(json.loads(cfg.read_text(encoding="utf8")) | dict(retrievalDomains=["lore"])))
+        assert not ids(decision(g, question="carry"))
+        assert not ids(decision(g, practice=scope))
+        assert not ids(decision(g, **query))
+        g.call("configure", **json.loads(cfg.read_text(encoding="utf8")))
+        assert ids(decision(g, practice=scope)) == ["policy"]
+    cfg, slot = world(root, "no-memory", modules=["identity", "behavior", "deliberation"])
+    with client(cfg, slot) as g:
+        setup(g)
+        assert not ids(decision(g, actorId="peer"))
+        denied(g, "prepareDecision", actorId="peer", tick=0, practice=scope)
+    print("PASS neighbor ID, parked capabilities, memory-free host and manifest allowlist")
+
+
+def version_change(root, client):
+    cfg, slot = world(root, "version")
+    with client(cfg, slot) as g:
+        setup(g)
+        packet = decision(g, actorId="peer")
+        assert packet["legalMoves"]
+        g.call("defineAction", actionId="carry", version=2, resourceId="supply", units=2,
+               duration=1, effects=[dict(needId="focus", delta=1)])
+        assert packet["legalMoves"] == decision(g, actorId="peer")["legalMoves"]
+        denied(g, "resolveDecision", packetId=packet["packetId"], response='{"choice":1}')
+    print("PASS same-tick change to an action behind an unchanged legal menu")
+
+
+def continuations(root, client):
+    cfg, slot = world(root, "combined", encoding="br2")
+    policy = dict(actionId="carry", institutionId="north")
+    with client(cfg, slot) as g:
+        setup(g)
+        learn(g, "manual", "Verify the seal before transport", domain="lore", practice=policy)
+        g.call("teach", teacherId="writer", learnerId="peer", tick=0, lessonId="classroom",
+               **{"from": dict(domain="lore", id="manual")})
+        learn(g, "promised", "I promised to carry supplies", knownTo=["peer"])
+        g.call("recordChronicle", entryId="accepted", kind="accept", tick=0, salience=70,
+               summary="Accepted the task", witnesses=["peer"])
+        stale = decision(g, actorId="peer", practice=policy)["packetId"]
+        sha = _save(g)
+    results = []
+    for n in range(2):
+        fork = root / f"continuation{n}.sim"
+        fork.write_bytes(slot.read_bytes())
+        with client(cfg, fork, expected_sha256=sha) as g:
+            denied(g, "resolveDecision", packetId=stale, response='{"choice":1}')
+            q = dict(actorId="peer", listenerId="peer")
+            assert ids(decision(g, **q, practice=policy)) == ["classroom"]
+            assert ids(decision(g, **q, question="promised")) == ["promised"]
+            assert not ids(decision(g, **q, episodeId="arrival"))
+            outcome = dict(entryId="arrival", kind="receipt", tick=0, salience=70,
+                           summary="The delivery arrived", witnesses=["peer"], causeIds=["accepted"])
+            assert g.call("recordChronicle", **outcome)["applied"]
+            assert not g.call("recordChronicle", **outcome)["applied"]
+            trace = dialogue(g, "What happened?", **q, episodeId="arrival")
+            assert ids(trace) == ["arrival", "accepted"]
+            results.append((trace, _save(g)))
+    assert results[0] == results[1], "restored continuations diverged"
+    print("PASS two restored continuations, identical trace and checkpoint", results[0][1])
+
+
+def population(root, client, count):
+    from time import perf_counter_ns
+    import psutil
+    cfg, _ = world(root, "population")
+    # Each identity has its own goal-related fact. Public distractors are shared.
+    with client(cfg) as g:
+        setup(g)
+        for n in range(24):
+            learn(g, f"weather{n}", f"cloud formation {n}", domain="world", public=True, knownTo=[])
+        for n in range(count):
+            actor = f"person{n}"
+            g.call("bindActor", actorId=actor, hostKey=actor, kind="agent", capabilities=["witness"])
+            g.call("addNeed", actorId=actor, needId="focus", level=50)
+            g.call("observe", eventId=f"promise{n}", text="carry sealed parcel", witnesses=[actor], tick=0)
+        host = psutil.Process(g.process.pid)
+        rss = host.memory_info().rss
+        for op in ("prepareDecision", "compileContext"):
+            elapsed = []
+            for n in range(count):
+                actor = f"person{n}"
+                start = perf_counter_ns()
+                if op == "prepareDecision":
+                    out = decision(g, actorId=actor)
+                else:
+                    out = dialogue(g, "carry sealed parcel", actorId=actor)
+                elapsed.append((perf_counter_ns() - start) / 1e6)
+                assert ids(out) == [f"promise{n}"], (n, op, ids(out))
+                if n % 100 == 0:
+                    rss = max(rss, host.memory_info().rss)
+            elapsed.sort()
+            print(f"PASS {op} n={count} p50={elapsed[count//2]:.4f}ms "
+                  f"p95={elapsed[int(count*.95)]:.4f}ms max={elapsed[-1]:.4f}ms "
+                  f"sampled host RSS max={rss/2**20:.1f}MiB", flush=True)
+
+
+def verify(root, client, count=1000):
+    unified(root, client)
+    episode(root, client)
+    practice(root, client)
+    legacy(root, client)
+    version_change(root, client)
+    boundaries(root, client)
+    continuations(root, client)
+    population(root, client, count)
 
 
 def main():
@@ -221,10 +358,7 @@ def main():
             zf.extractall(root)
         sys.path.insert(0, str(root))
         from client import GameConnection
-        unified(root, GameConnection)
-        episode(root, GameConnection)
-        practice(root, GameConnection)
-        legacy(root, GameConnection)
+        verify(root, GameConnection, 10000 if "--large" in sys.argv else 1000)
 
 
 if __name__ == "__main__":

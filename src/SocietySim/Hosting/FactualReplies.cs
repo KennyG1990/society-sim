@@ -84,6 +84,7 @@ internal sealed class FactualReplies
             intent = presentation == "sourced" ? intent : null,
             accounts = kept.Select(o => new { n = o.Choice, basis = o.Account.Basis,
                 source = o.Account.Basis == "witnessed" ? q.ActorId : o.Account.Source,
+                o.Account.OriginId, o.Account.LessonDepth, o.Account.ChronicleId, o.Account.CauseOf,
                 tick = o.Account.Tick, text = o.Account.Text, linkedFrom = ParentOption(o.Account),
                 inPreviousAnswer = q.PreviousEvidence.Contains(new(o.Account.Domain, o.Account.Id)) ? (bool?)true : null }),
             unavailable = presentation == "sourced" ? (int?)null : 0,
@@ -104,7 +105,7 @@ internal sealed class FactualReplies
             else kept.RemoveAt(kept.Count - 1);
             if (kept.Count == 5) break;
         }
-        if (!ContextRetrieval.CoversQuestion(q.Question, kept.Select(o => o.Account)))
+        if (!ContextRetrieval.CoversQuestion(q, kept.Select(o => o.Account)))
         {
             kept.Clear();
             content = Serialize();
@@ -200,7 +201,7 @@ internal sealed class FactualReplies
         IEnumerable<Evidence> cited = reply.Clauses?.Select(c => c.Citation) ??
             (reply.Citation is { } single ? [single] : []);
         return (reply.Citation != null || reply.Clauses is { Length: > 0 }) &&
-            !ContextRetrieval.CoversQuestion(turn.Query.Question, cited)
+            !ContextRetrieval.CoversQuestion(turn.Query, cited)
             ? new(reply.Turn, "unknown", "incomplete-identifiers", "I don't know.") : reply;
     }
 

@@ -421,6 +421,10 @@ if __name__ == "__main__":
             with ZipFile(args.starter) as archive:
                 archive.extractall(adapter)
         print(json.dumps(check(args, folder, adapter), indent=2))
+        if args.starter:
+            from client import GameConnection
+            from portable_retrieval import verify
+            verify(folder, GameConnection)
         print(
             "PASS: cross-domain retrieval, exact coverage, gates, disclosure, learning, host action, profiles and rewind."
         )

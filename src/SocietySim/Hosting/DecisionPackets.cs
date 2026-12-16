@@ -25,6 +25,9 @@ public sealed record DecisionReceipt(string PacketId, string Status, DecisionCan
 
 internal sealed partial class Behavior
 {
+    internal int DecisionVersion(string id) => actions[id].Version;
+    internal GoalState[]? DecisionGoals(string id) => minds.GetValueOrDefault(id)?.Goals;
+
     internal string DecisionFocus(string actorId, Ambition? ambition, DecisionCandidate[] moves)
     {
         // Derived IDs are search terms, never an exact user request for every serial number.
@@ -151,7 +154,8 @@ internal sealed class DecisionPacketBook
                 Automatic = request.Question == null, Domains = selected, AdditionalListeners = listeners, EpisodeId = request.EpisodeId,
                 Practice = request.Practice
             });
-            var retrieval = new ContextRetrieval(world, memory, query, domains, social);
+            var retrieval = new ContextRetrieval(world, request.MaxEvidence == 0 ? null : memory, query, domains,
+                request.MaxEvidence == 0 ? null : social);
             Evidence[] evidence = request.MaxEvidence == 0 ? [] : retrieval.Compile(retrieval.Search()).Evidence;
             return new(id, world, request.ActorId, request.Tick, goal?.Revision ?? 0, legal, evidence, Schema,
                 social?.PersonalityOf(request.ActorId))
@@ -163,7 +167,15 @@ internal sealed class DecisionPacketBook
         var packet = Snapshot();
         // Rebuild the same bounded projection at resolve. Unrelated world edits need not invalidate it.
         byte[] Digest(DecisionPacket value) =>
-            SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, EngineSession.Json));
+            SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                value,
+                actorRevision = ids.Resolve(new(ActorId: request.ActorId))?.Revision,
+                listenerRevision = request.ListenerId == null ? null : ids.Resolve(new(ActorId: request.ListenerId))?.Revision,
+                groupRevisions = listeners?.Select(who => ids.Resolve(new(ActorId: who))?.Revision),
+                definitions = value.LegalMoves.Select(m => behavior.DecisionVersion(m.ActionId)),
+                commitments = behavior.DecisionGoals(request.ActorId)
+            }, EngineSession.Json));
         var digest = Digest(packet);
         if (oldest.Count == Capacity) packets.Remove(oldest.Dequeue());
         oldest.Enqueue(id);

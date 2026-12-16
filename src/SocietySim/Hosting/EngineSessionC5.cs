@@ -329,12 +329,19 @@ public sealed partial class EngineSession
         _ = Enabled(deliberation, "deliberation");
         ContextQuery Project(ContextQuery query)
         {
+            if (query.AdditionalListeners is { Length: > 15 }) throw new ArgumentException("Audience too large.");
             foreach (var listener in query.AdditionalListeners ?? [])
                 if (identities!.Resolve(new(ActorId: listener)) == null || Departed(listener) || NetworkInTransit(listener))
                     throw new ArgumentException("Unavailable additional listener.");
             if (NetworkInTransit(query.ActorId) || (query.ListenerId != null &&
                 (NetworkInTransit(query.ListenerId) || Departed(query.ListenerId))) || query.AsOfTick < NetworkTick)
                 throw new InvalidOperationException("Decision audience or timeline changed.");
+            if (!active.Contains("retrieval"))
+            {
+                if (query.Practice != null || query.EpisodeId != null)
+                    throw new InvalidOperationException("Enable retrieval to use practices or episodes.");
+                return query with { ObservationsOnly = true };
+            }
             return ContextAt(query);
         }
         return decisionPackets.Prepare(world, request, Decisions, identities!, deliberation, memory, social, affect,

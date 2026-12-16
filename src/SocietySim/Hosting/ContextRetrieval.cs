@@ -14,6 +14,7 @@ public sealed record ContextQuery(string ActorId, string Question, long AsOfTick
     public string? EpisodeId { get; init; }
     internal Retrieved[]? Episode { get; init; }
     public string[]? AdditionalListeners { get; init; }
+    internal bool ObservationsOnly { get; init; }
     internal bool Automatic { get; init; }
     public string? FollowUpTo { get; init; }
     public string[]? Domains { get; init; }
@@ -63,10 +64,11 @@ internal sealed class ContextRetrieval
     private static HashSet<string> Identifiers(Evidence e) =>
         Identifiers(string.Join(' ', e.Id, e.Subject, e.Site, e.Kind, e.Text));
 
-    internal static bool CoversQuestion(string question, IEnumerable<Evidence> evidence)
+    internal static bool CoversQuestion(ContextQuery query, IEnumerable<Evidence> evidence)
     {
-        var required = Identifiers(question);
-        return required.Count < 2 || required.IsSubsetOf(evidence.SelectMany(e => Identifiers(e)));
+        if (query.Automatic) return true;
+        var required = Identifiers(query.Question);
+        return required.Count == 0 || required.IsSubsetOf(evidence.SelectMany(Identifiers));
     }
 
     public ContextRetrieval(string world, PersonalMemory? memory, ContextQuery query, IReadOnlySet<string>? enabledDomains = null, Social? social = null)
@@ -104,7 +106,7 @@ internal sealed class ContextRetrieval
                 query.Subject != null || query.Site != null || query.Basis != null || query.LinkDepth != 0 ||
                 query.Domain is not (null or "event"))
                 throw new ArgumentException("Episode recall uses a single event root without other filters.");
-            identifiers = [];
+            identifiers = query.Automatic ? [] : Identifiers(query.Question);
             anchors = [];
             candidates = new(() => []);
             if (enabledDomains?.Contains("event") == false || selectedDomains?.Contains("event") == false)
@@ -189,7 +191,9 @@ internal sealed class ContextRetrieval
         if (Query.EpisodeId != null)
         {
             var episode = Query.Episode ?? [];
-            return new("episode", episode.Length, 0, episode.Take(Query.Limit).ToArray());
+            var window = episode.Take(Query.Limit).ToArray();
+            if (!CoversQuestion(Query, window.Select(r => r.Evidence))) return new("episode", 0, 0, []);
+            return new("episode", episode.Length, 0, window);
         }
         float[]? q = null;
         vectors?.TryGetValue(Query.SearchText, out q);
@@ -246,7 +250,7 @@ internal sealed class ContextRetrieval
         // then the calibrated hybrid score, before applying the normal deterministic ties.
         var words = scores == null ? [] : Tokens(Query.SearchText).Distinct().ToArray();
         bool CoversTerms(Retrieved hit) => words.Length > 1 &&
-            words.Except(Tokens(hit.Evidence.Text)).Any() == false;
+            !words.Except(Tokens(hit.Evidence.Text)).Any();
         var ordered = scores == null ? hits.Where(Earned).OrderByDescending(Hybrid)
             : hits.Where(Earned).OrderByDescending(h => scores.GetValueOrDefault(h))
                 .ThenByDescending(CoversTerms).ThenByDescending(Hybrid);
@@ -356,7 +360,7 @@ internal sealed class ContextRetrieval
             if (Size(candidate) <= Query.MaxBytes) content = candidate;
             else kept.RemoveAt(kept.Count - 1);
         }
-        if (identifiers.Count > 1 && (search.Hits.Length == 0 || !CoversQuestion(Query.Question, kept)))
+        if (identifiers.Count > 0 && (search.Hits.Length == 0 || !CoversQuestion(Query, kept)))
         {
             kept.Clear();
             content = Serialize();
