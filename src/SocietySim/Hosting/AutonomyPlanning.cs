@@ -24,12 +24,15 @@ internal sealed partial class Behavior
         }).ToArray();
         var current = new Sighting(mind.Place, tick, exits, seen)
         {
-            Sheltered = site.Sheltered == true ? true : null
+            Sheltered = site.Sheltered == true ? true : null,
+            Tags = site.Tags?.ToArray()
         };
         if (CurrentMapRevision > 0 || passages.Count > 0)
             current=ObserveMap(current,site,mind.Sightings.FirstOrDefault(s=>s.SiteId==mind.Place && tick-s.Tick<World.Retention));
         var retained = mind.Sightings.Where(s => s.SiteId != mind.Place && tick - s.Tick < World.Retention);
-        return CheckDirections(mind with { Sightings = [.. retained, current] },current);
+        var updated = CheckDirections(mind with { Sightings = [.. retained, current] },current);
+        if (discretionaryActors.Count > 0) updated = UpdateSeenPeers(updated);
+        return updated;
     }
 
     // A remembered exit is enough to explore. Stock and further exits stay hidden until a visit.
@@ -62,6 +65,7 @@ internal sealed partial class Behavior
                 foreach (var original in rules)
                 {
                     var rule=original;
+                    if (rule.Discretionary==true) continue;
                     if (!includeGoals && rule.AgreementOnly==true) continue;
                     if (mind.Progress is { State:"paused" or "ready" } p && p.ActionId==rule.ActionId && p.TargetId==target.TargetId)
                     {
@@ -159,7 +163,7 @@ internal sealed partial class Behavior
         if (society?.Attending(id,tick)==true || ProductionShift?.Invoke(id,tick)==true ||
             SkillsShift?.Invoke(id,tick)==true || NetworkTransit?.Invoke(id)==true ||
             (previous.Goals!=null || carrying.ContainsKey(id)) && previous.BusyAt==tick)
-            return previous with { Due=tick+1,Priority=Urgency(previous.Profile,tick+1),Choice=new(tick,"otherWork") };
+            return ClearDiscretionaryForPreemption(previous, "otherWork") with { Due=tick+1,Priority=Urgency(previous.Profile,tick+1),Choice=new(tick,"otherWork") };
         var actor = actors[id];
         var identity = directory.Resolve(new(ActorId: id))!;
         var mind = Listen(Look(previous), directory, memory) with { Turns = previous.Turns + 1 };
@@ -319,11 +323,36 @@ internal sealed partial class Behavior
             }
         }
         if (!assigned && carryingRoute==null && !blockedForShelter && Coordinator != null && Coordinator.TryOrganize(mind, plan == null))
-            return mind with { Due = tick + 1, Priority = Urgency(mind.Profile, tick + 1) };
+            return ClearDiscretionaryForPreemption(mind, "shared") with { Due = tick + 1, Priority = Urgency(mind.Profile, tick + 1) };
         bool thinking=Planner?.Goal(id)?.Rivals!=null && mind.Search?.Cursor!=null;
         if (route == null && wants && !thinking && !blockedForShelter)
             route = routes.FirstOrDefault(r => !known.ContainsKey(r.Place) && society?.Avoid(id, r.Place, tick) != true && (!hazardActive || SafeToExplore(r.Place, known)))
                 ?? routes.FirstOrDefault(r => !known.ContainsKey(r.Place) && (!hazardActive || SafeToExplore(r.Place, known)));
+        bool higherPriorityActive = wants || assigned || plan != null || carryingRoute != null || blockedForShelter ||
+            HasActiveCommitment(mind, tick) || (hazardActive && (hereSeverity > 0 || AnyGlobalHazardActive()));
+        bool discretionaryWalk = false;
+        if (higherPriorityActive)
+        {
+            string preemptReason = blockedForShelter || (hazardActive && hereSeverity > 0) ? "hazard"
+                : wants ? "need"
+                : assigned ? (batches[key!].ShortageTicketId != null ? "shortage" : "order")
+                : HasActiveCommitment(mind, tick) ? "commitment"
+                : hazardActive ? "hazard"
+                : "priority";
+            mind = ClearDiscretionaryForPreemption(mind, preemptReason);
+        }
+        else if (route == null && plan == null && !thinking && IsDiscretionaryEnabled(mind))
+        {
+            var (discRoute, discPlan, dwellingMind) = TryPlanDiscretionary(
+                mind, actor, identity, known, memory, watch, hazardActive, depart, out mind, out discretionaryWalk);
+            if (dwellingMind != null) return dwellingMind;
+            if (discPlan != null) plan = discPlan;
+            else if (discRoute != null) route = discRoute;
+        }
+        else if (mind.Discretionary?.Active != null)
+        {
+            mind = ClearDiscretionaryForPreemption(mind, !IsDiscretionaryEnabled(mind) ? "policy" : "priority");
+        }
         if (route == null && mind.Place != mind.Profile.Home && !thinking && !blockedForShelter &&
             (!hazardActive || PerceivedHazardSeverity(mind.Profile.Home, known, out _) == 0))
             route = routes.FirstOrDefault(r => r.Place == mind.Profile.Home);
@@ -331,7 +360,7 @@ internal sealed partial class Behavior
         {
             if (mind.Shelter != null)
                 mind = mind with { Shelter = null };
-            string purpose = plan != null || carryingRoute!=null ? "seek" : route.Place == mind.Profile.Home ? "return" : "explore";
+            string purpose = discretionaryWalk ? "discretionary" : plan != null || carryingRoute!=null ? "seek" : route.Place == mind.Profile.Home ? "return" : "explore";
             var walk = new PendingStep("", purpose, route.First, tick + Travel(known[mind.Place],route.First), plan?.First.Target.TargetId,
                 NextAction: plan?.First.Rule.ActionId, ContextId: context) { MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,
                     TravelTicks=Journey(id)==null?null:Travel(known[mind.Place],route.First),
@@ -372,31 +401,7 @@ internal sealed partial class Behavior
         }
 
         // Sleep until a need will cross its threshold, with a bounded recheck for environmental changes.
-        long delay = depart>tick ? Math.Min(!blockedForShelter && wants ? 1 : 16,depart-tick) : 1;
-        foreach (var g in mind.Goals??[])
-        {
-            var c=g.Rule;
-            if (!c.Active) continue;
-            long window=Window(c,tick);
-            if (tick<window) delay=Math.Min(delay,window-tick);
-            else if (tick<window+(c.End-c.Start) && g.Fulfilled!=window) delay=1;
-            else if (c.Period>0) delay=Math.Min(delay,window+c.Period-tick);
-        }
-        if (!wants)
-            foreach (var l in actor.Levels)
-            {
-                var rule = needs[l.NeedId];
-                if (rule.Decay == 0) continue;
-                int threshold = (rule.Capacity * mind.Profile.Threshold + 99) / 100;
-                if (watch!=null && watch.NeedId==l.NeedId)
-                    threshold=Math.Max(threshold,watch.Below);
-                delay = Math.Min(delay, (Level(l, tick) - threshold) / rule.Decay + 1);
-            }
-        if (carrying.TryGetValue(id,out var heldOrderId) && batches.TryGetValue(heldOrderId,out var heldBatch) &&
-            heldBatch.ShortageTicketId!=null && heldBatch.Order.Deadline>tick)
-            delay=Math.Min(delay,heldBatch.Order.Deadline-tick);
-        if (hazardActive && EarliestActiveHazardUntil() is long nextHazardUntil && nextHazardUntil > tick)
-            delay = Math.Min(delay, nextHazardUntil - tick);
+        long delay = ComputeSleepDelay(mind, actor, watch, wants, blockedForShelter, depart);
         return mind with { Due = tick + delay, Priority = Urgency(mind.Profile, tick + delay) };
     }
 }

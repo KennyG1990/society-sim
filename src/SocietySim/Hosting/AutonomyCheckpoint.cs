@@ -45,7 +45,7 @@ internal sealed partial class Behavior
         if (foldedMap is { } priorFold)
         {
             foreach (var s in priorFold.Sites)
-                sSites.Add(s.SiteId, s with { Neighbors = [.. s.Neighbors], Targets = [.. s.Targets] });
+                sSites.Add(s.SiteId, s with { Neighbors = [.. s.Neighbors], Targets = [.. s.Targets], Tags = s.Tags?.ToArray() });
             foreach (var r in priorFold.RetiredSites) sRetired.Add(r);
             foreach (var d in priorFold.Disconnected) sDisconnected.Add((d.From, d.To));
             foreach (var tc in priorFold.TravelCosts) sTravel[(tc.From, tc.To)] = tc.Ticks;
@@ -58,7 +58,8 @@ internal sealed partial class Behavior
             foreach (var s in habitat.Sites)
                 sSites.Add(s.SiteId, new(s.SiteId, [.. s.Neighbors.Order(StringComparer.Ordinal)], [.. s.Targets.Order(StringComparer.Ordinal)])
                 {
-                    Sheltered = s.Sheltered == true ? true : null
+                    Sheltered = s.Sheltered == true ? true : null,
+                    Tags = s.Tags?.ToArray()
                 });
         }
 
@@ -141,10 +142,12 @@ internal sealed partial class Behavior
                 Require(tSet.Add(tid) && placedTargets.Add(tid) && (targets.ContainsKey(tid) || setupTargets.Contains(tid)),
                     "Invalid or missing folded target.");
             }
+            var foldedTags = NormalizeSiteTags(raw.Tags, restoring: true);
             sites.Add(raw.SiteId, new(raw.SiteId, raw.Neighbors.Order(StringComparer.Ordinal).ToArray(),
                 raw.Targets.Order(StringComparer.Ordinal).ToArray())
             {
-                Sheltered = raw.Sheltered == true ? true : null
+                Sheltered = raw.Sheltered == true ? true : null,
+                Tags = foldedTags
             });
             foldedSets.Add(raw.SiteId, (nSet, tSet));
         }
@@ -215,16 +218,21 @@ internal sealed partial class Behavior
                 "Invalid saved passage.");
         }
         int reservations = 0;
+        var knownMindIds = new HashSet<string>(image.Minds.Length, StringComparer.Ordinal);
+        foreach (var item in image.Minds)
+            if (item?.Profile?.ActorId is string aid) knownMindIds.Add(aid);
         foreach (var mind in image.Minds)
         {
             ArgumentNullException.ThrowIfNull(mind);
             Validate(mind.Profile);
+            NormalizeEnrollment(mind.Profile, restoring: true);
             Require(mind.RetiredAt!=null || !retiredSites.Contains(mind.Place),"Occupant of a retired site.");
             ValidateGoals(mind);
             ValidateDirections(mind);
             ValidateProgress(mind);
             ValidateOwner(mind, image.LastRequest?.Batch ?? 0);
             ValidateShelter(mind);
+            ValidateDiscretionary(mind, knownMindIds);
             RestoreTerminal(mind);
             string id = mind.Profile.ActorId;
             Require(!minds.ContainsKey(id) && sites.ContainsKey(mind.Place) && mind.Turns >= 0 &&
@@ -244,9 +252,14 @@ internal sealed partial class Behavior
                     mind.Turns > 0, "Invalid saved step.");
                 if (step.Work!=null) Require(step.ActionId==null && HostExecutes(mind),"Invalid work owner.");
                 else if (step.ActionId == null)
-                    Require(step.Purpose is "seek" or "return" or "explore" or "shelter" &&
+                {
+                    Require(step.Purpose is "seek" or "return" or "explore" or "shelter" or "discretionary" &&
                         sites[mind.Place].Neighbors.Contains(step.Destination) && TripToken(mind, step) == step.Token,
                         "Invalid saved trip.");
+                    if (step.Purpose == "discretionary")
+                        Require(mind.Discretionary?.Active != null && mind.Discretionary.Active.DwellUntil == null,
+                            "Orphan discretionary trip.");
+                }
                 else
                 {
                     Require(action?.State == "pending" && action.Intent is { } intent &&
@@ -262,7 +275,11 @@ internal sealed partial class Behavior
             if (mind.LastReceipt is { } r)
                 ValidateReceipt(mind, r, action);
             if (mind.RetiredAt!=null) minds.Add(id,mind);
-            else Schedule(mind);
+            else
+            {
+                TrackDiscretionaryActor(mind);
+                Schedule(mind);
+            }
         }
         LoadRoutes(image.Journeys);
         RestoreStops(image.Stops);
@@ -332,6 +349,7 @@ internal sealed partial class Behavior
         {
             ArgumentNullException.ThrowIfNull(sight);
             Require(sight.Sheltered != false, "Invalid saved sighting shelter flag.");
+            NormalizeSiteTags(sight.Tags, restoring: true);
             var site = sites[sight.SiteId];
             var exits=sight.Exits.Concat(sight.Closed??[]).Concat(sight.Removed??[]).ToArray();
             Require(exits.All(site.Neighbors.Contains) && exits.Distinct().Count()==exits.Length &&

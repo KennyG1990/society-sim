@@ -69,7 +69,7 @@ internal sealed partial class Behavior
         }
         string id=c.SiteId;
         ModuleCatalog.CheckId(id,"site");
-        bool needsOther=c.Kind is "connect" or "disconnect" or "attach" or "detach";
+        bool needsOther=c.Kind is "connect" or "disconnect" or "attach" or "detach" or "tag" or "untag";
         if (needsOther) ModuleCatalog.CheckId(c.Other,"other");
         string b=c.Other??"";
         Require(changes.Count < MaxHabitatChanges && CurrentMapRevision < int.MaxValue &&
@@ -165,6 +165,22 @@ internal sealed partial class Behavior
                 Require(sitesMap[id].Sheltered == true, "Site is not sheltered.");
                 sitesMap[id] = sitesMap[id] with { Sheltered = null };
                 break;
+            case "tag":
+            {
+                var cur = sitesMap[id].Tags ?? [];
+                Require(!cur.Contains(b, StringComparer.Ordinal) && cur.Length < MaxSiteTags,
+                    "Duplicate or excess site tag.");
+                sitesMap[id] = sitesMap[id] with { Tags = [.. cur.Append(b).Order(StringComparer.Ordinal)] };
+                break;
+            }
+            case "untag":
+            {
+                var cur = sitesMap[id].Tags;
+                Require(cur != null && cur.Contains(b, StringComparer.Ordinal), "Missing site tag.");
+                var next = cur!.Where(t => t != b).ToArray();
+                sitesMap[id] = sitesMap[id] with { Tags = next.Length == 0 ? null : next };
+                break;
+            }
             default:
                 throw new ArgumentException("Unknown habitat change.");
         }

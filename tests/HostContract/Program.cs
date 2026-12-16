@@ -144,6 +144,7 @@ try
     NeedDeltasContract.Check(directory.FullName);
     BomShortageDispatchContract.Check(directory.FullName);
     TransientHazardsContract.Check(directory.FullName);
+    DiscretionaryContract.Check(directory.FullName);
 }
 finally
 {

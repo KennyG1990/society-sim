@@ -40,10 +40,12 @@ internal sealed partial class Behavior
                 ModuleCatalog.CheckId(id, "targetId");
                 Require(placed.Add(id), "A target may occupy only one site.");
             }
+            var tags = NormalizeSiteTags(site.Tags, restoring);
             map.Add(new(site.SiteId, site.Neighbors.Order(StringComparer.Ordinal).ToArray(),
                 site.Targets.Order(StringComparer.Ordinal).ToArray())
             {
-                Sheltered = site.Sheltered == true ? true : null
+                Sheltered = site.Sheltered == true ? true : null,
+                Tags = tags
             });
         }
         foreach (var site in map)
@@ -100,6 +102,7 @@ internal sealed partial class Behavior
     {
         _ = World;
         Validate(profile);
+        profile = NormalizeEnrollment(profile, restoring: false);
         if (minds.TryGetValue(profile.ActorId, out var prior))
         {
             Require(prior.Profile == profile, "Conflicting enrollment.");
@@ -112,9 +115,11 @@ internal sealed partial class Behavior
             "Actor cannot enter autonomous scheduling.");
         var mind = new Mind(profile, profile.Home, tick, 0, Urgency(profile, tick), [], [], [])
         {
-            Owner = World.Execution == "mixed" ? InitialOwner : null
+            Owner = World.Execution == "mixed" ? InitialOwner : null,
+            Discretionary = profile.Discretionary == null ? null : new DiscretionaryState(0, profile.Discretionary)
         };
         minds.Add(profile.ActorId, mind);
+        TrackDiscretionaryActor(mind);
         PlaceContact(mind, true);
         queue.Add(Key(mind));
         return true;
@@ -148,11 +153,13 @@ internal sealed partial class Behavior
             actor == null ? null : actor with
             {
                 Sightings = actor.Sightings.Select(s => s with { Exits = [.. s.Exits], Targets = [.. s.Targets],
-                    Costs=s.Costs?.ToArray(),Closed=s.Closed?.ToArray(),Removed=s.Removed?.ToArray() }).ToArray(),
+                    Costs=s.Costs?.ToArray(),Closed=s.Closed?.ToArray(),Removed=s.Removed?.ToArray(),
+                    Tags=s.Tags?.ToArray() }).ToArray(),
                 Techniques = [.. actor.Techniques], Experience = [.. actor.Experience],
                 Goals=actor.Goals?.ToArray(), Directions=actor.Directions?.ToArray(),
                 Help=actor.Help is {} h ? h with { Policy=CopyHelp(h.Policy) } : null,
-                Shelter=actor.Shelter is {} sh ? sh with { CheckedSites=sh.CheckedSites?.ToArray() } : null
+                Shelter=actor.Shelter is {} sh ? sh with { CheckedSites=sh.CheckedSites?.ToArray() } : null,
+                Discretionary=actor.Discretionary is {} disc ? CopyDiscretionaryState(disc) : null
             });
     }
 
@@ -195,6 +202,7 @@ internal sealed partial class Behavior
             "Invalid autonomy time or budget.");
         if (request.ContextId != null) ModuleCatalog.CheckId(request.ContextId, "contextId");
         if (hazards.Count > 0) RefreshHazards();
+        if (discretionaryActors.Count > 0) RefreshDiscretionaryPreemptions(directory);
         if (shortages.Count > 0) RefreshShortagePool(directory);
         var events = new List<LifeEvent>();
         bool awaiting = false;
@@ -202,26 +210,30 @@ internal sealed partial class Behavior
         while (events.Count < request.Budget)
         {
             long nextHazard = hazards.Count > 0 ? NextHazardEventTick(request.Until) : long.MaxValue;
+            long nextPreempt = discretionaryActors.Count > 0 ? NextDiscretionaryPreemptTick(request.Until, directory) : long.MaxValue;
+            long nextEvent = Math.Min(nextHazard, nextPreempt);
             long nextQueue = queue.Count > 0 ? queue.Min.Due : long.MaxValue;
-            if (!awaiting && nextHazard <= request.Until && nextHazard < nextQueue)
+            if (!awaiting && nextEvent <= request.Until && nextEvent < nextQueue)
             {
-                tick = nextHazard;
+                tick = nextEvent;
                 bool refreshed = RefreshHazards();
-                if (shortages.Count > 0 && nextHazard == request.Until && !refreshedAtUntil)
+                if (discretionaryActors.Count > 0) refreshed |= RefreshDiscretionaryPreemptions(directory);
+                if (shortages.Count > 0 && nextEvent == request.Until && !refreshedAtUntil)
                 {
                     refreshedAtUntil = true;
                     refreshed |= RefreshShortagePool(directory);
                 }
                 if (queue.Count > 0 && queue.Min.Due <= request.Until) continue;
-                if (nextHazard == request.Until || !refreshed) break;
+                if (nextEvent == request.Until || !refreshed) break;
                 continue;
             }
             if (queue.Count == 0 || queue.Min.Due > request.Until)
             {
-                if (awaiting || (shortages.Count == 0 && hazards.Count == 0) || refreshedAtUntil) break;
+                if (awaiting || (shortages.Count == 0 && hazards.Count == 0 && discretionaryActors.Count == 0) || refreshedAtUntil) break;
                 tick = request.Until;
                 refreshedAtUntil = true;
                 bool anyWake = hazards.Count > 0 && RefreshHazards();
+                if (discretionaryActors.Count > 0) anyWake |= RefreshDiscretionaryPreemptions(directory);
                 if (shortages.Count > 0) anyWake |= RefreshShortagePool(directory);
                 if (!anyWake || queue.Count == 0 || queue.Min.Due > request.Until) break;
                 continue;
@@ -233,6 +245,7 @@ internal sealed partial class Behavior
             queue.Remove(key);
             tick = key.Due;
             if (hazards.Count > 0) RefreshHazards();
+            if (discretionaryActors.Count > 0) RefreshDiscretionaryPreemptions(directory);
             if (shortages.Count > 0) RefreshShortagePool(directory);
             var mind = minds[key.Actor];
             if (mind.Step == null)
@@ -240,7 +253,9 @@ internal sealed partial class Behavior
                 var next = Think(mind, request.ContextId, directory, memory);
                 if (next.Help!=null && next.Turns>mind.Turns) next=ConsiderHelp(next);
                 Schedule(next);
-                string kind = next.Step?.Purpose ?? (Coordinator?.ReceivedAid(key.Actor,tick)==true ? "shared" : "idle");
+                string kind = next.Step?.Purpose ??
+                    (Coordinator?.ReceivedAid(key.Actor,tick)==true ? "shared" :
+                     next.Choice?.Reason == "discretionary" && next.Discretionary?.Active != null ? "discretionary" : "idle");
                 events.Add(new(key.Actor, tick, kind, mind.Place, next.Step));
             }
             else if (HostExecutes(mind))
@@ -252,16 +267,19 @@ internal sealed partial class Behavior
             else events.Add(Finish(mind, true, directory, memory, null));
         }
         bool earlierHazard = hazards.Count > 0 && NextHazardEventTick(request.Until) < request.Until;
-        bool caught = (!awaiting || tick == request.Until) && (queue.Count == 0 || queue.Min.Due > request.Until) && !earlierHazard;
+        bool earlierPreempt = discretionaryActors.Count > 0 && NextDiscretionaryPreemptTick(request.Until, directory) < request.Until;
+        bool caught = (!awaiting || tick == request.Until) && (queue.Count == 0 || queue.Min.Due > request.Until) && !earlierHazard && !earlierPreempt;
         if (caught)
         {
             tick = request.Until;
-            if ((shortages.Count > 0 || hazards.Count > 0) && !refreshedAtUntil)
+            if ((shortages.Count > 0 || hazards.Count > 0 || discretionaryActors.Count > 0) && !refreshedAtUntil)
             {
                 if (hazards.Count > 0) RefreshHazards();
+                if (discretionaryActors.Count > 0) RefreshDiscretionaryPreemptions(directory);
                 if (shortages.Count > 0) RefreshShortagePool(directory);
                 caught = (!awaiting || tick == request.Until) && (queue.Count == 0 || queue.Min.Due > request.Until) &&
-                    (hazards.Count == 0 || NextHazardEventTick(request.Until) > request.Until);
+                    (hazards.Count == 0 || NextHazardEventTick(request.Until) > request.Until) &&
+                    (discretionaryActors.Count == 0 || NextDiscretionaryPreemptTick(request.Until, directory) > request.Until);
             }
         }
         lastRequest = request;

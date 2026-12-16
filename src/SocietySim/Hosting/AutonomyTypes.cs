@@ -4,10 +4,14 @@ namespace SocietySim.Hosting;
 public sealed record Site(string SiteId, string[] Neighbors, string[] Targets)
 {
     public bool? Sheltered { get; init; }
+    public string[]? Tags { get; init; }
 }
 public sealed record TrialLaw(string ResourceId, int Resistance, int Leverage);
 public sealed record Habitat(Site[] Sites, TrialLaw[]? Trials = null, string Execution = "sim", int Retention = 100);
-public sealed record Enrollment(string ActorId, string Home, int Threshold = 75, int Importance = 0, bool Share = true);
+public sealed record Enrollment(string ActorId, string Home, int Threshold = 75, int Importance = 0, bool Share = true)
+{
+    public DiscretionaryPolicy? Discretionary { get; init; }
+}
 public sealed record Passage(string From, string To, bool Open, long Revision);
 public sealed record AdvanceRequest(long Until, int Budget, long Batch, string? ContextId = null)
 {
@@ -25,6 +29,7 @@ public sealed record Sighting(string SiteId, long Tick, string[] Exits, SeenTarg
     public string[]? Closed { get; init; }
     public string[]? Removed { get; init; }
     public bool? Sheltered { get; init; }
+    public string[]? Tags { get; init; }
 }
 public sealed record SeenTarget(string TargetId, string ResourceId, int Available);
 public sealed record Experience(string ActionId, int Version, string TargetId, int Wins, int Losses);
@@ -58,6 +63,7 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
     public JourneyStop? LastStop { get; init; }
     public TerminalRecord? Terminal { get; init; }
     public ShelterState? Shelter { get; init; }
+    public DiscretionaryState? Discretionary { get; init; }
 }
 public sealed record AutonomyView(long Tick, long Batch, int Population, int Waiting, long? NextTick, Mind? Actor = null);
 

@@ -183,9 +183,15 @@ internal sealed partial class Behavior(string world)
                 }
                 minds[input.ActorId] = nextMind;
             }
-            else if (!ReferenceEquals(nextMind, m))
+            else
             {
-                minds[input.ActorId] = nextMind;
+                if (!ReferenceEquals(nextMind, m))
+                {
+                    minds[input.ActorId] = nextMind;
+                    m = nextMind;
+                }
+                if (shouldWake && discretionaryActors.Count > 0 && IsRunningDiscretionaryAction(m))
+                    TryPreemptDiscretionaryStep(m, "need");
             }
         }
         return true;
@@ -271,7 +277,7 @@ internal sealed partial class Behavior(string world)
             if (!byResource.TryGetValue(target.Last.ResourceId, out var choices)) continue;
             foreach (var rule in choices)
             {
-                if (rule.AgreementOnly==true) continue;
+                if (rule.AgreementOnly==true || rule.Discretionary==true) continue;
                 if (request.Tick > MaxTick - rule.Duration || target.Units - target.Reserved < rule.Units ||
                     (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag))) continue;
                 if (actor.Avoid is { } avoid && request.Tick < avoid.Until && avoid.TargetId == offer.TargetId &&

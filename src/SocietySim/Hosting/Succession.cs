@@ -132,9 +132,10 @@ internal sealed partial class Behavior
         queue.Remove(Key(m));
         IndexTeacher(m,false);
         PlaceContact(m,false);
+        UntrackDiscretionaryActor(actor);
         // Keep past teaching and action receipts addressable without scheduling the predecessor.
         long retiredAt = atTick ?? tick;
-        minds[actor]=m with { RetiredAt=retiredAt,Due=retiredAt,Shelter=null };
+        minds[actor]=m with { RetiredAt=retiredAt,Due=retiredAt,Shelter=null,Discretionary=null };
     }
 }
 

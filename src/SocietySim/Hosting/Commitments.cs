@@ -59,6 +59,7 @@ internal sealed partial class Behavior
         ModuleCatalog.CheckId(c.Authority,"authority");
         if (c.TargetId!=null) ModuleCatalog.CheckId(c.TargetId,"target");
         Require(c.ActorId==actor && c.Revision>0 && actions.ContainsKey(c.ActionId) &&
+            actions[c.ActionId].Discretionary != true &&
             c.Start>=0 && c.End>c.Start && c.End<=MaxTick &&
             c.Period is >=0 and <=MaxCost && (c.Period==0 || c.End-c.Start<=c.Period) &&
             c.Importance is >=1 and <=100 && c.Urgency is >=0 and <=100 &&
@@ -96,6 +97,8 @@ internal sealed partial class Behavior
             queue.Add(Key(updated));
         }
         minds[c.ActorId]=updated;
+        if (discretionaryActors.Count > 0 && IsRunningDiscretionaryAction(updated) && HasActiveCommitment(updated, tick))
+            TryPreemptDiscretionaryStep(updated, "commitment");
         return true;
     }
 

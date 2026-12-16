@@ -39,6 +39,7 @@
     "py:check_dense_history",
     "py:check_directions",
     "py:check_discovery",
+    "py:check_discretionary",
     "py:check_district_handover",
     "py:check_enterprise",
     "py:check_epoch_compaction",

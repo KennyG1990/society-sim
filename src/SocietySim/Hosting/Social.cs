@@ -353,6 +353,24 @@ internal sealed partial class Social
     public bool Avoid(string who, string site, long at) => inbox.ContainsKey(who) &&
         Beliefs(who, at).Any(b => b.Subject == site && b.Predicate == "availability" && b.Value == "empty" && b.Confidence >= 30);
 
+    internal (int Trust, int Affinity, bool Rivalry, bool Ostracized, int CaughtLies) RelationshipSignals(string who, string other)
+    {
+        var rel = EffectiveEdge(who, other);
+        bool ostracized = NormImpact?.Invoke(who, other).Ostracized == true;
+        return (rel.Trust, rel.Affinity, rel.Rivalry != null, ostracized, rel.CaughtLies ?? 0);
+    }
+
+    internal IEnumerable<string> KnownPeers(string who)
+    {
+        IEnumerable<string> peers = edges.TryGetValue(who, out var map) ? map.Keys : [];
+        if (NormTargets != null) peers = peers.Concat(NormTargets(who));
+        return peers.Distinct(StringComparer.Ordinal);
+    }
+
+    internal bool HasEmbargoBelief(string who, string site, long at) => inbox.ContainsKey(who) &&
+        Beliefs(who, at).Any(b => b.Subject == site && b.Predicate == "access" &&
+            b.Value is "embargo" or "closed" or "avoid" && b.Confidence >= 30);
+
     private void Receive(string who, SocialReport row)
     {
         (inbox.TryGetValue(who, out var store) ? store : inbox[who] = new(StringComparer.Ordinal)).Add(row.Origin, row);

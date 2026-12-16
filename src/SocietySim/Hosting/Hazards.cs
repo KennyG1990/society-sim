@@ -460,8 +460,9 @@ internal sealed partial class Behavior
             if (CanAutoPreemptSimStep(m, sev, out var actor, out var last, out var intent, out var rule,
                 out int completed, out int delta, out var levels))
             {
+                string nextProgressState = rule.Discretionary == true ? "abandoned" : "ready";
                 CommitInterruption(m, actor, last, intent, rule, levels, m.Step!.Token, completed, delta,
-                    "hazard", "sim", m.Owner?.Revision ?? 0, "ready");
+                    "hazard", "sim", m.Owner?.Revision ?? 0, nextProgressState);
                 HazardDelta?.Invoke(tick, "hazardInterrupted", id, m.Place, dom!.Kind, dom.ConditionId, sev);
                 changed = true;
             }

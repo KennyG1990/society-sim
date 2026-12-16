@@ -217,6 +217,8 @@ internal static class ModuleCommands
                 "continueActivity" => new { applied = session.ContinueActivity(Data<Continuation>(value)) },
                 "reportHazard" => new { applied = session.ReportHazard(Data<HazardReport>(value)) },
                 "hazardStatus" => session.HazardStatus(OptData<HazardQuery>(value)),
+                "setDiscretionaryPolicy" => new { applied = session.SetDiscretionaryPolicy(Data<DiscretionaryPolicyUpdate>(value)) },
+                "discretionaryStatus" => session.DiscretionaryStatus(OptData<DiscretionaryQuery>(value)),
                 "setPassage" => new { applied = session.SetPassage(Data<Passage>(value)) },
                 "reviseHabitat" => new { applied = session.ReviseHabitat(Data<HabitatChange>(value)) },
                 "knownSite" => session.KnownSite(Data<SiteQuery>(value)),

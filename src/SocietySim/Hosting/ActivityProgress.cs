@@ -105,7 +105,11 @@ internal sealed partial class Behavior
         actors[m.Profile.ActorId]=actor with { Levels=levels,Last=last with { State="interrupted" } };
         activeRules[rule.ActionId]--;
         pending--;
+        var nextDisc = m.Discretionary?.Active != null
+            ? m.Discretionary with { Active = null, LastDiscretionaryTick = tick, LastPreemptReason = reason }
+            : m.Discretionary;
         Schedule(m with { Step=null,Due=tick,Priority=Urgency(m.Profile,tick),Progress=p,LastReceipt=null,
+            Discretionary=nextDisc,
             LastResult=new(m.Profile.ActorId,tick,"interrupted",m.Place,m.Step) });
     }
 

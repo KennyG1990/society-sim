@@ -428,6 +428,14 @@ public sealed partial class EngineSession : IDisposable
                 EmitDelta(atTick,"behavior",kind,actorId:actorId,siteId:siteId,referenceId:ticketId);
             behavior.HazardDelta=(atTick,kind,actorId,siteId,subjectId,conditionId,severity)=>
                 EmitDelta(atTick,"behavior",kind,actorId:actorId,siteId:siteId,subjectId:subjectId,referenceId:conditionId,amount:severity);
+            behavior.DiscretionaryDelta=(atTick,kind,actorId,siteId,subjectId,refId,score)=>
+                EmitDelta(atTick,"behavior",kind,actorId:actorId,siteId:siteId,subjectId:subjectId,referenceId:refId,amount:score);
+            behavior.SocialBlocked=coalitions==null ? null : (actorId,otherId,siteId,atTick)=>
+                coalitions.BlocksUnrestricted(actorId,otherId,siteId,atTick,ActiveDepSeq);
+            behavior.SiteBlocked=coalitions==null ? null : (actorId,siteId,atTick)=>
+                coalitions.BlocksSite(actorId,siteId,atTick,ActiveDepSeq);
+            behavior.AffectState=affect==null ? null : affect.QuickState;
+            behavior.AffectPeerResentment=affect==null ? null : affect.PeerResentment;
         }
         if (behavior!=null) behavior.ParkedRelationships=social==null && image.Social?.Events.Length>0;
         if (behavior != null) behavior.Planner = deliberation;

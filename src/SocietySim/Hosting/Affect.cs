@@ -360,6 +360,37 @@ internal sealed class AffectBook
         return Math.Clamp(bps, 7_000, 12_000);
     }
 
+    internal (int Stress, int Grief, int Resentment, int Morale, string Mood) QuickState(string actorId, long atTick)
+    {
+        if (!states.TryGetValue(actorId, out var st)) return (0, 0, 0, 50, "steady");
+        var (s, g, r, m, _) = EvaluateAt(st, atTick);
+        return (s, g, r, m, MoodLabel(s, g, r, m));
+    }
+
+    internal int PeerResentment(string actorId, string otherActorId, long atTick)
+    {
+        if (!states.TryGetValue(actorId, out var st)) return 0;
+        var (_, _, totalR, _, _) = EvaluateAt(st, atTick);
+        if (totalR <= 0) return 0;
+        int cur = 0;
+        long prev = 0;
+        foreach (var h in st.History)
+        {
+            if (h.Tick > atTick) break;
+            if (h.Cause.OtherActorId != otherActorId || h.DResentment == 0) continue;
+            long dt = Math.Min(h.Tick - prev, 1_000L);
+            cur = Math.Clamp((int)(cur - dt), 0, 100);
+            cur = Math.Clamp(cur + h.DResentment, 0, 100);
+            prev = h.Tick;
+        }
+        if (atTick > prev && cur > 0)
+        {
+            long dt = Math.Min(atTick - prev, 1_000L);
+            cur = Math.Clamp((int)(cur - dt), 0, 100);
+        }
+        return Math.Min(cur, totalR);
+    }
+
     public AffectSnapshot SnapshotFor(
         string actorId,
         long asOfTick,

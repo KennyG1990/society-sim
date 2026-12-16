@@ -573,13 +573,14 @@ internal sealed partial class Behavior
         foreach (var actorId in minds.Keys.Order(StringComparer.Ordinal).ToArray())
         {
             var m = minds[actorId];
-            if (m.RetiredAt != null || m.Step != null || m.Waiting || m.Due <= tick) continue;
-            if (custodySite != null && m.Place != custodySite) continue;
+            if (m.RetiredAt != null || m.Waiting) continue;
             if (!HostExecutes(m) || carrying.ContainsKey(actorId) ||
                 WorkdayOwned?.Invoke(actorId) == true || ActorDeparted?.Invoke(actorId) == true ||
                 ActorCanWork?.Invoke(actorId) == false || NetworkTransit?.Invoke(actorId) == true)
                 continue;
-            if (!queue.Contains(Key(m))) continue;
+            if (custodySite != null && m.Place != custodySite) continue;
+            if (m.Step != null) continue;
+            if (m.Due <= tick || !queue.Contains(Key(m))) continue;
             queue.Remove(Key(m));
             var updated = m with { Due = tick, Priority = Urgency(m.Profile, tick) };
             minds[actorId] = updated;

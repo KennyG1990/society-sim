@@ -654,6 +654,23 @@ internal sealed class CoalitionsBook
         return false;
     }
 
+    internal bool BlocksSite(
+        string actor,
+        string site,
+        long tick,
+        Func<string, int?> activeDepSeq)
+    {
+        if (activeDepSeq(actor) == null) return false;
+        foreach (var act in actionOrder)
+        {
+            if (act.Kind != "boycott" || act.Site != site) continue;
+            var col = coalitions[act.CoalitionId];
+            if (!act.IsActive(col, tick) || !col.IsActiveMember(actor, activeDepSeq)) continue;
+            return true;
+        }
+        return false;
+    }
+
     internal bool BlocksLabor(
         string worker,
         string employer,

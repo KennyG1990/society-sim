@@ -48,6 +48,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? MultiInputBomVersion { get; init; }
     public int? ShortageDispatchVersion { get; init; }
     public int? TransientHazardsVersion { get; init; }
+    public int? DiscretionaryIntentsVersion { get; init; }
     public int? IdentityVersion { get; init; }
     public int? SocialVersion { get; init; }
     public int? DeceptionVersion { get; init; }
@@ -128,7 +129,7 @@ public static class ModuleCatalog
              "reportDirection", "setHelpPolicy", "helpIntent", "respondHelp", "reportReach",
              "advanceAutonomy", "respondAutonomy", "autonomyStatus", "executionStatus", "setExecutor", "respondExecution",
              "interruptActivity", "continueActivity", "reviseHabitat", "knownSite", "setRouteLearning", "routeStatus", "stopJourney", "retireActor",
-             "reportHazard", "hazardStatus",
+             "reportHazard", "hazardStatus", "setDiscretionaryPolicy", "discretionaryStatus",
              "defineProcedure", "reportFacility", "openOrder", "transferOrder", "orderStatus", "orderFact", "returnOrder",
              "postShortageOrder", "claimShortageOrder", "releaseShortageOrder", "cancelShortageOrder", "shortageStatus",
              "depositOrder", "reportPickup", "cancelOperation", "permitOffer", "submitOffer", "considerOffer", "withdrawOffer", "authorizeOffer", "offerStatus"],
@@ -137,7 +138,7 @@ public static class ModuleCatalog
                 RouteLearningVersion = 1, ProcedureVersion = 1, ExternalOfferVersion = 1,
                 OperationEffectsVersion = 1, OperationCancellationVersion = 1, StationaryCustodyVersion = 1, AgreementVersion = 1,
                 TargetReconciliationVersion = 1, HabitatCompactionVersion = 1, NeedDeltaVersion = 1,
-                MultiInputBomVersion = 1, ShortageDispatchVersion = 1, TransientHazardsVersion = 1 },
+                MultiInputBomVersion = 1, ShortageDispatchVersion = 1, TransientHazardsVersion = 1, DiscretionaryIntentsVersion = 1 },
         new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "recall"]),
         new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply", "turnContextStatus", "replaceTurnContext"], ["memory"])
         {
