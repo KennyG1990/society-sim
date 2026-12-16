@@ -2,6 +2,12 @@
 
 **Contract v1 · 2 December 2026.** Society Sim maintains one retrieval service over a game's saved knowledge. Each game selects the domains it uses. A retrieved statement describes what a particular speaker may know or disclose at a particular time. The host owns perception, live inventory, physical actions and their outcomes. The LLM can express a recorded reason. It cannot create that reason. [Research taxonomy](https://github.com/KennyG1990/society-sim/blob/main/docs/research/retrieval/rag-types-for-games.md#2-rp-specific-rag-logics-definitions-and-comparisons) · [Owning issue](https://github.com/KennyG1990/society-sim/issues/3)
 
+## Recall an exact episode
+
+For enabled memory, retrieval and chronicle, pass `episodeId` to `compileContext`, `prepareReply.query` or `prepareDecision`. Use `listenerId` equal to the speaker for private recollection. An unspecified listener permits only public entries. Otherwise every participant must have witnessed a nonpublic entry. Private inspector reports never authorize disclosure.
+
+The event domain returns the named entry and its recorded causes, never later effects. Each record has a `chronicleId` and each retained ancestor gives the immediate `causeOf`. This is a bounded path sample (eight hops, 128 inspected links, 32 entries before request limits). Hidden or missing roots return nothing. No lexical fallback or external embedding. To ask about delivery, supply the actual delivery entry. An acceptance alone cannot establish it.
+
 ## Domain sheet
 
 | Research domain | API name | What the host supplies |

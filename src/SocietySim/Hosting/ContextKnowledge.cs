@@ -12,6 +12,8 @@ public sealed record Teaching(string LessonId, string TeacherId, string LearnerI
 public sealed record Evidence(string Id, string Domain, string Basis, string Source, long Tick, string Text,
     string? Site = null, string? Kind = null, string? Subject = null, string? OriginId = null)
 {
+    public string? ChronicleId { get; init; }
+    public string? CauseOf { get; init; }
     public long? SnapshotRevision { get; init; }
 }
 

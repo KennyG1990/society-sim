@@ -5,6 +5,7 @@ import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 from check_social import denied
+from check_gossip_contests_packets import _save
 
 
 def world(root, label, *, encoding=None, modules=None):
@@ -90,6 +91,49 @@ def unified(root, client):
     print("PASS unified focus, opt-out, bounded audience and stale menu")
 
 
+def episode(root, client):
+    cfg, slot = world(root, "episode", encoding="br2")
+    audience = dict(listenerId="writer", episodeId="accepted")
+    with client(cfg, slot) as g:
+        setup(g)
+        learn(g, "accepted", "unrelated host card", domain="event")
+        def event(key, *parents, witnesses=("writer",)):
+            g.call("recordChronicle", entryId=key, kind=key, tick=0, salience=50,
+                   summary="material " + key, witnesses=list(witnesses), causeIds=list(parents))
+        event("shortage", witnesses=["writer", "peer"])
+        event("requested", "shortage")
+        event("accepted", "requested", witnesses=["writer", "peer"])
+        event("unrelated")
+        assert ids(decision(g, **audience)) == ["accepted", "requested", "shortage"]
+        assert not ids(dialogue(g, "material", episodeId="missing"))
+        assert not ids(dialogue(g, "material", episodeId="accepted", listenerId="guest"))
+        assert ids(dialogue(g, "material", episodeId="accepted", listenerId="peer")) == ["accepted"]
+        assert not ids(dialogue(g, "material", episodeId="accepted", listenerId="peer",
+                                additionalListeners=["guest"]))
+        assert not ids(decision(g, **audience, domains=["quest"]))
+        assert not ids(decision(g, listenerId="writer", episodeId="delivered"))
+        before = _save(g)
+    rewind = root / "before.sim"
+    rewind.write_bytes(slot.read_bytes())
+    with client(cfg, slot, expected_sha256=before) as g:
+        assert ids(decision(g, **audience)) == ["accepted", "requested", "shortage"]
+        event("delivered", "accepted")
+        packet = dialogue(g, "material", episodeId="delivered", listenerId="writer")
+        assert ids(packet) == ["delivered", "accepted", "requested", "shortage"]
+        assert [e.get("causeOf") for e in packet["evidence"]] == [None, "delivered", "accepted", "requested"]
+        assert all(e["chronicleId"] == e["id"] for e in packet["evidence"])
+        assert ids(decision(g, **audience)) == ["accepted", "requested", "shortage"]
+        assert not ids(decision(g, actorId="peer", listenerId="peer", episodeId="delivered"))
+    with client(cfg, rewind, expected_sha256=before) as g:
+        assert not ids(decision(g, listenerId="writer", episodeId="delivered"))
+        assert ids(decision(g, **audience)) == ["accepted", "requested", "shortage"]
+    cfg, slot = world(root, "noepisode", modules=["identity", "memory", "retrieval"])
+    with client(cfg, slot) as g:
+        g.call("bindActor", actorId="writer", hostKey="writer", kind="agent", capabilities=["witness"])
+        denied(g, "compileContext", actorId="writer", asOfTick=0, question="material", episodeId="missing")
+    print("PASS exact episode, missing cause, hidden path, actual outcome, separate process and rewind")
+
+
 def main():
     if not __debug__:
         raise RuntimeError("Enable assertions")
@@ -100,6 +144,7 @@ def main():
         sys.path.insert(0, str(root))
         from client import GameConnection
         unified(root, GameConnection)
+        episode(root, GameConnection)
 
 
 if __name__ == "__main__":

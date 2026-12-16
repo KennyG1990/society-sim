@@ -9,6 +9,8 @@ public sealed record ContextQuery(string ActorId, string Question, long AsOfTick
     string? Domain = null, string? RecordId = null, int Limit = 5, int MaxBytes = 4096, ContextRef[]? Anchors = null,
     string? Kind = null, string? Subject = null, string? Site = null, string? Basis = null, bool MatchFields = false)
 {
+    public string? EpisodeId { get; init; }
+    internal Retrieved[]? Episode { get; init; }
     public string[]? AdditionalListeners { get; init; }
     internal bool Automatic { get; init; }
     public string? FollowUpTo { get; init; }
@@ -91,6 +93,19 @@ internal sealed class ContextRetrieval
         var requested = query.Anchors ?? [];
         if (requested.Length > 4 || requested.Any(r => r == null || !ModuleCatalog.ValidId(r.Domain) || !ModuleCatalog.ValidId(r.Id)))
             throw new ArgumentException("Supply up to four valid context anchors.");
+        if (query.EpisodeId != null)
+        {
+            if (requested.Length != 0 || query.FollowUpTo != null || query.RecordId != null || query.Kind != null ||
+                query.Subject != null || query.Site != null || query.Basis != null || query.LinkDepth != 0 ||
+                query.Domain is not (null or "event"))
+                throw new ArgumentException("Episode recall uses a single event root without other filters.");
+            identifiers = [];
+            anchors = [];
+            candidates = new(() => []);
+            if (enabledDomains?.Contains("event") == false || selectedDomains?.Contains("event") == false)
+                Query = Query with { Episode = [] };
+            return;
+        }
         IEnumerable<Evidence> Read(ContextQuery q) => memory?.Visible(q) ?? social?.Visible(q) ?? [];
         var durable = Read(query);
         if (query.AdditionalListeners != null)
@@ -166,6 +181,11 @@ internal sealed class ContextRetrieval
 
     public SearchResult Search(string method = "lexical", IReadOnlyDictionary<string, float[]>? vectors = null)
     {
+        if (Query.EpisodeId != null)
+        {
+            var episode = Query.Episode ?? [];
+            return new("episode", episode.Length, 0, episode.Take(Query.Limit).ToArray());
+        }
         float[]? q = null;
         vectors?.TryGetValue(Query.SearchText, out q);
         var hits = new List<Retrieved>();
