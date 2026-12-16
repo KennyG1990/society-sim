@@ -82,6 +82,7 @@ internal static class ContextValidation
         Environment.SetEnvironmentVariable("OPENROUTER_API_KEY", "fixture");
         Environment.SetEnvironmentVariable("SOCIETYSIM_OPENROUTER_EMBED_MODEL", "fixture:free");
         SnapshotChecks();
+        RankingChecks.Run();
         Environment.SetEnvironmentVariable("PLAYER2_API_KEY", "fixture");
         var memory = new PersonalMemory();
         foreach (var person in new[] { "sender", "listener", "elsewhere" }) memory.Register(person);

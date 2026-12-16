@@ -9,6 +9,7 @@ public sealed record ContextQuery(string ActorId, string Question, long AsOfTick
     string? Domain = null, string? RecordId = null, int Limit = 5, int MaxBytes = 4096, ContextRef[]? Anchors = null,
     string? Kind = null, string? Subject = null, string? Site = null, string? Basis = null, bool MatchFields = false)
 {
+    public string? Ranking { get; init; }
     public PracticeScope? Practice { get; init; }
     public string? EpisodeId { get; init; }
     internal Retrieved[]? Episode { get; init; }
@@ -94,6 +95,8 @@ internal sealed class ContextRetrieval
         var requested = query.Anchors ?? [];
         if (requested.Length > 4 || requested.Any(r => r == null || !ModuleCatalog.ValidId(r.Domain) || !ModuleCatalog.ValidId(r.Id)))
             throw new ArgumentException("Supply up to four valid context anchors.");
+        if (query.Ranking is not (null or "hybrid" or "rrf"))
+            throw new ArgumentException("Choose hybrid or rrf ranking.");
         query.Practice?.Check();
         if (query.EpisodeId != null)
         {
@@ -204,7 +207,31 @@ internal sealed class ContextRetrieval
         }
         var dense = Distribution(hits.Where(h => h.Cosine.HasValue).Select(h => h.Cosine!.Value));
         var lexical = Distribution(hits.Select(h => h.Lexical));
-        double Rank(Retrieved h)
+        bool DenseMatch(Retrieved h) => h.Cosine >= .40 ||
+            (coverage >= 8 && h.Cosine >= .22 && (h.Cosine - dense.Mean) / dense.Scale >= 1);
+        // Fuse supported ranks only. An absent vector contributes no vote.
+        Dictionary<Retrieved, double>? scores = null;
+        if (Query.Ranking == "rrf" && !ExactIdentifiers && !Query.MatchFields && Query.RecordId == null &&
+            hits.Any(DenseMatch))
+        {
+            scores = new();
+            void AddRanks(IEnumerable<Retrieved> items, Func<Retrieved, double> key)
+            {
+                int rank = 0, index = 0;
+                double last = double.NaN;
+                foreach (var hit in items.OrderByDescending(key))
+                {
+                    index++;
+                    if (key(hit) != last) rank = index;
+                    last = key(hit);
+                    scores[hit] = scores.GetValueOrDefault(hit) + 1.0 / (60 + rank);
+                }
+            }
+            AddRanks(hits.Where(h => h.Lexical > 0), h => h.Lexical);
+            AddRanks(hits.Where(DenseMatch), h => h.Cosine!.Value);
+            method += "+rrf";
+        }
+        double Hybrid(Retrieved h)
         {
             double wordScore = (h.Lexical - lexical.Mean) / lexical.Scale;
             if (h.Cosine is not double cosine) return wordScore;
@@ -214,9 +241,16 @@ internal sealed class ContextRetrieval
         // A relative winner alone can be entirely unrelated. Keep an absolute floor as well.
         bool Earned(Retrieved h) => (Query.Automatic && Query.Practice != null) || Query.MatchFields || Query.RecordId != null || ExactIdentifiers ||
             (Query.PreviousEvidence.Length > 0 && Query.PreviousEvidence.Contains(new(h.Evidence.Domain, h.Evidence.Id))) ||
-            h.Lexical > 0 || h.Cosine >= .40 ||
-            (coverage >= 8 && h.Cosine >= .22 && (h.Cosine - dense.Mean) / dense.Scale >= 1);
-        var sorted = hits.Where(Earned).OrderByDescending(Rank).ThenByDescending(h => h.Evidence.Tick)
+            h.Lexical > 0 || DenseMatch(h);
+        // Swapped first/second ranks have identical sums. Prefer complete term coverage,
+        // then the calibrated hybrid score, before applying the normal deterministic ties.
+        var words = scores == null ? [] : Tokens(Query.SearchText).Distinct().ToArray();
+        bool CoversTerms(Retrieved hit) => words.Length > 1 &&
+            words.Except(Tokens(hit.Evidence.Text)).Any() == false;
+        var ordered = scores == null ? hits.Where(Earned).OrderByDescending(Hybrid)
+            : hits.Where(Earned).OrderByDescending(h => scores.GetValueOrDefault(h))
+                .ThenByDescending(CoversTerms).ThenByDescending(Hybrid);
+        var sorted = ordered.ThenByDescending(h => h.Evidence.Tick)
             .ThenBy(h => h.Evidence.Domain, StringComparer.Ordinal).ThenBy(h => h.Evidence.Id, StringComparer.Ordinal);
         // Repeated identical observations at one site should not consume the entire dialogue budget.
         // Keep distinct speakers, sources and event metadata for accounts that may corroborate each other.

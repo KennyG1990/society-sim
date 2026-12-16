@@ -14,6 +14,12 @@ Attach the same `practice` object to `learn` and to the question or decision tha
 
 Use a fresh record ID for each edition and nonoverlapping `tick` and `untilTick` ranges. Overlapping accounts can disagree. Supply `knownTo` and `discloseTo` for access control. A scope describes applicability and never grants membership, skill, a legal move or permission. Explicit practice selection narrows the entire evidence set, including linked records and anchors.
 
+## Optional hybrid ranking
+
+For a hosted single-audience search, set `query.ranking` to `"rrf"` in `beginContext`. The default remains `"hybrid"`. Reciprocal rank fusion gives each supported lexical or vector rank a vote of `1/(60+rank)`. Ties prefer complete multi-term coverage, then the existing hybrid score. Exact selectors and lexical-only requests retain their existing behavior. No new provider request is required. Test transport is in-memory.
+
+Run `dotnet run --project tests/HostContract -c Release` to compare the three rankings. The fixture uses nine answerable and three unanswerable queries, fixed artificial similarities, close IDs and a hidden distractor. It is a regression fixture tuned during development. It cannot establish performance on unseen questions or real embedding models.
+
 ## Domain sheet
 
 | Research domain | API name | What the host supplies |
