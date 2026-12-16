@@ -4,12 +4,47 @@ internal sealed partial class Behavior
 {
     public BehaviorImage Capture() => new(1, tick, Describe(),
         actors.Values.OrderBy(a => a.ActorId, StringComparer.Ordinal).ToArray(),
-        targets.Values.OrderBy(t => t.Last.TargetId, StringComparer.Ordinal).ToArray(), CaptureAutonomy());
+        targets.Values.OrderBy(t => t.Last.TargetId, StringComparer.Ordinal).ToArray(), CaptureAutonomy())
+    {
+        NeedDeltas = needDeltas.Count == 0 ? null : needDeltas.ToArray(),
+        CompactedNeedDeltas = foldedNeedDeltas > 0
+            ? new(foldedNeedDeltas, new(foldedNeedDeltaHashes, StringComparer.Ordinal))
+            : null
+    };
 
-    internal BehaviorImage CaptureCompacted(int? retainHabitatChanges) => new(1, tick, Describe(),
-        actors.Values.OrderBy(a => a.ActorId, StringComparer.Ordinal).ToArray(),
-        targets.Values.OrderBy(t => t.Last.TargetId, StringComparer.Ordinal).ToArray(),
-        CaptureAutonomyCompacted(retainHabitatChanges));
+    internal BehaviorImage CaptureCompacted(int? retainHabitatChanges, int? retainNeedDeltas = null)
+    {
+        NeedDelta[]? savedDeltas;
+        NeedDeltaCompaction? compactedDeltas;
+        if (retainNeedDeltas == null || needDeltas.Count <= retainNeedDeltas.Value)
+        {
+            savedDeltas = needDeltas.Count == 0 ? null : needDeltas.ToArray();
+            compactedDeltas = foldedNeedDeltas > 0
+                ? new(foldedNeedDeltas, new(foldedNeedDeltaHashes, StringComparer.Ordinal))
+                : null;
+        }
+        else
+        {
+            int foldCount = needDeltas.Count - retainNeedDeltas.Value;
+            var nextHashes = new Dictionary<string, string>(foldedNeedDeltaHashes, StringComparer.Ordinal);
+            for (int i = 0; i < foldCount; i++)
+            {
+                var d = needDeltas[i];
+                nextHashes[d.EventId] = NeedDeltaFingerprint(d);
+            }
+            var retained = needDeltas.Skip(foldCount).ToArray();
+            savedDeltas = retained.Length == 0 ? null : retained;
+            compactedDeltas = new(nextHashes.Count, nextHashes);
+        }
+        return new(1, tick, Describe(),
+            actors.Values.OrderBy(a => a.ActorId, StringComparer.Ordinal).ToArray(),
+            targets.Values.OrderBy(t => t.Last.TargetId, StringComparer.Ordinal).ToArray(),
+            CaptureAutonomyCompacted(retainHabitatChanges))
+        {
+            NeedDeltas = savedDeltas,
+            CompactedNeedDeltas = compactedDeltas
+        };
+    }
 
     public static Behavior Restore(string world, BehaviorImage image, ActorIdentities directory)
     {
@@ -66,6 +101,39 @@ internal sealed partial class Behavior
                 Require(avoid.Version > 0 && avoid.Version <= actions[avoid.ActionId].Version &&
                     targets.ContainsKey(avoid.TargetId) && avoid.Until > 0 && avoid.Until <= tick + MaxCost, "Invalid setback.");
             ValidateDecision(actor, ids);
+        }
+        if (image.CompactedNeedDeltas is { } compactedNeeds)
+        {
+            if (compactedNeeds.FoldedHashes is not { } hashes || compactedNeeds.FoldedCount < 1 ||
+                hashes.Count != compactedNeeds.FoldedCount)
+                throw new ArgumentException("Invalid compacted need deltas.");
+            foreach (var (eventId, hash) in hashes)
+            {
+                ModuleCatalog.CheckId(eventId, "eventId");
+                Require(hash is { Length: 32 } && hash.All(Uri.IsHexDigit), "Invalid folded need delta hash.");
+                foldedNeedDeltaHashes.Add(eventId, hash!.ToLowerInvariant());
+            }
+            foldedNeedDeltas = compactedNeeds.FoldedCount;
+        }
+        if (image.NeedDeltas is { } savedNeedDeltas)
+        {
+            Require(savedNeedDeltas.Length <= MaxNeedDeltas, "Too many saved need deltas.");
+            foreach (var d in savedNeedDeltas)
+            {
+                ArgumentNullException.ThrowIfNull(d);
+                Require(d.World == world, "Invalid saved need delta world.");
+                ModuleCatalog.CheckId(d.EventId, "eventId");
+                ModuleCatalog.CheckId(d.ActorId, "actorId");
+                ModuleCatalog.CheckId(d.NeedId, "needId");
+                ModuleCatalog.CheckId(d.Source, "source");
+                Require(!string.IsNullOrWhiteSpace(d.Reason) && d.Reason.Length <= 256 &&
+                    d.Tick >= 0 && d.Tick <= tick && d.Delta != 0 &&
+                    needs.TryGetValue(d.NeedId, out var rule) && Math.Abs((long)d.Delta) <= rule.Capacity &&
+                    actors.TryGetValue(d.ActorId, out var actor) && actor.Levels.Any(l => l.NeedId == d.NeedId) &&
+                    !foldedNeedDeltaHashes.ContainsKey(d.EventId) && needDeltasById.TryAdd(d.EventId, d),
+                    "Invalid saved need delta.");
+                needDeltas.Add(d);
+            }
         }
         if (image.Autonomy != null) RestoreAutonomy(image.Autonomy);
         foreach (var stock in image.Targets)

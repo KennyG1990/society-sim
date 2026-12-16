@@ -478,12 +478,13 @@ public sealed partial class EngineSession : IDisposable
         var memImg = memory != null ? memory.CaptureCompacted(compactionPolicy, protectedObs) : image.Memory;
         var ledImg = economy != null ? economy.CaptureCompacted(compactionPolicy) : image.Economy;
         var workImg = workday != null ? workday.CaptureCompacted(compactionPolicy) : image.Workday;
-        var behImg = behavior != null ? behavior.CaptureCompacted(compactionPolicy.RetainHabitatChanges) : image.Behavior;
+        var behImg = behavior != null ? behavior.CaptureCompacted(compactionPolicy.RetainHabitatChanges, compactionPolicy.RetainNeedDeltas) : image.Behavior;
         long nextSeq = checked((Volatile.Read(ref publishedEpoch)?.Sequence ?? 0L) + 1);
         int foldedObs = memImg?.Compacted?.FoldedCount ?? 0;
         int foldedXfer = ledImg?.Compacted?.FoldedTransfers ?? 0;
         int foldedUses = workImg?.Compacted?.FoldedUses ?? 0;
         int foldedHab = behImg?.Autonomy?.FoldedMap?.FoldedThroughRevision ?? 0;
+        int foldedNeed = behImg?.CompactedNeedDeltas?.FoldedCount ?? 0;
         return new(world, memImg, ledImg,
             civic?.Capture() ?? image.Civic, workImg, identities?.Capture() ?? image.Identities,
             behImg, social?.Capture() ?? image.Social,
@@ -503,7 +504,8 @@ public sealed partial class EngineSession : IDisposable
             Network = settlementNetwork?.Capture() ?? image.Network,
             Epoch = new(1, nextSeq, foldedObs, foldedXfer, foldedUses)
             {
-                FoldedHabitatChanges = foldedHab > 0 ? foldedHab : null
+                FoldedHabitatChanges = foldedHab > 0 ? foldedHab : null,
+                FoldedNeedDeltas = foldedNeed > 0 ? foldedNeed : null
             }
         };
     }
@@ -894,12 +896,14 @@ public sealed partial class EngineSession : IDisposable
         if (checkpointEncoding == "br2")
         {
             int foldedHab = behavior?.FoldedHabitatChanges ?? image.Behavior?.Autonomy?.FoldedMap?.FoldedThroughRevision ?? 0;
+            int foldedNeed = behavior?.FoldedNeedDeltaCount ?? image.Behavior?.CompactedNeedDeltas?.FoldedCount ?? 0;
             epoch = Volatile.Read(ref publishedEpoch) ?? new("br2", 0,
                 memory?.FoldedCount ?? image.Memory?.Compacted?.FoldedCount ?? 0,
                 economy?.FoldedTransferCount ?? image.Economy?.Compacted?.FoldedTransfers ?? 0,
                 workday?.FoldedUseCount ?? image.Workday?.Compacted?.FoldedUses ?? 0)
             {
-                FoldedHabitatChanges = foldedHab > 0 ? foldedHab : null
+                FoldedHabitatChanges = foldedHab > 0 ? foldedHab : null,
+                FoldedNeedDeltas = foldedNeed > 0 ? foldedNeed : null
             };
         }
         return new(world, active.Order(StringComparer.Ordinal).ToArray(), identities?.Count, memory?.ActorCount,
@@ -2105,6 +2109,17 @@ public sealed partial class EngineSession : IDisposable
             siteId: deltaFeed != null ? Decisions.SiteOfTarget(request.TargetId) : null,
             subjectId: request.TargetId, referenceId: request.Source, amount: request.Units);
     }
+    public bool ReportNeedDelta(NeedDelta request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        bool applied = Decisions.ApplyNeedDelta(request, Departed(request.ActorId), NetworkInTransit(request.ActorId));
+        if (!applied) return false;
+        return RecordApplied(true, request.Tick, "behavior", "needDelta",
+            eventId: request.EventId, actorId: request.ActorId,
+            siteId: deltaFeed != null ? Decisions.SiteOfActor(request.ActorId) : null,
+            subjectId: request.NeedId, referenceId: request.Source, amount: request.Delta);
+    }
     public Decision ChooseAction(ChoiceRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -2515,7 +2530,8 @@ public sealed partial class EngineSession : IDisposable
             if (useEpoch && snapshot.Epoch is { } ep)
                 Volatile.Write(ref publishedEpoch, new EpochSummary("br2", ep.Sequence, ep.FoldedObservations, ep.FoldedTransfers, ep.FoldedUses)
                 {
-                    FoldedHabitatChanges = ep.FoldedHabitatChanges
+                    FoldedHabitatChanges = ep.FoldedHabitatChanges,
+                    FoldedNeedDeltas = ep.FoldedNeedDeltas
                 });
             return Convert.ToHexStringLower(digest);
         }
@@ -2550,20 +2566,24 @@ public sealed partial class EngineSession : IDisposable
             {
                 if (restored.Epoch is not { Version: 1, Sequence: >= 1, FoldedObservations: >= 0, FoldedTransfers: >= 0, FoldedUses: >= 0 } ||
                     restored.Epoch.FoldedHabitatChanges is not (null or >= 1) ||
+                    restored.Epoch.FoldedNeedDeltas is not (null or >= 1) ||
                     restored.Epoch.FoldedObservations != (restored.Memory?.Compacted?.FoldedCount ?? 0) ||
                     restored.Epoch.FoldedTransfers != (restored.Economy?.Compacted?.FoldedTransfers ?? 0) ||
                     restored.Epoch.FoldedUses != (restored.Workday?.Compacted?.FoldedUses ?? 0) ||
-                    (restored.Epoch.FoldedHabitatChanges ?? 0) != (restored.Behavior?.Autonomy?.FoldedMap?.FoldedThroughRevision ?? 0))
+                    (restored.Epoch.FoldedHabitatChanges ?? 0) != (restored.Behavior?.Autonomy?.FoldedMap?.FoldedThroughRevision ?? 0) ||
+                    (restored.Epoch.FoldedNeedDeltas ?? 0) != (restored.Behavior?.CompactedNeedDeltas?.FoldedCount ?? 0))
                     throw new InvalidDataException("Invalid br2 epoch metadata.");
                 Volatile.Write(ref publishedEpoch, new EpochSummary("br2", restored.Epoch.Sequence,
                     restored.Epoch.FoldedObservations, restored.Epoch.FoldedTransfers, restored.Epoch.FoldedUses)
                 {
-                    FoldedHabitatChanges = restored.Epoch.FoldedHabitatChanges
+                    FoldedHabitatChanges = restored.Epoch.FoldedHabitatChanges,
+                    FoldedNeedDeltas = restored.Epoch.FoldedNeedDeltas
                 });
             }
             else if (restored.Epoch != null || restored.Memory?.Compacted != null ||
                      restored.Economy?.Compacted != null || restored.Workday?.Compacted != null ||
-                     restored.Behavior?.Autonomy?.FoldedMap != null)
+                     restored.Behavior?.Autonomy?.FoldedMap != null ||
+                     restored.Behavior?.CompactedNeedDeltas != null)
             {
                 throw new InvalidDataException("Unexpected epoch metadata on non-epoch checkpoint.");
             }

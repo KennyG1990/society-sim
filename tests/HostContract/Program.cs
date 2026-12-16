@@ -141,6 +141,7 @@ try
     Console.WriteLine("PASS: partial tick isolation, save protection, resident identity, deterministic slices, reload, corruption rejection and town-to-memory handover.");
     HostErgonomics.Check(directory.FullName);
     TargetReconciliationContract.Check(directory.FullName);
+    NeedDeltasContract.Check(directory.FullName);
 }
 finally
 {

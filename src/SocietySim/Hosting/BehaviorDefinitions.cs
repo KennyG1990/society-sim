@@ -15,6 +15,7 @@ public sealed record BehaviorDefinitions(NeedRule[] Needs, ResourceRule[] Resour
 public sealed record InitialNeed(string ActorId, string NeedId, int Level);
 public sealed record Supply(string TargetId, string ResourceId, int Units, long Revision);
 public sealed record TargetReconciliation(string World, string TargetId, int Units, long Revision, long Tick, string Source, string Reason);
+public sealed record NeedDelta(string World, string EventId, string ActorId, string NeedId, int Delta, long Tick, string Source, string Reason, bool Wake = true);
 public sealed record Opportunity(string TargetId, int Cost = 0);
 public sealed record ChoiceRequest(string ActorId, long Turn, long Tick, Opportunity[] Opportunities, string? ContextId = null);
 public sealed record ActionOutcome(string ActorId, string IntentId, long Tick, bool Success);

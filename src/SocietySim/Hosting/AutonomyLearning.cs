@@ -120,8 +120,18 @@ internal sealed partial class Behavior
                 Require(receipt==null || !success,"Target was detached. Reconcile the physical outcome.");
                 success=false;
             }
-            if (receipt == null && rule.RequiredTag != null &&
-                !directory.Resolve(new(ActorId: id))!.Tags.Contains(rule.RequiredTag)) success = false;
+            if (receipt == null && success)
+            {
+                if (rule.RequiredTag != null && !directory.Resolve(new(ActorId: id))!.Tags.Contains(rule.RequiredTag))
+                    success = false;
+                else
+                {
+                    var activeRule = Remaining(rule, intent.Offset);
+                    if (activeRule.Effects.Any(e => e.Delta < 0 &&
+                        Level(actor.Levels.First(l => l.NeedId == e.NeedId), tick) + e.Delta < 0))
+                        success = false;
+                }
+            }
             int result = success && step.Setting is int setting ? Measure(rule.ResourceId, setting) : 0;
             string? miss = result == 0 ? null :
                 $"I tested {rule.ResourceId} at setting {step.Setting}. The result was too {(result < 0 ? "low" : "high")}.";

@@ -44,6 +44,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? AgreementVersion { get; init; }
     public int? TargetReconciliationVersion { get; init; }
     public int? HabitatCompactionVersion { get; init; }
+    public int? NeedDeltaVersion { get; init; }
     public int? IdentityVersion { get; init; }
     public int? SocialVersion { get; init; }
     public int? DeceptionVersion { get; init; }
@@ -119,7 +120,7 @@ public static class ModuleCatalog
              "networkStatus", "settlementSignals"],
             ["identity"]) { SettlementNetworkVersion = 1 },
         new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
-            ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget", "reconcileTarget",
+            ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget", "reconcileTarget", "reportNeedDelta",
              "chooseAction", "resolveAction", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",
              "reportDirection", "setHelpPolicy", "helpIntent", "respondHelp", "reportReach",
              "advanceAutonomy", "respondAutonomy", "autonomyStatus", "executionStatus", "setExecutor", "respondExecution",
@@ -130,7 +131,7 @@ public static class ModuleCatalog
                 DirectionVersion = 1, HelpVersion = 1, ExternalHelpVersion = 1, ProgressVersion = 1, HabitatVersion = 1, JourneyStopVersion = 1, RetirementVersion = 1,
                 RouteLearningVersion = 1, ProcedureVersion = 1, ExternalOfferVersion = 1,
                 OperationEffectsVersion = 1, OperationCancellationVersion = 1, StationaryCustodyVersion = 1, AgreementVersion = 1,
-                TargetReconciliationVersion = 1, HabitatCompactionVersion = 1 },
+                TargetReconciliationVersion = 1, HabitatCompactionVersion = 1, NeedDeltaVersion = 1 },
         new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "recall"]),
         new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply", "turnContextStatus", "replaceTurnContext"], ["memory"])
         {
@@ -194,6 +195,8 @@ public static class ModuleCatalog
                 problems.Add(new("", "invalidCompaction", "Use checkpointEncoding br2 and retention counts in 0..100000."));
             if (compaction.RetainHabitatChanges is < 0 or > 65_536)
                 problems.Add(new("", "invalidCompaction", "Use retainHabitatChanges in 0..65536."));
+            if (compaction.RetainNeedDeltas is < 0 or > 65_536)
+                problems.Add(new("", "invalidCompaction", "Use retainNeedDeltas in 0..65536."));
         }
         if (!ValidId(manifest.World)) problems.Add(new("", "invalidWorld", "Supply a stable world or save-branch ID."));
         var provides = Names(manifest.Provides, "provides");

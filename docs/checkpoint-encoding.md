@@ -18,7 +18,8 @@ Leave checkpointEncoding absent for the original Host/1 JSON format. With a curr
 - **Economy ledger:** Computes verified per-currency epoch account balances (`AnchoredBalances`), folding routine host transfers, workday wage trips (summarized by per-worker high-water mark), and workday goods receipts while keeping `RetainTransfers` recent transfers AND all `trade`, `settlement`, `council`, and `estate` escrow legs intact. On restore, `AccountLedger.Restore` re-verifies exact per-currency `BigInteger` conservation against `OpeningBalance` totals.
 - **Workday stock uses:** Retains `RetainUses` recent `consumeStock` rows and preserves fingerprints of folded uses and `Bridges` intact.
 - **Habitat topology (opt-in):** When `compaction.retainHabitatChanges` (`0..65536`) is configured, `reviseHabitat` changes strictly older than both the retention window and every active `Step.MapRevision`, `Intent.MapRevision`, and `JourneyStop` `MapRevision` fold into `Autonomy.FoldedMap` with per-revision SHA-256 hashes (omitted completely when `retainHabitatChanges` is absent).
-- **`sessionStats.epoch`:** In `br2` mode, reports `encoding`, monotonic `sequence`, `foldedObservations`, `foldedTransfers`, `foldedUses`, and optional `foldedHabitatChanges` when habitat revisions have folded.
+- **External need deltas (opt-in):** When `compaction.retainNeedDeltas` (`0..65536`) is configured, closed `reportNeedDelta` records older than the retention window fold into `CompactedNeedDeltas` with per-`eventId` SHA-256 hashes for ongoing duplicate/conflict checks (omitted when unused).
+- **`sessionStats.epoch`:** In `br2` mode, reports `encoding`, monotonic `sequence`, `foldedObservations`, `foldedTransfers`, `foldedUses`, and optional `foldedHabitatChanges` / `foldedNeedDeltas` when folded.
 
 ## Format and limits
 

@@ -58,6 +58,7 @@
     "py:check_mandates",
     "py:check_markets_taxation",
     "py:check_modules",
+    "py:check_need_deltas",
     "py:check_neighborhood",
     "py:check_one_day",
     "py:check_operation_effects",
