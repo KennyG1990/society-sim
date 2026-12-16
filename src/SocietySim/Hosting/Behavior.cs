@@ -17,6 +17,7 @@ internal sealed record BehaviorImage(int Version, long Tick, BehaviorDefinitions
 {
     public NeedDelta[]? NeedDeltas { get; init; }
     public NeedDeltaCompaction? CompactedNeedDeltas { get; init; }
+    public InclinationImage? Inclinations { get; init; }
 }
 
 /// <summary>Single session owner. Replace immutable rows on mutation so background saves retain their generation.</summary>
@@ -211,7 +212,7 @@ internal sealed partial class Behavior(string world)
     }
 
     // Weighted reduction in squared deficits, less the two explicit costs. Only offered targets are visible.
-    private long Score(Participant actor, ActionRule action, long at, int travel)
+    private long Score(Participant actor, ActionRule action, long at, int travel, string? familyOverride = null)
     {
         long score = -action.Cost - travel;
         foreach (var effect in action.Effects)
@@ -228,6 +229,12 @@ internal sealed partial class Behavior(string world)
         }
         if (score > 0 && AffectBias != null)
             score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * AffectBias(actor.ActorId, action, at) / 10_000));
+        if (score > 0 && (familyOverride ?? action.Family) is string fam)
+        {
+            int famBps = FamilyPreferenceBps(actor.ActorId, fam, at);
+            if (famBps != 10_000)
+                score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * famBps / 10_000));
+        }
         return score;
     }
 
@@ -317,10 +324,10 @@ internal sealed partial class Behavior(string world)
         return Settle(outcome, directory, memory, null, out replayed);
     }
 
-    private Decision Settle(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory, string? miss = null) =>
-        Settle(outcome, directory, memory, miss, out _);
+    private Decision Settle(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory, string? miss = null, string? familyOverride = null) =>
+        Settle(outcome, directory, memory, miss, out _, familyOverride);
 
-    private Decision Settle(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory, string? miss, out bool replayed)
+    private Decision Settle(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory, string? miss, out bool replayed, string? familyOverride = null)
     {
         replayed = false;
         ArgumentNullException.ThrowIfNull(outcome);
@@ -367,6 +374,8 @@ internal sealed partial class Behavior(string world)
         var avoid = !outcome.Success && rule.RetryDelay > 0
             ? new Setback(rule.ActionId, rule.Version, intent.TargetId, outcome.Tick + rule.RetryDelay)
             : actor.Avoid;
+        if ((familyOverride ?? rule.Family) is string actFam)
+            RecordFamilyOutcome(actor.ActorId, actFam, outcome.Success && miss == null, outcome.Tick);
         actors[actor.ActorId] = actor with { Levels = levels, Last = result, Avoid = avoid };
         tick = outcome.Tick;
         return result;

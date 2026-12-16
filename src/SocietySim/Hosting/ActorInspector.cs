@@ -41,7 +41,11 @@ public sealed record ActorTruthSection(
     CrewProjectView[] CrewProjects,
     Disposition? Personality,
     DeceptionRecord[] Deceptions,
-    int MemoryCount);
+    int MemoryCount)
+{
+    public NeedPressureView[]? Needs { get; init; }
+    public ActorInclinationDiagnostics? Inclinations { get; init; }
+}
 
 public sealed record ActorEpistemicSection(
     string Perspective,
@@ -53,7 +57,10 @@ public sealed record ActorEpistemicSection(
     ActorAffectView? Affect,
     Recollection[] Memories,
     DeceptionRecord[] KnownDeceptions,
-    ChronicleStatusView? Chronicle);
+    ChronicleStatusView? Chronicle)
+{
+    public ActorInclinationDiagnostics? Inclinations { get; init; }
+}
 
 public sealed record ActorInspectionView(
     string ActorId,
@@ -171,6 +178,10 @@ public sealed partial class EngineSession
             var custody = new ActorCustodyTruth(behav.Site, inTransitCaravanId, ownedLots, heldLots, activeOrders);
             var deceptions = social?.AllDeceptionsForActor(request.ActorId, asOf) ?? [];
             int memoryCount = memory?.ActorMemoryCount(request.ActorId, asOf) ?? 0;
+            var truthNeeds = behavior != null && behavior.HasTrackedNeeds(request.ActorId)
+                ? behavior.NeedPressureAt(request.ActorId, asOf)
+                : null;
+            var worldInclinations = behavior?.InspectActorInclinations(request.ActorId, asOf, null, skills, affect, CanListenerSeeAffectEvidence);
             truth = new(
                 balance,
                 lc,
@@ -181,7 +192,11 @@ public sealed partial class EngineSession
                 projRows,
                 socView?.Personality,
                 deceptions,
-                memoryCount);
+                memoryCount)
+            {
+                Needs = truthNeeds,
+                Inclinations = worldInclinations
+            };
         }
 
         string perspective = request.View == "world"
@@ -231,6 +246,12 @@ public sealed partial class EngineSession
             knownDeceptions = social?.AllDeceptionsForActor(request.ActorId, asOf) ?? [];
         }
 
+        string? incListener = externalObserver
+            ? request.ObserverId
+            : request.View == "world" ? null : request.ActorId;
+        var epistemicInclinations = behavior?.InspectActorInclinations(
+            request.ActorId, asOf, incListener, skills, affect, CanListenerSeeAffectEvidence);
+
         var epistemic = new ActorEpistemicSection(
             perspective,
             request.ObserverId,
@@ -241,7 +262,10 @@ public sealed partial class EngineSession
             affectView,
             memories,
             knownDeceptions,
-            chronicleView);
+            chronicleView)
+        {
+            Inclinations = epistemicInclinations
+        };
 
         return new(
             request.ActorId,

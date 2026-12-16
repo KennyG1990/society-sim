@@ -151,7 +151,24 @@ internal sealed partial class Behavior
             int result = success && step.Setting is int setting ? Measure(rule.ResourceId, setting) : 0;
             string? miss = result == 0 ? null :
                 $"I tested {rule.ResourceId} at setting {step.Setting}. The result was too {(result < 0 ? "low" : "high")}.";
-            Settle(new(id, intent.IntentId, tick, success), directory, memory, miss);
+            bool GoalActiveForIntent(GoalState g) =>
+                g.IssuedTurn < mind.Turns &&
+                Matches(g.Rule, intent.ActionId, intent.TargetId) &&
+                (Fits(g, actor.Last.Tick, tick) ||
+                 (!success && g.Rule.Active && g.Fulfilled != Window(g.Rule, actor.Last.Tick) &&
+                  actor.Last.Tick >= Window(g.Rule, actor.Last.Tick) &&
+                  actor.Last.Tick < Window(g.Rule, actor.Last.Tick) + (g.Rule.End - g.Rule.Start)));
+
+            GoalState? winningGoal = mind.Goals != null && mind.Choice?.Reason == "commitment" && mind.Choice.GoalId is string chosenGoalId
+                ? mind.Goals.FirstOrDefault(g => g.Rule.GoalId == chosenGoalId && GoalActiveForIntent(g))
+                : null;
+            string? matchedGoalFam = winningGoal != null
+                ? winningGoal.Rule.Family
+                : mind.Goals?.Where(g => g.Rule.Family != null && GoalActiveForIntent(g))
+                    .OrderBy(g => g.Rule.GoalId, StringComparer.Ordinal)
+                    .Select(g => g.Rule.Family)
+                    .FirstOrDefault();
+            Settle(new(id, intent.IntentId, tick, success), directory, memory, miss, matchedGoalFam);
             if (intent.Offset!=null) mind=mind with { Progress=Transition(id,mind.Progress!,success?"finished":"paused") };
             if (success && result==0) mind=Credit(mind,intent,actor.Last.Tick);
             mind = Remember(mind, intent, success && result == 0);

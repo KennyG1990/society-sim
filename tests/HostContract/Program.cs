@@ -148,6 +148,7 @@ try
     HelpArbitrationContract.Check(directory.FullName);
     ReusableCapacityContract.Check(directory.FullName);
     PassiveChangesContract.Check(directory.FullName);
+    InclinationsContract.Check(directory.FullName);
 }
 finally
 {

@@ -566,6 +566,28 @@ internal sealed partial class Behavior
         return changed;
     }
 
+    private long ShortageOrderScore(Mind mind, ActorIdentity identity, ShortageTicketState st, long? baseOverride = null)
+    {
+        long ticketScore = baseOverride ?? st.Order.Importance * 100L;
+        string actorId = mind.Profile.ActorId;
+        if (ticketScore <= 0 || !HasAnyFamilyPreference(actorId)) return ticketScore;
+        string cond = CurrentShortageCondition(st);
+        if (cond == st.Order.Final) return ticketScore;
+        var ops = procedures[(st.Order.ProcedureId, st.Order.Version)].Operations;
+        int? bestFamBps = null;
+        foreach (var op in ops)
+        {
+            if (op.Input != cond) continue;
+            if (op.Capability != null && !identity.Tags.Contains(op.Capability)) continue;
+            if (op.Knowledge != null && !identity.Tags.Contains(op.Knowledge)) continue;
+            int bps = op.Family != null ? FamilyPreferenceBps(actorId, op.Family, tick) : 10_000;
+            if (bestFamBps == null || bps > bestFamBps.Value) bestFamBps = bps;
+        }
+        return bestFamBps is int famBps && famBps != 10_000
+            ? Math.Max(1L, ticketScore * famBps / 10_000L)
+            : ticketScore;
+    }
+
     private void TryClaimAutonomousShortage(Mind mind, ActorIdentity identity, long minScore,
         Dictionary<string, Sighting>? known = null, bool hazardActive = false, long hereHazardScore = 0)
     {
@@ -577,7 +599,9 @@ internal sealed partial class Behavior
             NetworkTransit?.Invoke(actorId) == true)
             return;
 
+        bool hasPref = HasAnyFamilyPreference(actorId);
         ShortageTicketState? chosen = null;
+        long bestScore = -1;
         foreach (var st in shortages.Values
             .OrderByDescending(x => x.Order.Importance)
             .ThenBy(x => x.Order.Deadline)
@@ -586,7 +610,7 @@ internal sealed partial class Behavior
             if (st.Status != "open") continue;
             if (tick >= st.Order.Deadline || retiredSites.Contains(st.Order.Destination)) continue;
             long ticketScore = st.Order.Importance * 100L;
-            if (ticketScore <= minScore) continue;
+            if (!hasPref && ticketScore <= minScore) continue;
             if (hazardActive && known != null)
             {
                 string dest = batches.TryGetValue(st.Order.OrderId, out var sb)
@@ -599,9 +623,20 @@ internal sealed partial class Behavior
             if (st.LastTimeoutActor == actorId && st.LastTimeoutTick is long lt &&
                 tick < lt + Math.Max(1L, st.Order.ClaimTimeout ?? 1L))
                 continue;
-            if (!EligibleForShortage(mind, identity, st, CurrentShortageCondition(st))) continue;
-            chosen = st;
-            break;
+            string cond = CurrentShortageCondition(st);
+            if (!EligibleForShortage(mind, identity, st, cond)) continue;
+            long effectiveScore = ShortageOrderScore(mind, identity, st, ticketScore);
+            if (effectiveScore <= minScore) continue;
+            if (!hasPref)
+            {
+                chosen = st;
+                break;
+            }
+            if (effectiveScore > bestScore)
+            {
+                bestScore = effectiveScore;
+                chosen = st;
+            }
         }
         if (chosen == null) return;
 

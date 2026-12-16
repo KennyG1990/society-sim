@@ -140,7 +140,7 @@ internal sealed partial class Behavior
                 if (best==0) m=m with { Choice=new(tick,"leadInfeasible",c.GoalId,end) };
                 continue;
             }
-            long value=Score(actor,rule,arrival,route.Distance)+c.Importance*100L+
+            long value=Score(actor,rule,arrival,route.Distance,c.Family)+c.Importance*100L+
                 c.Urgency*100L/(1+end-finish)-c.EstimatedCost;
             if (d.Basis=="reported" && row.CheckedAt==null) value=value*2/3;
             if (hazardActive && !HazardAllows(route.Place,value,known,hereHazardScore)) continue;

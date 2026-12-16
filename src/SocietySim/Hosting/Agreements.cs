@@ -1,7 +1,10 @@
 namespace SocietySim.Hosting;
 
 // Each option names the complete permitted exchange. Signed effects belong to that version of the action.
-public sealed record OfferTerm(string TermId,string ActionId,int Version,string TargetId,long Start,long End);
+public sealed record OfferTerm(string TermId,string ActionId,int Version,string TargetId,long Start,long End)
+{
+    public string? Family { get; init; }
+}
 public sealed record Proposal(string ProposalId,long Revision,string ActorId,string Other,string Authority,
     long Expires,OfferTerm[] Terms)
 {
@@ -78,7 +81,7 @@ internal sealed partial class Behavior
     private static string GoalKey(Proposal p) => "agreement-"+Hash(new { p.ProposalId,p.Revision });
     private static Commitment Duty(Proposal p,OfferTerm term) =>
         new(p.ActorId,GoalKey(p),p.Authority,1,term.ActionId,term.Start,term.End,50,term.TargetId,
-            ProposalId:p.ProposalId);
+            ProposalId:p.ProposalId) { Family = term.Family };
 
     private void CheckProposal(Proposal p,bool restoring)
     {
@@ -94,6 +97,7 @@ internal sealed partial class Behavior
         {
             ArgumentNullException.ThrowIfNull(t);
             ModuleCatalog.CheckId(t.TermId,"term");
+            if (t.Family!=null) ModuleCatalog.CheckId(t.Family,"family");
             Require(seen.Add(t.TermId) && t.Version>0 && t.Start>=0 && t.Start<t.End && t.End<=MaxTick &&
                 p.Expires<=t.End && actions.TryGetValue(t.ActionId,out var rule) &&
                 rule.AgreementOnly==true && targets.TryGetValue(t.TargetId,out var target) &&
@@ -189,7 +193,7 @@ internal sealed partial class Behavior
             { uncertain=true; continue; }
             long arrival=Math.Max(tick,term.Start)+option.Route.Distance;
             if (arrival+rule.Duration>term.End) continue;
-            long score=Expected(m,option,Score(actor,rule,arrival,option.Route.Distance));
+            long score=Expected(m,option,Score(actor,rule,arrival,option.Route.Distance,term.Family));
             // A less reliable counterparty raises the minimum benefit. Never authorize a losing exchange.
             long value=score*trust/50-Math.Max(0,50-trust)*10L;
             if (value<=highest) continue;

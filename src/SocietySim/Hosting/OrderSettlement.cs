@@ -210,6 +210,9 @@ internal sealed partial class Behavior
             ReleaseOrderCapacityClaim(w.OrderId);
         }
         if (shortages.Count>0 && (w.Target!=null || w.InputReservations!=null)) EvaluateThresholdShortages();
+        if (w.Operation!=null && cancellation==null &&
+            procedures[(w.ProcedureId,w.Version)].Operations.First(r=>r.Id==w.Operation).Family is string opFam)
+            RecordFamilyOutcome(who,opFam,success,tick);
         if (TrackWorkCompletions && success && cancellation == null && (w.Operation != null || delivered))
         {
             var rec = new WorkCompletionRecord(w.OrderId, step.Token, who, w.Quantity, tick, w.Operation);

@@ -9,7 +9,8 @@ internal sealed partial class Behavior
         NeedDeltas = needDeltas.Count == 0 ? null : needDeltas.ToArray(),
         CompactedNeedDeltas = foldedNeedDeltas > 0
             ? new(foldedNeedDeltas, new(foldedNeedDeltaHashes, StringComparer.Ordinal))
-            : null
+            : null,
+        Inclinations = CaptureInclinations()
     };
 
     internal BehaviorImage CaptureCompacted(int? retainHabitatChanges, int? retainNeedDeltas = null)
@@ -42,7 +43,8 @@ internal sealed partial class Behavior
             CaptureAutonomyCompacted(retainHabitatChanges))
         {
             NeedDeltas = savedDeltas,
-            CompactedNeedDeltas = compactedDeltas
+            CompactedNeedDeltas = compactedDeltas,
+            Inclinations = CaptureInclinations()
         };
     }
 
@@ -136,6 +138,7 @@ internal sealed partial class Behavior
             }
         }
         if (image.Autonomy != null) RestoreAutonomy(image.Autonomy);
+        RestoreInclinations(image.Inclinations, directory);
         foreach (var stock in image.Targets)
             Require(targets[stock.Last.TargetId].Reserved == stock.Reserved, "Reservation mismatch.");
     }

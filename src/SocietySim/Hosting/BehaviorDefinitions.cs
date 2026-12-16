@@ -11,6 +11,7 @@ public sealed record ActionRule(string ActionId, int Version, string ResourceId,
     public bool? AgreementOnly { get; init; }
     public bool? Discretionary { get; init; }
     public int? ReserveFloor { get; init; }
+    public string? Family { get; init; }
 }
 public sealed record DefinitionResult(bool Applied, string[] MissingNeeds, string[] MissingResources);
 public sealed record BehaviorDefinitions(NeedRule[] Needs, ResourceRule[] Resources, ActionRule[] Actions);
@@ -87,6 +88,7 @@ internal sealed partial class Behavior
             "ReserveFloor requires a discretionary action and positive floor up to 1000000.");
         ModuleCatalog.CheckId(rule.ResourceId, "resourceId");
         if (rule.RequiredTag != null) ModuleCatalog.CheckId(rule.RequiredTag, "requiredTag");
+        if (rule.Family != null) ModuleCatalog.CheckId(rule.Family, "family");
         Require(rule.Version > 0 && rule.Duration is > 0 and <= MaxCost && rule.Cost is >= 0 and <= MaxCost && rule.RetryDelay is >= 0 and <= MaxCost
             && rule.Units is > 0 and <= 1000000 && rule.Effects is { Length: > 0 and <= 8 }, "Invalid action bounds.");
         var seen = new HashSet<string>(StringComparer.Ordinal);

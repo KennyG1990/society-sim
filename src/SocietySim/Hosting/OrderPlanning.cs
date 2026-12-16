@@ -6,7 +6,7 @@ internal sealed partial class Behavior
     private sealed record Offer(Route Path,Operation? Op,FacilityReport Report,string? Target,int Units,
         WorkInputReservation[]? InputReservations=null,CapacityOffer? Capacity=null);
     private sealed record SearchNode(string Place,string Condition,long At,Offer? First,HashSet<string> Visited,
-        Dictionary<string,int> Used,LevelState[] Levels);
+        Dictionary<string,int> Used,LevelState[] Levels,long PrefScore=0);
 
     private string? Cargo(string actor) => carrying.TryGetValue(actor,out var id) && batches[id].Deposit==null
         ? Hash(batches[id]) : null;
@@ -60,9 +60,12 @@ internal sealed partial class Behavior
             deepest=depth;
             failure=reason;
         }
+        bool hasFamilyPref=HasAnyFamilyPreference(who) && rules.Any(r=>HasFamilySignal(who,r.Family));
+        long bestRank=long.MaxValue;
         long best=long.MaxValue;
+        long answerEnd=long.MaxValue;
         Offer? answer=null;
-        while (queue.TryDequeue(out var node,out _) && node.At<best)
+        while (queue.TryDequeue(out var node,out _) && (hasFamilyPref ? best==long.MaxValue || node.At<=best+8 : node.At<best))
         {
             if (!paths.TryGetValue(node.Place,out var exits))
                 paths[node.Place]=exits=fastest ? WeightedRoutes(node.Place,known,null) : Routes(node.Place,known,who);
@@ -77,7 +80,18 @@ internal sealed partial class Behavior
                     last=WeightedRoutes(node.Place,known,null).First(r=>r.Place==o.Destination);
                 long end=node.At+last.Distance+1;
                 if (end>o.Deadline) { Missing("deadline",depth); continue; }
-                if (end<best) { best=end; answer=node.First; }
+                if (hasFamilyPref)
+                {
+                    if (end<best) best=end;
+                    long rank=end*2_000L-node.PrefScore;
+                    if (rank<bestRank || (rank==bestRank && end<answerEnd))
+                    {
+                        bestRank=rank;
+                        answerEnd=end;
+                        answer=node.First;
+                    }
+                }
+                else if (end<best) { best=end; answer=node.First; }
                 continue;
             }
             if (deliver && !reportsHere.Any(s=>s.SiteId==o.Destination)) Missing("observation",depth);
@@ -219,16 +233,20 @@ internal sealed partial class Behavior
                     }
                     Offer first=node.First??new(route,op,f,target,units,inputReservations,capOffer);
                     if (op==null) { blocker="";return first; }
-                    if (node.First==null && finish+remaining[op.Output]<estimate &&
-                        (op.Output!=o.Final || !known.ContainsKey(site)) &&
+                    long opPref=hasFamilyPref && op.Family!=null ? FamilyPreferenceBps(who,op.Family,start)-10_000L : 0L;
+                    long nextPref=node.PrefScore+opPref;
+                    if (node.First==null && (op.Output!=o.Final || !known.ContainsKey(site)) &&
                         remaining[op.Output]<remaining[node.Condition])
-                    { prefix=first; estimate=finish+remaining[op.Output]; }
-                    if (finish>=best) continue;
+                    {
+                        long candEst=hasFamilyPref ? (finish+remaining[op.Output])*2_000L-opPref : finish+remaining[op.Output];
+                        if (candEst<estimate) { prefix=first; estimate=candEst; }
+                    }
+                    if (hasFamilyPref ? best!=long.MaxValue && finish>best+8 : finish>=best) continue;
                     if (serial>=256) { blocker="searchLimit";return answer; }
                     var used=stepUsed??new Dictionary<string,int>(node.Used);
                     if (target!=null) used[target]=used.GetValueOrDefault(target)+units;
                     var visited=new HashSet<string>(node.Visited,StringComparer.Ordinal) { op.Output };
-                    queue.Enqueue(new(site,op.Output,finish,first,visited,used,levels),(finish,++serial));
+                    queue.Enqueue(new(site,op.Output,finish,first,visited,used,levels,nextPref),(finish,++serial));
                 }
             }
         }

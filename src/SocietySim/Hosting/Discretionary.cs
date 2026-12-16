@@ -435,9 +435,7 @@ internal sealed partial class Behavior
     {
         var list = state.Preferences?.ToList() ?? [];
         var prior = list.FirstOrDefault(p => p.Kind == kind && p.Key == key) ?? new(kind, key, 0, 0, atTick);
-        int wins = prior.Wins, losses = prior.Losses;
-        if (wins + losses >= 64) { wins /= 2; losses /= 2; }
-        if (win) wins++; else losses++;
+        var (wins, losses) = StepPreferenceCounter(prior.Wins, prior.Losses, win);
         var updated = new DiscretionaryPreference(kind, key, wins, losses, atTick);
         list.RemoveAll(p => p.Kind == kind && p.Key == key);
         if (list.Count >= MaxDiscretionaryPrefs)
@@ -459,7 +457,7 @@ internal sealed partial class Behavior
     {
         if (score <= 0 || state.Preferences == null) return score;
         var rec = state.Preferences.FirstOrDefault(p => p.Kind == kind && p.Key == key);
-        return rec == null ? score : score * 2 * (rec.Wins + 1) / (rec.Wins + rec.Losses + 2);
+        return rec == null ? score : ApplyPreferenceRatio(score, rec.Wins, rec.Losses);
     }
 
     private static bool HasActiveCommitment(Mind m, long atTick)
@@ -1202,6 +1200,11 @@ internal sealed partial class Behavior
                 long raw = baseScore * affectBps / 10_000L;
                 raw = Expected(mind, option, raw);
                 raw = PreferenceMultiplier(dState, "action", option.Rule.ActionId, raw);
+                if (option.Rule.Family is string actFam)
+                {
+                    int famBps = FamilyPreferenceBps(id, actFam, tick);
+                    if (famBps != 10_000) raw = Math.Max(1L, raw * famBps / 10_000L);
+                }
                 raw += siteMemoryValence.GetValueOrDefault(option.Route.Place);
                 raw -= option.Rule.Cost + option.Route.Distance * 12L;
                 if (raw <= 0) continue;

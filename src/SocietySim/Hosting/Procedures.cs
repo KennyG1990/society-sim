@@ -10,6 +10,7 @@ public sealed record Operation(string Id,string Input,string Output,int Duration
     public OperationInput[]? Inputs { get; init; }
     public string[]? Tools { get; init; }
     public OperationCapacity? Capacity { get; init; }
+    public string? Family { get; init; }
 }
 public sealed record Procedure(string Id,int Version,Operation[] Operations)
 {
@@ -237,6 +238,7 @@ internal sealed partial class Behavior
                 ModuleCatalog.CheckId(capReq.CapacityId,"capacity");
                 Require(capReq.Slots is >=1 and <=10000,"Invalid operation capacity.");
             }
+            if (op.Family!=null) ModuleCatalog.CheckId(op.Family,"family");
             Require(seen.Add(op.Id) && op.Input!=op.Output && op.Duration is >0 and <=10000 &&
                 op.Start>=0 && op.Start<=MaxTick-op.Duration && (op.End??MaxTick)<=MaxTick &&
                 op.Start+op.Duration<=(op.End??MaxTick) &&

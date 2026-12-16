@@ -148,6 +148,19 @@ internal sealed partial class Behavior
                 if (!second.Rule.Effects.Any(b => b.Delta < 0 &&
                     Level(actor.Levels.First(l => l.NeedId == b.NeedId), due) + b.Delta < 0)) continue;
                 long joint = Project(actor, first, second, distance);
+                if (joint > 0)
+                {
+                    if (first.Rule.Family is string f1)
+                    {
+                        int bps1 = FamilyPreferenceBps(mind.Profile.ActorId, f1, tick + first.Route.Distance);
+                        if (bps1 != 10_000) joint = Math.Max(1L, (long)((System.Numerics.BigInteger)joint * bps1 / 10_000));
+                    }
+                    if (second.Rule.Family is string f2)
+                    {
+                        int bps2 = FamilyPreferenceBps(mind.Profile.ActorId, f2, tick + first.Route.Distance + first.Rule.Duration + distance);
+                        if (bps2 != 10_000) joint = Math.Max(1L, (long)((System.Numerics.BigInteger)joint * bps2 / 10_000));
+                    }
+                }
                 long gain = Expected(mind, first, Expected(mind, second, joint));
                 if (hazardActive && (!HazardAllows(first.Route.Place, gain, known, hereHazardScore) ||
                     !HazardAllows(second.Route.Place, gain, known, hereHazardScore))) continue;
@@ -259,7 +272,9 @@ internal sealed partial class Behavior
                 plan=Search(mind,actor,Options(mind,identity,known,routes).Where(o=>
                     o.Rule.Effects.Any(e=>e.Delta>0 && required.Contains(e.NeedId))),known,hazardActive,hereHazardScore);
             }
-            long value=b.Order.Importance*100L;
+            long value = b.ShortageTicketId is string tid && shortages.TryGetValue(tid, out var shortageState)
+                ? ShortageOrderScore(mind, identity, shortageState, b.Order.Importance * 100L)
+                : b.Order.Importance * 100L;
             // Compare before starting work. Investigating reserves neither the operation
             // nor the rumored target. TripToken binds the actual cargo across the detour.
             long threshold=Math.Max(plan?.Value??0,choice==null ? 0 : value);

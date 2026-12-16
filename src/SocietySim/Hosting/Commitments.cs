@@ -3,7 +3,10 @@ namespace SocietySim.Hosting;
 // A window authorizes a specific action. One completion can satisfy multiple relevant goals.
 public sealed record Commitment(string ActorId, string GoalId, string Authority, long Revision, string ActionId,
     long Start, long End, int Importance, string? TargetId=null, int Period=0, int Urgency=0,
-    int EstimatedCost=0, bool Interruptible=false, bool Active=true,string? ProposalId=null);
+    int EstimatedCost=0, bool Interruptible=false, bool Active=true,string? ProposalId=null)
+{
+    public string? Family { get; init; }
+}
 public sealed record GoalState(Commitment Rule,long? Fulfilled=null,long IssuedTurn=0);
 public sealed record ChoiceReason(long Tick,string Reason,string? GoalId=null,long? WindowEnd=null,long? Value=null);
 
@@ -58,6 +61,7 @@ internal sealed partial class Behavior
         ModuleCatalog.CheckId(c.GoalId,"goal");
         ModuleCatalog.CheckId(c.Authority,"authority");
         if (c.TargetId!=null) ModuleCatalog.CheckId(c.TargetId,"target");
+        if (c.Family!=null) ModuleCatalog.CheckId(c.Family,"family");
         Require(c.ActorId==actor && c.Revision>0 && actions.ContainsKey(c.ActionId) &&
             actions[c.ActionId].Discretionary != true &&
             c.Start>=0 && c.End>c.Start && c.End<=MaxTick &&
@@ -82,6 +86,7 @@ internal sealed partial class Behavior
         Require(m.RetiredAt==null && c.Revision-1==(old?.Rule.Revision??0) &&
             (old==null ? goals.Length<32 && c.Active :
             old.Rule.Authority==c.Authority && c.ActionId==old.Rule.ActionId && c.TargetId==old.Rule.TargetId &&
+            c.Family==old.Rule.Family &&
             c.Start==old.Rule.Start && c.Period==old.Rule.Period && c.End==old.Rule.End),
             "Wrong owner, definition, revision or goal limit.");
         var next=goals.Where(g=>g!=old).Append(new GoalState(c,old?.Fulfilled,m.Turns))
@@ -163,7 +168,7 @@ internal sealed partial class Behavior
                 long arrival=finish-rule.Duration;
                 long end=Window(c,tick)+(c.End-c.Start);
                 long bonus=c.Importance*100L+c.Urgency*100L/(1+end-finish);
-                long value=Expected(m,option,Score(actor,rule,arrival,route.Distance)+bonus-c.EstimatedCost);
+                long value=Expected(m,option,Score(actor,rule,arrival,route.Distance,c.Family)+bonus-c.EstimatedCost);
                 if (hazardActive && !HazardAllows(route.Place,value,known,hereHazardScore)) continue;
                 if (value<=(best?.Value??0)) continue;
                 best=new(option with { Route=route },value);
