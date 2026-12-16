@@ -123,6 +123,10 @@ def episode(root, client):
     with client(cfg, slot, expected_sha256=before) as g:
         assert ids(decision(g, **audience)) == ["accepted", "requested", "shortage"]
         event("delivered", "accepted")
+        g.call("recordChronicle", entryId="other-receipt", kind="delivered", tick=1, salience=99,
+               summary="Newer material receipt", witnesses=["writer"])
+        assert ids(dialogue(g, "material", listenerId="writer", episodeId="delivered", asOfTick=1)) == [
+            "delivered", "accepted", "requested", "shortage"]
         packet = dialogue(g, "material", episodeId="delivered", listenerId="writer")
         assert ids(packet) == ["delivered", "accepted", "requested", "shortage"]
         assert [e.get("causeOf") for e in packet["evidence"]] == [None, "delivered", "accepted", "requested"]
@@ -278,10 +282,12 @@ def version_change(root, client):
 
 
 def continuations(root, client):
-    cfg, slot = world(root, "combined", encoding="br2")
+    cfg, slot = world(root, "combined", encoding="br2", modules=[
+        "identity", "memory", "retrieval", "behavior", "deliberation", "chronicle", "skills"])
     policy = dict(actionId="carry", institutionId="north")
     with client(cfg, slot) as g:
         setup(g)
+        assert not g.call("skillStatus", actorId="peer")["skills"]
         learn(g, "manual", "Verify the seal before transport", domain="lore", practice=policy)
         g.call("teach", teacherId="writer", learnerId="peer", tick=0, lessonId="classroom",
                **{"from": dict(domain="lore", id="manual")})
@@ -298,6 +304,7 @@ def continuations(root, client):
             denied(g, "resolveDecision", packetId=stale, response='{"choice":1}')
             q = dict(actorId="peer", listenerId="peer")
             assert ids(decision(g, **q, practice=policy)) == ["classroom"]
+            assert not g.call("skillStatus", actorId="peer")["skills"]
             assert ids(decision(g, **q, question="promised")) == ["promised"]
             assert not ids(decision(g, **q, episodeId="arrival"))
             outcome = dict(entryId="arrival", kind="receipt", tick=0, salience=70,
