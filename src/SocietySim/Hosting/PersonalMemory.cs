@@ -297,6 +297,7 @@ internal sealed class PersonalMemory
             book.NoteObservationTick(entry.Tick);
         }
         foreach (var card in image.Cards ?? []) if (!book.Learn(card)) throw new InvalidDataException("Duplicate knowledge in checkpoint.");
+        book.knowledge.ValidateLessons(book.Registered);
         return book;
     }
 }

@@ -19,7 +19,7 @@ def world(root, label, *, encoding=None, modules=None):
     return cfg, cfg.with_suffix(".sim")
 
 
-def setup(g):
+def setup(g, *, host=False):
     for who in ("writer", "peer", "guest", "successor"):
         g.call("bindActor", actorId=who, hostKey=who, kind="agent", capabilities=["witness"])
     g.call("defineNeed", needId="focus", capacity=100, decay=0)
@@ -27,10 +27,13 @@ def setup(g):
     g.call("defineAction", actionId="carry", version=1, resourceId="supply", units=1,
            duration=1, effects=[dict(needId="focus", delta=1)])
     g.call("supplyTarget", targetId="bench-78", resourceId="supply", units=32, revision=1)
-    g.call("setupAutonomy", sites=[dict(siteId="home", neighbors=[], targets=["bench-78"])])
+    g.call("setupAutonomy", sites=[dict(siteId="home", neighbors=[], targets=["bench-78"])],
+           **({"execution": "host"} if host else {}))
     for who in ("writer", "peer"):
         g.call("addNeed", actorId=who, needId="focus", level=50)
     g.call("enrollActor", actorId="writer", home="home")
+    if host:
+        return
     g.call("setCommitment", actorId="writer", goalId="promise-21", authority="peer", revision=1,
            actionId="carry", targetId="bench-78", start=1, end=30, importance=99)
 
@@ -168,6 +171,47 @@ def practice(root, client):
     print("PASS institutional scope, explicit authority boundary, conflict, expiry and restore")
 
 
+def legacy(root, client):
+    cfg, slot = world(root, "legacy")
+    scope = dict(actionId="carry", institutionId="north")
+    first = dict(lessonId="middle", teacherId="writer", learnerId="peer", tick=0,
+                 **{"from": dict(domain="rules", id="source")})
+    second = dict(lessonId="after", teacherId="peer", learnerId="successor", tick=0,
+                  **{"from": dict(domain="rules", id="middle")})
+    with client(cfg, slot) as g:
+        setup(g, host=True)
+        learn(g, "source", "catalogue the cargo", domain="rules", practice=scope,
+              discloseTo=["peer", "successor"], untilTick=8)
+        g.call("addNeed", actorId="successor", needId="focus", level=50)
+        before = decision(g, actorId="successor")["legalMoves"]
+        assert g.call("teach", **first)["applied"]
+        assert g.call("retireActor", world="legacy", actorId="writer", identityRevision=1, revision=0,
+                      tick=0, eventId="retired", reason="retired")["applied"]
+        denied(g, "teach", **(first | dict(lessonId="retiredLesson")))
+        assert not g.call("teach", **first)["applied"]
+        assert g.call("teach", **second)["applied"]
+        assert decision(g, actorId="successor")["legalMoves"] == before
+        denied(g, "teach", **(second | dict(lessonId="leak", learnerId="guest")))
+        denied(g, "learn", recordId="counterfeit", domain="skill", source="peer", text="copied",
+               knownTo=["guest"], tick=0, basis="reported", lessonDepth=2)
+        sha = _save(g)
+    with client(cfg, slot, expected_sha256=sha) as g:
+        assert not g.call("teach", **second)["applied"]
+        q = dict(actorId="successor", listenerId="successor", practice=scope)
+        evidence = decision(g, **q)["visibleEvidence"]
+        assert len(evidence) == 1, evidence
+        e = evidence[0]
+        assert (e["originId"], e["source"], e["lessonDepth"], e["basis"]) == ("source", "peer", 2, "reported")
+        assert not ids(dialogue(g, "catalogue", **q, asOfTick=8))
+        assert not ids(dialogue(g, "catalogue", **(q | dict(listenerId="guest"))))
+        assert not ids(dialogue(g, "catalogue", **(q | dict(actorId="guest"))))
+        assert not ids(dialogue(g, "catalogue", actorId="successor", listenerId="successor"))
+        learn(g, "dispute", "do not catalogue cargo", domain="rules", source="guest",
+              knownTo=["successor"], practice=scope, basis="reported")
+        assert set(ids(dialogue(g, "catalogue", **q))) == {"after", "dispute"}
+    print("PASS two teaching hops, teacher retired, report and restriction retained, no skill authorization")
+
+
 def main():
     if not __debug__:
         raise RuntimeError("Enable assertions")
@@ -180,6 +224,7 @@ def main():
         unified(root, GameConnection)
         episode(root, GameConnection)
         practice(root, GameConnection)
+        legacy(root, GameConnection)
 
 
 if __name__ == "__main__":
