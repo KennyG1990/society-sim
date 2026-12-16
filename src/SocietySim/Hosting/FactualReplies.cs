@@ -51,7 +51,8 @@ internal sealed class FactualReplies
         ArgumentNullException.ThrowIfNull(query);
         if (query.FollowUpTo == null) return query;
         if (!turns.TryGetValue(query.FollowUpTo, out var prior) || prior.Query.ActorId != query.ActorId ||
-            prior.Query.ListenerId != query.ListenerId ||
+            prior.Query.ListenerId != query.ListenerId || prior.Query.Practice != query.Practice ||
+            prior.Query.EpisodeId != query.EpisodeId ||
             !(prior.Query.AdditionalListeners ?? []).SequenceEqual((query.AdditionalListeners ?? []).Order(StringComparer.Ordinal)) ||
             prior.Query.AsOfTick > query.AsOfTick ||
             (prior.Final ?? prior.Receipt)?.Status is null or "needs-review" or "fallback")

@@ -9,6 +9,7 @@ public sealed record ContextQuery(string ActorId, string Question, long AsOfTick
     string? Domain = null, string? RecordId = null, int Limit = 5, int MaxBytes = 4096, ContextRef[]? Anchors = null,
     string? Kind = null, string? Subject = null, string? Site = null, string? Basis = null, bool MatchFields = false)
 {
+    public PracticeScope? Practice { get; init; }
     public string? EpisodeId { get; init; }
     internal Retrieved[]? Episode { get; init; }
     public string[]? AdditionalListeners { get; init; }
@@ -93,9 +94,10 @@ internal sealed class ContextRetrieval
         var requested = query.Anchors ?? [];
         if (requested.Length > 4 || requested.Any(r => r == null || !ModuleCatalog.ValidId(r.Domain) || !ModuleCatalog.ValidId(r.Id)))
             throw new ArgumentException("Supply up to four valid context anchors.");
+        query.Practice?.Check();
         if (query.EpisodeId != null)
         {
-            if (requested.Length != 0 || query.FollowUpTo != null || query.RecordId != null || query.Kind != null ||
+            if (query.Practice != null || requested.Length != 0 || query.FollowUpTo != null || query.RecordId != null || query.Kind != null ||
                 query.Subject != null || query.Site != null || query.Basis != null || query.LinkDepth != 0 ||
                 query.Domain is not (null or "event"))
                 throw new ArgumentException("Episode recall uses a single event root without other filters.");
@@ -117,7 +119,7 @@ internal sealed class ContextRetrieval
             durable = common;
         }
         else if (query.AudienceRevision > 0) durable = durable.Where(e => e.Domain != "turn");
-        var visible = durable.Concat(query.Temporary).Where(e => (enabledDomains == null || enabledDomains.Contains(e.Domain)) &&
+        var visible = durable.Concat(query.Temporary).Where(e => e.Practice == query.Practice && (enabledDomains == null || enabledDomains.Contains(e.Domain)) &&
             (selectedDomains == null || selectedDomains.Contains(e.Domain))).ToArray();
         anchors = requested.SelectMany(r => visible.Where(e => e.Domain == r.Domain && e.Id == r.Id)).ToArray();
         var evidence = visible.Where(e => (query.Domain == null || e.Domain == query.Domain) &&
@@ -210,7 +212,7 @@ internal sealed class ContextRetrieval
             return (cosine - dense.Mean) / dense.Scale + .1 * wordScore;
         }
         // A relative winner alone can be entirely unrelated. Keep an absolute floor as well.
-        bool Earned(Retrieved h) => Query.MatchFields || Query.RecordId != null || ExactIdentifiers ||
+        bool Earned(Retrieved h) => (Query.Automatic && Query.Practice != null) || Query.MatchFields || Query.RecordId != null || ExactIdentifiers ||
             (Query.PreviousEvidence.Length > 0 && Query.PreviousEvidence.Contains(new(h.Evidence.Domain, h.Evidence.Id))) ||
             h.Lexical > 0 || h.Cosine >= .40 ||
             (coverage >= 8 && h.Cosine >= .22 && (h.Cosine - dense.Mean) / dense.Scale >= 1);

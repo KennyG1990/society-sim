@@ -6,6 +6,7 @@ namespace SocietySim.Hosting;
 
 public sealed record DecisionRequest(string ActorId, long Tick, int MaxCandidates = 8, int MaxEvidence = 5, string? ListenerId = null)
 {
+    public PracticeScope? Practice { get; init; }
     public string? EpisodeId { get; init; }
     public string? Question { get; init; }
     public string[]? Domains { get; init; }
@@ -147,7 +148,8 @@ internal sealed class DecisionPacketBook
             var query = project(new(request.ActorId, question, request.Tick, request.ListenerId,
                 Limit: Math.Max(1, request.MaxEvidence), MaxBytes: request.MaxBytes)
             {
-                Automatic = request.Question == null, Domains = selected, AdditionalListeners = listeners, EpisodeId = request.EpisodeId
+                Automatic = request.Question == null, Domains = selected, AdditionalListeners = listeners, EpisodeId = request.EpisodeId,
+                Practice = request.Practice
             });
             var retrieval = new ContextRetrieval(world, memory, query, domains, social);
             Evidence[] evidence = request.MaxEvidence == 0 ? [] : retrieval.Compile(retrieval.Search()).Evidence;

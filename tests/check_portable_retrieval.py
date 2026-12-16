@@ -134,6 +134,40 @@ def episode(root, client):
     print("PASS exact episode, missing cause, hidden path, actual outcome, separate process and rewind")
 
 
+def practice(root, client):
+    cfg, slot = world(root, "guidance")
+    scope = dict(actionId="carry", institutionId="north")
+    other = dict(scope, institutionId="south")
+    with client(cfg, slot) as g:
+        setup(g)
+        original = decision(g)["legalMoves"]
+        learn(g, "old", "cargo was unrestricted", domain="rules", practice=scope, untilTick=1)
+        learn(g, "north", "cargo needs a writ", domain="rules", practice=scope,
+              links=[dict(domain="rules", id="south")])
+        learn(g, "south", "cargo needs no writ", domain="rules", practice=other)
+        learn(g, "task", "cargo weighs one unit", domain="skill", practice=dict(actionId="weigh", institutionId="north"))
+        learn(g, "peer", "cargo needs no writ", source="peer", domain="rules", basis="reported",
+              practice=scope, discloseTo=["peer"])
+        assert not ids(dialogue(g, "cargo"))
+        assert ids(dialogue(g, "cargo", practice=scope, asOfTick=1, linkDepth=2,
+                            anchors=[dict(domain="rules", id="south")])) == ["north"]
+        assert ids(dialogue(g, "cargo", practice=other)) == ["south"]
+        assert not ids(dialogue(g, "cargo", practice=dict(actionId="carry")))
+        assert not ids(decision(g, actorId="peer", practice=scope))
+        assert set(ids(decision(g, practice=scope))) == {"old", "north"}
+        assert decision(g, practice=scope)["legalMoves"] == original
+        denied(g, "prepareDecision", actorId="writer", tick=0, practice={})
+        denied(g, "prepareDecision", actorId="writer", tick=0, practice=scope, episodeId="wrong")
+        sha = _save(g)
+    with client(cfg, slot, expected_sha256=sha) as g:
+        options = g.call("prepareReply", query=dict(actorId="writer", listenerId="peer",
+                         question="cargo", practice=scope, asOfTick=1), presentation="sourced")["options"]
+        assert {o["account"]["basis"] for o in options} == {"canon", "reported"}, options
+        assert all(o["account"]["practice"] == scope for o in options)
+        assert decision(g, practice=scope)["legalMoves"] == original
+    print("PASS institutional scope, explicit authority boundary, conflict, expiry and restore")
+
+
 def main():
     if not __debug__:
         raise RuntimeError("Enable assertions")
@@ -145,6 +179,7 @@ def main():
         from client import GameConnection
         unified(root, GameConnection)
         episode(root, GameConnection)
+        practice(root, GameConnection)
 
 
 if __name__ == "__main__":

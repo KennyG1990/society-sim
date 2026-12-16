@@ -8,6 +8,12 @@ For enabled memory, retrieval and chronicle, pass `episodeId` to `compileContext
 
 The event domain returns the named entry and its recorded causes, never later effects. Each record has a `chronicleId` and each retained ancestor gives the immediate `causeOf`. This is a bounded path sample (eight hops, 128 inspected links, 32 entries before request limits). Hidden or missing roots return nothing. No lexical fallback or external embedding. To ask about delivery, supply the actual delivery entry. An acceptance alone cannot establish it.
 
+## Guidance for a particular job or institution
+
+Attach the same `practice` object to `learn` and to the question or decision that needs it. For example, `{"actionId":"carry","institutionId":"north"}` selects guidance for that procedure at that institution. Either ID can stand alone. Omitted fields must also be absent on the card. An unscoped search skips scoped guidance. Exact `readAccount` remains available to an authorized holder.
+
+Use a fresh record ID for each edition and nonoverlapping `tick` and `untilTick` ranges. Overlapping accounts can disagree. Supply `knownTo` and `discloseTo` for access control. A scope describes applicability and never grants membership, skill, a legal move or permission. Explicit practice selection narrows the entire evidence set, including linked records and anchors.
+
 ## Domain sheet
 
 | Research domain | API name | What the host supplies |
