@@ -8,10 +8,10 @@ Society Sim exposes three opt-in host ergonomics surfaces for UI adapters, plann
 
 ## 1. Typed Delta Feed
 
-- `beginDeltaFeed` (`EngineSession.BeginDeltaFeed`): Opt-in bounded in-memory ring buffer (`capacity`: `16..65536`, default `4096`; optional `categories` filter; `includePrivate: false` by default). Calling again with identical normalized options is idempotent; changing options requires `endDeltaFeed` first.
-- `pollDeltas` (`EngineSession.PollDeltas`): Cursor-paginated read (`sinceCursor`, `limit` `1..4096`, optional `categories`, `actorId`, `siteId`, `sinceTick`). Returns `nextCursor`, `oldestAvailableCursor`, `latestCursor`, `truncated`, `gapDetected` and `droppedBeforeCursor` when the ring overwrote unpolled cursors.
+- `beginDeltaFeed` (`EngineSession.BeginDeltaFeed`): Opt-in bounded in-memory ring buffer (`capacity`: `16..65536`, default `4096`; optional `categories` filter; optional `kinds` filter; `includePrivate: false` by default). Calling again with identical normalized options is idempotent; changing options requires `endDeltaFeed` first.
+- `pollDeltas` (`EngineSession.PollDeltas`): Cursor-paginated read (`sinceCursor`, `limit` `1..4096`, optional `categories`, `kinds`, `actorId`, `siteId`, `sinceTick`). Returns `nextCursor`, `oldestAvailableCursor`, `latestCursor`, `truncated`, `gapDetected` and `droppedBeforeCursor` when the ring overwrote unpolled cursors.
 - `deltaFeedStatus` / `endDeltaFeed` (`EngineSession.DeltaFeedStatus`, `EngineSession.EndDeltaFeed`): Inspect cursor bounds and drop counts, or tear down the ring buffer immediately.
-- **Privacy by default**: Private observations, private lessons, secret ballots (`castSecretBallot`), private chronicle entries (`visibility != "public"`) and unexposed deception records are omitted unless `includePrivate: true` is opted into.
+- **Privacy by default**: Private observations, private lessons, secret ballots (`castSecretBallot`), private chronicle entries (`visibility != "public"`) and unexposed deception records are omitted unless `includePrivate: true` is opted into. When `social` and `behavior` are active and subscribed (with `"social"` / `"socialExchange"`), co-located inter-actor exchanges emit sanitized `socialExchange` deltas (`category: "social"`, `kind: "socialExchange"`, `actorId`, `otherActorId`, `siteId`, `exchangeKind`: `"share" | "retract" | "greet" | "contest"`, `subjectId`, `tone`, with `eventId: null` and `referenceId: null`) without leaking `lie` flags, private motives, unexposed beliefs, or private affect impulses.
 
 ## 2. Counterfactual Session Forking
 

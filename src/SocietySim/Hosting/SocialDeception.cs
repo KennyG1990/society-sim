@@ -193,8 +193,9 @@ internal sealed partial class Social
         edges[a][b] = Edge(a, b) with { CaughtLies = count };
     }
 
-    private bool TryAutonomousLie(string speaker, string recipient, long tick, ActorIdentities ids)
+    private bool TryAutonomousLie(string speaker, string recipient, long tick, ActorIdentities ids, out string? subject)
     {
+        subject = null;
         if (PersonalityOf(speaker).Honesty >= 70) return false;
         var candidates = firsthand.Where(kv => kv.Key.Actor == speaker && kv.Key.Predicate == "availability" && !kv.Key.Contest)
             .Select(kv => kv.Value)
@@ -208,9 +209,13 @@ internal sealed partial class Social
                 continue;
             if (!CanDeceive(speaker, recipient, local.Subject, "availability", "empty", tick, out _, out _))
                 continue;
-            Apply(new(lieId, tick, speaker, "lie", recipient, Subject: local.Subject, Predicate: "availability",
-                Value: "empty", Reference: local.Origin, Until: local.Until, Confidence: local.Confidence), ids, null);
-            return true;
+            if (Apply(new(lieId, tick, speaker, "lie", recipient, Subject: local.Subject, Predicate: "availability",
+                Value: "empty", Reference: local.Origin, Until: local.Until, Confidence: local.Confidence), ids, null))
+            {
+                subject = local.Subject;
+                return true;
+            }
+            return false;
         }
         return false;
     }

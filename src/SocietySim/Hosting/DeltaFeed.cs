@@ -1,6 +1,9 @@
 namespace SocietySim.Hosting;
 
-public sealed record DeltaFeedOptions(int Capacity = 4096, string[]? Categories = null, bool IncludePrivate = false);
+public sealed record DeltaFeedOptions(int Capacity = 4096, string[]? Categories = null, bool IncludePrivate = false)
+{
+    public string[]? Kinds { get; init; }
+}
 
 public sealed record DeltaFeedStatus(
     bool Active,
@@ -11,7 +14,10 @@ public sealed record DeltaFeedStatus(
     int Buffered,
     long Dropped,
     string[]? Categories,
-    bool IncludePrivate);
+    bool IncludePrivate)
+{
+    public string[]? Kinds { get; init; }
+}
 
 public sealed record DeltaQuery(
     long SinceCursor = 0,
@@ -19,7 +25,10 @@ public sealed record DeltaQuery(
     string[]? Categories = null,
     string? ActorId = null,
     string? SiteId = null,
-    long? SinceTick = null);
+    long? SinceTick = null)
+{
+    public string[]? Kinds { get; init; }
+}
 
 public sealed record DeltaEntry(
     long Cursor,
@@ -33,7 +42,11 @@ public sealed record DeltaEntry(
     string? SubjectId = null,
     string? ReferenceId = null,
     long? Amount = null,
-    bool Private = false);
+    bool Private = false)
+{
+    public string? ExchangeKind { get; init; }
+    public string? Tone { get; init; }
+}
 
 public sealed record DeltaBatch(
     long SinceCursor,
@@ -61,31 +74,36 @@ internal sealed class DeltaFeedBuffer
     private readonly DeltaEntry[] ring;
     private readonly HashSet<string>? categoryFilter;
     private readonly string[]? normalizedCategories;
+    private readonly HashSet<string>? kindFilter;
+    private readonly string[]? normalizedKinds;
     private readonly bool includePrivate;
     private int head;
     private int count;
     private long latestCursor;
     private long dropped;
 
-    private DeltaFeedBuffer(int capacity, string[]? normalizedCategories, bool includePrivate)
+    private DeltaFeedBuffer(int capacity, string[]? normalizedCategories, string[]? normalizedKinds, bool includePrivate)
     {
         ring = new DeltaEntry[capacity];
         this.normalizedCategories = normalizedCategories;
         categoryFilter = normalizedCategories == null ? null : new HashSet<string>(normalizedCategories, StringComparer.Ordinal);
+        this.normalizedKinds = normalizedKinds;
+        kindFilter = normalizedKinds == null ? null : new HashSet<string>(normalizedKinds, StringComparer.Ordinal);
         this.includePrivate = includePrivate;
     }
 
-    internal static (int Capacity, string[]? Categories, bool IncludePrivate) NormalizeOptions(DeltaFeedOptions? options)
+    internal static (int Capacity, string[]? Categories, string[]? Kinds, bool IncludePrivate) NormalizeOptions(DeltaFeedOptions? options)
     {
         var opts = options ?? new DeltaFeedOptions();
         if (opts.Capacity is < MinCapacity or > MaxCapacity)
             throw new ArgumentException($"Delta feed capacity must be between {MinCapacity} and {MaxCapacity}.");
         string[]? normalized = NormalizeCategories(opts.Categories, allowEmptyError: true);
-        return (opts.Capacity, normalized, opts.IncludePrivate);
+        string[]? normalizedKinds = NormalizeKinds(opts.Kinds, allowEmptyError: true);
+        return (opts.Capacity, normalized, normalizedKinds, opts.IncludePrivate);
     }
 
-    internal static DeltaFeedBuffer Create((int Capacity, string[]? Categories, bool IncludePrivate) normalized) =>
-        new(normalized.Capacity, normalized.Categories, normalized.IncludePrivate);
+    internal static DeltaFeedBuffer Create((int Capacity, string[]? Categories, string[]? Kinds, bool IncludePrivate) normalized) =>
+        new(normalized.Capacity, normalized.Categories, normalized.Kinds, normalized.IncludePrivate);
 
     private static string[]? NormalizeCategories(string[]? raw, bool allowEmptyError)
     {
@@ -102,19 +120,44 @@ internal sealed class DeltaFeedBuffer
         return set.ToArray();
     }
 
-    internal bool Matches((int Capacity, string[]? Categories, bool IncludePrivate) normalized) =>
+    private static string[]? NormalizeKinds(string[]? raw, bool allowEmptyError)
+    {
+        if (raw == null) return null;
+        if (raw.Length == 0 && allowEmptyError)
+            throw new ArgumentException("Supply at least one delta kind or omit kinds for all.");
+        var set = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (string item in raw)
+        {
+            ModuleCatalog.CheckId(item, "deltaKind");
+            set.Add(item);
+        }
+        return set.ToArray();
+    }
+
+    internal bool Matches((int Capacity, string[]? Categories, string[]? Kinds, bool IncludePrivate) normalized) =>
         ring.Length == normalized.Capacity &&
         includePrivate == normalized.IncludePrivate &&
         (normalizedCategories == null
             ? normalized.Categories == null
-            : normalized.Categories != null && normalizedCategories.SequenceEqual(normalized.Categories));
+            : normalized.Categories != null && normalizedCategories.SequenceEqual(normalized.Categories)) &&
+        (normalizedKinds == null
+            ? normalized.Kinds == null
+            : normalized.Kinds != null && normalizedKinds.SequenceEqual(normalized.Kinds));
 
     internal DeltaFeedStatus Status()
     {
         long oldest = count == 0 ? 0 : ring[head].Cursor;
         return new(true, latestCursor, oldest, latestCursor, ring.Length, count, dropped,
-            normalizedCategories?.ToArray(), includePrivate);
+            normalizedCategories?.ToArray(), includePrivate)
+        {
+            Kinds = normalizedKinds?.ToArray()
+        };
     }
+
+    internal bool Accepts(string category, string kind, bool isPrivate = false) =>
+        (!isPrivate || includePrivate) &&
+        (categoryFilter == null || categoryFilter.Contains(category)) &&
+        (kindFilter == null || kindFilter.Contains(kind));
 
     internal void Emit(
         long tick,
@@ -127,14 +170,19 @@ internal sealed class DeltaFeedBuffer
         string? subjectId = null,
         string? referenceId = null,
         long? amount = null,
-        bool isPrivate = false)
+        bool isPrivate = false,
+        string? exchangeKind = null,
+        string? tone = null)
     {
-        if (isPrivate && !includePrivate) return;
-        if (categoryFilter != null && !categoryFilter.Contains(category)) return;
+        if (!Accepts(category, kind, isPrivate)) return;
 
         long cursor = checked(++latestCursor);
         var entry = new DeltaEntry(cursor, tick, category, kind, eventId, actorId, otherActorId,
-            siteId, subjectId, referenceId, amount, isPrivate);
+            siteId, subjectId, referenceId, amount, isPrivate)
+        {
+            ExchangeKind = exchangeKind,
+            Tone = tone
+        };
         if (count == ring.Length)
         {
             ring[head] = entry;
@@ -161,6 +209,8 @@ internal sealed class DeltaFeedBuffer
         if (query.SiteId != null) ModuleCatalog.CheckId(query.SiteId, "siteId");
         string[]? qCats = NormalizeCategories(query.Categories, allowEmptyError: true);
         HashSet<string>? qCatSet = qCats == null ? null : new HashSet<string>(qCats, StringComparer.Ordinal);
+        string[]? qKinds = NormalizeKinds(query.Kinds, allowEmptyError: true);
+        HashSet<string>? qKindSet = qKinds == null ? null : new HashSet<string>(qKinds, StringComparer.Ordinal);
 
         if (query.SinceCursor > latestCursor)
             throw new ArgumentException("Delta cursor is ahead of the current stream.");
@@ -176,6 +226,7 @@ internal sealed class DeltaFeedBuffer
             var entry = ring[(head + i) % ring.Length];
             if (entry.Cursor <= query.SinceCursor) continue;
             if (qCatSet != null && !qCatSet.Contains(entry.Category)) continue;
+            if (qKindSet != null && !qKindSet.Contains(entry.Kind)) continue;
             if (query.ActorId != null && entry.ActorId != query.ActorId && entry.OtherActorId != query.ActorId) continue;
             if (query.SiteId != null && entry.SiteId != query.SiteId) continue;
             if (query.SinceTick != null && entry.Tick < query.SinceTick.Value) continue;
@@ -236,6 +287,9 @@ public sealed partial class EngineSession
         return deltaFeed.Poll(query ?? new DeltaQuery());
     }
 
+    internal bool IsDeltaFeedActive(string category, string kind, bool isPrivate = false) =>
+        deltaFeed != null && deltaFeed.Accepts(category, kind, isPrivate);
+
     internal void EmitDelta(
         long tick,
         string category,
@@ -247,9 +301,29 @@ public sealed partial class EngineSession
         string? subjectId = null,
         string? referenceId = null,
         long? amount = null,
-        bool isPrivate = false)
+        bool isPrivate = false,
+        string? exchangeKind = null,
+        string? tone = null)
     {
         if (deltaFeed == null) return;
-        deltaFeed.Emit(tick, category, kind, eventId, actorId, otherActorId, siteId, subjectId, referenceId, amount, isPrivate);
+        deltaFeed.Emit(tick, category, kind, eventId, actorId, otherActorId, siteId, subjectId, referenceId, amount, isPrivate,
+            exchangeKind, tone);
+    }
+
+    internal void EmitSocialExchange(
+        long tick,
+        string speakerId,
+        string listenerId,
+        string siteId,
+        string exchangeKind,
+        string? subjectId,
+        bool isPrivate = false)
+    {
+        if (!IsDeltaFeedActive("social", "socialExchange", isPrivate)) return;
+        string tone = affect?.PublicTone(speakerId, tick) ?? "steady";
+        deltaFeed!.Emit(tick, "social", "socialExchange",
+            eventId: null, actorId: speakerId, otherActorId: listenerId, siteId: siteId,
+            subjectId: subjectId, referenceId: null, amount: null, isPrivate: isPrivate,
+            exchangeKind: exchangeKind, tone: tone);
     }
 }

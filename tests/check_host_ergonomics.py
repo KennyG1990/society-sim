@@ -54,8 +54,10 @@ def test_capabilities_and_zero_overhead_parity(root: Path, dotnet: str, GameConn
     assert modules.get("forkSessionVersion") == 1
     assert modules.get("inspectorVersion") == 1
     caps = modules.get("capabilities", {})
-    for key in ("deltaFeed", "forkSession", "inspector"):
+    for key in ("deltaFeed", "forkSession", "inspector", "socialExchange"):
         assert caps.get(key, {}).get("version") == 1, f"Missing capability {key}: {caps}"
+    by_mod = {m["id"]: m for m in modules["modules"]}
+    assert by_mod["social"].get("socialExchangeVersion") == 1, by_mod["social"]
     expected_ops = {
         "configure", "sessionStats",
         "beginDeltaFeed", "pollDeltas", "endDeltaFeed", "deltaFeedStatus",
@@ -462,6 +464,170 @@ def test_actor_inspector_epistemic_and_historical(root: Path, GameConnection) ->
                data=dict(eventId="m-obs-over", tick=16, text="Over budget.", witnesses=["m1"]))
 
 
+def test_social_exchange_deltas_privacy_and_controls(root: Path, GameConnection) -> None:
+    provides = ["actorIds", "witnesses", "opportunities", "actionOutcomes"]
+    enable = ["identity", "behavior", "social", "affect", "network", "memory"]
+
+    # 1. Opt-out zero-overhead checkpoint parity in plain & br2
+    for encoding in (None, "br2"):
+        label = encoding or "plain"
+        compaction = {"retainObservations": 1, "retainTransfers": 1} if encoding == "br2" else None
+        bytes_by_mode = []
+        for mode in ("off", "all", "kinds"):
+            sub = root / f"ex-par-{label}-{mode}"
+            sub.mkdir()
+            cfg, _ = _cfg(sub, f"ex-par-{label}", enable, provides, encoding=encoding, compaction=compaction)
+            slot = sub / "world.sim"
+            with GameConnection(cfg, slot) as g:
+                if mode == "all":
+                    assert g.call("beginDeltaFeed", capacity=64)["active"]
+                elif mode == "kinds":
+                    assert g.call("beginDeltaFeed", capacity=64, kinds=["socialExchange"])["kinds"] == ["socialExchange"]
+                for who in ("a1", "a2"):
+                    g.call("bindActor", actorId=who, hostKey=who, kind="resident", capabilities=["witness"])
+                g.call("defineNeed", needId="energy", capacity=100, decay=0)
+                g.call("addNeed", actorId="a1", needId="energy", level=95)
+                g.call("addNeed", actorId="a2", needId="energy", level=95)
+                g.call("setupAutonomy", sites=[dict(siteId="hub", neighbors=[], targets=[])], execution="sim")
+                g.call("enrollActor", actorId="a1", home="hub")
+                g.call("enrollActor", actorId="a2", home="hub")
+                g.call("recordSocial", eventId="t1", tick=0, actorId="a1", kind="talk", value="on")
+                g.call("recordSocial", eventId="t2", tick=0, actorId="a2", kind="talk", value="on")
+                g.call("recordSocial", eventId="s1", tick=0, actorId="a1", kind="see", subject="mill", predicate="grain", value="full", until=20)
+                g.call("recordSocial", eventId="h1", tick=0, actorId="a1", other="a2", kind="help")
+                g.call("advanceAutonomy", until=1, budget=16, batch=1)
+                if mode == "kinds":
+                    rows = g.call("pollDeltas", sinceCursor=0, limit=64)["entries"]
+                    assert len(rows) >= 2 and all(e["kind"] == "socialExchange" for e in rows)
+                if mode != "off":
+                    g.call("endDeltaFeed")
+                g.call("save")
+            bytes_by_mode.append(slot.read_bytes())
+        assert bytes_by_mode[0] == bytes_by_mode[1] == bytes_by_mode[2], f"{label} socialExchange parity diverged!"
+
+    # 2. All 4 exchangeKind values, kinds filter/validation, private affect tone non-leakage, deception privacy, Talk=off, NetworkInTransit
+    cfg, slot = _cfg(root, "ex-live", enable, provides)
+    with GameConnection(cfg, slot) as g:
+        denied(g, "beginDeltaFeed", capacity=64, kinds=[])
+        denied(g, "beginDeltaFeed", capacity=64, kinds=[""])
+        denied(g, "beginDeltaFeed", capacity=64, kinds=["   "])
+        reord = g.call("beginDeltaFeed", capacity=64, kinds=["transfer", "socialExchange", "transfer"])
+        assert reord["kinds"] == ["socialExchange", "transfer"]
+        assert g.call("beginDeltaFeed", capacity=64, kinds=["socialExchange", "transfer"])["kinds"] == ["socialExchange", "transfer"]
+        assert g.call("endDeltaFeed")["ended"]
+
+        st = g.call("beginDeltaFeed", capacity=128, includePrivate=False)
+        assert st.get("kinds") is None
+        denied(g, "pollDeltas", sinceCursor=0, kinds=[])
+        denied(g, "pollDeltas", sinceCursor=0, kinds=[""])
+
+        for who in ("alice", "bob", "carol", "mira", "target"):
+            g.call("bindActor", actorId=who, hostKey=who, kind="resident", capabilities=["witness"])
+        g.call("defineNeed", needId="energy", capacity=100, decay=0)
+        for who in ("alice", "bob", "carol"):
+            g.call("addNeed", actorId=who, needId="energy", level=95)
+        g.call("addNeed", actorId="target", needId="energy", level=74)
+        g.call("addNeed", actorId="mira", needId="energy", level=95)
+        g.call("setupAutonomy", sites=[dict(siteId="hub", neighbors=[], targets=[])], execution="sim")
+        for who in ("alice", "bob", "carol", "target"):
+            g.call("enrollActor", actorId=who, home="hub")
+        g.call("enrollActor", actorId="mira", home="hub",
+               discretionary=dict(enabled=True, cooldown=0, dwellTicks=1, socialWeight=100, gatheringWeight=0, selfMaintenanceWeight=0))
+        for who in ("alice", "bob", "carol", "mira", "target"):
+            g.call("recordSocial", eventId=f"tk-{who}", tick=0, actorId=who, kind="talk", value="on")
+
+        # Private affect on alice must stay tone="steady"; public hardship -> "distressed"; public support -> "uplifted" on carol
+        g.call("observe", eventId="mem-priv", tick=0, text="Private worry", witnesses=["alice"], site="hub", kind="secret")
+        g.call("recordAffect", eventId="aff-priv", tick=0, actorId="alice", kind="hardship", evidenceId="mem-priv", site="hub", intensity=3, private=True)
+        g.call("recordSocial", eventId="obs-road", tick=0, actorId="alice", kind="see", subject="road", predicate="pass", value="open", until=30)
+        g.call("recordSocial", eventId="tell-road", tick=0, actorId="alice", other="bob", kind="tell", reference="obs-road")
+        g.call("recordSocial", eventId="wd-road", tick=0, actorId="alice", kind="withdraw", reference="obs-road")
+        g.call("recordSocial", eventId="tell-wd", tick=0, actorId="alice", other="bob", kind="tell", reference="wd-road")
+
+        g.call("observe", eventId="mem-pub", tick=0, text="Market fire", witnesses=["alice"], site="hub", kind="hazard")
+        g.call("observe", eventId="mem-pub-2", tick=0, text="Storm damage", witnesses=["alice"], site="hub", kind="hazard")
+        g.call("recordAffect", eventId="aff-pub", tick=0, actorId="alice", kind="hardship", evidenceId="mem-pub", site="hub", intensity=3, private=False)
+        g.call("recordAffect", eventId="aff-pub-2", tick=0, actorId="alice", kind="hardship", evidenceId="mem-pub-2", site="hub", intensity=3, private=False)
+        g.call("recordSocial", eventId="hlp-ab", tick=0, actorId="alice", other="bob", kind="help")
+        g.call("supportAffect", eventId="sup-ac", tick=0, supporterId="alice", recipientId="carol", site="hub", strength=3)
+        g.call("recordSocial", eventId="hlp-cb", tick=0, actorId="carol", other="bob", kind="help")
+        g.call("recordSocial", eventId="f-g", tick=0, actorId="alice", kind="found", subject="guild")
+        g.call("recordSocial", eventId="j-b", tick=0, actorId="bob", kind="join", subject="guild")
+        g.call("recordSocial", eventId="cnt-ab", tick=0, actorId="alice", other="bob", kind="contest", subject="guild")
+        g.call("recordSocial", eventId="prm-ab", tick=0, actorId="alice", other="bob", kind="promise")
+        g.call("recordSocial", eventId="kpt-ab", tick=0, actorId="alice", other="bob", kind="kept", reference="prm-ab")
+        g.call("recordSocial", eventId="sup-ab", tick=0, actorId="alice", other="bob", kind="support", subject="guild")
+
+        # Deliberate place lie & autonomous Converse lie (habitual liar mira -> target)
+        g.call("recordSocial", eventId="p-mira", tick=0, actorId="mira", kind="personality",
+               personality=dict(honesty=10, selfInterest=90, loyalty=10, caution=10))
+        g.call("recordSocial", eventId="secret-obs", tick=0, actorId="mira", kind="see", subject="gate", predicate="lock", value="shut", until=30, private=True)
+        g.call("recordSocial", eventId="secret-lie", tick=0, actorId="mira", other="target", kind="lie",
+               subject="gate", predicate="lock", value="broken", reference="secret-obs", until=30, private=False)
+        g.call("advanceAutonomy", until=2, budget=64, batch=1)
+        g.call("recordSocial", eventId="priv-spring", tick=2, actorId="mira", kind="see",
+               subject="spring", predicate="availability", value="available", until=30, private=True)
+        g.call("advanceAutonomy", until=3, budget=64, batch=2)
+
+        ex_only = g.call("pollDeltas", sinceCursor=0, limit=128, kinds=["socialExchange"])["entries"]
+        assert any(e.get("actorId") == "alice" and e.get("exchangeKind") == "share" and e.get("subjectId") == "road" and e.get("tone") == "steady" for e in ex_only)
+        assert any(e.get("actorId") == "alice" and e.get("exchangeKind") == "retract" and e.get("subjectId") == "road" for e in ex_only)
+        assert any(e.get("actorId") == "alice" and e.get("exchangeKind") == "greet" and e.get("tone") == "distressed" for e in ex_only)
+        assert any(e.get("actorId") == "carol" and e.get("exchangeKind") == "greet" and e.get("tone") == "uplifted" for e in ex_only)
+        assert any(e.get("actorId") == "alice" and e.get("exchangeKind") == "contest" and e.get("subjectId") == "guild" for e in ex_only)
+        assert any(e.get("actorId") == "mira" and e.get("exchangeKind") == "greet" and e.get("siteId") == "hub" for e in ex_only)
+        assert any(e.get("actorId") == "mira" and e.get("otherActorId") == "target" and e.get("exchangeKind") == "share" and e.get("subjectId") == "gate" for e in ex_only)
+        assert any(e.get("actorId") == "mira" and e.get("otherActorId") == "target" and e.get("exchangeKind") == "share" and e.get("subjectId") == "spring" for e in ex_only)
+        assert any(e.get("actorId") == "alice" and e.get("otherActorId") == "bob" and e.get("exchangeKind") == "greet" and e.get("subjectId") == "guild" for e in ex_only)
+
+        all_pub = g.call("pollDeltas", sinceCursor=0, limit=128)["entries"]
+        for entry in all_pub:
+            raw = json.dumps(entry)
+            for forbidden in ("\"lie\"", "isLie", "motive", "concealment", "habitual", "secret-obs", "secret-lie", "priv-spring", "deliberateLie", "fabrication"):
+                assert forbidden.lower() not in raw.lower(), f"Leak '{forbidden}' in {raw}"
+            if entry["kind"] == "socialExchange":
+                assert "eventId" not in entry and "referenceId" not in entry and not entry.get("private", False)
+                if entry.get("subjectId") == "spring":
+                    assert "available" not in raw.lower() and "empty" not in raw.lower()
+
+        # Option A: talk="off" suppresses autonomous Converse & socialVisit greet while host-directed recordSocial still emits
+        cur_before = g.call("deltaFeedStatus")["latestCursor"]
+        g.call("recordSocial", eventId="tk-off", tick=3, actorId="target", kind="talk", value="off")
+        g.call("recordSocial", eventId="tk-mira-off", tick=3, actorId="mira", kind="talk", value="off")
+        g.call("recordSocial", eventId="obs-sil", tick=3, actorId="alice", kind="see", subject="well", predicate="water", value="clean", until=30)
+        g.call("advanceAutonomy", until=5, budget=32, batch=3)
+        after_talk_off = g.call("pollDeltas", sinceCursor=cur_before, limit=64, kinds=["socialExchange"])["entries"]
+        assert not any(e.get("actorId") == "target" or e.get("otherActorId") == "target" for e in after_talk_off)
+        assert not any(e.get("actorId") == "mira" and e.get("exchangeKind") == "greet" for e in after_talk_off)
+        cur_host = g.call("deltaFeedStatus")["latestCursor"]
+        g.call("recordSocial", eventId="host-hlp-off", tick=5, actorId="mira", other="bob", kind="help")
+        host_off_ex = g.call("pollDeltas", sinceCursor=cur_host, limit=16, kinds=["socialExchange"])["entries"]
+        assert len(host_off_ex) == 1 and host_off_ex[0]["exchangeKind"] == "greet" and host_off_ex[0]["actorId"] == "mira"
+
+    # 3. NetworkInTransit suppresses socialExchange & rejects place-scoped RecordSocial
+    tr_cfg, tr_slot = _cfg(root, "ex-transit", enable, provides)
+    with GameConnection(tr_cfg, tr_slot) as g:
+        g.call("beginDeltaFeed", capacity=64, kinds=["socialExchange"])
+        for who in ("lead", "peer"):
+            g.call("bindActor", actorId=who, hostKey=who, kind="resident", capabilities=["witness"])
+        g.call("defineNeed", needId="energy", capacity=100, decay=0)
+        g.call("addNeed", actorId="lead", needId="energy", level=95)
+        g.call("addNeed", actorId="peer", needId="energy", level=95)
+        g.call("defineSettlement", eventId="sa", tick=0, siteId="alpha")
+        g.call("defineSettlement", eventId="sb", tick=0, siteId="beta")
+        g.call("defineRoute", eventId="rt", tick=0, routeId="rt1", fromSiteId="alpha", toSiteId="beta", latencyTicks=2, travelTicks=4)
+        g.call("setupAutonomy", sites=[dict(siteId="alpha", neighbors=[], targets=[])], execution="sim")
+        for who in ("lead", "peer"):
+            g.call("enrollActor", actorId=who, home="alpha",
+                   discretionary=dict(enabled=True, cooldown=0, dwellTicks=1, socialWeight=100, gatheringWeight=0, selfMaintenanceWeight=0))
+            g.call("recordSocial", eventId=f"tk-{who}", tick=0, actorId=who, kind="talk", value="on")
+        g.call("recordSocial", eventId="obs-tr", tick=0, actorId="lead", kind="see", subject="well", predicate="water", value="clean", until=30)
+        g.call("dispatchCaravan", eventId="car-1", tick=0, caravanId="cv-1", routeId="rt1", fromSiteId="alpha", toSiteId="beta", leaderId="lead")
+        denied(g, "recordSocial", eventId="hlp-tr", tick=0, actorId="lead", other="peer", kind="help")
+        g.call("advanceAutonomy", until=3, budget=32, batch=1)
+        assert g.call("pollDeltas", sinceCursor=0, limit=64)["entries"] == []
+
+
 def main(argv: list[str] | None = None) -> None:
     if not __debug__:
         raise RuntimeError("Enable Python assertions")
@@ -479,7 +645,8 @@ def main(argv: list[str] | None = None) -> None:
         test_delta_feed_cursors_privacy_and_eviction(root, GameConnection)
         test_counterfactual_forks_and_budgets(root, GameConnection)
         test_actor_inspector_epistemic_and_historical(root, GameConnection)
-    print("PASS host ergonomics: capabilities, zero-overhead parity, delta feed, counterfactual forks, and epistemic inspector")
+        test_social_exchange_deltas_privacy_and_controls(root, GameConnection)
+    print("PASS host ergonomics: capabilities, zero-overhead parity, delta feed, social exchange events, counterfactual forks, and epistemic inspector")
 
 
 if __name__ == "__main__":

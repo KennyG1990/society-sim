@@ -49,6 +49,7 @@ public sealed record SocialView(long Tick, SocialReport[] Reports, Belief[] Beli
     public DeceptionRecord[]? Deceptions { get; init; }
 }
 internal sealed record SocialImage(SocialEvent[] Events);
+internal readonly record struct SocialExchangeInfo(string Speaker, string Listener, string ExchangeKind, string? SubjectId, bool Private);
 
 // Rebuild derived indexes from accepted immutable events. No truth table is mutated by telling.
 internal sealed partial class Social
@@ -600,13 +601,22 @@ internal sealed partial class Social
     public bool Talks(string actor) => talking.Contains(actor);
 
     // A decision permits one local message, with bounded fan-out and a short candidate window.
-    public void Converse(string recipient, IEnumerable<string> nearby, long turn, long tick, ActorIdentities ids)
+    public void Converse(string recipient, IEnumerable<string> nearby, long turn, long tick, ActorIdentities ids) =>
+        Converse(recipient, nearby, turn, tick, ids, false, out _);
+
+    internal bool Converse(string recipient, IEnumerable<string> nearby, long turn, long tick, ActorIdentities ids,
+        bool captureExchange, out SocialExchangeInfo exchange)
     {
-        if (!Talks(recipient)) return;
+        exchange = default;
+        if (!Talks(recipient)) return false;
         foreach (var speaker in nearby.Take(8))
         {
             if (speaker == recipient || !Talks(speaker)) continue;
-            if (TryAutonomousLie(speaker, recipient, tick, ids)) return;
+            if (TryAutonomousLie(speaker, recipient, tick, ids, out string? lieSubject))
+            {
+                if (captureExchange) exchange = new(speaker, recipient, "share", lieSubject, false);
+                return true;
+            }
             if (!messages.TryGetValue(speaker, out var rows)) continue;
             for (int i=0; i<Math.Min(rows.Count,16); i++)
             {
@@ -621,9 +631,47 @@ internal sealed partial class Social
                     (r.Retracts != null && (current == null || !current.ContainsKey(r.Retracts)))) continue;
                 string id = Fingerprint(recipient, r.Origin);
                 if (events.ContainsKey(id)) continue;
-                Apply(new(id, tick, speaker, "tell", recipient, Reference:r.Origin), ids, null);
-                return;
+                if (Apply(new(id, tick, speaker, "tell", recipient, Reference:r.Origin), ids, null))
+                {
+                    if (captureExchange)
+                        exchange = new(speaker, recipient, r.Retracts != null ? "retract" : "share", r.Subject, false);
+                    return true;
+                }
+                return false;
             }
+        }
+        return false;
+    }
+
+    internal bool TryDescribePlaceExchange(SocialEvent e, out SocialExchangeInfo info)
+    {
+        info = default;
+        if (e.Other is not { Length: > 0 } other) return false;
+        switch (e.Kind)
+        {
+            case "tell":
+                if (e.Reference != null && inbox.TryGetValue(e.ActorId, out var aBox) &&
+                    aBox.TryGetValue(e.Reference, out var rep))
+                {
+                    info = new(e.ActorId, other, rep.Retracts != null ? "retract" : "share", rep.Subject, e.Private);
+                    return true;
+                }
+                return false;
+            case "lie":
+                info = new(e.ActorId, other, "share", e.Subject, e.Private);
+                return true;
+            case "contest":
+            case "broken":
+                info = new(e.ActorId, other, "contest", e.Subject, e.Private);
+                return true;
+            case "help":
+            case "promise":
+            case "kept":
+            case "support":
+                info = new(e.ActorId, other, "greet", e.Subject, e.Private);
+                return true;
+            default:
+                return false;
         }
     }
 

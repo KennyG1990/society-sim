@@ -436,6 +436,9 @@ public sealed partial class EngineSession : IDisposable
                 coalitions.BlocksSite(actorId,siteId,atTick,ActiveDepSeq);
             behavior.AffectState=affect==null ? null : affect.QuickState;
             behavior.AffectPeerResentment=affect==null ? null : affect.PeerResentment;
+            behavior.SocialExchangeActive=()=>IsDeltaFeedActive("social","socialExchange");
+            behavior.SocialExchangeDelta=(atTick,speakerId,listenerId,siteId,exchangeKind,subjectId)=>
+                EmitSocialExchange(atTick,speakerId,listenerId,siteId,exchangeKind,subjectId,isPrivate:false);
         }
         if (behavior!=null) behavior.ParkedRelationships=social==null && image.Social?.Events.Length>0;
         if (behavior != null) behavior.Planner = deliberation;
@@ -893,8 +896,17 @@ public sealed partial class EngineSession : IDisposable
         }
         bool isPrivate = e.Private || e.FalseClaim == true || e.Kind is "lie" or "deception" or "personality" ||
             (e.Kind == "withdraw" && e.Reference != null && network.IsEventPrivate(e.Reference));
-        return RecordApplied(applied, e.Tick, "social", e.Kind, eventId: e.EventId, actorId: e.ActorId,
+        bool recorded = RecordApplied(applied, e.Tick, "social", e.Kind, eventId: e.EventId, actorId: e.ActorId,
             otherActorId: e.Other, subjectId: e.Subject, referenceId: e.Reference, isPrivate: isPrivate);
+        if (recorded && deltaFeed != null && e.Other != null && behavior != null &&
+            !NetworkInTransit(e.ActorId) && !NetworkInTransit(e.Other) &&
+            behavior.CoLocatedSite(e.ActorId, e.Other) is string exSite &&
+            network.TryDescribePlaceExchange(e, out var ex) &&
+            IsDeltaFeedActive("social", "socialExchange", ex.Private))
+        {
+            EmitSocialExchange(e.Tick, ex.Speaker, ex.Listener, exSite, ex.ExchangeKind, ex.SubjectId, ex.Private);
+        }
+        return recorded;
     }
     public SocialView ReadSocial(SocialQuery q)
     {

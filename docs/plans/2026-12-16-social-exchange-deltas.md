@@ -9,7 +9,7 @@ Emit structured, privacy-preserving `socialExchange` events onto `DeltaFeed` whe
 ## Contract and boundaries
 
 - Zero allocation and zero behavior/checkpoint change when `DeltaFeed` is not subscribed (or when `"socialExchange"` is filtered out).
-- Never emits exchange events when `Talks` is false or either participant is in transit (`NetworkInTransit`).
+- Never emits autonomous exchange events (`Converse` or `socialVisit`) when `Talks` is false for either participant, and never emits any local exchange event when either participant is in transit (`NetworkInTransit`), moving, retired, or not co-located. Explicit host-directed place-scoped `recordSocial` exchanges remain observable without requiring automatic `talk: "on"`.
 - Strictly preserves V2/V3 epistemic boundaries in default `IncludePrivate = false` mode: never tags `lie` flags, private motives, unexposed deception indicators, or non-public belief internals onto public exchange deltas.
 
 ## Build order and executable checks

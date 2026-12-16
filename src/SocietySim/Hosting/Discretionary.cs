@@ -815,6 +815,10 @@ internal sealed partial class Behavior
                                 }
                             };
                             DiscretionaryDelta?.Invoke(tick, "discretionaryCompleted", id, mind.Place, "socialVisit", peerId, active.Score);
+                            if (society != null && society.Talks(id) && society.Talks(peerId) &&
+                                NetworkTransit?.Invoke(id) != true && NetworkTransit?.Invoke(peerId) != true &&
+                                SocialExchangeActive?.Invoke() == true)
+                                SocialExchangeDelta?.Invoke(tick, id, peerId, mind.Place, "greet", null);
                             return (null, null, null);
                         }
                         long delay = ComputeSleepDelay(mind, actor, watch, wants: false, blockedForShelter: false, depart);

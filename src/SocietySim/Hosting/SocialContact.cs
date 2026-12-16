@@ -4,6 +4,8 @@ internal sealed partial class Behavior
 {
     private Social? society;
     private readonly Dictionary<string, SortedSet<string>> contacts = new(StringComparer.Ordinal);
+    internal Func<bool>? SocialExchangeActive { get; set; }
+    internal Action<long, string, string, string, string, string?>? SocialExchangeDelta { get; set; }
     internal long Now => tick;
     internal void RequireExternal(string actor) =>
         Require(!minds.ContainsKey(actor) && actors.GetValueOrDefault(actor)?.Last?.State != "pending",
@@ -48,4 +50,11 @@ internal sealed partial class Behavior
         Require(a && b && one!.Place == two!.Place && one.Step is not { ActionId: null } &&
             two.Step is not { ActionId: null }, "Participants are not together.");
     }
+
+    internal string? CoLocatedSite(string actorId, string otherActorId) =>
+        minds.TryGetValue(actorId, out var one) && minds.TryGetValue(otherActorId, out var two) &&
+        one.RetiredAt == null && two.RetiredAt == null &&
+        one.Place == two.Place && one.Step is not { ActionId: null } && two.Step is not { ActionId: null }
+            ? one.Place
+            : null;
 }

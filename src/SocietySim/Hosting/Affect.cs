@@ -367,6 +367,27 @@ internal sealed class AffectBook
         return (s, g, r, m, MoodLabel(s, g, r, m));
     }
 
+    internal string PublicTone(string actorId, long atTick)
+    {
+        if (!states.TryGetValue(actorId, out var st) || st.History.Count == 0)
+            return "steady";
+        int cs = 0, cg = 0, cr = 0, cm = 50;
+        long prev = 0;
+        foreach (var h in st.History)
+        {
+            if (h.Tick > atTick) break;
+            if (h.Private) continue;
+            (cs, cg, cr, cm) = Decay(cs, cg, cr, cm, prev, h.Tick);
+            cs = Math.Clamp(cs + h.DStress, 0, 100);
+            cg = Math.Clamp(cg + h.DGrief, 0, 100);
+            cr = Math.Clamp(cr + h.DResentment, 0, 100);
+            cm = Math.Clamp(cm + h.DMorale, 0, 100);
+            prev = h.Tick;
+        }
+        (cs, cg, cr, cm) = Decay(cs, cg, cr, cm, prev, atTick);
+        return MoodLabel(cs, cg, cr, cm);
+    }
+
     internal int PeerResentment(string actorId, string otherActorId, long atTick)
     {
         if (!states.TryGetValue(actorId, out var st)) return 0;

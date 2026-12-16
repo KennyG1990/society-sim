@@ -175,7 +175,10 @@ internal sealed partial class Behavior
                 var page = (after == null || string.CompareOrdinal(after,local.Max)>=0 ? local : local.GetViewBetween(after,local.Max!)
                     .Where(x=>string.CompareOrdinal(x,after)>0)).Take(8).ToList();
                 if (page.Count < 8) page.AddRange(local.Take(8-page.Count));
-                society.Converse(id, page.Distinct().Where(x => NetworkTransit?.Invoke(x) != true), mind.Turns, tick, directory);
+                bool captureExchange = SocialExchangeActive?.Invoke() == true;
+                if (society.Converse(id, page.Distinct().Where(x => NetworkTransit?.Invoke(x) != true), mind.Turns, tick, directory, captureExchange, out var exchange) &&
+                    captureExchange)
+                    SocialExchangeDelta?.Invoke(tick, exchange.Speaker, exchange.Listener, mind.Place, exchange.ExchangeKind, exchange.SubjectId);
                 mind=mind with { ContactCursor=page.LastOrDefault() };
             }
             var here = mind.Sightings[^1];
