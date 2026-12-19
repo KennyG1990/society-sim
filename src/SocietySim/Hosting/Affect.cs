@@ -348,6 +348,44 @@ internal sealed class AffectBook
         return (cs, cg, cr, cm, causes);
     }
 
+    internal StepCause[] TopStepCauses(string actorId, long atTick, int maxCount = 4)
+    {
+        if (maxCount <= 0 || !states.TryGetValue(actorId, out var st) || st.History.Count == 0)
+            return [];
+        var (s, g, r, m, rawCauses) = EvaluateAt(st, atTick);
+        if (s == 0 && g == 0 && r == 0 && m == 50)
+            return [];
+        var ranked = new List<(int Weight, long Tick, AppliedDelta Delta)>(rawCauses.Count);
+        foreach (var h in rawCauses)
+        {
+            if (h.Tick > atTick) continue;
+            int w = Math.Abs(h.DStress) + Math.Abs(h.DGrief) + Math.Abs(h.DResentment) + Math.Abs(h.DMorale);
+            if (w <= 0) continue;
+            ranked.Add((w, h.Tick, h));
+        }
+        ranked.Sort((a, b) =>
+        {
+            int c = b.Weight.CompareTo(a.Weight);
+            if (c != 0) return c;
+            c = b.Tick.CompareTo(a.Tick);
+            return c != 0 ? c : string.CompareOrdinal(a.Delta.Cause.EventId, b.Delta.Cause.EventId);
+        });
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var list = new List<StepCause>(Math.Min(maxCount, ranked.Count));
+        foreach (var item in ranked)
+        {
+            var cause = item.Delta.Cause;
+            if (!seen.Add(cause.EvidenceId)) continue;
+            list.Add(new("affect", cause.EvidenceId,
+                SubjectId: cause.OtherActorId,
+                SiteId: cause.Site,
+                Tick: item.Tick,
+                Weight: item.Weight));
+            if (list.Count >= maxCount) break;
+        }
+        return [.. list];
+    }
+
     internal int ScoreMultiplierBps(string actorId, ActionRule action, long atTick)
     {
         if (!states.TryGetValue(actorId, out var st)) return 10_000;

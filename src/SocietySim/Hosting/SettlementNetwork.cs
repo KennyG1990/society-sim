@@ -91,7 +91,8 @@ public sealed record CaravanDispatchRequest(
     CaravanCargoItem[]? Cargo = null,
     long CoinEscrow = 0,
     string? CoinAccount = null,
-    string? ChronicleEntryId = null);
+    string? ChronicleEntryId = null,
+    string? SponsorId = null);
 
 public sealed record CaravanCargoLoss(
     string LotId,
@@ -146,7 +147,8 @@ public sealed record CaravanView(
     CaravanCargoView[] Cargo,
     string ManifestDigest,
     long? CompletedTick = null,
-    string? CoinAccount = null);
+    string? CoinAccount = null,
+    string? SponsorId = null);
 
 public sealed record CaravanManifestDigest(
     string CaravanId,
@@ -333,7 +335,8 @@ internal sealed class NetworkBook
         int effectiveTariffBps,
         string? coinAccount,
         long initialCoinEscrow,
-        List<CargoState> cargo)
+        List<CargoState> cargo,
+        string? sponsorId = null)
     {
         public string CaravanId { get; } = caravanId;
         public string RouteId { get; set; } = routeId;
@@ -354,6 +357,7 @@ internal sealed class NetworkBook
         public long TariffPaid { get; set; }
         public long PayoutCoin { get; set; }
         public List<CargoState> Cargo { get; } = cargo;
+        public string? SponsorId { get; } = sponsorId;
 
         public IEnumerable<string> AllParticipants =>
             new[] { LeaderId }.Concat(EscortIds).Concat(MigrantIds);
@@ -384,6 +388,8 @@ internal sealed class NetworkBook
                   .Append(c.RemainingUnits.ToString(CultureInfo.InvariantCulture)).Append(':')
                   .Append(c.LostUnits.ToString(CultureInfo.InvariantCulture));
             }
+            if (SponsorId != null)
+                sb.Append("|sponsor:").Append(SponsorId);
             return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
         }
 
@@ -391,7 +397,7 @@ internal sealed class NetworkBook
             new(CaravanId, RouteId, FromSiteId, ToSiteId, Status, LeaderId, EscortIds.ToArray(), MigrantIds.ToArray(),
                 DispatchTick, EtaTick, EffectiveTariffBps,
                 InitialCoinEscrow, RemainingCoinEscrow, LostCoin, TariffPaid, PayoutCoin,
-                Cargo.Select(c => c.View()).ToArray(), ComputeManifestDigest(), CompletedTick, CoinAccount);
+                Cargo.Select(c => c.View()).ToArray(), ComputeManifestDigest(), CompletedTick, CoinAccount, SponsorId);
 
         public CaravanManifestDigest ToManifestDigest() =>
             new(CaravanId, Status, RouteId, FromSiteId, ToSiteId, Cargo.Count,
@@ -488,6 +494,8 @@ internal sealed class NetworkBook
         settlements.Values.Select(s => s.TariffAccount)
             .Concat(caravans.Values.Where(c => c.Status == "inTransit").Select(c => c.CoinAccount))
             .Where(a => a != null).Select(a => a!).ToHashSet(StringComparer.Ordinal);
+    internal bool HasInTransitCargoOwner(string actorId) =>
+        caravans.Values.Any(c => c.Status == "inTransit" && c.Cargo.Any(g => g.RemainingUnits > 0 && g.OwnerId == actorId));
 
     internal void MarkRetiredWithoutExit(string actorId)
     {
@@ -521,7 +529,7 @@ internal sealed class NetworkBook
         a.LeaderId == b.LeaderId && SameStrings(a.EscortIds, b.EscortIds) &&
         SameStrings(a.MigrantIds, b.MigrantIds) && SameCargoItems(a.Cargo, b.Cargo) &&
         a.CoinEscrow == b.CoinEscrow && a.CoinAccount == b.CoinAccount &&
-        a.ChronicleEntryId == b.ChronicleEntryId;
+        a.ChronicleEntryId == b.ChronicleEntryId && a.SponsorId == b.SponsorId;
 
     private static bool SameCaravanEvent(CaravanEventRequest a, CaravanEventRequest b) =>
         a.EventId == b.EventId && a.Tick == b.Tick && a.CaravanId == b.CaravanId &&
@@ -576,7 +584,9 @@ internal sealed class NetworkBook
         long commerceTick,
         int socialCount,
         int lifecycleCount,
-        bool restore = false)
+        bool restore = false,
+        Func<string, bool>? isKnownActor = null,
+        Func<string, int?>? depSeq = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ModuleCatalog.CheckId(input.EventId, "eventId");
@@ -604,6 +614,8 @@ internal sealed class NetworkBook
         {
             ModuleCatalog.CheckId(input.TariffAccount, "tariffAccount");
             if (economy == null) throw new InvalidOperationException("Enable economy to bind a settlement tariff account.");
+            if (isKnownActor?.Invoke(input.TariffAccount) == true && depSeq?.Invoke(input.TariffAccount) == null)
+                throw new ArgumentException("Tariff account belongs to a departed or retired actor.");
             if (!economy.Exists(input.TariffAccount) || (restore ? economy.IsTreasury(input.TariffAccount) : economy.Protected(input.TariffAccount)))
                 throw new ArgumentException("Tariff account must be an existing non-protected account.");
             if (!restore && economy.IsClosed(input.TariffAccount))
@@ -820,6 +832,17 @@ internal sealed class NetworkBook
             if (!restore) checkParticipantFree(a, input.Tick);
         }
 
+        if (input.SponsorId != null)
+        {
+            ModuleCatalog.CheckId(input.SponsorId, "sponsorId");
+            if (participants.Contains(input.SponsorId))
+                throw new ArgumentException($"Caravan sponsor '{input.SponsorId}' cannot also accompany the caravan.");
+            if (!ids.Known(input.SponsorId) || depSeq(input.SponsorId) == null)
+                throw new ArgumentException($"Caravan sponsor '{input.SponsorId}' must be an active known identity.");
+            if (inTransit.ContainsKey(input.SponsorId))
+                throw new InvalidOperationException($"Caravan sponsor '{input.SponsorId}' is already in transit on caravan '{inTransit[input.SponsorId]}'.");
+        }
+
         if (migrants.Length > 0 && lifecycle == null)
             throw new InvalidOperationException("Enable lifecycle tracking or omit migrants.");
         foreach (string m in migrants)
@@ -851,10 +874,10 @@ internal sealed class NetworkBook
                 throw new ArgumentException($"Duplicate cargo lot '{item.LotId}'.");
             if (item.Units <= 0)
                 throw new ArgumentException("Cargo units must be positive.");
-            string owner = item.OwnerId ?? input.LeaderId;
+            string owner = item.OwnerId ?? input.SponsorId ?? input.LeaderId;
             ModuleCatalog.CheckId(owner, "cargo.ownerId");
-            if (!participants.Contains(owner))
-                throw new ArgumentException($"Cargo owner '{owner}' must accompany the caravan as leader, escort, or migrant.");
+            if (!participants.Contains(owner) && owner != input.SponsorId)
+                throw new ArgumentException($"Cargo owner '{owner}' must be the caravan sponsor or accompany the caravan as leader, escort, or migrant.");
             if (!restore && !commerce!.HasFreeCargoLot(item.LotId, owner, input.FromSiteId, item.Good, item.Units))
                 throw new ArgumentException($"Cargo lot '{item.LotId}' is unavailable, encumbered, or at the wrong site.");
             string cargoKey = DeterministicId($"{input.EventId}/load/{i.ToString(CultureInfo.InvariantCulture)}");
@@ -870,6 +893,8 @@ internal sealed class NetworkBook
         {
             if (economy == null) throw new InvalidOperationException("Enable economy for caravan coin escrow.");
             ModuleCatalog.CheckId(input.CoinAccount, "coinAccount");
+            if (ids.Known(input.CoinAccount!) && depSeq(input.CoinAccount!) == null)
+                throw new ArgumentException("Caravan coin account belongs to a departed or retired actor.");
             if (!economy.Exists(input.CoinAccount!) || (restore ? economy.IsTreasury(input.CoinAccount!) : economy.Protected(input.CoinAccount!)))
                 throw new ArgumentException("Coin account must be an existing non-protected account.");
             if (!restore && economy.IsClosed(input.CoinAccount!))
@@ -959,11 +984,13 @@ internal sealed class NetworkBook
             inTransit.Add(a, input.CaravanId);
             actorHistory.Add(a);
         }
+        if (input.SponsorId != null)
+            actorHistory.Add(input.SponsorId);
 
         long eta = checked(input.Tick + route.TravelTicks);
         var state = new CaravanState(input.CaravanId, input.RouteId, input.FromSiteId, input.ToSiteId,
             input.LeaderId, escorts.ToArray(), migrants.ToArray(), input.Tick, eta, effectiveTariffBps,
-            input.CoinAccount, input.CoinEscrow, cargoStates);
+            input.CoinAccount, input.CoinEscrow, cargoStates, input.SponsorId);
         caravans.Add(input.CaravanId, state);
 
         var entry = new NetworkJournalEntry(DispatchCaravan: input, SocialCount: socialCount, LifecycleCount: lifecycleCount);
@@ -976,6 +1003,7 @@ internal sealed class NetworkBook
     public bool ReportCaravanEvent(
         CaravanEventRequest input,
         ActorIdentities ids,
+        Func<string, int?> depSeq,
         AccountLedger? economy,
         Commerce? commerce,
         LifecycleBook? lifecycle,
@@ -1058,6 +1086,8 @@ internal sealed class NetworkBook
                 {
                     if (economy == null) throw new InvalidOperationException("Enable economy for caravan coin loss.");
                     ModuleCatalog.CheckId(input.CoinLossAccount, "coinLossAccount");
+                    if (ids.Known(input.CoinLossAccount!) && depSeq(input.CoinLossAccount!) == null)
+                        throw new ArgumentException("Caravan coin loss sink belongs to a departed or retired actor.");
                     if (input.CoinLossAccount == caravan.CoinAccount)
                         throw new ArgumentException("Coin loss sink must differ from the caravan's escrow account.");
                     if (!economy.Exists(input.CoinLossAccount!) || (restore ? economy.IsTreasury(input.CoinLossAccount!) : economy.Protected(input.CoinLossAccount!)))
@@ -1153,6 +1183,17 @@ internal sealed class NetworkBook
                     throw new InvalidOperationException("Enable economy to refund caravan coin escrow.");
                 if (caravan.MigrantIds.Length > 0 && lifecycle == null)
                     throw new InvalidOperationException("Enable lifecycle tracking to abort a migrant caravan.");
+
+                foreach (var cargo in surviving)
+                {
+                    if (ids.Known(cargo.OwnerId) && depSeq(cargo.OwnerId) == null &&
+                        !caravan.MigrantIds.Contains(cargo.OwnerId, StringComparer.Ordinal))
+                        throw new InvalidOperationException($"Caravan cargo owner '{cargo.OwnerId}' has departed or retired.");
+                }
+                if (caravan.RemainingCoinEscrow > 0 &&
+                    ids.Known(caravan.CoinAccount!) && depSeq(caravan.CoinAccount!) == null &&
+                    !caravan.MigrantIds.Contains(caravan.CoinAccount!, StringComparer.Ordinal))
+                    throw new InvalidOperationException("Caravan escrow account belongs to a departed or retired actor.");
 
                 if (!restore)
                 {
@@ -1258,6 +1299,7 @@ internal sealed class NetworkBook
     public bool ArriveCaravan(
         CaravanArriveRequest input,
         ActorIdentities ids,
+        Func<string, int?> depSeq,
         AccountLedger? economy,
         Commerce? commerce,
         LifecycleBook? lifecycle,
@@ -1295,6 +1337,9 @@ internal sealed class NetworkBook
         {
             if (economy == null) throw new InvalidOperationException("Enable economy for caravan coin payout.");
             ModuleCatalog.CheckId(input.PayoutAccount, "payoutAccount");
+            if (ids.Known(input.PayoutAccount) && depSeq(input.PayoutAccount) == null &&
+                !caravan.MigrantIds.Contains(input.PayoutAccount, StringComparer.Ordinal))
+                throw new ArgumentException("Caravan payout account belongs to a departed or retired actor.");
             if (!economy.Exists(input.PayoutAccount) || (restore ? economy.IsTreasury(input.PayoutAccount) : economy.Protected(input.PayoutAccount)))
                 throw new ArgumentException("Payout account must be an existing non-protected account.");
             if (economy.Balance(input.PayoutAccount).Currency != economy.Balance(caravan.CoinAccount!).Currency)
@@ -1317,6 +1362,21 @@ internal sealed class NetworkBook
             : 0;
         long payout = escrow - tariff;
         string? payoutTarget = payout > 0 ? (input.PayoutAccount ?? caravan.CoinAccount!) : null;
+
+        foreach (var cargo in surviving)
+        {
+            if (ids.Known(cargo.OwnerId) && depSeq(cargo.OwnerId) == null &&
+                !caravan.MigrantIds.Contains(cargo.OwnerId, StringComparer.Ordinal))
+                throw new InvalidOperationException($"Caravan cargo owner '{cargo.OwnerId}' has departed or retired.");
+        }
+        if (escrow > 0)
+        {
+            if (ids.Known(caravan.CoinAccount!) && depSeq(caravan.CoinAccount!) == null &&
+                !caravan.MigrantIds.Contains(caravan.CoinAccount!, StringComparer.Ordinal))
+                throw new InvalidOperationException("Caravan escrow account belongs to a departed or retired actor.");
+            if (tariff > 0 && ids.Known(to.TariffAccount!) && depSeq(to.TariffAccount!) == null)
+                throw new InvalidOperationException("Destination tariff account belongs to a departed or retired actor.");
+        }
 
         if (!restore)
         {
@@ -1793,7 +1853,7 @@ internal sealed class NetworkBook
                         (query?.CaravanId == null || c.CaravanId == query.CaravanId) &&
                         (query?.RouteId == null || c.RouteId == query.RouteId) &&
                         (query?.SiteId == null || c.FromSiteId == query.SiteId || c.ToSiteId == query.SiteId) &&
-                        (query?.ActorId == null || c.AllParticipants.Contains(query.ActorId, StringComparer.Ordinal)))
+                        (query?.ActorId == null || c.SponsorId == query.ActorId || c.AllParticipants.Contains(query.ActorId, StringComparer.Ordinal)))
             .OrderBy(c => c.CaravanId, StringComparer.Ordinal)
             .Select(c => c.ToView())
             .ToArray();
@@ -2036,8 +2096,8 @@ internal sealed class NetworkBook
                         throw new InvalidDataException("Orphaned courier social event before network delivery entry.");
                     if (ev.Kind == "exit")
                     {
-                        if (book.IsInTransit(ev.ActorId))
-                            throw new InvalidDataException("Conflicting social exit for in-transit actor in checkpoint.");
+                        if (book.IsInTransit(ev.ActorId) || book.UsesAccount(ev.ActorId) || book.HasInTransitCargoOwner(ev.ActorId))
+                            throw new InvalidDataException("Conflicting social exit for in-transit or committed network actor in checkpoint.");
                         socExited.Add(ev.ActorId);
                         depCount[ev.ActorId] = depCount.GetValueOrDefault(ev.ActorId) + 1;
                     }
@@ -2053,9 +2113,11 @@ internal sealed class NetworkBook
                     if (ev.Reason != null && (ev.Reason.StartsWith("caravan:", StringComparison.Ordinal) ||
                         ev.Reason.StartsWith("caravanAbort:", StringComparison.Ordinal)))
                         throw new InvalidDataException("Orphaned caravan lifecycle event in checkpoint.");
-                    if (ev.Kind is "arrive" or "migrate" or "death" or "stage" or "assignGuardian" or "handoffCare" &&
-                        book.IsInTransit(ev.ActorId))
-                        throw new InvalidDataException("Conflicting lifecycle event for in-transit actor in checkpoint.");
+                    if ((ev.Kind is "arrive" or "migrate" or "death" or "stage" or "assignGuardian" or "handoffCare" &&
+                         book.IsInTransit(ev.ActorId)) ||
+                        (ev.Kind is "migrate" or "death" &&
+                         (book.UsesAccount(ev.ActorId) || book.HasInTransitCargoOwner(ev.ActorId))))
+                        throw new InvalidDataException("Conflicting lifecycle event for in-transit or committed network actor in checkpoint.");
                     if (ev.GuardianId != null && book.IsInTransit(ev.GuardianId))
                         throw new InvalidDataException("Conflicting guardian assignment for in-transit actor in checkpoint.");
                     ApplyLifecycleReplay(ev);
@@ -2099,7 +2161,7 @@ internal sealed class NetworkBook
 
                 bool applied = row switch
                 {
-                    { DefineSettlement: { } ds } => book.DefineSettlement(ds, replaySoc, economy, 0, 0, 0, sc, lc, restore: true),
+                    { DefineSettlement: { } ds } => book.DefineSettlement(ds, replaySoc, economy, 0, 0, 0, sc, lc, restore: true, ids.Known, DepSeq),
                     { DefineRoute: { } dr } => book.DefineRoute(dr, 0, 0, 0, sc, lc, restore: true),
                     { SetRelation: { } sr } => book.SetRelation(sr, ids.Known, DepSeq, replaySoc, chronicle, 0, 0, 0, sc, lc, restore: true),
                     { DispatchCaravan: { } dc } => book.DispatchCaravan(dc, ids, DepSeq, (_, _) => { },
@@ -2112,9 +2174,9 @@ internal sealed class NetworkBook
                         },
                         economy, commerce, lifecycle, chronicle, 0, 0, 0, sc, lc, restore: true,
                         t => expectedTrades.Add(t), () => expectedPayments++, ConsumeLifecycle),
-                    { CaravanEvent: { } ce } => book.ReportCaravanEvent(ce, ids, economy, commerce, lifecycle, chronicle,
+                    { CaravanEvent: { } ce } => book.ReportCaravanEvent(ce, ids, DepSeq, economy, commerce, lifecycle, chronicle,
                         0, 0, 0, sc, lc, restore: true, t => expectedTrades.Add(t), () => expectedPayments++, ConsumeLifecycle),
-                    { ArriveCaravan: { } ac } => book.ArriveCaravan(ac, ids, economy, commerce, lifecycle, chronicle,
+                    { ArriveCaravan: { } ac } => book.ArriveCaravan(ac, ids, DepSeq, economy, commerce, lifecycle, chronicle,
                         0, 0, 0, sc, lc, restore: true, t => expectedTrades.Add(t), () => expectedPayments++, ConsumeLifecycle),
                     { SendMessage: { } sm } => book.SendDelayedMessage(sm, ids.Known, DepSeq, replaySoc, chronicle, 0, 0, 0, sc, lc, restore: true),
                     { DeliverMessages: { } dm } => book.DeliverDelayedMessages(dm, ids, DepSeq, replaySoc, 0, 0, 0, sc, lc,
@@ -2182,8 +2244,8 @@ internal sealed class NetworkBook
                 throw new InvalidDataException("Orphaned trailing courier social event in checkpoint.");
             if (ev.Kind == "exit")
             {
-                if (book.IsInTransit(ev.ActorId))
-                    throw new InvalidDataException("Conflicting trailing social exit for in-transit actor in checkpoint.");
+                if (book.IsInTransit(ev.ActorId) || book.UsesAccount(ev.ActorId) || book.HasInTransitCargoOwner(ev.ActorId))
+                    throw new InvalidDataException("Conflicting trailing social exit for in-transit or committed network actor in checkpoint.");
                 socExited.Add(ev.ActorId);
             }
         }
@@ -2193,9 +2255,11 @@ internal sealed class NetworkBook
             if (ev.Reason != null && (ev.Reason.StartsWith("caravan:", StringComparison.Ordinal) ||
                 ev.Reason.StartsWith("caravanAbort:", StringComparison.Ordinal)))
                 throw new InvalidDataException("Orphaned trailing caravan lifecycle event in checkpoint.");
-            if (ev.Kind is "arrive" or "migrate" or "death" or "stage" or "assignGuardian" or "handoffCare" &&
-                book.IsInTransit(ev.ActorId))
-                throw new InvalidDataException("Conflicting trailing lifecycle event for in-transit actor in checkpoint.");
+            if ((ev.Kind is "arrive" or "migrate" or "death" or "stage" or "assignGuardian" or "handoffCare" &&
+                 book.IsInTransit(ev.ActorId)) ||
+                (ev.Kind is "migrate" or "death" &&
+                 (book.UsesAccount(ev.ActorId) || book.HasInTransitCargoOwner(ev.ActorId))))
+                throw new InvalidDataException("Conflicting trailing lifecycle event for in-transit or committed network actor in checkpoint.");
             if (ev.GuardianId != null && book.IsInTransit(ev.GuardianId))
                 throw new InvalidDataException("Conflicting trailing guardian assignment for in-transit actor in checkpoint.");
             ApplyLifecycleReplay(ev);
@@ -2206,6 +2270,17 @@ internal sealed class NetworkBook
             e.Reason.StartsWith("caravanAbort:", StringComparison.Ordinal))) != expectedCaravanLcEvents)
             throw new InvalidDataException("Mismatched caravan lifecycle event count in checkpoint.");
 
+        bool IsBoundAccountDeparted(string account, CaravanState? onCaravan) =>
+            socExited.Contains(account) || retiredWithoutExit.ContainsKey(account) ||
+            (lcActive.TryGetValue(account, out bool acctAct) && !acctAct &&
+             (onCaravan == null || !onCaravan.MigrantIds.Contains(account, StringComparer.Ordinal)));
+
+        foreach (var s in book.settlements.Values)
+        {
+            if (s.TariffAccount != null && IsBoundAccountDeparted(s.TariffAccount, null))
+                throw new InvalidDataException($"Settlement '{s.SiteId}' tariff account belongs to a departed or retired actor.");
+        }
+
         foreach (var car in book.caravans.Values)
         {
             if (car.Status != "inTransit") continue;
@@ -2214,6 +2289,13 @@ internal sealed class NetworkBook
                 if (socExited.Contains(a) || retiredWithoutExit.ContainsKey(a) ||
                     (lcActive.TryGetValue(a, out bool act) && !act && !car.MigrantIds.Contains(a, StringComparer.Ordinal)))
                     throw new InvalidDataException("In-transit caravan participant has departed or retired in checkpoint.");
+            }
+            if (car.CoinAccount != null && IsBoundAccountDeparted(car.CoinAccount, car))
+                throw new InvalidDataException($"In-transit caravan '{car.CaravanId}' coin account belongs to a departed or retired actor.");
+            foreach (var cargo in car.Cargo)
+            {
+                if (cargo.RemainingUnits > 0 && IsBoundAccountDeparted(cargo.OwnerId, car))
+                    throw new InvalidDataException($"In-transit caravan '{car.CaravanId}' cargo owner '{cargo.OwnerId}' has departed or retired in checkpoint.");
             }
             if (lifecycle != null)
             {

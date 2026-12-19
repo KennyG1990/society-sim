@@ -21,6 +21,8 @@ public sealed partial class EngineSession
             households?.HasActiveMembershipOrShift(id, input.Tick)==true || parkedHouseholdActors?.Contains(id)==true ||
             ActiveCrewCoordinator(id) ||
             NetworkInTransit(id) ||
+            settlementNetwork?.UsesAccount(id)==true ||
+            parkedNetworkAccounts?.Contains(id)==true ||
             institution?.HasFacilityRole(id)==true)
             throw new InvalidOperationException("Resolve custody, trade and scheduled work before retirement.");
         if (image.Cooperation?.People.Any(p=>p.Policy.ActorId==id)==true)

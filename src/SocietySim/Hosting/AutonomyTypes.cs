@@ -7,7 +7,10 @@ public sealed record Site(string SiteId, string[] Neighbors, string[] Targets)
     public string[]? Tags { get; init; }
 }
 public sealed record TrialLaw(string ResourceId, int Resistance, int Leverage);
-public sealed record Habitat(Site[] Sites, TrialLaw[]? Trials = null, string Execution = "sim", int Retention = 100);
+public sealed record Habitat(Site[] Sites, TrialLaw[]? Trials = null, string Execution = "sim", int Retention = 100)
+{
+    public bool? AttributeCauses { get; init; }
+}
 public sealed record Enrollment(string ActorId, string Home, int Threshold = 75, int Importance = 0, bool Share = true)
 {
     public DiscretionaryPolicy? Discretionary { get; init; }
@@ -22,6 +25,9 @@ public sealed record HostResult(string ActorId, string Token, bool Success)
     public int? Elapsed { get; init; }
     public WorkProof? Work { get; init; }
     public AssetProof? Asset { get; init; }
+    public string? Disposition { get; init; }
+    public int? RetryAfterTicks { get; init; }
+    public string? ReasonCode { get; init; }
 }
 public sealed record MindQuery(string? ActorId = null);
 public sealed record Sighting(string SiteId, long Tick, string[] Exits, SeenTarget[] Targets)
@@ -36,6 +42,47 @@ public sealed record SeenTarget(string TargetId, string ResourceId, int Availabl
 public sealed record Experience(string ActionId, int Version, string TargetId, int Wins, int Losses);
 public sealed record Technique(string ResourceId, int Low, int High, int Tests, int? Setting = null,
     string? Source = null, string? Teacher = null, long? LearnedAt = null, long? VerifiedAt = null);
+public sealed record StepCause(
+    string Kind,
+    string ReferenceId,
+    string? SubjectId = null,
+    string? SiteId = null,
+    long? Tick = null,
+    int? Weight = null);
+
+public sealed record StepAttribution(
+    string PrimaryKind,
+    StepCause[] Causes,
+    string? PrimaryId = null)
+{
+    public bool Equals(StepAttribution? other) =>
+        other is not null &&
+        PrimaryKind == other.PrimaryKind &&
+        PrimaryId == other.PrimaryId &&
+        (Causes == null ? other.Causes == null : other.Causes != null && Causes.SequenceEqual(other.Causes));
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(PrimaryKind, StringComparer.Ordinal);
+        hash.Add(PrimaryId, StringComparer.Ordinal);
+        if (Causes != null) foreach (var c in Causes) hash.Add(c);
+        return hash.ToHashCode();
+    }
+}
+
+public sealed record ActionSuppression(
+    string ActionId,
+    int Version,
+    string TargetId,
+    string Disposition,
+    long RecordedAt,
+    int MapRevision,
+    long TargetSupplyRevision,
+    long? Until = null,
+    long? TargetReconciliationRevision = null,
+    string? ReasonCode = null);
+
 public sealed record PendingStep(string Token, string Purpose, string Destination, long DueTick,
     string? TargetId = null, string? ActionId = null, int? Setting = null, string? NextAction = null, string? ContextId = null)
 {
@@ -47,6 +94,7 @@ public sealed record PendingStep(string Token, string Purpose, string Destinatio
     public AssetIntent? Asset { get; init; }
     public string? RightProposalId { get; init; }
     public string? RightId { get; init; }
+    public StepAttribution? Attribution { get; init; }
 }
 public sealed record LifeEvent(string ActorId, long Tick, string Kind, string SiteId, PendingStep? Step = null);
 public sealed record AdvanceResult(long Batch, long Tick, bool CaughtUp, int Waiting, LifeEvent[] Events);
@@ -69,6 +117,7 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
     public TerminalRecord? Terminal { get; init; }
     public ShelterState? Shelter { get; init; }
     public DiscretionaryState? Discretionary { get; init; }
+    public ActionSuppression[]? Suppressions { get; init; }
 }
 public sealed record AutonomyView(long Tick, long Batch, int Population, int Waiting, long? NextTick, Mind? Actor = null);
 
@@ -96,6 +145,8 @@ internal sealed record AutonomyImage(Habitat Setup, Mind[] Minds, Passage[] Pass
     public HazardRecord[]? Hazards { get; init; }
     public AssetImage? Assets { get; init; }
     public SustainedActivityImage? Sustained { get; init; }
+    public StepCancellationRecord[]? StepCancellations { get; init; }
+    public string[]? StepCancellationEvidenceIds { get; init; }
 }
 
 internal readonly record struct Wake(long Due, int Stage, int Priority, string Actor) : IComparable<Wake>

@@ -8,6 +8,9 @@ public sealed record ExecutionReply(string SessionId, string ActorId, long Revis
     public int? Elapsed { get; init; }
     public WorkProof? Work { get; init; }
     public AssetProof? Asset { get; init; }
+    public string? Disposition { get; init; }
+    public int? RetryAfterTicks { get; init; }
+    public string? ReasonCode { get; init; }
 }
 public sealed record ExecutionView(string SessionId, long Tick, long Batch, string? ActorId = null,
     string? Executor = null, long? Revision = null, long? Turns = null, string? Place = null,
@@ -75,7 +78,15 @@ internal sealed partial class Behavior
         CheckSession(session, reply.SessionId);
         var mind = minds[reply.ActorId];
         Require(HostExecutes(mind) && reply.Revision == mind.Owner!.Revision, "Stale host ownership.");
-        return ApplyReceipt(new(reply.ActorId, reply.Token, reply.Success) { Elapsed=reply.Elapsed, Work=reply.Work, Asset=reply.Asset }, mind, directory, memory, out replayed);
+        return ApplyReceipt(new(reply.ActorId, reply.Token, reply.Success)
+        {
+            Elapsed = reply.Elapsed,
+            Work = reply.Work,
+            Asset = reply.Asset,
+            Disposition = reply.Disposition,
+            RetryAfterTicks = reply.RetryAfterTicks,
+            ReasonCode = reply.ReasonCode
+        }, mind, directory, memory, out replayed);
     }
 
     private void ValidateOwner(Mind mind, long batch)

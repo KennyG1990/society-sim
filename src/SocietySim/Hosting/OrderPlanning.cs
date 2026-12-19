@@ -355,7 +355,7 @@ internal sealed partial class Behavior
         return answer??prefix;
     }
 
-    private Mind BeginWork(Mind m,BatchState state,Offer offer,ActorIdentity actor)
+    private Mind BeginWork(Mind m,BatchState state,Offer offer,ActorIdentity actor,HazardRecord? activeHazard=null,PersonalMemory? memory=null)
     {
         var o=state.Order;
         var f=offer.Report;
@@ -382,8 +382,13 @@ internal sealed partial class Behavior
             CheckpointId=resumingProg?.View.CheckpointId
         };
         var purpose=state.Deposit!=null?"collect":op==null?"deliver":"operate";
+        string workKind=state.ShortageTicketId!=null?"shortage":"order";
+        string workId=state.ShortageTicketId??o.OrderId;
         var next=new PendingStep("",purpose,m.Place,tick+duration)
-            { Work=work,MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,Cargo=Cargo(state.Holder) };
+            { Work=work,MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,Cargo=Cargo(state.Holder),
+              Attribution=BuildAttribution(state.Holder,workKind,workId,
+                  new(workKind,workId,SubjectId:o.SubjectId,SiteId:m.Place,Tick:tick,Weight:o.Importance),
+                  activeHazard,memory) };
         next=next with { Token=TripToken(m,next) };
         ReserveWork(work);
         return m with { Step=next,Due=next.DueTick,Priority=0 };

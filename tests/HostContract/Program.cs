@@ -157,6 +157,7 @@ try
     SustainedActivitiesContract.Check(directory.FullName);
     CommandChainsContract.Check(directory.FullName);
     RuntimeLongevityContract.Check(directory.FullName);
+    StepControlAndSponsorship.Check(directory.FullName);
 }
 finally
 {

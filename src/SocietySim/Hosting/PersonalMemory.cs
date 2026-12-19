@@ -153,6 +153,24 @@ internal sealed class PersonalMemory
         Observe(new(id, tick, text, [actor], site, kind, good));
     }
 
+    internal StepCause[] RecentStepCauses(string actorId, long atTick, int maxCount = 2)
+    {
+        if (maxCount <= 0 || !actors.TryGetValue(actorId, out var entries) || entries.Count == 0)
+            return [];
+        var result = new List<StepCause>(Math.Min(maxCount, entries.Count));
+        int scanned = 0;
+        for (int i = entries.Count - 1; i >= 0 && scanned < 8 && result.Count < maxCount; i--)
+        {
+            scanned++;
+            var r = entries[i];
+            if (r.Tick > atTick) continue;
+            if (r.Subject == null && r.Site == null) continue;
+            if (r.EventId.StartsWith("behavior/", StringComparison.Ordinal)) continue;
+            result.Add(new("observation", r.EventId, SubjectId: r.Subject, SiteId: r.Site, Tick: r.Tick));
+        }
+        return [.. result];
+    }
+
     public Recollection[] Recall(string actor, int limit)
     {
         ModuleCatalog.CheckId(actor, nameof(actor));

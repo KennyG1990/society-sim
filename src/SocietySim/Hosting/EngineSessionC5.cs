@@ -104,6 +104,8 @@ public sealed partial class EngineSession
         parkedHouseholdActors?.Contains(actor) == true ||
         ActiveCrewCoordinator(actor) ||
         NetworkInTransit(actor) ||
+        settlementNetwork?.UsesAccount(actor) == true ||
+        parkedNetworkAccounts?.Contains(actor) == true ||
         institution?.HasFacilityRole(actor) == true;
 
     public bool RecordLifecycle(LifecycleEvent input)

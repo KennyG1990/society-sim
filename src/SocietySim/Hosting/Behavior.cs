@@ -393,10 +393,12 @@ internal sealed partial class Behavior(string world)
         return Settle(outcome, directory, memory, null, out replayed);
     }
 
-    private Decision Settle(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory, string? miss = null, string? familyOverride = null) =>
-        Settle(outcome, directory, memory, miss, out _, familyOverride);
+    private Decision Settle(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory, string? miss = null, string? familyOverride = null,
+        bool recordAvoid = true, bool recordFamilyOutcome = true) =>
+        Settle(outcome, directory, memory, miss, out _, familyOverride, recordAvoid, recordFamilyOutcome);
 
-    private Decision Settle(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory, string? miss, out bool replayed, string? familyOverride = null)
+    private Decision Settle(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory, string? miss, out bool replayed, string? familyOverride = null,
+        bool recordAvoid = true, bool recordFamilyOutcome = true)
     {
         replayed = false;
         ArgumentNullException.ThrowIfNull(outcome);
@@ -440,10 +442,10 @@ internal sealed partial class Behavior(string world)
         activeRules[intent.ActionId]--;
         pending--;
         // One bounded, private retry delay. An unrelated actor never inherits it.
-        var avoid = !outcome.Success && rule.RetryDelay > 0
+        var avoid = recordAvoid && !outcome.Success && rule.RetryDelay > 0
             ? new Setback(rule.ActionId, rule.Version, intent.TargetId, outcome.Tick + rule.RetryDelay)
             : actor.Avoid;
-        if ((familyOverride ?? rule.Family) is string actFam)
+        if (recordFamilyOutcome && (familyOverride ?? rule.Family) is string actFam)
             RecordFamilyOutcome(actor.ActorId, actFam, outcome.Success && miss == null, outcome.Tick);
         actors[actor.ActorId] = actor with { Levels = levels, Last = result, Avoid = avoid };
         tick = outcome.Tick;

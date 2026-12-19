@@ -60,8 +60,10 @@ internal sealed partial class Behavior
             Require(trialIds.Add(law.ResourceId) && law.Leverage is > 0 and <= 10000 &&
                 law.Resistance > 0 && law.Resistance <= law.Leverage * 100, "Invalid trial law.");
         }
+        if (restoring) Require(input.AttributeCauses != false, "Invalid saved attribution flag.");
         var normalized = input with { Sites = map.OrderBy(s => s.SiteId, StringComparer.Ordinal).ToArray(),
-            Trials = experiments.OrderBy(t => t.ResourceId, StringComparer.Ordinal).ToArray() };
+            Trials = experiments.OrderBy(t => t.ResourceId, StringComparer.Ordinal).ToArray(),
+            AttributeCauses = input.AttributeCauses == true ? true : null };
         if (habitat != null)
         {
             Require(Hash(normalized) == Hash(habitat), "This world already has a different habitat.");
@@ -165,7 +167,8 @@ internal sealed partial class Behavior
                 Help=actor.Help is {} h ? h with { Policy=CopyHelp(h.Policy) } : null,
                 HelpConcerns=actor.HelpConcerns?.Select(CopyConcernState).ToArray(),
                 Shelter=actor.Shelter is {} sh ? sh with { CheckedSites=sh.CheckedSites?.ToArray() } : null,
-                Discretionary=actor.Discretionary is {} disc ? CopyDiscretionaryState(disc) : null
+                Discretionary=actor.Discretionary is {} disc ? CopyDiscretionaryState(disc) : null,
+                Suppressions=actor.Suppressions?.ToArray()
             });
     }
 
@@ -325,6 +328,7 @@ internal sealed partial class Behavior
         replayed = false;
         Require(mind.Waiting && mind.Step?.Token == result.Token, "Unknown, premature or stale host receipt.");
         CheckElapsed(mind.Step!,result,tick);
+        ValidateRejectionMetadata(result.Success, result.Disposition, result.RetryAfterTicks, result.ReasonCode);
         return Finish(mind, result.Success, directory, memory, result);
     }
 

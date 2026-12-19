@@ -733,7 +733,7 @@ internal sealed partial class Behavior
     }
 
     private Mind TryPlanShelter(Mind mind, Dictionary<string, Sighting> known, List<Route> allRoutes,
-        HazardRecord dom, long hazardScore, string? context)
+        HazardRecord dom, long hazardScore, string? context, PersonalMemory? memory = null)
     {
         string id = mind.Profile.ActorId;
         var checkedSet = new HashSet<string>(StringComparer.Ordinal);
@@ -792,7 +792,11 @@ internal sealed partial class Behavior
                 MapRevision = CurrentMapRevision == 0 ? null : CurrentMapRevision,
                 TravelTicks = Journey(id) == null ? null : Travel(known[mind.Place], target.First),
                 JourneyProof = Journey(id)?.Proof,
-                Cargo = Cargo(id)
+                Cargo = Cargo(id),
+                Attribution = BuildAttribution(id, "hazard", dom.ConditionId,
+                    new("hazard", dom.ConditionId, SubjectId: dom.Kind,
+                        SiteId: dom.SiteIds?.FirstOrDefault(), Tick: dom.Tick, Weight: dom.Severity),
+                    dom, memory)
             };
             walk = walk with { Token = TripToken(mind, walk) };
             return mind with

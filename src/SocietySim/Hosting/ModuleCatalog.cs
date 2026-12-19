@@ -101,7 +101,11 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? ApprenticeshipVersion { get; init; }
     public int? CrewProjectVersion { get; init; }
     public int? SettlementNetworkVersion { get; init; }
+    public int? CaravanSponsorshipVersion { get; init; }
     public int? CommandVersion { get; init; }
+    public int? StepAttributionVersion { get; init; }
+    public int? RejectionDispositionVersion { get; init; }
+    public int? StepCancellationVersion { get; init; }
     public string[]? Domains { get; init; }
 }
 public sealed record SetupProblem(string Module, string Code, string Detail);
@@ -136,7 +140,7 @@ public static class ModuleCatalog
             ["defineSettlement", "defineRoute", "setSettlementRelation", "dispatchCaravan",
              "reportCaravanEvent", "arriveCaravan", "sendDelayedMessage", "deliverDelayedMessages",
              "networkStatus", "settlementSignals"],
-            ["identity"]) { SettlementNetworkVersion = 1 },
+            ["identity"]) { SettlementNetworkVersion = 1, CaravanSponsorshipVersion = 1 },
         new("command", [], ["commandChains", "standingDirectives", "delegatedAuthority"],
             ["defineCommandGroup", "manageCommandGroup", "setCommandDelegation", "setStandingDirective",
              "issueCommandOrder", "deliverCommandOrders", "respondCommandOrder", "reportCommandLink",
@@ -153,14 +157,15 @@ public static class ModuleCatalog
              "defineProcedure", "reportFacility", "reportCapacity", "releaseCapacity", "capacityStatus",
              "openOrder", "transferOrder", "updateOrderEndpoints", "orderStatus", "orderFact", "returnOrder",
              "postShortageOrder", "claimShortageOrder", "releaseShortageOrder", "cancelShortageOrder", "shortageStatus",
-             "depositOrder", "reportPickup", "reportPassiveChange", "cancelOperation", "checkpointOperation", "continueOperation", "permitOffer", "submitOffer", "considerOffer", "withdrawOffer", "authorizeOffer", "offerStatus", "checkCommitmentConflict",
+             "depositOrder", "reportPickup", "reportPassiveChange", "cancelOperation", "checkpointOperation", "continueOperation", "cancelStep", "permitOffer", "submitOffer", "considerOffer", "withdrawOffer", "authorizeOffer", "offerStatus", "checkCommitmentConflict",
              "reportEntitlement", "withdrawAgreement", "entitlementStatus",
              "borrowAsset", "handoffAsset", "updateAssetReturn", "reportAssetState", "assetStatus",
              "defineSustainedActivity", "reportSustainedActivity", "sustainedActivityStatus"],
             ["identity"]) { BehaviorVersion = 1, AutonomyVersion = 2, HandoffVersion = 1, CommitmentVersion = 1,
                 DirectionVersion = 1, HelpVersion = 1, ExternalHelpVersion = 1, HelpArbitrationVersion = 1, ProgressVersion = 1, HabitatVersion = 1, JourneyStopVersion = 1, RetirementVersion = 1,
                 RouteLearningVersion = 1, ProcedureVersion = 1, ReusableCapacityVersion = 1, ExternalOfferVersion = 1,
-                OperationEffectsVersion = 1, OperationCancellationVersion = 1, StationaryCustodyVersion = 1, PassiveChangeVersion = 1, AgreementVersion = 1, LinkedAgreementVersion = 1, WindowReleaseVersion = 1,
+                OperationEffectsVersion = 1, OperationCancellationVersion = 1, StepAttributionVersion = 1, RejectionDispositionVersion = 1, StepCancellationVersion = 1,
+                StationaryCustodyVersion = 1, PassiveChangeVersion = 1, AgreementVersion = 1, LinkedAgreementVersion = 1, WindowReleaseVersion = 1,
                 SustainedActivityVersion = 1,
                 TargetReconciliationVersion = 1, HabitatCompactionVersion = 1, NeedDeltaVersion = 1, NeedReconciliationVersion = 1, RuntimeLongevityVersion = 1,
                 MultiInputBomVersion = 1, ShortageDispatchVersion = 1, TransientHazardsVersion = 1, DiscretionaryIntentsVersion = 1, InclinationVersion = 1, DeliveryEndpointsVersion = 1, ProcedureProgressVersion = 1, BorrowedAssetsVersion = 1 },

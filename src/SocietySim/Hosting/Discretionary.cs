@@ -757,6 +757,14 @@ internal sealed partial class Behavior
                  mind.Discretionary?.LastDiscretionaryTick is long ldt &&
                  ldt + mind.Discretionary.Policy.Cooldown > tick)
             delay = Math.Min(delay, ldt + mind.Discretionary.Policy.Cooldown - tick);
+        if (mind.Suppressions != null)
+        {
+            foreach (var sup in mind.Suppressions)
+            {
+                if (sup.Until is long su && su > tick && su - tick < delay)
+                    delay = su - tick;
+            }
+        }
         return Math.Max(1L, delay);
     }
 
@@ -1333,6 +1341,8 @@ internal sealed partial class Behavior
                     if (actor.Avoid is { } avoid && avoid.Until > tick && avoid.TargetId == target.TargetId &&
                         avoid.ActionId == rule.ActionId && avoid.Version == rule.Version)
                         continue;
+                    if (IsSuppressed(mind, rule.ActionId, rule.Version, target.TargetId))
+                        continue;
                     if (!rule.Effects.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) continue;
                     long finish = tick + route.Distance + rule.Duration;
                     if (finish > MaxTick || finish > departCap) continue;
@@ -1384,6 +1394,8 @@ internal sealed partial class Behavior
         if (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag)) return null;
         if (actor.Avoid is { } avoid && avoid.Until > tick && avoid.TargetId == target.TargetId &&
             avoid.ActionId == rule.ActionId && avoid.Version == rule.Version)
+            return null;
+        if (IsSuppressed(mind, rule.ActionId, rule.Version, target.TargetId))
             return null;
         long finish = tick + route.Distance + rule.Duration;
         if (finish > MaxTick || finish > departCap) return null;

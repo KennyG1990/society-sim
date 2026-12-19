@@ -30,6 +30,7 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 | behavior | [Stationary custody](stationary-custody.md) | depositOrder, reportPickup, collect on execution receipts |
 | behavior | [Negotiated commitments](agreements.md) | submitOffer, considerOffer, authorizeOffer, withdrawOffer, offerStatus, checkCommitmentConflict |
 | behavior | [Sustained activities](sustained-activities.md) | defineSustainedActivity, reportSustainedActivity, sustainedActivityStatus |
+| behavior | [Step control, causal attribution & rejection disposition](step-control-and-sponsorship.md) | cancelStep, Habitat.AttributeCauses, HostResult/ExecutionReply disposition |
 | retrieval | [Spoken preferences](preferences.md) | learn, prepareReply, resolveReply, confirmReply |
 | retrieval | [Temporary context](turn-context.md) | turnContextStatus, replaceTurnContext |
 
@@ -43,7 +44,7 @@ The optional `identity` module binds persistent host keys to individual actors a
 
 The `behavior` module offers [one host-directed turn](runtime-behavior.md) or [scheduled autonomy](autonomy.md). The latter is explicit per world and adds six operations. Check `autonomyVersion` on the module descriptor before use. For external stock synchronization (`reconcileTarget`, `targetReconciliationVersion: 1`), audited external need adjustments (`reportNeedDelta`, `needDeltaVersion: 1`), direct host need gauge synchronization (`reconcileNeedLevel`, `needReconciliationVersion: 1`), and runtime longevity features (`runtimeLongevityVersion: 1`), see [runtime behavior](runtime-behavior.md#rules-and-ownership) and [runtime longevity](runtime-longevity.md); for host-attested transient hazards and shelter-seeking (`reportHazard`, `hazardStatus`, `transientHazardsVersion: 1`), see [autonomy rules](autonomy-rules.md#transient-hazards-and-shelter-seeking-transienthazardsversion-1); for scaled habitat limits (`2,048` sites) and opt-in `br2` habitat folding (`retainHabitatChanges`, `habitatCompactionVersion: 1`), see [habitat revisions](habitat.md).
 
-With `handoffVersion: 1`, [mixed execution](handoff.md) adds `executionStatus`, `setExecutor` and `respondExecution`. Mixed worlds require a live session ID to advance. A reopened checkpoint keeps its step identities and issues a fresh session ID.
+With `handoffVersion: 1`, [mixed execution](handoff.md) adds `executionStatus`, `setExecutor` and `respondExecution`. Mixed worlds require a live session ID to advance. A reopened checkpoint keeps its step identities and issues a fresh session ID. For opt-in `stepAttributionVersion: 1` (`AttributeCauses`), structured `rejectionDispositionVersion: 1`, pre-due `stepCancellationVersion: 1` (`cancelStep`), and non-blocking `caravanSponsorshipVersion: 1` (`SponsorId`), see [step control and sponsorship](step-control-and-sponsorship.md).
 
 ## Five-minute start
 

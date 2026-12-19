@@ -100,6 +100,7 @@
     "py:check_sourced_dialogue",
     "py:check_starter",
     "py:check_stationary",
+    "py:check_step_control_and_sponsorship",
     "py:check_succession",
     "py:check_sustained_activities",
     "py:check_target_reconciliation_topology",

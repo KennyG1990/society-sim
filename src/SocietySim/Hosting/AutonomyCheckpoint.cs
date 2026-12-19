@@ -13,7 +13,9 @@ internal sealed partial class Behavior
             FoldedMap = foldedMap,
             Hazards = CaptureHazards(),
             Assets = CaptureAssets(),
-            Sustained = CaptureSustained()
+            Sustained = CaptureSustained(),
+            StepCancellations = CaptureStepCancellations(),
+            StepCancellationEvidenceIds = CaptureStepCancellationEvidenceIds()
         };
 
     private AutonomyImage? CaptureAutonomyCompacted(int? retainHabitatChanges)
@@ -104,7 +106,9 @@ internal sealed partial class Behavior
             FoldedMap = nextFolded,
             Hazards = CaptureHazards(),
             Assets = CaptureAssets(),
-            Sustained = CaptureSustained()
+            Sustained = CaptureSustained(),
+            StepCancellations = CaptureStepCancellations(),
+            StepCancellationEvidenceIds = CaptureStepCancellationEvidenceIds()
         };
     }
 
@@ -237,6 +241,7 @@ internal sealed partial class Behavior
             ValidateOwner(mind, image.LastRequest?.Batch ?? 0);
             ValidateShelter(mind);
             ValidateDiscretionary(mind, knownMindIds);
+            ValidateSuppressions(mind);
             RestoreTerminal(mind);
             string id = mind.Profile.ActorId;
             Require(!minds.ContainsKey(id) && sites.ContainsKey(mind.Place) && mind.Turns >= 0 &&
@@ -254,6 +259,7 @@ internal sealed partial class Behavior
                     (step.MapRevision is not > 0 || step.MapRevision.Value >= foldedThrough), "Invalid map revision.");
                 Require(step.Token is { Length: 64 } && step.Token.All(Uri.IsHexDigit) && step.DueTick == mind.Due &&
                     mind.Turns > 0, "Invalid saved step.");
+                ValidateStepAttribution(step);
                 if (step.Work!=null) Require(step.ActionId==null && step.Asset==null && step.RightProposalId==null && step.RightId==null && HostExecutes(mind),"Invalid work owner.");
                 else if (step.Asset!=null) Require(step.ActionId==null && step.RightProposalId==null && step.RightId==null && step.Purpose=="returnAsset" && HostExecutes(mind) && step.Token==TripToken(mind,step),"Invalid asset return step.");
                 else if (step.ActionId == null)
@@ -282,6 +288,8 @@ internal sealed partial class Behavior
             Require((action?.State == "pending") == (mind.Step?.ActionId != null), "Missing autonomous intent.");
             if (mind.LastReceipt is { } r)
                 ValidateReceipt(mind, r, action);
+            if (mind.LastResult?.Step is { } lrStep)
+                ValidateStepAttribution(lrStep);
             if (mind.RetiredAt!=null) minds.Add(id,mind);
             else
             {
@@ -319,11 +327,17 @@ internal sealed partial class Behavior
         lastBatch = image.LastBatch;
         Require((lastRequest == null) == (lastBatch == null), "Missing batch.");
         if (lastRequest != null)
+        {
             Require(lastRequest.SessionId == null && lastBatch!.Batch == lastRequest.Batch && lastRequest.Batch > 0 && lastRequest.Until >= tick &&
                 lastBatch.Tick == tick && lastRequest.Budget is > 0 and <= 512 &&
                 lastBatch.Events.Length <= lastRequest.Budget &&
                 lastBatch.Events.All(e => e != null && minds.ContainsKey(e.ActorId) && e.Tick <= tick),
                 "Invalid batch receipt.");
+            foreach (var e in lastBatch!.Events)
+                if (e.Step is { } bs)
+                    ValidateStepAttribution(bs);
+        }
+        ValidateStepCancellations(image.StepCancellations, image.StepCancellationEvidenceIds);
     }
 
     private void ValidateReceipt(Mind mind, HostResult receipt, Decision? action)
@@ -337,6 +351,7 @@ internal sealed partial class Behavior
             "Invalid saved host receipt.");
         var step = last!.Step!;
         CheckElapsed(step,receipt,last.Tick);
+        ValidateRejectionMetadata(receipt.Success, receipt.Disposition, receipt.RetryAfterTicks, receipt.ReasonCode);
         bool matches = step.Work is {} work
             ? last.Kind==(receipt.Success ? work.Pickup!=null?"collected":work.Operation==null?"delivered":"processed" : "refused") &&
                 receipt.Work!.SubjectId==work.SubjectId && receipt.Work.OrderId==work.OrderId

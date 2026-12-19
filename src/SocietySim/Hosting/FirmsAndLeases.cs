@@ -86,6 +86,7 @@ internal sealed partial class Commerce
             !shortages.Values.Any(s => s.Contains(a)) &&
             !policies.Values.Any(p => p.ActorId == a) &&
             !deliveries.Values.Any(o => o.Buyer == a || o.Carrier == a || o.Seller == a) &&
+            !caravanCargo.Values.Any(c => c.Owner == a) &&
             !loans.Values.Any(l => l.Balance > 0 && (l.Creditor == a || l.Debtor == a)) &&
             !offers.Values.Any(o => o.Seller == a) &&
             !lots.Values.Any(l => (l.Owner == a) != (l.Holder == a));

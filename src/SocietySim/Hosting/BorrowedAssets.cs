@@ -1359,7 +1359,8 @@ internal sealed partial class Behavior
             : (null, blockerReason, bestRec, blockerAssetId);
     }
 
-    private Mind BeginAssetReturn(Mind m, AssetReturnOffer offer, ActorIdentities ids)
+    private Mind BeginAssetReturn(Mind m, AssetReturnOffer offer, ActorIdentities ids,
+        HazardRecord? activeHazard = null, PersonalMemory? memory = null)
     {
         var a = offer.Asset;
         var loan = a.ActiveLoan!;
@@ -1372,7 +1373,10 @@ internal sealed partial class Behavior
         {
             Asset = intent,
             MapRevision = CurrentMapRevision == 0 ? null : CurrentMapRevision,
-            Cargo = Cargo(who)
+            Cargo = Cargo(who),
+            Attribution = BuildAttribution(who, "asset", offer.AssetId,
+                new("asset", offer.AssetId, SiteId: offer.SiteId, Tick: tick),
+                activeHazard, memory)
         };
         step = step with { Token = TripToken(m, step) };
         return m with

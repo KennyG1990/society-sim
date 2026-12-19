@@ -172,9 +172,10 @@ internal sealed partial class Behavior
         Require(intent.Score > 0 && intent.DueTick > last.Tick && intent.DueTick <= MaxTick &&
             intent.Units > 0 && intent.Version > 0 && intent.Version <= rule.Version &&
             intent.IntentId is { Length: 64 } && intent.IntentId.All(Uri.IsHexDigit), "Invalid saved intent.");
-        if (last.State=="interrupted")
+        if (last.State is "interrupted" or "cancelled")
         {
-            Require(last.Outcome==null && intent.Version<=rule.Version,"Invalid interrupted intent.");
+            Require(last.Outcome == null && intent.Version <= rule.Version,
+                last.State == "cancelled" ? "Invalid cancelled intent." : "Invalid interrupted intent.");
             return;
         }
         if (last.Outcome is { } receipt)

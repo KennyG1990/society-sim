@@ -226,6 +226,7 @@ internal static class ModuleCommands
                 "reportPickup" => new { applied = session.ReportPickup(Data<PickupReport>(value)) },
                 "reportPassiveChange" => new { applied = session.ReportPassiveChange(Data<PassiveChangeReport>(value)) },
                 "cancelOperation" => session.CancelOperation(Data<OperationCancellation>(value)),
+                "cancelStep" => session.CancelStep(Data<StepCancellation>(value)),
                 "checkpointOperation" => session.CheckpointOperation(Data<OperationCheckpoint>(value)),
                 "continueOperation" => new { applied = session.ContinueOperation(Data<OperationContinuation>(value)) },
                 "returnOrder" => new { applied = session.ReturnOrder(Data<WorkReturn>(value)) },

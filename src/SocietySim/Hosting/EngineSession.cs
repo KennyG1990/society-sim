@@ -514,6 +514,7 @@ public sealed partial class EngineSession : IDisposable
         if (behavior != null) behavior.Planner = deliberation;
         if (behavior != null) behavior.Coordinator = cooperation == null ? null : this;
         if (behavior != null) behavior.AffectBias = affect == null ? null : affect.ScoreMultiplierBps;
+        if (behavior != null) behavior.AffectCauses = affect == null ? null : affect.TopStepCauses;
         if (behavior != null)
         {
             behavior.RuntimeRetainNeedDeltas = checkpointEncoding == "br2" ? compactionPolicy.RetainNeedDeltas : null;
@@ -955,6 +956,8 @@ public sealed partial class EngineSession : IDisposable
             parkedHouseholdActors?.Contains(e.ActorId)==true ||
             ActiveCrewCoordinator(e.ActorId) ||
             NetworkInTransit(e.ActorId) ||
+            settlementNetwork?.UsesAccount(e.ActorId)==true ||
+            parkedNetworkAccounts?.Contains(e.ActorId)==true ||
             parkedCommandActors?.Contains(e.ActorId) == true ||
             institution?.HasFacilityRole(e.ActorId)==true))
             throw new ArgumentException("Settle existing commitments before exit. Enable dormant commerce for this check.");
@@ -1788,9 +1791,12 @@ public sealed partial class EngineSession : IDisposable
             CheckSharedClock(request.Tick);
             if (request.TariffAccount != null && households?.HasActiveAccount(request.TariffAccount) == true)
                 throw new ArgumentException("Cannot bind an active household account as a settlement tariff account.");
+            if (request.TariffAccount != null && identities!.Known(request.TariffAccount) && Departed(request.TariffAccount))
+                throw new ArgumentException("Tariff account belongs to a departed or retired actor.");
         }
         return RecordApplied(
-            book.DefineSettlement(request, social, economy, SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount),
+            book.DefineSettlement(request, social, economy, SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount,
+                isKnownActor: identities!.Known, depSeq: ActiveDepSeq),
             request.Tick, "network", "defineSettlement", eventId: request.EventId, siteId: request.SiteId,
             subjectId: request.Kind, referenceId: request.AuthorityGroup);
     }
@@ -1852,7 +1858,7 @@ public sealed partial class EngineSession : IDisposable
         var book = Enabled(settlementNetwork, "network");
         if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
         return RecordApplied(
-            book.ReportCaravanEvent(request, identities!, economy, commerce, lifecycle, chronicle,
+            book.ReportCaravanEvent(request, identities!, ActiveDepSeq, economy, commerce, lifecycle, chronicle,
                 SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount),
             request.Tick, "network", "caravan_" + request.Kind, eventId: request.EventId,
             referenceId: request.CaravanId, amount: request.CoinLost == 0 ? null : request.CoinLost);
@@ -1865,7 +1871,7 @@ public sealed partial class EngineSession : IDisposable
         var book = Enabled(settlementNetwork, "network");
         if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
         return RecordApplied(
-            book.ArriveCaravan(request, identities!, economy, commerce, lifecycle, chronicle,
+            book.ArriveCaravan(request, identities!, ActiveDepSeq, economy, commerce, lifecycle, chronicle,
                 SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount),
             request.Tick, "network", "arriveCaravan", eventId: request.EventId,
             referenceId: request.CaravanId);

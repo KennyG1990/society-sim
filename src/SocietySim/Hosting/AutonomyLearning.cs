@@ -109,6 +109,9 @@ internal sealed partial class Behavior
             if (receipt != null && success) Require(open, "Passage closed. Refuse the crossing.");
             success &= open;
             LearnTrip(mind,step,success,receipt);
+            bool transientRejection = !success && receipt?.Disposition == "transient";
+            var activeSelfMaint = step.Purpose == "discretionary" &&
+                mind.Discretionary?.Active is { Kind: "selfMaintenance", ActionId: not null, TargetId: not null } sm ? sm : null;
             if (success)
             {
                 mind = mind with { Place = step.Destination, Shelter = mind.Shelter?.Status == "sheltered" ? null : mind.Shelter };
@@ -119,15 +122,27 @@ internal sealed partial class Behavior
                 string prefKind = missedAct.Kind == "socialVisit" ? "peer"
                     : missedAct.Kind == "gathering" ? "site" : "action";
                 string prefKey = missedAct.PeerActorId ?? missedAct.ActionId ?? missedAct.TargetSiteId;
+                var nextDisc = transientRejection ? ds : RecordPreference(ds, prefKind, prefKey, win: false, tick);
                 mind = mind with
                 {
-                    Discretionary = RecordPreference(ds, prefKind, prefKey, win: false, tick) with
+                    Discretionary = nextDisc with
                     {
                         Active = null,
                         LastDiscretionaryTick = tick
                     }
                 };
                 DiscretionaryDelta?.Invoke(tick, "discretionaryMissed", id, mind.Place, missedAct.Kind, prefKey, missedAct.Score);
+            }
+            if (!success && receipt?.Disposition != null && step.Work == null && step.Asset == null)
+            {
+                string? supAction = step.NextAction ?? activeSelfMaint?.ActionId;
+                string? supTarget = step.TargetId ?? activeSelfMaint?.TargetId;
+                if (supAction != null && supTarget != null &&
+                    actions.TryGetValue(supAction, out var nextRule) && targets.ContainsKey(supTarget))
+                {
+                    mind = RecordActionSuppression(mind, nextRule.ActionId, nextRule.Version, supTarget,
+                        receipt.Disposition, receipt.RetryAfterTicks, receipt.ReasonCode);
+                }
             }
             kind = success ? "arrived" : "blocked";
         }
@@ -206,22 +221,30 @@ internal sealed partial class Behavior
                         .Select(g => g.Rule.Family)
                         .FirstOrDefault();
             }
-            Settle(new(id, intent.IntentId, tick, success), directory, memory, miss, matchedGoalFam);
+            bool transientRejection = !success && receipt?.Disposition == "transient";
+            Settle(new(id, intent.IntentId, tick, success), directory, memory, miss, matchedGoalFam,
+                recordAvoid: receipt?.Disposition == null,
+                recordFamilyOutcome: !transientRejection);
             if (intent.Offset!=null) mind=mind with { Progress=Transition(id,mind.Progress!,success?"finished":"paused") };
             if (success && result==0)
             {
                 if (step.RightProposalId != null) RecordRightUse(step.RightProposalId, step.RightId!);
                 else mind = Credit(mind, intent, actor.Last.Tick, identity);
             }
-            mind = Remember(mind, intent, success && result == 0);
+            if (!transientRejection)
+                mind = Remember(mind, intent, success && result == 0);
+            if (!success && receipt?.Disposition != null)
+                mind = RecordActionSuppression(mind, intent.ActionId, intent.Version, intent.TargetId,
+                    receipt.Disposition, receipt.RetryAfterTicks, receipt.ReasonCode);
             if (success && step.Setting is int trial)
                 mind = RecordTrial(mind, rule.ResourceId, trial, result, directory, memory, step.Token);
             if (mind.Discretionary is { Active: { Kind: "selfMaintenance" } smAct } dsm)
             {
                 bool win = success && result == 0;
+                var nextDisc = transientRejection ? dsm : RecordPreference(dsm, "action", smAct.ActionId!, win, tick);
                 mind = mind with
                 {
-                    Discretionary = RecordPreference(dsm, "action", smAct.ActionId!, win, tick) with
+                    Discretionary = nextDisc with
                     {
                         Active = null,
                         LastDiscretionaryTick = tick

@@ -83,6 +83,7 @@ internal sealed partial class Behavior
                     if (target.Available < rule.Units || (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag))) continue;
                     if (actor.Avoid is { } avoid && avoid.Until > tick && avoid.TargetId == target.TargetId &&
                         avoid.ActionId == rule.ActionId && avoid.Version == rule.Version) continue;
+                    if (IsSuppressed(mind, rule.ActionId, rule.Version, target.TargetId)) continue;
                     if (!rule.Effects.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) continue;
                     yield return new(route, target, rule, liveRight?.Family);
                 }
@@ -208,7 +209,8 @@ internal sealed partial class Behavior
             return ClearDiscretionaryForPreemption(previous, "otherWork") with { Due=tick+1,Priority=Urgency(previous.Profile,tick+1),Choice=new(tick,"otherWork") };
         var actor = actors[id];
         var identity = directory.Resolve(new(ActorId: id))!;
-        var mind = resumedAfterCancel ?? (Listen(Look(previous), directory, memory) with { Turns = previous.Turns + 1 });
+        var mind = PruneInactiveSuppressions(
+            resumedAfterCancel ?? (Listen(Look(previous), directory, memory) with { Turns = previous.Turns + 1 }));
         if (society != null)
         {
             if (society.Talks(id) && contacts.TryGetValue(mind.Place, out var local))
@@ -394,7 +396,7 @@ internal sealed partial class Behavior
                     bestSus = null;
                     mind=mind with { Choice=new(tick,"order",key,bDeadline,value),
                         Shelter=hazardActive && hereSeverity>0 ? null : mind.Shelter };
-                    if (choice.Path.Distance==0) return BeginWork(mind,b,choice,identity);
+                    if (choice.Path.Distance==0) return BeginWork(mind,b,choice,identity,hereHazard,memory);
                     carryingRoute=choice.Path;
                     plan=null;
                 }
@@ -439,7 +441,7 @@ internal sealed partial class Behavior
             mind = ClearDiscretionaryForPreemption(mind, "priority");
             if (hazardActive && hereSeverity > 0)
                 mind = mind with { Shelter = null };
-            if (assetOffer.Immediate) return BeginAssetReturn(mind, assetOffer, directory);
+            if (assetOffer.Immediate) return BeginAssetReturn(mind, assetOffer, directory, hereHazard, memory);
             carryingRoute = assetOffer.Path;
             plan = null;
             mind = mind with { Choice = new(tick, "returnAsset", assetOffer.AssetId, assetOffer.Asset.ActiveLoan!.DueTick, assetOffer.Score) };
@@ -450,7 +452,7 @@ internal sealed partial class Behavior
         {
             if (hereSeverity > 0)
             {
-                var shelterPlan = TryPlanShelter(mind, known, routes, hereHazard!, hereHazardScore, context);
+                var shelterPlan = TryPlanShelter(mind, known, routes, hereHazard!, hereHazardScore, context, memory);
                 if (shelterPlan.Step != null) return shelterPlan;
                 mind = shelterPlan;
                 blockedForShelter = true;
@@ -508,7 +510,12 @@ internal sealed partial class Behavior
             var walk = new PendingStep("", purpose, route.First, tick + Travel(known[mind.Place],route.First), plan?.First.Target.TargetId,
                 NextAction: plan?.First.Rule.ActionId, ContextId: context) { MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,
                     TravelTicks=Journey(id)==null?null:Travel(known[mind.Place],route.First),
-                    JourneyProof=Journey(id)?.Proof, Cargo=Cargo(id) };
+                    JourneyProof=Journey(id)?.Proof, Cargo=Cargo(id),
+                    Attribution=BuildWalkAttribution(mind,actor,purpose,route,discretionaryWalk,
+                        mind.Choice?.Reason=="order" && mind.Choice.Tick==tick ? key : null,
+                        mind.Choice?.Reason=="returnAsset" && mind.Choice.Tick==tick ? assetOffer : null,
+                        mind.Choice?.Reason=="sustainedSeek" && mind.Choice.Tick==tick ? bestSus : null,
+                        plan,RelevantWalkHazard(hereHazard,hereSeverity,route.Place,known),memory,identity) };
             walk = walk with { Token = TripToken(mind, walk) };
             return mind with { Step = walk, Due = walk.DueTick, Priority = 0 };
         }
@@ -560,7 +567,8 @@ internal sealed partial class Behavior
             {
                 MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,
                 RightProposalId=rightProposalId,
-                RightId=rightId
+                RightId=rightId,
+                Attribution=BuildPlanAttribution(mind,actor,rule,target,rightProposalId,rightId,hereHazard,memory)
             };
             return mind with { Step = step, Due = due, Priority = 0 };
         }
