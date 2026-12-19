@@ -39,7 +39,7 @@ class GameConnection:
             self.close()
             raise
 
-    def call(self, op, **data):
+    def call(self, op, /, **data):
         self.sequence += 1
         request = {"id": self.sequence, "op": op, "data": data}
         self.process.stdin.write(json.dumps(request) + "\n")

@@ -121,7 +121,9 @@ internal sealed partial class Behavior
 {
     internal void CheckRetirement(string actor)
     {
-        Require(actors.GetValueOrDefault(actor)?.Last?.State!="pending" &&
+        Require(!HasActorCapacityClaim(actor) && !HasActiveExclusiveAgreement(actor) &&
+            !HasSustainedOccupancy(actor) &&
+            actors.GetValueOrDefault(actor)?.Last?.State!="pending" &&
             (!minds.TryGetValue(actor,out var m) || m.RetiredAt==null && m.Step==null &&
             m.Progress?.State is not ("paused" or "ready") && !HostExecutes(m) && queue.Contains(Key(m))),"Settle work and return execution before retiring.");
     }
@@ -132,9 +134,10 @@ internal sealed partial class Behavior
         queue.Remove(Key(m));
         IndexTeacher(m,false);
         PlaceContact(m,false);
+        UntrackDiscretionaryActor(actor);
         // Keep past teaching and action receipts addressable without scheduling the predecessor.
         long retiredAt = atTick ?? tick;
-        minds[actor]=m with { RetiredAt=retiredAt,Due=retiredAt };
+        minds[actor]=m with { RetiredAt=retiredAt,Due=retiredAt,Shelter=null,Discretionary=null };
     }
 }
 
@@ -201,6 +204,10 @@ public sealed partial class EngineSession
             roster!=null && (ScheduledActors(roster).Contains(owner) || WorkAccounts(roster).Contains(owner)) ||
             image.Cooperation?.People.Any(p=>p.Policy.ActorId==owner)==true || parkedOwners?.Contains(owner)==true ||
             households?.HasActiveMembershipOrShift(owner, e.Tick) == true || parkedHouseholdActors?.Contains(owner) == true ||
+            ActiveCrewCoordinator(owner) ||
+            NetworkInTransit(owner) ||
+            settlementNetwork?.UsesAccount(owner) == true ||
+            parkedNetworkAccounts?.Contains(owner) == true ||
             council.HasFacilityRole(owner))
             throw new ArgumentException("Conflicting receipt, schedule or parked commitments.");
         CheckPositionProvider(owner,null);

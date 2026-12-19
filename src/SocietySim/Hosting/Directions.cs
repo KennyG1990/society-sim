@@ -7,7 +7,13 @@ public sealed record DirectionState(DirectionReport Report,string Proof,long? Ch
 
 public sealed partial class EngineSession
 {
-    public bool ReportDirection(DirectionReport input) => Decisions.Direction(input);
+    public bool ReportDirection(DirectionReport input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation(input.Tick);
+        return RecordApplied(Decisions.Direction(input), input.Tick, "behavior", "direction",
+            actorId: input.ActorId, siteId: input.SiteId, subjectId: input.TargetId, referenceId: input.GoalId);
+    }
 }
 
 internal sealed partial class Behavior
@@ -58,6 +64,7 @@ internal sealed partial class Behavior
         var rows=m.Directions??[];
         var prior=rows.SingleOrDefault(r=>r.Report.GoalId==d.GoalId);
         if (prior?.Report==d) return false;
+        Require(NetworkTransit?.Invoke(d.ActorId) != true, "In-transit participant cannot receive local directions.");
         Require(m.RetiredAt==null && d.Tick==tick && d.Revision-1==(prior?.Report.Revision??0) &&
             (prior==null ? d.Active : d.Source==prior.Report.Source),"Wrong source, time or direction revision.");
         if (d.FacilityRevision is long revision)
@@ -91,7 +98,8 @@ internal sealed partial class Behavior
         reports.TryGetValue((d.ActorId,d.SiteId),out var f) && tick-f.Tick<World.Retention && !f.Access;
 
     private Route? Investigate(ref Mind m,ActorIdentity identity,Participant actor,
-        Dictionary<string,Sighting> known,List<Route> routes,long best,ref long depart,Route? detour=null)
+        Dictionary<string,Sighting> known,List<Route> routes,long best,ref long depart,Route? detour=null,
+        bool hazardActive=false,long hereHazardScore=0)
     {
         Route? chosen=null;
         var goals=m.Goals!;
@@ -102,18 +110,20 @@ internal sealed partial class Behavior
             var g=goals.Single(x=>x.Rule.GoalId==d.GoalId);
             var c=g.Rule;
             var rule=actions[c.ActionId];
+            long horizon=GoalHorizonEnd(c);
+            if (!c.Active || tick>=horizon) continue;
             // A real visit replaces the guess. An earlier positive sighting still permits timely departure.
             if (row.CheckedAt!=null && (!known.TryGetValue(d.SiteId,out var seen) ||
                 !seen.Targets.Any(t=>t.TargetId==d.TargetId && t.ResourceId==rule.ResourceId &&
                     t.Available>=rule.Units))) continue;
             long start=Window(c,tick);
-            if (g.Fulfilled==start || tick+rule.Duration>start+c.End-c.Start)
+            if (g.Fulfilled==start || tick+rule.Duration>Math.Min(start+c.End-c.Start,horizon))
             {
                 if (c.Period==0) continue;
                 start+=c.Period;
             }
-            long end=start+c.End-c.Start;
-            if (start>=d.Until || start>MaxTick) continue;
+            long end=Math.Min(start+c.End-c.Start,horizon);
+            if (start>=d.Until || start>=horizon || start>MaxTick) continue;
             var route=routes.FirstOrDefault(r=>r.Place==d.SiteId);
             bool unsafeSite=society?.Avoid(d.ActorId,d.SiteId,tick)==true || AccessDenied(d);
             if (route==null || unsafeSite || rule.RequiredTag!=null && !identity.Tags.Contains(rule.RequiredTag))
@@ -126,15 +136,21 @@ internal sealed partial class Behavior
                 route=WeightedRoutes(m.Place,known,null).First(r=>r.Place==d.SiteId);
             long arrival=Math.Max(start,tick+route.Distance);
             long finish=arrival+rule.Duration;
+            if (c.ProposalId!=null && (!agreements.TryGetValue(c.ProposalId,out var ag) || !IsAgreementLiveAtRange(ag,arrival,finish,identity)))
+            {
+                if (best==0) m=m with { Choice=new(tick,"leadUnavailable",c.GoalId,end) };
+                continue;
+            }
             if (finish>end || finish>MaxTick || arrival>=d.Until || rule.Effects.Any(e=>
                 actor.Levels.FirstOrDefault(l=>l.NeedId==e.NeedId) is not {} l || Level(l,finish)+e.Delta<0))
             {
                 if (best==0) m=m with { Choice=new(tick,"leadInfeasible",c.GoalId,end) };
                 continue;
             }
-            long value=Score(actor,rule,arrival,route.Distance)+c.Importance*100L+
+            long value=Score(actor,rule,arrival,route.Distance,c.Family)+c.Importance*100L+
                 c.Urgency*100L/(1+end-finish)-c.EstimatedCost;
             if (d.Basis=="reported" && row.CheckedAt==null) value=value*2/3;
+            if (hazardActive && !HazardAllows(route.Place,value,known,hereHazardScore)) continue;
             if (value<=best) continue;
             if (tick+route.Distance<start)
             {

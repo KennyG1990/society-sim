@@ -1,0 +1,29 @@
+# Activity inclinations across work, offers and diagnostics
+
+Check `inclinationVersion: 1` on `behavior` (`behavior` + `identity`). Actors may hold bounded, actor-specific inclinations over host-defined activity families (such as `survey` versus `analysis`, or `forage-canopy` versus `forage-ground`), alongside witnessed family experiences sharing the preference counter math used by `#179` discretionary intents.
+
+Setting no inclinations and omitting `family` preserves baseline choices identically.
+
+## Tagging actions, operations and offer terms
+
+Hosts may attach optional `family` identifiers to:
+- `ActionRule.family` (ordinary `chooseAction` / `resolveAction`, autonomy actions, `Deliberation.Extend` ambition planning, and `#179` discretionary self-maintenance actions)
+- `Operation.family` (multi-step `Procedure` operations planned by `FindWork` and claimed autonomously via shortage dispatch)
+- `OfferTerm.family` (counteroffer and bilateral agreement evaluation via `considerOffer` / `authorizeOffer`)
+- `Commitment.family` (commitment arbitration and `DirectionReport` lead scoring via `Arbitrate` / `Investigate`)
+
+## Setting inclinations and witnessed family experiences
+
+- `setInclination`: supplies `(actorId, family, affinity, revision, tick, source)` with optional `until`, `reason`, `disclosable`, and `discloseTo` (`string[]`).
+  - `affinity` is bounded to `[-100, 100]` (`50` bps per point -> multiplier in `[5000, 15000]` bps).
+  - `revision` increases strictly (`1, 2, ...`); identical payload replay at the current revision returns `applied: false` even after caravan departure or `networkTick` advances, while conflicts reject.
+  - Up to `64` distinct activity families per actor and `8,192` historical updates per save.
+- `recordFamilyExperience`: records an attested experience `(eventId, actorId, family, tick, positive, source)` with optional `evidenceId`, `siteId`, `otherActorId`, `reason`, `disclosable`, and `discloseTo`, feeding the bounded `[6500, 13500]` bps experience multiplier (`2 * (wins + 1) / (wins + losses + 2)`). Confirmed action, `OfferTerm.family` agreement, `Commitment.family` goal, and procedure operation completions also update the actor's family counter cleanly without double-counting.
+
+## Capability, eligibility and diagnostics separation
+
+- **Reluctant-yet-capable:** Combined family preference multipliers stay strictly positive (`[3500, 20000]` bps). A strongly dispreferred (`-100`) action, operation, or offer remains executable whenever it is the only eligible choice.
+- **Hard eligibility boundaries:** Access, knowledge, skill/tag requirements, stock availability, and deadlines are evaluated before preference ranking; an inaccessible or disallowed preferred option never beats an eligible alternative.
+- **Authorized diagnostics & listener privacy:** `inclinationStatus` and `inspectActor` expose **need pressure** (`needs`), **proficiency** (`skills`), **generic mood** (`mood`), and **preferences** (`preferences` per family) separately for `"world"` and `"self"` views. External observers (`listenerId` / `observerId != actorId`) receive `factors: null` and only entries permitted by `disclosable` / `discloseTo`. For natural spoken self-reports in `retrieval`, author `selfPreference: true` persona beliefs (`tests/check_preferences.py`).
+
+See `tests/check_inclinations.py` for explorer survey/analysis, foraging strategy, offer counteroffer, disclosure boundary, and checkpoint tamper checks.

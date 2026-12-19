@@ -1,0 +1,782 @@
+namespace SocietySim.Hosting;
+
+public sealed record HazardReport(
+    string ConditionId,
+    string Scope,
+    int Severity,
+    string Kind,
+    long Tick,
+    long Until,
+    long Revision,
+    string Source,
+    string[]? SiteIds = null,
+    bool Active = true)
+{
+    public string? World { get; init; }
+}
+
+public sealed record HazardQuery(string? ConditionId = null, bool ActiveOnly = false, string? SiteId = null);
+
+public sealed record ShelterState(
+    string ConditionId,
+    long Revision,
+    string Status,
+    string? TargetSiteId = null,
+    string[]? CheckedSites = null,
+    int MapRevision = 0);
+
+public sealed record HazardView(
+    string ConditionId,
+    string Scope,
+    string[] SiteIds,
+    int Severity,
+    string Kind,
+    long Tick,
+    long Until,
+    long Revision,
+    string Source,
+    bool Active,
+    bool Effective);
+
+public sealed record HazardActorExposure(
+    string ActorId,
+    string SiteId,
+    bool Sheltered,
+    string? ConditionId,
+    int Severity,
+    string? ShelterStatus,
+    string? ShelterTargetId,
+    bool HostInterruptSuggested);
+
+public sealed record HazardStatusView(
+    long Tick,
+    HazardView[] Hazards,
+    HazardActorExposure[] ExposedActors);
+
+internal sealed record HazardRecord(
+    string ConditionId,
+    string Scope,
+    string[] SiteIds,
+    int Severity,
+    string Kind,
+    long Tick,
+    long Until,
+    long Revision,
+    string Source,
+    bool Active,
+    bool ExpiryEmitted = false);
+
+public sealed partial class EngineSession
+{
+    public bool ReportHazard(HazardReport report)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        CheckForkMutation(report.Tick);
+        bool applied = Decisions.ReportHazard(report);
+        if (applied) CommitForkMutation();
+        return applied;
+    }
+
+    public HazardStatusView HazardStatus(HazardQuery? query = null) =>
+        Decisions.HazardStatus(query ?? new HazardQuery());
+}
+
+internal sealed partial class Behavior
+{
+    internal const int MaxHazards = 256;
+    private const int MaxCheckedShelterSites = 64;
+    private readonly Dictionary<string, HazardRecord> hazards = new(StringComparer.Ordinal);
+    internal Action<long, string, string?, string?, string?, string?, long?>? HazardDelta { get; set; }
+
+    private static long HazardScore(int severity) => severity <= 0 ? 0L : severity * 200L;
+
+    private bool IsHazardEffective(HazardRecord h) => h.Active && tick >= h.Tick && tick < h.Until;
+
+    private bool AnyActiveHazards()
+    {
+        foreach (var h in hazards.Values)
+            if (IsHazardEffective(h))
+                return true;
+        return false;
+    }
+
+    private long EarliestActiveHazardUntil()
+    {
+        long earliest = long.MaxValue;
+        foreach (var h in hazards.Values)
+            if (IsHazardEffective(h) && h.Until < earliest)
+                earliest = h.Until;
+        return earliest;
+    }
+
+    private bool IsSiteTargetedBySiteHazard(string siteId)
+    {
+        foreach (var h in hazards.Values)
+            if (IsHazardEffective(h) && h.Scope == "site" && h.SiteIds.Contains(siteId, StringComparer.Ordinal))
+                return true;
+        return false;
+    }
+
+    private int MaxHazardSeverityAt(string siteId, bool siteIsSheltered, out HazardRecord? dominant)
+    {
+        dominant = null;
+        int bestSev = 0;
+        foreach (var h in hazards.Values)
+        {
+            if (!IsHazardEffective(h)) continue;
+            bool applies = (h.Scope == "global" && !siteIsSheltered) ||
+                           (h.Scope == "site" && h.SiteIds.Contains(siteId, StringComparer.Ordinal));
+            if (!applies) continue;
+            if (h.Severity > bestSev ||
+                (h.Severity == bestSev && dominant != null &&
+                 string.CompareOrdinal(h.ConditionId, dominant.ConditionId) < 0))
+            {
+                bestSev = h.Severity;
+                dominant = h;
+            }
+        }
+        return bestSev;
+    }
+
+    private HazardRecord? DominantEffectiveHazard()
+    {
+        HazardRecord? dominant = null;
+        int bestSev = 0;
+        foreach (var h in hazards.Values)
+        {
+            if (!IsHazardEffective(h)) continue;
+            if (h.Severity > bestSev ||
+                (h.Severity == bestSev && dominant != null &&
+                 string.CompareOrdinal(h.ConditionId, dominant.ConditionId) < 0))
+            {
+                bestSev = h.Severity;
+                dominant = h;
+            }
+        }
+        return dominant;
+    }
+
+    private int PerceivedHazardSeverity(string siteId, Dictionary<string, Sighting> known, out HazardRecord? dominant)
+    {
+        // Use the actor's latest observed shelter attribute (current site is freshly observed via Look; remote sites stay non-telepathic).
+        bool perceivedSheltered = known.TryGetValue(siteId, out var s) && s.Sheltered == true;
+        return MaxHazardSeverityAt(siteId, perceivedSheltered, out dominant);
+    }
+
+    private bool HazardAllows(string dest, long candidateValue, Dictionary<string, Sighting> known, long hereHazardScore)
+    {
+        long destScore = HazardScore(PerceivedHazardSeverity(dest, known, out _));
+        long required = Math.Max(hereHazardScore, destScore);
+        return required <= 0 || candidateValue > required;
+    }
+
+    private bool SafeToExplore(string dest, Dictionary<string, Sighting> known)
+    {
+        if (IsSiteTargetedBySiteHazard(dest)) return false;
+        foreach (var h in hazards.Values)
+            if (IsHazardEffective(h) && h.Scope == "global")
+                return known.TryGetValue(dest, out var s) && s.Sheltered == true;
+        return true;
+    }
+
+    internal bool ReportHazard(HazardReport input)
+    {
+        _ = World;
+        ArgumentNullException.ThrowIfNull(input);
+        ModuleCatalog.CheckId(input.ConditionId, "conditionId");
+        ModuleCatalog.CheckId(input.Kind, "kind");
+        ModuleCatalog.CheckId(input.Source, "source");
+        if (input.World != null && input.World != world)
+            throw new ArgumentException("Hazard world mismatch.");
+        Require(input.Scope is "global" or "site", "Hazard scope must be 'global' or 'site'.");
+        Require(input.Revision > 0, "Hazard revision must be positive.");
+
+        string[] normalizedSites;
+        if (input.Scope == "global")
+        {
+            Require(input.SiteIds is null or { Length: 0 }, "Global hazard cannot target explicit siteIds.");
+            normalizedSites = [];
+        }
+        else
+        {
+            Require(input.SiteIds is { Length: > 0 and <= 256 }, "Site hazard requires 1..256 siteIds.");
+            var unique = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (string siteId in input.SiteIds!)
+            {
+                ModuleCatalog.CheckId(siteId, "siteId");
+                Require(unique.Add(siteId), "Duplicate siteId in hazard report.");
+            }
+            normalizedSites = [.. unique];
+        }
+
+        hazards.TryGetValue(input.ConditionId, out var prev);
+        if (prev != null)
+        {
+            if (input.Revision == prev.Revision)
+            {
+                bool same = prev.Scope == input.Scope &&
+                            prev.SiteIds.SequenceEqual(normalizedSites, StringComparer.Ordinal) &&
+                            prev.Severity == input.Severity &&
+                            prev.Kind == input.Kind &&
+                            prev.Tick == input.Tick &&
+                            prev.Until == input.Until &&
+                            prev.Source == input.Source &&
+                            prev.Active == input.Active;
+                Require(same, "Conflicting hazard revision.");
+                return false;
+            }
+            Require(input.Revision > prev.Revision, "Stale hazard revision.");
+        }
+
+        Require(input.Tick == tick, "Hazard report tick must match the behavior clock.");
+        Require(input.Until <= MaxTick, "Hazard expiry exceeds simulation range.");
+        if (input.Active)
+        {
+            Require(input.Severity is >= 1 and <= 100 &&
+                    input.Until > input.Tick &&
+                    input.Until - input.Tick <= MaxCost,
+                "Active hazard requires severity in 1..100 and finite positive duration.");
+        }
+        else
+        {
+            Require(input.Severity is >= 0 and <= 100 && input.Until >= input.Tick,
+                "Cleared hazard requires severity in 0..100 and until >= tick.");
+        }
+        if (!hazards.ContainsKey(input.ConditionId))
+            Require(hazards.Count < MaxHazards, "Hazard limit reached.");
+        if (input.Scope == "site")
+            Require(normalizedSites.All(s => sites.ContainsKey(s) && !retiredSites.Contains(s)),
+                "Unknown or retired hazard site.");
+
+        var nextRecord = new HazardRecord(
+            input.ConditionId, input.Scope, normalizedSites, input.Severity, input.Kind,
+            input.Tick, input.Until, input.Revision, input.Source, input.Active, ExpiryEmitted: !input.Active);
+        hazards[input.ConditionId] = nextRecord;
+
+        string? singleSite = normalizedSites.Length == 1 ? normalizedSites[0] : null;
+        HazardDelta?.Invoke(tick, input.Active ? "hazardReported" : "hazardCleared", null, singleSite,
+            input.Kind, input.ConditionId, input.Severity);
+
+        if (input.Active)
+        {
+            PreemptAndWakeForHazards(input.ConditionId);
+            if (prev != null && (nextRecord.Severity < prev.Severity || prev.Scope != nextRecord.Scope ||
+                !prev.SiteIds.SequenceEqual(nextRecord.SiteIds, StringComparer.Ordinal)))
+                WakeDueAssetHoldersForHazardRecord(prev);
+        }
+        else
+        {
+            WakeAfterHazardClear(input.ConditionId);
+            if (prev != null && (prev.Scope != nextRecord.Scope ||
+                !prev.SiteIds.SequenceEqual(nextRecord.SiteIds, StringComparer.Ordinal)))
+                WakeDueAssetHoldersForHazardRecord(prev);
+        }
+        WakeAllSustained();
+        return true;
+    }
+
+    internal HazardStatusView HazardStatus(HazardQuery query)
+    {
+        _ = World;
+        ArgumentNullException.ThrowIfNull(query);
+        if (query.ConditionId != null) ModuleCatalog.CheckId(query.ConditionId, "conditionId");
+        if (query.SiteId != null) ModuleCatalog.CheckId(query.SiteId, "siteId");
+
+        var matchedHazards = new List<HazardView>();
+        foreach (var h in hazards.Values.OrderBy(x => x.ConditionId, StringComparer.Ordinal))
+        {
+            if (query.ConditionId != null && h.ConditionId != query.ConditionId) continue;
+            bool effective = IsHazardEffective(h);
+            if (query.ActiveOnly && !effective) continue;
+            if (query.SiteId != null)
+            {
+                bool siteMatch = h.Scope == "global"
+                    ? (sites.TryGetValue(query.SiteId, out var siteObj) && siteObj.Sheltered != true)
+                    : h.SiteIds.Contains(query.SiteId, StringComparer.Ordinal);
+                if (!siteMatch) continue;
+            }
+            matchedHazards.Add(new(h.ConditionId, h.Scope, [.. h.SiteIds], h.Severity, h.Kind,
+                h.Tick, h.Until, h.Revision, h.Source, h.Active, effective));
+        }
+
+        var exposedActors = new List<HazardActorExposure>();
+        foreach (string id in minds.Keys.Order(StringComparer.Ordinal))
+        {
+            var m = minds[id];
+            if (m.RetiredAt != null || NetworkTransit?.Invoke(id) == true) continue;
+            if (query.SiteId != null && m.Place != query.SiteId) continue;
+            bool siteSheltered = sites[m.Place].Sheltered == true;
+            HazardRecord? dom;
+            int sev;
+            if (query.ConditionId != null)
+            {
+                if (hazards.TryGetValue(query.ConditionId, out var fh) && IsHazardEffective(fh) &&
+                    ((fh.Scope == "global" && !siteSheltered) ||
+                     (fh.Scope == "site" && fh.SiteIds.Contains(m.Place, StringComparer.Ordinal))))
+                {
+                    dom = fh;
+                    sev = fh.Severity;
+                }
+                else
+                {
+                    dom = null;
+                    sev = 0;
+                }
+                if (sev <= 0 && m.Shelter?.ConditionId != query.ConditionId) continue;
+            }
+            else
+            {
+                sev = MaxHazardSeverityAt(m.Place, siteSheltered, out dom);
+            }
+            if (sev <= 0 && m.Shelter == null) continue;
+            if (query.ActiveOnly && sev <= 0 && !AnyActiveHazards()) continue;
+
+            bool hostSuggest = false;
+            int effectiveSev = query.ConditionId != null
+                ? MaxHazardSeverityAt(m.Place, siteSheltered, out _)
+                : sev;
+            if (effectiveSev > 0 && HostExecutes(m) && !m.Waiting && m.Step != null && tick < m.Due &&
+                m.Progress?.State is not ("paused" or "ready"))
+            {
+                if (m.Step.ActionId != null && m.Step.Setting == null &&
+                    actors[id].Last?.Intent is { } intent &&
+                    HazardScore(effectiveSev) > intent.Score &&
+                    intent.CanInterrupt == true &&
+                    actions[intent.ActionId].Divisible == true &&
+                    !laws.ContainsKey(actions[intent.ActionId].ResourceId) &&
+                    detachedAt.GetValueOrDefault(intent.TargetId) <= (intent.MapRevision ?? 0))
+                {
+                    hostSuggest = true;
+                }
+                else if (m.Step.Work is { Operation: not null, Pickup: null } w &&
+                         batches.TryGetValue(w.OrderId, out var wb) &&
+                         HazardScore(effectiveSev) > wb.Order.Importance * 100L)
+                {
+                    hostSuggest = true;
+                }
+            }
+
+            exposedActors.Add(new(
+                id,
+                m.Place,
+                siteSheltered,
+                dom?.ConditionId ?? m.Shelter?.ConditionId,
+                sev,
+                m.Shelter?.Status,
+                m.Shelter?.TargetSiteId,
+                hostSuggest));
+        }
+
+        return new(tick, [.. matchedHazards], [.. exposedActors]);
+    }
+
+    private bool CanAutoPreemptSimStep(Mind m, int hazardSeverity, out Participant actor,
+        out Decision last, out Intent intent, out ActionRule rule, out int completed, out int delta,
+        out LevelState[] levels)
+    {
+        actor = actors[m.Profile.ActorId];
+        last = actor.Last!;
+        intent = last?.Intent!;
+        rule = null!;
+        completed = 0;
+        delta = 0;
+        levels = [];
+        if (HostExecutes(m) || m.Waiting || m.Step?.ActionId == null || m.Step.Setting != null ||
+            m.Progress?.State is "paused" or "ready" || tick >= m.Due)
+            return false;
+        if (last?.Intent == null || HazardScore(hazardSeverity) <= intent.Score || intent.CanInterrupt != true)
+            return false;
+        rule = actions[intent.ActionId];
+        if (rule.Divisible != true || laws.ContainsKey(rule.ResourceId) ||
+            detachedAt.GetValueOrDefault(intent.TargetId) > (intent.MapRevision ?? 0))
+            return false;
+        int priorTicks = intent.Offset ?? 0;
+        int elapsed = checked((int)(tick - last.Tick));
+        if (elapsed <= 0) return false;
+        completed = priorTicks + elapsed;
+        delta = elapsed;
+        var computed = TryComputeInterruptedLevels(actor, rule, delta);
+        if (computed == null) return false;
+        levels = computed;
+        return true;
+    }
+
+    private bool CanAutoPreemptSimStepAtNextTick(Mind m, int hazardSeverity, out long candidateTick)
+    {
+        candidateTick = long.MaxValue;
+        if (HostExecutes(m) || m.Waiting || m.Step?.ActionId == null || m.Step.Setting != null ||
+            m.Progress?.State is "paused" or "ready" || tick >= m.Due)
+            return false;
+        var actor = actors[m.Profile.ActorId];
+        var last = actor.Last;
+        if (last?.Intent is not { } intent || HazardScore(hazardSeverity) <= intent.Score || intent.CanInterrupt != true)
+            return false;
+        var rule = actions[intent.ActionId];
+        if (rule.Divisible != true || laws.ContainsKey(rule.ResourceId) ||
+            detachedAt.GetValueOrDefault(intent.TargetId) > (intent.MapRevision ?? 0))
+            return false;
+        if (last.Tick < tick) return false;
+        long nextTick = last.Tick + 1;
+        if (nextTick >= m.Due) return false;
+        foreach (var e in rule.Effects)
+        {
+            var st = Array.Find(actor.Levels, l => l.NeedId == e.NeedId);
+            if (st == null) return false;
+            int level = Level(st, nextTick) + e.Delta / rule.Duration;
+            if (level < 0) return false;
+        }
+        candidateTick = nextTick;
+        return true;
+    }
+
+    private bool PreemptAndWakeForHazards(string? updatedConditionId = null)
+    {
+        bool changed = false;
+        foreach (string id in minds.Keys.Order(StringComparer.Ordinal).ToArray())
+        {
+            var m = minds[id];
+            if (m.RetiredAt != null || NetworkTransit?.Invoke(id) == true) continue;
+            int sev = MaxHazardSeverityAt(m.Place, sites[m.Place].Sheltered == true, out var dom);
+            if (sev <= 0)
+            {
+                if (updatedConditionId != null && m.Shelter?.ConditionId == updatedConditionId &&
+                    m.Step == null && !m.Waiting && m.Due > tick && queue.Contains(Key(m)))
+                {
+                    queue.Remove(Key(m));
+                    var cleared = !AnyActiveHazards() ? null : m.Shelter;
+                    var w = m with { Due = tick, Priority = Urgency(m.Profile, tick), Shelter = cleared };
+                    minds[id] = w;
+                    queue.Add(Key(w));
+                    changed = true;
+                }
+                continue;
+            }
+
+            if (m.Step == null && !m.Waiting)
+            {
+                if (activeSustainedByActor.TryGetValue(id, out var susOcc) && susOcc.State == "releasing")
+                    continue;
+                if (m.Due > tick && queue.Contains(Key(m)))
+                {
+                    queue.Remove(Key(m));
+                    var w = m with { Due = tick, Priority = Urgency(m.Profile, tick) };
+                    minds[id] = w;
+                    queue.Add(Key(w));
+                    changed = true;
+                }
+                continue;
+            }
+
+            if (CanAutoPreemptSimStep(m, sev, out var actor, out var last, out var intent, out var rule,
+                out int completed, out int delta, out var levels))
+            {
+                string nextProgressState = rule.Discretionary == true ? "abandoned" : "ready";
+                CommitInterruption(m, actor, last, intent, rule, levels, m.Step!.Token, completed, delta,
+                    "hazard", "sim", m.Owner?.Revision ?? 0, nextProgressState);
+                HazardDelta?.Invoke(tick, "hazardInterrupted", id, m.Place, dom!.Kind, dom.ConditionId, sev);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private bool WakeAfterHazardClear(string conditionId)
+    {
+        bool anyActive = AnyActiveHazards();
+        bool changed = false;
+        foreach (string id in minds.Keys.Order(StringComparer.Ordinal).ToArray())
+        {
+            var m = minds[id];
+            if (m.RetiredAt != null) continue;
+            bool hadThisShelter = m.Shelter?.ConditionId == conditionId;
+            bool relevant = hadThisShelter || (!anyActive && m.Shelter != null) ||
+                m.Progress?.State is "ready" or "paused";
+            if (!relevant) continue;
+
+            ShelterState? nextShelter = m.Step == null && (!anyActive || hadThisShelter) ? null : m.Shelter;
+            if (m.Step == null && !m.Waiting && m.Due > tick && queue.Contains(Key(m)))
+            {
+                queue.Remove(Key(m));
+                var updated = m with { Due = tick, Priority = Urgency(m.Profile, tick), Shelter = nextShelter };
+                minds[id] = updated;
+                queue.Add(Key(updated));
+                changed = true;
+            }
+            else if (nextShelter != m.Shelter)
+            {
+                minds[id] = m with { Shelter = nextShelter };
+            }
+        }
+        if (hazards.TryGetValue(conditionId, out var clearedHazard))
+            changed |= WakeDueAssetHoldersForHazardRecord(clearedHazard);
+        return changed;
+    }
+
+    private long NextHazardEventTick(long until)
+    {
+        if (hazards.Count == 0) return long.MaxValue;
+        long earliest = long.MaxValue;
+        bool anyActive = false;
+        foreach (var h in hazards.Values)
+        {
+            if (h.Active && !h.ExpiryEmitted)
+            {
+                if (h.Until <= until)
+                    earliest = Math.Min(earliest, Math.Max(tick, h.Until));
+                if (tick >= h.Tick && tick < h.Until) anyActive = true;
+            }
+        }
+        if (!anyActive) return earliest;
+        foreach (string id in minds.Keys)
+        {
+            var m = minds[id];
+            if (m.RetiredAt != null || HostExecutes(m) || m.Waiting || m.Step?.ActionId == null ||
+                m.Step.Setting != null || tick >= m.Due || NetworkTransit?.Invoke(id) == true)
+                continue;
+            int sev = MaxHazardSeverityAt(m.Place, sites[m.Place].Sheltered == true, out var dom);
+            if (sev <= 0 || dom == null) continue;
+            if (CanAutoPreemptSimStepAtNextTick(m, sev, out long candTick) &&
+                candTick < dom.Until && candTick <= until)
+            {
+                earliest = Math.Min(earliest, candTick);
+            }
+        }
+        return earliest;
+    }
+
+    private bool RefreshHazards()
+    {
+        if (hazards.Count == 0) return false;
+        bool changed = false;
+        foreach (string cid in hazards.Keys.Order(StringComparer.Ordinal).ToArray())
+        {
+            var h = hazards[cid];
+            if (h.Active && !h.ExpiryEmitted && tick >= h.Until)
+            {
+                hazards[cid] = h with { ExpiryEmitted = true };
+                string? singleSite = h.SiteIds.Length == 1 ? h.SiteIds[0] : null;
+                HazardDelta?.Invoke(tick, "hazardExpired", null, singleSite, h.Kind, cid, h.Severity);
+                changed |= WakeAfterHazardClear(cid);
+                changed = true;
+            }
+        }
+        if (AnyActiveHazards())
+            changed |= PreemptAndWakeForHazards();
+        return changed;
+    }
+
+    private void OnShelterTopologyChanged(string? affectedSiteId, bool clearCheckedSites)
+    {
+        if (hazards.Count == 0) return;
+        foreach (string id in minds.Keys.Order(StringComparer.Ordinal).ToArray())
+        {
+            var m = minds[id];
+            if (m.RetiredAt != null) continue;
+            if (!clearCheckedSites && m.Place != affectedSiteId) continue;
+            var updated = m;
+            if (clearCheckedSites && m.Shelter is { CheckedSites: not null } sh)
+                updated = updated with { Shelter = sh with { CheckedSites = null, MapRevision = CurrentMapRevision } };
+            if (m.Step == null && !m.Waiting && m.Due > tick && queue.Contains(Key(m)))
+            {
+                queue.Remove(Key(m));
+                updated = updated with { Due = tick, Priority = Urgency(m.Profile, tick) };
+                queue.Add(Key(updated));
+            }
+            minds[id] = updated;
+        }
+    }
+
+    private List<Route> SafeShelterRoutes(string origin, Dictionary<string, Sighting> known, string actor)
+    {
+        var book = Journey(actor);
+        var order = new PriorityQueue<Route, (long, int)>();
+        var result = new List<Route>();
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        var removed = known.Values.SelectMany(s => s.Removed ?? []).ToHashSet(StringComparer.Ordinal);
+        int sequence = 0;
+        order.Enqueue(new(origin, origin, 0), (0, 0));
+        while (order.TryDequeue(out var here, out _))
+        {
+            if (!visited.Add(here.Place)) continue;
+            result.Add(here);
+            if (!known.TryGetValue(here.Place, out var map)) continue;
+            foreach (string next in map.Exits)
+            {
+                if (visited.Contains(next) || removed.Contains(next) || IsSiteTargetedBySiteHazard(next)) continue;
+                int cost = Travel(map, next);
+                long rank = here.Preference + (book != null ? Rank(book, here.Place, next, cost) : 100L * cost);
+                order.Enqueue(new(next, here.Distance == 0 ? next : here.First, here.Distance + cost, rank),
+                    (rank, ++sequence));
+            }
+        }
+        return result;
+    }
+
+    private Mind TryPlanShelter(Mind mind, Dictionary<string, Sighting> known, List<Route> allRoutes,
+        HazardRecord dom, long hazardScore, string? context)
+    {
+        string id = mind.Profile.ActorId;
+        var checkedSet = new HashSet<string>(StringComparer.Ordinal);
+        if (mind.Shelter is { } prev &&
+            prev.ConditionId == dom.ConditionId &&
+            prev.Revision == dom.Revision &&
+            prev.MapRevision == CurrentMapRevision &&
+            prev.CheckedSites != null)
+        {
+            foreach (string s in prev.CheckedSites) checkedSet.Add(s);
+        }
+        if (checkedSet.Count < MaxCheckedShelterSites)
+            checkedSet.Add(mind.Place);
+        string[] nextChecked = [.. checkedSet.Order(StringComparer.Ordinal).Take(MaxCheckedShelterSites)];
+
+        bool hasGlobal = false;
+        foreach (var h in hazards.Values)
+            if (IsHazardEffective(h) && h.Scope == "global")
+            {
+                hasGlobal = true;
+                break;
+            }
+
+        var safeRoutes = SafeShelterRoutes(mind.Place, known, id);
+        Route? SelectSafe(IEnumerable<Route> pool) => pool
+            .Where(r => r.Distance > 0 &&
+                        !retiredSites.Contains(r.Place) &&
+                        !IsSiteTargetedBySiteHazard(r.Place) &&
+                        (!hasGlobal || (known.TryGetValue(r.Place, out var s) && s.Sheltered == true)))
+            .OrderBy(r => r.Distance)
+            .ThenBy(r => r.Preference)
+            .ThenBy(r => known.TryGetValue(r.Place, out var ks) && ks.Sheltered == true ? 0 : 1)
+            .ThenBy(r => r.Place == mind.Profile.Home ? 0 : 1)
+            .ThenBy(r => r.Place, StringComparer.Ordinal)
+            .FirstOrDefault();
+
+        Route? SelectUnchecked(IEnumerable<Route> pool) => pool
+            .Where(r => r.Distance > 0 &&
+                        !retiredSites.Contains(r.Place) &&
+                        !IsSiteTargetedBySiteHazard(r.Place) &&
+                        !checkedSet.Contains(r.Place))
+            .OrderBy(r => r.Distance)
+            .ThenBy(r => r.Preference)
+            .ThenBy(r => r.Place, StringComparer.Ordinal)
+            .FirstOrDefault();
+
+        Route? target = SelectSafe(safeRoutes) ?? SelectSafe(allRoutes);
+        if (target == null && hasGlobal && checkedSet.Count < MaxCheckedShelterSites)
+            target = SelectUnchecked(safeRoutes) ?? SelectUnchecked(allRoutes);
+
+        if (target != null && tick <= MaxTick - Travel(known[mind.Place], target.First))
+        {
+            var walk = new PendingStep("", "shelter", target.First, tick + Travel(known[mind.Place], target.First),
+                ContextId: context)
+            {
+                MapRevision = CurrentMapRevision == 0 ? null : CurrentMapRevision,
+                TravelTicks = Journey(id) == null ? null : Travel(known[mind.Place], target.First),
+                JourneyProof = Journey(id)?.Proof,
+                Cargo = Cargo(id)
+            };
+            walk = walk with { Token = TripToken(mind, walk) };
+            return mind with
+            {
+                Step = walk,
+                Due = walk.DueTick,
+                Priority = 0,
+                Choice = new(tick, "shelter", dom.ConditionId, dom.Until, hazardScore),
+                Shelter = new(dom.ConditionId, dom.Revision, "seeking", target.Place, nextChecked, CurrentMapRevision)
+            };
+        }
+
+        return mind with
+        {
+            Choice = new(tick, "shelterBlocked", dom.ConditionId, dom.Until, hazardScore),
+            Shelter = new(dom.ConditionId, dom.Revision, "blocked", null, nextChecked, CurrentMapRevision)
+        };
+    }
+
+    private HazardRecord[]? CaptureHazards() => hazards.Count == 0
+        ? null
+        : hazards.Values.OrderBy(h => h.ConditionId, StringComparer.Ordinal)
+            .Select(h => h with { SiteIds = [.. h.SiteIds] })
+            .ToArray();
+
+    private void RestoreHazards(HazardRecord[]? saved)
+    {
+        if (saved == null) return;
+        Require(saved.Length <= MaxHazards, "Too many saved hazards.");
+        foreach (var h in saved)
+        {
+            ArgumentNullException.ThrowIfNull(h);
+            ModuleCatalog.CheckId(h.ConditionId, "conditionId");
+            ModuleCatalog.CheckId(h.Kind, "kind");
+            ModuleCatalog.CheckId(h.Source, "source");
+            Require(h.Scope is "global" or "site", "Invalid saved hazard scope.");
+            Require(h.Revision > 0 && h.Tick >= 0 && h.Tick <= tick && h.Until <= MaxTick,
+                "Invalid saved hazard revision or timestamps.");
+            Require(h.SiteIds != null, "Missing saved hazard siteIds.");
+            if (h.Scope == "global")
+                Require(h.SiteIds!.Length == 0, "Invalid siteIds on saved global hazard.");
+            else
+            {
+                Require(h.SiteIds!.Length is > 0 and <= 256, "Invalid siteIds on saved site hazard.");
+                string? prev = null;
+                foreach (string s in h.SiteIds)
+                {
+                    ModuleCatalog.CheckId(s, "siteId");
+                    Require(sites.ContainsKey(s) && (prev == null || string.CompareOrdinal(prev, s) < 0),
+                        "Invalid or unsorted siteId on saved hazard.");
+                    prev = s;
+                }
+            }
+            if (h.Active)
+            {
+                Require(h.Severity is >= 1 and <= 100 && h.Until > h.Tick && h.Until - h.Tick <= MaxCost,
+                    "Invalid active saved hazard.");
+                Require(!h.ExpiryEmitted || tick >= h.Until, "Invalid saved hazard expiry state.");
+            }
+            else
+            {
+                Require(h.Severity is >= 0 and <= 100 && h.Until >= h.Tick && h.ExpiryEmitted,
+                    "Invalid cleared saved hazard.");
+            }
+            Require(hazards.TryAdd(h.ConditionId, h with { SiteIds = [.. h.SiteIds] }),
+                "Duplicate saved hazard.");
+        }
+    }
+
+    private void ValidateShelter(Mind m)
+    {
+        if (m.RetiredAt != null)
+        {
+            Require(m.Shelter == null, "Retired actor cannot retain shelter state.");
+            return;
+        }
+        if (m.Shelter is not { } sh) return;
+        ModuleCatalog.CheckId(sh.ConditionId, "conditionId");
+        Require(hazards.TryGetValue(sh.ConditionId, out var h) && sh.Revision > 0 && sh.Revision <= h.Revision,
+            "Unknown or stale shelter hazard reference.");
+        Require(sh.Status is "seeking" or "sheltered" or "blocked", "Invalid shelter status.");
+        Require(sh.MapRevision >= 0 && sh.MapRevision <= CurrentMapRevision, "Invalid shelter map revision.");
+        if (sh.Status == "blocked")
+        {
+            Require(sh.TargetSiteId == null, "Blocked shelter cannot specify a target site.");
+        }
+        else if (sh.Status == "sheltered")
+        {
+            Require(sh.TargetSiteId == m.Place, "Sheltered target must match actor location.");
+        }
+        else
+        {
+            Require(sh.TargetSiteId != null && sites.ContainsKey(sh.TargetSiteId),
+                "Seeking shelter requires a known valid target site.");
+        }
+        if (sh.CheckedSites != null)
+        {
+            Require(sh.CheckedSites.Length <= MaxCheckedShelterSites, "Too many checked shelter sites.");
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string cs in sh.CheckedSites)
+            {
+                ModuleCatalog.CheckId(cs, "siteId");
+                Require(sites.ContainsKey(cs) && seen.Add(cs), "Invalid checked shelter site.");
+            }
+        }
+    }
+}

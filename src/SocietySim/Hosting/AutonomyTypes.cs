@@ -1,10 +1,17 @@
 namespace SocietySim.Hosting;
 
 // Actor vocabulary and world geometry are data. Mixed execution allows per-actor handoff.
-public sealed record Site(string SiteId, string[] Neighbors, string[] Targets);
+public sealed record Site(string SiteId, string[] Neighbors, string[] Targets)
+{
+    public bool? Sheltered { get; init; }
+    public string[]? Tags { get; init; }
+}
 public sealed record TrialLaw(string ResourceId, int Resistance, int Leverage);
 public sealed record Habitat(Site[] Sites, TrialLaw[]? Trials = null, string Execution = "sim", int Retention = 100);
-public sealed record Enrollment(string ActorId, string Home, int Threshold = 75, int Importance = 0, bool Share = true);
+public sealed record Enrollment(string ActorId, string Home, int Threshold = 75, int Importance = 0, bool Share = true)
+{
+    public DiscretionaryPolicy? Discretionary { get; init; }
+}
 public sealed record Passage(string From, string To, bool Open, long Revision);
 public sealed record AdvanceRequest(long Until, int Budget, long Batch, string? ContextId = null)
 {
@@ -14,6 +21,7 @@ public sealed record HostResult(string ActorId, string Token, bool Success)
 {
     public int? Elapsed { get; init; }
     public WorkProof? Work { get; init; }
+    public AssetProof? Asset { get; init; }
 }
 public sealed record MindQuery(string? ActorId = null);
 public sealed record Sighting(string SiteId, long Tick, string[] Exits, SeenTarget[] Targets)
@@ -21,6 +29,8 @@ public sealed record Sighting(string SiteId, long Tick, string[] Exits, SeenTarg
     public RouteCost[]? Costs { get; init; }
     public string[]? Closed { get; init; }
     public string[]? Removed { get; init; }
+    public bool? Sheltered { get; init; }
+    public string[]? Tags { get; init; }
 }
 public sealed record SeenTarget(string TargetId, string ResourceId, int Available);
 public sealed record Experience(string ActionId, int Version, string TargetId, int Wins, int Losses);
@@ -34,6 +44,9 @@ public sealed record PendingStep(string Token, string Purpose, string Destinatio
     public string? JourneyProof { get; init; }
     public string? Cargo { get; init; }
     public WorkIntent? Work { get; init; }
+    public AssetIntent? Asset { get; init; }
+    public string? RightProposalId { get; init; }
+    public string? RightId { get; init; }
 }
 public sealed record LifeEvent(string ActorId, long Tick, string Kind, string SiteId, PendingStep? Step = null);
 public sealed record AdvanceResult(long Batch, long Tick, bool CaughtUp, int Waiting, LifeEvent[] Events);
@@ -46,6 +59,7 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
     public GoalState[]? Goals { get; init; }
     public DirectionState[]? Directions { get; init; }
     public HelpState? Help { get; init; }
+    public HelpConcernState[]? HelpConcerns { get; init; }
     public long? BusyAt { get; init; }
     public ActivityProgress? Progress { get; init; }
     public ChoiceReason? Choice { get; init; }
@@ -53,13 +67,36 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
     public long? RetiredAt { get; init; }
     public JourneyStop? LastStop { get; init; }
     public TerminalRecord? Terminal { get; init; }
+    public ShelterState? Shelter { get; init; }
+    public DiscretionaryState? Discretionary { get; init; }
 }
 public sealed record AutonomyView(long Tick, long Batch, int Population, int Waiting, long? NextTick, Mind? Actor = null);
+
+internal sealed record FoldedEdge(string From, string To);
+internal sealed record FoldedTravelCost(string From, string To, int Ticks);
+internal sealed record FoldedRevisionEntry(string Key, int Revision);
+internal sealed record FoldedEdgeRevision(string From, string To, int Revision);
+internal sealed record FoldedHabitat(
+    int FoldedThroughRevision,
+    Site[] Sites,
+    string[] RetiredSites,
+    FoldedEdge[] Disconnected,
+    FoldedTravelCost[] TravelCosts,
+    FoldedEdgeRevision[] BrokenAt,
+    string[] Detached,
+    FoldedRevisionEntry[] DetachedAt,
+    Dictionary<int, string> FoldedHashes);
 
 internal sealed record AutonomyImage(Habitat Setup, Mind[] Minds, Passage[] Passages,
     AdvanceRequest? LastRequest = null, AdvanceResult? LastBatch = null, HabitatChange[]? Changes=null,
     RouteBook[]? Journeys=null,WorkImage? Work=null,AgreementImage? Agreements=null,
-    StopRecord[]? Stops=null,ExternalFence[]? Fences=null);
+    StopRecord[]? Stops=null,ExternalFence[]? Fences=null)
+{
+    public FoldedHabitat? FoldedMap { get; init; }
+    public HazardRecord[]? Hazards { get; init; }
+    public AssetImage? Assets { get; init; }
+    public SustainedActivityImage? Sustained { get; init; }
+}
 
 internal readonly record struct Wake(long Due, int Stage, int Priority, string Actor) : IComparable<Wake>
 {

@@ -12,6 +12,7 @@ internal sealed class ActorIdentities
     private readonly Dictionary<string, string> hostKeys = new(StringComparer.Ordinal);
     internal IEnumerable<string> ActorIds => actors.Keys;
     internal int Count => actors.Count;
+    internal bool Known(string actor) => actors.ContainsKey(actor);
 
     private static string[] Normalize(string[]? values)
     {

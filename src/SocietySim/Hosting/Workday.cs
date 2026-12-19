@@ -282,7 +282,7 @@ internal sealed partial class Workday
     }
 
     public WorkdayProgress Advance(WorkdayAdvance request, AccountLedger ledger, PersonalMemory? memory, ActorIdentities? identities,
-        Func<string, bool>? canSchedule = null)
+        Func<string, WorkRoute, long, bool>? canSchedule = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (request.TargetTick < tick || request.TargetTick > 1_000_000_000_000 || request.MaxSteps is < 1 or > 256)
@@ -298,7 +298,7 @@ internal sealed partial class Workday
         return new(tick, tick == request.TargetTick);
     }
 
-    private void Settle(AccountLedger ledger, PersonalMemory? memory, ActorIdentities? identities, Func<string, bool>? canSchedule)
+    private void Settle(AccountLedger ledger, PersonalMemory? memory, ActorIdentities? identities, Func<string, WorkRoute, long, bool>? canSchedule)
     {
         foreach (var person in setup.Residents)
         {
@@ -347,18 +347,19 @@ internal sealed partial class Workday
         } while (settled);
     }
 
-    private void AssignLegacyWork(AccountLedger ledger, Func<string, bool>? canSchedule)
+    private void AssignLegacyWork(AccountLedger ledger, Func<string, WorkRoute, long, bool>? canSchedule)
     {
         var assigned = workers.Values.Where(w => w.Phase is "producing" or "hauling" or "paused" or "awaitingPay")
             .Select(w => w.Route!).ToHashSet(StringComparer.Ordinal);
         foreach (var person in setup.Residents)
         {
             var w = workers[person.Actor];
-            if (w.Phase != "idle" || canSchedule?.Invoke(person.Actor) == false) continue;
+            if (w.Phase != "idle") continue;
             foreach (var r in setup.Routes)
             {
                 int missing = r.TargetStock - stock[(r.Destination, r.Good)];
-                if (missing <= 0 || person.Home != r.Source || assigned.Contains(r.Id) || !IsOpen(r.Id) || !CanPay(ledger, r, person)) continue;
+                if (missing <= 0 || person.Home != r.Source || assigned.Contains(r.Id) || !IsOpen(r.Id) ||
+                    !CanPay(ledger, r, person) || canSchedule?.Invoke(person.Actor, r, tick) == false) continue;
                 workers[w.Actor] = new(w.Actor, "producing", person.Home, r.Id, w.Trip + 1,
                     Math.Min(r.Batch, missing), Due: tick + r.ProductionTicks);
                 assigned.Add(r.Id);

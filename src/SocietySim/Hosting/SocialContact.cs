@@ -4,6 +4,8 @@ internal sealed partial class Behavior
 {
     private Social? society;
     private readonly Dictionary<string, SortedSet<string>> contacts = new(StringComparer.Ordinal);
+    internal Func<bool>? SocialExchangeActive { get; set; }
+    internal Action<long, string, string, string, string, string?>? SocialExchangeDelta { get; set; }
     internal long Now => tick;
     internal void RequireExternal(string actor) =>
         Require(!minds.ContainsKey(actor) && actors.GetValueOrDefault(actor)?.Last?.State != "pending",
@@ -12,7 +14,7 @@ internal sealed partial class Behavior
     {
         Require(actors.GetValueOrDefault(actor)?.Last?.State != "pending","An action is pending.");
         if (minds.TryGetValue(actor,out var worker))
-            Require(worker.Place==site && worker.Step==null,"Worker is not available at the service site.");
+            Require(worker.Place==site && worker.Step==null && !HasSustainedOccupancy(actor),"Worker is not available at the service site.");
     }
 
     internal void AttachSocial(Social? network)
@@ -25,6 +27,7 @@ internal sealed partial class Behavior
 
     private void PlaceContact(Mind mind, bool present)
     {
+        TrackOccupant(mind, present);
         if (society == null || mind.RetiredAt!=null || mind.Step is { ActionId: null }) return;
         if (!contacts.TryGetValue(mind.Place, out var local))
         {
@@ -39,10 +42,21 @@ internal sealed partial class Behavior
     {
         Require(at == tick, "Use the shared behavior tick.");
         if (other.Length == 0) return;
+        Require(NetworkTransit?.Invoke(who) != true && NetworkTransit?.Invoke(other) != true,
+            "Participants are not together.");
         bool a = minds.TryGetValue(who, out var one);
         bool b = minds.TryGetValue(other, out var two);
         if (!a && !b) return; // Adapter attests a contact for two externally positioned actors.
         Require(a && b && one!.Place == two!.Place && one.Step is not { ActionId: null } &&
-            two.Step is not { ActionId: null }, "Participants are not together.");
+            two.Step is not { ActionId: null } && !HasSustainedOccupancy(who) && !HasSustainedOccupancy(other),
+            "Participants are not together.");
     }
+
+    internal string? CoLocatedSite(string actorId, string otherActorId) =>
+        minds.TryGetValue(actorId, out var one) && minds.TryGetValue(otherActorId, out var two) &&
+        one.RetiredAt == null && two.RetiredAt == null &&
+        one.Place == two.Place && one.Step is not { ActionId: null } && two.Step is not { ActionId: null } &&
+        !HasSustainedOccupancy(actorId) && !HasSustainedOccupancy(otherActorId)
+            ? one.Place
+            : null;
 }

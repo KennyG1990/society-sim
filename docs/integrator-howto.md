@@ -93,5 +93,6 @@ Run `python paired_save.py` from the starter (in the checkout, `python examples/
 | A game already has a dispatch call feed | `civic.json` | Reports, rule definitions, units, confirmed arrival and outcome |
 | A witness can report from personal memory | `witness-dispatch.json` | Observations, report intentions, rule definitions and unit/arrival/outcome hooks |
 | A game needs the autonomous town | Use the full-town source example in the repository README | Host clock targets, save pairing and any scene mapping |
+| A host wants deltas, what-if forks or UI drilldown | Use the [host ergonomics](host-ergonomics.md) session controls | Poll filter cursor, fork budget and `world`/`actor` POV choice |
 
 [API fields and persistence reference](module-api.md)

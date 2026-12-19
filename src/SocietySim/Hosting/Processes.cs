@@ -15,8 +15,9 @@ public sealed partial class EngineSession
     {
         ArgumentNullException.ThrowIfNull(q);
         CheckParkedClock(q.Tick);
-        if (behavior!=null && behavior.Now!=q.Tick || Departed(q.ActorId) || social?.Tick>q.Tick ||
-            institution?.Tick>q.Tick || identities!=null && identities.Resolve(new(ActorId:q.ActorId))==null)
+        if (behavior!=null && behavior.Now!=q.Tick || Departed(q.ActorId) || NetworkInTransit(q.ActorId) || social?.Tick>q.Tick ||
+            institution?.Tick>q.Tick || CoalitionsTick>q.Tick || NetworkTick>q.Tick ||
+            identities!=null && identities.Resolve(new(ActorId:q.ActorId))==null)
             throw new ArgumentException("Use a current participant and the shared tick.");
         var book=Enabled(commerce,"commerce");
         var decision=book.Process(q);
@@ -28,11 +29,11 @@ public sealed partial class EngineSession
     {
         CheckParkedClock(t.Tick);
         var id=t.ActorId;
-        if (social?.Attending(id,t.Tick)==true || institution?.Worked(id,t.Tick)==true ||
+        if (NetworkInTransit(id) || social?.Attending(id,t.Tick)==true || institution?.Worked(id,t.Tick)==true ||
             image.Institution?.Entries.Any(e=>e.Act.Tick==t.Tick && (e.Act.Kind=="serve" && e.Act.Other==id ||
                 e.Act.Kind=="instruct" && (e.Act.Other==id || e.Act.Reference==id)))==true ||
             ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(id) ||
-            behavior?.FreightReady(id,t.Site??"")==false || behavior==null &&
+            behavior?.FreightReady(id,t.Site??"",identities)==false || behavior==null &&
                 image.Behavior?.Autonomy?.Minds.Any(m=>m.Profile.ActorId==id)==true)
             throw new ArgumentException("The maker is unavailable.");
     }

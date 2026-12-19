@@ -24,6 +24,7 @@ internal sealed partial class Social
     {
         Receive(e.Other!,report);
         lastLesson[e.ActorId]=lastLesson[e.Other!]=e.Tick;
+        eventIndex[e.EventId] = events.Count;
         events.Add(e.EventId,e);
         Tick=e.Tick;
     }
@@ -43,7 +44,7 @@ internal sealed partial class Behavior
     internal void CheckAttendance(string actor)
     {
         if (minds.TryGetValue(actor,out var mind))
-            Require(mind.BusyAt!=tick && mind.RetiredAt==null,"Another shift already occupies this tick.");
+            Require(mind.BusyAt!=tick && mind.RetiredAt==null && !HasSustainedOccupancy(actor),"Another shift already occupies this tick.");
     }
 }
 
@@ -57,6 +58,7 @@ public sealed partial class EngineSession
         {
             if (ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(actor) ||
                 commerce?.LastWork(actor)>=act.Tick ||
+                SkillsBusyAt(actor, act.Tick) ||
                 image.Commerce?.Events.Any(row=>row.Input.Tick>=act.Tick && (Commerce.Worker(row.Input)==actor ||
                     row.Input.Kind=="handover" && row.Input.Other==actor))==true)
                 throw new ArgumentException("Reconcile other scheduled work before attending.");

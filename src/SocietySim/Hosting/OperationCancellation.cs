@@ -4,12 +4,26 @@ namespace SocietySim.Hosting;
 public sealed record OperationCancellation(string ActorId,string Token,string OrderId,string Authority,
     long Assignment,long Identity,long Tick,string EvidenceId,bool Unconsumed,WorkProof Work,
     string? SessionId=null,long? Revision=null);
-internal sealed record CancellationRecord(OperationCancellation Request,long Survey);
+internal sealed record CancellationRecord(OperationCancellation Request,long Survey)
+{
+    public long? CapacityRevision { get; init; }
+}
 
 public sealed partial class EngineSession
 {
-    public LifeEvent CancelOperation(OperationCancellation request) =>
-        Decisions.CancelOperation(request,executionSession,identities!);
+    public LifeEvent CancelOperation(OperationCancellation request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        if (NetworkInTransit(request.ActorId))
+            throw new ArgumentException("In-transit participant cannot cancel local operations.");
+        if (request.Tick < NetworkTick)
+            throw new ArgumentException("Operation cancellation predates existing settlement network history.");
+        var ev = Decisions.CancelOperation(request, executionSession, identities!, out bool replayed);
+        if (replayed) return ev;
+        return RecordMutation(ev, request.Tick, "behavior", "cancelOperation", eventId: request.EvidenceId,
+            actorId: request.ActorId, siteId: ev.SiteId, referenceId: request.OrderId);
+    }
 }
 
 internal sealed partial class Behavior
@@ -27,30 +41,40 @@ internal sealed partial class Behavior
             "Expected a pre-due, unchanged and unconsumed operation receipt.");
     }
 
-    internal LifeEvent CancelOperation(OperationCancellation r,string session,ActorIdentities ids)
+    internal LifeEvent CancelOperation(OperationCancellation r, string session, ActorIdentities ids) =>
+        CancelOperation(r, session, ids, out _);
+
+    internal LifeEvent CancelOperation(OperationCancellation r, string session, ActorIdentities ids, out bool replayed)
     {
+        replayed = false;
         ArgumentNullException.ThrowIfNull(r);
         var m=minds[r.ActorId];
         if (World.Execution=="mixed") CheckSession(session,r.SessionId);
         else Require(r.SessionId==null,"Unexpected execution session.");
         var b=batches[r.OrderId];
-        Require(HostExecutes(m) && r.Revision==m.Owner?.Revision && b.Holder==r.ActorId &&
+        Require(b.Unclaimed!=true && HostExecutes(m) && r.Revision==m.Owner?.Revision && b.Holder==r.ActorId &&
             carrying.GetValueOrDefault(r.ActorId)==r.OrderId && r.Assignment==b.Assignment &&
             ids.Resolve(new(ActorId:r.ActorId))?.Revision==r.Identity,"Stale assignment or execution owner.");
         var durable=r with { SessionId=null };
-        if (b.Cancellation?.Request==durable) return b.Last!;
+        if (b.Cancellation?.Request==durable)
+        {
+            replayed = true;
+            return b.Last!;
+        }
         var step=m.Step??throw new ArgumentException("No scheduled operation.");
         CheckUnconsumed(r,b.Order,step,m.Place);
         Require(r.Tick==tick && !m.Waiting && queue.Contains(Key(m)) &&
             b.Cancellation?.Request.EvidenceId!=r.EvidenceId,"Stale or conflicting cancellation.");
 
         // Only after validation release the requested reservation. No early completion, learning or credit.
-        var record=new CancellationRecord(durable,reports[(r.ActorId,m.Place)].Revision);
+        long? capRev=step.Work?.CapacityClaim is {} wc ? capacityReports[(wc.SiteId,wc.CapacityId)].Revision : null;
+        var record=new CancellationRecord(durable,reports[(r.ActorId,m.Place)].Revision) { CapacityRevision=capRev };
         SettleWork(m,step,new HostResult(r.ActorId,r.Token,false) { Work=r.Work },ids,record);
         var result=batches[r.OrderId].Last!;
         queue.Remove(Key(m));
         Schedule(m with { Step=null,Due=tick,Priority=Urgency(m.Profile,tick),Choice=null,
-            LastResult=result,LastReceipt=null });
+            LastResult=result,LastReceipt=null }, ids);
+        WakeDueAssetHoldersForOrder(r.OrderId, r.ActorId);
         return result;
     }
 
@@ -67,5 +91,12 @@ internal sealed partial class Behavior
             reports.TryGetValue((r.ActorId,last.SiteId),out var f) &&
             record.Survey>=last.Step!.Work!.Survey && record.Survey<=f.Revision,
             "Invalid saved cancellation.");
+        if (last.Step!.Work!.CapacityClaim is {} wc)
+            Require(record.CapacityRevision is long cr &&
+                capacityReports.TryGetValue((wc.SiteId,wc.CapacityId),out var cap) &&
+                cr>=wc.CapacityRevision && cr<=cap.Revision,
+                "Invalid saved capacity cancellation revision.");
+        else
+            Require(record.CapacityRevision==null,"Unexpected saved capacity cancellation revision.");
     }
 }

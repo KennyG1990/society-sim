@@ -25,6 +25,7 @@ internal sealed class ContestBook
         (a.Stakes == null ? b.Stakes == null : b.Stakes != null && a.Stakes.Length == b.Stakes.Length &&
             a.Stakes.Zip(b.Stakes, SameStake).All(x => x));
 
+    internal long LastTick { get; private set; }
     internal bool HasContest(string id) => byId.ContainsKey(id);
 
     private static void Check(bool ok, string msg = "Invalid contest outcome or stakes.")
@@ -92,6 +93,7 @@ internal sealed class ContestBook
 
         byId.Add(stored.ContestId, stored);
         ordered.Add(stored);
+        if (stored.Tick > LastTick) LastTick = stored.Tick;
 
         bool allDrew = winSet.Count == partSet.Count;
         foreach (var p in stored.Participants)

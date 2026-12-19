@@ -238,7 +238,7 @@ internal sealed partial class Behavior
         // Compare fractions exactly, including positive gains smaller than one unit per tick.
         long bestGain = fallback?.Value ?? 0;
         long bestTime = fallback == null ? 1 : fallback.First.Route.Distance + fallback.First.Rule.Duration;
-        void Explore(LevelState[] levels, long at, string place, int depth, long cost, Option? first, string? follow)
+        void Explore(LevelState[] levels, long at, string place, int depth, long cost, Option? first, string? follow, long prefBps = 10_000)
         {
             if (depth>=goal.Depth || expanded>=goal.Budget) return;
             if (!distances.TryGetValue(place,out var paths))
@@ -289,6 +289,16 @@ internal sealed partial class Behavior
                     if (benefit>highest) { highest=benefit; winner=rule.NeedId; }
                 }
                 score+=highest;
+                if (score > 0 && AffectBias != null)
+                    score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * AffectBias(identity.ActorId, o.Rule, tick) / 10_000));
+                int stepBps = o.Rule.Family is string actFam
+                    ? FamilyPreferenceBps(identity.ActorId, actFam, end - o.Rule.Duration)
+                    : 10_000;
+                long nextPrefBps = prefBps == 10_000 && stepBps == 10_000
+                    ? 10_000L
+                    : Math.Clamp(prefBps * stepBps / 10_000L, 3_500L, 20_000L);
+                if (score > 0 && nextPrefBps != 10_000L)
+                    score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * nextPrefBps / 10_000));
                 var head=first ?? o;
                 if (first==null && o.Route.Distance!=distance)
                     head=o with { Route=WeightedRoutes(place,known,null).First(r=>r.Place==o.Route.Place) };
@@ -307,7 +317,7 @@ internal sealed partial class Behavior
                 }
                 used[id]=prior+o.Rule.Units;
                 cursor=atNode+1;
-                Explore(next,end,o.Route.Place,depth+1,expense,head,second);
+                Explore(next,end,o.Route.Place,depth+1,expense,head,second,nextPrefBps);
                 used[id]=prior;
                 if (expanded>=goal.Budget) return;
             }

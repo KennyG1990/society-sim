@@ -8,7 +8,13 @@ internal sealed record RouteBook(RoutePolicy Policy, Crossing[] History, string 
 
 public sealed partial class EngineSession
 {
-    public bool SetRouteLearning(RoutePolicy policy) => Decisions.ConfigureRoutes(policy);
+    public bool SetRouteLearning(RoutePolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        CheckForkMutation();
+        return RecordApplied(Decisions.ConfigureRoutes(policy), CurrentMaxTick(), "behavior", "routePolicy",
+            actorId: policy.ActorId, subjectId: policy.Context);
+    }
     public RouteView RouteStatus(SiteQuery query) => Decisions.RouteStatus(query);
 }
 

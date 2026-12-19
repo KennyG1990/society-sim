@@ -3,6 +3,10 @@ namespace SocietySim.Hosting;
 internal sealed partial class Behavior
 {
     private Habitat? habitat;
+    internal const int MaxSites = 2048;
+    internal const int MaxNeighborsPerSite = 64;
+    internal const int MaxTargetsPerSite = 256;
+    internal const int MaxHabitatChanges = 65_536;
     private readonly Dictionary<string, Site> sites = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TrialLaw> laws = new(StringComparer.Ordinal);
     private readonly Dictionary<(string, string), Passage> passages = new();
@@ -18,7 +22,7 @@ internal sealed partial class Behavior
     private bool Install(Habitat input, bool restoring)
     {
         ArgumentNullException.ThrowIfNull(input);
-        Require(input.Sites is { Length: > 0 and <= 128 } && input.Retention is > 0 and <= MaxCost &&
+        Require(input.Sites is { Length: > 0 and <= MaxSites } && input.Retention is > 0 and <= MaxCost &&
             input.Execution is "sim" or "host" or "mixed" && (input.Trials?.Length ?? 0) <= 32, "Invalid habitat limits or execution mode.");
         var names = new HashSet<string>(StringComparer.Ordinal);
         var placed = new HashSet<string>(StringComparer.Ordinal);
@@ -27,15 +31,22 @@ internal sealed partial class Behavior
         {
             ArgumentNullException.ThrowIfNull(site);
             ModuleCatalog.CheckId(site.SiteId, "siteId");
-            Require(names.Add(site.SiteId) && site.Neighbors is { Length: <= 16 } && site.Targets is { Length: <= 16 },
+            if (restoring) Require(site.Sheltered != false, "Invalid saved site shelter flag.");
+            Require(names.Add(site.SiteId) && site.Neighbors is { Length: <= MaxNeighborsPerSite } &&
+                site.Targets is { Length: <= MaxTargetsPerSite },
                 "Duplicate site or invalid site size.");
             foreach (string id in site.Targets)
             {
                 ModuleCatalog.CheckId(id, "targetId");
                 Require(placed.Add(id), "A target may occupy only one site.");
             }
+            var tags = NormalizeSiteTags(site.Tags, restoring);
             map.Add(new(site.SiteId, site.Neighbors.Order(StringComparer.Ordinal).ToArray(),
-                site.Targets.Order(StringComparer.Ordinal).ToArray()));
+                site.Targets.Order(StringComparer.Ordinal).ToArray())
+            {
+                Sheltered = site.Sheltered == true ? true : null,
+                Tags = tags
+            });
         }
         foreach (var site in map)
             Require(site.Neighbors.All(s => s != site.SiteId && names.Contains(s)) &&
@@ -91,6 +102,7 @@ internal sealed partial class Behavior
     {
         _ = World;
         Validate(profile);
+        profile = NormalizeEnrollment(profile, restoring: false);
         if (minds.TryGetValue(profile.ActorId, out var prior))
         {
             Require(prior.Profile == profile, "Conflicting enrollment.");
@@ -103,9 +115,11 @@ internal sealed partial class Behavior
             "Actor cannot enter autonomous scheduling.");
         var mind = new Mind(profile, profile.Home, tick, 0, Urgency(profile, tick), [], [], [])
         {
-            Owner = World.Execution == "mixed" ? InitialOwner : null
+            Owner = World.Execution == "mixed" ? InitialOwner : null,
+            Discretionary = profile.Discretionary == null ? null : new DiscretionaryState(0, profile.Discretionary)
         };
         minds.Add(profile.ActorId, mind);
+        TrackDiscretionaryActor(mind);
         PlaceContact(mind, true);
         queue.Add(Key(mind));
         return true;
@@ -123,6 +137,12 @@ internal sealed partial class Behavior
         if (prior == change) return false;
         Require(change.Revision > 0 && change.Revision - 1 == (prior?.Revision ?? 0), "Expected next passage revision.");
         passages[key] = change;
+        if (change.Open)
+        {
+            if (hazards.Count > 0) OnShelterTopologyChanged(change.From, clearCheckedSites: true);
+            WakeDueAssetHoldersOnMapChange();
+            WakeAllSustained();
+        }
         return true;
     }
 
@@ -138,18 +158,22 @@ internal sealed partial class Behavior
             actor == null ? null : actor with
             {
                 Sightings = actor.Sightings.Select(s => s with { Exits = [.. s.Exits], Targets = [.. s.Targets],
-                    Costs=s.Costs?.ToArray(),Closed=s.Closed?.ToArray(),Removed=s.Removed?.ToArray() }).ToArray(),
+                    Costs=s.Costs?.ToArray(),Closed=s.Closed?.ToArray(),Removed=s.Removed?.ToArray(),
+                    Tags=s.Tags?.ToArray() }).ToArray(),
                 Techniques = [.. actor.Techniques], Experience = [.. actor.Experience],
                 Goals=actor.Goals?.ToArray(), Directions=actor.Directions?.ToArray(),
-                Help=actor.Help is {} h ? h with { Policy=CopyHelp(h.Policy) } : null
+                Help=actor.Help is {} h ? h with { Policy=CopyHelp(h.Policy) } : null,
+                HelpConcerns=actor.HelpConcerns?.Select(CopyConcernState).ToArray(),
+                Shelter=actor.Shelter is {} sh ? sh with { CheckedSites=sh.CheckedSites?.ToArray() } : null,
+                Discretionary=actor.Discretionary is {} disc ? CopyDiscretionaryState(disc) : null
             });
     }
 
-    private void Schedule(Mind mind)
+    private void Schedule(Mind mind, ActorIdentities? directory = null)
     {
         if (minds.TryGetValue(mind.Profile.ActorId, out var previous))
         {
-            if (mind.Help!=null) mind=CheckRelief(mind);
+            if (mind.Help!=null || mind.HelpConcerns!=null) mind=CheckRelief(mind, directory);
             IndexTeacher(previous, false);
             PlaceContact(previous, false);
         }
@@ -161,8 +185,12 @@ internal sealed partial class Behavior
     }
 
     // Stable total order. Never move time past a deferred event, including midway through a tied group.
-    public AdvanceResult Advance(AdvanceRequest request, string session, ActorIdentities directory, PersonalMemory? memory)
+    public AdvanceResult Advance(AdvanceRequest request, string session, ActorIdentities directory, PersonalMemory? memory) =>
+        Advance(request, session, directory, memory, out _);
+
+    internal AdvanceResult Advance(AdvanceRequest request, string session, ActorIdentities directory, PersonalMemory? memory, out bool replayed)
     {
+        replayed = false;
         ArgumentNullException.ThrowIfNull(request);
         if (World.Execution == "mixed")
         {
@@ -170,56 +198,131 @@ internal sealed partial class Behavior
             request = request with { SessionId = null };
         }
         else Require(request.SessionId == null, "Only mixed worlds use a session fence.");
-        if (request == lastRequest) return lastBatch! with { Events = [.. lastBatch!.Events] };
+        if (request == lastRequest)
+        {
+            replayed = true;
+            return lastBatch! with { Events = [.. lastBatch!.Events] };
+        }
         Require(request.Batch > 0 && request.Batch - 1 == (lastRequest?.Batch ?? 0), "Expected next autonomy batch.");
         Require(request.Until >= tick && request.Until <= MaxTick && request.Budget is > 0 and <= 512,
             "Invalid autonomy time or budget.");
         if (request.ContextId != null) ModuleCatalog.CheckId(request.ContextId, "contextId");
+        if (hazards.Count > 0) RefreshHazards();
+        if (discretionaryActors.Count > 0) RefreshDiscretionaryPreemptions(directory);
+        if (shortages.Count > 0) RefreshShortagePool(directory);
+        if (assets.Count > 0) WakeDueAssetHolders();
         var events = new List<LifeEvent>();
         bool awaiting = false;
-        while (events.Count < request.Budget && queue.Count > 0 && queue.Min.Due <= request.Until)
+        bool refreshedAtUntil = false;
+        while (events.Count < request.Budget)
         {
+            long nextHazard = hazards.Count > 0 ? NextHazardEventTick(request.Until) : long.MaxValue;
+            long nextPreempt = discretionaryActors.Count > 0 ? NextDiscretionaryPreemptTick(request.Until, directory) : long.MaxValue;
+            long nextAsset = assets.Count > 0 ? NextAssetDueTick(request.Until) : long.MaxValue;
+            long nextEvent = Math.Min(Math.Min(nextHazard, nextPreempt), nextAsset);
+            long nextQueue = queue.Count > 0 ? queue.Min.Due : long.MaxValue;
+            if (!awaiting && nextEvent <= request.Until && nextEvent < nextQueue)
+            {
+                tick = nextEvent;
+                bool refreshed = RefreshHazards();
+                if (discretionaryActors.Count > 0) refreshed |= RefreshDiscretionaryPreemptions(directory);
+                if (assets.Count > 0) refreshed |= WakeDueAssetHolders();
+                if (shortages.Count > 0 && nextEvent == request.Until && !refreshedAtUntil)
+                {
+                    refreshedAtUntil = true;
+                    refreshed |= RefreshShortagePool(directory);
+                }
+                if (queue.Count > 0 && queue.Min.Due <= request.Until) continue;
+                if (nextEvent == request.Until || !refreshed) break;
+                continue;
+            }
+            if (queue.Count == 0 || queue.Min.Due > request.Until)
+            {
+                if (awaiting || (shortages.Count == 0 && hazards.Count == 0 && discretionaryActors.Count == 0 && assets.Count == 0) || refreshedAtUntil) break;
+                tick = request.Until;
+                refreshedAtUntil = true;
+                bool anyWake = hazards.Count > 0 && RefreshHazards();
+                if (discretionaryActors.Count > 0) anyWake |= RefreshDiscretionaryPreemptions(directory);
+                if (assets.Count > 0) anyWake |= WakeDueAssetHolders();
+                if (shortages.Count > 0) anyWake |= RefreshShortagePool(directory);
+                if (!anyWake || queue.Count == 0 || queue.Min.Due > request.Until) break;
+                continue;
+            }
             var key = queue.Min;
             // Give the host a chance to settle before later events can consume a prerequisite.
             // A new batch deliberately defers any unanswered requests.
             if (awaiting && (key.Due != tick || key.Stage != 0)) break;
-            var mind = minds[key.Actor];
             queue.Remove(key);
             tick = key.Due;
+            if (hazards.Count > 0) RefreshHazards();
+            if (discretionaryActors.Count > 0) RefreshDiscretionaryPreemptions(directory);
+            if (shortages.Count > 0) RefreshShortagePool(directory);
+            if (assets.Count > 0) WakeDueAssetHolders();
+            var mind = minds[key.Actor];
             if (mind.Step == null)
             {
                 var next = Think(mind, request.ContextId, directory, memory);
-                if (next.Help!=null && next.Turns>mind.Turns) next=ConsiderHelp(next);
-                Schedule(next);
-                string kind = next.Step?.Purpose ?? (Coordinator?.ReceivedAid(key.Actor,tick)==true ? "shared" : "idle");
+                if ((next.Help!=null || next.HelpConcerns!=null) && next.Turns>mind.Turns)
+                    next=ConsiderHelp(next, directory);
+                Schedule(next, directory);
+                string kind = next.Step?.Purpose ??
+                    (next.Choice?.Tick == tick && next.Choice.Reason is "sustainedStart" or "sustainedRelease"
+                        ? next.Choice.Reason
+                        : Coordinator?.ReceivedAid(key.Actor,tick)==true ? "shared" :
+                          next.Choice?.Reason == "discretionary" && next.Discretionary?.Active != null ? "discretionary" : "idle");
                 events.Add(new(key.Actor, tick, kind, mind.Place, next.Step));
             }
             else if (HostExecutes(mind))
             {
                 awaiting = true;
-                Schedule(mind with { Waiting = true });
+                Schedule(mind with { Waiting = true }, directory);
                 events.Add(new(key.Actor, tick, "awaiting", mind.Place, mind.Step));
             }
             else events.Add(Finish(mind, true, directory, memory, null));
         }
-        bool caught = (!awaiting || tick == request.Until) && (queue.Count == 0 || queue.Min.Due > request.Until);
-        if (caught) tick = request.Until;
+        bool earlierHazard = hazards.Count > 0 && NextHazardEventTick(request.Until) < request.Until;
+        bool earlierPreempt = discretionaryActors.Count > 0 && NextDiscretionaryPreemptTick(request.Until, directory) < request.Until;
+        bool earlierAsset = assets.Count > 0 && NextAssetDueTick(request.Until) < request.Until;
+        bool caught = (!awaiting || tick == request.Until) && (queue.Count == 0 || queue.Min.Due > request.Until) && !earlierHazard && !earlierPreempt && !earlierAsset;
+        if (caught)
+        {
+            tick = request.Until;
+            if ((shortages.Count > 0 || hazards.Count > 0 || discretionaryActors.Count > 0 || assets.Count > 0) && !refreshedAtUntil)
+            {
+                if (hazards.Count > 0) RefreshHazards();
+                if (discretionaryActors.Count > 0) RefreshDiscretionaryPreemptions(directory);
+                if (shortages.Count > 0) RefreshShortagePool(directory);
+                if (assets.Count > 0) WakeDueAssetHolders();
+                caught = (!awaiting || tick == request.Until) && (queue.Count == 0 || queue.Min.Due > request.Until) &&
+                    (hazards.Count == 0 || NextHazardEventTick(request.Until) > request.Until) &&
+                    (discretionaryActors.Count == 0 || NextDiscretionaryPreemptTick(request.Until, directory) > request.Until) &&
+                    (assets.Count == 0 || NextAssetDueTick(request.Until) > request.Until);
+            }
+        }
         lastRequest = request;
         lastBatch = new(request.Batch, tick, caught, waiting, events.ToArray());
         return lastBatch with { Events = [.. lastBatch.Events] };
     }
 
-    public LifeEvent Respond(HostResult result, ActorIdentities directory, PersonalMemory? memory)
+    public LifeEvent Respond(HostResult result, ActorIdentities directory, PersonalMemory? memory) =>
+        Respond(result, directory, memory, out _);
+
+    internal LifeEvent Respond(HostResult result, ActorIdentities directory, PersonalMemory? memory, out bool replayed)
     {
         ArgumentNullException.ThrowIfNull(result);
         Require(World.Execution == "host", "Only fixed host worlds accept respondAutonomy.");
         ModuleCatalog.CheckId(result.ActorId, "actorId");
-        return ApplyReceipt(result, minds[result.ActorId], directory, memory);
+        return ApplyReceipt(result, minds[result.ActorId], directory, memory, out replayed);
     }
 
-    private LifeEvent ApplyReceipt(HostResult result, Mind mind, ActorIdentities directory, PersonalMemory? memory)
+    private LifeEvent ApplyReceipt(HostResult result, Mind mind, ActorIdentities directory, PersonalMemory? memory, out bool replayed)
     {
-        if (mind.LastReceipt == result) return mind.LastResult!;
+        if (mind.LastReceipt == result)
+        {
+            replayed = true;
+            return mind.LastResult!;
+        }
+        replayed = false;
         Require(mind.Waiting && mind.Step?.Token == result.Token, "Unknown, premature or stale host receipt.");
         CheckElapsed(mind.Step!,result,tick);
         return Finish(mind, result.Success, directory, memory, result);
@@ -228,6 +331,7 @@ internal sealed partial class Behavior
     private static void CheckElapsed(PendingStep step,HostResult receipt,long at)
     {
         Require((step.Work==null)==(receipt.Work==null),"Work receipt type mismatch.");
+        Require((step.Asset==null)==(receipt.Asset==null),"Asset receipt type mismatch.");
         if (receipt.Elapsed is int elapsed)
             Require(step.TravelTicks is int duration && elapsed is >0 and <=10000 &&
                 elapsed<=at-step.DueTick+duration,"Expected confirmed elapsed travel ticks.");
