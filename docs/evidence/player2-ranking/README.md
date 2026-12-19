@@ -20,9 +20,9 @@ RRF minus hybrid at eight was **−0.42 percentage points** (paired 95% interval
 
 ## Where it went wrong
 
-- **Candidate selection.** The correct paraphrase source got a vector only 28 times in 80 cold requests. Of the other 52, hybrid got zero first at eight and 50 first with complete coverage. For example, asking what a buyer pledged missed the memory of copper scales left as security (s00). The current host chooses which memories to embed by lexical score first. Switching the final ranker cannot give those omitted texts a vector.
+- **Candidate selection.** The correct paraphrase source got a vector only 28 times in 80 cold requests. Of the other 52, hybrid got zero first at eight and 50 first with complete coverage. For example, asking what a buyer pledged missed the memory of copper scales left as security (s00). The host at this revision chooses which memories to embed by lexical score first. The other eligible texts can still earn a lexical match, but changing the final ranker cannot give them a vector.
 - **Tradeoff.** RRF correctly prioritized the infirmary's second ration over a wrongly stamped ticket (s29). Hybrid found Vessa's request for a cup she could lift with one hand. RRF preferred the earlier memory of delivering soup in a flask (s42).
-- **Uncertainty.** Both methods returned some related evidence for every unsupported question. Neither can use the presence of a result as proof that the question is answerable. All truly empty-history and absent-serial controls returned no evidence.
+- **Uncertainty.** Both methods returned at least one candidate for every unsupported question. At eight, four of those 80 questions returned only other-scene memories for both methods (s20, s60, s63 and s71). Neither can use the presence of a result as proof that the question is answerable. All truly empty-history and absent-serial controls returned no evidence.
 
 ## What the numbers measure
 
