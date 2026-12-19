@@ -193,7 +193,7 @@ internal sealed partial class Behavior
     {
         if (goalId==null) return true;
         var g=m.Goals?.FirstOrDefault(x=>x.Rule.GoalId==goalId && x.Rule.Active);
-        if (g==null) return false;
+        if (g==null || g.FulfilledAt!=null) return false;
         if (g.Rule.ProposalId is string pid && agreements.TryGetValue(pid,out var ag))
             return !IsAgreementTerminatedAt(ag,tick);
         return true;
@@ -204,6 +204,7 @@ internal sealed partial class Behavior
         if (goalId==null) return true;
         var g=m.Goals?.FirstOrDefault(x=>x.Rule.GoalId==goalId && x.Rule.Active);
         if (g==null) return false;
+        if (g.FulfilledAt is long relAt && atTick>=relAt) return false;
         if (g.Rule.ProposalId is string pid && agreements.TryGetValue(pid,out var ag))
         {
             if (IsAgreementTerminatedAt(ag,atTick)) return false;
@@ -214,10 +215,13 @@ internal sealed partial class Behavior
 
     private long DutyWatchExpiry(Mind m,string? goalId,long policyUntil)
     {
-        if (goalId!=null && m.Goals?.FirstOrDefault(x=>x.Rule.GoalId==goalId && x.Rule.Active) is { } g &&
-            g.Rule.ProposalId is string pid && g.Rule.Until!=null &&
-            agreements.TryGetValue(pid,out var ag))
-            return Math.Min(policyUntil,AgreementEffectiveEnd(ag));
+        if (goalId!=null && m.Goals?.FirstOrDefault(x=>x.Rule.GoalId==goalId && x.Rule.Active) is { } g)
+        {
+            if (g.FulfilledAt is long relAt) policyUntil=Math.Min(policyUntil,relAt);
+            if (g.Rule.ProposalId is string pid && g.Rule.Until!=null &&
+                agreements.TryGetValue(pid,out var ag))
+                return Math.Min(policyUntil,AgreementEffectiveEnd(ag));
+        }
         return policyUntil;
     }
 

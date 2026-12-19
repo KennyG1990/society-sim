@@ -101,7 +101,8 @@ internal sealed partial class Behavior
             }
             if (a.Receipt is not { } r)
             {
-                Require(a.Withdrawal == null && a.WithdrawnEffectiveAt == null && a.TerminatedAt == null && a.RightUses == null,
+                Require(a.Withdrawal == null && a.WithdrawnEffectiveAt == null && a.TerminatedAt == null &&
+                    a.RightUses == null && a.ReleasedAt == null && a.DutyReleases == null,
                     "Unexpected linked resolution metadata without receipt.");
                 continue;
             }
@@ -111,16 +112,36 @@ internal sealed partial class Behavior
             var selected = p.Terms.Single(t => t.TermId == r.TermId);
             if (!IsLinkedTerm(selected))
             {
-                Require(a.Withdrawal == null && a.WithdrawnEffectiveAt == null && a.TerminatedAt == null && a.RightUses == null,
+                Require(a.Withdrawal == null && a.WithdrawnEffectiveAt == null && a.TerminatedAt == null &&
+                    a.RightUses == null && a.DutyReleases == null,
                     "Unexpected linked metadata on legacy agreement.");
-                if (r.Approved && selected.End > tick)
+                if (!r.Approved)
+                {
+                    Require(a.ReleasedAt == null, "Unexpected release metadata on vetoed agreement.");
+                    continue;
+                }
+                if (a.ReleasedAt is long relAt)
+                {
+                    Require(selected.WindowPolicy == "releaseOnFulfillment" &&
+                        relAt >= Math.Max(selected.Start, a.Response!.Tick) && relAt <= tick && relAt <= selected.End,
+                        "Invalid saved agreement release timestamp.");
+                    if (minds[p.ActorId].Goals?.FirstOrDefault(g => g.Rule.GoalId == GoalKey(p) && g.Rule.ProposalId == p.ProposalId) is { } eg)
+                        Require(eg.Rule == Duty(p, selected) && eg.Fulfilled == selected.Start && eg.FulfilledAt == relAt,
+                            "Inconsistent released agreement goal state.");
+                }
+                else if (selected.End > tick)
+                {
                     Require(actions[selected.ActionId].Version == selected.Version &&
-                        minds[p.ActorId].Goals?.Any(g => g.Rule == Duty(p, selected)) == true, "Missing authorized duty.");
+                        minds[p.ActorId].Goals?.Any(g => g.Rule == Duty(p, selected) && g.FulfilledAt == null) == true,
+                        "Missing authorized duty.");
+                }
                 continue;
             }
+            Require(a.ReleasedAt == null, "Unexpected legacy release timestamp on linked agreement.");
             if (!r.Approved)
             {
-                Require(a.Withdrawal == null && a.WithdrawnEffectiveAt == null && a.TerminatedAt == null && a.RightUses == null,
+                Require(a.Withdrawal == null && a.WithdrawnEffectiveAt == null && a.TerminatedAt == null &&
+                    a.RightUses == null && a.DutyReleases == null,
                     "Unexpected linked resolution metadata on vetoed agreement.");
                 continue;
             }
@@ -161,14 +182,36 @@ internal sealed partial class Behavior
             }
 
             long effEnd = AgreementEffectiveEnd(a);
+            var releasedLinkedIds = new Dictionary<string, long>(StringComparer.Ordinal);
+            if (a.DutyReleases is { } drs)
+            {
+                Require(drs.Length > 0 && selected.Duties != null &&
+                    drs.Select(dr => dr.GoalId).Distinct(StringComparer.Ordinal).Count() == drs.Length &&
+                    drs.Select(dr => dr.GoalId).SequenceEqual(drs.Select(dr => dr.GoalId).Order(StringComparer.Ordinal), StringComparer.Ordinal),
+                    "Invalid saved linked duty release table.");
+                foreach (var dr in drs)
+                {
+                    ArgumentNullException.ThrowIfNull(dr);
+                    var dSpec = selected.Duties!.FirstOrDefault(dd => LinkedGoalKey(p, dd.DutyId) == dr.GoalId);
+                    Require(dSpec != null && dSpec.WindowPolicy == "releaseOnFulfillment" && dSpec.Period == 0 &&
+                        dr.ReleasedAt >= Math.Max(dSpec.Start, a.Response!.Tick) && dr.ReleasedAt <= tick &&
+                        dr.ReleasedAt <= Math.Min(dSpec.End, effEnd),
+                        "Invalid saved linked duty release entry.");
+                    if (minds[p.ActorId].Goals?.FirstOrDefault(g => g.Rule.GoalId == dr.GoalId && g.Rule.ProposalId == p.ProposalId) is { } eg)
+                        Require(eg.Rule == LinkedDutyGoal(p, selected, dSpec!) && eg.Fulfilled == dSpec!.Start && eg.FulfilledAt == dr.ReleasedAt,
+                            "Inconsistent saved linked duty release goal.");
+                    releasedLinkedIds[dr.GoalId] = dr.ReleasedAt;
+                }
+            }
             if (!IsAgreementTerminatedAt(a, tick))
             {
                 foreach (var dSpec in selected.Duties ?? [])
                 {
+                    if (releasedLinkedIds.ContainsKey(LinkedGoalKey(p, dSpec.DutyId))) continue;
                     long dutyHorizon = dSpec.Period == 0 ? Math.Min(dSpec.End, effEnd) : effEnd;
                     if (dutyHorizon > tick)
                         Require(actions[dSpec.ActionId].Version == dSpec.Version &&
-                            minds[p.ActorId].Goals?.Any(g => g.Rule == LinkedDutyGoal(p, selected, dSpec)) == true,
+                            minds[p.ActorId].Goals?.Any(g => g.Rule == LinkedDutyGoal(p, selected, dSpec) && g.FulfilledAt == null) == true,
                             "Missing authorized linked duty.");
                 }
                 foreach (var rSpec in selected.Rights ?? [])
@@ -206,14 +249,34 @@ internal sealed partial class Behavior
             {
                 var c = goal.Rule;
                 Require((c.ProposalId != null) == (actions[c.ActionId].AgreementOnly == true), "Authorization mismatch.");
-                if (c.ProposalId is not { } id) continue;
+                if (c.ProposalId is not { } id)
+                {
+                    Require(goal.FulfilledAt == null, "Unexpected release timestamp on manual commitment.");
+                    continue;
+                }
                 if (!agreements.TryGetValue(id, out var a) || a.Receipt is not { Approved: true } r)
                     throw new ArgumentException("Unbacked agreement.");
                 var sel = a.Terms.Terms.Single(t => t.TermId == r.TermId);
                 if (!IsLinkedTerm(sel))
+                {
                     Require(c == Duty(a.Terms, sel), "Unbacked agreement.");
+                    if (c.ReleaseOnFulfillment == true)
+                        Require(goal.FulfilledAt == a.ReleasedAt &&
+                            (a.ReleasedAt == null ? goal.Fulfilled == null : goal.Fulfilled == c.Start),
+                            "Inconsistent agreement release state.");
+                    else
+                        Require(goal.FulfilledAt == null, "Unexpected release timestamp on exclusive agreement.");
+                }
                 else
+                {
                     Require(sel.Duties != null && sel.Duties.Any(d => c == LinkedDutyGoal(a.Terms, sel, d)), "Unbacked linked agreement duty.");
+                    long? rel = a.DutyReleases?.FirstOrDefault(dr => dr.GoalId == c.GoalId)?.ReleasedAt;
+                    if (c.ReleaseOnFulfillment == true)
+                        Require(goal.FulfilledAt == rel && (rel == null ? goal.Fulfilled == null : goal.Fulfilled == c.Start),
+                            "Inconsistent linked agreement duty release state.");
+                    else
+                        Require(goal.FulfilledAt == null, "Unexpected release timestamp on exclusive linked duty.");
+                }
             }
             if (m.Step is { ActionId: not null } s && actions[s.ActionId].AgreementOnly == true && s.RightProposalId != null)
             {

@@ -4,6 +4,7 @@ namespace SocietySim.Hosting;
 public sealed record OfferTerm(string TermId,string ActionId="",int Version=0,string TargetId="",long Start=0,long End=0)
 {
     public string? Family { get; init; }
+    public string? WindowPolicy { get; init; }
     public LinkedDuty[]? Duties { get; init; }
     public LinkedRight[]? Rights { get; init; }
     public long? ValidUntil { get; init; }
@@ -28,7 +29,12 @@ public sealed record ProposalView(string Status,OfferDecision? Response,string? 
     public long? WithdrawnEffectiveAt { get; init; }
     public long? TerminatedAt { get; init; }
     public RightStatusView[]? Rights { get; init; }
+    public string? WindowPolicy { get; init; }
+    public bool? ReservationActive { get; init; }
+    public long? ReservedUntil { get; init; }
+    public long? ReleasedAt { get; init; }
 }
+internal sealed record DutyRelease(string GoalId, long ReleasedAt);
 internal sealed record Agreement(Proposal Terms,string Definitions,OfferDecision? Response=null,
     Endorsement? Receipt=null,bool Withdrawn=false)
 {
@@ -36,6 +42,8 @@ internal sealed record Agreement(Proposal Terms,string Definitions,OfferDecision
     public long? WithdrawnEffectiveAt { get; init; }
     public long? TerminatedAt { get; init; }
     public RightUsage[]? RightUses { get; init; }
+    public long? ReleasedAt { get; init; }
+    public DutyRelease[]? DutyReleases { get; init; }
 }
 internal sealed record AgreementImage(Agreement[] Entries,string Digest)
 {
@@ -94,8 +102,9 @@ internal sealed partial class Behavior
         a.Terms.Terms.FirstOrDefault(t => t.TermId == r.TermId) is { } t &&
         (IsLinkedTerm(t)
             ? AgreementEffectiveEnd(a) > tick && !IsAgreementTerminatedAt(a, tick) &&
-              ((t.Duties?.Any(d => d.ActionId == id) == true) || (t.Rights?.Any(right => right.ActionId == id) == true))
-            : t.End > tick && t.ActionId == id));
+              ((t.Duties?.Any(d => d.ActionId == id && GoalHorizonEnd(LinkedDutyGoal(a.Terms, t, d)) > tick) == true) ||
+               (t.Rights?.Any(right => right.ActionId == id && Math.Min(right.End, AgreementEffectiveEnd(a)) > tick) == true))
+            : t.End > tick && a.ReleasedAt == null && t.ActionId == id));
 
     private static bool Overlap(long start,long end,Commitment c)
     {
@@ -107,7 +116,11 @@ internal sealed partial class Behavior
     private static string GoalKey(Proposal p) => "agreement-"+Hash(new { p.ProposalId,p.Revision });
     private static Commitment Duty(Proposal p,OfferTerm term) =>
         new(p.ActorId,GoalKey(p),p.Authority,1,term.ActionId,term.Start,term.End,50,term.TargetId,
-            ProposalId:p.ProposalId) { Family = term.Family };
+            ProposalId:p.ProposalId)
+        {
+            Family = term.Family,
+            ReleaseOnFulfillment = term.WindowPolicy == "releaseOnFulfillment" ? true : null
+        };
 
     private void CheckProposal(Proposal p,bool restoring)
     {
@@ -130,6 +143,7 @@ internal sealed partial class Behavior
             }
             if (t.Family!=null) ModuleCatalog.CheckId(t.Family,"family");
             Require(seen.Add(t.TermId) && t.Version>0 && t.Start>=0 && t.Start<t.End && t.End<=MaxTick &&
+                (t.WindowPolicy == null || t.WindowPolicy is "exclusiveThroughEnd" or "releaseOnFulfillment") &&
                 p.Expires<=t.End && actions.TryGetValue(t.ActionId,out var rule) &&
                 rule.AgreementOnly==true && targets.TryGetValue(t.TargetId,out var target) &&
                 (restoring && rule.Version>t.Version || rule.Version==t.Version &&
@@ -178,6 +192,17 @@ internal sealed partial class Behavior
         {
             string status=a.Withdrawn?"withdrawn":a.Receipt is {} r?r.Approved?"authorized":"vetoed":
                 tick>=a.Terms.Expires?"expired":a.Response?.Decision??"open";
+            var selLegacy = a.Receipt?.Approved == true ? SelectedTerm(a) : null;
+            if (selLegacy != null && !IsLinkedTerm(selLegacy) && (selLegacy.WindowPolicy != null || a.ReleasedAt != null))
+            {
+                return new(status, a.Response, GoalKey(a.Terms))
+                {
+                    WindowPolicy = selLegacy.WindowPolicy ?? "exclusiveThroughEnd",
+                    ReservationActive = a.ReleasedAt == null && tick < selLegacy.End,
+                    ReservedUntil = a.ReleasedAt ?? selLegacy.End,
+                    ReleasedAt = a.ReleasedAt
+                };
+            }
             return new(status,a.Response,a.Receipt?.Approved==true?GoalKey(a.Terms):null);
         }
         var sel=SelectedTerm(a);
@@ -354,5 +379,22 @@ internal sealed partial class Behavior
         }
         agreements[p.ProposalId]=a with { Receipt=r };
         return true;
+    }
+
+    private void RecordAgreementDutyRelease(string proposalId, string goalId, long releasedAt)
+    {
+        var a = agreements[proposalId];
+        if (SelectedTerm(a) is not { } term) return;
+        if (!IsLinkedTerm(term))
+        {
+            agreements[proposalId] = a with { ReleasedAt = a.ReleasedAt ?? releasedAt };
+            return;
+        }
+        var existing = a.DutyReleases ?? [];
+        if (existing.Any(dr => dr.GoalId == goalId)) return;
+        var next = existing.Append(new DutyRelease(goalId, releasedAt))
+            .OrderBy(dr => dr.GoalId, StringComparer.Ordinal)
+            .ToArray();
+        agreements[proposalId] = a with { DutyReleases = next };
     }
 }

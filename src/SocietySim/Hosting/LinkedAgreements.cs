@@ -14,7 +14,10 @@ public sealed record LinkedDuty(
     int Urgency = 0,
     int EstimatedCost = 0,
     bool Interruptible = false,
-    string? Family = null);
+    string? Family = null)
+{
+    public string? WindowPolicy { get; init; }
+}
 
 public sealed record LinkedRight(
     string RightId,
@@ -144,7 +147,8 @@ internal sealed partial class Behavior
             duty.Importance, duty.TargetId, duty.Period, duty.Urgency, duty.EstimatedCost, duty.Interruptible, true, p.ProposalId)
         {
             Family = duty.Family,
-            Until = term.ValidUntil
+            Until = term.ValidUntil,
+            ReleaseOnFulfillment = duty.WindowPolicy == "releaseOnFulfillment" ? true : null
         };
 
     internal static OfferTerm CopyOfferTerm(OfferTerm t) => t with
@@ -208,10 +212,15 @@ internal sealed partial class Behavior
     private long GoalHorizonEnd(Commitment c)
     {
         if (c.ProposalId == null) return c.Period == 0 ? c.End : MaxTick;
-        if (agreements.TryGetValue(c.ProposalId, out var a) && SelectedTerm(a) is { } term && IsLinkedTerm(term))
+        if (agreements.TryGetValue(c.ProposalId, out var a) && SelectedTerm(a) is { } term)
         {
+            if (!IsLinkedTerm(term))
+                return a.ReleasedAt is long rel ? Math.Min(c.End, rel) : c.End;
             long eff = AgreementEffectiveEnd(a);
-            return c.Period == 0 ? Math.Min(c.End, eff) : eff;
+            long baseEnd = c.Period == 0 ? Math.Min(c.End, eff) : eff;
+            if (c.ReleaseOnFulfillment == true && a.DutyReleases?.FirstOrDefault(dr => dr.GoalId == c.GoalId) is { } dr)
+                return Math.Min(baseEnd, dr.ReleasedAt);
+            return baseEnd;
         }
         return c.Until is long u ? (c.Period == 0 ? Math.Min(c.End, u) : u) : c.End;
     }
@@ -265,7 +274,7 @@ internal sealed partial class Behavior
         if (c.ProposalId == null) return true;
         if (!c.Active || atTick >= GoalHorizonEnd(c)) return false;
         if (!agreements.TryGetValue(c.ProposalId, out var a)) return false;
-        if (SelectedTerm(a) is not { } term || !IsLinkedTerm(term)) return !a.Withdrawn && atTick < c.End;
+        if (SelectedTerm(a) is not { } term || !IsLinkedTerm(term)) return !a.Withdrawn && atTick < GoalHorizonEnd(c);
         return !IsAgreementTerminatedAt(a, atTick);
     }
 
@@ -475,6 +484,7 @@ internal sealed partial class Behavior
             throw new ArgumentException("Invalid linked term bounds or header.");
         Require(seenTerms.Add(t.TermId) &&
             t.ActionId == "" && t.Version == 0 && t.TargetId == "" && t.Start == 0 && t.End == 0 && t.Family == null &&
+            t.WindowPolicy == null &&
             validUntil > 0 && validUntil <= MaxTick && p.Expires <= validUntil &&
             (t.Duties == null || t.Duties.Length <= 8) &&
             (t.Rights == null || t.Rights.Length <= 8) &&
@@ -494,6 +504,8 @@ internal sealed partial class Behavior
                     d.Period is >= 0 and <= MaxCost && (d.Period == 0 || d.End - d.Start <= d.Period) &&
                     d.Importance is >= 1 and <= 100 && d.Urgency is >= 0 and <= 100 &&
                     d.EstimatedCost is >= 0 and <= MaxCost &&
+                    (d.WindowPolicy == null || d.WindowPolicy == "exclusiveThroughEnd" ||
+                     (d.WindowPolicy == "releaseOnFulfillment" && d.Period == 0)) &&
                     actions.TryGetValue(d.ActionId, out var dRule) && dRule.AgreementOnly == true &&
                     targets.TryGetValue(d.TargetId, out var dTarget) &&
                     (restoring && dRule.Version > d.Version || dRule.Version == d.Version &&
@@ -673,7 +685,7 @@ internal sealed partial class Behavior
             {
                 foreach (var d in term.Duties)
                 {
-                    long dutyHorizon = d.Period == 0 ? Math.Min(d.End, effEnd) : effEnd;
+                    long dutyHorizon = GoalHorizonEnd(LinkedDutyGoal(a.Terms, term, d));
                     if (dutyHorizon > tick && SiteOfTarget(d.TargetId) == siteId) return true;
                 }
             }

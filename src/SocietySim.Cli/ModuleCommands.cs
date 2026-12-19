@@ -185,6 +185,7 @@ internal static class ModuleCommands
                 "setupAutonomy" => new { applied = session.SetupAutonomy(Data<Habitat>(value)) },
                 "enrollActor" => new { applied = session.EnrollActor(Data<Enrollment>(value)) },
                 "setCommitment" => new { applied = session.SetCommitment(Data<Commitment>(value)) },
+                "checkCommitmentConflict" => session.CheckCommitmentConflict(Data<CommitmentConflictQuery>(value)),
                 "reportDirection" => new { applied = session.ReportDirection(Data<DirectionReport>(value)) },
                 "setHelpPolicy" => new { applied = session.SetHelpPolicy(Data<HelpPolicy>(value)) },
                 "setHelpConcern" => new { applied = session.SetHelpConcern(Data<HelpConcern>(value)) },

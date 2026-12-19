@@ -105,6 +105,7 @@
     "py:check_transient_hazards",
     "py:check_turn_context",
     "py:check_verifier_boundary",
+    "py:check_window_release",
     "py:check_work_chain",
     "py:check_workday",
     "py:check_workday_commerce",

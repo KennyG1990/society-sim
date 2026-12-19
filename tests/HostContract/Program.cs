@@ -153,6 +153,7 @@ try
     DeliveryEndpointsContract.Check(directory.FullName);
     ProcedureProgressContract.Check(directory.FullName);
     BorrowedAssetsContract.Check(directory.FullName);
+    WindowReleaseContract.Check(directory.FullName);
 }
 finally
 {
