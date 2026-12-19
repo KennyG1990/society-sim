@@ -1,0 +1,32 @@
+# Causal Chronicle & Epistemic POV Explain API
+
+The opt-in `chronicle` module (`chronicleVersion: 1`) records a bounded acyclic causal graph of salient simulation events and answers `"Why did this happen?"` under two strict epistemic modes: `world` (omniscient scenario truth) and `actor` (restricted strictly to what that actor observed, heard through active non-retracted hearsay, exposed, or learned from public notices).
+
+## Prerequisites and Pay-For-What-You-Enable
+
+- `chronicle` has zero required module dependencies and zero required host providers.
+- Worlds that do not enable `chronicle` never pay chronicle indexing cost or emit `"chronicle"` in checkpoints.
+- When `identity` is enabled, every ID in `actors` and `witnesses` must already be bound via `bindActor`. When `identity` is disabled and `memory` is enabled, `witnesses` must be registered via `registerActor`.
+- Disabling `chronicle` via `configure` preserves recorded chronicle entries cleanly in the checkpoint until re-enabled, and `OpenVerified` still validates stored causal integrity on restore.
+
+## Operations
+
+| Operation | Request Fields (`data`) | Effect |
+| --- | --- | --- |
+| `recordChronicle` | `entryId`, `tick`, `kind`, `salience` (`1`–`100`), `summary` (`<= 512` chars), optional `site`, `actors[]`, `causeIds[]`, `evidenceIds[]`, `witnesses[]`, `visibility` (`"witnessed"` or `"public"`) | Records an immutable chronicle node (`applied: true`). Exact idempotent replay returns `applied: false`; conflicting content raises an error. All `causeIds` must already exist with `parent.Tick <= child.Tick`. |
+| `explainChronicle` | `entryId`, optional `view` (`"world"` or `"actor"`), `actorId`, `asOfTick`, `maxDepth` (`0`–`64`, default `16`) | Traces causal ancestry backward from `entryId`. Returns `{ found, view, rootEntryId, nodes, edges }`. |
+| `chronicleStatus` | optional `view`, `actorId`, `asOfTick`, `site`, `kind`, `involvingActor`, `minSalience`, `sinceTick`, `untilTick`, `limit` (`1`–`256`, default `64`) | Queries matching chronicle entries ordered by `(tick, entryId)` and returns `{ view, totalEntries, entries }`. |
+
+## Epistemic Isolation Rules (`view: "actor"`)
+
+1. **Zero omniscient oracle:** If `entryId` does not exist OR is not visible to `actorId` at `asOfTick`, `explainChronicle` returns `found: false` with empty `nodes` and `edges` — indistinguishable from an unknown ID. `chronicleStatus` sets `totalEntries` strictly to the count of visible matching entries.
+2. **Visible basis hierarchy:** An entry is visible at `tick <= asOfTick` if:
+   - `actorId` is listed in `witnesses`, OR any cited `evidenceIds` (or `entryId`) is witnessed firsthand (`memory.observe`, `social` observation/expose) -> `basis: "witnessed"`;
+   - Else any cited `evidenceIds` (or `entryId`) is active, unexpired, non-retracted hearsay (`social` `tell` / `reading`) -> `basis: "hearsay"`;
+   - Else `visibility == "public"` -> `basis: "public"`.
+3. **No transitive leaks across hidden causes:** If an actor knows `C` (caused by hidden `B`, which was caused by known `A`), `explainChronicle` on `C` stops at `C` (`causeIds: []`) and never hops across invisible `B` to reveal the link from `A`.
+4. **Deception isolation & stripping:** Under `view: "actor"`, `witnesses` and `visibility` are omitted (`null`), `evidenceIds` includes only evidence known to that actor, and an unexposed `SocialDeception` lie never grants hearsay visibility to its deceived listener or bystander; only the lie's speaker (and an accuser who has exposed it by `asOfTick`) sees cited deception proof as `"witnessed"`.
+
+## `br2` Epoch Compaction Protection
+
+Under `checkpointEncoding: "br2"`, every observation ID matching a chronicle entry's `evidenceIds` or `entryId` (whether `chronicle` is active or parked) is pinned alongside `law` citations so epoch compaction never folds away chronicle-referenced evidence.

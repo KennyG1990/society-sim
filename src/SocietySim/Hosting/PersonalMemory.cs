@@ -25,8 +25,47 @@ internal sealed class PersonalMemory
     internal int ActorCount => actors.Count;
     internal bool Registered(string actor) => actors.ContainsKey(actor);
     internal int ObservationCount => events.Count;
+    private long lastObsTick;
+    internal long LastTick => Math.Max(lastObsTick, Math.Max(foldedThroughTick, knowledge.LastTick));
+    internal void NoteObservationTick(long tick) { if (tick > lastObsTick) lastObsTick = tick; }
+
+    internal int ActorMemoryCount(string actor, long? asOfTick = null)
+    {
+        if (!actors.TryGetValue(actor, out var list)) return 0;
+        if (asOfTick == null) return list.Count;
+        int count = 0;
+        foreach (var o in ordered)
+            if (o.Tick <= asOfTick.Value && Array.BinarySearch(o.Witnesses, actor, StringComparer.Ordinal) >= 0)
+                count++;
+        return count;
+    }
+
+    internal Recollection[] RecallAsOf(string actor, long asOfTick, int limit)
+    {
+        if (limit <= 0 || !actors.ContainsKey(actor)) return [];
+        var matches = new List<Recollection>();
+        foreach (var o in ordered)
+            if (o.Tick <= asOfTick && Array.BinarySearch(o.Witnesses, actor, StringComparer.Ordinal) >= 0)
+                matches.Add(new(o.EventId, o.Tick, o.Text, o.Site, o.Kind, o.Subject));
+        if (matches.Count > limit) matches.RemoveRange(0, matches.Count - limit);
+        return [.. matches];
+    }
     internal int FoldedCount => foldedCount;
     internal bool HasObservation(string id) => events.ContainsKey(id) || foldedHashes.ContainsKey(id);
+    internal bool WitnessedAtOrBefore(string actor, string eventId, long asOfTick) =>
+        events.TryGetValue(eventId, out var e) && e.Tick <= asOfTick &&
+        Array.BinarySearch(e.Witnesses, actor, StringComparer.Ordinal) >= 0;
+    internal bool TryGetWitnessedAtOrBefore(string actor, string eventId, long asOfTick, out Observation? observation)
+    {
+        if (events.TryGetValue(eventId, out var e) && e.Tick <= asOfTick &&
+            Array.BinarySearch(e.Witnesses, actor, StringComparer.Ordinal) >= 0)
+        {
+            observation = e;
+            return true;
+        }
+        observation = null;
+        return false;
+    }
     internal bool HasLesson(string id) => knowledge.HasRecord(id);
     internal bool HasTurnCard(string id) => knowledge.HasTurnCard(id);
     internal bool IsCanonCard(string id) => knowledge.IsCanon(id);
@@ -124,6 +163,8 @@ internal sealed class PersonalMemory
 
     private readonly ContextKnowledge knowledge = new();
     internal Social? Social { get; set; }
+    internal AffectBook? Affect { get; set; }
+    internal Func<string, string, long, bool>? AffectListenerCanSee { get; set; }
     public bool Learn(KnowledgeCard card) => knowledge.Add(card, actors.ContainsKey);
     public bool Teach(Teaching lesson) => knowledge.Teach(lesson, actors.ContainsKey);
     public ContextRef[] LinksFor(Evidence evidence) => evidence.SnapshotRevision == null ? knowledge.LinksFor(evidence) : [];
@@ -135,8 +176,12 @@ internal sealed class PersonalMemory
         foreach (var e in witnessed)
             if (e.Tick <= query.AsOfTick)
                 yield return new(e.EventId, "memory", "witnessed", e.EventId, e.Tick, e.Text, e.Site, e.Kind, e.Subject);
-        foreach (var card in knowledge.Visible(query)) yield return card;
+        if (!query.ObservationsOnly)
+            foreach (var card in knowledge.Visible(query)) yield return card;
         if (Social != null) foreach (var evidence in Social.Visible(query)) yield return evidence;
+        if (Affect != null)
+            foreach (var evidence in Affect.Visible(query, AffectListenerCanSee ?? ((_, _, _) => false)))
+                yield return evidence;
     }
 
     public Evidence? ReadAccount(ReadAccountRequest request)
@@ -148,6 +193,12 @@ internal sealed class PersonalMemory
         if (request.AsOfTick < 0 || !actors.ContainsKey(request.ActorId) ||
             (request.ListenerId != null && !actors.ContainsKey(request.ListenerId)))
             throw new ArgumentException("Supply a nonnegative tick and registered audience.");
+        if (request.Record.Domain == "persona" && Affect != null && request.Record.Id == $"affect/{request.ActorId}/summary")
+        {
+            var card = Affect.Visible(new(request.ActorId, "affect", request.AsOfTick, ListenerId: request.ListenerId),
+                AffectListenerCanSee ?? ((_, _, _) => false)).FirstOrDefault();
+            if (card != null) return card;
+        }
         if (request.Record.Domain != "memory") return knowledge.ReadAccount(request);
         if (!events.TryGetValue(request.Record.Id, out var e) || e.Tick > request.AsOfTick ||
             Array.BinarySearch(e.Witnesses, request.ActorId, StringComparer.Ordinal) < 0) return null;
@@ -244,8 +295,10 @@ internal sealed class PersonalMemory
         {
             if (book.foldedHashes.ContainsKey(entry.EventId)) throw new InvalidDataException("Duplicate observation in checkpoint.");
             if (!book.Observe(entry)) throw new InvalidDataException("Duplicate observation in checkpoint.");
+            book.NoteObservationTick(entry.Tick);
         }
         foreach (var card in image.Cards ?? []) if (!book.Learn(card)) throw new InvalidDataException("Duplicate knowledge in checkpoint.");
+        book.knowledge.ValidateLessons(book.Registered);
         return book;
     }
 }

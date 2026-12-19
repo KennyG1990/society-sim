@@ -37,6 +37,7 @@ internal static class SourcedDialogue
             earlierTopic = q.Topic, priorQuestion = q.PreviousQuestion, speaker = q.ActorId, intent,
             records = options.Select(o => new { n = o.Choice, candidate = selected.Contains(o.Account),
                 basis = o.Account.Basis, source = o.Account.Basis == "witnessed" ? q.ActorId : o.Account.Source,
+                o.Account.OriginId, o.Account.LessonDepth, o.Account.ChronicleId, o.Account.CauseOf,
                 tick = o.Account.Tick, text = o.Account.Text }),
             format = "Use exactly these JSON fields and types: {\"choices\":[],\"disagree\":false,\"direct\":false}. For a supported answer, fill in the source numbers and assess each flag.",
             currentQuestion = q.Question

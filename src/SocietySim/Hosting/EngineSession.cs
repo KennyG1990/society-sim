@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -35,6 +36,12 @@ public sealed partial class EngineSession : IDisposable
         public LifecycleImage? Lifecycle { get; init; }
         public ContestImage? Contests { get; init; }
         public HouseholdImage? Households { get; init; }
+        public ChronicleImage? Chronicle { get; init; }
+        public MarketsImage? Markets { get; init; }
+        public CoalitionsImage? Coalitions { get; init; }
+        public AffectImage? Affect { get; init; }
+        public SkillsImage? Skills { get; init; }
+        public NetworkImage? Network { get; init; }
     }
     private Cooperation? cooperation;
     private Institution? institution;
@@ -43,6 +50,18 @@ public sealed partial class EngineSession : IDisposable
     private LifecycleBook? lifecycle;
     private ContestBook? contests;
     private HouseholdBook? households;
+    private ChronicleBook? chronicle;
+    private MarketsBook? markets;
+    private CoalitionsBook? coalitions;
+    private AffectBook? affect;
+    private SkillsBook? skills;
+    private HashSet<(string ActorId, long Tick)>? parkedSkillsBusy;
+    private HashSet<string>? parkedSkillsActors;
+    private HashSet<string>? parkedSkillsCoordinators;
+    private NetworkBook? settlementNetwork;
+    private HashSet<string>? parkedNetworkTransit;
+    private HashSet<string>? parkedNetworkActors;
+    private HashSet<string>? parkedNetworkAccounts;
     private readonly DecisionPacketBook decisionPackets = new();
     private HashSet<string>? parkedOwners;
     private Social? social;
@@ -95,6 +114,12 @@ public sealed partial class EngineSession : IDisposable
                 ValidateFundedDispatches(image);
                 ValidateAdjudications(image);
                 ValidateContests(image);
+                if (image.Chronicle != null) ChronicleBook.Restore(image.Chronicle);
+                ValidateMarkets(image, world);
+                ValidateCoalitions(image);
+                ValidateAffect(image);
+                ValidateSkills(image);
+                ValidateNetwork(image);
                 if (image.Workday != null)
                 {
                     var roster = ScheduledActors(image.Workday.Setup).ToHashSet(StringComparer.Ordinal);
@@ -128,12 +153,15 @@ public sealed partial class EngineSession : IDisposable
     public HostPlan Configure(HostManifest manifest)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
+        CheckForkMutation();
         var plan = RequirePlan(manifest);
         if (manifest.World != world) throw new ArgumentException("Reconfiguration must use the same world.");
         if ((manifest.CheckpointEncoding ?? "plain") != checkpointEncoding ||
             (manifest.Compaction ?? new CompactionPolicy()) != compactionPolicy)
             throw new ArgumentException("Reconnect to change checkpoint encoding.");
         Apply(plan, manifest.RetrievalDomains);
+        CommitForkMutation();
+        EmitDelta(CurrentMaxTick(), "session", "configured", subjectId: world);
         return plan;
     }
 
@@ -168,8 +196,20 @@ public sealed partial class EngineSession : IDisposable
             throw new InvalidOperationException("Keep economy enabled with monetary market history.");
         var nextCommerce = selected.Contains("commerce") ? commerce ??
             (image.Commerce == null ? new Commerce(world) : Commerce.Restore(image.Commerce,nextEconomy,world)) : null;
-        if (nextCommerce!=null && nextEconomy==null && image.Economy?.Transfers.Any(p=>p.Port is "trade" or "settlement")==true)
+        if (nextCommerce!=null && nextEconomy==null && image.Economy?.Transfers.Any(p=>p.Port is "trade" or "settlement" or "market" or "marketTax" or "caravan")==true)
             throw new InvalidDataException("Keep economy enabled with market payments.");
+        if (selected.Contains("network") && nextEconomy == null &&
+            (economy?.CaravanPaymentCount > 0 || image.Economy?.Transfers.Any(p => p.Port == "caravan") == true))
+            throw new InvalidDataException("Keep economy enabled with caravan coin history.");
+        if (selected.Contains("network") && nextCommerce == null &&
+            (commerce?.NetworkTrades.Any() == true ||
+             image.Commerce?.Events.Any(e =>
+                 e.Input.Kind is "caravanLoad" or "caravanLoss" or "caravanDeliver" or "caravanReturn") == true))
+            throw new InvalidDataException("Keep commerce enabled with caravan cargo history.");
+        if (selected.Contains("network") && nextSocial == null &&
+            (social?.CourierEvents.Any() == true ||
+             image.Social?.Events.Any(e => e.Kind == "courier") == true))
+            throw new InvalidDataException("Keep social enabled with courier message history.");
         var nextDeliberation = selected.Contains("deliberation") ? deliberation ??
             (image.Deliberation == null ? new Deliberation() : Deliberation.Restore(image.Deliberation,nextBehavior!,nextIds!)) : null;
         if (!selected.Contains("institutions") && (institution?.HasRecords == true || image.Institution?.Entries.Length > 0))
@@ -184,6 +224,107 @@ public sealed partial class EngineSession : IDisposable
             (image.Households == null ? new HouseholdBook() : HouseholdBook.Restore(image.Households, nextIds!)) : null;
         var nextContests = selected.Contains("social") ? contests ??
             (image.Contests == null ? new ContestBook() : ContestBook.Restore(image.Contests, nextIds!)) : null;
+        var nextChronicle = selected.Contains("chronicle") ? chronicle ??
+            (image.Chronicle == null ? new ChronicleBook() : ChronicleBook.Restore(image.Chronicle)) : null;
+        var nextMarkets = selected.Contains("markets") ? markets ??
+            (image.Markets == null ? new MarketsBook() : MarketsBook.Restore(
+                image.Markets, nextEconomy!, nextCommerce!, nextInstitution!, nextSocial!,
+                nextCivic ?? (image.Civic == null ? null : CivicServices.Restore(image.Civic)), nextIds!)) : null;
+        var nextCoalitions = selected.Contains("coalitions") ? coalitions ??
+            (image.Coalitions == null ? new CoalitionsBook() : CoalitionsBook.Restore(
+                image.Coalitions, nextIds!, nextSocial!, nextLifecycle,
+                RetiredWithoutExit(nextBehavior, image, nextSocial!, nextLifecycle),
+                (obs, off, ev, at, reqSite, breachSite, sc) =>
+                    CoalitionEvidenceBasis(obs, off, ev, at, reqSite, breachSite,
+                        nextMemory ?? (image.Memory == null ? null : PersonalMemory.Restore(image.Memory)), nextSocial!, sc))) : null;
+        if (nextBehavior != null && (nextCoalitions?.Tick ?? CoalitionImageTick(image.Coalitions)) > nextBehavior.Now)
+            throw new ArgumentException("Coalition history is ahead of behavior. Align clocks before activation.");
+        var affectSocial = selected.Contains("affect") && affect == null && image.Affect != null
+            ? nextSocial ?? (image.Social == null ? null : Social.Restore(image.Social, nextIds!))
+            : nextSocial;
+        var affectMem = selected.Contains("affect") && affect == null && image.Affect != null
+            ? nextMemory ?? (image.Memory == null ? null : PersonalMemory.Restore(image.Memory))
+            : nextMemory;
+        var nextAffect = selected.Contains("affect") ? affect ??
+            (image.Affect == null ? new AffectBook() : AffectBook.Restore(
+                image.Affect, nextIds!, affectSocial, nextLifecycle, affectMem,
+                RetiredWithoutExit(nextBehavior, image, affectSocial, nextLifecycle))) : null;
+        if (nextBehavior != null && (nextAffect?.Tick ?? AffectImageTick(image.Affect)) > nextBehavior.Now)
+            throw new ArgumentException("Affect history is ahead of behavior. Align clocks before activation.");
+        var skillsSoc = nextSocial ?? social;
+        var skillsLife = nextLifecycle ?? lifecycle;
+        var skillsEcon = nextEconomy ?? economy;
+        var skillsComm = nextCommerce ?? commerce;
+        var skillsWork = nextWorkday ?? workday;
+        var skillsBeh = nextBehavior ?? behavior;
+        var skillsInst = nextInstitution ?? institution;
+        SkillsBook? nextSkills = null;
+        if (selected.Contains("skills"))
+        {
+            nextSkills = skills ?? (image.Skills == null
+                ? new SkillsBook()
+                : RestoreSkillsFromImage(
+                    image, nextIds!, skillsSoc, skillsLife, skillsEcon, skillsComm, skillsWork, skillsBeh, skillsInst));
+        }
+        long activeSkillsTick = nextSkills?.Tick ?? skills?.Tick ?? SkillsImageTick(image.Skills);
+        if (nextBehavior != null && activeSkillsTick > nextBehavior.Now)
+            throw new ArgumentException("Skills history is ahead of behavior. Align clocks before activation.");
+        if (nextBehavior != null)
+            nextBehavior.TrackWorkCompletions = nextSkills != null || skills != null || image.Skills != null;
+        HashSet<(string ActorId, long Tick)>? nextParkedSkillsBusy = null;
+        HashSet<string>? nextParkedSkillsActors = null;
+        HashSet<string>? nextParkedSkillsCoordinators = null;
+        if (nextSkills == null && skills != null)
+        {
+            nextParkedSkillsBusy = skills.BookedShiftsCopy();
+            nextParkedSkillsActors = skills.ActorsWithHistory();
+            nextParkedSkillsCoordinators = skills.ActiveCrewCoordinatorsCopy();
+        }
+        else if (nextSkills == null && image.Skills != null)
+        {
+            var idsForSkills = nextIds ?? identities ?? ActorIdentities.Restore(image.Identities!);
+            var parkedSkills = RestoreSkillsFromImage(
+                image, idsForSkills, skillsSoc, skillsLife, skillsEcon, skillsComm, skillsWork, skillsBeh, skillsInst);
+            nextParkedSkillsBusy = parkedSkills.BookedShiftsCopy();
+            nextParkedSkillsActors = parkedSkills.ActorsWithHistory();
+            nextParkedSkillsCoordinators = parkedSkills.ActiveCrewCoordinatorsCopy();
+        }
+        var netSoc = nextSocial ?? social;
+        var netLife = nextLifecycle ?? lifecycle;
+        var netEcon = nextEconomy ?? economy;
+        var netComm = nextCommerce ?? commerce;
+        var netChron = nextChronicle ?? chronicle;
+        var netBeh = nextBehavior ?? behavior;
+        var netInst = nextInstitution ?? institution;
+        NetworkBook? nextNetwork = null;
+        if (selected.Contains("network"))
+        {
+            nextNetwork = settlementNetwork ?? (image.Network == null
+                ? new NetworkBook()
+                : RestoreNetworkFromImage(
+                    image, nextIds!, netSoc, netLife, netEcon, netComm, netChron, netBeh, netInst));
+        }
+        long activeNetworkTick = nextNetwork?.Tick ?? settlementNetwork?.Tick ?? NetworkImageTick(image.Network);
+        if (nextBehavior != null && activeNetworkTick > nextBehavior.Now)
+            throw new ArgumentException("Settlement network history is ahead of behavior. Align clocks before activation.");
+        HashSet<string>? nextParkedNetworkTransit = null;
+        HashSet<string>? nextParkedNetworkActors = null;
+        HashSet<string>? nextParkedNetworkAccounts = null;
+        if (nextNetwork == null && settlementNetwork != null)
+        {
+            nextParkedNetworkTransit = settlementNetwork.ActiveParticipantsCopy();
+            nextParkedNetworkActors = settlementNetwork.ActorsWithHistoryCopy();
+            nextParkedNetworkAccounts = settlementNetwork.ActiveAccountsCopy();
+        }
+        else if (nextNetwork == null && image.Network != null)
+        {
+            var idsForNet = nextIds ?? identities ?? ActorIdentities.Restore(image.Identities!);
+            var parkedNet = RestoreNetworkFromImage(
+                image, idsForNet, netSoc, netLife, netEcon, netComm, netChron, netBeh, netInst);
+            nextParkedNetworkTransit = parkedNet.ActiveParticipantsCopy();
+            nextParkedNetworkActors = parkedNet.ActorsWithHistoryCopy();
+            nextParkedNetworkAccounts = parkedNet.ActiveAccountsCopy();
+        }
         image = new(world, nextMemory == null ? memory?.Capture() ?? image.Memory : null,
             nextEconomy == null ? economy?.Capture() ?? image.Economy : null,
             nextCivic == null ? civic?.Capture() ?? image.Civic : null,
@@ -198,7 +339,13 @@ public sealed partial class EngineSession : IDisposable
         {
             Lifecycle = nextLifecycle == null ? lifecycle?.Capture() ?? image.Lifecycle : null,
             Contests = nextContests == null ? contests?.Capture() ?? image.Contests : null,
-            Households = nextHouseholds == null ? households?.Capture() ?? image.Households : null
+            Households = nextHouseholds == null ? households?.Capture() ?? image.Households : null,
+            Chronicle = nextChronicle == null ? chronicle?.Capture() ?? image.Chronicle : null,
+            Markets = nextMarkets == null ? markets?.Capture() ?? image.Markets : null,
+            Coalitions = nextCoalitions == null ? coalitions?.Capture() ?? image.Coalitions : null,
+            Affect = nextAffect == null ? affect?.Capture() ?? image.Affect : null,
+            Skills = nextSkills == null ? skills?.Capture() ?? image.Skills : null,
+            Network = nextNetwork == null ? settlementNetwork?.Capture() ?? image.Network : null
         };
         cooperation = nextCooperation;
         institution = nextInstitution;
@@ -207,6 +354,18 @@ public sealed partial class EngineSession : IDisposable
         lifecycle = nextLifecycle;
         households = nextHouseholds;
         contests = nextContests;
+        chronicle = nextChronicle;
+        markets = nextMarkets;
+        coalitions = nextCoalitions;
+        affect = nextAffect;
+        skills = nextSkills;
+        settlementNetwork = nextNetwork;
+        parkedSkillsBusy = nextParkedSkillsBusy;
+        parkedSkillsActors = nextParkedSkillsActors;
+        parkedSkillsCoordinators = nextParkedSkillsCoordinators;
+        parkedNetworkTransit = nextParkedNetworkTransit;
+        parkedNetworkActors = nextParkedNetworkActors;
+        parkedNetworkAccounts = nextParkedNetworkAccounts;
         parkedOwners = parkedBook?.Commitments();
         parkedShifts = parkedBook?.BatchTicks;
         parkedExits = image.Social?.Events.Where(e=>e.Kind=="exit").Select(e=>e.ActorId).ToHashSet(StringComparer.Ordinal);
@@ -239,6 +398,8 @@ public sealed partial class EngineSession : IDisposable
         decisionPackets.Clear();
         ResetSnapshots();
         active = selected;
+        currentPlan = plan;
+        currentDomains = domains?.ToArray();
         retrievalDomains = domains?.ToHashSet(StringComparer.Ordinal);
         memory = nextMemory;
         economy = nextEconomy;
@@ -247,16 +408,29 @@ public sealed partial class EngineSession : IDisposable
         identities = nextIds;
         behavior = nextBehavior;
         social = nextSocial;
+        if (social != null)
+        {
+            social.NormImpact = coalitions == null ? null : coalitions.NormImpact;
+            social.NormTargets = coalitions == null ? null : coalitions.NormTargets;
+        }
         behavior?.AttachSocial(social);
         if (behavior!=null)
         {
             behavior.Unscheduled=Unscheduled;
             behavior.ProductionShift=ProductionShift;
+            behavior.SkillsShift=SkillsBusyAt;
+            behavior.NetworkTransit=NetworkInTransit;
         }
         if (behavior!=null) behavior.ParkedRelationships=social==null && image.Social?.Events.Length>0;
         if (behavior != null) behavior.Planner = deliberation;
         if (behavior != null) behavior.Coordinator = cooperation == null ? null : this;
-        if (memory != null) memory.Social = social;
+        if (behavior != null) behavior.AffectBias = affect == null ? null : affect.ScoreMultiplierBps;
+        if (memory != null)
+        {
+            memory.Social = social;
+            memory.Affect = affect;
+            memory.AffectListenerCanSee = CanListenerSeeAffectEvidence;
+        }
         if (memory != null && identities != null)
             foreach (var actor in identities.ActorIds) memory.Register(actor);
     }
@@ -271,26 +445,49 @@ public sealed partial class EngineSession : IDisposable
     {
         Lifecycle = lifecycle?.Capture() ?? image.Lifecycle,
         Contests = contests?.Capture() ?? image.Contests,
-        Households = households?.Capture() ?? image.Households
+        Households = households?.Capture() ?? image.Households,
+        Chronicle = chronicle?.Capture() ?? image.Chronicle,
+        Markets = markets?.Capture() ?? image.Markets,
+        Coalitions = coalitions?.Capture() ?? image.Coalitions,
+        Affect = affect?.Capture() ?? image.Affect,
+        Skills = skills?.Capture() ?? image.Skills,
+        Network = settlementNetwork?.Capture() ?? image.Network
     };
 
     private Image CaptureCompacted()
     {
-        var protectedObs = civic?.ReferencedWitnessEventIds()
+        var protectedObs = new HashSet<string>(
+            civic?.ReferencedWitnessEventIds()
             ?? image.Civic?.Where(c => c.Report?.WitnessEventId != null).Select(c => c.Report!.WitnessEventId!)
                 .Concat(image.Civic?.Where(c => c.Adjudication != null).SelectMany(c => c.Adjudication!.AdmissibleEvidenceIds) ?? [])
                 .Concat(image.Civic?.Where(c => c.Appeal != null).SelectMany(c => c.Appeal!.NewEvidenceIds) ?? [])
-                .ToHashSet(StringComparer.Ordinal);
+                ?? [],
+            StringComparer.Ordinal);
+        foreach (string id in chronicle?.ReferencedEvidenceIds()
+            ?? image.Chronicle?.Entries.SelectMany(e => (e.EvidenceIds ?? []).Append(e.EntryId))
+            ?? [])
+            protectedObs.Add(id);
+        foreach (string id in coalitions?.ReferencedEvidenceIds()
+            ?? image.Coalitions?.Events.Where(e => e.Breach != null).Select(e => e.Breach!.EvidenceId)
+            ?? [])
+            protectedObs.Add(id);
+        foreach (string id in affect?.ReferencedEvidenceIds()
+            ?? image.Affect?.Events.Select(e => e.Event?.EvidenceId ?? e.Support?.EvidenceId).Where(id => id != null).Select(id => id!)
+            ?? [])
+            protectedObs.Add(id);
         var memImg = memory != null ? memory.CaptureCompacted(compactionPolicy, protectedObs) : image.Memory;
         var ledImg = economy != null ? economy.CaptureCompacted(compactionPolicy) : image.Economy;
         var workImg = workday != null ? workday.CaptureCompacted(compactionPolicy) : image.Workday;
+        var behImg = behavior != null ? behavior.CaptureCompacted(compactionPolicy.RetainHabitatChanges, compactionPolicy.RetainNeedDeltas) : image.Behavior;
         long nextSeq = checked((Volatile.Read(ref publishedEpoch)?.Sequence ?? 0L) + 1);
         int foldedObs = memImg?.Compacted?.FoldedCount ?? 0;
         int foldedXfer = ledImg?.Compacted?.FoldedTransfers ?? 0;
         int foldedUses = workImg?.Compacted?.FoldedUses ?? 0;
+        int foldedHab = behImg?.Autonomy?.FoldedMap?.FoldedThroughRevision ?? 0;
+        int foldedNeed = behImg?.CompactedNeedDeltas?.FoldedCount ?? 0;
         return new(world, memImg, ledImg,
             civic?.Capture() ?? image.Civic, workImg, identities?.Capture() ?? image.Identities,
-            behavior?.Capture() ?? image.Behavior, social?.Capture() ?? image.Social,
+            behImg, social?.Capture() ?? image.Social,
             commerce?.Capture() ?? image.Commerce,
             deliberation?.Capture() ?? image.Deliberation,
             institution?.Capture() ?? image.Institution,
@@ -299,7 +496,17 @@ public sealed partial class EngineSession : IDisposable
             Lifecycle = lifecycle?.Capture() ?? image.Lifecycle,
             Contests = contests?.Capture() ?? image.Contests,
             Households = households?.Capture() ?? image.Households,
+            Chronicle = chronicle?.Capture() ?? image.Chronicle,
+            Markets = markets?.Capture() ?? image.Markets,
+            Coalitions = coalitions?.Capture() ?? image.Coalitions,
+            Affect = affect?.Capture() ?? image.Affect,
+            Skills = skills?.Capture() ?? image.Skills,
+            Network = settlementNetwork?.Capture() ?? image.Network,
             Epoch = new(1, nextSeq, foldedObs, foldedXfer, foldedUses)
+            {
+                FoldedHabitatChanges = foldedHab > 0 ? foldedHab : null,
+                FoldedNeedDeltas = foldedNeed > 0 ? foldedNeed : null
+            }
         };
     }
 
@@ -315,60 +522,173 @@ public sealed partial class EngineSession : IDisposable
     public bool Govern(CivicAct input)
     {
         ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation(input.Tick);
         var council = Enabled(institution,"institutions");
         if (social!.Procedure(input.Group)!=null && input.Tick<SocialNow && !council.Repeated(input))
             throw new ArgumentException("Renew authority at the current tick.");
         if (social!.Managed(input.Group)) throw new ArgumentException("Automatic mandates are settled by the scheduler.");
         CheckParkedClock(input.Tick);
-        if (input.Kind=="settleEstate") return SettleEstate(input,council);
+        if (input.Kind is "instruct" or "review" or "study" or "settleEstate" && !council.Repeated(input) &&
+            (input.Tick < CoalitionsTick || input.Tick < AffectTick || input.Tick < SkillsTick || input.Tick < NetworkTick))
+            throw new ArgumentException("Civic action predates an existing coalition, affect, skills, or network action.");
+        if (input.Kind=="settleEstate")
+            return RecordApplied(SettleEstate(input,council), input.Tick, "institutions", input.Kind,
+                eventId: input.EventId, actorId: input.ActorId, otherActorId: input.Other, siteId: input.Site,
+                subjectId: input.Group, referenceId: input.Reference, amount: input.Amount == 0 ? null : input.Amount);
         if (!council.Repeated(input))
         {
+            if (input.Tick < NetworkTick)
+                throw new ArgumentException("Civic action predates an existing settlement network action.");
             if (Departed(input.ActorId) || (input.Other != null && Departed(input.Other)) ||
                 (input.Kind is "enrollFacility" or "missFacility" && input.Reference != null && Departed(input.Reference)) ||
                 input.Allocations?.Any(h => Departed(h.HeirId) || (h.CareForDependent != null && Departed(h.CareForDependent))) == true ||
                 (input.Kind is "serve" or "maintainUtility" or "serveFacility" or "staffFacility" && input.Other != null && !CanWorkLifecycle(input.Other)))
                 throw new ArgumentException("Actor is deceased, migrated, or lacks work eligibility.");
+            if (input.Kind is "enrollFacility" or "missFacility" && input.Reference != null && NetworkInTransit(input.Reference))
+                throw new ArgumentException("In-transit participant cannot hold local facility enrollment.");
         }
         if (input.Kind is "serve" or "instruct" or "maintainUtility" or "serveFacility" && !council.Repeated(input))
         {
             ModuleCatalog.CheckId(input.Other, "other");
             CheckPositionProvider(input.Other, input.Kind is "instruct" or "serveFacility" ? input.Reference : null);
-            if (ProductionShift(input.Other!,input.Tick) ||
-                input.Kind=="instruct" && ProductionShift(input.Reference!,input.Tick))
-                throw new ArgumentException("A production shift already occupied this time.");
+            if (ProductionShift(input.Other!,input.Tick) || SkillsBusyAt(input.Other!, input.Tick) || NetworkInTransit(input.Other!) ||
+                (input.Kind=="instruct" && (ProductionShift(input.Reference!,input.Tick) || SkillsBusyAt(input.Reference!, input.Tick) || NetworkInTransit(input.Reference!))) ||
+                (input.Kind == "serveFacility" && input.Reference != null && NetworkInTransit(input.Reference)))
+                throw new ArgumentException("A production, skills, or caravan shift already occupied this time.");
             if (input.Kind=="instruct") CheckAttendance(input);
             behavior?.CheckLabor(input.Other!);
         }
+        if (input.Kind == "staffFacility" && !council.Repeated(input) && input.Other != null && NetworkInTransit(input.Other))
+            throw new ArgumentException("In-transit participant cannot assume facility staffing role.");
         if (input.Kind=="charter" && input.Account is string account && !economy!.Protected(account))
         {
             var roster=workday?.Capture().Setup??image.Workday?.Setup;
             if (commerce?.Committed(account)==true || parkedOwners?.Contains(account)==true ||
                 households?.HasActiveAccount(account)==true ||
+                settlementNetwork?.UsesAccount(account)==true || parkedNetworkAccounts?.Contains(account)==true ||
                 roster!=null && WorkAccounts(roster).Contains(account))
                 throw new InvalidOperationException("A treasury needs a dedicated account. Enable dormant trade for this check.");
         }
         var applied=council.Execute(input,social!,economy!,civic,identities!,behavior);
         if (applied && input.Kind is "serve" or "instruct" or "maintainUtility" or "serveFacility") behavior?.BookLabor(input.Other!);
         if (applied && input.Kind=="instruct") behavior?.BookLabor(input.Reference!);
-        return applied;
+        bool isPrivate = input.Kind == "castSecretBallot";
+        return RecordApplied(applied, input.Tick, "institutions", input.Kind, eventId: input.EventId,
+            actorId: input.ActorId, otherActorId: isPrivate ? null : input.Other, siteId: input.Site,
+            subjectId: input.Group, referenceId: input.Reference ?? input.BallotId ?? input.FacilityId ?? input.UtilityId,
+            amount: input.Amount == 0 ? null : input.Amount, isPrivate: isPrivate);
     }
-    private long SocialNow=>Math.Max(Math.Max(behavior?.Now??image.Behavior?.Tick??0,social?.Tick??0),
-        Math.Max(institution?.Tick??image.Institution?.Entries.LastOrDefault()?.Act.Tick??0,
-            commerce?.Tick??image.Commerce?.Events.LastOrDefault()?.Input.Tick??0));
+    private static long MarketImageTick(MarketsImage? img) =>
+        img?.Events is { Length: > 0 } ev
+            ? ev[^1] switch
+            {
+                { Config: { } c } => c.Tick,
+                { Signal: { } s } => s.Tick,
+                { Policy: { } p } => p.Tick,
+                { Trade: { } t } => t.Tick,
+                { Seizure: { } z } => z.Tick,
+                _ => 0
+            }
+            : 0;
+    private static long CoalitionImageTick(CoalitionsImage? img) =>
+        img?.Events is { Length: > 0 } ev
+            ? ev[^1] switch
+            {
+                { Form: { } f } => f.Tick,
+                { Pledge: { } p } => p.Tick,
+                { Action: { } a } => a.Tick,
+                { Norm: { } n } => n.Tick,
+                { Breach: { } b } => b.Tick,
+                _ => 0
+            }
+            : 0;
+    private static long AffectImageTick(AffectImage? img) =>
+        img?.Events is { Length: > 0 } ev
+            ? ev[^1].Event?.Tick ?? ev[^1].Support!.Tick
+            : 0;
+    private static long SkillsImageTick(SkillsImage? img) =>
+        img?.Events is { Length: > 0 } ev
+            ? ev[^1].Gain?.Tick ?? ev[^1].StartApprentice?.Tick ?? ev[^1].ApprenticeShift?.Tick ??
+              ev[^1].ManageApprentice?.Tick ?? ev[^1].CreateProject?.Tick ?? ev[^1].AssignCrew?.Tick ??
+              ev[^1].CommitPool?.Tick ?? ev[^1].CompleteStage?.Tick ?? ev[^1].ManageProject!.Tick
+            : 0;
+    private long SocialNow => Math.Max(Math.Max(behavior?.Now ?? image.Behavior?.Tick ?? 0, social?.Tick ?? 0),
+        Math.Max(
+            Math.Max(institution?.Tick ?? image.Institution?.Entries.LastOrDefault()?.Act.Tick ?? 0,
+                commerce?.Tick ?? image.Commerce?.Events.LastOrDefault()?.Input.Tick ?? 0),
+            Math.Max(markets?.Tick ?? MarketImageTick(image.Markets),
+                Math.Max(coalitions?.Tick ?? CoalitionImageTick(image.Coalitions),
+                    Math.Max(affect?.Tick ?? AffectImageTick(image.Affect),
+                        Math.Max(skills?.Tick ?? SkillsImageTick(image.Skills),
+                            NetworkTick))))));
+    private static long MemoryImageTick(MemoryImage? img)
+    {
+        if (img == null) return 0;
+        long t = img.Compacted?.FoldedThroughTick ?? 0;
+        foreach (var e in img.Events) if (e.Tick > t) t = e.Tick;
+        if (img.Cards != null) foreach (var c in img.Cards) if (c.Tick > t) t = c.Tick;
+        return t;
+    }
+
+    private static long CivicImageTick(CivicChange[]? civic)
+    {
+        if (civic == null || civic.Length == 0) return 0;
+        long t = 0;
+        foreach (var c in civic)
+        {
+            long ct = c.Report?.Tick ?? c.Adjudication?.Tick ?? c.Appeal?.Tick ?? 0;
+            if (ct > t) t = ct;
+        }
+        return t;
+    }
+
+    private static long MaxTickOrZero<T>(T[]? items, Func<T, long> tickSelector)
+    {
+        if (items == null || items.Length == 0) return 0;
+        long t = 0;
+        foreach (var item in items)
+        {
+            long it = tickSelector(item);
+            if (it > t) t = it;
+        }
+        return t;
+    }
+
+    internal long CurrentMaxTick()
+    {
+        long t = Math.Max(SocialNow, MaxTickOrZero(image.Social?.Events, e => e.Tick));
+        t = Math.Max(t, memory?.LastTick ?? MemoryImageTick(image.Memory));
+        t = Math.Max(t, LifecycleTick);
+        t = Math.Max(t, households?.LastTick ?? MaxTickOrZero(image.Households?.Events, e => e.Tick));
+        t = Math.Max(t, workday?.Tick ?? image.Workday?.View.Tick ?? 0);
+        t = Math.Max(t, chronicle?.LastTick ?? MaxTickOrZero(image.Chronicle?.Entries, e => e.Tick));
+        t = Math.Max(t, contests?.LastTick ?? MaxTickOrZero(image.Contests?.Outcomes, o => o.Tick));
+        t = Math.Max(t, civic?.LastTick ?? CivicImageTick(image.Civic));
+        return t;
+    }
+
     public InstitutionView ReadInstitution(CivicQuery query) =>
         Enabled(institution,"institutions").View(query,social!,economy!,SocialNow);
 
     public bool SuggestAction(ActionAdvice input)
     {
         ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation();
         if (Departed(input.ActorId)) throw new ArgumentException("Actor has departed.");
-        return Enabled(deliberation,"deliberation").Suggest(input,Decisions);
+        if (NetworkInTransit(input.ActorId)) throw new ArgumentException("In-transit actor cannot accept local action advice.");
+        if (behavior != null && behavior.Now < NetworkTick) throw new ArgumentException("Behavior clock precedes existing settlement network history.");
+        return RecordApplied(Enabled(deliberation,"deliberation").Suggest(input,Decisions), CurrentMaxTick(),
+            "deliberation", "suggestAction", actorId: input.ActorId, subjectId: input.ActionId, referenceId: input.AdviceId);
     }
     public bool SetAmbition(Ambition goal)
     {
         ArgumentNullException.ThrowIfNull(goal);
+        CheckForkMutation();
         if (Departed(goal.ActorId)) throw new ArgumentException("Actor has departed.");
-        return Enabled(deliberation,"deliberation").Set(goal, Decisions);
+        if (NetworkInTransit(goal.ActorId)) throw new ArgumentException("In-transit actor cannot set local ambitions.");
+        if (behavior != null && behavior.Now < NetworkTick) throw new ArgumentException("Behavior clock precedes existing settlement network history.");
+        return RecordApplied(Enabled(deliberation,"deliberation").Set(goal, Decisions), CurrentMaxTick(),
+            "deliberation", "setAmbition", actorId: goal.ActorId, subjectId: goal.NeedId);
     }
     private bool Departed(string actor) => terminalActors.Contains(actor) ||
         lifecycle?.IsInactive(actor) == true ||
@@ -388,8 +708,12 @@ public sealed partial class EngineSession : IDisposable
     public bool Measure(Reading reading)
     {
         ArgumentNullException.ThrowIfNull(reading);
+        CheckForkMutation();
         if (Departed(reading.ActorId)) throw new ArgumentException("Observer has departed.");
-        return Enabled(deliberation,"deliberation").Measure(reading,identities!);
+        if (NetworkInTransit(reading.ActorId)) throw new ArgumentException("In-transit observer cannot record local measurements.");
+        if (behavior != null && behavior.Now < NetworkTick) throw new ArgumentException("Behavior clock precedes existing settlement network history.");
+        return RecordApplied(Enabled(deliberation,"deliberation").Measure(reading,identities!), CurrentMaxTick(),
+            "deliberation", "measure", eventId: reading.EventId, actorId: reading.ActorId, subjectId: reading.Study);
     }
     public Finding ReadStudy(Inquiry query) => Enabled(deliberation,"deliberation").View(query);
 
@@ -404,14 +728,26 @@ public sealed partial class EngineSession : IDisposable
     public bool Trade(Trade request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
         var book=Enabled(commerce,"commerce");
-        if (request.Kind is "inherit" or "exportWorkday" or "contestLot") throw new ArgumentException("Use a consented estate settlement, contest, or workday bridge.");
+        if (request.Kind is "inherit" or "exportWorkday" or "contestLot" or "marketLot"
+            or "crewCommit" or "crewConsume" or "crewRefund" or "apprenticeLoan" or "apprenticeReturn"
+            or "caravanLoad" or "caravanLoss" or "caravanDeliver" or "caravanReturn")
+            throw new ArgumentException("Use a consented estate settlement, contest, market trade, crew/apprenticeship, caravan, or workday bridge.");
         if (book.Repeated(request)) return false;
+        if (request.Tick < CoalitionsTick)
+            throw new ArgumentException("Trade predates an existing coalition action.");
+        if (request.Tick < SkillsTick)
+            throw new ArgumentException("Trade predates an existing skills action.");
+        if (request.Tick < NetworkTick)
+            throw new ArgumentException("Trade predates an existing settlement network action.");
         if (request.Kind=="settleDebts") CheckSettlementClock(request.ActorId,request.Tick);
         if (request.Kind=="shortage" && identities!=null && identities.Resolve(new(ActorId:request.ActorId))==null)
             throw new ArgumentException("Unknown reporter.");
         if (Departed(request.ActorId) || request.Other!=null && Departed(request.Other))
             throw new ArgumentException("Trading participant has departed.");
+        if (NetworkInTransit(request.ActorId) || (request.Other != null && NetworkInTransit(request.Other)))
+            throw new ArgumentException("In-transit caravan participant cannot execute local trades.");
         if (behavior!=null && request.Tick!=behavior.Now)
             throw new ArgumentException("Use the shared behavior tick.");
         CheckProcurement(request,book);
@@ -445,8 +781,12 @@ public sealed partial class EngineSession : IDisposable
         if (worker != null)
         {
             if (social?.Attending(worker, request.Tick) == true ||
-                request.Kind == "handover" && social?.Attending(request.Other!, request.Tick) == true)
-                throw new ArgumentException("Instruction already occupies this tick.");
+                request.Kind == "handover" && social?.Attending(request.Other!, request.Tick) == true ||
+                SkillsBusyAt(worker, request.Tick) ||
+                request.Kind == "handover" && SkillsBusyAt(request.Other!, request.Tick) ||
+                NetworkInTransit(worker) ||
+                request.Kind == "handover" && NetworkInTransit(request.Other!))
+                throw new ArgumentException("Instruction, skills shift, or caravan transit already occupies this tick.");
             CheckPositionProvider(worker, null);
             behavior?.CheckLabor(worker);
             if (request.Kind == "handover") behavior?.CheckLabor(request.Other!);
@@ -456,19 +796,26 @@ public sealed partial class EngineSession : IDisposable
             : 1;
         var applied=book.Execute(request,economy,social,
             eligible:(actor,site,holder)=>CanHire(actor,site,request.Tick,holder),absent:Departed,
-            maxSiteConcessions:maxSiteConcessions);
+            maxSiteConcessions:maxSiteConcessions,
+            blockedTrade:(a,b,site,good)=>coalitions?.BlocksTrade(a,b,site,good,request.Tick,ActiveDepSeq)==true,
+            blockedLabor:(worker,employer,site,wage)=>coalitions?.BlocksLabor(worker,employer,site,null,wage,request.Tick,ActiveDepSeq)==true,
+            blockedPair:(a,b,site)=>coalitions?.BlocksUnrestricted(a,b,site,request.Tick,ActiveDepSeq)==true);
         if (applied && worker!=null)
         {
             behavior?.BookLabor(worker);
             if (request.Kind=="handover") behavior?.BookLabor(request.Other!);
         }
-        return applied;
+        return RecordApplied(applied, request.Tick, "commerce", request.Kind, eventId: request.EventId,
+            actorId: request.ActorId, otherActorId: request.Other, siteId: request.Site ?? request.Destination,
+            subjectId: request.Good, referenceId: request.Reference ?? request.FirmId,
+            amount: request.Units > 0 ? request.Units : (request.Price > 0 ? request.Price : null));
     }
     public TradeView ReadTrade() => Enabled(commerce,"commerce").View();
 
     public bool RecordSocial(SocialEvent e)
     {
         ArgumentNullException.ThrowIfNull(e);
+        CheckForkMutation(e.Tick);
         var network=Enabled(social,"social");
         if (e.Kind=="assemble" || (e.Kind is "join" or "leave" or "support" && e.Subject != null && network.Managed(e.Subject)))
             throw new ArgumentException("Managed membership comes from cooperation policies.");
@@ -483,18 +830,55 @@ public sealed partial class EngineSession : IDisposable
         if (e.Kind == "leave" && e.Subject != null && institution?.HasFacilityRoleInGroup(e.Subject, e.ActorId) == true)
             throw new ArgumentException("Release facility staff and enrollment roles before leaving group.");
         if (e.Kind=="exit" && network.Outstanding(e.ActorId)) throw new ArgumentException("Resolve outstanding promises first.");
+        if (e.Kind is "instruct" or "tell" or "lie" or "help" or "deception" or "promise" or "kept" or "broken" or "contest" or "rival" ||
+            (e.Other != null && e.Kind is not ("expose" or "courier")))
+        {
+            if (NetworkInTransit(e.ActorId) || (e.Other != null && NetworkInTransit(e.Other)))
+                throw new ArgumentException("In-transit participant cannot hold local social contact.");
+        }
         if (e.Other != null && e.Kind != "expose") CheckPositionProvider(e.ActorId,e.Other);
-        if (e.Tick < (institution?.Tick??0) || e.Tick < (commerce?.Tick??0))
+        if (e.Tick < (institution?.Tick??0) || e.Tick < (commerce?.Tick??0) ||
+            e.Tick < (markets?.Tick ?? MarketImageTick(image.Markets)) ||
+            e.Tick < (coalitions?.Tick ?? CoalitionImageTick(image.Coalitions)) ||
+            e.Tick < AffectTick ||
+            e.Tick < SkillsTick ||
+            e.Tick < NetworkTick)
             throw new ArgumentException("Social input predates an existing commitment.");
+        if (e.Kind == "expose" && affect != null &&
+            (e.Tick < SocialTick || e.Tick < LifecycleTick || (behavior != null && e.Tick > behavior.Now)))
+            throw new ArgumentException("Expose clock conflicts with active affect, social, lifecycle, or behavior clock.");
         if (e.Kind=="exit" && (commerce?.Committed(e.ActorId)==true || parkedOwners?.Contains(e.ActorId)==true ||
             image.Behavior?.Autonomy?.Minds.Any(m=>m.Profile.ActorId==e.ActorId)==true ||
             image.Behavior?.Actors.Any(a=>a.ActorId==e.ActorId && a.Last?.State=="pending")==true ||
             ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(e.ActorId) ||
             households?.HasActiveMembershipOrShift(e.ActorId, e.Tick)==true ||
             parkedHouseholdActors?.Contains(e.ActorId)==true ||
+            ActiveCrewCoordinator(e.ActorId) ||
+            NetworkInTransit(e.ActorId) ||
             institution?.HasFacilityRole(e.ActorId)==true))
             throw new ArgumentException("Settle existing commitments before exit. Enable dormant commerce for this check.");
-        return network.Apply(e,identities!,behavior);
+        bool applied = network.Apply(e,identities!,behavior);
+        if (applied && e.Kind == "expose" && affect != null && !Departed(e.ActorId))
+        {
+            bool autoApplied = affect.Record(
+                new(AffectHookId("auto/expose/" + e.EventId), e.Tick, e.ActorId, "betrayal", e.EventId,
+                    OtherActorId: e.Other, Intensity: 2, Private: true),
+                identities!.Known,
+                ActiveDepSeq,
+                (obs, kind, ev, other, site, at) => AffectEvidenceBasis(obs, kind, ev, other, site, at, memory, social, lifecycle),
+                SocialTick,
+                LifecycleTick,
+                SocialEventCount,
+                LifecycleEventCount,
+                autoHook: true);
+            if (autoApplied)
+                EmitDelta(e.Tick, "affect", "betrayal", eventId: AffectHookId("auto/expose/" + e.EventId),
+                    actorId: e.ActorId, otherActorId: e.Other, referenceId: e.EventId, isPrivate: true);
+        }
+        bool isPrivate = e.Private || e.FalseClaim == true || e.Kind is "lie" or "deception" or "personality" ||
+            (e.Kind == "withdraw" && e.Reference != null && network.IsEventPrivate(e.Reference));
+        return RecordApplied(applied, e.Tick, "social", e.Kind, eventId: e.EventId, actorId: e.ActorId,
+            otherActorId: e.Other, subjectId: e.Subject, referenceId: e.Reference, isPrivate: isPrivate);
     }
     public SocialView ReadSocial(SocialQuery q)
     {
@@ -511,10 +895,16 @@ public sealed partial class EngineSession : IDisposable
         EpochSummary? epoch = null;
         if (checkpointEncoding == "br2")
         {
+            int foldedHab = behavior?.FoldedHabitatChanges ?? image.Behavior?.Autonomy?.FoldedMap?.FoldedThroughRevision ?? 0;
+            int foldedNeed = behavior?.FoldedNeedDeltaCount ?? image.Behavior?.CompactedNeedDeltas?.FoldedCount ?? 0;
             epoch = Volatile.Read(ref publishedEpoch) ?? new("br2", 0,
                 memory?.FoldedCount ?? image.Memory?.Compacted?.FoldedCount ?? 0,
                 economy?.FoldedTransferCount ?? image.Economy?.Compacted?.FoldedTransfers ?? 0,
-                workday?.FoldedUseCount ?? image.Workday?.Compacted?.FoldedUses ?? 0);
+                workday?.FoldedUseCount ?? image.Workday?.Compacted?.FoldedUses ?? 0)
+            {
+                FoldedHabitatChanges = foldedHab > 0 ? foldedHab : null,
+                FoldedNeedDeltas = foldedNeed > 0 ? foldedNeed : null
+            };
         }
         return new(world, active.Order(StringComparer.Ordinal).ToArray(), identities?.Count, memory?.ActorCount,
             memory?.ObservationCount, economy?.Count, workday?.WorkerCount, workday?.MealCount, workday?.Tick, civic?.UnitCount)
@@ -539,19 +929,32 @@ public sealed partial class EngineSession : IDisposable
     public bool Learn(KnowledgeCard card)
     {
         ArgumentNullException.ThrowIfNull(card);
+        if (card.LessonDepth != null) throw new ArgumentException("Only teach can issue a lesson.");
+        CheckForkMutation(card.Tick);
         if (card.Domain=="turn" && snapshots.Values.Any(s=>s.Facts.Any(f=>f.Id==card.RecordId)))
             throw new ArgumentException("Choose a distinct permanent record ID.");
         if (!Accepts(card.Domain)) throw new InvalidOperationException("Knowledge domain disabled.");
-        return Retrieval.Learn(card);
+        return RecordApplied(Retrieval.Learn(card), card.Tick, "memory", "learn", eventId: card.RecordId,
+            subjectId: card.Domain, referenceId: card.OriginId, isPrivate: true);
     }
     public bool Teach(Teaching lesson)
     {
         ArgumentNullException.ThrowIfNull(lesson);
+        CheckForkMutation(lesson.Tick);
         ArgumentNullException.ThrowIfNull(lesson.From);
-        if (!Accepts("skill") || !Accepts(lesson.From.Domain)) throw new InvalidOperationException("Knowledge domain disabled.");
-        if ((Departed(lesson.TeacherId) || Departed(lesson.LearnerId)) && !Retrieval.HasLesson(lesson.LessonId))
-            throw new ArgumentException("Teaching participant has departed.");
-        return Retrieval.Teach(lesson);
+        if (!Accepts(ContextKnowledge.LessonDomain(lesson.From.Domain)) || !Accepts(lesson.From.Domain)) throw new InvalidOperationException("Knowledge domain disabled.");
+        if (!Retrieval.HasLesson(lesson.LessonId))
+        {
+            if (Departed(lesson.TeacherId) || Departed(lesson.LearnerId))
+                throw new ArgumentException("Teaching participant has departed.");
+            if (NetworkInTransit(lesson.TeacherId) || NetworkInTransit(lesson.LearnerId))
+                throw new ArgumentException("In-transit participant cannot participate in local teaching.");
+            if (lesson.Tick < NetworkTick)
+                throw new ArgumentException("Teaching lesson predates an existing settlement network action.");
+        }
+        return RecordApplied(Retrieval.Teach(lesson), lesson.Tick, "memory", "teach", eventId: lesson.LessonId,
+            actorId: lesson.TeacherId, otherActorId: lesson.LearnerId, subjectId: lesson.From.Domain,
+            referenceId: lesson.From.Id, isPrivate: true);
     }
     public AccountReading ReadAccount(ReadAccountRequest request)
     {
@@ -623,78 +1026,1200 @@ public sealed partial class EngineSession : IDisposable
     public bool BindActor(ActorBinding request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation();
         if (economy?.Protected(request.ActorId)==true) throw new ArgumentException("Reserved treasury identity.");
         if (terminalActors.Contains(request.ActorId)) throw new ArgumentException("Retired identity.");
         var directory = Enabled(identities, "identity");
         bool changed = directory.Bind(request, workday == null ? null : workday.CheckBinding);
         memory?.Register(request.ActorId);
-        return changed;
+        return RecordApplied(changed, CurrentMaxTick(), "identity", "bindActor", actorId: request.ActorId, subjectId: request.Kind);
     }
 
     public ActorIdentity? ResolveActor(ActorLookup lookup) => Enabled(identities, "identity").Resolve(lookup);
-    public bool RegisterActor(string actor) => Enabled(memory, "memory").Register(actor);
+    public bool RegisterActor(string actor)
+    {
+        CheckForkMutation();
+        return RecordApplied(Enabled(memory, "memory").Register(actor), CurrentMaxTick(),
+            "memory", "registerActor", actorId: actor);
+    }
+
+    private string? ChronicleEvidenceBasis(string actorId, string evidenceId, long asOfTick)
+    {
+        if (memory?.WitnessedAtOrBefore(actorId, evidenceId, asOfTick) == true)
+            return "witnessed";
+        return social?.EvidenceBasis(actorId, evidenceId, asOfTick);
+    }
+
+    public bool RecordChronicle(ChronicleEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        CheckForkMutation(entry.Tick);
+        bool applied = Enabled(chronicle, "chronicle").Record(
+            entry,
+            identities != null ? identities.Known : null,
+            identities == null && memory != null ? memory.Registered : null);
+        return RecordApplied(applied, entry.Tick, "chronicle", entry.Kind, eventId: entry.EntryId,
+            actorId: entry.Actors?.FirstOrDefault(), siteId: entry.Site, isPrivate: entry.Visibility != "public");
+    }
+
+    public ChronicleExplanation ExplainChronicle(ChronicleExplainQuery query) =>
+        Enabled(chronicle, "chronicle").Explain(query, ChronicleEvidenceBasis);
+
+    public ChronicleStatusView ChronicleStatus(ChronicleQuery? query = null) =>
+        Enabled(chronicle, "chronicle").Query(query ?? new(), ChronicleEvidenceBasis);
+
+    private static void ValidateMarkets(Image snapshot, string worldName)
+    {
+        if (snapshot.Markets == null)
+        {
+            if (snapshot.Commerce?.Events.Any(e => e.Input.Kind == "marketLot") == true)
+                throw new InvalidDataException("Orphaned marketLot transfer in commerce journal.");
+            if (snapshot.Economy?.Transfers.Any(p => p.Port is "market" or "marketTax") == true)
+                throw new InvalidDataException("Orphaned market ledger payment.");
+            return;
+        }
+        if (snapshot.Economy == null || snapshot.Commerce == null || snapshot.Institution == null ||
+            snapshot.Social == null || snapshot.Identities == null)
+            throw new InvalidDataException("Missing module state for stored markets history.");
+        var ids = ActorIdentities.Restore(snapshot.Identities);
+        var bank = AccountLedger.Restore(snapshot.Economy);
+        var market = Commerce.Restore(snapshot.Commerce, bank, worldName);
+        var soc = Social.Restore(snapshot.Social, ids);
+        var inst = Institution.Restore(snapshot.Institution, soc, bank, ids);
+        var civ = snapshot.Civic == null ? null : CivicServices.Restore(snapshot.Civic);
+        MarketsBook.Restore(snapshot.Markets, bank, market, inst, soc, civ, ids);
+    }
+
+    private void CheckSharedClock(long tick)
+    {
+        if (behavior != null && tick != behavior.Now)
+            throw new ArgumentException("Use the shared behavior tick.");
+        CheckParkedClock(tick);
+    }
+
+    public bool ConfigureMarket(MarketConfigRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(markets, "markets");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+        }
+        return RecordApplied(book.ConfigureMarket(request), request.Tick, "markets", "configureMarket",
+            eventId: request.EventId, siteId: request.Site, subjectId: request.Good, amount: request.BasePrice);
+    }
+
+    public bool RecordMarketSignal(MarketSignalRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(markets, "markets");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+        }
+        return RecordApplied(book.RecordSignal(request), request.Tick, "markets", request.Kind,
+            eventId: request.EventId, siteId: request.Site, subjectId: request.Good, amount: request.Units);
+    }
+
+    public bool SetTaxPolicy(TaxPolicyRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(markets, "markets");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+            if (NetworkInTransit(request.ActorId))
+                throw new ArgumentException("In-transit participant cannot enact local tax policies.");
+        }
+        return RecordApplied(book.SetTaxPolicy(request, institution!, social!, a => Departed(a)), request.Tick,
+            "markets", "setTaxPolicy", eventId: request.EventId, actorId: request.ActorId,
+            siteId: request.Site, subjectId: request.Good ?? request.Group, amount: request.RateBps);
+    }
+
+    public bool MarketTrade(MarketTradeRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(markets, "markets");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < CoalitionsTick)
+                throw new ArgumentException("Market trade predates an existing coalition action.");
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Market trade predates an existing settlement network action.");
+            if (NetworkInTransit(request.Buyer) || NetworkInTransit(request.Seller) ||
+                request.Witnesses?.Any(NetworkInTransit) == true)
+                throw new ArgumentException("In-transit participant cannot execute or witness local market trades.");
+        }
+        bool applied = book.ExecuteTrade(
+            request,
+            economy!,
+            commerce!,
+            institution!,
+            social!,
+            identities != null ? identities.Known : null,
+            identities != null ? (w => identities.Allows(w, "witness")) : (memory != null ? memory.Registered : null),
+            a => Departed(a),
+            blockedTrade: (a, b, site, good) => coalitions?.BlocksTrade(a, b, site, good, request.Tick, ActiveDepSeq) == true);
+        return RecordApplied(applied, request.Tick, "markets", request.Covert ? "covertTrade" : "marketTrade",
+            eventId: request.EventId, actorId: request.Buyer, otherActorId: request.Seller,
+            siteId: request.Site, subjectId: request.Good, referenceId: request.LotId,
+            amount: request.Units, isPrivate: request.Covert);
+    }
+
+    public bool SeizeCovert(CovertSeizureRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(markets, "markets");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+            if (NetworkInTransit(request.ActorId) || NetworkInTransit(request.TargetActor))
+                throw new ArgumentException("In-transit participant cannot execute or undergo local covert seizure.");
+        }
+        bool applied = book.SeizeCovert(
+            request,
+            economy!,
+            institution!,
+            social!,
+            active.Contains("law") ? civic : null,
+            a => Departed(a));
+        return RecordApplied(applied, request.Tick, "markets", "seizeCovert", eventId: request.EventId,
+            actorId: request.ActorId, otherActorId: request.TargetActor, subjectId: request.Group,
+            referenceId: request.CovertTradeId, amount: request.FineAmount == 0 ? null : request.FineAmount);
+    }
+
+    public MarketStatusView MarketStatus(MarketQuery? query = null) =>
+        Enabled(markets, "markets").View(query, institution!);
+
+    private long CoalitionsTick => coalitions?.Tick ?? CoalitionImageTick(image.Coalitions);
+    private long AffectTick => affect?.Tick ?? AffectImageTick(image.Affect);
+    private long SkillsTick => skills?.Tick ?? SkillsImageTick(image.Skills);
+    private static long NetworkImageTick(NetworkImage? img) =>
+        img?.Summary.Tick ?? 0;
+    private long NetworkTick => settlementNetwork?.Tick ?? NetworkImageTick(image.Network);
+    private long CommerceTick =>
+        commerce?.Tick ?? (image.Commerce?.Events.Length > 0 ? image.Commerce.Events.Max(e => e.Input.Tick) : 0);
+    private bool NetworkInTransit(string actor) =>
+        settlementNetwork?.IsInTransit(actor) == true || parkedNetworkTransit?.Contains(actor) == true;
+    private bool NetworkHasActorHistory(string actor) =>
+        settlementNetwork?.HasActorHistory(actor) == true || parkedNetworkActors?.Contains(actor) == true;
+    private bool SkillsBusyAt(string actor, long atTick) =>
+        skills?.BusyAt(actor, atTick) == true || parkedSkillsBusy?.Contains((actor, atTick)) == true;
+    private bool ActiveCrewCoordinator(string actor) =>
+        skills?.IsActiveCrewCoordinator(actor) == true || parkedSkillsCoordinators?.Contains(actor) == true;
+    private long SocialTick => social?.Tick ?? image.Social?.Events.LastOrDefault()?.Tick ?? 0;
+    private int SocialEventCount => social?.Count ?? image.Social?.Events.Length ?? 0;
+    private long LifecycleTick => lifecycle?.LastTick ?? image.Lifecycle?.Events.LastOrDefault()?.Tick ?? 0;
+    private int LifecycleEventCount => lifecycle?.EventCount ?? image.Lifecycle?.Events.Length ?? 0;
+
+    private int? ActiveDepSeq(string actorId)
+    {
+        if (Departed(actorId)) return null;
+        int count = 0;
+        foreach (var ev in lifecycle?.EventsSnapshot() ?? image.Lifecycle?.Events ?? [])
+            if (ev.ActorId == actorId && ev.Kind is "migrate" or "death") count++;
+        foreach (var ev in social?.EventsSnapshot() ?? image.Social?.Events ?? [])
+            if (ev.ActorId == actorId && ev.Kind == "exit") count++;
+        return count;
+    }
+
+    private static Dictionary<string, long> RetiredWithoutExit(Behavior? liveBehavior, Image snapshot, Social? soc, LifecycleBook? life)
+    {
+        var dict = new Dictionary<string, long>(StringComparer.Ordinal);
+        var minds = (liveBehavior?.Capture() ?? snapshot.Behavior)?.Autonomy?.Minds;
+        if (minds == null) return dict;
+        var exited = (soc?.EventsSnapshot() ?? snapshot.Social?.Events ?? [])
+            .Where(e => e.Kind == "exit").Select(e => e.ActorId).ToHashSet(StringComparer.Ordinal);
+        var dead = (life?.EventsSnapshot() ?? snapshot.Lifecycle?.Events ?? [])
+            .Where(e => e.Kind == "death").Select(e => e.ActorId).ToHashSet(StringComparer.Ordinal);
+        foreach (var m in minds)
+            if (m.Terminal != null && m.RetiredAt is long rt && !exited.Contains(m.Profile.ActorId) && !dead.Contains(m.Profile.ActorId))
+                dict[m.Profile.ActorId] = rt;
+        return dict;
+    }
+
+    private static string AffectHookId(string raw) => raw.Length <= 256 ? raw :
+        "auto/" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(raw)));
+
+    private bool CanListenerSeeAffectEvidence(string listenerId, string evidenceId, long asOfTick) =>
+        memory?.WitnessedAtOrBefore(listenerId, evidenceId, asOfTick) == true ||
+        social?.HasVisibleReport(listenerId, evidenceId, asOfTick) == true ||
+        lifecycle?.TryGetDeathBereavement(evidenceId, listenerId, asOfTick, null, out _) == true;
+
+    private static (string? Basis, string? CanonicalId) AffectEvidenceBasis(
+        string actorId,
+        string kind,
+        string evidenceId,
+        string? otherActorId,
+        string? site,
+        long asOfTick,
+        PersonalMemory? mem,
+        Social? soc,
+        LifecycleBook? life)
+    {
+        if (kind == "bereavement" && life?.TryGetDeathBereavement(evidenceId, actorId, asOfTick, site, out string deceased) == true &&
+            (otherActorId == null || deceased == otherActorId))
+            return ("witnessed", "lc:" + evidenceId);
+        if (mem?.TryGetWitnessedAtOrBefore(actorId, evidenceId, asOfTick, out var obs) == true &&
+            (site == null || obs!.Site == site) &&
+            (otherActorId == null || obs!.Subject == otherActorId))
+            return ("witnessed", "mem:" + obs!.EventId);
+        if (site != null || soc == null) return (null, null);
+        var (sBasis, sCanonical) = soc.AffectEvidenceBasis(actorId, kind, evidenceId, otherActorId, asOfTick);
+        return sBasis != null && sCanonical != null ? (sBasis, "soc:" + sCanonical) : (null, null);
+    }
+
+    private static void ValidateAffect(Image snapshot)
+    {
+        if (snapshot.Affect == null) return;
+        if (snapshot.Identities == null)
+            throw new InvalidDataException("Missing identity state for stored affect history.");
+        var ids = ActorIdentities.Restore(snapshot.Identities);
+        var soc = snapshot.Social == null ? null : Social.Restore(snapshot.Social, ids);
+        var mem = snapshot.Memory == null ? null : PersonalMemory.Restore(snapshot.Memory);
+        var life = snapshot.Lifecycle == null ? null : LifecycleBook.Restore(snapshot.Lifecycle, ids);
+        AffectBook.Restore(snapshot.Affect, ids, soc, life, mem, RetiredWithoutExit(null, snapshot, soc, life));
+    }
+
+    private static (string? Basis, string? CanonicalId) CoalitionEvidenceBasis(
+        string observer,
+        string offender,
+        string evidenceId,
+        long asOfTick,
+        string? requiredSite,
+        string? breachSite,
+        PersonalMemory? mem,
+        Social soc,
+        int? socialEventCount = null)
+    {
+        string? expectedSite = requiredSite ?? breachSite;
+        if (mem?.TryGetWitnessedAtOrBefore(observer, evidenceId, asOfTick, out var obs) == true &&
+            obs!.Subject == offender &&
+            (expectedSite == null || obs.Site == expectedSite))
+            return ("witnessed", "mem:" + obs.EventId);
+        if (expectedSite != null) return (null, null);
+        var (basis, canonical) = soc.NormEvidenceBasis(observer, offender, evidenceId, asOfTick, socialEventCount);
+        return basis != null && canonical != null ? (basis, "soc:" + canonical) : (null, null);
+    }
+
+    private static void ValidateCoalitions(Image snapshot)
+    {
+        if (snapshot.Coalitions == null) return;
+        if (snapshot.Identities == null || snapshot.Social == null)
+            throw new InvalidDataException("Missing module state for stored coalitions history.");
+        var ids = ActorIdentities.Restore(snapshot.Identities);
+        var soc = Social.Restore(snapshot.Social, ids);
+        var mem = snapshot.Memory == null ? null : PersonalMemory.Restore(snapshot.Memory);
+        var life = snapshot.Lifecycle == null ? null : LifecycleBook.Restore(snapshot.Lifecycle, ids);
+        CoalitionsBook.Restore(
+            snapshot.Coalitions,
+            ids,
+            soc,
+            life,
+            RetiredWithoutExit(null, snapshot, soc, life),
+            (obs, off, ev, at, reqSite, bSite, sc) => CoalitionEvidenceBasis(obs, off, ev, at, reqSite, bSite, mem, soc, sc));
+    }
+
+    public bool FormCoalition(CoalitionFormRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(coalitions, "coalitions");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+        }
+        return RecordApplied(
+            book.Form(request, social!, identities!.Known, ActiveDepSeq, LifecycleTick, social!.Count, LifecycleEventCount),
+            request.Tick, "coalitions", "formCoalition", eventId: request.EventId, actorId: request.FounderId,
+            siteId: request.Site, subjectId: request.CoalitionId);
+    }
+
+    public bool PledgeCoalition(CoalitionPledgeRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(coalitions, "coalitions");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+        }
+        return RecordApplied(
+            book.Pledge(request, social!, identities!.Known, ActiveDepSeq, LifecycleTick, social!.Count, LifecycleEventCount),
+            request.Tick, "coalitions", request.Kind, eventId: request.EventId, actorId: request.ActorId,
+            subjectId: request.CoalitionId);
+    }
+
+    public bool DeclareCoalitionAction(CoalitionActionRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(coalitions, "coalitions");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+        }
+        return RecordApplied(
+            book.DeclareAction(request, social!, identities!.Known, ActiveDepSeq, LifecycleTick, social!.Count, LifecycleEventCount),
+            request.Tick, "coalitions", request.Kind, eventId: request.EventId, actorId: request.ActorId,
+            otherActorId: request.TargetActor, siteId: request.Site, subjectId: request.CoalitionId,
+            referenceId: request.ActionId);
+    }
+
+    public bool DefineNorm(NormRuleRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(coalitions, "coalitions");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+        }
+        return RecordApplied(
+            book.DefineNorm(request, social!, identities!.Known, ActiveDepSeq, LifecycleTick, social!.Count, LifecycleEventCount),
+            request.Tick, "coalitions", "defineNorm", eventId: request.EventId, actorId: request.ActorId,
+            siteId: request.Site, subjectId: request.CoalitionId ?? request.NormId, referenceId: request.NormId);
+    }
+
+    public bool ReportNormBreach(NormBreachRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(coalitions, "coalitions");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+        }
+        bool applied = book.ReportBreach(
+            request,
+            social!,
+            identities!.Known,
+            ActiveDepSeq,
+            (obs, off, ev, at, reqSite, bSite) => CoalitionEvidenceBasis(obs, off, ev, at, reqSite, bSite, memory, social!),
+            LifecycleTick,
+            social!.Count,
+            LifecycleEventCount);
+        return RecordApplied(applied, request.Tick, "coalitions", "reportNormBreach", eventId: request.EventId,
+            actorId: request.ObserverId, otherActorId: request.OffenderId, siteId: request.Site,
+            subjectId: request.NormId, referenceId: request.EvidenceId);
+    }
+
+    public CoalitionStatusView CoalitionStatus(CoalitionQuery? query = null) =>
+        Enabled(coalitions, "coalitions").View(query, ActiveDepSeq);
+
+    public bool RecordAffect(AffectEventRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(affect, "affect");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+        }
+        bool applied = book.Record(
+            request,
+            identities!.Known,
+            ActiveDepSeq,
+            (obs, kind, ev, other, site, at) => AffectEvidenceBasis(obs, kind, ev, other, site, at, memory, social, lifecycle),
+            SocialTick,
+            LifecycleTick,
+            SocialEventCount,
+            LifecycleEventCount);
+        return RecordApplied(applied, request.Tick, "affect", request.Kind, eventId: request.EventId,
+            actorId: request.ActorId, otherActorId: request.OtherActorId, siteId: request.Site,
+            referenceId: request.EvidenceId, amount: request.Intensity, isPrivate: request.Private);
+    }
+
+    public bool SupportAffect(AffectSupportRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(affect, "affect");
+        if (!book.HasEvent(request.EventId))
+        {
+            if (social == null && image.Social?.Events.Length > 0)
+                throw new InvalidOperationException("Enable parked social module before recording affect support.");
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+            if (NetworkInTransit(request.SupporterId) || NetworkInTransit(request.RecipientId))
+                throw new ArgumentException("In-transit participant cannot exchange local affect support.");
+        }
+        bool applied = book.Support(
+            request,
+            social,
+            identities!.Known,
+            ActiveDepSeq,
+            (obs, kind, ev, other, site, at) => AffectEvidenceBasis(obs, kind, ev, other, site, at, memory, social, lifecycle),
+            SocialTick,
+            LifecycleTick,
+            SocialEventCount,
+            LifecycleEventCount);
+        return RecordApplied(applied, request.Tick, "affect", "support", eventId: request.EventId,
+            actorId: request.SupporterId, otherActorId: request.RecipientId, siteId: request.Site,
+            referenceId: request.EvidenceId, amount: request.Strength);
+    }
+
+    public AffectStatusView AffectStatus(AffectQuery? query = null) =>
+        Enabled(affect, "affect").View(query, CanListenerSeeAffectEvidence);
+
+    private static SkillsBook RestoreSkillsFromImage(
+        Image snapshot,
+        ActorIdentities ids,
+        Social? soc,
+        LifecycleBook? life,
+        AccountLedger? econ,
+        Commerce? comm,
+        Workday? work,
+        Behavior? beh,
+        Institution? inst)
+    {
+        var effSoc = soc ?? (snapshot.Social == null ? null : Social.Restore(snapshot.Social, ids));
+        var effLife = life ?? (snapshot.Lifecycle == null ? null : LifecycleBook.Restore(snapshot.Lifecycle, ids));
+        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy));
+        var effComm = comm ?? (snapshot.Commerce == null ? null : Commerce.Restore(snapshot.Commerce, effEcon, snapshot.World));
+        if (snapshot.Workday != null && effEcon == null)
+            throw new InvalidDataException("Missing economy state for stored workday history.");
+        var effWork = work ?? (snapshot.Workday == null ? null : Workday.Restore(snapshot.Workday, effEcon!));
+        var effBeh = beh ?? (snapshot.Behavior == null ? null : Behavior.Restore(snapshot.World, snapshot.Behavior, ids));
+        if (snapshot.Institution != null && (effSoc == null || effEcon == null))
+            throw new InvalidDataException("Missing social or economy state for stored institution history.");
+        var effInst = inst ?? (snapshot.Institution == null ? null : Institution.Restore(snapshot.Institution, effSoc!, effEcon!, ids));
+        return SkillsBook.Restore(
+            snapshot.Skills!, ids, effSoc, effLife, effEcon, effComm, effWork, effBeh, effInst,
+            RetiredWithoutExit(effBeh, snapshot, effSoc, effLife));
+    }
+
+    private static void ValidateSkills(Image snapshot)
+    {
+        if (snapshot.Skills == null)
+        {
+            if (snapshot.Commerce?.Events.Any(e =>
+                    e.Input.Kind is "crewCommit" or "crewConsume" or "crewRefund" or "apprenticeLoan" or "apprenticeReturn") == true ||
+                snapshot.Economy?.Transfers.Any(p => p.Port == "apprenticeship") == true)
+                throw new InvalidDataException("Orphaned skills commerce or ledger entry without skills state.");
+            return;
+        }
+        if (snapshot.Identities == null)
+            throw new InvalidDataException("Missing identity state for stored skills history.");
+        var ids = ActorIdentities.Restore(snapshot.Identities);
+        RestoreSkillsFromImage(snapshot, ids, null, null, null, null, null, null, null);
+    }
+
+    private string? VerifyLiveSkillReceipt(string sourceKind, string receiptId, string actorId, long atTick)
+    {
+        int slash = receiptId.LastIndexOf('/');
+        if (slash <= 0 || slash >= receiptId.Length - 1) return null;
+        string prefix = receiptId[..slash];
+        string suffix = receiptId[(slash + 1)..];
+        if (sourceKind == "workday")
+        {
+            var work = Enabled(workday, "workday");
+            var econ = Enabled(economy, "economy");
+            if (prefix != actorId || !work.IsScheduledWorker(actorId) ||
+                !long.TryParse(suffix, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long trip) ||
+                !econ.HasCompletedWorkdayTrip(actorId, trip))
+                return null;
+            return actorId + "/" + trip.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        var beh = Enabled(behavior, "behavior");
+        if (!beh.HasVerifiedCompletion(prefix, suffix, actorId, atTick))
+            return null;
+        return prefix + "/" + suffix;
+    }
+
+    private void CheckSkillsParticipantFree(string actor, long atTick)
+    {
+        if (ScheduledActors(workday?.Capture().Setup ?? image.Workday?.Setup).Contains(actor))
+            throw new ArgumentException("Workday owns this actor's schedule.");
+        if (ProductionShift(actor, atTick) ||
+            commerce?.HasSkillsOrShiftWorkAt(actor, atTick) == true ||
+            (commerce == null && image.Commerce?.Events.Any(e => e.Input.Tick == atTick &&
+                (Commerce.Worker(e.Input) == actor || (e.Input.Kind == "handover" && e.Input.Other == actor))) == true))
+            throw new ArgumentException("Commerce work already occupies this tick.");
+        if (social?.Attending(actor, atTick) == true ||
+            (social == null && image.Social?.Events.Any(e => e.Kind == "instruction" && e.Tick == atTick &&
+                (e.ActorId == actor || e.Other == actor)) == true))
+            throw new ArgumentException("Social instruction already occupies this tick.");
+        if (institution?.Worked(actor, atTick) == true ||
+            (institution == null && image.Institution?.Entries.Any(r => r.Act.Tick == atTick &&
+                ((r.Act.Kind is "serve" or "instruct" or "maintainUtility" or "serveFacility" && r.Act.Other == actor) ||
+                 (r.Act.Kind == "instruct" && r.Act.Reference == actor))) == true))
+            throw new ArgumentException("Civic service or instruction already occupies this tick.");
+        if (behavior?.HasSkillsConflict(actor, atTick) == true ||
+            (behavior == null && image.Behavior is { } parkedBeh &&
+             (parkedBeh.Actors.Any(a => a.ActorId == actor && a.Last?.State == "pending") ||
+              parkedBeh.Autonomy?.Minds.Any(m => m.Profile.ActorId == actor &&
+                  (m.BusyAt == atTick || m.Step != null || m.RetiredAt != null ||
+                   parkedBeh.Tick == atTick)) == true)))
+            throw new ArgumentException("Behavior or autonomy already occupies this tick.");
+        if (behavior?.HasOpenWorkOrder(actor) == true ||
+            (behavior == null && image.Behavior?.Autonomy?.Work?.Batches.Any(b =>
+                b.Holder == actor && b.Returned == null && b.Last?.Kind != "delivered") == true))
+            throw new ArgumentException("Actor holds an open local work order.");
+        behavior?.CheckAttendance(actor);
+        behavior?.CheckLabor(actor);
+        if (NetworkInTransit(actor))
+            throw new ArgumentException("In-transit caravan participant cannot take local work.");
+    }
+
+    private void CheckCaravanParticipantFree(string actor, long atTick)
+    {
+        CheckSkillsParticipantFree(actor, atTick);
+        if (households?.HasActiveCaregiverDuty(actor, atTick) == true ||
+            households?.HasActiveMembershipOrShift(actor, atTick) == true ||
+            parkedHouseholdActors?.Contains(actor) == true)
+            throw new ArgumentException("Actor has an active local household membership or caregiver duty.");
+    }
+
+    private static NetworkBook RestoreNetworkFromImage(
+        Image snapshot,
+        ActorIdentities ids,
+        Social? soc,
+        LifecycleBook? life,
+        AccountLedger? econ,
+        Commerce? comm,
+        ChronicleBook? chron,
+        Behavior? beh,
+        Institution? inst)
+    {
+        var effSoc = soc ?? (snapshot.Social == null ? null : Social.Restore(snapshot.Social, ids));
+        var effLife = life ?? (snapshot.Lifecycle == null ? null : LifecycleBook.Restore(snapshot.Lifecycle, ids));
+        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy));
+        var effComm = comm ?? (snapshot.Commerce == null ? null : Commerce.Restore(snapshot.Commerce, effEcon, snapshot.World));
+        var effChron = chron ?? (snapshot.Chronicle == null ? null : ChronicleBook.Restore(snapshot.Chronicle));
+        var effBeh = beh ?? (snapshot.Behavior == null ? null : Behavior.Restore(snapshot.World, snapshot.Behavior, ids));
+        if (snapshot.Institution != null && (effSoc == null || effEcon == null))
+            throw new InvalidDataException("Missing social or economy state for stored institution history.");
+        _ = inst ?? (snapshot.Institution == null ? null : Institution.Restore(snapshot.Institution, effSoc!, effEcon!, ids));
+        return NetworkBook.Restore(
+            snapshot.Network!,
+            ids,
+            effSoc,
+            effLife,
+            effEcon,
+            effComm,
+            effChron,
+            RetiredWithoutExit(effBeh, snapshot, effSoc, effLife));
+    }
+
+    private static void ValidateNetwork(Image snapshot)
+    {
+        if (snapshot.Network == null)
+        {
+            if (snapshot.Economy?.Transfers.Any(p => p.Port == "caravan") == true ||
+                snapshot.Commerce?.Events.Any(e => e.Input.Kind is "caravanLoad" or "caravanLoss" or "caravanDeliver" or "caravanReturn") == true ||
+                snapshot.Social?.Events.Any(e => e.Kind == "courier") == true ||
+                snapshot.Lifecycle?.Events.Any(e => e.Reason != null &&
+                    (e.Reason.StartsWith("caravan:", StringComparison.Ordinal) ||
+                     e.Reason.StartsWith("caravanAbort:", StringComparison.Ordinal))) == true)
+                throw new InvalidDataException("Orphaned caravan or courier entry without settlement network state.");
+            return;
+        }
+        if (snapshot.Identities == null)
+            throw new InvalidDataException("Missing identity state for stored settlement network history.");
+        var ids = ActorIdentities.Restore(snapshot.Identities);
+        RestoreNetworkFromImage(snapshot, ids, null, null, null, null, null, null, null);
+    }
+
+    private void CheckMigrantEligible(string actorId, long tick)
+    {
+        if (HasBlockingCommitments(actorId, tick))
+            throw new InvalidOperationException($"Resolve existing commitments before migrating '{actorId}'.");
+        CheckPositionProvider(actorId, null);
+        behavior?.CheckLifecycleBlock(actorId, allowEnrolled: false, tick);
+    }
+
+    public bool DefineSettlement(SettlementDefRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(settlementNetwork, "network");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.TariffAccount != null && households?.HasActiveAccount(request.TariffAccount) == true)
+                throw new ArgumentException("Cannot bind an active household account as a settlement tariff account.");
+        }
+        return RecordApplied(
+            book.DefineSettlement(request, social, economy, SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount),
+            request.Tick, "network", "defineSettlement", eventId: request.EventId, siteId: request.SiteId,
+            subjectId: request.Kind, referenceId: request.AuthorityGroup);
+    }
+
+    public bool DefineRoute(NetworkRouteRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(settlementNetwork, "network");
+        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        return RecordApplied(
+            book.DefineRoute(request, SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount),
+            request.Tick, "network", "defineRoute", eventId: request.EventId, siteId: request.FromSiteId,
+            subjectId: request.ToSiteId, referenceId: request.RouteId);
+    }
+
+    public bool SetSettlementRelation(SettlementRelationRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(settlementNetwork, "network");
+        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        return RecordApplied(
+            book.SetRelation(request, identities!.Known, ActiveDepSeq, social, chronicle,
+                SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount),
+            request.Tick, "network", request.Kind, eventId: request.EventId, actorId: request.ActorId,
+            siteId: request.FromSiteId, subjectId: request.ToSiteId, referenceId: request.ChronicleEntryId);
+    }
+
+    public bool DispatchCaravan(CaravanDispatchRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(settlementNetwork, "network");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.CoinAccount != null && households?.HasActiveAccount(request.CoinAccount) == true)
+                throw new ArgumentException("Cannot bind an active household account as a caravan coin account.");
+        }
+        return RecordApplied(
+            book.DispatchCaravan(request, identities!, ActiveDepSeq, CheckCaravanParticipantFree, CheckMigrantEligible,
+                economy, commerce, lifecycle, chronicle, SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount),
+            request.Tick, "network", "dispatchCaravan", eventId: request.EventId, actorId: request.LeaderId,
+            siteId: request.FromSiteId, subjectId: request.ToSiteId, referenceId: request.CaravanId,
+            amount: request.CoinEscrow == 0 ? null : request.CoinEscrow);
+    }
+
+    public bool ReportCaravanEvent(CaravanEventRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(settlementNetwork, "network");
+        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        return RecordApplied(
+            book.ReportCaravanEvent(request, identities!, economy, commerce, lifecycle, chronicle,
+                SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount),
+            request.Tick, "network", "caravan_" + request.Kind, eventId: request.EventId,
+            referenceId: request.CaravanId, amount: request.CoinLost == 0 ? null : request.CoinLost);
+    }
+
+    public bool ArriveCaravan(CaravanArriveRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(settlementNetwork, "network");
+        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        return RecordApplied(
+            book.ArriveCaravan(request, identities!, economy, commerce, lifecycle, chronicle,
+                SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount),
+            request.Tick, "network", "arriveCaravan", eventId: request.EventId,
+            referenceId: request.CaravanId);
+    }
+
+    public bool SendDelayedMessage(DelayedMessageRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(settlementNetwork, "network");
+        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        bool applied = book.SendDelayedMessage(request, identities!.Known, ActiveDepSeq, social, chronicle,
+            SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
+        return RecordApplied(applied, request.Tick, "network", "sendDelayedMessage", eventId: request.EventId,
+            actorId: request.SenderId, otherActorId: request.RecipientId, siteId: request.FromSiteId,
+            subjectId: request.Subject, referenceId: request.CaravanId ?? request.RouteId, isPrivate: request.IsFalseClaim);
+    }
+
+    public DeliverMessagesResult DeliverDelayedMessages(DeliverMessagesRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(settlementNetwork, "network");
+        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
+        var res = book.DeliverDelayedMessages(request, identities!, ActiveDepSeq, social,
+            SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
+        if (!res.Applied) return res;
+        return RecordMutation(res, request.Tick, "network", "deliverDelayedMessages", eventId: request.EventId,
+            otherActorId: request.RecipientId, siteId: request.ToSiteId,
+            referenceId: request.CaravanId ?? request.MessageId, amount: res.DeliveredCount);
+    }
+
+    public NetworkStatusView NetworkStatus(NetworkQuery? query = null) =>
+        Enabled(settlementNetwork, "network").View(query);
+
+    public SettlementSignalsView SettlementSignals(SettlementSignalQuery? query = null) =>
+        Enabled(settlementNetwork, "network").Signals(query, lifecycle, markets);
+
+    public bool RecordSkillGain(SkillGainRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(skills, "skills");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+        }
+        bool applied = book.RecordSkillGain(
+            request,
+            identities!.Known,
+            ActiveDepSeq,
+            VerifyLiveSkillReceipt,
+            SocialTick,
+            LifecycleTick,
+            SocialEventCount,
+            LifecycleEventCount);
+        return RecordApplied(applied, request.Tick, "skills", "recordSkillGain", eventId: request.EventId,
+            actorId: request.ActorId, subjectId: request.SkillDomain, referenceId: request.ReceiptId, amount: request.BaseGain);
+    }
+
+    public SkillStatusView SkillStatus(SkillQuery? query = null) =>
+        Enabled(skills, "skills").SkillStatus(query);
+
+    public bool StartApprenticeship(ApprenticeshipStartRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(skills, "skills");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+            if (NetworkInTransit(request.MasterId) || NetworkInTransit(request.ApprenticeId))
+                throw new ArgumentException("In-transit participant cannot start a local apprenticeship.");
+        }
+        bool applied = book.StartApprenticeship(
+            request,
+            economy,
+            commerce,
+            identities!.Known,
+            ActiveDepSeq,
+            a => ScheduledActors(workday?.Capture().Setup ?? image.Workday?.Setup).Contains(a),
+            SocialTick,
+            LifecycleTick,
+            SocialEventCount,
+            LifecycleEventCount);
+        return RecordApplied(applied, request.Tick, "skills", "startApprenticeship", eventId: request.EventId,
+            actorId: request.MasterId, otherActorId: request.ApprenticeId, siteId: request.Site,
+            subjectId: request.SkillDomain, referenceId: request.ContractId);
+    }
+
+    public bool CompleteApprenticeshipShift(ApprenticeshipShiftRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(skills, "skills");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+        }
+        bool applied = book.CompleteShift(
+            request,
+            economy,
+            commerce,
+            identities!.Known,
+            ActiveDepSeq,
+            CheckSkillsParticipantFree,
+            a => behavior?.BookLabor(a),
+            SocialTick,
+            LifecycleTick,
+            SocialEventCount,
+            LifecycleEventCount);
+        return RecordApplied(applied, request.Tick, "skills", "completeApprenticeshipShift",
+            eventId: request.EventId, siteId: request.Site, referenceId: request.ContractId, amount: request.BaseGain);
+    }
+
+    public bool ManageApprenticeship(ApprenticeshipManageRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(skills, "skills");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+            if ((request.NewMasterId != null && NetworkInTransit(request.NewMasterId)) ||
+                (request.ToolRecipientId != null && NetworkInTransit(request.ToolRecipientId)) ||
+                (book.TryGetApprenticeshipParties(request.ContractId, out var mId, out var aId) &&
+                 (NetworkInTransit(mId) || NetworkInTransit(aId))))
+                throw new ArgumentException("In-transit participant cannot modify a local apprenticeship.");
+        }
+        bool applied = book.ManageApprenticeship(
+            request,
+            economy,
+            commerce,
+            identities!.Known,
+            ActiveDepSeq,
+            a => ScheduledActors(workday?.Capture().Setup ?? image.Workday?.Setup).Contains(a),
+            SocialTick,
+            LifecycleTick,
+            SocialEventCount,
+            LifecycleEventCount);
+        return RecordApplied(applied, request.Tick, "skills", "apprenticeship_" + request.Kind,
+            eventId: request.EventId, actorId: request.NewMasterId ?? request.ToolRecipientId,
+            referenceId: request.ContractId);
+    }
+
+    public ApprenticeshipStatusView ApprenticeshipStatus(ApprenticeshipQuery? query = null) =>
+        Enabled(skills, "skills").ApprenticeshipStatus(query);
+
+    public bool CreateCrewProject(CrewProjectRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(skills, "skills");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+            if (NetworkInTransit(request.CoordinatorId))
+                throw new ArgumentException("In-transit participant cannot create a local crew project.");
+        }
+        bool applied = book.CreateCrewProject(
+            request,
+            identities!.Known,
+            ActiveDepSeq,
+            SocialTick,
+            LifecycleTick,
+            SocialEventCount,
+            LifecycleEventCount);
+        return RecordApplied(applied, request.Tick, "skills", "createCrewProject", eventId: request.EventId,
+            actorId: request.CoordinatorId, referenceId: request.ProjectId);
+    }
+
+    public bool AssignCrewMember(CrewAssignRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(skills, "skills");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+            if (NetworkInTransit(request.ActorId) || NetworkInTransit(request.AssignedBy))
+                throw new ArgumentException("In-transit participant cannot assign or accept local crew project work.");
+        }
+        bool applied = book.AssignCrewMember(
+            request,
+            identities!.Known,
+            ActiveDepSeq,
+            a => ScheduledActors(workday?.Capture().Setup ?? image.Workday?.Setup).Contains(a),
+            SocialTick,
+            LifecycleTick,
+            SocialEventCount,
+            LifecycleEventCount);
+        return RecordApplied(applied, request.Tick, "skills", "assignCrewMember", eventId: request.EventId,
+            actorId: request.ActorId, otherActorId: request.AssignedBy, subjectId: request.StageId, referenceId: request.ProjectId);
+    }
+
+    public bool CommitCrewPool(CrewPoolCommitRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(skills, "skills");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+            if (NetworkInTransit(request.ContributorId))
+                throw new ArgumentException("In-transit participant cannot commit materials to a local crew project.");
+        }
+        bool applied = book.CommitCrewPool(
+            request,
+            commerce,
+            identities!.Known,
+            ActiveDepSeq,
+            SocialTick,
+            LifecycleTick,
+            SocialEventCount,
+            LifecycleEventCount);
+        return RecordApplied(applied, request.Tick, "skills", "commitCrewPool", eventId: request.EventId,
+            actorId: request.ContributorId, siteId: request.Site, subjectId: request.Good,
+            referenceId: request.ProjectId, amount: request.Units);
+    }
+
+    public bool CompleteCrewStage(CrewStageCompleteRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(skills, "skills");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+        }
+        bool applied = book.CompleteCrewStage(
+            request,
+            commerce,
+            identities!.Known,
+            ActiveDepSeq,
+            CheckSkillsParticipantFree,
+            a => behavior?.BookLabor(a),
+            SocialTick,
+            LifecycleTick,
+            SocialEventCount,
+            LifecycleEventCount);
+        return RecordApplied(applied, request.Tick, "skills", "completeCrewStage", eventId: request.EventId,
+            actorId: request.ActorId, subjectId: request.StageId, referenceId: request.ProjectId, amount: request.BaseGain);
+    }
+
+    public bool ManageCrewProject(CrewProjectManageRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(skills, "skills");
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Action predates an existing settlement network action.");
+            if ((request.ActorId != null && NetworkInTransit(request.ActorId)) ||
+                (request.RecipientId != null && NetworkInTransit(request.RecipientId)) ||
+                (book.TryGetCrewProjectCoordinator(request.ProjectId, out var coordId) && NetworkInTransit(coordId)) ||
+                (request.Kind is "refund" or "cancel" &&
+                 book.GetCrewRefundParticipants(request.ProjectId, request.CommitId).Any(NetworkInTransit)))
+                throw new ArgumentException("In-transit participant cannot manage or settle a local crew project.");
+        }
+        bool applied = book.ManageCrewProject(
+            request,
+            commerce,
+            identities!.Known,
+            ActiveDepSeq,
+            SocialTick,
+            LifecycleTick,
+            SocialEventCount,
+            LifecycleEventCount);
+        return RecordApplied(applied, request.Tick, "skills", "crew_" + request.Kind, eventId: request.EventId,
+            actorId: request.ActorId, otherActorId: request.RecipientId, subjectId: request.StageId,
+            referenceId: request.ProjectId);
+    }
+
+    public CrewProjectStatusView CrewProjectStatus(CrewProjectQuery? query = null) =>
+        Enabled(skills, "skills").CrewProjectStatus(query);
     public bool Observe(Observation value)
     {
         ArgumentNullException.ThrowIfNull(value);
+        CheckForkMutation(value.Tick);
         var store = Enabled(memory, "memory");
         if (value.Witnesses?.Any(Departed)==true && !store.HasObservation(value.EventId))
             throw new ArgumentException("Witness has departed.");
         if (identities != null && value.Witnesses != null)
             foreach (var actor in value.Witnesses) identities.Require(actor, "witness");
-        return store.Observe(value);
+        bool applied = store.Observe(value);
+        if (applied) store.NoteObservationTick(value.Tick);
+        return RecordApplied(applied, value.Tick, "memory", "observe", eventId: value.EventId,
+            actorId: value.Witnesses?.FirstOrDefault(), siteId: value.Site, subjectId: value.Subject, isPrivate: true);
     }
     public Recollection[] Recall(string actor, int limit = 16) => Enabled(memory, "memory").Recall(actor, limit);
-    public bool OpenAccount(OpeningBalance value) => Enabled(economy, "economy").Open(value);
-    public bool Transfer(MoneyTransfer value) => Enabled(economy, "economy").Transfer(value);
+    public bool OpenAccount(OpeningBalance value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        CheckForkMutation();
+        return RecordApplied(Enabled(economy, "economy").Open(value), CurrentMaxTick(), "economy", "openAccount",
+            actorId: value.Account, subjectId: value.Currency, amount: value.Amount);
+    }
+    public bool Transfer(MoneyTransfer value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        CheckForkMutation();
+        return RecordApplied(Enabled(economy, "economy").Transfer(value), CurrentMaxTick(), "economy", "transfer",
+            eventId: value.EventId, actorId: value.From, otherActorId: value.To, amount: value.Amount);
+    }
     public AccountBalance Balance(string account) => Enabled(economy, "economy").Balance(account);
 
     private Behavior Decisions => Enabled(behavior, "behavior");
-    public bool DefineNeed(NeedRule rule) => Decisions.Define(rule);
-    public bool DefineResource(ResourceRule rule) => Decisions.Define(rule);
-    public DefinitionResult DefineAction(ActionRule rule) => Decisions.Define(rule);
+    public bool DefineNeed(NeedRule rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        CheckForkMutation();
+        return RecordApplied(Decisions.Define(rule), CurrentMaxTick(), "behavior", "defineNeed", subjectId: rule.NeedId);
+    }
+    public bool DefineResource(ResourceRule rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        CheckForkMutation();
+        return RecordApplied(Decisions.Define(rule), CurrentMaxTick(), "behavior", "defineResource", subjectId: rule.ResourceId);
+    }
+    public DefinitionResult DefineAction(ActionRule rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        CheckForkMutation();
+        var res = Decisions.Define(rule);
+        if (!res.Applied) return res;
+        return RecordMutation(res, CurrentMaxTick(), "behavior", "defineAction", subjectId: rule.ActionId,
+            referenceId: rule.ResourceId, amount: rule.Version);
+    }
     public BehaviorDefinitions DescribeBehavior() => Decisions.Describe();
     public bool AddNeed(InitialNeed need)
     {
         ArgumentNullException.ThrowIfNull(need);
+        CheckForkMutation();
         if (Departed(need.ActorId)) throw new ArgumentException("Actor has departed.");
-        return Decisions.Add(need,identities!);
+        return RecordApplied(Decisions.Add(need,identities!), CurrentMaxTick(), "behavior", "addNeed",
+            actorId: need.ActorId, subjectId: need.NeedId, amount: need.Level);
     }
-    public bool SupplyTarget(Supply change) => Decisions.SupplyTarget(change);
+    public bool SupplyTarget(Supply change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        CheckForkMutation();
+        return RecordApplied(Decisions.SupplyTarget(change), CurrentMaxTick(), "behavior", "supplyTarget",
+            subjectId: change.TargetId, referenceId: change.ResourceId, amount: change.Units);
+    }
+    public bool ReconcileTarget(TargetReconciliation request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        bool applied = Decisions.ReconcileTarget(request);
+        if (!applied) return false;
+        return RecordApplied(true, request.Tick, "behavior", "reconcileTarget",
+            siteId: deltaFeed != null ? Decisions.SiteOfTarget(request.TargetId) : null,
+            subjectId: request.TargetId, referenceId: request.Source, amount: request.Units);
+    }
+    public bool ReportNeedDelta(NeedDelta request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        bool applied = Decisions.ApplyNeedDelta(request, Departed(request.ActorId), NetworkInTransit(request.ActorId));
+        if (!applied) return false;
+        return RecordApplied(true, request.Tick, "behavior", "needDelta",
+            eventId: request.EventId, actorId: request.ActorId,
+            siteId: deltaFeed != null ? Decisions.SiteOfActor(request.ActorId) : null,
+            subjectId: request.NeedId, referenceId: request.Source, amount: request.Delta);
+    }
     public Decision ChooseAction(ChoiceRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
         if (Departed(request.ActorId)) throw new ArgumentException("Actor has departed.");
-        if ((social?.Attending(request.ActorId,request.Tick)==true || ProductionShift(request.ActorId,request.Tick)) &&
-            !Decisions.ReplayedTurn(request))
-            throw new ArgumentException("Instruction or production already occupies this tick.");
-        return Decisions.Choose(request, identities!);
+        if (NetworkInTransit(request.ActorId)) throw new ArgumentException("In-transit participant cannot choose local actions.");
+        if (!Decisions.ReplayedTurn(request))
+        {
+            if (request.Tick < NetworkTick)
+                throw new ArgumentException("Choice tick predates existing settlement network history.");
+            if (social?.Attending(request.ActorId,request.Tick)==true || ProductionShift(request.ActorId,request.Tick) ||
+                SkillsBusyAt(request.ActorId, request.Tick))
+                throw new ArgumentException("Instruction, production, or skills shift already occupies this tick.");
+        }
+        bool replayed = Decisions.ReplayedTurn(request);
+        var dec = Decisions.Choose(request, identities!);
+        if (replayed) return dec;
+        return RecordMutation(dec, request.Tick, "behavior", "chooseAction", actorId: request.ActorId,
+            subjectId: dec.Intent?.ActionId, referenceId: dec.Intent?.IntentId);
     }
-    public Decision ResolveAction(ActionOutcome outcome) => Decisions.Resolve(outcome, identities!, memory);
+    public Decision ResolveAction(ActionOutcome outcome)
+    {
+        ArgumentNullException.ThrowIfNull(outcome);
+        CheckForkMutation(outcome.Tick);
+        var dec = Decisions.Resolve(outcome, identities!, memory, out bool replayed);
+        if (replayed) return dec;
+        return RecordMutation(dec, outcome.Tick, "behavior", "resolveAction", actorId: outcome.ActorId,
+            subjectId: dec.Intent?.ActionId, referenceId: outcome.IntentId);
+    }
     public BehaviorView ReadBehavior(BehaviorQuery query) => Decisions.View(query);
 
-    public bool SetupAutonomy(Habitat setup) => Decisions.Setup(setup);
+    public bool SetupAutonomy(Habitat setup)
+    {
+        ArgumentNullException.ThrowIfNull(setup);
+        CheckForkMutation();
+        return RecordApplied(Decisions.Setup(setup), CurrentMaxTick(), "behavior", "setupAutonomy", subjectId: setup.Execution);
+    }
     public bool EnrollActor(Enrollment enrollment)
     {
         ArgumentNullException.ThrowIfNull(enrollment);
+        CheckForkMutation();
         if (Departed(enrollment.ActorId)) throw new ArgumentException("Actor has departed.");
+        if (NetworkInTransit(enrollment.ActorId)) throw new ArgumentException("In-transit participant cannot enroll locally.");
         if (ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(enrollment.ActorId))
             throw new ArgumentException("Workday owns this actor's schedule.");
         var added=Decisions.Enroll(enrollment);
         if (added && (social?.Attending(enrollment.ActorId,Decisions.Now)==true ||
-            ProductionShift(enrollment.ActorId,Decisions.Now)))
+            ProductionShift(enrollment.ActorId,Decisions.Now) ||
+            SkillsBusyAt(enrollment.ActorId, Decisions.Now)))
             Decisions.BookLabor(enrollment.ActorId);
-        return added;
+        return RecordApplied(added, Decisions.Now, "behavior", "enrollActor", actorId: enrollment.ActorId, siteId: enrollment.Home);
     }
-    public bool SetPassage(Passage passage) => Decisions.ChangePassage(passage);
-    public AdvanceResult AdvanceAutonomy(AdvanceRequest request) => Decisions.Advance(request, executionSession, identities!, memory);
+    public bool SetPassage(Passage passage)
+    {
+        ArgumentNullException.ThrowIfNull(passage);
+        CheckForkMutation();
+        return RecordApplied(Decisions.ChangePassage(passage), CurrentMaxTick(), "behavior", "setPassage",
+            siteId: passage.From, subjectId: passage.To);
+    }
+    public AdvanceResult AdvanceAutonomy(AdvanceRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Until);
+        var res = Decisions.Advance(request, executionSession, identities!, memory, out bool replayed);
+        if (replayed) return res;
+        return RecordMutation(res, res.Tick, "behavior", "advanceAutonomy", amount: res.Events.Length);
+    }
     public ExecutionView ReadExecution(MindQuery query) => Decisions.Execution(query, executionSession);
-    public bool SetExecutor(ExecutorChange change) => Decisions.Transfer(change, executionSession);
-    public LifeEvent RespondExecution(ExecutionReply reply) => Decisions.Reply(reply, executionSession, identities!, memory);
-    public LifeEvent RespondAutonomy(HostResult result) => Decisions.Respond(result, identities!, memory);
+    public bool SetExecutor(ExecutorChange change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        CheckForkMutation();
+        return RecordApplied(Decisions.Transfer(change, executionSession), CurrentMaxTick(), "behavior", "setExecutor",
+            actorId: change.ActorId, subjectId: change.Executor, referenceId: change.Token);
+    }
+    public LifeEvent RespondExecution(ExecutionReply reply)
+    {
+        ArgumentNullException.ThrowIfNull(reply);
+        CheckForkMutation();
+        var ev = Decisions.Reply(reply, executionSession, identities!, memory, out bool replayed);
+        if (replayed) return ev;
+        return RecordMutation(ev, ev.Tick, "behavior", "respondExecution", actorId: ev.ActorId,
+            siteId: ev.SiteId, subjectId: ev.Kind);
+    }
+    public LifeEvent RespondAutonomy(HostResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        CheckForkMutation();
+        var ev = Decisions.Respond(result, identities!, memory, out bool replayed);
+        if (replayed) return ev;
+        return RecordMutation(ev, ev.Tick, "behavior", "respondAutonomy", actorId: ev.ActorId,
+            siteId: ev.SiteId, subjectId: ev.Kind);
+    }
     public AutonomyView ReadAutonomy(MindQuery query) => Decisions.Status(query);
 
     public bool SetUpWorkday(WorkdaySetup setup)
     {
+        ArgumentNullException.ThrowIfNull(setup);
+        CheckForkMutation();
         var ledger = Enabled(active.Contains("workday") ? economy : null, "workday");
         var candidate = Workday.Create(setup, ledger);
         // A newly installed workday starts at tick zero. Never backdate it over a lesson, timeline, or commerce history.
@@ -703,22 +2228,56 @@ public sealed partial class EngineSession : IDisposable
         if (ScheduledActors(setup).Any(a => Departed(a) || !CanWorkLifecycle(a))) throw new ArgumentException("Departed or ineligible participant.");
         if (WorkAccounts(setup).Any(ledger.Protected)) throw new ArgumentException("Reserved treasury account.");
         if (identities != null) candidate.CheckRoster(identities);
-        if (workday == null) { workday = candidate; return true; }
+        if (workday == null)
+        {
+            workday = candidate;
+            return RecordApplied(true, 0, "workday", "setupWorkday", amount: setup.Residents.Length);
+        }
         if (!workday.SameSetup(candidate)) throw new InvalidOperationException("This world already has different workday definitions.");
         return false;
     }
 
     private Workday Work => Enabled(workday, "workday (enable and set up first)");
     public WorkdayView ReadWorkday() => Work.View();
-    public WorkdayProgress AdvanceWorkday(WorkdayAdvance request) =>
-        Work.Advance(request, economy!, memory, identities, actor => !Departed(actor) && CanWorkLifecycle(actor));
-    public bool SetWorkRoad(WorkRoad change) => Work.SetRoad(change);
-    public bool ControlHaul(HaulControl change) => Work.Control(change);
-    public bool ConsumeStock(StockUse use) => Work.Consume(use);
+    public WorkdayProgress AdvanceWorkday(WorkdayAdvance request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.TargetTick);
+        if (Work.Tick < CoalitionsTick)
+            throw new ArgumentException("Workday clock precedes existing coalition history.");
+        if (Work.Tick < NetworkTick)
+            throw new ArgumentException("Workday clock precedes existing settlement network history.");
+        var res = Work.Advance(request, economy!, memory, identities,
+            (actor, route, tick) => !Departed(actor) && CanWorkLifecycle(actor) && !NetworkInTransit(actor) &&
+                coalitions?.BlocksLabor(actor, route.Employer, route.Source, route.Destination, route.Wage, tick, ActiveDepSeq) != true &&
+                coalitions?.BlocksUnrestricted(route.Employer, actor, route.Source, tick, ActiveDepSeq) != true &&
+                coalitions?.BlocksUnrestricted(route.Employer, actor, route.Destination, tick, ActiveDepSeq) != true);
+        return RecordMutation(res, res.Tick, "workday", "advanceWorkday");
+    }
+    public bool SetWorkRoad(WorkRoad change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        CheckForkMutation();
+        return RecordApplied(Work.SetRoad(change), Work.Tick, "workday", "setWorkRoad", referenceId: change.Route);
+    }
+    public bool ControlHaul(HaulControl change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        CheckForkMutation();
+        return RecordApplied(Work.Control(change), Work.Tick, "workday", "controlHaul", actorId: change.Actor);
+    }
+    public bool ConsumeStock(StockUse use)
+    {
+        ArgumentNullException.ThrowIfNull(use);
+        CheckForkMutation();
+        return RecordApplied(Work.Consume(use), Work.Tick, "workday", "consumeStock", eventId: use.EventId,
+            siteId: use.Place, subjectId: use.Good, amount: use.Quantity);
+    }
 
     public bool TransferWorkdayStock(WorkdayStockBridge request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
         var book = Enabled(commerce, "commerce");
         var work = Enabled(workday, "workday (enable and set up first)");
         ModuleCatalog.CheckId(request.EventId, "eventId");
@@ -744,6 +2303,10 @@ public sealed partial class EngineSession : IDisposable
         }
         if (book.HasEvent(request.EventId))
             throw new InvalidOperationException("Bridge event ID already exists in commerce.");
+        if (NetworkInTransit(request.ActorId))
+            throw new ArgumentException("In-transit participant cannot transfer local workday stock.");
+        if (request.Tick < NetworkTick)
+            throw new ArgumentException("Bridge transfer predates existing settlement network history.");
         if (work.ShelfOwner(request.Place, request.Good) != request.ActorId)
             throw new ArgumentException("Actor does not own this workday shelf.");
 
@@ -765,7 +2328,9 @@ public sealed partial class EngineSession : IDisposable
                 throw new InvalidOperationException("Bridge event failed in commerce.");
             work.RecordBridgeToWorkday(desired);
         }
-        return true;
+        return RecordApplied(true, request.Tick, "workday", "transferWorkdayStock", eventId: request.EventId,
+            actorId: request.ActorId, siteId: request.Place, subjectId: request.Good,
+            referenceId: request.LotId, amount: request.Units);
     }
 
     private bool HasAutonomousOrMarketHistory(string actor) =>
@@ -773,6 +2338,9 @@ public sealed partial class EngineSession : IDisposable
         behavior?.OnTimeline(actor) == true ||
         commerce?.HasScheduleHistory(actor) == true ||
         ProductionShift(actor, 0) ||
+        skills?.HasActorHistory(actor) == true ||
+        parkedSkillsActors?.Contains(actor) == true ||
+        NetworkHasActorHistory(actor) ||
         image.Behavior?.Autonomy?.Minds.Any(m => m.Profile.ActorId == actor) == true ||
         image.Social?.Events.Any(e => e.Kind == "instruction" && (e.ActorId == actor || e.Other == actor)) == true ||
         image.Commerce?.Events.Any(e =>
@@ -805,47 +2373,88 @@ public sealed partial class EngineSession : IDisposable
     public bool Report(IncidentReport report)
     {
         ArgumentNullException.ThrowIfNull(report);
+        CheckForkMutation(report.Tick);
         var desk = Enabled(civic, "incident reporting");
         if (active.Contains("witnessReports")) throw new InvalidOperationException("witnessReports owns incidentReports. Use reportFromMemory.");
         if (report.WitnessEventId != null) throw new ArgumentException("Only reportFromMemory can attest to a personal observation.");
-        return desk.Report(report);
+        return RecordApplied(desk.Report(report), report.Tick, "civic", "report", eventId: report.ReportId,
+            siteId: report.Site, subjectId: report.Kind, referenceId: report.Subject);
     }
     public bool ReportFromMemory(ReportIntent intent)
     {
         ArgumentNullException.ThrowIfNull(intent);
+        CheckForkMutation();
         var desk = Enabled(active.Contains("witnessReports") ? civic : null, "witnessReports");
         if (Departed(intent.ActorId) && !desk.HasReport(intent.ReportId)) throw new ArgumentException("Witness has departed.");
-        return desk.Report(Enabled(memory, "memory").MakeReport(intent));
+        return RecordApplied(desk.Report(Enabled(memory, "memory").MakeReport(intent)), CurrentMaxTick(), "civic",
+            "reportFromMemory", eventId: intent.ReportId, actorId: intent.ActorId, referenceId: intent.EventId);
     }
-    public bool DefineRule(LocalRule rule) => Enabled(active.Contains("law") ? civic : null, "law").Define(rule);
+    public bool DefineRule(LocalRule rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        CheckForkMutation();
+        return RecordApplied(Enabled(active.Contains("law") ? civic : null, "law").Define(rule),
+            CurrentMaxTick(), "civic", "defineRule", referenceId: rule.RuleId, subjectId: rule.Kind);
+    }
     public ReportReview ReviewReport(string reportId) => Enabled(active.Contains("law") ? civic : null, "law").Review(reportId);
     public bool Adjudicate(AdjudicationRequest request)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
         var desk = Enabled(active.Contains("law") ? civic : null, "law");
-        return desk.Adjudicate(request, (report, evId) => IsAdmissibleEvidence(report, evId));
+        return RecordApplied(desk.Adjudicate(request, (report, evId) => IsAdmissibleEvidence(report, evId)),
+            request.Tick, "civic", "adjudicate", eventId: request.CaseId, actorId: request.ActorId,
+            subjectId: request.Verdict, referenceId: request.ReportId);
     }
     public bool Appeal(AppealRequest request)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
         var desk = Enabled(active.Contains("law") ? civic : null, "law");
-        return desk.Appeal(request, (report, evId) => IsAdmissibleEvidence(report, evId));
+        return RecordApplied(desk.Appeal(request, (report, evId) => IsAdmissibleEvidence(report, evId)),
+            request.Tick, "civic", "appeal", eventId: request.AppealId, actorId: request.ActorId,
+            subjectId: request.Verdict, referenceId: request.CaseId);
     }
     public CaseView[] CaseStatus(CaseQuery? query = null) =>
         Enabled(active.Contains("law") ? civic : null, "law").CaseStatus(query);
-    public bool RegisterUnit(ServiceUnit unit) => Desk(unit?.Service).Register(unit!);
+    public bool RegisterUnit(ServiceUnit unit)
+    {
+        ArgumentNullException.ThrowIfNull(unit);
+        CheckForkMutation();
+        return RecordApplied(Desk(unit.Service).Register(unit), CurrentMaxTick(), "civic", "registerUnit",
+            subjectId: unit.Service, referenceId: unit.UnitId);
+    }
     public DispatchStatus RequestResponse(ResponseRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation();
         var desk = Desk(request.Service);
-        if (!desk.HasRequest(request))
+        bool hadRequest = desk.HasRequest(request);
+        if (!hadRequest)
         {
             var review = desk.Review(request.ReportId);
             institution?.ReserveFundedDispatch(review.Report.Site, request.Service, request.ReportId, economy!);
         }
-        return desk.Request(request);
+        var status = desk.Request(request);
+        if (hadRequest) return status;
+        return RecordMutation(status, CurrentMaxTick(), "civic", "requestResponse", actorId: status.UnitId,
+            subjectId: request.Service, referenceId: request.ReportId);
     }
     public DispatchStatus DispatchStatus(ResponseRequest request) => Desk(request?.Service).Status(request!);
-    public bool Arrive(Arrival receipt) => Desk(receipt?.Service).Arrive(receipt!);
-    public bool Resolve(Resolution receipt) => Desk(receipt?.Service).Resolve(receipt!);
+    public bool Arrive(Arrival receipt)
+    {
+        ArgumentNullException.ThrowIfNull(receipt);
+        CheckForkMutation();
+        return RecordApplied(Desk(receipt.Service).Arrive(receipt), CurrentMaxTick(), "civic", "arrive",
+            siteId: receipt.Site, subjectId: receipt.Service, referenceId: receipt.ReportId);
+    }
+    public bool Resolve(Resolution receipt)
+    {
+        ArgumentNullException.ThrowIfNull(receipt);
+        CheckForkMutation();
+        return RecordApplied(Desk(receipt.Service).Resolve(receipt), CurrentMaxTick(), "civic", "resolve",
+            subjectId: receipt.Outcome, referenceId: receipt.ReportId);
+    }
 
     private CivicServices Desk(string? service)
     {
@@ -856,6 +2465,7 @@ public sealed partial class EngineSession : IDisposable
     private string AvailableSlot()
     {
         ObjectDisposedException.ThrowIf(disposed, this);
+        if (isFork) throw new InvalidOperationException("Counterfactual forks are ephemeral and cannot save to disk.");
         if (slot == null) throw new InvalidOperationException("Connect with a checkpoint path to save.");
         if (writer is { IsCompleted: false }) throw new InvalidOperationException("A background checkpoint is still writing.");
         return slot;
@@ -891,6 +2501,7 @@ public sealed partial class EngineSession : IDisposable
     public CheckpointReceipt SaveStatus(string ticket)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
+        if (isFork) throw new InvalidOperationException("Counterfactual forks are ephemeral and cannot save to disk.");
         if (writer == null || latestTicket != ticket) throw new ArgumentException("Unknown or superseded checkpoint ticket.");
         return writer.IsCompleted ? writer.GetAwaiter().GetResult() : new(ticket, "writing");
     }
@@ -918,7 +2529,11 @@ public sealed partial class EngineSession : IDisposable
             }
             File.Move(temp, path, overwrite: true);
             if (useEpoch && snapshot.Epoch is { } ep)
-                Volatile.Write(ref publishedEpoch, new EpochSummary("br2", ep.Sequence, ep.FoldedObservations, ep.FoldedTransfers, ep.FoldedUses));
+                Volatile.Write(ref publishedEpoch, new EpochSummary("br2", ep.Sequence, ep.FoldedObservations, ep.FoldedTransfers, ep.FoldedUses)
+                {
+                    FoldedHabitatChanges = ep.FoldedHabitatChanges,
+                    FoldedNeedDeltas = ep.FoldedNeedDeltas
+                });
             return Convert.ToHexStringLower(digest);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
@@ -951,15 +2566,25 @@ public sealed partial class EngineSession : IDisposable
             if (epochFormat)
             {
                 if (restored.Epoch is not { Version: 1, Sequence: >= 1, FoldedObservations: >= 0, FoldedTransfers: >= 0, FoldedUses: >= 0 } ||
+                    restored.Epoch.FoldedHabitatChanges is not (null or >= 1) ||
+                    restored.Epoch.FoldedNeedDeltas is not (null or >= 1) ||
                     restored.Epoch.FoldedObservations != (restored.Memory?.Compacted?.FoldedCount ?? 0) ||
                     restored.Epoch.FoldedTransfers != (restored.Economy?.Compacted?.FoldedTransfers ?? 0) ||
-                    restored.Epoch.FoldedUses != (restored.Workday?.Compacted?.FoldedUses ?? 0))
+                    restored.Epoch.FoldedUses != (restored.Workday?.Compacted?.FoldedUses ?? 0) ||
+                    (restored.Epoch.FoldedHabitatChanges ?? 0) != (restored.Behavior?.Autonomy?.FoldedMap?.FoldedThroughRevision ?? 0) ||
+                    (restored.Epoch.FoldedNeedDeltas ?? 0) != (restored.Behavior?.CompactedNeedDeltas?.FoldedCount ?? 0))
                     throw new InvalidDataException("Invalid br2 epoch metadata.");
                 Volatile.Write(ref publishedEpoch, new EpochSummary("br2", restored.Epoch.Sequence,
-                    restored.Epoch.FoldedObservations, restored.Epoch.FoldedTransfers, restored.Epoch.FoldedUses));
+                    restored.Epoch.FoldedObservations, restored.Epoch.FoldedTransfers, restored.Epoch.FoldedUses)
+                {
+                    FoldedHabitatChanges = restored.Epoch.FoldedHabitatChanges,
+                    FoldedNeedDeltas = restored.Epoch.FoldedNeedDeltas
+                });
             }
             else if (restored.Epoch != null || restored.Memory?.Compacted != null ||
-                     restored.Economy?.Compacted != null || restored.Workday?.Compacted != null)
+                     restored.Economy?.Compacted != null || restored.Workday?.Compacted != null ||
+                     restored.Behavior?.Autonomy?.FoldedMap != null ||
+                     restored.Behavior?.CompactedNeedDeltas != null)
             {
                 throw new InvalidDataException("Unexpected epoch metadata on non-epoch checkpoint.");
             }
@@ -974,6 +2599,7 @@ public sealed partial class EngineSession : IDisposable
     public void Dispose()
     {
         disposed = true;
+        DisposeForks();
         hostedContext?.Dispose();
         hostedContext = null;
         try { writer?.GetAwaiter().GetResult(); }

@@ -7,15 +7,31 @@ internal sealed record LevelState(string NeedId, int Initial, int Level, long At
 internal sealed record Setback(string ActionId, int Version, string TargetId, long Until);
 internal sealed record Participant(string ActorId, LevelState[] Levels, string? InputHash = null, Decision? Last = null,
     Setback? Avoid = null);
-internal sealed record Store(Supply Last, int Units, int Reserved);
+internal sealed record Store(Supply Last, int Units, int Reserved)
+{
+    public TargetReconciliation? LastReconciliation { get; init; }
+}
+internal sealed record NeedDeltaCompaction(int FoldedCount, Dictionary<string, string> FoldedHashes);
 internal sealed record BehaviorImage(int Version, long Tick, BehaviorDefinitions Definitions, Participant[] Actors, Store[] Targets,
-    AutonomyImage? Autonomy = null);
+    AutonomyImage? Autonomy = null)
+{
+    public NeedDelta[]? NeedDeltas { get; init; }
+    public NeedDeltaCompaction? CompactedNeedDeltas { get; init; }
+}
 
 /// <summary>Single session owner. Replace immutable rows on mutation so background saves retain their generation.</summary>
 internal sealed partial class Behavior(string world)
 {
+    internal const int MaxNeedDeltas = 65_536;
     private readonly Dictionary<string, Participant> actors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Store> targets = new(StringComparer.Ordinal);
+    private readonly List<NeedDelta> needDeltas = [];
+    private readonly Dictionary<string, NeedDelta> needDeltasById = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> foldedNeedDeltaHashes = new(StringComparer.Ordinal);
+    private int foldedNeedDeltas;
+    internal int FoldedNeedDeltaCount => foldedNeedDeltas;
+    private string NeedDeltaFingerprint(NeedDelta d) => Hash(d)[..32];
+    internal Func<string, ActionRule, long, int>? AffectBias { get; set; }
     private long tick;
     private int pending;
     private const long MaxTick = 1_000_000_000_000;
@@ -53,7 +69,124 @@ internal sealed partial class Behavior(string world)
         Require(change.Revision > 0 && change.Revision - 1 == (prior?.Last.Revision ?? 0), "Expected next supply revision.");
         int units = prior?.Units ?? 0;
         Require(change.Units > 0 && change.Units <= rule.Capacity - units, "Invalid supply or capacity exceeded.");
-        targets[change.TargetId] = new(change, units + change.Units, prior?.Reserved ?? 0);
+        targets[change.TargetId] = new(change, units + change.Units, prior?.Reserved ?? 0)
+        {
+            LastReconciliation = prior?.LastReconciliation
+        };
+        return true;
+    }
+
+    public bool ReconcileTarget(TargetReconciliation input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ModuleCatalog.CheckId(input.TargetId, "targetId");
+        ModuleCatalog.CheckId(input.Source, "source");
+        if (input.World != world) throw new ArgumentException("Target reconciliation world mismatch.");
+        if (string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length > 256)
+            throw new ArgumentException("Supply a reconciliation reason up to 256 characters.");
+        if (!targets.TryGetValue(input.TargetId, out var prior)) throw new ArgumentException("Unknown target.");
+        if (prior.LastReconciliation is { } prev && input.Revision == prev.Revision)
+        {
+            Require(prev == input, "Conflicting target reconciliation revision.");
+            return false;
+        }
+        if (input.Tick != tick) throw new ArgumentException("Target reconciliation tick must match the behavior clock.");
+        Require(input.Revision > 0 && input.Revision - 1 == (prior.LastReconciliation?.Revision ?? 0),
+            "Expected next target reconciliation revision.");
+        var rule = resources[prior.Last.ResourceId];
+        Require(input.Units >= 0 && input.Units <= rule.Capacity, "Invalid target reconciliation units.");
+        Require(input.Units >= prior.Reserved, "Cannot reconcile target below active reserved units.");
+        targets[input.TargetId] = prior with { Units = input.Units, LastReconciliation = input };
+        return true;
+    }
+
+    internal string? SiteOfTarget(string targetId)
+    {
+        if (detached.Contains(targetId)) return null;
+        var map = EnsureTargetSiteCache();
+        return map != null && map.TryGetValue(targetId, out string? sid) && !retiredSites.Contains(sid) ? sid : null;
+    }
+
+    internal string? SiteOfActor(string actorId) =>
+        minds.TryGetValue(actorId, out var m) && m.RetiredAt == null ? m.Place : null;
+
+    internal bool ApplyNeedDelta(NeedDelta input, bool actorDeparted, bool actorInTransit)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        if (input.World != world) throw new ArgumentException("Need delta world mismatch.");
+        ModuleCatalog.CheckId(input.EventId, "eventId");
+        ModuleCatalog.CheckId(input.ActorId, "actorId");
+        ModuleCatalog.CheckId(input.NeedId, "needId");
+        ModuleCatalog.CheckId(input.Source, "source");
+        if (string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length > 256)
+            throw new ArgumentException("Supply a need delta reason up to 256 characters.");
+
+        if (needDeltasById.TryGetValue(input.EventId, out var prev))
+        {
+            if (prev == input) return false;
+            throw new InvalidOperationException("Conflicting need delta for eventId.");
+        }
+        if (foldedNeedDeltaHashes.TryGetValue(input.EventId, out var foldedHash))
+        {
+            if (foldedHash == NeedDeltaFingerprint(input)) return false;
+            throw new InvalidOperationException("Conflicting need delta for eventId.");
+        }
+
+        if (input.Tick != tick) throw new ArgumentException("Need delta tick must match the behavior clock.");
+        if (input.Delta == 0) throw new ArgumentException("Need delta must be nonzero.");
+        if (actorDeparted) throw new ArgumentException("Actor has departed.");
+        if (actorInTransit) throw new ArgumentException("In-transit participant cannot receive local need deltas.");
+        if (minds.TryGetValue(input.ActorId, out var mind) && mind.RetiredAt != null)
+            throw new ArgumentException("Retired actor cannot receive need deltas.");
+        if (!actors.TryGetValue(input.ActorId, out var actor) || !needs.TryGetValue(input.NeedId, out var rule))
+            throw new ArgumentException("Unknown actor or need.");
+        int idx = Array.FindIndex(actor.Levels, l => l.NeedId == input.NeedId);
+        if (idx < 0) throw new ArgumentException("Actor does not track this need.");
+        if (Math.Abs((long)input.Delta) > rule.Capacity)
+            throw new ArgumentException("Need delta magnitude exceeds need capacity.");
+        if (needDeltas.Count >= MaxNeedDeltas)
+            throw new InvalidOperationException("Need delta log limit reached.");
+
+        var state = actor.Levels[idx];
+        int cur = Level(state, tick);
+        int nextLevel = Math.Clamp(cur + input.Delta, 0, rule.Capacity);
+        var updatedLevels = (LevelState[])actor.Levels.Clone();
+        updatedLevels[idx] = state with { Level = nextLevel, At = tick };
+        actors[input.ActorId] = actor with { Levels = updatedLevels };
+        needDeltas.Add(input);
+        needDeltasById.Add(input.EventId, input);
+
+        if (minds.TryGetValue(input.ActorId, out var m) && m.RetiredAt == null)
+        {
+            int threshold = (rule.Capacity * m.Profile.Threshold + 99) / 100;
+            bool helpWatching = m.Help is { Policy: { Active: true } hp } && tick < hp.Until &&
+                DutyActive(m, hp) && hp.NeedId == input.NeedId;
+            int wakeFloor = helpWatching ? Math.Max(threshold, m.Help!.Policy.Below) : threshold;
+            bool shouldWake = input.Wake && nextLevel < wakeFloor;
+            var nextMind = m.Help != null ? CheckRelief(m) : m;
+            if (m.Step == null && !m.Waiting)
+            {
+                long nextDue = m.Due;
+                if (input.Wake && m.Due > tick)
+                {
+                    if (shouldWake) nextDue = tick;
+                    else if (input.Delta < 0 && rule.Decay > 0)
+                        nextDue = Math.Min(m.Due, tick + (nextLevel - wakeFloor) / rule.Decay + 1);
+                }
+                int nextPriority = Urgency(m.Profile, nextDue);
+                if (nextDue != m.Due || nextPriority != m.Priority)
+                {
+                    Require(queue.Remove(Key(m)), "Missing decision.");
+                    nextMind = nextMind with { Due = nextDue, Priority = nextPriority };
+                    queue.Add(Key(nextMind));
+                }
+                minds[input.ActorId] = nextMind;
+            }
+            else if (!ReferenceEquals(nextMind, m))
+            {
+                minds[input.ActorId] = nextMind;
+            }
+        }
         return true;
     }
 
@@ -67,7 +200,8 @@ internal sealed partial class Behavior(string world)
         Store? store = query.TargetId == null ? null : targets[query.TargetId];
         return new(tick, actors.Count, targets.Count, pending,
             actor?.Levels.Select(l => new NeedLevel(l.NeedId, Level(l, tick))).ToArray(), actor?.Last,
-            store == null ? null : new(store.Last.TargetId, store.Last.ResourceId, store.Units, store.Reserved, store.Last.Revision));
+            store == null ? null : new(store.Last.TargetId, store.Last.ResourceId, store.Units, store.Reserved,
+                store.Last.Revision, store.LastReconciliation?.Revision));
     }
 
     // Weighted reduction in squared deficits, less the two explicit costs. Only offered targets are visible.
@@ -86,6 +220,8 @@ internal sealed partial class Behavior(string world)
             long after = Math.Max(0, before - effect.Delta);
             score += rule.Weight * (before * before - after * after);
         }
+        if (score > 0 && AffectBias != null)
+            score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * AffectBias(actor.ActorId, action, at) / 10_000));
         return score;
     }
 
@@ -165,19 +301,30 @@ internal sealed partial class Behavior(string world)
         return result;
     }
 
-    public Decision Resolve(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory)
+    public Decision Resolve(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory) =>
+        Resolve(outcome, directory, memory, out _);
+
+    internal Decision Resolve(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory, out bool replayed)
     {
         Require(habitat == null, "Autonomy owns these outcomes. Use respondAutonomy.");
-        return Settle(outcome, directory, memory);
+        return Settle(outcome, directory, memory, null, out replayed);
     }
 
-    private Decision Settle(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory, string? miss = null)
+    private Decision Settle(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory, string? miss = null) =>
+        Settle(outcome, directory, memory, miss, out _);
+
+    private Decision Settle(ActionOutcome outcome, ActorIdentities directory, PersonalMemory? memory, string? miss, out bool replayed)
     {
+        replayed = false;
         ArgumentNullException.ThrowIfNull(outcome);
         ModuleCatalog.CheckId(outcome.ActorId, "actorId");
         if (!actors.TryGetValue(outcome.ActorId, out var actor) || actor.Last?.Intent is not { } intent ||
             intent.IntentId != outcome.IntentId) throw new ArgumentException("Unknown or superseded intent.");
-        if (actor.Last.Outcome == outcome) return actor.Last;
+        if (actor.Last.Outcome == outcome)
+        {
+            replayed = true;
+            return actor.Last;
+        }
         Require(actor.Last.State == "pending", "Conflicting outcome.");
         Require(outcome.Tick >= tick && outcome.Tick <= MaxTick, "Stale or out-of-range tick.");
         var rule = Remaining(actions[intent.ActionId],intent.Offset);

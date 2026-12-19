@@ -3,6 +3,8 @@ namespace SocietySim.Hosting;
 internal sealed partial class Behavior
 {
     internal Func<string,long,bool>? ProductionShift { get; set; }
+    internal Func<string,long,bool>? SkillsShift { get; set; }
+    internal Func<string,bool>? NetworkTransit { get; set; }
     private sealed record Route(string Place, string First, int Distance, long Preference=0);
     private sealed record Option(Route Route, SeenTarget Target, ActionRule Rule);
     private sealed record Plan(Option First, long Value, string? FollowUp = null);
@@ -21,7 +23,7 @@ internal sealed partial class Behavior
             return new SeenTarget(id, supply.Last.ResourceId, supply.Units - supply.Reserved);
         }).ToArray();
         var current = new Sighting(mind.Place, tick, exits, seen);
-        if (changes.Count>0 || passages.Count>0)
+        if (CurrentMapRevision > 0 || passages.Count > 0)
             current=ObserveMap(current,site,mind.Sightings.FirstOrDefault(s=>s.SiteId==mind.Place && tick-s.Tick<World.Retention));
         var retained = mind.Sightings.Where(s => s.SiteId != mind.Place && tick - s.Tick < World.Retention);
         return CheckDirections(mind with { Sightings = [.. retained, current] },current);
@@ -148,6 +150,7 @@ internal sealed partial class Behavior
     {
         string id = previous.Profile.ActorId;
         if (society?.Attending(id,tick)==true || ProductionShift?.Invoke(id,tick)==true ||
+            SkillsShift?.Invoke(id,tick)==true || NetworkTransit?.Invoke(id)==true ||
             (previous.Goals!=null || carrying.ContainsKey(id)) && previous.BusyAt==tick)
             return previous with { Due=tick+1,Priority=Urgency(previous.Profile,tick+1),Choice=new(tick,"otherWork") };
         var actor = actors[id];
@@ -161,7 +164,7 @@ internal sealed partial class Behavior
                 var page = (after == null || string.CompareOrdinal(after,local.Max)>=0 ? local : local.GetViewBetween(after,local.Max!)
                     .Where(x=>string.CompareOrdinal(x,after)>0)).Take(8).ToList();
                 if (page.Count < 8) page.AddRange(local.Take(8-page.Count));
-                society.Converse(id, page.Distinct(), mind.Turns, tick, directory);
+                society.Converse(id, page.Distinct().Where(x => NetworkTransit?.Invoke(x) != true), mind.Turns, tick, directory);
                 mind=mind with { ContactCursor=page.LastOrDefault() };
             }
             var here = mind.Sightings[^1];
@@ -254,7 +257,7 @@ internal sealed partial class Behavior
         {
             string purpose = plan != null || carryingRoute!=null ? "seek" : route.Place == mind.Profile.Home ? "return" : "explore";
             var walk = new PendingStep("", purpose, route.First, tick + Travel(known[mind.Place],route.First), plan?.First.Target.TargetId,
-                NextAction: plan?.First.Rule.ActionId, ContextId: context) { MapRevision=changes.Count==0?null:changes.Count,
+                NextAction: plan?.First.Rule.ActionId, ContextId: context) { MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,
                     TravelTicks=Journey(id)==null?null:Travel(known[mind.Place],route.First),
                     JourneyProof=Journey(id)?.Proof, Cargo=Cargo(id) };
             walk = walk with { Token = TripToken(mind, walk) };
@@ -275,7 +278,7 @@ internal sealed partial class Behavior
                 input=Hash(new { input,duty.Rule.GoalId,consent.Token });
             }
             var intent = new Intent("", rule.ActionId, rule.Version, target, rule.Units, due, plan.Value)
-                { MapRevision=changes.Count==0?null:changes.Count };
+                { MapRevision=CurrentMapRevision==0?null:CurrentMapRevision };
             if (rule.Divisible==true)
                 intent=intent with { CanInterrupt=!laws.ContainsKey(rule.ResourceId) &&
                     !(mind.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target) && Fits(g,tick,due) && !g.Rule.Interruptible)??false) };
@@ -286,7 +289,7 @@ internal sealed partial class Behavior
             }
             var decision = CommitChoice(actor, (actor.Last?.Turn ?? 0) + 1, tick, input, intent);
             var step = new PendingStep(decision.Intent!.IntentId, setting == null ? "act" : "test", mind.Place,
-                due, target, rule.ActionId, setting, plan.FollowUp) { MapRevision=changes.Count==0?null:changes.Count };
+                due, target, rule.ActionId, setting, plan.FollowUp) { MapRevision=CurrentMapRevision==0?null:CurrentMapRevision };
             return mind with { Step = step, Due = due, Priority = 0 };
         }
 

@@ -8,11 +8,194 @@ internal sealed partial class Behavior
             passages.Values.OrderBy(p => p.From, StringComparer.Ordinal).ThenBy(p => p.To, StringComparer.Ordinal).ToArray(),
             lastRequest, lastBatch,changes.Count==0?null:changes.ToArray(),
             journeys.Count==0?null:journeys.Values.OrderBy(b=>b.Policy.ActorId,StringComparer.Ordinal).ToArray(),
-            CaptureWork(),CaptureAgreements(),stops.Count==0?null:stops.Values.ToArray(),CaptureFences());
+            CaptureWork(),CaptureAgreements(),stops.Count==0?null:stops.Values.ToArray(),CaptureFences())
+        {
+            FoldedMap = foldedMap
+        };
+
+    private AutonomyImage? CaptureAutonomyCompacted(int? retainHabitatChanges)
+    {
+        if (habitat == null || retainHabitatChanges == null) return CaptureAutonomy();
+        long minPinned = (long)CurrentMapRevision + 1;
+        foreach (var s in stops.Values)
+        {
+            if (s.Stop.MapRevision > 0) minPinned = Math.Min(minPinned, s.Stop.MapRevision);
+            if (s.Trip.MapRevision is int tr && tr > 0) minPinned = Math.Min(minPinned, tr);
+        }
+        foreach (var m in minds.Values)
+            if (m.Step?.MapRevision is int mr && mr > 0) minPinned = Math.Min(minPinned, mr);
+        foreach (var a in actors.Values)
+            if (a.Last is { State: "pending" or "interrupted", Intent.MapRevision: int imr } && imr > 0)
+                minPinned = Math.Min(minPinned, imr);
+
+        long maxFold = Math.Min((long)CurrentMapRevision - retainHabitatChanges.Value, minPinned - 1);
+        maxFold = Math.Min(maxFold, int.MaxValue - 1);
+        if (maxFold <= foldedThrough) return CaptureAutonomy();
+        int targetFold = (int)maxFold;
+
+        var sSites = new Dictionary<string, Site>(StringComparer.Ordinal);
+        var sRetired = new HashSet<string>(StringComparer.Ordinal);
+        var sDisconnected = new HashSet<(string, string)>();
+        var sTravel = new Dictionary<(string, string), int>();
+        var sBrokenAt = new Dictionary<(string, string), int>();
+        var sDetached = new HashSet<string>(StringComparer.Ordinal);
+        var sDetachedAt = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        if (foldedMap is { } priorFold)
+        {
+            foreach (var s in priorFold.Sites)
+                sSites.Add(s.SiteId, s with { Neighbors = [.. s.Neighbors], Targets = [.. s.Targets] });
+            foreach (var r in priorFold.RetiredSites) sRetired.Add(r);
+            foreach (var d in priorFold.Disconnected) sDisconnected.Add((d.From, d.To));
+            foreach (var tc in priorFold.TravelCosts) sTravel[(tc.From, tc.To)] = tc.Ticks;
+            foreach (var ba in priorFold.BrokenAt) sBrokenAt[(ba.From, ba.To)] = ba.Revision;
+            foreach (var dt in priorFold.Detached) sDetached.Add(dt);
+            foreach (var da in priorFold.DetachedAt) sDetachedAt[da.Key] = da.Revision;
+        }
+        else
+        {
+            foreach (var s in habitat.Sites)
+                sSites.Add(s.SiteId, new(s.SiteId, [.. s.Neighbors.Order(StringComparer.Ordinal)], [.. s.Targets.Order(StringComparer.Ordinal)]));
+        }
+
+        var sTargetSites = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var kv in sSites)
+            foreach (var tid in kv.Value.Targets)
+                sTargetSites[tid] = kv.Key;
+        var sHashes = new Dictionary<int, string>(foldedChangeHashes);
+        int foldCountFromLive = targetFold - foldedThrough;
+        for (int i = 0; i < foldCountFromLive; i++)
+        {
+            var c = changes[i];
+            ApplyHabitatChange(c, sSites, sRetired, sDisconnected, sTravel, sBrokenAt, sDetached, sDetachedAt,
+                checkRetireGuards: false, targetExists: null, targetSiteMap: c.Kind == "attach" ? sTargetSites : null);
+            sHashes[c.Revision] = ChangeFingerprint(c);
+        }
+
+        var nextFolded = new FoldedHabitat(
+            targetFold,
+            sSites.Values.OrderBy(s => s.SiteId, StringComparer.Ordinal).ToArray(),
+            sRetired.Order(StringComparer.Ordinal).ToArray(),
+            sDisconnected.OrderBy(x => x.Item1, StringComparer.Ordinal).ThenBy(x => x.Item2, StringComparer.Ordinal)
+                .Select(x => new FoldedEdge(x.Item1, x.Item2)).ToArray(),
+            sTravel.OrderBy(kv => kv.Key.Item1, StringComparer.Ordinal).ThenBy(kv => kv.Key.Item2, StringComparer.Ordinal)
+                .Select(kv => new FoldedTravelCost(kv.Key.Item1, kv.Key.Item2, kv.Value)).ToArray(),
+            sBrokenAt.OrderBy(kv => kv.Key.Item1, StringComparer.Ordinal).ThenBy(kv => kv.Key.Item2, StringComparer.Ordinal)
+                .Select(kv => new FoldedEdgeRevision(kv.Key.Item1, kv.Key.Item2, kv.Value)).ToArray(),
+            sDetached.Order(StringComparer.Ordinal).ToArray(),
+            sDetachedAt.OrderBy(kv => kv.Key, StringComparer.Ordinal)
+                .Select(kv => new FoldedRevisionEntry(kv.Key, kv.Value)).ToArray(),
+            sHashes);
+
+        var retained = changes.Skip(foldCountFromLive).ToArray();
+        return new(habitat, minds.Values.OrderBy(m => m.Profile.ActorId, StringComparer.Ordinal).ToArray(),
+            passages.Values.OrderBy(p => p.From, StringComparer.Ordinal).ThenBy(p => p.To, StringComparer.Ordinal).ToArray(),
+            lastRequest, lastBatch, retained.Length == 0 ? null : retained,
+            journeys.Count == 0 ? null : journeys.Values.OrderBy(b => b.Policy.ActorId, StringComparer.Ordinal).ToArray(),
+            CaptureWork(), CaptureAgreements(), stops.Count == 0 ? null : stops.Values.ToArray(), CaptureFences())
+        {
+            FoldedMap = nextFolded
+        };
+    }
+
+    private void ApplyFoldedMap(FoldedHabitat fm, Habitat setup)
+    {
+        ArgumentNullException.ThrowIfNull(fm);
+        Require(fm.FoldedThroughRevision is >= 1 and < int.MaxValue, "Invalid folded habitat revision.");
+        if (fm.FoldedHashes is not { } hashes || hashes.Count != fm.FoldedThroughRevision)
+            throw new ArgumentException("Invalid folded habitat hashes.");
+        for (int rev = 1; rev <= fm.FoldedThroughRevision; rev++)
+        {
+            Require(hashes.TryGetValue(rev, out string? h) && h is { Length: 32 } && h.All(Uri.IsHexDigit),
+                "Invalid folded habitat fingerprint.");
+            foldedChangeHashes.Add(rev, h!.ToLowerInvariant());
+        }
+
+        Require(fm.Sites is { Length: > 0 and <= MaxSites }, "Invalid folded habitat sites.");
+        sites.Clear();
+        var setupTargets = new HashSet<string>(setup.Sites.SelectMany(s => s.Targets), StringComparer.Ordinal);
+        var placedTargets = new HashSet<string>(StringComparer.Ordinal);
+        var foldedSets = new Dictionary<string, (HashSet<string> Neighbors, HashSet<string> Targets)>(StringComparer.Ordinal);
+        foreach (var raw in fm.Sites)
+        {
+            ArgumentNullException.ThrowIfNull(raw);
+            ModuleCatalog.CheckId(raw.SiteId, "siteId");
+            Require(!sites.ContainsKey(raw.SiteId) && raw.Neighbors is { Length: <= MaxNeighborsPerSite } &&
+                raw.Targets is { Length: <= MaxTargetsPerSite }, "Duplicate or oversized folded site.");
+            var nSet = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var n in raw.Neighbors)
+            {
+                ModuleCatalog.CheckId(n, "siteId");
+                Require(n != raw.SiteId && nSet.Add(n), "Invalid folded site neighbor.");
+            }
+            var tSet = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var tid in raw.Targets)
+            {
+                ModuleCatalog.CheckId(tid, "targetId");
+                Require(tSet.Add(tid) && placedTargets.Add(tid) && (targets.ContainsKey(tid) || setupTargets.Contains(tid)),
+                    "Invalid or missing folded target.");
+            }
+            sites.Add(raw.SiteId, new(raw.SiteId, raw.Neighbors.Order(StringComparer.Ordinal).ToArray(),
+                raw.Targets.Order(StringComparer.Ordinal).ToArray()));
+            foldedSets.Add(raw.SiteId, (nSet, tSet));
+        }
+        foreach (var site in sites.Values)
+            Require(site.Neighbors.All(sites.ContainsKey), "Folded site references unknown neighbor.");
+        foreach (var orig in setup.Sites)
+        {
+            Require(foldedSets.TryGetValue(orig.SiteId, out var fsSets) &&
+                orig.Neighbors.All(fsSets.Neighbors.Contains) &&
+                orig.Targets.All(fsSets.Targets.Contains), "Folded habitat dropped immutable base site or members.");
+        }
+
+        foreach (var r in fm.RetiredSites ?? throw new InvalidDataException("Missing folded retired sites."))
+        {
+            Require(sites.ContainsKey(r) && retiredSites.Add(r), "Invalid folded retired site.");
+        }
+        foreach (var d in fm.Disconnected ?? throw new InvalidDataException("Missing folded disconnected edges."))
+        {
+            ArgumentNullException.ThrowIfNull(d);
+            Require(sites.TryGetValue(d.From, out var fs) && fs.Neighbors.Contains(d.To) && disconnected.Add((d.From, d.To)),
+                "Invalid folded disconnected edge.");
+        }
+        foreach (var tc in fm.TravelCosts ?? throw new InvalidDataException("Missing folded travel costs."))
+        {
+            ArgumentNullException.ThrowIfNull(tc);
+            Require(sites.TryGetValue(tc.From, out var fs) && fs.Neighbors.Contains(tc.To) &&
+                tc.Ticks is >= 1 and <= 10000 && travel.TryAdd((tc.From, tc.To), tc.Ticks),
+                "Invalid folded travel cost.");
+        }
+        foreach (var ba in fm.BrokenAt ?? throw new InvalidDataException("Missing folded break revisions."))
+        {
+            ArgumentNullException.ThrowIfNull(ba);
+            Require(sites.TryGetValue(ba.From, out var fs) && fs.Neighbors.Contains(ba.To) &&
+                ba.Revision >= 1 && ba.Revision <= fm.FoldedThroughRevision &&
+                brokenAt.TryAdd((ba.From, ba.To), ba.Revision),
+                "Invalid folded break revision.");
+        }
+        foreach (var dt in fm.Detached ?? throw new InvalidDataException("Missing folded detached targets."))
+        {
+            Require(placedTargets.Contains(dt) && detached.Add(dt), "Invalid folded detached target.");
+        }
+        foreach (var da in fm.DetachedAt ?? throw new InvalidDataException("Missing folded detach revisions."))
+        {
+            ArgumentNullException.ThrowIfNull(da);
+            Require(placedTargets.Contains(da.Key) && da.Revision >= 1 && da.Revision <= fm.FoldedThroughRevision &&
+                detachedAt.TryAdd(da.Key, da.Revision),
+                "Invalid folded detach revision.");
+        }
+        Require(disconnected.All(brokenAt.ContainsKey), "Missing folded break revision for disconnected edge.");
+        Require(detached.All(detachedAt.ContainsKey), "Missing folded detach revision for detached target.");
+        foldedMap = fm;
+        foldedThrough = fm.FoldedThroughRevision;
+        cachedTargetHabitat = null;
+        targetSiteCache = null;
+    }
 
     private void RestoreAutonomy(AutonomyImage image)
     {
         Install(image.Setup, true);
+        if (image.FoldedMap is { } fm) ApplyFoldedMap(fm, image.Setup);
         foreach (var change in image.Changes??[]) Require(Revise(change),"Duplicate habitat edit.");
         Require(image.Minds.Length <= 100000, "Invalid saved population.");
         foreach (var p in image.Passages)
@@ -44,7 +227,8 @@ internal sealed partial class Behavior
             var action = actors[id].Last;
             if (mind.Step is { } step)
             {
-                Require((step.MapRevision??0)>=0 && (step.MapRevision??0)<=changes.Count,"Invalid map revision.");
+                Require((step.MapRevision??0)>=0 && (step.MapRevision??0)<=CurrentMapRevision &&
+                    (step.MapRevision is not > 0 || step.MapRevision.Value >= foldedThrough), "Invalid map revision.");
                 Require(step.Token is { Length: 64 } && step.Token.All(Uri.IsHexDigit) && step.DueTick == mind.Due &&
                     mind.Turns > 0, "Invalid saved step.");
                 if (step.Work!=null) Require(step.ActionId==null && HostExecutes(mind),"Invalid work owner.");

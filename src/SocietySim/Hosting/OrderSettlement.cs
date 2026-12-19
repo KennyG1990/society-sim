@@ -109,6 +109,12 @@ internal sealed partial class Behavior
         batches[w.OrderId]=b with { Condition=proof.Condition,Completed=b.Completed+(success && w.Operation!=null?1:0),
             Deposit=collected?null:b.Deposit,Pickup=collected?null:b.Pickup,
             Last=new(who,tick,kind,m.Place,step),Proof=proof,Fact=fact??b.Fact,Cancellation=cancellation };
+        if (TrackWorkCompletions && success && cancellation == null && (w.Operation != null || delivered))
+        {
+            var rec = new WorkCompletionRecord(w.OrderId, step.Token, who, w.Quantity, tick, w.Operation);
+            if (workCompletions.TryAdd((w.OrderId, step.Token), rec))
+                workCompletionOrder.Add(rec);
+        }
         return kind;
     }
 
@@ -117,7 +123,10 @@ internal sealed partial class Behavior
         if (procedures.Count==0 && reports.Count==0) return null;
         var image=new WorkImage(procedures.Values.OrderBy(x=>x.Id,StringComparer.Ordinal).ThenBy(x=>x.Version).ToArray(),
             reports.Values.OrderBy(x=>x.ActorId,StringComparer.Ordinal).ThenBy(x=>x.SiteId,StringComparer.Ordinal).ToArray(),
-            batches.Values.OrderBy(x=>x.Order.OrderId,StringComparer.Ordinal).ToArray(),"");
+            batches.Values.OrderBy(x=>x.Order.OrderId,StringComparer.Ordinal).ToArray(),"")
+        {
+            Completions = workCompletionOrder.Count == 0 ? null : workCompletionOrder.ToArray()
+        };
         return image with { Digest=WorkDigest(image) };
     }
 
@@ -166,6 +175,37 @@ internal sealed partial class Behavior
                 else if (b.Last?.Kind!="delivered")
                     Require(HostExecutes(minds[b.Holder]) && minds[b.Holder].RetiredAt==null &&
                         carrying.TryAdd(b.Holder,o.OrderId),"Conflicting custody.");
+            }
+            if (image.Completions is { } comps)
+            {
+                var deliveredCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+                var opCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (var rec in comps)
+                {
+                    ArgumentNullException.ThrowIfNull(rec);
+                    Require(!string.IsNullOrWhiteSpace(rec.OrderId) && !string.IsNullOrWhiteSpace(rec.Token) &&
+                        !string.IsNullOrWhiteSpace(rec.ActorId) && (rec.OperationId == null || !string.IsNullOrWhiteSpace(rec.OperationId)) &&
+                        rec.Quantity > 0 && rec.Tick >= 0 && rec.Tick <= tick, "Invalid saved completion record.");
+                    if (!batches.TryGetValue(rec.OrderId, out var b) || !minds.ContainsKey(rec.ActorId) ||
+                        rec.Quantity != b.Order.Quantity)
+                        throw new InvalidDataException("Invalid saved completion order reference.");
+                    if (rec.OperationId == null)
+                    {
+                        Require(b.Last?.Kind == "delivered" && rec.ActorId == b.Holder && rec.Tick == b.Last.Tick &&
+                            deliveredCounts.GetValueOrDefault(rec.OrderId) == 0, "Invalid saved delivery completion.");
+                        deliveredCounts[rec.OrderId] = 1;
+                    }
+                    else
+                    {
+                        var proc = procedures[(b.Order.ProcedureId, b.Order.Version)];
+                        Require(proc.Operations.Any(op => op.Id == rec.OperationId), "Unknown completed operation.");
+                        int count = opCounts.GetValueOrDefault(rec.OrderId) + 1;
+                        Require(count <= b.Completed, "Completion count exceeds order completions.");
+                        opCounts[rec.OrderId] = count;
+                    }
+                    Require(workCompletions.TryAdd((rec.OrderId, rec.Token), rec), "Duplicate saved completion record.");
+                    workCompletionOrder.Add(rec);
+                }
             }
         }
         foreach (var m in minds.Values)

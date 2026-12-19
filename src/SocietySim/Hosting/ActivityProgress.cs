@@ -8,8 +8,20 @@ public sealed record ActivityProgress(string Token,string ActionId,int Version,s
 
 public sealed partial class EngineSession
 {
-    public bool InterruptActivity(Interruption input) => Decisions.Interrupt(input,executionSession);
-    public bool ContinueActivity(Continuation input) => Decisions.Continue(input,executionSession);
+    public bool InterruptActivity(Interruption input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation();
+        return RecordApplied(Decisions.Interrupt(input,executionSession), CurrentMaxTick(), "behavior",
+            "interruptActivity", actorId: input.ActorId, referenceId: input.Token);
+    }
+    public bool ContinueActivity(Continuation input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation();
+        return RecordApplied(Decisions.Continue(input,executionSession), CurrentMaxTick(), "behavior",
+            "continueActivity", actorId: input.ActorId, subjectId: input.Decision, referenceId: input.Token);
+    }
 }
 
 internal sealed partial class Behavior

@@ -1,0 +1,642 @@
+namespace SocietySim.Hosting;
+
+public sealed record AffectEventRequest(
+    string EventId,
+    long Tick,
+    string ActorId,
+    string Kind,
+    string EvidenceId,
+    string? OtherActorId = null,
+    string? Site = null,
+    int Intensity = 2,
+    bool Private = false);
+
+public sealed record AffectSupportRequest(
+    string EventId,
+    long Tick,
+    string SupporterId,
+    string RecipientId,
+    string? EvidenceId = null,
+    string? Site = null,
+    int Strength = 2);
+
+public sealed record AffectQuery(string? ActorId = null, long? AsOfTick = null, string? ListenerId = null);
+
+public sealed record AffectCauseView(
+    string EventId,
+    long Tick,
+    string Kind,
+    string EvidenceId,
+    string Basis,
+    string? OtherActorId = null,
+    string? Site = null);
+
+public sealed record AffectSnapshot(
+    int Stress,
+    int Grief,
+    int Resentment,
+    int Morale,
+    string Mood,
+    AffectCauseView[] VisibleCauses);
+
+public sealed record ActorAffectView(
+    string ActorId,
+    long Tick,
+    int Stress,
+    int Grief,
+    int Resentment,
+    int Morale,
+    string Mood,
+    AffectCauseView[] VisibleCauses);
+
+public sealed record AffectStatusView(long Tick, ActorAffectView[] Actors);
+
+internal sealed record ActorAffectBounds(
+    string ActorId,
+    long LastTick,
+    int Stress,
+    int Grief,
+    int Resentment,
+    int Morale);
+
+internal sealed record AffectJournalEntry(
+    AffectEventRequest? Event = null,
+    AffectSupportRequest? Support = null,
+    int? SocialCount = null,
+    int? LifecycleCount = null,
+    bool AutoHook = false);
+
+internal sealed record AffectImage(
+    AffectJournalEntry[] Events,
+    ActorAffectBounds[] States,
+    Dictionary<string, int>? RetiredCounts = null);
+
+internal sealed class AffectBook
+{
+    private const long MaxTick = 1_000_000_000_000;
+
+    private sealed record AppliedDelta(
+        long Tick,
+        int DStress,
+        int DGrief,
+        int DResentment,
+        int DMorale,
+        AffectCauseView Cause,
+        bool Private);
+
+    private sealed class ActorState(string actorId)
+    {
+        public string ActorId { get; } = actorId;
+        public long LastTick { get; set; }
+        public int Stress { get; set; }
+        public int Grief { get; set; }
+        public int Resentment { get; set; }
+        public int Morale { get; set; } = 50;
+        public List<AppliedDelta> History { get; } = [];
+    }
+
+    private readonly List<AffectJournalEntry> ordered = [];
+    private readonly Dictionary<string, AffectJournalEntry> byEventId = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ActorState> states = new(StringComparer.Ordinal);
+    private readonly HashSet<(string ActorId, string Kind, string CanonicalId)> citedEvidence = [];
+    private readonly Dictionary<(string SupporterId, string RecipientId), long> lastSupportTick = [];
+    private readonly Dictionary<string, int> retiredAfterCount = new(StringComparer.Ordinal);
+
+    public long Tick { get; private set; }
+    internal bool HasEvent(string eventId) => byEventId.ContainsKey(eventId);
+    internal void MarkRetiredWithoutExit(string actorId) => retiredAfterCount[actorId] = ordered.Count;
+    internal string[] ReferencedEvidenceIds() =>
+        ordered.Select(e => e.Event?.EvidenceId ?? e.Support?.EvidenceId)
+            .Where(id => id != null)
+            .Select(id => id!)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+    private static void CheckTick(long tick)
+    {
+        if (tick is < 0 or > MaxTick)
+            throw new ArgumentException("Supply a nonnegative affect tick within bounds.");
+    }
+
+    private static (int Stress, int Grief, int Resentment, int Morale) Decay(
+        int stress, int grief, int resentment, int morale, long fromTick, long toTick)
+    {
+        if (toTick <= fromTick) return (stress, grief, resentment, morale);
+        long rawDt = toTick - fromTick;
+        long dt = Math.Min(rawDt, 1_000L);
+        int s = Math.Clamp((int)(stress - dt * 2L), 0, 100);
+        long dgSteps = rawDt > 1_000L ? 500L : ((toTick / 2L) - (fromTick / 2L));
+        int g = Math.Clamp((int)(grief - dgSteps), 0, 100);
+        int r = Math.Clamp((int)(resentment - dt), 0, 100);
+        int m = morale > 50
+            ? Math.Clamp((int)Math.Max(50L, morale - dt), 0, 100)
+            : Math.Clamp((int)Math.Min(50L, morale + dt), 0, 100);
+        return (s, g, r, m);
+    }
+
+    private static string MoodLabel(int stress, int grief, int resentment, int morale)
+    {
+        if (grief >= 30 && grief >= stress && grief >= resentment) return "grieving";
+        if (stress >= 35) return "distressed";
+        if (resentment >= 35) return "resentful";
+        if (morale >= 65 && stress < 20 && grief < 20) return "uplifted";
+        return "steady";
+    }
+
+    private static int ScaleHalf(int delta) => delta == 0 ? 0 : (delta > 0 ? Math.Max(1, delta / 2) : Math.Min(-1, delta / 2));
+
+    private bool CheckIdempotent(string eventId, AffectJournalEntry desired)
+    {
+        if (!byEventId.TryGetValue(eventId, out var prior)) return true;
+        if (prior.Event != desired.Event || prior.Support != desired.Support || prior.AutoHook != desired.AutoHook)
+            throw new InvalidOperationException($"Affect event ID '{eventId}' already identifies a different record.");
+        return false;
+    }
+
+    private static void RequireKnownActive(
+        string actorId,
+        string label,
+        Func<string, bool> isKnownActor,
+        Func<string, int?> activeDepSeq)
+    {
+        ModuleCatalog.CheckId(actorId, label);
+        if (!isKnownActor(actorId))
+            throw new ArgumentException($"Unknown actor '{actorId}'.");
+        if (activeDepSeq(actorId) == null)
+            throw new ArgumentException($"Actor '{actorId}' has exited, migrated, or died.");
+    }
+
+    private void CommitDelta(string actorId, long tick, int ds, int dg, int dr, int dm, AffectCauseView cause, bool isPrivate)
+    {
+        if (!states.TryGetValue(actorId, out var st))
+            states[actorId] = st = new(actorId);
+        var (s, g, r, m) = Decay(st.Stress, st.Grief, st.Resentment, st.Morale, st.LastTick, tick);
+        st.Stress = Math.Clamp(s + ds, 0, 100);
+        st.Grief = Math.Clamp(g + dg, 0, 100);
+        st.Resentment = Math.Clamp(r + dr, 0, 100);
+        st.Morale = Math.Clamp(m + dm, 0, 100);
+        st.LastTick = tick;
+        st.History.Add(new(tick, ds, dg, dr, dm, cause, isPrivate));
+    }
+
+    public bool Record(
+        AffectEventRequest input,
+        Func<string, bool> isKnownActor,
+        Func<string, int?> activeDepSeq,
+        Func<string, string, string, string?, string?, long, (string? Basis, string? CanonicalId)> evidenceBasis,
+        long socialTick = 0,
+        long lifecycleTick = 0,
+        int socialCount = 0,
+        int lifecycleCount = 0,
+        bool autoHook = false,
+        bool restore = false)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ModuleCatalog.CheckId(input.EventId, "eventId");
+        if (!autoHook && input.EventId.StartsWith("auto/", StringComparison.Ordinal))
+            throw new ArgumentException("Affect event IDs starting with 'auto/' are reserved for engine hooks.");
+        ModuleCatalog.CheckId(input.ActorId, "actorId");
+        ModuleCatalog.CheckId(input.Kind, "kind");
+        ModuleCatalog.CheckId(input.EvidenceId, "evidenceId");
+        if (input.OtherActorId != null) ModuleCatalog.CheckId(input.OtherActorId, "otherActorId");
+        if (input.Site != null) ModuleCatalog.CheckId(input.Site, "site");
+        if (input.Kind is not ("bereavement" or "insolvency" or "betrayal" or "hardship" or "rescue" or "recognition"))
+            throw new ArgumentException("Select affect kind bereavement, insolvency, betrayal, hardship, rescue, or recognition.");
+        if (input.Intensity is < 1 or > 3)
+            throw new ArgumentException("Supply affect intensity in 1..3.");
+        CheckTick(input.Tick);
+
+        var entry = new AffectJournalEntry(Event: input, SocialCount: socialCount, LifecycleCount: lifecycleCount, AutoHook: autoHook);
+        if (!CheckIdempotent(input.EventId, entry)) return false;
+        if (input.Tick < Tick)
+            throw new ArgumentException("Affect tick cannot move backward.");
+        if (!restore && (input.Tick < socialTick || input.Tick < lifecycleTick))
+            throw new ArgumentException("Affect tick precedes social or lifecycle clock.");
+
+        RequireKnownActive(input.ActorId, "actorId", isKnownActor, activeDepSeq);
+        if (input.OtherActorId != null && !isKnownActor(input.OtherActorId))
+            throw new ArgumentException($"Unknown otherActorId '{input.OtherActorId}'.");
+
+        var (basis, canonicalId) = evidenceBasis(input.ActorId, input.Kind, input.EvidenceId, input.OtherActorId, input.Site, input.Tick);
+        if (basis is not ("witnessed" or "hearsay") || string.IsNullOrEmpty(canonicalId))
+            throw new ArgumentException("Actor holds no valid witnessed or attributed evidence for this affect event.");
+
+        var citeKey = (input.ActorId, input.Kind, canonicalId);
+        if (!citedEvidence.Add(citeKey))
+            throw new InvalidOperationException("This evidence has already been cited for this actor and affect kind.");
+
+        int i = input.Intensity;
+        var (bs, bg, br, bm) = input.Kind switch
+        {
+            "bereavement" => (8 * i, 14 * i, 0, -10 * i),
+            "insolvency" => (12 * i, 0, 0, -10 * i),
+            "betrayal" => (6 * i, 0, 14 * i, -8 * i),
+            "hardship" => (10 * i, 0, 0, -6 * i),
+            "rescue" => (-8 * i, -4 * i, -4 * i, 10 * i),
+            _ => (-5 * i, 0, 0, 12 * i)
+        };
+        if (basis == "hearsay")
+        {
+            bs = ScaleHalf(bs);
+            bg = ScaleHalf(bg);
+            br = ScaleHalf(br);
+            bm = ScaleHalf(bm);
+        }
+
+        var cause = new AffectCauseView(input.EventId, input.Tick, input.Kind, input.EvidenceId, basis, input.OtherActorId, input.Site);
+        CommitDelta(input.ActorId, input.Tick, bs, bg, br, bm, cause, input.Private);
+
+        byEventId.Add(input.EventId, entry);
+        ordered.Add(entry);
+        Tick = input.Tick;
+        return true;
+    }
+
+    public bool Support(
+        AffectSupportRequest input,
+        Social? social,
+        Func<string, bool> isKnownActor,
+        Func<string, int?> activeDepSeq,
+        Func<string, string, string, string?, string?, long, (string? Basis, string? CanonicalId)>? evidenceBasis = null,
+        long socialTick = 0,
+        long lifecycleTick = 0,
+        int socialCount = 0,
+        int lifecycleCount = 0,
+        bool restore = false)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ModuleCatalog.CheckId(input.EventId, "eventId");
+        if (input.EventId.StartsWith("auto/", StringComparison.Ordinal))
+            throw new ArgumentException("Affect event IDs starting with 'auto/' are reserved for engine hooks.");
+        ModuleCatalog.CheckId(input.SupporterId, "supporterId");
+        ModuleCatalog.CheckId(input.RecipientId, "recipientId");
+        if (input.EvidenceId != null) ModuleCatalog.CheckId(input.EvidenceId, "evidenceId");
+        if (input.Site != null) ModuleCatalog.CheckId(input.Site, "site");
+        if (input.SupporterId == input.RecipientId)
+            throw new ArgumentException("Supporter and recipient must be distinct actors.");
+        if (input.Strength is < 1 or > 3)
+            throw new ArgumentException("Supply affect support strength in 1..3.");
+        CheckTick(input.Tick);
+
+        var entry = new AffectJournalEntry(Support: input, SocialCount: socialCount, LifecycleCount: lifecycleCount);
+        if (!CheckIdempotent(input.EventId, entry)) return false;
+        if (input.Tick < Tick)
+            throw new ArgumentException("Affect tick cannot move backward.");
+        if (!restore && (input.Tick < socialTick || input.Tick < lifecycleTick))
+            throw new ArgumentException("Affect tick precedes social or lifecycle clock.");
+
+        RequireKnownActive(input.SupporterId, "supporterId", isKnownActor, activeDepSeq);
+        RequireKnownActive(input.RecipientId, "recipientId", isKnownActor, activeDepSeq);
+
+        var pairKey = (input.SupporterId, input.RecipientId);
+        if (lastSupportTick.TryGetValue(pairKey, out long prevTick) && input.Tick < prevTick + 4L)
+            throw new InvalidOperationException("Affect support from the same supporter requires a 4-tick cooldown.");
+
+        if (social != null)
+        {
+            if (social.HasRivalry(input.RecipientId, input.SupporterId))
+                throw new InvalidOperationException("Rivalry prevents social support recovery.");
+            if (social.BaseTrust(input.RecipientId, input.SupporterId) < 25)
+                throw new InvalidOperationException("Insufficient recipient trust for social support recovery.");
+        }
+
+        string basis = "witnessed";
+        if (input.EvidenceId != null)
+        {
+            if (evidenceBasis == null)
+                throw new ArgumentException("Supplied evidence cannot be verified.");
+            var (resolvedBasis, canonicalId) = evidenceBasis(input.RecipientId, "rescue", input.EvidenceId, input.SupporterId, input.Site, input.Tick);
+            if (resolvedBasis is not ("witnessed" or "hearsay") || string.IsNullOrEmpty(canonicalId))
+                throw new ArgumentException("Support evidence is invalid or ungrounded.");
+            basis = resolvedBasis;
+        }
+
+        int s = input.Strength;
+        var cause = new AffectCauseView(input.EventId, input.Tick, "support", input.EvidenceId ?? input.EventId,
+            basis, input.SupporterId, input.Site);
+        CommitDelta(input.RecipientId, input.Tick, -6 * s, -5 * s, -4 * s, 6 * s, cause, isPrivate: false);
+        lastSupportTick[pairKey] = input.Tick;
+
+        byEventId.Add(input.EventId, entry);
+        ordered.Add(entry);
+        Tick = input.Tick;
+        return true;
+    }
+
+    private (int Stress, int Grief, int Resentment, int Morale, List<AppliedDelta> Causes) EvaluateAt(ActorState st, long atTick)
+    {
+        if (atTick >= st.LastTick)
+        {
+            var (s, g, r, m) = Decay(st.Stress, st.Grief, st.Resentment, st.Morale, st.LastTick, atTick);
+            return (s, g, r, m, st.History);
+        }
+        int cs = 0, cg = 0, cr = 0, cm = 50;
+        long prev = 0;
+        var causes = new List<AppliedDelta>();
+        foreach (var h in st.History)
+        {
+            if (h.Tick > atTick) break;
+            (cs, cg, cr, cm) = Decay(cs, cg, cr, cm, prev, h.Tick);
+            cs = Math.Clamp(cs + h.DStress, 0, 100);
+            cg = Math.Clamp(cg + h.DGrief, 0, 100);
+            cr = Math.Clamp(cr + h.DResentment, 0, 100);
+            cm = Math.Clamp(cm + h.DMorale, 0, 100);
+            prev = h.Tick;
+            causes.Add(h);
+        }
+        (cs, cg, cr, cm) = Decay(cs, cg, cr, cm, prev, atTick);
+        return (cs, cg, cr, cm, causes);
+    }
+
+    internal int ScoreMultiplierBps(string actorId, ActionRule action, long atTick)
+    {
+        if (!states.TryGetValue(actorId, out var st)) return 10_000;
+        var (s, g, r, m, _) = EvaluateAt(st, atTick);
+        if (s == 0 && g == 0 && r == 0 && m == 50) return 10_000;
+        int effort = action.Cost + action.Duration;
+        int bps = 10_000 + (m - 50) * 20;
+        if (effort <= 2) bps += (s + g) * 10;
+        else if (effort >= 4) bps -= (s + g) * 15;
+        return Math.Clamp(bps, 7_000, 12_000);
+    }
+
+    public AffectSnapshot SnapshotFor(
+        string actorId,
+        long asOfTick,
+        string? listenerId,
+        Func<string, string, long, bool> listenerCanSee,
+        bool defaultOwn = true)
+    {
+        if (!states.TryGetValue(actorId, out var st))
+            return new(0, 0, 0, 50, "steady", []);
+        var (s, g, r, m, rawCauses) = EvaluateAt(st, asOfTick);
+        bool own = listenerId == null ? defaultOwn : listenerId == actorId;
+        var visible = rawCauses
+            .Where(c => c.Tick <= asOfTick && (own ||
+                (listenerId != null && !c.Private && ((c.Cause.Kind == "support" && c.Cause.OtherActorId == listenerId) ||
+                    listenerCanSee(listenerId, c.Cause.EvidenceId, asOfTick)))))
+            .Select(c => c.Cause)
+            .ToArray();
+        return new(s, g, r, m, MoodLabel(s, g, r, m), visible);
+    }
+
+    public AffectStatusView View(
+        AffectQuery? query,
+        Func<string, string, long, bool> listenerCanSee)
+    {
+        var q = query ?? new();
+        if (q.ActorId != null) ModuleCatalog.CheckId(q.ActorId, "actorId");
+        if (q.ListenerId != null) ModuleCatalog.CheckId(q.ListenerId, "listenerId");
+        if (q.AsOfTick is < 0 or > MaxTick)
+            throw new ArgumentException("Supply a nonnegative asOfTick within bounds.");
+        long asOf = q.AsOfTick ?? Tick;
+
+        IEnumerable<string> targetIds = q.ActorId != null
+            ? [q.ActorId]
+            : states.Keys.Order(StringComparer.Ordinal);
+        var views = targetIds
+            .Select(id =>
+            {
+                var snap = SnapshotFor(id, asOf, q.ListenerId, listenerCanSee);
+                return new ActorAffectView(id, asOf, snap.Stress, snap.Grief, snap.Resentment, snap.Morale, snap.Mood, snap.VisibleCauses);
+            })
+            .ToArray();
+        return new(Tick, views);
+    }
+
+    public IEnumerable<Evidence> Visible(
+        ContextQuery query,
+        Func<string, string, long, bool> listenerCanSee)
+    {
+        if (!states.TryGetValue(query.ActorId, out var st)) yield break;
+        var (s, g, r, m, rawCauses) = EvaluateAt(st, query.AsOfTick);
+        long? latest = null;
+        foreach (var c in rawCauses)
+            if (c.Tick <= query.AsOfTick && (latest == null || c.Tick > latest.Value))
+                latest = c.Tick;
+        if (latest == null) yield break;
+
+        var snap = SnapshotFor(query.ActorId, query.AsOfTick, query.ListenerId, listenerCanSee, defaultOwn: false);
+        string causesSummary = snap.VisibleCauses.Length == 0
+            ? "none"
+            : string.Join("; ", snap.VisibleCauses.Select(c =>
+                c.OtherActorId != null
+                    ? $"{c.Kind}:{c.OtherActorId}@{c.Tick}({c.EvidenceId})"
+                    : $"{c.Kind}@{c.Tick}({c.EvidenceId})"));
+        string text = $"Affect mood {snap.Mood} (stress {snap.Stress}, grief {snap.Grief}, resentment {snap.Resentment}, morale {snap.Morale}); causes: {causesSummary}";
+        yield return new($"affect/{query.ActorId}/summary", "persona", "witnessed", query.ActorId,
+            latest.Value, text, Site: null, Kind: "affect", Subject: query.ActorId);
+    }
+
+    public AffectImage Capture() => new(
+        ordered.ToArray(),
+        states.Values.OrderBy(s => s.ActorId, StringComparer.Ordinal)
+            .Select(s => new ActorAffectBounds(s.ActorId, s.LastTick, s.Stress, s.Grief, s.Resentment, s.Morale))
+            .ToArray(),
+        retiredAfterCount.Count == 0 ? null : new Dictionary<string, int>(retiredAfterCount, StringComparer.Ordinal));
+
+    public static AffectBook Restore(
+        AffectImage image,
+        ActorIdentities ids,
+        Social? social,
+        LifecycleBook? lifecycle,
+        PersonalMemory? memory,
+        IReadOnlyDictionary<string, long> retiredWithoutExit)
+    {
+        if (image?.Events == null || image.States == null)
+            throw new InvalidDataException("Missing affect checkpoint state.");
+        foreach (var bs in image.States)
+        {
+            if (bs == null || string.IsNullOrWhiteSpace(bs.ActorId) || !ids.Known(bs.ActorId) ||
+                bs.LastTick is < 0 or > MaxTick ||
+                bs.Stress is < 0 or > 100 || bs.Grief is < 0 or > 100 ||
+                bs.Resentment is < 0 or > 100 || bs.Morale is < 0 or > 100)
+                throw new InvalidDataException("Invalid or out-of-range actor affect bounds in checkpoint.");
+        }
+
+        var book = new AffectBook();
+        if (image.RetiredCounts != null)
+        {
+            foreach (var (actorId, cut) in image.RetiredCounts)
+            {
+                if (!ids.Known(actorId) || !retiredWithoutExit.ContainsKey(actorId) ||
+                    cut < 0 || cut > image.Events.Length)
+                    throw new InvalidDataException("Invalid retired affect cutoff in checkpoint.");
+                book.retiredAfterCount[actorId] = cut;
+            }
+        }
+        var socEvents = social?.EventsSnapshot() ?? [];
+        var lcEvents = lifecycle?.EventsSnapshot() ?? [];
+        int socCursor = 0;
+        int lcCursor = 0;
+        var replaySoc = social == null ? null : new Social();
+        var socExited = new HashSet<string>(StringComparer.Ordinal);
+        var lcActive = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var lcNeedsCare = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var lcGuardian = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var lcHomeSite = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var depCount = new Dictionary<string, int>(StringComparer.Ordinal);
+        var lcDeathTies = new Dictionary<string, (string DeceasedActor, long Tick, string? HomeSite, HashSet<string> Linked)>(StringComparer.Ordinal);
+
+        try
+        {
+            for (int rowIndex = 0; rowIndex < image.Events.Length; rowIndex++)
+            {
+                var row = image.Events[rowIndex];
+                if (row == null || (row.Event != null) == (row.Support != null))
+                    throw new InvalidDataException("Affect journal entry must carry exactly one operation.");
+                if (row.SocialCount is not int sc || row.LifecycleCount is not int lc)
+                    throw new InvalidDataException("Missing cross-module event counters on affect journal entry.");
+                if (sc < socCursor || sc > socEvents.Length || lc < lcCursor || lc > lcEvents.Length)
+                    throw new InvalidDataException("Affect checkpoint module counters are out of order.");
+
+                long entryTick = row.Event?.Tick ?? row.Support!.Tick;
+
+                while (socCursor < sc)
+                {
+                    var ev = socEvents[socCursor++];
+                    if (ev.Tick > entryTick)
+                        throw new InvalidDataException("Affect social counter ahead of entry tick.");
+                    if (!replaySoc!.Apply(ev, ids, null, restoring: true))
+                        throw new InvalidDataException("Inconsistent social history during affect restore.");
+                    if (ev.Kind == "exit")
+                    {
+                        socExited.Add(ev.ActorId);
+                        depCount[ev.ActorId] = depCount.GetValueOrDefault(ev.ActorId) + 1;
+                    }
+                }
+                if (socCursor < socEvents.Length && socEvents[socCursor].Tick < entryTick)
+                    throw new InvalidDataException("Affect social counter trails prior social history.");
+
+                while (lcCursor < lc)
+                {
+                    var ev = lcEvents[lcCursor++];
+                    if (ev.Tick > entryTick)
+                        throw new InvalidDataException("Affect lifecycle counter ahead of entry tick.");
+                    switch (ev.Kind)
+                    {
+                        case "seed" or "birth":
+                            lcNeedsCare[ev.ActorId] = ev.NeedsCare ?? (ev.Kind == "birth");
+                            lcActive[ev.ActorId] = true;
+                            lcGuardian[ev.ActorId] = ev.GuardianId;
+                            if (ev.HomeSite != null) lcHomeSite[ev.ActorId] = ev.HomeSite;
+                            break;
+                        case "arrive":
+                        {
+                            if (lcActive.ContainsKey(ev.ActorId))
+                            {
+                                bool nextCare = ev.NeedsCare ?? lcNeedsCare.GetValueOrDefault(ev.ActorId);
+                                lcNeedsCare[ev.ActorId] = nextCare;
+                                lcActive[ev.ActorId] = true;
+                                if (!nextCare) lcGuardian[ev.ActorId] = null;
+                                else if (ev.GuardianId != null) lcGuardian[ev.ActorId] = ev.GuardianId;
+                            }
+                            else
+                            {
+                                lcNeedsCare[ev.ActorId] = ev.NeedsCare ?? false;
+                                lcActive[ev.ActorId] = true;
+                                lcGuardian[ev.ActorId] = ev.GuardianId;
+                            }
+                            if (ev.HomeSite != null) lcHomeSite[ev.ActorId] = ev.HomeSite;
+                            break;
+                        }
+                        case "stage":
+                        {
+                            bool nextCare = ev.NeedsCare ?? lcNeedsCare.GetValueOrDefault(ev.ActorId);
+                            lcNeedsCare[ev.ActorId] = nextCare;
+                            if (!nextCare) lcGuardian[ev.ActorId] = null;
+                            else if (ev.GuardianId != null) lcGuardian[ev.ActorId] = ev.GuardianId;
+                            if (ev.HomeSite != null) lcHomeSite[ev.ActorId] = ev.HomeSite;
+                            break;
+                        }
+                        case "assignGuardian":
+                            lcNeedsCare[ev.ActorId] = true;
+                            if (ev.GuardianId != null) lcGuardian[ev.ActorId] = ev.GuardianId;
+                            if (ev.HomeSite != null) lcHomeSite[ev.ActorId] = ev.HomeSite;
+                            break;
+                        case "handoffCare":
+                            if (ev.GuardianId != null) lcGuardian[ev.ActorId] = ev.GuardianId;
+                            if (ev.HomeSite != null) lcHomeSite[ev.ActorId] = ev.HomeSite;
+                            break;
+                        case "migrate":
+                            lcActive[ev.ActorId] = false;
+                            lcGuardian[ev.ActorId] = null;
+                            depCount[ev.ActorId] = depCount.GetValueOrDefault(ev.ActorId) + 1;
+                            break;
+                        case "death":
+                            var linked = new HashSet<string>(StringComparer.Ordinal);
+                            if (lcGuardian.TryGetValue(ev.ActorId, out var g) && g != null && lcActive.GetValueOrDefault(g))
+                                linked.Add(g);
+                            foreach (var (depId, guardId) in lcGuardian)
+                                if (guardId == ev.ActorId && lcActive.GetValueOrDefault(depId))
+                                    linked.Add(depId);
+                            lcDeathTies[ev.EventId] = (ev.ActorId, ev.Tick, ev.HomeSite ?? lcHomeSite.GetValueOrDefault(ev.ActorId), linked);
+                            lcActive[ev.ActorId] = false;
+                            lcNeedsCare[ev.ActorId] = false;
+                            lcGuardian[ev.ActorId] = null;
+                            foreach (var depId in lcGuardian.Keys.Where(k => lcGuardian[k] == ev.ActorId).ToArray())
+                                lcGuardian[depId] = null;
+                            depCount[ev.ActorId] = depCount.GetValueOrDefault(ev.ActorId) + 1;
+                            break;
+                    }
+                }
+                if (lcCursor < lcEvents.Length && lcEvents[lcCursor].Tick < entryTick)
+                    throw new InvalidDataException("Affect lifecycle counter trails prior lifecycle history.");
+
+                int? DepSeq(string a)
+                {
+                    if (socExited.Contains(a) || lcActive.TryGetValue(a, out bool act) && !act)
+                        return null;
+                    if (retiredWithoutExit.TryGetValue(a, out long rt))
+                    {
+                        bool hasCut = book.retiredAfterCount.TryGetValue(a, out int cut);
+                        if (hasCut ? (rowIndex >= cut || entryTick > rt) : entryTick >= rt)
+                            return null;
+                    }
+                    return depCount.GetValueOrDefault(a);
+                }
+
+                (string? Basis, string? CanonicalId) Evidence(
+                    string actorId, string kind, string evidenceId, string? otherActorId, string? site, long tick)
+                {
+                    if (kind == "bereavement" && lcDeathTies.TryGetValue(evidenceId, out var dTie) &&
+                        dTie.Tick <= tick && dTie.Linked.Contains(actorId) &&
+                        (otherActorId == null || dTie.DeceasedActor == otherActorId) &&
+                        (site == null || dTie.HomeSite == site))
+                        return ("witnessed", "lc:" + evidenceId);
+                    if (memory?.TryGetWitnessedAtOrBefore(actorId, evidenceId, tick, out var obs) == true &&
+                        (site == null || obs!.Site == site) &&
+                        (otherActorId == null || obs!.Subject == otherActorId))
+                        return ("witnessed", "mem:" + obs!.EventId);
+                    if (site != null || replaySoc == null) return (null, null);
+                    var (sBasis, sCanonical) = replaySoc.AffectEvidenceBasis(actorId, kind, evidenceId, otherActorId, tick);
+                    return sBasis != null && sCanonical != null ? (sBasis, "soc:" + sCanonical) : (null, null);
+                }
+
+                if (row.Event is { } evRow)
+                {
+                    if (row.AutoHook != evRow.EventId.StartsWith("auto/", StringComparison.Ordinal))
+                        throw new InvalidDataException("Invalid affect autoHook flag in checkpoint.");
+                    if (!book.Record(evRow, ids.Known, DepSeq, Evidence, 0, 0, sc, lc, row.AutoHook, restore: true))
+                        throw new InvalidDataException("Duplicate affect event in checkpoint.");
+                }
+                else if (row.Support is { } supRow)
+                {
+                    if (row.AutoHook)
+                        throw new InvalidDataException("Affect support entry cannot set autoHook.");
+                    if (!book.Support(supRow, replaySoc, ids.Known, DepSeq, Evidence, 0, 0, sc, lc, restore: true))
+                        throw new InvalidDataException("Duplicate affect support event in checkpoint.");
+                }
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or KeyNotFoundException)
+        {
+            throw new InvalidDataException("Invalid affect history in checkpoint.", ex);
+        }
+
+        var rebuilt = book.Capture().States;
+        if (!rebuilt.SequenceEqual(image.States))
+            throw new InvalidDataException("Tampered or mismatched affect state summary in checkpoint.");
+        return book;
+    }
+}

@@ -8,6 +8,7 @@ public sealed partial class EngineSession
 {
     private bool Unscheduled(string id,long revision,bool withdraw) =>
         identities?.Resolve(new(ActorId:id))?.Revision==revision && (withdraw || !Departed(id) &&
+        !NetworkInTransit(id) &&
         !ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(id) &&
         commerce?.Hired(id)!=true && parkedOwners?.Contains(id)!=true &&
         social?.Attending(id,Decisions.Now)!=true && institution?.Worked(id,Decisions.Now)!=true &&
@@ -15,9 +16,20 @@ public sealed partial class EngineSession
         image.Commerce?.Events.Any(e=>e.Input.Tick==Decisions.Now &&
             (Commerce.Worker(e.Input)==id || e.Input.Kind=="handover" && e.Input.Other==id))!=true);
 
-    public void DisconnectAdapter() => behavior?.ClearExternalEvidence();
+    public void DisconnectAdapter()
+    {
+        behavior?.ClearExternalEvidence();
+        DisposeForks();
+    }
 
-    public bool ReportReach(ContactReach observation) => Decisions.ReportReach(observation);
+    public bool ReportReach(ContactReach observation)
+    {
+        ArgumentNullException.ThrowIfNull(observation);
+        CheckForkMutation(observation.Tick);
+        return RecordApplied(Decisions.ReportReach(observation), observation.Tick, "behavior", "reach",
+            actorId: observation.ActorId, otherActorId: observation.Listener, siteId: observation.SiteId,
+            subjectId: observation.Outcome);
+    }
 }
 
 internal sealed partial class Behavior
@@ -69,7 +81,8 @@ internal sealed partial class Behavior
         ArgumentNullException.ThrowIfNull(r);
         var m=minds[r.ActorId];
         Require(r.World==world && r.Tick==tick && r.Until>tick && r.Until<=Math.Min(MaxTick,tick+1000) &&
-            m.RetiredAt==null && sites.ContainsKey(r.SiteId) && !retiredSites.Contains(r.SiteId) &&
+            m.RetiredAt==null && ((!r.Permitted || !r.Available) || NetworkTransit?.Invoke(r.ActorId)!=true) &&
+            sites.ContainsKey(r.SiteId) && !retiredSites.Contains(r.SiteId) &&
             ModuleCatalog.ValidId(r.Outcome) && External(r.Listener,r.IdentityRevision,!r.Permitted || !r.Available) &&
             m.Help?.Policy.Contacts.Any(c=>c.ActorId==r.Listener && c.IdentityRevision==r.IdentityRevision)==true,
             "Expected current scoped contact evidence.");

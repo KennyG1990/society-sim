@@ -14,6 +14,8 @@ public sealed record DefinitionResult(bool Applied, string[] MissingNeeds, strin
 public sealed record BehaviorDefinitions(NeedRule[] Needs, ResourceRule[] Resources, ActionRule[] Actions);
 public sealed record InitialNeed(string ActorId, string NeedId, int Level);
 public sealed record Supply(string TargetId, string ResourceId, int Units, long Revision);
+public sealed record TargetReconciliation(string World, string TargetId, int Units, long Revision, long Tick, string Source, string Reason);
+public sealed record NeedDelta(string World, string EventId, string ActorId, string NeedId, int Delta, long Tick, string Source, string Reason, bool Wake = true);
 public sealed record Opportunity(string TargetId, int Cost = 0);
 public sealed record ChoiceRequest(string ActorId, long Turn, long Tick, Opportunity[] Opportunities, string? ContextId = null);
 public sealed record ActionOutcome(string ActorId, string IntentId, long Tick, bool Success);
@@ -25,7 +27,7 @@ public sealed record Intent(string IntentId, string ActionId, int Version, strin
 }
 public sealed record Decision(string ActorId, long Turn, long Tick, string State, Intent? Intent = null, ActionOutcome? Outcome = null);
 public sealed record NeedLevel(string NeedId, int Level);
-public sealed record TargetStock(string TargetId, string ResourceId, int Units, int Reserved, long Revision);
+public sealed record TargetStock(string TargetId, string ResourceId, int Units, int Reserved, long Revision, long? ReconciliationRevision = null);
 public sealed record BehaviorQuery(string? ActorId = null, string? TargetId = null);
 public sealed record BehaviorView(long Tick, int Actors, int Targets, int Pending, NeedLevel[]? Levels,
     Decision? LastDecision, TargetStock? Stock);

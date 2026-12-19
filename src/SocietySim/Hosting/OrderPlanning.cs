@@ -159,7 +159,7 @@ internal sealed partial class Behavior
             op?.Id,op?.Tool,offer.Target,op?.Effects==null?null:Hash(op.Effects),state.Pickup);
         var purpose=state.Deposit!=null?"collect":op==null?"deliver":"operate";
         var next=new PendingStep("",purpose,m.Place,tick+(op?.Duration??1))
-            { Work=work,MapRevision=changes.Count==0?null:changes.Count,Cargo=Cargo(state.Holder) };
+            { Work=work,MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,Cargo=Cargo(state.Holder) };
         next=next with { Token=TripToken(m,next) };
         ReserveWork(work);
         return m with { Step=next,Due=next.DueTick,Priority=0 };

@@ -76,12 +76,42 @@ internal static class ContextValidation
         Console.WriteLine("PASS delayed semantic ticket, new revision, follow-up and listener isolation via in-memory transport.");
     }
 
+    private static void LineageChecks()
+    {
+        var memory = new PersonalMemory();
+        foreach (var actor in new[] { "mentor", "student" }) memory.Register(actor);
+        memory.Learn(new("manual", "lore", "canon", "school", 2, "Work in pairs", ["mentor"],
+            UntilTick: 10, DiscloseTo: ["student"]));
+        memory.Teach(new("lesson", "mentor", "student", 4, new("lore", "manual")));
+        var image = memory.Capture();
+        var lesson = image.Cards!.Single(c => c.RecordId == "lesson");
+        foreach (var changed in new[]
+        {
+            lesson with { UntilTick = 12 }, lesson with { DiscloseTo = null },
+            lesson with { LessonDepth = 7 }, lesson with { Practice = new("unrelated") },
+            lesson with { OriginId = "different" }, lesson with { Text = "New doctrine" }
+        })
+        {
+            var bad = image with { Cards = image.Cards!.Select(c => c == lesson ? changed : c).ToArray() };
+            try { PersonalMemory.Restore(bad); }
+            catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or ArgumentException) { continue; }
+            throw new Exception("Altered lineage survived restore.");
+        }
+        // Simulate a reader's pre-lineage lesson and replay the original teaching interaction.
+        var legacy = image with { Cards = image.Cards!.Select(c => c with { LessonDepth = null, OriginId = null }).ToArray() };
+        var old = PersonalMemory.Restore(legacy);
+        Require(!old.Teach(new("lesson", "mentor", "student", 4, new("lore", "manual"))), "Duplicate legacy lesson");
+        Console.WriteLine("PASS lesson tampering, restriction and legacy receipt replay.");
+    }
+
     public static void TransportChecks()
     {
         // Dummy credentials exist only in this test executable. It receives an in-memory handler.
         Environment.SetEnvironmentVariable("OPENROUTER_API_KEY", "fixture");
         Environment.SetEnvironmentVariable("SOCIETYSIM_OPENROUTER_EMBED_MODEL", "fixture:free");
         SnapshotChecks();
+        RankingChecks.Run();
+        LineageChecks();
         Environment.SetEnvironmentVariable("PLAYER2_API_KEY", "fixture");
         var memory = new PersonalMemory();
         foreach (var person in new[] { "sender", "listener", "elsewhere" }) memory.Register(person);
@@ -117,6 +147,16 @@ internal static class ContextValidation
         Require(first.Packet.Evidence[0].Text.EndsWith("did not cross."), "Negation lost.");
         Poll(hosted.Begin(search, new(query, "openrouter")));
         Require(handler.Inputs.Length == 1, "Evidence embeddings billed twice on warm cache.");
+        var fused = query with { Ranking = "rrf" };
+        var resultRrf = Poll(hosted.Begin(new ContextRetrieval("slot", memory, fused), new(fused, "openrouter")));
+        Require(resultRrf.Packet!.Method.EndsWith("+rrf", StringComparison.Ordinal) &&
+            resultRrf.Packet.Evidence.Single().Id == "road" && handler.Inputs.Length == 1,
+            "Rank fusion lost its admitted batch or requested extra evidence.");
+        var group = fused with { AdditionalListeners = ["elsewhere"] };
+        int callsBeforeGroup = handler.Calls;
+        var shared = Poll(hosted.Begin(new ContextRetrieval("slot", memory, group), new(group, "openrouter")));
+        Require(shared.Detail == "group-local" && shared.Packet!.Evidence.Length == 0 &&
+            handler.Calls == callsBeforeGroup, "Group query left the local evidence boundary.");
         foreach (var failure in new[] { "429", "malformed" })
         {
             handler.Mode = failure;

@@ -4,9 +4,21 @@ using System.Text.Json;
 
 namespace SocietySim.Hosting;
 
-public sealed record CompactionPolicy(int RetainObservations = 64, int RetainTransfers = 64, int RetainUses = 64);
-public sealed record EpochSummary(string Encoding, long Sequence, int FoldedObservations, int FoldedTransfers, int FoldedUses);
-internal sealed record EpochMetadata(int Version, long Sequence, int FoldedObservations, int FoldedTransfers, int FoldedUses);
+public sealed record CompactionPolicy(int RetainObservations = 64, int RetainTransfers = 64, int RetainUses = 64)
+{
+    public int? RetainHabitatChanges { get; init; }
+    public int? RetainNeedDeltas { get; init; }
+}
+public sealed record EpochSummary(string Encoding, long Sequence, int FoldedObservations, int FoldedTransfers, int FoldedUses)
+{
+    public int? FoldedHabitatChanges { get; init; }
+    public int? FoldedNeedDeltas { get; init; }
+}
+internal sealed record EpochMetadata(int Version, long Sequence, int FoldedObservations, int FoldedTransfers, int FoldedUses)
+{
+    public int? FoldedHabitatChanges { get; init; }
+    public int? FoldedNeedDeltas { get; init; }
+}
 
 public sealed partial class EngineSession
 {

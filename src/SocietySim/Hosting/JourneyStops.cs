@@ -8,7 +8,14 @@ internal sealed record StopRecord(JourneyStop Stop, PendingStep Trip, long Turns
 
 public sealed partial class EngineSession
 {
-    public bool StopJourney(JourneyStop receipt) => Decisions.StopJourney(receipt, executionSession);
+    public bool StopJourney(JourneyStop receipt)
+    {
+        ArgumentNullException.ThrowIfNull(receipt);
+        CheckForkMutation(receipt.Tick);
+        return RecordApplied(Decisions.StopJourney(receipt, executionSession), receipt.Tick, "behavior",
+            "stopJourney", eventId: receipt.EventId, actorId: receipt.ActorId, siteId: receipt.SiteId,
+            referenceId: receipt.Reason);
+    }
 }
 
 internal sealed partial class Behavior
@@ -17,29 +24,49 @@ internal sealed partial class Behavior
 
     private bool Segment(string from,string to,int revision)
     {
-        var edge=changes.Take(revision).LastOrDefault(c=>c.SiteId==from && c.Other==to &&
+        if (revision == 0)
+            return World.Sites.Any(s=>s.SiteId==from && s.Neighbors.Contains(to));
+        Require(revision >= foldedThrough, "Folded map revision unavailable for stop.");
+        var edge=changes.Take(revision - foldedThrough).LastOrDefault(c=>c.SiteId==from && c.Other==to &&
             c.Kind is "connect" or "disconnect");
-        return edge!=null ? edge.Kind=="connect" :
-            World.Sites.Any(s=>s.SiteId==from && s.Neighbors.Contains(to));
+        if (edge != null) return edge.Kind == "connect";
+        if (foldedMap is { } fm)
+            return fm.Sites.FirstOrDefault(s => s.SiteId == from)?.Neighbors.Contains(to) == true &&
+                !fm.Disconnected.Contains(new(from, to));
+        return World.Sites.Any(s=>s.SiteId==from && s.Neighbors.Contains(to));
     }
 
     private void ValidateStop(JourneyStop r, Mind m, PendingStep trip, long turns)
     {
         ModuleCatalog.CheckId(r.EventId,"eventId");
         ModuleCatalog.CheckId(r.Reason,"reason");
+        bool retiredAtStop = r.MapRevision > 0 &&
+            (foldedMap?.RetiredSites.Contains(r.SiteId, StringComparer.Ordinal) == true ||
+             changes.Take(Math.Max(0, r.MapRevision - foldedThrough)).Any(c => c.SiteId == r.SiteId && c.Kind == "retire"));
         Require(r.World==world && r.SessionId==null && r.ActorId==m.Profile.ActorId &&
             r.Revision>=0 && r.Revision<=(m.Owner?.Revision??0) && World.Execution!="sim" &&
             trip.ActionId==null && trip.Work==null && trip.Token==r.Token &&
             trip.Destination==r.Destination && r.Origin!=r.SiteId && r.SiteId!=r.Destination &&
-            r.MapRevision>=(trip.MapRevision??0) && r.MapRevision<=changes.Count &&
+            r.MapRevision>=(trip.MapRevision??0) && r.MapRevision<=CurrentMapRevision &&
+            (r.MapRevision == 0 || r.MapRevision >= foldedThrough) &&
             sites.ContainsKey(r.SiteId) && sites.ContainsKey(r.Origin) && sites.ContainsKey(r.Destination) &&
-            !changes.Take(r.MapRevision).Any(c=>c.SiteId==r.SiteId && c.Kind=="retire") &&
+            !retiredAtStop &&
             Segment(r.Origin,r.SiteId,r.MapRevision) && Segment(r.SiteId,r.Destination,r.MapRevision) &&
             turns>0 && turns<=m.Turns && TripToken(m with { Place=r.Origin,Turns=turns },trip)==r.Token,
             "Expected a confirmed intermediate site on the original journey.");
         // Repricing a passage during transit cannot change when this trip started.
-        var cost=trip.TravelTicks ?? changes.Take(trip.MapRevision??0).LastOrDefault(c=>
-            c.Kind=="connect" && c.SiteId==r.Origin && c.Other==r.Destination)?.Cost ?? 1;
+        int tripRev = trip.MapRevision ?? 0;
+        Require(tripRev == 0 || tripRev >= foldedThrough, "Folded map revision unavailable for trip cost.");
+        int cost;
+        if (trip.TravelTicks is int tt) cost = tt;
+        else if (tripRev == 0) cost = 1;
+        else
+        {
+            cost = changes.Take(tripRev - foldedThrough)
+                .LastOrDefault(c => c.Kind == "connect" && c.SiteId == r.Origin && c.Other == r.Destination)?.Cost
+                ?? foldedMap?.TravelCosts.FirstOrDefault(tc => tc.From == r.Origin && tc.To == r.Destination)?.Ticks
+                ?? 1;
+        }
         long start=trip.DueTick-cost;
         Require(start>=0 && r.Tick>=start && r.Tick<=tick &&
             (r.Elapsed==null || r.Elapsed is >0 and <=10000 && r.Elapsed<=r.Tick-start),
@@ -59,7 +86,7 @@ internal sealed partial class Behavior
             return false;
         }
         Require(HostExecutes(m) && r.Revision==(m.Owner?.Revision??0) && r.Tick==tick &&
-            r.MapRevision==changes.Count && m.Step!=null && m.Place==r.Origin &&
+            r.MapRevision==CurrentMapRevision && m.Step!=null && m.Place==r.Origin &&
             m.Step.Cargo==Cargo(r.ActorId) && !retiredSites.Contains(r.SiteId),
             "Expected current owner, clock, route and cargo.");
         var trip=m.Step!;
