@@ -850,6 +850,7 @@ internal sealed partial class Behavior
 
     internal void OnActorIdentityChanged(string actorId, ActorIdentities ids)
     {
+        WakeSustainedActor(actorId);
         if (agreements.Count == 0 || !minds.TryGetValue(actorId, out _)) return;
         var identity = ids.Resolve(new(ActorId: actorId));
         bool wake = false;

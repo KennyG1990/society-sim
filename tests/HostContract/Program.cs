@@ -154,6 +154,7 @@ try
     ProcedureProgressContract.Check(directory.FullName);
     BorrowedAssetsContract.Check(directory.FullName);
     WindowReleaseContract.Check(directory.FullName);
+    SustainedActivitiesContract.Check(directory.FullName);
 }
 finally
 {

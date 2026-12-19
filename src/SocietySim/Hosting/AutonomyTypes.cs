@@ -95,6 +95,7 @@ internal sealed record AutonomyImage(Habitat Setup, Mind[] Minds, Passage[] Pass
     public FoldedHabitat? FoldedMap { get; init; }
     public HazardRecord[]? Hazards { get; init; }
     public AssetImage? Assets { get; init; }
+    public SustainedActivityImage? Sustained { get; init; }
 }
 
 internal readonly record struct Wake(long Due, int Stage, int Priority, string Actor) : IComparable<Wake>

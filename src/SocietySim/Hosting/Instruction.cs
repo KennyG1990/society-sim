@@ -44,7 +44,7 @@ internal sealed partial class Behavior
     internal void CheckAttendance(string actor)
     {
         if (minds.TryGetValue(actor,out var mind))
-            Require(mind.BusyAt!=tick && mind.RetiredAt==null,"Another shift already occupies this tick.");
+            Require(mind.BusyAt!=tick && mind.RetiredAt==null && !HasSustainedOccupancy(actor),"Another shift already occupies this tick.");
     }
 }
 

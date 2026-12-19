@@ -87,6 +87,8 @@ internal sealed partial class Behavior
             OnShelterTopologyChanged(c.SiteId, clearCheckedSites: c.Kind != "expose");
         if (c.Kind is "connect" or "add")
             WakeDueAssetHoldersOnMapChange();
+        if (c.Kind is "retire" or "detach" or "connect" or "disconnect")
+            WakeAllSustained();
         return true;
     }
 

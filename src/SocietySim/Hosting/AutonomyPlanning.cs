@@ -177,16 +177,38 @@ internal sealed partial class Behavior
         return best;
     }
 
+    private Dictionary<string, Sighting> BuildPlanningKnown(Mind mind)
+    {
+        var known = mind.Sightings.ToDictionary(s => s.SiteId, StringComparer.Ordinal);
+        if (mind.LastResult is { Kind: "blocked", Step: { } blocked } last && last.Tick == tick &&
+            known.TryGetValue(mind.Place, out var here))
+        {
+            known[mind.Place] = here with { Exits = here.Exits.Where(x => x != blocked.Destination).ToArray() };
+        }
+        return known;
+    }
+
     private Mind Think(Mind previous, string? context, ActorIdentities directory, PersonalMemory? memory)
     {
         string id = previous.Profile.ActorId;
+        Mind? resumedAfterCancel = null;
+        if (activeSustainedByActor.TryGetValue(id, out var activeOcc))
+        {
+            var sm = Listen(Look(previous), directory, memory) with { Turns = previous.Turns + 1 };
+            if (hazards.Count > 0) RefreshHazards();
+            var susMind = HandleActiveSustainedInThink(sm, activeOcc, actors[id], directory.Resolve(new(ActorId: id))!,
+                directory, BuildPlanningKnown(sm));
+            if (susMind.Choice?.Reason != "sustainedCancel")
+                return susMind;
+            resumedAfterCancel = susMind with { Choice = null };
+        }
         if (society?.Attending(id,tick)==true || ProductionShift?.Invoke(id,tick)==true ||
             SkillsShift?.Invoke(id,tick)==true || NetworkTransit?.Invoke(id)==true ||
             (previous.Goals!=null || carrying.ContainsKey(id) || HasBorrowedAsset(id)) && previous.BusyAt==tick)
             return ClearDiscretionaryForPreemption(previous, "otherWork") with { Due=tick+1,Priority=Urgency(previous.Profile,tick+1),Choice=new(tick,"otherWork") };
         var actor = actors[id];
         var identity = directory.Resolve(new(ActorId: id))!;
-        var mind = Listen(Look(previous), directory, memory) with { Turns = previous.Turns + 1 };
+        var mind = resumedAfterCancel ?? (Listen(Look(previous), directory, memory) with { Turns = previous.Turns + 1 });
         if (society != null)
         {
             if (society.Talks(id) && contacts.TryGetValue(mind.Place, out var local))
@@ -196,7 +218,7 @@ internal sealed partial class Behavior
                     .Where(x=>string.CompareOrdinal(x,after)>0)).Take(8).ToList();
                 if (page.Count < 8) page.AddRange(local.Take(8-page.Count));
                 bool captureExchange = SocialExchangeActive?.Invoke() == true;
-                if (society.Converse(id, page.Distinct().Where(x => NetworkTransit?.Invoke(x) != true), mind.Turns, tick, directory, captureExchange, out var exchange) &&
+                if (society.Converse(id, page.Distinct().Where(x => NetworkTransit?.Invoke(x) != true && !HasSustainedOccupancy(x)), mind.Turns, tick, directory, captureExchange, out var exchange) &&
                     captureExchange)
                     SocialExchangeDelta?.Invoke(tick, exchange.Speaker, exchange.Listener, mind.Place, exchange.ExchangeKind, exchange.SubjectId);
                 mind=mind with { ContactCursor=page.LastOrDefault() };
@@ -205,12 +227,7 @@ internal sealed partial class Behavior
             if (here.Targets.Length == 1 && directory.Allows(id, "witness"))
                 society.CheckAvailability(id, mind.Place, here.Targets.Any(t => t.Available > 0), tick, directory);
         }
-        var known = mind.Sightings.ToDictionary(s => s.SiteId, StringComparer.Ordinal);
-        if (mind.LastResult is { Kind: "blocked", Step: { } blocked } last && last.Tick == tick)
-        {
-            var here = known[mind.Place];
-            known[mind.Place] = here with { Exits = here.Exits.Where(x => x != blocked.Destination).ToArray() };
-        }
+        var known = BuildPlanningKnown(mind);
         var routes = Routes(mind.Place, known,id);
         bool hazardActive = false;
         HazardRecord? hereHazard = null;
@@ -262,15 +279,47 @@ internal sealed partial class Behavior
             ? PlanDueAssetReturn(mind, directory, known, routes, hazardActive, hereHazardScore)
             : default;
         var assetOffer = assetPlan.Offer;
+        var rawAssetOffer = assetOffer;
         if (assetOffer != null && plan != null && assetOffer.Score <= plan.Value)
             assetOffer = null;
         long assetValue = assetOffer?.Score ?? 0;
+
+        HashSet<string>? blockedOrderNeeds = null;
+        long orderScore = 0;
+        bool orderActionable = false;
+        bool orderPreemptsSus = false;
+        bool checkedSus = false;
+        SustainedCandidate? bestSus = null;
+        bool IsSustainedSuppressed(SustainedCandidate candidate) =>
+            orderPreemptsSus ||
+            (mind.Choice?.Reason == "commitment" && plan != null &&
+             mind.Choice.GoalId is string cgId &&
+             mind.Goals?.FirstOrDefault(g => g.Rule.GoalId == cgId)?.Rule is { } cgRule &&
+             cgRule.Importance >= candidate.Rule.Importance) ||
+            (wants && plan == null && FindDueSustainedObligation(mind, candidate.Rule.Importance, identity) != null &&
+             routes.Any(r => !known.ContainsKey(r.Place) && (!hazardActive || SafeToExplore(r.Place, known)))) ||
+            (Planner != null && mind.Goals != null &&
+             FindActionableSustainedObligation(mind, actor, identity, known, routes, candidate.Rule.Importance, hazardActive, hereHazardScore) != null) ||
+            (rawAssetOffer != null && rawAssetOffer.Asset.ActiveLoan is { } susLoan &&
+             (susLoan.Importance >= candidate.Rule.Importance || susLoan.DueTick <= tick));
 
         if (shortages.Count>0)
         {
             RefreshShortagePool(directory);
             if (!carrying.ContainsKey(id))
-                TryClaimAutonomousShortage(mind,identity,Math.Max(plan?.Value??0, assetValue),known,hazardActive,hereHazardScore);
+            {
+                long shortageFloor = Math.Max(plan?.Value ?? 0, assetValue);
+                if (sustainedRulesByVersion.Count > 0)
+                {
+                    bestSus = BestSustainedCandidate(mind, actor, identity, known, routes, hazardActive, hereHazardScore, null);
+                    checkedSus = true;
+                    if (bestSus != null && IsSustainedSuppressed(bestSus))
+                        bestSus = null;
+                    if (bestSus != null && bestSus.Score > shortageFloor)
+                        shortageFloor = bestSus.Score;
+                }
+                TryClaimAutonomousShortage(mind,identity,shortageFloor,known,hazardActive,hereHazardScore);
+            }
         }
 
         bool assigned=carrying.TryGetValue(id,out var key);
@@ -286,6 +335,7 @@ internal sealed partial class Behavior
             // A costly step can require recovery above the ordinary low-need threshold.
             if (choice==null && plan==null && required.Count>0)
             {
+                blockedOrderNeeds = required;
                 plan=Search(mind,actor,Options(mind,identity,known,routes,includeRights:agreements.Count>0).Where(o=>
                     o.Rule.Effects.Any(e=>e.Delta>0 && required.Contains(e.NeedId))),known,hazardActive,hereHazardScore);
             }
@@ -297,14 +347,27 @@ internal sealed partial class Behavior
             long value = b.ShortageTicketId is string tid && shortages.TryGetValue(tid, out var shortageState)
                 ? ShortageOrderScore(mind, identity, shortageState, b.Order.Importance * 100L)
                 : b.Order.Importance * 100L;
+            if (sustainedRulesByVersion.Count > 0)
+            {
+                bestSus = BestSustainedCandidate(mind, actor, identity, known, routes, hazardActive, hereHazardScore, blockedOrderNeeds);
+                checkedSus = true;
+            }
+            if (choice != null && (!hazardActive || HazardAllows(choice.Path.Place, value, known, hereHazardScore)) &&
+                bestSus != null && b.Order.Importance >= bestSus.Rule.Importance)
+            {
+                orderPreemptsSus = true;
+            }
+            if (bestSus != null && IsSustainedSuppressed(bestSus))
+                bestSus = null;
             // Compare before starting work. Investigating reserves neither the operation
             // nor the rumored target. TripToken binds the actual cargo across the detour.
-            long threshold=Math.Max(Math.Max(plan?.Value??0, assetValue), choice==null ? 0 : value);
+            long threshold=Math.Max(Math.Max(Math.Max(plan?.Value??0, assetValue), choice==null ? 0 : value), bestSus?.Score ?? 0);
             if (mind.Directions!=null &&
-                Investigate(ref mind,identity,actor,known,routes,threshold,ref depart,choice?.Path,hazardActive,hereHazardScore) is {} lead)
+                Investigate(ref mind,identity,actor,known,routes,threshold,ref depart,choice?.Path ?? bestSus?.Route,hazardActive,hereHazardScore) is {} lead)
             {
                 carryingRoute=lead;
                 plan=null;
+                bestSus=null;
             }
             else if (choice!=null && value>Math.Max(plan?.Value??0, assetValue) &&
                      (!hazardActive || HazardAllows(choice.Path.Place,value,known,hereHazardScore)))
@@ -324,23 +387,52 @@ internal sealed partial class Behavior
                     return mind with { Due=wakeAt,Priority=Urgency(mind.Profile,wakeAt),
                         Choice=new(tick,"awaitDeparture",key,depart) };
                 }
-                mind=mind with { Choice=new(tick,"order",key,bDeadline,value),
-                    Shelter=hazardActive && hereSeverity>0 ? null : mind.Shelter };
-                if (choice.Path.Distance==0) return BeginWork(mind,b,choice,identity);
-                carryingRoute=choice.Path;
-                plan=null;
+                orderScore = value;
+                orderActionable = true;
+                if (bestSus == null || bestSus.Score <= value || b.Order.Importance >= bestSus.Rule.Importance)
+                {
+                    bestSus = null;
+                    mind=mind with { Choice=new(tick,"order",key,bDeadline,value),
+                        Shelter=hazardActive && hereSeverity>0 ? null : mind.Shelter };
+                    if (choice.Path.Distance==0) return BeginWork(mind,b,choice,identity);
+                    carryingRoute=choice.Path;
+                    plan=null;
+                }
             }
             else if (plan!=null && mind.Goals==null && assetOffer==null)
                 mind=mind with { Choice=new(tick,"need",Value:plan.Value) };
-            else if (!hazardActive && plan==null && b.Deposit==null && assetOffer==null)
+            else if (!hazardActive && plan==null && b.Deposit==null && assetOffer==null && bestSus == null)
                 return mind with { Due=tick+1,Priority=Urgency(mind.Profile,tick+1),
                     Choice=new(tick,blocker,key,bDeadline) };
         }
+        if (!checkedSus && sustainedRulesByVersion.Count > 0)
+        {
+            bestSus = BestSustainedCandidate(mind, actor, identity, known, routes, hazardActive, hereHazardScore, blockedOrderNeeds);
+            if (bestSus != null && IsSustainedSuppressed(bestSus))
+                bestSus = null;
+        }
+        long topCompetitor = Math.Max(plan?.Value ?? 0, Math.Max(assetValue, orderActionable ? orderScore : 0));
+        if (bestSus != null && bestSus.Score <= topCompetitor)
+            bestSus = null;
         if (!assigned && carryingRoute==null && mind.Directions!=null &&
-            Investigate(ref mind,identity,actor,known,routes,Math.Max(plan?.Value??0, assetValue),ref depart,assetOffer?.Path,hazardActive,hereHazardScore) is {} trip)
+            Investigate(ref mind,identity,actor,known,routes,Math.Max(Math.Max(plan?.Value??0, assetValue), bestSus?.Score ?? 0),ref depart,assetOffer?.Path ?? bestSus?.Route,hazardActive,hereHazardScore) is {} trip)
         {
             carryingRoute=trip;
             plan=null;
+            bestSus=null;
+        }
+        if (bestSus != null)
+        {
+            plan = null;
+            assetOffer = null;
+            carryingRoute = null;
+            if (bestSus.Route.Distance == 0)
+                return BeginSustainedStart(mind, bestSus);
+            carryingRoute = bestSus.Route;
+            mind = ClearDiscretionaryForPreemption(mind, "sustained") with
+            {
+                Choice = new(tick, "sustainedSeek", bestSus.Rule.ActivityId, bestSus.WindowEnd, bestSus.Score)
+            };
         }
         if (assetOffer != null && carryingRoute == null)
         {
@@ -478,6 +570,9 @@ internal sealed partial class Behavior
         long nextAssetDue = NextActorAssetDueTick(id);
         if (nextAssetDue > tick && nextAssetDue - tick < delay)
             delay = nextAssetDue - tick;
+        long nextSusStart = NextSustainedStartTick(mind, actor, identity, known, tick + delay);
+        if (nextSusStart > tick && nextSusStart - tick < delay)
+            delay = nextSusStart - tick;
         return mind with { Due = tick + delay, Priority = Urgency(mind.Profile, tick + delay) };
     }
 }

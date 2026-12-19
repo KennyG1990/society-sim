@@ -1604,6 +1604,7 @@ public sealed partial class EngineSession : IDisposable
         if (behavior?.HasSkillsConflict(actor, atTick) == true ||
             (behavior == null && image.Behavior is { } parkedBeh &&
              (parkedBeh.Actors.Any(a => a.ActorId == actor && a.Last?.State == "pending") ||
+              parkedBeh.Autonomy?.Sustained?.Active.Any(o => o.ActorId == actor) == true ||
               parkedBeh.Autonomy?.Minds.Any(m => m.Profile.ActorId == actor &&
                   (m.BusyAt == atTick || m.Step != null || m.RetiredAt != null ||
                    parkedBeh.Tick == atTick)) == true)))

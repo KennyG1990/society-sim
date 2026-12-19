@@ -168,7 +168,8 @@ internal sealed partial class Behavior(string world)
             if (m.Step == null && !m.Waiting)
             {
                 long nextDue = m.Due;
-                if (input.Wake && m.Due > tick)
+                bool susReleasing = activeSustainedByActor.TryGetValue(input.ActorId, out var susOcc) && susOcc.State == "releasing";
+                if (input.Wake && m.Due > tick && !susReleasing)
                 {
                     if (shouldWake) nextDue = tick;
                     else if (input.Delta < 0 && rule.Decay > 0)

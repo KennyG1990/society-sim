@@ -52,6 +52,7 @@ internal sealed partial class Behavior
         if (actors.GetValueOrDefault(actor)?.Last?.State=="pending") return false;
         if (!minds.TryGetValue(actor,out var m)) return true;
         return m.Place==place && m.RetiredAt==null && m.Step==null && m.BusyAt!=tick &&
+            !HasSustainedOccupancy(actor) &&
             !carrying.ContainsKey(actor) && !HasActiveCommitment(m,tick,ids?.Resolve(new(ActorId:actor)));
     }
 }

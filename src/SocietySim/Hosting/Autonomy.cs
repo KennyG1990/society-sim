@@ -141,6 +141,7 @@ internal sealed partial class Behavior
         {
             if (hazards.Count > 0) OnShelterTopologyChanged(change.From, clearCheckedSites: true);
             WakeDueAssetHoldersOnMapChange();
+            WakeAllSustained();
         }
         return true;
     }
@@ -265,8 +266,10 @@ internal sealed partial class Behavior
                     next=ConsiderHelp(next, directory);
                 Schedule(next, directory);
                 string kind = next.Step?.Purpose ??
-                    (Coordinator?.ReceivedAid(key.Actor,tick)==true ? "shared" :
-                     next.Choice?.Reason == "discretionary" && next.Discretionary?.Active != null ? "discretionary" : "idle");
+                    (next.Choice?.Tick == tick && next.Choice.Reason is "sustainedStart" or "sustainedRelease"
+                        ? next.Choice.Reason
+                        : Coordinator?.ReceivedAid(key.Actor,tick)==true ? "shared" :
+                          next.Choice?.Reason == "discretionary" && next.Discretionary?.Active != null ? "discretionary" : "idle");
                 events.Add(new(key.Actor, tick, kind, mind.Place, next.Step));
             }
             else if (HostExecutes(mind))

@@ -372,6 +372,7 @@ internal sealed partial class Behavior
             WakeDecision(m,m);
         else WakeHolder(input.ActorId);
         WakeDueAssetHoldersAtSite(input.ActorId, input.SiteId);
+        WakeSustainedActor(input.ActorId);
         return true;
     }
 
@@ -423,6 +424,7 @@ internal sealed partial class Behavior
         batches.Add(stored.OrderId,new(stored,stored.ActorId,stored.Condition));
         carrying.Add(stored.ActorId,stored.OrderId);
         WakeHolder(stored.ActorId);
+        WakeSustainedActor(stored.ActorId);
         return true;
     }
 

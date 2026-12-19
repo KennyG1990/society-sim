@@ -271,6 +271,7 @@ internal sealed partial class Behavior
                 !prev.SiteIds.SequenceEqual(nextRecord.SiteIds, StringComparer.Ordinal)))
                 WakeDueAssetHoldersForHazardRecord(prev);
         }
+        WakeAllSustained();
         return true;
     }
 
@@ -453,6 +454,8 @@ internal sealed partial class Behavior
 
             if (m.Step == null && !m.Waiting)
             {
+                if (activeSustainedByActor.TryGetValue(id, out var susOcc) && susOcc.State == "releasing")
+                    continue;
                 if (m.Due > tick && queue.Contains(Key(m)))
                 {
                     queue.Remove(Key(m));

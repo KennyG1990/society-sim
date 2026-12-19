@@ -12,7 +12,8 @@ internal sealed partial class Behavior
         {
             FoldedMap = foldedMap,
             Hazards = CaptureHazards(),
-            Assets = CaptureAssets()
+            Assets = CaptureAssets(),
+            Sustained = CaptureSustained()
         };
 
     private AutonomyImage? CaptureAutonomyCompacted(int? retainHabitatChanges)
@@ -102,7 +103,8 @@ internal sealed partial class Behavior
         {
             FoldedMap = nextFolded,
             Hazards = CaptureHazards(),
-            Assets = CaptureAssets()
+            Assets = CaptureAssets(),
+            Sustained = CaptureSustained()
         };
     }
 
@@ -293,6 +295,7 @@ internal sealed partial class Behavior
         RestoreWork(image.Work);
         RestoreAgreements(image.Agreements);
         ValidateAssets(image.Assets, directory);
+        RestoreSustainedActivities(image.Sustained, directory);
         foreach (var m in minds.Values)
             if (m.Help!=null || m.HelpConcerns!=null) ValidateHelp(m);
         foreach (var m in minds.Values)

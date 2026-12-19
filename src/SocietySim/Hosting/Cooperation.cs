@@ -68,9 +68,9 @@ internal sealed partial class Behavior
     internal bool HasNeed(string actor,string need) => minds.TryGetValue(actor,out var m) && m.RetiredAt==null &&
         actors[actor].Levels.Any(l=>l.NeedId==need);
     internal bool FreeAt(string actor,string site) => minds.TryGetValue(actor,out var m) && m.Step==null &&
-        !HostExecutes(m) && m.Place==site && society?.Attending(actor,tick)!=true &&
+        !HostExecutes(m) && m.Place==site && !HasSustainedOccupancy(actor) && society?.Attending(actor,tick)!=true &&
         ProductionShift?.Invoke(actor,tick)!=true && SkillsShift?.Invoke(actor,tick)!=true && NetworkTransit?.Invoke(actor)!=true && (m.Goals==null || m.BusyAt!=tick);
-    internal string[] Attendees(string site) => contacts[site].Where(a => NetworkTransit?.Invoke(a) != true).Take(33).ToArray();
+    internal string[] Attendees(string site) => contacts[site].Where(a => NetworkTransit?.Invoke(a) != true && !HasSustainedOccupancy(a)).Take(33).ToArray();
 
     internal int Surplus(string actor,string need)
     {

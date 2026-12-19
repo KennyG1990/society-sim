@@ -704,7 +704,7 @@ internal sealed partial class Behavior
         if (carrying.ContainsKey(actorId) || mind.RetiredAt != null || mind.Step != null || mind.BusyAt == tick)
             return;
         if (WorkdayOwned?.Invoke(actorId) == true || ActorDeparted?.Invoke(actorId) == true ||
-            NetworkTransit?.Invoke(actorId) == true)
+            NetworkTransit?.Invoke(actorId) == true || HasSustainedOccupancy(actorId))
             return;
 
         bool hasPref = HasAnyFamilyPreference(actorId);

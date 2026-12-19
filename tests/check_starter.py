@@ -118,7 +118,7 @@ def check(dotnet, archive):
                 raise ValueError(f"Missing or changed {name} adapter contract")
         behavior = next(m for m in catalog["modules"] if m["id"] == "behavior")
         for feature in ("externalOffer","externalHelp","retirement","journeyStop","commitment","progress","habitat","routeLearning","procedure","preference","turnContext",
-                        "operationEffects","operationCancellation","stationaryCustody","agreement","direction","help"):
+                        "operationEffects","operationCancellation","stationaryCustody","agreement","direction","help","sustainedActivity"):
             spec=by_id["retrieval" if feature in ("preference","turnContext") else "behavior"]
             if spec.get(feature+"Version")!=1:
                 raise ValueError(f"Missing {feature} contract")
@@ -126,12 +126,13 @@ def check(dotnet, archive):
                 "interruptActivity","continueActivity","reviseHabitat","knownSite",
                 "setRouteLearning","routeStatus","defineProcedure","openOrder","transferOrder",
                 "reportFacility","orderStatus","orderFact","returnOrder","depositOrder","reportPickup","cancelOperation",
-                "submitOffer","considerOffer","withdrawOffer","authorizeOffer","offerStatus"} <= set(behavior["operations"]):
+                "submitOffer","considerOffer","withdrawOffer","authorizeOffer","offerStatus",
+                "defineSustainedActivity","reportSustainedActivity","sustainedActivityStatus"} <= set(behavior["operations"]):
             raise ValueError("Incomplete timeline operations")
         if not {"turnContextStatus","replaceTurnContext"} <= set(by_id["retrieval"]["operations"]):
             raise ValueError("Missing audience operations")
         for topic in ("commitments","progress","habitat","preferences","turn-context","route-learning","procedures",
-                      "stationary-custody","agreements","help-seeking","procurement","workshops","business"):
+                      "stationary-custody","agreements","help-seeking","procurement","workshops","business","sustained-activities"):
             if not (Path(folder)/(topic+".md")).is_file(): raise ValueError("Missing "+topic+" guide")
         if (behavior.get("behaviorVersion") != 1 or "resolveAction" not in behavior["operations"]
                 or not all((Path(folder) / name).is_file() for name in ("behavior.py", "runtime-behavior.md"))):

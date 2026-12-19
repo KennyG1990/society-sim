@@ -99,6 +99,7 @@
     "py:check_starter",
     "py:check_stationary",
     "py:check_succession",
+    "py:check_sustained_activities",
     "py:check_target_reconciliation_topology",
     "py:check_terminal",
     "py:check_town_convergence",

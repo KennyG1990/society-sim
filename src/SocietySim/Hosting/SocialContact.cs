@@ -14,7 +14,7 @@ internal sealed partial class Behavior
     {
         Require(actors.GetValueOrDefault(actor)?.Last?.State != "pending","An action is pending.");
         if (minds.TryGetValue(actor,out var worker))
-            Require(worker.Place==site && worker.Step==null,"Worker is not available at the service site.");
+            Require(worker.Place==site && worker.Step==null && !HasSustainedOccupancy(actor),"Worker is not available at the service site.");
     }
 
     internal void AttachSocial(Social? network)
@@ -48,13 +48,15 @@ internal sealed partial class Behavior
         bool b = minds.TryGetValue(other, out var two);
         if (!a && !b) return; // Adapter attests a contact for two externally positioned actors.
         Require(a && b && one!.Place == two!.Place && one.Step is not { ActionId: null } &&
-            two.Step is not { ActionId: null }, "Participants are not together.");
+            two.Step is not { ActionId: null } && !HasSustainedOccupancy(who) && !HasSustainedOccupancy(other),
+            "Participants are not together.");
     }
 
     internal string? CoLocatedSite(string actorId, string otherActorId) =>
         minds.TryGetValue(actorId, out var one) && minds.TryGetValue(otherActorId, out var two) &&
         one.RetiredAt == null && two.RetiredAt == null &&
-        one.Place == two.Place && one.Step is not { ActionId: null } && two.Step is not { ActionId: null }
+        one.Place == two.Place && one.Step is not { ActionId: null } && two.Step is not { ActionId: null } &&
+        !HasSustainedOccupancy(actorId) && !HasSustainedOccupancy(otherActorId)
             ? one.Place
             : null;
 }

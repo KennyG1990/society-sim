@@ -101,6 +101,7 @@ internal sealed partial class Behavior
     internal void CheckLabor(string who)
     {
         Require(NetworkTransit?.Invoke(who) != true, "Participant is in transit.");
+        Require(!HasSustainedOccupancy(who), "Participant is in sustained occupancy.");
         if (!minds.TryGetValue(who,out var m) || m.Goals==null && !carrying.ContainsKey(who)) return;
         Require(m.Step==null && m.BusyAt!=tick && m.RetiredAt==null,"Conflicting timeline work.");
     }
@@ -115,6 +116,7 @@ internal sealed partial class Behavior
 
     internal bool HasSkillsConflict(string who, long atTick) =>
         actors.GetValueOrDefault(who)?.Last?.State == "pending" ||
+        HasSustainedOccupancy(who) ||
         (minds.TryGetValue(who, out var m) && (m.Step != null || m.BusyAt == atTick || m.RetiredAt != null));
 
     internal bool HasSkillsRestoreConflict(string who, long atTick) =>
@@ -187,6 +189,7 @@ internal sealed partial class Behavior
             queue.Add(Key(updated));
         }
         minds[c.ActorId]=updated;
+        WakeSustainedActor(c.ActorId);
         if (discretionaryActors.Count > 0 && IsRunningDiscretionaryAction(updated) &&
             HasActiveCommitment(updated, tick, ids?.Resolve(new(ActorId: c.ActorId))))
             TryPreemptDiscretionaryStep(updated, "commitment");

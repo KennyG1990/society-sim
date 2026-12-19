@@ -28,6 +28,7 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 | behavior | [Multi-stage orders](procedures.md) | defineProcedure, openOrder, reportFacility, orderStatus, transferOrder, returnOrder, orderFact, cancelOperation, postShortageOrder, claimShortageOrder, releaseShortageOrder, cancelShortageOrder, shortageStatus, work on execution receipts |
 | behavior | [Stationary custody](stationary-custody.md) | depositOrder, reportPickup, collect on execution receipts |
 | behavior | [Negotiated commitments](agreements.md) | submitOffer, considerOffer, authorizeOffer, withdrawOffer, offerStatus, checkCommitmentConflict |
+| behavior | [Sustained activities](sustained-activities.md) | defineSustainedActivity, reportSustainedActivity, sustainedActivityStatus |
 | retrieval | [Spoken preferences](preferences.md) | learn, prepareReply, resolveReply, confirmReply |
 | retrieval | [Temporary context](turn-context.md) | turnContextStatus, replaceTurnContext |
 

@@ -180,6 +180,7 @@ internal sealed partial class Behavior
         var updated=m with { HelpConcerns=updatedList };
         WakeDecision(m,updated);
         updated=minds[c.ActorId];
+        WakeSustainedActor(c.ActorId);
         if (discretionaryActors.Count>0 && IsRunningDiscretionaryAction(updated) &&
             HasUrgentNeedOrWatch(updated,actors[c.ActorId],tick))
             TryPreemptDiscretionaryStep(updated,"need");
@@ -306,7 +307,7 @@ internal sealed partial class Behavior
         return bounded<=maxTick ? bounded : long.MaxValue;
     }
 
-    private bool Available(Mind m) => m.Step==null && m.RetiredAt==null &&
+    private bool Available(Mind m) => m.Step==null && m.RetiredAt==null && !HasSustainedOccupancy(m.Profile.ActorId) &&
         m.BusyAt!=tick && society?.Attending(m.Profile.ActorId,tick)!=true && NetworkTransit?.Invoke(m.Profile.ActorId)!=true;
 
     private int Trust(string actorId,string other) => society?.Preference(actorId,other)??50;
@@ -564,7 +565,7 @@ internal sealed partial class Behavior
         long minDue=long.MaxValue;
         if (needNextTick) minDue=tick+1;
         if (nextCooldownWake<long.MaxValue) minDue=Math.Min(minDue,nextCooldownWake);
-        if (m.Step==null && minDue<long.MaxValue && m.Due>minDue)
+        if (m.Step==null && !HasSustainedOccupancy(m.Profile.ActorId) && minDue<long.MaxValue && m.Due>minDue)
             m=m with { Due=minDue,Priority=Urgency(m.Profile,minDue) };
         return m;
     }
@@ -591,7 +592,7 @@ internal sealed partial class Behavior
         if (early || occupied || listener==null)
         {
             string state=early ? "watching" : occupied ? "busy" : "noListener";
-            if (m.Step==null && m.Due>tick+1)
+            if (m.Step==null && !HasSustainedOccupancy(m.Profile.ActorId) && m.Due>tick+1)
                 m=m with { Due=tick+1,Priority=Urgency(m.Profile,tick+1) };
             return m with { Help=SealHelp(h with { State=state,Signal=null }) };
         }
@@ -733,7 +734,7 @@ internal sealed partial class Behavior
 
     private void RescheduleEarlierWake(Mind old,Mind next,long minWakeTick)
     {
-        if (old.Step==null && !old.Waiting && old.Due>minWakeTick)
+        if (old.Step==null && !old.Waiting && !HasSustainedOccupancy(old.Profile.ActorId) && old.Due>minWakeTick)
         {
             Require(queue.Remove(Key(old)),"Missing decision.");
             next=next with { Due=minWakeTick,Priority=Urgency(old.Profile,minWakeTick) };

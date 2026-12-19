@@ -294,7 +294,7 @@ internal sealed partial class Behavior
         {
             foreach (string peerId in local)
             {
-                if (peerId == actorId || NetworkTransit?.Invoke(peerId) == true) continue;
+                if (peerId == actorId || NetworkTransit?.Invoke(peerId) == true || HasSustainedOccupancy(peerId)) continue;
                 if (minds.TryGetValue(peerId, out var pm) && pm.RetiredAt == null)
                     byPeer[peerId] = new(peerId, mind.Place, tick);
             }
@@ -359,7 +359,7 @@ internal sealed partial class Behavior
         {
             foreach (string peerId in local)
             {
-                if (peerId != actorId && NetworkTransit?.Invoke(peerId) != true &&
+                if (peerId != actorId && NetworkTransit?.Invoke(peerId) != true && !HasSustainedOccupancy(peerId) &&
                     IsExcludedPeer(actorId, peerId, siteId, policy))
                     return true;
             }
@@ -504,7 +504,7 @@ internal sealed partial class Behavior
         string actorId = mind.Profile.ActorId;
         if (carrying.ContainsKey(actorId) || mind.RetiredAt != null || mind.BusyAt == tick) return false;
         if (WorkdayOwned?.Invoke(actorId) == true || ActorDeparted?.Invoke(actorId) == true ||
-            NetworkTransit?.Invoke(actorId) == true)
+            NetworkTransit?.Invoke(actorId) == true || HasSustainedOccupancy(actorId))
             return false;
         var identity = directory.Resolve(new(ActorId: actorId));
         if (identity == null) return false;
@@ -607,7 +607,7 @@ internal sealed partial class Behavior
         bool changed = false;
         foreach (string id in discretionaryActors.Order(StringComparer.Ordinal).ToArray())
         {
-            if (!minds.TryGetValue(id, out var m) || m.RetiredAt != null || m.Waiting || NetworkTransit?.Invoke(id) == true)
+            if (!minds.TryGetValue(id, out var m) || m.RetiredAt != null || m.Waiting || NetworkTransit?.Invoke(id) == true || HasSustainedOccupancy(id))
                 continue;
             if (!HostExecutes(m) && IsRunningDiscretionaryAction(m))
             {
@@ -821,7 +821,7 @@ internal sealed partial class Behavior
                 if (mind.Place == active.TargetSiteId)
                 {
                     bool peerHere = occupants != null && occupants.TryGetValue(mind.Place, out var hereSet) &&
-                        hereSet.Contains(peerId) && NetworkTransit?.Invoke(peerId) != true &&
+                        hereSet.Contains(peerId) && NetworkTransit?.Invoke(peerId) != true && !HasSustainedOccupancy(peerId) &&
                         minds.TryGetValue(peerId, out var pm) && pm.RetiredAt == null;
                     if (!peerHere)
                     {
@@ -851,6 +851,7 @@ internal sealed partial class Behavior
                             DiscretionaryDelta?.Invoke(tick, "discretionaryCompleted", id, mind.Place, "socialVisit", peerId, active.Score);
                             if (society != null && society.Talks(id) && society.Talks(peerId) &&
                                 NetworkTransit?.Invoke(id) != true && NetworkTransit?.Invoke(peerId) != true &&
+                                !HasSustainedOccupancy(id) && !HasSustainedOccupancy(peerId) &&
                                 SocialExchangeActive?.Invoke() == true)
                                 SocialExchangeDelta?.Invoke(tick, id, peerId, mind.Place, "greet", null);
                             return (null, null, null);
@@ -1118,13 +1119,14 @@ internal sealed partial class Behavior
             if (occupants != null && occupants.TryGetValue(mind.Place, out var herePeers))
             {
                 foreach (string peerId in herePeers)
-                    if (peerId != id && NetworkTransit?.Invoke(peerId) != true)
+                    if (peerId != id && NetworkTransit?.Invoke(peerId) != true && !HasSustainedOccupancy(peerId))
                         peerLocations[peerId] = (mind.Place, tick);
             }
 
             foreach (var (peerId, loc) in peerLocations.OrderBy(kv => kv.Key, StringComparer.Ordinal))
             {
                 if (!routeMap.TryGetValue(loc.SiteId, out var route)) continue;
+                if (loc.SiteId == mind.Place && HasSustainedOccupancy(peerId)) continue;
                 if (IsExcludedPeer(id, peerId, loc.SiteId, policy)) continue;
                 if (IsSiteExcludedForDiscretionary(id, loc.SiteId, known, policy, hazardActive, loc.SiteId == mind.Place)) continue;
                 int minNeedFinish = loc.SiteId == mind.Place ? 1 : Travel(known[mind.Place], route.First);
@@ -1173,7 +1175,7 @@ internal sealed partial class Behavior
                 if (siteId == mind.Place && occupants != null && occupants.TryGetValue(siteId, out var localSet))
                 {
                     foreach (string peerId in localSet)
-                        if (peerId != id && !IsExcludedPeer(id, peerId, siteId, policy))
+                        if (peerId != id && !HasSustainedOccupancy(peerId) && !IsExcludedPeer(id, peerId, siteId, policy))
                             friendlyCount++;
                 }
                 else if (dState.SeenPeers != null)
@@ -1519,7 +1521,7 @@ internal sealed partial class Behavior
 
             string? preempt = null;
             bool hostSuggest = false;
-            if (NetworkTransit?.Invoke(id) != true)
+            if (NetworkTransit?.Invoke(id) != true && !HasSustainedOccupancy(id))
             {
                 bool activeAction = IsRunningDiscretionaryAction(m);
                 bool activeWalk = m.Step is { ActionId: null, Purpose: "discretionary" };

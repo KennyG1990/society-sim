@@ -914,6 +914,7 @@ internal sealed partial class Behavior
         assets[r.AssetId] = updated;
         RecordAssetEvent(r.TransferEventId);
         WakeAssetHolder(r.HolderId);
+        WakeSustainedActor(r.HolderId);
         return true;
     }
 
@@ -1039,7 +1040,11 @@ internal sealed partial class Behavior
             LastUpdate = durable
         };
         assets[r.AssetId] = asset with { ActiveLoan = nextLoan };
-        if (IsAssetReturnDue(assets[r.AssetId], asset.HolderId)) WakeAssetHolder(asset.HolderId);
+        if (IsAssetReturnDue(assets[r.AssetId], asset.HolderId))
+        {
+            WakeAssetHolder(asset.HolderId);
+            WakeSustainedActor(asset.HolderId);
+        }
         return true;
     }
 

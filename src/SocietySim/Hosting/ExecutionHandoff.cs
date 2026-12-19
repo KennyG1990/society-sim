@@ -52,6 +52,7 @@ internal sealed partial class Behavior
             request.Revision - 1 == owner.Revision, "Expected the next execution owner and revision.");
         Require(!carrying.ContainsKey(request.ActorId),"Resolve or transfer custody first.");
         Require(!HasBorrowedAsset(request.ActorId), "Return or hand off borrowed assets before changing execution owner.");
+        Require(!HasSustainedOccupancy(request.ActorId), "Release sustained occupancy before changing execution owner.");
         Require(request.Batch == (lastRequest?.Batch ?? 0) && request.Turns == mind.Turns &&
             request.Token == mind.Step?.Token, "Stale handoff. Read executionStatus again.");
 
