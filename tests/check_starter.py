@@ -17,7 +17,7 @@ def check_selection(dotnet, folder, catalog, run):
         "configure", "sessionStats",
         "beginDeltaFeed", "pollDeltas", "endDeltaFeed", "deltaFeedStatus",
         "forkSession", "forkCall", "forkStatus", "closeFork",
-        "inspectActor",
+        "inspectActor", "applyHostFrame",
         "save", "beginSave", "saveStatus", "exportCheckpoint",
     }
     if set(catalog["sessionOperations"]) != expected_ops:
@@ -72,8 +72,10 @@ def check(dotnet, archive):
         catalog = json.loads(run(dotnet, "SocietySim.Cli.dll", "modules"))
         if "br1" not in catalog.get("checkpointEncodings",[]) or not (Path(folder)/"checkpoint-encoding.md").is_file():
             raise ValueError("Missing opt-in checkpoint encoding or guide")
-        if not (Path(folder) / "host-ergonomics.md").is_file():
-            raise ValueError("Missing host-ergonomics guide in starter")
+        if not (Path(folder) / "host-ergonomics.md").is_file() or not (Path(folder) / "host-throughput-and-batching.md").is_file():
+            raise ValueError("Missing host-ergonomics or host-throughput-and-batching guide in starter")
+        if catalog.get("capabilities", {}).get("hostFrameBatch") != {"version": 1} or "applyHostFrame" not in catalog.get("sessionOperations", []):
+            raise ValueError("Missing hostFrameBatch capability or applyHostFrame session operation")
         check_selection(dotnet, folder, catalog, run)
         base = {"identity", "memory", "economy", "law", "police", "fire", "witnessReports", "retrieval", "workday", "behavior"}
         added = {
@@ -119,7 +121,7 @@ def check(dotnet, archive):
                 raise ValueError(f"Missing or changed {name} adapter contract")
         behavior = next(m for m in catalog["modules"] if m["id"] == "behavior")
         for feature in ("externalOffer","externalHelp","retirement","journeyStop","commitment","progress","habitat","routeLearning","procedure","preference","turnContext",
-                        "operationEffects","operationCancellation","stepAttribution","rejectionDisposition","stepCancellation","stationaryCustody","agreement","direction","help","sustainedActivity"):
+                        "operationEffects","operationCancellation","stepAttribution","rejectionDisposition","stepCancellation","batchStatus","safeResponse","stationaryCustody","agreement","direction","help","sustainedActivity"):
             spec=by_id["retrieval" if feature in ("preference","turnContext") else "behavior"]
             if spec.get(feature+"Version")!=1:
                 raise ValueError(f"Missing {feature} contract")
@@ -127,6 +129,7 @@ def check(dotnet, archive):
                 "reconcileNeedLevel","interruptActivity","continueActivity","reviseHabitat","knownSite",
                 "setRouteLearning","routeStatus","defineProcedure","openOrder","transferOrder",
                 "reportFacility","orderStatus","orderFact","returnOrder","depositOrder","reportPickup","cancelOperation","cancelStep",
+                "behaviorStatuses","autonomyStatuses","tryRespondAutonomy","tryRespondExecution",
                 "submitOffer","considerOffer","withdrawOffer","authorizeOffer","offerStatus",
                 "defineSustainedActivity","reportSustainedActivity","sustainedActivityStatus"} <= set(behavior["operations"]):
             raise ValueError("Incomplete timeline operations")

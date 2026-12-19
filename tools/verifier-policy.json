@@ -57,6 +57,7 @@
     "py:check_help",
     "py:check_help_arbitration",
     "py:check_host_ergonomics",
+    "py:check_host_throughput_and_batching",
     "py:check_inclinations",
     "py:check_institutions",
     "py:check_instruction",

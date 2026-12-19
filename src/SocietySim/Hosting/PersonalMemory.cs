@@ -104,7 +104,11 @@ internal sealed class PersonalMemory
         return actors.TryAdd(actor, []);
     }
 
-    public bool Observe(Observation observation)
+    internal bool ValidateObserve(
+        Observation observation,
+        HashSet<string>? extraRegistered,
+        Dictionary<string, Observation>? pendingObs,
+        out Observation stored)
     {
         ArgumentNullException.ThrowIfNull(observation);
         ModuleCatalog.CheckId(observation.EventId, nameof(observation.EventId));
@@ -118,24 +122,35 @@ internal sealed class PersonalMemory
         Array.Sort(witnesses, StringComparer.Ordinal);
         for (int i = 0; i < witnesses.Length; i++)
         {
-            if (!ModuleCatalog.ValidId(witnesses[i]) || !actors.ContainsKey(witnesses[i]))
+            if (!ModuleCatalog.ValidId(witnesses[i]) ||
+                (!actors.ContainsKey(witnesses[i]) && (extraRegistered == null || !extraRegistered.Contains(witnesses[i]))))
                 throw new ArgumentException("Register every witness before reporting the event.");
             if (i > 0 && witnesses[i] == witnesses[i - 1]) throw new ArgumentException("Duplicate witness.");
         }
-        var stored = observation with { Witnesses = witnesses };
+        stored = observation with { Witnesses = witnesses };
         if (foldedHashes.TryGetValue(stored.EventId, out string? foldedHash))
         {
             if (foldedHash != Fingerprint(stored))
                 throw new InvalidOperationException("Event ID already identifies a different observation.");
             return false;
         }
-        if (events.TryGetValue(stored.EventId, out var prior))
+        Observation? prior = null;
+        if (pendingObs != null && pendingObs.TryGetValue(stored.EventId, out var po)) prior = po;
+        else events.TryGetValue(stored.EventId, out prior);
+        if (prior != null)
         {
             if (prior.Tick != stored.Tick || prior.Text != stored.Text || prior.Site != stored.Site ||
                 prior.Kind != stored.Kind || prior.Subject != stored.Subject || !prior.Witnesses.SequenceEqual(witnesses))
                 throw new InvalidOperationException("Event ID already identifies a different observation.");
             return false;
         }
+        return true;
+    }
+
+    public bool Observe(Observation observation)
+    {
+        if (!ValidateObserve(observation, null, null, out var stored)) return false;
+        var witnesses = stored.Witnesses;
         events.Add(stored.EventId, stored);
         ordered.Add(stored);
         var memory = new Recollection(stored.EventId, stored.Tick, stored.Text, stored.Site, stored.Kind, stored.Subject);

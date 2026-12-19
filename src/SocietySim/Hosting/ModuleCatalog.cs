@@ -106,6 +106,8 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? StepAttributionVersion { get; init; }
     public int? RejectionDispositionVersion { get; init; }
     public int? StepCancellationVersion { get; init; }
+    public int? BatchStatusVersion { get; init; }
+    public int? SafeResponseVersion { get; init; }
     public string[]? Domains { get; init; }
 }
 public sealed record SetupProblem(string Module, string Code, string Detail);
@@ -160,11 +162,13 @@ public static class ModuleCatalog
              "depositOrder", "reportPickup", "reportPassiveChange", "cancelOperation", "checkpointOperation", "continueOperation", "cancelStep", "permitOffer", "submitOffer", "considerOffer", "withdrawOffer", "authorizeOffer", "offerStatus", "checkCommitmentConflict",
              "reportEntitlement", "withdrawAgreement", "entitlementStatus",
              "borrowAsset", "handoffAsset", "updateAssetReturn", "reportAssetState", "assetStatus",
-             "defineSustainedActivity", "reportSustainedActivity", "sustainedActivityStatus"],
+             "defineSustainedActivity", "reportSustainedActivity", "sustainedActivityStatus",
+             "behaviorStatuses", "autonomyStatuses", "tryRespondAutonomy", "tryRespondExecution"],
             ["identity"]) { BehaviorVersion = 1, AutonomyVersion = 2, HandoffVersion = 1, CommitmentVersion = 1,
                 DirectionVersion = 1, HelpVersion = 1, ExternalHelpVersion = 1, HelpArbitrationVersion = 1, ProgressVersion = 1, HabitatVersion = 1, JourneyStopVersion = 1, RetirementVersion = 1,
                 RouteLearningVersion = 1, ProcedureVersion = 1, ReusableCapacityVersion = 1, ExternalOfferVersion = 1,
                 OperationEffectsVersion = 1, OperationCancellationVersion = 1, StepAttributionVersion = 1, RejectionDispositionVersion = 1, StepCancellationVersion = 1,
+                BatchStatusVersion = 1, SafeResponseVersion = 1,
                 StationaryCustodyVersion = 1, PassiveChangeVersion = 1, AgreementVersion = 1, LinkedAgreementVersion = 1, WindowReleaseVersion = 1,
                 SustainedActivityVersion = 1,
                 TargetReconciliationVersion = 1, HabitatCompactionVersion = 1, NeedDeltaVersion = 1, NeedReconciliationVersion = 1, RuntimeLongevityVersion = 1,
@@ -194,6 +198,7 @@ public static class ModuleCatalog
             ["deltaFeed"] = new(null, 1),
             ["epochCompaction"] = new(null, 1),
             ["forkSession"] = new(null, 1),
+            ["hostFrameBatch"] = new(null, 1),
             ["inspector"] = new(null, 1),
             ["locklessCheckpointExport"] = new(null, 1),
             ["providerNegotiation"] = new(null, 1),

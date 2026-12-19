@@ -114,8 +114,11 @@ internal sealed partial class Behavior
                 mind.Discretionary?.Active is { Kind: "selfMaintenance", ActionId: not null, TargetId: not null } sm ? sm : null;
             if (success)
             {
+                string fromPlace = mind.Place;
                 mind = mind with { Place = step.Destination, Shelter = mind.Shelter?.Status == "sheltered" ? null : mind.Shelter };
                 MoveBorrowedAssets(id, step.Destination);
+                if (fromPlace != step.Destination)
+                    PlacementDelta?.Invoke(tick, id, fromPlace, step.Destination, "arrived");
             }
             else if (step.Purpose == "discretionary" && mind.Discretionary is { Active: { } missedAct } ds)
             {
@@ -222,7 +225,8 @@ internal sealed partial class Behavior
                         .FirstOrDefault();
             }
             bool transientRejection = !success && receipt?.Disposition == "transient";
-            Settle(new(id, intent.IntentId, tick, success), directory, memory, miss, matchedGoalFam,
+            Settle(new(id, intent.IntentId, tick, success) { ClampNeedUnderflow = receipt?.ClampNeedUnderflow },
+                directory, memory, miss, matchedGoalFam,
                 recordAvoid: receipt?.Disposition == null,
                 recordFamilyOutcome: !transientRejection);
             if (intent.Offset!=null) mind=mind with { Progress=Transition(id,mind.Progress!,success?"finished":"paused") };

@@ -3,7 +3,7 @@ namespace SocietySim.Hosting;
 internal sealed partial class Behavior
 {
     // Projections and confirmations use the same decay, bounds and per-batch effects.
-    private LevelState[]? ApplyNeedEffects(LevelState[] before,NeedEffect[]? effects,long at)
+    private LevelState[]? ApplyNeedEffects(LevelState[] before,NeedEffect[]? effects,long at, bool clampUnderflow = false)
     {
         if (effects==null) return before;
         var next=before.ToArray();
@@ -12,7 +12,11 @@ internal sealed partial class Behavior
             int i=Array.FindIndex(before,l=>l.NeedId==effect.NeedId);
             if (i<0) return null;
             int value=Level(before[i],at)+effect.Delta;
-            if (value<0) return null;
+            if (value<0)
+            {
+                if (!clampUnderflow) return null;
+                value = 0;
+            }
             next[i]=before[i] with { At=at,Level=Math.Min(value,needs[effect.NeedId].Capacity) };
         }
         return next;
@@ -208,7 +212,7 @@ internal sealed partial class Behavior
             var end=op?.End;
             var stepEffects=w.Operation!=null && w.CheckpointId!=null
                 ? b.OperationProgress!.View.RemainingEffects : op?.Effects;
-            levels=ApplyNeedEffects(levels,stepEffects,tick)??throw new ArgumentException("Insufficient reserve on completion.");
+            levels=ApplyNeedEffects(levels,stepEffects,tick,receipt.ClampNeedUnderflow==true)??throw new ArgumentException("Insufficient reserve on completion.");
             Require(b.ConditionTerminal!=true && (b.ConditionExpiresAt is not long condExp || tick<condExp),
                 "Expired or unrecoverable batch cannot succeed. Refuse and return custody.");
             Require(tick<=EffectiveDeadline(b) && tick<=(end??MaxTick) &&
@@ -253,7 +257,14 @@ internal sealed partial class Behavior
                 Require(targets.TryGetValue(r.TargetId,out var stock) && stock.Reserved>=r.Units &&
                     (!success || stock.Units>=r.Units),"Lost reserved input.");
             }
-            foreach (var r in reservations)
+        }
+        if (w.Target is string preTarget)
+        {
+            Require(targets.TryGetValue(preTarget,out var preStock) && preStock.Reserved>=w.Units,"Lost reserved input.");
+        }
+        if (w.InputReservations is { } resToApply)
+        {
+            foreach (var r in resToApply)
             {
                 var stock=targets[r.TargetId];
                 targets[r.TargetId]=stock with { Reserved=stock.Reserved-r.Units,Units=stock.Units-(success?r.Units:0) };
@@ -262,7 +273,6 @@ internal sealed partial class Behavior
         if (w.Target is string target)
         {
             var stock=targets[target];
-            Require(stock.Reserved>=w.Units,"Lost reserved input.");
             targets[target]=stock with { Reserved=stock.Reserved-w.Units,Units=stock.Units-(success?w.Units:0) };
         }
         if (levels!=person.Levels) actors[who]=person with { Levels=levels };

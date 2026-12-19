@@ -28,6 +28,7 @@ public sealed record HostResult(string ActorId, string Token, bool Success)
     public string? Disposition { get; init; }
     public int? RetryAfterTicks { get; init; }
     public string? ReasonCode { get; init; }
+    public bool? ClampNeedUnderflow { get; init; }
 }
 public sealed record MindQuery(string? ActorId = null);
 public sealed record Sighting(string SiteId, long Tick, string[] Exits, SeenTarget[] Targets)

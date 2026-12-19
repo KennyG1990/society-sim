@@ -82,7 +82,7 @@ internal sealed partial class Behavior(string world)
         return true;
     }
 
-    public bool ReconcileTarget(TargetReconciliation input)
+    internal bool ValidateReconcileTarget(TargetReconciliation input, Dictionary<string, Store>? pendingStores, out Store updated)
     {
         ArgumentNullException.ThrowIfNull(input);
         ModuleCatalog.CheckId(input.TargetId, "targetId");
@@ -90,10 +90,14 @@ internal sealed partial class Behavior(string world)
         if (input.World != world) throw new ArgumentException("Target reconciliation world mismatch.");
         if (string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length > 256)
             throw new ArgumentException("Supply a reconciliation reason up to 256 characters.");
-        if (!targets.TryGetValue(input.TargetId, out var prior)) throw new ArgumentException("Unknown target.");
+        Store? prior = null;
+        if ((pendingStores == null || !pendingStores.TryGetValue(input.TargetId, out prior)) &&
+            !targets.TryGetValue(input.TargetId, out prior))
+            throw new ArgumentException("Unknown target.");
         if (prior.LastReconciliation is { } prev && input.Revision == prev.Revision)
         {
             Require(prev == input, "Conflicting target reconciliation revision.");
+            updated = prior;
             return false;
         }
         if (input.Tick != tick) throw new ArgumentException("Target reconciliation tick must match the behavior clock.");
@@ -102,7 +106,14 @@ internal sealed partial class Behavior(string world)
         var rule = resources[prior.Last.ResourceId];
         Require(input.Units >= 0 && input.Units <= rule.Capacity, "Invalid target reconciliation units.");
         Require(input.Units >= prior.Reserved, "Cannot reconcile target below active reserved units.");
-        targets[input.TargetId] = prior with { Units = input.Units, LastReconciliation = input };
+        updated = prior with { Units = input.Units, LastReconciliation = input };
+        return true;
+    }
+
+    public bool ReconcileTarget(TargetReconciliation input)
+    {
+        if (!ValidateReconcileTarget(input, null, out var updated)) return false;
+        targets[input.TargetId] = updated;
         if (shortages.Count > 0) EvaluateThresholdShortages();
         return true;
     }
@@ -117,7 +128,13 @@ internal sealed partial class Behavior(string world)
     internal string? SiteOfActor(string actorId) =>
         minds.TryGetValue(actorId, out var m) && m.RetiredAt == null ? m.Place : null;
 
-    internal bool ApplyNeedDelta(NeedDelta input, bool actorDeparted, bool actorInTransit)
+    internal bool ValidateApplyNeedDelta(
+        NeedDelta input,
+        bool actorDeparted,
+        bool actorInTransit,
+        Dictionary<string, NeedDelta>? pendingDeltas,
+        ref int simCount,
+        ref int simFolded)
     {
         ArgumentNullException.ThrowIfNull(input);
         if (input.World != world) throw new ArgumentException("Need delta world mismatch.");
@@ -138,6 +155,11 @@ internal sealed partial class Behavior(string world)
             if (foldedHash == NeedDeltaFingerprint(input)) return false;
             throw new InvalidOperationException("Conflicting need delta for eventId.");
         }
+        if (pendingDeltas != null && pendingDeltas.TryGetValue(input.EventId, out var pPrev))
+        {
+            if (pPrev == input) return false;
+            throw new InvalidOperationException("Conflicting need delta for eventId.");
+        }
 
         if (input.Tick != tick) throw new ArgumentException("Need delta tick must match the behavior clock.");
         if (input.Delta == 0) throw new ArgumentException("Need delta must be nonzero.");
@@ -154,11 +176,40 @@ internal sealed partial class Behavior(string world)
         if (RuntimeRetainNeedDeltas is int retain && retain < MaxNeedDeltas)
         {
             int trigger = Math.Min(MaxNeedDeltas, Math.Max(retain * 2, retain + 256));
+            if (simCount >= trigger)
+            {
+                int remainingBudget = Math.Max(0, MaxFoldedNeedDeltas - simFolded);
+                int foldCount = Math.Min(simCount - retain, remainingBudget);
+                if (foldCount > 0)
+                {
+                    simCount -= foldCount;
+                    simFolded += foldCount;
+                }
+            }
+        }
+        if (simCount >= MaxNeedDeltas)
+            throw new InvalidOperationException("Need delta log limit reached.");
+        simCount++;
+        return true;
+    }
+
+    internal bool ApplyNeedDelta(NeedDelta input, bool actorDeparted, bool actorInTransit)
+    {
+        int simCount = needDeltas.Count;
+        int simFolded = foldedNeedDeltaHashes.Count;
+        if (!ValidateApplyNeedDelta(input, actorDeparted, actorInTransit, null, ref simCount, ref simFolded))
+            return false;
+        if (RuntimeRetainNeedDeltas is int retain && retain < MaxNeedDeltas)
+        {
+            int trigger = Math.Min(MaxNeedDeltas, Math.Max(retain * 2, retain + 256));
             if (needDeltas.Count >= trigger) CompactNeedDeltasInMemory(retain);
         }
         if (needDeltas.Count >= MaxNeedDeltas)
             throw new InvalidOperationException("Need delta log limit reached.");
 
+        var actor = actors[input.ActorId];
+        var rule = needs[input.NeedId];
+        int idx = Array.FindIndex(actor.Levels, l => l.NeedId == input.NeedId);
         var state = actor.Levels[idx];
         int cur = Level(state, tick);
         int nextLevel = Math.Clamp(cur + input.Delta, 0, rule.Capacity);
@@ -172,7 +223,11 @@ internal sealed partial class Behavior(string world)
         return true;
     }
 
-    internal bool ReconcileNeedLevel(NeedReconciliation input, bool actorDeparted, bool actorInTransit)
+    internal bool ValidateReconcileNeedLevel(
+        NeedReconciliation input,
+        bool actorDeparted,
+        bool actorInTransit,
+        Dictionary<(string ActorId, string NeedId), NeedReconciliation>? pendingRecs)
     {
         ArgumentNullException.ThrowIfNull(input);
         if (input.World != world) throw new ArgumentException("Need reconciliation world mismatch.");
@@ -187,7 +242,10 @@ internal sealed partial class Behavior(string world)
         if (idx < 0) throw new ArgumentException("Actor does not track this need.");
 
         var state = actor.Levels[idx];
-        if (state.LastReconciliation is { } prev && input.Revision == prev.Revision)
+        var prev = (pendingRecs != null && pendingRecs.TryGetValue((input.ActorId, input.NeedId), out var pRec))
+            ? pRec
+            : state.LastReconciliation;
+        if (prev != null && input.Revision == prev.Revision)
         {
             Require(prev == input, "Conflicting need reconciliation revision.");
             return false;
@@ -197,10 +255,20 @@ internal sealed partial class Behavior(string world)
         if (actorInTransit) throw new ArgumentException("In-transit participant cannot receive local need reconciliations.");
         if (minds.TryGetValue(input.ActorId, out var mind) && mind.RetiredAt != null)
             throw new ArgumentException("Retired actor cannot receive need reconciliations.");
-        Require(input.Revision > 0 && input.Revision - 1 == (state.LastReconciliation?.Revision ?? 0),
+        Require(input.Revision > 0 && input.Revision - 1 == (prev?.Revision ?? 0),
             "Expected next need reconciliation revision.");
         Require(input.Level >= 0 && input.Level <= rule.Capacity, "Invalid need reconciliation level.");
+        return true;
+    }
 
+    internal bool ReconcileNeedLevel(NeedReconciliation input, bool actorDeparted, bool actorInTransit)
+    {
+        if (!ValidateReconcileNeedLevel(input, actorDeparted, actorInTransit, null)) return false;
+
+        var actor = actors[input.ActorId];
+        var rule = needs[input.NeedId];
+        int idx = Array.FindIndex(actor.Levels, l => l.NeedId == input.NeedId);
+        var state = actor.Levels[idx];
         int cur = Level(state, tick);
         var updatedLevels = (LevelState[])actor.Levels.Clone();
         updatedLevels[idx] = state with { Level = input.Level, At = tick, LastReconciliation = input };
@@ -402,6 +470,7 @@ internal sealed partial class Behavior(string world)
     {
         replayed = false;
         ArgumentNullException.ThrowIfNull(outcome);
+        ValidateClampNeedUnderflow(outcome.Success, outcome.ClampNeedUnderflow);
         ModuleCatalog.CheckId(outcome.ActorId, "actorId");
         if (!actors.TryGetValue(outcome.ActorId, out var actor) || actor.Last?.Intent is not { } intent ||
             intent.IntentId != outcome.IntentId) throw new ArgumentException("Unknown or superseded intent.");
@@ -427,7 +496,11 @@ internal sealed partial class Behavior(string world)
                 if (miss != null && effect.Delta > 0) continue;
                 int i = Array.FindIndex(levels, l => l.NeedId == effect.NeedId);
                 int level = Level(levels[i], outcome.Tick) + effect.Delta;
-                Require(level >= 0, "Insufficient level at completion. Decline the intent.");
+                if (level < 0)
+                {
+                    Require(outcome.ClampNeedUnderflow == true, "Insufficient level at completion. Decline the intent.");
+                    level = 0;
+                }
                 levels[i] = levels[i] with { Level = Math.Min(level, needs[effect.NeedId].Capacity), At = outcome.Tick };
             }
         }

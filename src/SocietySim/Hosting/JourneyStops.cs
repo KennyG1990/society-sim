@@ -90,6 +90,7 @@ internal sealed partial class Behavior
             m.Step.Cargo==Cargo(r.ActorId) && !retiredSites.Contains(r.SiteId),
             "Expected current owner, clock, route and cargo.");
         var trip=m.Step!;
+        string fromPlace = m.Place;
         ValidateStop(r,m,trip,m.Turns);
         var record=new StopRecord(r,trip,m.Turns,"");
         var next=Look(m with { Place=r.SiteId,Due=tick,Waiting=false,Step=null,LastReceipt=null,
@@ -100,6 +101,8 @@ internal sealed partial class Behavior
         stops.Add(r.EventId,record with { Proof=Hash(record) });
         Schedule(next);
         MoveBorrowedAssets(r.ActorId, r.SiteId);
+        if (fromPlace != r.SiteId)
+            PlacementDelta?.Invoke(tick, r.ActorId, fromPlace, r.SiteId, "journeyStopped");
         return true;
     }
 

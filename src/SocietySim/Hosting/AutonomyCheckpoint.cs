@@ -352,6 +352,7 @@ internal sealed partial class Behavior
         var step = last!.Step!;
         CheckElapsed(step,receipt,last.Tick);
         ValidateRejectionMetadata(receipt.Success, receipt.Disposition, receipt.RetryAfterTicks, receipt.ReasonCode);
+        ValidateClampNeedUnderflow(receipt.Success, receipt.ClampNeedUnderflow);
         bool matches = step.Work is {} work
             ? last.Kind==(receipt.Success ? work.Pickup!=null?"collected":work.Operation==null?"delivered":"processed" : "refused") &&
                 receipt.Work!.SubjectId==work.SubjectId && receipt.Work.OrderId==work.OrderId
@@ -366,7 +367,8 @@ internal sealed partial class Behavior
         Require(matches, "Host receipt contradicts the recorded result.");
         // Starting another action replaces the earlier decision, but retains the last host receipt.
         if (step.ActionId != null && action?.Intent?.IntentId == receipt.Token)
-            Require(action.Outcome?.Success == receipt.Success && action.Outcome.Tick == last.Tick,
+            Require(action.Outcome?.Success == receipt.Success && action.Outcome.Tick == last.Tick &&
+                action.Outcome.ClampNeedUnderflow == receipt.ClampNeedUnderflow,
                 "Host receipt contradicts action settlement.");
     }
 

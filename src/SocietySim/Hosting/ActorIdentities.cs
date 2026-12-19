@@ -34,25 +34,49 @@ internal sealed class ActorIdentities
             Normalize(binding.Affiliations), Normalize(binding.Tags), capabilities, revision);
     }
 
-    public bool Bind(ActorBinding request, Action<ActorIdentity>? validate)
+    internal void ValidateBind(
+        ActorBinding request,
+        Action<ActorIdentity>? validate,
+        Dictionary<string, ActorIdentity>? pendingActors,
+        Dictionary<string, string>? pendingHostKeys,
+        out bool wouldChange,
+        out ActorIdentity next)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (request.ExpectedRevision < 0) throw new ArgumentException("Supply a nonnegative expected revision.");
-        var next = Describe(request, 1);
-        if (hostKeys.TryGetValue(next.HostKey, out var bound) && bound != next.ActorId)
+        next = Describe(request, 1);
+        string? bound = null;
+        if (pendingHostKeys != null && pendingHostKeys.TryGetValue(next.HostKey, out var pb)) bound = pb;
+        else hostKeys.TryGetValue(next.HostKey, out bound);
+        if (bound != null && bound != next.ActorId)
             throw new InvalidOperationException("The host key already belongs to another actor.");
-        if (actors.TryGetValue(next.ActorId, out var prior))
+        ActorIdentity? prior = null;
+        if (pendingActors != null && pendingActors.TryGetValue(next.ActorId, out var pa)) prior = pa;
+        else actors.TryGetValue(next.ActorId, out prior);
+        if (prior != null)
         {
             if (next.HostKey != prior.HostKey) throw new InvalidOperationException("An actor cannot be rebound to a different host identity.");
             bool same = prior.Kind == next.Kind && prior.Roles.SequenceEqual(next.Roles) &&
                 prior.Affiliations.SequenceEqual(next.Affiliations) && prior.Tags.SequenceEqual(next.Tags) &&
                 prior.Capabilities.SequenceEqual(next.Capabilities);
-            if (same && (request.ExpectedRevision == prior.Revision || request.ExpectedRevision == prior.Revision - 1)) return false;
+            if (same && (request.ExpectedRevision == prior.Revision || request.ExpectedRevision == prior.Revision - 1))
+            {
+                wouldChange = false;
+                next = prior;
+                return;
+            }
             if (request.ExpectedRevision != prior.Revision) throw new InvalidOperationException("Stale actor revision.");
             next = next with { Revision = checked(prior.Revision + 1) };
         }
         else if (request.ExpectedRevision != 0) throw new InvalidOperationException("New bindings start at revision zero.");
         validate?.Invoke(next);
+        wouldChange = true;
+    }
+
+    public bool Bind(ActorBinding request, Action<ActorIdentity>? validate)
+    {
+        ValidateBind(request, validate, null, null, out bool wouldChange, out var next);
+        if (!wouldChange) return false;
         actors[next.ActorId] = next;
         hostKeys[next.HostKey] = next.ActorId;
         return true;

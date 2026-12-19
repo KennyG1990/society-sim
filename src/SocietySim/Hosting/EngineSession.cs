@@ -499,6 +499,8 @@ public sealed partial class EngineSession : IDisposable
                 EmitDelta(atTick,"behavior",kind,actorId:actorId,siteId:siteId,subjectId:subjectId,referenceId:conditionId,amount:severity);
             behavior.DiscretionaryDelta=(atTick,kind,actorId,siteId,subjectId,refId,score)=>
                 EmitDelta(atTick,"behavior",kind,actorId:actorId,siteId:siteId,subjectId:subjectId,referenceId:refId,amount:score);
+            behavior.PlacementDelta=(atTick,actorId,fromSite,toSite,reason)=>
+                EmitDelta(atTick,"behavior","actorMoved",actorId:actorId,siteId:toSite,subjectId:fromSite,referenceId:reason);
             behavior.SocialBlocked=coalitions==null ? null : (actorId,otherId,siteId,atTick)=>
                 coalitions.BlocksUnrestricted(actorId,otherId,siteId,atTick,ActiveDepSeq);
             behavior.SiteBlocked=coalitions==null ? null : (actorId,siteId,atTick)=>

@@ -158,6 +158,7 @@ try
     CommandChainsContract.Check(directory.FullName);
     RuntimeLongevityContract.Check(directory.FullName);
     StepControlAndSponsorship.Check(directory.FullName);
+    HostThroughputAndBatching.Check(directory.FullName);
 }
 finally
 {

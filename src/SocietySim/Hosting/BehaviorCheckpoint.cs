@@ -180,6 +180,7 @@ internal sealed partial class Behavior
         }
         if (last.Outcome is { } receipt)
         {
+            ValidateClampNeedUnderflow(receipt.Success, receipt.ClampNeedUnderflow);
             Require(receipt.ActorId == last.ActorId && receipt.IntentId == intent.IntentId &&
                 receipt.Tick >= (receipt.Success ? intent.DueTick : last.Tick) && receipt.Tick <= tick &&
                 last.State == (receipt.Success ? "completed" : "declined"), "Invalid saved receipt.");

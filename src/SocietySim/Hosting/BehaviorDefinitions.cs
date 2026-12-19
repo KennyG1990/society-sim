@@ -22,7 +22,10 @@ public sealed record NeedDelta(string World, string EventId, string ActorId, str
 public sealed record NeedReconciliation(string World, string ActorId, string NeedId, int Level, long Revision, long Tick, string Source, string Reason, bool Wake = true);
 public sealed record Opportunity(string TargetId, int Cost = 0);
 public sealed record ChoiceRequest(string ActorId, long Turn, long Tick, Opportunity[] Opportunities, string? ContextId = null);
-public sealed record ActionOutcome(string ActorId, string IntentId, long Tick, bool Success);
+public sealed record ActionOutcome(string ActorId, string IntentId, long Tick, bool Success)
+{
+    public bool? ClampNeedUnderflow { get; init; }
+}
 public sealed record Intent(string IntentId, string ActionId, int Version, string TargetId, int Units, long DueTick, long Score)
 {
     public int? Offset { get; init; }

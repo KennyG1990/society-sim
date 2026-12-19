@@ -329,6 +329,7 @@ internal sealed partial class Behavior
         Require(mind.Waiting && mind.Step?.Token == result.Token, "Unknown, premature or stale host receipt.");
         CheckElapsed(mind.Step!,result,tick);
         ValidateRejectionMetadata(result.Success, result.Disposition, result.RetryAfterTicks, result.ReasonCode);
+        ValidateClampNeedUnderflow(result.Success, result.ClampNeedUnderflow);
         return Finish(mind, result.Success, directory, memory, result);
     }
 
