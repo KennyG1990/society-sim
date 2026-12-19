@@ -1,17 +1,58 @@
+using System.Text.Json.Serialization;
+
 namespace SocietySim.Hosting;
 
-public sealed record HazardReport(
-    string ConditionId,
-    string Scope,
-    int Severity,
-    string Kind,
-    long Tick,
-    long Until,
-    long Revision,
-    string Source,
-    string[]? SiteIds = null,
-    bool Active = true)
+public sealed record HazardReport
 {
+    [JsonConstructor]
+    public HazardReport(
+        string ConditionId,
+        string Scope,
+        int Severity,
+        string Kind,
+        long Tick,
+        long Revision,
+        string Source,
+        string[]? SiteIds = null,
+        bool Active = true)
+    {
+        this.ConditionId = ConditionId;
+        this.Scope = Scope;
+        this.Severity = Severity;
+        this.Kind = Kind;
+        this.Tick = Tick;
+        this.Revision = Revision;
+        this.Source = Source;
+        this.SiteIds = SiteIds;
+        this.Active = Active;
+    }
+
+    public HazardReport(
+        string ConditionId,
+        string Scope,
+        int Severity,
+        string Kind,
+        long Tick,
+        long? Until,
+        long Revision,
+        string Source,
+        string[]? SiteIds = null,
+        bool Active = true)
+        : this(ConditionId, Scope, Severity, Kind, Tick, Revision, Source, SiteIds, Active)
+    {
+        this.Until = Until;
+    }
+
+    public string ConditionId { get; init; }
+    public string Scope { get; init; }
+    public int Severity { get; init; }
+    public string Kind { get; init; }
+    public long Tick { get; init; }
+    public long? Until { get; init; }
+    public long Revision { get; init; }
+    public string Source { get; init; }
+    public string[]? SiteIds { get; init; }
+    public bool Active { get; init; } = true;
     public string? World { get; init; }
 }
 
@@ -25,18 +66,62 @@ public sealed record ShelterState(
     string[]? CheckedSites = null,
     int MapRevision = 0);
 
-public sealed record HazardView(
-    string ConditionId,
-    string Scope,
-    string[] SiteIds,
-    int Severity,
-    string Kind,
-    long Tick,
-    long Until,
-    long Revision,
-    string Source,
-    bool Active,
-    bool Effective);
+public sealed record HazardView
+{
+    [JsonConstructor]
+    public HazardView(
+        string ConditionId,
+        string Scope,
+        string[] SiteIds,
+        int Severity,
+        string Kind,
+        long Tick,
+        long Revision,
+        string Source,
+        bool Active,
+        bool Effective)
+    {
+        this.ConditionId = ConditionId;
+        this.Scope = Scope;
+        this.SiteIds = SiteIds;
+        this.Severity = Severity;
+        this.Kind = Kind;
+        this.Tick = Tick;
+        this.Revision = Revision;
+        this.Source = Source;
+        this.Active = Active;
+        this.Effective = Effective;
+    }
+
+    public HazardView(
+        string ConditionId,
+        string Scope,
+        string[] SiteIds,
+        int Severity,
+        string Kind,
+        long Tick,
+        long? Until,
+        long Revision,
+        string Source,
+        bool Active,
+        bool Effective)
+        : this(ConditionId, Scope, SiteIds, Severity, Kind, Tick, Revision, Source, Active, Effective)
+    {
+        this.Until = Until;
+    }
+
+    public string ConditionId { get; init; }
+    public string Scope { get; init; }
+    public string[] SiteIds { get; init; }
+    public int Severity { get; init; }
+    public string Kind { get; init; }
+    public long Tick { get; init; }
+    public long? Until { get; init; }
+    public long Revision { get; init; }
+    public string Source { get; init; }
+    public bool Active { get; init; }
+    public bool Effective { get; init; }
+}
 
 public sealed record HazardActorExposure(
     string ActorId,
@@ -60,11 +145,13 @@ internal sealed record HazardRecord(
     int Severity,
     string Kind,
     long Tick,
-    long Until,
     long Revision,
     string Source,
     bool Active,
-    bool ExpiryEmitted = false);
+    bool ExpiryEmitted = false)
+{
+    public long? Until { get; init; }
+}
 
 public sealed partial class EngineSession
 {
@@ -86,13 +173,14 @@ internal sealed partial class Behavior
     internal const int MaxHazards = 256;
     private const int MaxCheckedShelterSites = 64;
     private readonly Dictionary<string, HazardRecord> hazards = new(StringComparer.Ordinal);
+    internal int? RuntimeRetainSettledHazards { get; set; }
     internal Action<long, string, string?, string?, string?, string?, long?>? HazardDelta { get; set; }
 
     private static long HazardScore(int severity) => severity <= 0 ? 0L : severity * 200L;
 
-    private bool IsHazardEffective(HazardRecord h) => h.Active && tick >= h.Tick && tick < h.Until;
+    private bool IsHazardEffective(HazardRecord h) => h.Active && tick >= h.Tick && (h.Until == null || tick < h.Until.Value);
 
-    private static bool IsHazardEffectiveAt(HazardRecord h, long atTick) => h.Active && atTick >= h.Tick && atTick < h.Until;
+    private static bool IsHazardEffectiveAt(HazardRecord h, long atTick) => h.Active && atTick >= h.Tick && (h.Until == null || atTick < h.Until.Value);
 
     private bool AnyActiveHazards()
     {
@@ -102,12 +190,12 @@ internal sealed partial class Behavior
         return false;
     }
 
-    private long EarliestActiveHazardUntil()
+    private long? EarliestActiveHazardUntil()
     {
-        long earliest = long.MaxValue;
+        long? earliest = null;
         foreach (var h in hazards.Values)
-            if (IsHazardEffective(h) && h.Until < earliest)
-                earliest = h.Until;
+            if (IsHazardEffective(h) && h.Until is long u)
+                earliest = earliest == null ? u : Math.Min(earliest.Value, u);
         return earliest;
     }
 
@@ -245,28 +333,37 @@ internal sealed partial class Behavior
         }
 
         Require(input.Tick == tick, "Hazard report tick must match the behavior clock.");
-        Require(input.Until <= MaxTick, "Hazard expiry exceeds simulation range.");
+        Require(input.Until == null || input.Until.Value <= MaxTick, "Hazard expiry exceeds simulation range.");
         if (input.Active)
         {
             Require(input.Severity is >= 1 and <= 100 &&
-                    input.Until > input.Tick &&
-                    input.Until - input.Tick <= MaxCost,
-                "Active hazard requires severity in 1..100 and finite positive duration.");
+                    (input.Until == null || (input.Until.Value > input.Tick && input.Until.Value - input.Tick <= MaxCost)),
+                "Active hazard requires severity in 1..100 and either open-ended or finite positive duration.");
         }
         else
         {
-            Require(input.Severity is >= 0 and <= 100 && input.Until >= input.Tick,
-                "Cleared hazard requires severity in 0..100 and until >= tick.");
+            Require(input.Severity is >= 0 and <= 100 && (input.Until == null || input.Until.Value >= input.Tick),
+                "Cleared hazard requires severity in 0..100 and open-ended or until >= tick.");
         }
-        if (!hazards.ContainsKey(input.ConditionId))
-            Require(hazards.Count < MaxHazards, "Hazard limit reached.");
         if (input.Scope == "site")
             Require(normalizedSites.All(s => sites.ContainsKey(s) && !retiredSites.Contains(s)),
                 "Unknown or retired hazard site.");
+        if (!hazards.ContainsKey(input.ConditionId))
+        {
+            if (RuntimeRetainSettledHazards is int retainHazards && retainHazards < MaxHazards)
+            {
+                int trigger = Math.Min(MaxHazards, Math.Max(retainHazards * 2, retainHazards + 16));
+                if (hazards.Count >= trigger) PruneSettledHazards(retainHazards);
+            }
+            Require(hazards.Count < MaxHazards, "Hazard limit reached.");
+        }
 
         var nextRecord = new HazardRecord(
             input.ConditionId, input.Scope, normalizedSites, input.Severity, input.Kind,
-            input.Tick, input.Until, input.Revision, input.Source, input.Active, ExpiryEmitted: !input.Active);
+            input.Tick, input.Revision, input.Source, input.Active, ExpiryEmitted: !input.Active)
+        {
+            Until = input.Until
+        };
         hazards[input.ConditionId] = nextRecord;
 
         string? singleSite = normalizedSites.Length == 1 ? normalizedSites[0] : null;
@@ -537,9 +634,16 @@ internal sealed partial class Behavior
         {
             if (h.Active && !h.ExpiryEmitted)
             {
-                if (h.Until <= until)
-                    earliest = Math.Min(earliest, Math.Max(tick, h.Until));
-                if (tick >= h.Tick && tick < h.Until) anyActive = true;
+                if (h.Until is long hu)
+                {
+                    if (hu <= until)
+                        earliest = Math.Min(earliest, Math.Max(tick, hu));
+                    if (tick >= h.Tick && tick < hu) anyActive = true;
+                }
+                else if (tick >= h.Tick)
+                {
+                    anyActive = true;
+                }
             }
         }
         if (!anyActive) return earliest;
@@ -552,7 +656,7 @@ internal sealed partial class Behavior
             int sev = MaxHazardSeverityAt(m.Place, sites[m.Place].Sheltered == true, out var dom);
             if (sev <= 0 || dom == null) continue;
             if (CanAutoPreemptSimStepAtNextTick(m, sev, out long candTick) &&
-                candTick < dom.Until && candTick <= until)
+                (dom.Until == null || candTick < dom.Until.Value) && candTick <= until)
             {
                 earliest = Math.Min(earliest, candTick);
             }
@@ -567,7 +671,7 @@ internal sealed partial class Behavior
         foreach (string cid in hazards.Keys.Order(StringComparer.Ordinal).ToArray())
         {
             var h = hazards[cid];
-            if (h.Active && !h.ExpiryEmitted && tick >= h.Until)
+            if (h.Active && !h.ExpiryEmitted && h.Until is long hu && tick >= hu)
             {
                 hazards[cid] = h with { ExpiryEmitted = true };
                 string? singleSite = h.SiteIds.Length == 1 ? h.SiteIds[0] : null;
@@ -708,6 +812,42 @@ internal sealed partial class Behavior
         };
     }
 
+    private void PruneSettledHazards(int retain)
+    {
+        HashSet<string>? pinned = null;
+        List<(long SettledAt, long Tick, string ConditionId)>? candidates = null;
+        foreach (var h in hazards.Values)
+        {
+            if (h.Active && (!h.ExpiryEmitted || h.Until is not long hu || tick < hu))
+                continue;
+            if (pinned == null)
+            {
+                pinned = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var m in minds.Values)
+                    if (m.Shelter?.ConditionId is string scid)
+                        pinned.Add(scid);
+            }
+            if (pinned.Contains(h.ConditionId))
+                continue;
+            candidates ??= [];
+            long settledAt = !h.Active ? h.Tick : (h.Until ?? h.Tick);
+            candidates.Add((settledAt, h.Tick, h.ConditionId));
+        }
+        if (candidates == null || candidates.Count == 0) return;
+        int overCap = Math.Max(0, hazards.Count - (MaxHazards - 1));
+        int toRemove = Math.Min(candidates.Count, Math.Max(Math.Max(0, candidates.Count - retain), overCap));
+        if (toRemove == 0) return;
+        candidates.Sort((a, b) =>
+        {
+            int c = a.SettledAt.CompareTo(b.SettledAt);
+            if (c != 0) return c;
+            c = a.Tick.CompareTo(b.Tick);
+            return c != 0 ? c : string.CompareOrdinal(a.ConditionId, b.ConditionId);
+        });
+        for (int i = 0; i < toRemove; i++)
+            hazards.Remove(candidates[i].ConditionId);
+    }
+
     private HazardRecord[]? CaptureHazards() => hazards.Count == 0
         ? null
         : hazards.Values.OrderBy(h => h.ConditionId, StringComparer.Ordinal)
@@ -725,7 +865,7 @@ internal sealed partial class Behavior
             ModuleCatalog.CheckId(h.Kind, "kind");
             ModuleCatalog.CheckId(h.Source, "source");
             Require(h.Scope is "global" or "site", "Invalid saved hazard scope.");
-            Require(h.Revision > 0 && h.Tick >= 0 && h.Tick <= tick && h.Until <= MaxTick,
+            Require(h.Revision > 0 && h.Tick >= 0 && h.Tick <= tick && (h.Until == null || h.Until.Value <= MaxTick),
                 "Invalid saved hazard revision or timestamps.");
             Require(h.SiteIds != null, "Missing saved hazard siteIds.");
             if (h.Scope == "global")
@@ -744,13 +884,15 @@ internal sealed partial class Behavior
             }
             if (h.Active)
             {
-                Require(h.Severity is >= 1 and <= 100 && h.Until > h.Tick && h.Until - h.Tick <= MaxCost,
+                Require(h.Severity is >= 1 and <= 100 &&
+                        (h.Until == null
+                            ? !h.ExpiryEmitted
+                            : (h.Until.Value > h.Tick && h.Until.Value - h.Tick <= MaxCost && (!h.ExpiryEmitted || tick >= h.Until.Value))),
                     "Invalid active saved hazard.");
-                Require(!h.ExpiryEmitted || tick >= h.Until, "Invalid saved hazard expiry state.");
             }
             else
             {
-                Require(h.Severity is >= 0 and <= 100 && h.Until >= h.Tick && h.ExpiryEmitted,
+                Require(h.Severity is >= 0 and <= 100 && (h.Until == null || h.Until.Value >= h.Tick) && h.ExpiryEmitted,
                     "Invalid cleared saved hazard.");
             }
             Require(hazards.TryAdd(h.ConditionId, h with { SiteIds = [.. h.SiteIds] }),

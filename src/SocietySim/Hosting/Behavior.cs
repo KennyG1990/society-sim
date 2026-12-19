@@ -3,7 +3,10 @@ using System.Text.Json;
 
 namespace SocietySim.Hosting;
 
-internal sealed record LevelState(string NeedId, int Initial, int Level, long At);
+internal sealed record LevelState(string NeedId, int Initial, int Level, long At)
+{
+    public NeedReconciliation? LastReconciliation { get; init; }
+}
 internal sealed record Setback(string ActionId, int Version, string TargetId, long Until);
 internal sealed record Participant(string ActorId, LevelState[] Levels, string? InputHash = null, Decision? Last = null,
     Setback? Avoid = null);
@@ -24,6 +27,7 @@ internal sealed record BehaviorImage(int Version, long Tick, BehaviorDefinitions
 internal sealed partial class Behavior(string world)
 {
     internal const int MaxNeedDeltas = 65_536;
+    internal const int MaxFoldedNeedDeltas = 1_000_000;
     private readonly Dictionary<string, Participant> actors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Store> targets = new(StringComparer.Ordinal);
     private readonly List<NeedDelta> needDeltas = [];
@@ -31,6 +35,7 @@ internal sealed partial class Behavior(string world)
     private readonly Dictionary<string, string> foldedNeedDeltaHashes = new(StringComparer.Ordinal);
     private int foldedNeedDeltas;
     internal int FoldedNeedDeltaCount => foldedNeedDeltas;
+    internal int? RuntimeRetainNeedDeltas { get; set; }
     private string NeedDeltaFingerprint(NeedDelta d) => Hash(d)[..32];
     internal Func<string, ActionRule, long, int>? AffectBias { get; set; }
     private long tick;
@@ -146,6 +151,11 @@ internal sealed partial class Behavior(string world)
         if (idx < 0) throw new ArgumentException("Actor does not track this need.");
         if (Math.Abs((long)input.Delta) > rule.Capacity)
             throw new ArgumentException("Need delta magnitude exceeds need capacity.");
+        if (RuntimeRetainNeedDeltas is int retain && retain < MaxNeedDeltas)
+        {
+            int trigger = Math.Min(MaxNeedDeltas, Math.Max(retain * 2, retain + 256));
+            if (needDeltas.Count >= trigger) CompactNeedDeltasInMemory(retain);
+        }
         if (needDeltas.Count >= MaxNeedDeltas)
             throw new InvalidOperationException("Need delta log limit reached.");
 
@@ -158,44 +168,99 @@ internal sealed partial class Behavior(string world)
         needDeltas.Add(input);
         needDeltasById.Add(input.EventId, input);
 
-        if (minds.TryGetValue(input.ActorId, out var m) && m.RetiredAt == null)
-        {
-            int threshold = (rule.Capacity * m.Profile.Threshold + 99) / 100;
-            int watchFloor = WatchBelow(m, input.NeedId, tick);
-            int wakeFloor = Math.Max(threshold, watchFloor);
-            bool shouldWake = input.Wake && nextLevel < wakeFloor;
-            var nextMind = m.Help != null || m.HelpConcerns != null ? CheckRelief(m) : m;
-            if (m.Step == null && !m.Waiting)
-            {
-                long nextDue = m.Due;
-                bool susReleasing = activeSustainedByActor.TryGetValue(input.ActorId, out var susOcc) && susOcc.State == "releasing";
-                if (input.Wake && m.Due > tick && !susReleasing)
-                {
-                    if (shouldWake) nextDue = tick;
-                    else if (input.Delta < 0 && rule.Decay > 0)
-                        nextDue = Math.Min(m.Due, tick + (nextLevel - wakeFloor) / rule.Decay + 1);
-                }
-                int nextPriority = Urgency(m.Profile, nextDue);
-                if (nextDue != m.Due || nextPriority != m.Priority)
-                {
-                    Require(queue.Remove(Key(m)), "Missing decision.");
-                    nextMind = nextMind with { Due = nextDue, Priority = nextPriority };
-                    queue.Add(Key(nextMind));
-                }
-                minds[input.ActorId] = nextMind;
-            }
-            else
-            {
-                if (!ReferenceEquals(nextMind, m))
-                {
-                    minds[input.ActorId] = nextMind;
-                    m = nextMind;
-                }
-                if (shouldWake && discretionaryActors.Count > 0 && IsRunningDiscretionaryAction(m))
-                    TryPreemptDiscretionaryStep(m, "need");
-            }
-        }
+        UpdateMindAfterNeedChange(input.ActorId, input.NeedId, rule, nextLevel, input.Delta < 0, input.Wake);
         return true;
+    }
+
+    internal bool ReconcileNeedLevel(NeedReconciliation input, bool actorDeparted, bool actorInTransit)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        if (input.World != world) throw new ArgumentException("Need reconciliation world mismatch.");
+        ModuleCatalog.CheckId(input.ActorId, "actorId");
+        ModuleCatalog.CheckId(input.NeedId, "needId");
+        ModuleCatalog.CheckId(input.Source, "source");
+        if (string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length > 256)
+            throw new ArgumentException("Supply a need reconciliation reason up to 256 characters.");
+        if (!actors.TryGetValue(input.ActorId, out var actor) || !needs.TryGetValue(input.NeedId, out var rule))
+            throw new ArgumentException("Unknown actor or need.");
+        int idx = Array.FindIndex(actor.Levels, l => l.NeedId == input.NeedId);
+        if (idx < 0) throw new ArgumentException("Actor does not track this need.");
+
+        var state = actor.Levels[idx];
+        if (state.LastReconciliation is { } prev && input.Revision == prev.Revision)
+        {
+            Require(prev == input, "Conflicting need reconciliation revision.");
+            return false;
+        }
+        if (input.Tick != tick) throw new ArgumentException("Need reconciliation tick must match the behavior clock.");
+        if (actorDeparted) throw new ArgumentException("Actor has departed.");
+        if (actorInTransit) throw new ArgumentException("In-transit participant cannot receive local need reconciliations.");
+        if (minds.TryGetValue(input.ActorId, out var mind) && mind.RetiredAt != null)
+            throw new ArgumentException("Retired actor cannot receive need reconciliations.");
+        Require(input.Revision > 0 && input.Revision - 1 == (state.LastReconciliation?.Revision ?? 0),
+            "Expected next need reconciliation revision.");
+        Require(input.Level >= 0 && input.Level <= rule.Capacity, "Invalid need reconciliation level.");
+
+        int cur = Level(state, tick);
+        var updatedLevels = (LevelState[])actor.Levels.Clone();
+        updatedLevels[idx] = state with { Level = input.Level, At = tick, LastReconciliation = input };
+        actors[input.ActorId] = actor with { Levels = updatedLevels };
+        UpdateMindAfterNeedChange(input.ActorId, input.NeedId, rule, input.Level, input.Level < cur, input.Wake);
+        return true;
+    }
+
+    private void CompactNeedDeltasInMemory(int retain)
+    {
+        int remainingBudget = Math.Max(0, MaxFoldedNeedDeltas - foldedNeedDeltaHashes.Count);
+        int foldCount = Math.Min(needDeltas.Count - retain, remainingBudget);
+        if (foldCount <= 0) return;
+        for (int i = 0; i < foldCount; i++)
+        {
+            var d = needDeltas[i];
+            foldedNeedDeltaHashes[d.EventId] = NeedDeltaFingerprint(d);
+            needDeltasById.Remove(d.EventId);
+        }
+        needDeltas.RemoveRange(0, foldCount);
+        foldedNeedDeltas = foldedNeedDeltaHashes.Count;
+    }
+
+    private void UpdateMindAfterNeedChange(string actorId, string needId, NeedRule rule, int nextLevel, bool dropped, bool wake)
+    {
+        if (!minds.TryGetValue(actorId, out var m) || m.RetiredAt != null) return;
+        int threshold = (rule.Capacity * m.Profile.Threshold + 99) / 100;
+        int watchFloor = WatchBelow(m, needId, tick);
+        int wakeFloor = Math.Max(threshold, watchFloor);
+        bool shouldWake = wake && nextLevel < wakeFloor;
+        var nextMind = m.Help != null || m.HelpConcerns != null ? CheckRelief(m) : m;
+        if (m.Step == null && !m.Waiting)
+        {
+            long nextDue = m.Due;
+            bool susReleasing = activeSustainedByActor.TryGetValue(actorId, out var susOcc) && susOcc.State == "releasing";
+            if (wake && m.Due > tick && !susReleasing)
+            {
+                if (shouldWake) nextDue = tick;
+                else if (dropped && rule.Decay > 0)
+                    nextDue = Math.Min(m.Due, tick + (nextLevel - wakeFloor) / rule.Decay + 1);
+            }
+            int nextPriority = Urgency(m.Profile, nextDue);
+            if (nextDue != m.Due || nextPriority != m.Priority)
+            {
+                Require(queue.Remove(Key(m)), "Missing decision.");
+                nextMind = nextMind with { Due = nextDue, Priority = nextPriority };
+                queue.Add(Key(nextMind));
+            }
+            minds[actorId] = nextMind;
+        }
+        else
+        {
+            if (!ReferenceEquals(nextMind, m))
+            {
+                minds[actorId] = nextMind;
+                m = nextMind;
+            }
+            if (shouldWake && discretionaryActors.Count > 0 && IsRunningDiscretionaryAction(m))
+                TryPreemptDiscretionaryStep(m, "need");
+        }
     }
 
     private int Level(LevelState state, long at) =>
@@ -207,7 +272,10 @@ internal sealed partial class Behavior(string world)
         Participant? actor = query.ActorId == null ? null : actors[query.ActorId];
         Store? store = query.TargetId == null ? null : targets[query.TargetId];
         return new(tick, actors.Count, targets.Count, pending,
-            actor?.Levels.Select(l => new NeedLevel(l.NeedId, Level(l, tick))).ToArray(), actor?.Last,
+            actor?.Levels.Select(l => new NeedLevel(l.NeedId, Level(l, tick))
+            {
+                ReconciliationRevision = l.LastReconciliation?.Revision
+            }).ToArray(), actor?.Last,
             store == null ? null : new(store.Last.TargetId, store.Last.ResourceId, store.Units, store.Reserved,
                 store.Last.Revision, store.LastReconciliation?.Revision));
     }

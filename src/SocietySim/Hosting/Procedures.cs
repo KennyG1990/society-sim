@@ -171,6 +171,7 @@ internal sealed record BatchState(WorkOrder Order,string Holder,string Condition
     public OrderEndpointsUpdate? LastEndpointUpdate { get; init; }
     public OperationProgressState? OperationProgress { get; init; }
     public string[]? CheckpointHistory { get; init; }
+    public long? ReturnedAt { get; init; }
 }
 internal sealed record WorkCompletionRecord(string OrderId, string Token, string ActorId, int Quantity, long Tick, string? OperationId = null);
 internal sealed record WorkImage(Procedure[] Procedures,FacilityReport[] Reports,BatchState[] Batches,string Digest)
@@ -417,10 +418,17 @@ internal sealed partial class Behavior
         }
         var stored=o.Endpoints==null ? o : o with { Endpoints=NormalizeDeliveryEndpoints(o.Endpoints,allowRetired:false) };
         FreeHolder(stored.ActorId);
-        Require(ReservedBatchSlots<4096 && stored.Deadline>tick &&
+        Require(stored.Deadline>tick &&
             (stored.Endpoints!=null || !retiredSites.Contains(stored.Destination)) &&
-            subjects.Add(stored.SubjectId),
-            "Duplicate subject, expired order, retired destination or order limit.");
+            !subjects.Contains(stored.SubjectId),
+            "Duplicate subject, expired order or retired destination.");
+        if (RuntimeRetainSettledOrders is int retainOrders && retainOrders < 4096)
+        {
+            int trigger = Math.Min(4096, Math.Max(retainOrders * 2, retainOrders + 64));
+            if (ReservedBatchSlots >= trigger) PruneSettledWorkSlots(retainOrders, requireShortageSlot: false);
+        }
+        Require(ReservedBatchSlots<4096 && subjects.Add(stored.SubjectId),
+            "Order limit reached.");
         batches.Add(stored.OrderId,new(stored,stored.ActorId,stored.Condition));
         carrying.Add(stored.ActorId,stored.OrderId);
         WakeHolder(stored.ActorId);
@@ -481,7 +489,7 @@ internal sealed partial class Behavior
             receipt.Authority==b.Order.Authority && receipt.SubjectId==b.Order.SubjectId &&
             receipt.Quantity==b.Order.Quantity && receipt.Condition==b.Condition,"Unconfirmed return.");
         carrying.Remove(b.Holder);
-        batches[receipt.OrderId]=b with { Returned=receipt,Deposit=null,Pickup=null,OperationProgress=null };
+        batches[receipt.OrderId]=b with { Returned=receipt,ReturnedAt=RuntimeRetainSettledOrders is < 4096 ? tick : null,Deposit=null,Pickup=null,OperationProgress=null };
         ReleaseOrderCapacityClaim(receipt.OrderId);
         if (m.HelpConcerns!=null) minds[b.Holder]=CheckRelief(m);
         if (b.ShortageTicketId is string tid)

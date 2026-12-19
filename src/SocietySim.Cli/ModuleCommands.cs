@@ -12,7 +12,7 @@ internal static class ModuleCommands
     {
         if (args is ["modules"])
         {
-            string[] checkpointOperations = ["save", "beginSave", "saveStatus"];
+            string[] checkpointOperations = ["save", "beginSave", "saveStatus", "exportCheckpoint"];
             string[] sessionOperations = [
                 "configure", "sessionStats",
                 "beginDeltaFeed", "pollDeltas", "endDeltaFeed", "deltaFeedStatus",
@@ -189,6 +189,7 @@ internal static class ModuleCommands
                 "supplyTarget" => new { applied = session.SupplyTarget(Data<Supply>(value)) },
                 "reconcileTarget" => new { applied = session.ReconcileTarget(Data<TargetReconciliation>(value)) },
                 "reportNeedDelta" => new { applied = session.ReportNeedDelta(Data<NeedDelta>(value)) },
+                "reconcileNeedLevel" => new { applied = session.ReconcileNeedLevel(Data<NeedReconciliation>(value)) },
                 "chooseAction" => session.ChooseAction(Data<ChoiceRequest>(value)),
                 "resolveAction" => session.ResolveAction(Data<ActionOutcome>(value)),
                 "behaviorStatus" => session.ReadBehavior(Data<BehaviorQuery>(value)),
@@ -305,6 +306,7 @@ internal static class ModuleCommands
                 "save" => Save(session),
                 "beginSave" => new { ticket = session.BeginSave() },
                 "saveStatus" => session.SaveStatus(Data<CheckpointQuery>(value).Ticket),
+                "exportCheckpoint" => new { exported = true, payloadSha256 = session.ExportCheckpoint(Data<ExportPathRequest>(value).Path) },
                 _ => throw new ArgumentException($"Unknown operation '{op}'.")
         };
     }
@@ -325,6 +327,7 @@ internal static class ModuleCommands
     private sealed record Account(string AccountId);
     private sealed record ReportQuery(string ReportId);
     private sealed record CheckpointQuery(string Ticket);
+    private sealed record ExportPathRequest(string Path);
     private static Recollection[] Recall(EngineSession session, Query query) => session.Recall(query.ActorId, query.Limit);
     private static object Save(EngineSession session) { session.Save(); return new { saved = true }; }
     private static void Write(object value) => Console.WriteLine(JsonSerializer.Serialize(value, Json));

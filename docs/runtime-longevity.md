@@ -1,0 +1,49 @@
+# Runtime Longevity, Need Reconciliation, Open-Ended Hazards & Lockless Export
+
+Capabilities advertised in `modules`:
+- `behavior.needReconciliationVersion = 1` (`capabilities.needReconciliation`)
+- `behavior.runtimeLongevityVersion = 1` (`capabilities.runtimeLongevity`)
+- `capabilities.locklessCheckpointExport = 1` (`sessionOperations` includes `"exportCheckpoint"`)
+
+When these capabilities are unused, persisted `Host/1` (`plain`) and `br2` checkpoints remain byte-identical with zero added fields.
+
+## 1. Host Need Gauge Reconciliation (`reconcileNeedLevel`)
+
+For continuous host-driven state gauges (for example stamina, temperature, shelter integrity, or readiness scores), repeated append-only `reportNeedDelta` calls accumulate log entries toward the `65,536` ceiling (`MaxNeedDeltas`).
+
+`EngineSession.ReconcileNeedLevel(NeedReconciliation request)` (CLI: `reconcileNeedLevel`) sets an actor's tracked need directly to an authoritative non-negative host `Level` (`0..rule.Capacity`) at a monotonic per-`(actorId, needId)` `Revision`:
+
+- **Zero delta-log consumption:** Updates `LevelState.LastReconciliation` in place and refreshes autonomy wake time, priority, help relief, and discretionary preemption identically to `reportNeedDelta`.
+- **Replay & conflict protection:** Exact replay at the current `Revision` returns `applied: false` before clock/departure/transit checks; mismatched fields at the same revision, skipped/stale revisions (`Revision != prev + 1`), wrong world, wrong tick, retired/departed/in-transit actors, or out-of-range levels throw.
+- **Inspectable state:** `behaviorStatus` (`NeedLevel.ReconciliationRevision`) reports the latest revision when present (omitted from JSON when never reconciled).
+- **Delta feed:** Applied calls emit category `"behavior"`, kind `"reconcileNeedLevel"`, with `actorId`, `subjectId = needId`, `referenceId = source`, and `amount = level`.
+
+## 2. Runtime Rolling `NeedDelta` Compaction (`br2`)
+
+When `checkpointEncoding == "br2"` and `compaction.retainNeedDeltas` is configured below `65,536`:
+
+- `reportNeedDelta` automatically folds older in-memory `NeedDelta` entries once `needDeltas.Count` reaches `Math.Min(65_536, Math.Max(retain * 2, retain + 256))`, retaining the latest `retain` entries and indexing up to `1,000,000` folded `eventId` SHA-256 fingerprints (`MaxFoldedNeedDeltas`).
+- Folded IDs continue to enforce duplicate replay (`applied: false`) and conflict rejection immediately at runtime and across `Save` / `BeginSave` / `OpenVerified`.
+- `plain` (`Host/1`) and `br1` modes do not fold at runtime and continue to enforce `MaxNeedDeltas = 65_536` strictly.
+
+## 3. Open-Ended Hazards (`Until: null`) & Opt-In Settled Hazard Pruning
+
+- `HazardReport.Until` (as well as `HazardView.Until` and checkpoint `HazardRecord.Until`) is nullable (`long?`).
+- Active hazards with `Until: null` remain effective indefinitely without renewal heartbeats until explicitly cleared via `reportHazard(..., active: false)`.
+- When `checkpointEncoding == "br2"` and `compaction.retainSettledHazards` (`0..256`) is configured below `MaxHazards` (`256`), `ReportHazard` deterministically prunes older settled hazards (`!Active`, or expired with `ExpiryEmitted` already fired and `tick >= Until`) not referenced by any `Mind.Shelter.ConditionId` once `hazards.Count` reaches `Math.Min(256, Math.Max(retain * 2, retain + 16))` (and frees slots at cap `256`). When omitted, existing strict `MaxHazards = 256` retention applies; simultaneously active or pinned hazards above `256` always fail cleanly with `"Hazard limit reached."`.
+
+## 4. Opt-In Settled `WorkOrder` & `ShortageOrder` Runtime Pruning
+
+Long-running simulations with continuous procedures or shortage dispatches recycle settled slots when `checkpointEncoding == "br2"` and `compaction.retainSettledOrders` (`0..4096`) is configured below `4,096`:
+
+- `OpenOrder`, `PostShortageOrder`, and `ClaimShortageOrder` deterministically prune older settled batches (`Returned != null` or `Last.Kind == "delivered"`, or `Unclaimed == true` on a `cancelled`/`expired` shortage without custody deposit) and unbatched terminal shortages (`cancelled`/`expired`) not pinned by any `Mind` (`Step`, `LastReceipt`, `LastResult`, `HelpConcerns`), `CapacityClaim`, `ReleasedCapacity`, `WorkCompletion`, or active `BorrowedAsset.DueOnOrderId`.
+- Pruning cleans `subjects`, `usedOperationCheckpoints`, `passiveHistory`, `passiveById`, `passiveByDeposit`, and linked shortage maps so checkpoints and `RestoreWork` invariants stay consistent. When `retainSettledOrders` is omitted, strict V4 `4,096` retention applies; simultaneously active or pinned orders beyond `4,096` always fail cleanly with `"Order limit reached."`.
+
+## 5. Lockless Checkpoint Export & Stream/Byte Restore
+
+To support host-managed quicksaves and in-memory persistence pipelines without `.lock` sidecar contention:
+
+- `ExportCheckpoint(string destinationPath)` (CLI: `exportCheckpoint`): Writes a complete verified checkpoint (`Host/1`, `br1`, or `br2`) atomically via temp file + disk flush without acquiring any `.lock` file or modifying the live session's slot ownership.
+- `ExportCheckpoint(Stream destination)` and `ExportCheckpointBytes(out string payloadSha256)` / `ExportCheckpointBytes()`: Export to writable streams (including non-seekable streams) or byte arrays without disk `.lock` sidecars.
+- `OpenFromStream(HostManifest, Stream, string? expectedPayloadSha256 = null)` and `OpenFromBytes(HostManifest, byte[], string? expectedPayloadSha256 = null)`: Reopen from seekable or non-seekable streams or byte arrays with full checksum, optional SHA-256 verification, and `128 MiB` payload limit enforcement.
+- Exports fail cleanly on disposed sessions, counterfactual forks, in-flight `BeginSave` writes, non-writable streams, directory destination paths, active session slots, or active `.lock` sidecars.

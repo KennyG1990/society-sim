@@ -89,6 +89,7 @@
     "py:check_reusable_capacity",
     "py:check_rivalry",
     "py:check_routes",
+    "py:check_runtime_longevity",
     "py:check_second_genre_host",
     "py:check_services",
     "py:check_settlement",

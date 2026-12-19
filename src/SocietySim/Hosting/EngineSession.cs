@@ -92,6 +92,19 @@ public sealed partial class EngineSession : IDisposable
     public static EngineSession OpenVerified(HostManifest manifest, string checkpoint, string expectedPayloadSha256) =>
         new(manifest, checkpoint, expectedPayloadSha256 ?? throw new ArgumentNullException(nameof(expectedPayloadSha256)));
 
+    public static EngineSession OpenFromStream(HostManifest manifest, Stream checkpointStream, string? expectedPayloadSha256 = null)
+    {
+        ArgumentNullException.ThrowIfNull(checkpointStream);
+        return new(checkpointStream, manifest, expectedPayloadSha256);
+    }
+
+    public static EngineSession OpenFromBytes(HostManifest manifest, byte[] checkpointBytes, string? expectedPayloadSha256 = null)
+    {
+        ArgumentNullException.ThrowIfNull(checkpointBytes);
+        using var stream = new MemoryStream(checkpointBytes, writable: false);
+        return new(stream, manifest, expectedPayloadSha256);
+    }
+
     private EngineSession(HostManifest manifest, string? checkpoint, string? expectedHash)
     {
         var plan = RequirePlan(manifest);
@@ -108,36 +121,7 @@ public sealed partial class EngineSession : IDisposable
                 slot = Path.GetFullPath(checkpoint);
                 lease = new FileStream(slot + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                 if (expectedHash != null || File.Exists(slot)) image = Read(slot, expectedHash);
-                ValidateEstates(image);
-                LoadTerminalActors(image);
-                ValidateInstructions(image);
-                ValidateProduction(image);
-                ValidateSettlementHistory(image);
-                ValidateWorkdayBridges(image);
-                ValidateFundedDispatches(image);
-                ValidateAdjudications(image);
-                ValidateContests(image);
-                if (image.Chronicle != null) ChronicleBook.Restore(image.Chronicle);
-                ValidateMarkets(image, world);
-                ValidateCoalitions(image);
-                ValidateAffect(image);
-                ValidateSkills(image);
-                ValidateNetwork(image);
-                ValidateCommand(image);
-                if (image.Workday != null)
-                {
-                    var roster = ScheduledActors(image.Workday.Setup).ToHashSet(StringComparer.Ordinal);
-                    if (image.Behavior?.Autonomy != null &&
-                        (image.Behavior.Autonomy.Minds.Any(m => m.Goals != null && roster.Contains(m.Profile.ActorId)) ||
-                         image.Behavior.Autonomy.Work?.Batches.Any(b => b.Returned == null && b.Last?.Kind != "delivered" &&
-                             b.Unclaimed != true && roster.Contains(b.Holder)) == true))
-                        throw new InvalidDataException("Duplicate workday and commitment schedule.");
-                    if (image.Commerce != null && image.Commerce.Events.Any(e =>
-                        Commerce.Worker(e.Input) is { } w && roster.Contains(w) ||
-                        e.Input.Kind is "buy" or "handover" && e.Input.Other is { } wo && roster.Contains(wo)))
-                        throw new InvalidDataException("Duplicate workday and commitment schedule.");
-                }
-                if (image.World != world) throw new InvalidDataException("Checkpoint belongs to a different world or save branch.");
+                ValidateLoadedImage(image);
             }
             Apply(plan, manifest.RetrievalDomains);
         }
@@ -146,6 +130,54 @@ public sealed partial class EngineSession : IDisposable
             lease?.Dispose();
             throw;
         }
+    }
+
+    private EngineSession(Stream checkpointStream, HostManifest manifest, string? expectedHash)
+    {
+        var plan = RequirePlan(manifest);
+        if (!checkpointStream.CanRead) throw new ArgumentException("Checkpoint stream must be readable.");
+        if (expectedHash != null && (expectedHash.Length != 64 || !expectedHash.All(Uri.IsHexDigit)))
+            throw new ArgumentException("A verified restore requires a 64-digit SHA-256.");
+        world = manifest.World;
+        checkpointEncoding = manifest.CheckpointEncoding ?? "plain";
+        compactionPolicy = manifest.Compaction ?? new CompactionPolicy();
+        image = ReadFromStream(checkpointStream, expectedHash);
+        ValidateLoadedImage(image);
+        Apply(plan, manifest.RetrievalDomains);
+    }
+
+    private void ValidateLoadedImage(Image loaded)
+    {
+        ValidateEstates(loaded);
+        LoadTerminalActors(loaded);
+        ValidateInstructions(loaded);
+        ValidateProduction(loaded);
+        ValidateSettlementHistory(loaded);
+        ValidateWorkdayBridges(loaded);
+        ValidateFundedDispatches(loaded);
+        ValidateAdjudications(loaded);
+        ValidateContests(loaded);
+        if (loaded.Chronicle != null) ChronicleBook.Restore(loaded.Chronicle);
+        ValidateMarkets(loaded, world);
+        ValidateCoalitions(loaded);
+        ValidateAffect(loaded);
+        ValidateSkills(loaded);
+        ValidateNetwork(loaded);
+        ValidateCommand(loaded);
+        if (loaded.Workday != null)
+        {
+            var roster = ScheduledActors(loaded.Workday.Setup).ToHashSet(StringComparer.Ordinal);
+            if (loaded.Behavior?.Autonomy != null &&
+                (loaded.Behavior.Autonomy.Minds.Any(m => m.Goals != null && roster.Contains(m.Profile.ActorId)) ||
+                 loaded.Behavior.Autonomy.Work?.Batches.Any(b => b.Returned == null && b.Last?.Kind != "delivered" &&
+                     b.Unclaimed != true && roster.Contains(b.Holder)) == true))
+                throw new InvalidDataException("Duplicate workday and commitment schedule.");
+            if (loaded.Commerce != null && loaded.Commerce.Events.Any(e =>
+                Commerce.Worker(e.Input) is { } w && roster.Contains(w) ||
+                e.Input.Kind is "buy" or "handover" && e.Input.Other is { } wo && roster.Contains(wo)))
+                throw new InvalidDataException("Duplicate workday and commitment schedule.");
+        }
+        if (loaded.World != world) throw new InvalidDataException("Checkpoint belongs to a different world or save branch.");
     }
 
     private static HostPlan RequirePlan(HostManifest manifest)
@@ -482,6 +514,12 @@ public sealed partial class EngineSession : IDisposable
         if (behavior != null) behavior.Planner = deliberation;
         if (behavior != null) behavior.Coordinator = cooperation == null ? null : this;
         if (behavior != null) behavior.AffectBias = affect == null ? null : affect.ScoreMultiplierBps;
+        if (behavior != null)
+        {
+            behavior.RuntimeRetainNeedDeltas = checkpointEncoding == "br2" ? compactionPolicy.RetainNeedDeltas : null;
+            behavior.RuntimeRetainSettledOrders = checkpointEncoding == "br2" ? compactionPolicy.RetainSettledOrders : null;
+            behavior.RuntimeRetainSettledHazards = checkpointEncoding == "br2" ? compactionPolicy.RetainSettledHazards : null;
+        }
         if (memory != null)
         {
             memory.Social = social;
@@ -2372,6 +2410,17 @@ public sealed partial class EngineSession : IDisposable
             siteId: deltaFeed != null ? Decisions.SiteOfActor(request.ActorId) : null,
             subjectId: request.NeedId, referenceId: request.Source, amount: request.Delta);
     }
+    public bool ReconcileNeedLevel(NeedReconciliation request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        bool applied = Decisions.ReconcileNeedLevel(request, Departed(request.ActorId), NetworkInTransit(request.ActorId));
+        if (!applied) return false;
+        return RecordApplied(true, request.Tick, "behavior", "reconcileNeedLevel",
+            actorId: request.ActorId,
+            siteId: deltaFeed != null ? Decisions.SiteOfActor(request.ActorId) : null,
+            subjectId: request.NeedId, referenceId: request.Source, amount: request.Level);
+    }
     public Decision ChooseAction(ChoiceRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -2716,6 +2765,13 @@ public sealed partial class EngineSession : IDisposable
         return Enabled(active.Contains(service!) ? civic : null, service!);
     }
 
+    private void EnsureNotWritingOrFork()
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (isFork) throw new InvalidOperationException("Counterfactual forks are ephemeral and cannot save to disk.");
+        if (writer is { IsCompleted: false }) throw new InvalidOperationException("A background checkpoint is still writing.");
+    }
+
     private string AvailableSlot()
     {
         ObjectDisposedException.ThrowIf(disposed, this);
@@ -2730,6 +2786,72 @@ public sealed partial class EngineSession : IDisposable
         WriteSnapshot(AvailableSlot(), CaptureForEncoding());
         latestTicket = null;
         writer = null;
+    }
+
+    public string ExportCheckpoint(string destinationPath)
+    {
+        EnsureNotWritingOrFork();
+        ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
+        string fullDest = Path.GetFullPath(destinationPath);
+        if (Directory.Exists(fullDest))
+            throw new ArgumentException("Checkpoint export destination cannot be a directory.");
+        if (slot != null)
+        {
+            var pathCmp = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            if (string.Equals(fullDest, slot, pathCmp))
+                throw new ArgumentException("Checkpoint export destination cannot overwrite the active session slot.");
+            if (string.Equals(fullDest, slot + ".lock", pathCmp))
+                throw new ArgumentException("Checkpoint export destination cannot overwrite the active session lock.");
+        }
+        return WriteSnapshot(fullDest, CaptureForEncoding());
+    }
+
+    public string ExportCheckpoint(Stream destination)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        EnsureNotWritingOrFork();
+        if (!destination.CanWrite)
+            throw new ArgumentException("Checkpoint export destination stream must be writable.");
+        Image snapshot = CaptureForEncoding();
+        bool useEpoch = checkpointEncoding == "br2";
+        bool useCompact = checkpointEncoding == "br1" || useEpoch;
+        byte[] headerBytes = useEpoch ? EpochHeader : useCompact ? CompactHeader : Header;
+        byte[] digest;
+        using var payloadBuffer = new MemoryStream();
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using (var payload = new CheckpointPayloadStream(payloadBuffer, hash, MaxCheckpointBytes))
+        {
+            if (useCompact) WriteCompact(payload, snapshot);
+            else JsonSerializer.Serialize(payload, snapshot, Json);
+        }
+        digest = hash.GetHashAndReset();
+        destination.Write(headerBytes);
+        destination.Write(digest);
+        destination.Write(payloadBuffer.GetBuffer(), 0, checked((int)payloadBuffer.Length));
+        destination.Flush();
+        PublishEpochIfBr2(useEpoch, snapshot);
+        return Convert.ToHexStringLower(digest);
+    }
+
+    public byte[] ExportCheckpointBytes(out string payloadSha256)
+    {
+        using var buffer = new MemoryStream();
+        payloadSha256 = ExportCheckpoint(buffer);
+        return buffer.ToArray();
+    }
+
+    public byte[] ExportCheckpointBytes() => ExportCheckpointBytes(out _);
+
+    private void PublishEpochIfBr2(bool useEpoch, Image snapshot)
+    {
+        if (useEpoch && snapshot.Epoch is { } ep)
+            Volatile.Write(ref publishedEpoch, new EpochSummary("br2", ep.Sequence, ep.FoldedObservations, ep.FoldedTransfers, ep.FoldedUses)
+            {
+                FoldedHabitatChanges = ep.FoldedHabitatChanges,
+                FoldedNeedDeltas = ep.FoldedNeedDeltas
+            });
     }
 
     public string BeginSave() => BeginSave(TaskScheduler.Default);
@@ -2782,12 +2904,7 @@ public sealed partial class EngineSession : IDisposable
                 output.Flush(flushToDisk: true);
             }
             File.Move(temp, path, overwrite: true);
-            if (useEpoch && snapshot.Epoch is { } ep)
-                Volatile.Write(ref publishedEpoch, new EpochSummary("br2", ep.Sequence, ep.FoldedObservations, ep.FoldedTransfers, ep.FoldedUses)
-                {
-                    FoldedHabitatChanges = ep.FoldedHabitatChanges,
-                    FoldedNeedDeltas = ep.FoldedNeedDeltas
-                });
+            PublishEpochIfBr2(useEpoch, snapshot);
             return Convert.ToHexStringLower(digest);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
@@ -2796,19 +2913,51 @@ public sealed partial class EngineSession : IDisposable
     private Image Read(string path, string? expectedHash)
     {
         using var input = File.OpenRead(path);
+        return ReadFromStream(input, expectedHash);
+    }
+
+    private Image ReadFromStream(Stream input, string? expectedHash)
+    {
         int prefix = Header.Length + SHA256.HashSizeInBytes;
-        if (input.Length <= prefix || input.Length - prefix > MaxCheckpointBytes) throw new InvalidDataException("Invalid checkpoint length.");
+        if (input.CanSeek)
+        {
+            long remaining = input.Length - input.Position;
+            if (remaining <= prefix || remaining - prefix > MaxCheckpointBytes)
+                throw new InvalidDataException("Invalid checkpoint length.");
+        }
         byte[] header = new byte[Header.Length], expected = new byte[SHA256.HashSizeInBytes];
-        input.ReadExactly(header);
+        try { input.ReadExactly(header); }
+        catch (EndOfStreamException ex) { throw new InvalidDataException("Invalid checkpoint length.", ex); }
         bool epochFormat = header.AsSpan().SequenceEqual(EpochHeader);
         bool compactFormat = header.AsSpan().SequenceEqual(CompactHeader);
         bool plainFormat = header.AsSpan().SequenceEqual(Header);
         if (!epochFormat && !compactFormat && !plainFormat) throw new InvalidDataException("Unknown host checkpoint format.");
         if (epochFormat && checkpointEncoding != "br2") throw new InvalidDataException("This checkpoint requires checkpointEncoding br2.");
         if (compactFormat && checkpointEncoding == "plain") throw new InvalidDataException("This checkpoint requires checkpointEncoding br1.");
-        input.ReadExactly(expected);
-        byte[] data = new byte[checked((int)input.Length - prefix)];
-        input.ReadExactly(data);
+        try { input.ReadExactly(expected); }
+        catch (EndOfStreamException ex) { throw new InvalidDataException("Invalid checkpoint length.", ex); }
+        byte[] data;
+        if (input.CanSeek)
+        {
+            data = new byte[checked((int)(input.Length - input.Position))];
+            try { input.ReadExactly(data); }
+            catch (EndOfStreamException ex) { throw new InvalidDataException("Invalid checkpoint length.", ex); }
+        }
+        else
+        {
+            using var payloadBuf = new MemoryStream();
+            byte[] chunk = new byte[64 * 1024];
+            int n;
+            while ((n = input.Read(chunk, 0, chunk.Length)) > 0)
+            {
+                if (payloadBuf.Length + n > MaxCheckpointBytes)
+                    throw new InvalidDataException("Invalid checkpoint length.");
+                payloadBuf.Write(chunk, 0, n);
+            }
+            if (payloadBuf.Length == 0)
+                throw new InvalidDataException("Invalid checkpoint length.");
+            data = payloadBuf.ToArray();
+        }
         if (!CryptographicOperations.FixedTimeEquals(expected, SHA256.HashData(data))) throw new InvalidDataException("Checkpoint checksum mismatch.");
         if (expectedHash != null && !string.Equals(expectedHash, Convert.ToHexString(expected), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Checkpoint does not match the expected game-save generation.");
@@ -2828,12 +2977,7 @@ public sealed partial class EngineSession : IDisposable
                     (restored.Epoch.FoldedHabitatChanges ?? 0) != (restored.Behavior?.Autonomy?.FoldedMap?.FoldedThroughRevision ?? 0) ||
                     (restored.Epoch.FoldedNeedDeltas ?? 0) != (restored.Behavior?.CompactedNeedDeltas?.FoldedCount ?? 0))
                     throw new InvalidDataException("Invalid br2 epoch metadata.");
-                Volatile.Write(ref publishedEpoch, new EpochSummary("br2", restored.Epoch.Sequence,
-                    restored.Epoch.FoldedObservations, restored.Epoch.FoldedTransfers, restored.Epoch.FoldedUses)
-                {
-                    FoldedHabitatChanges = restored.Epoch.FoldedHabitatChanges,
-                    FoldedNeedDeltas = restored.Epoch.FoldedNeedDeltas
-                });
+                PublishEpochIfBr2(true, restored);
             }
             else if (restored.Epoch != null || restored.Memory?.Compacted != null ||
                      restored.Economy?.Compacted != null || restored.Workday?.Compacted != null ||

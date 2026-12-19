@@ -297,10 +297,17 @@ internal sealed partial class Behavior
             : input with { Endpoints = NormalizeDeliveryEndpoints(input.Endpoints, allowRetired: false) };
         Require(stored.Deadline > tick && (stored.Endpoints != null || !retiredSites.Contains(stored.Destination)),
             "Expired shortage order or retired destination.");
-        Require(shortages.Count < 4096 && ReservedBatchSlots < 4096 &&
-            !batches.ContainsKey(stored.OrderId) && !shortageOrderIds.Contains(stored.OrderId) &&
-            subjects.Add(stored.SubjectId),
-            "Duplicate shortage order, subject, or order limit reached.");
+        Require(!batches.ContainsKey(stored.OrderId) && !shortageOrderIds.Contains(stored.OrderId) &&
+            !subjects.Contains(stored.SubjectId),
+            "Duplicate shortage order or subject.");
+        if (RuntimeRetainSettledOrders is int retainOrders && retainOrders < 4096)
+        {
+            int trigger = Math.Min(4096, Math.Max(retainOrders * 2, retainOrders + 64));
+            if (shortages.Count >= 4096) PruneSettledWorkSlots(retainOrders, requireShortageSlot: true);
+            if (ReservedBatchSlots >= trigger) PruneSettledWorkSlots(retainOrders, requireShortageSlot: false);
+        }
+        Require(shortages.Count < 4096 && ReservedBatchSlots < 4096 && subjects.Add(stored.SubjectId),
+            "Order limit reached.");
 
         string initialStatus = "open";
         if (stored.ShortageTargetId is string tid &&
@@ -396,6 +403,8 @@ internal sealed partial class Behavior
         }
         else
         {
+            if (RuntimeRetainSettledOrders is int retainOrders && retainOrders < 4096 && batches.Count >= 4096)
+                PruneSettledWorkSlots(retainOrders, requireShortageSlot: false);
             Require(batches.Count < 4096, "Order limit reached.");
             var wo = new WorkOrder(o.OrderId, actorId, o.SubjectId, o.Quantity, o.Condition, o.ProcedureId,
                 o.Version, o.Final, o.Destination, o.Authority, o.Deadline, o.Importance, o.Source)

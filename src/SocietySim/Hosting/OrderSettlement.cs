@@ -311,6 +311,144 @@ internal sealed partial class Behavior
         return kind;
     }
 
+    internal int? RuntimeRetainSettledOrders { get; set; }
+
+    private void PruneSettledWorkSlots(int retain, bool requireShortageSlot)
+    {
+        HashSet<string>? pinned = null;
+        HashSet<string>? activeCarrying = null;
+        List<(long SettledAt, string OrderId, string Key, bool IsBatch)>? candidates = null;
+
+        void EnsureIndexes()
+        {
+            if (pinned != null) return;
+            pinned = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var m in minds.Values)
+            {
+                if (m.Step?.Work?.OrderId is string swid) pinned.Add(swid);
+                if (m.LastReceipt?.Work?.OrderId is string lrwid) pinned.Add(lrwid);
+                if (m.LastResult?.Step?.Work?.OrderId is string lswid) pinned.Add(lswid);
+                if (m.HelpConcerns != null)
+                {
+                    foreach (var hc in m.HelpConcerns)
+                        if (hc.Policy.OrderId is string hcoid) pinned.Add(hcoid);
+                }
+            }
+            foreach (var c in capacityClaims.Values) pinned.Add(c.OrderId);
+            foreach (var rc in releasedCapacityClaims.Values) pinned.Add(rc.Receipt.OrderId);
+            foreach (var wc in workCompletionOrder) pinned.Add(wc.OrderId);
+            foreach (var a in assets.Values)
+                if (a.ActiveLoan?.DueOnOrderId is string doid) pinned.Add(doid);
+            activeCarrying = new HashSet<string>(carrying.Values, StringComparer.Ordinal);
+        }
+
+        foreach (var b in batches.Values)
+        {
+            string oid = b.Order.OrderId;
+            if (b.Deposit != null) continue;
+            bool settled;
+            long settledAt;
+            if (b.ShortageTicketId is string tid)
+            {
+                if (!shortages.TryGetValue(tid, out var st) ||
+                    st.Status is not ("delivered" or "returned" or "cancelled" or "expired"))
+                    continue;
+                settled = ((b.Returned != null || b.Last?.Kind == "delivered") && b.Unclaimed != true) ||
+                          (b.Unclaimed == true && st.Status is "cancelled" or "expired");
+                settledAt = st.Status == "cancelled" && st.LastCancel != null
+                    ? st.LastCancel.Tick
+                    : (b.ReturnedAt ?? b.Last?.Tick ?? EffectiveDeadline(b));
+            }
+            else
+            {
+                if (requireShortageSlot) continue;
+                settled = (b.Returned != null || b.Last?.Kind == "delivered") && b.Unclaimed != true;
+                settledAt = b.ReturnedAt ?? b.Last?.Tick ?? EffectiveDeadline(b);
+            }
+            if (!settled) continue;
+            EnsureIndexes();
+            if (activeCarrying!.Contains(oid) || pinned!.Contains(oid)) continue;
+            candidates ??= [];
+            candidates.Add((settledAt, oid, oid, true));
+        }
+
+        foreach (var st in shortages.Values)
+        {
+            string oid = st.Order.OrderId;
+            if (batches.ContainsKey(oid) || st.Claimant != null ||
+                st.Status is not ("cancelled" or "expired"))
+                continue;
+            EnsureIndexes();
+            if (pinned!.Contains(oid)) continue;
+            long settledAt = st.LastCancel?.Tick ?? EffectiveShortageDeadline(st);
+            candidates ??= [];
+            candidates.Add((settledAt, oid, st.Order.TicketId, false));
+        }
+
+        if (candidates == null || candidates.Count == 0) return;
+        int neededForSlot = requireShortageSlot
+            ? Math.Max(0, shortages.Count - 4095)
+            : Math.Max(0, Math.Max(ReservedBatchSlots, batches.Count) - 4095);
+        int toRemove = Math.Min(candidates.Count, Math.Max(Math.Max(0, candidates.Count - retain), neededForSlot));
+        if (toRemove == 0) return;
+
+        candidates.Sort((a, b) =>
+        {
+            int c = a.SettledAt.CompareTo(b.SettledAt);
+            return c != 0 ? c : string.CompareOrdinal(a.OrderId, b.OrderId);
+        });
+
+        HashSet<string>? evictedBatchIds = null;
+        for (int i = 0; i < toRemove; i++)
+        {
+            var (_, _, key, isBatch) = candidates[i];
+            if (isBatch)
+            {
+                var b = batches[key];
+                batches.Remove(key);
+                subjects.Remove(b.Order.SubjectId);
+                if (b.CheckpointHistory is { } cpHist)
+                {
+                    foreach (string cpId in cpHist)
+                        usedOperationCheckpoints.Remove(cpId);
+                }
+                if (passiveHistory.Count > 0)
+                {
+                    evictedBatchIds ??= new HashSet<string>(StringComparer.Ordinal);
+                    evictedBatchIds.Add(key);
+                }
+                if (b.ShortageTicketId is string tid && shortages.Remove(tid, out var st))
+                {
+                    shortagesByOrderId.Remove(key);
+                    shortageOrderIds.Remove(key);
+                    subjects.Remove(st.Order.SubjectId);
+                }
+            }
+            else
+            {
+                var st = shortages[key];
+                shortages.Remove(key);
+                shortagesByOrderId.Remove(st.Order.OrderId);
+                shortageOrderIds.Remove(st.Order.OrderId);
+                subjects.Remove(st.Order.SubjectId);
+            }
+        }
+
+        if (evictedBatchIds != null && passiveHistory.Count > 0)
+        {
+            for (int i = passiveHistory.Count - 1; i >= 0; i--)
+            {
+                if (evictedBatchIds.Contains(passiveHistory[i].OrderId))
+                {
+                    passiveById.Remove(passiveHistory[i].ObservationId);
+                    passiveHistory.RemoveAt(i);
+                }
+            }
+            foreach (var k in passiveByDeposit.Keys.Where(k => evictedBatchIds.Contains(k.OrderId)).ToArray())
+                passiveByDeposit.Remove(k);
+        }
+    }
+
     private WorkImage? CaptureWork()
     {
         if (procedures.Count==0 && reports.Count==0 && shortages.Count==0 && capacityReports.Count==0 &&
@@ -402,11 +540,16 @@ internal sealed partial class Behavior
                     Require(b.Unclaimed!=true && b.Last?.Kind!="delivered" && back.ActorId==b.Holder && back.OrderId==o.OrderId &&
                         back.Assignment==b.Assignment && back.Authority==o.Authority && back.Condition==b.Condition &&
                         back.DepositRevision==b.DepositRevision &&
+                        (b.ReturnedAt==null || (b.ReturnedAt is >=0 and long rAt && rAt<=tick && (b.Last==null || rAt>=b.Last.Tick))) &&
                         (back.ReclaimedBy==null || back.DepositRevision!=null && back.ReclaimedBy==(o.Source??o.Authority)) &&
                         back.Quantity==o.Quantity && back.SubjectId==o.SubjectId && sites.ContainsKey(back.SiteId),"Bad return.");
-                else if (b.Last?.Kind!="delivered" && b.Unclaimed!=true)
-                    Require(HostExecutes(minds[b.Holder]) && minds[b.Holder].RetiredAt==null &&
-                        carrying.TryAdd(b.Holder,o.OrderId),"Conflicting custody.");
+                else
+                {
+                    Require(b.ReturnedAt==null,"Unexpected return tick.");
+                    if (b.Last?.Kind!="delivered" && b.Unclaimed!=true)
+                        Require(HostExecutes(minds[b.Holder]) && minds[b.Holder].RetiredAt==null &&
+                            carrying.TryAdd(b.Holder,o.OrderId),"Conflicting custody.");
+                }
             }
             ValidateShortagesAfterBatches();
             ValidatePassiveChangesAfterBatches();

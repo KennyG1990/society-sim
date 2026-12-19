@@ -156,6 +156,7 @@ try
     WindowReleaseContract.Check(directory.FullName);
     SustainedActivitiesContract.Check(directory.FullName);
     CommandChainsContract.Check(directory.FullName);
+    RuntimeLongevityContract.Check(directory.FullName);
 }
 finally
 {

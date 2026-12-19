@@ -62,7 +62,7 @@ def test_capabilities_and_zero_overhead_parity(root: Path, dotnet: str, GameConn
         "configure", "sessionStats",
         "beginDeltaFeed", "pollDeltas", "endDeltaFeed", "deltaFeedStatus",
         "forkSession", "forkCall", "forkStatus", "closeFork",
-        "inspectActor", "save", "beginSave", "saveStatus",
+        "inspectActor", "save", "beginSave", "saveStatus", "exportCheckpoint",
     }
     assert set(modules["sessionOperations"]) == expected_ops
 

@@ -17,7 +17,11 @@ internal sealed partial class Behavior
     {
         NeedDelta[]? savedDeltas;
         NeedDeltaCompaction? compactedDeltas;
-        if (retainNeedDeltas == null || needDeltas.Count <= retainNeedDeltas.Value)
+        int remainingFoldBudget = Math.Max(0, MaxFoldedNeedDeltas - foldedNeedDeltaHashes.Count);
+        int foldCount = retainNeedDeltas == null
+            ? 0
+            : Math.Min(Math.Max(0, needDeltas.Count - retainNeedDeltas.Value), remainingFoldBudget);
+        if (foldCount <= 0)
         {
             savedDeltas = needDeltas.Count == 0 ? null : needDeltas.ToArray();
             compactedDeltas = foldedNeedDeltas > 0
@@ -26,7 +30,6 @@ internal sealed partial class Behavior
         }
         else
         {
-            int foldCount = needDeltas.Count - retainNeedDeltas.Value;
             var nextHashes = new Dictionary<string, string>(foldedNeedDeltaHashes, StringComparer.Ordinal);
             for (int i = 0; i < foldCount; i++)
             {
@@ -98,6 +101,12 @@ internal sealed partial class Behavior
                 Require(ids.Add(level.NeedId) && level.At >= 0 && level.At <= tick &&
                     level.Initial >= 0 && level.Initial <= rule.Capacity && level.Level >= 0 && level.Level <= rule.Capacity,
                     "Invalid saved level.");
+                if (level.LastReconciliation is { } lrec)
+                    Require(lrec.World == world && lrec.ActorId == actor.ActorId && lrec.NeedId == level.NeedId &&
+                        lrec.Revision > 0 && lrec.Level >= 0 && lrec.Level <= rule.Capacity &&
+                        lrec.Tick >= 0 && lrec.Tick <= level.At && ModuleCatalog.ValidId(lrec.Source) &&
+                        !string.IsNullOrWhiteSpace(lrec.Reason) && lrec.Reason.Length <= 256,
+                        "Invalid saved need reconciliation.");
             }
             if (actor.Avoid is { } avoid)
                 Require(avoid.Version > 0 && avoid.Version <= actions[avoid.ActionId].Version &&
@@ -107,7 +116,7 @@ internal sealed partial class Behavior
         if (image.CompactedNeedDeltas is { } compactedNeeds)
         {
             if (compactedNeeds.FoldedHashes is not { } hashes || compactedNeeds.FoldedCount < 1 ||
-                hashes.Count != compactedNeeds.FoldedCount)
+                compactedNeeds.FoldedCount > MaxFoldedNeedDeltas || hashes.Count != compactedNeeds.FoldedCount)
                 throw new ArgumentException("Invalid compacted need deltas.");
             foreach (var (eventId, hash) in hashes)
             {

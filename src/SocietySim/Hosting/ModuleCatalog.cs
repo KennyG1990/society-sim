@@ -51,6 +51,8 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? TargetReconciliationVersion { get; init; }
     public int? HabitatCompactionVersion { get; init; }
     public int? NeedDeltaVersion { get; init; }
+    public int? NeedReconciliationVersion { get; init; }
+    public int? RuntimeLongevityVersion { get; init; }
     public int? MultiInputBomVersion { get; init; }
     public int? ShortageDispatchVersion { get; init; }
     public int? TransientHazardsVersion { get; init; }
@@ -141,7 +143,7 @@ public static class ModuleCatalog
              "evaluateCommand", "commandStatus"],
             ["identity"]) { CommandVersion = 1 },
         new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
-            ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget", "reconcileTarget", "reportNeedDelta",
+            ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget", "reconcileTarget", "reportNeedDelta", "reconcileNeedLevel",
              "chooseAction", "resolveAction", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",
              "reportDirection", "setHelpPolicy", "setHelpConcern", "helpIntent", "respondHelp", "reportReach",
              "advanceAutonomy", "respondAutonomy", "autonomyStatus", "executionStatus", "setExecutor", "respondExecution",
@@ -160,7 +162,7 @@ public static class ModuleCatalog
                 RouteLearningVersion = 1, ProcedureVersion = 1, ReusableCapacityVersion = 1, ExternalOfferVersion = 1,
                 OperationEffectsVersion = 1, OperationCancellationVersion = 1, StationaryCustodyVersion = 1, PassiveChangeVersion = 1, AgreementVersion = 1, LinkedAgreementVersion = 1, WindowReleaseVersion = 1,
                 SustainedActivityVersion = 1,
-                TargetReconciliationVersion = 1, HabitatCompactionVersion = 1, NeedDeltaVersion = 1,
+                TargetReconciliationVersion = 1, HabitatCompactionVersion = 1, NeedDeltaVersion = 1, NeedReconciliationVersion = 1, RuntimeLongevityVersion = 1,
                 MultiInputBomVersion = 1, ShortageDispatchVersion = 1, TransientHazardsVersion = 1, DiscretionaryIntentsVersion = 1, InclinationVersion = 1, DeliveryEndpointsVersion = 1, ProcedureProgressVersion = 1, BorrowedAssetsVersion = 1 },
         new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "recall"]),
         new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply", "turnContextStatus", "replaceTurnContext"], ["memory"])
@@ -188,6 +190,7 @@ public static class ModuleCatalog
             ["epochCompaction"] = new(null, 1),
             ["forkSession"] = new(null, 1),
             ["inspector"] = new(null, 1),
+            ["locklessCheckpointExport"] = new(null, 1),
             ["providerNegotiation"] = new(null, 1),
         };
         foreach (var spec in Describe())
@@ -227,6 +230,10 @@ public static class ModuleCatalog
                 problems.Add(new("", "invalidCompaction", "Use retainHabitatChanges in 0..65536."));
             if (compaction.RetainNeedDeltas is < 0 or > 65_536)
                 problems.Add(new("", "invalidCompaction", "Use retainNeedDeltas in 0..65536."));
+            if (compaction.RetainSettledOrders is < 0 or > 4096)
+                problems.Add(new("", "invalidCompaction", "Use retainSettledOrders in 0..4096."));
+            if (compaction.RetainSettledHazards is < 0 or > 256)
+                problems.Add(new("", "invalidCompaction", "Use retainSettledHazards in 0..256."));
         }
         if (!ValidId(manifest.World)) problems.Add(new("", "invalidWorld", "Supply a stable world or save-branch ID."));
         var provides = Names(manifest.Provides, "provides");

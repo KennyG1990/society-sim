@@ -18,14 +18,14 @@ def check_selection(dotnet, folder, catalog, run):
         "beginDeltaFeed", "pollDeltas", "endDeltaFeed", "deltaFeedStatus",
         "forkSession", "forkCall", "forkStatus", "closeFork",
         "inspectActor",
-        "save", "beginSave", "saveStatus",
+        "save", "beginSave", "saveStatus", "exportCheckpoint",
     }
     if set(catalog["sessionOperations"]) != expected_ops:
         raise ValueError("Incomplete session operation catalog")
     if catalog.get("deltaFeedVersion") != 1 or catalog.get("forkSessionVersion") != 1 or catalog.get("inspectorVersion") != 1:
         raise ValueError("Missing host ergonomics protocol versions")
     caps = catalog.get("capabilities", {})
-    for cap in ("deltaFeed", "forkSession", "inspector"):
+    for cap in ("deltaFeed", "forkSession", "inspector", "locklessCheckpointExport"):
         if caps.get(cap, {}).get("version") != 1:
             raise ValueError(f"Missing capability {cap}")
     example = guide.split("## Change the selection while playing\n", 1)[1].split("\n## ", 1)[0]
@@ -124,16 +124,18 @@ def check(dotnet, archive):
             if spec.get(feature+"Version")!=1:
                 raise ValueError(f"Missing {feature} contract")
         if not {"permitOffer","reportReach","retireActor","stopJourney","setCommitment","reportDirection","setHelpPolicy","helpIntent","respondHelp",
-                "interruptActivity","continueActivity","reviseHabitat","knownSite",
+                "reconcileNeedLevel","interruptActivity","continueActivity","reviseHabitat","knownSite",
                 "setRouteLearning","routeStatus","defineProcedure","openOrder","transferOrder",
                 "reportFacility","orderStatus","orderFact","returnOrder","depositOrder","reportPickup","cancelOperation",
                 "submitOffer","considerOffer","withdrawOffer","authorizeOffer","offerStatus",
                 "defineSustainedActivity","reportSustainedActivity","sustainedActivityStatus"} <= set(behavior["operations"]):
             raise ValueError("Incomplete timeline operations")
+        if behavior.get("needReconciliationVersion") != 1 or behavior.get("runtimeLongevityVersion") != 1:
+            raise ValueError("Missing runtime longevity contract")
         if not {"turnContextStatus","replaceTurnContext"} <= set(by_id["retrieval"]["operations"]):
             raise ValueError("Missing audience operations")
         for topic in ("commitments","progress","habitat","preferences","turn-context","route-learning","procedures",
-                      "stationary-custody","agreements","help-seeking","procurement","workshops","business","sustained-activities"):
+                      "stationary-custody","agreements","help-seeking","procurement","workshops","business","sustained-activities","runtime-longevity"):
             if not (Path(folder)/(topic+".md")).is_file(): raise ValueError("Missing "+topic+" guide")
         if (behavior.get("behaviorVersion") != 1 or "resolveAction" not in behavior["operations"]
                 or not all((Path(folder) / name).is_file() for name in ("behavior.py", "runtime-behavior.md"))):
