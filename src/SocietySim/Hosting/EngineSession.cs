@@ -42,6 +42,7 @@ public sealed partial class EngineSession : IDisposable
         public AffectImage? Affect { get; init; }
         public SkillsImage? Skills { get; init; }
         public NetworkImage? Network { get; init; }
+        public CommandImage? Command { get; init; }
     }
     private Cooperation? cooperation;
     private Institution? institution;
@@ -62,6 +63,8 @@ public sealed partial class EngineSession : IDisposable
     private HashSet<string>? parkedNetworkTransit;
     private HashSet<string>? parkedNetworkActors;
     private HashSet<string>? parkedNetworkAccounts;
+    private CommandBook? command;
+    private HashSet<string>? parkedCommandActors;
     private readonly DecisionPacketBook decisionPackets = new();
     private HashSet<string>? parkedOwners;
     private Social? social;
@@ -120,6 +123,7 @@ public sealed partial class EngineSession : IDisposable
                 ValidateAffect(image);
                 ValidateSkills(image);
                 ValidateNetwork(image);
+                ValidateCommand(image);
                 if (image.Workday != null)
                 {
                     var roster = ScheduledActors(image.Workday.Setup).ToHashSet(StringComparer.Ordinal);
@@ -326,6 +330,36 @@ public sealed partial class EngineSession : IDisposable
             nextParkedNetworkActors = parkedNet.ActorsWithHistoryCopy();
             nextParkedNetworkAccounts = parkedNet.ActiveAccountsCopy();
         }
+        var idsForCmd = nextIds ?? identities ?? (image.Identities == null ? null : ActorIdentities.Restore(image.Identities));
+        var cmdSoc = nextSocial ?? social;
+        var cmdLife = nextLifecycle ?? lifecycle ??
+            (image.Lifecycle == null || idsForCmd == null ? null : LifecycleBook.Restore(image.Lifecycle, idsForCmd));
+        var cmdBeh = nextBehavior ?? behavior;
+        var cmdRetired = RetiredWithoutExit(cmdBeh, image, cmdSoc, cmdLife);
+        var cmdExited = (cmdSoc?.EventsSnapshot() ?? image.Social?.Events ?? [])
+            .Where(e => e.Kind == "exit").Select(e => e.ActorId).ToHashSet(StringComparer.Ordinal);
+        bool IsCmdDeparted(string a) =>
+            terminalActors.Contains(a) ||
+            cmdRetired.ContainsKey(a) ||
+            cmdLife?.IsInactive(a) == true ||
+            cmdExited.Contains(a);
+        CommandBook? nextCommand = null;
+        if (selected.Contains("command"))
+        {
+            nextCommand = command ?? (image.Command == null
+                ? new CommandBook()
+                : CommandBook.Restore(image.Command, nextIds!, IsCmdDeparted));
+        }
+        HashSet<string>? nextParkedCommandActors = null;
+        if (nextCommand == null && command != null)
+        {
+            nextParkedCommandActors = command.ActiveParticipantIdsCopy();
+        }
+        else if (nextCommand == null && image.Command != null)
+        {
+            var parkedCmd = CommandBook.Restore(image.Command, idsForCmd!, IsCmdDeparted);
+            nextParkedCommandActors = parkedCmd.ActiveParticipantIdsCopy();
+        }
         image = new(world, nextMemory == null ? memory?.Capture() ?? image.Memory : null,
             nextEconomy == null ? economy?.Capture() ?? image.Economy : null,
             nextCivic == null ? civic?.Capture() ?? image.Civic : null,
@@ -346,7 +380,8 @@ public sealed partial class EngineSession : IDisposable
             Coalitions = nextCoalitions == null ? coalitions?.Capture() ?? image.Coalitions : null,
             Affect = nextAffect == null ? affect?.Capture() ?? image.Affect : null,
             Skills = nextSkills == null ? skills?.Capture() ?? image.Skills : null,
-            Network = nextNetwork == null ? settlementNetwork?.Capture() ?? image.Network : null
+            Network = nextNetwork == null ? settlementNetwork?.Capture() ?? image.Network : null,
+            Command = nextCommand == null ? command?.Capture() ?? image.Command : null
         };
         cooperation = nextCooperation;
         institution = nextInstitution;
@@ -361,12 +396,14 @@ public sealed partial class EngineSession : IDisposable
         affect = nextAffect;
         skills = nextSkills;
         settlementNetwork = nextNetwork;
+        command = nextCommand;
         parkedSkillsBusy = nextParkedSkillsBusy;
         parkedSkillsActors = nextParkedSkillsActors;
         parkedSkillsCoordinators = nextParkedSkillsCoordinators;
         parkedNetworkTransit = nextParkedNetworkTransit;
         parkedNetworkActors = nextParkedNetworkActors;
         parkedNetworkAccounts = nextParkedNetworkAccounts;
+        parkedCommandActors = nextParkedCommandActors;
         parkedOwners = parkedBook?.Commitments();
         parkedShifts = parkedBook?.BatchTicks;
         parkedExits = image.Social?.Events.Where(e=>e.Kind=="exit").Select(e=>e.ActorId).ToHashSet(StringComparer.Ordinal);
@@ -471,7 +508,8 @@ public sealed partial class EngineSession : IDisposable
         Coalitions = coalitions?.Capture() ?? image.Coalitions,
         Affect = affect?.Capture() ?? image.Affect,
         Skills = skills?.Capture() ?? image.Skills,
-        Network = settlementNetwork?.Capture() ?? image.Network
+        Network = settlementNetwork?.Capture() ?? image.Network,
+        Command = command?.Capture() ?? image.Command
     };
 
     private Image CaptureCompacted()
@@ -522,6 +560,7 @@ public sealed partial class EngineSession : IDisposable
             Affect = affect?.Capture() ?? image.Affect,
             Skills = skills?.Capture() ?? image.Skills,
             Network = settlementNetwork?.Capture() ?? image.Network,
+            Command = command?.Capture() ?? image.Command,
             Epoch = new(1, nextSeq, foldedObs, foldedXfer, foldedUses)
             {
                 FoldedHabitatChanges = foldedHab > 0 ? foldedHab : null,
@@ -684,6 +723,7 @@ public sealed partial class EngineSession : IDisposable
         t = Math.Max(t, chronicle?.LastTick ?? MaxTickOrZero(image.Chronicle?.Entries, e => e.Tick));
         t = Math.Max(t, contests?.LastTick ?? MaxTickOrZero(image.Contests?.Outcomes, o => o.Tick));
         t = Math.Max(t, civic?.LastTick ?? CivicImageTick(image.Civic));
+        t = Math.Max(t, command?.Tick ?? (image.Command?.Tick ?? 0));
         return t;
     }
 
@@ -864,6 +904,8 @@ public sealed partial class EngineSession : IDisposable
             e.Tick < SkillsTick ||
             e.Tick < NetworkTick)
             throw new ArgumentException("Social input predates an existing commitment.");
+        if (e.Kind == "exit" && e.Tick < CommandTick)
+            throw new ArgumentException("Social exit predates existing command history.");
         if (e.Kind == "expose" && affect != null &&
             (e.Tick < SocialTick || e.Tick < LifecycleTick || (behavior != null && e.Tick > behavior.Now)))
             throw new ArgumentException("Expose clock conflicts with active affect, social, lifecycle, or behavior clock.");
@@ -875,6 +917,7 @@ public sealed partial class EngineSession : IDisposable
             parkedHouseholdActors?.Contains(e.ActorId)==true ||
             ActiveCrewCoordinator(e.ActorId) ||
             NetworkInTransit(e.ActorId) ||
+            parkedCommandActors?.Contains(e.ActorId) == true ||
             institution?.HasFacilityRole(e.ActorId)==true))
             throw new ArgumentException("Settle existing commitments before exit. Enable dormant commerce for this check.");
         bool applied = network.Apply(e,identities!,behavior);
@@ -899,6 +942,8 @@ public sealed partial class EngineSession : IDisposable
             (e.Kind == "withdraw" && e.Reference != null && network.IsEventPrivate(e.Reference));
         bool recorded = RecordApplied(applied, e.Tick, "social", e.Kind, eventId: e.EventId, actorId: e.ActorId,
             otherActorId: e.Other, subjectId: e.Subject, referenceId: e.Reference, isPrivate: isPrivate);
+        if (applied && e.Kind == "exit")
+            NotifyCommandActorLost(e.ActorId, e.Tick, "exit");
         if (recorded && deltaFeed != null && e.Other != null && behavior != null &&
             !NetworkInTransit(e.ActorId) && !NetworkInTransit(e.Other) &&
             behavior.CoLocatedSite(e.ActorId, e.Other) is string exSite &&
@@ -1240,6 +1285,7 @@ public sealed partial class EngineSession : IDisposable
     private static long NetworkImageTick(NetworkImage? img) =>
         img?.Summary.Tick ?? 0;
     private long NetworkTick => settlementNetwork?.Tick ?? NetworkImageTick(image.Network);
+    private long CommandTick => command?.Tick ?? image.Command?.Tick ?? 0;
     private long CommerceTick =>
         commerce?.Tick ?? (image.Commerce?.Events.Length > 0 ? image.Commerce.Events.Max(e => e.Input.Tick) : 0);
     private bool NetworkInTransit(string actor) =>
@@ -1686,6 +1732,10 @@ public sealed partial class EngineSession : IDisposable
     {
         if (HasBlockingCommitments(actorId, tick))
             throw new InvalidOperationException($"Resolve existing commitments before migrating '{actorId}'.");
+        if (parkedCommandActors?.Contains(actorId) == true)
+            throw new InvalidOperationException($"Restore command context before migrating '{actorId}'.");
+        if (tick < CommandTick)
+            throw new ArgumentException($"Caravan migration predates existing command history for '{actorId}'.");
         CheckPositionProvider(actorId, null);
         behavior?.CheckLifecycleBlock(actorId, allowEnrolled: false, tick);
     }
@@ -1743,12 +1793,18 @@ public sealed partial class EngineSession : IDisposable
             if (request.CoinAccount != null && households?.HasActiveAccount(request.CoinAccount) == true)
                 throw new ArgumentException("Cannot bind an active household account as a caravan coin account.");
         }
-        return RecordApplied(
-            book.DispatchCaravan(request, identities!, ActiveDepSeq, CheckCaravanParticipantFree, CheckMigrantEligible,
-                economy, commerce, lifecycle, chronicle, SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount),
-            request.Tick, "network", "dispatchCaravan", eventId: request.EventId, actorId: request.LeaderId,
+        bool applied = book.DispatchCaravan(request, identities!, ActiveDepSeq, CheckCaravanParticipantFree, CheckMigrantEligible,
+            economy, commerce, lifecycle, chronicle, SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
+        bool recorded = RecordApplied(
+            applied, request.Tick, "network", "dispatchCaravan", eventId: request.EventId, actorId: request.LeaderId,
             siteId: request.FromSiteId, subjectId: request.ToSiteId, referenceId: request.CaravanId,
             amount: request.CoinEscrow == 0 ? null : request.CoinEscrow);
+        if (applied && request.MigrantIds is { Length: > 0 })
+        {
+            foreach (string m in request.MigrantIds.OrderBy(id => id, StringComparer.Ordinal))
+                NotifyCommandActorLost(m, request.Tick, "migrate");
+        }
+        return recorded;
     }
 
     public bool ReportCaravanEvent(CaravanEventRequest request)
@@ -1809,6 +1865,167 @@ public sealed partial class EngineSession : IDisposable
 
     public SettlementSignalsView SettlementSignals(SettlementSignalQuery? query = null) =>
         Enabled(settlementNetwork, "network").Signals(query, lifecycle, markets);
+
+    private void ValidateCommand(Image snapshot)
+    {
+        if (snapshot.Command == null) return;
+        if (snapshot.Identities == null)
+            throw new InvalidDataException("Missing identity state for stored command history.");
+        var ids = ActorIdentities.Restore(snapshot.Identities);
+        var soc = snapshot.Social == null ? null : Social.Restore(snapshot.Social, ids);
+        var life = snapshot.Lifecycle == null ? null : LifecycleBook.Restore(snapshot.Lifecycle, ids);
+        var retired = RetiredWithoutExit(null, snapshot, soc, life);
+        var exited = (snapshot.Social?.Events ?? [])
+            .Where(e => e.Kind == "exit").Select(e => e.ActorId).ToHashSet(StringComparer.Ordinal);
+        CommandBook.Restore(snapshot.Command, ids, a =>
+            terminalActors.Contains(a) ||
+            retired.ContainsKey(a) ||
+            life?.IsInactive(a) == true ||
+            exited.Contains(a));
+    }
+
+    internal void NotifyCommandActorLost(string actorId, long tick, string cause)
+    {
+        if (command == null || identities == null) return;
+        var events = command.OnActorLost(actorId, tick, cause, identities, Departed);
+        foreach (var sv in events)
+        {
+            EmitDelta(sv.Tick, "command", sv.Fragmented ? "groupFragmented" : "leaderSucceeded",
+                actorId: sv.NewLeaderId, otherActorId: sv.PreviousLeaderId,
+                subjectId: sv.GroupId, referenceId: sv.Cause, amount: sv.LeaderRevision);
+        }
+    }
+
+    public bool DefineCommandGroup(CommandGroupRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(command, "command");
+        return RecordApplied(
+            book.DefineGroup(request, identities!, Departed),
+            request.Tick, "command", "defineCommandGroup", eventId: request.EventId,
+            actorId: request.LeaderId, siteId: request.SiteId,
+            subjectId: request.AffiliationId, referenceId: request.GroupId);
+    }
+
+    public bool ManageCommandGroup(CommandGroupManageRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(command, "command");
+        var succ = book.ManageGroup(request, identities!, Departed, out bool applied);
+        bool recorded = RecordApplied(
+            applied, request.Tick, "command", "group_" + request.Kind, eventId: request.EventId,
+            actorId: request.TargetActorId ?? request.IssuerId, siteId: request.SiteId,
+            subjectId: request.RoleTag ?? request.NewParentGroupId, referenceId: request.GroupId);
+        if (recorded && succ != null)
+        {
+            EmitDelta(succ.Tick, "command", succ.Fragmented ? "groupFragmented" : "leaderSucceeded",
+                actorId: succ.NewLeaderId, otherActorId: succ.PreviousLeaderId,
+                subjectId: succ.GroupId, referenceId: succ.Cause, amount: succ.LeaderRevision);
+        }
+        return recorded;
+    }
+
+    public bool SetCommandDelegation(CommandDelegationRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(command, "command");
+        return RecordApplied(
+            book.SetDelegation(request, identities!, Departed),
+            request.Tick, "command", request.Active ? "setCommandDelegation" : "revokeCommandDelegation",
+            eventId: request.EventId, actorId: request.GrantorId, otherActorId: request.GranteeId,
+            subjectId: request.GroupId, referenceId: request.DelegationId, amount: request.Revision);
+    }
+
+    public bool SetStandingDirective(StandingDirectiveRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(command, "command");
+        return RecordApplied(
+            book.SetDirective(request, identities!, Departed),
+            request.Tick, "command", "setStandingDirective",
+            eventId: request.EventId, actorId: request.IssuerId, siteId: request.TargetSiteId,
+            subjectId: request.Posture, referenceId: request.DirectiveId, amount: request.Priority);
+    }
+
+    public CommandOrderView IssueCommandOrder(CommandOrderRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(command, "command");
+        Func<string, (bool Found, bool Open, int LatencyTicks)>? lookupRoute =
+            settlementNetwork == null ? null : settlementNetwork.TryGetRouteInfo;
+        var view = book.IssueOrder(request, identities!, Departed, lookupRoute, out bool applied);
+        if (!applied) return view;
+        return RecordMutation(
+            view, request.Tick, "command", "issueCommandOrder", eventId: request.EventId,
+            actorId: request.IssuerId, siteId: request.TargetSiteId,
+            subjectId: request.Kind, referenceId: request.OrderId, amount: request.Priority);
+    }
+
+    public CommandDeliveryResult DeliverCommandOrders(CommandDeliveryRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(command, "command");
+        var res = book.DeliverOrders(request);
+        if (!res.Applied) return res;
+        return RecordMutation(
+            res, request.Tick, "command", "deliverCommandOrders", eventId: request.EventId,
+            referenceId: request.GroupId, amount: res.DeliveredOrderIds.Length);
+    }
+
+    public bool RespondCommandOrder(CommandOrderResponse request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(command, "command");
+        return RecordApplied(
+            book.RespondOrder(request, identities!, Departed),
+            request.Tick, "command", "order_" + request.Outcome,
+            eventId: request.EventId, actorId: request.ActorId,
+            subjectId: request.Reason, referenceId: request.OrderId);
+    }
+
+    public bool ReportCommandLink(CommandLinkRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(command, "command");
+        return RecordApplied(
+            book.ReportLink(request),
+            request.Tick, "command", "link_" + request.Status,
+            eventId: request.EventId, actorId: request.Source,
+            subjectId: request.Reason, referenceId: request.GroupId,
+            amount: request.ExtraLatencyTicks == 0 ? null : request.ExtraLatencyTicks);
+    }
+
+    public CommandEvalView EvaluateCommand(CommandEvalQuery query)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        var book = Enabled(command, "command");
+        return book.Evaluate(
+            query,
+            identities!,
+            Departed,
+            behavior == null ? null : (actorId, needId, atTick) =>
+            {
+                bool ok = behavior.TryReadNeedPercent(actorId, needId, atTick, out int pct);
+                return (ok, pct);
+            },
+            affect == null ? null : (actorId, atTick) =>
+            {
+                var st = affect.QuickState(actorId, atTick);
+                return (st.Stress, st.Grief, st.Resentment, st.Morale);
+            },
+            behavior == null ? null : behavior.ReadSiteHazardSeverity);
+    }
+
+    public CommandStatusView CommandStatus(CommandStatusQuery? query = null) =>
+        Enabled(command, "command").Status(query);
 
     public bool RecordSkillGain(SkillGainRequest request)
     {

@@ -92,6 +92,8 @@ internal sealed partial class Behavior
 
     private bool IsHazardEffective(HazardRecord h) => h.Active && tick >= h.Tick && tick < h.Until;
 
+    private static bool IsHazardEffectiveAt(HazardRecord h, long atTick) => h.Active && atTick >= h.Tick && atTick < h.Until;
+
     private bool AnyActiveHazards()
     {
         foreach (var h in hazards.Values)
@@ -134,6 +136,20 @@ internal sealed partial class Behavior
                 bestSev = h.Severity;
                 dominant = h;
             }
+        }
+        return bestSev;
+    }
+
+    private int MaxHazardSeverityAtTick(string siteId, bool siteIsSheltered, long atTick)
+    {
+        int bestSev = 0;
+        foreach (var h in hazards.Values)
+        {
+            if (!IsHazardEffectiveAt(h, atTick)) continue;
+            bool applies = (h.Scope == "global" && !siteIsSheltered) ||
+                           (h.Scope == "site" && h.SiteIds.Contains(siteId, StringComparer.Ordinal));
+            if (applies && h.Severity > bestSev)
+                bestSev = h.Severity;
         }
         return bestSev;
     }

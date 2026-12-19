@@ -381,4 +381,40 @@ internal sealed partial class Behavior(string world)
         tick = outcome.Tick;
         return result;
     }
+
+    internal bool TryReadNeedPercent(string actorId, string needId, long atTick, out int percent)
+    {
+        percent = 0;
+        if (!actors.TryGetValue(actorId, out var actor) || !needs.TryGetValue(needId, out var rule) || rule.Capacity <= 0)
+            return false;
+        var levelState = actor.Levels.FirstOrDefault(l => l.NeedId == needId);
+        if (levelState == null) return false;
+        long evalTick = Math.Max(levelState.At, atTick);
+        int val = Level(levelState, evalTick);
+        percent = (int)Math.Clamp((long)val * 100L / rule.Capacity, 0L, 100L);
+        return true;
+    }
+
+    internal int ReadSiteHazardSeverity(string actorId, string? siteId, long atTick)
+    {
+        if (hazards.Count == 0) return 0;
+        string? targetSite = siteId ?? (minds.TryGetValue(actorId, out var m) ? m.Place : null);
+        if (targetSite != null)
+        {
+            bool sheltered = false;
+            if (minds.TryGetValue(actorId, out var mind))
+            {
+                if (targetSite == mind.Place && sites.TryGetValue(targetSite, out var hereSite))
+                    sheltered = hereSite.Sheltered == true;
+                else
+                    sheltered = mind.Sightings.FirstOrDefault(s => s.SiteId == targetSite)?.Sheltered == true;
+            }
+            else if (sites.TryGetValue(targetSite, out var s))
+            {
+                sheltered = s.Sheltered == true;
+            }
+            return MaxHazardSeverityAtTick(targetSite, sheltered, atTick);
+        }
+        return MaxHazardSeverityAtTick("", false, atTick);
+    }
 }

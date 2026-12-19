@@ -81,6 +81,7 @@ def check(dotnet, archive):
             "affect": ("affectVersion", {"recordAffect", "supportAffect", "affectStatus"}, {"identity"}),
             "skills": ("skillMasteryVersion", {"recordSkillGain", "skillStatus", "startApprenticeship", "completeApprenticeshipShift", "manageApprenticeship", "apprenticeshipStatus", "createCrewProject", "assignCrewMember", "commitCrewPool", "completeCrewStage", "manageCrewProject", "crewProjectStatus"}, {"identity"}),
             "network": ("settlementNetworkVersion", {"defineSettlement", "defineRoute", "setSettlementRelation", "dispatchCaravan", "reportCaravanEvent", "arriveCaravan", "sendDelayedMessage", "deliverDelayedMessages", "networkStatus", "settlementSignals"}, {"identity"}),
+            "command": ("commandVersion", {"defineCommandGroup", "manageCommandGroup", "setCommandDelegation", "setStandingDirective", "issueCommandOrder", "deliverCommandOrders", "respondCommandOrder", "reportCommandLink", "evaluateCommand", "commandStatus"}, {"identity"}),
             "coalitions": ("coalitionVersion", {"formCoalition", "pledgeCoalition", "declareAction", "defineNorm", "reportNormBreach", "coalitionStatus"}, {"social"}),
             "markets": ("marketDynamicsVersion", {"configureMarket", "setTaxPolicy", "marketTrade", "recordMarketSignal", "seizeCovert", "marketStatus"}, {"economy", "commerce", "institutions"}),
             "social": ("socialVersion", {"recordSocial", "socialStatus", "socialVeracity", "recordContest", "contestStatus"}, {"identity"}),

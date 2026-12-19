@@ -208,6 +208,7 @@ public sealed partial class EngineSession
             NetworkInTransit(owner) ||
             settlementNetwork?.UsesAccount(owner) == true ||
             parkedNetworkAccounts?.Contains(owner) == true ||
+            parkedCommandActors?.Contains(owner) == true ||
             council.HasFacilityRole(owner))
             throw new ArgumentException("Conflicting receipt, schedule or parked commitments.");
         CheckPositionProvider(owner,null);
@@ -230,11 +231,13 @@ public sealed partial class EngineSession
                 throw new ArgumentException("Duplicate estate receipt.");
         }
         if (commerce!=null && e.Tick<commerce.Tick) throw new ArgumentException("Stale estate.");
+        if (e.Tick < CommandTick) throw new ArgumentException("Estate settlement predates existing command history.");
         council.Execute(e,social,economy!,civic,identities!,behavior,propertyTransfer:staged!=null);
         if (staged!=null) commerce=staged;
         behavior?.Retire(owner);
         cooperation?.People.Remove(owner);
         social.Apply(new(e.EventId,e.Tick,owner,"exit"),identities!,null);
+        NotifyCommandActorLost(owner, e.Tick, "exit");
         return true;
     }
 }

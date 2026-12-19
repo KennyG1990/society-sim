@@ -155,6 +155,7 @@ try
     BorrowedAssetsContract.Check(directory.FullName);
     WindowReleaseContract.Check(directory.FullName);
     SustainedActivitiesContract.Check(directory.FullName);
+    CommandChainsContract.Check(directory.FullName);
 }
 finally
 {

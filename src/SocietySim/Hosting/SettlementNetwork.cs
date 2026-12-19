@@ -2251,4 +2251,9 @@ internal sealed class NetworkBook
 
         return book;
     }
+
+    internal (bool Found, bool Open, int LatencyTicks) TryGetRouteInfo(string routeId) =>
+        routes.TryGetValue(routeId, out var route)
+            ? (true, route.Status == "open", route.LatencyTicks)
+            : (false, false, 0);
 }

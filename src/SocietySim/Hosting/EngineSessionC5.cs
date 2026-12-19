@@ -124,8 +124,12 @@ public sealed partial class EngineSession
                 throw new ArgumentException("Lifecycle event predates existing skills history.");
             if (input.Tick < NetworkTick)
                 throw new ArgumentException("Lifecycle event predates existing settlement network history.");
+            if (input.Kind is "death" or "migrate" && input.Tick < CommandTick)
+                throw new ArgumentException("Lifecycle departure predates existing command history.");
             if (input.Kind is "arrive" or "migrate" or "death" or "stage" or "assignGuardian" or "handoffCare" && NetworkInTransit(input.ActorId))
                 throw new ArgumentException("In-transit actor cannot undergo local lifecycle arrival, migration, death, stage, or care transitions.");
+            if (input.Kind is "death" or "migrate" && !book.HasEvent(input.EventId) && parkedCommandActors?.Contains(input.ActorId) == true)
+                throw new InvalidOperationException("Restore command context before lifecycle departure.");
             if (input.Kind == "death" && affect != null)
             {
                 CheckParkedClock(input.Tick);
@@ -183,9 +187,12 @@ public sealed partial class EngineSession
                 }
             }
         }
-        return RecordApplied(applied, input.Tick, "lifecycle", input.Kind, eventId: input.EventId,
+        bool recorded = RecordApplied(applied, input.Tick, "lifecycle", input.Kind, eventId: input.EventId,
             actorId: input.ActorId, otherActorId: input.GuardianId, siteId: input.HomeSite,
             subjectId: input.Stage, referenceId: input.Reason);
+        if (applied && input.Kind is "death" or "migrate")
+            NotifyCommandActorLost(input.ActorId, input.Tick, input.Kind);
+        return recorded;
     }
 
     public LifecycleView LifecycleStatus(LifecycleQuery? query = null) =>

@@ -25,12 +25,14 @@ public sealed partial class EngineSession
             throw new InvalidOperationException("Resolve custody, trade and scheduled work before retirement.");
         if (image.Cooperation?.People.Any(p=>p.Policy.ActorId==id)==true)
             throw new InvalidOperationException("Restore the actor's cooperation policy before retirement.");
+        if (parkedCommandActors?.Contains(id)==true)
+            throw new InvalidOperationException("Restore command context before retirement.");
         if (image.Social?.Events.Length>0 || image.Coalitions?.Events.Length>0 || image.Affect?.Events.Length>0 ||
             image.Skills?.Events.Length>0 || image.Network?.Events.Length>0 ||
             social?.Outstanding(id)==true ||
             (commerce?.Tick??0)>input.Tick || (institution?.Tick??0)>input.Tick ||
             (households?.LastTick??0)>input.Tick || CoalitionsTick>input.Tick || AffectTick>input.Tick ||
-            SkillsTick>input.Tick || NetworkTick>input.Tick ||
+            SkillsTick>input.Tick || NetworkTick>input.Tick || CommandTick>input.Tick ||
             social?.HasEvent(input.EventId)==true)
             throw new InvalidOperationException("Restore social context and resolve existing obligations first.");
         // This is the last fallible step. Preserve exit semantics if a social authority is present.
@@ -44,8 +46,10 @@ public sealed partial class EngineSession
         book.CommitRetirement(input with { SessionId=null });
         terminalActors.Add(id);
         cooperation?.People.Remove(id);
-        return RecordApplied(true, input.Tick, "behavior", "retire", eventId: input.EventId,
+        bool recorded = RecordApplied(true, input.Tick, "behavior", "retire", eventId: input.EventId,
             actorId: input.ActorId, referenceId: input.Reason);
+        NotifyCommandActorLost(id, input.Tick, "retire");
+        return recorded;
     }
 
     private void LoadTerminalActors(Image snapshot)

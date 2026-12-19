@@ -99,6 +99,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? ApprenticeshipVersion { get; init; }
     public int? CrewProjectVersion { get; init; }
     public int? SettlementNetworkVersion { get; init; }
+    public int? CommandVersion { get; init; }
     public string[]? Domains { get; init; }
 }
 public sealed record SetupProblem(string Module, string Code, string Detail);
@@ -134,6 +135,11 @@ public static class ModuleCatalog
              "reportCaravanEvent", "arriveCaravan", "sendDelayedMessage", "deliverDelayedMessages",
              "networkStatus", "settlementSignals"],
             ["identity"]) { SettlementNetworkVersion = 1 },
+        new("command", [], ["commandChains", "standingDirectives", "delegatedAuthority"],
+            ["defineCommandGroup", "manageCommandGroup", "setCommandDelegation", "setStandingDirective",
+             "issueCommandOrder", "deliverCommandOrders", "respondCommandOrder", "reportCommandLink",
+             "evaluateCommand", "commandStatus"],
+            ["identity"]) { CommandVersion = 1 },
         new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
             ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget", "reconcileTarget", "reportNeedDelta",
              "chooseAction", "resolveAction", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",

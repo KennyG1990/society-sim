@@ -29,6 +29,7 @@
     "py:check_chronicle",
     "py:check_coalitions_norms",
     "py:check_combined_multidecade",
+    "py:check_command_chains",
     "py:check_commerce",
     "py:check_commitments",
     "py:check_compact",
