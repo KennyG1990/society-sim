@@ -152,6 +152,7 @@ try
     LinkedAgreementsContract.Check(directory.FullName);
     DeliveryEndpointsContract.Check(directory.FullName);
     ProcedureProgressContract.Check(directory.FullName);
+    BorrowedAssetsContract.Check(directory.FullName);
 }
 finally
 {

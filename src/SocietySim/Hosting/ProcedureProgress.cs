@@ -632,6 +632,8 @@ internal sealed partial class Behavior
             }
         };
         WakeHolder(r.ActorId);
+        if (r.Decision == "abandon")
+            WakeDueAssetHoldersForOrder(r.OrderId, r.ActorId);
         return true;
     }
 

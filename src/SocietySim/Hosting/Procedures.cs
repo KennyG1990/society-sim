@@ -371,6 +371,7 @@ internal sealed partial class Behavior
              HasActiveAgreementAtSite(input.ActorId,input.SiteId)))
             WakeDecision(m,m);
         else WakeHolder(input.ActorId);
+        WakeDueAssetHoldersAtSite(input.ActorId, input.SiteId);
         return true;
     }
 
@@ -453,6 +454,7 @@ internal sealed partial class Behavior
                 ClaimExpiresAt=null,LastClaim=null };
         }
         WakeHolder(t.Recipient);
+        WakeDueAssetHoldersForOrder(t.OrderId, t.ActorId);
         return true;
     }
 
@@ -486,6 +488,7 @@ internal sealed partial class Behavior
             shortages[tid]=st with { Status="returned",Claimant=null,ClaimedAt=null,ClaimExpiresAt=null,
                 LastClaim=null,LastRelease=null,LastReleaseReason="returned",LastTimeoutActor=null,LastTimeoutTick=null };
         }
+        WakeDueAssetHoldersForOrder(receipt.OrderId, b.Holder);
         return true;
     }
 }

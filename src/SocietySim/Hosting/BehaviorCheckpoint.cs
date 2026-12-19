@@ -137,7 +137,7 @@ internal sealed partial class Behavior
                 needDeltas.Add(d);
             }
         }
-        if (image.Autonomy != null) RestoreAutonomy(image.Autonomy);
+        if (image.Autonomy != null) RestoreAutonomy(image.Autonomy, directory);
         RestoreInclinations(image.Inclinations, directory);
         foreach (var stock in image.Targets)
             Require(targets[stock.Last.TargetId].Reserved == stock.Reserved, "Reservation mismatch.");

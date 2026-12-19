@@ -137,7 +137,11 @@ internal sealed partial class Behavior
         if (prior == change) return false;
         Require(change.Revision > 0 && change.Revision - 1 == (prior?.Revision ?? 0), "Expected next passage revision.");
         passages[key] = change;
-        if (change.Open && hazards.Count > 0) OnShelterTopologyChanged(change.From, clearCheckedSites: true);
+        if (change.Open)
+        {
+            if (hazards.Count > 0) OnShelterTopologyChanged(change.From, clearCheckedSites: true);
+            WakeDueAssetHoldersOnMapChange();
+        }
         return true;
     }
 
@@ -205,6 +209,7 @@ internal sealed partial class Behavior
         if (hazards.Count > 0) RefreshHazards();
         if (discretionaryActors.Count > 0) RefreshDiscretionaryPreemptions(directory);
         if (shortages.Count > 0) RefreshShortagePool(directory);
+        if (assets.Count > 0) WakeDueAssetHolders();
         var events = new List<LifeEvent>();
         bool awaiting = false;
         bool refreshedAtUntil = false;
@@ -212,13 +217,15 @@ internal sealed partial class Behavior
         {
             long nextHazard = hazards.Count > 0 ? NextHazardEventTick(request.Until) : long.MaxValue;
             long nextPreempt = discretionaryActors.Count > 0 ? NextDiscretionaryPreemptTick(request.Until, directory) : long.MaxValue;
-            long nextEvent = Math.Min(nextHazard, nextPreempt);
+            long nextAsset = assets.Count > 0 ? NextAssetDueTick(request.Until) : long.MaxValue;
+            long nextEvent = Math.Min(Math.Min(nextHazard, nextPreempt), nextAsset);
             long nextQueue = queue.Count > 0 ? queue.Min.Due : long.MaxValue;
             if (!awaiting && nextEvent <= request.Until && nextEvent < nextQueue)
             {
                 tick = nextEvent;
                 bool refreshed = RefreshHazards();
                 if (discretionaryActors.Count > 0) refreshed |= RefreshDiscretionaryPreemptions(directory);
+                if (assets.Count > 0) refreshed |= WakeDueAssetHolders();
                 if (shortages.Count > 0 && nextEvent == request.Until && !refreshedAtUntil)
                 {
                     refreshedAtUntil = true;
@@ -230,11 +237,12 @@ internal sealed partial class Behavior
             }
             if (queue.Count == 0 || queue.Min.Due > request.Until)
             {
-                if (awaiting || (shortages.Count == 0 && hazards.Count == 0 && discretionaryActors.Count == 0) || refreshedAtUntil) break;
+                if (awaiting || (shortages.Count == 0 && hazards.Count == 0 && discretionaryActors.Count == 0 && assets.Count == 0) || refreshedAtUntil) break;
                 tick = request.Until;
                 refreshedAtUntil = true;
                 bool anyWake = hazards.Count > 0 && RefreshHazards();
                 if (discretionaryActors.Count > 0) anyWake |= RefreshDiscretionaryPreemptions(directory);
+                if (assets.Count > 0) anyWake |= WakeDueAssetHolders();
                 if (shortages.Count > 0) anyWake |= RefreshShortagePool(directory);
                 if (!anyWake || queue.Count == 0 || queue.Min.Due > request.Until) break;
                 continue;
@@ -248,6 +256,7 @@ internal sealed partial class Behavior
             if (hazards.Count > 0) RefreshHazards();
             if (discretionaryActors.Count > 0) RefreshDiscretionaryPreemptions(directory);
             if (shortages.Count > 0) RefreshShortagePool(directory);
+            if (assets.Count > 0) WakeDueAssetHolders();
             var mind = minds[key.Actor];
             if (mind.Step == null)
             {
@@ -270,18 +279,21 @@ internal sealed partial class Behavior
         }
         bool earlierHazard = hazards.Count > 0 && NextHazardEventTick(request.Until) < request.Until;
         bool earlierPreempt = discretionaryActors.Count > 0 && NextDiscretionaryPreemptTick(request.Until, directory) < request.Until;
-        bool caught = (!awaiting || tick == request.Until) && (queue.Count == 0 || queue.Min.Due > request.Until) && !earlierHazard && !earlierPreempt;
+        bool earlierAsset = assets.Count > 0 && NextAssetDueTick(request.Until) < request.Until;
+        bool caught = (!awaiting || tick == request.Until) && (queue.Count == 0 || queue.Min.Due > request.Until) && !earlierHazard && !earlierPreempt && !earlierAsset;
         if (caught)
         {
             tick = request.Until;
-            if ((shortages.Count > 0 || hazards.Count > 0 || discretionaryActors.Count > 0) && !refreshedAtUntil)
+            if ((shortages.Count > 0 || hazards.Count > 0 || discretionaryActors.Count > 0 || assets.Count > 0) && !refreshedAtUntil)
             {
                 if (hazards.Count > 0) RefreshHazards();
                 if (discretionaryActors.Count > 0) RefreshDiscretionaryPreemptions(directory);
                 if (shortages.Count > 0) RefreshShortagePool(directory);
+                if (assets.Count > 0) WakeDueAssetHolders();
                 caught = (!awaiting || tick == request.Until) && (queue.Count == 0 || queue.Min.Due > request.Until) &&
                     (hazards.Count == 0 || NextHazardEventTick(request.Until) > request.Until) &&
-                    (discretionaryActors.Count == 0 || NextDiscretionaryPreemptTick(request.Until, directory) > request.Until);
+                    (discretionaryActors.Count == 0 || NextDiscretionaryPreemptTick(request.Until, directory) > request.Until) &&
+                    (assets.Count == 0 || NextAssetDueTick(request.Until) > request.Until);
             }
         }
         lastRequest = request;
@@ -316,6 +328,7 @@ internal sealed partial class Behavior
     private static void CheckElapsed(PendingStep step,HostResult receipt,long at)
     {
         Require((step.Work==null)==(receipt.Work==null),"Work receipt type mismatch.");
+        Require((step.Asset==null)==(receipt.Asset==null),"Asset receipt type mismatch.");
         if (receipt.Elapsed is int elapsed)
             Require(step.TravelTicks is int duration && elapsed is >0 and <=10000 &&
                 elapsed<=at-step.DueTick+duration,"Expected confirmed elapsed travel ticks.");

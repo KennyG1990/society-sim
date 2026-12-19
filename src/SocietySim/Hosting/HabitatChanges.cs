@@ -78,13 +78,15 @@ internal sealed partial class Behavior
             (sites.ContainsKey(id) || c.Kind=="add") && !retiredSites.Contains(id),"Invalid habitat revision.");
         ApplyHabitatChange(c, sites, retiredSites, disconnected, travel, brokenAt, detached, detachedAt,
             checkRetireGuards: true, targetExists: targets.ContainsKey,
-            activeCustodyAt: sId => batches.Values.Any(x => x.Deposit?.SiteId == sId || x.PickupSiteId == sId) || HasActiveCapacityAt(sId),
+            activeCustodyAt: sId => batches.Values.Any(x => x.Deposit?.SiteId == sId || x.PickupSiteId == sId) || HasActiveCapacityAt(sId) || HasAvailableAssetAt(sId),
             activeOccupantAt: sId => minds.Values.Any(m => m.RetiredAt == null && m.Place == sId),
             targetSiteMap: c.Kind == "attach" ? EnsureTargetSiteCache() : null);
         changes.Add(c);
         if (c.Kind == "detach" && shortages.Count > 0) EvaluateThresholdShortages();
         if (hazards.Count > 0 && c.Kind is "connect" or "shelter" or "expose")
             OnShelterTopologyChanged(c.SiteId, clearCheckedSites: c.Kind != "expose");
+        if (c.Kind is "connect" or "add")
+            WakeDueAssetHoldersOnMapChange();
         return true;
     }
 

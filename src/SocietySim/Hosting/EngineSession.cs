@@ -1625,6 +1625,10 @@ public sealed partial class EngineSession : IDisposable
             households?.HasActiveMembershipOrShift(actor, atTick) == true ||
             parkedHouseholdActors?.Contains(actor) == true)
             throw new ArgumentException("Actor has an active local household membership or caregiver duty.");
+        if (behavior?.HasBorrowedAsset(actor) == true ||
+            (behavior == null && image.Behavior?.Autonomy?.Assets?.Assets.Any(a =>
+                a.HolderId == actor && a.Status is "borrowed" or "missing") == true))
+            throw new ArgumentException("Actor holds a borrowed asset.");
     }
 
     private static NetworkBook RestoreNetworkFromImage(

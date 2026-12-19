@@ -516,6 +516,7 @@ internal sealed partial class Behavior
         };
         shortages[st.Order.TicketId] = nextState;
         if (!expired) WakeEligibleShortageWorkers(nextState);
+        WakeDueAssetHoldersForOrder(b.Order.OrderId, rel.ActorId);
         return true;
     }
 
@@ -655,6 +656,7 @@ internal sealed partial class Behavior
             shortages[tid] = nextState;
             ShortageDelta?.Invoke(tick, expiredDeadline ? "shortageExpired" : "shortageRequeued",
                 claimant, PreferredEndpointSite(ActiveShortageEndpoints(nextState), st.Order.Destination), tid);
+            WakeDueAssetHoldersForOrder(st.Order.OrderId, claimant);
             changed = true;
             if (!expiredDeadline) WakeEligibleShortageWorkers(nextState);
         }

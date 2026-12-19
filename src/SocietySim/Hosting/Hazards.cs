@@ -209,7 +209,8 @@ internal sealed partial class Behavior
             normalizedSites = [.. unique];
         }
 
-        if (hazards.TryGetValue(input.ConditionId, out var prev))
+        hazards.TryGetValue(input.ConditionId, out var prev);
+        if (prev != null)
         {
             if (input.Revision == prev.Revision)
             {
@@ -259,10 +260,16 @@ internal sealed partial class Behavior
         if (input.Active)
         {
             PreemptAndWakeForHazards(input.ConditionId);
+            if (prev != null && (nextRecord.Severity < prev.Severity || prev.Scope != nextRecord.Scope ||
+                !prev.SiteIds.SequenceEqual(nextRecord.SiteIds, StringComparer.Ordinal)))
+                WakeDueAssetHoldersForHazardRecord(prev);
         }
         else
         {
             WakeAfterHazardClear(input.ConditionId);
+            if (prev != null && (prev.Scope != nextRecord.Scope ||
+                !prev.SiteIds.SequenceEqual(nextRecord.SiteIds, StringComparer.Ordinal)))
+                WakeDueAssetHoldersForHazardRecord(prev);
         }
         return true;
     }
@@ -497,6 +504,8 @@ internal sealed partial class Behavior
                 minds[id] = m with { Shelter = nextShelter };
             }
         }
+        if (hazards.TryGetValue(conditionId, out var clearedHazard))
+            changed |= WakeDueAssetHoldersForHazardRecord(clearedHazard);
         return changed;
     }
 

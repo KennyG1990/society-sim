@@ -45,7 +45,7 @@ internal sealed partial class Behavior
              changes.Take(Math.Max(0, r.MapRevision - foldedThrough)).Any(c => c.SiteId == r.SiteId && c.Kind == "retire"));
         Require(r.World==world && r.SessionId==null && r.ActorId==m.Profile.ActorId &&
             r.Revision>=0 && r.Revision<=(m.Owner?.Revision??0) && World.Execution!="sim" &&
-            trip.ActionId==null && trip.Work==null && trip.Token==r.Token &&
+            trip.ActionId==null && trip.Work==null && trip.Asset==null && trip.Token==r.Token &&
             trip.Destination==r.Destination && r.Origin!=r.SiteId && r.SiteId!=r.Destination &&
             r.MapRevision>=(trip.MapRevision??0) && r.MapRevision<=CurrentMapRevision &&
             (r.MapRevision == 0 || r.MapRevision >= foldedThrough) &&
@@ -99,6 +99,7 @@ internal sealed partial class Behavior
         else Require(queue.Remove(Key(m)),"Missing journey.");
         stops.Add(r.EventId,record with { Proof=Hash(record) });
         Schedule(next);
+        MoveBorrowedAssets(r.ActorId, r.SiteId);
         return true;
     }
 

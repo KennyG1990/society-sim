@@ -91,6 +91,7 @@ public sealed partial class EngineSession
         image.Behavior?.Actors.Any(a => a.ActorId == actor && a.Last?.State == "pending") == true ||
         image.Behavior?.Autonomy?.Minds.Any(m => m.Profile.ActorId == actor) == true ||
         behavior?.HasOpenWorkOrder(actor) == true ||
+        behavior?.HasBorrowedAsset(actor) == true ||
         households?.HasActiveCaregiverDuty(actor, asOfTick) == true ||
         NetworkInTransit(actor) ||
         institution?.HasActiveFacilityStaffRole(actor) == true;

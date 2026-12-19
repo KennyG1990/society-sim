@@ -11,7 +11,8 @@ internal sealed partial class Behavior
             CaptureWork(),CaptureAgreements(),stops.Count==0?null:stops.Values.ToArray(),CaptureFences())
         {
             FoldedMap = foldedMap,
-            Hazards = CaptureHazards()
+            Hazards = CaptureHazards(),
+            Assets = CaptureAssets()
         };
 
     private AutonomyImage? CaptureAutonomyCompacted(int? retainHabitatChanges)
@@ -100,7 +101,8 @@ internal sealed partial class Behavior
             CaptureWork(), CaptureAgreements(), stops.Count == 0 ? null : stops.Values.ToArray(), CaptureFences())
         {
             FoldedMap = nextFolded,
-            Hazards = CaptureHazards()
+            Hazards = CaptureHazards(),
+            Assets = CaptureAssets()
         };
     }
 
@@ -204,7 +206,7 @@ internal sealed partial class Behavior
         targetSiteCache = null;
     }
 
-    private void RestoreAutonomy(AutonomyImage image)
+    private void RestoreAutonomy(AutonomyImage image, ActorIdentities directory)
     {
         Install(image.Setup, true);
         if (image.FoldedMap is { } fm) ApplyFoldedMap(fm, image.Setup);
@@ -250,7 +252,8 @@ internal sealed partial class Behavior
                     (step.MapRevision is not > 0 || step.MapRevision.Value >= foldedThrough), "Invalid map revision.");
                 Require(step.Token is { Length: 64 } && step.Token.All(Uri.IsHexDigit) && step.DueTick == mind.Due &&
                     mind.Turns > 0, "Invalid saved step.");
-                if (step.Work!=null) Require(step.ActionId==null && step.RightProposalId==null && step.RightId==null && HostExecutes(mind),"Invalid work owner.");
+                if (step.Work!=null) Require(step.ActionId==null && step.Asset==null && step.RightProposalId==null && step.RightId==null && HostExecutes(mind),"Invalid work owner.");
+                else if (step.Asset!=null) Require(step.ActionId==null && step.RightProposalId==null && step.RightId==null && step.Purpose=="returnAsset" && HostExecutes(mind) && step.Token==TripToken(mind,step),"Invalid asset return step.");
                 else if (step.ActionId == null)
                 {
                     Require(step.RightProposalId == null && step.RightId == null &&
@@ -289,11 +292,12 @@ internal sealed partial class Behavior
         RestoreFences(image.Fences);
         RestoreWork(image.Work);
         RestoreAgreements(image.Agreements);
+        ValidateAssets(image.Assets, directory);
         foreach (var m in minds.Values)
             if (m.Help!=null || m.HelpConcerns!=null) ValidateHelp(m);
         foreach (var m in minds.Values)
             if (m.Step is {} s)
-                Require(s.ActionId==null && s.Work==null && Journey(m.Profile.ActorId) is {} book ?
+                Require(s.ActionId==null && s.Work==null && s.Asset==null && Journey(m.Profile.ActorId) is {} book ?
                     s.TravelTicks is >0 and <=10000 && s.DueTick>=s.TravelTicks && s.JourneyProof==book.Proof :
                     s.TravelTicks==null && s.JourneyProof==null,"Invalid trip estimate.");
         Require(reservations == pending, "Missing autonomous reservation.");
@@ -333,6 +337,9 @@ internal sealed partial class Behavior
         bool matches = step.Work is {} work
             ? last.Kind==(receipt.Success ? work.Pickup!=null?"collected":work.Operation==null?"delivered":"processed" : "refused") &&
                 receipt.Work!.SubjectId==work.SubjectId && receipt.Work.OrderId==work.OrderId
+            : step.Asset is {} assetStep
+            ? last.Kind == (receipt.Success ? "assetReturned" : "assetReturnRefused") &&
+                receipt.Asset?.AssetId == assetStep.AssetId && receipt.Asset.LoanRevision == assetStep.LoanRevision
             : step.ActionId == null
             ? last.Kind == (receipt.Success ? "arrived" : "blocked")
             : receipt.Success

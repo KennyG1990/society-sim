@@ -21,6 +21,7 @@ public sealed record HostResult(string ActorId, string Token, bool Success)
 {
     public int? Elapsed { get; init; }
     public WorkProof? Work { get; init; }
+    public AssetProof? Asset { get; init; }
 }
 public sealed record MindQuery(string? ActorId = null);
 public sealed record Sighting(string SiteId, long Tick, string[] Exits, SeenTarget[] Targets)
@@ -43,6 +44,7 @@ public sealed record PendingStep(string Token, string Purpose, string Destinatio
     public string? JourneyProof { get; init; }
     public string? Cargo { get; init; }
     public WorkIntent? Work { get; init; }
+    public AssetIntent? Asset { get; init; }
     public string? RightProposalId { get; init; }
     public string? RightId { get; init; }
 }
@@ -92,6 +94,7 @@ internal sealed record AutonomyImage(Habitat Setup, Mind[] Minds, Passage[] Pass
 {
     public FoldedHabitat? FoldedMap { get; init; }
     public HazardRecord[]? Hazards { get; init; }
+    public AssetImage? Assets { get; init; }
 }
 
 internal readonly record struct Wake(long Due, int Stage, int Priority, string Actor) : IComparable<Wake>

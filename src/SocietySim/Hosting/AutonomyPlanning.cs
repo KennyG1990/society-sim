@@ -182,7 +182,7 @@ internal sealed partial class Behavior
         string id = previous.Profile.ActorId;
         if (society?.Attending(id,tick)==true || ProductionShift?.Invoke(id,tick)==true ||
             SkillsShift?.Invoke(id,tick)==true || NetworkTransit?.Invoke(id)==true ||
-            (previous.Goals!=null || carrying.ContainsKey(id)) && previous.BusyAt==tick)
+            (previous.Goals!=null || carrying.ContainsKey(id) || HasBorrowedAsset(id)) && previous.BusyAt==tick)
             return ClearDiscretionaryForPreemption(previous, "otherWork") with { Due=tick+1,Priority=Urgency(previous.Profile,tick+1),Choice=new(tick,"otherWork") };
         var actor = actors[id];
         var identity = directory.Resolve(new(ActorId: id))!;
@@ -258,12 +258,21 @@ internal sealed partial class Behavior
         }
         Route? carryingRoute=null;
         long depart=MaxTick;
+        var assetPlan = HasBorrowedAsset(id)
+            ? PlanDueAssetReturn(mind, directory, known, routes, hazardActive, hereHazardScore)
+            : default;
+        var assetOffer = assetPlan.Offer;
+        if (assetOffer != null && plan != null && assetOffer.Score <= plan.Value)
+            assetOffer = null;
+        long assetValue = assetOffer?.Score ?? 0;
+
         if (shortages.Count>0)
         {
             RefreshShortagePool(directory);
             if (!carrying.ContainsKey(id))
-                TryClaimAutonomousShortage(mind,identity,plan?.Value??0,known,hazardActive,hereHazardScore);
+                TryClaimAutonomousShortage(mind,identity,Math.Max(plan?.Value??0, assetValue),known,hazardActive,hereHazardScore);
         }
+
         bool assigned=carrying.TryGetValue(id,out var key);
         if (assigned)
         {
@@ -271,7 +280,7 @@ internal sealed partial class Behavior
             long bDeadline=EffectiveDeadline(b);
             var required=new HashSet<string>(StringComparer.Ordinal);
             var choice=FindWork(mind,b,identity,known,routes,out string blocker,shortages:required);
-            if (blocker=="capacityHeld" && b.Deposit==null)
+            if (blocker=="capacityHeld" && b.Deposit==null && assetOffer==null)
                 return mind with { Due=tick+1,Priority=Urgency(mind.Profile,tick+1),
                     Choice=new(tick,"capacityHeld",key,bDeadline) };
             // A costly step can require recovery above the ordinary low-need threshold.
@@ -280,19 +289,24 @@ internal sealed partial class Behavior
                 plan=Search(mind,actor,Options(mind,identity,known,routes,includeRights:agreements.Count>0).Where(o=>
                     o.Rule.Effects.Any(e=>e.Delta>0 && required.Contains(e.NeedId))),known,hazardActive,hereHazardScore);
             }
+            if (assetOffer != null && plan != null && assetOffer.Score <= plan.Value)
+            {
+                assetOffer = null;
+                assetValue = 0;
+            }
             long value = b.ShortageTicketId is string tid && shortages.TryGetValue(tid, out var shortageState)
                 ? ShortageOrderScore(mind, identity, shortageState, b.Order.Importance * 100L)
                 : b.Order.Importance * 100L;
             // Compare before starting work. Investigating reserves neither the operation
             // nor the rumored target. TripToken binds the actual cargo across the detour.
-            long threshold=Math.Max(plan?.Value??0,choice==null ? 0 : value);
+            long threshold=Math.Max(Math.Max(plan?.Value??0, assetValue), choice==null ? 0 : value);
             if (mind.Directions!=null &&
                 Investigate(ref mind,identity,actor,known,routes,threshold,ref depart,choice?.Path,hazardActive,hereHazardScore) is {} lead)
             {
                 carryingRoute=lead;
                 plan=null;
             }
-            else if (choice!=null && value>(plan?.Value??0) &&
+            else if (choice!=null && value>Math.Max(plan?.Value??0, assetValue) &&
                      (!hazardActive || HazardAllows(choice.Path.Place,value,known,hereHazardScore)))
             {
                 // A higher-valued lead may have a later opening but an earlier last departure.
@@ -316,17 +330,27 @@ internal sealed partial class Behavior
                 carryingRoute=choice.Path;
                 plan=null;
             }
-            else if (plan!=null && mind.Goals==null)
+            else if (plan!=null && mind.Goals==null && assetOffer==null)
                 mind=mind with { Choice=new(tick,"need",Value:plan.Value) };
-            else if (!hazardActive && plan==null && b.Deposit==null)
+            else if (!hazardActive && plan==null && b.Deposit==null && assetOffer==null)
                 return mind with { Due=tick+1,Priority=Urgency(mind.Profile,tick+1),
                     Choice=new(tick,blocker,key,bDeadline) };
         }
-        if (!assigned && mind.Directions!=null &&
-            Investigate(ref mind,identity,actor,known,routes,plan?.Value??0,ref depart,null,hazardActive,hereHazardScore) is {} trip)
+        if (!assigned && carryingRoute==null && mind.Directions!=null &&
+            Investigate(ref mind,identity,actor,known,routes,Math.Max(plan?.Value??0, assetValue),ref depart,assetOffer?.Path,hazardActive,hereHazardScore) is {} trip)
         {
             carryingRoute=trip;
             plan=null;
+        }
+        if (assetOffer != null && carryingRoute == null)
+        {
+            mind = ClearDiscretionaryForPreemption(mind, "priority");
+            if (hazardActive && hereSeverity > 0)
+                mind = mind with { Shelter = null };
+            if (assetOffer.Immediate) return BeginAssetReturn(mind, assetOffer, directory);
+            carryingRoute = assetOffer.Path;
+            plan = null;
+            mind = mind with { Choice = new(tick, "returnAsset", assetOffer.AssetId, assetOffer.Asset.ActiveLoan!.DueTick, assetOffer.Score) };
         }
         bool blockedForShelter = false;
         Route? route = carryingRoute??plan?.First.Route;
@@ -451,6 +475,9 @@ internal sealed partial class Behavior
 
         // Sleep until a need will cross its threshold, with a bounded recheck for environmental changes.
         long delay = ComputeSleepDelay(mind, actor, wants, blockedForShelter, depart, identity, directory);
+        long nextAssetDue = NextActorAssetDueTick(id);
+        if (nextAssetDue > tick && nextAssetDue - tick < delay)
+            delay = nextAssetDue - tick;
         return mind with { Due = tick + delay, Priority = Urgency(mind.Profile, tick + delay) };
     }
 }

@@ -22,6 +22,7 @@
     "py:check_autonomy_soak",
     "py:check_behavior",
     "py:check_bom_shortage_dispatch",
+    "py:check_borrowed_assets",
     "py:check_business",
     "py:check_cancel_operation",
     "py:check_checkpoint_errors",

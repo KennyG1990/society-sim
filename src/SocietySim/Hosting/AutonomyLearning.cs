@@ -96,7 +96,12 @@ internal sealed partial class Behavior
         string id = mind.Profile.ActorId;
         string kind;
         if (step.Work!=null)
+        {
             kind=SettleWork(mind,step,receipt??throw new ArgumentException("Host evidence required."),directory);
+            WakeDueAssetHoldersForOrder(step.Work.OrderId);
+        }
+        else if (step.Asset != null)
+            kind=SettleAsset(mind,step,receipt??throw new ArgumentException("Host evidence required."),directory);
         else if (step.ActionId == null)
         {
             bool open = Open(mind.Place, step.Destination) &&
@@ -105,7 +110,10 @@ internal sealed partial class Behavior
             success &= open;
             LearnTrip(mind,step,success,receipt);
             if (success)
+            {
                 mind = mind with { Place = step.Destination, Shelter = mind.Shelter?.Status == "sheltered" ? null : mind.Shelter };
+                MoveBorrowedAssets(id, step.Destination);
+            }
             else if (step.Purpose == "discretionary" && mind.Discretionary is { Active: { } missedAct } ds)
             {
                 string prefKind = missedAct.Kind == "socialVisit" ? "peer"

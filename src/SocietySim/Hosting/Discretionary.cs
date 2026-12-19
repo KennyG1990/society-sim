@@ -572,6 +572,7 @@ internal sealed partial class Behavior
         if (HasActiveCommitment(m, tick, identity)) return "commitment";
         if (carrying.ContainsKey(m.Profile.ActorId)) return "order";
         if (HasClaimableOpenShortage(m, directory, known)) return "shortage";
+        if (HasActionableDueBorrowedAsset(m, directory, known)) return "priority";
         return null;
     }
 

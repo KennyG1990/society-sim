@@ -74,6 +74,7 @@ internal sealed partial class Behavior
         queue.Remove(Key(m));
         Schedule(m with { Step=null,Due=tick,Priority=Urgency(m.Profile,tick),Choice=null,
             LastResult=result,LastReceipt=null }, ids);
+        WakeDueAssetHoldersForOrder(r.OrderId, r.ActorId);
         return result;
     }
 
