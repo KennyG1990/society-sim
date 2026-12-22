@@ -2945,15 +2945,18 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         CheckForkMutation(request.TargetTick);
-        if (Work.Tick < CoalitionsTick)
+        // Compare the requested tick, not the current one, or a workday that fell behind could never catch up.
+        if (request.TargetTick < CoalitionsTick)
             throw new ArgumentException("Workday clock precedes existing coalition history.");
-        if (Work.Tick < NetworkTick)
+        if (request.TargetTick < NetworkTick)
             throw new ArgumentException("Workday clock precedes existing settlement network history.");
+        long horizon = Math.Max(CoalitionsTick, NetworkTick);
         var res = Work.Advance(request, economy!, memory, identities,
             (actor, route, tick) => !Departed(actor) && CanWorkLifecycle(actor) && !NetworkInTransit(actor) &&
-                coalitions?.BlocksLabor(actor, route.Employer, route.Source, route.Destination, route.Wage, tick, ActiveDepSeq) != true &&
-                coalitions?.BlocksUnrestricted(route.Employer, actor, route.Source, tick, ActiveDepSeq) != true &&
-                coalitions?.BlocksUnrestricted(route.Employer, actor, route.Destination, tick, ActiveDepSeq) != true);
+                coalitions?.BlocksLabor(actor, route.Employer, route.Source, route.Destination, route.Wage, tick, ActiveDepSeq, historical: true) != true &&
+                coalitions?.BlocksUnrestricted(route.Employer, actor, route.Source, tick, ActiveDepSeq, historical: true) != true &&
+                coalitions?.BlocksUnrestricted(route.Employer, actor, route.Destination, tick, ActiveDepSeq, historical: true) != true,
+            coalitions == null ? null : tick => coalitions.NextChange(tick, horizon));
         return RecordMutation(res, res.Tick, "workday", "advanceWorkday");
     }
     public bool SetWorkRoad(WorkRoad change)

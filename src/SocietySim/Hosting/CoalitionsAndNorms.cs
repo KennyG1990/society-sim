@@ -147,6 +147,25 @@ internal sealed class CoalitionsBook
         public bool Dissolved { get; set; }
         public long? DissolvedTick { get; set; }
         public Dictionary<string, int> Members { get; } = new(StringComparer.Ordinal) { [form.FounderId] = founderDepSeq };
+        // Rebuilt from the journal. Lets a clock that is catching up see who belonged at an earlier tick.
+        private readonly List<(string ActorId, int Seq, long From, long? To)> terms = [(form.FounderId, founderDepSeq, form.Tick, null)];
+
+        public void Join(string actorId, int seq, long tick)
+        {
+            Members[actorId] = seq;
+            terms.Add((actorId, seq, tick, null));
+        }
+
+        public void Leave(string actorId, int seq, long tick)
+        {
+            Members.Remove(actorId);
+            int open = terms.FindLastIndex(t => t.ActorId == actorId && t.Seq == seq && t.To == null);
+            terms[open] = terms[open] with { To = tick };
+        }
+
+        public bool WasActiveMember(string actorId, long atTick, Func<string, int?> activeDepSeq) =>
+            activeDepSeq(actorId) is int seq &&
+            terms.Any(t => t.ActorId == actorId && t.Seq == seq && t.From <= atTick && (t.To == null || atTick < t.To));
 
         public bool IsActiveMember(string actorId, Func<string, int?> activeDepSeq) =>
             Members.TryGetValue(actorId, out int joinedSeq) &&
@@ -201,7 +220,7 @@ internal sealed class CoalitionsBook
     private readonly Dictionary<(string ObserverId, string OffenderId), (int TrustPenalty, int AffinityPenalty)> totalPenalties = [];
     private readonly Dictionary<(string ObserverId, string OffenderId, string NormId), int> breachCounts = [];
     private readonly Dictionary<(string ObserverId, string OffenderId, string NormId), OstracismView> ostracisms = [];
-    private readonly HashSet<(string ObserverId, string OffenderId)> ostracizedPairs = [];
+    private readonly Dictionary<(string ObserverId, string OffenderId), long> ostracizedPairs = [];
     private readonly Dictionary<string, HashSet<string>> normTargets = new(StringComparer.Ordinal);
 
     public long Tick { get; private set; }
@@ -313,12 +332,12 @@ internal sealed class CoalitionsBook
             case "join":
                 if (coalition.IsActiveMember(input.ActorId, activeDepSeq))
                     throw new InvalidOperationException("Actor is already a member of this coalition.");
-                coalition.Members[input.ActorId] = actorDepSeq;
+                coalition.Join(input.ActorId, actorDepSeq, input.Tick);
                 break;
             case "leave":
                 if (!coalition.IsActiveMember(input.ActorId, activeDepSeq))
                     throw new InvalidOperationException("Actor is not an active member of this coalition.");
-                coalition.Members.Remove(input.ActorId);
+                coalition.Leave(input.ActorId, actorDepSeq, input.Tick);
                 if (!coalition.ActiveMembers(activeDepSeq).Any())
                 {
                     coalition.Dissolved = true;
@@ -589,7 +608,7 @@ internal sealed class CoalitionsBook
         if (count >= norm.OstracismThreshold)
         {
             ostracisms[countKey] = new(input.ObserverId, input.OffenderId, input.NormId, count, norm.OstracismThreshold);
-            ostracizedPairs.Add(edgeKey);
+            ostracizedPairs.TryAdd(edgeKey, input.Tick);
         }
 
         breaches.Add(new(input.EventId, input.Tick, input.NormId, input.ObserverId, input.OffenderId,
@@ -601,12 +620,37 @@ internal sealed class CoalitionsBook
     }
 
     internal bool IsOstracized(string observer, string offender) =>
-        ostracizedPairs.Contains((observer, offender));
+        ostracizedPairs.ContainsKey((observer, offender));
+
+    private bool WasOstracized(string observer, string offender, long atTick) =>
+        ostracizedPairs.TryGetValue((observer, offender), out long since) && since <= atTick;
+
+    // The next tick at which a clock catching up to the horizon meets different rules, or null once it is there.
+    // Expiry changes the rules without a journal entry.
+    internal long? NextChange(long after, long horizon)
+    {
+        if (after >= horizon) return null;
+        int low = 0, high = ordered.Count;
+        while (low < high)
+        {
+            int mid = (low + high) / 2;
+            if (EntryTick(ordered[mid]) > after) high = mid;
+            else low = mid + 1;
+        }
+        long? next = low < ordered.Count ? EntryTick(ordered[low]) : null;
+        foreach (var act in actionOrder)
+            if (act.UntilTick is long until && until > after && until <= horizon && (next == null || until < next))
+                next = until;
+        return next;
+    }
+
+    private static long EntryTick(CoalitionJournalEntry e) =>
+        e.Form?.Tick ?? e.Pledge?.Tick ?? e.Action?.Tick ?? e.Norm?.Tick ?? e.Breach!.Tick;
 
     internal (int TrustPenalty, int AffinityPenalty, bool Ostracized) NormImpact(string observer, string offender)
     {
         var pen = totalPenalties.GetValueOrDefault((observer, offender));
-        return (pen.TrustPenalty, pen.AffinityPenalty, ostracizedPairs.Contains((observer, offender)));
+        return (pen.TrustPenalty, pen.AffinityPenalty, ostracizedPairs.ContainsKey((observer, offender)));
     }
 
     internal IEnumerable<string> NormTargets(string observer) =>
@@ -634,20 +678,24 @@ internal sealed class CoalitionsBook
         return false;
     }
 
+    // Historical judges membership and ostracism at the tick too. Only a catching-up workday asks for it:
+    // every other caller also reads present-day site and relationship rules, and must agree with them.
     internal bool BlocksUnrestricted(
         string actor,
         string counterparty,
         string? site,
         long tick,
-        Func<string, int?> activeDepSeq)
+        Func<string, int?> activeDepSeq,
+        bool historical = false)
     {
         if (actor == counterparty || activeDepSeq(actor) == null) return false;
-        if (IsOstracized(actor, counterparty)) return true;
+        if (historical ? WasOstracized(actor, counterparty, tick) : IsOstracized(actor, counterparty)) return true;
         foreach (var act in actionOrder)
         {
             if (act.Kind != "boycott" || act.Good != null || act.TargetActor != counterparty) continue;
             var col = coalitions[act.CoalitionId];
-            if (!act.IsActive(col, tick) || !col.IsActiveMember(actor, activeDepSeq)) continue;
+            if (!act.IsActive(col, tick) || !(historical
+                ? col.WasActiveMember(actor, tick, activeDepSeq) : col.IsActiveMember(actor, activeDepSeq))) continue;
             if (act.Site == null || site == null || act.Site == site)
                 return true;
         }
@@ -678,15 +726,17 @@ internal sealed class CoalitionsBook
         string? altSite,
         long wage,
         long tick,
-        Func<string, int?> activeDepSeq)
+        Func<string, int?> activeDepSeq,
+        bool historical = false)
     {
         if (worker == employer || activeDepSeq(worker) == null) return false;
-        if (IsOstracized(worker, employer)) return true;
+        if (historical ? WasOstracized(worker, employer, tick) : IsOstracized(worker, employer)) return true;
         foreach (var act in actionOrder)
         {
             if (act.TargetActor != employer || act.Kind is not ("strike" or "boycott")) continue;
             var col = coalitions[act.CoalitionId];
-            if (!act.IsActive(col, tick) || !col.IsActiveMember(worker, activeDepSeq)) continue;
+            if (!act.IsActive(col, tick) || !(historical
+                ? col.WasActiveMember(worker, tick, activeDepSeq) : col.IsActiveMember(worker, activeDepSeq))) continue;
             bool siteMatch = act.Site == null || (site == null && altSite == null) ||
                 act.Site == site || (altSite != null && act.Site == altSite);
             if (!siteMatch) continue;

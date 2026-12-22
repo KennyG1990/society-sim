@@ -910,7 +910,7 @@ def test_round1_guards_tamper_and_parked_estate_m2_m6(root: Path, dotnet: str, G
                                       kind="refund", commitId="g-cmt").lower()
 
         # M3: AdvanceWorkday clock check & TransferWorkdayStock guards:
-        assert "network" in denied(g, "advanceWorkday", targetTick=1).lower()
+        assert "network" in denied(g, "advanceWorkday", targetTick=0).lower()
         assert "in-transit" in denied(g, "transferWorkdayStock", eventId="m3-tw", actorId="lead", tick=1, place="haven",
                                       good="grain", units=1, direction="toCommerce").lower()
 
