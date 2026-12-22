@@ -300,6 +300,7 @@ internal sealed partial class Behavior
         Require(!batches.ContainsKey(stored.OrderId) && !shortageOrderIds.Contains(stored.OrderId) &&
             !subjects.Contains(stored.SubjectId),
             "Duplicate shortage order or subject.");
+        Require(!keptCompletionOrders.Contains(stored.OrderId),"Order ID belongs to finished work that granted skill.");
         if (RuntimeRetainSettledOrders is int retainOrders && retainOrders < 4096)
         {
             int trigger = Math.Min(4096, Math.Max(retainOrders * 2, retainOrders + 64));

@@ -255,6 +255,15 @@ internal sealed partial class Behavior
     internal bool TrackWorkCompletions { get; set; }
     private readonly Dictionary<(string OrderId, string Token), WorkCompletionRecord> workCompletions = [];
     private readonly List<WorkCompletionRecord> workCompletionOrder = [];
+    // Dropped orders whose completion a recorded skill gain still relies on. Their IDs cannot be used again.
+    private readonly HashSet<string> keptCompletionOrders = new(StringComparer.Ordinal);
+    internal Func<string, bool>? SkillGranted { get; set; }
+    internal static IEnumerable<WorkCompletionRecord> CompletionsWithoutOrder(WorkImage? work)
+    {
+        if (work?.Completions == null) return [];
+        var orders = (work.Batches ?? []).Select(b => b?.Order?.OrderId).ToHashSet(StringComparer.Ordinal);
+        return work.Completions.Where(c => c != null && !orders.Contains(c.OrderId));
+    }
     internal bool HasVerifiedCompletion(string orderId, string token, string actorId, long atTick) =>
         workCompletions.TryGetValue((orderId, token), out var rec) &&
         rec.ActorId == actorId &&
@@ -416,6 +425,7 @@ internal sealed partial class Behavior
             Require(o==prior.Order,"Conflicting order.");
             return false;
         }
+        Require(!keptCompletionOrders.Contains(o.OrderId),"Order ID belongs to finished work that granted skill.");
         var stored=o.Endpoints==null ? o : o with { Endpoints=NormalizeDeliveryEndpoints(o.Endpoints,allowRetired:false) };
         FreeHolder(stored.ActorId);
         Require(stored.Deadline>tick &&

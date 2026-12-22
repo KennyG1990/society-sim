@@ -60,6 +60,7 @@ public sealed partial class EngineSession : IDisposable
     private SkillsBook? skills;
     private HashSet<(string ActorId, long Tick)>? parkedSkillsBusy;
     private HashSet<string>? parkedSkillsActors;
+    private HashSet<string>? parkedSkillsReceipts;
     private HashSet<string>? parkedSkillsCoordinators;
     private NetworkBook? settlementNetwork;
     private HashSet<string>? parkedNetworkTransit;
@@ -324,11 +325,13 @@ public sealed partial class EngineSession : IDisposable
             nextBehavior.TrackWorkCompletions = nextSkills != null || skills != null || image.Skills != null;
         HashSet<(string ActorId, long Tick)>? nextParkedSkillsBusy = null;
         HashSet<string>? nextParkedSkillsActors = null;
+        HashSet<string>? nextParkedSkillsReceipts = null;
         HashSet<string>? nextParkedSkillsCoordinators = null;
         if (nextSkills == null && skills != null)
         {
             nextParkedSkillsBusy = skills.BookedShiftsCopy();
             nextParkedSkillsActors = skills.ActorsWithHistory();
+            nextParkedSkillsReceipts = skills.ProcedureReceiptsCopy();
             nextParkedSkillsCoordinators = skills.ActiveCrewCoordinatorsCopy();
         }
         else if (nextSkills == null && image.Skills != null)
@@ -338,6 +341,7 @@ public sealed partial class EngineSession : IDisposable
                 image, idsForSkills, skillsSoc, skillsLife, skillsEcon, skillsComm, skillsWork, skillsBeh, skillsInst);
             nextParkedSkillsBusy = parkedSkills.BookedShiftsCopy();
             nextParkedSkillsActors = parkedSkills.ActorsWithHistory();
+            nextParkedSkillsReceipts = parkedSkills.ProcedureReceiptsCopy();
             nextParkedSkillsCoordinators = parkedSkills.ActiveCrewCoordinatorsCopy();
         }
         var netSoc = nextSocial ?? social;
@@ -463,6 +467,7 @@ public sealed partial class EngineSession : IDisposable
         sensors = nextSensors;
         parkedSkillsBusy = nextParkedSkillsBusy;
         parkedSkillsActors = nextParkedSkillsActors;
+        parkedSkillsReceipts = nextParkedSkillsReceipts;
         parkedSkillsCoordinators = nextParkedSkillsCoordinators;
         parkedNetworkTransit = nextParkedNetworkTransit;
         parkedNetworkActors = nextParkedNetworkActors;
@@ -565,6 +570,8 @@ public sealed partial class EngineSession : IDisposable
         }
         if (behavior != null)
         {
+            behavior.SkillGranted = skills != null ? skills.GrantedByProcedure
+                : parkedSkillsReceipts != null ? parkedSkillsReceipts.Contains : null;
             behavior.RuntimeRetainNeedDeltas = checkpointEncoding == "br2" ? compactionPolicy.RetainNeedDeltas : null;
             behavior.RuntimeRetainSettledOrders = checkpointEncoding == "br2" ? compactionPolicy.RetainSettledOrders : null;
             behavior.RuntimeRetainSettledHazards = checkpointEncoding == "br2" ? compactionPolicy.RetainSettledHazards : null;
@@ -1698,8 +1705,11 @@ public sealed partial class EngineSession : IDisposable
 
     private static void ValidateSkills(Image snapshot)
     {
+        var withoutOrder = Behavior.CompletionsWithoutOrder(snapshot.Behavior?.Autonomy?.Work).ToArray();
         if (snapshot.Skills == null)
         {
+            if (withoutOrder.Length > 0)
+                throw new InvalidDataException("Saved completion has no order and no skill gain.");
             if (snapshot.Commerce?.Events.Any(e =>
                     e.Input.Kind is "crewCommit" or "crewConsume" or "crewRefund" or "apprenticeLoan" or "apprenticeReturn") == true ||
                 snapshot.Economy?.Transfers.Any(p => p.Port == "apprenticeship") == true)
@@ -1709,7 +1719,10 @@ public sealed partial class EngineSession : IDisposable
         if (snapshot.Identities == null)
             throw new InvalidDataException("Missing identity state for stored skills history.");
         var ids = ActorIdentities.Restore(snapshot.Identities);
-        RestoreSkillsFromImage(snapshot, ids, null, null, null, null, null, null, null);
+        // Restoring a gain checks its completion's worker and tick, so a granted receipt vouches for both.
+        var book = RestoreSkillsFromImage(snapshot, ids, null, null, null, null, null, null, null);
+        if (withoutOrder.Any(c => !book.GrantedByProcedure($"{c.OrderId}/{c.Token}")))
+            throw new InvalidDataException("Saved completion has no order and no skill gain.");
     }
 
     private string? VerifyLiveSkillReceipt(string sourceKind, string receiptId, string actorId, long atTick)
@@ -3388,7 +3401,8 @@ public sealed partial class EngineSession : IDisposable
             else if (restored.Epoch != null || restored.Memory?.Compacted != null ||
                      restored.Economy?.Compacted != null || restored.Workday?.Compacted != null ||
                      restored.Behavior?.Autonomy?.FoldedMap != null ||
-                     restored.Behavior?.CompactedNeedDeltas != null)
+                     restored.Behavior?.CompactedNeedDeltas != null ||
+                     Behavior.CompletionsWithoutOrder(restored.Behavior?.Autonomy?.Work).Any())
             {
                 throw new InvalidDataException("Unexpected epoch metadata on non-epoch checkpoint.");
             }

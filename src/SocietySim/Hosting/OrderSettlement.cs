@@ -353,7 +353,9 @@ internal sealed partial class Behavior
                 }
             }
             foreach (var c in capacityClaims.Values) pinned.Add(c.OrderId);
-            foreach (var wc in workCompletionOrder) pinned.Add(wc.OrderId);
+            // The host can still report a skill gain for work finished in this tick.
+            foreach (var wc in workCompletionOrder)
+                if (wc.Tick >= tick) pinned.Add(wc.OrderId);
             // Within one tick a reused order ID gets the same claim, so a repeated release would hit the new order.
             foreach (var r in releasedCapacityClaims.Values)
                 if (r.ReleasedAt >= tick) pinned.Add(r.Receipt.OrderId);
@@ -432,7 +434,7 @@ internal sealed partial class Behavior
                     foreach (string cpId in cpHist)
                         usedOperationCheckpoints.Remove(cpId);
                 }
-                if (passiveHistory.Count > 0 || releasedCapacityClaims.Count > 0)
+                if (passiveHistory.Count > 0 || releasedCapacityClaims.Count > 0 || workCompletions.Count > 0)
                 {
                     evictedBatchIds ??= new HashSet<string>(StringComparer.Ordinal);
                     evictedBatchIds.Add(key);
@@ -470,6 +472,15 @@ internal sealed partial class Behavior
         if (evictedBatchIds != null && releasedCapacityClaims.Count > 0)
             foreach (var r in releasedCapacityClaims.Values.Where(r => evictedBatchIds.Contains(r.Receipt.OrderId)).ToArray())
                 releasedCapacityClaims.Remove(r.ClaimId);
+        if (evictedBatchIds != null && workCompletions.Count > 0)
+            workCompletionOrder.RemoveAll(wc =>
+            {
+                if (!evictedBatchIds.Contains(wc.OrderId)) return false;
+                if (SkillGranted?.Invoke($"{wc.OrderId}/{wc.Token}") != true)
+                    return workCompletions.Remove((wc.OrderId, wc.Token));
+                keptCompletionOrders.Add(wc.OrderId);
+                return false;
+            });
     }
 
     private WorkImage? CaptureWork()
@@ -587,10 +598,16 @@ internal sealed partial class Behavior
                     Require(!string.IsNullOrWhiteSpace(rec.OrderId) && !string.IsNullOrWhiteSpace(rec.Token) &&
                         !string.IsNullOrWhiteSpace(rec.ActorId) && (rec.OperationId == null || !string.IsNullOrWhiteSpace(rec.OperationId)) &&
                         rec.Quantity > 0 && rec.Tick >= 0 && rec.Tick <= tick, "Invalid saved completion record.");
-                    if (!batches.TryGetValue(rec.OrderId, out var b) || !minds.ContainsKey(rec.ActorId) ||
+                    if (!minds.ContainsKey(rec.ActorId) || batches.TryGetValue(rec.OrderId, out var b) &&
                         rec.Quantity != b.Order.Quantity)
                         throw new InvalidDataException("Invalid saved completion order reference.");
-                    if (rec.OperationId == null)
+                    if (b == null)
+                    {
+                        // The session loader refuses the save unless a recorded skill gain relies on this completion.
+                        Require(!shortageOrderIds.Contains(rec.OrderId), "Saved completion conflicts with a shortage order.");
+                        keptCompletionOrders.Add(rec.OrderId);
+                    }
+                    else if (rec.OperationId == null)
                     {
                         Require(b.Last?.Kind == "delivered" && rec.ActorId == b.Holder && rec.Tick == b.Last.Tick &&
                             deliveredCounts.GetValueOrDefault(rec.OrderId) == 0, "Invalid saved delivery completion.");
