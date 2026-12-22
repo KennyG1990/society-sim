@@ -195,7 +195,7 @@ internal static class BorrowedAssetLimitsContract
                 int first = n;
                 try
                 {
-                    for (; ; )
+                    while (n - first <= MaxEvents)
                     {
                         Wear(2);
                         if ((n - first) % reopenEvery == 0) game = Reopen(game, slot);
