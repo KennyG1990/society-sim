@@ -1878,7 +1878,7 @@ internal sealed class NetworkBook
         if (query?.SiteId != null) ModuleCatalog.CheckId(query.SiteId, "siteId");
         if (query?.AsOfTick is < 0 or > MaxTick)
             throw new ArgumentException("Supply a nonnegative asOfTick within bounds.");
-        long asOf = query?.AsOfTick ?? Tick;
+        long asOf = query?.AsOfTick ?? Math.Max(Tick, Math.Max(markets?.Tick ?? 0, lifecycle?.LastTick ?? 0));
 
         ICollection<SettlementRelationView> asOfRelations;
         if (asOf >= Tick)

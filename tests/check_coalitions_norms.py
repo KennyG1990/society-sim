@@ -274,9 +274,10 @@ def test_strikes_workday_workshops_and_cooperation(root: Path, GameConnection) -
         g.call("advanceWorkday", targetTick=9)
         wd9 = {w["actor"]: w for w in g.call("workdayStatus")["workers"]}
         assert wd9["worker"]["trip"] == 2 and wd9["worker"]["phase"] == "producing"
-        # Advancing coalitions past Work.Tick blocks stale advanceWorkday until clocks reconcile.
+        # A target before coalition history stays refused. Reaching that history lets the workday catch up (#292).
         assert g.call("pledgeCoalition", eventId="u-dis10", tick=10, coalitionId="mill-union", actorId="worker", kind="dissolve")["applied"]
-        denied(g, "advanceWorkday", targetTick=10)
+        denied(g, "advanceWorkday", targetTick=9)
+        assert g.call("advanceWorkday", targetTick=10) == {"tick": 10, "reached": True}
         g.call("save")
 
     # 2) Workshop strike + Cooperation voting-bloc endorsement & volunteer strike + SecretBallot invariance:
