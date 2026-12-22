@@ -129,6 +129,10 @@ internal static class SensorContactsContract
         CheckBehaviorAutonomyPacketsDialogueInspectorAndDeltas(root);
         CheckPersistenceParkingForksLifecycleAndTamper(root);
         CheckRound2RegressionFixes(root);
+        CheckLongHorizonRolloverAndTamper(root);
+        CheckDefaultCleanSweepAndVillagerMeals(root);
+        CheckDecisionPacketContactCaps(root);
+        CheckScopedStatusAndPerformance(root);
         Console.WriteLine("PASS: SensorContacts (#261 V6-S3) fidelity, closed-form aging, sweeps, sharing, zero-leak POV barrier, parity & tamper checks.");
     }
 
@@ -444,6 +448,7 @@ internal static class SensorContactsContract
             "Expected disproven metadata preserved.");
 
         // H2.1 + M3.1 + M3.2: Personal sightings retain SiteId across null-SiteId / RegionId queries & multi-sweep history, no cross-site over-invalidation
+        s.SetSensorPolicy(new("pol-untracked-w", 6, AffiliationId: "aff-a", SweepDisprovesUntrackedSightings: true));
         s.Observe(new("mem-w2", 6, "Saw target tgt-m at site-w2.", ["obs-a"], Site: "site-w2", Kind: "sighting", Subject: "tgt-m"));
         s.Observe(new("mem-e1", 6, "Saw target tgt-e at site-e1.", ["obs-a"], Site: "site-e1", Kind: "sighting", Subject: "tgt-e"));
         Require(s.EvaluateSensorVisibility(new(ActorId: "obs-a", SubjectId: "tgt-m", AsOfTick: 6)).Visible, "Pre-sweep sighting should be visible.");
@@ -636,7 +641,7 @@ internal static class SensorContactsContract
             s.AddNeed(new("h1", "need-h", 50));
             s.SupplyTarget(new("tgt-mem-1", "res-h", 10, 1));
             s.SupplyTarget(new("tgt-mem-2", "res-h", 10, 1));
-            s.SetSensorPolicy(new("pol-nh", 0, EnforceBehaviorVisibility: true));
+            s.SetSensorPolicy(new("pol-nh", 0, EnforceBehaviorVisibility: true, SweepDisprovesUntrackedSightings: true));
             s.Observe(new("mem-h1", 0, "Witnessed tgt-mem-1 at site-alpha.", ["h1"], Site: "site-alpha", Kind: "sighting", Subject: "tgt-mem-1"));
             s.Observe(new("mem-h2", 0, "Witnessed tgt-mem-2 at site-beta.", ["h1"], Site: "site-beta", Kind: "sighting", Subject: "tgt-mem-2"));
 
@@ -674,6 +679,7 @@ internal static class SensorContactsContract
 
             s.BindActor(new("hk-a", "aut-a", "drone", Affiliations: ["aff-a"]));
             s.BindActor(new("hk-b", "aut-b", "drone", Affiliations: ["aff-b"]));
+            s.SetSensorPolicy(new("pol-b-sw", 0, AffiliationId: "aff-a", SweepDisprovesUntrackedSightings: true));
             s.AddNeed(new("aut-a", "focus", 80));
             s.AddNeed(new("aut-a", "rest", 90));
             s.AddNeed(new("aut-b", "focus", 80));
@@ -736,7 +742,7 @@ internal static class SensorContactsContract
             s.SupplyTarget(new("tgt-rw", "data", 10, 1));
             s.SupplyTarget(new("cot-rw", "bed", 20, 1));
             s.DefineRegion(new("reg-rw-def", 0, "sector-rw", SiteIds: ["s-out-rw"]));
-            s.SetSensorPolicy(new("pol-rw", 0, AffiliationId: "aff-a", StaleAfterTicks: 1, LostAfterTicks: 2));
+            s.SetSensorPolicy(new("pol-rw", 0, AffiliationId: "aff-a", StaleAfterTicks: 1, LostAfterTicks: 2, SweepDisprovesUntrackedSightings: true));
             s.SetupAutonomy(new([
                 new("s-home-rw", ["s-out-rw"], ["cot-rw"]),
                 new("s-out-rw", ["s-home-rw"], ["tgt-rw"])
@@ -1039,6 +1045,7 @@ internal static class SensorContactsContract
                 "Both discretionary actors should be at d-home with cached d-out sightings at tick 3.");
             var onPol = new DiscretionaryPolicy(Enabled: true, Cooldown: 1, DwellTicks: 1,
                 SocialWeight: 0, GatheringWeight: 0, SelfMaintenanceWeight: 200);
+            s.SetSensorPolicy(new("pol-disc-sw", 3, AffiliationId: "aff-d", SweepDisprovesUntrackedSightings: true));
             s.ReportAreaSweep(new("sw-disc-1", 3, "aff-d", SiteId: "d-out", ObserverActorId: "d-act"));
             s.SetDiscretionaryPolicy(new("d-act", 2, onPol));
             s.SetDiscretionaryPolicy(new("d-ctrl", 2, onPol));
@@ -1106,6 +1113,7 @@ internal static class SensorContactsContract
                     s.DiscretionaryStatus(new("d-mid-ctrl")).Actors.Single().Active?.Kind == "selfMaintenance",
                 "Expected active selfMaintenance intent on both actors at tick 10.");
             // Sweep do-b at tick 10 while both are mid-corridor (dm1-b->dm2-b): ResolveActiveMaintenanceOption drops d-mid-act at tick 11 while d-mid-ctrl completes at tick 13!
+            s.SetSensorPolicy(new("pol-discb-sw", 10, AffiliationId: "aff-d", SweepDisprovesUntrackedSightings: true));
             s.ReportAreaSweep(new("sw-discb", 10, "aff-d", SiteId: "do-b", ObserverActorId: "d-mid-act"));
             var discBEvents = StepTo(s, 15, ref batch);
             Require(!discBEvents.Any(e => e.ActorId == "d-mid-act" && e.Step?.ActionId == "rest_disc"),
@@ -1168,6 +1176,7 @@ internal static class SensorContactsContract
             s.OpenOrder(new("ord-bom", "o-bom", "item-2", 1, "start", "proc-bom", 1, "done", "o-home", "auth", 20, 5));
             Require(s.OrderStatus(new("ord-single")).Status == "ready" && s.OrderStatus(new("ord-bom")).Status == "ready",
                 "Both single and BOM orders should initially be ready against cached o-out sighting.");
+            s.SetSensorPolicy(new("pol-ord-sw", 3, AffiliationId: "aff-o", SweepDisprovesUntrackedSightings: true));
             s.ReportAreaSweep(new("sw-ord", 3, "aff-o", SiteId: "o-out", ObserverActorId: "o-act"));
             var ordSingleAfter = s.OrderStatus(new("ord-single"));
             var ordBomAfter = s.OrderStatus(new("ord-bom"));
@@ -1215,6 +1224,7 @@ internal static class SensorContactsContract
                 "Both direction actors should have returned to dr-home at tick 3.");
             Require(s.ReadAutonomy(new("dr-act")).Actor!.Directions!.Single(d => d.Report.GoalId == "g-dr-scan-a").CheckedAt == 1,
                 "Expected g-dr-scan-a CheckedAt == 1.");
+            s.SetSensorPolicy(new("pol-dir-sw", 3, AffiliationId: "aff-dr", SweepDisprovesUntrackedSightings: true));
             s.ReportAreaSweep(new("sw-dir", 3, "aff-dr", SiteId: "dr-out", ObserverActorId: "dr-act"));
             var dirEvents = StepTo(s, 14, ref batch);
             Require(!dirEvents.Any(e => e.ActorId == "dr-act" && e.Step?.ActionId == "scan"),
@@ -1397,5 +1407,378 @@ internal static class SensorContactsContract
                 ["public"] = false
             });
         });
+    }
+
+    private static void CheckLongHorizonRolloverAndTamper(string root)
+    {
+        foreach (string? enc in new string?[] { null, "br2" })
+        {
+            string tag = enc ?? "plain";
+
+            // 1. Sweeps rollover (> 256 per location) + save/reopen + tamper guards
+            string swSlot = Path.Combine(root, $"roll-sweeps-{tag}.sim");
+            var swMf = Manifest($"w-roll-sw-{tag}", ["memory"], ["witnesses"], enc);
+            using (var s = EngineSession.Connect(swMf, swSlot))
+            {
+                s.BindActor(new("hk-a", "a1", "guard", Affiliations: ["aff-a"], Capabilities: ["witness"]));
+                s.SetSensorPolicy(new("pol-sw-roll", 0, AffiliationId: "aff-a", SweepDisprovesUntrackedSightings: true));
+                for (int t = 1; t <= 270; t++)
+                    s.ReportAreaSweep(new($"sw-{t}", t, "aff-a", SiteId: "gate", ObserverActorId: "a1"));
+                Require(s.SensorStatus().FoldedSweepTicks == 14, $"Expected 14 folded sweeps, got {s.SensorStatus().FoldedSweepTicks}.");
+                s.Observe(new("mem-old", 5, "Saw crate at gate", ["a1"], Site: "gate"));
+                s.Observe(new("mem-mid", 20, "Saw crate later at gate", ["a1"], Site: "gate"));
+                // Oldest retained sweep is tick 15 (270 - 256 + 1 = 15): mem-old loses pre-eviction tick-6 coverage, mem-mid stays disproven by newer sweeps!
+                Require(s.EvaluateSensorVisibility(new(ActorId: "a1", SiteId: "gate", AsOfTick: 10)).Visible,
+                    "Expected tick<=14 sweep coverage to have rolled off leaving tick-10 pre-retention lookup visible.");
+                Require(!s.EvaluateSensorVisibility(new(ActorId: "a1", SiteId: "gate", AsOfTick: 270)).Visible,
+                    "Expected recent sweep coverage at gate to disprove sighting at tick 270.");
+                s.Save();
+            }
+            using (var s = EngineSession.Connect(swMf, swSlot))
+            {
+                Require(s.SensorStatus().FoldedSweepTicks == 14, "Lost foldedSweepTicks after reload.");
+                Require(s.ReportAreaSweep(new("sw-5000", 5000, "aff-a", SiteId: "gate", ObserverActorId: "a1")).Applied,
+                    "Sweep at tick 5000 failed after rollover.");
+                Require(s.SensorStatus().FoldedSweepTicks == 15, "Expected foldedSweepTicks == 15.");
+            }
+            TamperAndExpectReject(swMf, swSlot, json => json["sensors"]!["foldedSweepTicks"] = 0);
+            TamperAndExpectReject(swMf, swSlot, json => json["sensors"]!["foldedSweepTicks"] = SensorsBook.MaxFoldedSensors + 1);
+            TamperAndExpectReject(swMf, swSlot, json =>
+            {
+                var ticks = json["sensors"]!["sweepCoverage"]![0]!["ticks"]!.AsArray();
+                ticks.RemoveAt(0);
+            });
+
+            // 2. Contacts rollover (8,192 max) with live refusal, sparse vs dense parity, evicted-ID cross-affiliation reuse, and tamper checks
+            string trkDenseSlot = Path.Combine(root, $"roll-trks-d-{tag}.sim");
+            string trkSparseSlot = Path.Combine(root, $"roll-trks-s-{tag}.sim");
+            var trkMf = Manifest($"w-roll-trk-{tag}", encoding: enc);
+            using (var s = EngineSession.Connect(trkMf, trkDenseSlot))
+            {
+                s.BindActor(new("hk-a", "a1", "unit", Affiliations: ["aff-a"]));
+                s.BindActor(new("hk-b", "b1", "unit", Affiliations: ["aff-b"]));
+                s.SetSensorPolicy(new("pol-trk-roll", 0, StaleAfterTicks: 50, LostAfterTicks: 100));
+                for (int i = 0; i < 8192; i++)
+                    s.ReportSensorDetection(new($"d-{i}", 0, $"trk-{i:D4}", "aff-a", "contact", 90,
+                        SiteId: i == 7500 ? "s-vic-1" : i == 7501 ? "s-vic-2" : i == 7502 ? "s-vic-3" : "s-base",
+                        ObserverActorId: "a1"));
+                // All 8,192 live -> 8,193rd must fail!
+                Reject<ArgumentException>(() =>
+                    s.ReportSensorDetection(new("d-over", 1, "trk-over", "aff-a", "contact", 90, SiteId: "s-base", ObserverActorId: "a1")),
+                    "track count reached");
+                // Disprove trk-7500..7502 at tick 1 (their transitions stay inside recentTransitions[1024]!). All other 8,189 stay confirmed!
+                s.ReportAreaSweep(new("sw-vic-1", 1, "aff-a", SiteId: "s-vic-1", ObserverActorId: "a1"));
+                s.ReportAreaSweep(new("sw-vic-2", 1, "aff-a", SiteId: "s-vic-2", ObserverActorId: "a1"));
+                s.ReportAreaSweep(new("sw-vic-3", 1, "aff-a", SiteId: "s-vic-3", ObserverActorId: "a1"));
+                // Adding trk-new-a evicts trk-7500; aff-b detects "trk-7500" evicting trk-7501; aff-a shares trk-0000 -> "trk-7501" evicting trk-7502!
+                for (int t = 2; t <= 4; t++) s.AdvanceSensors(new($"adv-d-{t}", t));
+                Require(s.ReportSensorDetection(new("d-new-a", 4, "trk-new-a", "aff-a", "contact", 90, SiteId: "s-base", ObserverActorId: "a1")),
+                    "Expected eviction of oldest terminal track trk-7500.");
+                Require(s.ReportSensorDetection(new("d-reuse-b", 4, "trk-7500", "aff-b", "contact", 85, SiteId: "s-base", ObserverActorId: "b1")),
+                    "Expected aff-b to reuse evicted trackId trk-7500 while evicting trk-7501.");
+                Require(s.ShareSensorTrack(new("sh-reuse-b", 4, "trk-0000", "trk-7501", "aff-a", "aff-b", SenderActorId: "a1", RecipientActorId: "b1")),
+                    "Expected ShareSensorTrack to reuse evicted trackId trk-7501 while evicting trk-7502.");
+                Require(s.SensorStatus().FoldedTracks == 3 && s.SensorStatus().Tracks.Length == 8192,
+                    "Expected FoldedTracks==3 and retained count==8192.");
+                s.Save();
+            }
+            using (var ss = EngineSession.Connect(trkMf, trkSparseSlot))
+            {
+                ss.BindActor(new("hk-a", "a1", "unit", Affiliations: ["aff-a"]));
+                ss.BindActor(new("hk-b", "b1", "unit", Affiliations: ["aff-b"]));
+                ss.SetSensorPolicy(new("pol-trk-roll", 0, StaleAfterTicks: 50, LostAfterTicks: 100));
+                for (int i = 0; i < 8192; i++)
+                    ss.ReportSensorDetection(new($"d-{i}", 0, $"trk-{i:D4}", "aff-a", "contact", 90,
+                        SiteId: i == 7500 ? "s-vic-1" : i == 7501 ? "s-vic-2" : i == 7502 ? "s-vic-3" : "s-base",
+                        ObserverActorId: "a1"));
+                ss.ReportAreaSweep(new("sw-vic-1", 1, "aff-a", SiteId: "s-vic-1", ObserverActorId: "a1"));
+                ss.ReportAreaSweep(new("sw-vic-2", 1, "aff-a", SiteId: "s-vic-2", ObserverActorId: "a1"));
+                ss.ReportAreaSweep(new("sw-vic-3", 1, "aff-a", SiteId: "s-vic-3", ObserverActorId: "a1"));
+                ss.AdvanceSensors(new("adv-s-4", 4));
+                ss.ReportSensorDetection(new("d-new-a", 4, "trk-new-a", "aff-a", "contact", 90, SiteId: "s-base", ObserverActorId: "a1"));
+                ss.ReportSensorDetection(new("d-reuse-b", 4, "trk-7500", "aff-b", "contact", 85, SiteId: "s-base", ObserverActorId: "b1"));
+                ss.ShareSensorTrack(new("sh-reuse-b", 4, "trk-0000", "trk-7501", "aff-a", "aff-b", SenderActorId: "a1", RecipientActorId: "b1"));
+                ss.Save();
+            }
+            using (var ds = EngineSession.Connect(trkMf, trkDenseSlot))
+            using (var ss = EngineSession.Connect(trkMf, trkSparseSlot))
+            {
+                var dSt = ds.SensorStatus(new(IncludeHistory: true));
+                var sSt = ss.SensorStatus(new(IncludeHistory: true));
+                Require(dSt.TransitionSequence == sSt.TransitionSequence &&
+                        dSt.FoldedTracks == sSt.FoldedTracks &&
+                        dSt.Tracks.Select(t => (t.TrackId, t.AffiliationId, t.State)).SequenceEqual(sSt.Tracks.Select(t => (t.TrackId, t.AffiliationId, t.State))),
+                    "Sparse vs dense contact eviction diverged!");
+                Require(!ds.QuerySensorContacts(new(AffiliationId: "aff-a", IncludeDisproven: true)).Contacts.Any(t => t.TrackId is "trk-7500" or "trk-7501" or "trk-7502"),
+                    "Evicted tracks still present under aff-a.");
+                var affBIds = ss.QuerySensorContacts(new(AffiliationId: "aff-b")).Contacts
+                    .Select(c => c.TrackId).Order(StringComparer.Ordinal).ToArray();
+                Require(affBIds.SequenceEqual(["trk-7500", "trk-7501"]),
+                    $"Reused trackIds trk-7500/trk-7501 missing for aff-b: {string.Join(',', affBIds)}.");
+            }
+            TamperAndExpectReject(trkMf, trkSparseSlot, json => json["sensors"]!.AsObject().Remove("foldedTracks"));
+            TamperAndExpectReject(trkMf, trkSparseSlot, json => json["sensors"]!["tracks"]!.AsArray().RemoveAt(0));
+            TamperAndExpectReject(trkMf, trkSparseSlot, json => json["sensors"]!["foldedTracks"] = SensorsBook.MaxFoldedSensors + 1);
+            TamperAndExpectReject(trkMf, trkSparseSlot, json => json["sensors"]!["foldedTracks"] = 200);
+            TamperAndExpectReject(trkMf, trkSparseSlot, json => json["sensors"]!["affiliationSequences"]![0]!["sequence"] = 1);
+
+            // 3. Events rollover (65,536 max): Ordinal min-tick eviction, same-tick refusal, clock-backward on evicted replay, save/reopen, tick-0 burst tamper
+            string evSlot = Path.Combine(root, $"roll-events-{tag}.sim");
+            var evMf = Manifest($"w-roll-ev-{tag}", encoding: enc);
+            using (var s = EngineSession.Connect(evMf, evSlot))
+            {
+                s.AdvanceSensors(new("ev-a", 0));
+                s.AdvanceSensors(new("ev-A", 0));
+                for (int i = 0; i < 65534; i++)
+                    s.AdvanceSensors(new($"ev-{i}", 1));
+                // Now eventLog has 2 events at tick 0 ("ev-A" < "ev-a" Ordinal) and 65,534 at tick 1. Calling at tick 1 evicts "ev-A"!
+                Require(s.AdvanceSensors(new("ev-roll-1", 1)).Applied, "Expected ordinal-first tick-0 event evicted on tick 1.");
+                Require(!s.AdvanceSensors(new("ev-a", 0)).Applied, "Expected tick-0 ev-a to still be retained after ev-A eviction.");
+                Reject<ArgumentException>(() => s.AdvanceSensors(new("ev-A", 0)), "cannot move backward");
+                // Evict remaining tick-0 event "ev-a"
+                Require(s.AdvanceSensors(new("ev-roll-1b", 1)).Applied, "Expected second tick-0 event evicted on tick 1.");
+                // Now ALL 65,536 retained events are at tick 1 -> another new event at tick 1 must fail!
+                Reject<InvalidOperationException>(() => s.AdvanceSensors(new("ev-same-tick-fail", 1)), "capacity reached");
+                // Advancing to tick 2 succeeds (foldedEvents == 3), evicting one tick-1 event.
+                Require(s.AdvanceSensors(new("ev-roll-2", 2)).Applied, "Expected tick 2 advance after rollover.");
+                Require(s.SensorStatus().FoldedEvents == 3, $"Expected 3 folded events, got {s.SensorStatus().FoldedEvents}.");
+                // Current-tick replay still idempotent; evicted tick-0 replay now hits clock check!
+                Require(!s.AdvanceSensors(new("ev-roll-2", 2)).Applied, "Expected idempotent current-tick replay.");
+                Reject<ArgumentException>(() => s.AdvanceSensors(new("ev-a", 0)), "cannot move backward");
+                s.Save();
+            }
+            using (var s = EngineSession.Connect(evMf, evSlot))
+            {
+                Require(s.SensorStatus().FoldedEvents == 3, "Lost foldedEvents after reload.");
+                Require(s.AdvanceSensors(new("ev-roll-3", 3)).Applied && s.SensorStatus().FoldedEvents == 4,
+                    "Post-reload event rollover failed.");
+            }
+            TamperAndExpectReject(evMf, evSlot, json => json["sensors"]!["foldedEvents"] = long.MaxValue);
+            TamperAndExpectReject(evMf, evSlot, json =>
+            {
+                json["sensors"]!["events"]!.AsArray().RemoveAt(0);
+            });
+            // Tick-0 full log cannot have foldedEvents > 0
+            string evBurstSlot = Path.Combine(root, $"roll-ev-burst-{tag}.sim");
+            using (var s = EngineSession.Connect(evMf, evBurstSlot))
+            {
+                for (int i = 0; i < 65536; i++) s.AdvanceSensors(new($"b-{i}", 0));
+                s.Save();
+            }
+            TamperAndExpectReject(evMf, evBurstSlot, json => json["sensors"]!["foldedEvents"] = 1);
+        }
+    }
+
+    private static void CheckDefaultCleanSweepAndVillagerMeals(string root)
+    {
+        int RunVillager(bool sweepEvery7, bool optInUntracked)
+        {
+            string slot = Path.Combine(root, $"villager-{sweepEvery7}-{optInUntracked}.sim");
+            var mf = Manifest($"w-vil-{sweepEvery7}-{optInUntracked}", ["behavior"], ["opportunities", "actionOutcomes"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("hunger", 100, 3, 25));
+            s.DefineResource(new("food", 10000));
+            s.DefineAction(new("eat", 1, "food", 1, 1, [new("hunger", 35)]));
+            s.BindActor(new("hk-v", "villager", "villager", Affiliations: ["aff-v"]));
+            s.BindActor(new("hk-g", "guard", "guard", Affiliations: ["aff-v"]));
+            s.AddNeed(new("villager", "hunger", 60));
+            s.SupplyTarget(new("bakery", "food", 1000, 1));
+            s.SetupAutonomy(new([
+                new("home", ["market"], []),
+                new("market", ["home"], ["bakery"])
+            ], Execution: "sim"));
+            s.EnrollActor(new("villager", "home", Threshold: 30, Importance: 5));
+            if (optInUntracked)
+                s.SetSensorPolicy(new("pol-vil-opt", 0, AffiliationId: "aff-v", SweepDisprovesUntrackedSightings: true));
+            int meals = 0;
+            long batch = 0;
+            for (int t = 1; t <= 400; t++)
+            {
+                if (sweepEvery7 && t % 7 == 0)
+                    s.ReportAreaSweep(new($"sw-g-{t}", t, "aff-v", SiteId: "market", ObserverActorId: "guard"));
+                foreach (var ev in StepTo(s, t, ref batch))
+                    if (ev.ActorId == "villager" && ev.Step?.ActionId == "eat")
+                        meals++;
+            }
+            return meals;
+        }
+
+        int controlMeals = RunVillager(false, false);
+        int defaultSweptMeals = RunVillager(true, false);
+        int optInSweptMeals = RunVillager(true, true);
+        Require(controlMeals > 50 && defaultSweptMeals == controlMeals,
+            $"Routine clean sweeps harmed villager meals under default policy: control={controlMeals}, swept={defaultSweptMeals}.");
+        Require(optInSweptMeals < controlMeals / 2,
+            $"Opt-in SweepDisprovesUntrackedSightings did not suppress remote market visits: optIn={optInSweptMeals} vs control={controlMeals}.");
+
+        // Identified disproven track IS still avoided even with default SweepDisprovesUntrackedSightings=false
+        string slotDis = Path.Combine(root, "vil-disproven-subj.sim");
+        var mfDis = Manifest("w-vil-dis", ["behavior"], ["opportunities", "actionOutcomes"]);
+        using (var s = EngineSession.Connect(mfDis, slotDis))
+        {
+            s.DefineNeed(new("hunger", 100, 3, 40));
+            s.DefineNeed(new("curiosity", 100, 0, 1));
+            s.DefineResource(new("food", 1000));
+            s.DefineResource(new("marker", 1000));
+            s.DefineAction(new("eat", 1, "food", 1, 1, [new("hunger", 40)]));
+            s.DefineAction(new("visit", 1, "marker", 1, 1, [new("curiosity", 1)]));
+            s.BindActor(new("hk-v", "villager", "villager", Affiliations: ["aff-v"]));
+            s.BindActor(new("hk-g", "guard", "guard", Affiliations: ["aff-v"]));
+            s.AddNeed(new("villager", "hunger", 100));
+            s.AddNeed(new("villager", "curiosity", 95));
+            s.SupplyTarget(new("spoiled_crate", "food", 100, 1));
+            s.SupplyTarget(new("good_bakery", "food", 100, 1));
+            s.SupplyTarget(new("m-home", "marker", 100, 1));
+            s.SupplyTarget(new("m-lane", "marker", 100, 1));
+            s.SupplyTarget(new("m-mkt", "marker", 100, 1));
+            s.SupplyTarget(new("m-spoil", "marker", 100, 1));
+            s.SetupAutonomy(new([
+                new("home", ["spoiled_site", "lane"], ["m-home"]),
+                new("spoiled_site", ["home"], ["spoiled_crate", "m-spoil"]),
+                new("lane", ["home", "market"], ["m-lane"]),
+                new("market", ["lane"], ["good_bakery", "m-mkt"])
+            ], Execution: "sim"));
+            s.EnrollActor(new("villager", "home", Threshold: 50, Importance: 5));
+            long batch = 0;
+            // Seeding tour uses "visit" so "eat" never enters mind.Goals (AutonomyPlanning excludes committed action+target pairs)
+            s.SetCommitment(new("villager", "g-lane", "auth", 1, "visit", 0, 4, 100, TargetId: "m-lane"));
+            s.ReportDirection(new("villager", "g-lane", 1, 1, 0, 4, "lane", "m-lane", "auth", "observed"));
+            StepTo(s, 4, ref batch);
+            s.SetCommitment(new("villager", "g-mkt", "auth", 1, "visit", 4, 8, 100, TargetId: "m-mkt"));
+            s.ReportDirection(new("villager", "g-mkt", 1, 1, 4, 8, "market", "m-mkt", "auth", "observed"));
+            StepTo(s, 8, ref batch);
+            s.SetCommitment(new("villager", "g-spoil", "auth", 1, "visit", 8, 13, 100, TargetId: "m-spoil"));
+            s.ReportDirection(new("villager", "g-spoil", 1, 1, 8, 13, "spoiled_site", "m-spoil", "auth", "observed"));
+            StepTo(s, 13, ref batch);
+            s.SetCommitment(new("villager", "g-home", "auth", 1, "visit", 13, 16, 100, TargetId: "m-home"));
+            s.ReportDirection(new("villager", "g-home", 1, 1, 13, 16, "home", "m-home", "auth", "observed"));
+            StepTo(s, 16, ref batch);
+            var mind16 = s.ReadAutonomy(new("villager")).Actor!;
+            Require(mind16.Place == "home",
+                $"Expected villager back at home at tick 16, was at {mind16.Place}.");
+            Require(mind16.Sightings.Any(x => x.SiteId == "market" && x.Targets.Any(t => t.TargetId == "good_bakery")),
+                "Missing market/good_bakery sighting at tick 16.");
+            Require(mind16.Sightings.Any(x => x.SiteId == "spoiled_site" && x.Targets.Any(t => t.TargetId == "spoiled_crate")),
+                "Missing spoiled_site/spoiled_crate sighting at tick 16.");
+            // Guard identifies and disproves ONLY spoiled_crate at tick 16, and sweeps market clean at tick 16!
+            s.ReportSensorDetection(new("d-spoil", 16, "trk-spoil", "aff-v", "identified", 90,
+                SiteId: "spoiled_site", SubjectId: "spoiled_crate", SubjectKind: "target", ObserverActorId: "guard"));
+            s.ReportAreaSweep(new("sw-spoil", 16, "aff-v", SiteId: "spoiled_site", ObserverActorId: "guard"));
+            s.ReportAreaSweep(new("sw-mkt", 16, "aff-v", SiteId: "market", ObserverActorId: "guard"));
+            Require(s.EvaluateSensorVisibility(new(ActorId: "guard", SubjectId: "spoiled_crate", SiteId: "spoiled_site")).Reason == "disproven",
+                "Expected disproven identified track for spoiled_crate.");
+            Require(s.EvaluateSensorVisibility(new(AffiliationId: "aff-v", TrackId: "trk-spoil", SubjectId: "other_target")).Reason == "unobserved",
+                "TrackId+mismatched SubjectId should not match disproven track.");
+            var after = StepTo(s, 50, ref batch);
+            Require(!after.Any(e => e.ActorId == "villager" && e.SiteId == "spoiled_site"),
+                "Villager returned to target whose own identified contact was disproven!");
+            Require(after.Any(e => e.ActorId == "villager" && e.Step?.TargetId == "good_bakery"),
+                "Villager failed to eat from untracked good_bakery after routine market sweep!");
+        }
+    }
+
+    private static void CheckDecisionPacketContactCaps(string root)
+    {
+        string slot = Path.Combine(root, "decision-caps.sim");
+        var mf = Manifest("w-caps", ["behavior", "deliberation"], ["opportunities", "actionOutcomes"], "br2");
+        using (var s = EngineSession.Connect(mf, slot))
+        {
+            s.BindActor(new("hk-a1", "a1", "scout", Affiliations: ["aff-a"]));
+            s.DefineNeed(new("n", 100, 1, 10));
+            s.AddNeed(new("a1", "n", 50));
+            s.SetSensorPolicy(new("pol-c", 0, StaleAfterTicks: 2, LostAfterTicks: 100));
+            for (int i = 0; i < 50; i++)
+                s.ReportSensorDetection(new($"d-{i}", i < 20 ? 0 : 2, $"trk-{i:D2}", "aff-a", "contact", 50 + (i % 50), SiteId: "s1", ObserverActorId: "a1"));
+            s.ChooseAction(new("a1", 1, 2, []));
+            var defPkt = s.PrepareDecision(new("a1", 2));
+            Require(defPkt.VisibleContacts!.Length == 16 && defPkt.OmittedContacts == 34,
+                $"Expected 16/34 default contact bounds, got {defPkt.VisibleContacts.Length}/{defPkt.OmittedContacts}.");
+            // First entries must be confirmed (not stale) and highest confidence
+            Require(defPkt.VisibleContacts[0].State == "confirmed" && defPkt.VisibleContacts[0].Confidence >= defPkt.VisibleContacts[15].Confidence,
+                "Expected best-ranked confirmed contacts first.");
+            var p5 = s.PrepareDecision(new("a1", 2) { MaxContacts = 5 });
+            Require(p5.VisibleContacts!.Length == 5 && p5.OmittedContacts == 45, "Expected 5/45 for MaxContacts=5.");
+            var p0 = s.PrepareDecision(new("a1", 2) { MaxContacts = 0 });
+            Require(p0.VisibleContacts!.Length == 0 && p0.OmittedContacts == 50, "Expected 0/50 for MaxContacts=0.");
+            var p100 = s.PrepareDecision(new("a1", 2) { MaxContacts = 100 });
+            Require(p100.VisibleContacts!.Length == 50 && p100.OmittedContacts == 0, "Expected 50/0 for MaxContacts=100.");
+            Reject<ArgumentException>(() => s.PrepareDecision(new("a1", 2) { MaxContacts = -1 }), "MaxContacts");
+            Reject<ArgumentException>(() => s.PrepareDecision(new("a1", 2) { MaxContacts = 129 }), "MaxContacts");
+        }
+
+        var mfNoSens = Manifest("w-nosens", ["behavior", "deliberation"], ["opportunities", "actionOutcomes"], includeSensors: false);
+        using (var s = EngineSession.Connect(mfNoSens))
+        {
+            s.BindActor(new("hk-a1", "a1", "scout"));
+            s.DefineNeed(new("n", 100, 1, 10));
+            s.AddNeed(new("a1", "n", 50));
+            var noSensPkt = s.PrepareDecision(new("a1", 0));
+            Require(noSensPkt.VisibleContacts == null && noSensPkt.OmittedContacts == null,
+                "Expected null VisibleContacts/OmittedContacts when sensors disabled.");
+        }
+    }
+
+    private static void CheckScopedStatusAndPerformance(string root)
+    {
+        // S1: actor and affiliation sensorStatus views must hide rival transition cadence & global folded counts
+        string RunScoped(bool withRival)
+        {
+            string slot = Path.Combine(root, $"scoped-{withRival}.sim");
+            var mf = Manifest($"w-scoped-{withRival}");
+            using var s = EngineSession.Connect(mf, slot);
+            s.BindActor(new("hk-a1", "a1", "scout", Affiliations: ["aff-a"]));
+            s.BindActor(new("hk-b1", "b1", "scout", Affiliations: ["aff-b"]));
+            s.SetSensorPolicy(new("pol-s", 0, StaleAfterTicks: 2, LostAfterTicks: 5));
+            s.ReportSensorDetection(new("da-1", 0, "trk-a1", "aff-a", "contact", 90, SiteId: "s1", ObserverActorId: "a1"));
+            var mismatch = s.EvaluateSensorVisibility(new(AffiliationId: "aff-a", TrackId: "trk-a1", SubjectId: "nonexistent"));
+            Require(!mismatch.Visible && mismatch.Reason == "unobserved",
+                "TrackId with non-null SubjectId must not match null-subject contact track.");
+            if (withRival)
+            {
+                for (int i = 0; i < 40; i++)
+                    s.ReportSensorDetection(new($"db-{i}", 0, $"trk-b-{i}", "aff-b", "contact", 80, SiteId: "s2", ObserverActorId: "b1"));
+            }
+            s.AdvanceSensors(new("adv-2", 2));
+            s.ReportAreaSweep(new("sw-a", 3, "aff-a", SiteId: "s1", ObserverActorId: "a1"));
+            var stAct = s.SensorStatus(new(View: "actor", ActorId: "a1", IncludeHistory: true));
+            var stAff = s.SensorStatus(new(View: "affiliation", AffiliationId: "aff-a", IncludeHistory: true));
+            var stWorld = s.SensorStatus(new(View: "world", IncludeHistory: true));
+            Require(stAct.TransitionSequence == 3 && stAff.TransitionSequence == 3 &&
+                    stAct.FoldedEvents == null && stAct.FoldedTracks == null && stAct.FoldedSweepTicks == null &&
+                    stAff.RecentTransitions!.Select(x => x.Sequence).SequenceEqual([1L, 2L, 3L]),
+                $"Scoped view leaked sequence or folded count: seq={stAct.TransitionSequence}");
+            Require(!withRival || stWorld.TransitionSequence > 40, "World view missing rival transitions.");
+            return JsonSerializer.Serialize(new { stAct, stAff });
+        }
+        Require(RunScoped(false) == RunScoped(true), "Rival sensor activity changed actor/affiliation sensorStatus payload!");
+
+        // S2: Indexed planning with 100 actors, 100 ticks, and 1,000 rival tracks stays fast
+        string perfSlot = Path.Combine(root, "perf-100x100.sim");
+        var mfPerf = Manifest("w-perf", ["behavior"], ["opportunities", "actionOutcomes"]);
+        using (var s = EngineSession.Connect(mfPerf, perfSlot))
+        {
+            s.DefineNeed(new("energy", 100, 1, 20));
+            s.DefineResource(new("cell", 10000));
+            s.DefineAction(new("charge", 1, "cell", 1, 1, [new("energy", 30)]));
+            s.SupplyTarget(new("bin-cell", "cell", 10000, 1));
+            s.SetupAutonomy(new([new("hub", ["outpost"], []), new("outpost", ["hub"], ["bin-cell"])], Execution: "sim"));
+            for (int i = 0; i < 100; i++)
+            {
+                string id = $"bot-{i:D3}";
+                s.BindActor(new($"hk-{id}", id, "bot", Affiliations: ["aff-a"]));
+                s.AddNeed(new(id, "energy", 50));
+                s.EnrollActor(new(id, "hub", Threshold: 20, Importance: 5));
+            }
+            s.BindActor(new("hk-r", "rival", "bot", Affiliations: ["aff-b"]));
+            for (int k = 0; k < 1000; k++)
+                s.ReportSensorDetection(new($"d-r-{k}", 0, $"trk-r-{k}", "aff-b", "identified", 90,
+                    SiteId: "outpost", SubjectId: $"subj-{k}", ObserverActorId: "rival"));
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            long batch = 0;
+            StepTo(s, 100, ref batch, budget: 512);
+            sw.Stop();
+            Console.WriteLine($"PASS S2 indexed 100-actor 100-tick planning with 1000 tracks in {sw.ElapsedMilliseconds}ms.");
+            Require(sw.ElapsedMilliseconds < 5000, $"Indexed 100-actor planning too slow: {sw.ElapsedMilliseconds}ms.");
+        }
     }
 }
