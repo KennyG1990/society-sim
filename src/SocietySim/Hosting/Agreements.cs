@@ -96,6 +96,7 @@ public sealed partial class EngineSession
 
 internal sealed partial class Behavior
 {
+    private const int MaxAgreements=4096;
     private readonly Dictionary<string,Agreement> agreements=new(StringComparer.Ordinal);
 
     private bool PinnedAction(string id) => agreements.Values.Any(a => a.Receipt is { Approved: true } r &&
@@ -168,13 +169,62 @@ internal sealed partial class Behavior
         CheckProposal(p,false);
         CheckParties(p,ids);
         Require(p.Expires>tick && p.Revision-1==(prior?.Terms.Revision??0) &&
-            (prior==null ? agreements.Count<4096 : prior.Receipt?.Approved!=true &&
+            (prior==null || prior.Receipt?.Approved!=true &&
                 p.ActorId==prior.Terms.ActorId && p.Other==prior.Terms.Other && p.Authority==prior.Terms.Authority),
-            "Conflicting, expired, authorized or excess proposal.");
+            "Conflicting, expired or authorized proposal.");
+        if (prior==null && agreements.Count>=MaxAgreements) DropOldestAgreement();
         var stored=CopyProposal(p);
         agreements[p.ProposalId]=new(stored,TermDefinitions(stored));
         return true;
     }
+
+    // Once a proposal has expired it can't be submitted again, so forgetting it can't bring it back.
+    private void DropOldestAgreement()
+    {
+        Agreement? drop=null;
+        (bool Last,long End) best=default;
+        foreach (var a in agreements.Values)
+        {
+            (bool Last,long End) at=(false,Math.Max(a.Terms.Expires,AgreementEffectiveEnd(a)));
+            if (at.End>=tick || AgreementInUse(a,out at.Last)) continue;
+            int order=at.CompareTo(best);
+            if (drop!=null && (order>0 || order==0 && string.CompareOrdinal(a.Terms.ProposalId,drop.Terms.ProposalId)>0)) continue;
+            drop=a;
+            best=at;
+        }
+        Require(drop!=null,"Agreement limit reached.");
+        string id=drop!.Terms.ProposalId;
+        agreements.Remove(id);
+        var m=minds[drop.Terms.ActorId];
+        if (m.Goals?.Any(g=>g.Rule.ProposalId==id)!=true) return;
+        var goals=m.Goals.Where(g=>g.Rule.ProposalId!=id).ToArray();
+        var directions=m.Directions?.Where(d=>goals.Any(g=>g.Rule.GoalId==d.Report.GoalId)).ToArray();
+        minds[drop.Terms.ActorId]=m with { Goals=goals is { Length:>0 } ? goals : null,
+            Directions=directions is { Length:>0 } ? directions : null };
+    }
+
+    // An ended agreement still matters while its actor's step may be judged by it, or while a help policy names its duty.
+    // An actor without an agenda can take a second job in one tick or during a step, so the last duty goes only when no other
+    // agreement can, and not while the actor is busy.
+    private bool AgreementInUse(Agreement a,out bool last)
+    {
+        string id=a.Terms.ProposalId;
+        var m=minds[a.Terms.ActorId];
+        last=false;
+        if (m.RetiredAt!=null) return false;
+        if (m.Step?.RightProposalId==id) return true;
+        if (m.Goals?.Any(g=>g.Rule.ProposalId==id)!=true) return false;
+        last=m.Goals.All(g=>g.Rule.ProposalId==id);
+        if (m.Step?.ActionId is string act && actions[act].AgreementOnly==true ||
+            last && (m.Step!=null || m.BusyAt==tick)) return true;
+        return m.Goals.Any(g=>g.Rule.ProposalId==id &&
+            (m.Help is {} h && h.Policy.GoalId==g.Rule.GoalId && HelpOpen(h.State,h.Policy.Until) ||
+             m.HelpConcerns?.Any(c=>c.Policy.GoalId==g.Rule.GoalId && HelpOpen(c.State,c.Policy.Until))==true));
+    }
+
+    // Resolved help starts again when the need falls once more.
+    private bool HelpOpen(string state,long until) =>
+        state is not ("withdrawn" or "expired") && (state!="resolved" || tick<until);
 
     private Agreement LookupProposal(ProposalRef key)
     {

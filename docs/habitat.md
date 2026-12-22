@@ -31,4 +31,8 @@ Actors see changes when they observe the relevant place. knownSite answers here,
 
 If a job already produced partial effects, confirm them with [interruptActivity](progress.md) before detaching its target. A detached token cannot claim new progress.
 
-Bounds include historical IDs. Up to 2,048 sites, 64 outgoing edges and 256 targets per site and 65,536 edits per save. Physical coordinates and navigation remain in the adapter. With opt-in `br2` compaction (`retainHabitatChanges`, `habitatCompactionVersion: 1`), `reviseHabitat` entries strictly older than `retainHabitatChanges` and every active `Step.MapRevision`, intent, and `JourneyStop` pin fold into compacted topology state while keeping SHA-256 revision fingerprints for replay validation.
+Bounds include historical IDs. Up to 2,048 sites, 64 outgoing edges and 256 targets per site and 65,536 unfolded edits. Physical coordinates and navigation remain in the adapter. With opt-in `br2` compaction (`retainHabitatChanges`, `habitatCompactionVersion: 1`), `reviseHabitat` entries strictly older than `retainHabitatChanges` and the map revision of every step and intent under way fold into compacted topology state while keeping SHA-256 revision fingerprints for replay validation.
+
+A running world with `retainHabitatChanges` below `65536` folds by itself once it holds `min(65536, max(2 × retain, retain + 256))` changes, so a long session never has to be reopened. A trip or action that is never answered keeps every change since it started. After 65,536 of those, `reviseHabitat` fails with `Invalid habitat revision.` until it is resolved.
+
+Finished stops and interrupted activities don't hold changes back. When a save is opened, a stop older than the folded changes is checked without its old map: its actor, trip, sites, clock and receipt still have to match, but not the roads at that time. Engines without this feature refuse a save that holds such a stop.

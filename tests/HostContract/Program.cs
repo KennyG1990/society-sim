@@ -171,6 +171,9 @@ try
     DelayedOutcomesContract.Check(directory.FullName);
     MarketPricingContract.Check(directory.FullName);
     HistoryRolloverContract.Check(directory.FullName);
+    HabitatRolloverContract.Check(directory.FullName);
+    NeedChangeRolloverContract.Check(directory.FullName);
+    AgreementRolloverContract.Check(directory.FullName);
     EndedCommandRecordsContract.Check(directory.FullName);
 }
 finally
