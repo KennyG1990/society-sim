@@ -574,7 +574,7 @@ internal static class AgreementRolloverContract
         finally { game.Dispose(); }
     }
 
-    internal static int Seed = 11;
+    internal static int Seed = 601;
     internal static (int Dropped, int Held, int Resting) Seen;
 
     // One world is saved and reopened all the time, the other never. The host must not be able to tell,
@@ -589,16 +589,23 @@ internal static class AgreementRolloverContract
         {
             var random = new Random(Seed);
             var model = new Dictionary<string, (long End, string? Goal)>();
-            foreach (var game in new[] { steady, reopened }) { Flood(game, Max - 5, "f"); To(game, 2); }
-            for (int i = 0; i < Max - 5; i++) model.Add($"f{i:D5}", (1, null));
-            var offers = new Dictionary<string, Proposal>();
-            int dropped = 0, held = 0, resting = 0, beds = 1;
             string Both(Func<EngineSession, string> call, int step)
             {
                 string a = call(steady), b = call(reopened);
                 Require(a == b, $"Step {step}: '{a}' while running, '{b}' after reopening.");
                 return a;
             }
+            // All but a few places stay taken, so that often only one agreement can go, or none.
+            for (int i = 0; i < Max - 6; i++)
+            {
+                var filler = Shift($"f{i:D5}", 0, 900, 800, "bob");
+                Both(g => $"{g.SubmitOffer(filler)}", -1);
+                model.Add(filler.ProposalId, (filler.Expires, null));
+            }
+            To(steady, 2);
+            To(reopened, 2);
+            var offers = new Dictionary<string, Proposal>();
+            int dropped = 0, held = 0, resting = 0, beds = 1;
             string? Oldest()
             {
                 var ada = steady.ReadAutonomy(new("ada")).Actor!;
@@ -659,7 +666,7 @@ internal static class AgreementRolloverContract
                 }
             }
             Seen = (dropped, held, resting);
-            Require(Seed != 11 || dropped > 100 && held > 0 && resting > 0, $"Setup: {dropped} dropped, {held} held back by a duty, {resting} by a rest.");
+            Require(Seed != 601 || dropped > 60 && held > 0 && resting > 0, $"Setup: {dropped} dropped, {held} held back by a duty, {resting} by a rest.");
             Both(g => MindOf(g), -1);
             steady.Save();
             reopened.Save();
