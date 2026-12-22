@@ -299,7 +299,8 @@ internal sealed partial class Behavior
                 HelpConcerns=actor.HelpConcerns?.Select(CopyConcernState).ToArray(),
                 Shelter=actor.Shelter is {} sh ? sh with { CheckedSites=sh.CheckedSites?.ToArray() } : null,
                 Discretionary=actor.Discretionary is {} disc ? CopyDiscretionaryState(disc) : null,
-                Suppressions=actor.Suppressions?.ToArray()
+                Suppressions=actor.Suppressions?.ToArray(),
+                Delayed=actor.Delayed is {} d ? d with { Pending=[.. d.Pending], Settled=[.. d.Settled] } : null
             });
     }
 
@@ -469,6 +470,7 @@ internal sealed partial class Behavior
         CheckElapsed(mind.Step!,result,tick);
         ValidateRejectionMetadata(result.Success, result.Disposition, result.RetryAfterTicks, result.ReasonCode);
         ValidateClampNeedUnderflow(result.Success, result.ClampNeedUnderflow);
+        ValidateOutcomePending(mind, mind.Step!, result.Success, result.OutcomePending);
         return Finish(mind, result.Success, directory, memory, result);
     }
 
