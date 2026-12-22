@@ -6,7 +6,7 @@ The opt-in `skills` module (`skillMasteryVersion: 1`, `apprenticeshipVersion: 1`
 
 - **Verified-receipt gating:** `recordSkillGain` requires `sourceKind` in `workday` or `procedure`, an active actor (`!Departed`), `baseGain` in `1..50`, and a matching confirmed completion receipt:
   - `workday`: `receiptId` of the form `<actorId>/<trip>` backed by an active scheduled workday worker and completed settlement in `AccountLedger` (`HasCompletedWorkdayTrip`, preserved across `br2` transfer compaction).
-  - `procedure`: `receiptId` of the form `<orderId>/<token>` backed by a successful `processed` or `delivered` completion record on `Behavior` (`WorkImage.Completions`, excluding cancelled, refused, or collection-only steps).
+  - `procedure`: `receiptId` of the form `<orderId>/<token>` backed by a successful `processed` or `delivered` completion record on `Behavior` (`WorkImage.Completions`, excluding cancelled, refused, or collection-only steps). With `compaction.retainSettledOrders`, report the gain before the order is pruned; see [Runtime longevity](runtime-longevity.md#4-opt-in-settled-workorder--shortageorder-runtime-pruning).
   - Each canonical `(sourceKind, canonicalReceipt)` grants mastery at most once.
 - **Bounds, tiers & lazy rust:** Per `(actorId, skillDomain)` mastery is clamped in `0..1000` with derived tier labels (`novice < 200`, `journeyman < 500`, `artisan < 800`, `master >= 800`) and efficiency (`10000 + level * 2` bps). Tier-scaled gain uses integer scaling (`<200: 100%`, `<500: 75%`, `<800: 50%`, `>=800: 25%`, min `1`). Disuse rust is evaluated lazily with step invariance (capped at `100000` ticks so extreme `asOfTick` queries never overflow): grace period `10` ticks, then `-1` level per `4` ticks above grace.
 
