@@ -46,4 +46,23 @@ In `sim` mode the engine settles steps using its bounded world rules. In `host` 
 * A further batch can defer an unanswered actor while others run. Resolve promptly. A permit, passage or required level may cease to be valid. Reconcile the host action before reporting failure. A held unit is never released by a guessed timeout.
 * Continue with the next batch until caught up. For a new branch discard stale replies and reconcile steps already pending in the restored slot. Tokens of previously saved steps remain identical. Check `autonomyStatus` after reconnect. Pair the host save and engine digest. External physical execution still needs host-side deduplication.
 
+### Report the real result later
+
+A host often knows an action was launched long before it knows whether it worked. Check `delayedOutcomeVersion: 1` on `behavior`, then:
+
+1. Reply with `success: true` and `outcomePending: true`, through `respondAutonomy`, `respondExecution` or their `try` forms. The step finishes as usual: effects apply, stock is used, commitments are credited and the actor moves on. The actor learns nothing yet.
+2. When the result is known, send `reportActionOutcome` with `actorId`, the step's `token`, the current behavior `tick` and Boolean `success`. It adds one win or loss to the actor's experience with that action and target, and to the activity family that an immediate result would have credited.
+
+`autonomyStatus` with an actor ID lists open results under `delayed.pending`, recent reports under `delayed.settled` and lost results in `delayed.dropped`.
+
+* **Repeats:** an identical report does nothing. A report with a different `tick` or `success` for the same token fails. This protection covers each actor's 32 most recent reports. An older token fails as unknown and never counts twice.
+* **Limit:** each actor keeps 32 open results. One more drops the oldest, which counts as neither a win nor a loss.
+* **Refused:** `outcomePending` on a failed reply, on travel, orders or asset returns, on a `test` step (the engine measures those), and on discretionary self-maintenance, whose preference is recorded at once. The step stays open.
+* **Travelling actor:** a report fails while the actor is in a caravan. The result stays open, so report it after arrival.
+* **Retired or departed actor:** a report fails. Retirement discards open results.
+* **Change of executor:** a result stays open when control passes back to the engine.
+* **Late loss:** it does not undo effects, used stock or a kept commitment. Report those changes with their own operations.
+
+A save that contains open or reported results does not open in an engine without `delayedOutcomeVersion`. Hosts that never send `outcomePending` keep the same replies and saves.
+
 [Scheduling, planning and discovery rules](autonomy-rules.md) · [Behavior v1 operations and checkpoint boundaries](runtime-behavior.md)

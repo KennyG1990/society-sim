@@ -35,7 +35,8 @@ public sealed partial class EngineSession
     private static void WriteCompact(Stream payload, Image snapshot)
     {
         // Dispose the encoder before the caller finalizes the hash or publishes the file.
-        using var encoder = new BrotliStream(payload, CompressionLevel.Fastest, leaveOpen: true);
+        // The serializer writes in pieces. Fastest packs each piece on its own, which makes the file much larger.
+        using var encoder = new BrotliStream(payload, CompressionLevel.Optimal, leaveOpen: true);
         using var plain = new CheckpointPayloadStream(encoder, null, DecodedLimit);
         JsonSerializer.Serialize(plain, snapshot, Json);
     }

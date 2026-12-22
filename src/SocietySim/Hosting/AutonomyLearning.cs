@@ -78,10 +78,10 @@ internal sealed partial class Behavior
         return Learn(mind, skill with { Setting = setting, VerifiedAt = tick, Source = skill.Source ?? id });
     }
 
-    private static Mind Remember(Mind mind, Intent intent, bool useful)
+    private static Mind Remember(Mind mind, string actionId, int version, string targetId, bool useful)
     {
-        var prior = mind.Experience.FirstOrDefault(e => e.ActionId == intent.ActionId && e.Version == intent.Version &&
-            e.TargetId == intent.TargetId) ?? new(intent.ActionId, intent.Version, intent.TargetId, 0, 0);
+        var prior = mind.Experience.FirstOrDefault(e => e.ActionId == actionId && e.Version == version &&
+            e.TargetId == targetId) ?? new(actionId, version, targetId, 0, 0);
         int wins = prior.Wins, losses = prior.Losses;
         if (wins + losses >= 64) { wins /= 2; losses /= 2; }
         if (useful) wins++; else losses++;
@@ -230,18 +230,22 @@ internal sealed partial class Behavior
                         .FirstOrDefault();
             }
             bool transientRejection = !success && receipt?.Disposition == "transient";
+            // The step is finished, but what it teaches waits for reportActionOutcome.
+            bool deferred = receipt?.OutcomePending == true;
             Settle(new(id, intent.IntentId, tick, success) { ClampNeedUnderflow = receipt?.ClampNeedUnderflow },
                 directory, memory, miss, matchedGoalFam,
                 recordAvoid: receipt?.Disposition == null,
-                recordFamilyOutcome: !transientRejection);
+                recordFamilyOutcome: !transientRejection && !deferred);
             if (intent.Offset!=null) mind=mind with { Progress=Transition(id,mind.Progress!,success?"finished":"paused") };
             if (success && result==0)
             {
                 if (step.RightProposalId != null) RecordRightUse(step.RightProposalId, step.RightId!);
                 else mind = Credit(mind, intent, actor.Last.Tick, identity);
             }
-            if (!transientRejection)
-                mind = Remember(mind, intent, success && result == 0);
+            if (deferred)
+                mind = Defer(mind, new(step.Token, intent.ActionId, intent.Version, intent.TargetId, tick, matchedGoalFam ?? rule.Family));
+            else if (!transientRejection)
+                mind = Remember(mind, intent.ActionId, intent.Version, intent.TargetId, success && result == 0);
             if (!success && receipt?.Disposition != null)
                 mind = RecordActionSuppression(mind, intent.ActionId, intent.Version, intent.TargetId,
                     receipt.Disposition, receipt.RetryAfterTicks, receipt.ReasonCode);

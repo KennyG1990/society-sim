@@ -57,6 +57,7 @@ internal sealed class HostedContext : IDisposable
     private async Task<ContextJob> Run(ContextRetrieval search, HostedQuery request, string id, CancellationToken token)
     {
         ContextJob Fallback(string detail) => new(id, "ready", search.Compile(search.Search()), detail);
+        if (search.Query.AdditionalListeners != null) return Fallback("group-local");
         if (search.Candidates.Length == 0 || search.Query.MatchFields || search.Query.RecordId != null || search.ExactIdentifiers)
             return Fallback("exact-or-empty");
         bool router = request.Provider == "openrouter";

@@ -158,11 +158,13 @@ try
     CommandChainsContract.Check(directory.FullName);
     SpatialRegionsContract.Check(directory.FullName);
     SensorContactsContract.Check(directory.FullName);
+    SaveCompressionContract.Check(directory.FullName);
     RuntimeLongevityContract.Check(directory.FullName);
     StepControlAndSponsorship.Check(directory.FullName);
     HostThroughputAndBatching.Check(directory.FullName);
     PersistentWorldResilience.Check(directory.FullName);
     WorkdayCatchUpContract.Check(directory.FullName);
+    DelayedOutcomesContract.Check(directory.FullName);
     MarketPricingContract.Check(directory.FullName);
     HistoryRolloverContract.Check(directory.FullName);
 }

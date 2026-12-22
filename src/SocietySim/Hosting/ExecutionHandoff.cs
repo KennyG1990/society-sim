@@ -12,6 +12,7 @@ public sealed record ExecutionReply(string SessionId, string ActorId, long Revis
     public int? RetryAfterTicks { get; init; }
     public string? ReasonCode { get; init; }
     public bool? ClampNeedUnderflow { get; init; }
+    public bool? OutcomePending { get; init; }
 }
 public sealed record ExecutionView(string SessionId, long Tick, long Batch, string? ActorId = null,
     string? Executor = null, long? Revision = null, long? Turns = null, string? Place = null,
@@ -87,7 +88,8 @@ internal sealed partial class Behavior
             Disposition = reply.Disposition,
             RetryAfterTicks = reply.RetryAfterTicks,
             ReasonCode = reply.ReasonCode,
-            ClampNeedUnderflow = reply.ClampNeedUnderflow
+            ClampNeedUnderflow = reply.ClampNeedUnderflow,
+            OutcomePending = reply.OutcomePending
         }, mind, directory, memory, out replayed);
     }
 

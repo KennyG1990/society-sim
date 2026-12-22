@@ -278,6 +278,7 @@ internal static class ModuleCommands
                 "knownSite" => session.KnownSite(Data<SiteQuery>(value)),
                 "advanceAutonomy" => session.AdvanceAutonomy(Data<AdvanceRequest>(value)),
                 "respondAutonomy" => session.RespondAutonomy(Data<HostResult>(value)),
+                "reportActionOutcome" => new { applied = session.ReportActionOutcome(Data<DelayedOutcomeReport>(value)) },
                 "tryRespondAutonomy" => session.TryRespondAutonomy(Data<HostResult>(value)),
                 "stopJourney" => new { applied = session.StopJourney(Data<JourneyStop>(value)) },
                 "retireActor" => new { applied = session.RetireActor(Data<ActorLoss>(value)) },

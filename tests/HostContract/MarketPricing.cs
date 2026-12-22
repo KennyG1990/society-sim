@@ -220,6 +220,7 @@ internal static class MarketPricingContract
     // A deliberately simple model: exact fractions, one tick at a time.
     private sealed class Model(long basePrice, long min, long max, int step, int? reference, int? rate, long start)
     {
+        private readonly long home = basePrice, began = start;
         private long price = basePrice, tick = start;
         private decimal rest;
         public long Price => price;
@@ -236,8 +237,8 @@ internal static class MarketPricingContract
             while (tick < target)
             {
                 tick++;
-                long due = (long)Math.Floor((decimal)basePrice * (rate ?? 0) * (tick - start) / 10_000m) - (long)Math.Floor((decimal)basePrice * (rate ?? 0) * (tick - 1 - start) / 10_000m);
-                price += Math.Sign(basePrice - price) * Math.Min(due, Math.Abs(basePrice - price));
+                long due = (long)Math.Floor((decimal)home * (rate ?? 0) * (tick - began) / 10_000m) - (long)Math.Floor((decimal)home * (rate ?? 0) * (tick - 1 - began) / 10_000m);
+                price += Math.Sign(home - price) * Math.Min(due, Math.Abs(home - price));
                 Settle();
             }
         }

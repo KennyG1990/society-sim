@@ -25,8 +25,55 @@ def verify_modules(dotnet):
     assert beh["inclinationVersion"] == 1
     assert beh["inclinationRolloverVersion"] == 1
     assert info["capabilities"]["inclinationRollover"] == {"module": "behavior", "version": 1}
-    for op in ("setInclination", "recordFamilyExperience", "inclinationStatus"):
+    assert info["capabilities"]["delayedOutcome"] == {"module": "behavior", "version": 1}
+    for op in ("setInclination", "recordFamilyExperience", "inclinationStatus", "reportActionOutcome"):
         assert op in beh["operations"]
+
+
+def verify_late_results(root, client):
+    """#312: a launched attack that is later lost must lower that choice, over JSON and across a reopened save."""
+    cfg = root / "late.json"
+    cfg.write_text(json.dumps({"version": 1, "world": "late-cli", "provides": ["actorIds", "opportunities", "actionOutcomes"],
+                               "enable": ["identity", "behavior"], "checkpointEncoding": "br2"}))
+    slot = root / "late.sim"
+
+    def waiting(g):
+        while True:
+            view = g.call("autonomyStatus", actorId="cmdr")
+            if view["actor"]["waiting"]:
+                return view["actor"]["step"], view["tick"]
+            g.call("advanceAutonomy", until=max(view["tick"], view["nextTick"]), budget=8, batch=view["batch"] + 1)
+
+    with client(cfg, slot) as g:
+        g.call("defineNeed", needId="pressure", capacity=10000, decay=0)
+        for action, resource, relief in (("strike", "east", 11), ("raid", "west", 10)):
+            g.call("defineResource", resourceId=resource, capacity=50)
+            g.call("defineAction", actionId=action, version=1, resourceId=resource, units=1, duration=1,
+                   effects=[dict(needId="pressure", delta=relief)], family=action + "s")
+            g.call("supplyTarget", targetId=resource + "1", resourceId=resource, units=50, revision=1)
+        g.call("setupAutonomy", execution="host", sites=[dict(siteId="hq", neighbors=[], targets=["east1", "west1"])])
+        g.call("bindActor", actorId="cmdr", hostKey="cmdr", kind="person")
+        g.call("addNeed", actorId="cmdr", needId="pressure", level=100)
+        g.call("enrollActor", actorId="cmdr", home="hq")
+        step, _ = waiting(g)
+        assert step["actionId"] == "strike"
+        refused = g.call("tryRespondAutonomy", actorId="cmdr", token=step["token"], success=False, outcomePending=True)
+        assert not refused["accepted"] and refused["errorCode"] == "invalidReceipt"
+        g.call("respondAutonomy", actorId="cmdr", token=step["token"], success=True, outcomePending=True)
+        mind = g.call("autonomyStatus", actorId="cmdr")["actor"]
+        assert mind["experience"] == [] and [p["token"] for p in mind["delayed"]["pending"]] == [step["token"]]
+        g.call("save")
+    with client(cfg, slot) as g:
+        tick = g.call("autonomyStatus")["tick"]
+        report = dict(actorId="cmdr", token=step["token"], tick=tick, success=False)
+        denied(g, "reportActionOutcome", **(report | dict(token="0" * 64)))
+        assert g.call("reportActionOutcome", **report)["applied"] is True
+        assert g.call("reportActionOutcome", **report)["applied"] is False
+        denied(g, "reportActionOutcome", **(report | dict(success=True)))
+        assert [(e["wins"], e["losses"]) for e in g.call("autonomyStatus", actorId="cmdr")["actor"]["experience"]] == [(0, 1)]
+        family = g.call("inclinationStatus", actorId="cmdr")["actors"][0]["familyExperience"]
+        assert [(f["family"], f["wins"], f["losses"]) for f in family] == [("strikes", 0, 1)]
+        assert waiting(g)[0]["actionId"] == "raid"
 
 
 def verify_explorer_work_offers_and_preferences(root, client):
@@ -267,5 +314,6 @@ if __name__ == "__main__":
         from client import GameConnection
 
         verify_modules("dotnet")
+        verify_late_results(root, GameConnection)
         verify_explorer_work_offers_and_preferences(root, GameConnection)
         verify_foraging_experience_until_and_tamper(root, GameConnection)
