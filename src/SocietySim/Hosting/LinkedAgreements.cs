@@ -131,6 +131,7 @@ public sealed partial class EngineSession
 
 internal sealed partial class Behavior
 {
+    private const int MaxEntitlements = 4096;
     private readonly Dictionary<string, EntitlementReport> entitlements = new(StringComparer.Ordinal);
     internal Func<string, ActorIdentity?>? ResolveIdentity { get; set; }
 
@@ -704,6 +705,49 @@ internal sealed partial class Behavior
         return false;
     }
 
+    // Opening a save checks every option of a kept agreement against its entitlements. So one that agreements name can only go
+    // together with all of them, and only when no unnamed one can. One that takes an actor's last duties goes after the rest.
+    private void DropOldestEntitlement()
+    {
+        var namedBy = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        foreach (var a in agreements.Values)
+            foreach (var right in a.Terms.Terms.SelectMany(t => t.Rights ?? []))
+            {
+                if (!namedBy.TryGetValue(right.EntitlementId, out var ids))
+                    namedBy[right.EntitlementId] = ids = new(StringComparer.Ordinal);
+                ids.Add(a.Terms.ProposalId);
+            }
+        const int Unnamed = 0, Named = 1, LastDuties = 2, InUse = 3;
+        EntitlementReport? drop = null;
+        int best = InUse;
+        foreach (var e in entitlements.Values)
+        {
+            if (e.Until >= tick) continue;
+            bool earlier = drop == null || e.Until < drop.Until ||
+                e.Until == drop.Until && string.CompareOrdinal(e.EntitlementId, drop.EntitlementId) < 0;
+            int rank = Unnamed;
+            if (namedBy.TryGetValue(e.EntitlementId, out var names))
+            {
+                if (best == Unnamed || best == Named && !earlier) continue;
+                rank = Named;
+                foreach (string id in names)
+                {
+                    var a = agreements[id];
+                    if (AgreementInUse(a, out bool last, names) || AgreementOver(a) >= tick) rank = InUse;
+                    if (rank == InUse) break;
+                    if (last) rank = LastDuties;
+                }
+            }
+            if (rank > best || rank == best && !earlier || rank == InUse) continue;
+            drop = e;
+            best = rank;
+        }
+        Require(drop != null, "Entitlement limit reached.");
+        if (best != Unnamed)
+            foreach (string id in namedBy[drop!.EntitlementId]) Forget(agreements[id]);
+        entitlements.Remove(drop!.EntitlementId);
+    }
+
     internal bool ReportEntitlement(EntitlementReport input, ActorIdentities? ids = null)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -751,12 +795,13 @@ internal sealed partial class Behavior
             Require(EntitlementReportsEqual(prior, normalized), "Conflicting entitlement revision.");
             return false;
         }
-        Require(normalized.Tick == tick && normalized.Revision - 1 == (prior?.Revision ?? 0) &&
-            (prior == null
-                ? entitlements.Count < 4096
-                : prior.Authority == normalized.Authority && prior.Exclusive == normalized.Exclusive &&
-                  prior.SiteId == normalized.SiteId && prior.TargetId == normalized.TargetId),
-            "Stale tick, invalid revision, mismatched owner metadata or entitlement limit reached.");
+        // A host can't see that an entitlement was dropped, so an unknown one may start at any revision.
+        Require(normalized.Tick == tick && (prior == null ||
+            normalized.Revision - 1 == prior.Revision &&
+            prior.Authority == normalized.Authority && prior.Exclusive == normalized.Exclusive &&
+            prior.SiteId == normalized.SiteId && prior.TargetId == normalized.TargetId),
+            "Stale tick, invalid revision or mismatched owner metadata.");
+        if (prior == null && entitlements.Count >= MaxEntitlements) DropOldestEntitlement();
 
         entitlements[normalized.EntitlementId] = normalized;
 

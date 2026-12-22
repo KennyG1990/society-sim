@@ -46,6 +46,7 @@ public sealed partial class EngineSession : IDisposable
         public RegionsImage? Regions { get; init; }
         public SensorsImage? Sensors { get; init; }
         public SupplyImage? Supply { get; init; }
+        public QueuesImage? Queues { get; init; }
     }
     private Cooperation? cooperation;
     private Institution? institution;
@@ -72,6 +73,7 @@ public sealed partial class EngineSession : IDisposable
     private RegionsBook? regions;
     private SensorsBook? sensors;
     private SupplyBook? supply;
+    private QueuesBook? queues;
     private readonly DecisionPacketBook decisionPackets = new();
     private HashSet<string>? parkedOwners;
     private Social? social;
@@ -186,6 +188,12 @@ public sealed partial class EngineSession : IDisposable
             if (loaded.Identities == null)
                 throw new InvalidDataException("Missing identity state for stored supply history.");
             SupplyBook.Restore(loaded.Supply, ActorIdentities.Restore(loaded.Identities));
+        }
+        if (loaded.Queues != null)
+        {
+            if (loaded.Identities == null)
+                throw new InvalidDataException("Missing identity state for stored queues history.");
+            QueuesBook.Restore(loaded.Queues, ActorIdentities.Restore(loaded.Identities));
         }
         if (loaded.Workday != null)
         {
@@ -437,6 +445,9 @@ public sealed partial class EngineSession : IDisposable
         {
             nextSupply = supply ?? (image.Supply == null ? new SupplyBook() : SupplyBook.Restore(image.Supply, nextIds!));
         }
+        QueuesBook? nextQueues = null;
+        if (selected.Contains("queues"))
+            nextQueues = queues ?? (image.Queues == null ? new QueuesBook() : QueuesBook.Restore(image.Queues, nextIds!));
         image = new(world, nextMemory == null ? memory?.Capture() ?? image.Memory : null,
             nextEconomy == null ? economy?.Capture() ?? image.Economy : null,
             nextCivic == null ? civic?.Capture() ?? image.Civic : null,
@@ -461,7 +472,8 @@ public sealed partial class EngineSession : IDisposable
             Command = nextCommand == null ? command?.Capture() ?? image.Command : null,
             Regions = nextRegions == null ? regions?.Capture() ?? image.Regions : null,
             Sensors = nextSensors == null ? sensors?.Capture() ?? image.Sensors : null,
-            Supply = nextSupply == null ? supply?.Capture() ?? image.Supply : null
+            Supply = nextSupply == null ? supply?.Capture() ?? image.Supply : null,
+            Queues = nextQueues == null ? queues?.Capture() ?? image.Queues : null
         };
         cooperation = nextCooperation;
         institution = nextInstitution;
@@ -480,6 +492,7 @@ public sealed partial class EngineSession : IDisposable
         regions = nextRegions;
         sensors = nextSensors;
         supply = nextSupply;
+        queues = nextQueues;
         parkedSkillsBusy = nextParkedSkillsBusy;
         parkedSkillsActors = nextParkedSkillsActors;
         parkedSkillsReceipts = nextParkedSkillsReceipts;
@@ -593,6 +606,7 @@ public sealed partial class EngineSession : IDisposable
             behavior.RuntimeRetainSettledHazards = checkpointEncoding == "br2" ? compactionPolicy.RetainSettledHazards : null;
             behavior.RuntimeRetainSustainedEvents = checkpointEncoding == "br2" ? compactionPolicy.RetainSustainedEvents : null;
         }
+        if (markets != null) markets.RetainSignals = checkpointEncoding == "br2" ? compactionPolicy.RetainMarketSignals : null;
         if (memory != null)
         {
             memory.Social = social;
@@ -625,7 +639,8 @@ public sealed partial class EngineSession : IDisposable
         Command = command?.Capture() ?? image.Command,
         Regions = regions?.Capture() ?? image.Regions,
         Sensors = sensors?.Capture() ?? image.Sensors,
-        Supply = supply?.Capture() ?? image.Supply
+        Supply = supply?.Capture() ?? image.Supply,
+        Queues = queues?.Capture() ?? image.Queues
     };
 
     private Image CaptureCompacted()
@@ -659,6 +674,11 @@ public sealed partial class EngineSession : IDisposable
         int foldedUses = workImg?.Compacted?.FoldedUses ?? 0;
         int foldedHab = behImg?.Autonomy?.FoldedMap?.FoldedThroughRevision ?? 0;
         int foldedNeed = behImg?.CompactedNeedDeltas?.FoldedCount ?? 0;
+        var marketImg = markets?.Capture() ?? image.Markets;
+        long foldedSignals = MarketsBook.DroppedSignals(marketImg);
+        var networkImg = settlementNetwork?.Capture() ?? image.Network;
+        if (compactionPolicy.OmitCaravanManifests == true && networkImg != null)
+            networkImg = networkImg with { Summary = networkImg.Summary with { CaravanManifests = [] } };
         return new(world, memImg, ledImg,
             civic?.Capture() ?? image.Civic, workImg, identities?.Capture() ?? image.Identities,
             behImg, social?.Capture() ?? image.Social,
@@ -671,19 +691,21 @@ public sealed partial class EngineSession : IDisposable
             Contests = contests?.Capture() ?? image.Contests,
             Households = households?.Capture() ?? image.Households,
             Chronicle = chronicle?.Capture() ?? image.Chronicle,
-            Markets = markets?.Capture() ?? image.Markets,
+            Markets = marketImg,
             Coalitions = coalitions?.Capture() ?? image.Coalitions,
             Affect = affect?.Capture() ?? image.Affect,
             Skills = skills?.Capture() ?? image.Skills,
-            Network = settlementNetwork?.Capture() ?? image.Network,
+            Network = networkImg,
             Command = command?.Capture() ?? image.Command,
             Regions = regions?.Capture() ?? image.Regions,
             Sensors = sensors?.Capture() ?? image.Sensors,
             Supply = supply?.Capture() ?? image.Supply,
+            Queues = queues?.Capture() ?? image.Queues,
             Epoch = new(1, nextSeq, foldedObs, foldedXfer, foldedUses)
             {
                 FoldedHabitatChanges = foldedHab > 0 ? foldedHab : null,
-                FoldedNeedDeltas = foldedNeed > 0 ? foldedNeed : null
+                FoldedNeedDeltas = foldedNeed > 0 ? foldedNeed : null,
+                FoldedMarketSignals = foldedSignals > 0 ? foldedSignals : null
             }
         };
     }
@@ -846,6 +868,7 @@ public sealed partial class EngineSession : IDisposable
         t = Math.Max(t, regions?.Tick ?? (image.Regions?.Tick ?? 0));
         t = Math.Max(t, sensors?.Tick ?? (image.Sensors?.Tick ?? 0));
         t = Math.Max(t, supply?.Tick ?? (image.Supply?.Tick ?? 0));
+        t = Math.Max(t, queues?.Tick ?? (image.Queues?.Tick ?? 0));
         return t;
     }
 
@@ -1097,13 +1120,15 @@ public sealed partial class EngineSession : IDisposable
         {
             int foldedHab = behavior?.FoldedHabitatChanges ?? image.Behavior?.Autonomy?.FoldedMap?.FoldedThroughRevision ?? 0;
             int foldedNeed = behavior?.FoldedNeedDeltaCount ?? image.Behavior?.CompactedNeedDeltas?.FoldedCount ?? 0;
+            long foldedSignals = markets?.DroppedCount ?? MarketsBook.DroppedSignals(image.Markets);
             epoch = Volatile.Read(ref publishedEpoch) ?? new("br2", 0,
                 memory?.FoldedCount ?? image.Memory?.Compacted?.FoldedCount ?? 0,
                 economy?.FoldedTransferCount ?? image.Economy?.Compacted?.FoldedTransfers ?? 0,
                 workday?.FoldedUseCount ?? image.Workday?.Compacted?.FoldedUses ?? 0)
             {
                 FoldedHabitatChanges = foldedHab > 0 ? foldedHab : null,
-                FoldedNeedDeltas = foldedNeed > 0 ? foldedNeed : null
+                FoldedNeedDeltas = foldedNeed > 0 ? foldedNeed : null,
+                FoldedMarketSignals = foldedSignals > 0 ? foldedSignals : null
             };
         }
         return new(world, active.Order(StringComparer.Ordinal).ToArray(), identities?.Count, memory?.ActorCount,
@@ -2629,6 +2654,152 @@ public sealed partial class EngineSession : IDisposable
     public SensorStatusView SensorStatus(SensorStatusQuery? query = null) =>
         Enabled(sensors, "sensors").Status(query, identities!);
 
+    private void EmitQueueTransitionsAndWake(
+        List<QueueTransitionView> transitions,
+        HashSet<string> wakeActors,
+        HashSet<string> wakeSites,
+        long wakeTick)
+    {
+        for (int i = 0; i < transitions.Count; i++)
+        {
+            var tr = transitions[i];
+            EmitDelta(tr.Tick, "queues", tr.Kind,
+                actorId: tr.ActorId,
+                otherActorId: tr.AffiliationId,
+                siteId: tr.SiteId,
+                subjectId: tr.Kind == "capabilityGranted" ? (tr.CapabilityId ?? tr.ItemId) : (tr.ItemId ?? tr.CapabilityId),
+                referenceId: tr.FacilityId,
+                amount: tr.Sequence);
+        }
+        if (behavior != null && (wakeActors.Count > 0 || wakeSites.Count > 0))
+            behavior.WakeForQueues(wakeActors, wakeSites, wakeTick);
+    }
+
+    public bool DefineCapability(CapabilityDefRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(queues, "queues");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.DefineCapability(request, identities!, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
+        bool recorded = RecordApplied(applied, request.Tick, "queues", "defineCapability",
+            eventId: request.EventId, subjectId: request.CapabilityId, referenceId: request.Category);
+        if (recorded) EmitQueueTransitionsAndWake(transitions, wakeActors, wakeSites, request.Tick);
+        return recorded;
+    }
+
+    public bool SetCapabilityGrant(CapabilityGrantRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(queues, "queues");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.SetCapabilityGrant(request, identities!, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
+        bool recorded = RecordApplied(applied, request.Tick, "queues", "setCapabilityGrant",
+            eventId: request.EventId,
+            actorId: request.Scope == "actor" ? request.ScopeId : null,
+            otherActorId: request.Scope == "affiliation" ? request.ScopeId : null,
+            siteId: request.Scope == "site" ? request.ScopeId : null,
+            subjectId: request.CapabilityId,
+            referenceId: request.GrantId);
+        if (recorded) EmitQueueTransitionsAndWake(transitions, wakeActors, wakeSites, request.Tick);
+        return recorded;
+    }
+
+    public bool DefineFacility(FacilityDefRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(queues, "queues");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.DefineFacility(request, identities!, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
+        bool recorded = RecordApplied(applied, request.Tick, "queues", "defineFacility",
+            eventId: request.EventId, actorId: request.ActorId, otherActorId: request.AffiliationId,
+            siteId: request.SiteId, subjectId: request.FacilityId, referenceId: request.FacilityKind,
+            amount: request.ConcurrencySlots);
+        if (recorded) EmitQueueTransitionsAndWake(transitions, wakeActors, wakeSites, request.Tick);
+        return recorded;
+    }
+
+    public bool SetFacilityRate(FacilityRateRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(queues, "queues");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.SetFacilityRate(request, identities!, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
+        bool recorded = RecordApplied(applied, request.Tick, "queues", "setFacilityRate",
+            eventId: request.EventId,
+            otherActorId: request.Scope == "affiliation" ? request.ScopeId : null,
+            siteId: request.Scope == "site" ? request.ScopeId : null,
+            subjectId: request.ModifierId,
+            referenceId: request.FacilityKind ?? request.ScopeId,
+            amount: request.RateMultiplierBps);
+        if (recorded) EmitQueueTransitionsAndWake(transitions, wakeActors, wakeSites, request.Tick);
+        return recorded;
+    }
+
+    public bool DefineQueueRecipe(QueueRecipeRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(queues, "queues");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.DefineRecipe(request, identities!, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
+        bool recorded = RecordApplied(applied, request.Tick, "queues", "defineQueueRecipe",
+            eventId: request.EventId, subjectId: request.RecipeId, referenceId: request.FacilityKind,
+            amount: request.WorkRequired);
+        if (recorded) EmitQueueTransitionsAndWake(transitions, wakeActors, wakeSites, request.Tick);
+        return recorded;
+    }
+
+    public bool EnqueueFacilityItem(QueueEnqueueRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(queues, "queues");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.EnqueueItem(request, identities!, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
+        bool recorded = RecordApplied(applied, request.Tick, "queues", "enqueueFacilityItem",
+            eventId: request.EventId, actorId: request.OwnerActorId, otherActorId: request.AffiliationId,
+            subjectId: request.ItemId, referenceId: request.FacilityId, amount: request.Quantity);
+        if (recorded) EmitQueueTransitionsAndWake(transitions, wakeActors, wakeSites, request.Tick);
+        return recorded;
+    }
+
+    public bool ManageQueueItem(QueueManageRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(queues, "queues");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.ManageItem(request, identities!, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
+        bool recorded = RecordApplied(applied, request.Tick, "queues", "manageQueueItem",
+            eventId: request.EventId, subjectId: request.ItemId, referenceId: request.Action);
+        if (recorded) EmitQueueTransitionsAndWake(transitions, wakeActors, wakeSites, request.Tick);
+        return recorded;
+    }
+
+    public QueueAdvanceResult AdvanceQueues(QueueAdvanceRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(queues, "queues");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        var res = book.Advance(request, identities!, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
+        if (!res.Applied) return res;
+        var recorded = RecordMutation(res, res.Tick, "queues", "advanceQueues",
+            eventId: request.EventId, amount: res.Transitions.Length);
+        EmitQueueTransitionsAndWake(transitions, wakeActors, wakeSites, res.Tick);
+        return recorded;
+    }
+
+    public CapabilityEvalView EvaluateCapabilities(CapabilityEvalQuery? query = null) =>
+        Enabled(queues, "queues").EvaluateCapabilities(query, identities!);
+
+    public QueueStatusView QueueStatus(QueueStatusQuery? query = null) =>
+        Enabled(queues, "queues").Status(query, identities!);
+
     public bool RecordSkillGain(SkillGainRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -3418,7 +3589,8 @@ public sealed partial class EngineSession : IDisposable
             Volatile.Write(ref publishedEpoch, new EpochSummary("br2", ep.Sequence, ep.FoldedObservations, ep.FoldedTransfers, ep.FoldedUses)
             {
                 FoldedHabitatChanges = ep.FoldedHabitatChanges,
-                FoldedNeedDeltas = ep.FoldedNeedDeltas
+                FoldedNeedDeltas = ep.FoldedNeedDeltas,
+                FoldedMarketSignals = ep.FoldedMarketSignals
             });
     }
 
@@ -3539,21 +3711,27 @@ public sealed partial class EngineSession : IDisposable
                 if (restored.Epoch is not { Version: 1, Sequence: >= 1, FoldedObservations: >= 0, FoldedTransfers: >= 0, FoldedUses: >= 0 } ||
                     restored.Epoch.FoldedHabitatChanges is not (null or >= 1) ||
                     restored.Epoch.FoldedNeedDeltas is not (null or >= 1) ||
+                    restored.Epoch.FoldedMarketSignals is not (null or >= 1) ||
                     restored.Epoch.FoldedObservations != (restored.Memory?.Compacted?.FoldedCount ?? 0) ||
                     restored.Epoch.FoldedTransfers != (restored.Economy?.Compacted?.FoldedTransfers ?? 0) ||
                     restored.Epoch.FoldedUses != (restored.Workday?.Compacted?.FoldedUses ?? 0) ||
                     (restored.Epoch.FoldedHabitatChanges ?? 0) != (restored.Behavior?.Autonomy?.FoldedMap?.FoldedThroughRevision ?? 0) ||
-                    (restored.Epoch.FoldedNeedDeltas ?? 0) != (restored.Behavior?.CompactedNeedDeltas?.FoldedCount ?? 0))
+                    (restored.Epoch.FoldedNeedDeltas ?? 0) != (restored.Behavior?.CompactedNeedDeltas?.FoldedCount ?? 0) ||
+                    (restored.Epoch.FoldedMarketSignals ?? 0) != MarketsBook.DroppedSignals(restored.Markets))
                     throw new InvalidDataException("Invalid br2 epoch metadata.");
                 PublishEpochIfBr2(true, restored);
             }
             else if (restored.Epoch != null || restored.Memory?.Compacted != null ||
                      restored.Economy?.Compacted != null || restored.Workday?.Compacted != null ||
-                     restored.Behavior?.Autonomy?.FoldedMap != null ||
+                     restored.Behavior?.Autonomy?.FoldedMap != null || restored.Markets?.Folded != null ||
                      restored.Behavior?.CompactedNeedDeltas != null ||
                      Behavior.CompletionsWithoutOrder(restored.Behavior?.Autonomy?.Work).Any())
             {
                 throw new InvalidDataException("Unexpected epoch metadata on non-epoch checkpoint.");
+            }
+            else if (NetworkBook.LeavesOutCaravans(restored.Network))
+            {
+                throw new InvalidDataException("Only br2 checkpoints can leave out the caravan list.");
             }
             return restored;
         }

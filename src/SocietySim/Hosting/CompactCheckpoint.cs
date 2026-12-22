@@ -11,16 +11,20 @@ public sealed record CompactionPolicy(int RetainObservations = 64, int RetainTra
     public int? RetainSettledOrders { get; init; }
     public int? RetainSettledHazards { get; init; }
     public int? RetainSustainedEvents { get; init; }
+    public int? RetainMarketSignals { get; init; }
+    public bool? OmitCaravanManifests { get; init; }
 }
 public sealed record EpochSummary(string Encoding, long Sequence, int FoldedObservations, int FoldedTransfers, int FoldedUses)
 {
     public int? FoldedHabitatChanges { get; init; }
     public int? FoldedNeedDeltas { get; init; }
+    public long? FoldedMarketSignals { get; init; }
 }
 internal sealed record EpochMetadata(int Version, long Sequence, int FoldedObservations, int FoldedTransfers, int FoldedUses)
 {
     public int? FoldedHabitatChanges { get; init; }
     public int? FoldedNeedDeltas { get; init; }
+    public long? FoldedMarketSignals { get; init; }
 }
 
 public sealed partial class EngineSession

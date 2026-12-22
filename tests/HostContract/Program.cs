@@ -161,6 +161,7 @@ try
     SpatialRegionsContract.Check(directory.FullName);
     SensorContactsContract.Check(directory.FullName);
     SupplyLinesContract.Check(directory.FullName);
+    FacilityQueuesContract.Check(directory.FullName);
     SaveCompressionContract.Check(directory.FullName);
     RuntimeLongevityContract.Check(directory.FullName);
     StepControlAndSponsorship.Check(directory.FullName);
@@ -169,10 +170,12 @@ try
     WorkdayCatchUpContract.Check(directory.FullName);
     DelayedOutcomesContract.Check(directory.FullName);
     MarketPricingContract.Check(directory.FullName);
+    MarketHistoryContract.Check(directory.FullName);
     HistoryRolloverContract.Check(directory.FullName);
     HabitatRolloverContract.Check(directory.FullName);
     NeedChangeRolloverContract.Check(directory.FullName);
     AgreementRolloverContract.Check(directory.FullName);
+    PermissionRolloverContract.Check(directory.FullName);
     EndedCommandRecordsContract.Check(directory.FullName);
     RetrievalOrderAndRecallFiltersContract.Check(directory.FullName);
 }

@@ -68,7 +68,7 @@ internal sealed class DeltaFeedBuffer
     {
         "session", "identity", "lifecycle", "household", "economy", "memory", "social",
         "commerce", "markets", "institutions", "cooperation", "behavior", "deliberation",
-        "chronicle", "coalitions", "affect", "skills", "network", "command", "regions", "sensors", "supply", "civic", "workday"
+        "chronicle", "coalitions", "affect", "skills", "network", "command", "regions", "sensors", "supply", "queues", "civic", "workday"
     };
 
     private readonly DeltaEntry[] ring;
