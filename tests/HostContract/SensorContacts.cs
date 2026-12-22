@@ -1407,6 +1407,66 @@ internal static class SensorContactsContract
                 ["public"] = false
             });
         });
+
+        // R3-1 (PR #210 x V6-S3): AdditionalListeners audience scoping across VisibleContacts and VisibleEvidence
+        string slotR3Multi = Path.Combine(root, "sensor-r3-multi.sim");
+        var mfR3Multi = Manifest("w-r3-multi", ["behavior", "deliberation", "memory", "retrieval"],
+            ["opportunities", "actionOutcomes", "witnesses"]);
+        using (var s = EngineSession.Connect(mfR3Multi, slotR3Multi))
+        {
+            s.DefineNeed(new("need-m", 100, 1, 10));
+            s.DefineResource(new("res-m", 100));
+            s.DefineAction(new("act-m", 1, "res-m", 1, 1, [new("need-m", 20)]));
+            s.BindActor(new("hk-m1", "a1", "agent", Affiliations: ["aff-a"], Capabilities: ["witness"]));
+            s.BindActor(new("hk-m2", "a2", "agent", Affiliations: ["aff-a"], Capabilities: ["witness"]));
+            s.BindActor(new("hk-m3", "a3", "agent", Affiliations: ["aff-a"], Capabilities: ["witness"]));
+            s.BindActor(new("hk-mb1", "b1", "agent", Affiliations: ["aff-b"], Capabilities: ["witness"]));
+            s.AddNeed(new("a1", "need-m", 40));
+            s.SupplyTarget(new("tgt-multi", "res-m", 10, 1));
+            s.SetSensorPolicy(new("pol-m", 0, EnforceBehaviorVisibility: true));
+            s.ReportSensorDetection(new("det-m1", 0, "trk-multi", "aff-a", "identified", 90,
+                SiteId: "site-m", SubjectId: "tgt-multi", SubjectKind: "target", ObserverActorId: "a1"));
+
+            var sameAff = s.PrepareDecision(new("a1", 0, ListenerId: "a2") { AdditionalListeners = ["a3"] });
+            Require(sameAff.VisibleContacts!.Select(c => c.TrackId).SequenceEqual(["trk-multi"]) &&
+                    sameAff.VisibleEvidence.Any(e => e.Id == "sensors/trk-multi"),
+                "Same-affiliation AdditionalListeners dropped shared sensor contact or evidence.");
+
+            var mixedAff = s.PrepareDecision(new("a1", 0, ListenerId: "a2") { AdditionalListeners = ["a3", "b1"] });
+            Require(mixedAff.VisibleContacts!.Length == 0 &&
+                    !mixedAff.VisibleEvidence.Any(e => e.Id == "sensors/trk-multi"),
+                "Cross-affiliation AdditionalListeners leaked private sensor contact or evidence!");
+        }
+
+        // R3-2 (PR #210 x V6-S3): Sensors without memory module in PrepareDecision + Digest sweep invalidation
+        string slotR3NoMem = Path.Combine(root, "sensor-r3-nomem.sim");
+        var mfR3NoMem = Manifest("w-r3-nomem", ["behavior", "deliberation"], ["opportunities", "actionOutcomes"]);
+        using (var s = EngineSession.Connect(mfR3NoMem, slotR3NoMem))
+        {
+            s.DefineNeed(new("need-nm", 100, 1, 10));
+            s.DefineResource(new("res-nm", 100));
+            s.DefineAction(new("act-nm", 1, "res-nm", 1, 1, [new("need-nm", 20)]));
+            s.BindActor(new("hk-nm", "a1", "agent", Affiliations: ["aff-a"]));
+            s.AddNeed(new("a1", "need-nm", 40));
+            s.SupplyTarget(new("tgt-nomem", "res-nm", 10, 1));
+            s.SetSensorPolicy(new("pol-nm", 0, EnforceBehaviorVisibility: true));
+            s.ReportSensorDetection(new("det-nm", 0, "trk-nomem", "aff-a", "identified", 90,
+                SiteId: "site-nm", SubjectId: "tgt-nomem", SubjectKind: "target", ObserverActorId: "a1"));
+
+            var pktAuto = s.PrepareDecision(new("a1", 0));
+            Require(pktAuto.VisibleContacts!.Select(c => c.TrackId).SequenceEqual(["trk-nomem"]) &&
+                    pktAuto.VisibleEvidence.Any(e => e.Id == "sensors/trk-nomem"),
+                "PrepareDecision without memory missed automatic sensor contact or evidence.");
+
+            var pkt = s.PrepareDecision(new("a1", 0) { Question = "Check tgt-nomem track status" });
+            Require(pkt.VisibleContacts!.Select(c => c.TrackId).SequenceEqual(["trk-nomem"]) &&
+                    pkt.VisibleEvidence.Any(e => e.Id == "sensors/trk-nomem"),
+                "PrepareDecision without memory missed queried sensor contact or evidence.");
+
+            s.ReportAreaSweep(new("sw-nm", 0, "aff-a", SiteId: "site-nm", ObserverActorId: "a1"));
+            Reject<InvalidOperationException>(() => s.ResolveDecision(new(pkt.PacketId, "{\"choice\":1}")),
+                "Stale decision packet");
+        }
     }
 
     private static void CheckLongHorizonRolloverAndTamper(string root)

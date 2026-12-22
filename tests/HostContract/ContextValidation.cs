@@ -1,4 +1,5 @@
 #nullable enable
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -76,12 +77,429 @@ internal static class ContextValidation
         Console.WriteLine("PASS delayed semantic ticket, new revision, follow-up and listener isolation via in-memory transport.");
     }
 
+    private static void LineageChecks()
+    {
+        var memory = new PersonalMemory();
+        foreach (var actor in new[] { "mentor", "student" }) memory.Register(actor);
+        memory.Learn(new("manual", "lore", "canon", "school", 2, "Work in pairs", ["mentor"],
+            UntilTick: 10, DiscloseTo: ["student"]));
+        memory.Teach(new("lesson", "mentor", "student", 4, new("lore", "manual")));
+        var image = memory.Capture();
+        var lesson = image.Cards!.Single(c => c.RecordId == "lesson");
+        foreach (var changed in new[]
+        {
+            lesson with { UntilTick = 12 }, lesson with { DiscloseTo = null },
+            lesson with { LessonDepth = 7 }, lesson with { Practice = new("unrelated") },
+            lesson with { OriginId = "different" }, lesson with { Text = "New doctrine" }
+        })
+        {
+            var bad = image with { Cards = image.Cards!.Select(c => c == lesson ? changed : c).ToArray() };
+            try { PersonalMemory.Restore(bad); }
+            catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or ArgumentException) { continue; }
+            throw new Exception("Altered lineage survived restore.");
+        }
+        // Simulate a reader's pre-lineage lesson and replay the original teaching interaction.
+        var legacy = image with { Cards = image.Cards!.Select(c => c with { LessonDepth = null, OriginId = null }).ToArray() };
+        var old = PersonalMemory.Restore(legacy);
+        Require(!old.Teach(new("lesson", "mentor", "student", 4, new("lore", "manual"))), "Duplicate legacy lesson");
+        Console.WriteLine("PASS lesson tampering, restriction and legacy receipt replay.");
+    }
+
+    private static void DecisionRetrievalReviewChecks()
+    {
+        var caps = ModuleCatalog.Capabilities();
+        foreach (string cap in new[] { "practiceScope", "episodeRecall", "groupAudience", "rankFusion", "lessonLineage" })
+            Require(caps.TryGetValue(cap, out var info) && info.Module == "retrieval" && info.Version == 1,
+                $"Missing retrieval capability {cap}.");
+        Require(caps.TryGetValue("decisionRetrieval", out var delInfo) && delInfo.Module == "deliberation" && delInfo.Version == 1,
+            "Missing decisionRetrieval capability on deliberation.");
+
+        // F1 & F5: Unscoped automatic decision newest-visible backfill + unknown-serial anchor clearing
+        var mfBasic = new HostManifest(1, "rev-basic", ["actorIds", "witnesses", "opportunities", "actionOutcomes"],
+            ["identity", "memory", "retrieval", "behavior", "deliberation"]);
+        using (var s = EngineSession.Connect(mfBasic))
+        {
+            s.BindActor(new("hk-a1", "a1", "unit", Capabilities: ["witness"]));
+            s.DefineNeed(new("hull", 100, 1, 10));
+            s.DefineResource(new("parts", 100));
+            s.DefineAction(new("repair", 1, "parts", 1, 1, [new("hull", 20)]));
+            s.SupplyTarget(new("depot", "parts", 10, 1));
+            s.AddNeed(new("a1", "hull", 40));
+            s.SetupAutonomy(new([new("base", [], ["depot"])]));
+
+            s.AdvanceAutonomy(new(1, 16, 1));
+            s.Observe(new("ev-tanks", 1, "Enemy tanks are crossing the river toward us", ["a1"]));
+            s.AdvanceAutonomy(new(2, 16, 2));
+            s.Observe(new("ev-fuel", 2, "Fuel is nearly gone", ["a1"]));
+
+            var noMatchBackfill = s.PrepareDecision(new("a1", 2));
+            Require(noMatchBackfill.VisibleEvidence.Select(e => e.Id).SequenceEqual(["ev-fuel", "ev-tanks"]),
+                "Automatic decision dropped recent memories when none matched legal moves.");
+
+            s.Observe(new("ev-kit", 0, "repair kit in north bunker", ["a1"]));
+            var matchFirst = s.PrepareDecision(new("a1", 2));
+            Require(matchFirst.VisibleEvidence.Select(e => e.Id).SequenceEqual(["ev-kit", "ev-fuel", "ev-tanks"]),
+                "Automatic decision failed to rank matching memory before newest backfill.");
+
+            var explicitMismatch = s.PrepareDecision(new("a1", 2) { Question = "amphibians" });
+            Require(explicitMismatch.VisibleEvidence.Length == 0,
+                "Explicit mismatching question unexpectedly backfilled unrelated rows.");
+
+            s.Learn(new("scene-1", "lore", "canon", "observer", 0, "The accordion rests by the window.", ["a1"]));
+            var missingSerial = s.CompileContext(new("a1", "Where is order-77?", 2, Anchors: [new("lore", "scene-1")]));
+            Require(missingSerial.Evidence.Length == 0 && missingSerial.Outcome == "no-match" && missingSerial.OmittedForBudget == 0,
+                "Missing exact serial retained unrelated pinned anchor or misreported outcome.");
+            var normalAnchor = s.CompileContext(new("a1", "Where is the accordion?", 2, Anchors: [new("lore", "scene-1")]));
+            Require(normalAnchor.Evidence.Single().Id == "scene-1",
+                "Answerable query dropped its matching record.");
+        }
+
+        // F2 & F4: 1,000-memory prepare/resolve latency, fast-path invalidation accuracy, and small maxBytes with long target IDs
+        var mfBench = new HostManifest(1, "rev-bench", ["actorIds", "witnesses", "opportunities", "actionOutcomes"],
+            ["identity", "memory", "retrieval", "behavior", "deliberation"]);
+        using (var s = EngineSession.Connect(mfBench))
+        {
+            s.BindActor(new("hk-b", "bench", "unit", Capabilities: ["witness"]));
+            s.BindActor(new("hk-o", "other", "unit", Capabilities: ["witness"]));
+            s.DefineNeed(new("hull", 100, 1, 10));
+            var targetIds = new string[8];
+            for (int k = 0; k < 8; k++)
+            {
+                string resId = $"long_resource_identifier_{k}_abcdefghijklmnopqrstuvwxyz";
+                string actId = $"long_action_identifier_{k}_abcdefghijklmnopqrstuvwxyz";
+                string tgtId = $"long_target_identifier_{k}_abcdefghijklmnopqrstuvwxyz";
+                targetIds[k] = tgtId;
+                s.DefineResource(new(resId, 100));
+                s.DefineAction(new(actId, 1, resId, 1, 1, [new("hull", 20)]));
+                s.SupplyTarget(new(tgtId, resId, 10, 1));
+            }
+            s.AddNeed(new("bench", "hull", 40));
+            for (int i = 0; i < 1000; i++)
+                s.Observe(new($"m{i:D4}", 0, $"Routine logistics log entry {i} along sector corridor", ["bench"]));
+
+            // F4: AutoFocus never pushes 384 or 512 maxBytes over the fixed budget despite 8 long target names
+            foreach (int smallBudget in new[] { 384, 512 })
+            {
+                var smallPkt = s.PrepareDecision(new("bench", 0) { MaxBytes = smallBudget });
+                Require(smallPkt.LegalMoves.Length == 8, "Expected 8 legal moves on small budget decision packet.");
+            }
+
+            // Warm up JIT before measuring
+            for (int w = 0; w < 5; w++)
+            {
+                var wp = s.PrepareDecision(new("bench", 0));
+                s.ResolveDecision(new(wp.PacketId, "{\"choice\":0}"));
+            }
+            var prepMs = new double[100];
+            var resMs = new double[100];
+            for (int run = 0; run < 100; run++)
+            {
+                long t0 = Stopwatch.GetTimestamp();
+                var pkt = s.PrepareDecision(new("bench", 0));
+                prepMs[run] = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+
+                long t1 = Stopwatch.GetTimestamp();
+                s.ResolveDecision(new(pkt.PacketId, "{\"choice\":0}"));
+                resMs[run] = Stopwatch.GetElapsedTime(t1).TotalMilliseconds;
+            }
+            Array.Sort(prepMs);
+            Array.Sort(resMs);
+            double prepP50 = prepMs[50], prepP95 = prepMs[95];
+            double resP50 = resMs[50], resP95 = resMs[95];
+            Console.WriteLine(FormattableString.Invariant(
+                $"PASS decision retrieval benchmark n=1000 prepareP50={prepP50:F4}ms prepareP95={prepP95:F4}ms resolveP50={resP50:F4}ms resolveP95={resP95:F4}ms"));
+            Require(prepP50 < 20.0 && resP50 < 2.0 && resP50 < prepP50 * 0.25,
+                $"Expected fast prepare (<20ms) and O(1) resolve (<2ms and <25% of prepare), got prepare={prepP50:F4}ms resolve={resP50:F4}ms.");
+
+            // Unrelated observation preserves validity; relevant mutations invalidate
+            var live = s.PrepareDecision(new("bench", 0));
+            s.Observe(new("other-only", 0, "Unrelated chatter for other actor", ["other"]));
+            Require(s.ResolveDecision(new(live.PacketId, "{\"choice\":0}")).Status == "abstained",
+                "Unrelated observation wrongly invalidated decision packet.");
+
+            var staleMem = s.PrepareDecision(new("bench", 0));
+            s.Observe(new("bench-new", 0, "hull damage blocks long_action_identifier_0_abcdefghijklmnopqrstuvwxyz at long_target_identifier_0_abcdefghijklmnopqrstuvwxyz", ["bench"]));
+            try { s.ResolveDecision(new(staleMem.PacketId, "{\"choice\":0}")); throw new Exception("Relevant memory did not invalidate packet."); }
+            catch (InvalidOperationException) { }
+
+            var staleTarget = s.PrepareDecision(new("bench", 0));
+            s.ReconcileTarget(new("rev-bench", "long_target_identifier_0_abcdefghijklmnopqrstuvwxyz", 0, 1, 0, "host", "empty"));
+            try { s.ResolveDecision(new(staleTarget.PacketId, "{\"choice\":0}")); throw new Exception("Target depletion did not invalidate packet."); }
+            catch (InvalidOperationException) { }
+
+            var staleRole = s.PrepareDecision(new("bench", 0));
+            s.BindActor(new("hk-b", "bench", "unit", Roles: ["scout"], Capabilities: ["witness"], ExpectedRevision: 1));
+            try { s.ResolveDecision(new(staleRole.PacketId, "{\"choice\":0}")); throw new Exception("Actor revision change did not invalidate packet."); }
+            catch (InvalidOperationException) { }
+
+            var staleDef = s.PrepareDecision(new("bench", 0));
+            s.DefineAction(new("long_action_identifier_2_abcdefghijklmnopqrstuvwxyz", 2,
+                "long_resource_identifier_2_abcdefghijklmnopqrstuvwxyz", 1, 2, [new("hull", 25)]));
+            try { s.ResolveDecision(new(staleDef.PacketId, "{\"choice\":0}")); throw new Exception("Action version bump did not invalidate packet."); }
+            catch (InvalidOperationException) { }
+
+            s.SetupAutonomy(new([new("base", [], targetIds)]));
+            s.EnrollActor(new("bench", "base"));
+            var staleCommit = s.PrepareDecision(new("bench", 0));
+            s.SetCommitment(new("bench", "g1", "hq", 1, "long_action_identifier_1_abcdefghijklmnopqrstuvwxyz", 0, 5, 50,
+                TargetId: "long_target_identifier_1_abcdefghijklmnopqrstuvwxyz"));
+            try { s.ResolveDecision(new(staleCommit.PacketId, "{\"choice\":0}")); throw new Exception("Commitment update did not invalidate packet."); }
+            catch (InvalidOperationException) { }
+        }
+
+        DecisionPrepareResolveScaleChecks();
+        DecisionCacheSourceChecks();
+
+        Console.WriteLine("PASS PR #319 decision retrieval backfill, small-budget auto-focus, capabilities, unknown-serial anchors, and 1000-memory benchmark.");
+    }
+
+    private static void DecisionPrepareResolveScaleChecks()
+    {
+        var mfBatch = new HostManifest(1, "rev-batch-bench", ["actorIds", "witnesses", "opportunities", "actionOutcomes"],
+            ["identity", "memory", "retrieval", "behavior", "deliberation"]);
+        using var s = EngineSession.Connect(mfBatch);
+        s.DefineNeed(new("hull", 100, 1, 10));
+        for (int k = 0; k < 8; k++)
+        {
+            s.DefineResource(new($"res_{k}", 100));
+            s.DefineAction(new($"act_{k}", 1, $"res_{k}", 1, 1, [new("hull", 20)]));
+            s.SupplyTarget(new($"tgt_{k}", $"res_{k}", 10, 1));
+        }
+        s.BindActor(new("hk-unrel", "unrelated", "unit", Capabilities: ["witness"]));
+        for (int a = 0; a < 40; a++)
+        {
+            string aid = $"a{a:D2}";
+            s.BindActor(new($"hk-{aid}", aid, "unit", Capabilities: ["witness"]));
+            s.AddNeed(new(aid, "hull", 40));
+            for (int i = 0; i < 1000; i++)
+                s.Observe(new($"b-{aid}-{i:D4}", 0, $"Sector maintenance entry {i} for unit {aid}", [aid]));
+        }
+
+        for (int w = 0; w < 3; w++)
+        {
+            var wp = s.PrepareDecision(new($"a{w:D2}", 0));
+            Require(s.ResolveDecision(new(wp.PacketId, "{\"choice\":0}")).Status == "abstained", "Warmup resolve failed.");
+        }
+
+        var pkts = new DecisionPacket[40];
+        var prepAllMs = new double[40];
+        var resAllMs = new double[40];
+        for (int a = 0; a < 40; a++)
+        {
+            long t0 = Stopwatch.GetTimestamp();
+            pkts[a] = s.PrepareDecision(new($"a{a:D2}", 0));
+            prepAllMs[a] = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+        }
+        for (int a = 0; a < 40; a++)
+        {
+            long t1 = Stopwatch.GetTimestamp();
+            var rec = s.ResolveDecision(new(pkts[a].PacketId, "{\"choice\":0}"));
+            resAllMs[a] = Stopwatch.GetElapsedTime(t1).TotalMilliseconds;
+            Require(rec.Status == "abstained", "Prepare-all/resolve-all unexpected status.");
+        }
+        Array.Sort(prepAllMs);
+        Array.Sort(resAllMs);
+        double prepAllP50 = prepAllMs[20];
+        double resAllP50 = resAllMs[20];
+        Require(resAllP50 < 2.0 && resAllP50 < prepAllP50 * 0.25,
+            $"Prepare-all/resolve-all missed target: prepareAllP50={prepAllP50:F4}ms resolveAllP50={resAllP50:F4}ms.");
+
+        var unrelMs = new double[20];
+        for (int i = 0; i < 20; i++)
+        {
+            var pkt = s.PrepareDecision(new("a00", 0));
+            s.Observe(new($"unrel-obs-{i}", 0, $"Unrelated dispatch log {i}", ["unrelated"]));
+            long t2 = Stopwatch.GetTimestamp();
+            var rec = s.ResolveDecision(new(pkt.PacketId, "{\"choice\":0}"));
+            unrelMs[i] = Stopwatch.GetElapsedTime(t2).TotalMilliseconds;
+            Require(rec.Status == "abstained", "Unrelated observation invalidated actor packet.");
+        }
+        Array.Sort(unrelMs);
+        double unrelP50 = unrelMs[10];
+        Require(unrelP50 < 2.0 && unrelP50 < prepAllP50 * 0.25,
+            $"Unrelated-observation resolve missed target: prepareAllP50={prepAllP50:F4}ms unrelatedResolveP50={unrelP50:F4}ms.");
+        Console.WriteLine(FormattableString.Invariant(
+            $"PASS decision prepare-all/resolve-all (40x1000) prepareAllP50={prepAllP50:F4}ms resolveAllP50={resAllP50:F4}ms unrelatedResolveP50={unrelP50:F4}ms"));
+    }
+
+    private static void DecisionCacheSourceChecks()
+    {
+        static void ExpectStale(EngineSession sess, string packetId, string why)
+        {
+            try
+            {
+                sess.ResolveDecision(new(packetId, "{\"choice\":0}"));
+                throw new Exception($"Expected stale packet invalidation: {why}");
+            }
+            catch (InvalidOperationException) { }
+        }
+
+        var mfSources = new HostManifest(1, "rev-sources", ["actorIds", "witnesses", "opportunities", "actionOutcomes"],
+            ["identity", "memory", "retrieval", "behavior", "deliberation", "social", "affect", "sensors", "chronicle"]);
+        using var s = EngineSession.Connect(mfSources);
+        s.DefineNeed(new("hull", 100, 1, 10));
+        s.DefineResource(new("parts", 100));
+        s.DefineAction(new("repair", 1, "parts", 1, 1, [new("hull", 20)]));
+        s.SupplyTarget(new("depot", "parts", 10, 1));
+        s.BindActor(new("hk-a1", "a1", "unit", Affiliations: ["aff-a"], Capabilities: ["witness"]));
+        s.BindActor(new("hk-lst", "listener", "unit", Affiliations: ["aff-a"], Capabilities: ["witness"]));
+        s.BindActor(new("hk-oth", "other", "unit", Affiliations: ["aff-other"], Capabilities: ["witness"]));
+        s.BindActor(new("hk-tmp", "temp", "unit", Affiliations: ["aff-other"], Capabilities: ["witness"]));
+        foreach (string aid in new[] { "a1", "listener", "other", "temp" })
+        {
+            s.AddNeed(new(aid, "hull", 40));
+            s.RecordLifecycle(new($"seed-{aid}", 0, aid, "seed"));
+        }
+
+        // 1. Memory/Knowledge non-interference and per-source invalidation
+        var pPrivOther = s.PrepareDecision(new("a1", 0) { MaxEvidence = 16 });
+        s.Learn(new("priv-other", "lore", "canon", "src", 0, "Secret note about repair depot for other.", ["other"]));
+        Require(s.ResolveDecision(new(pPrivOther.PacketId, "{\"choice\":0}")).Status == "abstained",
+            "Private knowledge for another actor wrongly invalidated packet.");
+
+        var pObs = s.PrepareDecision(new("a1", 0) { MaxEvidence = 16 });
+        s.Observe(new("obs-a1", 0, "repair kit stored at depot", ["a1"]));
+        ExpectStale(s, pObs.PacketId, "own Observe");
+
+        var pPub = s.PrepareDecision(new("a1", 0) { MaxEvidence = 16 });
+        s.Learn(new("pub-lore", "lore", "canon", "src", 0, "Public handbook for repair at depot", [], Public: true));
+        ExpectStale(s, pPub.PacketId, "public Learn");
+
+        var pPrivA1 = s.PrepareDecision(new("a1", 0) { MaxEvidence = 16 });
+        s.Learn(new("priv-a1", "lore", "canon", "src", 0, "Assigned repair duty at depot", ["a1"]));
+        ExpectStale(s, pPrivA1.PacketId, "private Learn to actor");
+
+        s.Learn(new("lesson-src", "lore", "canon", "other", 0, "Special repair technique at depot", ["other"]));
+        var pTeach = s.PrepareDecision(new("a1", 0) { MaxEvidence = 16 });
+        s.Teach(new("lesson-a1", "other", "a1", 0, new("lore", "lesson-src")));
+        ExpectStale(s, pTeach.PacketId, "Teach to actor");
+
+        // 2. Social visible record
+        var pSoc = s.PrepareDecision(new("a1", 0) { MaxEvidence = 16 });
+        s.RecordSocial(new("soc-see", 0, "a1", "see", Subject: "depot", Predicate: "stock", Value: "ready"));
+        ExpectStale(s, pSoc.PacketId, "RecordSocial see");
+
+        // 3. Affect + listener observation unlocking affect cause via CanListenerSeeAffectEvidence
+        s.Observe(new("aff-ev-mem", 0, "Hardship at depot", ["a1"], Site: "depot"));
+        var pAff = s.PrepareDecision(new("a1", 0) { MaxEvidence = 16 });
+        s.RecordAffect(new("aff-hard", 0, "a1", "hardship", "aff-ev-mem", Site: "depot", Intensity: 2));
+        ExpectStale(s, pAff.PacketId, "RecordAffect");
+
+        s.RecordSocial(new("shared-help", 0, "other", "help", Other: "a1"));
+        s.RecordAffect(new("aff-res", 0, "a1", "rescue", "shared-help", OtherActorId: "other", Intensity: 2));
+        var pLstAff = s.PrepareDecision(new("a1", 0, MaxEvidence: 16, ListenerId: "listener") { Question = "rescue" });
+        s.Observe(new("shared-help", 0, "Witnessed help event", ["listener"]));
+        ExpectStale(s, pLstAff.PacketId, "Listener Observe unlocking Affect cause");
+
+        // 4. SensorContacts new track + in-place Summary update
+        var pSensNew = s.PrepareDecision(new("a1", 0) { MaxEvidence = 16, Question = "radar contact" });
+        s.ReportSensorDetection(new("det-1", 0, "trk-1", "aff-a", "contact", 90, SiteId: "depot", ObserverActorId: "a1",
+            Summary: "Initial radar contact near depot"));
+        ExpectStale(s, pSensNew.PacketId, "new ReportSensorDetection");
+
+        var pSensUpd = s.PrepareDecision(new("a1", 0) { MaxEvidence = 16, Question = "radar contact" });
+        s.ReportSensorDetection(new("det-2", 0, "trk-1", "aff-a", "contact", 90, SiteId: "depot", ObserverActorId: "a1",
+            Summary: "Updated radar contact confirmed"));
+        ExpectStale(s, pSensUpd.PacketId, "in-place ReportSensorDetection Summary update");
+
+        var pSensCap = s.PrepareDecision(new("a1", 0, MaxEvidence: 0) { MaxContacts = 1 });
+        s.ReportSensorDetection(new("det-3", 0, "trk-2", "aff-a", "contact", 50, SiteId: "depot", ObserverActorId: "a1",
+            Summary: "Lower-confidence second contact"));
+        ExpectStale(s, pSensCap.PacketId, "OmittedContacts increase under MaxContacts=1");
+
+        // 5. TurnContext non-interference + scoped invalidation
+        var scopeA1 = s.TurnContextStatus(new("a1", "listener"));
+        var scopeOther = s.TurnContextStatus(new("other", "listener"));
+        var pTurnOther = s.PrepareDecision(new("a1", 0, MaxEvidence: 16, ListenerId: "listener") { Question = "turn signal" });
+        s.ReplaceTurnContext(new(scopeOther.SessionId, "other", "listener", 1, 0, [new("tf-other", "unrelated turn signal", "host")]));
+        Require(s.ResolveDecision(new(pTurnOther.PacketId, "{\"choice\":0}")).Status == "abstained",
+            "Other audience ReplaceTurnContext wrongly invalidated packet.");
+
+        var pTurnSelf = s.PrepareDecision(new("a1", 0, MaxEvidence: 16, ListenerId: "listener") { Question = "turn signal" });
+        s.ReplaceTurnContext(new(scopeA1.SessionId, "a1", "listener", 1, 0, [new("tf-a1", "urgent turn signal at depot", "host")]));
+        ExpectStale(s, pTurnSelf.PacketId, "matching audience ReplaceTurnContext");
+
+        // 6. ActorIdentity revision via BindActor
+        var pBind = s.PrepareDecision(new("a1", 0) { MaxEvidence = 16 });
+        s.BindActor(new("hk-a1", "a1", "unit", Roles: ["lead"], Affiliations: ["aff-a"], Capabilities: ["witness"], ExpectedRevision: 1));
+        ExpectStale(s, pBind.PacketId, "BindActor identity revision change");
+
+        // 7. Lifecycle departure (listener + actor)
+        var pLifeLst = s.PrepareDecision(new("a1", 0, MaxEvidence: 16, ListenerId: "temp"));
+        s.RecordLifecycle(new("life-mig", 0, "temp", "migrate"));
+        ExpectStale(s, pLifeLst.PacketId, "listener lifecycle migrate");
+
+        var pLifeSelf = s.PrepareDecision(new("a1", 0) { MaxEvidence = 16 });
+        s.RecordLifecycle(new("life-die", 0, "a1", "death", Reason: "expired"));
+        ExpectStale(s, pLifeSelf.PacketId, "actor lifecycle death");
+
+        // 8. Behavior/Deliberation envelope changes + Fork operation budget
+        var pAct = s.PrepareDecision(new("other", 0));
+        Require(pAct.LegalMoves.Length == 1 && pAct.LegalMoves[0].ActionId == "repair",
+            "Expected legal move 'repair' before DefineAction version bump.");
+        s.DefineAction(new("repair", 2, "parts", 1, 1, [new("hull", 25)]));
+        ExpectStale(s, pAct.PacketId, "DefineAction version bump");
+
+        var pRec = s.PrepareDecision(new("other", 0));
+        Require(pRec.LegalMoves.Length == 1, "Expected legal move before ReconcileTarget.");
+        s.ReconcileTarget(new("rev-sources", "depot", 0, 1, 0, "host", "depleted"));
+        ExpectStale(s, pRec.PacketId, "ReconcileTarget");
+
+        s.SetupAutonomy(new([new("base", [], ["depot"])]));
+        s.EnrollActor(new("other", "base"));
+        var pAmb = s.PrepareDecision(new("other", 0));
+        s.SetAmbition(new("other", "hull", 1, 10));
+        ExpectStale(s, pAmb.PacketId, "SetAmbition");
+
+        var pCom = s.PrepareDecision(new("other", 0));
+        s.SetCommitment(new("other", "g-o", "hq", 1, "repair", 0, 5, 50));
+        ExpectStale(s, pCom.PacketId, "SetCommitment");
+
+        using var fork = s.Fork(new ForkOptions(MaxOperations: 1));
+        var fp = fork.PrepareDecision(new("other", 0));
+        Require(fork.ResolveDecision(new(fp.PacketId, "{\"choice\":0}")).Status == "abstained",
+            "First ResolveDecision in fork should consume single allowed operation.");
+        try
+        {
+            fork.Observe(new("fork-over", 0, "exceeds single operation budget", ["other"]));
+            throw new Exception("Fork ResolveDecision did not charge operation budget.");
+        }
+        catch (InvalidOperationException) { }
+
+        static void ExpectInvalid(Action act, string why)
+        {
+            try
+            {
+                act();
+                throw new Exception($"Expected ArgumentException: {why}");
+            }
+            catch (ArgumentException) { }
+        }
+
+        // 9. MaxEvidence == 0 still runs ContextRetrieval query validation
+        ExpectInvalid(() => s.PrepareDecision(new("other", 0, MaxEvidence: 0) { Question = " " }),
+            "MaxEvidence=0 with blank Question");
+        ExpectInvalid(() => s.PrepareDecision(new("other", 0, MaxEvidence: 0) { MaxBytes = 100 }),
+            "MaxEvidence=0 with out-of-range MaxBytes");
+        ExpectInvalid(() => s.PrepareDecision(new("other", 0, MaxEvidence: 0) { Domains = ["event", "event"] }),
+            "MaxEvidence=0 with duplicate Domains");
+        ExpectInvalid(() => s.PrepareDecision(new("other", 0, MaxEvidence: 0) { Practice = new PracticeScope() }),
+            "MaxEvidence=0 with empty Practice");
+        ExpectInvalid(() => s.PrepareDecision(new("other", 0, MaxEvidence: 0) { EpisodeId = "ep-1", Practice = new PracticeScope("repair") }),
+            "MaxEvidence=0 with conflicting EpisodeId and Practice");
+        ExpectInvalid(() => s.PrepareDecision(new("other", 0, MaxEvidence: 0) { AdditionalListeners = ["listener"] }),
+            "MaxEvidence=0 with AdditionalListeners and null ListenerId");
+    }
+
     public static void TransportChecks()
     {
         // Dummy credentials exist only in this test executable. It receives an in-memory handler.
         Environment.SetEnvironmentVariable("OPENROUTER_API_KEY", "fixture");
         Environment.SetEnvironmentVariable("SOCIETYSIM_OPENROUTER_EMBED_MODEL", "fixture:free");
         SnapshotChecks();
+        RankingChecks.Run();
+        LineageChecks();
+        DecisionRetrievalReviewChecks();
         Environment.SetEnvironmentVariable("PLAYER2_API_KEY", "fixture");
         var memory = new PersonalMemory();
         foreach (var person in new[] { "sender", "listener", "elsewhere" }) memory.Register(person);
@@ -117,6 +535,16 @@ internal static class ContextValidation
         Require(first.Packet.Evidence[0].Text.EndsWith("did not cross."), "Negation lost.");
         Poll(hosted.Begin(search, new(query, "openrouter")));
         Require(handler.Inputs.Length == 1, "Evidence embeddings billed twice on warm cache.");
+        var fused = query with { Ranking = "rrf" };
+        var resultRrf = Poll(hosted.Begin(new ContextRetrieval("slot", memory, fused), new(fused, "openrouter")));
+        Require(resultRrf.Packet!.Method.EndsWith("+rrf", StringComparison.Ordinal) &&
+            resultRrf.Packet.Evidence.Single().Id == "road" && handler.Inputs.Length == 1,
+            "Rank fusion lost its admitted batch or requested extra evidence.");
+        var group = fused with { AdditionalListeners = ["elsewhere"] };
+        int callsBeforeGroup = handler.Calls;
+        var shared = Poll(hosted.Begin(new ContextRetrieval("slot", memory, group), new(group, "openrouter")));
+        Require(shared.Detail == "group-local" && shared.Packet!.Evidence.Length == 0 &&
+            handler.Calls == callsBeforeGroup, "Group query left the local evidence boundary.");
         foreach (var failure in new[] { "429", "malformed" })
         {
             handler.Mode = failure;

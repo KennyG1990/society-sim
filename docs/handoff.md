@@ -15,7 +15,7 @@ Use one adapter writer. Bind callbacks to stable actor IDs, including the scene 
 | `executionStatus` | `ReadExecution` | With empty data, read sessionId, tick and batch. With actorId, also read executor, revision, turns, place, waiting, step if pending and the last applicable receipt. |
 | `advanceAutonomy` | `AdvanceAutonomy` | Include the live sessionId with the usual until, budget, batch and optional contextId. Check waiting actors even when caught up. |
 | `setExecutor` | `SetExecutor` | Pass sessionId, actorId, current batch, current turns, current step token if pending, next revision and the new executor. A retry of the latest identical transfer returns false for applied. Read current status after any race. |
-| `respondExecution` | `RespondExecution` | After waiting becomes true, send actorId, sessionId, current revision, token and Boolean success. The last identical result under that owner can be retried. A conflicting or superseded reply fails. The fixed-mode respondAutonomy API cannot settle mixed work. |
+| `respondExecution` | `RespondExecution` | After waiting becomes true, send actorId, sessionId, current revision, token and Boolean success. The last identical result under that owner can be retried. A conflicting or superseded reply fails. The fixed-mode respondAutonomy API cannot settle mixed work. Add `outcomePending: true` when the real result will be [reported later](autonomy.md#report-the-real-result-later). |
 
 Example using the packaged Python client and helpers, with an enrolled actor named maker. Keep the physical host's request tied to the original session, revision, actor and step.
 

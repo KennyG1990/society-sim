@@ -1103,6 +1103,7 @@ public sealed partial class EngineSession : IDisposable
     public bool Learn(KnowledgeCard card)
     {
         ArgumentNullException.ThrowIfNull(card);
+        if (card.LessonDepth != null) throw new ArgumentException("Only teach can issue a lesson.");
         CheckForkMutation(card.Tick);
         if (card.Domain=="turn" && snapshots.Values.Any(s=>s.Facts.Any(f=>f.Id==card.RecordId)))
             throw new ArgumentException("Choose a distinct permanent record ID.");
@@ -1119,7 +1120,7 @@ public sealed partial class EngineSession : IDisposable
         ArgumentNullException.ThrowIfNull(lesson);
         CheckForkMutation(lesson.Tick);
         ArgumentNullException.ThrowIfNull(lesson.From);
-        if (!Accepts("skill") || !Accepts(lesson.From.Domain)) throw new InvalidOperationException("Knowledge domain disabled.");
+        if (!Accepts(ContextKnowledge.LessonDomain(lesson.From.Domain)) || !Accepts(lesson.From.Domain)) throw new InvalidOperationException("Knowledge domain disabled.");
         if (!Retrieval.HasLesson(lesson.LessonId))
         {
             if (Departed(lesson.TeacherId) || Departed(lesson.LearnerId))

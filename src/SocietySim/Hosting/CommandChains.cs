@@ -259,7 +259,7 @@ internal sealed class CommandBook
     internal const int MaxDirectives = 4_096;
     internal const int MaxTriggersPerDirective = 16;
     internal const int MaxOrders = 16_384;
-    internal const int MaxSuccessions = 8_192;
+    internal const int MaxSuccessions = 4_096;
     internal const int MaxEvents = 65_536;
 
     private static readonly HashSet<string> AllowedScopes = new(StringComparer.Ordinal)
@@ -806,9 +806,10 @@ internal sealed class CommandBook
         foreach (string id in lost) delegations.Remove(id);
 
         foreach (var d in directives.Values.Where(d => gone.Contains(d.GroupId)).ToArray()) directives.Remove(d.DirectiveId);
-        var settled = orders.Values.Where(o => gone.Contains(o.GroupId)).ToArray();
-        foreach (var o in settled) orders.Remove(o.OrderId);
-        if (settled.Length > 0) settledOrders.Clear();
+        var lostOrders = orders.Values.Where(o => gone.Contains(o.GroupId)).ToArray();
+        foreach (var o in lostOrders) orders.Remove(o.OrderId);
+        if (lostOrders.Length > 0)
+            settledOrders.Reset(orders.Values.Where(o => o.ResolvedTick != null).Select(o => (o.OrderId, o.ResolvedTick!.Value)));
         successions.RemoveAll(s => gone.Contains(s.GroupId));
     }
 
@@ -828,13 +829,6 @@ internal sealed class CommandBook
             }
             return true;
         }
-    }
-
-    private void AddSuccession(CommandSuccessionView change)
-    {
-        // Saves from before this limit can hold more.
-        if (successions.Count >= MaxSuccessions) successions.RemoveRange(0, successions.Count - MaxSuccessions + 1);
-        successions.Add(change);
     }
 
     internal CommandSuccessionView? ManageGroup(
@@ -1034,7 +1028,7 @@ internal sealed class CommandBook
                     if (o.GroupId == g.GroupId && o.Status is "inTransit" or "delayed" or "delivered" or "active")
                     {
                         string nextSt = o.Status is "inTransit" or "delayed" ? "undelivered" : "aborted";
-                        orders[ordKey] = o with { Status = nextSt, ResolvedTick = request.Tick, ResolutionReason = request.Reason ?? "groupDissolved" };
+                        SettleOrder(o, nextSt, request.Tick, request.Reason ?? "groupDissolved");
                     }
                 }
                 break;
@@ -1280,7 +1274,8 @@ internal sealed class CommandBook
         EnsureEventCapacity(request.Tick);
         Require(!orders.ContainsKey(request.OrderId), "Command order ID already exists.");
         bool full = orders.Count >= MaxOrders;
-        Require(!full || AnySettledOrderBefore(request.Tick), "Command order capacity reached.");
+        // Only orders settled before this tick count, so a newer order that reuses an ID never shares its issue tick.
+        Require(!full || settledOrders.AnyBefore(request.Tick), "Command order capacity reached.");
         Require(request.Priority is >= 1 and <= 1000, "Order priority must be in 1..1000.");
         if (request.LatencyTicks is int lt)
             Require(lt is >= 0 and <= MaxCost, "Order latencyTicks out of range.");
@@ -1343,14 +1338,18 @@ internal sealed class CommandBook
         return view;
     }
 
-    // Only orders settled before this tick count, so a newer order that reuses an ID never shares its issue tick.
-    // A settled order never changes, and later ones settle at this tick or after, so one search serves until the list runs out.
-    private bool AnySettledOrderBefore(long tick)
+    // Listing each order as it settles keeps a running world and a reopened one dropping the same orders.
+    private void SettleOrder(CommandOrderView order, string status, long tick, string? reason)
     {
-        if (!settledOrders.AnyBefore(tick))
-            foreach (var o in orders.Values)
-                if (o.ResolvedTick < tick) settledOrders.Add(o.OrderId, o.ResolvedTick.Value);
-        return settledOrders.AnyBefore(tick);
+        orders[order.OrderId] = order with { Status = status, ResolvedTick = tick, ResolutionReason = reason };
+        settledOrders.Add(order.OrderId, tick);
+    }
+
+    private void AddSuccession(CommandSuccessionView change)
+    {
+        // Saves from before this limit can hold more.
+        if (successions.Count >= MaxSuccessions) successions.RemoveRange(0, successions.Count - MaxSuccessions + 1);
+        successions.Add(change);
     }
 
     private static CommandDeliveryResult CloneDelivery(CommandDeliveryResult src, bool applied) =>
@@ -1384,7 +1383,7 @@ internal sealed class CommandBook
             if (o.ExpiresAt is long exp && request.Tick >= exp)
             {
                 string nextSt = o.Status is "inTransit" or "delayed" ? "undelivered" : "expired";
-                orders[orderId] = o with { Status = nextSt, ResolvedTick = request.Tick, ResolutionReason = "expired" };
+                SettleOrder(o, nextSt, request.Tick, "expired");
                 expired.Add(orderId);
                 continue;
             }
@@ -1446,12 +1445,7 @@ internal sealed class CommandBook
         else
         {
             Require(o.Status is "delivered" or "active", "Order must be delivered or active before terminal response.");
-            orders[o.OrderId] = o with
-            {
-                Status = request.Outcome,
-                ResolvedTick = request.Tick,
-                ResolutionReason = request.Reason
-            };
+            SettleOrder(o, request.Outcome, request.Tick, request.Reason);
         }
 
         RecordEvent(request.EventId, request.Tick, "respondOrder", hash);
@@ -2053,6 +2047,7 @@ internal sealed class CommandBook
                 throw new InvalidDataException("Invalid resolvedTick on command order in checkpoint.");
             prevId = o.OrderId;
             book.orders[o.OrderId] = o;
+            if (o.ResolvedTick is long settled) book.settledOrders.Add(o.OrderId, settled);
         }
 
         foreach (var sv in image.Successions)

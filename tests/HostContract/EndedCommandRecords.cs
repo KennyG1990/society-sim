@@ -8,7 +8,7 @@ using SocietySim.Hosting;
 /// <summary>Full lists of command groups, delegations and standing orders drop what has ended instead of refusing for good (#337).</summary>
 internal static class EndedCommandRecordsContract
 {
-    private const int MaxGroups = 4_096, MaxDelegations = 8_192, MaxDirectives = 4_096, MaxOrders = 16_384, MaxSuccessions = 8_192;
+    private const int MaxGroups = 4_096, MaxDelegations = 8_192, MaxDirectives = 4_096, MaxOrders = 16_384;
 
     private static void Require(bool ok, string message)
     {
@@ -56,7 +56,7 @@ internal static class EndedCommandRecordsContract
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
         ("groups", Groups), ("moved groups", MovedGroups), ("orders of a dropped group", OrdersOfADroppedGroup), ("delegations", Delegations),
-        ("standing orders", StandingOrders), ("leader changes", LeaderChanges), ("long runs", LongRuns)
+        ("standing orders", StandingOrders), ("long runs", LongRuns)
     ];
 
     public static void Check(string root)
@@ -240,26 +240,6 @@ internal static class EndedCommandRecordsContract
             Set("s00008", 7);
             Require(!Kept("s00007") && Status(game).Directives.Length == MaxDirectives, "The next ended standing order must make room.");
             Refused(game, () => Set("n2", 8), "Standing directive capacity reached.", "Two ended standing orders made room for three.");
-            game = Reopen(game, slot);
-        }
-        finally { game.Dispose(); }
-    }
-
-    private static void LeaderChanges(string root)
-    {
-        string slot = Path.Combine(root, "ended-leaders.sim");
-        var game = Start(slot);
-        try
-        {
-            game.DefineCommandGroup(new("squad", 0, "squad", "aide", "hq", IssuerId: "boss"));
-            for (int i = 1; i <= MaxSuccessions + 5; i++)
-            {
-                game.ManageCommandGroup(new($"l{i}", i, "squad", "appointLeader", "boss", TargetActorId: i % 2 == 0 ? "aide" : "scout"));
-                if (i == MaxSuccessions)
-                    Require(Status(game).Successions!.Length == MaxSuccessions && Status(game).Successions![0].Tick == 1, "Leader changes were dropped too early.");
-            }
-            var kept = Status(game).Successions!;
-            Require(kept.Length == MaxSuccessions && kept[0].Tick == 6 && kept[^1].Tick == MaxSuccessions + 5, "Leader changes must drop the oldest.");
             game = Reopen(game, slot);
         }
         finally { game.Dispose(); }

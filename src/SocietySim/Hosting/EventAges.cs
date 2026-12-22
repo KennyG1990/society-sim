@@ -16,5 +16,9 @@ internal sealed class EventAges
 
     internal string TakeOldest() => queue.Dequeue();
 
-    internal void Clear() => queue.Clear();
+    internal void Reset(IEnumerable<(string Id, long Tick)> entries)
+    {
+        queue.Clear();
+        queue.EnqueueRange(entries.Select(static e => (e.Id, (e.Tick, e.Id))));
+    }
 }

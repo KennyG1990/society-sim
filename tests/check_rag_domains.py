@@ -122,7 +122,13 @@ def check(args, directory, adapter):
     }
     catalog = json.loads(subprocess.check_output([args.dotnet, CLI, "modules"], text=True))
     retrieval = next(item for item in catalog["modules"] if item["id"] == "retrieval")
+    deliberation = next(item for item in catalog["modules"] if item["id"] == "deliberation")
     assert retrieval["domainVersion"] == 1 and set(retrieval["domains"]) == domains
+    for cap in ("practiceScope", "episodeRecall", "groupAudience", "rankFusion", "lessonLineage"):
+        assert retrieval[cap + "Version"] == 1
+        assert catalog["capabilities"][cap] == {"module": "retrieval", "version": 1}
+    assert deliberation["decisionRetrievalVersion"] == 1
+    assert catalog["capabilities"]["decisionRetrieval"] == {"module": "deliberation", "version": 1}
     slot = directory / "test.sim"
     earlier = directory / "rewind.sim"
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
@@ -421,6 +427,10 @@ if __name__ == "__main__":
             with ZipFile(args.starter) as archive:
                 archive.extractall(adapter)
         print(json.dumps(check(args, folder, adapter), indent=2))
+        if args.starter:
+            from client import GameConnection
+            from portable_retrieval import verify
+            verify(folder, GameConnection)
         print(
             "PASS: cross-domain retrieval, exact coverage, gates, disclosure, learning, host action, profiles and rewind."
         )
