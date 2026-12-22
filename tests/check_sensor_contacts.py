@@ -88,6 +88,7 @@ def run_wildlife_dialogue_and_isolation(root: Path, GameConnection, dotnet: str)
         pkt_n2 = g.call("prepareDecision", actorId="ranger_n2", tick=0, listenerId="ranger_n1")
         assert pkt_n2["legalMoves"][0]["targetId"] == "elk_tag_14"
         assert [c["trackId"] for c in pkt_n2["visibleContacts"]] == ["trk-elk-14", "trk-marmot-9"]
+        assert pkt_n2["omittedContacts"] == 0
 
         pkt_leak_guard = g.call("prepareDecision", actorId="ranger_n1", tick=0, listenerId="ranger_s1")
         assert pkt_leak_guard["visibleContacts"] == [] and pkt_leak_guard["visibleEvidence"] == []
@@ -135,6 +136,66 @@ def run_wildlife_dialogue_and_isolation(root: Path, GameConnection, dotnet: str)
         sh_hist = g.call("querySensorContacts", actorId="ranger_s1", asOfTick=3)["contacts"]
         assert len(sh_hist) == 1 and sh_hist[0]["confidence"] == 66 and sh_hist[0]["state"] == "confirmed"
         g.call("save")
+
+
+def run_blocker_and_scope_checks(root: Path, GameConnection, dotnet: str) -> None:
+    """Isolated #324 packet contact caps, S1 scoped sensorStatus, and #323 clean-sweep policy checks."""
+    slot = root / "wildlife-blockers.sim"
+    cfg = root / "wildlife-blockers.json"
+    cfg.write_text(json.dumps({
+        "version": 1,
+        "world": "w-wildlife-blockers",
+        "provides": ["actorIds", "opportunities", "actionOutcomes", "witnesses"],
+        "enable": ["identity", "behavior", "deliberation", "memory", "sensors"],
+    }), encoding="utf-8")
+
+    with GameConnection(cfg, slot, dotnet=dotnet) as g:
+        g.call("defineNeed", needId="energy", capacity=100, decay=1, weight=10)
+        g.call("bindActor", actorId="ranger_n1", hostKey="hk-ranger_n1", kind="ranger",
+               affiliations=["station_north"], capabilities=["witness"])
+        g.call("bindActor", actorId="ranger_n2", hostKey="hk-ranger_n2", kind="ranger",
+               affiliations=["station_north"])
+        g.call("bindActor", actorId="ranger_s1", hostKey="hk-ranger_s1", kind="ranger",
+               affiliations=["station_south"])
+        g.call("addNeed", actorId="ranger_n2", needId="energy", level=50)
+
+        # #324: Bounded visibleContacts & omittedContacts
+        for i in range(20):
+            g.call("reportSensorDetection", eventId=f"det-cap-{i}", tick=0, trackId=f"trk-cap-{i:02d}",
+                   affiliationId="station_north", fidelity="contact", confidence=30 + i,
+                   siteId="ridge_trail_2", observerActorId="ranger_n1")
+        pkt_def = g.call("prepareDecision", actorId="ranger_n2", tick=0)
+        assert len(pkt_def["visibleContacts"]) == 16 and pkt_def["omittedContacts"] == 4
+        pkt_c3 = g.call("prepareDecision", actorId="ranger_n2", tick=0, maxContacts=3)
+        assert len(pkt_c3["visibleContacts"]) == 3 and pkt_c3["omittedContacts"] == 17
+        pkt_c0 = g.call("prepareDecision", actorId="ranger_n2", tick=0, maxContacts=0)
+        assert pkt_c0["visibleContacts"] == [] and pkt_c0["omittedContacts"] == 20
+        pkt_c100 = g.call("prepareDecision", actorId="ranger_n2", tick=0, maxContacts=100)
+        assert len(pkt_c100["visibleContacts"]) == 20 and pkt_c100["omittedContacts"] == 0
+
+        # S1: actor and affiliation sensorStatus views hide rival transitions & global folded counts
+        g.call("reportSensorDetection", eventId="det-riv-1", tick=0, trackId="trk-s-riv",
+               affiliationId="station_south", fidelity="contact", confidence=90,
+               siteId="ridge_trail_2", observerActorId="ranger_s1")
+        st_s = g.call("sensorStatus", view="actor", actorId="ranger_s1", includeHistory=True)
+        st_n = g.call("sensorStatus", view="affiliation", affiliationId="station_north", includeHistory=True)
+        st_w = g.call("sensorStatus", includeHistory=True)
+        assert st_s["transitionSequence"] == 1 and [t["sequence"] for t in st_s["recentTransitions"]] == [1]
+        assert st_n["transitionSequence"] == 20 and st_w["transitionSequence"] == 21
+        assert "foldedTracks" not in st_s and "foldedEvents" not in st_s and "foldedEvents" not in st_n
+
+        # #323: Routine unfiltered sweep by default leaves untracked remembered sightings untouched, while opt-in enables it
+        g.call("observe", eventId="obs-untracked-n1", tick=0, witnesses=["ranger_n1"],
+               text="Observed cached supply at meadow.", site="meadow")
+        g.call("reportAreaSweep", eventId="sw-meadow-def", tick=1, affiliationId="station_north",
+               siteId="meadow", observerActorId="ranger_n1")
+        assert g.call("evaluateSensorVisibility", actorId="ranger_n1", siteId="meadow", asOfTick=1)["visible"] is True
+        g.call("setSensorPolicy", eventId="pol-n-untracked", tick=1, affiliationId="station_north",
+               sweepDisprovesUntrackedSightings=True)
+        assert g.call("evaluateSensorVisibility", actorId="ranger_n1", siteId="meadow", asOfTick=1)["reason"] == "disproven"
+        g.call("setSensorPolicy", eventId="pol-n-reset", tick=1, affiliationId="station_north",
+               sweepDisprovesUntrackedSightings=False)
+        assert g.call("evaluateSensorVisibility", actorId="ranger_n1", siteId="meadow", asOfTick=1)["visible"] is True
 
 
 def run_orbital_regions_and_invariance(root: Path, GameConnection, encoding: str, dotnet: str) -> None:
@@ -204,6 +265,20 @@ def run_orbital_regions_and_invariance(root: Path, GameConnection, encoding: str
     assert st_dense["tracks"] == st_sparse["tracks"]
     assert st_dense["recentTransitions"] == st_sparse["recentTransitions"]
 
+    # #322: >256 sweeps rollover across save & reopen
+    sw_roll_cfg = root / f"orb-{encoding}-swroll.json"
+    sw_roll_slot = root / f"orb-{encoding}-swroll.sim"
+    sw_roll_cfg.write_text(json.dumps(manifest), encoding="utf-8")
+    with GameConnection(sw_roll_cfg, sw_roll_slot, dotnet=dotnet) as g:
+        g.call("bindActor", actorId="obs_a", hostKey="hk-oa", kind="probe", affiliations=["consortium_a"])
+        for t in range(1, 265):
+            g.call("reportAreaSweep", eventId=f"sw-r-{t}", tick=t, affiliationId="consortium_a", siteId="buoy_1", observerActorId="obs_a")
+        assert g.call("sensorStatus")["foldedSweepTicks"] == 8
+        g.call("save")
+    with GameConnection(sw_roll_cfg, sw_roll_slot, dotnet=dotnet) as g:
+        assert g.call("reportAreaSweep", eventId="sw-r-5000", tick=5000, affiliationId="consortium_a", siteId="buoy_1", observerActorId="obs_a")["applied"] is True
+        assert g.call("sensorStatus")["foldedSweepTicks"] == 9
+
     # Park sensors via configure -> verify save -> re-enable
     cfg_parked = root / f"orb-{encoding}-parked.json"
     parked_m = dict(manifest)
@@ -265,6 +340,7 @@ if __name__ == "__main__":
 
         verify_modules(args.dotnet)
         run_wildlife_dialogue_and_isolation(root, GameConnection, args.dotnet)
+        run_blocker_and_scope_checks(root, GameConnection, args.dotnet)
         for enc in ("plain", "br2"):
             run_orbital_regions_and_invariance(root, GameConnection, enc, args.dotnet)
         print("PASS: V6-S3 sensors (plain & br2), wildlife & orbital domains, aging, sweeps, sharing, zero-leak POV barrier, fork/park, parity & tamper rejection.")
