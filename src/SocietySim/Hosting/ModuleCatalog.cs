@@ -92,6 +92,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? DecisionPacketVersion { get; init; }
     public int? ChronicleVersion { get; init; }
     public int? MarketDynamicsVersion { get; init; }
+    public int? MarketPricingVersion { get; init; }
     public int? TaxationVersion { get; init; }
     public int? CovertMarketVersion { get; init; }
     public int? CoalitionVersion { get; init; }
@@ -134,7 +135,7 @@ public static class ModuleCatalog
         new("cooperation", [], ["mutualAid"], ["setCooperation", "cooperationStatus"], ["institutions", "behavior"]) { CooperationVersion = 1 },
         new("deliberation", [], ["ambitions", "experiments"], ["setAmbition", "suggestAction", "measure", "studyStatus", "prepareDecision", "resolveDecision"], ["identity", "behavior"]) { DeliberationVersion = 1, ComparisonVersion = 1, ProjectVersion = 1, DecisionPacketVersion = 1 },
         new("commerce", [], ["tradeLots", "tradeOrders"], ["trade", "tradeStatus", "previewSettlement", "planWorkshop", "planBusiness", "planProcess"]) { CommerceVersion = 1, SupplierVersion = 1, SettlementVersion = 1, ProcurementVersion = 1, WorkshopVersion = 1, BusinessVersion = 1, ProcessVersion = 1, LeaseVersion = 1 },
-        new("markets", [], ["marketDynamics", "civicTaxation", "covertMarkets"], ["configureMarket", "setTaxPolicy", "marketTrade", "recordMarketSignal", "seizeCovert", "marketStatus"], ["economy", "commerce", "institutions"]) { MarketDynamicsVersion = 1, TaxationVersion = 1, CovertMarketVersion = 1 },
+        new("markets", [], ["marketDynamics", "civicTaxation", "covertMarkets"], ["configureMarket", "setTaxPolicy", "marketTrade", "recordMarketSignal", "seizeCovert", "marketStatus"], ["economy", "commerce", "institutions"]) { MarketDynamicsVersion = 1, MarketPricingVersion = 1, TaxationVersion = 1, CovertMarketVersion = 1 },
         new("social", [], ["socialBeliefs"], ["recordSocial", "socialStatus", "socialVeracity", "recordContest", "contestStatus"], ["identity"]) { SocialVersion = 1, SocialExchangeVersion = 1, RivalryVersion = 1, MandateVersion = 1, DeceptionVersion = 1, ContestVersion = 1, GossipDialogueVersion = 1 },
         new("coalitions", [], ["informalCoalitions", "socialNorms"], ["formCoalition", "pledgeCoalition", "declareAction", "defineNorm", "reportNormBreach", "coalitionStatus"], ["social"]) { CoalitionVersion = 1, NormVersion = 1 },
         new("affect", [], ["affectState"], ["recordAffect", "supportAffect", "affectStatus"], ["identity"]) { AffectVersion = 1 },

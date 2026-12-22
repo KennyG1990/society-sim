@@ -569,6 +569,49 @@ def test_dissolution_biginteger_precharter_and_behavior_clock(root: Path, GameCo
         g.call("save")
 
 
+def test_pricing_options(root: Path, GameConnection) -> None:
+    """#293: signal size, return to base, surplus and later readings over JSON, with a real trade and a reopened save."""
+    cfg, slot = _write_cfg(root, "markets-pricing", [*MARKET_MODULES, "network"], MARKET_PROVIDES, encoding="br2")
+
+    def price(g, good, **query):
+        return next(q for q in g.call("marketStatus", **query)["quotes"] if q["good"] == good)["currentPrice"]
+
+    with GameConnection(cfg, slot) as g:
+        _setup_settlement(g)
+        g.call("defineSettlement", eventId="site", tick=0, siteId="hub")
+        market = dict(tick=0, site="hub", basePrice=100, minPrice=50, maxPrice=200, stepBps=1000)
+        denied(g, "configureMarket", eventId="bad-ref", good="grain", referenceUnits=0, **market)
+        denied(g, "configureMarket", eventId="bad-rate", good="grain", meanReversionBpsPerTick=10001, **market)
+        assert g.call("configureMarket", eventId="m-plain", good="iron", **market)["applied"]
+        assert g.call("configureMarket", eventId="m-grain", good="grain", referenceUnits=100, meanReversionBpsPerTick=100, **market)["applied"]
+        g.call("recordMarketSignal", eventId="p-iron", tick=0, site="hub", good="iron", kind="surplus", units=1000)
+        g.call("recordMarketSignal", eventId="p-grain", tick=0, site="hub", good="grain", kind="shortage", units=1000)
+        assert (price(g, "iron"), price(g, "grain")) == (90, 200)
+        plain, scaled = sorted(g.call("marketStatus")["quotes"], key=lambda q: q["good"], reverse=True)
+        assert "referenceUnits" not in plain and "meanReversionBpsPerTick" not in plain
+        assert scaled["referenceUnits"] == 100 and scaled["meanReversionBpsPerTick"] == 100
+        assert g.call("marketStatus", asOfTick=30)["asOfTick"] == 30 and "asOfTick" not in g.call("marketStatus")
+        assert (price(g, "iron", asOfTick=30), price(g, "grain", asOfTick=30)) == (90, 170)
+
+        # The trade blends with the returned price: 200 -> 150 after 50 ticks, then (150 + 100) / 2.
+        g.call("trade", eventId="lot-p", kind="stock", actorId="seller", tick=50, site="hub", good="grain", units=10)
+        assert g.call("marketTrade", eventId="t-p", tick=50, buyer="buyer", seller="seller", site="hub", good="grain",
+                      lotId="lot-p", units=2, unitPrice=100)["applied"]
+        assert price(g, "grain") == 125 and price(g, "grain", asOfTick=60) == 115
+        denied(g, "marketStatus", asOfTick=49)
+
+        signals = g.call("settlementSignals")["settlements"][0]
+        assert signals["marketStressScore"] == 12 and "marketSurplusScore" not in signals
+        signals = g.call("settlementSignals", includeSurplus=True)["settlements"][0]
+        assert signals["marketStressScore"] == 12 and signals["marketSurplusScore"] == 5
+        past = g.call("settlementSignals", includeSurplus=True, asOfTick=40)["settlements"][0]
+        assert past["marketStressScore"] == 30 and past["marketSurplusScore"] == 5
+        g.call("save")
+        before = [g.call("marketStatus", asOfTick=60), g.call("settlementSignals", includeSurplus=True, asOfTick=40)]
+    with GameConnection(cfg, slot) as g:
+        assert [g.call("marketStatus", asOfTick=60), g.call("settlementSignals", includeSurplus=True, asOfTick=40)] == before
+
+
 def main(argv: list[str] | None = None) -> None:
     if not __debug__:
         raise RuntimeError("Enable Python assertions")
@@ -585,7 +628,8 @@ def main(argv: list[str] | None = None) -> None:
         test_pricing_taxation_covert_and_seizure(root, GameConnection)
         test_parked_law_guard_and_tamper_rejection(root, args.dotnet, GameConnection)
         test_dissolution_biginteger_precharter_and_behavior_clock(root, GameConnection)
-    print("PASS markets: dynamic price bounds, mandate taxation, BigInteger conservation, covert isolation, due-process seizure, and tamper checks")
+        test_pricing_options(root, GameConnection)
+    print("PASS markets: dynamic price bounds, mandate taxation, BigInteger conservation, covert isolation, due-process seizure, pricing options, and tamper checks")
 
 
 if __name__ == "__main__":
