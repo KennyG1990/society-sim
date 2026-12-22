@@ -66,11 +66,21 @@ internal static class SupplyLinesContract
         return JsonNode.Parse(jsonText)!.AsObject();
     }
 
-    private static void TamperAndExpectReject(HostManifest mf, string slot, Action<JsonObject> mutate)
+    private static void TamperAndExpectReject(
+        HostManifest mf,
+        string slot,
+        Action<JsonObject> mutate,
+        bool recomputeSupplyDigest = false,
+        string? expectedContains = null)
     {
         string badSlot = slot + "." + Guid.NewGuid().ToString("N")[..8] + ".tamper.sim";
         var root = ReadCheckpointRoot(slot);
         mutate(root);
+        if (recomputeSupplyDigest)
+        {
+            var img = JsonSerializer.Deserialize<SupplyImage>(root["supply"]!.ToJsonString(), EngineSession.Json)!;
+            root["supply"]!["digest"] = SupplyBook.ComputeImageDigest(img);
+        }
         byte[] plain = Encoding.UTF8.GetBytes(root.ToJsonString());
         byte[] payload;
         byte[] header;
@@ -99,7 +109,7 @@ internal static class SupplyLinesContract
             Reject<InvalidDataException>(() =>
             {
                 using var _ = EngineSession.Connect(mf, badSlot);
-            });
+            }, expectedContains);
         }
         finally
         {
@@ -516,20 +526,20 @@ internal static class SupplyLinesContract
             s.Save();
         }
 
-        TamperAndExpectReject(mfTamper, slotTamper, r => r["supply"]!["digest"] = "00");
+        TamperAndExpectReject(mfTamper, slotTamper, r => r["supply"]!["digest"] = "00", expectedContains: "digest mismatch");
         TamperAndExpectReject(mfTamper, slotTamper, r =>
         {
             r["supply"]!["edges"]![0]!["interdicted"] = false;
-            // Leaves interdictionReason non-null while interdicted=false (caught on digest or validation)
-        });
+            // Leaves interdictionReason non-null while interdicted=false (validated directly inside Restore)
+        }, recomputeSupplyDigest: true, expectedContains: "Invalid supply edge");
         TamperAndExpectReject(mfTamper, slotTamper, r =>
         {
             r["supply"]!["consumers"]![0]!["actorId"] = "ghost-actor";
-        });
+        }, recomputeSupplyDigest: true, expectedContains: "Invalid supply consumer");
         TamperAndExpectReject(mfTamper, slotTamper, r =>
         {
             r["supply"]!["consumers"]![0]!["currentBuffer"] = 99;
-        });
+        }, expectedContains: "digest mismatch");
     }
 
     private static void CheckBidirectionalBulkTransitionsAndMutatorAdvance(string root)
@@ -591,12 +601,12 @@ internal static class SupplyLinesContract
             Require(reopened.SupplyStatus(new() { IncludeHistory = true }).RecentTransitions[^1].Sequence == 1030,
                 "Bulk transition checkpoint reopen failed.");
         }
-        TamperAndExpectReject(mfBulk, slotBulk, r => r["supply"]!["foldedEvents"] = 1);
+        TamperAndExpectReject(mfBulk, slotBulk, r => r["supply"]!["foldedEvents"] = 1, recomputeSupplyDigest: true, expectedContains: "Invalid supply checkpoint header");
         TamperAndExpectReject(mfBulk, slotBulk, r =>
         {
             var recents = r["supply"]!["recentTransitions"]!.AsArray();
             recents.RemoveAt(0);
-        });
+        }, recomputeSupplyDigest: true, expectedContains: "Invalid supply recent transition history length");
 
         // 3. Mutators advance clock before mutating: parity against 1-tick dense stepping
         string slotMutA = Path.Combine(root, "sup-mut-a.sim");
@@ -756,6 +766,63 @@ internal static class SupplyLinesContract
                 $"Restoring w1 supply failed to wake w1 (was {sleepDue}, now {wokeDue}).");
         }
 
+        // 2b. Challenger regression: DefineNode SiteId attachment & RegisterConsumer ActorId reassignment on strained/cutOff consumers
+        string slotReassign = Path.Combine(root, "sup-reassign-wake.sim");
+        using (var s = EngineSession.Connect(Manifest("w-sup-re", ["behavior"], ["opportunities", "actionOutcomes"]), slotReassign))
+        {
+            s.DefineNeed(new("energy", 100, 1, 10));
+            s.DefineResource(new("water", 100));
+            s.DefineAction(new("drink", 1, "water", 1, 1, [new("energy", 30)]));
+            s.SetupAutonomy(new([new("site-attach", ["site-watch"], ["pump"]), new("site-watch", ["site-attach"], ["well"])]));
+            s.SupplyTarget(new("pump", "water", 10, 1));
+            s.SupplyTarget(new("well", "water", 10, 1));
+            s.BindActor(new("hk-1", "w-attach", "worker"));
+            s.BindActor(new("hk-2", "w-other", "worker"));
+            s.BindActor(new("hk-3", "w-unrel", "worker"));
+            s.AddNeed(new("w-attach", "energy", 95));
+            s.AddNeed(new("w-other", "energy", 95));
+            s.AddNeed(new("w-unrel", "energy", 95));
+            s.EnrollActor(new("w-attach", "site-attach", Threshold: 75));
+            s.EnrollActor(new("w-other", "site-watch", Threshold: 75));
+            s.EnrollActor(new("w-unrel", "site-watch", Threshold: 75));
+
+            s.AdvanceAutonomy(new(1, 16, 1));
+            long dueAttach = s.ReadAutonomy(new("w-attach")).Actor!.Due;
+            long dueOther = s.ReadAutonomy(new("w-other")).Actor!.Due;
+            long dueUnrel = s.ReadAutonomy(new("w-unrel")).Actor!.Due;
+            Require(dueAttach > 10 && dueOther > 10 && dueUnrel > 10, "Expected all test actors asleep past tick 10.");
+
+            // Consumer initially has NO ActorId and NO SiteId (on a node without SiteId), yet has a site-regime waiting on site-attach:
+            // Setting SiteId: "site-attach" on the node must detect projected flip (via includeIncomingWakeable) and wake site-attach!
+            s.DefineSupplyNode(new("rn-src", 1, "rw-src", "source", "water", 5));
+            s.DefineSupplyNode(new("rn-dst", 1, "rw-dst", "depot", "water", 0));
+            s.DefineSupplyEdge(new("rn-e", 1, "rw-lane", "rw-src", "rw-dst", "water", 5));
+            s.RegisterSupplyConsumer(new("rc-1", 1, "con-unwake", "rw-dst", "water", BaseConsumptionPerTick: 5, BufferCapacity: 10, InitialBuffer: 10));
+            s.SetSupplyRegime(new("rg-sa", 1, "reg-sa", "site", ScopeId: "site-attach", ConsumptionMultiplierBps: 20_000));
+            Require(s.ReadAutonomy(new("w-attach")).Actor!.Due == dueAttach, "Unattached consumer regime should not wake w-attach yet.");
+
+            s.DefineSupplyNode(new("rn-attach", 1, "rw-dst", "depot", "water", 0, SiteId: "site-attach"));
+            Require(s.ReadAutonomy(new("w-attach")).Actor!.Due < dueAttach && s.ReadAutonomy(new("w-attach")).Actor!.Due <= 1,
+                $"DefineNode attaching SiteId failed to wake site-attach actor (was {dueAttach}, got {s.ReadAutonomy(new("w-attach")).Actor!.Due}).");
+
+            // Cut off supply completely at tick 2, verify already-cutOff consumer reassigning ActorId to sleeping w-other wakes w-other ONLY (not w-unrel)
+            s.UpdateSupplyEdge(new("rn-cut", 1, "rw-lane", Interdicted: true, InterdictionReason: "dry"));
+            s.AdvanceSupply(new("rn-a3", 3));
+            Require(s.SupplyStatus(new(ConsumerId: "con-unwake")).Consumers.Single().Status == "cutOff", "Expected con-unwake cutOff at tick 3.");
+
+            s.RegisterSupplyConsumer(new("rc-re", 3, "con-unwake", "rw-dst", "water",
+                BaseConsumptionPerTick: 5, BufferCapacity: 10, InitialBuffer: 0, ActorId: "w-other"));
+            Require(s.ReadAutonomy(new("w-other")).Actor!.Due < dueOther && s.ReadAutonomy(new("w-other")).Actor!.Due <= 3,
+                $"Reassigning ActorId on already-cutOff consumer failed to wake w-other (was {dueOther}, got {s.ReadAutonomy(new("w-other")).Actor!.Due}).");
+            Require(s.ReadAutonomy(new("w-unrel")).Actor!.Due == dueUnrel,
+                "ActorId-only reassignment falsely woke unrelated actor at same site.");
+
+            // DefineNode changing node SiteId to "site-watch" while con-unwake remains cutOff must wake w-unrel at site-watch!
+            s.DefineSupplyNode(new("rn-move", 3, "rw-dst", "depot", "water", 0, SiteId: "site-watch"));
+            Require(s.ReadAutonomy(new("w-unrel")).Actor!.Due < dueUnrel && s.ReadAutonomy(new("w-unrel")).Actor!.Due <= 3,
+                $"DefineNode reassigning SiteId on already-cutOff consumer failed to wake site-watch actor (was {dueUnrel}, got {s.ReadAutonomy(new("w-unrel")).Actor!.Due}).");
+        }
+
         // 3. Bounded cached advance transitions across 800-tick flapping 1,000-consumer world + tamper checks (Finding #5)
         string slotFlap = Path.Combine(root, "sup-flap-800.sim");
         var mfFlap = Manifest("w-sup-flap");
@@ -790,25 +857,26 @@ internal static class SupplyLinesContract
             Reject<InvalidOperationException>(() => reopened.AdvanceSupply(new("adv-f-1", 999)), "Conflicting supply eventId");
         }
 
-        // Tamper checks for cached advance transition cap & pruned invariants
+        // Tamper checks with recomputed inner SupplyImage digest exercising Restore invariants directly
         TamperAndExpectReject(mfFlap, slotFlap, r =>
         {
             var evs = r["supply"]!["events"]!.AsArray();
             var adv800 = evs.First(e => e!["eventId"]!.GetValue<string>() == "adv-f-800")!;
             adv800["advanceResult"]!["transitions"]!.AsArray().RemoveAt(0);
             adv800["advanceResult"]!["transitionsPruned"] = true;
-            // TransitionsPruned=true with 999 (neither 0 nor 1024) transitions must be rejected
-        });
+            // TransitionsPruned=true with 999 (neither 0 nor 1024) transitions must be rejected by Restore directly
+        }, recomputeSupplyDigest: true, expectedContains: "Invalid advance event payload");
         TamperAndExpectReject(mfFlap, slotFlap, r =>
         {
             var evs = r["supply"]!["events"]!.AsArray();
             var adv796 = evs.First(e => e!["eventId"]!.GetValue<string>() == "adv-f-796")!;
             var adv800 = evs.First(e => e!["eventId"]!.GetValue<string>() == "adv-f-800")!;
-            // Copy 1000 cached transitions back into pruned adv-796 -> total cached 5000 > 4096
+            // Copy 1000 cached transitions back into pruned adv-796 (with tick=796) -> total cached 5000 > 4096
             adv796["advanceResult"]!["transitionsPruned"] = false;
             var cloned = JsonNode.Parse(adv800["advanceResult"]!["transitions"]!.ToJsonString())!.AsArray();
+            foreach (var tr in cloned) tr!["tick"] = 796;
             adv796["advanceResult"]!["transitions"] = cloned;
-        });
+        }, recomputeSupplyDigest: true, expectedContains: "exceeds cached advance transition budget");
         TamperAndExpectReject(mfFlap, slotFlap, r =>
         {
             var evs = r["supply"]!["events"]!.AsArray();
@@ -816,18 +884,20 @@ internal static class SupplyLinesContract
             var adv799 = evs.First(e => e!["eventId"]!.GetValue<string>() == "adv-f-799")!;
             // Monotonicity breach: newer adv-799 pruned while older adv-795 keeps transitions (total stays 4000 <= 4096)
             adv795["advanceResult"]!["transitionsPruned"] = false;
-            adv795["advanceResult"]!["transitions"] = JsonNode.Parse(adv799["advanceResult"]!["transitions"]!.ToJsonString())!.AsArray();
+            var cloned = JsonNode.Parse(adv799["advanceResult"]!["transitions"]!.ToJsonString())!.AsArray();
+            foreach (var tr in cloned) tr!["tick"] = 795;
+            adv795["advanceResult"]!["transitions"] = cloned;
             adv799["advanceResult"]!["transitionsPruned"] = true;
             adv799["advanceResult"]!["transitions"] = new JsonArray();
-        });
+        }, recomputeSupplyDigest: true, expectedContains: "exceeds cached advance transition budget");
 
-        // 4. Affiliation isolation on edges (incl. half-neutral rival edge) & regimes in Status + QueryFlow (Finding #6)
+        // 4. Affiliation isolation on edges (incl. half-neutral rival edge) & regimes (incl. site/region/neutral-on-rival-consumer) (Finding #6)
         string slotAffIso = Path.Combine(root, "sup-aff-iso.sim");
         using (var s = EngineSession.Connect(Manifest("w-sup-aff-iso"), slotAffIso))
         {
             s.DefineSupplyNode(new("n1", 0, "b-src", "source", "fuel", 10, AffiliationId: "blue"));
-            s.DefineSupplyNode(new("n2", 0, "r-src", "source", "fuel", 10, AffiliationId: "red"));
-            s.DefineSupplyNode(new("n3", 0, "rel1", "relay", "fuel", 0)); // neutral
+            s.DefineSupplyNode(new("n2", 0, "r-src", "source", "fuel", 10, AffiliationId: "red", SiteId: "red-bunker", RegionId: "red-sector"));
+            s.DefineSupplyNode(new("n3", 0, "rel1", "relay", "fuel", 0, SiteId: "shared-hub")); // neutral shared site
             s.DefineSupplyNode(new("n4", 0, "rel2", "relay", "fuel", 0)); // neutral
             s.DefineSupplyNode(new("n5", 0, "b-dst", "depot", "fuel", 0, AffiliationId: "blue"));
             s.DefineSupplyNode(new("n6", 0, "r-dst", "depot", "fuel", 0, AffiliationId: "red"));
@@ -840,10 +910,15 @@ internal static class SupplyLinesContract
 
             s.RegisterSupplyConsumer(new("cb", 0, "con-blue", "b-dst", "fuel", 4, 10, AffiliationId: "blue"));
             s.RegisterSupplyConsumer(new("cr", 0, "con-red", "r-dst", "fuel", 4, 10, AffiliationId: "red"));
+            s.RegisterSupplyConsumer(new("cnr", 0, "con-neu-red", "r-dst", "fuel", 2, 10, AffiliationId: null));
 
             s.SetSupplyRegime(new("rb", 0, "rg-blue", "affiliation", ScopeId: "blue", Reason: "blue_ok"));
             s.SetSupplyRegime(new("rr", 0, "rg-red", "affiliation", ScopeId: "red", Reason: "red_secret_regime"));
             s.SetSupplyRegime(new("rrc", 0, "rg-red-con", "consumer", ScopeId: "con-red", Reason: "red_con_secret"));
+            s.SetSupplyRegime(new("rnrc", 0, "rg-neu-red-con", "consumer", ScopeId: "con-neu-red", Reason: "neu_red_con_secret"));
+            s.SetSupplyRegime(new("rrs", 0, "rg-red-site", "site", ScopeId: "red-bunker", Reason: "red_site_secret"));
+            s.SetSupplyRegime(new("rrr", 0, "rg-red-reg", "region", ScopeId: "red-sector", Reason: "red_region_secret"));
+            s.SetSupplyRegime(new("rss", 0, "rg-shared-site", "site", ScopeId: "shared-hub", Reason: "shared_weather"));
             s.SetSupplyRegime(new("rg", 0, "rg-global", "global", Reason: "global_weather"));
 
             var blueStatus = s.SupplyStatus(new(AffiliationId: "blue"));
@@ -852,7 +927,7 @@ internal static class SupplyLinesContract
                 $"Blue SupplyStatus leaked rival edges: {string.Join(", ", blueStatus.Edges.Select(e => e.EdgeId))}");
             Require(blueFlow.Edges.Select(e => e.EdgeId).Order().SequenceEqual(["e-blue", "e-blue-dst", "e-neu"]),
                 $"Blue QuerySupplyFlow leaked rival edges: {string.Join(", ", blueFlow.Edges.Select(e => e.EdgeId))}");
-            Require(blueStatus.Regimes.Select(r => r.RegimeId).Order().SequenceEqual(["rg-blue", "rg-global"]),
+            Require(blueStatus.Regimes.Select(r => r.RegimeId).Order().SequenceEqual(["rg-blue", "rg-global", "rg-shared-site"]),
                 $"Blue SupplyStatus leaked rival regimes: {string.Join(", ", blueStatus.Regimes.Select(r => r.RegimeId))}");
         }
     }

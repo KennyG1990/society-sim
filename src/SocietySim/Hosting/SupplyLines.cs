@@ -1101,7 +1101,8 @@ internal sealed class SupplyBook
         Dictionary<string, string>? beforeProjected,
         string? supplyKind,
         HashSet<string> wakeActors,
-        HashSet<string> wakeSites)
+        HashSet<string> wakeSites,
+        Func<ConsumerRuntime, (bool WakeActor, bool WakeSite)>? reassignmentWake = null)
     {
         if (beforeProjected == null || !HasMatchingActiveConsumers(supplyKind)) return;
         var flow = ComputeFlow(Tick, supplyKind);
@@ -1114,6 +1115,12 @@ internal sealed class SupplyBook
             {
                 if (c.ActorId != null) wakeActors.Add(c.ActorId);
                 if (EffectiveSite(c, nodes[c.NodeId]) is string sid) wakeSites.Add(sid);
+            }
+            else if (reassignmentWake != null && after != "supplied")
+            {
+                var (wakeActor, wakeSite) = reassignmentWake(c);
+                if (wakeActor && c.ActorId != null) wakeActors.Add(c.ActorId);
+                if (wakeSite && EffectiveSite(c, nodes[c.NodeId]) is string sid) wakeSites.Add(sid);
             }
         }
     }
@@ -1132,10 +1139,14 @@ internal sealed class SupplyBook
         if (affiliationId == null) return true;
         return r.Scope switch
         {
+            "global" => true,
             "affiliation" => r.ScopeId == affiliationId,
-            "consumer" => consumers.TryGetValue(r.ScopeId!, out var c) &&
-                          (c.AffiliationId == null || c.AffiliationId == affiliationId),
-            _ => true
+            "consumer" => consumers.TryGetValue(r.ScopeId!, out var c) && c.AffiliationId == affiliationId,
+            "site" => nodes.Values.Any(n => n.SiteId == r.ScopeId && (n.AffiliationId == null || n.AffiliationId == affiliationId)) ||
+                      consumers.Values.Any(c => c.AffiliationId == affiliationId && EffectiveSite(c, nodes[c.NodeId]) == r.ScopeId),
+            "region" => nodes.Values.Any(n => n.RegionId == r.ScopeId && (n.AffiliationId == null || n.AffiliationId == affiliationId)) ||
+                        consumers.Values.Any(c => c.AffiliationId == affiliationId && nodes[c.NodeId].RegionId == r.ScopeId),
+            _ => false
         };
     }
 
@@ -1246,12 +1257,20 @@ internal sealed class SupplyBook
         }
 
         transitions = AdvanceTo(req.Tick, wakeActors, wakeSites, out _);
-        var beforeProjected = CaptureProjectedStatuses(computeWakeups, req.SupplyKind);
+        string? prevNodeSiteId = nodes.TryGetValue(req.NodeId, out var prevNode) ? prevNode.SiteId : null;
+        bool siteChangedOnExisting = prevNode != null && req.SiteId != prevNodeSiteId;
+        bool incomingWakeable = req.SiteId != null && consumers.Values.Any(c => c.Active && c.NodeId == req.NodeId);
+        var beforeProjected = CaptureProjectedStatuses(computeWakeups, req.SupplyKind, incomingWakeable);
         nodes[req.NodeId] = new(
             req.NodeId, req.Kind, req.SupplyKind, req.CapacityPerTick, req.Enabled,
             req.Tick, tags, req.AffiliationId, req.SiteId, req.RegionId);
         RecordEvent(req.EventId, req.Tick, "defineNode", hash);
-        CollectChangedProjectedWakeups(beforeProjected, req.SupplyKind, wakeActors, wakeSites);
+        CollectChangedProjectedWakeups(
+            beforeProjected,
+            req.SupplyKind,
+            wakeActors,
+            wakeSites,
+            siteChangedOnExisting && req.SiteId != null ? c => (false, c.NodeId == req.NodeId && c.SiteId == null) : null);
         return true;
     }
 
@@ -1431,6 +1450,9 @@ internal sealed class SupplyBook
         transitions = AdvanceTo(req.Tick, wakeActors, wakeSites, out _);
         if (!existingFound && consumers.Count >= MaxConsumers)
             EvictOldestInactiveConsumerBefore(req.Tick);
+        ConsumerRuntime? existingBefore = existingFound ? consumers[req.ConsumerId] : null;
+        string? prevActorId = existingBefore is { Active: true } ? existingBefore.ActorId : null;
+        string? prevEffSite = existingBefore is { Active: true } ? EffectiveSite(existingBefore, nodes[existingBefore.NodeId]) : null;
         bool incomingWakeable = req.Active && (req.ActorId != null || (req.SiteId ?? node.SiteId) != null);
         var beforeProjected = CaptureProjectedStatuses(computeWakeups, req.SupplyKind, incomingWakeable);
 
@@ -1502,7 +1524,17 @@ internal sealed class SupplyBook
         }
 
         RecordEvent(req.EventId, req.Tick, "registerConsumer", hash);
-        CollectChangedProjectedWakeups(beforeProjected, req.SupplyKind, wakeActors, wakeSites);
+        string? nextEffSite = req.Active ? (req.SiteId ?? node.SiteId) : null;
+        bool actorReassigned = existingBefore is { Active: true } && req.Active && req.ActorId != null && req.ActorId != prevActorId;
+        bool siteReassigned = existingBefore is { Active: true } && req.Active && nextEffSite != null && nextEffSite != prevEffSite;
+        CollectChangedProjectedWakeups(
+            beforeProjected,
+            req.SupplyKind,
+            wakeActors,
+            wakeSites,
+            actorReassigned || siteReassigned
+                ? c => c.ConsumerId == req.ConsumerId ? (actorReassigned, siteReassigned) : (false, false)
+                : null);
         return true;
     }
 
@@ -1767,6 +1799,11 @@ internal sealed class SupplyBook
         Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             new { tick, transitionSeq, nodeList, edgeList, consumerList, regimeList, recents, evs, foldedEvents, foldedConsumers, foldedRegimes },
             DigestJson)));
+
+    internal static string ComputeImageDigest(SupplyImage image) =>
+        ComputeDigest(image.Tick, image.TransitionSequence, image.Nodes, image.Edges,
+            image.Consumers, image.Regimes, image.RecentTransitions, image.Events,
+            image.FoldedEvents, image.FoldedConsumers, image.FoldedRegimes);
 
     internal SupplyImage Capture()
     {
