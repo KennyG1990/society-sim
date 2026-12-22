@@ -99,7 +99,7 @@ The adapter chooses the stable world ID, declares what its game can actually sup
 | `command` | Enabled `identity` (optional `behavior`, `affect`, `network`) | [Hierarchical command chains, standing directives, delegated authority, link-aware orders, and succession](command.md) |
 | `regions` | Enabled `identity` (optional `behavior`) | [Spatial regions, inter-region blockades, affiliation presence/influence hysteresis, zone gating, and planner wakeups](regions.md) |
 | `sensors` | Enabled `identity` (optional `regions`, `behavior`, `deliberation`, `memory`, `retrieval`) | [Affiliation-scoped epistemic visibility, deterministic contact decay, clean-sweep disproof, and zero-leak POV isolation](sensors.md) |
-| `supply` | Enabled `identity` (optional `regions`, `behavior`) | [Multi-commodity directed supply graphs, two-pass flow allocation, seasonal/global regimes, upkeep attrition, and planner wakeups](supply.md) |
+| `supply` | Enabled `identity` (optional `behavior`) | [Multi-commodity directed supply graphs, two-pass flow allocation, seasonal/global regimes, upkeep attrition, and planner wakeups](supply.md) |
 | `coalitions` | Enabled `social` (`identity`) | Informal coalitions, boycotts, labor strikes, voting-bloc endorsements, and evidence-grounded norm penalties/ostracism |
 | `commerce` | No provider for barter. Enable economy for monetary transactions. | Lots, custody, opt-in shortage quotes, commitments, escrow settlement and funded agreements |
 | `markets` | Enabled `economy`, `commerce` and `institutions` | Bounded price discovery, mandate taxation/prohibitions, and covert trading with due-process seizure |

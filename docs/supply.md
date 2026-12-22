@@ -5,7 +5,7 @@ The opt-in `supply` module (`supplyVersion: 1`, requires `identity`, owns `["sup
 ## Graph Topology & Affiliation Scoping
 
 - **Nodes (`defineSupplyNode`):** Up to `1,024` typed supply nodes (`kind`: `"source" | "relay" | "depot"`) scoped to an immutable `supplyKind`, with `capacityPerTick` (`0..1000000`; `0` disables a source or leaves a relay/depot uncapped), `enabled`, optional `affiliationId` (`null` means neutral/shared), optional `siteId`, optional `regionId`, and up to `16` normalized `tags`.
-- **Edges (`defineSupplyEdge`, `updateSupplyEdge`):** Up to `4,096` edges connecting two distinct same-`supplyKind` nodes with `capacityPerTick`, `cost` (`1..10000`), `open`, `bidirectional`, `congestionBps` (`0..10000`), `interdicted`, and optional `interdictionReason` (permitted only while `interdicted: true`). Effective corridor throughput is `0` when `!open || interdicted`, otherwise `capacityPerTick * (10000 - congestionBps) / 10000`.
+- **Edges (`defineSupplyEdge`, `updateSupplyEdge`):** Up to `4,096` edges connecting two distinct same-`supplyKind` nodes with `capacityPerTick`, `cost` (`1..10000`), `open`, `bidirectional`, `congestionBps` (`0..10000`), `interdicted`, and optional `interdictionReason` (permitted only while `interdicted: true`). Effective corridor throughput is `0` when `!open || interdicted`, otherwise `capacityPerTick * (10000 - congestionBps) / 10000` (shared across forward and reverse directions when `bidirectional`).
 - **Isolation:** Consumers traverse only enabled nodes whose `affiliationId` is either `null` or equal to the consumer's `affiliationId`. Flows never cross `supplyKind` boundaries or augment in reverse across different affiliations.
 
 ## Two-Pass Deterministic Priority Flow Solver
@@ -23,7 +23,7 @@ The opt-in `supply` module (`supplyVersion: 1`, requires `identity`, owns `["sup
   - `"supplied"`: steady demand met and `currentBuffer >= effectiveTargetBuffer` and above any positive `strainThreshold`.
   - `"strained"`: partial flow (`0 < steady < effectiveConsumptionPerTick`), operating off reserves with flow cutoff while buffer remains, or `currentBuffer < effectiveTargetBuffer` / `<= strainThreshold`.
   - `"cutOff"`: active steady demand (`> 0`) receiving `0` steady flow with empty post-step buffer (`currentBuffer == 0` or `shortfall > 0`).
-  - `advanceSupply` partitions elapsed ticks at active regime `untilTick` boundaries and steps piecewise-linearly between exact state/regime/threshold/attrition crossings, guaranteeing bit-for-bit parity across 1-tick stepping and sparse multi-hundred-tick jumps. Transitions emit `"supply"` `DeltaFeed` entries (`supplyCutOff`, `supplyStrained`, `supplyRestored`) and wake affected actors/sites when `behavior` is enabled.
+  - `advanceSupply` partitions elapsed ticks at active regime `untilTick` boundaries and steps piecewise-linearly between exact state/regime/threshold/attrition crossings, guaranteeing bit-for-bit parity across 1-tick stepping and sparse multi-hundred-tick jumps. Mutator operations (`defineSupplyNode`, `defineSupplyEdge`, `updateSupplyEdge`, `registerSupplyConsumer`, `setSupplyRegime`, `replenishSupplyBuffer`) also advance the supply clock to `tick` before mutating topology/regimes/buffers so elapsed ticks are never skipped. Transitions (up to the newest `1,024` per advance and `recentTransitions` window) emit `"supply"` `DeltaFeed` entries (`supplyCutOff`, `supplyStrained`, `supplyRestored`) and wake affected actors/sites when `behavior` is enabled.
 
 ## Operations
 

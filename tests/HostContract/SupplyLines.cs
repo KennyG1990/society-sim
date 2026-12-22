@@ -114,6 +114,7 @@ internal static class SupplyLinesContract
         CheckCongestionInterdictionRerouteAndDepletion(root);
         CheckRegimeMultipliersAndSparseDenseParity(root);
         CheckWakeupsDeltasForksParkingLongevityAndTamper(root);
+        CheckBidirectionalBulkTransitionsAndMutatorAdvance(root);
         Console.WriteLine("PASS: SupplyLines (#262 V6-S4) multi-commodity flow, affiliation isolation, priority preemption, regime multipliers, sparse-vs-dense parity, wakeups, longevity & tamper checks.");
     }
 
@@ -527,5 +528,103 @@ internal static class SupplyLinesContract
         {
             r["supply"]!["consumers"]![0]!["currentBuffer"] = 99;
         });
+    }
+
+    private static void CheckBidirectionalBulkTransitionsAndMutatorAdvance(string root)
+    {
+        // 1. Bidirectional edge shared capacity, Bottlenecked check, QueryFlow NodeId edge filter, and null EventId
+        string slotBi = Path.Combine(root, "sup-bi.sim");
+        using (var s = EngineSession.Connect(Manifest("w-sup-bi"), slotBi))
+        {
+            Reject<ArgumentException>(() => s.DefineSupplyNode(new(null!, 0, "n", "source", "fuel", 5)), "eventId");
+            s.DefineSupplyNode(new("n1", 0, "s1", "source", "fuel", 20));
+            s.DefineSupplyNode(new("n2", 0, "s2", "source", "fuel", 20));
+            s.DefineSupplyNode(new("n3", 0, "r1", "relay", "fuel", 0));
+            s.DefineSupplyNode(new("n4", 0, "r2", "relay", "fuel", 0));
+            s.DefineSupplyNode(new("n5", 0, "d1", "depot", "fuel", 0));
+            s.DefineSupplyNode(new("n6", 0, "d2", "depot", "fuel", 0));
+
+            s.DefineSupplyEdge(new("e1", 0, "e-s1-r1", "s1", "r1", "fuel", 20));
+            s.DefineSupplyEdge(new("e2", 0, "e-s2-r2", "s2", "r2", "fuel", 20));
+            s.DefineSupplyEdge(new("e3", 0, "e-r1-d1", "r1", "d1", "fuel", 20));
+            s.DefineSupplyEdge(new("e4", 0, "e-r2-d2", "r2", "d2", "fuel", 20));
+            // Shared bidirectional corridor r1 <-> r2 capped at 10 total!
+            s.DefineSupplyEdge(new("ebi", 0, "e-bi", "r1", "r2", "fuel", 10, Cost: 1, Bidirectional: true));
+
+            s.RegisterSupplyConsumer(new("c2", 0, "c-east", "d2", "fuel", 6, 10, InitialBuffer: 10, Priority: 200));
+            s.RegisterSupplyConsumer(new("c1", 0, "c-west", "d1", "fuel", 6, 10, InitialBuffer: 10, Priority: 100));
+
+            var flow = s.QuerySupplyFlow();
+            var ce = flow.Consumers.Single(c => c.ConsumerId == "c-east");
+            var cw = flow.Consumers.Single(c => c.ConsumerId == "c-west");
+            var ebi = flow.Edges.Single(e => e.EdgeId == "e-bi");
+            Require(ce.SteadyDelivered == 6 && cw.SteadyDelivered == 4 && cw.UnmetSteadyDemand == 2,
+                $"Bidirectional shared capacity leaked: east={ce}, west={cw}");
+            Require(ebi.ForwardFlowUsed == 6 && ebi.ReverseFlowUsed == 4 && ebi.Bottlenecked,
+                $"Bidirectional edge accounting wrong: {ebi}");
+
+            var filtered = s.QuerySupplyFlow(new(NodeId: "s1"));
+            Require(filtered.Edges.Length == 1 && filtered.Edges[0].EdgeId == "e-s1-r1",
+                $"QueryFlow NodeId failed to filter edges: {filtered.Edges.Length}");
+        }
+
+        // 2. Bulk simultaneous transitions (> MaxTransitionHistory = 1024) save/reopen & tamper checks
+        string slotBulk = Path.Combine(root, "sup-bulk.sim");
+        var mfBulk = Manifest("w-sup-bulk");
+        using (var s = EngineSession.Connect(mfBulk, slotBulk))
+        {
+            s.DefineSupplyNode(new("dn-iso", 0, "iso-depot", "depot", "water", 0));
+            for (int i = 0; i < 1030; i++)
+                s.RegisterSupplyConsumer(new($"cb-{i:D4}", 0, $"cb-{i:D4}", "iso-depot", "water", 5, 0, InitialBuffer: 0));
+            var adv = s.AdvanceSupply(new("adv-bulk", 1));
+            Require(adv.Transitions.Length == SupplyBook.MaxTransitionHistory &&
+                    s.SupplyStatus().TransitionSequence == 1030 &&
+                    s.SupplyStatus(new() { IncludeHistory = true }).RecentTransitions.Length == SupplyBook.MaxTransitionHistory,
+                $"Expected capped 1024 transitions with sequence 1030, got len={adv.Transitions.Length}");
+            s.Save();
+        }
+        using (var reopened = EngineSession.Connect(mfBulk, slotBulk))
+        {
+            Require(reopened.SupplyStatus(new() { IncludeHistory = true }).RecentTransitions[^1].Sequence == 1030,
+                "Bulk transition checkpoint reopen failed.");
+        }
+        TamperAndExpectReject(mfBulk, slotBulk, r => r["supply"]!["foldedEvents"] = 1);
+        TamperAndExpectReject(mfBulk, slotBulk, r =>
+        {
+            var recents = r["supply"]!["recentTransitions"]!.AsArray();
+            recents.RemoveAt(0);
+        });
+
+        // 3. Mutators advance clock before mutating: parity against 1-tick dense stepping
+        string slotMutA = Path.Combine(root, "sup-mut-a.sim");
+        string slotMutB = Path.Combine(root, "sup-mut-b.sim");
+        static void SeedMutWorld(EngineSession s)
+        {
+            s.DefineSupplyNode(new("n1", 0, "src", "source", "grain", 2));
+            s.DefineSupplyNode(new("n2", 0, "dst", "depot", "grain", 0));
+            s.DefineSupplyEdge(new("e1", 0, "lane", "src", "dst", "grain", 2));
+            s.RegisterSupplyConsumer(new("c1", 0, "con", "dst", "grain", 5, 20, InitialBuffer: 12, TargetBuffer: 20));
+        }
+        using (var ma = EngineSession.Connect(Manifest("w-sup-mut"), slotMutA))
+        using (var mb = EngineSession.Connect(Manifest("w-sup-mut"), slotMutB))
+        {
+            SeedMutWorld(ma);
+            SeedMutWorld(mb);
+
+            // World A jumps straight to UpdateSupplyEdge(tick: 5) without calling AdvanceSupply first
+            ma.BeginDeltaFeed(new(Categories: ["supply"]));
+            ma.UpdateSupplyEdge(new("ue-5", 5, "lane", CapacityPerTick: 10));
+
+            // World B advances tick by tick 1..5 and then updates edge at tick 5
+            mb.BeginDeltaFeed(new(Categories: ["supply"]));
+            for (long t = 1; t <= 5; t++) mb.AdvanceSupply(new($"a-{t}", t));
+            mb.UpdateSupplyEdge(new("ue-5", 5, "lane", CapacityPerTick: 10));
+
+            Require(JsonSerializer.Serialize(ma.SupplyStatus(new() { IncludeHistory = true })) ==
+                    JsonSerializer.Serialize(mb.SupplyStatus(new() { IncludeHistory = true })),
+                "Mutator clock jump diverged from tick-by-tick AdvanceSupply.");
+            Require(ma.PollDeltas(new(0, 100)).Entries.Any(d => d.Kind == "supplyCutOff" && d.Tick == 4 && d.SubjectId == "con"),
+                "Mutator clock advance failed to emit cutOff delta.");
+        }
     }
 }

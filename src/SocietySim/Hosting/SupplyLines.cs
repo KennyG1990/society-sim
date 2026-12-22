@@ -361,15 +361,13 @@ internal sealed class SupplyBook
         public string? SiteId;
     }
 
-    private sealed class EdgeLane(string edgeId, string toNodeId, long capacity, int cost, int edgeIndex, bool isReverse)
+    private sealed class EdgeLane(string edgeId, string toNodeId, int cost, int edgeIndex, bool isReverse)
     {
         public readonly string EdgeId = edgeId;
         public readonly string ToNodeId = toNodeId;
-        public readonly long Capacity = capacity;
         public readonly int Cost = cost;
         public readonly int EdgeIndex = edgeIndex;
         public readonly bool IsReverse = isReverse;
-        public long Remaining = capacity;
     }
 
     private sealed class FlowSnapshot
@@ -394,7 +392,7 @@ internal sealed class SupplyBook
     internal long Tick { get; private set; }
     internal long TransitionSequence { get; private set; }
 
-    internal bool HasEvent(string eventId) => eventLog.ContainsKey(eventId);
+    internal bool HasEvent(string? eventId) => eventId != null && eventLog.ContainsKey(eventId);
 
     private static void Require([DoesNotReturnIf(false)] bool ok, string message)
     {
@@ -562,7 +560,7 @@ internal sealed class SupplyBook
         return StringComparer.Ordinal.Compare(candidate.NodeId, incumbent.NodeId) < 0;
     }
 
-    private FlowSnapshot ComputeFlow(long atTick, Dictionary<string, int>? bufferOverride = null)
+    private FlowSnapshot ComputeFlow(long atTick)
     {
         var snap = new FlowSnapshot();
         foreach (var n in nodes.Values)
@@ -607,24 +605,19 @@ internal sealed class SupplyBook
                 .OrderBy(e => e.EdgeId, StringComparer.Ordinal).ToArray();
             var adj = new List<EdgeLane>[kindNodes.Length];
             for (int i = 0; i < kindNodes.Length; i++) adj[i] = [];
-            var fwdLanes = new List<EdgeLane>(kindEdges.Length);
-            var revLanes = new List<EdgeLane?>(kindEdges.Length);
+            var edgeRem = new long[kindEdges.Length];
+            var fwdUsed = new long[kindEdges.Length];
+            var revUsed = new long[kindEdges.Length];
             for (int ei = 0; ei < kindEdges.Length; ei++)
             {
                 var e = kindEdges[ei];
-                int cap = EffectiveEdgeCapacity(e);
-                var fLane = new EdgeLane(e.EdgeId, e.ToNodeId, cap, e.Cost, ei, false);
-                fwdLanes.Add(fLane);
+                edgeRem[ei] = EffectiveEdgeCapacity(e);
+                var fLane = new EdgeLane(e.EdgeId, e.ToNodeId, e.Cost, ei, false);
                 adj[nodeIndex[e.FromNodeId]].Add(fLane);
                 if (e.Bidirectional)
                 {
-                    var rLane = new EdgeLane(e.EdgeId, e.FromNodeId, cap, e.Cost, ei, true);
-                    revLanes.Add(rLane);
+                    var rLane = new EdgeLane(e.EdgeId, e.FromNodeId, e.Cost, ei, true);
                     adj[nodeIndex[e.ToNodeId]].Add(rLane);
-                }
-                else
-                {
-                    revLanes.Add(null);
                 }
             }
             for (int i = 0; i < adj.Length; i++)
@@ -685,7 +678,7 @@ internal sealed class SupplyBook
                         if (u == tIdx) break;
                         foreach (var lane in adj[u])
                         {
-                            if (lane.Remaining <= 0) continue;
+                            if (edgeRem[lane.EdgeIndex] <= 0) continue;
                             int v = nodeIndex[lane.ToNodeId];
                             if (settled[v] || nodeRem[v] <= 0 || !CanTraverseNode(kindNodes[v], consumerAff))
                                 continue;
@@ -709,7 +702,7 @@ internal sealed class SupplyBook
                     while (parentNode[cur] >= 0)
                     {
                         var lane = parentLane[cur]!;
-                        bottleneck = Math.Min(bottleneck, lane.Remaining);
+                        bottleneck = Math.Min(bottleneck, edgeRem[lane.EdgeIndex]);
                         cur = parentNode[cur];
                         bottleneck = Math.Min(bottleneck, nodeRem[cur]);
                     }
@@ -720,7 +713,10 @@ internal sealed class SupplyBook
                     cur = tIdx;
                     while (parentNode[cur] >= 0)
                     {
-                        parentLane[cur]!.Remaining -= bottleneck;
+                        var lane = parentLane[cur]!;
+                        edgeRem[lane.EdgeIndex] -= bottleneck;
+                        if (lane.IsReverse) revUsed[lane.EdgeIndex] += bottleneck;
+                        else fwdUsed[lane.EdgeIndex] += bottleneck;
                         cur = parentNode[cur];
                         nodeRem[cur] -= bottleneck;
                         nodeUsed[cur] += bottleneck;
@@ -748,9 +744,7 @@ internal sealed class SupplyBook
             foreach (var c in kindConsumers)
             {
                 var (effCons, effTarget) = paramsMap[c.ConsumerId];
-                int curBuf = bufferOverride != null && bufferOverride.TryGetValue(c.ConsumerId, out int bv)
-                    ? bv
-                    : c.CurrentBuffer;
+                int curBuf = c.CurrentBuffer;
                 int steadyGot = steadyMap[c.ConsumerId];
                 int refillGot = 0;
                 if (steadyGot >= effCons && c.RefillRatePerTick > 0 && curBuf < effTarget)
@@ -772,11 +766,8 @@ internal sealed class SupplyBook
 
             for (int ei = 0; ei < kindEdges.Length; ei++)
             {
-                var fLane = fwdLanes[ei];
-                var rLane = revLanes[ei];
-                int fwdUsed = (int)(fLane.Capacity - fLane.Remaining);
-                int revUsed = rLane == null ? 0 : (int)(rLane.Capacity - rLane.Remaining);
-                snap.Edges[kindEdges[ei].EdgeId] = ((int)fLane.Capacity, fwdUsed, revUsed);
+                var e = kindEdges[ei];
+                snap.Edges[e.EdgeId] = (EffectiveEdgeCapacity(e), (int)fwdUsed[ei], (int)revUsed[ei]);
             }
         }
 
@@ -811,9 +802,16 @@ internal sealed class SupplyBook
         recentTransitions.Add(tr);
         if (recentTransitions.Count > MaxTransitionHistory)
             recentTransitions.RemoveAt(0);
-        emitted.Add(tr);
+        AppendResultTransition(emitted, tr);
         if (c.ActorId != null) wakeActors.Add(c.ActorId);
         if (EffectiveSite(c, node) is string sid) wakeSites.Add(sid);
+    }
+
+    private static void AppendResultTransition(List<SupplyTransitionView> results, SupplyTransitionView tv)
+    {
+        if (results.Count >= MaxTransitionHistory)
+            results.RemoveAt(0);
+        results.Add(tv);
     }
 
     private static string ResolveTrigger(
@@ -1027,9 +1025,12 @@ internal sealed class SupplyBook
         {
             if (!c.Active) continue;
             var node = nodes[c.NodeId];
-            var (effCons, effTarget, steady, _) = flow.Consumers[c.ConsumerId];
-            string projected = ClassifyStatus(effCons, effTarget, c.StrainThreshold, steady, c.CurrentBuffer,
-                Math.Max(0, Math.Max(0, effCons - steady) - c.CurrentBuffer));
+            var (effCons, effTarget, steady, refill) = flow.Consumers[c.ConsumerId];
+            int shortfall = steady < effCons ? Math.Max(0, (effCons - steady) - c.CurrentBuffer) : 0;
+            int projectedBuf = steady < effCons
+                ? Math.Max(0, c.CurrentBuffer - (effCons - steady))
+                : Math.Min(c.BufferCapacity, c.CurrentBuffer + refill);
+            string projected = ClassifyStatus(effCons, effTarget, c.StrainThreshold, steady, projectedBuf, shortfall);
             if (projected != "supplied" || projected != c.Status)
             {
                 if (c.ActorId != null) wakeActors.Add(c.ActorId);
@@ -1078,7 +1079,7 @@ internal sealed class SupplyBook
     {
         if (!r.Active)
             return EffectiveRegimeEndTick(r) < atTick;
-        return r.UntilTick is long until && until <= atTick && until < atTick;
+        return r.UntilTick is long until && until < atTick;
     }
 
     private bool HasEvictableRegimeBefore(long atTick)
@@ -1107,6 +1108,7 @@ internal sealed class SupplyBook
 
     internal bool DefineNode(
         SupplyNodeRequest req,
+        out List<SupplyTransitionView> transitions,
         out HashSet<string> wakeActors,
         out HashSet<string> wakeSites)
     {
@@ -1121,6 +1123,7 @@ internal sealed class SupplyBook
         if (req.RegionId != null) ModuleCatalog.CheckId(req.RegionId, "regionId");
         var tags = NormalizeTags(req.Tags);
 
+        transitions = [];
         wakeActors = new HashSet<string>(StringComparer.Ordinal);
         wakeSites = new HashSet<string>(StringComparer.Ordinal);
         string hash = RequestHash(new
@@ -1141,10 +1144,10 @@ internal sealed class SupplyBook
             Require(nodes.Count < MaxNodes, "Maximum supply node count reached.");
         }
 
+        transitions = AdvanceTo(req.Tick, wakeActors, wakeSites);
         nodes[req.NodeId] = new(
             req.NodeId, req.Kind, req.SupplyKind, req.CapacityPerTick, req.Enabled,
             req.Tick, tags, req.AffiliationId, req.SiteId, req.RegionId);
-        Tick = req.Tick;
         RecordEvent(req.EventId, req.Tick, "defineNode", hash);
         CollectDemandWakeups(wakeActors, wakeSites);
         return true;
@@ -1152,6 +1155,7 @@ internal sealed class SupplyBook
 
     internal bool DefineEdge(
         SupplyEdgeRequest req,
+        out List<SupplyTransitionView> transitions,
         out HashSet<string> wakeActors,
         out HashSet<string> wakeSites)
     {
@@ -1169,6 +1173,7 @@ internal sealed class SupplyBook
         Require(req.Interdicted || req.InterdictionReason == null, "Interdiction reason requires interdicted=true.");
         var tags = NormalizeTags(req.Tags);
 
+        transitions = [];
         wakeActors = new HashSet<string>(StringComparer.Ordinal);
         wakeSites = new HashSet<string>(StringComparer.Ordinal);
         string hash = RequestHash(new
@@ -1198,11 +1203,11 @@ internal sealed class SupplyBook
             Require(edges.Count < MaxEdges, "Maximum supply edge count reached.");
         }
 
+        transitions = AdvanceTo(req.Tick, wakeActors, wakeSites);
         edges[req.EdgeId] = new(
             req.EdgeId, req.FromNodeId, req.ToNodeId, req.SupplyKind,
             req.CapacityPerTick, req.Cost, req.Open, req.Bidirectional,
             req.CongestionBps, req.Interdicted, req.Tick, tags, req.InterdictionReason);
-        Tick = req.Tick;
         RecordEvent(req.EventId, req.Tick, "defineEdge", hash);
         CollectDemandWakeups(wakeActors, wakeSites);
         return true;
@@ -1210,6 +1215,7 @@ internal sealed class SupplyBook
 
     internal bool UpdateEdge(
         SupplyEdgeUpdateRequest req,
+        out List<SupplyTransitionView> transitions,
         out HashSet<string> wakeActors,
         out HashSet<string> wakeSites)
     {
@@ -1223,6 +1229,7 @@ internal sealed class SupplyBook
         if (req.Cost is int cost) Require(cost is >= 1 and <= MaxCost, $"Supply edge cost must be 1..{MaxCost}.");
         if (req.CongestionBps is int cong) Require(cong is >= 0 and <= 10_000, "Supply congestionBps must be 0..10000.");
 
+        transitions = [];
         wakeActors = new HashSet<string>(StringComparer.Ordinal);
         wakeSites = new HashSet<string>(StringComparer.Ordinal);
         string hash = RequestHash(req);
@@ -1239,6 +1246,7 @@ internal sealed class SupplyBook
             ? null
             : (req.InterdictionReason ?? prev.InterdictionReason);
 
+        transitions = AdvanceTo(req.Tick, wakeActors, wakeSites);
         edges[req.EdgeId] = prev with
         {
             Open = nextOpen,
@@ -1249,7 +1257,6 @@ internal sealed class SupplyBook
             UpdatedTick = req.Tick,
             InterdictionReason = nextReason
         };
-        Tick = req.Tick;
         RecordEvent(req.EventId, req.Tick, "updateEdge", hash);
         CollectDemandWakeups(wakeActors, wakeSites);
         return true;
@@ -1258,6 +1265,7 @@ internal sealed class SupplyBook
     internal bool RegisterConsumer(
         SupplyConsumerRequest req,
         ActorIdentities ids,
+        out List<SupplyTransitionView> transitions,
         out HashSet<string> wakeActors,
         out HashSet<string> wakeSites)
     {
@@ -1290,6 +1298,7 @@ internal sealed class SupplyBook
         if (req.AffiliationId != null) ModuleCatalog.CheckId(req.AffiliationId, "affiliationId");
         if (req.SiteId != null) ModuleCatalog.CheckId(req.SiteId, "siteId");
 
+        transitions = [];
         wakeActors = new HashSet<string>(StringComparer.Ordinal);
         wakeSites = new HashSet<string>(StringComparer.Ordinal);
         string hash = RequestHash(req);
@@ -1309,13 +1318,17 @@ internal sealed class SupplyBook
         {
             Require(HasEvictableInactiveConsumerBefore(req.Tick) && foldedConsumers < MaxFolded,
                 "Maximum supply consumer count reached.");
-            EvictOldestInactiveConsumerBefore(req.Tick);
         }
+
+        transitions = AdvanceTo(req.Tick, wakeActors, wakeSites);
+        if (!existingFound && consumers.Count >= MaxConsumers)
+            EvictOldestInactiveConsumerBefore(req.Tick);
 
         if (existingFound)
         {
-            int curBuf = req.InitialBuffer ?? Math.Min(prev!.CurrentBuffer, req.BufferCapacity);
-            int curPen = Math.Min(prev!.ReadinessPenalty, req.MaxReadinessPenalty);
+            prev = consumers[req.ConsumerId];
+            int curBuf = req.InitialBuffer ?? Math.Min(prev.CurrentBuffer, req.BufferCapacity);
+            int curPen = Math.Min(prev.ReadinessPenalty, req.MaxReadinessPenalty);
             consumers[req.ConsumerId] = new ConsumerRuntime
             {
                 ConsumerId = req.ConsumerId,
@@ -1332,7 +1345,7 @@ internal sealed class SupplyBook
                 MaxReadinessPenalty = req.MaxReadinessPenalty,
                 ReadinessRecoveryPerTick = req.ReadinessRecoveryPerTick,
                 ReadinessPenalty = curPen,
-                CumulativeFlowDelivered = prev!.CumulativeFlowDelivered,
+                CumulativeFlowDelivered = prev.CumulativeFlowDelivered,
                 CumulativeShortfall = prev.CumulativeShortfall,
                 ConsecutiveShortfallTicks = req.Active ? prev.ConsecutiveShortfallTicks : 0,
                 Status = req.Active ? (prev.Active ? prev.Status : "supplied") : "inactive",
@@ -1378,7 +1391,6 @@ internal sealed class SupplyBook
             };
         }
 
-        Tick = req.Tick;
         RecordEvent(req.EventId, req.Tick, "registerConsumer", hash);
         CollectDemandWakeups(wakeActors, wakeSites);
         return true;
@@ -1386,6 +1398,7 @@ internal sealed class SupplyBook
 
     internal bool SetRegime(
         SupplyRegimeRequest req,
+        out List<SupplyTransitionView> transitions,
         out HashSet<string> wakeActors,
         out HashSet<string> wakeSites)
     {
@@ -1409,6 +1422,7 @@ internal sealed class SupplyBook
             "Regime untilTick must be null or in tick..MaxTick.");
         ValidateReason(req.Reason, "reason");
 
+        transitions = [];
         wakeActors = new HashSet<string>(StringComparer.Ordinal);
         wakeSites = new HashSet<string>(StringComparer.Ordinal);
         string hash = RequestHash(req);
@@ -1416,18 +1430,21 @@ internal sealed class SupplyBook
 
         ValidateClock(req.Tick);
         EnsureEventCapacity(req.Tick);
-        if (!regimes.ContainsKey(req.RegimeId) && regimes.Count >= MaxRegimes)
+        bool existingRegime = regimes.ContainsKey(req.RegimeId);
+        if (!existingRegime && regimes.Count >= MaxRegimes)
         {
             Require(HasEvictableRegimeBefore(req.Tick) && foldedRegimes < MaxFolded,
                 "Maximum supply regime count reached.");
-            EvictOldestEndedRegimeBefore(req.Tick);
         }
+
+        transitions = AdvanceTo(req.Tick, wakeActors, wakeSites);
+        if (!existingRegime && regimes.Count >= MaxRegimes)
+            EvictOldestEndedRegimeBefore(req.Tick);
 
         regimes[req.RegimeId] = new(
             req.RegimeId, req.Scope,
             req.ConsumptionMultiplierBps, req.TargetBufferMultiplierBps, req.AttritionMultiplierBps,
             req.Active, req.Tick, req.ScopeId, req.SupplyKind, req.UntilTick, req.Reason);
-        Tick = req.Tick;
         RecordEvent(req.EventId, req.Tick, "setRegime", hash);
         CollectDemandWakeups(wakeActors, wakeSites);
         return true;
@@ -1435,6 +1452,7 @@ internal sealed class SupplyBook
 
     internal bool ReplenishBuffer(
         SupplyReplenishRequest req,
+        out List<SupplyTransitionView> transitions,
         out HashSet<string> wakeActors,
         out HashSet<string> wakeSites)
     {
@@ -1445,6 +1463,7 @@ internal sealed class SupplyBook
         if (req.Source != null) ModuleCatalog.CheckId(req.Source, "source");
         ValidateReason(req.Reason, "reason");
 
+        transitions = [];
         wakeActors = new HashSet<string>(StringComparer.Ordinal);
         wakeSites = new HashSet<string>(StringComparer.Ordinal);
         string hash = RequestHash(req);
@@ -1455,9 +1474,10 @@ internal sealed class SupplyBook
         Require(consumers.TryGetValue(req.ConsumerId, out var c) && c.Active,
             "Supply replenishment requires an active supply consumer.");
 
+        transitions = AdvanceTo(req.Tick, wakeActors, wakeSites);
+        c = consumers[req.ConsumerId];
         c.CurrentBuffer = (int)Math.Min(c.BufferCapacity, (long)c.CurrentBuffer + req.Delta);
         c.UpdatedTick = req.Tick;
-        Tick = req.Tick;
         RecordEvent(req.EventId, req.Tick, "replenish", hash);
         CollectDemandWakeups(wakeActors, wakeSites);
         return true;
@@ -1515,9 +1535,10 @@ internal sealed class SupplyBook
         foreach (var e in edges.Values.OrderBy(e => e.EdgeId, StringComparer.Ordinal))
         {
             if (q.EdgeId != null && e.EdgeId != q.EdgeId) continue;
+            if (q.NodeId != null && e.FromNodeId != q.NodeId && e.ToNodeId != q.NodeId) continue;
             if (q.SupplyKind != null && e.SupplyKind != q.SupplyKind) continue;
             var (effCap, fwd, rev) = flow.Edges[e.EdgeId];
-            bool bottled = !e.Open || e.Interdicted || effCap == 0 || fwd >= effCap || (e.Bidirectional && rev >= effCap);
+            bool bottled = !e.Open || e.Interdicted || effCap == 0 || (fwd + rev) >= effCap;
             edgeViews.Add(new(e.EdgeId, e.FromNodeId, e.ToNodeId, e.SupplyKind, e.Open, e.Interdicted,
                 e.CongestionBps, effCap, fwd, rev, bottled, e.InterdictionReason));
         }
@@ -1534,7 +1555,7 @@ internal sealed class SupplyBook
             int shortfall = steady < effCons ? Math.Max(0, (effCons - steady) - c.CurrentBuffer) : 0;
             int projectedBuf = steady < effCons
                 ? Math.Max(0, c.CurrentBuffer - (effCons - steady))
-                : c.CurrentBuffer + refill;
+                : Math.Min(c.BufferCapacity, c.CurrentBuffer + refill);
             string projected = ClassifyStatus(effCons, effTarget, c.StrainThreshold, steady, projectedBuf, shortfall);
             consumerViews.Add(new(
                 c.ConsumerId, c.NodeId, c.SupplyKind, effCons, effTarget,
@@ -1671,7 +1692,10 @@ internal sealed class SupplyBook
             image.RecentTransitions == null || image.Events == null ||
             image.Nodes.Length > MaxNodes || image.Edges.Length > MaxEdges ||
             image.Consumers.Length > MaxConsumers || image.Regimes.Length > MaxRegimes ||
-            image.RecentTransitions.Length > MaxTransitionHistory || image.Events.Length > MaxEvents)
+            image.RecentTransitions.Length > MaxTransitionHistory || image.Events.Length > MaxEvents ||
+            (image.FoldedEvents > 0 && image.Events.Length != MaxEvents) ||
+            (image.FoldedConsumers > 0 && image.Consumers.Length != MaxConsumers) ||
+            (image.FoldedRegimes > 0 && image.Regimes.Length != MaxRegimes))
             throw new InvalidDataException("Invalid supply checkpoint header or counts.");
 
         string expected = ComputeDigest(
@@ -1811,24 +1835,14 @@ internal sealed class SupplyBook
             book.regimes[r.RegimeId] = r;
         }
 
-        long prevSeq = 0;
+        long expectedRecentCount = Math.Min(image.TransitionSequence, MaxTransitionHistory);
+        if (image.RecentTransitions.Length != expectedRecentCount)
+            throw new InvalidDataException("Invalid supply recent transition history length in checkpoint.");
+        long expectedSeq = image.TransitionSequence - expectedRecentCount + 1;
         long prevTick = 0;
         foreach (var tv in image.RecentTransitions)
         {
-            if (tv == null || tv.Sequence <= prevSeq || tv.Sequence > image.TransitionSequence ||
-                tv.Tick < prevTick || tv.Tick > image.Tick ||
-                !ModuleCatalog.ValidId(tv.ConsumerId) || !ModuleCatalog.ValidId(tv.SupplyKind) ||
-                tv.PreviousStatus is not ("supplied" or "strained" or "cutOff" or "inactive") ||
-                tv.NewStatus is not ("supplied" or "strained" or "cutOff" or "inactive") ||
-                tv.PreviousStatus == tv.NewStatus ||
-                tv.Trigger is not ("recovery" or "cutOff" or "shortfall" or "reserveLow") ||
-                tv.Buffer < 0 || tv.Buffer > MaxBuffer ||
-                tv.ReadinessPenalty < 0 || tv.ReadinessPenalty > MaxReadinessPenaltyCap ||
-                (tv.SiteId != null && !ModuleCatalog.ValidId(tv.SiteId)) ||
-                (tv.ActorId != null && !ModuleCatalog.ValidId(tv.ActorId)) ||
-                (tv.AffiliationId != null && !ModuleCatalog.ValidId(tv.AffiliationId)))
-                throw new InvalidDataException("Invalid supply transition history entry in checkpoint.");
-            prevSeq = tv.Sequence;
+            ValidateTransitionView(tv, expectedSeq++, prevTick, image.Tick, image.TransitionSequence, requireExactSeq: true);
             prevTick = tv.Tick;
             book.recentTransitions.Add(tv);
         }
@@ -1842,15 +1856,50 @@ internal sealed class SupplyBook
                 ev.Kind is not ("defineNode" or "defineEdge" or "updateEdge" or "registerConsumer" or "setRegime" or "replenish" or "advance") ||
                 (ev.Kind == "advance") != (ev.AdvanceResult != null))
                 throw new InvalidDataException("Invalid supply event record in checkpoint.");
-            if (ev.AdvanceResult is { } ar &&
-                (ar.Tick != ev.Tick || ar.Transitions == null || ar.Transitions.Length > MaxTransitionHistory))
-                throw new InvalidDataException("Invalid advance event payload in supply checkpoint.");
+            if (ev.AdvanceResult is { } ar)
+            {
+                if (!ar.Applied || ar.Tick != ev.Tick || ar.Transitions == null || ar.Transitions.Length > MaxTransitionHistory)
+                    throw new InvalidDataException("Invalid advance event payload in supply checkpoint.");
+                long arPrevSeq = 0;
+                long arPrevTick = 0;
+                foreach (var tr in ar.Transitions)
+                {
+                    ValidateTransitionView(tr, arPrevSeq, arPrevTick, ar.Tick, image.TransitionSequence, requireExactSeq: false);
+                    arPrevSeq = tr.Sequence;
+                    arPrevTick = tr.Tick;
+                }
+            }
             prevId = ev.EventId;
             book.eventLog[ev.EventId] = ev;
             book.eventsByTick.Add((ev.Tick, ev.EventId));
         }
 
         return book;
+
+        static void ValidateTransitionView(
+            SupplyTransitionView? tv,
+            long expectedOrMinSeq,
+            long prevTick,
+            long maxTick,
+            long maxSeq,
+            bool requireExactSeq)
+        {
+            if (tv == null ||
+                (requireExactSeq ? tv.Sequence != expectedOrMinSeq : tv.Sequence <= expectedOrMinSeq) ||
+                tv.Sequence > maxSeq ||
+                tv.Tick < prevTick || tv.Tick > maxTick ||
+                !ModuleCatalog.ValidId(tv.ConsumerId) || !ModuleCatalog.ValidId(tv.SupplyKind) ||
+                tv.PreviousStatus is not ("supplied" or "strained" or "cutOff" or "inactive") ||
+                tv.NewStatus is not ("supplied" or "strained" or "cutOff" or "inactive") ||
+                tv.PreviousStatus == tv.NewStatus ||
+                tv.Trigger is not ("recovery" or "cutOff" or "shortfall" or "reserveLow") ||
+                tv.Buffer < 0 || tv.Buffer > MaxBuffer ||
+                tv.ReadinessPenalty < 0 || tv.ReadinessPenalty > MaxReadinessPenaltyCap ||
+                (tv.SiteId != null && !ModuleCatalog.ValidId(tv.SiteId)) ||
+                (tv.ActorId != null && !ModuleCatalog.ValidId(tv.ActorId)) ||
+                (tv.AffiliationId != null && !ModuleCatalog.ValidId(tv.AffiliationId)))
+                throw new InvalidDataException("Invalid supply transition history entry in checkpoint.");
+        }
 
         static void ValidateSortedTags(string[] tags)
         {
