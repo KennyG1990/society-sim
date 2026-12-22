@@ -164,6 +164,7 @@ try
     PersistentWorldResilience.Check(directory.FullName);
     WorkdayCatchUpContract.Check(directory.FullName);
     MarketPricingContract.Check(directory.FullName);
+    HistoryRolloverContract.Check(directory.FullName);
 }
 finally
 {

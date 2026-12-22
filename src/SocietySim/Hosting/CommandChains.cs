@@ -295,6 +295,7 @@ internal sealed class CommandBook
     private readonly Dictionary<string, CommandOrderView> orders = new(StringComparer.Ordinal);
     private readonly List<CommandSuccessionView> successions = [];
     private readonly Dictionary<string, CommandEventRecord> eventLog = new(StringComparer.Ordinal);
+    private readonly EventAges eventAges = new();
 
     internal long Tick { get; private set; }
 
@@ -325,16 +326,19 @@ internal sealed class CommandBook
     private static string RequestHash(object payload) =>
         Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(payload, DigestJson)));
 
-    private void EnsureEventCapacity()
+    private void EnsureEventCapacity(long tick)
     {
-        if (eventLog.Count >= MaxEvents)
+        // A dropped event loses its repeat protection, so its tick must have passed: the clock check then refuses a repeat.
+        if (eventLog.Count >= MaxEvents && !eventAges.AnyBefore(tick))
             throw new InvalidOperationException("Command event capacity reached.");
     }
 
     private void RecordEvent(string eventId, long tick, string kind, string hash, CommandDeliveryResult? delivery = null)
     {
-        EnsureEventCapacity();
+        EnsureEventCapacity(tick);
+        if (eventLog.Count >= MaxEvents) eventLog.Remove(eventAges.TakeOldest());
         eventLog.Add(eventId, new(eventId, tick, kind, hash, delivery));
+        eventAges.Add(eventId, tick);
         if (tick > Tick) Tick = tick;
     }
 
@@ -721,7 +725,7 @@ internal sealed class CommandBook
         if (CheckReplay(request.EventId, "defineGroup", hash, out _)) return false;
 
         ValidateClock(request.Tick);
-        EnsureEventCapacity();
+        EnsureEventCapacity(request.Tick);
         Require(!groups.ContainsKey(request.GroupId), "Command group already exists.");
         Require(groups.Count < MaxGroups, "Command group limit reached.");
         RequireLivingActor(request.LeaderId, "leaderId", ids, isDeparted);
@@ -806,7 +810,7 @@ internal sealed class CommandBook
         }
 
         ValidateClock(request.Tick);
-        EnsureEventCapacity();
+        EnsureEventCapacity(request.Tick);
         Require(groups.TryGetValue(request.GroupId, out var g) && g.Status != "dissolved",
             "Target command group does not exist or is dissolved.");
         RequireLivingActor(request.IssuerId, "issuerId", ids, isDeparted);
@@ -1017,7 +1021,7 @@ internal sealed class CommandBook
         if (CheckReplay(request.EventId, "setDelegation", hash, out _)) return false;
 
         ValidateClock(request.Tick);
-        EnsureEventCapacity();
+        EnsureEventCapacity(request.Tick);
         Require(request.GrantorId != request.GranteeId, "Grantor and grantee must be distinct actors.");
         Require(request.Revision >= 1, "Delegation revision must start at 1.");
         Require(groups.TryGetValue(request.GroupId, out var g) && g.Status != "dissolved",
@@ -1134,7 +1138,7 @@ internal sealed class CommandBook
         if (CheckReplay(request.EventId, "setDirective", hash, out _)) return false;
 
         ValidateClock(request.Tick);
-        EnsureEventCapacity();
+        EnsureEventCapacity(request.Tick);
         Require(AllowedPostures.Contains(request.Posture), $"Unknown posture '{request.Posture}'.");
         Require(request.Priority is >= 1 and <= 1000, "Directive priority must be in 1..1000.");
         Require(request.Revision >= 1, "Directive revision must start at 1.");
@@ -1195,13 +1199,17 @@ internal sealed class CommandBook
         if (CheckReplay(request.EventId, "issueOrder", hash, out _))
         {
             applied = false;
-            return orders[request.OrderId];
+            // A full list may have dropped this order since, and its ID may even belong to a newer one.
+            Require(orders.TryGetValue(request.OrderId, out var issued) && issued.IssuedTick == request.Tick,
+                "Command order was dropped from full history.");
+            return issued;
         }
 
         ValidateClock(request.Tick);
-        EnsureEventCapacity();
+        EnsureEventCapacity(request.Tick);
         Require(!orders.ContainsKey(request.OrderId), "Command order ID already exists.");
-        Require(orders.Count < MaxOrders, "Command order capacity reached.");
+        string? dropped = orders.Count < MaxOrders ? null : OldestSettledOrder(request.Tick);
+        Require(orders.Count < MaxOrders || dropped != null, "Command order capacity reached.");
         Require(request.Priority is >= 1 and <= 1000, "Order priority must be in 1..1000.");
         if (request.LatencyTicks is int lt)
             Require(lt is >= 0 and <= MaxCost, "Order latencyTicks out of range.");
@@ -1257,10 +1265,25 @@ internal sealed class CommandBook
             request.TargetId,
             request.NetworkRouteId,
             request.PayloadTag);
+        if (dropped != null) orders.Remove(dropped);
         orders[request.OrderId] = view;
         RecordEvent(request.EventId, request.Tick, "issueOrder", hash);
         applied = true;
         return view;
+    }
+
+    // Only orders settled before this tick count, so a newer order that reuses an ID never shares its issue tick.
+    private string? OldestSettledOrder(long tick)
+    {
+        CommandOrderView? oldest = null;
+        foreach (var o in orders.Values)
+        {
+            if (o.ResolvedTick is not long at || at >= tick) continue;
+            if (oldest == null || at < oldest.ResolvedTick ||
+                (at == oldest.ResolvedTick && string.CompareOrdinal(o.OrderId, oldest.OrderId) < 0))
+                oldest = o;
+        }
+        return oldest?.OrderId;
     }
 
     private static CommandDeliveryResult CloneDelivery(CommandDeliveryResult src, bool applied) =>
@@ -1277,7 +1300,7 @@ internal sealed class CommandBook
             return CloneDelivery(prevDelivery!, false);
 
         ValidateClock(request.Tick);
-        EnsureEventCapacity();
+        EnsureEventCapacity(request.Tick);
         if (request.GroupId != null)
             Require(groups.ContainsKey(request.GroupId), "Unknown target groupId.");
 
@@ -1335,7 +1358,7 @@ internal sealed class CommandBook
         if (CheckReplay(request.EventId, "respondOrder", hash, out _)) return false;
 
         ValidateClock(request.Tick);
-        EnsureEventCapacity();
+        EnsureEventCapacity(request.Tick);
         RequireLivingActor(request.ActorId, "actorId", ids, isDeparted);
         Require(request.Outcome is "acknowledged" or "completed" or "aborted" or "refused",
             "Outcome must be acknowledged, completed, aborted, or refused.");
@@ -1380,7 +1403,7 @@ internal sealed class CommandBook
         if (CheckReplay(request.EventId, "reportLink", hash, out _)) return false;
 
         ValidateClock(request.Tick);
-        EnsureEventCapacity();
+        EnsureEventCapacity(request.Tick);
         Require(request.Status is "connected" or "degraded" or "cutOff",
             "Link status must be connected, degraded, or cutOff.");
         Require(request.ExtraLatencyTicks is >= 0 and <= MaxCost, "ExtraLatencyTicks out of range.");
@@ -1987,6 +2010,7 @@ internal sealed class CommandBook
                 throw new InvalidDataException("Invalid command event record in checkpoint.");
             prevId = ev.EventId;
             book.eventLog[ev.EventId] = ev;
+            book.eventAges.Add(ev.EventId, ev.Tick);
         }
 
         return book;
