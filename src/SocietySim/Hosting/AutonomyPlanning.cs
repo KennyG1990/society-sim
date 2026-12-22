@@ -501,7 +501,9 @@ internal sealed partial class Behavior
                     bestSus = null;
                     mind=mind with { Choice=new(tick,"order",key,bDeadline,value),
                         Shelter=hazardActive && hereSeverity>0 ? null : mind.Shelter };
-                    if (choice.Path.Distance==0) return BeginWork(mind,b,choice,identity,hereHazard,memory);
+                    if (choice.Path.Distance==0)
+                        return ClearDiscretionaryForPreemption(BeginWork(mind,b,choice,identity,hereHazard,memory),
+                            b.ShortageTicketId!=null ? "shortage" : "order");
                     carryingRoute=choice.Path;
                     plan=null;
                 }
@@ -577,7 +579,7 @@ internal sealed partial class Behavior
             if (hereSeverity > 0)
             {
                 var shelterPlan = TryPlanShelter(mind, known, routes, hereHazard!, hereHazardScore, context, memory);
-                if (shelterPlan.Step != null) return shelterPlan;
+                if (shelterPlan.Step != null) return ClearDiscretionaryForPreemption(shelterPlan, "hazard");
                 mind = shelterPlan;
                 blockedForShelter = true;
             }

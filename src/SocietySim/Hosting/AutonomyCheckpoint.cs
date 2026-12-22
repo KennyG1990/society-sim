@@ -242,9 +242,10 @@ internal sealed partial class Behavior
         var knownMindIds = new HashSet<string>(image.Minds.Length, StringComparer.Ordinal);
         foreach (var item in image.Minds)
             if (item?.Profile?.ActorId is string aid) knownMindIds.Add(aid);
-        foreach (var mind in image.Minds)
+        foreach (var saved in image.Minds)
         {
-            ArgumentNullException.ThrowIfNull(mind);
+            ArgumentNullException.ThrowIfNull(saved);
+            var mind = EndLeftVisit(saved);
             Validate(mind.Profile);
             NormalizeEnrollment(mind.Profile, restoring: true);
             Require(mind.RetiredAt!=null || !retiredSites.Contains(mind.Place),"Occupant of a retired site.");

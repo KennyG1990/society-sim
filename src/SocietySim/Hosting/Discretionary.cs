@@ -1426,6 +1426,20 @@ internal sealed partial class Behavior
         return new(route, target, rule);
     }
 
+    // Before #390 an actor could leave a visit for shelter or work without ending it, and the save kept both.
+    private Mind EndLeftVisit(Mind m) =>
+        m is { Step: { } step, Discretionary: { Active.DwellUntil: not null } d } && (step.Purpose == "shelter" || step.Work != null)
+            ? m with
+            {
+                Discretionary = d with
+                {
+                    Active = null,
+                    LastDiscretionaryTick = m.Choice?.Tick ?? tick,
+                    LastPreemptReason = step.Work == null ? "hazard" : "order"
+                }
+            }
+            : m;
+
     private void ValidateDiscretionary(Mind m, HashSet<string> knownMindIds)
     {
         if (m.RetiredAt != null)
