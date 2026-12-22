@@ -127,6 +127,7 @@ internal static class SupplyLinesContract
         CheckWakeupsDeltasForksParkingLongevityAndTamper(root);
         CheckBidirectionalBulkTransitionsAndMutatorAdvance(root);
         CheckReviewHardeningCases(root);
+        CheckNodeAndEdgeRollover(root);
         Console.WriteLine("PASS: SupplyLines (#262 V6-S4) multi-commodity flow, affiliation isolation, priority preemption, regime multipliers, sparse-vs-dense parity, wakeups, longevity & tamper checks.");
     }
 
@@ -540,6 +541,18 @@ internal static class SupplyLinesContract
         {
             r["supply"]!["consumers"]![0]!["currentBuffer"] = 99;
         }, expectedContains: "digest mismatch");
+
+        // Pre-rollover saves omit foldedNodes/foldedEdges and fail closed if tampered
+        var tamperRoot = ReadCheckpointRoot(slotTamper);
+        Require(!tamperRoot["supply"]!.AsObject().ContainsKey("foldedNodes") &&
+                !tamperRoot["supply"]!.AsObject().ContainsKey("foldedEdges"),
+            "Expected pre-rollover supply save to omit foldedNodes and foldedEdges.");
+        TamperAndExpectReject(mfTamper, slotTamper, r => r["supply"]!["foldedNodes"] = 0, recomputeSupplyDigest: true, expectedContains: "Invalid supply checkpoint header");
+        TamperAndExpectReject(mfTamper, slotTamper, r => r["supply"]!["foldedEdges"] = 0, recomputeSupplyDigest: true, expectedContains: "Invalid supply checkpoint header");
+        TamperAndExpectReject(mfTamper, slotTamper, r => r["supply"]!["foldedNodes"] = 1, recomputeSupplyDigest: true, expectedContains: "Invalid supply checkpoint header");
+        TamperAndExpectReject(mfTamper, slotTamper, r => r["supply"]!["foldedEdges"] = 1, recomputeSupplyDigest: true, expectedContains: "Invalid supply checkpoint header");
+        TamperAndExpectReject(mfTamper, slotTamper, r => r["supply"]!["foldedConsumers"] = 1, recomputeSupplyDigest: true, expectedContains: "Invalid supply checkpoint header");
+        TamperAndExpectReject(mfTamper, slotTamper, r => r["supply"]!["foldedNodes"] = 1, recomputeSupplyDigest: false, expectedContains: "digest mismatch");
     }
 
     private static void CheckBidirectionalBulkTransitionsAndMutatorAdvance(string root)
@@ -929,6 +942,149 @@ internal static class SupplyLinesContract
                 $"Blue QuerySupplyFlow leaked rival edges: {string.Join(", ", blueFlow.Edges.Select(e => e.EdgeId))}");
             Require(blueStatus.Regimes.Select(r => r.RegimeId).Order().SequenceEqual(["rg-blue", "rg-global", "rg-shared-site"]),
                 $"Blue SupplyStatus leaked rival regimes: {string.Join(", ", blueStatus.Regimes.Select(r => r.RegimeId))}");
+        }
+    }
+
+    private static void CheckNodeAndEdgeRollover(string root)
+    {
+        foreach (string? enc in new string?[] { null, "br2" })
+        {
+            string tag = enc ?? "plain";
+
+            // 1. Closed-edge rollover & protection
+            string edgeSlot = Path.Combine(root, $"sup-edge-roll-{tag}.sim");
+            var mfEdge = Manifest($"w-sup-eroll-{tag}", encoding: enc);
+            using (var s = EngineSession.Connect(mfEdge, edgeSlot))
+            {
+                s.DefineSupplyNode(new("n-src", 0, "src", "source", "grain", 10));
+                s.DefineSupplyNode(new("n-dst", 0, "dst", "depot", "grain", 0));
+                s.DefineSupplyEdge(new("e-live-1", 0, "e-live", "src", "dst", "grain", 5, Open: true));
+                s.DefineSupplyEdge(new("e-int-1", 0, "e-int", "src", "dst", "grain", 5, Open: true, Interdicted: true, InterdictionReason: "contested"));
+                for (int i = 0; i < SupplyBook.MaxEdges - 2; i++)
+                    s.DefineSupplyEdge(new($"ec-{i}", 1, $"ec-{i:D4}", "src", "dst", "grain", 5, Open: false));
+
+                // Same-tick closed edges cannot evict on tick 1
+                Reject<ArgumentException>(() =>
+                    s.DefineSupplyEdge(new("e-st", 1, "e-same-tick", "src", "dst", "grain", 5, Open: false)),
+                    "Maximum supply edge");
+                Require(s.SupplyStatus().Tick == 1, "Failed same-tick edge overflow mutated clock.");
+
+                // Roll over oldest closed edge at tick 2 while preserving open & interdicted edges
+                Require(s.DefineSupplyEdge(new("e-over", 2, "e-over", "src", "dst", "grain", 5, Open: true)),
+                    "Failed to roll over oldest closed edge ec-0000.");
+                var st = s.SupplyStatus(new() { IncludeInactive = true });
+                Require(st.Edges.Length == SupplyBook.MaxEdges &&
+                        !st.Edges.Any(e => e.EdgeId == "ec-0000") &&
+                        st.Edges.Any(e => e.EdgeId == "e-live") &&
+                        st.Edges.Any(e => e.EdgeId == "e-int") &&
+                        st.Edges.Any(e => e.EdgeId == "e-over"),
+                    "Closed-edge rollover state mismatch.");
+                s.Save();
+            }
+            if (enc == null)
+            {
+                var eJson = ReadCheckpointRoot(edgeSlot)["supply"]!.AsObject();
+                Require(eJson["foldedEdges"]!.GetValue<long>() == 1 && !eJson.ContainsKey("foldedNodes"),
+                    "Expected foldedEdges=1 and omitted foldedNodes in edge-rollover checkpoint.");
+            }
+            using (var re = EngineSession.Connect(mfEdge, edgeSlot))
+            {
+                var stRe = re.SupplyStatus(new() { IncludeInactive = true });
+                Require(stRe.Edges.Length == SupplyBook.MaxEdges &&
+                        !stRe.Edges.Any(e => e.EdgeId == "ec-0000") &&
+                        stRe.Edges.Any(e => e.EdgeId == "e-over"),
+                    "Reopened edge-rollover save lost state.");
+            }
+
+            // All-open edge cap refuses cleanly before AdvanceTo without advancing clock
+            string edgeFullSlot = Path.Combine(root, $"sup-edge-full-{tag}.sim");
+            using (var sf = EngineSession.Connect(Manifest($"w-sup-efull-{tag}", encoding: enc), edgeFullSlot))
+            {
+                sf.DefineSupplyNode(new("n1", 0, "src", "source", "fuel", 10));
+                sf.DefineSupplyNode(new("n2", 0, "dst", "depot", "fuel", 0));
+                for (int i = 0; i < SupplyBook.MaxEdges; i++)
+                    sf.DefineSupplyEdge(new($"ef-{i}", 1, $"ef-{i:D4}", "src", "dst", "fuel", 5, Open: true));
+                Reject<ArgumentException>(() =>
+                    sf.DefineSupplyEdge(new("ef-over", 4, "ef-over", "src", "dst", "fuel", 5, Open: true)),
+                    "Maximum supply edge");
+                Require(sf.SupplyStatus().Tick == 1, "Failed all-open edge overflow mutated clock.");
+            }
+
+            // 2. Disabled-node rollover, active/same-tick protection, cascade folding & ordering
+            string nodeSlot = Path.Combine(root, $"sup-node-roll-{tag}.sim");
+            var mfNode = Manifest($"w-sup-nroll-{tag}", encoding: enc);
+            using (var s = EngineSession.Connect(mfNode, nodeSlot))
+            {
+                s.DefineSupplyNode(new("nd-anc", 0, "n-anchor", "relay", "fuel", 0, Enabled: true));
+                s.DefineSupplyNode(new("nd-live", 0, "n-live", "source", "fuel", 10, Enabled: true));
+                s.DefineSupplyNode(new("nd-open", 0, "n-open-edge", "depot", "fuel", 0, Enabled: false));
+                s.DefineSupplyNode(new("nd-con", 0, "n-active-con", "depot", "fuel", 0, Enabled: false));
+                s.DefineSupplyNode(new("nd-same", 0, "n-same-tick", "depot", "fuel", 0, Enabled: false));
+                s.DefineSupplyNode(new("nd-cas", 0, "n-cascade", "depot", "fuel", 0, Enabled: false));
+                s.DefineSupplyNode(new("nd-pln", 0, "n-plain", "depot", "fuel", 0, Enabled: false));
+
+                s.DefineSupplyEdge(new("eo", 0, "e-open", "n-anchor", "n-open-edge", "fuel", 5, Open: true));
+                s.RegisterSupplyConsumer(new("ca", 0, "c-act", "n-active-con", "fuel", 1, 10, Active: true));
+                s.DefineSupplyEdge(new("ec", 2, "e-cas", "n-anchor", "n-cascade", "fuel", 5, Open: false));
+                s.RegisterSupplyConsumer(new("cc", 3, "c-cas", "n-cascade", "fuel", 1, 10, Active: false));
+                s.DefineSupplyNode(new("np-upd", 4, "n-plain", "depot", "fuel", 0, Enabled: false));
+                for (int i = 0; i < SupplyBook.MaxNodes - 7; i++)
+                    s.DefineSupplyNode(new($"nz-{i}", 10, $"nz-{i:D4}", "depot", "fuel", 0, Enabled: false));
+                s.DefineSupplyEdge(new("es", 20, "e-same", "n-anchor", "n-same-tick", "fuel", 5, Open: false));
+
+                Require(s.DefineSupplyNode(new("nnew-1", 20, "n-new-1", "depot", "fuel", 0, Enabled: true)),
+                    "Failed to roll over oldest quiescent disabled node n-cascade.");
+                var st1 = s.SupplyStatus(new() { IncludeInactive = true });
+                Require(st1.Nodes.Length == SupplyBook.MaxNodes &&
+                        !st1.Nodes.Any(n => n.NodeId == "n-cascade") &&
+                        !st1.Edges.Any(e => e.EdgeId == "e-cas") &&
+                        !st1.Consumers.Any(c => c.ConsumerId == "c-cas") &&
+                        st1.Nodes.Any(n => n.NodeId == "n-open-edge") &&
+                        st1.Nodes.Any(n => n.NodeId == "n-active-con") &&
+                        st1.Nodes.Any(n => n.NodeId == "n-same-tick") &&
+                        st1.Nodes.Any(n => n.NodeId == "n-plain") &&
+                        st1.Nodes.Any(n => n.NodeId == "n-new-1"),
+                    "Disabled-node rollover evicted wrong node or failed to cascade closed edge/inactive consumer.");
+
+                Require(s.DefineSupplyNode(new("nnew-2", 20, "n-new-2", "depot", "fuel", 0, Enabled: true)),
+                    "Failed to roll over second oldest disabled node n-plain.");
+                var st2 = s.SupplyStatus(new() { IncludeInactive = true });
+                Require(!st2.Nodes.Any(n => n.NodeId == "n-plain") &&
+                        st2.Nodes.Any(n => n.NodeId == "n-new-2"),
+                    "Second disabled-node rollover failed to evict n-plain.");
+                s.Save();
+            }
+            if (enc == null)
+            {
+                var nJson = ReadCheckpointRoot(nodeSlot)["supply"]!.AsObject();
+                Require(nJson["foldedNodes"]!.GetValue<long>() == 2 &&
+                        nJson["foldedEdges"]!.GetValue<long>() == 1 &&
+                        nJson["foldedConsumers"]!.GetValue<long>() == 1,
+                    $"Unexpected node-rollover folded counters: {nJson}");
+                TamperAndExpectReject(mfNode, nodeSlot, r => r["supply"]!["foldedNodes"] = 3, recomputeSupplyDigest: false, expectedContains: "digest mismatch");
+                TamperAndExpectReject(mfNode, nodeSlot, r => r["supply"]!.AsObject().Remove("foldedNodes"), recomputeSupplyDigest: true, expectedContains: "Invalid supply checkpoint header");
+            }
+            using (var rn = EngineSession.Connect(mfNode, nodeSlot))
+            {
+                var stRn = rn.SupplyStatus(new() { IncludeInactive = true });
+                Require(stRn.Nodes.Length == SupplyBook.MaxNodes &&
+                        stRn.Edges.Length == 2 &&
+                        stRn.Consumers.Length == 1 &&
+                        stRn.Nodes.Any(n => n.NodeId == "n-new-2"),
+                    "Reopened node-rollover save state mismatch.");
+            }
+
+            // Full-enabled node capacity check rejects before AdvanceTo without advancing clock
+            string nodeFullSlot = Path.Combine(root, $"sup-node-full-{tag}.sim");
+            using (var nf = EngineSession.Connect(Manifest($"w-sup-nfull-{tag}", encoding: enc), nodeFullSlot))
+            {
+                for (int i = 0; i < SupplyBook.MaxNodes; i++)
+                    nf.DefineSupplyNode(new($"nf-{i}", 1, $"nf-{i:D4}", "depot", "fuel", 0, Enabled: true));
+                Reject<ArgumentException>(() =>
+                    nf.DefineSupplyNode(new("nf-over", 5, "nf-over", "depot", "fuel", 0, Enabled: true)),
+                    "Maximum supply node");
+                Require(nf.SupplyStatus().Tick == 1, "Failed all-enabled node overflow mutated clock.");
+            }
         }
     }
 }

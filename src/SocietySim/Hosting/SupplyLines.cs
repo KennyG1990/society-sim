@@ -303,7 +303,9 @@ internal sealed record SupplyImage(
     long FoldedEvents,
     long FoldedConsumers,
     long FoldedRegimes,
-    string Digest);
+    string Digest,
+    long? FoldedNodes = null,
+    long? FoldedEdges = null);
 
 internal sealed class SupplyBook
 {
@@ -392,6 +394,8 @@ internal sealed class SupplyBook
     private long foldedEvents;
     private long foldedConsumers;
     private long foldedRegimes;
+    private long foldedNodes;
+    private long foldedEdges;
 
     internal long Tick { get; private set; }
     internal long TransitionSequence { get; private set; }
@@ -1217,6 +1221,109 @@ internal sealed class SupplyBook
         foldedRegimes++;
     }
 
+    private bool HasEvictableClosedEdgeBefore(long atTick)
+    {
+        foreach (var e in edges.Values)
+            if (!e.Open && e.UpdatedTick < atTick)
+                return true;
+        return false;
+    }
+
+    private void EvictOldestClosedEdgeBefore(long atTick)
+    {
+        SupplyEdgeView? victim = null;
+        foreach (var e in edges.Values)
+        {
+            if (e.Open || e.UpdatedTick >= atTick) continue;
+            if (victim == null || CompareUpdatedOrdinal((e.UpdatedTick, e.EdgeId), (victim.UpdatedTick, victim.EdgeId)) < 0)
+                victim = e;
+        }
+        if (victim == null || foldedEdges >= MaxFolded)
+            throw new InvalidOperationException("Maximum supply edge count reached.");
+        edges.Remove(victim.EdgeId);
+        foldedEdges++;
+    }
+
+    private bool TrySelectEvictableDisabledNodeBefore(long atTick, [NotNullWhen(true)] out SupplyNodeView? victim)
+    {
+        victim = null;
+        if (foldedNodes >= MaxFolded) return false;
+        var candidates = new Dictionary<string, (long RetiredTick, int EdgeCount, int ConsumerCount, bool Blocked)>(StringComparer.Ordinal);
+        foreach (var n in nodes.Values)
+        {
+            if (!n.Enabled && n.UpdatedTick < atTick)
+                candidates[n.NodeId] = (n.UpdatedTick, 0, 0, false);
+        }
+        if (candidates.Count == 0) return false;
+
+        foreach (var e in edges.Values)
+        {
+            bool blockedEdge = e.Open || e.UpdatedTick >= atTick;
+            foreach (string endpoint in new[] { e.FromNodeId, e.ToNodeId })
+            {
+                if (!candidates.TryGetValue(endpoint, out var st)) continue;
+                candidates[endpoint] = blockedEdge
+                    ? st with { Blocked = true }
+                    : st with
+                    {
+                        EdgeCount = st.EdgeCount + 1,
+                        RetiredTick = Math.Max(st.RetiredTick, e.UpdatedTick)
+                    };
+            }
+        }
+
+        foreach (var c in consumers.Values)
+        {
+            if (!candidates.TryGetValue(c.NodeId, out var st)) continue;
+            bool blockedCon = c.Active || c.UpdatedTick >= atTick;
+            candidates[c.NodeId] = blockedCon
+                ? st with { Blocked = true }
+                : st with
+                {
+                    ConsumerCount = st.ConsumerCount + 1,
+                    RetiredTick = Math.Max(st.RetiredTick, c.UpdatedTick)
+                };
+        }
+
+        (long RetiredTick, string NodeId)? best = null;
+        foreach (var (nodeId, st) in candidates)
+        {
+            if (st.Blocked) continue;
+            if (foldedEdges > MaxFolded - st.EdgeCount || foldedConsumers > MaxFolded - st.ConsumerCount) continue;
+            var candKey = (st.RetiredTick, nodeId);
+            if (best == null || CompareUpdatedOrdinal(candKey, best.Value) < 0)
+                best = candKey;
+        }
+        if (best == null) return false;
+        victim = nodes[best.Value.NodeId];
+        return true;
+    }
+
+    private bool HasEvictableDisabledNodeBefore(long atTick) =>
+        TrySelectEvictableDisabledNodeBefore(atTick, out _);
+
+    private void EvictOldestDisabledNodeBefore(long atTick)
+    {
+        if (!TrySelectEvictableDisabledNodeBefore(atTick, out var victim))
+            throw new InvalidOperationException("Maximum supply node count reached.");
+
+        string[] cascadeEdges = edges.Values
+            .Where(e => e.FromNodeId == victim.NodeId || e.ToNodeId == victim.NodeId)
+            .Select(e => e.EdgeId)
+            .ToArray();
+        string[] cascadeConsumers = consumers.Values
+            .Where(c => c.NodeId == victim.NodeId)
+            .Select(c => c.ConsumerId)
+            .ToArray();
+
+        foreach (string eid in cascadeEdges)
+            if (edges.Remove(eid)) foldedEdges++;
+        foreach (string cid in cascadeConsumers)
+            if (consumers.Remove(cid)) foldedConsumers++;
+        nodes.Remove(victim.NodeId);
+        foldedNodes++;
+    }
+
     internal bool DefineNode(
         SupplyNodeRequest req,
         bool computeWakeups,
@@ -1247,16 +1354,19 @@ internal sealed class SupplyBook
 
         ValidateClock(req.Tick);
         EnsureEventCapacity(req.Tick);
-        if (nodes.TryGetValue(req.NodeId, out var existing))
+        bool existingNode = nodes.TryGetValue(req.NodeId, out var existing);
+        if (existingNode)
         {
-            Require(existing.SupplyKind == req.SupplyKind, "Cannot change supplyKind of an existing supply node.");
+            Require(existing!.SupplyKind == req.SupplyKind, "Cannot change supplyKind of an existing supply node.");
         }
-        else
+        else if (nodes.Count >= MaxNodes)
         {
-            Require(nodes.Count < MaxNodes, "Maximum supply node count reached.");
+            Require(HasEvictableDisabledNodeBefore(req.Tick), "Maximum supply node count reached.");
         }
 
         transitions = AdvanceTo(req.Tick, wakeActors, wakeSites, out _);
+        if (!existingNode && nodes.Count >= MaxNodes)
+            EvictOldestDisabledNodeBefore(req.Tick);
         string? prevNodeSiteId = nodes.TryGetValue(req.NodeId, out var prevNode) ? prevNode.SiteId : null;
         bool siteChangedOnExisting = prevNode != null && req.SiteId != prevNodeSiteId;
         bool incomingWakeable = req.SiteId != null && consumers.Values.Any(c => c.Active && c.NodeId == req.NodeId);
@@ -1312,20 +1422,23 @@ internal sealed class SupplyBook
             throw new ArgumentException("Supply edge endpoints must exist.");
         Require(fromNode.SupplyKind == req.SupplyKind && toNode.SupplyKind == req.SupplyKind,
             "Supply edge supplyKind must match both endpoint nodes.");
-        if (edges.TryGetValue(req.EdgeId, out var existing))
+        bool existingEdge = edges.TryGetValue(req.EdgeId, out var existing);
+        if (existingEdge)
         {
-            Require(existing.SupplyKind == req.SupplyKind &&
+            Require(existing!.SupplyKind == req.SupplyKind &&
                     existing.FromNodeId == req.FromNodeId &&
                     existing.ToNodeId == req.ToNodeId &&
                     existing.Bidirectional == req.Bidirectional,
                 "Cannot change supplyKind or topology endpoints of an existing supply edge.");
         }
-        else
+        else if (edges.Count >= MaxEdges)
         {
-            Require(edges.Count < MaxEdges, "Maximum supply edge count reached.");
+            Require(HasEvictableClosedEdgeBefore(req.Tick) && foldedEdges < MaxFolded, "Maximum supply edge count reached.");
         }
 
         transitions = AdvanceTo(req.Tick, wakeActors, wakeSites, out _);
+        if (!existingEdge && edges.Count >= MaxEdges)
+            EvictOldestClosedEdgeBefore(req.Tick);
         var beforeProjected = CaptureProjectedStatuses(computeWakeups, req.SupplyKind);
         edges[req.EdgeId] = new(
             req.EdgeId, req.FromNodeId, req.ToNodeId, req.SupplyKind,
@@ -1795,15 +1908,21 @@ internal sealed class SupplyBook
         SupplyEventRecord[] evs,
         long foldedEvents,
         long foldedConsumers,
-        long foldedRegimes) =>
-        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            new { tick, transitionSeq, nodeList, edgeList, consumerList, regimeList, recents, evs, foldedEvents, foldedConsumers, foldedRegimes },
-            DigestJson)));
+        long foldedRegimes,
+        long? foldedNodes = null,
+        long? foldedEdges = null)
+    {
+        object payload = foldedNodes == null && foldedEdges == null
+            ? new { tick, transitionSeq, nodeList, edgeList, consumerList, regimeList, recents, evs, foldedEvents, foldedConsumers, foldedRegimes }
+            : new { tick, transitionSeq, nodeList, edgeList, consumerList, regimeList, recents, evs, foldedEvents, foldedConsumers, foldedRegimes, foldedNodes, foldedEdges };
+        return Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(payload, DigestJson)));
+    }
 
     internal static string ComputeImageDigest(SupplyImage image) =>
         ComputeDigest(image.Tick, image.TransitionSequence, image.Nodes, image.Edges,
             image.Consumers, image.Regimes, image.RecentTransitions, image.Events,
-            image.FoldedEvents, image.FoldedConsumers, image.FoldedRegimes);
+            image.FoldedEvents, image.FoldedConsumers, image.FoldedRegimes,
+            image.FoldedNodes, image.FoldedEdges);
 
     internal SupplyImage Capture()
     {
@@ -1826,21 +1945,27 @@ internal sealed class SupplyBook
             .Select(e => e.AdvanceResult == null ? e
                 : e with { AdvanceResult = e.AdvanceResult with { Transitions = [.. e.AdvanceResult.Transitions] } })
             .ToArray();
+        long? fNodes = foldedNodes > 0 ? foldedNodes : null;
+        long? fEdges = foldedEdges > 0 ? foldedEdges : null;
         string digest = ComputeDigest(Tick, TransitionSequence, nodeList, edgeList, consumerList,
-            regimeList, recents, evs, foldedEvents, foldedConsumers, foldedRegimes);
+            regimeList, recents, evs, foldedEvents, foldedConsumers, foldedRegimes, fNodes, fEdges);
         return new(Tick, TransitionSequence, nodeList, edgeList, consumerList, regimeList, recents, evs,
-            foldedEvents, foldedConsumers, foldedRegimes, digest);
+            foldedEvents, foldedConsumers, foldedRegimes, digest, fNodes, fEdges);
     }
 
     internal static SupplyBook Restore(SupplyImage image, ActorIdentities ids)
     {
         ArgumentNullException.ThrowIfNull(image);
         ArgumentNullException.ThrowIfNull(ids);
+        long fNodes = image.FoldedNodes ?? 0;
+        long fEdges = image.FoldedEdges ?? 0;
         if (image.Tick is < 0 or > MaxTick ||
             image.TransitionSequence < 0 ||
             image.FoldedEvents is < 0 or > MaxFolded ||
             image.FoldedConsumers is < 0 or > MaxFolded ||
             image.FoldedRegimes is < 0 or > MaxFolded ||
+            image.FoldedNodes is < 1 or > MaxFolded ||
+            image.FoldedEdges is < 1 or > MaxFolded ||
             image.Nodes == null || image.Edges == null ||
             image.Consumers == null || image.Regimes == null ||
             image.RecentTransitions == null || image.Events == null ||
@@ -1848,15 +1973,18 @@ internal sealed class SupplyBook
             image.Consumers.Length > MaxConsumers || image.Regimes.Length > MaxRegimes ||
             image.RecentTransitions.Length > MaxTransitionHistory || image.Events.Length > MaxEvents ||
             (image.FoldedEvents > 0 && image.Events.Length != MaxEvents) ||
-            (image.FoldedConsumers > 0 && image.Consumers.Length != MaxConsumers) ||
-            (image.FoldedRegimes > 0 && image.Regimes.Length != MaxRegimes))
+            (image.FoldedConsumers > 0 && image.Consumers.Length != MaxConsumers && fNodes == 0) ||
+            (image.FoldedRegimes > 0 && image.Regimes.Length != MaxRegimes) ||
+            (fNodes > 0 && image.Nodes.Length != MaxNodes) ||
+            (fEdges > 0 && image.Edges.Length != MaxEdges && fNodes == 0))
             throw new InvalidDataException("Invalid supply checkpoint header or counts.");
 
         string expected = ComputeDigest(
             image.Tick, image.TransitionSequence,
             image.Nodes, image.Edges, image.Consumers, image.Regimes,
             image.RecentTransitions, image.Events,
-            image.FoldedEvents, image.FoldedConsumers, image.FoldedRegimes);
+            image.FoldedEvents, image.FoldedConsumers, image.FoldedRegimes,
+            image.FoldedNodes, image.FoldedEdges);
         if (!string.Equals(image.Digest, expected, StringComparison.Ordinal))
             throw new InvalidDataException("Supply checkpoint digest mismatch.");
 
@@ -1866,7 +1994,9 @@ internal sealed class SupplyBook
             TransitionSequence = image.TransitionSequence,
             foldedEvents = image.FoldedEvents,
             foldedConsumers = image.FoldedConsumers,
-            foldedRegimes = image.FoldedRegimes
+            foldedRegimes = image.FoldedRegimes,
+            foldedNodes = fNodes,
+            foldedEdges = fEdges
         };
 
         string? prevId = null;
