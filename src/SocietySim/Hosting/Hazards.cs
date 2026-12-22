@@ -545,10 +545,9 @@ internal sealed partial class Behavior
     private bool PreemptAndWakeForHazards(string? updatedConditionId = null)
     {
         bool changed = false;
-        foreach (string id in minds.Keys.Order(StringComparer.Ordinal).ToArray())
+        foreach (string id in ActorsToCheck(hazardRound, minds.Keys))
         {
-            var m = minds[id];
-            if (m.RetiredAt != null || NetworkTransit?.Invoke(id) == true) continue;
+            if (!minds.TryGetValue(id, out var m) || m.RetiredAt != null || NetworkTransit?.Invoke(id) == true) continue;
             // Between changes only running steps are checked. Somebody without a step has already decided about these hazards
             // and waits for a change. Waking them again would stop the clock (#391) or let the host's pace decide.
             if (updatedConditionId == null && m.Step == null) continue;
@@ -656,21 +655,20 @@ internal sealed partial class Behavior
             }
         }
         if (!anyActive) return earliest;
-        foreach (string id in minds.Keys)
-        {
-            var m = minds[id];
-            if (m.RetiredAt != null || HostExecutes(m) || m.Waiting || m.Step?.ActionId == null ||
-                m.Step.Setting != null || tick >= m.Due || NetworkTransit?.Invoke(id) == true)
-                continue;
-            int sev = MaxHazardSeverityAt(m.Place, sites[m.Place].Sheltered == true, out var dom);
-            if (sev <= 0 || dom == null) continue;
-            if (CanAutoPreemptSimStepAtNextTick(m, sev, out long candTick) &&
-                (dom.Until == null || candTick < dom.Until.Value) && candTick <= until)
-            {
-                earliest = Math.Min(earliest, candTick);
-            }
-        }
-        return earliest;
+        foreach (string id in ActorsToCheck(nextHazardRound, minds.Keys))
+            nextHazardRound.SetNext(id, minds.TryGetValue(id, out var m) ? HazardPreemptTick(m, until) : long.MaxValue);
+        return Math.Min(earliest, nextHazardRound.Next);
+    }
+
+    private long HazardPreemptTick(Mind m, long until)
+    {
+        if (m.RetiredAt != null || HostExecutes(m) || m.Waiting || m.Step?.ActionId == null ||
+            m.Step.Setting != null || tick >= m.Due || NetworkTransit?.Invoke(m.Profile.ActorId) == true)
+            return long.MaxValue;
+        int sev = MaxHazardSeverityAt(m.Place, sites[m.Place].Sheltered == true, out var dom);
+        if (sev <= 0 || dom == null) return long.MaxValue;
+        return CanAutoPreemptSimStepAtNextTick(m, sev, out long candTick) &&
+            (dom.Until == null || candTick < dom.Until.Value) && candTick <= until ? candTick : long.MaxValue;
     }
 
     private bool RefreshHazards()

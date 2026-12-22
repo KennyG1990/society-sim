@@ -182,6 +182,7 @@ try
     RetrievalOrderAndRecallFiltersContract.Check(directory.FullName);
     LeftVisitsContract.Check(directory.FullName);
     ClockKeepsMovingContract.Check(directory.FullName);
+    ActorRoundsContract.Check(directory.FullName);
 }
 finally
 {

@@ -10,7 +10,7 @@ internal sealed partial class Behavior
     private readonly Dictionary<string, Site> sites = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TrialLaw> laws = new(StringComparer.Ordinal);
     private readonly Dictionary<(string, string), Passage> passages = new();
-    private readonly Dictionary<string, Mind> minds = new(StringComparer.Ordinal);
+    private readonly ActorTable<Mind> minds = new();
     private readonly SortedSet<Wake> queue = [];
     private AdvanceRequest? lastRequest;
     private AdvanceResult? lastBatch;
@@ -350,6 +350,13 @@ internal sealed partial class Behavior
         Advance(request, session, directory, memory, out _);
 
     internal AdvanceResult Advance(AdvanceRequest request, string session, ActorIdentities directory, PersonalMemory? memory, out bool replayed)
+    {
+        BeginRounds();
+        try { return AdvanceEvents(request, session, directory, memory, out replayed); }
+        finally { EndRounds(); }
+    }
+
+    private AdvanceResult AdvanceEvents(AdvanceRequest request, string session, ActorIdentities directory, PersonalMemory? memory, out bool replayed)
     {
         replayed = false;
         ArgumentNullException.ThrowIfNull(request);
