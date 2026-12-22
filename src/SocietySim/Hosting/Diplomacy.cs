@@ -212,6 +212,7 @@ public sealed record PostureRuleView(
     bool HostileContactTrigger,
     string[] RequiredReadinessTags,
     bool Active,
+    long CreatedTick,
     long UpdatedTick,
     string? ScopeId = null,
     string? FallbackSiteId = null,
@@ -1020,26 +1021,28 @@ internal sealed class DiplomacyBook
         foldedBreaches++;
     }
 
-    private bool TryFindEvictableCohesionBefore(long tick, out (string Scope, string ScopeId) key)
-    {
-        if (evictableCohesion.Count > 0 && evictableCohesion.Min is var min && min.Updated < tick)
-        {
-            key = (min.Scope, min.ScopeId);
-            return true;
-        }
-        key = default;
-        return false;
-    }
-
-    private void EnsureCohesionRoomFor(int newSlots, long tick, UndoLog undo)
+    private void EnsureCohesionRoomFor(
+        int newSlots,
+        long tick,
+        UndoLog undo,
+        HashSet<(string Scope, string ScopeId)>? protectedKeys = null)
     {
         if (cohesion.Count + newSlots <= MaxCohesionStates) return;
         int needed = cohesion.Count + newSlots - MaxCohesionStates;
         Require(foldedCohesionStates <= MaxFolded - needed, "Folded cohesion counter exceeded bounds.");
-        for (int i = 0; i < needed; i++)
+        var toEvict = new List<(string Scope, string ScopeId)>(needed);
+        foreach (var cand in evictableCohesion)
         {
-            if (!TryFindEvictableCohesionBefore(tick, out var k))
-                throw new InvalidOperationException("Maximum active cohesion state capacity reached.");
+            if (cand.Updated >= tick) break;
+            var k = (cand.Scope, cand.ScopeId);
+            if (protectedKeys != null && protectedKeys.Contains(k)) continue;
+            toEvict.Add(k);
+            if (toEvict.Count == needed) break;
+        }
+        if (toEvict.Count < needed)
+            throw new InvalidOperationException("Maximum active cohesion state capacity reached.");
+        foreach (var k in toEvict)
+        {
             RemoveCohesion(k, undo);
             foldedCohesionStates++;
         }
@@ -1194,7 +1197,8 @@ internal sealed class DiplomacyBook
                 string[] pair = string.CompareOrdinal(breach.OffenderId, victim) < 0
                     ? [breach.OffenderId, victim]
                     : [victim, breach.OffenderId];
-                string hostileId = ResolveSyntheticId("hostile", [treaty.TreatyId, pair[0], pair[1]], treaties.ContainsKey);
+                string hostileId = ResolveSyntheticId("hostile", [treaty.TreatyId, pair[0], pair[1]],
+                    id => treaties.ContainsKey(id) || breaches.Values.Any(b => b.TreatyId == id));
                 var hf = DefaultFlagsFor("hostile");
                 SetTreaty(new(
                     hostileId, "hostile", "active", pair, hf.Transit, hf.Trade, hf.Support, hf.SharedAccess, hf.MutualDefense,
@@ -1490,11 +1494,12 @@ internal sealed class DiplomacyBook
                 EvictOneRuleBefore(req.Tick, undo);
             }
 
+            long createdTick = hadPrev ? prev!.CreatedTick : req.Tick;
             long? endedTick = req.Active ? null : (prev != null && !prev.Active ? (prev.EndedTick ?? req.Tick) : req.Tick);
             var next = new PostureRuleView(
                 req.RuleId, req.Scope, req.Priority, req.DefaultPosture, req.DisengagePosture,
                 req.MinCohesion, req.MaxAttritionBps, req.MinMorale, req.MinSupplyRatioBps,
-                req.HostileContactTrigger, reqTags, req.Active, req.Tick,
+                req.HostileContactTrigger, reqTags, req.Active, createdTick, req.Tick,
                 normScopeId, req.FallbackSiteId, req.UntilTick, endedTick, reason);
             SetRule(next, undo);
             RecordTransition(req.Tick, "postureRuleUpdated", req.RuleId, next.ScopeId, next.Scope == "site" ? next.ScopeId : null, next.Active ? next.DefaultPosture : "inactive", transitions, undo);
@@ -1669,14 +1674,19 @@ internal sealed class DiplomacyBook
             Require(!encounters.ContainsKey(req.EncounterId), $"Encounter '{req.EncounterId}' already exists.");
             if (encounters.Count >= MaxEncounters) EvictOneEncounterBefore(req.Tick, undo);
 
+            var touchedScopes = new HashSet<(string Scope, string ScopeId)>();
             int newScopeSlots = 0;
             foreach (var s in normalizedSides)
             {
-                if (!cohesion.ContainsKey(("affiliation", s.AffiliationId))) newScopeSlots++;
+                var affKey = ("affiliation", s.AffiliationId);
+                if (touchedScopes.Add(affKey) && !cohesion.ContainsKey(affKey)) newScopeSlots++;
                 foreach (string p in s.ParticipantActorIds)
-                    if (!cohesion.ContainsKey(("actor", p))) newScopeSlots++;
+                {
+                    var actKey = ("actor", p);
+                    if (touchedScopes.Add(actKey) && !cohesion.ContainsKey(actKey)) newScopeSlots++;
+                }
             }
-            EnsureCohesionRoomFor(newScopeSlots, req.Tick, undo);
+            EnsureCohesionRoomFor(newScopeSlots, req.Tick, undo, touchedScopes);
 
             foreach (var s in normalizedSides)
             {
@@ -1818,18 +1828,17 @@ internal sealed class DiplomacyBook
         return new HashSet<string>(StringComparer.Ordinal) { partyId };
     }
 
-    internal bool IsHostilePairAt(string fromId, string toId, long asOfTick, ActorIdentities ids)
+    internal bool IsHostilePairAt(string observerAffiliationId, string targetPartyId, long asOfTick, ActorIdentities ids)
     {
         ArgumentNullException.ThrowIfNull(ids);
-        if (string.IsNullOrWhiteSpace(fromId) || string.IsNullOrWhiteSpace(toId)) return false;
-        if (string.Equals(fromId, toId, StringComparison.Ordinal)) return false;
-        var fromSet = PartyAffiliations(fromId, ids);
-        var toSet = PartyAffiliations(toId, ids);
-        if (fromSet.Overlaps(toSet)) return false;
+        if (string.IsNullOrWhiteSpace(observerAffiliationId) || string.IsNullOrWhiteSpace(targetPartyId)) return false;
+        var toSet = PartyAffiliations(targetPartyId, ids);
+        if (toSet.Contains(observerAffiliationId)) return false;
         foreach (var t in treaties.Values)
         {
             if (t.Relation != "hostile" || !IsTreatyInForceAt(t, asOfTick)) continue;
-            if (t.MemberAffiliations.Any(fromSet.Contains) && t.MemberAffiliations.Any(toSet.Contains))
+            if (Array.BinarySearch(t.MemberAffiliations, observerAffiliationId, StringComparer.Ordinal) >= 0 &&
+                t.MemberAffiliations.Any(toSet.Contains))
                 return true;
         }
         return false;
@@ -2113,7 +2122,9 @@ internal sealed class DiplomacyBook
                        (tr.SecondaryId == "affiliation" && obsAffs!.Contains(tr.EntityId)),
                 "postureRuleUpdated" or "postureRuleExpired"
                     => postureRules.TryGetValue(tr.EntityId, out var pr) &&
+                       tr.Tick >= pr.CreatedTick &&
                        string.Equals(tr.SecondaryId, pr.ScopeId, StringComparison.Ordinal) &&
+                       string.Equals(tr.SiteId, pr.Scope == "site" ? pr.ScopeId : null, StringComparison.Ordinal) &&
                        RuleVisible(pr),
                 _ => false
             };
@@ -2293,16 +2304,16 @@ internal sealed class DiplomacyBook
                 r.MinCohesion is < 0 or > 100 || r.MaxAttritionBps is < 0 or > 10_000 ||
                 r.MinMorale is < -100 or > 100 || r.MinSupplyRatioBps is < 0 or > 10_000 ||
                 r.RequiredReadinessTags == null || r.RequiredReadinessTags.Length > MaxTags ||
-                r.UpdatedTick < 0 || r.UpdatedTick > image.Tick ||
+                r.CreatedTick < 0 || r.CreatedTick > r.UpdatedTick || r.UpdatedTick > image.Tick ||
                 (r.FallbackSiteId != null && !ModuleCatalog.ValidId(r.FallbackSiteId)) ||
                 (r.Reason != null && (string.IsNullOrWhiteSpace(r.Reason) || r.Reason.Length > MaxReasonLength || HasControlChars(r.Reason))))
                 throw new InvalidDataException("Invalid posture rule in checkpoint.");
             try { ValidateScopeAndId(r.Scope, r.ScopeId, ids, allowGlobal: true); }
             catch (ArgumentException ex) { throw new InvalidDataException("Invalid posture rule scope in checkpoint.", ex); }
             ValidateSortedIds(r.RequiredReadinessTags);
-            if ((r.EndedTick != null) == r.Active || (r.EndedTick is long ret && (ret < 0 || ret > r.UpdatedTick)))
+            if ((r.EndedTick != null) == r.Active || (r.EndedTick is long ret && (ret < r.CreatedTick || ret > r.UpdatedTick)))
                 throw new InvalidDataException("Invalid posture rule lifecycle metadata in checkpoint.");
-            if (r.UntilTick is long rut && (rut <= 0 || rut > MaxTick || (r.Active && rut <= image.Tick)))
+            if (r.UntilTick is long rut && (rut <= r.CreatedTick || rut > MaxTick || (r.Active && rut <= image.Tick)))
                 throw new InvalidDataException("Invalid posture rule deadline in checkpoint.");
             prevId = r.RuleId;
             book.ApplyRuleDirect(r);

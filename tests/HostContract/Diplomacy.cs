@@ -430,6 +430,22 @@ internal static class DiplomacyContract
 
         // LOW-1: Reassigning scope/scopeId of an existing PostureRuleId must reject cleanly
         Reject<ArgumentException>(() => s.DefinePostureRule(new("pr-rebind", 2, "rule-global", "affiliation", "coalition")), "scope");
+
+        // Finding #3 regression: IsHostilePairAt must treat observerAffiliationId strictly as affiliationId even when an ActorId collides
+        s.BindActor(new("hk-adv-decoy", "adversary", "decoy", Affiliations: ["coalition"]));
+        s.BindActor(new("hk-adv-ally", "adv-ally", "scout", Affiliations: ["adversary"]));
+        s.DefinePostureRule(new("pr-adv", 2, "rule-adv", "affiliation", "adversary",
+            Priority: 100, DefaultPosture: "patrol", DisengagePosture: "withdraw", HostileContactTrigger: true));
+        s.ReportSensorDetection(new("sd-adv-ally", 2, "trk-adv-ally", "adversary", "identified", 90,
+            SiteId: "rear-base", SubjectId: "adv-ally", Category: "contact"));
+        var advAllyEval = s.EvaluatePosture(new(AffiliationId: "adversary", SiteId: "rear-base", SupplyRatioBps: 9000));
+        Require(advAllyEval.WinningRuleId == "rule-adv" && !advAllyEval.DisengageTriggered,
+            "ActorId matching affiliationId hijacked live hostile contact check against ally.");
+        s.ReportSensorDetection(new("sd-adv-foe", 2, "trk-adv-foe", "adversary", "identified", 90,
+            SiteId: "rear-base", SubjectId: "alpha-lead", Category: "contact"));
+        var advFoeEval = s.EvaluatePosture(new(AffiliationId: "adversary", SiteId: "rear-base", SupplyRatioBps: 9000));
+        Require(advFoeEval.DisengageTriggered && advFoeEval.TriggeredReasons.Contains("hostileContact"),
+            "Expected hostileContact when adversary observed hostile coalition actor.");
     }
 
     private static void CheckPovIsolationSparseDenseAndReplay(string root)
@@ -523,95 +539,189 @@ internal static class DiplomacyContract
     {
         string slot = Path.Combine(root, "dip-rollover.sim");
         var mf = Manifest("w-dip-roll", encoding: "br2");
-        using var s = EngineSession.Connect(mf, slot);
-        s.BindActor(new("hk-1", "a-1", "agent", Affiliations: ["aff-1"]));
-        s.BindActor(new("hk-2", "a-2", "agent", Affiliations: ["aff-2"]));
-
-        // Rollover MaxTreaties (2_048): establish + terminate 2048 at t=1, then 1 more at t=2 => FoldedTreaties == 1
-        for (int i = 0; i < DiplomacyBook.MaxTreaties; i++)
+        long expectedFoldedEvents;
+        using (var s = EngineSession.Connect(mf, slot))
         {
-            s.DefineDiplomaticTreaty(new($"tr-e-{i}", 1, $"t-{i}", "establish", "pact", ["aff-1", "aff-2"]));
-            s.DefineDiplomaticTreaty(new($"tr-x-{i}", 1, $"t-{i}", "terminate"));
-        }
-        s.DefineDiplomaticTreaty(new("tr-e-over", 2, "t-over", "establish", "pact", ["aff-1", "aff-2"]));
-        Require(s.DiplomacyStatus().FoldedTreaties == 1, "Expected treaty rollover at 2048.");
+            s.BindActor(new("hk-1", "a-1", "agent", Affiliations: ["aff-1"]));
+            s.BindActor(new("hk-2", "a-2", "agent", Affiliations: ["aff-2"]));
 
-        // Rollover MaxPostureRules (2_048): define + deactivate 2048 at t=2, then 1 more at t=3 => FoldedPostureRules == 1
-        for (int i = 0; i < DiplomacyBook.MaxPostureRules; i++)
-            s.DefinePostureRule(new($"pr-d-{i}", 2, $"r-{i}", "global", Active: false));
-        s.DefinePostureRule(new("pr-d-over", 3, "r-over", "global", Active: true));
-        Require(s.DiplomacyStatus().FoldedPostureRules == 1, "Expected posture rule rollover at 2048.");
+            // Rollover MaxTreaties (2_048): establish + terminate 2048 at t=1, then 1 more at t=2 => FoldedTreaties == 1
+            for (int i = 0; i < DiplomacyBook.MaxTreaties; i++)
+            {
+                s.DefineDiplomaticTreaty(new($"tr-e-{i}", 1, $"t-{i}", "establish", "pact", ["aff-1", "aff-2"]));
+                s.DefineDiplomaticTreaty(new($"tr-x-{i}", 1, $"t-{i}", "terminate"));
+            }
+            s.DefineDiplomaticTreaty(new("tr-e-over", 2, "t-over", "establish", "pact", ["aff-1", "aff-2"]));
+            Require(s.DiplomacyStatus().FoldedTreaties == 1, "Expected treaty rollover at 2048.");
 
-        // Rollover MaxEncounters (8_192) & MaxBreaches (8_192) & MaxCohesionStates (8_192) on same session:
-        // Use t=3 for initial batch then t=4 to evict oldest
-        for (int i = 0; i < DiplomacyBook.MaxCohesionStates; i++)
-            s.SetCohesionState(new($"cs-r-{i}", 3, "affiliation", $"cs-aff-{i}", CohesionSet: 100));
-        s.SetCohesionState(new("cs-r-over", 4, "affiliation", "cs-aff-over", CohesionSet: 100));
-        Require(s.DiplomacyStatus().FoldedCohesionStates == 1, "Expected idle cohesion rollover at 8192.");
+            // Rollover MaxPostureRules (2_048): define + deactivate 2048 at t=2, then 1 more at t=3 => FoldedPostureRules == 1
+            for (int i = 0; i < DiplomacyBook.MaxPostureRules; i++)
+                s.DefinePostureRule(new($"pr-d-{i}", 2, $"r-{i}", "global", Active: false));
+            s.DefinePostureRule(new("pr-d-over", 3, "r-over", "global", Active: true));
+            Require(s.DiplomacyStatus().FoldedPostureRules == 1, "Expected posture rule rollover at 2048.");
 
-        for (int i = 0; i < DiplomacyBook.MaxEncounters; i++)
-            s.RecordEncounter(new($"en-r-{i}", 4, $"enc-{i}", "patrol", "draw",
+            // Rollover MaxEncounters (8_192) & MaxBreaches (8_192) & MaxCohesionStates (8_192) on same session:
+            // Use t=3 for initial batch then t=4 to evict oldest
+            for (int i = 0; i < DiplomacyBook.MaxCohesionStates; i++)
+                s.SetCohesionState(new($"cs-r-{i}", 3, "affiliation", $"cs-aff-{i}", CohesionSet: 100));
+            s.SetCohesionState(new("cs-r-over", 4, "affiliation", "cs-aff-over", CohesionSet: 100));
+            Require(s.DiplomacyStatus().FoldedCohesionStates == 1, "Expected idle cohesion rollover at 8192.");
+
+            for (int i = 0; i < DiplomacyBook.MaxEncounters; i++)
+                s.RecordEncounter(new($"en-r-{i}", 4, $"enc-{i}", "patrol", "draw",
+                    [new("aff-1", "draw"), new("aff-2", "draw")], AutoDetectBreaches: false));
+            s.RecordEncounter(new("en-r-over", 5, "enc-over", "patrol", "draw",
                 [new("aff-1", "draw"), new("aff-2", "draw")], AutoDetectBreaches: false));
-        s.RecordEncounter(new("en-r-over", 5, "enc-over", "patrol", "draw",
-            [new("aff-1", "draw"), new("aff-2", "draw")], AutoDetectBreaches: false));
-        Require(s.DiplomacyStatus().FoldedEncounters == 1, "Expected encounter rollover at 8192.");
+            Require(s.DiplomacyStatus().FoldedEncounters == 1, "Expected encounter rollover at 8192.");
 
-        for (int i = 0; i < DiplomacyBook.MaxBreaches; i++)
-            s.ReportTreatyBreach(new($"br-r-{i}", 5, $"b-{i}", "t-over", "aff-1", "aff-2"));
-        // Atomic rollback test: report same-tick duplicate breachId at capacity -> must preserve FoldedBreaches == 0
-        Reject<ArgumentException>(() => s.ReportTreatyBreach(new("br-dup-check", 5, "b-0", "t-over", "aff-1", "aff-2")), "already exists");
-        Require(s.DiplomacyStatus().FoldedBreaches == 0, "Failed same-tick breach must not evict prior breach.");
+            for (int i = 0; i < DiplomacyBook.MaxBreaches; i++)
+                s.ReportTreatyBreach(new($"br-r-{i}", 5, $"b-{i}", "t-over", "aff-1", "aff-2"));
+            // Atomic rollback test: report same-tick duplicate breachId at capacity -> must preserve FoldedBreaches == 0
+            Reject<ArgumentException>(() => s.ReportTreatyBreach(new("br-dup-check", 5, "b-0", "t-over", "aff-1", "aff-2")), "already exists");
+            Require(s.DiplomacyStatus().FoldedBreaches == 0, "Failed same-tick breach must not evict prior breach.");
 
-        s.ReportTreatyBreach(new("br-r-over", 6, "b-over", "t-over", "aff-1", "aff-2"));
-        Require(s.DiplomacyStatus().FoldedBreaches == 1, "Expected breach rollover at 8192.");
+            s.ReportTreatyBreach(new("br-r-over", 6, "b-over", "t-over", "aff-1", "aff-2"));
+            Require(s.DiplomacyStatus().FoldedBreaches == 1, "Expected breach rollover at 8192.");
 
-        // Rollover MaxEvents (65_536) via fast advances: total events already ~4 + 4096 + 2049 + 8193*3 = ~30728, advance up to 65600
-        long nextTick = 7;
-        for (int k = 0; k < 36_000; k++)
-        {
-            s.AdvanceDiplomacy(new($"ev-adv-fill-{k}", nextTick++));
+            // Rollover MaxEvents (65_536) via fast advances: total events already ~4 + 4096 + 2049 + 8193*3 = ~30728, advance up to 65600
+            long nextTick = 7;
+            for (int k = 0; k < 36_000; k++)
+            {
+                s.AdvanceDiplomacy(new($"ev-adv-fill-{k}", nextTick++));
+            }
+            var finalSt = s.DiplomacyStatus(new(IncludeHistory: true));
+            Require(finalSt.FoldedEvents > 0, $"Expected FoldedEvents > 0 after exceeding {DiplomacyBook.MaxEvents} events.");
+            Require(finalSt.RecentTransitions.Length == DiplomacyBook.MaxTransitionHistory,
+                "RecentTransitions should remain bounded at MaxTransitionHistory.");
+
+            // Event older than clock / foldedThroughTick must reject safely, and observer POV zeroes folded counters
+            Reject<ArgumentException>(() => s.DefinePostureRule(new("ev-too-old", 1, "r-bad", "global")), "nondecreasing");
+            var povFolded = s.DiplomacyStatus(new(ObserverActorId: "a-1"));
+            Require(povFolded.FoldedEvents == 0 && povFolded.FoldedTreaties == 0 && povFolded.FoldedBreaches == 0 &&
+                    povFolded.FoldedEncounters == 0 && povFolded.FoldedPostureRules == 0 && povFolded.FoldedCohesionStates == 0,
+                "Observer POV DiplomacyStatus must zero global folded counters.");
+
+            // Rollback atomicity after AdvanceTo + ShiftedInitial wrapping across MaxTransitionHistory (1_024)
+            s.DefineDiplomaticTreaty(new("tr-rb-set", nextTick, "tr-rb-exp", "establish", "pact", ["aff-1", "aff-2"], UntilTick: nextTick + 1));
+            string preJson = JsonSerializer.Serialize(s.DiplomacyStatus(new(IncludeInactive: true, IncludeHistory: true)), EngineSession.Json);
+            Reject<ArgumentException>(() => s.ReportTreatyBreach(new("br-rb-adv", nextTick + 1, "b-over", "t-over", "aff-1", "aff-2")), "already exists");
+            Require(JsonSerializer.Serialize(s.DiplomacyStatus(new(IncludeInactive: true, IncludeHistory: true)), EngineSession.Json) == preJson,
+                "Failed ReportTreatyBreach after AdvanceTo + ShiftedInitial wrap corrupted diplomacy state or indexes.");
+            s.AdvanceDiplomacy(new("ev-rb-verify-exp", nextTick + 1));
+            Require(s.DiplomacyStatus(new(TreatyId: "tr-rb-exp", IncludeInactive: true)).Treaties[0].Status == "expired",
+                "Timed treaty index failed to expire tr-rb-exp after rolled-back AdvanceTo.");
+
+            finalSt = s.DiplomacyStatus(new(IncludeHistory: true));
+            expectedFoldedEvents = finalSt.FoldedEvents;
+            s.Save();
         }
-        var finalSt = s.DiplomacyStatus(new(IncludeHistory: true));
-        Require(finalSt.FoldedEvents > 0, $"Expected FoldedEvents > 0 after exceeding {DiplomacyBook.MaxEvents} events.");
-        Require(finalSt.RecentTransitions.Length == DiplomacyBook.MaxTransitionHistory,
-            "RecentTransitions should remain bounded at MaxTransitionHistory.");
+        using (var reloaded = EngineSession.Connect(mf, slot))
+        {
+            Require(reloaded.DiplomacyStatus().FoldedEvents == expectedFoldedEvents, "Reloaded foldedEvents mismatch.");
+        }
 
-        // Event older than clock / foldedThroughTick must reject safely, and observer POV zeroes folded counters
-        Reject<ArgumentException>(() => s.DefinePostureRule(new("ev-too-old", 1, "r-bad", "global")), "nondecreasing");
-        var povFolded = s.DiplomacyStatus(new(ObserverActorId: "a-1"));
-        Require(povFolded.FoldedEvents == 0 && povFolded.FoldedTreaties == 0 && povFolded.FoldedBreaches == 0 &&
-                povFolded.FoldedEncounters == 0 && povFolded.FoldedPostureRules == 0 && povFolded.FoldedCohesionStates == 0,
-            "Observer POV DiplomacyStatus must zero global folded counters.");
-
-        s.Save();
-        using var reloaded = EngineSession.Connect(mf, slot);
-        Require(reloaded.DiplomacyStatus().FoldedEvents == finalSt.FoldedEvents, "Reloaded foldedEvents mismatch.");
-
-        // LOW-1: Evicted TreatyId reuse must not expose old transitions (before new CreatedTick)
+        // LOW-1 & Finding #2: Evicted TreatyId & cross-scope PostureRuleId reuse must not leak transitions still present in recentTransitions
         string reuseSlot = Path.Combine(root, "dip-evict-reuse.sim");
         var mfReuse = Manifest("w-dip-reuse", encoding: "br2");
-        using var sr = EngineSession.Connect(mfReuse, reuseSlot);
-        for (int i = 0; i < DiplomacyBook.MaxTreaties; i++)
+        using (var sr = EngineSession.Connect(mfReuse, reuseSlot))
         {
-            string relA = i == 0 ? "aff-x" : "aff-y";
-            sr.DefineDiplomaticTreaty(new($"re-e-{i}", 1, $"rt-{i}", "establish", "pact", [relA, "aff-z"]));
-            if (i == 0) sr.DefineDiplomaticTreaty(new("re-t-0", 1, "rt-0", "terminate"));
-            else sr.DefineDiplomaticTreaty(new($"re-t-{i}", 2, $"rt-{i}", "terminate"));
-        }
-        sr.DefineDiplomaticTreaty(new("re-over", 3, "rt-over", "establish", "pact", ["aff-y", "aff-z"]));
-        sr.DefineDiplomaticTreaty(new("re-reuse-0", 4, "rt-0", "establish", "pact", ["aff-new1", "aff-new2"]));
-        var povNew = sr.DiplomacyStatus(new(ObserverAffiliationId: "aff-new1", IncludeInactive: true, IncludeHistory: true));
-        Require(povNew.RecentTransitions.Where(tr => tr.EntityId == "rt-0").All(tr => tr.Tick >= 4),
-            "Evicted TreatyId reuse leaked old transition from prior treaty.");
+            sr.BindActor(new("hk-reuse", "aff-new1", "agent", Affiliations: ["aff-other"]));
+            for (int i = 0; i < DiplomacyBook.MaxTreaties; i++)
+            {
+                string id = i == 1800 ? "aa-rt-0" : $"zz-rt-{i:D4}";
+                string relA = i == 1800 ? "aff-x" : "aff-y";
+                sr.DefineDiplomaticTreaty(new($"re-e-{i}", 1, id, "establish", "pact", [relA, "aff-z"]));
+                sr.DefineDiplomaticTreaty(new($"re-t-{i}", 1, id, "terminate"));
+            }
+            sr.DefineDiplomaticTreaty(new("re-over", 2, "zz-rt-over", "establish", "pact", ["aff-y", "aff-z"]));
+            sr.DefineDiplomaticTreaty(new("re-reuse-0", 3, "aa-rt-0", "establish", "pact", ["aff-new1", "aff-new2"]));
+            var povNew = sr.DiplomacyStatus(new(ObserverAffiliationId: "aff-new1", IncludeInactive: true, IncludeHistory: true));
+            var rt0Tr = povNew.RecentTransitions.Where(tr => tr.EntityId == "aa-rt-0").ToArray();
+            Require(rt0Tr.Length == 1 && rt0Tr[0].Tick == 3,
+                "Evicted TreatyId reuse leaked old transition from prior treaty.");
 
-        // Also verify evicted PostureRuleId reuse does not leak prior cross-scope transitions
-        for (int i = 0; i < DiplomacyBook.MaxPostureRules; i++)
-            sr.DefinePostureRule(new($"rpr-d-{i}", i == 0 ? 4 : 5, $"prx-{i}", "affiliation", "aff-x", Active: false));
-        sr.DefinePostureRule(new("rpr-over", 6, "prx-over", "affiliation", "aff-x", Active: true));
-        sr.DefinePostureRule(new("rpr-reuse-0", 7, "prx-0", "affiliation", "aff-new1", Active: true));
-        var povRuleNew = sr.DiplomacyStatus(new(ObserverAffiliationId: "aff-new1", IncludeInactive: true, IncludeHistory: true));
-        Require(povRuleNew.RecentTransitions.Where(tr => tr.EntityId == "prx-0").All(tr => tr.SecondaryId == "aff-new1" && tr.Tick >= 7),
-            "Evicted PostureRuleId reuse leaked prior transition.");
+            for (int i = 0; i < DiplomacyBook.MaxPostureRules; i++)
+            {
+                bool target = i == 1600;
+                string rid = target ? "aa-pr-0" : $"zz-pr-{i:D4}";
+                string scope = target ? "actor" : "affiliation";
+                string scopeId = target ? "aff-new1" : "aff-x";
+                sr.DefinePostureRule(new($"rpr-d-{i}", 4, rid, scope, scopeId, Active: false));
+            }
+            sr.DefinePostureRule(new("rpr-over", 5, "zz-pr-over", "affiliation", "aff-x", Active: true));
+            sr.DefinePostureRule(new("rpr-reuse-0", 6, "aa-pr-0", "affiliation", "aff-new1", Active: true));
+            var povRuleNew = sr.DiplomacyStatus(new(ObserverAffiliationId: "aff-new1", IncludeInactive: true, IncludeHistory: true));
+            var pr0Tr = povRuleNew.RecentTransitions.Where(tr => tr.EntityId == "aa-pr-0").ToArray();
+            Require(pr0Tr.Length == 1 && pr0Tr[0].Tick == 6 && pr0Tr[0].SecondaryId == "aff-new1",
+                "Evicted PostureRuleId reuse leaked prior cross-scope actor transition.");
+        }
+
+        // Finding #1 regression: RecordEncounter must protect its own touched idle scopes from eviction at MaxCohesionStates
+        string protSlot = Path.Combine(root, "dip-enc-protect.sim");
+        var mfProt = Manifest("w-dip-prot", encoding: "br2");
+        using (var sp = EngineSession.Connect(mfProt, protSlot))
+        {
+            sp.SetCohesionState(new("cp-a", 1, "affiliation", "a-keep", CohesionSet: 100, RecoveryRatePerTick: 5));
+            sp.SetCohesionState(new("cp-b", 1, "affiliation", "b-evict", CohesionSet: 100));
+            sp.SetCohesionState(new("cp-c", 1, "affiliation", "c-keep-2", CohesionSet: 100, RecoveryRatePerTick: 4));
+            for (int i = 0; i < DiplomacyBook.MaxCohesionStates - 3; i++)
+                sp.SetCohesionState(new($"cp-z-{i}", 2, "affiliation", $"z-{i:D4}", CohesionSet: 100));
+
+            sp.RecordEncounter(new("ep-ok", 2, "enc-p1", "patrol", "draw",
+                [new("a-keep", "draw", CohesionDelta: -10), new("z-new-1", "draw")], AutoDetectBreaches: false));
+            var stProt = sp.DiplomacyStatus(new(IncludeInactive: true));
+            var keptA = stProt.CohesionStates.SingleOrDefault(c => c.Scope == "affiliation" && c.ScopeId == "a-keep");
+            Require(stProt.CohesionStates.Length == DiplomacyBook.MaxCohesionStates && stProt.FoldedCohesionStates == 1 &&
+                    keptA is { Cohesion: 90, RecoveryRatePerTick: 5 } &&
+                    !stProt.CohesionStates.Any(c => c.ScopeId == "b-evict") &&
+                    stProt.CohesionStates.Any(c => c.ScopeId == "z-new-1"),
+                "RecordEncounter failed to protect touched scope or evict unprotected oldest idle scope.");
+
+            Reject<InvalidOperationException>(() => sp.RecordEncounter(new("ep-fail", 2, "enc-p2", "patrol", "draw",
+                [new("c-keep-2", "draw"), new("z-new-2", "draw")], AutoDetectBreaches: false)), "capacity");
+            var stAfterFail = sp.DiplomacyStatus(new(IncludeInactive: true));
+            Require(stAfterFail.CohesionStates.Length == DiplomacyBook.MaxCohesionStates && stAfterFail.FoldedCohesionStates == 1 &&
+                    stAfterFail.CohesionStates.Single(c => c.ScopeId == "c-keep-2").RecoveryRatePerTick == 4,
+                "Failed RecordEncounter at capacity corrupted protected scope state.");
+            sp.Save();
+        }
+        using (var spReload = EngineSession.Connect(mfProt, protSlot))
+        {
+            Require(spReload.DiplomacyStatus().CohesionStates.Length == DiplomacyBook.MaxCohesionStates,
+                "Protected encounter checkpoint failed reload cohesion count check.");
+        }
+
+        // Finding #4 regression: evicted synthetic hostile treaty ID must not collide while live breach history references it
+        string synSlot = Path.Combine(root, "dip-synth-hostile.sim");
+        var mfSyn = Manifest("w-dip-syn", encoding: "br2");
+        using (var sh = EngineSession.Connect(mfSyn, synSlot))
+        {
+            sh.DefineDiplomaticTreaty(new("sy-keep-1", 1, "zz-keep-1", "establish", "pact", ["h-a", "h-x"]));
+            sh.DefineDiplomaticTreaty(new("sy-e1", 1, "syn-base", "establish", "pact", ["h-a", "h-b"], BreachPolicy: "terminateToHostile"));
+            sh.ReportTreatyBreach(new("sy-b1", 1, "b-sy-1", "syn-base", "h-a", "h-b"));
+            string firstHostileId = sh.DiplomacyStatus().Treaties.Single(t => t.Relation == "hostile").TreatyId;
+            sh.ReportTreatyBreach(new("sy-bpad", 2, "b-sy-pad", "zz-keep-1", "h-a", "h-x"));
+            sh.ReportTreatyBreach(new("sy-bman", 3, "b-sy-man", firstHostileId, "h-a", "h-b"));
+            sh.DefineDiplomaticTreaty(new("sy-term", 3, firstHostileId, "terminate"));
+
+            for (int i = 0; i < DiplomacyBook.MaxTreaties - 3; i++)
+            {
+                sh.DefineDiplomaticTreaty(new($"sy-fe-{i}", 3, $"zz-f-{i:D4}", "establish", "pact", ["h-x", "h-y"]));
+                sh.DefineDiplomaticTreaty(new($"sy-fx-{i}", 3, $"zz-f-{i:D4}", "terminate"));
+            }
+            sh.DefineDiplomaticTreaty(new("sy-keep-2", 4, "zz-keep-2", "establish", "pact", ["h-b", "h-x"]));
+
+            for (int i = 0; i < DiplomacyBook.MaxBreaches - 3; i++)
+                sh.ReportTreatyBreach(new($"sy-bf-{i}", 4, $"bf-{i:D4}", "zz-keep-1", "h-a", "h-x"));
+            sh.ReportTreatyBreach(new("sy-bf-over", 4, "bf-over", "zz-keep-1", "h-a", "h-x"));
+
+            sh.DefineDiplomaticTreaty(new("sy-e2", 4, "syn-base", "establish", "pact", ["h-a", "h-b"], BreachPolicy: "terminateToHostile"));
+            sh.ReportTreatyBreach(new("sy-b2", 4, "b-sy-2", "syn-base", "h-a", "h-b"));
+            string secondHostileId = sh.DiplomacyStatus().Treaties.Single(t => t.Relation == "hostile").TreatyId;
+            Require(secondHostileId != firstHostileId &&
+                    sh.DiplomacyStatus(new(TreatyId: secondHostileId)).Breaches.Length == 0,
+                "Synthetic hostile treaty ID collided with evicted treaty whose breach still existed.");
+        }
     }
 
     private static void CheckWakeupsDeltaForkAndTamper(string root)
@@ -693,6 +803,12 @@ internal static class DiplomacyContract
             var prs = root["diplomacy"]!["postureRules"]!.AsArray();
             prs[0]!["endedTick"] = 1;
         }, recomputeInnerDigest: true, "lifecycle");
+
+        WriteTamperAndExpectReject(mf, slot, root =>
+        {
+            var prs = root["diplomacy"]!["postureRules"]!.AsArray();
+            prs[0]!["createdTick"] = 99;
+        }, recomputeInnerDigest: true, "Invalid posture rule");
 
         WriteTamperAndExpectReject(mf, slot, root =>
         {
