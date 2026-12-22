@@ -39,6 +39,7 @@ For assets that hold a processed or resting batch after the operator leaves (`sc
 ```
 
 - `releaseCapacity` requires exact current `claimId`, `token`, `siteId`, `capacityId`, `orderId`, `authority`, `assignment`, `actorId` (null only for unclaimed deposited shortage batches), and `depositRevision`, rejects releasing `"active"` or cross-owner claims, and is idempotent when replayed identically (`applied: false`) without disturbing later occupants.
+- The world remembers the latest `8192` releases. A new one drops the oldest one, by `claimId` within a tick. Releases from this tick, and those whose goods are still deposited, are never dropped. A release is also forgotten when `retainSettledOrders` drops its order, which waits until the tick after the release. Repeating a forgotten release is refused (`Unknown or already released capacity claim.`) and changes nothing.
 - Sites with occupied capacity claims cannot be retired (`reviseHabitat`), and actors holding active/held/deposited claims cannot retire (`retireActor`).
 
 See `tests/check_reusable_capacity.py` for end-to-end charging cradle, laboratory centrifuge, and nesting cavity examples.
