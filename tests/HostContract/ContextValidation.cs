@@ -335,7 +335,7 @@ internal static class ContextValidation
         }
 
         var mfSources = new HostManifest(1, "rev-sources", ["actorIds", "witnesses", "opportunities", "actionOutcomes"],
-            ["identity", "memory", "retrieval", "behavior", "deliberation", "social", "affect", "sensors"]);
+            ["identity", "memory", "retrieval", "behavior", "deliberation", "social", "affect", "sensors", "chronicle"]);
         using var s = EngineSession.Connect(mfSources);
         s.DefineNeed(new("hull", 100, 1, 10));
         s.DefineResource(new("parts", 100));
