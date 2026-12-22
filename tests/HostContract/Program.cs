@@ -154,11 +154,13 @@ try
     DeliveryEndpointsContract.Check(directory.FullName);
     ProcedureProgressContract.Check(directory.FullName);
     BorrowedAssetsContract.Check(directory.FullName);
+    BorrowedAssetLimitsContract.Check(directory.FullName);
     WindowReleaseContract.Check(directory.FullName);
     SustainedActivitiesContract.Check(directory.FullName);
     CommandChainsContract.Check(directory.FullName);
     SpatialRegionsContract.Check(directory.FullName);
     SensorContactsContract.Check(directory.FullName);
+    SupplyLinesContract.Check(directory.FullName);
     FacilityQueuesContract.Check(directory.FullName);
     SaveCompressionContract.Check(directory.FullName);
     RuntimeLongevityContract.Check(directory.FullName);

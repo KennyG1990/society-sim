@@ -114,6 +114,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? CommandVersion { get; init; }
     public int? RegionsVersion { get; init; }
     public int? SensorsVersion { get; init; }
+    public int? SupplyVersion { get; init; }
     public int? QueuesVersion { get; init; }
     public int? StepAttributionVersion { get; init; }
     public int? RejectionDispositionVersion { get; init; }
@@ -172,6 +173,10 @@ public static class ModuleCatalog
             ["setSensorPolicy", "reportSensorDetection", "reportAreaSweep", "shareSensorTrack",
              "advanceSensors", "querySensorContacts", "evaluateSensorVisibility", "sensorStatus"],
             ["identity"]) { SensorsVersion = 1 },
+        new("supply", [], ["supplyLines", "upkeepBuffers"],
+            ["defineSupplyNode", "defineSupplyEdge", "updateSupplyEdge", "registerSupplyConsumer",
+             "setSupplyRegime", "replenishSupplyBuffer", "advanceSupply", "querySupplyFlow", "supplyStatus"],
+            ["identity"]) { SupplyVersion = 1 },
         new("queues", [], ["facilityQueues", "capabilityTrees"],
             ["defineCapability", "setCapabilityGrant", "defineFacility", "setFacilityRate",
              "defineQueueRecipe", "enqueueFacilityItem", "manageQueueItem", "advanceQueues",

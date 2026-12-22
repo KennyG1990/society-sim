@@ -45,6 +45,7 @@ public sealed partial class EngineSession : IDisposable
         public CommandImage? Command { get; init; }
         public RegionsImage? Regions { get; init; }
         public SensorsImage? Sensors { get; init; }
+        public SupplyImage? Supply { get; init; }
         public QueuesImage? Queues { get; init; }
     }
     private Cooperation? cooperation;
@@ -71,6 +72,7 @@ public sealed partial class EngineSession : IDisposable
     private HashSet<string>? parkedCommandActors;
     private RegionsBook? regions;
     private SensorsBook? sensors;
+    private SupplyBook? supply;
     private QueuesBook? queues;
     private readonly DecisionPacketBook decisionPackets = new();
     private HashSet<string>? parkedOwners;
@@ -180,6 +182,12 @@ public sealed partial class EngineSession : IDisposable
                 c.RecordId.StartsWith(SensorsBook.TrackEvidencePrefix, StringComparison.Ordinal)) == true)
                 throw new InvalidDataException("Stored sensors history conflicts with manual 'sensors/' intelligence cards in memory.");
             SensorsBook.Restore(loaded.Sensors, ActorIdentities.Restore(loaded.Identities));
+        }
+        if (loaded.Supply != null)
+        {
+            if (loaded.Identities == null)
+                throw new InvalidDataException("Missing identity state for stored supply history.");
+            SupplyBook.Restore(loaded.Supply, ActorIdentities.Restore(loaded.Identities));
         }
         if (loaded.Queues != null)
         {
@@ -432,6 +440,11 @@ public sealed partial class EngineSession : IDisposable
                 throw new InvalidOperationException("Cannot enable sensors while manual 'sensors/' intelligence cards exist in memory.");
             nextSensors = sensors ?? (image.Sensors == null ? new SensorsBook() : SensorsBook.Restore(image.Sensors, nextIds!));
         }
+        SupplyBook? nextSupply = null;
+        if (selected.Contains("supply"))
+        {
+            nextSupply = supply ?? (image.Supply == null ? new SupplyBook() : SupplyBook.Restore(image.Supply, nextIds!));
+        }
         QueuesBook? nextQueues = null;
         if (selected.Contains("queues"))
             nextQueues = queues ?? (image.Queues == null ? new QueuesBook() : QueuesBook.Restore(image.Queues, nextIds!));
@@ -459,6 +472,7 @@ public sealed partial class EngineSession : IDisposable
             Command = nextCommand == null ? command?.Capture() ?? image.Command : null,
             Regions = nextRegions == null ? regions?.Capture() ?? image.Regions : null,
             Sensors = nextSensors == null ? sensors?.Capture() ?? image.Sensors : null,
+            Supply = nextSupply == null ? supply?.Capture() ?? image.Supply : null,
             Queues = nextQueues == null ? queues?.Capture() ?? image.Queues : null
         };
         cooperation = nextCooperation;
@@ -477,6 +491,7 @@ public sealed partial class EngineSession : IDisposable
         command = nextCommand;
         regions = nextRegions;
         sensors = nextSensors;
+        supply = nextSupply;
         queues = nextQueues;
         parkedSkillsBusy = nextParkedSkillsBusy;
         parkedSkillsActors = nextParkedSkillsActors;
@@ -622,6 +637,7 @@ public sealed partial class EngineSession : IDisposable
         Command = command?.Capture() ?? image.Command,
         Regions = regions?.Capture() ?? image.Regions,
         Sensors = sensors?.Capture() ?? image.Sensors,
+        Supply = supply?.Capture() ?? image.Supply,
         Queues = queues?.Capture() ?? image.Queues
     };
 
@@ -676,6 +692,7 @@ public sealed partial class EngineSession : IDisposable
             Command = command?.Capture() ?? image.Command,
             Regions = regions?.Capture() ?? image.Regions,
             Sensors = sensors?.Capture() ?? image.Sensors,
+            Supply = supply?.Capture() ?? image.Supply,
             Queues = queues?.Capture() ?? image.Queues,
             Epoch = new(1, nextSeq, foldedObs, foldedXfer, foldedUses)
             {
@@ -842,6 +859,7 @@ public sealed partial class EngineSession : IDisposable
         t = Math.Max(t, command?.Tick ?? (image.Command?.Tick ?? 0));
         t = Math.Max(t, regions?.Tick ?? (image.Regions?.Tick ?? 0));
         t = Math.Max(t, sensors?.Tick ?? (image.Sensors?.Tick ?? 0));
+        t = Math.Max(t, supply?.Tick ?? (image.Supply?.Tick ?? 0));
         t = Math.Max(t, queues?.Tick ?? (image.Queues?.Tick ?? 0));
         return t;
     }
@@ -2299,6 +2317,135 @@ public sealed partial class EngineSession : IDisposable
 
     public RegionStatusView RegionStatus(RegionStatusQuery? query = null) =>
         Enabled(regions, "regions").Status(query);
+
+    private void EmitSupplyTransitionsAndWake(
+        List<SupplyTransitionView> transitions,
+        HashSet<string> wakeActors,
+        HashSet<string> wakeSites,
+        long wakeTick)
+    {
+        for (int i = 0; i < transitions.Count; i++)
+        {
+            var tr = transitions[i];
+            string deltaKind = tr.NewStatus switch
+            {
+                "cutOff" => "supplyCutOff",
+                "strained" => "supplyStrained",
+                _ => "supplyRestored"
+            };
+            EmitDelta(tr.Tick, "supply", deltaKind,
+                actorId: tr.ActorId ?? tr.AffiliationId,
+                siteId: tr.SiteId,
+                subjectId: tr.ConsumerId,
+                referenceId: tr.Trigger,
+                amount: tr.Buffer);
+        }
+        if (behavior != null && (wakeActors.Count > 0 || wakeSites.Count > 0))
+            behavior.WakeForSupply(wakeActors, wakeSites, wakeTick);
+    }
+
+    public bool DefineSupplyNode(SupplyNodeRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(supply, "supply");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.DefineNode(request, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
+        bool recorded = RecordApplied(applied, request.Tick, "supply", "defineSupplyNode",
+            eventId: request.EventId, actorId: request.AffiliationId,
+            siteId: request.SiteId, subjectId: request.NodeId, referenceId: request.SupplyKind, amount: request.CapacityPerTick);
+        if (recorded) EmitSupplyTransitionsAndWake(transitions, wakeActors, wakeSites, request.Tick);
+        return recorded;
+    }
+
+    public bool DefineSupplyEdge(SupplyEdgeRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(supply, "supply");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.DefineEdge(request, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
+        bool recorded = RecordApplied(applied, request.Tick, "supply", "defineSupplyEdge",
+            eventId: request.EventId, siteId: request.FromNodeId,
+            subjectId: request.EdgeId, referenceId: request.ToNodeId, amount: request.CapacityPerTick);
+        if (recorded) EmitSupplyTransitionsAndWake(transitions, wakeActors, wakeSites, request.Tick);
+        return recorded;
+    }
+
+    public bool UpdateSupplyEdge(SupplyEdgeUpdateRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(supply, "supply");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.UpdateEdge(request, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
+        bool recorded = RecordApplied(applied, request.Tick, "supply", "updateSupplyEdge",
+            eventId: request.EventId, subjectId: request.EdgeId,
+            referenceId: request.InterdictionReason, amount: request.CapacityPerTick);
+        if (recorded) EmitSupplyTransitionsAndWake(transitions, wakeActors, wakeSites, request.Tick);
+        return recorded;
+    }
+
+    public bool RegisterSupplyConsumer(SupplyConsumerRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(supply, "supply");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.RegisterConsumer(request, identities!, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
+        bool recorded = RecordApplied(applied, request.Tick, "supply", "registerSupplyConsumer",
+            eventId: request.EventId, actorId: request.ActorId ?? request.AffiliationId,
+            siteId: request.SiteId, subjectId: request.ConsumerId, referenceId: request.NodeId, amount: request.BaseConsumptionPerTick);
+        if (recorded) EmitSupplyTransitionsAndWake(transitions, wakeActors, wakeSites, request.Tick);
+        return recorded;
+    }
+
+    public bool SetSupplyRegime(SupplyRegimeRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(supply, "supply");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.SetRegime(request, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
+        bool recorded = RecordApplied(applied, request.Tick, "supply", "setSupplyRegime",
+            eventId: request.EventId, subjectId: request.RegimeId,
+            referenceId: request.ScopeId ?? request.Scope, amount: request.TargetBufferMultiplierBps);
+        if (recorded) EmitSupplyTransitionsAndWake(transitions, wakeActors, wakeSites, request.Tick);
+        return recorded;
+    }
+
+    public bool ReplenishSupplyBuffer(SupplyReplenishRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(supply, "supply");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.ReplenishBuffer(request, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
+        bool recorded = RecordApplied(applied, request.Tick, "supply", "replenishSupplyBuffer",
+            eventId: request.EventId, subjectId: request.ConsumerId, referenceId: request.Source, amount: request.Delta);
+        if (recorded) EmitSupplyTransitionsAndWake(transitions, wakeActors, wakeSites, request.Tick);
+        return recorded;
+    }
+
+    public SupplyAdvanceResult AdvanceSupply(SupplyAdvanceRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(supply, "supply");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        var res = book.Advance(request, out var transitions, out var wakeActors, out var wakeSites);
+        if (!res.Applied) return res;
+        var recorded = RecordMutation(res, res.Tick, "supply", "advanceSupply",
+            eventId: request.EventId, amount: res.Transitions.Length);
+        EmitSupplyTransitionsAndWake(transitions, wakeActors, wakeSites, res.Tick);
+        return recorded;
+    }
+
+    public SupplyFlowView QuerySupplyFlow(SupplyFlowQuery? query = null) =>
+        Enabled(supply, "supply").QueryFlow(query);
+
+    public SupplyStatusView SupplyStatus(SupplyStatusQuery? query = null) =>
+        Enabled(supply, "supply").Status(query);
 
     private long SensorsObserverTick(string actorId)
     {
