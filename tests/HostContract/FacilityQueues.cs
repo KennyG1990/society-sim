@@ -141,6 +141,7 @@ internal static class FacilityQueuesContract
         CheckParkingRolloverForkAndInnerTamper(root);
         CheckDeltaPreservationAndAtomicGrantExhaustion(root);
         CheckExpiryWakeupsForModifiersAndGrants(root);
+        CheckClaudeReviewFindings(root);
         Console.WriteLine("PASS: FacilityQueues (#263 V6-S5) DAG capabilities, concurrent slots, conserved escrow, rates, wakeups, rollover & tamper checks.");
     }
 
@@ -342,13 +343,13 @@ internal static class FacilityQueuesContract
             "Own-affiliation actor enqueue onto actor-operated facility failed.");
         Reject<ArgumentException>(() =>
             s.DefineFacility(new("f-aop-steal", 0, "fac-a-op", "lab", MaxQueueDepth: 1, AffiliationId: "beta", ActorId: "worker-b")),
-            "items or facility grants");
+            "open facility items or active facility grants");
 
         s.DefineFacility(new("f-fg", 0, "fac-fg", "lab", AffiliationId: "alpha", ActorId: "worker-a"));
         s.SetCapabilityGrant(new("g-fg", 0, "gr-fg", "facility", "fac-fg", "cap-mid", true));
         Reject<ArgumentException>(() =>
             s.DefineFacility(new("f-fg-steal", 0, "fac-fg", "lab", AffiliationId: "beta", ActorId: "worker-b")),
-            "items or facility grants");
+            "open facility items or active facility grants");
 
         // Tick-0 setup for replay checks ([MEDIUM-1] in DefineCapability & DefineFacility)
         s.DefineCapability(new("cx-1", 0, "cx-a"));
@@ -765,16 +766,16 @@ internal static class FacilityQueuesContract
             for (int gi = 0; gi < 4_095; gi++)
                 smg.SetCapabilityGrant(new($"mg-{gi}", 0, $"perm-{gi}", "global", null, "cap-ma", true));
             smg.SetCapabilityGrant(new("mg-exp", 0, "exp-0", "global", null, "cap-ma", true, UntilTick: 3));
-            smg.EnqueueFacilityItem(new("me-1", 0, "it-mu", "fac-m", "rec-mu"));
+            smg.EnqueueFacilityItem(new("me-1", 3, "it-mu", "fac-m", "rec-mu"));
 
-            // At tick 5 it-mu finishes & evicts exp-0 to store unlock/it-mu/cap-mb (4096 grants total, 0 evictable left!).
+            // At tick 8 it-mu finishes & evicts exp-0 to store unlock/it-mu/cap-mb (4096 grants total, 0 evictable left!).
             // Calling SetCapabilityGrant on exp-0 at tick 10 must roll back cleanly instead of writing 4097 grants or advancing clock!
             Reject<InvalidOperationException>(() =>
                 smg.SetCapabilityGrant(new("mg-fail", 10, "exp-0", "global", null, "cap-ma", true, UntilTick: 20)), "Maximum");
-            Require(smg.QueueStatus().Tick == 0, $"Failed MaxGrants SetCapabilityGrant mutated clock to {smg.QueueStatus().Tick}.");
+            Require(smg.QueueStatus().Tick == 3, $"Failed MaxGrants SetCapabilityGrant mutated clock to {smg.QueueStatus().Tick}.");
 
-            // Now advance cleanly to 5, then replace one permanent grant? Actually replace "perm-0" in place succeeds; count stays 4096
-            smg.AdvanceQueues(new("ma-5", 5));
+            // Now advance cleanly to 8; count stays 4096
+            smg.AdvanceQueues(new("ma-8", 8));
             Require(smg.QueueStatus().Grants.Length <= 4_096, "Grant count exceeded MaxGrants.");
             smg.Save();
         }
@@ -784,7 +785,7 @@ internal static class FacilityQueuesContract
                 "Expected recipe grant preserved at MaxGrants capacity.");
         }
 
-        // Case B: 4094 perm grants + exp-0 (until 3) + exp-1 (until 4): unlock evicts exp-0 at 5, then updating exp-0 at 10 evicts exp-1 keeping 4096 total!
+        // Case B: 4094 perm grants + exp-0 (until 3) + exp-1 (until 4): unlock enqueued at 3 evicts exp-0 at 8, then updating exp-0 at 10 evicts exp-1 keeping 4096 total!
         string maxGrantSlot2 = Path.Combine(root, "queues-maxgrants2.sim");
         using (var smg2 = EngineSession.Connect(mfMaxG, maxGrantSlot2))
         {
@@ -797,7 +798,7 @@ internal static class FacilityQueuesContract
                 smg2.SetCapabilityGrant(new($"mg-{gi}", 0, $"perm-{gi}", "global", null, "cap-ma", true));
             smg2.SetCapabilityGrant(new("mg-e0", 0, "exp-0", "global", null, "cap-ma", true, UntilTick: 3));
             smg2.SetCapabilityGrant(new("mg-e1", 0, "exp-1", "global", null, "cap-ma", true, UntilTick: 4));
-            smg2.EnqueueFacilityItem(new("me-1", 0, "it-mu", "fac-m", "rec-mu"));
+            smg2.EnqueueFacilityItem(new("me-1", 3, "it-mu", "fac-m", "rec-mu"));
             Require(smg2.SetCapabilityGrant(new("mg-readd", 10, "exp-0", "global", null, "cap-ma", true, UntilTick: 20)),
                 "Updating evicted exp-0 when exp-1 can be evicted failed.");
             Require(smg2.QueueStatus().Grants.Length == 4_096, $"Expected 4096 grants, got {smg2.QueueStatus().Grants.Length}");
@@ -984,66 +985,108 @@ internal static class FacilityQueuesContract
                 "Failed SetCapabilityGrant (4095 + pending unlocker) did not roll back atomically.");
         }
 
-        // 2) Grant exhaustion before item settlement rolls back atomically across AdvanceQueues & mutators without silent drop
-        string slotExh = Path.Combine(root, "queues-grant-exhaustion.sim");
+        // 2) Grant-budget reservation: open unlockers reserve distinct (scope, scopeId, capId) slots across enqueue, setCapabilityGrant, defineFacility, defineQueueRecipe, timed expiry, and checkpoint restore
         var mfExh = Manifest("w-q-exh");
+        string slotFull = Path.Combine(root, "queues-grant-upfront-full.sim");
+        using (var srFull = EngineSession.Connect(mfExh, slotFull))
+        {
+            srFull.BeginDeltaFeed(new DeltaFeedOptions(256, Categories: ["queues"]));
+            srFull.BindActor(new("hk-rf", "worker-r", "unit"));
+            srFull.DefineCapability(new("cr-perm", 0, "cap-perm"));
+            srFull.DefineCapability(new("cr-u1", 0, "cap-u1"));
+            srFull.DefineFacility(new("fr-unl", 0, "fac-unl", "forge", BaseRateBps: 10_000, ActorId: "worker-r"));
+            srFull.DefineQueueRecipe(new("rr-u1", 0, "rec-u1", "forge", WorkRequired: 5,
+                EscrowCosts: [new("ore", 20)], GrantsCapabilityId: "cap-u1", GrantsScope: "facility"));
+            for (int i = 0; i < 4_096; i++)
+                srFull.SetCapabilityGrant(new($"gp-{i}", 0, $"g-{i:D4}", "global", null, "cap-perm", true));
+            long curFull = srFull.DeltaFeedStatus().LatestCursor;
+            Reject<InvalidOperationException>(() =>
+                srFull.EnqueueFacilityItem(new("en-blocked", 0, "it-blocked", "fac-unl", "rec-u1")),
+                "Maximum capability grant count");
+            Require(srFull.QueueStatus().Items.Length == 0 && srFull.DeltaFeedStatus().LatestCursor == curFull,
+                "Failed upfront grant-full EnqueueFacilityItem mutated state or emitted deltas.");
+        }
+
+        string slotExh = Path.Combine(root, "queues-grant-exhaustion.sim");
         using (var sr = EngineSession.Connect(mfExh, slotExh))
         {
             sr.BeginDeltaFeed(new DeltaFeedOptions(256, Categories: ["queues"]));
             sr.BindActor(new("hk-r", "worker-r", "unit"));
             sr.DefineCapability(new("cr-perm", 0, "cap-perm"));
             sr.DefineCapability(new("cr-u1", 0, "cap-u1"));
+            sr.DefineCapability(new("cr-u2", 0, "cap-u2"));
             sr.DefineFacility(new("fr-norm", 0, "fac-norm", "forge",
                 ConcurrencySlots: 4, MaxQueueDepth: 8, BaseRateBps: 10_000, ActorId: "worker-r"));
             sr.DefineFacility(new("fr-unl", 0, "fac-unl", "forge",
                 ConcurrencySlots: 4, MaxQueueDepth: 8, BaseRateBps: 10_000, ActorId: "worker-r"));
+            sr.DefineFacility(new("fr-unl2", 0, "fac-unl2", "forge",
+                ConcurrencySlots: 4, MaxQueueDepth: 8, BaseRateBps: 10_000, ActorId: "worker-r"));
             sr.DefineQueueRecipe(new("rr-norm", 0, "rec-norm", "forge", WorkRequired: 2, EscrowCosts: [new("ore", 10)]));
-            sr.DefineQueueRecipe(new("rr-u1", 0, "rec-u1", "forge", WorkRequired: 5,
+            sr.DefineQueueRecipe(new("rr-u1", 0, "rec-u1", "forge", WorkRequired: 2,
                 EscrowCosts: [new("ore", 20)], GrantsCapabilityId: "cap-u1", GrantsScope: "facility"));
+            sr.DefineQueueRecipe(new("rr-u2", 0, "rec-u2", "forge", WorkRequired: 5,
+                EscrowCosts: [new("ore", 30)], GrantsCapabilityId: "cap-u2", GrantsScope: "facility"));
 
-            for (int i = 0; i < 4_096; i++)
+            for (int i = 0; i < 4_095; i++)
                 sr.SetCapabilityGrant(new($"gp-{i}", 0, $"g-{i:D4}", "global", null, "cap-perm", true));
 
             sr.EnqueueFacilityItem(new("en-norm", 0, "it-norm", "fac-norm", "rec-norm"));
             sr.EnqueueFacilityItem(new("en-u1", 0, "it-u1", "fac-unl", "rec-u1"));
+            // Duplicate pending unlock for the same (facility, fac-unl, cap-u1) shares the 1 reserved slot
+            sr.EnqueueFacilityItem(new("en-u1-dup", 0, "it-u1-dup", "fac-unl", "rec-u1"));
             long seqBeforeFail = sr.QueueStatus().TransitionSequence;
             long deltaCursorBefore = sr.DeltaFeedStatus().LatestCursor;
 
-            // Advancing past tick 5 must refuse grant exhaustion before settling it-u1 and roll back tick-2 it-norm too
-            Reject<InvalidOperationException>(() => sr.AdvanceQueues(new("adv-exhaust", 5)),
+            // Distinct pending unlock it-u2 exceeds remaining budget -> refused upfront at tick 0 AND rolled back across tick jump 2
+            Reject<InvalidOperationException>(() =>
+                sr.EnqueueFacilityItem(new("en-u2-0", 0, "it-u2", "fac-unl2", "rec-u2")),
                 "Maximum capability grant count");
-            var stAfterAdvFail = sr.QueueStatus(new(IncludeHistory: true));
-            Require(stAfterAdvFail.Tick == 0 && stAfterAdvFail.TransitionSequence == seqBeforeFail,
-                "Failed AdvanceQueues mutated clock or transitionSequence.");
-            var normAfterFail = stAfterAdvFail.Items.Single(i => i.ItemId == "it-norm");
-            var u1AfterFail = stAfterAdvFail.Items.Single(i => i.ItemId == "it-u1");
-            Require(normAfterFail.Status == "running" && normAfterFail.WorkProgressBps == 0 && normAfterFail.Escrow[0].Consumed == 0,
-                "Failed AdvanceQueues failed to roll back earlier item completion & escrow.");
-            Require(u1AfterFail.Status == "running" && u1AfterFail.WorkProgressBps == 0 && u1AfterFail.Escrow[0].Consumed == 0,
-                "Failed AdvanceQueues left unlocking item partially settled.");
-            Require(!sr.EvaluateCapabilities(new(FacilityId: "fac-unl")).UnlockedCapabilities.Contains("cap-u1"),
-                "Failed AdvanceQueues leaked cap-u1 unlock.");
-            Require(sr.DeltaFeedStatus().LatestCursor == deltaCursorBefore && sr.PollDeltas(new(SinceCursor: deltaCursorBefore)).Entries.Length == 0,
-                "Failed AdvanceQueues emitted DeltaFeed entries.");
-
-            // Another mutator advancing clock across exhaustion must also fail and roll back atomically
-            Reject<InvalidOperationException>(() => sr.SetFacilityRate(new("m-fail", 5, "mod-fail", "global", RateMultiplierBps: 15_000)),
+            Reject<InvalidOperationException>(() =>
+                sr.EnqueueFacilityItem(new("en-u2-2", 2, "it-u2", "fac-unl2", "rec-u2")),
                 "Maximum capability grant count");
-            Require(sr.QueueStatus().Tick == 0 && sr.QueueStatus().RateModifiers.Length == 0 &&
-                    sr.QueueStatus().Items.Single(i => i.ItemId == "it-norm").Status == "running",
-                "Failed SetFacilityRate did not roll back atomically.");
 
-            // Revoke an existing permanent grant at tick 0 so it becomes evictable at tick 5 -> advance succeeds cleanly
+            // SetCapabilityGrant cannot steal the last slot reserved by pending it-u1
+            Reject<InvalidOperationException>(() =>
+                sr.SetCapabilityGrant(new("gp-steal", 0, "g-steal", "global", null, "cap-perm", true)),
+                "Maximum capability grant count");
+
+            // DefineQueueRecipe cannot turn open it-norm into an extra pending unlocker past budget
+            Reject<InvalidOperationException>(() =>
+                sr.DefineQueueRecipe(new("rr-morph", 0, "rec-norm", "forge", WorkRequired: 2,
+                    EscrowCosts: [new("ore", 10)], GrantsCapabilityId: "cap-u2", GrantsScope: "facility")),
+                "Maximum capability grant count");
+
+            var stAfterFail = sr.QueueStatus(new(IncludeHistory: true));
+            Require(stAfterFail.Tick == 0 && stAfterFail.TransitionSequence == seqBeforeFail &&
+                    stAfterFail.Items.Length == 3 && stAfterFail.Grants.Length == 4_095 &&
+                    stAfterFail.Items.Single(i => i.ItemId == "it-u1").Status == "running" &&
+                    stAfterFail.Recipes.Single(r => r.RecipeId == "rec-norm").GrantsCapabilityId == null &&
+                    !sr.EvaluateCapabilities(new(FacilityId: "fac-unl")).UnlockedCapabilities.Contains("cap-u1") &&
+                    sr.DeltaFeedStatus().LatestCursor == deltaCursorBefore,
+                "Failed grant-budget refusals mutated state or emitted deltas.");
+
+            // Revoke g-0000 at tick 0 to free one slot -> it-u2 enqueues cleanly, then re-granting g-0000 is refused atomically
             Require(sr.SetCapabilityGrant(new("gp-rev", 0, "g-0000", "global", null, "cap-perm", false)),
                 "Revoking existing grant failed.");
+            Require(sr.EnqueueFacilityItem(new("en-u2", 0, "it-u2", "fac-unl2", "rec-u2")),
+                "Expected it-u2 enqueue to succeed once g-0000 became evictable.");
+            Reject<InvalidOperationException>(() =>
+                sr.SetCapabilityGrant(new("gp-regrant", 0, "g-0000", "global", null, "cap-perm", true)),
+                "Maximum capability grant count");
+            Require(sr.QueueStatus(new(IncludeInactive: true)).Grants.Single(g => g.GrantId == "g-0000").Granted == false,
+                "Failed re-grant did not roll back g-0000 atomically.");
+
             var advOk = sr.AdvanceQueues(new("adv-ok", 5));
-            Require(advOk.Applied && advOk.Tick == 5, "Expected AdvanceQueues to succeed after evictable grant created.");
+            Require(advOk.Applied && advOk.Tick == 5, "Expected AdvanceQueues to succeed with reserved grant budget.");
             var stOk = sr.QueueStatus(new(IncludeTerminal: true));
             Require(stOk.Grants.Length == 4_096 &&
                     stOk.Items.Single(i => i.ItemId == "it-norm").Status == "completed" &&
                     stOk.Items.Single(i => i.ItemId == "it-u1").Status == "completed" &&
-                    sr.EvaluateCapabilities(new(FacilityId: "fac-unl")).UnlockedCapabilities.Contains("cap-u1"),
-                "Expected completed items and cap-u1 grant after evicting g-0000.");
+                    stOk.Items.Single(i => i.ItemId == "it-u1-dup").Status == "completed" &&
+                    stOk.Items.Single(i => i.ItemId == "it-u2").Status == "completed" &&
+                    sr.EvaluateCapabilities(new(FacilityId: "fac-unl")).UnlockedCapabilities.Contains("cap-u1") &&
+                    sr.EvaluateCapabilities(new(FacilityId: "fac-unl2")).UnlockedCapabilities.Contains("cap-u2"),
+                "Expected completed items and deduplicated cap-u1/cap-u2 grants after evicting g-0000.");
             sr.Save();
         }
 
@@ -1051,8 +1094,89 @@ internal static class FacilityQueuesContract
         {
             var stRe = reopened.QueueStatus(new(IncludeTerminal: true));
             Require(stRe.Tick == 5 && stRe.Grants.Length == 4_096 &&
-                    reopened.EvaluateCapabilities(new(FacilityId: "fac-unl")).UnlockedCapabilities.Contains("cap-u1"),
+                    reopened.EvaluateCapabilities(new(FacilityId: "fac-unl")).UnlockedCapabilities.Contains("cap-u1") &&
+                    reopened.EvaluateCapabilities(new(FacilityId: "fac-unl2")).UnlockedCapabilities.Contains("cap-u2"),
                 "Reopen after folded grant eviction failed parity.");
+        }
+
+        // Active timed grant filling slot 4,096 blocks pending unlocker until its UntilTick is reached
+        string slotTimed = Path.Combine(root, "queues-grant-timed-budget.sim");
+        using (var st = EngineSession.Connect(mfExh, slotTimed))
+        {
+            st.DefineCapability(new("ct-p", 0, "cap-p"));
+            st.DefineCapability(new("ct-u", 0, "cap-u"));
+            st.DefineFacility(new("ft-1", 0, "fac-t1", "lab"));
+            st.DefineQueueRecipe(new("rt-u", 0, "rec-tu", "lab", 2, GrantsCapabilityId: "cap-u", GrantsScope: "facility"));
+            for (int i = 0; i < 4_095; i++)
+                st.SetCapabilityGrant(new($"gt-{i}", 0, $"gt-{i:D4}", "global", null, "cap-p", true));
+            st.SetCapabilityGrant(new("gt-exp", 0, "gt-timed", "global", null, "cap-p", true, UntilTick: 10));
+            Reject<InvalidOperationException>(() =>
+                st.EnqueueFacilityItem(new("et-early", 0, "it-tu", "fac-t1", "rec-tu")),
+                "Maximum capability grant count");
+            Require(st.EnqueueFacilityItem(new("et-at10", 10, "it-tu", "fac-t1", "rec-tu")),
+                "Expected enqueue to succeed at UntilTick=10 when timed grant becomes evictable for tick 11+.");
+            var advTimed = st.AdvanceQueues(new("adv-15", 15));
+            Require(advTimed.Applied && st.QueueStatus().Grants.Length == 4_096 &&
+                    !st.QueueStatus().Grants.Any(g => g.GrantId == "gt-timed") &&
+                    st.EvaluateCapabilities(new(FacilityId: "fac-t1")).UnlockedCapabilities.Contains("cap-u"),
+                "Timed grant eviction during post-expiry unlocker completion failed.");
+        }
+
+        // Tamper test: checkpoint exceeding grant budget (4,096 permanent grants + open unlocker) is rejected on restore
+        string slotTamperBudget = Path.Combine(root, "queues-grant-tamper-budget.sim");
+        using (var sb = EngineSession.Connect(mfExh, slotTamperBudget))
+        {
+            sb.DefineCapability(new("cb-p", 0, "cap-p"));
+            sb.DefineCapability(new("cb-u", 0, "cap-u"));
+            sb.DefineFacility(new("fb-1", 0, "fac-b1", "lab"));
+            sb.DefineQueueRecipe(new("rb-u", 0, "rec-bu", "lab", 2, GrantsCapabilityId: "cap-u", GrantsScope: "facility"));
+            for (int i = 0; i < 4_095; i++)
+                sb.SetCapabilityGrant(new($"gb-{i}", 0, $"gb-{i:D4}", "global", null, "cap-p", true));
+            sb.EnqueueFacilityItem(new("eb-1", 0, "it-bu", "fac-b1", "rec-bu"));
+            sb.Save();
+        }
+        TamperAndExpectReject(mfExh, slotTamperBudget, r =>
+        {
+            var extra = r["queues"]!["grants"]![0]!.DeepClone()!.AsObject();
+            extra["grantId"] = "gz-extra";
+            r["queues"]!["grants"]!.AsArray().Add(extra);
+        }, recomputeInnerDigest: true, contains: "grant capacity");
+
+        // DefineFacility & DefineQueueRecipe ExceedsGrantBudget checks across req.Tick == Tick and req.Tick > Tick rollback
+        string slotDefBudget = Path.Combine(root, "queues-grant-def-budget.sim");
+        using (var sd = EngineSession.Connect(mfExh, slotDefBudget))
+        {
+            sd.DefineCapability(new("cd-p", 0, "cap-p"));
+            sd.DefineCapability(new("cd-s", 0, "cap-s"));
+            sd.DefineCapability(new("cd-u2", 0, "cap-u2"));
+            sd.DefineFacility(new("fd-1", 0, "fac-s1", "lab", ConcurrencySlots: 3, SiteId: "site-1"));
+            sd.DefineQueueRecipe(new("rd-s", 0, "rec-s", "lab", 5, GrantsCapabilityId: "cap-s", GrantsScope: "site"));
+            sd.DefineQueueRecipe(new("rd-pre", 0, "rec-pre", "lab", 1));
+            sd.DefineQueueRecipe(new("rd-open", 0, "rec-open", "lab", 5));
+            for (int i = 0; i < 4_095; i++)
+                sd.SetCapabilityGrant(new($"gd-{i}", 0, $"gd-{i:D4}", "global", null, "cap-p", true));
+            sd.SetCapabilityGrant(new("gd-s1", 0, "gd-s1", "site", "site-1", "cap-s", true));
+            // Same site-1 already permanently unlocked, so rec-s uses 0 extra grant budget
+            sd.EnqueueFacilityItem(new("ed-s", 0, "it-s", "fac-s1", "rec-s"));
+            sd.EnqueueFacilityItem(new("ed-pre", 0, "it-pre", "fac-s1", "rec-pre"));
+            sd.EnqueueFacilityItem(new("ed-open", 0, "it-open", "fac-s1", "rec-open"));
+
+            Reject<InvalidOperationException>(() =>
+                sd.DefineFacility(new("fd-swap0", 0, "fac-s1", "lab", ConcurrencySlots: 3, SiteId: "site-2")),
+                "Maximum capability grant count");
+            Reject<InvalidOperationException>(() =>
+                sd.DefineFacility(new("fd-swap2", 2, "fac-s1", "lab", ConcurrencySlots: 3, SiteId: "site-2")),
+                "Maximum capability grant count");
+            Reject<InvalidOperationException>(() =>
+                sd.DefineQueueRecipe(new("rd-morph2", 2, "rec-open", "lab", 5, GrantsCapabilityId: "cap-u2", GrantsScope: "site")),
+                "Maximum capability grant count");
+
+            var stSd = sd.QueueStatus();
+            Require(stSd.Tick == 0 &&
+                    stSd.Facilities.Single(f => f.FacilityId == "fac-s1").SiteId == "site-1" &&
+                    stSd.Items.Single(i => i.ItemId == "it-pre").Status == "running" &&
+                    stSd.Recipes.Single(r => r.RecipeId == "rec-open").GrantsCapabilityId == null,
+                "Failed DefineFacility/DefineQueueRecipe grant-budget tick-jump rollback leaked state.");
         }
     }
 
@@ -1124,5 +1248,548 @@ internal static class FacilityQueuesContract
             $"Simultaneous actor grant expiry missed waking planner-1: due={s.ReadAutonomy(new("planner-1")).Actor!.Due}");
         Require(s.ReadAutonomy(new("planner-idle")).Actor!.Due == dueIdleMultiBefore,
             "Simultaneous actor grant expiry spuriously woke planner-idle despite backup grant.");
+    }
+
+    private static void CheckClaudeReviewFindings(string root)
+    {
+        // #1 Long recipe ID (249..256 chars) saves and reopens cleanly in plain and br2
+        foreach (string? enc in new string?[] { null, "br2" })
+        {
+            foreach (int len in new[] { 249, 250, 256 })
+            {
+                string slot = Path.Combine(root, $"q-longrec-{enc ?? "plain"}-{len}.sim");
+                var mf = Manifest($"w-lr-{len}", encoding: enc);
+                string rid = new('r', len);
+                using (var s = EngineSession.Connect(mf, slot))
+                {
+                    s.DefineCapability(new("c", 0, "cap-long"));
+                    s.DefineFacility(new("f", 0, "fac-long", "lab"));
+                    s.DefineQueueRecipe(new("r", 0, rid, "lab", WorkRequired: 1, GrantsCapabilityId: "cap-long", GrantsScope: "global"));
+                    s.EnqueueFacilityItem(new("e", 0, "it-long", "fac-long", rid));
+                    s.AdvanceQueues(new("a", 2));
+                    Require(s.EvaluateCapabilities().UnlockedCapabilities.Contains("cap-long"),
+                        $"Long recipe {len} did not unlock capability.");
+                    var gr = s.QueueStatus().Grants.Single();
+                    Require(gr.Reason != null && gr.Reason.StartsWith("recipe:", StringComparison.Ordinal) && gr.Reason.Length <= 256,
+                        $"Invalid long recipe unlock reason length ({gr.Reason?.Length}).");
+                    s.Save();
+                }
+                using (var re = EngineSession.Connect(mf, slot))
+                {
+                    Require(re.EvaluateCapabilities().UnlockedCapabilities.Contains("cap-long"),
+                        $"Reopen failed for recipe length {len}.");
+                }
+            }
+        }
+
+        // #2 Permanent unlock deduplication + re-grant after host revocation
+        {
+            string slot = Path.Combine(root, "q-dedup.sim");
+            var mf = Manifest("w-dedup", encoding: "br2");
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineCapability(new("cb", 0, "badge"));
+            s.DefineCapability(new("cw", 0, "wings"));
+            s.DefineCapability(new("cf", 0, "fac-badge"));
+            for (int f = 0; f < 16; f++)
+                s.DefineFacility(new($"f-{f}", 0, $"fac-{f}", "lab", ConcurrencySlots: 64, MaxQueueDepth: 256));
+            s.DefineQueueRecipe(new("rb", 0, "train", "lab", 1, GrantsCapabilityId: "badge", GrantsScope: "global"));
+            s.DefineQueueRecipe(new("rw", 0, "fly", "lab", 1, GrantsCapabilityId: "wings", GrantsScope: "global"));
+            s.DefineQueueRecipe(new("rf", 0, "badge-f", "lab", 1, GrantsCapabilityId: "fac-badge", GrantsScope: "facility"));
+
+            for (int i = 0; i < 4_096; i++)
+                s.EnqueueFacilityItem(new($"et-{i}", 0, $"t-{i}", $"fac-{i % 16}", "train"));
+            s.AdvanceQueues(new("at-10", 10));
+            Require(s.QueueStatus().Grants.Length == 1,
+                $"Expected 1 deduplicated global grant after 4,096 runs, got {s.QueueStatus().Grants.Length}.");
+
+            s.EnqueueFacilityItem(new("ef-1", 10, "fly-1", "fac-0", "fly"));
+            s.EnqueueFacilityItem(new("el-0", 10, "loc-0", "fac-0", "badge-f"));
+            s.EnqueueFacilityItem(new("el-1", 10, "loc-1", "fac-1", "badge-f"));
+            s.AdvanceQueues(new("at-20", 20));
+            Require(s.QueueStatus().Grants.Length == 4 &&
+                    s.EvaluateCapabilities(new(FacilityId: "fac-0")).UnlockedCapabilities.Order().SequenceEqual(["badge", "fac-badge", "wings"]) &&
+                    !s.EvaluateCapabilities(new(FacilityId: "fac-2")).UnlockedCapabilities.Contains("fac-badge"),
+                "Unexpected scoped grant deduplication state.");
+
+            // Revoke global 'wings' grant -> re-running 'fly' grants again
+            string wingsGrantId = s.QueueStatus().Grants.Single(g => g.CapabilityId == "wings").GrantId;
+            s.SetCapabilityGrant(new("rev-w", 20, wingsGrantId, "global", null, "wings", false));
+            Require(!s.EvaluateCapabilities().UnlockedCapabilities.Contains("wings"), "Expected wings locked after revocation.");
+            s.EnqueueFacilityItem(new("ef-2", 20, "fly-2", "fac-0", "fly"));
+            s.AdvanceQueues(new("at-22", 22));
+            Require(s.EvaluateCapabilities().UnlockedCapabilities.Contains("wings"),
+                "Re-running fly after permanent grant revocation did not restore wings.");
+        }
+
+        // #3 Facility & recipe rollover + Save/Reopen parity + inner tamper + full-live refusal
+        foreach (string? enc in new string?[] { null, "br2" })
+        {
+            string slot = Path.Combine(root, $"q-rollover-facrec-{enc ?? "plain"}.sim");
+            var mf = Manifest($"w-fr-{enc ?? "plain"}", encoding: enc);
+            int ev = 0;
+            string Ev() => $"efr-{ev++}";
+            using (var s = EngineSession.Connect(mf, slot))
+            {
+                s.DefineCapability(new(Ev(), 0, "cap-fr"));
+                s.DefineQueueRecipe(new(Ev(), 0, "rec-live", "barracks", 1));
+                s.DefineFacility(new(Ev(), 0, "fac-0000", "barracks"));
+                s.SetCapabilityGrant(new(Ev(), 0, "gr-f0", "facility", "fac-0000", "cap-fr", true));
+                s.SetFacilityRate(new(Ev(), 0, "mod-f0", "facility", "fac-0000", RateMultiplierBps: 15_000));
+                s.EnqueueFacilityItem(new(Ev(), 0, "it-f0", "fac-0000", "rec-live"));
+                s.AdvanceQueues(new(Ev(), 1));
+                s.DefineFacility(new(Ev(), 1, "fac-0000", "barracks", Enabled: false));
+
+                for (int i = 1; i < 1_024; i++)
+                    s.DefineFacility(new(Ev(), 2, $"fac-{i:D4}", "barracks", Enabled: i > 120));
+
+                // Define 100 more facilities past 1,024 while disabling older ones -> deterministic rollover
+                long curTick = 3;
+                for (int i = 1_024; i < 1_124; i++)
+                {
+                    s.DefineFacility(new(Ev(), curTick, $"fac-{i:D4}", "barracks"));
+                    s.DefineFacility(new(Ev(), curTick, $"fac-{i:D4}", "barracks", Enabled: false));
+                    curTick++;
+                }
+
+                // Cascade removed fac-0000's finished item, facility grant, and modifier cleanly;
+                // pre-eviction transitions retain original FacilityKind even after fac-0000 is recreated with a new kind (#LOW-1)
+                var st = s.QueueStatus(new(IncludeInactive: true, IncludeTerminal: true));
+                Require(st.Facilities.Length == 1_024 &&
+                        !st.Facilities.Any(f => f.FacilityId == "fac-0000") &&
+                        !st.Items.Any(i => i.ItemId == "it-f0") &&
+                        !st.Grants.Any(g => g.GrantId == "gr-f0") &&
+                        !st.RateModifiers.Any(m => m.ModifierId == "mod-f0"),
+                    "Facility rollover failed to evict oldest disabled facility or cascade-remove its artifacts.");
+                Require(s.QueueStatus(new(FacilityKind: "barracks", IncludeHistory: true)).RecentTransitions.Any(t => t.ItemId == "it-f0"),
+                    "Evicted facility transitions dropped from FacilityKind filter.");
+                s.DefineFacility(new(Ev(), curTick, "fac-0000", "foundry", Enabled: true));
+                Require(s.QueueStatus(new(FacilityKind: "barracks", IncludeHistory: true)).RecentTransitions.Any(t => t.ItemId == "it-f0") &&
+                        !s.QueueStatus(new(FacilityKind: "foundry", IncludeHistory: true)).RecentTransitions.Any(t => t.ItemId == "it-f0"),
+                    "Recreating evicted facilityId with a new FacilityKind misattributed historical transitions.");
+
+                // Enable all 1,024 facilities -> sparse & dense attempts at 1,025th refuse cleanly with zero mutation
+                foreach (var f in s.QueueStatus(new(IncludeInactive: true)).Facilities)
+                    if (!f.Enabled) s.DefineFacility(new(Ev(), curTick, f.FacilityId, f.FacilityKind, Enabled: true));
+                Reject<InvalidOperationException>(() =>
+                    s.DefineFacility(new(Ev(), curTick + 5, "fac-overflow", "barracks")),
+                    "Maximum facility count");
+                Require(s.QueueStatus().Tick == curTick && s.QueueStatus().Facilities.Length == 1_024,
+                    "Failed overflow DefineFacility mutated clock or count.");
+
+                // Recipe rollover: 1,024 recipes (oldest with finished item), then 100 more inactive recipes
+                s.DefineQueueRecipe(new(Ev(), curTick, "rec-0001", "barracks", 1));
+                s.EnqueueFacilityItem(new(Ev(), curTick, "it-r1", "fac-1000", "rec-0001"));
+                s.AdvanceQueues(new(Ev(), curTick + 1));
+                s.DefineQueueRecipe(new(Ev(), curTick + 1, "rec-0001", "barracks", 1, Active: false));
+                for (int i = 2; i < 1_024; i++)
+                    s.DefineQueueRecipe(new(Ev(), curTick + 2, $"rec-{i:D4}", "barracks", 1, Active: false));
+                curTick += 3;
+                for (int i = 1_024; i < 1_124; i++)
+                {
+                    s.DefineQueueRecipe(new(Ev(), curTick, $"rec-{i:D4}", "barracks", 1, Active: false));
+                    curTick++;
+                }
+                var stRec = s.QueueStatus(new(IncludeInactive: true, IncludeTerminal: true));
+                Require(stRec.Recipes.Length == 1_024 &&
+                        !stRec.Recipes.Any(r => r.RecipeId == "rec-0001") &&
+                        !stRec.Items.Any(i => i.ItemId == "it-r1"),
+                    "Recipe rollover failed to evict oldest inactive recipe or its finished items.");
+
+                // Activate all 1,024 recipes -> overflow refuses atomically
+                foreach (var r in stRec.Recipes)
+                    if (!r.Active) s.DefineQueueRecipe(new(Ev(), curTick, r.RecipeId, "barracks", 1, Active: true));
+                Reject<InvalidOperationException>(() =>
+                    s.DefineQueueRecipe(new(Ev(), curTick + 5, "rec-overflow", "barracks", 1)),
+                    "Maximum queue recipe count");
+                Require(s.QueueStatus().Tick == curTick && s.QueueStatus().Recipes.Length == 1_024,
+                    "Failed overflow DefineQueueRecipe mutated state.");
+
+                s.Save();
+            }
+            using (var re = EngineSession.Connect(mf, slot))
+            {
+                var stRe = re.QueueStatus(new(IncludeInactive: true, IncludeTerminal: true));
+                Require(stRe.Facilities.Length == 1_024 && stRe.Recipes.Length == 1_024,
+                    "Reopen after facility & recipe rollover failed parity.");
+            }
+            TamperAndExpectReject(mf, slot, r =>
+            {
+                r["queues"]!["foldedFacilities"] = -1;
+            }, recomputeInnerDigest: true, contains: "header or counts");
+            TamperAndExpectReject(mf, slot, r =>
+            {
+                r["queues"]!["facilities"]!.AsArray().RemoveAt(0);
+            }, recomputeInnerDigest: true, contains: "header or counts");
+            TamperAndExpectReject(mf, slot, r =>
+            {
+                r["queues"]!["recipes"]!.AsArray().RemoveAt(0);
+            }, recomputeInnerDigest: true, contains: "header or counts");
+        }
+
+        // #4 Facility capture (transfer after finished items; finished items keep original affiliation; sparse transfer works)
+        {
+            string slot = Path.Combine(root, "q-capture.sim");
+            var mf = Manifest("w-cap", encoding: "br2");
+            using var s = EngineSession.Connect(mf, slot);
+            s.BindActor(new("hk-r", "red-op", "unit", Affiliations: ["red"]));
+            s.BindActor(new("hk-b", "blue-op", "unit", Affiliations: ["blue"]));
+            s.DefineCapability(new("c-op", 0, "cap-op"));
+            s.DefineFacility(new("f-cap", 0, "bldg-1", "foundry", AffiliationId: "red", ActorId: "red-op"));
+            s.DefineFacility(new("f-sp", 0, "bldg-sparse", "foundry", AffiliationId: "red", ActorId: "red-op"));
+            s.DefineQueueRecipe(new("r-cap", 0, "rec-unit", "foundry", 1));
+            s.SetCapabilityGrant(new("g-timed", 0, "gr-temp", "facility", "bldg-1", "cap-op", true, UntilTick: 10));
+            s.EnqueueFacilityItem(new("e-1", 0, "it-red", "bldg-1", "rec-unit"));
+            s.AdvanceQueues(new("a-5", 5));
+
+            // Still blocked at tick 5 by active timed facility grant (untilTick 10)
+            Reject<ArgumentException>(() =>
+                s.DefineFacility(new("f-early", 5, "bldg-1", "foundry", AffiliationId: "blue", ActorId: "blue-op")),
+                "open facility items or active facility grants");
+
+            // At tick 10 timed facility grant expired & zero open items -> blue takes over bldg-1!
+            Require(s.DefineFacility(new("f-take1", 10, "bldg-1", "foundry", AffiliationId: "blue", ActorId: "blue-op")),
+                "Facility capture failed after items finished and facility grant expired.");
+
+            // Sparse takeover without prior AdvanceQueues on bldg-sparse
+            s.EnqueueFacilityItem(new("e-sp", 10, "it-red-sp", "bldg-sparse", "rec-unit"));
+            Require(s.DefineFacility(new("f-take2", 20, "bldg-sparse", "foundry", AffiliationId: "blue", ActorId: "blue-op")),
+                "Sparse facility capture failed.");
+
+            var redSt = s.QueueStatus(new(AffiliationId: "red", IncludeTerminal: true, IncludeHistory: true));
+            var blueSt = s.QueueStatus(new(AffiliationId: "blue", IncludeTerminal: true, IncludeHistory: true));
+            Require(redSt.Facilities.Length == 0 && blueSt.Facilities.Length == 2,
+                "Captured facilities should appear under blue POV only.");
+            Require(redSt.Items.Select(i => i.ItemId).Order().SequenceEqual(["it-red", "it-red-sp"]) &&
+                    blueSt.Items.Length == 0,
+                "Finished items must remain visible to red only and not leak to blue.");
+            Require(redSt.RecentTransitions.Any(t => t.ItemId == "it-red" && t.Kind == "itemCompleted") &&
+                    !blueSt.RecentTransitions.Any(t => t.ItemId == "it-red"),
+                "Pre-capture transitions must remain visible to red only.");
+        }
+
+        // #5 DeltaFeed delivers all 2,000 completions in AdvanceQueues AND EnqueueFacilityItem clock jump
+        foreach (bool viaAdvance in new[] { true, false })
+        {
+            string slot = Path.Combine(root, $"q-jump2k-{viaAdvance}.sim");
+            var mf = Manifest($"w-j2k-{viaAdvance}");
+            using var s = EngineSession.Connect(mf, slot);
+            s.BeginDeltaFeed(new DeltaFeedOptions(65_536, Categories: ["queues"]));
+            s.DefineQueueRecipe(new("r", 0, "rec-2k", "lab", 1));
+            for (int f = 0; f < 32; f++)
+                s.DefineFacility(new($"f-{f}", 0, $"fac-{f}", "lab", ConcurrencySlots: 64, MaxQueueDepth: 128));
+            for (int i = 0; i < 2_000; i++)
+                s.EnqueueFacilityItem(new($"e-{i}", 0, $"it-{i}", $"fac-{i % 32}", "rec-2k"));
+
+            if (viaAdvance)
+            {
+                var adv = s.AdvanceQueues(new("adv-2k", 100));
+                Require(adv.TransitionsPruned && adv.Transitions.Length == 1_024,
+                    "Expected AdvanceQueues result truncated to 1,024 transitions.");
+            }
+            else
+            {
+                s.EnqueueFacilityItem(new("e-jump", 100, "it-extra", "fac-0", "rec-2k"));
+            }
+
+            int totalDone = 0;
+            bool gap = false;
+            long cursor = 0;
+            while (true)
+            {
+                var batch = s.PollDeltas(new(SinceCursor: cursor, Limit: 512));
+                totalDone += batch.Entries.Count(e => e.Kind == "itemCompleted");
+                gap |= batch.GapDetected;
+                cursor = batch.NextCursor;
+                if (!batch.Truncated) break;
+            }
+            Require(!gap && totalDone == 2_000 && s.QueueStatus(new(IncludeHistory: true)).RecentTransitions.Length == 1_024,
+                $"Expected 2,000 DeltaFeed completions (got {totalDone}, gap={gap}).");
+        }
+
+        // #6 & #9 ManageQueueItem + AdvanceQueues with 20 facilities and 8,000 finished items
+        {
+            string slot = Path.Combine(root, "q-scale8k.sim");
+            var mf = Manifest("w-s8k");
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineQueueRecipe(new("r1", 0, "rec-fast", "fab", 1));
+            s.DefineQueueRecipe(new("r10", 0, "rec-slow", "fab", 10, CancelRefundBps: 5_000));
+            for (int f = 0; f < 20; f++)
+                s.DefineFacility(new($"f-{f}", 0, $"fac-{f:D2}", "fab", ConcurrencySlots: 64, MaxQueueDepth: 256));
+            long tick = 0;
+            for (int batchIdx = 0; batchIdx < 4; batchIdx++)
+            {
+                for (int i = 0; i < 2_000; i++)
+                    s.EnqueueFacilityItem(new($"ef-{batchIdx}-{i}", tick, $"done-{batchIdx}-{i}", $"fac-{i % 20:D2}", "rec-fast"));
+                tick += 5;
+                s.AdvanceQueues(new($"af-{batchIdx}", tick));
+            }
+            s.EnqueueFacilityItem(new("el-1", tick, "live-1", "fac-00", "rec-slow"));
+            // Advance by 5 ticks (cannot complete 10-tick item) then cancel cleanly
+            Require(s.ManageQueueItem(new("mc-1", tick + 5, "live-1", "cancel")),
+                "Cancel across tick jump with 8,000 finished items failed.");
+            s.EnqueueFacilityItem(new("el-2", tick + 5, "live-2", "fac-00", "rec-slow"));
+            // Cancel at tick + 15 where live-2 finishes -> must throw and roll back cleanly!
+            Reject<ArgumentException>(() =>
+                s.ManageQueueItem(new("mc-fail", tick + 15, "live-2", "cancel")),
+                "terminal status");
+            Require(s.QueueStatus().Tick == tick + 5 && s.QueueStatus().Items.Single(i => i.ItemId == "live-2").Status == "running",
+                "Failed ManageQueueItem did not roll back atomically.");
+        }
+
+        // #7 Scoped unlock without target rejected at enqueue and protected on facility/recipe updates
+        {
+            string slot = Path.Combine(root, "q-scope-target.sim");
+            var mf = Manifest("w-sc");
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineCapability(new("c", 0, "cap-sc"));
+            s.DefineFacility(new("f-n", 0, "fac-neut", "lab"));
+            foreach (string scope in new[] { "actor", "site", "affiliation" })
+            {
+                s.DefineQueueRecipe(new($"rs-{scope}", 0, $"rec-{scope}", "lab", 1,
+                    GrantsCapabilityId: "cap-sc", GrantsScope: scope, EscrowCosts: [new("ore", 5)]));
+                Reject<ArgumentException>(() =>
+                    s.EnqueueFacilityItem(new($"es-{scope}", 0, $"it-{scope}", "fac-neut", $"rec-{scope}")),
+                    "no target");
+            }
+            Require(s.QueueStatus().Items.Length == 0 && s.QueueStatus().Grants.Length == 0,
+                "Rejected targetless unlock enqueue left items or grants.");
+
+            s.DefineFacility(new("f-s", 0, "fac-site", "lab", SiteId: "site-1"));
+            s.EnqueueFacilityItem(new("es-ok", 0, "it-site-ok", "fac-site", "rec-site"));
+            Reject<ArgumentException>(() =>
+                s.DefineFacility(new("f-s-drop", 0, "fac-site", "lab", SiteId: null)),
+                "open unlocking queue item");
+
+            s.DefineQueueRecipe(new("r-neut", 0, "rec-f-ok", "lab", 1, GrantsCapabilityId: "cap-sc", GrantsScope: "facility"));
+            s.EnqueueFacilityItem(new("en-f", 0, "it-f-ok", "fac-neut", "rec-f-ok"));
+            Reject<ArgumentException>(() =>
+                s.DefineQueueRecipe(new("r-neut-bad", 0, "rec-f-ok", "lab", 1, GrantsCapabilityId: "cap-sc", GrantsScope: "site")),
+                "unavailable on an open item's facility");
+        }
+
+        // #8 ItemId + CapabilityId containing '/' do not collide
+        {
+            string slot = Path.Combine(root, "q-slash-id.sim");
+            var mf = Manifest("w-slash");
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineCapability(new("c1", 0, "c"));
+            s.DefineCapability(new("c2", 0, "b/c"));
+            s.DefineFacility(new("f", 0, "fac-s", "lab", ConcurrencySlots: 2));
+            s.DefineQueueRecipe(new("r1", 0, "r1", "lab", 1, GrantsCapabilityId: "c", GrantsScope: "global"));
+            s.DefineQueueRecipe(new("r2", 0, "r2", "lab", 2, GrantsCapabilityId: "b/c", GrantsScope: "global"));
+            s.EnqueueFacilityItem(new("e1", 0, "a/b", "fac-s", "r1"));
+            s.EnqueueFacilityItem(new("e2", 0, "a", "fac-s", "r2"));
+            s.AdvanceQueues(new("adv", 2));
+            var unlocked = s.EvaluateCapabilities().UnlockedCapabilities;
+            Require(unlocked.Contains("c") && unlocked.Contains("b/c") && s.QueueStatus().Grants.Length == 2,
+                $"Slash grant ID collision dropped capability: [{string.Join(", ", unlocked)}].");
+        }
+
+        // Challenger regression checks (45f14159 M1, M2, L1, L2, L3, L4)
+        // C-M1: Neutral facility with affiliated operator isolates finished items & pre-capture transitions before and after capture
+        {
+            string slot = Path.Combine(root, "q-neut-capture-pov.sim");
+            var mf = Manifest("w-neut-pov", encoding: "br2");
+            using (var s = EngineSession.Connect(mf, slot))
+            {
+                s.BindActor(new("hk-a", "alpha-op", "unit", Affiliations: ["alpha"]));
+                s.BindActor(new("hk-b", "beta-op", "unit", Affiliations: ["beta"]));
+                s.BindActor(new("hk-ab", "dual-op", "unit", Affiliations: ["alpha", "beta"]));
+                s.DefineFacility(new("fn", 0, "fac-nc", "foundry", AffiliationId: null, ActorId: "beta-op"));
+                s.DefineQueueRecipe(new("rn", 0, "rec-nc", "foundry", 1));
+                s.EnqueueFacilityItem(new("en1", 0, "it-no-owner", "fac-nc", "rec-nc"));
+                s.EnqueueFacilityItem(new("en2", 0, "it-dual-owner", "fac-nc", "rec-nc", OwnerActorId: "dual-op"));
+                s.AdvanceQueues(new("an", 2));
+
+                // Before capture: alpha must see neither finished items nor transitions from beta-operated fac-nc
+                var alphaPre = s.QueueStatus(new(AffiliationId: "alpha", IncludeTerminal: true, IncludeHistory: true));
+                Require(alphaPre.Items.Length == 0 && alphaPre.RecentTransitions.Length == 0,
+                    "Neutral beta-operated facility leaked finished items or transitions to alpha before capture.");
+
+                // Alpha captures fac-nc at tick 5
+                Require(s.DefineFacility(new("fcap", 5, "fac-nc", "foundry", AffiliationId: "alpha", ActorId: "alpha-op")),
+                    "Neutral facility capture by alpha failed.");
+
+                // After capture: alpha still sees neither old item nor old transition; beta retains both!
+                var alphaPost = s.QueueStatus(new(AffiliationId: "alpha", IncludeTerminal: true, IncludeHistory: true));
+                var betaPost = s.QueueStatus(new(AffiliationId: "beta", IncludeTerminal: true, IncludeHistory: true));
+                Require(alphaPost.Items.Length == 0 && alphaPost.RecentTransitions.Length == 0,
+                    "Neutral beta-operated facility leaked finished items or transitions to alpha after capture.");
+                Require(betaPost.Items.Select(i => i.ItemId).Order().SequenceEqual(["it-dual-owner", "it-no-owner"]) &&
+                        betaPost.RecentTransitions.Count(t => t.Kind == "itemCompleted") == 2,
+                    "Beta lost access to its own pre-capture finished items or transitions after alpha capture.");
+                s.Save();
+            }
+            using (var re = EngineSession.Connect(mf, slot))
+            {
+                var alphaRe = re.QueueStatus(new(AffiliationId: "alpha", IncludeTerminal: true, IncludeHistory: true));
+                var betaRe = re.QueueStatus(new(AffiliationId: "beta", IncludeTerminal: true, IncludeHistory: true));
+                Require(alphaRe.Items.Length == 0 && alphaRe.RecentTransitions.Length == 0 &&
+                        betaRe.Items.Length == 2 && betaRe.RecentTransitions.Count(t => t.Kind == "itemCompleted") == 2,
+                    "Neutral capture POV isolation failed reopen parity.");
+            }
+        }
+
+        // C-R2-L1: Affiliated facility operator swap syncs FacilityActorId for open items (while pre-swap settlements retain prior operator)
+        {
+            string slot = Path.Combine(root, "q-aff-op-swap.sim");
+            var mf = Manifest("w-aff-swap", encoding: "br2");
+            using (var s = EngineSession.Connect(mf, slot))
+            {
+                s.BindActor(new("hk-a1", "alpha-op", "unit", Affiliations: ["alpha"]));
+                s.BindActor(new("hk-a2", "alpha-op2", "unit", Affiliations: ["alpha"]));
+                s.DefineFacility(new("f-sw", 0, "fac-sw", "foundry", ConcurrencySlots: 3, AffiliationId: "alpha", ActorId: "alpha-op"));
+                s.DefineQueueRecipe(new("r-early", 0, "rec-early", "foundry", 1));
+                s.DefineQueueRecipe(new("r-done", 0, "rec-done", "foundry", 3));
+                s.DefineQueueRecipe(new("r-can", 0, "rec-can", "foundry", 10));
+                s.EnqueueFacilityItem(new("e-early", 0, "it-early", "fac-sw", "rec-early"));
+                s.EnqueueFacilityItem(new("e-done", 0, "it-done", "fac-sw", "rec-done"));
+                s.EnqueueFacilityItem(new("e-can", 0, "it-can", "fac-sw", "rec-can"));
+
+                // Jump tick 0->2: it-early completes at tick 1 under alpha-op; remaining open items sync to alpha-op2
+                Require(s.DefineFacility(new("f-swap", 2, "fac-sw", "foundry", ConcurrencySlots: 3, AffiliationId: "alpha", ActorId: "alpha-op2")),
+                    "Affiliated operator swap with open items failed.");
+                s.AdvanceQueues(new("a-sw", 3));
+                Require(s.ManageQueueItem(new("c-sw", 3, "it-can", "cancel")),
+                    "Cancelling open item after operator swap failed.");
+
+                var op2St = s.QueueStatus(new(ActorId: "alpha-op2", IncludeTerminal: true));
+                var op1St = s.QueueStatus(new(ActorId: "alpha-op", IncludeTerminal: true));
+                Require(op2St.Items.Select(i => i.ItemId).Order().SequenceEqual(["it-can", "it-done"]) &&
+                        op1St.Items.Select(i => i.ItemId).SequenceEqual(["it-early"]),
+                    "Settled items did not track pre/post-swap affiliated facility operators.");
+                s.Save();
+            }
+            using (var re = EngineSession.Connect(mf, slot))
+            {
+                var op2Re = re.QueueStatus(new(ActorId: "alpha-op2", IncludeTerminal: true));
+                var op1Re = re.QueueStatus(new(ActorId: "alpha-op", IncludeTerminal: true));
+                Require(op2Re.Items.Select(i => i.ItemId).Order().SequenceEqual(["it-can", "it-done"]) &&
+                        op1Re.Items.Select(i => i.ItemId).SequenceEqual(["it-early"]),
+                    "Settled item operator tracking failed reopen parity.");
+            }
+        }
+
+        // C-M2: Sparse-vs-dense MaxItems rollover parity when all 8,192 items are open at Tick=0 and finish at tick 1
+        {
+            string slotDense = Path.Combine(root, "q-maxitems-dense.sim");
+            string slotSparse = Path.Combine(root, "q-maxitems-sparse.sim");
+            var mfDense = Manifest("w-mi-parity", encoding: "br2");
+            var mfSparse = Manifest("w-mi-parity", encoding: "br2");
+            using (var sd = EngineSession.Connect(mfDense, slotDense))
+            using (var ss = EngineSession.Connect(mfSparse, slotSparse))
+            {
+                foreach (var sx in new[] { sd, ss })
+                {
+                    sx.DefineQueueRecipe(new("rm", 0, "rec-m", "fab", 1));
+                    for (int f = 0; f < 128; f++)
+                        sx.DefineFacility(new($"fm-{f:D3}", 0, $"fac-m-{f:D3}", "fab", ConcurrencySlots: 64, MaxQueueDepth: 65));
+                    for (int i = 0; i < 8_192; i++)
+                        sx.EnqueueFacilityItem(new($"em-{i:D4}", 0, $"itm-{i:D4}", $"fac-m-{i / 64:D3}", "rec-m"));
+                }
+
+                // Upfront overflow at tick 0 throws InvalidOperationException cleanly (#L4)
+                Reject<InvalidOperationException>(() =>
+                    sd.EnqueueFacilityItem(new("em-over0", 0, "itm-over0", "fac-m-000", "rec-m")),
+                    "Maximum queue item count");
+
+                // Dense: AdvanceQueues(5) then Enqueue at tick 5
+                sd.AdvanceQueues(new("adv-m5", 5));
+                Require(sd.EnqueueFacilityItem(new("em-8193", 5, "itm-8192", "fac-m-000", "rec-m")),
+                    "Dense MaxItems post-advance enqueue failed.");
+
+                // Sparse: Enqueue directly at tick 5 without prior AdvanceQueues
+                Require(ss.EnqueueFacilityItem(new("em-8193", 5, "itm-8192", "fac-m-000", "rec-m")),
+                    "Sparse MaxItems enqueue across completion failed parity.");
+
+                sd.Save();
+                ss.Save();
+                var stD = sd.QueueStatus(new(IncludeTerminal: true, IncludeHistory: true));
+                var stS = ss.QueueStatus(new(IncludeTerminal: true, IncludeHistory: true));
+                Require(stD.Tick == 5 && stS.Tick == 5 &&
+                        stD.Items.Length == 8_192 && stS.Items.Length == 8_192 &&
+                        !stD.Items.Any(i => i.ItemId == "itm-0000") &&
+                        !stS.Items.Any(i => i.ItemId == "itm-0000") &&
+                        stD.Items.Any(i => i.ItemId == "itm-8192") &&
+                        stS.Items.Any(i => i.ItemId == "itm-8192") &&
+                        stD.RecentTransitions.SequenceEqual(stS.RecentTransitions),
+                    "Sparse-vs-dense MaxItems rollover diverged.");
+            }
+            using (var reD = EngineSession.Connect(mfDense, slotDense))
+            using (var reS = EngineSession.Connect(mfSparse, slotSparse))
+            {
+                Require(reD.QueueStatus(new(IncludeTerminal: true)).Items.Select(i => i.ItemId)
+                    .SequenceEqual(reS.QueueStatus(new(IncludeTerminal: true)).Items.Select(i => i.ItemId)),
+                    "Reopened sparse-vs-dense MaxItems rollover diverged.");
+            }
+        }
+
+        // C-L2: Surrogate-safe truncation on 250-char recipe ID with UTF-16 surrogate pair across index 231..232
+        {
+            string slot = Path.Combine(root, "q-surrogate-rec.sim");
+            var mf = Manifest("w-surr", encoding: "br2");
+            string rid = new string('r', 231) + "\U0001D400" + new string('z', 17);
+            Require(rid.Length == 250, "Setup: expected 250 UTF-16 chars.");
+            using (var s = EngineSession.Connect(mf, slot))
+            {
+                s.DefineCapability(new("c", 0, "cap-surr"));
+                s.DefineFacility(new("f", 0, "fac-surr", "lab"));
+                s.DefineQueueRecipe(new("r", 0, rid, "lab", 1, GrantsCapabilityId: "cap-surr", GrantsScope: "global"));
+                s.EnqueueFacilityItem(new("e", 0, "it-surr", "fac-surr", rid));
+                s.AdvanceQueues(new("a", 2));
+                var gr = s.QueueStatus().Grants.Single();
+                Require(gr.Reason != null && gr.Reason.Length <= 256 && s.EvaluateCapabilities().UnlockedCapabilities.Contains("cap-surr"),
+                    "Surrogate-pair long recipe ID failed unlock or reason bound.");
+                s.Save();
+            }
+            using (var re = EngineSession.Connect(mf, slot))
+            {
+                Require(re.EvaluateCapabilities().UnlockedCapabilities.Contains("cap-surr"),
+                    "Reopen failed after surrogate-pair recipe unlock.");
+            }
+        }
+
+        // C-L3: Restore rejects tampered save with open unlocking item whose facility lacks required scope target
+        {
+            string slot = Path.Combine(root, "q-tamper-scope.sim");
+            var mf = Manifest("w-tscope");
+            using (var s = EngineSession.Connect(mf, slot))
+            {
+                s.DefineCapability(new("c", 0, "cap-t"));
+                s.DefineFacility(new("f", 0, "fac-t", "lab", SiteId: "site-t"));
+                s.DefineQueueRecipe(new("r", 0, "rec-t", "lab", 5, GrantsCapabilityId: "cap-t", GrantsScope: "site"));
+                s.EnqueueFacilityItem(new("e", 0, "it-t", "fac-t", "rec-t"));
+                s.Save();
+            }
+            TamperAndExpectReject(mf, slot, r =>
+            {
+                r["queues"]!["facilities"]![0]!.AsObject().Remove("siteId");
+            }, recomputeInnerDigest: true, contains: "scope target");
+        }
+
+        // C-L4: Upfront capacity refusals at Tick == req.Tick throw InvalidOperationException for capabilities, grants & modifiers
+        {
+            string slot = Path.Combine(root, "q-cap-exc.sim");
+            var mf = Manifest("w-cexc");
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineCapability(new("c", 0, "cap-c"));
+            for (int i = 1; i < 512; i++)
+                s.DefineCapability(new($"c-{i}", 0, $"cap-{i:D3}"));
+            Reject<InvalidOperationException>(() =>
+                s.DefineCapability(new("c-over", 0, "cap-over")),
+                "Maximum capability count");
+            Require(s.DefineCapability(new("c-upd", 0, "cap-001", Category: "updated")),
+                "Updating an existing capability at MaxCapabilities should succeed.");
+            for (int i = 0; i < 4_096; i++)
+                s.SetCapabilityGrant(new($"g-{i}", 0, $"gr-{i:D4}", "global", null, "cap-c", true));
+            Reject<InvalidOperationException>(() =>
+                s.SetCapabilityGrant(new("g-over", 0, "gr-over", "global", null, "cap-c", true)),
+                "Maximum capability grant count");
+            for (int i = 0; i < 256; i++)
+                s.SetFacilityRate(new($"m-{i}", 0, $"mod-{i:D3}", "global", RateMultiplierBps: 10_000));
+            Reject<InvalidOperationException>(() =>
+                s.SetFacilityRate(new("m-over", 0, "mod-over", "global", RateMultiplierBps: 10_000)),
+                "Maximum facility rate modifier count");
+        }
     }
 }
