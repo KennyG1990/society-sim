@@ -170,6 +170,7 @@ try
     WorkdayCatchUpContract.Check(directory.FullName);
     DelayedOutcomesContract.Check(directory.FullName);
     MarketPricingContract.Check(directory.FullName);
+    MarketHistoryContract.Check(directory.FullName);
     HistoryRolloverContract.Check(directory.FullName);
     HabitatRolloverContract.Check(directory.FullName);
     NeedChangeRolloverContract.Check(directory.FullName);
