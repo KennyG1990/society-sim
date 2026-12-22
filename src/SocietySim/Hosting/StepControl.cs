@@ -126,12 +126,14 @@ internal sealed partial class Behavior
 
     private StepAttribution? BuildWalkAttribution(Mind mind, Participant actor, string purpose, Route route,
         bool discretionaryWalk, string? heldOrderKey, AssetReturnOffer? assetOffer, SustainedCandidate? bestSus,
-        Plan? plan, HazardRecord? activeHazard, PersonalMemory? memory, ActorIdentity? identity = null)
+        Plan? plan, HazardRecord? activeHazard, PersonalMemory? memory, ActorIdentity? identity = null,
+        string? exploreNeedId = null)
     {
         if (World.AttributeCauses != true) return null;
         string primaryKind;
         string? primaryId;
         StepCause primaryCause;
+        StepCause? secondaryCause = null;
         if (discretionaryWalk)
         {
             var act = mind.Discretionary?.Active;
@@ -199,12 +201,14 @@ internal sealed partial class Behavior
             primaryKind = purpose == "return" ? "return" : "explore";
             primaryId = route.Place;
             primaryCause = new(primaryKind, route.Place, SiteId: route.First, Tick: tick);
+            if (purpose == "explore" && exploreNeedId != null)
+                secondaryCause = new("need", exploreNeedId, Tick: tick);
         }
-        return BuildAttribution(mind.Profile.ActorId, primaryKind, primaryId, primaryCause, activeHazard, memory);
+        return BuildAttribution(mind.Profile.ActorId, primaryKind, primaryId, primaryCause, activeHazard, memory, secondaryCause);
     }
 
     private StepAttribution? BuildAttribution(string actorId, string primaryKind, string? primaryId, StepCause? primaryCause,
-        HazardRecord? activeHazard, PersonalMemory? memory)
+        HazardRecord? activeHazard, PersonalMemory? memory, StepCause? secondaryCause = null)
     {
         if (World.AttributeCauses != true) return null;
         var seen = new HashSet<(string Kind, string Ref)>();
@@ -220,6 +224,7 @@ internal sealed partial class Behavior
         }
 
         TryAdd(primaryCause);
+        TryAdd(secondaryCause);
         if (AffectCauses != null)
         {
             foreach (var ac in AffectCauses(actorId, tick, 4))

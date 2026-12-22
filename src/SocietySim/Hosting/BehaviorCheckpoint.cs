@@ -4,7 +4,7 @@ internal sealed partial class Behavior
 {
     public BehaviorImage Capture() => new(1, tick, Describe(),
         actors.Values.OrderBy(a => a.ActorId, StringComparer.Ordinal).ToArray(),
-        targets.Values.OrderBy(t => t.Last.TargetId, StringComparer.Ordinal).ToArray(), CaptureAutonomy())
+        CaptureMaterializedTargets(), CaptureAutonomy())
     {
         NeedDeltas = needDeltas.Count == 0 ? null : needDeltas.ToArray(),
         CompactedNeedDeltas = foldedNeedDeltas > 0
@@ -13,7 +13,7 @@ internal sealed partial class Behavior
         Inclinations = CaptureInclinations()
     };
 
-    internal BehaviorImage CaptureCompacted(int? retainHabitatChanges, int? retainNeedDeltas = null)
+    internal BehaviorImage CaptureCompacted(int? retainHabitatChanges, int? retainNeedDeltas = null, int? retainSustainedEvents = null)
     {
         NeedDelta[]? savedDeltas;
         NeedDeltaCompaction? compactedDeltas;
@@ -42,8 +42,8 @@ internal sealed partial class Behavior
         }
         return new(1, tick, Describe(),
             actors.Values.OrderBy(a => a.ActorId, StringComparer.Ordinal).ToArray(),
-            targets.Values.OrderBy(t => t.Last.TargetId, StringComparer.Ordinal).ToArray(),
-            CaptureAutonomyCompacted(retainHabitatChanges))
+            CaptureMaterializedTargets(),
+            CaptureAutonomyCompacted(retainHabitatChanges, retainSustainedEvents))
         {
             NeedDeltas = savedDeltas,
             CompactedNeedDeltas = compactedDeltas,
@@ -79,6 +79,38 @@ internal sealed partial class Behavior
             var supply = stock.Last;
             ModuleCatalog.CheckId(supply.TargetId, "targetId");
             var rule = resources[supply.ResourceId];
+            ValidateReplenishmentParams(supply.RegenUnits, supply.RegenIntervalTicks, supply.RegenCap, rule.Capacity,
+                allowAllNull: true, out _);
+            if (stock.Replenishment is { } rep)
+            {
+                Require(rep.RegenUnits > 0 && rep.RegenUnits <= rule.Capacity &&
+                    rep.RegenIntervalTicks is >= 1 and <= MaxCost &&
+                    rep.RegenCap >= 1 && rep.RegenCap <= rule.Capacity &&
+                    rep.LastTick >= 0 && rep.LastTick <= tick,
+                    "Invalid saved target replenishment.");
+                replenishingTargets.Add(supply.TargetId);
+            }
+            if (stock.LastReplenishmentChange is { } lrep)
+            {
+                Require(lrep.World == world && lrep.TargetId == supply.TargetId && lrep.Revision > 0 &&
+                    lrep.Tick >= 0 && lrep.Tick <= tick &&
+                    ModuleCatalog.ValidId(lrep.Source) && !string.IsNullOrWhiteSpace(lrep.Reason) && lrep.Reason.Length <= 256,
+                    "Invalid saved target replenishment change.");
+                ValidateReplenishmentParams(lrep.RegenUnits, lrep.RegenIntervalTicks, lrep.RegenCap, rule.Capacity,
+                    allowAllNull: true, out _);
+            }
+            else if (supply.RegenUnits != null)
+            {
+                Require(stock.Replenishment is { } repInit &&
+                    repInit.RegenUnits == supply.RegenUnits &&
+                    repInit.RegenIntervalTicks == supply.RegenIntervalTicks &&
+                    repInit.RegenCap == (supply.RegenCap ?? rule.Capacity),
+                    "Invalid initial saved target replenishment.");
+            }
+            else if (supply.Revision == 1)
+            {
+                Require(stock.Replenishment == null, "Unexpected saved target replenishment.");
+            }
             Require(supply.Revision > 0 && supply.Units > 0 && supply.Units <= rule.Capacity &&
                 stock.Units >= 0 && stock.Units <= rule.Capacity && stock.Reserved >= 0 && stock.Reserved <= stock.Units &&
                 targets.TryAdd(supply.TargetId, stock with { Reserved = 0 }), "Invalid saved supply.");
@@ -147,6 +179,14 @@ internal sealed partial class Behavior
             }
         }
         if (image.Autonomy != null) RestoreAutonomy(image.Autonomy, directory);
+        if (replenishingTargets.Count > 0)
+        {
+            foreach (var stock in image.Targets)
+            {
+                if (stock.Replenishment is { } rep && !IsTargetFrozen(stock.Last.TargetId))
+                    Require(tick - rep.LastTick < rep.RegenIntervalTicks, "Unmaterialized saved target replenishment.");
+            }
+        }
         RestoreInclinations(image.Inclinations, directory);
         foreach (var stock in image.Targets)
             Require(targets[stock.Last.TargetId].Reserved == stock.Reserved, "Reservation mismatch.");

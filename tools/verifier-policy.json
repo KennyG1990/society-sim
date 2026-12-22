@@ -76,6 +76,7 @@
     "py:check_order_population",
     "py:check_order_recovery",
     "py:check_passive_changes",
+    "py:check_persistent_world_resilience",
     "py:check_planner_forks",
     "py:check_portability",
     "py:check_preferences",

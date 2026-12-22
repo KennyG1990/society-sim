@@ -108,6 +108,9 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? StepCancellationVersion { get; init; }
     public int? BatchStatusVersion { get; init; }
     public int? SafeResponseVersion { get; init; }
+    public int? SustainedEventCompactionVersion { get; init; }
+    public int? ExecutionPreemptionVersion { get; init; }
+    public int? TargetReplenishmentVersion { get; init; }
     public string[]? Domains { get; init; }
 }
 public sealed record SetupProblem(string Module, string Code, string Detail);
@@ -163,14 +166,14 @@ public static class ModuleCatalog
              "reportEntitlement", "withdrawAgreement", "entitlementStatus",
              "borrowAsset", "handoffAsset", "updateAssetReturn", "reportAssetState", "assetStatus",
              "defineSustainedActivity", "reportSustainedActivity", "sustainedActivityStatus",
-             "behaviorStatuses", "autonomyStatuses", "tryRespondAutonomy", "tryRespondExecution"],
+             "behaviorStatuses", "autonomyStatuses", "tryRespondAutonomy", "tryRespondExecution", "preemptExecution", "setTargetReplenishment"],
             ["identity"]) { BehaviorVersion = 1, AutonomyVersion = 2, HandoffVersion = 1, CommitmentVersion = 1,
                 DirectionVersion = 1, HelpVersion = 1, ExternalHelpVersion = 1, HelpArbitrationVersion = 1, ProgressVersion = 1, HabitatVersion = 1, JourneyStopVersion = 1, RetirementVersion = 1,
                 RouteLearningVersion = 1, ProcedureVersion = 1, ReusableCapacityVersion = 1, ExternalOfferVersion = 1,
                 OperationEffectsVersion = 1, OperationCancellationVersion = 1, StepAttributionVersion = 1, RejectionDispositionVersion = 1, StepCancellationVersion = 1,
                 BatchStatusVersion = 1, SafeResponseVersion = 1,
                 StationaryCustodyVersion = 1, PassiveChangeVersion = 1, AgreementVersion = 1, LinkedAgreementVersion = 1, WindowReleaseVersion = 1,
-                SustainedActivityVersion = 1,
+                SustainedActivityVersion = 1, SustainedEventCompactionVersion = 1, ExecutionPreemptionVersion = 1, TargetReplenishmentVersion = 1,
                 TargetReconciliationVersion = 1, HabitatCompactionVersion = 1, NeedDeltaVersion = 1, NeedReconciliationVersion = 1, RuntimeLongevityVersion = 1,
                 MultiInputBomVersion = 1, ShortageDispatchVersion = 1, TransientHazardsVersion = 1, DiscretionaryIntentsVersion = 1, InclinationVersion = 1, DeliveryEndpointsVersion = 1, ProcedureProgressVersion = 1, BorrowedAssetsVersion = 1 },
         new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "recall"]),
@@ -244,6 +247,8 @@ public static class ModuleCatalog
                 problems.Add(new("", "invalidCompaction", "Use retainSettledOrders in 0..4096."));
             if (compaction.RetainSettledHazards is < 0 or > 256)
                 problems.Add(new("", "invalidCompaction", "Use retainSettledHazards in 0..256."));
+            if (compaction.RetainSustainedEvents is < 0 or > 32_768)
+                problems.Add(new("", "invalidCompaction", "Use retainSustainedEvents in 0..32768."));
         }
         if (!ValidId(manifest.World)) problems.Add(new("", "invalidWorld", "Supply a stable world or save-branch ID."));
         var provides = Names(manifest.Provides, "provides");

@@ -10,6 +10,7 @@ public sealed record CompactionPolicy(int RetainObservations = 64, int RetainTra
     public int? RetainNeedDeltas { get; init; }
     public int? RetainSettledOrders { get; init; }
     public int? RetainSettledHazards { get; init; }
+    public int? RetainSustainedEvents { get; init; }
 }
 public sealed record EpochSummary(string Encoding, long Sequence, int FoldedObservations, int FoldedTransfers, int FoldedUses)
 {

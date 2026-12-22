@@ -225,6 +225,7 @@ internal sealed partial class Behavior
     private readonly List<SustainedOccurrenceState> sustainedHistory = [];
     private readonly Dictionary<string, SustainedEventRecord> usedSustainedEvents = new(StringComparer.Ordinal);
     private readonly Dictionary<(string ActorId, string ActivityId), long> sustainedDeniedUntil = new();
+    internal int? RuntimeRetainSustainedEvents { get; set; }
 
     private sealed record SustainedCandidate(
         SustainedActivityRule Rule,
@@ -748,6 +749,80 @@ internal sealed partial class Behavior
         }, nextActor, depleted);
     }
 
+    private (SustainedOccurrenceState Released, Participant UpdatedActor) CompleteSustainedRelease(
+        SustainedOccurrenceState occ,
+        SustainedActivityRule rule,
+        Mind m,
+        Participant actor,
+        ActorIdentity identity,
+        Dictionary<string, Sighting> known,
+        int elapsed,
+        string? reason)
+    {
+        bool freezeLoss = SustainedCreditFrozen(occ, rule, identity, known);
+        var (creditedOcc, updatedActor, depleted) = freezeLoss
+            ? (occ with { ObservedElapsed = elapsed, LastReportTick = tick }, actor, false)
+            : CreditSustainedIntervals(occ, rule, actor, elapsed);
+        actor = updatedActor;
+        string endedReason = IsStickySustainedLossReason(creditedOcc.DecisionReason)
+            ? creditedOcc.DecisionReason
+            : (reason ?? creditedOcc.DecisionReason);
+        string? hard = FindHardSustainedOverride(creditedOcc, rule, m, identity, known, creditedOcc.ObservedElapsed, depleted);
+        if (!IsStickySustainedLossReason(endedReason) && IsStickySustainedLossReason(hard))
+            endedReason = hard!;
+        else if (reason == null && endedReason is "entered" or "continuing" && hard != null)
+            endedReason = hard;
+        var nextOcc = creditedOcc with
+        {
+            State = "released",
+            Decision = "ended",
+            DecisionReason = endedReason,
+            EndedAt = tick,
+            LastReportTick = tick,
+            PendingReleaseReason = null
+        };
+        ArchiveSustainedOccurrence(nextOcc);
+        WakeMindTick(minds[occ.ActorId], tick);
+        return (nextOcc, actor);
+    }
+
+    internal SustainedActivityDecision PreemptSustainedOccupancy(
+        SustainedOccurrenceState occ,
+        int? elapsed,
+        string reason,
+        ActorIdentities ids)
+    {
+        var m = minds[occ.ActorId];
+        var actor = actors[occ.ActorId];
+        var identity = ids.Resolve(new(ActorId: occ.ActorId))
+            ?? throw new ArgumentException("Unknown actor identity.");
+        var rule = RuleForOccurrence(occ);
+        SustainedOccurrenceState nextOcc;
+        if (occ.State == "entering")
+        {
+            nextOcc = occ with
+            {
+                State = "denied",
+                Decision = "denied",
+                DecisionReason = reason,
+                LastReportTick = tick,
+                EndedAt = tick,
+                PendingReleaseReason = null
+            };
+            ArchiveSustainedOccurrence(nextOcc);
+            sustainedDeniedUntil[(occ.ActorId, occ.ActivityId)] = Math.Min(MaxTick, tick + 1);
+            WakeMindTick(minds[occ.ActorId], tick + 1);
+        }
+        else
+        {
+            if (hazards.Count > 0) RefreshHazards();
+            var known = BuildPlanningKnown(Look(m));
+            (nextOcc, actor) = CompleteSustainedRelease(
+                occ, rule, m, actor, identity, known, elapsed ?? occ.ObservedElapsed, reason);
+        }
+        return ToSustainedDecision(true, nextOcc, minds[occ.ActorId], actor, identity, rule);
+    }
+
     private void ArchiveSustainedOccurrence(SustainedOccurrenceState ended)
     {
         activeSustainedByActor.Remove(ended.ActorId);
@@ -785,7 +860,6 @@ internal sealed partial class Behavior
             return prevEvent.Decision with { Applied = false };
         }
 
-        Require(usedSustainedEvents.Count < MaxSustainedEvents, "Sustained event log limit reached.");
         Require(report.Tick == tick, "Sustained activity report tick must match the behavior clock.");
         if (!minds.TryGetValue(report.ActorId, out var m) || m.RetiredAt != null)
             throw new ArgumentException("Unknown or retired actor for sustained activity.");
@@ -809,22 +883,63 @@ internal sealed partial class Behavior
             throw new ArgumentException("No matching active sustained occurrence.");
         var rule = RuleForOccurrence(occ);
 
-        SustainedOccurrenceState nextOcc;
+        long enteredWinEnd = 0;
         switch (report.Phase)
         {
             case "entered":
-            {
                 Require(occ.State == "entering" && report.Elapsed == 0,
                     "Entry confirmation requires entering state and zero elapsed.");
                 Require(!retiredSites.Contains(rule.SiteId) &&
                     (rule.TargetId == null || !detached.Contains(rule.TargetId)) &&
                     !FacilityDeniedForSustained(report.ActorId, rule.SiteId),
                     "Sustained activity site or target is unavailable for entry.");
-                var (_, winEnd, open) = SustainedWindowAt(rule, tick);
-                Require(open && winEnd > tick, "Sustained activity window is closed.");
+                bool open;
+                (_, enteredWinEnd, open) = SustainedWindowAt(rule, tick);
+                Require(open && enteredWinEnd > tick, "Sustained activity window is closed.");
                 if (rule.RequiredTag != null)
                     Require(identity.Tags.Contains(rule.RequiredTag), "Actor lacks required tag for sustained entry.");
-                int maxCredit = (int)Math.Min(rule.MaxDuration, Math.Min(MaxCost, winEnd - tick));
+                break;
+            case "entryDenied":
+                Require(occ.State == "entering" && report.Elapsed == 0,
+                    "Entry denial requires entering state and zero elapsed.");
+                break;
+            case "occupied":
+                Require(occ.State is "occupied" or "releasing", "Occupancy report requires active occupied occurrence.");
+                ValidateSustainedElapsed(occ, report.Elapsed);
+                break;
+            case "releaseBlocked":
+                Require(occ.State == "releasing", "Release block requires releasing state.");
+                Require(report.Elapsed >= occ.ObservedElapsed && report.Elapsed <= occ.ObservedElapsed + (tick - occ.LastReportTick) &&
+                    report.Elapsed <= tick - occ.StartedAt,
+                    "Invalid elapsed progress on release block.");
+                break;
+            case "released":
+                Require(occ.State is "occupied" or "releasing", "Release confirmation requires occupied or releasing state.");
+                ValidateSustainedElapsed(occ, report.Elapsed);
+                break;
+            default:
+                throw new ArgumentException("Unknown sustained phase.");
+        }
+
+        if (RuntimeRetainSustainedEvents is int retainEvents && retainEvents < MaxSustainedEvents)
+        {
+            int trigger = Math.Min(MaxSustainedEvents, Math.Max(retainEvents * 2, retainEvents + 256));
+            if (usedSustainedEvents.Count >= trigger)
+                CompactSustainedEventsInMemory(retainEvents, emergencyTrimActive: false);
+            if (usedSustainedEvents.Count >= MaxSustainedEvents)
+            {
+                string? endingOcc = report.Phase is "released" or "entryDenied" ? occ.OccurrenceId : null;
+                CompactSustainedEventsInMemory(retainEvents, emergencyTrimActive: true, endingOcc);
+            }
+        }
+        Require(usedSustainedEvents.Count < MaxSustainedEvents, "Sustained event log limit reached.");
+
+        SustainedOccurrenceState nextOcc;
+        switch (report.Phase)
+        {
+            case "entered":
+            {
+                int maxCredit = (int)Math.Min(rule.MaxDuration, Math.Min(MaxCost, enteredWinEnd - tick));
                 nextOcc = occ with
                 {
                     State = "occupied",
@@ -939,30 +1054,7 @@ internal sealed partial class Behavior
             {
                 Require(occ.State is "occupied" or "releasing", "Release confirmation requires occupied or releasing state.");
                 ValidateSustainedElapsed(occ, report.Elapsed);
-                bool freezeLoss = SustainedCreditFrozen(occ, rule, identity, known);
-                var (creditedOcc, updatedActor, depleted) = freezeLoss
-                    ? (occ with { ObservedElapsed = report.Elapsed, LastReportTick = tick }, actor, false)
-                    : CreditSustainedIntervals(occ, rule, actor, report.Elapsed);
-                actor = updatedActor;
-                string endedReason = IsStickySustainedLossReason(creditedOcc.DecisionReason)
-                    ? creditedOcc.DecisionReason
-                    : (report.Reason ?? creditedOcc.DecisionReason);
-                string? hard = FindHardSustainedOverride(creditedOcc, rule, m, identity, known, creditedOcc.ObservedElapsed, depleted);
-                if (!IsStickySustainedLossReason(endedReason) && IsStickySustainedLossReason(hard))
-                    endedReason = hard!;
-                else if (report.Reason == null && endedReason is "entered" or "continuing" && hard != null)
-                    endedReason = hard;
-                nextOcc = creditedOcc with
-                {
-                    State = "released",
-                    Decision = "ended",
-                    DecisionReason = endedReason,
-                    EndedAt = tick,
-                    LastReportTick = tick,
-                    PendingReleaseReason = null
-                };
-                ArchiveSustainedOccurrence(nextOcc);
-                WakeMindTick(minds[report.ActorId], tick);
+                (nextOcc, actor) = CompleteSustainedRelease(occ, rule, m, actor, identity, known, report.Elapsed, report.Reason);
                 break;
             }
             default:
@@ -1124,7 +1216,7 @@ internal sealed partial class Behavior
         };
     }
 
-    private SustainedCandidate? BestSustainedCandidate(
+    private IEnumerable<SustainedCandidate> ViableSustainedCandidates(
         Mind mind,
         Participant actor,
         ActorIdentity identity,
@@ -1134,8 +1226,7 @@ internal sealed partial class Behavior
         long hereHazardScore,
         HashSet<string>? requiredNeeds = null)
     {
-        if (latestSustainedVersion.Count == 0) return null;
-        SustainedCandidate? best = null;
+        if (latestSustainedVersion.Count == 0) yield break;
         foreach (var r in OrderedLatestSustainedRules())
         {
             if (r.RequiredTag != null && !identity.Tags.Contains(r.RequiredTag)) continue;
@@ -1188,10 +1279,74 @@ internal sealed partial class Behavior
             if (hazardActive && (HazardBlocksSustained(mind.Profile.ActorId, r.SiteId, known) ||
                 !HazardAllows(r.SiteId, score, known, hereHazardScore)))
                 continue;
-            if (best == null || score > best.Score)
-                best = new(r, route, score, winEnd);
+            yield return new(r, route, score, winEnd);
+        }
+    }
+
+    private SustainedCandidate? BestSustainedCandidate(
+        Mind mind,
+        Participant actor,
+        ActorIdentity identity,
+        Dictionary<string, Sighting> known,
+        List<Route> routes,
+        bool hazardActive,
+        long hereHazardScore,
+        HashSet<string>? requiredNeeds = null)
+    {
+        SustainedCandidate? best = null;
+        foreach (var cand in ViableSustainedCandidates(mind, actor, identity, known, routes, hazardActive, hereHazardScore, requiredNeeds))
+        {
+            if (best == null || cand.Score > best.Score)
+                best = cand;
         }
         return best;
+    }
+
+    private void AddSustainedCoveredNeeds(
+        Mind mind,
+        Participant actor,
+        ActorIdentity identity,
+        Dictionary<string, Sighting> known,
+        List<Route> routes,
+        bool hazardActive,
+        long hereHazardScore,
+        HashSet<string> coveredNeeds)
+    {
+        foreach (var cand in ViableSustainedCandidates(mind, actor, identity, known, routes, hazardActive, hereHazardScore))
+        {
+            long arrival = tick + cand.Route.Distance;
+            foreach (var e in cand.Rule.EffectsPerInterval)
+            {
+                if (e.Delta <= 0) continue;
+                var ls = actor.Levels.First(l => l.NeedId == e.NeedId);
+                var nRule = needs[e.NeedId];
+                if (Level(ls, arrival) * 100L < (long)nRule.Capacity * cand.Rule.StopThreshold)
+                    coveredNeeds.Add(e.NeedId);
+            }
+        }
+    }
+
+    private bool HasDefinedSustainedReliefForNeed(string needId, Participant actor, ActorIdentity identity)
+    {
+        foreach (var r in OrderedLatestSustainedRules())
+        {
+            if (retiredSites.Contains(r.SiteId) || (r.TargetId != null && detached.Contains(r.TargetId))) continue;
+            if (r.RequiredTag != null && !identity.Tags.Contains(r.RequiredTag)) continue;
+            bool hasPos = false;
+            bool tracksAll = true;
+            foreach (var e in r.EffectsPerInterval)
+            {
+                if (!actor.Levels.Any(l => l.NeedId == e.NeedId))
+                {
+                    tracksAll = false;
+                    break;
+                }
+                if (e.NeedId == needId && e.Delta > 0)
+                    hasPos = true;
+            }
+            if (tracksAll && hasPos) return true;
+        }
+        return false;
     }
 
     private Mind BeginSustainedStart(Mind mind, SustainedCandidate cand)
@@ -1273,7 +1428,82 @@ internal sealed partial class Behavior
         return new(tick, rulesOut, activeOut, historyOut);
     }
 
-    private SustainedActivityImage? CaptureSustained()
+    private List<SustainedEventRecord> FilterSustainedEvents(int retain, bool emergencyTrimActive, string? endingOccurrenceId = null)
+    {
+        var activeOccIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var occ in activeSustainedByActor.Values)
+            if (occ.OccurrenceId != endingOccurrenceId)
+                activeOccIds.Add(occ.OccurrenceId);
+
+        var protectedEvents = new List<SustainedEventRecord>();
+        var settledEvents = new List<SustainedEventRecord>();
+        foreach (var rec in usedSustainedEvents.Values)
+        {
+            if (activeOccIds.Contains(rec.Report.OccurrenceId))
+                protectedEvents.Add(rec);
+            else
+                settledEvents.Add(rec);
+        }
+
+        int keepSettledCount = Math.Min(Math.Max(0, retain), settledEvents.Count);
+        IEnumerable<SustainedEventRecord> keptSettled = settledEvents;
+        if (settledEvents.Count > keepSettledCount)
+        {
+            settledEvents.Sort(static (a, b) =>
+            {
+                int cmp = a.Report.Tick.CompareTo(b.Report.Tick);
+                return cmp != 0 ? cmp : string.CompareOrdinal(a.Report.EventId, b.Report.EventId);
+            });
+            keptSettled = settledEvents.Skip(settledEvents.Count - keepSettledCount);
+        }
+
+        var result = new List<SustainedEventRecord>(protectedEvents.Count + keepSettledCount);
+        result.AddRange(protectedEvents);
+        result.AddRange(keptSettled);
+
+        if (emergencyTrimActive && result.Count >= MaxSustainedEvents)
+        {
+            var supersededOccupied = new List<SustainedEventRecord>();
+            var trimmed = new List<SustainedEventRecord>(result.Count);
+            foreach (var rec in result)
+            {
+                if (rec.Report.Phase == "occupied" &&
+                    activeSustainedByActor.TryGetValue(rec.Report.ActorId, out var occ) &&
+                    occ.OccurrenceId == rec.Report.OccurrenceId &&
+                    rec.Report.Elapsed < occ.ObservedElapsed)
+                {
+                    supersededOccupied.Add(rec);
+                }
+                else
+                {
+                    trimmed.Add(rec);
+                }
+            }
+            int roomNeeded = result.Count - (MaxSustainedEvents - 1);
+            if (supersededOccupied.Count > roomNeeded)
+            {
+                supersededOccupied.Sort(static (a, b) =>
+                {
+                    int cmp = a.Report.Tick.CompareTo(b.Report.Tick);
+                    return cmp != 0 ? cmp : string.CompareOrdinal(a.Report.EventId, b.Report.EventId);
+                });
+                for (int i = roomNeeded; i < supersededOccupied.Count; i++)
+                    trimmed.Add(supersededOccupied[i]);
+            }
+            return trimmed;
+        }
+        return result;
+    }
+
+    private void CompactSustainedEventsInMemory(int retain, bool emergencyTrimActive, string? endingOccurrenceId = null)
+    {
+        var kept = FilterSustainedEvents(retain, emergencyTrimActive, endingOccurrenceId);
+        usedSustainedEvents.Clear();
+        foreach (var rec in kept)
+            usedSustainedEvents[rec.Report.EventId] = rec;
+    }
+
+    private SustainedActivityImage? CaptureSustained(int? retainSustainedEvents = null)
     {
         if (sustainedRulesByVersion.Count == 0 && activeSustainedByActor.Count == 0 &&
             sustainedHistory.Count == 0 && usedSustainedEvents.Count == 0 && sustainedDeniedUntil.Count == 0)
@@ -1288,9 +1518,11 @@ internal sealed partial class Behavior
             .OrderBy(o => o.ActorId, StringComparer.Ordinal)
             .ToArray();
         var history = sustainedHistory.Count == 0 ? null : sustainedHistory.ToArray();
-        var events = usedSustainedEvents.Count == 0
-            ? null
-            : usedSustainedEvents.Values.OrderBy(e => e.Report.EventId, StringComparer.Ordinal).ToArray();
+        IEnumerable<SustainedEventRecord> eventSource = retainSustainedEvents is int retain
+            ? FilterSustainedEvents(retain, emergencyTrimActive: false)
+            : usedSustainedEvents.Values;
+        var eventArray = eventSource.OrderBy(e => e.Report.EventId, StringComparer.Ordinal).ToArray();
+        var events = eventArray.Length == 0 ? null : eventArray;
         var denials = sustainedDeniedUntil.Count == 0
             ? null
             : sustainedDeniedUntil.Select(kv => new SustainedDeniedEntry(kv.Key.ActorId, kv.Key.ActivityId, kv.Value))

@@ -16,7 +16,12 @@ public sealed record ActionRule(string ActionId, int Version, string ResourceId,
 public sealed record DefinitionResult(bool Applied, string[] MissingNeeds, string[] MissingResources);
 public sealed record BehaviorDefinitions(NeedRule[] Needs, ResourceRule[] Resources, ActionRule[] Actions);
 public sealed record InitialNeed(string ActorId, string NeedId, int Level);
-public sealed record Supply(string TargetId, string ResourceId, int Units, long Revision);
+public sealed record Supply(string TargetId, string ResourceId, int Units, long Revision)
+{
+    public int? RegenUnits { get; init; }
+    public int? RegenIntervalTicks { get; init; }
+    public int? RegenCap { get; init; }
+}
 public sealed record TargetReconciliation(string World, string TargetId, int Units, long Revision, long Tick, string Source, string Reason);
 public sealed record NeedDelta(string World, string EventId, string ActorId, string NeedId, int Delta, long Tick, string Source, string Reason, bool Wake = true);
 public sealed record NeedReconciliation(string World, string ActorId, string NeedId, int Level, long Revision, long Tick, string Source, string Reason, bool Wake = true);
@@ -37,7 +42,11 @@ public sealed record NeedLevel(string NeedId, int Level)
 {
     public long? ReconciliationRevision { get; init; }
 }
-public sealed record TargetStock(string TargetId, string ResourceId, int Units, int Reserved, long Revision, long? ReconciliationRevision = null);
+public sealed record TargetStock(string TargetId, string ResourceId, int Units, int Reserved, long Revision, long? ReconciliationRevision = null)
+{
+    public TargetReplenishmentRule? Replenishment { get; init; }
+    public long? ReplenishmentRevision { get; init; }
+}
 public sealed record BehaviorQuery(string? ActorId = null, string? TargetId = null);
 public sealed record BehaviorView(long Tick, int Actors, int Targets, int Pending, NeedLevel[]? Levels,
     Decision? LastDecision, TargetStock? Stock);

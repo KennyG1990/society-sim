@@ -13,6 +13,8 @@ internal sealed record Participant(string ActorId, LevelState[] Levels, string? 
 internal sealed record Store(Supply Last, int Units, int Reserved)
 {
     public TargetReconciliation? LastReconciliation { get; init; }
+    public TargetReplenishmentState? Replenishment { get; init; }
+    public TargetReplenishmentChange? LastReplenishmentChange { get; init; }
 }
 internal sealed record NeedDeltaCompaction(int FoldedCount, Dictionary<string, string> FoldedHashes);
 internal sealed record BehaviorImage(int Version, long Tick, BehaviorDefinitions Definitions, Participant[] Actors, Store[] Targets,
@@ -73,11 +75,27 @@ internal sealed partial class Behavior(string world)
         if (prior?.Last == change) return false;
         Require(prior == null || prior.Last.ResourceId == change.ResourceId, "A target cannot change resource.");
         Require(change.Revision > 0 && change.Revision - 1 == (prior?.Last.Revision ?? 0), "Expected next supply revision.");
-        int units = prior?.Units ?? 0;
+        ValidateReplenishmentParams(change.RegenUnits, change.RegenIntervalTicks, change.RegenCap, rule.Capacity,
+            allowAllNull: true, out var parsedRule);
+        int units = prior == null ? 0 : EffectiveTargetUnits(change.TargetId, prior, tick);
         Require(change.Units > 0 && change.Units <= rule.Capacity - units, "Invalid supply or capacity exceeded.");
+        TargetReplenishmentState? priorRep = prior?.Replenishment;
+        if (prior?.Replenishment != null)
+        {
+            var (matUnits, matState, _) = EvaluateReplenishmentState(prior, tick, IsTargetFrozen(change.TargetId));
+            units = matUnits;
+            priorRep = matState;
+        }
+        TargetReplenishmentState? nextRep = parsedRule != null
+            ? new TargetReplenishmentState(parsedRule.RegenUnits, parsedRule.RegenIntervalTicks, parsedRule.RegenCap, tick)
+            : priorRep;
+        if (nextRep != null) replenishingTargets.Add(change.TargetId);
+        else replenishingTargets.Remove(change.TargetId);
         targets[change.TargetId] = new(change, units + change.Units, prior?.Reserved ?? 0)
         {
-            LastReconciliation = prior?.LastReconciliation
+            LastReconciliation = prior?.LastReconciliation,
+            Replenishment = nextRep,
+            LastReplenishmentChange = prior?.LastReplenishmentChange
         };
         return true;
     }
@@ -106,7 +124,15 @@ internal sealed partial class Behavior(string world)
         var rule = resources[prior.Last.ResourceId];
         Require(input.Units >= 0 && input.Units <= rule.Capacity, "Invalid target reconciliation units.");
         Require(input.Units >= prior.Reserved, "Cannot reconcile target below active reserved units.");
-        updated = prior with { Units = input.Units, LastReconciliation = input };
+        var (_, nextRepState, repChanged) = prior.Replenishment != null
+            ? EvaluateReplenishmentState(prior, tick, IsTargetFrozen(input.TargetId))
+            : (prior.Units, prior.Replenishment, false);
+        updated = prior with
+        {
+            Units = input.Units,
+            LastReconciliation = input,
+            Replenishment = repChanged ? nextRepState : prior.Replenishment
+        };
         return true;
     }
 
@@ -344,8 +370,13 @@ internal sealed partial class Behavior(string world)
             {
                 ReconciliationRevision = l.LastReconciliation?.Revision
             }).ToArray(), actor?.Last,
-            store == null ? null : new(store.Last.TargetId, store.Last.ResourceId, store.Units, store.Reserved,
-                store.Last.Revision, store.LastReconciliation?.Revision));
+            store == null ? null : new(store.Last.TargetId, store.Last.ResourceId,
+                EffectiveTargetUnits(store.Last.TargetId, store, tick), store.Reserved,
+                store.Last.Revision, store.LastReconciliation?.Revision)
+            {
+                Replenishment = ToReplenishmentRule(store.Replenishment),
+                ReplenishmentRevision = store.LastReplenishmentChange?.Revision
+            });
     }
 
     // Weighted reduction in squared deficits, less the two explicit costs. Only offered targets are visible.
@@ -421,7 +452,7 @@ internal sealed partial class Behavior(string world)
             foreach (var rule in choices)
             {
                 if (rule.AgreementOnly==true || rule.Discretionary==true) continue;
-                if (request.Tick > MaxTick - rule.Duration || target.Units - target.Reserved < rule.Units ||
+                if (request.Tick > MaxTick - rule.Duration || EffectiveTargetUnits(offer.TargetId, target, request.Tick) - target.Reserved < rule.Units ||
                     (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag))) continue;
                 if (actor.Avoid is { } avoid && request.Tick < avoid.Until && avoid.TargetId == offer.TargetId &&
                     avoid.ActionId == rule.ActionId && avoid.Version == rule.Version) continue;
@@ -437,6 +468,8 @@ internal sealed partial class Behavior(string world)
 
     private Decision CommitChoice(Participant actor, long turn, long at, string input, Intent? best)
     {
+        if (replenishingTargets.Count > 0)
+            RefreshTargetReplenishments(at);
         if (best != null)
         {
             best = best with { IntentId = Token(input, best, actions[best.ActionId]) };
@@ -482,7 +515,6 @@ internal sealed partial class Behavior(string world)
         Require(actor.Last.State == "pending", "Conflicting outcome.");
         Require(outcome.Tick >= tick && outcome.Tick <= MaxTick, "Stale or out-of-range tick.");
         var rule = Remaining(actions[intent.ActionId],intent.Offset);
-        var target = targets[intent.TargetId];
         var levels = actor.Levels;
         if (outcome.Success)
         {
@@ -504,11 +536,14 @@ internal sealed partial class Behavior(string world)
                 levels[i] = levels[i] with { Level = Math.Min(level, needs[effect.NeedId].Capacity), At = outcome.Tick };
             }
         }
+        if (replenishingTargets.Count > 0)
+            RefreshTargetReplenishments(outcome.Tick);
         Decision result = actor.Last with { Outcome = outcome, State = outcome.Success ? "completed" : "declined" };
         if (memory != null && directory.Allows(actor.ActorId, "witness"))
             memory.ObservePersonalOutcome($"behavior/{intent.IntentId}", outcome.Tick,
                 miss ?? $"Action {intent.ActionId} at {intent.TargetId} was {result.State}.", actor.ActorId,
                 intent.TargetId, intent.ActionId, "behavior");
+        var target = targets[intent.TargetId];
         targets[intent.TargetId] = target with { Reserved = target.Reserved - intent.Units,
             Units = target.Units - (outcome.Success ? intent.Units : 0) };
         if (outcome.Success && shortages.Count > 0) EvaluateThresholdShortages();

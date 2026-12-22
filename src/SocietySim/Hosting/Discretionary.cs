@@ -406,7 +406,7 @@ internal sealed partial class Behavior
         if (atSite && targets.TryGetValue(targetId, out var store))
         {
             if (store.Reserved > 0) return true;
-            if (store.Units - store.Reserved - units < effectiveFloor) return true;
+            if (EffectiveTargetUnits(targetId, store, tick) - store.Reserved - units < effectiveFloor) return true;
         }
         foreach (var st in shortages.Values)
         {
@@ -415,7 +415,7 @@ internal sealed partial class Behavior
             if (st.Status == "waiting" && st.Order.ShortageThreshold is int thresh)
             {
                 int currentAvail = atSite && targets.TryGetValue(targetId, out var ls)
-                    ? ls.Units - ls.Reserved
+                    ? EffectiveTargetUnits(targetId, ls, tick) - ls.Reserved
                     : observedAvailable;
                 if (currentAvail - units <= thresh) return true;
             }

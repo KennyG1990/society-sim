@@ -473,7 +473,7 @@ internal sealed partial class Behavior
             reconciliationRevision = null;
             return false;
         }
-        units = store.Units;
+        units = EffectiveTargetUnits(targetId, store, tick);
         reserved = store.Reserved;
         revision = store.Last.Revision;
         reconciliationRevision = store.LastReconciliation?.Revision;
@@ -648,10 +648,14 @@ internal sealed partial class Behavior
             targetSnaps[i] = new TargetStock(
                 store.Last.TargetId,
                 store.Last.ResourceId,
-                store.Units,
+                EffectiveTargetUnits(store.Last.TargetId, store, tick),
                 store.Reserved,
                 store.Last.Revision,
-                store.LastReconciliation?.Revision);
+                store.LastReconciliation?.Revision)
+            {
+                Replenishment = ToReplenishmentRule(store.Replenishment),
+                ReplenishmentRevision = store.LastReplenishmentChange?.Revision
+            };
         }
 
         return new(tick, actors.Count, targets.Count, pending, actorSnaps, targetSnaps);

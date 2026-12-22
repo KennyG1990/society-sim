@@ -148,6 +148,7 @@ internal sealed record AutonomyImage(Habitat Setup, Mind[] Minds, Passage[] Pass
     public SustainedActivityImage? Sustained { get; init; }
     public StepCancellationRecord[]? StepCancellations { get; init; }
     public string[]? StepCancellationEvidenceIds { get; init; }
+    public ExecutionPreemptionRecord[]? ExecutionPreemptions { get; init; }
 }
 
 internal readonly record struct Wake(long Due, int Stage, int Priority, string Actor) : IComparable<Wake>

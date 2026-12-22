@@ -45,7 +45,7 @@ internal sealed partial class Behavior
                 foreach (var rule in rules)
                 {
                     if (rule.AgreementOnly == true) continue;
-                    if (store.Units - store.Reserved < rule.Units ||
+                    if (EffectiveTargetUnits(store.Last.TargetId, store, tick) - store.Reserved < rule.Units ||
                         (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag))) continue;
                     if (participant.Avoid is { } avoid && avoid.Until > tick &&
                         avoid.TargetId == store.Last.TargetId && avoid.ActionId == rule.ActionId && avoid.Version == rule.Version)

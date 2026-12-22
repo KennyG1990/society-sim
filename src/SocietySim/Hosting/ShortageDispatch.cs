@@ -311,7 +311,7 @@ internal sealed partial class Behavior
 
         string initialStatus = "open";
         if (stored.ShortageTargetId is string tid &&
-            targets[tid].Units - targets[tid].Reserved >= stored.ShortageThreshold!.Value)
+            EffectiveTargetUnits(tid, targets[tid], tick) - targets[tid].Reserved >= stored.ShortageThreshold!.Value)
         {
             initialStatus = "waiting";
         }
@@ -601,7 +601,7 @@ internal sealed partial class Behavior
             }
             if (targets.TryGetValue(targetId, out var store))
             {
-                int available = detached.Contains(targetId) ? 0 : store.Units - store.Reserved;
+                int available = detached.Contains(targetId) ? 0 : EffectiveTargetUnits(targetId, store, tick) - store.Reserved;
                 if (available < st.Order.ShortageThreshold!.Value)
                 {
                     var opened = st with { Status = "open" };

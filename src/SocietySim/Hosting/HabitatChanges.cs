@@ -52,7 +52,7 @@ internal sealed partial class Behavior
 
     private string ChangeFingerprint(HabitatChange c) => Hash(c)[..32];
 
-    internal bool Revise(HabitatChange c)
+    internal bool Revise(HabitatChange c, bool restoring = false)
     {
         _=World;
         ArgumentNullException.ThrowIfNull(c);
@@ -76,19 +76,35 @@ internal sealed partial class Behavior
             c.Revision == CurrentMapRevision + 1 && needsOther == (c.Other != null) &&
             c.Cost is >=1 and <=10000 && (c.Kind=="connect" || c.Cost==1) &&
             (sites.ContainsKey(id) || c.Kind=="add") && !retiredSites.Contains(id),"Invalid habitat revision.");
+        if (!restoring)
+        {
+            if (c.Kind == "detach" && replenishingTargets.Contains(b))
+                MaterializeTargetAt(b, tick);
+            else if (c.Kind == "retire" && replenishingTargets.Count > 0 && sites.TryGetValue(id, out var retireSite))
+            {
+                foreach (string tid in retireSite.Targets)
+                    if (replenishingTargets.Contains(tid))
+                        MaterializeTargetAt(tid, tick);
+            }
+        }
         ApplyHabitatChange(c, sites, retiredSites, disconnected, travel, brokenAt, detached, detachedAt,
             checkRetireGuards: true, targetExists: targets.ContainsKey,
             activeCustodyAt: sId => batches.Values.Any(x => x.Deposit?.SiteId == sId || x.PickupSiteId == sId) || HasActiveCapacityAt(sId) || HasAvailableAssetAt(sId),
             activeOccupantAt: sId => minds.Values.Any(m => m.RetiredAt == null && m.Place == sId),
             targetSiteMap: c.Kind == "attach" ? EnsureTargetSiteCache() : null);
         changes.Add(c);
-        if (c.Kind == "detach" && shortages.Count > 0) EvaluateThresholdShortages();
-        if (hazards.Count > 0 && c.Kind is "connect" or "shelter" or "expose")
-            OnShelterTopologyChanged(c.SiteId, clearCheckedSites: c.Kind != "expose");
-        if (c.Kind is "connect" or "add")
-            WakeDueAssetHoldersOnMapChange();
-        if (c.Kind is "retire" or "detach" or "connect" or "disconnect")
-            WakeAllSustained();
+        if (!restoring)
+        {
+            if (c.Kind == "attach" && targets.TryGetValue(b, out var attachStore) && attachStore.Replenishment is { } attRep)
+                targets[b] = attachStore with { Replenishment = attRep with { LastTick = tick } };
+            if (c.Kind == "detach" && shortages.Count > 0) EvaluateThresholdShortages();
+            if (hazards.Count > 0 && c.Kind is "connect" or "shelter" or "expose")
+                OnShelterTopologyChanged(c.SiteId, clearCheckedSites: c.Kind != "expose");
+            if (c.Kind is "connect" or "add")
+                WakeDueAssetHoldersOnMapChange();
+            if (c.Kind is "retire" or "detach" or "connect" or "disconnect")
+                WakeAllSustained();
+        }
         return true;
     }
 

@@ -211,6 +211,7 @@ internal sealed partial class Behavior
             "Invalid autonomy time or budget.");
         if (request.ContextId != null) ModuleCatalog.CheckId(request.ContextId, "contextId");
         if (hazards.Count > 0) RefreshHazards();
+        if (replenishingTargets.Count > 0) RefreshTargetReplenishments();
         if (discretionaryActors.Count > 0) RefreshDiscretionaryPreemptions(directory);
         if (shortages.Count > 0) RefreshShortagePool(directory);
         if (assets.Count > 0) WakeDueAssetHolders();
@@ -222,12 +223,14 @@ internal sealed partial class Behavior
             long nextHazard = hazards.Count > 0 ? NextHazardEventTick(request.Until) : long.MaxValue;
             long nextPreempt = discretionaryActors.Count > 0 ? NextDiscretionaryPreemptTick(request.Until, directory) : long.MaxValue;
             long nextAsset = assets.Count > 0 ? NextAssetDueTick(request.Until) : long.MaxValue;
-            long nextEvent = Math.Min(Math.Min(nextHazard, nextPreempt), nextAsset);
+            long nextRegen = replenishingTargets.Count > 0 && HasOpenShortage() ? NextTargetReplenishmentTick(request.Until) : long.MaxValue;
+            long nextEvent = Math.Min(Math.Min(nextHazard, nextPreempt), Math.Min(nextAsset, nextRegen));
             long nextQueue = queue.Count > 0 ? queue.Min.Due : long.MaxValue;
             if (!awaiting && nextEvent <= request.Until && nextEvent < nextQueue)
             {
                 tick = nextEvent;
                 bool refreshed = RefreshHazards();
+                if (replenishingTargets.Count > 0) refreshed |= RefreshTargetReplenishments();
                 if (discretionaryActors.Count > 0) refreshed |= RefreshDiscretionaryPreemptions(directory);
                 if (assets.Count > 0) refreshed |= WakeDueAssetHolders();
                 if (shortages.Count > 0 && nextEvent == request.Until && !refreshedAtUntil)
@@ -243,6 +246,7 @@ internal sealed partial class Behavior
             {
                 if (awaiting || (shortages.Count == 0 && hazards.Count == 0 && discretionaryActors.Count == 0 && assets.Count == 0) || refreshedAtUntil) break;
                 tick = request.Until;
+                if (replenishingTargets.Count > 0) RefreshTargetReplenishments();
                 refreshedAtUntil = true;
                 bool anyWake = hazards.Count > 0 && RefreshHazards();
                 if (discretionaryActors.Count > 0) anyWake |= RefreshDiscretionaryPreemptions(directory);
@@ -258,6 +262,7 @@ internal sealed partial class Behavior
             queue.Remove(key);
             tick = key.Due;
             if (hazards.Count > 0) RefreshHazards();
+            if (replenishingTargets.Count > 0) RefreshTargetReplenishments();
             if (discretionaryActors.Count > 0) RefreshDiscretionaryPreemptions(directory);
             if (shortages.Count > 0) RefreshShortagePool(directory);
             if (assets.Count > 0) WakeDueAssetHolders();
@@ -286,10 +291,12 @@ internal sealed partial class Behavior
         bool earlierHazard = hazards.Count > 0 && NextHazardEventTick(request.Until) < request.Until;
         bool earlierPreempt = discretionaryActors.Count > 0 && NextDiscretionaryPreemptTick(request.Until, directory) < request.Until;
         bool earlierAsset = assets.Count > 0 && NextAssetDueTick(request.Until) < request.Until;
-        bool caught = (!awaiting || tick == request.Until) && (queue.Count == 0 || queue.Min.Due > request.Until) && !earlierHazard && !earlierPreempt && !earlierAsset;
+        bool earlierRegen = replenishingTargets.Count > 0 && HasOpenShortage() && NextTargetReplenishmentTick(request.Until) < request.Until;
+        bool caught = (!awaiting || tick == request.Until) && (queue.Count == 0 || queue.Min.Due > request.Until) && !earlierHazard && !earlierPreempt && !earlierAsset && !earlierRegen;
         if (caught)
         {
             tick = request.Until;
+            if (replenishingTargets.Count > 0) RefreshTargetReplenishments();
             if ((shortages.Count > 0 || hazards.Count > 0 || discretionaryActors.Count > 0 || assets.Count > 0) && !refreshedAtUntil)
             {
                 if (hazards.Count > 0) RefreshHazards();
@@ -299,7 +306,8 @@ internal sealed partial class Behavior
                 caught = (!awaiting || tick == request.Until) && (queue.Count == 0 || queue.Min.Due > request.Until) &&
                     (hazards.Count == 0 || NextHazardEventTick(request.Until) > request.Until) &&
                     (discretionaryActors.Count == 0 || NextDiscretionaryPreemptTick(request.Until, directory) > request.Until) &&
-                    (assets.Count == 0 || NextAssetDueTick(request.Until) > request.Until);
+                    (assets.Count == 0 || NextAssetDueTick(request.Until) > request.Until) &&
+                    (replenishingTargets.Count == 0 || !HasOpenShortage() || NextTargetReplenishmentTick(request.Until) > request.Until);
             }
         }
         lastRequest = request;

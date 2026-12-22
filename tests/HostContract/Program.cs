@@ -159,6 +159,7 @@ try
     RuntimeLongevityContract.Check(directory.FullName);
     StepControlAndSponsorship.Check(directory.FullName);
     HostThroughputAndBatching.Check(directory.FullName);
+    PersistentWorldResilience.Check(directory.FullName);
 }
 finally
 {

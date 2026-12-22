@@ -250,6 +250,14 @@ internal sealed partial class Behavior
                 observer.Place==m.Place && (witness==who || observer.Step==null),"Witness was not present.");
             fact=new(witness,who,w.OrderId,w.SubjectId,w.Quantity,m.Place,tick,proof.Condition,kind,w.Source);
         }
+        if (replenishingTargets.Count > 0)
+        {
+            if (w.InputReservations is { } repRes)
+                foreach (var r in repRes)
+                    MaterializeTargetAt(r.TargetId, tick);
+            if (w.Target is string repTarget)
+                MaterializeTargetAt(repTarget, tick);
+        }
         if (w.InputReservations is { } reservations)
         {
             foreach (var r in reservations)

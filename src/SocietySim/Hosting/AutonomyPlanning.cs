@@ -20,7 +20,7 @@ internal sealed partial class Behavior
         var seen = site.Targets.Where(id=>targets.ContainsKey(id) && !detached.Contains(id)).Select(id =>
         {
             var supply = targets[id];
-            return new SeenTarget(id, supply.Last.ResourceId, supply.Units - supply.Reserved);
+            return new SeenTarget(id, supply.Last.ResourceId, EffectiveTargetUnits(id, supply, tick) - supply.Reserved);
         }).ToArray();
         var current = new Sighting(mind.Place, tick, exits, seen)
         {
@@ -187,6 +187,106 @@ internal sealed partial class Behavior
             known[mind.Place] = here with { Exits = here.Exits.Where(x => x != blocked.Destination).ToArray() };
         }
         return known;
+    }
+
+    private bool HasDefinedReliefForNeed(string needId, Participant actor, ActorIdentity identity)
+    {
+        foreach (var rule in actions.Values)
+        {
+            if (rule.Discretionary == true) continue;
+            if (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag)) continue;
+            if (rule.AgreementOnly == true && agreements.Count == 0) continue;
+            bool hasPos = false;
+            bool tracksAll = true;
+            foreach (var e in rule.Effects)
+            {
+                if (!actor.Levels.Any(l => l.NeedId == e.NeedId))
+                {
+                    tracksAll = false;
+                    break;
+                }
+                if (e.NeedId == needId && e.Delta > 0)
+                    hasPos = true;
+            }
+            if (tracksAll && hasPos) return true;
+        }
+        return HasDefinedSustainedReliefForNeed(needId, actor, identity);
+    }
+
+    private Route? NextExplorableRoute(string id, List<Route> routes, Dictionary<string, Sighting> known, bool hazardActive) =>
+        routes.FirstOrDefault(r => !known.ContainsKey(r.Place) && society?.Avoid(id, r.Place, tick) != true && (!hazardActive || SafeToExplore(r.Place, known)))
+        ?? routes.FirstOrDefault(r => !known.ContainsKey(r.Place) && (!hazardActive || SafeToExplore(r.Place, known)));
+
+    private bool FindUncoveredNeedExploration(
+        Mind mind,
+        Participant actor,
+        ActorIdentity identity,
+        Dictionary<string, Sighting> known,
+        List<Route> routes,
+        Plan? plan,
+        bool hazardActive,
+        long hereHazardScore,
+        int hereSeverity,
+        out Route? exploreRoute,
+        out long exploreScore,
+        out string? exploreNeedId)
+    {
+        exploreScore = 0;
+        exploreNeedId = null;
+        string id = mind.Profile.ActorId;
+        exploreRoute = NextExplorableRoute(id, routes, known, hazardActive);
+        if (exploreRoute == null) return false;
+
+        var coveredNeeds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var opt in Options(mind, identity, known, routes, includeRights: agreements.Count > 0))
+        {
+            long s = Score(actor, opt.Rule, tick + opt.Route.Distance, opt.Route.Distance, opt.FamilyOverride);
+            if (s <= 0) continue;
+            if (hazardActive && !HazardAllows(opt.Route.Place, s, known, hereHazardScore)) continue;
+            foreach (var e in opt.Rule.Effects)
+                if (e.Delta > 0)
+                    coveredNeeds.Add(e.NeedId);
+        }
+        if (plan != null)
+        {
+            foreach (var e in plan.First.Rule.Effects)
+                if (e.Delta > 0)
+                    coveredNeeds.Add(e.NeedId);
+            if (plan.FollowUp != null && actions.TryGetValue(plan.FollowUp, out var followRule))
+            {
+                foreach (var e in followRule.Effects)
+                    if (e.Delta > 0)
+                        coveredNeeds.Add(e.NeedId);
+            }
+        }
+        if (sustainedRulesByVersion.Count > 0)
+            AddSustainedCoveredNeeds(mind, actor, identity, known, routes, hazardActive, hereHazardScore, coveredNeeds);
+
+        long bestScore = 0;
+        string? bestNeed = null;
+        foreach (var l in actor.Levels)
+        {
+            if (coveredNeeds.Contains(l.NeedId)) continue;
+            var nRule = needs[l.NeedId];
+            int level = Level(l, tick);
+            bool belowNeed = (long)level * 100L < (long)nRule.Capacity * mind.Profile.Threshold || level < WatchBelow(mind, l.NeedId, tick);
+            if (!belowNeed) continue;
+            if (!HasDefinedReliefForNeed(l.NeedId, actor, identity)) continue;
+            long missing = Math.Max(0, nRule.Capacity - level);
+            long score = (long)nRule.Weight * missing * missing - exploreRoute.Distance;
+            if (score > 0 && (bestNeed == null || score > bestScore || (score == bestScore && string.CompareOrdinal(l.NeedId, bestNeed) < 0)))
+            {
+                bestScore = score;
+                bestNeed = l.NeedId;
+            }
+        }
+        if (bestNeed == null) return false;
+        if (hazardActive && hereSeverity > 0 && !HazardAllows(exploreRoute.Place, bestScore, known, hereHazardScore))
+            return false;
+
+        exploreScore = bestScore;
+        exploreNeedId = bestNeed;
+        return true;
     }
 
     private Mind Think(Mind previous, string? context, ActorIdentities directory, PersonalMemory? memory)
@@ -423,6 +523,25 @@ internal sealed partial class Behavior
             plan=null;
             bestSus=null;
         }
+        bool thinking = Planner?.Goal(id)?.Rivals != null && mind.Search?.Cursor != null;
+        Route? exploreOverrideRoute = null;
+        string? exploreNeedId = null;
+        bool commitmentProtected = (mind.Choice?.Tick == tick && mind.Choice.Reason is "commitment" or "right")
+            || plan?.First.Rule.AgreementOnly == true
+            || (Planner != null && plan != null && Outstanding(actor, Planner.Goal(id)));
+        bool canConsiderUncoveredExplore = wants && carryingRoute == null && assetOffer == null && !orderActionable &&
+            !thinking && !commitmentProtected;
+        if (canConsiderUncoveredExplore && (bestSus != null || plan != null) &&
+            FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan,
+                hazardActive, hereHazardScore, hereSeverity,
+                out var uncRoute, out long uncScore, out string? uncNeed) &&
+            uncScore > Math.Max(plan?.Value ?? 0, bestSus?.Score ?? 0))
+        {
+            bestSus = null;
+            plan = null;
+            exploreOverrideRoute = uncRoute;
+            exploreNeedId = uncNeed;
+        }
         if (bestSus != null)
         {
             plan = null;
@@ -447,7 +566,7 @@ internal sealed partial class Behavior
             mind = mind with { Choice = new(tick, "returnAsset", assetOffer.AssetId, assetOffer.Asset.ActiveLoan!.DueTick, assetOffer.Score) };
         }
         bool blockedForShelter = false;
-        Route? route = carryingRoute??plan?.First.Route;
+        Route? route = carryingRoute ?? plan?.First.Route ?? exploreOverrideRoute;
         if (hazardActive && route == null)
         {
             if (hereSeverity > 0)
@@ -468,12 +587,23 @@ internal sealed partial class Behavior
                     };
             }
         }
-        if (!assigned && carryingRoute==null && !blockedForShelter && Coordinator != null && Coordinator.TryOrganize(mind, plan == null))
+        if (!assigned && carryingRoute==null && !blockedForShelter && Coordinator != null && Coordinator.TryOrganize(mind, plan == null && exploreOverrideRoute == null))
             return ClearDiscretionaryForPreemption(mind, "shared") with { Due = tick + 1, Priority = Urgency(mind.Profile, tick + 1) };
-        bool thinking=Planner?.Goal(id)?.Rivals!=null && mind.Search?.Cursor!=null;
         if (route == null && wants && !thinking && !blockedForShelter)
-            route = routes.FirstOrDefault(r => !known.ContainsKey(r.Place) && society?.Avoid(id, r.Place, tick) != true && (!hazardActive || SafeToExplore(r.Place, known)))
-                ?? routes.FirstOrDefault(r => !known.ContainsKey(r.Place) && (!hazardActive || SafeToExplore(r.Place, known)));
+        {
+            if (exploreNeedId == null &&
+                FindUncoveredNeedExploration(mind, actor, identity, known, routes, null,
+                    hazardActive, hereHazardScore, hereSeverity,
+                    out var uncFallbackRoute, out _, out string? uncFallbackNeed))
+            {
+                route = uncFallbackRoute;
+                exploreNeedId = uncFallbackNeed;
+            }
+            else
+            {
+                route = NextExplorableRoute(id, routes, known, hazardActive);
+            }
+        }
         bool higherPriorityActive = wants || assigned || plan != null || carryingRoute != null || blockedForShelter ||
             HasActiveCommitment(mind, tick, identity) || (hazardActive && (hereSeverity > 0 || AnyGlobalHazardActive()));
         bool discretionaryWalk = false;
@@ -506,7 +636,11 @@ internal sealed partial class Behavior
         {
             if (mind.Shelter != null)
                 mind = mind with { Shelter = null };
-            string purpose = discretionaryWalk ? "discretionary" : plan != null || carryingRoute!=null ? "seek" : route.Place == mind.Profile.Home ? "return" : "explore";
+            string purpose = discretionaryWalk ? "discretionary"
+                : plan != null || carryingRoute != null ? "seek"
+                : exploreNeedId != null ? "explore"
+                : route.Place == mind.Profile.Home ? "return"
+                : "explore";
             var walk = new PendingStep("", purpose, route.First, tick + Travel(known[mind.Place],route.First), plan?.First.Target.TargetId,
                 NextAction: plan?.First.Rule.ActionId, ContextId: context) { MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,
                     TravelTicks=Journey(id)==null?null:Travel(known[mind.Place],route.First),
@@ -515,7 +649,7 @@ internal sealed partial class Behavior
                         mind.Choice?.Reason=="order" && mind.Choice.Tick==tick ? key : null,
                         mind.Choice?.Reason=="returnAsset" && mind.Choice.Tick==tick ? assetOffer : null,
                         mind.Choice?.Reason=="sustainedSeek" && mind.Choice.Tick==tick ? bestSus : null,
-                        plan,RelevantWalkHazard(hereHazard,hereSeverity,route.Place,known),memory,identity) };
+                        plan,RelevantWalkHazard(hereHazard,hereSeverity,route.Place,known),memory,identity,exploreNeedId) };
             walk = walk with { Token = TripToken(mind, walk) };
             return mind with { Step = walk, Due = walk.DueTick, Priority = 0 };
         }

@@ -95,6 +95,7 @@ internal sealed partial class Behavior
     private void CommitInterruption(Mind m,Participant actor,Decision last,Intent intent,ActionRule rule,
         LevelState[] levels,string token,int completed,int delta,string reason,string executor,long revision,string targetState)
     {
+        MaterializeTargetAt(intent.TargetId, tick);
         var t=targets[intent.TargetId];
         int units=rule.Units/rule.Duration;
         var p=new ActivityProgress(token,rule.ActionId,rule.Version,intent.TargetId,completed,

@@ -522,6 +522,7 @@ public sealed partial class EngineSession : IDisposable
             behavior.RuntimeRetainNeedDeltas = checkpointEncoding == "br2" ? compactionPolicy.RetainNeedDeltas : null;
             behavior.RuntimeRetainSettledOrders = checkpointEncoding == "br2" ? compactionPolicy.RetainSettledOrders : null;
             behavior.RuntimeRetainSettledHazards = checkpointEncoding == "br2" ? compactionPolicy.RetainSettledHazards : null;
+            behavior.RuntimeRetainSustainedEvents = checkpointEncoding == "br2" ? compactionPolicy.RetainSustainedEvents : null;
         }
         if (memory != null)
         {
@@ -577,7 +578,7 @@ public sealed partial class EngineSession : IDisposable
         var memImg = memory != null ? memory.CaptureCompacted(compactionPolicy, protectedObs) : image.Memory;
         var ledImg = economy != null ? economy.CaptureCompacted(compactionPolicy) : image.Economy;
         var workImg = workday != null ? workday.CaptureCompacted(compactionPolicy) : image.Workday;
-        var behImg = behavior != null ? behavior.CaptureCompacted(compactionPolicy.RetainHabitatChanges, compactionPolicy.RetainNeedDeltas) : image.Behavior;
+        var behImg = behavior != null ? behavior.CaptureCompacted(compactionPolicy.RetainHabitatChanges, compactionPolicy.RetainNeedDeltas, compactionPolicy.RetainSustainedEvents) : image.Behavior;
         long nextSeq = checked((Volatile.Read(ref publishedEpoch)?.Sequence ?? 0L) + 1);
         int foldedObs = memImg?.Compacted?.FoldedCount ?? 0;
         int foldedXfer = ledImg?.Compacted?.FoldedTransfers ?? 0;

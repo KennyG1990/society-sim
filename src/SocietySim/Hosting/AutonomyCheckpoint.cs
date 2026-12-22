@@ -3,7 +3,7 @@ namespace SocietySim.Hosting;
 internal sealed partial class Behavior
 {
     // Rows and their inner arrays are replaced, never mutated. Rebuild the queue and local teaching index.
-    private AutonomyImage? CaptureAutonomy() => habitat == null ? null :
+    private AutonomyImage? CaptureAutonomy(int? retainSustainedEvents = null) => habitat == null ? null :
         new(habitat, minds.Values.OrderBy(m => m.Profile.ActorId, StringComparer.Ordinal).ToArray(),
             passages.Values.OrderBy(p => p.From, StringComparer.Ordinal).ThenBy(p => p.To, StringComparer.Ordinal).ToArray(),
             lastRequest, lastBatch,changes.Count==0?null:changes.ToArray(),
@@ -13,14 +13,15 @@ internal sealed partial class Behavior
             FoldedMap = foldedMap,
             Hazards = CaptureHazards(),
             Assets = CaptureAssets(),
-            Sustained = CaptureSustained(),
+            Sustained = CaptureSustained(retainSustainedEvents),
             StepCancellations = CaptureStepCancellations(),
-            StepCancellationEvidenceIds = CaptureStepCancellationEvidenceIds()
+            StepCancellationEvidenceIds = CaptureStepCancellationEvidenceIds(),
+            ExecutionPreemptions = CaptureExecutionPreemptions()
         };
 
-    private AutonomyImage? CaptureAutonomyCompacted(int? retainHabitatChanges)
+    private AutonomyImage? CaptureAutonomyCompacted(int? retainHabitatChanges, int? retainSustainedEvents = null)
     {
-        if (habitat == null || retainHabitatChanges == null) return CaptureAutonomy();
+        if (habitat == null || retainHabitatChanges == null) return CaptureAutonomy(retainSustainedEvents);
         long minPinned = (long)CurrentMapRevision + 1;
         foreach (var s in stops.Values)
         {
@@ -35,7 +36,7 @@ internal sealed partial class Behavior
 
         long maxFold = Math.Min((long)CurrentMapRevision - retainHabitatChanges.Value, minPinned - 1);
         maxFold = Math.Min(maxFold, int.MaxValue - 1);
-        if (maxFold <= foldedThrough) return CaptureAutonomy();
+        if (maxFold <= foldedThrough) return CaptureAutonomy(retainSustainedEvents);
         int targetFold = (int)maxFold;
 
         var sSites = new Dictionary<string, Site>(StringComparer.Ordinal);
@@ -106,9 +107,10 @@ internal sealed partial class Behavior
             FoldedMap = nextFolded,
             Hazards = CaptureHazards(),
             Assets = CaptureAssets(),
-            Sustained = CaptureSustained(),
+            Sustained = CaptureSustained(retainSustainedEvents),
             StepCancellations = CaptureStepCancellations(),
-            StepCancellationEvidenceIds = CaptureStepCancellationEvidenceIds()
+            StepCancellationEvidenceIds = CaptureStepCancellationEvidenceIds(),
+            ExecutionPreemptions = CaptureExecutionPreemptions()
         };
     }
 
@@ -216,7 +218,7 @@ internal sealed partial class Behavior
     {
         Install(image.Setup, true);
         if (image.FoldedMap is { } fm) ApplyFoldedMap(fm, image.Setup);
-        foreach (var change in image.Changes??[]) Require(Revise(change),"Duplicate habitat edit.");
+        foreach (var change in image.Changes??[]) Require(Revise(change, restoring: true),"Duplicate habitat edit.");
         RestoreHazards(image.Hazards);
         Require(image.Minds.Length <= 100000, "Invalid saved population.");
         foreach (var p in image.Passages)
@@ -338,6 +340,7 @@ internal sealed partial class Behavior
                     ValidateStepAttribution(bs);
         }
         ValidateStepCancellations(image.StepCancellations, image.StepCancellationEvidenceIds);
+        ValidateExecutionPreemptions(image.ExecutionPreemptions);
     }
 
     private void ValidateReceipt(Mind mind, HostResult receipt, Decision? action)

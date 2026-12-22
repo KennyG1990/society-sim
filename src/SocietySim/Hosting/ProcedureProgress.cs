@@ -507,6 +507,14 @@ internal sealed partial class Behavior
         }
 
         // 3. Commit mutations atomically
+        if (replenishingTargets.Count > 0)
+        {
+            if (w.InputReservations is { } repRes)
+                foreach (var res in repRes)
+                    MaterializeTargetAt(res.TargetId, tick);
+            if (w.Target is string repTarget)
+                MaterializeTargetAt(repTarget, tick);
+        }
         if (w.InputReservations is { } reservations)
         {
             foreach (var res in reservations)

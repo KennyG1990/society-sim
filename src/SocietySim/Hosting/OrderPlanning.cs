@@ -406,7 +406,7 @@ internal sealed partial class Behavior
             {
                 ArgumentNullException.ThrowIfNull(r);
                 Require(seen.Add(r.TargetId) && r.Units>0 && targets.TryGetValue(r.TargetId,out var store) &&
-                    store.Last.ResourceId==r.ResourceId && store.Units-store.Reserved>=r.Units,
+                    store.Last.ResourceId==r.ResourceId && EffectiveTargetUnits(r.TargetId, store, tick)-store.Reserved>=r.Units,
                     "Unavailable work input.");
             }
             foreach (var r in reservations)
@@ -419,7 +419,7 @@ internal sealed partial class Behavior
         if (work.Target is string key)
         {
             var single=targets[key];
-            Require(work.Units>0 && single.Units-single.Reserved>=work.Units,"Unavailable work input.");
+            Require(work.Units>0 && EffectiveTargetUnits(key, single, tick)-single.Reserved>=work.Units,"Unavailable work input.");
             targets[key]=single with { Reserved=single.Reserved+work.Units };
             touchedStock=true;
         }
