@@ -114,6 +114,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? CommandVersion { get; init; }
     public int? RegionsVersion { get; init; }
     public int? SensorsVersion { get; init; }
+    public int? QueuesVersion { get; init; }
     public int? StepAttributionVersion { get; init; }
     public int? RejectionDispositionVersion { get; init; }
     public int? StepCancellationVersion { get; init; }
@@ -171,6 +172,11 @@ public static class ModuleCatalog
             ["setSensorPolicy", "reportSensorDetection", "reportAreaSweep", "shareSensorTrack",
              "advanceSensors", "querySensorContacts", "evaluateSensorVisibility", "sensorStatus"],
             ["identity"]) { SensorsVersion = 1 },
+        new("queues", [], ["facilityQueues", "capabilityTrees"],
+            ["defineCapability", "setCapabilityGrant", "defineFacility", "setFacilityRate",
+             "defineQueueRecipe", "enqueueFacilityItem", "manageQueueItem", "advanceQueues",
+             "evaluateCapabilities", "queueStatus"],
+            ["identity"]) { QueuesVersion = 1 },
         new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
             ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget", "reconcileTarget", "reportNeedDelta", "reconcileNeedLevel",
              "chooseAction", "resolveAction", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",

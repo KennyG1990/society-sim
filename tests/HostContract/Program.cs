@@ -159,6 +159,7 @@ try
     CommandChainsContract.Check(directory.FullName);
     SpatialRegionsContract.Check(directory.FullName);
     SensorContactsContract.Check(directory.FullName);
+    FacilityQueuesContract.Check(directory.FullName);
     SaveCompressionContract.Check(directory.FullName);
     RuntimeLongevityContract.Check(directory.FullName);
     StepControlAndSponsorship.Check(directory.FullName);

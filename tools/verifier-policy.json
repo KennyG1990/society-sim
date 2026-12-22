@@ -87,6 +87,7 @@
     "py:check_progress",
     "py:check_projects",
     "py:check_provider_negotiation",
+    "py:check_queues",
     "py:check_rag_domains",
     "py:check_reusable_capacity",
     "py:check_rivalry",
