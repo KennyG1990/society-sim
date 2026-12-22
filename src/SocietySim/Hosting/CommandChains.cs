@@ -259,6 +259,7 @@ internal sealed class CommandBook
     internal const int MaxDirectives = 4_096;
     internal const int MaxTriggersPerDirective = 16;
     internal const int MaxOrders = 16_384;
+    internal const int MaxSuccessions = 8_192;
     internal const int MaxEvents = 65_536;
 
     private static readonly HashSet<string> AllowedScopes = new(StringComparer.Ordinal)
@@ -727,7 +728,9 @@ internal sealed class CommandBook
         ValidateClock(request.Tick);
         EnsureEventCapacity(request.Tick);
         Require(!groups.ContainsKey(request.GroupId), "Command group already exists.");
-        Require(groups.Count < MaxGroups, "Command group limit reached.");
+        var droppedGroup = groups.Count < MaxGroups ? null
+            : Oldest(groups.Values, g => (g.UpdatedTick, g.GroupId), g => g.Status == "dissolved", request.Tick);
+        Require(groups.Count < MaxGroups || droppedGroup != null, "Command group limit reached.");
         RequireLivingActor(request.LeaderId, "leaderId", ids, isDeparted);
         string issuer = request.IssuerId ?? request.LeaderId;
         RequireLivingActor(issuer, "issuerId", ids, isDeparted);
@@ -754,6 +757,7 @@ internal sealed class CommandBook
         var members = NormalizeMembers(request.LeaderId, request.Members, ids, isDeparted);
         var successors = NormalizeSuccessors(request.LeaderId, request.SuccessorIds, ids, isDeparted);
 
+        if (droppedGroup != null) DropGroup(droppedGroup.GroupId);
         groups[request.GroupId] = new(
             request.GroupId,
             "active",
@@ -771,6 +775,66 @@ internal sealed class CommandBook
             request.SiteId);
         RecordEvent(request.EventId, request.Tick, "defineGroup", hash);
         return true;
+    }
+
+    // Picks what a full list drops from saved fields only, so a reopened save drops the same entry.
+    private static T? Oldest<T>(IEnumerable<T> list, Func<T, (long Tick, string Id)> age, Func<T, bool> ended, long tick)
+        where T : class
+    {
+        T? oldest = null;
+        // Starting at this tick keeps everything that ended in it.
+        (long Tick, string Id) best = (tick, "");
+        foreach (var entry in list)
+        {
+            var a = age(entry);
+            if ((a.Tick < best.Tick || (a.Tick == best.Tick && string.CompareOrdinal(a.Id, best.Id) < 0)) && ended(entry))
+                (oldest, best) = (entry, a);
+        }
+        return oldest;
+    }
+
+    // A saved record must find its group, parent group and parent delegation, so everything under a dropped group goes with it.
+    private void DropGroup(string groupId)
+    {
+        var gone = new HashSet<string>(StringComparer.Ordinal) { groupId };
+        while (groups.Values.Where(g => g.ParentGroupId != null && gone.Contains(g.ParentGroupId)).Count(g => gone.Add(g.GroupId)) > 0) { }
+        foreach (string id in gone) groups.Remove(id);
+
+        // A moved group can still hold a delegation granted under one of these. It lost its power when they ended.
+        var lost = delegations.Values.Where(d => gone.Contains(d.GroupId)).Select(d => d.DelegationId).ToHashSet(StringComparer.Ordinal);
+        while (delegations.Values.Where(d => d.ParentDelegationId != null && lost.Contains(d.ParentDelegationId)).Count(d => lost.Add(d.DelegationId)) > 0) { }
+        foreach (string id in lost) delegations.Remove(id);
+
+        foreach (var d in directives.Values.Where(d => gone.Contains(d.GroupId)).ToArray()) directives.Remove(d.DirectiveId);
+        var settled = orders.Values.Where(o => gone.Contains(o.GroupId)).ToArray();
+        foreach (var o in settled) orders.Remove(o.OrderId);
+        if (settled.Length > 0) settledOrders.Clear();
+        successions.RemoveAll(s => gone.Contains(s.GroupId));
+    }
+
+    private CommandDelegationView? OldestEndedDelegation(long tick)
+    {
+        var parents = delegations.Values.Select(d => d.ParentDelegationId).ToHashSet(StringComparer.Ordinal);
+        // The save has no tick for a revocation, so age counts from the grant.
+        return Oldest(delegations.Values, d => (d.IssuedTick, d.DelegationId), d => !parents.Contains(d.DelegationId) && Ended(d), tick);
+
+        // Revoked, expired, or granted under one that is.
+        bool Ended(CommandDelegationView d)
+        {
+            while (d.Active && !(d.Until < tick))
+            {
+                if (d.ParentDelegationId == null) return false;
+                d = delegations[d.ParentDelegationId];
+            }
+            return true;
+        }
+    }
+
+    private void AddSuccession(CommandSuccessionView change)
+    {
+        // Saves from before this limit can hold more.
+        if (successions.Count >= MaxSuccessions) successions.RemoveRange(0, successions.Count - MaxSuccessions + 1);
+        successions.Add(change);
     }
 
     internal CommandSuccessionView? ManageGroup(
@@ -882,7 +946,7 @@ internal sealed class CommandBook
                 if (prevLeader != request.TargetActorId)
                 {
                     succEvent = new(request.Tick, g.GroupId, "appoint", nextRev, false, prevLeader, request.TargetActorId);
-                    successions.Add(succEvent);
+                    AddSuccession(succEvent);
                 }
                 break;
             }
@@ -1027,6 +1091,7 @@ internal sealed class CommandBook
         Require(groups.TryGetValue(request.GroupId, out var g) && g.Status != "dissolved",
             "Target command group does not exist or is dissolved.");
 
+        CommandDelegationView? droppedDelegation = null;
         delegations.TryGetValue(request.DelegationId, out var existing);
         if (existing != null)
         {
@@ -1037,7 +1102,8 @@ internal sealed class CommandBook
         else
         {
             Require(request.Revision == 1, "New command delegation must start at revision 1.");
-            Require(delegations.Count < MaxDelegations, "Command delegation capacity reached.");
+            if (delegations.Count >= MaxDelegations) droppedDelegation = OldestEndedDelegation(request.Tick);
+            Require(delegations.Count < MaxDelegations || droppedDelegation != null, "Command delegation capacity reached.");
         }
 
         RequireLivingActor(request.GrantorId, "grantorId", ids, isDeparted);
@@ -1088,6 +1154,7 @@ internal sealed class CommandBook
             }
         }
 
+        if (droppedDelegation != null) delegations.Remove(droppedDelegation.DelegationId);
         delegations[request.DelegationId] = new(
             request.DelegationId,
             request.GroupId,
@@ -1147,6 +1214,7 @@ internal sealed class CommandBook
         var (authOk, _) = ResolveAuthority(request.IssuerId, request.GroupId, "directives", request.Tick, ids, isDeparted);
         Require(authOk, "Issuer lacks 'directives' authority.");
 
+        CommandDirectiveView? droppedDirective = null;
         directives.TryGetValue(request.DirectiveId, out var existing);
         if (existing != null)
         {
@@ -1156,9 +1224,12 @@ internal sealed class CommandBook
         else
         {
             Require(request.Revision == 1, "New standing directive must start at revision 1.");
-            Require(directives.Count < MaxDirectives, "Standing directive capacity reached.");
+            if (directives.Count >= MaxDirectives)
+                droppedDirective = Oldest(directives.Values, d => (d.UpdatedTick, d.DirectiveId), d => !d.Active, request.Tick);
+            Require(directives.Count < MaxDirectives || droppedDirective != null, "Standing directive capacity reached.");
         }
 
+        if (droppedDirective != null) directives.Remove(droppedDirective.DirectiveId);
         directives[request.DirectiveId] = new(
             request.DirectiveId,
             request.GroupId,
@@ -1503,7 +1574,7 @@ internal sealed class CommandBook
                 UpdatedTick = Math.Max(g.UpdatedTick, atTick)
             };
             var sv = new CommandSuccessionView(atTick, g.GroupId, cause, nextRev, false, prevLeader, nextLeader);
-            successions.Add(sv);
+            AddSuccession(sv);
             return sv;
         }
         else
@@ -1518,7 +1589,7 @@ internal sealed class CommandBook
                 UpdatedTick = Math.Max(g.UpdatedTick, atTick)
             };
             var sv = new CommandSuccessionView(atTick, g.GroupId, cause, nextRev, true, prevLeader, null);
-            successions.Add(sv);
+            AddSuccession(sv);
             return sv;
         }
     }
