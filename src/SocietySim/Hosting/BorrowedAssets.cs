@@ -1236,7 +1236,7 @@ internal sealed partial class Behavior
                 firstBlocker ??= "observation";
                 continue;
             }
-            if (!rep.Access)
+            if (!rep.Access || RegionFacilityBlocked?.Invoke(who, siteId) == true)
             {
                 firstBlocker ??= "access";
                 continue;
@@ -1408,7 +1408,7 @@ internal sealed partial class Behavior
             if (!reports.TryGetValue((who, m.Place), out var rep) ||
                 !proof.PossessionConfirmed || proof.Failure != null || IsMissingCondition(proof.Condition) ||
                 rep.Source != intent.Source || tick - rep.Tick >= World.Retention ||
-                rep.Revision != intent.Survey || !rep.Access || !rep.Accepting ||
+                rep.Revision != intent.Survey || !rep.Access || RegionFacilityBlocked?.Invoke(who, m.Place) == true || !rep.Accepting ||
                 ids.Resolve(new(ActorId: who))?.Revision != intent.IdentityRevision ||
                 Array.IndexOf(loan.PermittedRecipients, intent.RecipientId) < 0 ||
                 !IsRecipientActiveAtSite(intent.RecipientId, who, m.Place, ids))

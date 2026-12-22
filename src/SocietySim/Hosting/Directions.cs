@@ -95,7 +95,8 @@ internal sealed partial class Behavior
     }
 
     private bool AccessDenied(DirectionReport d) =>
-        reports.TryGetValue((d.ActorId,d.SiteId),out var f) && tick-f.Tick<World.Retention && !f.Access;
+        RegionOperationBlocked?.Invoke(d.ActorId, d.SiteId) == true ||
+        (reports.TryGetValue((d.ActorId,d.SiteId),out var f) && tick-f.Tick<World.Retention && !f.Access);
 
     private Route? Investigate(ref Mind m,ActorIdentity identity,Participant actor,
         Dictionary<string,Sighting> known,List<Route> routes,long best,ref long depart,Route? detour=null,
@@ -133,7 +134,7 @@ internal sealed partial class Behavior
             }
             if (route.Distance==0 || row.CheckedAt!=null && tick>=start) continue;
             if (Journey(d.ActorId)!=null && (tick+route.Distance+rule.Duration>end || tick+route.Distance>=d.Until))
-                route=WeightedRoutes(m.Place,known,null).First(r=>r.Place==d.SiteId);
+                route=WeightedRoutes(m.Place,known,null,d.ActorId).First(r=>r.Place==d.SiteId);
             long arrival=Math.Max(start,tick+route.Distance);
             long finish=arrival+rule.Duration;
             if (c.ProposalId!=null && (!agreements.TryGetValue(c.ProposalId,out var ag) || !IsAgreementLiveAtRange(ag,arrival,finish,identity)))
@@ -158,7 +159,7 @@ internal sealed partial class Behavior
                 if (detour is { Distance: >0 })
                 {
                     if (detour.First==route.First) continue;
-                    var onward=WeightedRoutes(detour.First,known,null).FirstOrDefault(r=>r.Place==d.SiteId);
+                    var onward=WeightedRoutes(detour.First,known,null,d.ActorId).FirstOrDefault(r=>r.Place==d.SiteId);
                     if (onward!=null && tick+Travel(known[m.Place],detour.First)+onward.Distance<=start) continue;
                 }
                 depart=Math.Min(depart,start-route.Distance);

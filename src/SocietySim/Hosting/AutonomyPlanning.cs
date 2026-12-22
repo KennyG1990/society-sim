@@ -16,7 +16,7 @@ internal sealed partial class Behavior
     private Mind Look(Mind mind)
     {
         var site = sites[mind.Place];
-        var exits = site.Neighbors.Where(n => Open(site.SiteId, n)).ToArray();
+        var exits = site.Neighbors.Where(n => OpenFor(mind.Profile.ActorId, site.SiteId, n)).ToArray();
         var seen = site.Targets.Where(id=>targets.ContainsKey(id) && !detached.Contains(id)).Select(id =>
         {
             var supply = targets[id];
@@ -39,7 +39,7 @@ internal sealed partial class Behavior
     private List<Route> Routes(string origin, Dictionary<string, Sighting> known,string actor)
     {
         var book=Journey(actor);
-        if (book!=null || known.Values.Any(s=>s.Costs!=null || s.Removed!=null)) return WeightedRoutes(origin,known,book);
+        if (book!=null || known.Values.Any(s=>s.Costs!=null || s.Removed!=null)) return WeightedRoutes(origin,known,book,actor);
         var visited = new HashSet<string>(StringComparer.Ordinal) { origin };
         var paths = new List<Route> { new(origin, origin, 0) };
         for (int i = 0; i < paths.Count; i++)
@@ -47,7 +47,8 @@ internal sealed partial class Behavior
             var here = paths[i];
             if (!known.TryGetValue(here.Place, out var map)) continue;
             foreach (string next in map.Exits)
-                if (visited.Add(next)) paths.Add(new(next, i == 0 ? next : here.First, here.Distance + 1));
+                if (RegionTransitBlocked?.Invoke(actor, here.Place, next) != true && visited.Add(next))
+                    paths.Add(new(next, i == 0 ? next : here.First, here.Distance + 1));
         }
         return paths;
     }
@@ -59,6 +60,7 @@ internal sealed partial class Behavior
         {
             if (!known.TryGetValue(route.Place, out var sight)) continue;
             if (route.Distance > 0 && society?.Avoid(identity.ActorId, route.Place, tick) == true) continue;
+            if (RegionOperationBlocked?.Invoke(identity.ActorId, route.Place) == true) continue;
             foreach (var target in sight.Targets)
             {
                 if (!byResource.TryGetValue(target.ResourceId, out var rules)) continue;

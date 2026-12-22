@@ -218,7 +218,7 @@ internal sealed partial class Behavior
             Require(tick<=EffectiveDeadline(b) && tick<=(end??MaxTick) &&
                 (!delivered || (w.EndpointRevision==EffectiveEndpointRevision(b) && CanDeliverToEndpoint(b,m.Place))) &&
                 proof.Failure==null && proof.Condition==w.Output && current.Revision==w.Survey &&
-                current.Access && (!delivered || current.Accepting) &&
+                current.Access && RegionFacilityBlocked?.Invoke(who, m.Place) != true && (!delivered || current.Accepting) &&
                 (!collected || b.Pickup==w.Pickup) &&
                 ids.Resolve(new(ActorId:who))!.Revision==w.Identity &&
                 (w.Target==null || detachedAt.GetValueOrDefault(w.Target)<=(step.MapRevision??0)) &&

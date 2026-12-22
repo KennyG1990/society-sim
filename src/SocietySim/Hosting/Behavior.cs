@@ -40,6 +40,9 @@ internal sealed partial class Behavior(string world)
     internal int? RuntimeRetainNeedDeltas { get; set; }
     private string NeedDeltaFingerprint(NeedDelta d) => Hash(d)[..32];
     internal Func<string, ActionRule, long, int>? AffectBias { get; set; }
+    internal Func<string, string, bool>? RegionOperationBlocked { get; set; }
+    internal Func<string, string, bool>? RegionFacilityBlocked { get; set; }
+    internal Func<string, string, string, bool>? RegionTransitBlocked { get; set; }
     private long tick;
     private int pending;
     private const long MaxTick = 1_000_000_000_000;

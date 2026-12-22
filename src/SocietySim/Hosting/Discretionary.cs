@@ -341,6 +341,7 @@ internal sealed partial class Behavior
             return true;
         if (society?.HasEmbargoBelief(actorId, siteId, tick) == true) return true;
         if (SiteBlocked?.Invoke(actorId, siteId, tick) == true) return true;
+        if (RegionOperationBlocked?.Invoke(actorId, siteId) == true) return true;
         if (!isOrigin)
         {
             if (society?.Avoid(actorId, siteId, tick) == true) return true;
@@ -389,6 +390,7 @@ internal sealed partial class Behavior
             foreach (string next in map.Exits)
             {
                 if (visited.Contains(next) || removed.Contains(next) || retiredSites.Contains(next)) continue;
+                if (RegionTransitBlocked?.Invoke(actorId, here.Place, next) == true) continue;
                 if (IsSiteExcludedForDiscretionary(actorId, next, known, policy, hazardActive, isOrigin: false))
                     continue;
                 int cost = Travel(map, next);
@@ -566,6 +568,12 @@ internal sealed partial class Behavior
                 IsSiteTargetedBySiteHazard(targetSite))
                 return "hazard";
         }
+        if ((IsRunningDiscretionaryAction(m) && RegionOperationBlocked?.Invoke(m.Profile.ActorId, m.Place) == true) ||
+            (m.Discretionary?.Active is { TargetSiteId: string dSite } &&
+             RegionOperationBlocked?.Invoke(m.Profile.ActorId, dSite) == true) ||
+            (m.Step is { ActionId: null, Purpose: "discretionary", Destination: string walkDest } &&
+             RegionTransitBlocked?.Invoke(m.Profile.ActorId, m.Place, walkDest) == true))
+            return "policy";
         var actor = actors[m.Profile.ActorId];
         var identity = directory.Resolve(new(ActorId: m.Profile.ActorId));
         if (HasUrgentNeedOrWatch(m, actor, tick)) return "need";

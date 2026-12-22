@@ -104,7 +104,7 @@ internal sealed partial class Behavior
             kind=SettleAsset(mind,step,receipt??throw new ArgumentException("Host evidence required."),directory);
         else if (step.ActionId == null)
         {
-            bool open = Open(mind.Place, step.Destination) &&
+            bool open = OpenFor(id, mind.Place, step.Destination) &&
                 brokenAt.GetValueOrDefault((mind.Place,step.Destination))<=(step.MapRevision??0);
             if (receipt != null && success) Require(open, "Passage closed. Refuse the crossing.");
             success &= open;
@@ -183,6 +183,11 @@ internal sealed partial class Behavior
             {
                 Require(receipt==null || !success,"Target was detached. Reconcile the physical outcome.");
                 success=false;
+            }
+            if (RegionOperationBlocked?.Invoke(id, mind.Place) == true)
+            {
+                Require(receipt == null || !success, "Regional control blocks this operation. Reconcile the physical outcome.");
+                success = false;
             }
             if (receipt == null && success)
             {

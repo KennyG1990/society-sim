@@ -307,8 +307,10 @@ internal sealed partial class Behavior
             return false;
         if (ent.SiteId != null && ent.SiteId != siteId)
             return false;
-        if (checkSiteAccess && reports.TryGetValue((actorId, siteId), out var fac) &&
-            atTick - fac.Tick < World.Retention && !fac.Access)
+        if (checkSiteAccess &&
+            (RegionOperationBlocked?.Invoke(actorId, siteId) == true ||
+             (reports.TryGetValue((actorId, siteId), out var fac) &&
+              atTick - fac.Tick < World.Retention && !fac.Access)))
             return false;
         return true;
     }
@@ -851,9 +853,11 @@ internal sealed partial class Behavior
     internal void OnActorIdentityChanged(string actorId, ActorIdentities ids)
     {
         WakeSustainedActor(actorId);
-        if (agreements.Count == 0 || !minds.TryGetValue(actorId, out _)) return;
+        bool hasRegionGating = RegionOperationBlocked != null || RegionFacilityBlocked != null || RegionTransitBlocked != null;
+        if (agreements.Count == 0 && !hasRegionGating) return;
+        if (!minds.TryGetValue(actorId, out _)) return;
         var identity = ids.Resolve(new(ActorId: actorId));
-        bool wake = false;
+        bool wake = hasRegionGating;
         bool anyRestored = false;
         foreach (var a in agreements.Values.OrderBy(x => x.Terms.ProposalId, StringComparer.Ordinal).ToArray())
         {
@@ -885,9 +889,13 @@ internal sealed partial class Behavior
         var next = m.Help != null || m.HelpConcerns != null ? CheckRelief(m, ids) : m;
         WakeDecision(m, next);
         var updated = minds[actorId];
-        if (anyRestored && discretionaryActors.Count > 0 && IsRunningDiscretionaryAction(updated) &&
-            HasActiveCommitment(updated, tick, identity))
-            TryPreemptDiscretionaryStep(updated, "commitment");
+        if (discretionaryActors.Count > 0 && IsRunningDiscretionaryAction(updated))
+        {
+            if (RegionOperationBlocked?.Invoke(actorId, updated.Place) == true)
+                TryPreemptDiscretionaryStep(updated, "policy");
+            else if (anyRestored && HasActiveCommitment(updated, tick, identity))
+                TryPreemptDiscretionaryStep(updated, "commitment");
+        }
     }
 
     internal EntitlementStatusView EntitlementStatus(EntitlementQuery? query)

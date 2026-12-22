@@ -88,7 +88,8 @@ internal sealed partial class Behavior
         Require(b.Unclaimed!=true && b.Deposit==null && d.ActorId==b.Holder && d.Assignment==b.Assignment &&
             carrying.GetValueOrDefault(b.Holder)==d.OrderId && m.Place==d.SiteId && m.Step==null &&
             m.BusyAt!=tick && d.Tick==tick && d.Revision>0 && d.Revision-1==(b.DepositRevision??0) &&
-            reports.TryGetValue((b.Holder,m.Place),out var f) && f.Access && f.Source==d.Source &&
+            reports.TryGetValue((b.Holder,m.Place),out var f) && f.Access &&
+            RegionFacilityBlocked?.Invoke(b.Holder, m.Place) != true && f.Source==d.Source &&
             f.Revision==d.Survey && tick-f.Tick<World.Retention,"Unconfirmed deposit.");
         Require(b.ConditionTerminal!=true && (b.ConditionExpiresAt is not long exp || tick<exp),
             "Cannot deposit an expired or unrecoverable batch.");
@@ -146,7 +147,7 @@ internal sealed partial class Behavior
         if (b.ConditionExpiresAt is long exp && tick>=exp) return "expired";
         if (!reports.TryGetValue((b.Holder,d.SiteId),out var f) || f.Source!=d.Source ||
             tick-f.Tick>=World.Retention) return "observation";
-        if (!f.Access) return "access";
+        if (!f.Access || RegionFacilityBlocked?.Invoke(b.Holder, d.SiteId) == true) return "access";
         if (b.Pickup is not {} p || p.Condition!=b.Condition || p.Survey!=f.Revision || tick-p.Tick>=World.Retention)
             return "observation";
         if (p.State!="ready") return p.State;
@@ -204,10 +205,10 @@ internal sealed partial class Behavior
                     : proc.Operations.Where(op=>op.Input==b.Condition && remaining.ContainsKey(op.Output)).Min(op=>op.Duration);
             if (o.Endpoints==null)
                 return site==o.Destination ? 1 : ((fast
-                    ? WeightedRoutes(site,known,null)
+                    ? WeightedRoutes(site,known,null,b.Holder)
                     : Routes(site,known,b.Holder))
                     .FirstOrDefault(r=>r.Place==o.Destination)?.Distance??1)+1;
-            var rs=fast ? WeightedRoutes(site,known,null) : Routes(site,known,b.Holder);
+            var rs=fast ? WeightedRoutes(site,known,null,b.Holder) : Routes(site,known,b.Holder);
             int? bestDist=null;
             foreach (var ep in activeEndpoints)
             {
@@ -223,7 +224,7 @@ internal sealed partial class Behavior
         bool expiryFail=b.ConditionExpiresAt is long exp && (collectEnd>=exp || collectEnd+minFirstStep>=exp);
         if ((deadlineFail || expiryFail) && Journey(b.Holder)!=null)
         {
-            route=WeightedRoutes(m.Place,known,null).First(r=>r.Place==site);
+            route=WeightedRoutes(m.Place,known,null,b.Holder).First(r=>r.Place==site);
             collectEnd=tick+route.Distance+1;
             minFirstStep=MinFirstStep(true);
             deadlineFail=collectEnd>effDeadline;

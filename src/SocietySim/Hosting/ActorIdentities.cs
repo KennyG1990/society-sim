@@ -13,6 +13,7 @@ internal sealed class ActorIdentities
     internal IEnumerable<string> ActorIds => actors.Keys;
     internal int Count => actors.Count;
     internal bool Known(string actor) => actors.ContainsKey(actor);
+    internal string[]? AffiliationsUnsafe(string actor) => actors.TryGetValue(actor, out var value) ? value.Affiliations : null;
 
     private static string[] Normalize(string[]? values)
     {

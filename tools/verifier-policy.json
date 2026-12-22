@@ -100,6 +100,7 @@
     "py:check_social",
     "py:check_society_chain",
     "py:check_sourced_dialogue",
+    "py:check_spatial_regions",
     "py:check_starter",
     "py:check_stationary",
     "py:check_step_control_and_sponsorship",

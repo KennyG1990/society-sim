@@ -248,23 +248,24 @@ internal sealed partial class Behavior
     private IEnumerable<SustainedActivityRule> OrderedLatestSustainedRules() =>
         latestSustainedVersion.Keys.Order(StringComparer.Ordinal).Select(LatestSustainedRule);
 
-    internal void WakeSustainedActor(string actorId)
+    internal void WakeSustainedActor(string actorId, long? wakeAt = null)
     {
         if (!activeSustainedByActor.TryGetValue(actorId, out var occ) || occ.State == "releasing") return;
-        if (minds.TryGetValue(actorId, out var m) && m.Step == null && !m.Waiting && m.RetiredAt == null && m.Due > tick)
+        long target = Math.Max(tick, wakeAt ?? tick);
+        if (minds.TryGetValue(actorId, out var m) && m.Step == null && !m.Waiting && m.RetiredAt == null && m.Due > target)
         {
             queue.Remove(Key(m));
-            var updated = m with { Due = tick, Priority = Urgency(m.Profile, tick) };
+            var updated = m with { Due = target, Priority = Urgency(m.Profile, target) };
             queue.Add(Key(updated));
             minds[actorId] = updated;
         }
     }
 
-    internal void WakeSustainedAtSite(string siteId)
+    internal void WakeSustainedAtSite(string siteId, long? wakeAt = null)
     {
         if (activeSustainedByActor.Count == 0) return;
         foreach (var occ in activeSustainedByActor.Values.ToArray())
-            if (occ.SiteId == siteId) WakeSustainedActor(occ.ActorId);
+            if (occ.SiteId == siteId) WakeSustainedActor(occ.ActorId, wakeAt);
     }
 
     internal void WakeAllSustained()
@@ -319,8 +320,9 @@ internal sealed partial class Behavior
     }
 
     private bool FacilityDeniedForSustained(string actorId, string siteId) =>
-        reports.TryGetValue((actorId, siteId), out var rep) &&
-        tick - rep.Tick < World.Retention && !rep.Access;
+        RegionFacilityBlocked?.Invoke(actorId, siteId) == true ||
+        (reports.TryGetValue((actorId, siteId), out var rep) &&
+         tick - rep.Tick < World.Retention && !rep.Access);
 
     private bool HazardBlocksSustained(string actorId, string siteId, Dictionary<string, Sighting> known)
     {

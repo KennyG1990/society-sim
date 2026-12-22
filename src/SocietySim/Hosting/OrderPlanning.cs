@@ -86,7 +86,7 @@ internal sealed partial class Behavior
         while (queue.TryDequeue(out var node,out _) && (hasFamilyPref ? best==long.MaxValue || node.At<=best+8 : node.At<best))
         {
             if (!paths.TryGetValue(node.Place,out var exits))
-                paths[node.Place]=exits=fastest ? WeightedRoutes(node.Place,known,null) : Routes(node.Place,known,who);
+                paths[node.Place]=exits=fastest ? WeightedRoutes(node.Place,known,null,who) : Routes(node.Place,known,who);
             int depth=node.Visited.Count;
             bool deliver=node.Condition==o.Final;
             if (deliver && node.First!=null)
@@ -105,7 +105,7 @@ internal sealed partial class Behavior
                     var last=exits.FirstOrDefault(r=>r.Place==ep.SiteId);
                     if (last==null) { depMiss??="route"; continue; }
                     if (node.At+last.Distance+1>effDeadline && Journey(who)!=null)
-                        last=WeightedRoutes(node.Place,known,null).First(r=>r.Place==ep.SiteId);
+                        last=WeightedRoutes(node.Place,known,null,who).First(r=>r.Place==ep.SiteId);
                     long epEnd=node.At+last.Distance+1;
                     if (epEnd>effDeadline) { depMiss="deadline"; continue; }
                     if (chosenAny==null || ep.Preference>chosenAny.Preference ||
@@ -115,13 +115,17 @@ internal sealed partial class Behavior
                         chosenAny=ep;
                         chosenAnyEnd=epEnd;
                     }
-                    if (o.Endpoints!=null && activeEndpoints.Length>1 &&
-                        reports.TryGetValue((who,ep.SiteId),out var rep) &&
-                        rep.Source==(o.Source??o.Authority) && tick-rep.Tick<World.Retention &&
-                        (!rep.Access || !rep.Accepting))
+                    if (o.Endpoints!=null && activeEndpoints.Length>1)
                     {
-                        depMiss??=!rep.Access?"access":"destinationFull";
-                        continue;
+                        bool regBlocked = RegionFacilityBlocked?.Invoke(who, ep.SiteId) == true;
+                        bool repDenied = reports.TryGetValue((who, ep.SiteId), out var rep) &&
+                            rep.Source==(o.Source??o.Authority) && tick-rep.Tick<World.Retention &&
+                            (!rep.Access || !rep.Accepting);
+                        if (regBlocked || repDenied)
+                        {
+                            depMiss ??= (regBlocked || !rep!.Access) ? "access" : "destinationFull";
+                            continue;
+                        }
                     }
                     if (chosenOpen==null || ep.Preference>chosenOpen.Preference ||
                         (ep.Preference==chosenOpen.Preference &&
@@ -187,7 +191,7 @@ internal sealed partial class Behavior
                         RequiredCapacitySlots(depCapReq,o.Quantity)==int.MaxValue)
                     { Missing("capacity",depth); continue; }
                     var f=reports[(who,site)];
-                    if (!f.Access) { Missing("access",depth); continue; }
+                    if (!f.Access || RegionFacilityBlocked?.Invoke(who, site) == true) { Missing("access",depth); continue; }
                     if (deliver && !f.Accepting) { Missing("destinationFull",depth); continue; }
                     if (op?.Tool!=null && !f.Tools.Contains(op.Tool)) { Missing("equipment",depth); continue; }
                     if (op?.Tools is { } reqTools && !reqTools.All(t=>f.Tools.Contains(t)))
@@ -252,7 +256,7 @@ internal sealed partial class Behavior
                         ? Math.Min(until,condExp-1)
                         : until;
                     if (node.At+route.Distance+duration>maxFinish && Journey(who)!=null)
-                        route=WeightedRoutes(node.Place,known,null).First(r=>r.Place==site);
+                        route=WeightedRoutes(node.Place,known,null,who).First(r=>r.Place==site);
                     long start=node.At+route.Distance;
                     if (start<(op?.Start??0)) { Missing("window",depth); continue; }
                     long finish=start+duration;
@@ -349,7 +353,7 @@ internal sealed partial class Behavior
         // A preferred first leg can fit its own window but leave no time for the last mile.
         // Retry the whole chain before selecting partial work for a different specialist.
         if (answer==null && !fastest && Journey(who)!=null && (prefix!=null || missedDeadline))
-            return FindWork(m,state,actor,known,WeightedRoutes(m.Place,known,null),out blocker,true,shortages);
+            return FindWork(m,state,actor,known,WeightedRoutes(m.Place,known,null,who),out blocker,true,shortages);
         if (failure=="noCapacity") failure="capacity";
         blocker=answer==null && prefix==null?failure:"";
         return answer??prefix;

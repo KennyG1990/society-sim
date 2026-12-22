@@ -723,6 +723,7 @@ internal sealed partial class Behavior
             foreach (string next in map.Exits)
             {
                 if (visited.Contains(next) || removed.Contains(next) || IsSiteTargetedBySiteHazard(next)) continue;
+                if (RegionTransitBlocked?.Invoke(actor, here.Place, next) == true) continue;
                 int cost = Travel(map, next);
                 long rank = here.Preference + (book != null ? Rank(book, here.Place, next, cost) : 100L * cost);
                 order.Enqueue(new(next, here.Distance == 0 ? next : here.First, here.Distance + cost, rank),

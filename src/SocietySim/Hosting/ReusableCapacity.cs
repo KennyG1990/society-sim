@@ -87,8 +87,10 @@ internal sealed partial class Behavior
     private static CapacityReport CopyCapacityReport(CapacityReport r) =>
         r with { AllowedActors = r.AllowedActors?.ToArray() };
 
-    private static bool CapacityPermitted(CapacityReport r, string actorId) =>
-        r.Access && (r.AllowedActors == null || r.AllowedActors.Contains(actorId, StringComparer.Ordinal));
+    private bool CapacityPermitted(CapacityReport r, string actorId) =>
+        r.Access &&
+        RegionFacilityBlocked?.Invoke(actorId, r.SiteId) != true &&
+        (r.AllowedActors == null || r.AllowedActors.Contains(actorId, StringComparer.Ordinal));
 
     private static bool CapacityMatches(CapacityReport r, string requestedId) =>
         r.CapacityId == requestedId || r.Kind == requestedId;

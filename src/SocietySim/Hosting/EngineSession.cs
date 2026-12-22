@@ -43,6 +43,7 @@ public sealed partial class EngineSession : IDisposable
         public SkillsImage? Skills { get; init; }
         public NetworkImage? Network { get; init; }
         public CommandImage? Command { get; init; }
+        public RegionsImage? Regions { get; init; }
     }
     private Cooperation? cooperation;
     private Institution? institution;
@@ -65,6 +66,7 @@ public sealed partial class EngineSession : IDisposable
     private HashSet<string>? parkedNetworkAccounts;
     private CommandBook? command;
     private HashSet<string>? parkedCommandActors;
+    private RegionsBook? regions;
     private readonly DecisionPacketBook decisionPackets = new();
     private HashSet<string>? parkedOwners;
     private Social? social;
@@ -164,6 +166,7 @@ public sealed partial class EngineSession : IDisposable
         ValidateSkills(loaded);
         ValidateNetwork(loaded);
         ValidateCommand(loaded);
+        if (loaded.Regions != null) RegionsBook.Restore(loaded.Regions);
         if (loaded.Workday != null)
         {
             var roster = ScheduledActors(loaded.Workday.Setup).ToHashSet(StringComparer.Ordinal);
@@ -392,6 +395,11 @@ public sealed partial class EngineSession : IDisposable
             var parkedCmd = CommandBook.Restore(image.Command, idsForCmd!, IsCmdDeparted);
             nextParkedCommandActors = parkedCmd.ActiveParticipantIdsCopy();
         }
+        RegionsBook? nextRegions = null;
+        if (selected.Contains("regions"))
+        {
+            nextRegions = regions ?? (image.Regions == null ? new RegionsBook() : RegionsBook.Restore(image.Regions));
+        }
         image = new(world, nextMemory == null ? memory?.Capture() ?? image.Memory : null,
             nextEconomy == null ? economy?.Capture() ?? image.Economy : null,
             nextCivic == null ? civic?.Capture() ?? image.Civic : null,
@@ -413,7 +421,8 @@ public sealed partial class EngineSession : IDisposable
             Affect = nextAffect == null ? affect?.Capture() ?? image.Affect : null,
             Skills = nextSkills == null ? skills?.Capture() ?? image.Skills : null,
             Network = nextNetwork == null ? settlementNetwork?.Capture() ?? image.Network : null,
-            Command = nextCommand == null ? command?.Capture() ?? image.Command : null
+            Command = nextCommand == null ? command?.Capture() ?? image.Command : null,
+            Regions = nextRegions == null ? regions?.Capture() ?? image.Regions : null
         };
         cooperation = nextCooperation;
         institution = nextInstitution;
@@ -429,6 +438,7 @@ public sealed partial class EngineSession : IDisposable
         skills = nextSkills;
         settlementNetwork = nextNetwork;
         command = nextCommand;
+        regions = nextRegions;
         parkedSkillsBusy = nextParkedSkillsBusy;
         parkedSkillsActors = nextParkedSkillsActors;
         parkedSkillsCoordinators = nextParkedSkillsCoordinators;
@@ -519,6 +529,15 @@ public sealed partial class EngineSession : IDisposable
         if (behavior != null) behavior.AffectCauses = affect == null ? null : affect.TopStepCauses;
         if (behavior != null)
         {
+            behavior.RegionOperationBlocked = regions == null ? null : (actorId, siteId) =>
+                regions.BlocksActorAtSite(actorId, siteId, "operation", identities!);
+            behavior.RegionFacilityBlocked = regions == null ? null : (actorId, siteId) =>
+                regions.BlocksActorAtSite(actorId, siteId, "facility", identities!);
+            behavior.RegionTransitBlocked = regions == null ? null : (actorId, fromSiteId, toSiteId) =>
+                regions.BlocksActorTransit(actorId, fromSiteId, toSiteId, identities!);
+        }
+        if (behavior != null)
+        {
             behavior.RuntimeRetainNeedDeltas = checkpointEncoding == "br2" ? compactionPolicy.RetainNeedDeltas : null;
             behavior.RuntimeRetainSettledOrders = checkpointEncoding == "br2" ? compactionPolicy.RetainSettledOrders : null;
             behavior.RuntimeRetainSettledHazards = checkpointEncoding == "br2" ? compactionPolicy.RetainSettledHazards : null;
@@ -551,7 +570,8 @@ public sealed partial class EngineSession : IDisposable
         Affect = affect?.Capture() ?? image.Affect,
         Skills = skills?.Capture() ?? image.Skills,
         Network = settlementNetwork?.Capture() ?? image.Network,
-        Command = command?.Capture() ?? image.Command
+        Command = command?.Capture() ?? image.Command,
+        Regions = regions?.Capture() ?? image.Regions
     };
 
     private Image CaptureCompacted()
@@ -603,6 +623,7 @@ public sealed partial class EngineSession : IDisposable
             Skills = skills?.Capture() ?? image.Skills,
             Network = settlementNetwork?.Capture() ?? image.Network,
             Command = command?.Capture() ?? image.Command,
+            Regions = regions?.Capture() ?? image.Regions,
             Epoch = new(1, nextSeq, foldedObs, foldedXfer, foldedUses)
             {
                 FoldedHabitatChanges = foldedHab > 0 ? foldedHab : null,
@@ -766,6 +787,7 @@ public sealed partial class EngineSession : IDisposable
         t = Math.Max(t, contests?.LastTick ?? MaxTickOrZero(image.Contests?.Outcomes, o => o.Tick));
         t = Math.Max(t, civic?.LastTick ?? CivicImageTick(image.Civic));
         t = Math.Max(t, command?.Tick ?? (image.Command?.Tick ?? 0));
+        t = Math.Max(t, regions?.Tick ?? (image.Regions?.Tick ?? 0));
         return t;
     }
 
@@ -2073,6 +2095,140 @@ public sealed partial class EngineSession : IDisposable
 
     public CommandStatusView CommandStatus(CommandStatusQuery? query = null) =>
         Enabled(command, "command").Status(query);
+
+    private void EmitRegionTransitionsAndWake(
+        List<RegionTransitionView> transitions,
+        HashSet<string> wakeSites,
+        long wakeTick)
+    {
+        for (int i = 0; i < transitions.Count; i++)
+        {
+            var tr = transitions[i];
+            string deltaKind = tr.NewState switch
+            {
+                "controlled" => "regionControlled",
+                "contested" => "regionContested",
+                _ => "regionNeutralized"
+            };
+            EmitDelta(tr.Tick, "regions", deltaKind,
+                actorId: tr.NewControllerId, otherActorId: tr.PreviousControllerId,
+                subjectId: tr.RegionId, referenceId: tr.Trigger, amount: tr.Sequence);
+        }
+        if (wakeSites.Count > 0 && behavior != null)
+            behavior.WakeForRegionSites(wakeSites, wakeTick);
+    }
+
+    public bool DefineRegion(RegionDefRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(regions, "regions");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.DefineRegion(request, out var transitions, out var wakeSites);
+        bool recorded = RecordApplied(applied, request.Tick, "regions", "defineRegion",
+            eventId: request.EventId, actorId: request.InitialControllerId,
+            subjectId: request.RegionId, amount: request.Weight);
+        if (recorded) EmitRegionTransitionsAndWake(transitions, wakeSites, request.Tick);
+        return recorded;
+    }
+
+    public bool DefineRegionEdge(RegionEdgeRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(regions, "regions");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.DefineEdge(request, out var transitions, out var wakeSites);
+        bool recorded = RecordApplied(applied, request.Tick, "regions", "defineRegionEdge",
+            eventId: request.EventId, siteId: request.FromRegionId,
+            subjectId: request.ToRegionId, referenceId: request.EdgeId, amount: request.Cost);
+        if (recorded) EmitRegionTransitionsAndWake(transitions, wakeSites, request.Tick);
+        return recorded;
+    }
+
+    public bool UpdateRegionEdge(RegionEdgeUpdateRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(regions, "regions");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.UpdateEdge(request, out var transitions, out var wakeSites);
+        bool recorded = RecordApplied(applied, request.Tick, "regions", "updateRegionEdge",
+            eventId: request.EventId, subjectId: request.BlockadeReason,
+            referenceId: request.EdgeId, amount: request.Cost);
+        if (recorded) EmitRegionTransitionsAndWake(transitions, wakeSites, request.Tick);
+        return recorded;
+    }
+
+    public bool SetRegionPolicy(RegionPolicyRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(regions, "regions");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.SetPolicy(request, out var transitions, out var wakeSites);
+        bool recorded = RecordApplied(applied, request.Tick, "regions", "setRegionPolicy",
+            eventId: request.EventId, subjectId: request.RegionId, amount: request.Weight);
+        if (recorded) EmitRegionTransitionsAndWake(transitions, wakeSites, request.Tick);
+        return recorded;
+    }
+
+    public bool BindRegionSite(RegionSiteBindRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(regions, "regions");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.BindSite(request, out var transitions, out var wakeSites);
+        bool recorded = RecordApplied(applied, request.Tick, "regions", "bindRegionSite",
+            eventId: request.EventId, siteId: request.SiteId,
+            subjectId: request.Action, referenceId: request.RegionId);
+        if (recorded) EmitRegionTransitionsAndWake(transitions, wakeSites, request.Tick);
+        return recorded;
+    }
+
+    public bool ReportRegionPresence(RegionPresenceRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(regions, "regions");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.ReportPresence(request, out var transitions, out var wakeSites);
+        bool recorded = RecordApplied(applied, request.Tick, "regions", "reportRegionPresence",
+            eventId: request.EventId, actorId: request.AffiliationId,
+            subjectId: request.RegionId, referenceId: request.Source, amount: request.Weight);
+        if (recorded) EmitRegionTransitionsAndWake(transitions, wakeSites, request.Tick);
+        return recorded;
+    }
+
+    public RegionAdvanceResult AdvanceRegions(RegionAdvanceRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(regions, "regions");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        var res = book.Advance(request, out var transitions, out var wakeSites);
+        if (!res.Applied) return res;
+        var recorded = RecordMutation(res, res.Tick, "regions", "advanceRegions",
+            eventId: request.EventId, amount: res.Transitions.Length);
+        EmitRegionTransitionsAndWake(transitions, wakeSites, res.Tick);
+        return recorded;
+    }
+
+    public RegionAccessView EvaluateRegionAccess(RegionAccessQuery query)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        return Enabled(regions, "regions").EvaluateAccess(query, identities!);
+    }
+
+    public RegionRouteView RegionRoute(RegionRouteQuery query)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        return Enabled(regions, "regions").Route(query, identities!);
+    }
+
+    public RegionStatusView RegionStatus(RegionStatusQuery? query = null) =>
+        Enabled(regions, "regions").Status(query);
 
     public bool RecordSkillGain(SkillGainRequest request)
     {

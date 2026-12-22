@@ -234,7 +234,7 @@ internal sealed partial class Behavior
 
     private static int Travel(Sighting s,string to) => s.Costs?.FirstOrDefault(c=>c.To==to)?.Ticks??1;
 
-    private List<Route> WeightedRoutes(string origin,Dictionary<string,Sighting> known,RouteBook? book)
+    private List<Route> WeightedRoutes(string origin,Dictionary<string,Sighting> known,RouteBook? book,string? actorId=null)
     {
         var order=new PriorityQueue<Route,(long,int)>();
         var result=new List<Route>();
@@ -250,6 +250,7 @@ internal sealed partial class Behavior
             foreach (string next in map.Exits)
             {
                 if (visited.Contains(next) || removed.Contains(next)) continue;
+                if (actorId != null && RegionTransitBlocked?.Invoke(actorId, here.Place, next) == true) continue;
                 int cost=Travel(map,next);
                 long rank=here.Preference+Rank(book,here.Place,next,cost);
                 order.Enqueue(new(next,here.Distance==0?next:here.First,here.Distance+cost,rank),(rank,++sequence));

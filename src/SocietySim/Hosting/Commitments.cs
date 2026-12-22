@@ -388,7 +388,7 @@ internal sealed partial class Behavior
                 long finish=tick+route.Distance+rule.Duration;
                 if (!Fits(g,tick,finish,identity) && Journey(m.Profile.ActorId)!=null)
                 {
-                    fastest??=WeightedRoutes(m.Place,known,null);
+                    fastest??=WeightedRoutes(m.Place,known,null,m.Profile.ActorId);
                     route=fastest.First(r=>r.Place==option.Route.Place);
                     finish=tick+route.Distance+rule.Duration;
                 }

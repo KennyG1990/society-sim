@@ -103,6 +103,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? SettlementNetworkVersion { get; init; }
     public int? CaravanSponsorshipVersion { get; init; }
     public int? CommandVersion { get; init; }
+    public int? RegionsVersion { get; init; }
     public int? StepAttributionVersion { get; init; }
     public int? RejectionDispositionVersion { get; init; }
     public int? StepCancellationVersion { get; init; }
@@ -151,6 +152,11 @@ public static class ModuleCatalog
              "issueCommandOrder", "deliverCommandOrders", "respondCommandOrder", "reportCommandLink",
              "evaluateCommand", "commandStatus"],
             ["identity"]) { CommandVersion = 1 },
+        new("regions", [], ["spatialRegions", "territorialControl"],
+            ["defineRegion", "defineRegionEdge", "updateRegionEdge", "setRegionPolicy",
+             "bindRegionSite", "reportRegionPresence", "advanceRegions", "evaluateRegionAccess",
+             "regionRoute", "regionStatus"],
+            ["identity"]) { RegionsVersion = 1 },
         new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
             ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget", "reconcileTarget", "reportNeedDelta", "reconcileNeedLevel",
              "chooseAction", "resolveAction", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",

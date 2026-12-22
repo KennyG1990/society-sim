@@ -151,6 +151,50 @@ internal sealed partial class Behavior
     private bool Open(string from, string to) => !retiredSites.Contains(to) && !disconnected.Contains((from,to)) &&
         (passages.GetValueOrDefault((from, to))?.Open ?? true);
 
+    private bool OpenFor(string actorId, string from, string to) =>
+        Open(from, to) && RegionTransitBlocked?.Invoke(actorId, from, to) != true;
+
+    internal void WakeForRegionSites(HashSet<string> affectedSites, long wakeTick)
+    {
+        if (affectedSites.Count == 0 || habitat == null || minds.Count == 0) return;
+        long wakeAt = Math.Max(tick, wakeTick);
+        foreach (string siteId in affectedSites)
+            WakeSustainedAtSite(siteId, wakeAt);
+        foreach (string id in minds.Keys.Order(StringComparer.Ordinal).ToArray())
+        {
+            var m = minds[id];
+            if (m.RetiredAt != null || NetworkTransit?.Invoke(id) == true) continue;
+            if (activeSustainedByActor.TryGetValue(id, out var susOcc) && susOcc.State == "releasing") continue;
+            bool relevant =
+                affectedSites.Contains(m.Place) ||
+                affectedSites.Contains(m.Profile.Home) ||
+                carrying.ContainsKey(id) ||
+                HasBorrowedAsset(id) ||
+                m.Goals != null ||
+                m.Directions != null ||
+                (sites.TryGetValue(m.Place, out var hereSite) && hereSite.Neighbors.Any(affectedSites.Contains)) ||
+                m.Sightings.Any(s => affectedSites.Contains(s.SiteId) ||
+                    (sites.TryGetValue(s.SiteId, out var seenSite) && seenSite.Neighbors.Any(affectedSites.Contains)));
+            if (!relevant) continue;
+
+            if (!HostExecutes(m) && IsRunningDiscretionaryAction(m) &&
+                affectedSites.Contains(m.Place) &&
+                RegionOperationBlocked?.Invoke(id, m.Place) == true)
+            {
+                TryPreemptDiscretionaryStep(m, "policy");
+                continue;
+            }
+
+            if (m.Step == null && !m.Waiting && m.Due > wakeAt && queue.Contains(Key(m)))
+            {
+                queue.Remove(Key(m));
+                var woken = m with { Due = wakeAt, Priority = Urgency(m.Profile, wakeAt) };
+                minds[id] = woken;
+                queue.Add(Key(woken));
+            }
+        }
+    }
+
     public AutonomyView Status(MindQuery query)
     {
         ArgumentNullException.ThrowIfNull(query);
