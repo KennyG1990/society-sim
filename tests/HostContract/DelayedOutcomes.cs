@@ -509,11 +509,112 @@ internal static class DelayedOutcomesContract
         }
     }
 
+    // Each forged save is signed again, so only the outcome checks can refuse it.
+    private static void Forge(string slot, Func<EngineSession> open, params (string Name, Action<JsonObject> Do)[] attacks)
+    {
+        byte[] good = File.ReadAllBytes(slot);
+        Resign(slot, _ => { });
+        open().Dispose();
+        var opened = new List<string>();
+        foreach (var (name, attack) in attacks)
+        {
+            File.WriteAllBytes(slot, good);
+            Resign(slot, attack);
+            try { open().Dispose(); opened.Add(name); }
+            catch (Exception ex) when (ex is ArgumentException or InvalidDataException or InvalidOperationException) { }
+        }
+        File.WriteAllBytes(slot, good);
+        Require(opened.Count == 0, $"Forged saves opened: {string.Join(", ", opened)}.");
+    }
+
+    private static void CheckForgedOutcomes(string root)
+    {
+        JsonObject P(JsonObject m, int i) => m["delayed"]!["pending"]![i]!.AsObject();
+        JsonObject S(JsonObject m) => m["delayed"]!["settled"]![0]!.AsObject();
+        void Set(JsonObject o, params (string Key, JsonNode Value)[] fields) { foreach (var (key, value) in fields) o[key] = value; }
+
+        string slot = Path.Combine(root, "delayed-forged.sim");
+        EngineSession Open() => EngineSession.Connect(Manifest("forged"), slot);
+        using (var s = Open())
+        {
+            s.DefineNeed(new("pressure", 10_000, 0));
+            foreach (string resource in new[] { "east", "west", "ore" }) s.DefineResource(new(resource, 100));
+            s.DefineAction(new("strike", 1, "east", 1, 1, [new("pressure", 11)]));
+            s.DefineAction(new("raid", 1, "west", 1, 1, [new("pressure", 10)]));
+            s.DefineAction(new("tinker", 1, "east", 1, 1, [new("pressure", 1)]) { Discretionary = true });
+            s.DefineAction(new("smelt", 1, "ore", 1, 1, [new("pressure", 1)]));
+            foreach (int version in new[] { 1, 2 }) s.DefineAction(new("flank", version, "east", 1, 1, [new("pressure", 1)]));
+            foreach (var (target, resource) in new[] { ("e1", "east"), ("e2", "east"), ("w1", "west"), ("o1", "ore") }) s.SupplyTarget(new(target, resource, 100, 1));
+            s.SetupAutonomy(new([new("hq", [], ["e1", "w1"])], [new("ore", 40, 2)], "host"));
+            s.BindActor(new("cmdr", "cmdr", "person"));
+            s.AddNeed(new("cmdr", "pressure", 100));
+            s.EnrollActor(new("cmdr", "hq"));
+            Defer(s);
+            s.DefineAction(new("strike", 2, "east", 1, 1, [new("pressure", 11)]));
+            Defer(s);
+            Defer(s);
+            var now = s.ReadAutonomy(new("cmdr")).Actor!;
+            Require(now.Delayed!.Pending.Select(p => (p.ActionId, p.Version)).SequenceEqual([("strike", 1), ("strike", 2), ("strike", 2)]) &&
+                now.LastReceipt!.Token == now.Delayed.Pending[2].Token, "Setup: expected three strikes across two versions.");
+            s.Save();
+        }
+        Forge(slot, Open,
+            ("a result from tick zero", m => P(m, 0)["tick"] = 0),
+            ("dropped with room left", m => { m["delayed"]!["dropped"] = 1; m["turns"] = 100; }),
+            ("a leisure action", m => P(m, 0)["actionId"] = "tinker"),
+            ("a trial resource", m => Set(P(m, 0), ("actionId", "smelt"), ("targetId", "o1"))),
+            ("a target of another resource", m => P(m, 1)["targetId"] = "w1"),
+            ("another action than the last receipt", m => P(m, 2)["actionId"] = "flank"),
+            ("another target than the last receipt", m => P(m, 2)["targetId"] = "e2"),
+            ("an earlier tick than the last receipt", m => P(m, 2)["tick"] = P(m, 1)["tick"]!.GetValue<long>()),
+            ("an older version than the last receipt", m => P(m, 2)["version"] = 1),
+            ("the last receipt out of order", m =>
+            {
+                string older = P(m, 1)["token"]!.GetValue<string>(), newest = P(m, 2)["token"]!.GetValue<string>();
+                Set(P(m, 1), ("token", newest), ("tick", P(m, 2)["tick"]!.GetValue<long>()));
+                P(m, 2)["token"] = older;
+            }));
+
+        using (var s = Open())
+        {
+            Report(s, s.ReadAutonomy(new("cmdr")).Actor!.LastReceipt!.Token, true);
+            s.Save();
+        }
+        Forge(slot, Open,
+            ("a report from before its action", m => S(m)["tick"] = m["lastResult"]!["tick"]!.GetValue<long>() - 1),
+            ("a last result that contradicts the decision", m => m["lastResult"]!["step"]!["actionId"] = "flank"));
+
+        // Once the next action has started, only the last result still describes the deferred one.
+        using (var s = Open())
+        {
+            Await(s);
+            s.Save();
+        }
+        Forge(slot, Open, ("a leisure action behind the last receipt", m => m["lastResult"]!["step"]!["actionId"] = "tinker"));
+
+        // Only a host can defer a result, so an actor the engine has always run cannot have one.
+        foreach (string execution in new[] { "sim", "mixed" })
+        {
+            string own = Path.Combine(root, $"delayed-forged-{execution}.sim");
+            using (var s = War("forged-" + execution, own, execution: execution))
+            {
+                s.AdvanceAutonomy(new(5, 64, 1) { SessionId = execution == "mixed" ? s.ReadExecution(new()).SessionId : null });
+                Require(s.ReadAutonomy(new("cmdr")).Actor!.Turns > 0, "Setup: the engine must have run the actor.");
+                s.Save();
+            }
+            Forge(own, () => War("forged-" + execution, own, execution: execution), ($"a deferred result in a {execution} world", m => m["delayed"] = new JsonObject
+            {
+                ["pending"] = new JsonArray(new JsonObject { ["token"] = new string('a', 64), ["actionId"] = "strike", ["version"] = 1, ["targetId"] = "e1", ["tick"] = 1 }),
+                ["settled"] = new JsonArray()
+            }));
+        }
+    }
+
     public static (string Name, Action<string> Run)[] Sections =>
     [
         ("late loss", _ => CheckLateLossChangesTheChoice()), ("reports", _ => CheckReports()), ("limits", CheckLimits),
         ("changed world", _ => CheckChangedWorld()), ("goals and trials", _ => CheckGoalsAndTrials()),
-        ("handoff, travel, retirement", CheckHandoffTravelAndRetirement), ("idle carrier", _ => CheckIdleCarrier()), ("random", CheckRandomHistories), ("saves", CheckSaves)
+        ("handoff, travel, retirement", CheckHandoffTravelAndRetirement), ("idle carrier", _ => CheckIdleCarrier()), ("random", CheckRandomHistories), ("saves", CheckSaves), ("forged saves", CheckForgedOutcomes)
     ];
 
     public static void Check(string root)
