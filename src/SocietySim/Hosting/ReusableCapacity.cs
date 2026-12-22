@@ -82,6 +82,7 @@ internal sealed partial class Behavior
 {
     private readonly Dictionary<(string SiteId, string CapacityId), CapacityReport> capacityReports = [];
     private readonly Dictionary<string, CapacityClaim> capacityClaims = new(StringComparer.Ordinal);
+    private const int MaxReleasedCapacities = 8192;
     private readonly Dictionary<string, ReleasedCapacityRecord> releasedCapacityClaims = new(StringComparer.Ordinal);
 
     private static CapacityReport CopyCapacityReport(CapacityReport r) =>
@@ -291,13 +292,29 @@ internal sealed partial class Behavior
         }
         Require(!releasedCapacityClaims.Values.Any(x => x.Receipt.EvidenceId == req.EvidenceId),
             "Duplicate capacity release evidence.");
-        Require(releasedCapacityClaims.Count < 8192, "Released capacity history limit reached.");
+        if (releasedCapacityClaims.Count >= MaxReleasedCapacities) DropOldestRelease();
 
         capacityClaims.Remove(claim.ClaimId);
         releasedCapacityClaims.Add(claim.ClaimId, new(claim.ClaimId, req, tick));
         if (claim.ActorId is string owner) WakeHolder(owner);
         WakeCapacityWaiters(claim.SiteId);
         return true;
+    }
+
+    // Repeating a dropped release is refused: its claim is gone, and no later claim gets the same ID.
+    private void DropOldestRelease()
+    {
+        ReleasedCapacityRecord? oldest = null;
+        foreach (var r in releasedCapacityClaims.Values)
+        {
+            // A saved deposit must still find the release of its claim. Each order has at most one, so there is always another to drop.
+            if (r.Receipt.DepositRevision is long deposit && batches[r.Receipt.OrderId].Deposit?.Revision == deposit) continue;
+            if (oldest == null || r.ReleasedAt < oldest.ReleasedAt ||
+                (r.ReleasedAt == oldest.ReleasedAt && string.CompareOrdinal(r.ClaimId, oldest.ClaimId) < 0))
+                oldest = r;
+        }
+        Require(oldest != null, "Released capacity history limit reached.");
+        releasedCapacityClaims.Remove(oldest!.ClaimId);
     }
 
     private void WakeCapacityWaiters(string siteId)
@@ -549,7 +566,7 @@ internal sealed partial class Behavior
 
         if (savedReleased != null)
         {
-            Require(savedReleased.Length <= 8192, "Too many saved released capacity records.");
+            Require(savedReleased.Length <= MaxReleasedCapacities, "Too many saved released capacity records.");
             var seenEvidence = new HashSet<string>(StringComparer.Ordinal);
             foreach (var rec in savedReleased)
             {

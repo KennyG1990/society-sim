@@ -353,7 +353,6 @@ internal sealed partial class Behavior
                 }
             }
             foreach (var c in capacityClaims.Values) pinned.Add(c.OrderId);
-            foreach (var rc in releasedCapacityClaims.Values) pinned.Add(rc.Receipt.OrderId);
             foreach (var wc in workCompletionOrder) pinned.Add(wc.OrderId);
             foreach (var a in assets.Values)
                 if (a.ActiveLoan?.DueOnOrderId is string doid) pinned.Add(doid);
@@ -430,7 +429,7 @@ internal sealed partial class Behavior
                     foreach (string cpId in cpHist)
                         usedOperationCheckpoints.Remove(cpId);
                 }
-                if (passiveHistory.Count > 0)
+                if (passiveHistory.Count > 0 || releasedCapacityClaims.Count > 0)
                 {
                     evictedBatchIds ??= new HashSet<string>(StringComparer.Ordinal);
                     evictedBatchIds.Add(key);
@@ -465,6 +464,9 @@ internal sealed partial class Behavior
             foreach (var k in passiveByDeposit.Keys.Where(k => evictedBatchIds.Contains(k.OrderId)).ToArray())
                 passiveByDeposit.Remove(k);
         }
+        if (evictedBatchIds != null)
+            foreach (var r in releasedCapacityClaims.Values.Where(r => evictedBatchIds.Contains(r.Receipt.OrderId)).ToArray())
+                releasedCapacityClaims.Remove(r.ClaimId);
     }
 
     private WorkImage? CaptureWork()
