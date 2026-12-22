@@ -106,6 +106,7 @@
     "py:check_stationary",
     "py:check_step_control_and_sponsorship",
     "py:check_succession",
+    "py:check_supply_lines",
     "py:check_sustained_activities",
     "py:check_target_reconciliation_topology",
     "py:check_terminal",
