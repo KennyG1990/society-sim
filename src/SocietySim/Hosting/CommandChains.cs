@@ -1822,7 +1822,7 @@ internal sealed class CommandBook
         return new(Tick, gViews, dViews, dirViews, ordViews, succViews);
     }
 
-    private static string ComputeDigest(
+    internal static string ComputeDigest(
         long tick,
         CommandGroupView[] grp,
         CommandDelegationView[] del,
@@ -2049,7 +2049,10 @@ internal sealed class CommandBook
             if (o.ResolvedTick is long rt && (rt < o.IssuedTick || rt > image.Tick))
                 throw new InvalidDataException("Invalid resolvedTick on command order in checkpoint.");
             prevId = o.OrderId;
-            book.orders[o.OrderId] = o;
+            // Older saves can still name a dropped group here, or a newer group that took its ID. Forget it, as DropGroup does.
+            bool issuerGone = !isTerminal && o.IssuerGroupId != null &&
+                !(book.groups.TryGetValue(o.IssuerGroupId, out var issuer) && issuer.CreatedTick <= o.IssuedTick);
+            book.orders[o.OrderId] = issuerGone ? o with { IssuerGroupId = null } : o;
             if (o.ResolvedTick is long settled) book.settledOrders.Add(o.OrderId, settled);
         }
 

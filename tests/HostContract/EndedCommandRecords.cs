@@ -2,7 +2,9 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using SocietySim.Hosting;
 
 /// <summary>Full lists of command groups, delegations and standing orders drop what has ended instead of refusing for good (#337).</summary>
@@ -55,7 +57,7 @@ internal static class EndedCommandRecordsContract
 
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
-        ("groups", Groups), ("moved groups", MovedGroups), ("orders of a dropped group", OrdersOfADroppedGroup), ("reused issuer ID", ReusedIssuer), ("delegations", Delegations),
+        ("groups", Groups), ("moved groups", MovedGroups), ("orders of a dropped group", OrdersOfADroppedGroup), ("reused issuer ID", ReusedIssuer), ("older saves", OlderSaves), ("delegations", Delegations),
         ("standing orders", StandingOrders), ("long runs", LongRuns)
     ];
 
@@ -195,6 +197,7 @@ internal static class EndedCommandRecordsContract
             for (int i = 3; i <= MaxGroups; i++) Define($"f{i}", 3);
             Require(Status(game).Groups.All(g => g.GroupId != "old") && Order("open").IssuerGroupId == null && Order("done").IssuerGroupId == "old",
                 "Only an open order may forget its dropped issuer.");
+            game = Reopen(game, slot);
 
             Manage("f3", "dissolve", 4);
             Define("old", 5);
@@ -208,6 +211,53 @@ internal static class EndedCommandRecordsContract
             game = Reopen(game, slot);
         }
         finally { game.Dispose(); }
+    }
+
+    // Saves from before #350 can hold an open order that names a dropped group, or a newer group that took over the ID.
+    private static void OlderSaves(string root)
+    {
+        string slot = Path.Combine(root, "ended-older.sim");
+        using (var game = Start(slot))
+        {
+            game.DefineCommandGroup(new("team", 1, "team", "scout", "hq", IssuerId: "boss"));
+            game.IssueCommandOrder(new("open", 1, "open", "team", "boss", "advance", LatencyTicks: 10));
+            game.IssueCommandOrder(new("done", 1, "done", "team", "boss", "advance", LatencyTicks: 1, ExpiresAt: 2));
+            game.DeliverCommandOrders(new("expire", 2));
+            game.DefineCommandGroup(new("late", 3, "late", "aide", "hq", IssuerId: "boss"));
+            game.ManageCommandGroup(new("move", 3, "team", "reparent", "boss", NewParentGroupId: "late"));
+            game.ReportCommandLink(new("cut", 3, "hq", "cutOff"));
+            game.Save();
+        }
+        foreach (string issuer in new[] { "hq", "late", "gone" })
+        {
+            string copy = slot + $".{issuer}";
+            WriteIssuer(slot, copy, issuer);
+            var game = EngineSession.Connect(Manifest(), copy);
+            try
+            {
+                CommandOrderView Order(string id) => Status(game).Orders.Single(o => o.OrderId == id);
+                Require(Order("open").IssuerGroupId == (issuer == "hq" ? "hq" : null), $"Wrong issuer after opening an order from '{issuer}'.");
+                Require(Order("done").IssuerGroupId == issuer, "A settled order must keep its issuer.");
+                var sent = game.DeliverCommandOrders(new("send", 20));
+                string id = (issuer == "hq" ? sent.DeliveredOrderIds : sent.BlockedOrderIds).Single();
+                Require(id == "open", $"An order from '{issuer}' took the wrong route.");
+                game = Reopen(game, copy);
+            }
+            finally { game.Dispose(); }
+        }
+    }
+
+    private static void WriteIssuer(string slot, string copy, string issuer)
+    {
+        byte[] data = File.ReadAllBytes(slot);
+        int start = Array.IndexOf(data, (byte)'\n') + 1;
+        var save = JsonNode.Parse(data.AsSpan(start + SHA256.HashSizeInBytes))!.AsObject();
+        var book = save["command"].Deserialize<CommandImage>(EngineSession.Json)!;
+        book = book with { Orders = [.. book.Orders.Select(o => o with { IssuerGroupId = issuer })] };
+        book = book with { Digest = CommandBook.ComputeDigest(book.Tick, book.Groups, book.Delegations, book.Directives, book.Orders, book.Successions, book.Events) };
+        save["command"] = JsonSerializer.SerializeToNode(book, EngineSession.Json);
+        byte[] body = JsonSerializer.SerializeToUtf8Bytes(save);
+        File.WriteAllBytes(copy, [.. data.AsSpan(0, start), .. SHA256.HashData(body), .. body]);
     }
 
     private static void Delegations(string root)
