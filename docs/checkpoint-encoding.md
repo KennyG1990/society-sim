@@ -30,4 +30,6 @@ All three formats use a header ending in a newline, then 32 binary SHA-256 bytes
 - `br1`: `SocietySim.Host/B\n` (single complete Brotli JSON stream)
 - `br2`: `SocietySim.Host/E\n` (single complete Brotli JSON stream with `epoch` metadata and compacted anchors)
 
+`br1` and `br2` use Brotli's `Optimal` level. Older starters used `Fastest`. The format did not change, so an old and a new starter can open each other's saves, but the same world now has a smaller payload and a different `payloadSha256`. Compare digests only for a file you stored, not between starters.
+
 All formats cap stored payloads at `128 MiB`, and `br1`/`br2` readers verify the digest before streaming up to a `256 MiB` expansion limit with trailing-byte rejection. Use `tests/check_compact.py`, `tests/check_dense_history.py`, and `tests/check_epoch_compaction.py` to test migration, conservation, folded duplicate guards, and crash recovery.
