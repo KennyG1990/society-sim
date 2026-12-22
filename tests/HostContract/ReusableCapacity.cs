@@ -107,6 +107,7 @@ internal static class ReusableCapacityContract
     {
         TestReleasesLeaveWithTheirOrders(root);
         TestFullReleaseHistory(root);
+        TestReleaseRepeatedAfterReuseInOneTick(root);
         TestSingleSlotContentionSwitchOtherWorkAndReuse(root);
         TestTwoSlotPoolAndUniqueAssets(root);
         TestCustodyOutlivesOperatorTransferAndReclaim(root);
@@ -208,6 +209,48 @@ internal static class ReusableCapacityContract
             Reject<ArgumentException>(() => s.ReleaseCapacity(releases[0]), "Unknown or already released");
         }
         finally { s.Dispose(); }
+    }
+
+    // Within one tick a reused order ID gets the same claim again, so a repeated release would empty the new order's slot (#331).
+    private static void TestReleaseRepeatedAfterReuseInOneTick(string root)
+    {
+        const int retain = 8, limit = retain + 64;
+        var manifest = MakeManifest("cap-reuse", "br2") with { Compaction = new CompactionPolicy(8, 8, 8) { RetainSettledOrders = retain } };
+        using var s = OpenBay(manifest, Path.Combine(root, "cap-reuse.sim"), 1);
+        s.ReportCapacity(new("bay", "shelf", "observer", 1, 0, 1, true, "custody"));
+        long tick = 0;
+        bool Open(string id) => s.OpenOrder(new(id, "ada", $"item-{id}", 1, "c0", "job", 1, "c1", "bay", "observer", 500, Source: "observer"));
+        CapacityRelease Store(string id)
+        {
+            Open(id);
+            s.DepositOrder(new(id, "ada", $"item-{id}", 1, "c0", "bay", "observer", 0, 1, tick, 400, 1) { CapacityId = "shelf" });
+            var claim = s.OrderStatus(new(id)).CapacityClaim!;
+            return new(claim.ClaimId, claim.Token, "bay", "shelf", id, "observer", claim.Assignment, tick, $"ev-{id}", "ada", 1);
+        }
+        void Fill(string name)
+        {
+            for (int i = 0; i < limit + 8; i++)
+            {
+                string id = $"{name}{i:D3}";
+                Open(id);
+                s.ReturnOrder(new(id, "ada", "observer", 0, "bay", $"item-{id}", 1, "c0"));
+            }
+        }
+
+        var first = Store("job");
+        Require(s.ReleaseCapacity(first), "The shelf was not released.");
+        s.ReturnOrder(new("job", "ada", "observer", 0, "bay", "item-job", 1, "c0", 1, "observer"));
+        Fill("other-a"); // These sort after "job", so clean-up would take "job" first.
+        Require(s.OrderStatus(new("job")).Status == "returned" && !s.ReleaseCapacity(first), "An order that released its slot in this tick was dropped.");
+        Require(!Open("job"), "The ID of an order that released its slot in this tick was free again.");
+
+        var now = s.ReadAutonomy(new());
+        s.AdvanceAutonomy(new(tick = now.Tick + 1, 64, now.Batch + 1));
+        Fill("other-b");
+        var second = Store("job");
+        Require(second.ClaimId != first.ClaimId, "A later order got the claim of a dropped one.");
+        Reject<ArgumentException>(() => s.ReleaseCapacity(first), "Unknown or already released");
+        Require(s.CapacityStatus(new("bay", "shelf")).Pools.Single().Occupied == 1 && s.ReleaseCapacity(second), "The new order lost its slot.");
     }
 
     // Without order clean-up, a full list of releases drops the oldest one instead of locking every slot (#331).

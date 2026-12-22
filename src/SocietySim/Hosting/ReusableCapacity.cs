@@ -307,7 +307,9 @@ internal sealed partial class Behavior
         ReleasedCapacityRecord? oldest = null;
         foreach (var r in releasedCapacityClaims.Values)
         {
-            // A saved deposit must still find the release of its claim. Each order has at most one, so there is always another to drop.
+            // Its order must stay for the rest of this tick, and only this record keeps it.
+            if (r.ReleasedAt >= tick) continue;
+            // A saved deposit must still find the release of its claim. Each order has at most one, so later ticks always find another to drop.
             if (r.Receipt.DepositRevision is long deposit && batches[r.Receipt.OrderId].Deposit?.Revision == deposit) continue;
             if (oldest == null || r.ReleasedAt < oldest.ReleasedAt ||
                 (r.ReleasedAt == oldest.ReleasedAt && string.CompareOrdinal(r.ClaimId, oldest.ClaimId) < 0))
