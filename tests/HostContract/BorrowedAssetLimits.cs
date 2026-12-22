@@ -81,11 +81,14 @@ internal static class BorrowedAssetLimitsContract
     private static JsonObject Saved(string slot) =>
         BorrowedAssetsContract.ReadCheckpointRoot(slot, out _, out _)["behavior"]!["autonomy"]!["assets"]!.AsObject();
 
-    private static void Forged(string slot, string message, Action<JsonObject> change, string expected = "borrowed asset checkpoint")
+    private static void Forged(string slot, string message, Action<JsonObject> change, string expected = "borrowed asset checkpoint") =>
+        ForgedSave(slot, message, (_, assets) => change(assets), expected);
+
+    private static void ForgedSave(string slot, string message, Action<JsonObject, JsonObject> change, string expected)
     {
         string copy = slot + ".forged";
         File.Copy(slot, copy, overwrite: true);
-        try { BorrowedAssetsContract.TamperAssetsAndExpectReject(Manifest(), copy, (_, assets) => change(assets), expected); }
+        try { BorrowedAssetsContract.TamperAssetsAndExpectReject(Manifest(), copy, change, expected); }
         catch (Exception ex) { throw new Exception($"{message} {ex.Message}"); }
     }
 
@@ -309,6 +312,8 @@ internal static class BorrowedAssetLimitsContract
             game = Reopen(game, slot);
             Require(JsonSerializer.Serialize(game.RespondAutonomy(receipt)) == answer, "A repeated receipt must get the same answer.");
             Forged(slot, "A missing item was accepted without a drop.", a => a.Remove("droppedAssets"), "Asset proof differs");
+            ForgedSave(slot, "An item dropped in the tick it came back was accepted.", (root, _) =>
+                root["behavior"]!["autonomy"]!["minds"]!.AsArray().Single(m => (string?)m!["profile"]!["actorId"] == "tech")!["lastResult"]!["tick"] = tick, "Asset proof differs");
 
             // The same ID can come back as a new item and be returned again.
             To(game, tick + 1);

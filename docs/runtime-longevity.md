@@ -22,8 +22,10 @@ For continuous host-driven state gauges (for example stamina, temperature, shelt
 
 When `checkpointEncoding == "br2"` and `compaction.retainNeedDeltas` is configured below `65,536`:
 
-- `reportNeedDelta` automatically folds older in-memory `NeedDelta` entries once `needDeltas.Count` reaches `Math.Min(65_536, Math.Max(retain * 2, retain + 256))`, retaining the latest `retain` entries and indexing up to `1,000,000` folded `eventId` SHA-256 fingerprints (`MaxFoldedNeedDeltas`).
-- Folded IDs continue to enforce duplicate replay (`applied: false`) and conflict rejection immediately at runtime and across `Save` / `BeginSave` / `OpenVerified`.
+- `reportNeedDelta` folds changes older than the latest `retain`. A change from an earlier tick leaves nothing behind. A change from the current tick leaves a SHA-256 fingerprint until the next tick, once `Math.Min(65_536, Math.Max(retain * 2, retain + 256))` changes are held or on save. A long-running world therefore never fills up, and its save doesn't grow with the number of changes.
+- **Repeats:** a change is known while it belongs to the current tick or is among the latest `retain`. An identical repeat returns `applied: false` and a different change under the same `eventId` is refused. Any other old change is refused with `"Need delta tick must match the behavior clock."`, so it can't be applied twice. Its `eventId` is free for a new change. The answers are the same after `Save` / `BeginSave` / `OpenVerified`. If your host may repeat changes in a later tick and needs `applied: false` for them, set `retainNeedDeltas` to at least that many.
+- **Limit:** one tick takes up to `1,065,536` changes. The next one is refused with `"Need delta log limit reached."`, and there is room again in the next tick.
+- **Save change:** older saves open, and their old fingerprints go once the clock moves on. A save in which a change from an earlier tick was folded holds fewer fingerprints than `foldedCount`, and engines without this rule refuse it.
 - `plain` (`Host/1`) and `br1` modes do not fold at runtime and continue to enforce `MaxNeedDeltas = 65_536` strictly.
 
 ## 3. Open-Ended Hazards (`Until: null`) & Opt-In Settled Hazard Pruning
@@ -44,7 +46,7 @@ Long-running simulations with continuous procedures or shortage dispatches recyc
 
 A capacity claim released in the current tick keeps its order until the next tick, so a repeated release can't reach a new order with the same ID.
 
-Borrowed assets and command records clean up full lists without a setting: see [borrowed assets](borrowed-assets.md#long-running-worlds) and [command](command.md).
+Borrowed assets and command records clean up full lists without a setting: see [borrowed assets](borrowed-assets.md#long-running-worlds) and [command](command.md). Map changes do it with `retainHabitatChanges`: see [habitat](habitat.md).
 
 ## 5. Lockless Checkpoint Export & Stream/Byte Restore
 
