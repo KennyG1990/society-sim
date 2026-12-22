@@ -242,10 +242,9 @@ internal sealed partial class Behavior
         var knownMindIds = new HashSet<string>(image.Minds.Length, StringComparer.Ordinal);
         foreach (var item in image.Minds)
             if (item?.Profile?.ActorId is string aid) knownMindIds.Add(aid);
-        foreach (var saved in image.Minds)
+        foreach (var mind in image.Minds)
         {
-            ArgumentNullException.ThrowIfNull(saved);
-            var mind = EndLeftVisit(saved);
+            ArgumentNullException.ThrowIfNull(mind);
             Validate(mind.Profile);
             NormalizeEnrollment(mind.Profile, restoring: true);
             Require(mind.RetiredAt!=null || !retiredSites.Contains(mind.Place),"Occupant of a retired site.");
@@ -327,6 +326,7 @@ internal sealed partial class Behavior
                     s.TravelTicks is >0 and <=10000 && s.DueTick>=s.TravelTicks && s.JourneyProof==book.Proof :
                     s.TravelTicks==null && s.JourneyProof==null,"Invalid trip estimate.");
         Require(reservations == pending, "Missing autonomous reservation.");
+        EndLeftVisits();
         foreach (var mind in minds.Values)
         foreach (var skill in mind.Techniques)
         {

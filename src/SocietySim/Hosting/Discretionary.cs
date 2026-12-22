@@ -1426,19 +1426,28 @@ internal sealed partial class Behavior
         return new(route, target, rule);
     }
 
-    // Before #390 an actor could leave a visit for shelter or work without ending it, and the save kept both.
-    private Mind EndLeftVisit(Mind m) =>
-        m is { Step: { } step, Discretionary: { Active.DwellUntil: not null } d } && (step.Purpose == "shelter" || step.Work != null)
-            ? m with
+    private static bool LeftForShelterOrWork(PendingStep step) => step.Purpose == "shelter" || step.Work != null;
+
+    // Before #390 an actor could leave a visit, or the way to one, for shelter or work without ending it. The save kept both.
+    // Runs once the whole save has been checked, so it hides nothing that has to be refused.
+    private void EndLeftVisits()
+    {
+        foreach (var m in minds.Values.ToArray())
+        {
+            if (m is not { Step: { } step, Discretionary: { Active: { } visit } d } || !LeftForShelterOrWork(step)) continue;
+            long left = step.Work?.Started ?? m.Choice?.Tick ?? tick;
+            minds[m.Profile.ActorId] = m with
             {
                 Discretionary = d with
                 {
                     Active = null,
-                    LastDiscretionaryTick = m.Choice?.Tick ?? tick,
-                    LastPreemptReason = step.Work == null ? "hazard" : "order"
+                    LastDiscretionaryTick = Math.Clamp(left, Math.Max(visit.StartedTick, d.LastDiscretionaryTick ?? 0), tick),
+                    LastPreemptReason = step.Work == null ? "hazard"
+                        : batches[step.Work.OrderId].ShortageTicketId != null ? "shortage" : "order"
                 }
-            }
-            : m;
+            };
+        }
+    }
 
     private void ValidateDiscretionary(Mind m, HashSet<string> knownMindIds)
     {
@@ -1509,7 +1518,7 @@ internal sealed partial class Behavior
                     act.Score is >= 1 and <= MaxDiscretionaryScore,
                 "Invalid active discretionary intent.");
             if (act.DwellUntil is long du)
-                Require(m.Step == null && act.ActionId == null &&
+                Require((m.Step == null || LeftForShelterOrWork(m.Step)) && act.ActionId == null &&
                         du >= act.StartedTick && du <= MaxTick && du - tick <= 32,
                     "Invalid active discretionary dwell window.");
             switch (act.Kind)
