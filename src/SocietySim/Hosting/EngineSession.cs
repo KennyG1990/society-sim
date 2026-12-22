@@ -2671,7 +2671,7 @@ public sealed partial class EngineSession : IDisposable
         CheckForkMutation(request.Tick);
         var book = Enabled(queues, "queues");
         if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
-        bool applied = book.DefineCapability(request, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
+        bool applied = book.DefineCapability(request, identities!, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
         bool recorded = RecordApplied(applied, request.Tick, "queues", "defineCapability",
             eventId: request.EventId, subjectId: request.CapabilityId, referenceId: request.Category);
         if (recorded) EmitQueueTransitionsAndWake(transitions, wakeActors, wakeSites, request.Tick);
@@ -2717,7 +2717,7 @@ public sealed partial class EngineSession : IDisposable
         CheckForkMutation(request.Tick);
         var book = Enabled(queues, "queues");
         if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
-        bool applied = book.SetFacilityRate(request, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
+        bool applied = book.SetFacilityRate(request, identities!, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
         bool recorded = RecordApplied(applied, request.Tick, "queues", "setFacilityRate",
             eventId: request.EventId,
             otherActorId: request.Scope == "affiliation" ? request.ScopeId : null,
@@ -2735,7 +2735,7 @@ public sealed partial class EngineSession : IDisposable
         CheckForkMutation(request.Tick);
         var book = Enabled(queues, "queues");
         if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
-        bool applied = book.DefineRecipe(request, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
+        bool applied = book.DefineRecipe(request, identities!, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
         bool recorded = RecordApplied(applied, request.Tick, "queues", "defineQueueRecipe",
             eventId: request.EventId, subjectId: request.RecipeId, referenceId: request.FacilityKind,
             amount: request.WorkRequired);
@@ -2776,7 +2776,7 @@ public sealed partial class EngineSession : IDisposable
         CheckForkMutation(request.Tick);
         var book = Enabled(queues, "queues");
         if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
-        var res = book.Advance(request, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
+        var res = book.Advance(request, identities!, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
         if (!res.Applied) return res;
         var recorded = RecordMutation(res, res.Tick, "queues", "advanceQueues",
             eventId: request.EventId, amount: res.Transitions.Length);

@@ -139,6 +139,8 @@ internal static class FacilityQueuesContract
         CheckRevocationCustodyAndRecipeUnlock(root);
         CheckRatesSparseVsDenseAndWakeups(root);
         CheckParkingRolloverForkAndInnerTamper(root);
+        CheckDeltaPreservationAndAtomicGrantExhaustion(root);
+        CheckExpiryWakeupsForModifiersAndGrants(root);
         Console.WriteLine("PASS: FacilityQueues (#263 V6-S5) DAG capabilities, concurrent slots, conserved escrow, rates, wakeups, rollover & tamper checks.");
     }
 
@@ -920,5 +922,207 @@ internal static class FacilityQueuesContract
                 }
             });
         }, recomputeInnerDigest: true, contains: "budget");
+    }
+
+    private static void CheckDeltaPreservationAndAtomicGrantExhaustion(string root)
+    {
+        // 1) Over 1,024 completions in a single AdvanceQueues call still publish every delta to DeltaFeed
+        string slotDelta = Path.Combine(root, "queues-delta-preserve.sim");
+        var mfDelta = Manifest("w-q-delta");
+        using (var sd = EngineSession.Connect(mfDelta, slotDelta))
+        {
+            sd.BeginDeltaFeed(new DeltaFeedOptions(4096, Categories: ["queues"]));
+            sd.BindActor(new("hk-d", "worker-d", "unit"));
+            sd.DefineQueueRecipe(new("rd-1", 0, "rec-d", "fab", WorkRequired: 1));
+            for (int f = 0; f < 17; f++)
+            {
+                sd.DefineFacility(new($"dfd-{f:D2}", 0, $"fac-d-{f:D2}", "fab",
+                    ConcurrencySlots: 64, MaxQueueDepth: 64, BaseRateBps: 10_000, ActorId: "worker-d"));
+                for (int k = 0; k < 64; k++)
+                    sd.EnqueueFacilityItem(new($"eqd-{f:D2}-{k:D2}", 0, $"it-d-{f:D2}-{k:D2}", $"fac-d-{f:D2}", "rec-d"));
+            }
+            var startBatch = sd.PollDeltas(new(SinceCursor: 0, Limit: 4_096));
+            Require(!startBatch.Truncated && !startBatch.GapDetected &&
+                    startBatch.Entries.Count(e => e.Category == "queues" && e.Kind == "itemStarted") == 1_088,
+                $"Expected 1,088 itemStarted deltas, got {startBatch.Entries.Count(e => e.Category == "queues" && e.Kind == "itemStarted")}.");
+
+            var adv = sd.AdvanceQueues(new("adv-delta-all", 1));
+            Require(adv.Applied && adv.TransitionsPruned && adv.Transitions.Length == 1_024,
+                $"Expected pruned advance response (1024), got len={adv.Transitions.Length}, pruned={adv.TransitionsPruned}.");
+            var endBatch = sd.PollDeltas(new(SinceCursor: startBatch.NextCursor, Limit: 4_096));
+            int completedDeltas = endBatch.Entries.Count(e => e.Category == "queues" && e.Kind == "itemCompleted");
+            Require(!endBatch.Truncated && !endBatch.GapDetected && completedDeltas == 1_088,
+                $"DeltaFeed dropped queue completions! Expected 1,088, got {completedDeltas}.");
+            Require(sd.QueueStatus(new(IncludeHistory: true)).RecentTransitions.Length == 1_024,
+                "Expected recentTransitions bounded at 1,024.");
+            sd.Save();
+        }
+        using (var sdRe = EngineSession.Connect(mfDelta, slotDelta))
+        {
+            var advRe = sdRe.AdvanceQueues(new("adv-delta-all", 1));
+            Require(!advRe.Applied && advRe.TransitionsPruned && advRe.Transitions.Length == 1_024,
+                "Pruned advance replay after Save/Open failed parity.");
+        }
+
+        // 1b) 4,095 grants + 1 pending unlocking item + new manual SetCapabilityGrant advancing across completion rolls back atomically
+        string slotEdge = Path.Combine(root, "queues-grant-edge.sim");
+        var mfEdge = Manifest("w-q-edge");
+        using (var se = EngineSession.Connect(mfEdge, slotEdge))
+        {
+            se.BindActor(new("hk-e", "worker-e", "unit"));
+            se.DefineCapability(new("ce-p", 0, "cap-p"));
+            se.DefineCapability(new("ce-u", 0, "cap-u"));
+            se.DefineFacility(new("fe-1", 0, "fac-e", "forge", BaseRateBps: 10_000, ActorId: "worker-e"));
+            se.DefineQueueRecipe(new("re-u", 0, "rec-eu", "forge", WorkRequired: 3, GrantsCapabilityId: "cap-u", GrantsScope: "facility"));
+            for (int i = 0; i < 4_095; i++)
+                se.SetCapabilityGrant(new($"ge-{i}", 0, $"ge-{i:D4}", "global", null, "cap-p", true));
+            se.EnqueueFacilityItem(new("ee-u", 0, "it-eu", "fac-e", "rec-eu"));
+            Reject<InvalidOperationException>(() => se.SetCapabilityGrant(new("ge-over", 5, "ge-over", "global", null, "cap-p", true)),
+                "Maximum capability grant count");
+            Require(se.QueueStatus().Tick == 0 && se.QueueStatus().Items.Single().Status == "running" &&
+                    se.QueueStatus().Grants.Length == 4_095,
+                "Failed SetCapabilityGrant (4095 + pending unlocker) did not roll back atomically.");
+        }
+
+        // 2) Grant exhaustion before item settlement rolls back atomically across AdvanceQueues & mutators without silent drop
+        string slotExh = Path.Combine(root, "queues-grant-exhaustion.sim");
+        var mfExh = Manifest("w-q-exh");
+        using (var sr = EngineSession.Connect(mfExh, slotExh))
+        {
+            sr.BeginDeltaFeed(new DeltaFeedOptions(256, Categories: ["queues"]));
+            sr.BindActor(new("hk-r", "worker-r", "unit"));
+            sr.DefineCapability(new("cr-perm", 0, "cap-perm"));
+            sr.DefineCapability(new("cr-u1", 0, "cap-u1"));
+            sr.DefineFacility(new("fr-norm", 0, "fac-norm", "forge",
+                ConcurrencySlots: 4, MaxQueueDepth: 8, BaseRateBps: 10_000, ActorId: "worker-r"));
+            sr.DefineFacility(new("fr-unl", 0, "fac-unl", "forge",
+                ConcurrencySlots: 4, MaxQueueDepth: 8, BaseRateBps: 10_000, ActorId: "worker-r"));
+            sr.DefineQueueRecipe(new("rr-norm", 0, "rec-norm", "forge", WorkRequired: 2, EscrowCosts: [new("ore", 10)]));
+            sr.DefineQueueRecipe(new("rr-u1", 0, "rec-u1", "forge", WorkRequired: 5,
+                EscrowCosts: [new("ore", 20)], GrantsCapabilityId: "cap-u1", GrantsScope: "facility"));
+
+            for (int i = 0; i < 4_096; i++)
+                sr.SetCapabilityGrant(new($"gp-{i}", 0, $"g-{i:D4}", "global", null, "cap-perm", true));
+
+            sr.EnqueueFacilityItem(new("en-norm", 0, "it-norm", "fac-norm", "rec-norm"));
+            sr.EnqueueFacilityItem(new("en-u1", 0, "it-u1", "fac-unl", "rec-u1"));
+            long seqBeforeFail = sr.QueueStatus().TransitionSequence;
+            long deltaCursorBefore = sr.DeltaFeedStatus().LatestCursor;
+
+            // Advancing past tick 5 must refuse grant exhaustion before settling it-u1 and roll back tick-2 it-norm too
+            Reject<InvalidOperationException>(() => sr.AdvanceQueues(new("adv-exhaust", 5)),
+                "Maximum capability grant count");
+            var stAfterAdvFail = sr.QueueStatus(new(IncludeHistory: true));
+            Require(stAfterAdvFail.Tick == 0 && stAfterAdvFail.TransitionSequence == seqBeforeFail,
+                "Failed AdvanceQueues mutated clock or transitionSequence.");
+            var normAfterFail = stAfterAdvFail.Items.Single(i => i.ItemId == "it-norm");
+            var u1AfterFail = stAfterAdvFail.Items.Single(i => i.ItemId == "it-u1");
+            Require(normAfterFail.Status == "running" && normAfterFail.WorkProgressBps == 0 && normAfterFail.Escrow[0].Consumed == 0,
+                "Failed AdvanceQueues failed to roll back earlier item completion & escrow.");
+            Require(u1AfterFail.Status == "running" && u1AfterFail.WorkProgressBps == 0 && u1AfterFail.Escrow[0].Consumed == 0,
+                "Failed AdvanceQueues left unlocking item partially settled.");
+            Require(!sr.EvaluateCapabilities(new(FacilityId: "fac-unl")).UnlockedCapabilities.Contains("cap-u1"),
+                "Failed AdvanceQueues leaked cap-u1 unlock.");
+            Require(sr.DeltaFeedStatus().LatestCursor == deltaCursorBefore && sr.PollDeltas(new(SinceCursor: deltaCursorBefore)).Entries.Length == 0,
+                "Failed AdvanceQueues emitted DeltaFeed entries.");
+
+            // Another mutator advancing clock across exhaustion must also fail and roll back atomically
+            Reject<InvalidOperationException>(() => sr.SetFacilityRate(new("m-fail", 5, "mod-fail", "global", RateMultiplierBps: 15_000)),
+                "Maximum capability grant count");
+            Require(sr.QueueStatus().Tick == 0 && sr.QueueStatus().RateModifiers.Length == 0 &&
+                    sr.QueueStatus().Items.Single(i => i.ItemId == "it-norm").Status == "running",
+                "Failed SetFacilityRate did not roll back atomically.");
+
+            // Revoke an existing permanent grant at tick 0 so it becomes evictable at tick 5 -> advance succeeds cleanly
+            Require(sr.SetCapabilityGrant(new("gp-rev", 0, "g-0000", "global", null, "cap-perm", false)),
+                "Revoking existing grant failed.");
+            var advOk = sr.AdvanceQueues(new("adv-ok", 5));
+            Require(advOk.Applied && advOk.Tick == 5, "Expected AdvanceQueues to succeed after evictable grant created.");
+            var stOk = sr.QueueStatus(new(IncludeTerminal: true));
+            Require(stOk.Grants.Length == 4_096 &&
+                    stOk.Items.Single(i => i.ItemId == "it-norm").Status == "completed" &&
+                    stOk.Items.Single(i => i.ItemId == "it-u1").Status == "completed" &&
+                    sr.EvaluateCapabilities(new(FacilityId: "fac-unl")).UnlockedCapabilities.Contains("cap-u1"),
+                "Expected completed items and cap-u1 grant after evicting g-0000.");
+            sr.Save();
+        }
+
+        using (var reopened = EngineSession.Connect(mfExh, slotExh))
+        {
+            var stRe = reopened.QueueStatus(new(IncludeTerminal: true));
+            Require(stRe.Tick == 5 && stRe.Grants.Length == 4_096 &&
+                    reopened.EvaluateCapabilities(new(FacilityId: "fac-unl")).UnlockedCapabilities.Contains("cap-u1"),
+                "Reopen after folded grant eviction failed parity.");
+        }
+    }
+
+    private static void CheckExpiryWakeupsForModifiersAndGrants(string root)
+    {
+        string slot = Path.Combine(root, "queues-expiry-wake.sim");
+        var mf = Manifest("w-q-exp-wake", ["behavior"], ["opportunities", "actionOutcomes"]);
+        using var s = EngineSession.Connect(mf, slot);
+        s.DefineNeed(new("focus", 100, 1, 2));
+        s.DefineResource(new("cell", 100));
+        s.DefineAction(new("charge", 1, "cell", 1, 2, [new("focus", 20)]));
+        s.SupplyTarget(new("pad-1", "cell", 10, 1));
+        s.SetupAutonomy(new([new("site-watch", [], ["pad-1"]), new("site-idle", [], [])], Execution: "host"));
+        s.BindActor(new("hk-w", "planner-1", "planner", Affiliations: ["blue"]));
+        s.BindActor(new("hk-i", "planner-idle", "planner", Affiliations: ["blue"]));
+        s.AddNeed(new("planner-1", "focus", 95));
+        s.AddNeed(new("planner-idle", "focus", 95));
+        s.EnrollActor(new("planner-1", "site-watch", Threshold: 50));
+        s.EnrollActor(new("planner-idle", "site-idle", Threshold: 50));
+
+        s.DefineFacility(new("f-m", 0, "fac-m", "foundry", BaseRateBps: 10_000, AffiliationId: "blue", SiteId: "site-watch", ActorId: "planner-1"));
+        s.DefineFacility(new("f-mp", 0, "fac-mp", "foundry", BaseRateBps: 10_000, Paused: true, AffiliationId: "blue", SiteId: "site-idle", ActorId: "planner-idle"));
+        s.SetFacilityRate(new("m-exp", 0, "mod-zero", "facility", "fac-m", RateMultiplierBps: 0, UntilTick: 5));
+        s.SetFacilityRate(new("m-expp", 0, "mod-zero-p", "facility", "fac-mp", RateMultiplierBps: 0, UntilTick: 5));
+
+        long bWake = 0;
+        AdvanceUntilActorDone(s, 1, ref bWake);
+        long dueIdleBefore = s.ReadAutonomy(new("planner-idle")).Actor!.Due;
+        Require(s.ReadAutonomy(new("planner-1")).Actor!.Due > 10 && dueIdleBefore > 10,
+            "Actors did not enter sleep before modifier expiry test.");
+
+        // 1) Timed modifier expiry at exact tick 5 on empty operational fac-m wakes planner-1; paused fac-mp does not wake planner-idle
+        s.AdvanceQueues(new("adv-m5", 5));
+        Require(s.ReadAutonomy(new("planner-1")).Actor!.Due == 5,
+            $"Timed modifier expiry failed to wake planner-1 at tick 5: due={s.ReadAutonomy(new("planner-1")).Actor!.Due}");
+        Require(s.ReadAutonomy(new("planner-idle")).Actor!.Due == dueIdleBefore,
+            "Expired modifier on paused facility caused spurious wakeup.");
+
+        // 2) Sparse advance past timed modifier expiry (UntilTick: 8 -> AdvanceQueues tick 10) wakes planner-1 at tick 10
+        s.SetFacilityRate(new("m-exp2", 6, "mod-zero2", "facility", "fac-m", RateMultiplierBps: 0, UntilTick: 8));
+        AdvanceUntilActorDone(s, 7, ref bWake);
+        Require(s.ReadAutonomy(new("planner-1")).Actor!.Due > 12, "planner-1 did not sleep after tick 7.");
+        s.AdvanceQueues(new("adv-m10", 10));
+        Require(s.ReadAutonomy(new("planner-1")).Actor!.Due == 10,
+            $"Sparse advance past timed modifier expiry failed to wake planner-1: due={s.ReadAutonomy(new("planner-1")).Actor!.Due}");
+
+        // 3) Timed grant expiry on empty operational facility wakes planner-1
+        s.DefineCapability(new("c-exp", 10, "cap-exp"));
+        s.DefineFacility(new("f-cap", 10, "fac-cap", "foundry", BaseRateBps: 10_000, AffiliationId: "blue",
+            SiteId: "site-watch", ActorId: "planner-1", RequiredCapabilities: ["cap-exp"]));
+        s.SetCapabilityGrant(new("g-exp", 10, "gr-exp", "facility", "fac-cap", "cap-exp", true, UntilTick: 15));
+        AdvanceUntilActorDone(s, 11, ref bWake);
+        Require(s.ReadAutonomy(new("planner-1")).Actor!.Due > 18, "planner-1 did not sleep before timed grant expiry.");
+        s.AdvanceQueues(new("adv-g16", 16));
+        Require(s.ReadAutonomy(new("planner-1")).Actor!.Due == 16,
+            $"Timed capability grant expiry failed to wake planner-1: due={s.ReadAutonomy(new("planner-1")).Actor!.Due}");
+
+        // 4) Simultaneous actor-scoped expiries do not cross-poison wakeup evaluation
+        s.DefineCapability(new("c-actor-only", 16, "cap-actor-only"));
+        s.SetCapabilityGrant(new("g-a1-t", 16, "gr-a1-exp", "actor", "planner-1", "cap-actor-only", true, UntilTick: 21));
+        s.SetCapabilityGrant(new("g-a2-t", 16, "gr-a2-exp", "actor", "planner-idle", "cap-actor-only", true, UntilTick: 21));
+        s.SetCapabilityGrant(new("g-a2-perm", 16, "gr-a2-perm", "actor", "planner-idle", "cap-actor-only", true));
+        AdvanceUntilActorDone(s, 17, ref bWake);
+        long dueIdleMultiBefore = s.ReadAutonomy(new("planner-idle")).Actor!.Due;
+        Require(s.ReadAutonomy(new("planner-1")).Actor!.Due > 24 && dueIdleMultiBefore > 24,
+            "Actors did not sleep before simultaneous actor expiry test.");
+        s.AdvanceQueues(new("adv-g22", 22));
+        Require(s.ReadAutonomy(new("planner-1")).Actor!.Due == 22,
+            $"Simultaneous actor grant expiry missed waking planner-1: due={s.ReadAutonomy(new("planner-1")).Actor!.Due}");
+        Require(s.ReadAutonomy(new("planner-idle")).Actor!.Due == dueIdleMultiBefore,
+            "Simultaneous actor grant expiry spuriously woke planner-idle despite backup grant.");
     }
 }
