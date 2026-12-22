@@ -75,6 +75,22 @@ internal static class HostErgonomics
         byte[] diskBefore = File.ReadAllBytes(slot);
         long aliceBefore = session.Balance("alice").Amount;
 
+        using (var fork = session.Fork(new ForkOptions(MaxOperations: 8, MaxTickAdvance: 5)))
+        {
+            // A field that is too long is refused by name, and the longest one allowed is accepted.
+            foreach (var (field, tooLong) in new (string, SocialEvent)[] {
+                ("value", new("fork-long", 6, "alice", "see", Subject: "road", Predicate: "status", Value: new string('v', 257))),
+                ("predicate", new("fork-long", 6, "alice", "see", Subject: "road", Predicate: new string('p', 257), Value: "clear")),
+                ("subject", new("fork-long", 6, "alice", "see", Subject: new string('s', 257), Predicate: "status", Value: "clear")) })
+            {
+                string? named = null, text = null;
+                try { fork.RecordSocial(tooLong); } catch (ArgumentException e) { named = e.ParamName; text = e.Message; }
+                Require(named == field && text!.Contains("256 characters") && text.Contains("ID") == (field != "value"), $"Too long {field} was not refused by name.");
+            }
+            Require(fork.RecordSocial(new("fork-long", 6, "alice", "see", Subject: "road", Predicate: "note", Value: new string('v', 256))),
+                "A value of 256 characters was refused.");
+        }
+
         using (var fork = session.Fork(new ForkOptions(MaxOperations: 2, MaxTickAdvance: 5)))
         {
             Require(fork.Balance("alice").Amount == aliceBefore, "Fork balance did not match parent.");

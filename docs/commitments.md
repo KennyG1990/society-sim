@@ -24,4 +24,16 @@ Follow `autonomyStatus.actor.choice`. The actor can leave early along remembered
 
 Send the next revision from the same source to correct the site or set `active` false. A commitment revision clears its lead. For a different target revoke the old commitment and issue a new one. Replaying the latest identical report returns `applied` false. Keep the paired checkpoint with the host save. See also [asking for help](help-seeking.md).
 
-Inspect autonomyStatus.actor.choice and goals. A feasible commitment adds 100 times importance (1–100) and 100 times urgency (0–100) divided by one plus slack, minus estimatedCost, to the normal weighted improvement. Experience adjusts the result. A stronger ordinary need wins ties. Compatible goals fulfilled by the same action share its one reservation and effect. The fulfilled value is the start tick of the last credited window. Timely success is required. The legacy workday roster and these timelines are mutually exclusive for the same actor, even while parked. Map shift work to a timed action if the actor must weigh it against other needs. It does not create wages automatically. Authorized one-shot agreements can additionally opt into `windowPolicy: "releaseOnFulfillment"` (see [agreements](agreements.md)) and reservation conflict inspection via `checkCommitmentConflict`.
+Inspect autonomyStatus.actor.choice and goals. A feasible commitment adds 100 times importance (1–100) and 100 times urgency (0–100) divided by one plus slack, minus estimatedCost, to the normal weighted improvement. Experience adjusts the result. A stronger ordinary need wins ties. Compatible goals fulfilled by the same action share its one reservation and effect. The fulfilled value is the start tick of the last credited window. Timely success is required. The legacy workday roster and these timelines are mutually exclusive for the same actor, even while parked. Map shift work to a timed action if the actor must weigh it against other needs. It does not create wages automatically.
+
+**Which one wins?** An ordinary need counts the squares: the units missing before the action, squared, minus the units missing after it, squared, all times the need's `weight`. So the size of your units decides. With `weight` 1, an action that fills the need completely, and no experience with either action yet:
+
+| Commitment `importance` (no `urgency` or cost) | The need wins from |
+| --- | --- |
+| 100 | 100 missing units |
+| 50 | 71 missing units |
+| 25 | 50 missing units |
+
+This doesn't depend on `capacity`. With a capacity of 200, the strongest commitment wins until half is missing. With a capacity of 10,000 it loses once 1% is missing. An action that restores only part of the need wins later: at importance 100, one that restores 20 units wins from 260 missing. For a need that should give way to a character's own decision, use a capacity of about 100 to 250.
+
+Authorized one-shot agreements can additionally opt into `windowPolicy: "releaseOnFulfillment"` (see [agreements](agreements.md)) and reservation conflict inspection via `checkCommitmentConflict`.

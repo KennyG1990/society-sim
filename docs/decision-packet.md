@@ -70,3 +70,11 @@ Outcomes (`DecisionReceipt`):
 * `choice in 1..N` -> `{"packetId": "...", "status": "accepted", "selected": <DecisionCandidate>, "reason": "..."}`
 * Re-submitting the identical `response` string for the same `packetId` returns the original receipt idempotently. Any different `response` for the same `packetId` fails atomically.
 * Submitting the chosen `actionId` / execution step still goes through the engine's ordinary physical/tick/custody validation when executed.
+
+### Carry out an accepted choice
+
+`resolveDecision` records the choice and starts nothing. The actor goes on with what its needs and duties say. To have it act on the choice, send [`setCommitment`](commitments.md) with the chosen `actionId` and `targetId`, a window that starts now, and an `importance` that beats the needs it should beat.
+
+- Give such wishes an action ID of their own. A commitment takes its action and target out of the actor's ordinary planning.
+- `setAmbition` with `suggestAction` is not a substitute. It is weighed by how much of its need is missing, so a full need ignores the suggestion, and a nearly full one usually loses to any other.
+- An actor holds 32 goal IDs, and used ones stay. Reuse them with a recurring window instead of making a new one per wish.
