@@ -21,10 +21,14 @@ internal sealed class PersonalMemory
     private int foldedCount;
     private long foldedThroughTick;
     private readonly Dictionary<string, string> foldedHashes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> actorObsVersions = new(StringComparer.Ordinal);
 
     internal int ActorCount => actors.Count;
     internal bool Registered(string actor) => actors.ContainsKey(actor);
     internal int ObservationCount => events.Count;
+    internal long ObservationVersion(string actorId) => actorObsVersions.GetValueOrDefault(actorId);
+    internal long PublicKnowledgeVersion => knowledge.PublicVersion;
+    internal long KnowledgeVersion(string actorId) => knowledge.ActorVersion(actorId);
     private long lastObsTick;
     internal long LastTick => Math.Max(lastObsTick, Math.Max(foldedThroughTick, knowledge.LastTick));
     internal void NoteObservationTick(long tick) { if (tick > lastObsTick) lastObsTick = tick; }
@@ -154,7 +158,11 @@ internal sealed class PersonalMemory
         events.Add(stored.EventId, stored);
         ordered.Add(stored);
         var memory = new Recollection(stored.EventId, stored.Tick, stored.Text, stored.Site, stored.Kind, stored.Subject);
-        foreach (var witness in witnesses) actors[witness].Add(memory);
+        foreach (var witness in witnesses)
+        {
+            actors[witness].Add(memory);
+            actorObsVersions[witness] = actorObsVersions.GetValueOrDefault(witness) + 1;
+        }
         return true;
     }
 

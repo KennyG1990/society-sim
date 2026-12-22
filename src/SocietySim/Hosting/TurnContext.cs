@@ -59,6 +59,14 @@ public sealed partial class EngineSession
     private TurnSnapshot? Current(ContextQuery q) => q.ListenerId==null ? null :
         snapshots.GetValueOrDefault(new(q.ActorId,q.ListenerId));
 
+    private (string Session, long Revision, long Tick) TurnContextStamp(string actorId, string? listenerId, string[]? additionalListeners)
+    {
+        if (listenerId == null || additionalListeners != null) return (turnSession, 0L, -1L);
+        return snapshots.TryGetValue(new(actorId, listenerId), out var snap)
+            ? (turnSession, snap.Revision, snap.Tick)
+            : (turnSession, 0L, -1L);
+    }
+
     private ContextQuery ContextAt(ContextQuery query)
     {
         var q=replies.WithTopic(query);

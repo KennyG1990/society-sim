@@ -76,6 +76,7 @@ internal sealed partial class Social
     internal bool Managed(string group) => managed.Contains(group);
     internal bool GroupExists(string group) => members.ContainsKey(group);
     internal bool HasEvent(string id) => events.ContainsKey(id);
+    internal int EvidenceVersion => events.Count;
     internal bool IsDeception(string id) =>
         deceptions.ContainsKey(id) || (events.TryGetValue(id, out var e) && e.Kind == "courier" && e.FalseClaim == true);
     internal bool IsHearsay(string id) => events.TryGetValue(id, out var e) && e.Kind is "tell" or "reading" or "lie" or "courier";

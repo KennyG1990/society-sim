@@ -37,7 +37,10 @@ internal sealed class ContextKnowledge
     private readonly Dictionary<string, KnowledgeCard> records = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<KnowledgeCard>> byActor = new(StringComparer.Ordinal);
     private readonly List<KnowledgeCard> publicCards = [];
+    private readonly Dictionary<string, long> actorVersions = new(StringComparer.Ordinal);
     internal long LastTick { get; private set; }
+    internal long PublicVersion { get; private set; }
+    internal long ActorVersion(string actorId) => actorVersions.GetValueOrDefault(actorId);
     internal bool HasRecord(string id) => records.ContainsKey(id);
     internal bool HasTurnCard(string id) => records.GetValueOrDefault(id)?.Domain=="turn";
     internal bool IsCanon(string id) => records.TryGetValue(id, out var card) && card.Basis == "canon";
@@ -86,11 +89,16 @@ internal sealed class ContextKnowledge
         }
         records.Add(saved.RecordId, saved);
         if (saved.Tick > LastTick) LastTick = saved.Tick;
-        if (saved.Public) publicCards.Add(saved);
+        if (saved.Public)
+        {
+            publicCards.Add(saved);
+            PublicVersion++;
+        }
         foreach (var actor in saved.KnownTo)
         {
             if (!byActor.TryGetValue(actor, out var list)) byActor.Add(actor, list = []);
             list.Add(saved);
+            actorVersions[actor] = actorVersions.GetValueOrDefault(actor) + 1;
         }
         return true;
     }

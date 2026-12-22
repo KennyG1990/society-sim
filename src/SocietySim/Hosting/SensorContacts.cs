@@ -354,9 +354,11 @@ internal sealed class SensorsBook
     private readonly List<SensorTransitionView> recentTransitions = [];
     private readonly Dictionary<string, SensorEventRecord> eventLog = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> actorActivity = new(StringComparer.Ordinal);
+    private long evidenceVersion;
 
     internal long Tick { get; private set; }
     internal long TransitionSequence { get; private set; }
+    internal long EvidenceVersion => evidenceVersion;
 
     internal bool HasEvent(string eventId) => eventLog.ContainsKey(eventId);
 
@@ -410,6 +412,7 @@ internal sealed class SensorsBook
     {
         EnsureEventCapacity();
         eventLog.Add(eventId, new(eventId, tick, kind, hash, advance, sweep));
+        evidenceVersion++;
     }
 
     private SensorPolicyConfig PolicyFor(string affiliationId) =>

@@ -125,11 +125,76 @@ internal sealed class DecisionPacketBook
 
     public void Clear() { packets.Clear(); oldest.Clear(); }
 
+    private readonly record struct EvidenceStamp(
+        string? AutoFocus,
+        long ActorObs,
+        long PublicKnow,
+        long ActorKnow,
+        long ListenerObs,
+        long ListenerKnow,
+        long[]? GroupMem,
+        int SocialVer,
+        int AffectVer,
+        long SensorsVer,
+        long LifecycleVer,
+        long ActorIdRev,
+        long ListenerIdRev,
+        long[]? GroupIdRevs,
+        string TurnSession,
+        long TurnRevision,
+        long TurnTick)
+    {
+        private static bool SeqEqual(long[]? a, long[]? b) =>
+            ReferenceEquals(a, b) || (a != null && b != null && a.AsSpan().SequenceEqual(b));
+
+        public bool Equals(EvidenceStamp other) =>
+            string.Equals(AutoFocus, other.AutoFocus, StringComparison.Ordinal) &&
+            ActorObs == other.ActorObs &&
+            PublicKnow == other.PublicKnow &&
+            ActorKnow == other.ActorKnow &&
+            ListenerObs == other.ListenerObs &&
+            ListenerKnow == other.ListenerKnow &&
+            SeqEqual(GroupMem, other.GroupMem) &&
+            SocialVer == other.SocialVer &&
+            AffectVer == other.AffectVer &&
+            SensorsVer == other.SensorsVer &&
+            LifecycleVer == other.LifecycleVer &&
+            ActorIdRev == other.ActorIdRev &&
+            ListenerIdRev == other.ListenerIdRev &&
+            SeqEqual(GroupIdRevs, other.GroupIdRevs) &&
+            string.Equals(TurnSession, other.TurnSession, StringComparison.Ordinal) &&
+            TurnRevision == other.TurnRevision &&
+            TurnTick == other.TurnTick;
+
+        public override int GetHashCode()
+        {
+            var h = new HashCode();
+            h.Add(AutoFocus, StringComparer.Ordinal);
+            h.Add(ActorObs);
+            h.Add(PublicKnow);
+            h.Add(ActorKnow);
+            h.Add(ListenerObs);
+            h.Add(ListenerKnow);
+            h.Add(SocialVer);
+            h.Add(AffectVer);
+            h.Add(SensorsVer);
+            h.Add(LifecycleVer);
+            h.Add(ActorIdRev);
+            h.Add(ListenerIdRev);
+            h.Add(TurnSession, StringComparer.Ordinal);
+            h.Add(TurnRevision);
+            h.Add(TurnTick);
+            return h.ToHashCode();
+        }
+    }
+
     public DecisionPacket Prepare(string world, DecisionRequest request, Behavior behavior, ActorIdentities ids,
         Deliberation? deliberation, PersonalMemory? memory, Social? social,
         AffectBook? affect, Func<string, string, long, bool> listenerCanSee,
         IReadOnlySet<string>? domains, Func<ContextQuery, ContextQuery> project,
-        SensorsBook? sensors = null, Func<long>? stateVersion = null)
+        SensorsBook? sensors = null,
+        Func<long>? lifecycleVersion = null,
+        Func<(string Session, long Revision, long Tick)>? turnContextStamp = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         ModuleCatalog.CheckId(request.ActorId, "actorId");
@@ -147,7 +212,9 @@ internal sealed class DecisionPacketBook
         var listeners = request.AdditionalListeners?.ToArray();
         var selected = request.Domains?.ToArray();
         string id = Guid.NewGuid().ToString("N");
-        DecisionPacket Snapshot()
+        (long GoalRevision, DecisionCandidate[] Legal, string? AutoFocus, ContextQuery Query,
+            Disposition? Personality, AffectSnapshot? AffectSnap, SensorContactView[]? VisibleContacts)
+            EvaluateEnvelope()
         {
             var legal = behavior.LegalCandidates(request.ActorId, ids, request.MaxCandidates);
             var goal = deliberation?.Goal(request.ActorId);
@@ -159,45 +226,109 @@ internal sealed class DecisionPacketBook
                 Automatic = request.Question == null, AutoFocus = autoFocus, Domains = selected, AdditionalListeners = listeners,
                 EpisodeId = request.EpisodeId, Practice = request.Practice
             });
-            var retrieval = new ContextRetrieval(world, request.MaxEvidence == 0 ? null : memory, query, domains,
-                request.MaxEvidence == 0 ? null : social, request.MaxEvidence == 0 ? null : sensors, ids);
-            Evidence[] evidence = request.MaxEvidence == 0 ? [] : retrieval.Compile(retrieval.Search()).Evidence;
-            return new(id, world, request.ActorId, request.Tick, goal?.Revision ?? 0, legal, evidence, Schema,
-                social?.PersonalityOf(request.ActorId))
-            {
-                Affect = listeners == null ? affect?.SnapshotFor(request.ActorId, request.Tick,
-                    request.ListenerId, listenerCanSee) : null,
-                VisibleContacts = sensors?.VisibleContactsForDecision(request.ActorId, request.ListenerId, request.Tick, ids, listeners)
-            };
+            var personality = social?.PersonalityOf(request.ActorId);
+            var affectSnap = listeners == null ? affect?.SnapshotFor(request.ActorId, request.Tick,
+                request.ListenerId, listenerCanSee) : null;
+            var visibleContacts = sensors?.VisibleContactsForDecision(request.ActorId, request.ListenerId, request.Tick, ids, listeners);
+            return (goal?.Revision ?? 0, legal, autoFocus, query, personality, affectSnap, visibleContacts);
         }
-        long preparedVersion = stateVersion?.Invoke() ?? -1;
-        var packet = Snapshot();
-        // Rebuild the same bounded projection at resolve. Unrelated world edits need not invalidate it.
-        byte[] Digest(DecisionPacket value) =>
+
+        Evidence[] BuildEvidence(ContextQuery query)
+        {
+            if (request.MaxEvidence == 0) return [];
+            var retrieval = new ContextRetrieval(world, memory, query, domains, social, sensors, ids);
+            return retrieval.Compile(retrieval.Search()).Evidence;
+        }
+
+        byte[] EnvelopeDigest(long goalRevision, DecisionCandidate[] legal, Disposition? personality,
+            AffectSnapshot? affectSnap, SensorContactView[]? visibleContacts) =>
             SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
             {
-                value,
+                id,
+                world,
+                request.ActorId,
+                request.Tick,
+                goalRevision,
+                legal,
+                personality,
+                affectSnap,
+                visibleContacts,
                 actorRevision = ids.Resolve(new(ActorId: request.ActorId))?.Revision,
                 listenerRevision = request.ListenerId == null ? null : ids.Resolve(new(ActorId: request.ListenerId))?.Revision,
                 groupRevisions = listeners?.Select(who => ids.Resolve(new(ActorId: who))?.Revision),
-                definitions = value.LegalMoves.Select(m => behavior.DecisionVersion(m.ActionId)),
+                definitions = legal.Select(m => behavior.DecisionVersion(m.ActionId)),
                 commitments = behavior.DecisionGoals(request.ActorId)
             }, EngineSession.Json));
-        var digest = Digest(packet);
-        long lastCheckedVersion = preparedVersion;
+
+        byte[] EvidenceDigest(Evidence[] rows) =>
+            SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(rows, EngineSession.Json));
+
+        EvidenceStamp CaptureEvidenceStamp(string? autoFocus)
+        {
+            long[]? groupMem = null;
+            long[]? groupIdRevs = null;
+            if (listeners != null)
+            {
+                groupMem = new long[listeners.Length * 2];
+                groupIdRevs = new long[listeners.Length];
+                for (int i = 0; i < listeners.Length; i++)
+                {
+                    string l = listeners[i];
+                    groupMem[i * 2] = memory?.ObservationVersion(l) ?? 0;
+                    groupMem[i * 2 + 1] = memory?.KnowledgeVersion(l) ?? 0;
+                    groupIdRevs[i] = ids.Resolve(new(ActorId: l))?.Revision ?? 0;
+                }
+            }
+            var (turnSession, turnRevision, turnTick) = turnContextStamp?.Invoke() ?? ("", 0L, -1L);
+            return new(
+                autoFocus,
+                memory?.ObservationVersion(request.ActorId) ?? 0,
+                memory?.PublicKnowledgeVersion ?? 0,
+                memory?.KnowledgeVersion(request.ActorId) ?? 0,
+                request.ListenerId == null ? 0 : memory?.ObservationVersion(request.ListenerId) ?? 0,
+                request.ListenerId == null ? 0 : memory?.KnowledgeVersion(request.ListenerId) ?? 0,
+                groupMem,
+                social?.EvidenceVersion ?? 0,
+                affect?.EvidenceVersion ?? 0,
+                sensors?.EvidenceVersion ?? 0,
+                lifecycleVersion?.Invoke() ?? 0,
+                ids.Resolve(new(ActorId: request.ActorId))?.Revision ?? 0,
+                request.ListenerId == null ? 0 : ids.Resolve(new(ActorId: request.ListenerId))?.Revision ?? 0,
+                groupIdRevs,
+                turnSession,
+                turnRevision,
+                turnTick);
+        }
+
+        var env = EvaluateEnvelope();
+        var evidence = BuildEvidence(env.Query);
+        var packet = new DecisionPacket(id, world, request.ActorId, request.Tick, env.GoalRevision, env.Legal, evidence, Schema, env.Personality)
+        {
+            Affect = env.AffectSnap,
+            VisibleContacts = env.VisibleContacts
+        };
+        var preparedEnvelopeDigest = EnvelopeDigest(env.GoalRevision, env.Legal, env.Personality, env.AffectSnap, env.VisibleContacts);
+        var preparedEvidenceDigest = EvidenceDigest(evidence);
+        var lastEvidenceStamp = CaptureEvidenceStamp(env.AutoFocus);
         if (oldest.Count == Capacity) packets.Remove(oldest.Dequeue());
         oldest.Enqueue(id);
         packets.Add(id, new(packet, () =>
         {
-            if (stateVersion != null)
-            {
-                long currentVersion = stateVersion();
-                if (currentVersion == lastCheckedVersion) return true;
-                if (!digest.AsSpan().SequenceEqual(Digest(Snapshot()))) return false;
-                lastCheckedVersion = currentVersion;
+            var curEnv = EvaluateEnvelope();
+            if (!preparedEnvelopeDigest.AsSpan().SequenceEqual(
+                    EnvelopeDigest(curEnv.GoalRevision, curEnv.Legal, curEnv.Personality, curEnv.AffectSnap, curEnv.VisibleContacts)))
+                return false;
+            if (request.MaxEvidence == 0)
                 return true;
-            }
-            return digest.AsSpan().SequenceEqual(Digest(Snapshot()));
+            var curStamp = request.EpisodeId == null ? CaptureEvidenceStamp(curEnv.AutoFocus) : default;
+            if (request.EpisodeId == null && curStamp.Equals(lastEvidenceStamp))
+                return true;
+            var curEvidence = BuildEvidence(curEnv.Query);
+            if (!preparedEvidenceDigest.AsSpan().SequenceEqual(EvidenceDigest(curEvidence)))
+                return false;
+            if (request.EpisodeId == null)
+                lastEvidenceStamp = curStamp;
+            return true;
         }));
         return packet;
     }
