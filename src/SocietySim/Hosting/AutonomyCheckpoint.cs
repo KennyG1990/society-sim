@@ -11,7 +11,7 @@ internal sealed partial class Behavior
             passages.Values.OrderBy(p => p.From, StringComparer.Ordinal).ThenBy(p => p.To, StringComparer.Ordinal).ToArray(),
             lastRequest, lastBatch, kept,
             journeys.Count==0?null:journeys.Values.OrderBy(b=>b.Policy.ActorId,StringComparer.Ordinal).ToArray(),
-            CaptureWork(),CaptureAgreements(),stops.Count==0?null:stops.Values.ToArray(),CaptureFences())
+            CaptureWork(),CaptureAgreements(),CaptureStops(),CaptureFences())
         {
             FoldedMap = folded,
             Hazards = CaptureHazards(),

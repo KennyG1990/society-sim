@@ -14,7 +14,7 @@ game.call("stopJourney", world=world, eventId=observation_id, actorId=actor_id,
 
 Fixed hosts use revision 0. Mixed hosts supply the current host owner revision and `sessionId` from `executionStatus`. Refresh the session on reconnect. Omit elapsed if unmeasured. A confirmed stop may precede the due tick or resolve a waiting trip. `lastStop` records measured ticks without advancing the clock again. `lastResult.kind` becomes `stopped`. The original trip retains the intended destination and cargo. The actor observes C and replans there. Other actors keep their own passage decisions. No arrival, delivery, wage or destination work is inferred.
 
-An exact retry returns `applied=false`. Conflicting receipts fail. Save with the matching host journal. Use the original generation and matching executable for rollback.
+An exact retry returns `applied=false`. Conflicting receipts fail. The save keeps each actor's latest stop and 4,096 earlier ones. Beyond that, the oldest from before the current tick are dropped. A retry of a dropped one fails and changes nothing, because a stop counts only in its own tick. Give every stop a new event ID. Save with the matching host journal. Use the original generation and matching executable for rollback.
 
 After setupAutonomy, check habitatVersion 1 on behavior. Send reviseHabitat with consecutive revision numbers across the map starting at 1. Repeat the identical change safely. Save the revision with the host generation.
 
