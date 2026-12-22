@@ -1,11 +1,7 @@
 #nullable enable
 using System;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using SocietySim.Hosting;
 
@@ -26,36 +22,6 @@ internal static class TransientHazardsContract
             return;
         }
         throw new Exception($"Expected {typeof(T).Name}.");
-    }
-
-    private static string ExtractJsonPayload(string checkpointPath)
-    {
-        byte[] raw = File.ReadAllBytes(checkpointPath);
-        int nl = Array.IndexOf(raw, (byte)'\n');
-        Require(nl > 0, "Invalid checkpoint framing.");
-        string header = Encoding.UTF8.GetString(raw, 0, nl + 1);
-        byte[] body = raw[(nl + 1 + 32)..];
-        if (header == "SocietySim.Host/1\n")
-            return Encoding.UTF8.GetString(body);
-
-        using var ms = new MemoryStream(body);
-        using var br = new BrotliStream(ms, CompressionMode.Decompress);
-        using var sr = new StreamReader(br, Encoding.UTF8);
-        return sr.ReadToEnd();
-    }
-
-    private static void WriteTamperedPlain(string checkpointPath, Action<JsonObject> mutate)
-    {
-        string json = ExtractJsonPayload(checkpointPath);
-        var root = JsonNode.Parse(json)!.AsObject();
-        mutate(root);
-        byte[] payload = Encoding.UTF8.GetBytes(root.ToJsonString());
-        byte[] digest = SHA256.HashData(payload);
-        byte[] header = Encoding.UTF8.GetBytes("SocietySim.Host/1\n");
-        using var fs = new FileStream(checkpointPath, FileMode.Create, FileAccess.Write, FileShare.None);
-        fs.Write(header);
-        fs.Write(digest);
-        fs.Write(payload);
     }
 
     private static void SetupBasicWorld(EngineSession s, bool withShelterSite = true, string execution = "sim",
@@ -396,28 +362,20 @@ internal static class TransientHazardsContract
             s.AdvanceAutonomy(new(1, 16, 1)); // now seeking shelter / moving
             s.Save();
         }
-        byte[] validBytes = File.ReadAllBytes(tamperBase);
-
-        File.WriteAllBytes(tamperBase, validBytes);
-        WriteTamperedPlain(tamperBase, root =>
+        SaveEdits.Refuse(simManifest, tamperBase, "Invalid active saved hazard.", root =>
         {
             root["behavior"]!["autonomy"]!["hazards"]![0]!["severity"] = 0;
         });
-        Reject<InvalidDataException>(() => EngineSession.Connect(simManifest, tamperBase));
 
-        File.WriteAllBytes(tamperBase, validBytes);
-        WriteTamperedPlain(tamperBase, root =>
+        SaveEdits.Refuse(simManifest, tamperBase, "Blocked shelter cannot specify a target site.", root =>
         {
             root["behavior"]!["autonomy"]!["minds"]![0]!["shelter"]!["status"] = "blocked";
         });
-        Reject<InvalidDataException>(() => EngineSession.Connect(simManifest, tamperBase));
 
-        File.WriteAllBytes(tamperBase, validBytes);
-        WriteTamperedPlain(tamperBase, root =>
+        SaveEdits.Refuse(simManifest, tamperBase, "Invalid saved site shelter flag.", root =>
         {
             root["behavior"]!["autonomy"]!["setup"]!["sites"]![0]!["sheltered"] = false;
         });
-        Reject<InvalidDataException>(() => EngineSession.Connect(simManifest, tamperBase));
 
         // 9. Challenger regression tests:
         // 9A. Safe-to-safe walk under active hazard & checkpoint save right at arrival (Finding 1)

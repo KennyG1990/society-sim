@@ -3,7 +3,6 @@ using System;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using SocietySim.Hosting;
@@ -60,64 +59,8 @@ internal static class SustainedActivitiesContract
         return JsonNode.Parse(jsonText)!.AsObject()["behavior"]!.AsObject();
     }
 
-    private static void TamperBehaviorAndExpectReject(HostManifest manifest, string slot, Action<JsonObject> mutate)
-    {
-        byte[] original = File.ReadAllBytes(slot);
-        try
-        {
-            int nl = Array.IndexOf(original, (byte)'\n');
-            Require(nl > 0, "Invalid checkpoint header.");
-            string header = Encoding.UTF8.GetString(original, 0, nl + 1);
-            byte[] body = original[(nl + 1 + 32)..];
-            bool compressed = header != "SocietySim.Host/1\n";
-            string jsonText;
-            if (!compressed)
-                jsonText = Encoding.UTF8.GetString(body);
-            else
-            {
-                using var ms = new MemoryStream(body);
-                using var br = new BrotliStream(ms, CompressionMode.Decompress);
-                using var sr = new StreamReader(br, Encoding.UTF8);
-                jsonText = sr.ReadToEnd();
-            }
-
-            var root = JsonNode.Parse(jsonText)!.AsObject();
-            mutate(root["behavior"]!.AsObject());
-
-            byte[] outBody;
-            if (!compressed)
-                outBody = Encoding.UTF8.GetBytes(root.ToJsonString());
-            else
-            {
-                using var ms = new MemoryStream();
-                using (var br = new BrotliStream(ms, CompressionLevel.SmallestSize, leaveOpen: true))
-                    br.Write(Encoding.UTF8.GetBytes(root.ToJsonString()));
-                outBody = ms.ToArray();
-            }
-            byte[] digest = SHA256.HashData(outBody);
-            byte[] headBytes = Encoding.UTF8.GetBytes(header);
-            byte[] tampered = new byte[headBytes.Length + digest.Length + outBody.Length];
-            headBytes.CopyTo(tampered, 0);
-            digest.CopyTo(tampered, headBytes.Length);
-            outBody.CopyTo(tampered, headBytes.Length + digest.Length);
-            File.WriteAllBytes(slot, tampered);
-
-            bool rejected = false;
-            try
-            {
-                using var s = EngineSession.OpenVerified(manifest, slot, Convert.ToHexStringLower(digest));
-            }
-            catch (Exception ex) when (ex is ArgumentException or InvalidDataException)
-            {
-                rejected = true;
-            }
-            Require(rejected, "Expected OpenVerified to reject tampered sustained activity checkpoint.");
-        }
-        finally
-        {
-            File.WriteAllBytes(slot, original);
-        }
-    }
+    private static void TamperBehaviorAndExpectReject(HostManifest manifest, string slot, string reason, Action<JsonObject> edit, bool seal = true) =>
+        SaveEdits.Refuse(manifest, slot, reason, root => edit(root["behavior"]!.AsObject()), seal);
 
     private static void TestOptOutParity(string directory)
     {
@@ -443,24 +386,24 @@ internal static class SustainedActivitiesContract
         }
 
         // Tamper suite
-        TamperBehaviorAndExpectReject(mf, slot, beh =>
+        TamperBehaviorAndExpectReject(mf, slot, "Invalid saved sustained timing or interval credit.", beh =>
         {
             beh["autonomy"]!["sustained"]!["active"]![0]!.AsObject()["creditedIntervals"] = 99;
         });
-        TamperBehaviorAndExpectReject(mf, slot, beh =>
+        TamperBehaviorAndExpectReject(mf, slot, "Invalid saved sustained timing or interval credit.", beh =>
         {
             beh["autonomy"]!["sustained"]!["active"]![0]!.AsObject()["observedElapsed"] = 99;
         });
-        TamperBehaviorAndExpectReject(mf, slot, beh =>
+        TamperBehaviorAndExpectReject(mf, slot, "Duplicate sustained occurrenceId.", beh =>
         {
             var act0 = beh["autonomy"]!["sustained"]!["active"]![0]!.DeepClone();
             beh["autonomy"]!["sustained"]!["active"]!.AsArray().Add(act0);
         });
-        TamperBehaviorAndExpectReject(mf, slot, beh =>
+        TamperBehaviorAndExpectReject(mf, slot, "Invalid saved sustained timing or interval credit.", beh =>
         {
             beh["autonomy"]!["sustained"]!["active"]![0]!.AsObject()["observedElapsed"] = 1;
         });
-        TamperBehaviorAndExpectReject(mf, slot, beh =>
+        TamperBehaviorAndExpectReject(mf, slot, "Duplicate sustained occurrenceId.", beh =>
         {
             var dup = beh["autonomy"]!["sustained"]!["active"]![0]!.DeepClone().AsObject();
             dup["actorId"] = "a";
@@ -470,7 +413,7 @@ internal static class SustainedActivitiesContract
             dup["lastReportTick"] = 4;
             beh["autonomy"]!["sustained"]!.AsObject()["history"] = new JsonArray(dup);
         });
-        TamperBehaviorAndExpectReject(mf, slot, beh =>
+        TamperBehaviorAndExpectReject(mf, slot, "Invalid saved sustained denial.", beh =>
         {
             var ev = new JsonObject
             {
@@ -480,10 +423,10 @@ internal static class SustainedActivitiesContract
             };
             beh["autonomy"]!["sustained"]!.AsObject()["denials"] = new JsonArray(ev.DeepClone(), ev);
         });
-        TamperBehaviorAndExpectReject(mf, slot, beh =>
+        TamperBehaviorAndExpectReject(mf, slot, "Invalid sustained activity checkpoint.", beh =>
         {
             beh["autonomy"]!["sustained"]!["digest"] = "0000000000000000000000000000000000000000000000000000000000000000";
-        });
+        }, seal: false);
     }
 
     private static void TestHazardAndReleaseBlockedStickyFreeze(string directory)

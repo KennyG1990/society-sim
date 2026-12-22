@@ -2,10 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json.Nodes;
 using SocietySim.Hosting;
 
@@ -109,63 +106,8 @@ internal static class DeliveryEndpointsContract
         }
     }
 
-    private static void TamperBehaviorAndExpectReject(HostManifest manifest, string slot, Action<JsonObject> mutate)
-    {
-        byte[] original = File.ReadAllBytes(slot);
-        try
-        {
-            int nl = Array.IndexOf(original, (byte)'\n');
-            Require(nl > 0, "Invalid checkpoint header.");
-            string header = Encoding.UTF8.GetString(original, 0, nl + 1);
-            byte[] body = original[(nl + 1 + 32)..];
-            string jsonText;
-            bool compressed = header != "SocietySim.Host/1\n";
-            if (!compressed)
-            {
-                jsonText = Encoding.UTF8.GetString(body);
-            }
-            else
-            {
-                using var ms = new MemoryStream(body);
-                using var br = new BrotliStream(ms, CompressionMode.Decompress);
-                using var sr = new StreamReader(br, Encoding.UTF8);
-                jsonText = sr.ReadToEnd();
-            }
-
-            var root = JsonNode.Parse(jsonText)!.AsObject();
-            var behaviorNode = root["behavior"]!.AsObject();
-            mutate(behaviorNode);
-
-            byte[] nextPayload;
-            if (!compressed)
-            {
-                nextPayload = Encoding.UTF8.GetBytes(root.ToJsonString());
-            }
-            else
-            {
-                using var ms = new MemoryStream();
-                using (var br = new BrotliStream(ms, CompressionMode.Compress, leaveOpen: true))
-                    br.Write(Encoding.UTF8.GetBytes(root.ToJsonString()));
-                nextPayload = ms.ToArray();
-            }
-            byte[] digest = SHA256.HashData(nextPayload);
-            using (var fs = File.Create(slot))
-            {
-                var hdrBytes = Encoding.UTF8.GetBytes(header);
-                fs.Write(hdrBytes);
-                fs.Write(digest);
-                fs.Write(nextPayload);
-            }
-            Reject<InvalidDataException>(() =>
-            {
-                using var _ = EngineSession.Connect(manifest, slot);
-            });
-        }
-        finally
-        {
-            File.WriteAllBytes(slot, original);
-        }
-    }
+    private static void TamperBehaviorAndExpectReject(HostManifest manifest, string slot, string reason, Action<JsonObject> edit) =>
+        SaveEdits.Refuse(manifest, slot, reason, root => edit(root["behavior"]!.AsObject()));
 
     public static void Check(string directory)
     {
@@ -619,12 +561,12 @@ internal static class DeliveryEndpointsContract
                 s.UpdateOrderEndpoints(new("ord-tmp", "auth", 1, 0, [new("B", Capacity: new("dock", 1)), new("A")], 25));
                 s.Save();
             }
-            TamperBehaviorAndExpectReject(manifest, slot, b =>
+            TamperBehaviorAndExpectReject(manifest, slot, "Invalid saved order endpoint state.", b =>
             {
                 var batch = b["autonomy"]!["work"]!["batches"]![0]!.AsObject();
                 batch["endpointRevision"] = 2;
             });
-            TamperBehaviorAndExpectReject(manifest, slot, b =>
+            TamperBehaviorAndExpectReject(manifest, slot, "Invalid saved order endpoint state.", b =>
             {
                 var batch = b["autonomy"]!["work"]!["batches"]![0]!.AsObject();
                 batch["endpointDeadline"] = 20;

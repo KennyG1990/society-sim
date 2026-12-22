@@ -2,10 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SocietySim.Hosting;
@@ -35,59 +32,8 @@ internal static class ReusableCapacityContract
             CheckpointEncoding = encoding
         };
 
-    private static void TamperWorkAndExpectReject(HostManifest manifest, string slot, Action<JsonObject> mutate)
-    {
-        byte[] original = File.ReadAllBytes(slot);
-        try
-        {
-            int nl = Array.IndexOf(original, (byte)'\n');
-            Require(nl > 0, "Invalid checkpoint header.");
-            string header = Encoding.UTF8.GetString(original, 0, nl + 1);
-            byte[] body = original[(nl + 1 + 32)..];
-            string jsonText;
-            bool compressed = header != "SocietySim.Host/1\n";
-            if (!compressed)
-                jsonText = Encoding.UTF8.GetString(body);
-            else
-            {
-                using var ms = new MemoryStream(body);
-                using var br = new BrotliStream(ms, CompressionMode.Decompress);
-                using var sr = new StreamReader(br, Encoding.UTF8);
-                jsonText = sr.ReadToEnd();
-            }
-
-            var root = JsonNode.Parse(jsonText)!.AsObject();
-            var work = root["behavior"]!["autonomy"]!["work"]!.AsObject();
-            mutate(work);
-
-            byte[] nextPayload;
-            if (!compressed)
-                nextPayload = Encoding.UTF8.GetBytes(root.ToJsonString());
-            else
-            {
-                using var ms = new MemoryStream();
-                using (var br = new BrotliStream(ms, CompressionMode.Compress, leaveOpen: true))
-                    br.Write(Encoding.UTF8.GetBytes(root.ToJsonString()));
-                nextPayload = ms.ToArray();
-            }
-            byte[] digest = SHA256.HashData(nextPayload);
-            byte[] framed = new byte[nl + 1 + 32 + nextPayload.Length];
-            Encoding.UTF8.GetBytes(header, framed.AsSpan(0, nl + 1));
-            digest.CopyTo(framed, nl + 1);
-            nextPayload.CopyTo(framed, nl + 1 + 32);
-            File.WriteAllBytes(slot, framed);
-
-            string hexDigest = Convert.ToHexStringLower(digest);
-            Reject<Exception>(() =>
-            {
-                using var s = EngineSession.OpenVerified(manifest, slot, hexDigest);
-            });
-        }
-        finally
-        {
-            File.WriteAllBytes(slot, original);
-        }
-    }
+    private static void TamperWorkAndExpectReject(HostManifest manifest, string slot, string reason, Action<JsonObject> edit, bool seal = true) =>
+        SaveEdits.Refuse(manifest, slot, reason, root => edit(root["behavior"]!["autonomy"]!["work"]!.AsObject()), seal);
 
     private static FacilityReport Facility(string actorId, string siteId, long rev, long tick, bool access = true,
         bool accepting = true, string source = "observer") =>
@@ -621,8 +567,8 @@ internal static class ReusableCapacityContract
         }
 
         // Tamper checks (capacities, capacityClaims, releasedCapacities) -> rejected by WorkDigest on OpenVerified.
-        TamperWorkAndExpectReject(mf, slot, w => w["capacityClaims"]!.AsArray()[0]!["slots"] = 0);
-        TamperWorkAndExpectReject(mf, slot, w => w["capacities"]!.AsArray()[0]!["slots"] = 5);
+        TamperWorkAndExpectReject(mf, slot, "Invalid saved capacity claim.", w => w["capacityClaims"]!.AsArray()[0]!["slots"] = 0);
+        TamperWorkAndExpectReject(mf, slot, "Invalid order checkpoint.", w => w["capacities"]!.AsArray()[0]!["slots"] = 5, seal: false);
     }
 
     private static void TestReplayReleaseCrossOwnerAndOldToken(string root)
@@ -677,7 +623,7 @@ internal static class ReusableCapacityContract
             Require(!s.ReleaseCapacity(relA), "Replay after reopen must remain idempotent (false).");
             Require(s.CapacityStatus(new("bay")).Pools.Single().Occupied == 1, "Replayed release freed C's claim!");
         }
-        TamperWorkAndExpectReject(mf, slot, w => w["releasedCapacities"]!.AsArray()[0]!["receipt"]!["evidenceId"] = "tampered");
+        TamperWorkAndExpectReject(mf, slot, "Invalid order checkpoint.", w => w["releasedCapacities"]!.AsArray()[0]!["receipt"]!["evidenceId"] = "tampered", seal: false);
     }
 
     private static void TestRevocationCapacityDropAndRegrantOldToken(string root)

@@ -2199,6 +2199,12 @@ internal sealed class SensorsBook
                 foldedSweepTicks, foldedTracks, foldedEvents, affiliationSequences
             }, DigestJson)));
 
+    internal static string ComputeImageDigest(SensorsImage image) => ComputeDigest(
+        image.Tick, image.TransitionSequence, image.DefaultPolicy,
+        image.AffiliationPolicies, image.Tracks, image.SweepCoverage,
+        image.RecentTransitions, image.Events, image.ActorActivity,
+        image.FoldedSweepTicks, image.FoldedTracks, image.FoldedEvents, image.AffiliationSequences);
+
     internal SensorsImage Capture()
     {
         var pols = affiliationPolicies
@@ -2284,12 +2290,7 @@ internal sealed class SensorsBook
             (image.FoldedEvents > 0 && image.Events.Length != MaxEvents))
             throw new InvalidDataException("Invalid sensors checkpoint header or counts.");
 
-        string expected = ComputeDigest(
-            image.Tick, image.TransitionSequence, image.DefaultPolicy,
-            image.AffiliationPolicies, image.Tracks, image.SweepCoverage,
-            image.RecentTransitions, image.Events, image.ActorActivity,
-            image.FoldedSweepTicks, image.FoldedTracks, image.FoldedEvents, image.AffiliationSequences);
-        if (!string.Equals(image.Digest, expected, StringComparison.Ordinal))
+        if (!string.Equals(image.Digest, ComputeImageDigest(image), StringComparison.Ordinal))
             throw new InvalidDataException("Sensors checkpoint digest mismatch.");
 
         try { ValidatePolicy(image.DefaultPolicy); }
