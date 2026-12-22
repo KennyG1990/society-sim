@@ -313,9 +313,9 @@ internal sealed partial class Behavior
         }
         LoadRoutes(image.Journeys);
         RestoreStops(image.Stops);
-        RestoreFences(image.Fences);
         RestoreWork(image.Work);
         RestoreAgreements(image.Agreements);
+        RestoreFences(image.Fences);
         ValidateAssets(image.Assets, directory);
         RestoreSustainedActivities(image.Sustained, directory);
         foreach (var m in minds.Values)

@@ -10,7 +10,7 @@ game.call("reportReach", world=world, actorId="unit", listener="operator",
           siteId="dock", outcome="assist", available=True, permitted=True)
 ```
 
-`EngineSession.ReportReach` takes the same fields. Attest only actual contact at the actor's site. Send a higher revision immediately when the listener moves, becomes busy, changes the kind of help offered, or withdraws permission. Revisions start at 1 and advance by one per requester and listener. Use a short window, at most 1,000 ticks, exclusive of `until`. Keep the revision counter with the paired save.
+`EngineSession.ReportReach` takes the same fields. Attest only actual contact at the actor's site. Send a higher revision immediately when the listener moves, becomes busy, changes the kind of help offered, or withdraws permission. Revisions start at 1 and advance by one per requester and listener. Use a short window, at most 1,000 ticks, exclusive of `until`. Keep the revision counter with the paired save. Each requester and listener takes one of 65,536 [permission records](agreements.md#offers-from-an-external-controller), which is freed only after the requester has retired.
 
 Read `helpIntent` again just before delivery. Only send its public signal to the selected listener. Record the existing `respondHelp` receipt. Delivery is distinct from relief. On reconnect the permission lapses. Reobserve with the next revision before retrying a pending signal using the same episode key. An old revision cannot reactivate contact. A reach report never grants authority to make an offer.
 

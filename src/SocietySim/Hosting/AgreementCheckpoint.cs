@@ -44,7 +44,7 @@ internal sealed partial class Behavior
             (image.Entries.Length > 0 || image.Entitlements is { Length: > 0 })), "Invalid agreement count.");
         if (image?.Entitlements is { } savedEnts)
         {
-            Require(savedEnts.Length <= 4096, "Too many saved entitlements.");
+            Require(savedEnts.Length <= MaxEntitlements, "Too many saved entitlements.");
             foreach (var e in savedEnts)
             {
                 ArgumentNullException.ThrowIfNull(e);
