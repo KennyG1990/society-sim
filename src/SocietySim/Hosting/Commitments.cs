@@ -155,11 +155,12 @@ internal sealed partial class Behavior
     private static long? CommitmentOver(GoalState g) => g.Rule.ProposalId!=null ? null :
         !g.Rule.Active ? g.RevokedAt??-1 : g.Rule.Period==0 ? g.Rule.End : null;
 
-    // An ended one still counts for the step that began in its window, and for help about a missed duty.
+    // Once its window is over, a commitment can no longer be fulfilled. But if the step that began in it fails,
+    // that still counts for its family. Help about a missed duty needs it as well.
     private bool CommitmentInUse(Mind m,GoalState g) =>
         m.Step is {} step && (m.Choice?.GoalId==g.Rule.GoalId ||
-            step.ActionId is string act && Matches(g.Rule,act,step.TargetId??"") &&
-            g.Rule.Active && actors[m.Profile.ActorId].Last is {} last && last.Tick<g.Rule.End) ||
+            g.Rule.Family!=null && g.IssuedTurn<m.Turns && step.ActionId is string act && Matches(g.Rule,act,step.TargetId??"") &&
+            actors[m.Profile.ActorId].Last is {} last && BeganInWindow(g,last.Tick)) ||
         m.Help is {} h && h.Policy.GoalId==g.Rule.GoalId && HelpOpen(h.State,h.Policy.Until) ||
         m.HelpConcerns?.Any(c=>c.Policy.GoalId==g.Rule.GoalId && HelpOpen(c.State,c.Policy.Until))==true;
 
@@ -274,6 +275,13 @@ internal sealed partial class Behavior
         long window=Window(c,start);
         long winEnd=Math.Min(window+(c.End-c.Start),horizon);
         return start>=window && g.Fulfilled!=window && finish<=winEnd;
+    }
+
+    private bool BeganInWindow(GoalState g,long start,ActorIdentity? identity=null)
+    {
+        long window=Window(g.Rule,start);
+        return IsGoalLiveAt(g.Rule,start,identity) && g.Fulfilled!=window && start>=window &&
+            start<Math.Min(window+(g.Rule.End-g.Rule.Start),GoalHorizonEnd(g.Rule));
     }
 
     private GoalState CreditGoal(GoalState g, long started)

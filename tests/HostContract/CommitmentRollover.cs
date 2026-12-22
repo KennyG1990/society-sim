@@ -285,26 +285,41 @@ internal static class CommitmentRolloverContract
     {
         string slot = Path.Combine(root, "past.sim");
         var game = HostWorld(slot, "home");
-        for (int i = 0; i < Max - 4; i++) Accept(game, Once($"live{i:D2}", 5_000, 5_005, "read", "bench"));
-        // Too short to be carried out, and over before the step begins.
-        Accept(game, Once("stale", 0, 1, "chat", "bench"));
+        Commitment Chat(string id, long start, long end) => Once(id, start, end, "chat", "bench") with { Family = "talk", Importance = 1 };
+        for (int i = 0; i < Max - 12; i++) Accept(game, Once($"live{i:D2}", 5_000, 5_005, "read", "bench"));
+        Accept(game, Chat("too short", 0, 1)); // Over before the step begins.
+        Accept(game, Chat("done", 0, 9) with { Importance = 100 });
+        To(game, 1);
+        Require(Ada(game) is { Step.ActionId: "chat", Choice.GoalId: "done" }, $"Setup: {JsonSerializer.Serialize(Ada(game))}");
         To(game, 3);
-        Accept(game, Once("open", 3, 7, "chat", "bench"));
-        Accept(game, Once("beside", 3, 7, "chat", null) with { Importance = 1 });
-        Accept(game, Once("taken back", 3, 7, "chat", "bench") with { Importance = 1 });
-        To(game, 4);
+        Require(game.RespondAutonomy(new("ada", Ada(game).Step!.Token, true)) != null && Goals(game).Single(g => g.Rule.GoalId == "done").Fulfilled == 0, "Setup: done.");
+        Accept(game, Once("open", 5, 9, "chat", "bench"));
+        Accept(game, Chat("beside", 5, 9) with { TargetId = null, Family = "company" });
+        Accept(game, Chat("no family", 5, 9) with { Family = null });
+        Accept(game, Chat("taken back", 5, 9));
+        Accept(game, Chat("not yet", 7, 9));
+        Accept(game, Chat("elsewhere", 5, 9) with { ActionId = "read" });
+        Accept(game, Chat("given up", 5, 9));
+        Accept(game, Revoked(Chat("given up", 5, 9)));
+        To(game, 6);
         Require(Ada(game) is { Step.ActionId: "chat", Choice.GoalId: "open" }, $"Setup: {JsonSerializer.Serialize(Ada(game))}");
-        Accept(game, Revoked(Once("taken back", 3, 7, "chat", "bench") with { Importance = 1 }));
-        To(game, 12);
+        Accept(game, Revoked(Chat("taken back", 5, 9)));
+        for (int i = 0; i < 3; i++) Accept(game, Chat($"too late {i}", 5, 9)); // The step began without them.
+        To(game, 14);
         game = Reopen(game, slot);
-        foreach (string id in new[] { "stale", "taken back" })
-        {
-            Accept(game, Once("instead of " + id, 5_000, 5_005, "read", "bench"));
-            Require(!Has(game, id), $"The step has nothing to do with {id}: {Names(game)}");
-        }
-        Require(Set(game, Always("next", "read")) == Full && Has(game, "open") && Has(game, "beside"), "The step under way may still be judged by both.");
+        Require(Goals(game).Length == Max, $"Setup: {Goals(game).Length} commitments.");
+        string[] idle = ["too short", "done", "no family", "taken back", "not yet", "elsewhere", "given up", "too late 0", "too late 1", "too late 2"];
+        for (int i = 0; i < idle.Length; i++)
+            Require(Set(game, Once($"instead {i}", 5_000, 5_005, "read", "bench")) == "true", $"The step can't change anything about {string.Join(", ", idle.Where(id => Has(game, id)))}.");
+        Require(!idle.Any(id => Has(game, id)), $"Dropped the wrong ones: {Names(game)}");
+        Require(Set(game, Always("next", "read")) == Full && Has(game, "open") && Has(game, "beside"), "The step may still count for both.");
+        // Without the commitment it was started for, a failure counts for the family of the other one.
+        Accept(game, Revoked(Once("open", 5, 9, "chat", "bench")));
+        Require(Set(game, Always("next", "read")) == Full, "The step still names its commitment.");
         Require(game.RespondAutonomy(new("ada", Ada(game).Step!.Token, false)) != null, "Setup: the step fails.");
-        Require(Set(game, Always("next", "read")) == "true" && !Has(game, "open") && Has(game, "beside"), $"After the step: {Names(game)}");
+        string felt = JsonSerializer.Serialize(game.InclinationStatus(new("ada", "company")));
+        Require(felt.Contains("\"ExperienceLosses\":1"), $"The failure must count for the family: {felt}");
+        Require(Set(game, Always("next", "read")) == "true" && Has(game, "open") != Has(game, "beside"), $"After the step: {Names(game)}");
         game.Dispose();
     }
 

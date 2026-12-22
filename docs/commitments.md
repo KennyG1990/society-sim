@@ -13,7 +13,7 @@ Start is inclusive. Finish by end, with travel included. Period zero means once.
 With 32 commitments, a new one takes the place of the one that ended longest ago. Below 32, nothing is dropped.
 
 - **Ended** means that a one-off's window is over, or that a commitment was revoked. It must have ended before the current tick. A recurring commitment goes on until you revoke it.
-- **What stays:** a commitment that the actor's current step was started for, or that open help names.
+- **What stays:** a commitment that the actor's current step was started for, or that open help names. One with a `family` stays too if the step began in its window, because a failure still counts for that family.
 - **The last commitment for an action and target** goes only when no other can. As long as it's there, the actor doesn't choose that action by itself. Once it's gone, the actor may.
 - **Directions** for a commitment leave with it.
 - **Agreements** get room in the same way when they're accepted.
