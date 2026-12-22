@@ -393,8 +393,10 @@ internal sealed partial class Social
         Check(e.Mandate==null || (e.Kind is "found" or "assemble") && e.Mandate.Valid);
         Check(e.Personality == null || e.Kind == "personality");
         Check((e.OriginTick == null && e.Channel == null && e.Retracts == null && e.Observer == null && e.FalseClaim == null) || e.Kind == "courier");
-        foreach (var field in new[] { e.EventId, a, e.Other, e.Subject, e.Predicate, e.Value, e.Reference, e.Channel, e.Retracts, e.Observer })
-            if (field != null) ModuleCatalog.CheckId(field, "social");
+        foreach (var (field, name) in new[] { (e.Other, "other"), (e.Subject, "subject"), (e.Predicate, "predicate"), (e.Reference, "reference"),
+            (e.Channel, "channel"), (e.Retracts, "retracts"), (e.Observer, "observer") })
+            if (field != null) ModuleCatalog.CheckId(field, name);
+        if (e.Value != null && !ModuleCatalog.ValidId(e.Value)) throw new ArgumentException("Supply a nonblank value of up to 256 characters.", "value");
         Check(e.Tick >= Tick && e.Tick <= 1_000_000_000_000 && e.Confidence is >= 1 and <= 100 &&
             (e.Until == null || e.Until > e.Tick) && ids.Resolve(new(ActorId:a)) != null && (e.Kind == "courier" || !departed.Contains(a)));
         if (b.Length > 0) Check(b != a && ids.Resolve(new(ActorId:b)) != null && (e.Kind == "expose" || !departed.Contains(b)));
