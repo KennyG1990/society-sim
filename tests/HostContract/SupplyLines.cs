@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -115,6 +116,7 @@ internal static class SupplyLinesContract
         CheckRegimeMultipliersAndSparseDenseParity(root);
         CheckWakeupsDeltasForksParkingLongevityAndTamper(root);
         CheckBidirectionalBulkTransitionsAndMutatorAdvance(root);
+        CheckReviewHardeningCases(root);
         Console.WriteLine("PASS: SupplyLines (#262 V6-S4) multi-commodity flow, affiliation isolation, priority preemption, regime multipliers, sparse-vs-dense parity, wakeups, longevity & tamper checks.");
     }
 
@@ -577,10 +579,11 @@ internal static class SupplyLinesContract
             for (int i = 0; i < 1030; i++)
                 s.RegisterSupplyConsumer(new($"cb-{i:D4}", 0, $"cb-{i:D4}", "iso-depot", "water", 5, 0, InitialBuffer: 0));
             var adv = s.AdvanceSupply(new("adv-bulk", 1));
-            Require(adv.Transitions.Length == SupplyBook.MaxTransitionHistory &&
+            Require(adv.TransitionsPruned &&
+                    adv.Transitions.Length == SupplyBook.MaxTransitionHistory &&
                     s.SupplyStatus().TransitionSequence == 1030 &&
                     s.SupplyStatus(new() { IncludeHistory = true }).RecentTransitions.Length == SupplyBook.MaxTransitionHistory,
-                $"Expected capped 1024 transitions with sequence 1030, got len={adv.Transitions.Length}");
+                $"Expected pruned 1024 transitions with sequence 1030, got len={adv.Transitions.Length}, pruned={adv.TransitionsPruned}");
             s.Save();
         }
         using (var reopened = EngineSession.Connect(mfBulk, slotBulk))
@@ -627,6 +630,230 @@ internal static class SupplyLinesContract
             Require(mutDeltas.Any(d => d.Kind == "supplyStrained" && d.Tick == 1 && d.SubjectId == "con") &&
                     mutDeltas.Any(d => d.Kind == "supplyCutOff" && d.Tick == 3 && d.SubjectId == "con"),
                 "Mutator clock advance failed to emit strained/cutOff deltas.");
+        }
+    }
+
+    private static void CheckReviewHardeningCases(string root)
+    {
+        // 1. Slow bottleneck-limited refill sparse jump (Finding #2 / Codex P2)
+        // Buffer=1_000_000_000, default RefillRate=1_000_000_000, cons=1, cap=2 => actual refill=1/tick -> must jump in O(1) solves!
+        string slotFastJump = Path.Combine(root, "sup-slow-refill.sim");
+        using (var s = EngineSession.Connect(Manifest("w-sup-slow-refill"), slotFastJump))
+        {
+            s.DefineSupplyNode(new("n1", 0, "src", "source", "fuel", 2));
+            s.DefineSupplyNode(new("n2", 0, "dst", "depot", "fuel", 0));
+            s.DefineSupplyEdge(new("e1", 0, "lane", "src", "dst", "fuel", 2));
+            s.RegisterSupplyConsumer(new("c1", 0, "con-1b", "dst", "fuel",
+                BaseConsumptionPerTick: 1, BufferCapacity: 1_000_000_000, InitialBuffer: 0));
+
+            var sw = Stopwatch.StartNew();
+            var adv = s.AdvanceSupply(new("adv-1b", 1_000_000_000L));
+            sw.Stop();
+            Require(sw.ElapsedMilliseconds < 2_000, $"Slow refill jump took too long ({sw.ElapsedMilliseconds} ms).");
+
+            var con = s.SupplyStatus(new() { IncludeHistory = true });
+            Require(con.Consumers.Single() is
+            {
+                CurrentBuffer: 1_000_000_000,
+                Status: "supplied",
+                CumulativeFlowDelivered: 2_000_000_000L,
+                CumulativeShortfall: 0
+            }, $"Unexpected 1e9 refill outcome: {con.Consumers.Single()}");
+            Require(adv.Transitions.Length == 2 &&
+                    adv.Transitions[0] is { Tick: 1, PreviousStatus: "supplied", NewStatus: "strained" } &&
+                    adv.Transitions[1] is { Tick: 1_000_000_000L, PreviousStatus: "strained", NewStatus: "supplied" },
+                $"Unexpected transitions during slow refill jump: {string.Join(", ", adv.Transitions.Select(t => $"{t.Tick}:{t.PreviousStatus}->{t.NewStatus}"))}");
+        }
+
+        // Multi-consumer shared bottleneck refill parity: dense 1-tick vs sparse jump across target completion & residual release
+        foreach (string? enc in new string?[] { null, "br2" })
+        {
+            string tag = enc ?? "plain";
+            string sd = Path.Combine(root, $"sup-mref-d-{tag}.sim");
+            string ss = Path.Combine(root, $"sup-mref-s-{tag}.sim");
+            var mf = Manifest($"w-sup-mref-{tag}", encoding: enc);
+            static void SeedMref(EngineSession s)
+            {
+                s.DefineSupplyNode(new("n1", 0, "src", "source", "ore", 5));
+                s.DefineSupplyNode(new("n2", 0, "dst", "depot", "ore", 0));
+                s.DefineSupplyEdge(new("e1", 0, "lane", "src", "dst", "ore", 5));
+                // Pass 1 consumes 1+1=2 leaving 3 residual. Hi fills 3/tick to 100 (exact at tick 34 where last 1 leaves 2 for Lo!).
+                s.RegisterSupplyConsumer(new("c1", 0, "con-hi", "dst", "ore",
+                    BaseConsumptionPerTick: 1, BufferCapacity: 100, InitialBuffer: 0, TargetBuffer: 100, RefillRatePerTick: 5, StrainThreshold: 40, Priority: 200));
+                s.RegisterSupplyConsumer(new("c2", 0, "con-lo", "dst", "ore",
+                    BaseConsumptionPerTick: 1, BufferCapacity: 100, InitialBuffer: 0, TargetBuffer: 100, RefillRatePerTick: 5, StrainThreshold: 20, Priority: 100));
+            }
+            using (var dense = EngineSession.Connect(mf, sd))
+            using (var sparse = EngineSession.Connect(mf, ss))
+            {
+                SeedMref(dense);
+                SeedMref(sparse);
+                for (long t = 1; t <= 150; t++) dense.AdvanceSupply(new($"d-{t}", t));
+                sparse.AdvanceSupply(new("s-150", 150));
+
+                var stD = dense.SupplyStatus(new() { IncludeHistory = true });
+                var stS = sparse.SupplyStatus(new() { IncludeHistory = true });
+                Require(stD.Consumers.SequenceEqual(stS.Consumers) &&
+                        stD.RecentTransitions.SequenceEqual(stS.RecentTransitions),
+                    $"Multi-consumer refill dense-vs-sparse mismatch ({tag}).");
+            }
+        }
+
+        // 2. Behavior-off bulk registration & unrelated-edit 0-wakeup guarantee (Findings #3 & #4)
+        string slotBehaviorOff = Path.Combine(root, "sup-no-beh.sim");
+        using (var s = EngineSession.Connect(Manifest("w-sup-nobeh"), slotBehaviorOff))
+        {
+            var sw = Stopwatch.StartNew();
+            for (int n = 0; n < 200; n++)
+            {
+                s.DefineSupplyNode(new($"nd-{n}", 0, $"node-{n}", n == 0 ? "source" : "depot", "grain", n == 0 ? 100 : 0));
+                for (int k = 0; k < 2; k++)
+                    s.RegisterSupplyConsumer(new($"cn-{n}-{k}", 0, $"con-{n}-{k}", $"node-{n}", "grain", 1, 10));
+            }
+            sw.Stop();
+            Require(s.SupplyStatus().Consumers.Length == 400 && sw.ElapsedMilliseconds < 2_500,
+                $"Behavior-off 400-consumer setup unexpected: count={s.SupplyStatus().Consumers.Length}, ms={sw.ElapsedMilliseconds}");
+        }
+
+        string slotWakeFilter = Path.Combine(root, "sup-wake-filter.sim");
+        using (var s = EngineSession.Connect(Manifest("w-sup-wf", ["behavior"], ["opportunities", "actionOutcomes"]), slotWakeFilter))
+        {
+            s.DefineNeed(new("energy", 100, 1, 10));
+            s.DefineResource(new("food", 100));
+            s.DefineAction(new("eat", 1, "food", 1, 1, [new("energy", 30)]));
+            s.SetupAutonomy(new([new("outpost", [], ["pantry"])]));
+            s.SupplyTarget(new("pantry", "food", 10, 1));
+            s.BindActor(new("hk-w", "w1", "worker", Affiliations: ["g1"]));
+            s.AddNeed(new("w1", "energy", 95));
+            s.EnrollActor(new("w1", "outpost", Threshold: 75));
+
+            s.DefineSupplyNode(new("n1", 0, "src-food", "source", "food", 5, AffiliationId: "g1"));
+            s.DefineSupplyNode(new("n2", 0, "dst-food", "depot", "food", 0, AffiliationId: "g1", SiteId: "outpost"));
+            s.DefineSupplyEdge(new("e1", 0, "lane-food", "src-food", "dst-food", "food", 5, Interdicted: true, InterdictionReason: "cut"));
+            s.RegisterSupplyConsumer(new("c1", 0, "c-w1", "dst-food", "food",
+                BaseConsumptionPerTick: 5, BufferCapacity: 5, InitialBuffer: 0, ActorId: "w1", AffiliationId: "g1", SiteId: "outpost"));
+            // Advance supply to tick 1 (puts c-w1 in cutOff) AND advance autonomy so w1 sleeps past tick 10
+            s.AdvanceSupply(new("as1", 1));
+            s.AdvanceAutonomy(new(1, 16, 1));
+            long sleepDue = s.ReadAutonomy(new("w1")).Actor!.Due;
+            Require(sleepDue > 10, $"Expected sleeping actor Due > 10, got {sleepDue}.");
+
+            // Setup unrelated ore source + disconnected food island, mutate repeatedly -> must NOT wake w1!
+            s.DefineSupplyNode(new("iso1", 1, "iso-food", "source", "food", 5));
+            s.DefineSupplyNode(new("iso2", 1, "iso-dst", "depot", "food", 0));
+            s.DefineSupplyEdge(new("iso-e", 1, "iso-lane", "iso-food", "iso-dst", "food", 5));
+            s.RegisterSupplyConsumer(new("iso-c", 1, "con-iso", "iso-dst", "food", 2, 10, InitialBuffer: 5));
+            for (int i = 0; i < 10; i++)
+                s.DefineSupplyNode(new($"ore-{i}", 1, $"ore-s-{i}", "source", "ore", 10 + i));
+            s.UpdateSupplyEdge(new("iso-u", 1, "iso-lane", CapacityPerTick: 1));
+            Require(s.ReadAutonomy(new("w1")).Actor!.Due == sleepDue,
+                $"Unrelated edits woke sleeping actor w1 (before={sleepDue}, after={s.ReadAutonomy(new("w1")).Actor!.Due}).");
+
+            // Restoring w1's own corridor MUST change its projected status and wake w1 immediately!
+            s.UpdateSupplyEdge(new("fix-w1", 2, "lane-food", Interdicted: false, ClearInterdictionReason: true));
+            long wokeDue = s.ReadAutonomy(new("w1")).Actor!.Due;
+            Require(wokeDue < sleepDue && wokeDue <= 2,
+                $"Restoring w1 supply failed to wake w1 (was {sleepDue}, now {wokeDue}).");
+        }
+
+        // 3. Bounded cached advance transitions across 800-tick flapping 1,000-consumer world + tamper checks (Finding #5)
+        string slotFlap = Path.Combine(root, "sup-flap-800.sim");
+        var mfFlap = Manifest("w-sup-flap");
+        using (var s = EngineSession.Connect(mfFlap, slotFlap))
+        {
+            s.DefineSupplyNode(new("fn1", 0, "src", "source", "water", 10_000));
+            s.DefineSupplyNode(new("fn2", 0, "dst", "depot", "water", 0));
+            s.DefineSupplyEdge(new("fe1", 0, "lane", "src", "dst", "water", 10_000, Open: false));
+            for (int i = 0; i < 1_000; i++)
+                s.RegisterSupplyConsumer(new($"fc-{i:D4}", 0, $"c-{i:D4}", "dst", "water", 5, 0, InitialBuffer: 0));
+
+            for (long t = 1; t <= 800; t++)
+            {
+                s.UpdateSupplyEdge(new($"ue-f-{t}", t - 1, "lane", Open: (t % 2) == 0));
+                var ar = s.AdvanceSupply(new($"adv-f-{t}", t));
+                Require(!ar.TransitionsPruned && ar.Transitions.Length == 1_000,
+                    $"Expected 1000 transitions at flapping tick {t}, got len={ar.Transitions.Length}, pruned={ar.TransitionsPruned}");
+            }
+            s.Save();
+        }
+        long saveBytes = new FileInfo(slotFlap).Length;
+        Require(saveBytes < 25L * 1024 * 1024, $"Flapping plain save bloated unexpectedly: {saveBytes} bytes.");
+
+        using (var reopened = EngineSession.Connect(mfFlap, slotFlap))
+        {
+            var repRecent = reopened.AdvanceSupply(new("adv-f-800", 800));
+            Require(!repRecent.Applied && !repRecent.TransitionsPruned && repRecent.Transitions.Length == 1_000,
+                $"Recent cached advance replay mismatch: applied={repRecent.Applied}, pruned={repRecent.TransitionsPruned}, len={repRecent.Transitions.Length}");
+            var repPruned = reopened.AdvanceSupply(new("adv-f-1", 1));
+            Require(!repPruned.Applied && repPruned.TransitionsPruned && repPruned.Transitions.Length == 0,
+                $"Pruned old advance replay mismatch: applied={repPruned.Applied}, pruned={repPruned.TransitionsPruned}, len={repPruned.Transitions.Length}");
+            Reject<InvalidOperationException>(() => reopened.AdvanceSupply(new("adv-f-1", 999)), "Conflicting supply eventId");
+        }
+
+        // Tamper checks for cached advance transition cap & pruned invariants
+        TamperAndExpectReject(mfFlap, slotFlap, r =>
+        {
+            var evs = r["supply"]!["events"]!.AsArray();
+            var adv800 = evs.First(e => e!["eventId"]!.GetValue<string>() == "adv-f-800")!;
+            adv800["advanceResult"]!["transitions"]!.AsArray().RemoveAt(0);
+            adv800["advanceResult"]!["transitionsPruned"] = true;
+            // TransitionsPruned=true with 999 (neither 0 nor 1024) transitions must be rejected
+        });
+        TamperAndExpectReject(mfFlap, slotFlap, r =>
+        {
+            var evs = r["supply"]!["events"]!.AsArray();
+            var adv796 = evs.First(e => e!["eventId"]!.GetValue<string>() == "adv-f-796")!;
+            var adv800 = evs.First(e => e!["eventId"]!.GetValue<string>() == "adv-f-800")!;
+            // Copy 1000 cached transitions back into pruned adv-796 -> total cached 5000 > 4096
+            adv796["advanceResult"]!["transitionsPruned"] = false;
+            var cloned = JsonNode.Parse(adv800["advanceResult"]!["transitions"]!.ToJsonString())!.AsArray();
+            adv796["advanceResult"]!["transitions"] = cloned;
+        });
+        TamperAndExpectReject(mfFlap, slotFlap, r =>
+        {
+            var evs = r["supply"]!["events"]!.AsArray();
+            var adv795 = evs.First(e => e!["eventId"]!.GetValue<string>() == "adv-f-795")!;
+            var adv799 = evs.First(e => e!["eventId"]!.GetValue<string>() == "adv-f-799")!;
+            // Monotonicity breach: newer adv-799 pruned while older adv-795 keeps transitions (total stays 4000 <= 4096)
+            adv795["advanceResult"]!["transitionsPruned"] = false;
+            adv795["advanceResult"]!["transitions"] = JsonNode.Parse(adv799["advanceResult"]!["transitions"]!.ToJsonString())!.AsArray();
+            adv799["advanceResult"]!["transitionsPruned"] = true;
+            adv799["advanceResult"]!["transitions"] = new JsonArray();
+        });
+
+        // 4. Affiliation isolation on edges (incl. half-neutral rival edge) & regimes in Status + QueryFlow (Finding #6)
+        string slotAffIso = Path.Combine(root, "sup-aff-iso.sim");
+        using (var s = EngineSession.Connect(Manifest("w-sup-aff-iso"), slotAffIso))
+        {
+            s.DefineSupplyNode(new("n1", 0, "b-src", "source", "fuel", 10, AffiliationId: "blue"));
+            s.DefineSupplyNode(new("n2", 0, "r-src", "source", "fuel", 10, AffiliationId: "red"));
+            s.DefineSupplyNode(new("n3", 0, "rel1", "relay", "fuel", 0)); // neutral
+            s.DefineSupplyNode(new("n4", 0, "rel2", "relay", "fuel", 0)); // neutral
+            s.DefineSupplyNode(new("n5", 0, "b-dst", "depot", "fuel", 0, AffiliationId: "blue"));
+            s.DefineSupplyNode(new("n6", 0, "r-dst", "depot", "fuel", 0, AffiliationId: "red"));
+
+            s.DefineSupplyEdge(new("eb", 0, "e-blue", "b-src", "rel1", "fuel", 10));
+            s.DefineSupplyEdge(new("en", 0, "e-neu", "rel1", "rel2", "fuel", 10));
+            s.DefineSupplyEdge(new("ebd", 0, "e-blue-dst", "rel2", "b-dst", "fuel", 10));
+            s.DefineSupplyEdge(new("er-half", 0, "e-red-half", "r-src", "rel1", "fuel", 10, Interdicted: true, InterdictionReason: "mined_by_red"));
+            s.DefineSupplyEdge(new("er-priv", 0, "e-red-priv", "r-src", "r-dst", "fuel", 10, Interdicted: true, InterdictionReason: "red_secret_lane"));
+
+            s.RegisterSupplyConsumer(new("cb", 0, "con-blue", "b-dst", "fuel", 4, 10, AffiliationId: "blue"));
+            s.RegisterSupplyConsumer(new("cr", 0, "con-red", "r-dst", "fuel", 4, 10, AffiliationId: "red"));
+
+            s.SetSupplyRegime(new("rb", 0, "rg-blue", "affiliation", ScopeId: "blue", Reason: "blue_ok"));
+            s.SetSupplyRegime(new("rr", 0, "rg-red", "affiliation", ScopeId: "red", Reason: "red_secret_regime"));
+            s.SetSupplyRegime(new("rrc", 0, "rg-red-con", "consumer", ScopeId: "con-red", Reason: "red_con_secret"));
+            s.SetSupplyRegime(new("rg", 0, "rg-global", "global", Reason: "global_weather"));
+
+            var blueStatus = s.SupplyStatus(new(AffiliationId: "blue"));
+            var blueFlow = s.QuerySupplyFlow(new(AffiliationId: "blue"));
+            Require(blueStatus.Edges.Select(e => e.EdgeId).Order().SequenceEqual(["e-blue", "e-blue-dst", "e-neu"]),
+                $"Blue SupplyStatus leaked rival edges: {string.Join(", ", blueStatus.Edges.Select(e => e.EdgeId))}");
+            Require(blueFlow.Edges.Select(e => e.EdgeId).Order().SequenceEqual(["e-blue", "e-blue-dst", "e-neu"]),
+                $"Blue QuerySupplyFlow leaked rival edges: {string.Join(", ", blueFlow.Edges.Select(e => e.EdgeId))}");
+            Require(blueStatus.Regimes.Select(r => r.RegimeId).Order().SequenceEqual(["rg-blue", "rg-global"]),
+                $"Blue SupplyStatus leaked rival regimes: {string.Join(", ", blueStatus.Regimes.Select(r => r.RegimeId))}");
         }
     }
 }

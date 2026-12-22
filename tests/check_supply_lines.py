@@ -101,6 +101,8 @@ def run_genre_scenario(
                scopeId=vocab["site_dst"], supplyKind=vocab["commodity"],
                consumptionMultiplierBps=15000, targetBufferMultiplierBps=15000, untilTick=15,
                reason=vocab["regime_reason"])
+        g.call("setSupplyRegime", eventId="dr-riv", tick=0, regimeId="rg-rival-secret", scope="affiliation",
+               scopeId=vocab["rival_aff"], supplyKind=vocab["commodity"], reason="rival_secret_reason")
 
     with GameConnection(cfg, slot_dense, dotnet=dotnet) as gd, GameConnection(cfg, slot_sparse, dotnet=dotnet) as gs:
         seed(gd)
@@ -110,6 +112,11 @@ def run_genre_scenario(
         rc0 = next(c for c in flow0["consumers"] if c["consumerId"] == vocab["rival_consumer"])
         # Rival must never leak from main source (eff cap 4 max on rival_src)
         assert rc0["steadyDelivered"] == 4 and rc0["unmetSteadyDemand"] == 2
+        assert {e["edgeId"] for e in flow0["edges"]} == {"e-riv-1", "e-riv-2"}
+
+        st_main = gs.call("supplyStatus", affiliationId=vocab["aff"])
+        assert {e["edgeId"] for e in st_main["edges"]} == {"e-main-1", "e-main-2", "e-det-1", "e-det-2"}
+        assert {r["regimeId"] for r in st_main["regimes"]} == {vocab["regime"]}
 
         for t in range(1, 25):
             gd.call("advanceSupply", eventId=f"adv-{t}", tick=t)
@@ -168,7 +175,7 @@ def run_genre_scenario(
     # Reload, replay idempotence, and configure park/unpark
     with GameConnection(cfg, slot_sparse, dotnet=dotnet) as g:
         rep = g.call("advanceSupply", eventId="adv-s4", tick=89)
-        assert rep["applied"] is False and rep["tick"] == 89
+        assert rep["applied"] is False and rep["tick"] == 89 and rep["transitionsPruned"] is False
         st_reload = g.call("supplyStatus", includeHistory=True)
         assert st_reload["tick"] == 89 and len(st_reload["recentTransitions"]) > 0
 

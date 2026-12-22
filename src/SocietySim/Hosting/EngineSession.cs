@@ -2321,7 +2321,7 @@ public sealed partial class EngineSession : IDisposable
         CheckForkMutation(request.Tick);
         var book = Enabled(supply, "supply");
         if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
-        bool applied = book.DefineNode(request, out var transitions, out var wakeActors, out var wakeSites);
+        bool applied = book.DefineNode(request, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
         bool recorded = RecordApplied(applied, request.Tick, "supply", "defineSupplyNode",
             eventId: request.EventId, actorId: request.AffiliationId,
             siteId: request.SiteId, subjectId: request.NodeId, referenceId: request.SupplyKind, amount: request.CapacityPerTick);
@@ -2335,7 +2335,7 @@ public sealed partial class EngineSession : IDisposable
         CheckForkMutation(request.Tick);
         var book = Enabled(supply, "supply");
         if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
-        bool applied = book.DefineEdge(request, out var transitions, out var wakeActors, out var wakeSites);
+        bool applied = book.DefineEdge(request, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
         bool recorded = RecordApplied(applied, request.Tick, "supply", "defineSupplyEdge",
             eventId: request.EventId, siteId: request.FromNodeId,
             subjectId: request.EdgeId, referenceId: request.ToNodeId, amount: request.CapacityPerTick);
@@ -2349,7 +2349,7 @@ public sealed partial class EngineSession : IDisposable
         CheckForkMutation(request.Tick);
         var book = Enabled(supply, "supply");
         if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
-        bool applied = book.UpdateEdge(request, out var transitions, out var wakeActors, out var wakeSites);
+        bool applied = book.UpdateEdge(request, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
         bool recorded = RecordApplied(applied, request.Tick, "supply", "updateSupplyEdge",
             eventId: request.EventId, subjectId: request.EdgeId,
             referenceId: request.InterdictionReason, amount: request.CapacityPerTick);
@@ -2363,7 +2363,7 @@ public sealed partial class EngineSession : IDisposable
         CheckForkMutation(request.Tick);
         var book = Enabled(supply, "supply");
         if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
-        bool applied = book.RegisterConsumer(request, identities!, out var transitions, out var wakeActors, out var wakeSites);
+        bool applied = book.RegisterConsumer(request, identities!, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
         bool recorded = RecordApplied(applied, request.Tick, "supply", "registerSupplyConsumer",
             eventId: request.EventId, actorId: request.ActorId ?? request.AffiliationId,
             siteId: request.SiteId, subjectId: request.ConsumerId, referenceId: request.NodeId, amount: request.BaseConsumptionPerTick);
@@ -2377,7 +2377,7 @@ public sealed partial class EngineSession : IDisposable
         CheckForkMutation(request.Tick);
         var book = Enabled(supply, "supply");
         if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
-        bool applied = book.SetRegime(request, out var transitions, out var wakeActors, out var wakeSites);
+        bool applied = book.SetRegime(request, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
         bool recorded = RecordApplied(applied, request.Tick, "supply", "setSupplyRegime",
             eventId: request.EventId, subjectId: request.RegimeId,
             referenceId: request.ScopeId ?? request.Scope, amount: request.TargetBufferMultiplierBps);
@@ -2391,7 +2391,7 @@ public sealed partial class EngineSession : IDisposable
         CheckForkMutation(request.Tick);
         var book = Enabled(supply, "supply");
         if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
-        bool applied = book.ReplenishBuffer(request, out var transitions, out var wakeActors, out var wakeSites);
+        bool applied = book.ReplenishBuffer(request, behavior != null, out var transitions, out var wakeActors, out var wakeSites);
         bool recorded = RecordApplied(applied, request.Tick, "supply", "replenishSupplyBuffer",
             eventId: request.EventId, subjectId: request.ConsumerId, referenceId: request.Source, amount: request.Delta);
         if (recorded) EmitSupplyTransitionsAndWake(transitions, wakeActors, wakeSites, request.Tick);
