@@ -142,6 +142,7 @@ internal sealed partial class Behavior
         if (image.NeedDeltas is { } savedNeedDeltas)
         {
             Require(savedNeedDeltas.Length <= MaxNeedDeltas, "Too many saved need deltas.");
+            long last = 0;
             foreach (var d in savedNeedDeltas)
             {
                 ArgumentNullException.ThrowIfNull(d);
@@ -156,6 +157,8 @@ internal sealed partial class Behavior
                     actors.TryGetValue(d.ActorId, out var actor) && actor.Levels.Any(l => l.NeedId == d.NeedId) &&
                     !foldedNeedDeltaHashes.ContainsKey(d.EventId) && !needDeltasById.ContainsKey(d.EventId),
                     "Invalid saved need delta.");
+                Require(d.Tick >= last, "Saved need deltas are out of order.");
+                last = d.Tick;
                 HoldNeedDelta(d);
             }
         }

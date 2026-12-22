@@ -238,6 +238,11 @@ internal static class NeedChangeRolloverContract
         Refused("A broken fingerprint was accepted.", save => Folded(save)["foldedHashes"]!["old0"] = "zz");
         Refused("A fingerprint of a held change was accepted.", save => Folded(save)["foldedHashes"]!["a4"] = new string('a', 32));
         Refused("A change held twice was accepted.", save => save["behavior"]!["needDeltas"]!.AsArray().Insert(1, save["behavior"]!["needDeltas"]![0]!.DeepClone()));
+        // a3 and a4 are both from tick 0.
+        void MoveTo1(JsonObject save, int index) => save["behavior"]!["needDeltas"]![index]!["tick"] = 1;
+        Refused("Held changes out of order were accepted.", save => MoveTo1(save, 0), "Saved need deltas are out of order.");
+        Edit(slot + ".forged", save => MoveTo1(save, 1));
+        EngineSession.Connect(manifest, slot + ".forged").Dispose();
         Refused("A count of zero was accepted.", save => { Folded(save)["foldedCount"] = 0; save["epoch"]!.AsObject().Remove("foldedNeedDeltas"); });
         Refused("A count that differs from the summary was accepted.", save => Folded(save)["foldedCount"] = 4, "epoch metadata");
     }
