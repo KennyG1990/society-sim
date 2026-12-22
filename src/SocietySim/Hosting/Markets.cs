@@ -335,9 +335,17 @@ internal sealed class MarketsBook
     private static int InOrder(MarketAnchor a, MarketAnchor b) =>
         string.CompareOrdinal(a.Site, b.Site) is var sites && sites != 0 ? sites : string.CompareOrdinal(a.Good, b.Good);
 
+    // No world gets near this many signals, so counting on from a saved number can't overflow.
+    private const long MaxDropped = 1L << 53;
+
     internal long DroppedCount => anchors.Values.Sum(q => q.Dropped);
-    internal static long DroppedSignals(MarketsImage? image) =>
-        image?.Folded?.Quotes.Aggregate(0L, (sum, q) => unchecked(sum + (q?.Signals ?? 0))) ?? 0;
+    /// <summary>Signals a save has dropped, or -1 if the saved numbers can't be right.</summary>
+    internal static long DroppedSignals(MarketsImage? image)
+    {
+        Int128 sum = 0;
+        foreach (var quote in image?.Folded?.Quotes ?? []) sum += quote?.Signals ?? 0;
+        return sum >= 0 && sum <= MaxDropped ? (long)sum : -1;
+    }
 
     internal void CheckHistory(long asOfTick)
     {

@@ -64,12 +64,17 @@ internal static class MarketHistoryContract
 
     private static string Look(EngineSession game, long asOf) => Answer(() => game.SettlementSignals(new(AsOfTick: asOf, IncludeSurplus: true)));
 
+    // All three save formats: a header line, a checksum and the text, packed except in the plain one.
     private static JsonObject Payload(string slot)
     {
         byte[] raw = File.ReadAllBytes(slot);
-        using var text = new BrotliStream(new MemoryStream(raw[(Array.IndexOf(raw, (byte)'\n') + 33)..]), CompressionMode.Decompress);
-        return JsonNode.Parse(text)!.AsObject();
+        int start = Array.IndexOf(raw, (byte)'\n') + 33;
+        Stream text = new MemoryStream(raw, start, raw.Length - start);
+        if (!Plain(raw)) text = new BrotliStream(text, CompressionMode.Decompress);
+        using (text) return JsonNode.Parse(text)!.AsObject();
     }
+
+    private static bool Plain(byte[] raw) => raw.AsSpan().StartsWith("SocietySim.Host/1\n"u8);
 
     private static JsonObject Markets(string slot) => Payload(slot)["markets"]!.AsObject();
 
@@ -77,18 +82,23 @@ internal static class MarketHistoryContract
 
     private static void Edit(string slot, string target, Action<JsonObject> edit)
     {
+        byte[] raw = File.ReadAllBytes(slot);
         var save = Payload(slot);
         edit(save);
-        using var packed = new MemoryStream();
-        using (var writer = new BrotliStream(packed, CompressionLevel.Fastest, leaveOpen: true)) writer.Write(Encoding.UTF8.GetBytes(save.ToJsonString()));
-        byte[] body = packed.ToArray();
-        File.WriteAllBytes(target, [.. "SocietySim.Host/E\n"u8, .. SHA256.HashData(body), .. body]);
+        byte[] body = Encoding.UTF8.GetBytes(save.ToJsonString());
+        if (!Plain(raw))
+        {
+            using var packed = new MemoryStream();
+            using (var writer = new BrotliStream(packed, CompressionLevel.Fastest, leaveOpen: true)) writer.Write(body);
+            body = packed.ToArray();
+        }
+        File.WriteAllBytes(target, [.. raw.AsSpan(0, Array.IndexOf(raw, (byte)'\n') + 1), .. SHA256.HashData(body), .. body]);
     }
 
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
         ("same prices", SamePrices), ("late repeat", LateRepeat), ("same tick", SameTick), ("size", Size),
-        ("older saves", OlderSaves), ("switched off", SwitchedOff), ("caravans", Caravans), ("options", Options), ("edited saves", EditedSaves)
+        ("older saves", OlderSaves), ("switched off", SwitchedOff), ("caravans", Caravans), ("options", Options), ("shortage orders", ShortageOrders), ("edited saves", EditedSaves)
     ];
 
     public static void Check(string root)
@@ -315,9 +325,9 @@ internal static class MarketHistoryContract
             try { using var game = EngineSession.Connect(manifest, slot); return JsonSerializer.Serialize(game.NetworkStatus()); }
             catch (InvalidDataException ex) { return ex.Message; }
         }
-        foreach (string slot in new[] { slotA, slotB })
+        static void Fill(string slot, string? encoding = "br2")
         {
-            using var game = Start(null, slot);
+            using var game = Start(null, slot, encoding);
             game.DefineRoute(new("road", 0, "road", "hub", "mill", 1, 2));
             for (int i = 0; i < 40; i++)
             {
@@ -327,6 +337,8 @@ internal static class MarketHistoryContract
             }
             game.Save();
         }
+        Fill(slotA);
+        Fill(slotB);
         string all = Open(bare, slotB);
         using (var game = EngineSession.Connect(bare, slotB)) game.Save();
         Require(Listed(slotA).Count == 40 && Listed(slotB).Count == 0, "Only the option may leave the list out.");
@@ -337,6 +349,19 @@ internal static class MarketHistoryContract
         using (var game = EngineSession.Connect(bare, slotA + ".off")) { game.Configure(off); game.Save(); }
         Require(Listed(slotA + ".off").Count == 0, "The list must go with the network switched off too.");
         using (var game = EngineSession.Connect(off, slotA + ".off")) { game.Configure(bare); Require(JsonSerializer.Serialize(game.NetworkStatus()) == all, "Switching the network off and on must change no answer."); }
+        // Other formats always have the list, so an empty one was edited.
+        foreach (string? encoding in new[] { null, "br1" })
+        {
+            string slot = slotA + "." + (encoding ?? "plain");
+            Fill(slot, encoding);
+            Require(Open(Manifest(null, encoding), slot) == all, $"A save in {encoding ?? "plain"} must open.");
+            Edit(slot, slot + ".edited", save => save["network"]!["summary"]!["caravanManifests"]!.AsArray().Clear());
+            Require(Open(Manifest(null, encoding), slot + ".edited") == "Only br2 checkpoints can leave out the caravan list.", $"A save in {encoding ?? "plain"} without its list must be refused.");
+            // A network without caravans has an empty list in every format.
+            string roads = slotA + ".roads." + (encoding ?? "plain");
+            using (var game = Start(null, roads, encoding)) { game.DefineRoute(new("road", 0, "road", "hub", "mill", 1, 2)); game.Save(); }
+            Require(Open(Manifest(null, encoding), roads).StartsWith('{'), $"A network without caravans must open in {encoding ?? "plain"}.");
+        }
         // What the list guarded is still guarded.
         Edit(slotB, slotB + ".edited", save => save["network"]!["events"]!.AsArray().Select(e => e!["dispatchCaravan"]).First(d => (string?)d?["caravanId"] == "caravan5")!["leaderId"] = "seller");
         Require(Open(bare, slotB + ".edited") == Tampered, "An edited caravan must be refused without the list.");
@@ -346,11 +371,74 @@ internal static class MarketHistoryContract
         Require(Listed(slotB).ToJsonString() == Listed(slotA).ToJsonString(), "Without the option the full list must come back.");
     }
 
+    // An order names a signal only when it is posted. It is carried out in the same way after the signal has left the save.
+    private static void ShortageOrders(string root)
+    {
+        static HostManifest With(int? keep) => Manifest(keep) with
+        {
+            Enable = [.. Manifest(keep).Enable, "behavior"], Provides = [.. Manifest(keep).Provides, "opportunities", "actionOutcomes"]
+        };
+        static ShortageOrder Order(string id, string signal) =>
+            new(id, "o-" + id, "part-" + id, 1, "raw", "craft", 1, "plate", "hub", "ops", 60, CommerceReference: signal);
+        var worlds = new[] { (int?)null, 2 }.Select(keep =>
+        {
+            string slot = Path.Combine(root, $"history-orders-{keep}.sim");
+            using (var game = Start(null, slot)) game.Save();
+            using (var start = EngineSession.Connect(With(keep), slot))
+            {
+                start.DefineNeed(new("energy", 100, 0));
+                start.AddNeed(new("buyer", "energy", 100));
+                start.SetupAutonomy(new([new("hub", [], [])], Execution: "host"));
+                start.EnrollActor(new("buyer", "hub"));
+                start.DefineProcedure(new("craft", 1, [new("melt", "raw", "plate", 2)]));
+                Market(start, "ore");
+                for (int i = 0; i < 9; i++)
+                {
+                    if (i > 0) start.AdvanceAutonomy(new(i, 16, i));
+                    start.RecordMarketSignal(Signal($"s{i}", i, 40));
+                    if (i == 0) Require(start.PostShortageOrder(Order("first", "s0")), "Setup: order.");
+                }
+                start.Save();
+            }
+            return EngineSession.Connect(With(keep), slot);
+        }).ToArray();
+        try
+        {
+            string Both(Func<EngineSession, object> call, string what)
+            {
+                string all = Answer(() => call(worlds[0])), few = Answer(() => call(worlds[1]));
+                Require(all == few, $"{what}: {all} or {few}.");
+                return all;
+            }
+            Require(Look(worlds[1], 0).Contains("no longer kept", StringComparison.Ordinal), "Setup: the first signals must be gone.");
+            Require(Both(g => g.PostShortageOrder(Order("first", "s0")), "Repeating the order") == "false", "A repeated order must be recognized.");
+            string kept = Both(g => g.PostShortageOrder(Order("second", "s8")), "An order for a kept signal");
+            Require(kept == "true", $"A kept signal must be accepted: {kept}");
+            Require(Answer(() => worlds[0].PostShortageOrder(Order("third", "s1"))) == "true" &&
+                    Answer(() => worlds[1].PostShortageOrder(Order("third", "s1"))) == "Unknown or inactive commerce/market shortage reference.", "A dropped signal must be refused for a new order.");
+            // The buyer has already taken the order, and only now hears that the place can be used.
+            long now = worlds[0].ReadAutonomy(new()).Tick;
+            Require(Both(g => g.ReportFacility(new("buyer", "hub", "ops", 1, now, true, true, [])), "A report on the place") == "true", "Setup: facility.");
+            for (int i = 0; i < 12 && worlds[0].OrderStatus(new("o-first")).Status != "delivered"; i++)
+            {
+                Both(g => g.AdvanceAutonomy(new(g.ReadAutonomy(new()).Tick + 1, 16, g.ReadAutonomy(new()).Batch + 1)), "Time passing");
+                Both(g => g.ReadAutonomy(new("buyer")).Actor!.Step is { } step && step.DueTick <= g.ReadAutonomy(new()).Tick
+                    ? g.RespondAutonomy(new("buyer", step.Token, true) { Work = new("o-first", "part-first", 1, "plate", "hub", "ops") }) : "waiting", "A step");
+            }
+            Require(Both(g => g.OrderStatus(new("o-first")).Status, "The finished order") == "\"delivered\"", "The order must be carried out.");
+            Both(g => g.ShortageStatus(new("first")), "The finished ticket");
+        }
+        finally { foreach (var world in worlds) world.Dispose(); }
+    }
+
     private static void Options(string root)
     {
         Require(ModuleCatalog.Describe().Single(m => m.Id == "markets").MarketHistoryVersion == 1, "Missing marketHistoryVersion.");
         foreach (var (keep, encoding, ok) in new (int, string?, bool)[] { (0, "br2", true), (100_000, "br2", true), (-1, "br2", false), (100_001, "br2", false), (5, "br1", false), (5, null, false) })
             Require((ModuleCatalog.Check(Manifest(keep, encoding)).Problems.Length == 0) == ok, $"Keeping {keep} with {encoding ?? "plain"} must be {(ok ? "accepted" : "refused")}.");
+        foreach (var (encoding, ok) in new (string?, bool)[] { ("br2", true), ("br1", false), (null, false) })
+            Require((ModuleCatalog.Check(Manifest(null, encoding) with { Compaction = new CompactionPolicy { OmitCaravanManifests = true } }).Problems.Length == 0) == ok,
+                $"Leaving out the caravan list with {encoding ?? "plain"} must be {(ok ? "accepted" : "refused")}.");
     }
 
     private static void EditedSaves(string root)
@@ -406,6 +494,22 @@ internal static class MarketHistoryContract
         Try("Prices from before a kept event", false, m => { Ore(m)["lastTick"] = 3; Quotes(m)[1]!["lastTick"] = 0; });
         Try("Prices from after the last event", false, m => { Ore(m)["lastTick"] = 12; Quotes(m)[1]!["lastTick"] = 12; foreach (var e in m["events"]!.AsArray()) if (e!["signal"] is { } s) s["tick"] = 12; });
         Try("No dropped signal", false, m => Ore(m)["signals"] = 0L);
+        Try("The most signals a save can state", true, m => { Ore(m)["signals"] = (1L << 53) - 1; Quotes(m)[1]!["signals"] = 1L; });
+        // Numbers that are too large must not get in by adding up to a small one.
+        foreach (var (counts, stated) in new (long[] Counts, long? Stated)[] {
+            ([1L << 53, 1], (1L << 53) + 1), ([long.MaxValue, 1], long.MinValue), ([long.MaxValue, long.MaxValue], -2), ([long.MaxValue, -1], long.MaxValue - 1),
+            ([6_148_914_691_236_517_206, 6_148_914_691_236_517_206, 6_148_914_691_236_517_206], 2), ([1L << 62, 1L << 62, 1L << 62, 1L << 62], null), ([long.MinValue, long.MinValue], null) })
+        {
+            string answer = Open(save =>
+            {
+                var quotes = Quotes(save["markets"]!.AsObject());
+                while (quotes.Count < counts.Length) quotes.Add(quotes[1]!.DeepClone());
+                for (int i = 0; i < counts.Length; i++) quotes[i]!["signals"] = counts[i];
+                save["epoch"]!["foldedMarketSignals"] = stated;
+            });
+            Require(answer.Contains("Invalid br2 epoch metadata", StringComparison.Ordinal), $"Signal counts {string.Join(", ", counts)}: {answer}");
+        }
+        Try("Too many signals, made up for by a negative number", false, m => { Ore(m)["signals"] = (1L << 53) + 5; Quotes(m)[1]!["signals"] = -5L; });
         Try("An empty quote", false, m => Quotes(m)[0] = null);
         Try("No quotes", false, m => m["folded"]!["quotes"] = new JsonArray());
         Try("No quotes and only the setup before them", false, m => { m["folded"]!["quotes"] = new JsonArray(); m["folded"]!["kept"] = 3; });

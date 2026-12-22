@@ -1949,6 +1949,9 @@ internal sealed class NetworkBook
     private static bool SameLifecycleEvent(LifecycleEvent a, LifecycleEvent b) =>
         a == b;
 
+    internal static bool LeavesOutCaravans(NetworkImage? image) =>
+        image is { Events: { } events, Summary.CaravanManifests: { Length: 0 } } && events.Any(e => e?.DispatchCaravan != null);
+
     // A br2 save may leave the caravan list out. The network digest covers every caravan on it.
     private static bool SameSummary(NetworkSummaryView rebuilt, NetworkSummaryView saved) =>
         rebuilt.Tick == saved.Tick &&

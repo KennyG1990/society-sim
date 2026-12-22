@@ -1,6 +1,6 @@
 # Dynamic Price Discovery, Civic Taxation & Covert Markets
 
-The opt-in `markets` module (`marketDynamicsVersion: 1`, `marketPricingVersion: 1`, `taxationVersion: 1`, `covertMarketVersion: 1`) adds bounded local price discovery, mandate-authorized municipal taxation/prohibitions, and accountable off-ledger covert trading on top of `economy`, `commerce`, and `institutions`.
+The opt-in `markets` module (`marketDynamicsVersion: 1`, `marketPricingVersion: 1`, `taxationVersion: 1`, `covertMarketVersion: 1`, `marketHistoryVersion: 1`) adds bounded local price discovery, mandate-authorized municipal taxation/prohibitions, and accountable off-ledger covert trading on top of `economy`, `commerce`, and `institutions`.
 
 ## Prerequisites and Conservation Guarantees
 

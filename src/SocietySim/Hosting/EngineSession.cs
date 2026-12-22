@@ -3566,6 +3566,10 @@ public sealed partial class EngineSession : IDisposable
             {
                 throw new InvalidDataException("Unexpected epoch metadata on non-epoch checkpoint.");
             }
+            else if (NetworkBook.LeavesOutCaravans(restored.Network))
+            {
+                throw new InvalidDataException("Only br2 checkpoints can leave out the caravan list.");
+            }
             return restored;
         }
         catch (JsonException ex)
