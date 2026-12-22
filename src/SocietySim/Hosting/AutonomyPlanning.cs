@@ -63,6 +63,9 @@ internal sealed partial class Behavior
             if (RegionOperationBlocked?.Invoke(identity.ActorId, route.Place) == true) continue;
             foreach (var target in sight.Targets)
             {
+                if (route.Place != mind.Place &&
+                    SensorSightingDisproven?.Invoke(identity.ActorId, target.TargetId, route.Place, sight.Tick, tick) == true)
+                    continue;
                 if (!byResource.TryGetValue(target.ResourceId, out var rules)) continue;
                 foreach (var original in rules)
                 {
@@ -624,14 +627,14 @@ internal sealed partial class Behavior
             var (discRoute, discPlan, dwellingMind) = TryPlanDiscretionary(
                 mind, actor, identity, known, memory, hazardActive, depart, out mind, out discretionaryWalk, directory);
             if (dwellingMind != null) return dwellingMind;
-            if (discPlan != null) plan = discPlan;
+            if (discPlan != null) { plan = discPlan; route = discPlan.First.Route; }
             else if (discRoute != null) route = discRoute;
         }
         else if (mind.Discretionary?.Active != null)
         {
             mind = ClearDiscretionaryForPreemption(mind, !IsDiscretionaryEnabled(mind) ? "policy" : "priority");
         }
-        if (route == null && mind.Place != mind.Profile.Home && !thinking && !blockedForShelter &&
+        if (route == null && plan == null && mind.Place != mind.Profile.Home && !thinking && !blockedForShelter &&
             (!hazardActive || PerceivedHazardSeverity(mind.Profile.Home, known, out _) == 0))
             route = routes.FirstOrDefault(r => r.Place == mind.Profile.Home);
         if (route is { Distance: > 0 } && tick <= MaxTick-Travel(known[mind.Place],route.First))

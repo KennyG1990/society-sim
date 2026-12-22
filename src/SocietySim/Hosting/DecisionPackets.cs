@@ -11,6 +11,7 @@ public sealed record DecisionPacket(string PacketId, string World, string ActorI
     DecisionCandidate[] LegalMoves, Evidence[] VisibleEvidence, string ResponseSchema, Disposition? Personality = null)
 {
     public AffectSnapshot? Affect { get; init; }
+    public SensorContactView[]? VisibleContacts { get; init; }
 }
 public sealed record DecisionProposal(string PacketId, string Response);
 public sealed record DecisionReceipt(string PacketId, string Status, DecisionCandidate? Selected = null, string? Reason = null);
@@ -41,6 +42,8 @@ internal sealed partial class Behavior
         {
             foreach (var store in targets.Values.OrderBy(t => t.Last.TargetId, StringComparer.Ordinal))
             {
+                if (SensorTargetVisible?.Invoke(actorId, store.Last.TargetId, SiteOfTarget(store.Last.TargetId), tick) == false)
+                    continue;
                 if (!byResource.TryGetValue(store.Last.ResourceId, out var rules)) continue;
                 foreach (var rule in rules)
                 {
@@ -88,7 +91,8 @@ internal sealed class DecisionPacketBook
 
     public DecisionPacket Prepare(string world, DecisionRequest request, Behavior behavior, ActorIdentities ids,
         Deliberation? deliberation, PersonalMemory? memory, Social? social,
-        AffectBook? affect = null, Func<string, string, long, bool>? listenerCanSee = null)
+        AffectBook? affect = null, Func<string, string, long, bool>? listenerCanSee = null,
+        SensorsBook? sensors = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         ModuleCatalog.CheckId(request.ActorId, "actorId");
@@ -120,13 +124,15 @@ internal sealed class DecisionPacketBook
 
         var affectSnap = affect?.SnapshotFor(request.ActorId, request.Tick, request.ListenerId,
             listenerCanSee ?? ((_, _, _) => false));
+        var visibleContacts = sensors?.VisibleContactsForDecision(request.ActorId, request.ListenerId, request.Tick, ids);
 
         string id = Guid.NewGuid().ToString("N");
         if (oldest.Count == Capacity) packets.Remove(oldest.Dequeue());
         oldest.Enqueue(id);
         var packet = new DecisionPacket(id, world, request.ActorId, request.Tick, goalRevision, legal, evidence, Schema, personality)
         {
-            Affect = affectSnap
+            Affect = affectSnap,
+            VisibleContacts = visibleContacts
         };
         packets.Add(id, new(packet));
         return packet;

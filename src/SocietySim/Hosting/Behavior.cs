@@ -43,6 +43,8 @@ internal sealed partial class Behavior(string world)
     internal Func<string, string, bool>? RegionOperationBlocked { get; set; }
     internal Func<string, string, bool>? RegionFacilityBlocked { get; set; }
     internal Func<string, string, string, bool>? RegionTransitBlocked { get; set; }
+    internal Func<string, string, string?, long, bool>? SensorTargetVisible { get; set; }
+    internal Func<string, string, string?, long, long, bool>? SensorSightingDisproven { get; set; }
     private long tick;
     private int pending;
     private const long MaxTick = 1_000_000_000_000;
@@ -451,6 +453,8 @@ internal sealed partial class Behavior(string world)
         foreach (var offer in offered)
         {
             var target = targets[offer.TargetId];
+            if (SensorTargetVisible?.Invoke(request.ActorId, offer.TargetId, SiteOfTarget(offer.TargetId), request.Tick) == false)
+                continue;
             if (!byResource.TryGetValue(target.Last.ResourceId, out var choices)) continue;
             foreach (var rule in choices)
             {

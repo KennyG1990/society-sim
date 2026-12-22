@@ -854,10 +854,11 @@ internal sealed partial class Behavior
     {
         WakeSustainedActor(actorId);
         bool hasRegionGating = RegionOperationBlocked != null || RegionFacilityBlocked != null || RegionTransitBlocked != null;
-        if (agreements.Count == 0 && !hasRegionGating) return;
+        bool hasSensorGating = SensorTargetVisible != null || SensorSightingDisproven != null;
+        if (agreements.Count == 0 && !hasRegionGating && !hasSensorGating) return;
         if (!minds.TryGetValue(actorId, out _)) return;
         var identity = ids.Resolve(new(ActorId: actorId));
-        bool wake = hasRegionGating;
+        bool wake = hasRegionGating || hasSensorGating;
         bool anyRestored = false;
         foreach (var a in agreements.Values.OrderBy(x => x.Terms.ProposalId, StringComparer.Ordinal).ToArray())
         {

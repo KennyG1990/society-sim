@@ -114,9 +114,11 @@ internal sealed partial class Behavior
             long horizon=GoalHorizonEnd(c);
             if (!c.Active || tick>=horizon) continue;
             // A real visit replaces the guess. An earlier positive sighting still permits timely departure.
+            bool isHere=d.SiteId==m.Place;
             if (row.CheckedAt!=null && (!known.TryGetValue(d.SiteId,out var seen) ||
                 !seen.Targets.Any(t=>t.TargetId==d.TargetId && t.ResourceId==rule.ResourceId &&
-                    t.Available>=rule.Units))) continue;
+                    t.Available>=rule.Units &&
+                    (isHere || SensorSightingDisproven?.Invoke(d.ActorId,t.TargetId,d.SiteId,seen.Tick,tick)!=true)))) continue;
             long start=Window(c,tick);
             if (g.Fulfilled==start || tick+rule.Duration>Math.Min(start+c.End-c.Start,horizon))
             {

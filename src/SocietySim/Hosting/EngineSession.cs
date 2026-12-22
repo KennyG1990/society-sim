@@ -44,6 +44,7 @@ public sealed partial class EngineSession : IDisposable
         public NetworkImage? Network { get; init; }
         public CommandImage? Command { get; init; }
         public RegionsImage? Regions { get; init; }
+        public SensorsImage? Sensors { get; init; }
     }
     private Cooperation? cooperation;
     private Institution? institution;
@@ -67,6 +68,7 @@ public sealed partial class EngineSession : IDisposable
     private CommandBook? command;
     private HashSet<string>? parkedCommandActors;
     private RegionsBook? regions;
+    private SensorsBook? sensors;
     private readonly DecisionPacketBook decisionPackets = new();
     private HashSet<string>? parkedOwners;
     private Social? social;
@@ -167,6 +169,15 @@ public sealed partial class EngineSession : IDisposable
         ValidateNetwork(loaded);
         ValidateCommand(loaded);
         if (loaded.Regions != null) RegionsBook.Restore(loaded.Regions);
+        if (loaded.Sensors != null)
+        {
+            if (loaded.Identities == null)
+                throw new InvalidDataException("Missing identity state for stored sensors history.");
+            if (loaded.Memory?.Cards?.Any(c => c.Domain == "intelligence" &&
+                c.RecordId.StartsWith(SensorsBook.TrackEvidencePrefix, StringComparison.Ordinal)) == true)
+                throw new InvalidDataException("Stored sensors history conflicts with manual 'sensors/' intelligence cards in memory.");
+            SensorsBook.Restore(loaded.Sensors, ActorIdentities.Restore(loaded.Identities));
+        }
         if (loaded.Workday != null)
         {
             var roster = ScheduledActors(loaded.Workday.Setup).ToHashSet(StringComparer.Ordinal);
@@ -400,6 +411,15 @@ public sealed partial class EngineSession : IDisposable
         {
             nextRegions = regions ?? (image.Regions == null ? new RegionsBook() : RegionsBook.Restore(image.Regions));
         }
+        SensorsBook? nextSensors = null;
+        if (selected.Contains("sensors"))
+        {
+            var memForSensors = nextMemory?.Capture() ?? memory?.Capture() ?? image.Memory;
+            if (memForSensors?.Cards?.Any(c => c.Domain == "intelligence" &&
+                c.RecordId.StartsWith(SensorsBook.TrackEvidencePrefix, StringComparison.Ordinal)) == true)
+                throw new InvalidOperationException("Cannot enable sensors while manual 'sensors/' intelligence cards exist in memory.");
+            nextSensors = sensors ?? (image.Sensors == null ? new SensorsBook() : SensorsBook.Restore(image.Sensors, nextIds!));
+        }
         image = new(world, nextMemory == null ? memory?.Capture() ?? image.Memory : null,
             nextEconomy == null ? economy?.Capture() ?? image.Economy : null,
             nextCivic == null ? civic?.Capture() ?? image.Civic : null,
@@ -422,7 +442,8 @@ public sealed partial class EngineSession : IDisposable
             Skills = nextSkills == null ? skills?.Capture() ?? image.Skills : null,
             Network = nextNetwork == null ? settlementNetwork?.Capture() ?? image.Network : null,
             Command = nextCommand == null ? command?.Capture() ?? image.Command : null,
-            Regions = nextRegions == null ? regions?.Capture() ?? image.Regions : null
+            Regions = nextRegions == null ? regions?.Capture() ?? image.Regions : null,
+            Sensors = nextSensors == null ? sensors?.Capture() ?? image.Sensors : null
         };
         cooperation = nextCooperation;
         institution = nextInstitution;
@@ -439,6 +460,7 @@ public sealed partial class EngineSession : IDisposable
         settlementNetwork = nextNetwork;
         command = nextCommand;
         regions = nextRegions;
+        sensors = nextSensors;
         parkedSkillsBusy = nextParkedSkillsBusy;
         parkedSkillsActors = nextParkedSkillsActors;
         parkedSkillsCoordinators = nextParkedSkillsCoordinators;
@@ -535,6 +557,11 @@ public sealed partial class EngineSession : IDisposable
                 regions.BlocksActorAtSite(actorId, siteId, "facility", identities!);
             behavior.RegionTransitBlocked = regions == null ? null : (actorId, fromSiteId, toSiteId) =>
                 regions.BlocksActorTransit(actorId, fromSiteId, toSiteId, identities!);
+            behavior.SensorTargetVisible = sensors == null ? null : (actorId, targetId, siteId, atTick) =>
+                IsSensorTargetVisibleToActor(actorId, targetId, siteId, atTick);
+            behavior.SensorSightingDisproven = sensors == null ? null : (actorId, targetId, siteId, sightingTick, atTick) =>
+                sensors.IsSightingDisproven(actorId, targetId, siteId, null, sightingTick, atTick, identities!,
+                    regions == null ? null : regions.RegionOfSite);
         }
         if (behavior != null)
         {
@@ -548,6 +575,8 @@ public sealed partial class EngineSession : IDisposable
             memory.Social = social;
             memory.Affect = affect;
             memory.AffectListenerCanSee = CanListenerSeeAffectEvidence;
+            memory.Sensors = sensors;
+            memory.Identities = identities;
         }
         if (memory != null && identities != null)
             foreach (var actor in identities.ActorIds) memory.Register(actor);
@@ -571,7 +600,8 @@ public sealed partial class EngineSession : IDisposable
         Skills = skills?.Capture() ?? image.Skills,
         Network = settlementNetwork?.Capture() ?? image.Network,
         Command = command?.Capture() ?? image.Command,
-        Regions = regions?.Capture() ?? image.Regions
+        Regions = regions?.Capture() ?? image.Regions,
+        Sensors = sensors?.Capture() ?? image.Sensors
     };
 
     private Image CaptureCompacted()
@@ -624,6 +654,7 @@ public sealed partial class EngineSession : IDisposable
             Network = settlementNetwork?.Capture() ?? image.Network,
             Command = command?.Capture() ?? image.Command,
             Regions = regions?.Capture() ?? image.Regions,
+            Sensors = sensors?.Capture() ?? image.Sensors,
             Epoch = new(1, nextSeq, foldedObs, foldedXfer, foldedUses)
             {
                 FoldedHabitatChanges = foldedHab > 0 ? foldedHab : null,
@@ -788,6 +819,7 @@ public sealed partial class EngineSession : IDisposable
         t = Math.Max(t, civic?.LastTick ?? CivicImageTick(image.Civic));
         t = Math.Max(t, command?.Tick ?? (image.Command?.Tick ?? 0));
         t = Math.Max(t, regions?.Tick ?? (image.Regions?.Tick ?? 0));
+        t = Math.Max(t, sensors?.Tick ?? (image.Sensors?.Tick ?? 0));
         return t;
     }
 
@@ -970,6 +1002,8 @@ public sealed partial class EngineSession : IDisposable
             throw new ArgumentException("Social input predates an existing commitment.");
         if (e.Kind == "exit" && e.Tick < CommandTick)
             throw new ArgumentException("Social exit predates existing command history.");
+        if (e.Kind == "exit" && e.Tick < SensorsObserverTick(e.ActorId))
+            throw new ArgumentException("Social exit predates existing sensor observation history.");
         if (e.Kind == "expose" && affect != null &&
             (e.Tick < SocialTick || e.Tick < LifecycleTick || (behavior != null && e.Tick > behavior.Now)))
             throw new ArgumentException("Expose clock conflicts with active affect, social, lifecycle, or behavior clock.");
@@ -1073,6 +1107,10 @@ public sealed partial class EngineSession : IDisposable
         if (card.Domain=="turn" && snapshots.Values.Any(s=>s.Facts.Any(f=>f.Id==card.RecordId)))
             throw new ArgumentException("Choose a distinct permanent record ID.");
         if (!Accepts(card.Domain)) throw new InvalidOperationException("Knowledge domain disabled.");
+        if ((sensors != null || image.Sensors != null) &&
+            card.Domain == "intelligence" &&
+            card.RecordId.StartsWith(SensorsBook.TrackEvidencePrefix, StringComparison.Ordinal))
+            throw new ArgumentException("Sensor track evidence is managed by the sensors module.");
         return RecordApplied(Retrieval.Learn(card), card.Tick, "memory", "learn", eventId: card.RecordId,
             subjectId: card.Domain, referenceId: card.OriginId, isPrivate: true);
     }
@@ -1802,6 +1840,8 @@ public sealed partial class EngineSession : IDisposable
             throw new InvalidOperationException($"Restore command context before migrating '{actorId}'.");
         if (tick < CommandTick)
             throw new ArgumentException($"Caravan migration predates existing command history for '{actorId}'.");
+        if (tick < SensorsObserverTick(actorId))
+            throw new ArgumentException($"Caravan migration predates existing sensor observation for '{actorId}'.");
         CheckPositionProvider(actorId, null);
         behavior?.CheckLifecycleBlock(actorId, allowEnrolled: false, tick);
     }
@@ -2229,6 +2269,203 @@ public sealed partial class EngineSession : IDisposable
 
     public RegionStatusView RegionStatus(RegionStatusQuery? query = null) =>
         Enabled(regions, "regions").Status(query);
+
+    private long SensorsObserverTick(string actorId)
+    {
+        if (sensors != null) return sensors.LatestObserverTick(actorId);
+        if (image.Sensors == null) return -1;
+        long latest = -1;
+        foreach (var aa in image.Sensors.ActorActivity)
+        {
+            if (aa.ActorId == actorId && aa.LatestTick > latest)
+                latest = aa.LatestTick;
+        }
+        return latest;
+    }
+
+    private IEnumerable<(long SightingTick, string? SiteId, string? RegionId)> OwnConfirmedSensorObservations(
+        string actorId, string? subjectId, string? siteId, string? regionId, long asOfTick)
+    {
+        Func<string, string?>? siteToRegion = regions == null ? null : regions.RegionOfSite;
+        if (behavior != null)
+        {
+            foreach (var (bTick, bSite) in behavior.OwnSightingsAtOrBefore(actorId, subjectId, siteId, regionId, asOfTick, siteToRegion))
+                yield return (bTick, bSite, siteToRegion?.Invoke(bSite));
+        }
+        if (memory != null)
+        {
+            foreach (var (mTick, mSite) in memory.WitnessedSubjectOrSiteRecords(actorId, subjectId, siteId, regionId, asOfTick, siteToRegion))
+                yield return (mTick, mSite, mSite == null ? null : siteToRegion?.Invoke(mSite));
+        }
+    }
+
+    private bool IsSensorTargetVisibleToActor(string actorId, string targetId, string? siteId, long atTick)
+    {
+        if (sensors == null || !sensors.EnforcesBehaviorVisibilityFor(actorId, identities!))
+            return true;
+        if (sensors.HasLiveTargetTrackForActor(actorId, targetId, atTick, identities!))
+            return true;
+        Func<string, string?>? siteToRegion = regions == null ? null : regions.RegionOfSite;
+        if (behavior != null)
+        {
+            foreach (var (bTick, bSite) in behavior.OwnSightingsAtOrBefore(actorId, targetId, siteId, null, atTick, siteToRegion))
+            {
+                string? effSite = bSite ?? siteId;
+                string? effReg = effSite == null ? null : siteToRegion?.Invoke(effSite);
+                if (!sensors.IsSightingDisproven(actorId, targetId, effSite, effReg, bTick, atTick, identities!, siteToRegion))
+                    return true;
+            }
+        }
+        if (memory != null)
+        {
+            foreach (var (mTick, mSite) in memory.WitnessedSubjectOrSiteRecords(actorId, targetId, null, null, atTick, siteToRegion))
+            {
+                string? effSite = mSite ?? siteId;
+                string? effReg = effSite == null ? null : siteToRegion?.Invoke(effSite);
+                if (!sensors.IsSightingDisproven(actorId, targetId, effSite, effReg, mTick, atTick, identities!, siteToRegion))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private void EmitSensorTransitionsAndWake(
+        List<SensorTransitionView> transitions,
+        HashSet<string> affectedAffiliations,
+        HashSet<string> wakeSites,
+        long wakeTick,
+        bool wakeAllSites = false)
+    {
+        for (int i = 0; i < transitions.Count; i++)
+        {
+            var tr = transitions[i];
+            if (tr.PreviousState == "none")
+                continue;
+            string deltaKind = tr.NewState switch
+            {
+                "stale" => "sensorStale",
+                "lost" => "sensorLost",
+                "disproven" => "sensorDisproven",
+                _ => "sensorConfirmed"
+            };
+            EmitDelta(tr.Tick, "sensors", deltaKind,
+                actorId: tr.AffiliationId,
+                subjectId: tr.TrackId,
+                referenceId: tr.ReferenceEventId ?? tr.Trigger,
+                amount: tr.Confidence,
+                isPrivate: true);
+        }
+        if (behavior != null && affectedAffiliations.Count > 0)
+        {
+            foreach (string aff in affectedAffiliations.Order(StringComparer.Ordinal))
+                behavior.WakeForSensorAffiliation(aff, wakeSites, wakeTick, identities!, wakeAllSites);
+        }
+    }
+
+    public bool SetSensorPolicy(SensorPolicyRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(sensors, "sensors");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.SetPolicy(request, regions == null ? null : regions.SitesInRegion,
+            out var transitions, out var affs, out var wakeSites, out bool wakeAll);
+        bool recorded = RecordApplied(applied, request.Tick, "sensors", "setSensorPolicy",
+            eventId: request.EventId, actorId: request.AffiliationId,
+            subjectId: request.ClearAffiliationOverride ? "clear" : "policy", isPrivate: true);
+        if (recorded) EmitSensorTransitionsAndWake(transitions, affs, wakeSites, request.Tick, wakeAll);
+        return recorded;
+    }
+
+    public bool ReportSensorDetection(SensorDetectionRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(sensors, "sensors");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.ReportDetection(
+            request, identities!, Departed,
+            regions == null ? null : regions.HasRegion,
+            regions == null ? null : regions.RegionOfSite,
+            regions == null ? null : regions.SitesInRegion,
+            out var transitions, out var affs, out var wakeSites, out bool wakeAll);
+        bool recorded = RecordApplied(applied, request.Tick, "sensors", "reportSensorDetection",
+            eventId: request.EventId, actorId: request.AffiliationId, otherActorId: request.ObserverActorId,
+            siteId: request.SiteId, subjectId: request.TrackId, referenceId: request.SubjectId ?? request.Category ?? request.Signature,
+            amount: request.Confidence, isPrivate: true);
+        if (recorded) EmitSensorTransitionsAndWake(transitions, affs, wakeSites, request.Tick, wakeAll);
+        return recorded;
+    }
+
+    public SensorSweepResult ReportAreaSweep(SensorSweepRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(sensors, "sensors");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        var res = book.ReportSweep(
+            request, identities!, Departed,
+            regions == null ? null : regions.HasRegion,
+            regions == null ? null : regions.RegionOfSite,
+            regions == null ? null : regions.SitesInRegion,
+            out var transitions, out var affs, out var wakeSites, out bool wakeAll);
+        if (!res.Applied) return res;
+        var recorded = RecordMutation(res, res.Tick, "sensors", "reportAreaSweep",
+            eventId: request.EventId, actorId: request.AffiliationId, otherActorId: request.ObserverActorId,
+            siteId: request.SiteId, subjectId: request.RegionId, referenceId: request.CategoryFilter,
+            amount: res.DisprovenTrackIds.Length, isPrivate: true);
+        EmitSensorTransitionsAndWake(transitions, affs, wakeSites, res.Tick, wakeAll);
+        return recorded;
+    }
+
+    public bool ShareSensorTrack(SensorShareRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(sensors, "sensors");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.ShareTrack(
+            request, identities!, Departed,
+            regions == null ? null : regions.SitesInRegion,
+            out var transitions, out var affs, out var wakeSites, out bool wakeAll);
+        bool recorded = RecordApplied(applied, request.Tick, "sensors", "shareSensorTrack",
+            eventId: request.EventId, actorId: request.FromAffiliationId, otherActorId: request.ToAffiliationId,
+            subjectId: request.TargetTrackId, referenceId: request.SourceTrackId,
+            amount: request.ConfidencePenalty, isPrivate: true);
+        if (recorded) EmitSensorTransitionsAndWake(transitions, affs, wakeSites, request.Tick, wakeAll);
+        return recorded;
+    }
+
+    public SensorAdvanceResult AdvanceSensors(SensorAdvanceRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(sensors, "sensors");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        var res = book.Advance(request, regions == null ? null : regions.SitesInRegion,
+            out var transitions, out var affs, out var wakeSites, out bool wakeAll);
+        if (!res.Applied) return res;
+        var recorded = RecordMutation(res, res.Tick, "sensors", "advanceSensors",
+            eventId: request.EventId, amount: res.Transitions.Length, isPrivate: true);
+        EmitSensorTransitionsAndWake(transitions, affs, wakeSites, res.Tick, wakeAll);
+        return recorded;
+    }
+
+    public SensorContactQueryResult QuerySensorContacts(SensorContactQuery query)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        return Enabled(sensors, "sensors").Query(query, identities!, regions == null ? null : regions.RegionOfSite);
+    }
+
+    public SensorVisibilityView EvaluateSensorVisibility(SensorVisibilityQuery query)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        return Enabled(sensors, "sensors").EvaluateVisibility(
+            query, identities!, OwnConfirmedSensorObservations, regions == null ? null : regions.RegionOfSite);
+    }
+
+    public SensorStatusView SensorStatus(SensorStatusQuery? query = null) =>
+        Enabled(sensors, "sensors").Status(query, identities!);
 
     public bool RecordSkillGain(SkillGainRequest request)
     {

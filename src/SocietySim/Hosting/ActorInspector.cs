@@ -60,6 +60,7 @@ public sealed record ActorEpistemicSection(
     ChronicleStatusView? Chronicle)
 {
     public ActorInclinationDiagnostics? Inclinations { get; init; }
+    public SensorContactView[]? SensorContacts { get; init; }
 }
 
 public sealed record ActorInspectionView(
@@ -251,6 +252,8 @@ public sealed partial class EngineSession
             : request.View == "world" ? null : request.ActorId;
         var epistemicInclinations = behavior?.InspectActorInclinations(
             request.ActorId, asOf, incListener, skills, affect, CanListenerSeeAffectEvidence);
+        var sensorContacts = sensors?.VisibleContactsForInspector(
+            request.ActorId, externalObserver ? request.ObserverId : null, asOf, identities!);
 
         var epistemic = new ActorEpistemicSection(
             perspective,
@@ -264,7 +267,8 @@ public sealed partial class EngineSession
             knownDeceptions,
             chronicleView)
         {
-            Inclinations = epistemicInclinations
+            Inclinations = epistemicInclinations,
+            SensorContacts = sensorContacts
         };
 
         return new(

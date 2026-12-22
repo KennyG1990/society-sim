@@ -285,6 +285,14 @@ internal sealed class RegionsBook
     internal long TransitionSequence { get; private set; }
 
     internal bool HasEvent(string eventId) => eventLog.ContainsKey(eventId);
+    internal bool HasRegion(string regionId) => regions.ContainsKey(regionId);
+    internal string? RegionOfSite(string siteId) => siteToRegion.TryGetValue(siteId, out var r) ? r : null;
+    internal IEnumerable<string> SitesInRegion(string regionId)
+    {
+        foreach (var (siteId, boundRegion) in siteToRegion)
+            if (boundRegion == regionId)
+                yield return siteId;
+    }
 
     private static void Require([DoesNotReturnIf(false)] bool ok, string message)
     {

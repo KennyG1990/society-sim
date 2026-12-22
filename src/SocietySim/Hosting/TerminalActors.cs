@@ -35,6 +35,7 @@ public sealed partial class EngineSession
             (commerce?.Tick??0)>input.Tick || (institution?.Tick??0)>input.Tick ||
             (households?.LastTick??0)>input.Tick || CoalitionsTick>input.Tick || AffectTick>input.Tick ||
             SkillsTick>input.Tick || NetworkTick>input.Tick || CommandTick>input.Tick ||
+            SensorsObserverTick(id)>input.Tick ||
             social?.HasEvent(input.EventId)==true)
             throw new InvalidOperationException("Restore social context and resolve existing obligations first.");
         // This is the last fallible step. Preserve exit semantics if a social authority is present.

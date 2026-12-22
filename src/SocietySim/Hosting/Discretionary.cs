@@ -1332,6 +1332,9 @@ internal sealed partial class Behavior
                 continue;
             foreach (var target in sight.Targets)
             {
+                if (route.Place != mind.Place &&
+                    SensorSightingDisproven?.Invoke(identity.ActorId, target.TargetId, route.Place, sight.Tick, tick) == true)
+                    continue;
                 if (!byResource.TryGetValue(target.ResourceId, out var rules)) continue;
                 foreach (var original in rules)
                 {
@@ -1390,7 +1393,9 @@ internal sealed partial class Behavior
             return null;
         if (IsSiteExcludedForDiscretionary(identity.ActorId, route.Place, known, policy, hazardActive, route.Distance == 0))
             return null;
-        var target = sight.Targets.FirstOrDefault(t => t.TargetId == active.TargetId);
+        var target = sight.Targets.FirstOrDefault(t => t.TargetId == active.TargetId &&
+            (route.Place == mind.Place ||
+             SensorSightingDisproven?.Invoke(identity.ActorId, t.TargetId, route.Place, sight.Tick, tick) != true));
         if (target == null || target.ResourceId != rule.ResourceId) return null;
         if (mind.Progress is { State: "paused" or "ready" } p &&
             p.ActionId == rule.ActionId && p.TargetId == target.TargetId)

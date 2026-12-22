@@ -85,6 +85,7 @@ def check(dotnet, archive):
             "network": ("settlementNetworkVersion", {"defineSettlement", "defineRoute", "setSettlementRelation", "dispatchCaravan", "reportCaravanEvent", "arriveCaravan", "sendDelayedMessage", "deliverDelayedMessages", "networkStatus", "settlementSignals"}, {"identity"}),
             "command": ("commandVersion", {"defineCommandGroup", "manageCommandGroup", "setCommandDelegation", "setStandingDirective", "issueCommandOrder", "deliverCommandOrders", "respondCommandOrder", "reportCommandLink", "evaluateCommand", "commandStatus"}, {"identity"}),
             "regions": ("regionsVersion", {"defineRegion", "defineRegionEdge", "updateRegionEdge", "setRegionPolicy", "bindRegionSite", "reportRegionPresence", "advanceRegions", "evaluateRegionAccess", "regionRoute", "regionStatus"}, {"identity"}),
+            "sensors": ("sensorsVersion", {"setSensorPolicy", "reportSensorDetection", "reportAreaSweep", "shareSensorTrack", "advanceSensors", "querySensorContacts", "evaluateSensorVisibility", "sensorStatus"}, {"identity"}),
             "coalitions": ("coalitionVersion", {"formCoalition", "pledgeCoalition", "declareAction", "defineNorm", "reportNormBreach", "coalitionStatus"}, {"social"}),
             "markets": ("marketDynamicsVersion", {"configureMarket", "setTaxPolicy", "marketTrade", "recordMarketSignal", "seizeCovert", "marketStatus"}, {"economy", "commerce", "institutions"}),
             "social": ("socialVersion", {"recordSocial", "socialStatus", "socialVeracity", "recordContest", "contestStatus"}, {"identity"}),

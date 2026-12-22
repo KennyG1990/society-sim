@@ -292,7 +292,8 @@ internal sealed partial class Behavior
                             int reqUnits=isResuming ? resumingProg!.View.RemainingInputs![idx].Units : inp.Units*o.Quantity;
                             if (reqUnits==0) continue;
                             var chosen=sight.Targets.FirstOrDefault(t=>t.ResourceId==inp.ResourceId &&
-                                t.Available-stepUsed.GetValueOrDefault(t.TargetId)>=reqUnits);
+                                t.Available-stepUsed.GetValueOrDefault(t.TargetId)>=reqUnits &&
+                                (site==m.Place || SensorSightingDisproven?.Invoke(who,t.TargetId,site,sight.Tick,tick)!=true));
                             if (chosen!=null)
                             {
                                 stepUsed[chosen.TargetId]=stepUsed.GetValueOrDefault(chosen.TargetId)+reqUnits;
@@ -312,7 +313,8 @@ internal sealed partial class Behavior
                     else if (op?.Resource!=null && units>0)
                     {
                         target=sight.Targets.FirstOrDefault(t=>t.ResourceId==op.Resource &&
-                            t.Available-node.Used.GetValueOrDefault(t.TargetId)>=units)?.TargetId;
+                            t.Available-node.Used.GetValueOrDefault(t.TargetId)>=units &&
+                            (site==m.Place || SensorSightingDisproven?.Invoke(who,t.TargetId,site,sight.Tick,tick)!=true))?.TargetId;
                         // A report may justify inspecting a remote supply. Arrival must observe real units.
                         if (target==null && (site==m.Place || f.Resources?.Contains(op.Resource)!=true ||
                             known.ContainsKey(site) && f.Tick<=sight.Tick)) { Missing("stock",depth); continue; }

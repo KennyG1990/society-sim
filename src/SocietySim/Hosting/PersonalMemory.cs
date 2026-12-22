@@ -198,6 +198,8 @@ internal sealed class PersonalMemory
     internal Social? Social { get; set; }
     internal AffectBook? Affect { get; set; }
     internal Func<string, string, long, bool>? AffectListenerCanSee { get; set; }
+    internal SensorsBook? Sensors { get; set; }
+    internal ActorIdentities? Identities { get; set; }
     public bool Learn(KnowledgeCard card) => knowledge.Add(card, actors.ContainsKey);
     public bool Teach(Teaching lesson) => knowledge.Teach(lesson, actors.ContainsKey);
     public ContextRef[] LinksFor(Evidence evidence) => evidence.SnapshotRevision == null ? knowledge.LinksFor(evidence) : [];
@@ -214,6 +216,33 @@ internal sealed class PersonalMemory
         if (Affect != null)
             foreach (var evidence in Affect.Visible(query, AffectListenerCanSee ?? ((_, _, _) => false)))
                 yield return evidence;
+        if (Sensors != null && Identities != null)
+            foreach (var evidence in Sensors.Visible(query, Identities))
+                yield return evidence;
+    }
+
+    internal IEnumerable<(long Tick, string? SiteId)> WitnessedSubjectOrSiteRecords(
+        string actorId,
+        string? subjectId,
+        string? siteId,
+        string? regionId,
+        long asOfTick,
+        Func<string, string?>? siteToRegion)
+    {
+        if (!actors.TryGetValue(actorId, out var entries) || entries.Count == 0)
+            yield break;
+        if (subjectId == null && siteId == null && regionId == null)
+            yield break;
+        for (int i = entries.Count - 1; i >= 0; i--)
+        {
+            var r = entries[i];
+            if (r.Tick > asOfTick) continue;
+            if (r.EventId.StartsWith("behavior/", StringComparison.Ordinal)) continue;
+            if (subjectId != null && r.Subject != subjectId) continue;
+            if (siteId != null && r.Site != siteId) continue;
+            if (regionId != null && (r.Site == null || siteToRegion?.Invoke(r.Site) != regionId)) continue;
+            yield return (r.Tick, r.Site);
+        }
     }
 
     public Evidence? ReadAccount(ReadAccountRequest request)
@@ -230,6 +259,11 @@ internal sealed class PersonalMemory
             var card = Affect.Visible(new(request.ActorId, "affect", request.AsOfTick, ListenerId: request.ListenerId),
                 AffectListenerCanSee ?? ((_, _, _) => false)).FirstOrDefault();
             if (card != null) return card;
+        }
+        if (request.Record.Domain == "intelligence" && Sensors != null && Identities != null &&
+            request.Record.Id.StartsWith(SensorsBook.TrackEvidencePrefix, StringComparison.Ordinal))
+        {
+            return Sensors.ReadAccount(request, Identities);
         }
         if (request.Record.Domain != "memory") return knowledge.ReadAccount(request);
         if (!events.TryGetValue(request.Record.Id, out var e) || e.Tick > request.AsOfTick ||

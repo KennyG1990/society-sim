@@ -128,6 +128,8 @@ public sealed partial class EngineSession
                 throw new ArgumentException("Lifecycle event predates existing settlement network history.");
             if (input.Kind is "death" or "migrate" && input.Tick < CommandTick)
                 throw new ArgumentException("Lifecycle departure predates existing command history.");
+            if (input.Kind is "death" or "migrate" && input.Tick < SensorsObserverTick(input.ActorId))
+                throw new ArgumentException("Lifecycle departure predates existing sensor observation history.");
             if (input.Kind is "arrive" or "migrate" or "death" or "stage" or "assignGuardian" or "handoffCare" && NetworkInTransit(input.ActorId))
                 throw new ArgumentException("In-transit actor cannot undergo local lifecycle arrival, migration, death, stage, or care transitions.");
             if (input.Kind is "death" or "migrate" && !book.HasEvent(input.EventId) && parkedCommandActors?.Contains(input.ActorId) == true)
@@ -343,13 +345,16 @@ public sealed partial class EngineSession
         var decisions = Decisions;
         if (memory != null)
             return decisionPackets.Prepare(world, request, decisions, identities!, deliberation, memory, social, affect,
-                CanListenerSeeAffectEvidence);
+                CanListenerSeeAffectEvidence, sensors);
         var packet = decisionPackets.Prepare(world, request, decisions, identities!, deliberation, null, social, affect,
-            CanListenerSeeAffectEvidence);
-        if (request.MaxEvidence > 0 && social != null)
+            CanListenerSeeAffectEvidence, sensors);
+        if (request.MaxEvidence > 0 && (social != null || sensors != null))
         {
             var q = new ContextQuery(request.ActorId, "decision", request.Tick, ListenerId: request.ListenerId);
-            var ev = social.Visible(q).OrderByDescending(e => e.Tick).ThenBy(e => e.Id, StringComparer.Ordinal)
+            IEnumerable<Evidence> raw = social?.Visible(q) ?? [];
+            if (sensors != null)
+                raw = raw.Concat(sensors.Visible(q, identities!));
+            var ev = raw.OrderByDescending(e => e.Tick).ThenBy(e => e.Id, StringComparer.Ordinal)
                 .Take(request.MaxEvidence).ToArray();
             return packet with { VisibleEvidence = ev };
         }

@@ -93,6 +93,7 @@
     "py:check_routes",
     "py:check_runtime_longevity",
     "py:check_second_genre_host",
+    "py:check_sensor_contacts",
     "py:check_services",
     "py:check_settlement",
     "py:check_settlement_networks",

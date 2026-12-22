@@ -195,6 +195,65 @@ internal sealed partial class Behavior
         }
     }
 
+    internal IEnumerable<(long Tick, string SiteId)> OwnSightingsAtOrBefore(
+        string actorId,
+        string? targetId,
+        string? siteId,
+        string? regionId,
+        long asOfTick,
+        Func<string, string?>? siteToRegion)
+    {
+        if (!minds.TryGetValue(actorId, out var mind) || mind.RetiredAt != null)
+            yield break;
+        if (tick <= asOfTick &&
+            (siteId == null || mind.Place == siteId) &&
+            (regionId == null || siteToRegion?.Invoke(mind.Place) == regionId) &&
+            (targetId == null || (sites.TryGetValue(mind.Place, out var here) &&
+                                  !detached.Contains(targetId) && here.Targets.Contains(targetId))))
+        {
+            yield return (tick, mind.Place);
+        }
+        foreach (var s in mind.Sightings)
+        {
+            if (s.Tick > asOfTick || tick - s.Tick >= World.Retention) continue;
+            if (siteId != null && s.SiteId != siteId) continue;
+            if (regionId != null && siteToRegion?.Invoke(s.SiteId) != regionId) continue;
+            if (targetId != null && !s.Targets.Any(t => t.TargetId == targetId)) continue;
+            yield return (s.Tick, s.SiteId);
+        }
+    }
+
+    internal void WakeForSensorAffiliation(
+        string affiliationId,
+        HashSet<string> affectedSites,
+        long wakeTick,
+        ActorIdentities ids,
+        bool wakeAllAffiliationSites = false)
+    {
+        if (habitat == null || minds.Count == 0) return;
+        long wakeAt = Math.Max(tick, wakeTick);
+        foreach (string id in minds.Keys.Order(StringComparer.Ordinal).ToArray())
+        {
+            var m = minds[id];
+            if (m.RetiredAt != null || NetworkTransit?.Invoke(id) == true) continue;
+            var affs = ids.AffiliationsUnsafe(id);
+            if (affs == null || Array.BinarySearch(affs, affiliationId, StringComparer.Ordinal) < 0) continue;
+            if (activeSustainedByActor.TryGetValue(id, out var susOcc) && susOcc.State == "releasing") continue;
+            bool relevant = wakeAllAffiliationSites || affectedSites.Count == 0 ||
+                affectedSites.Contains(m.Place) ||
+                affectedSites.Contains(m.Profile.Home) ||
+                m.Sightings.Any(s => affectedSites.Contains(s.SiteId));
+            if (!relevant) continue;
+            if (m.Step == null && !m.Waiting && m.Due > wakeAt && queue.Contains(Key(m)))
+            {
+                queue.Remove(Key(m));
+                var woken = m with { Due = wakeAt, Priority = Urgency(m.Profile, wakeAt) };
+                minds[id] = woken;
+                queue.Add(Key(woken));
+            }
+        }
+    }
+
     public AutonomyView Status(MindQuery query)
     {
         ArgumentNullException.ThrowIfNull(query);
