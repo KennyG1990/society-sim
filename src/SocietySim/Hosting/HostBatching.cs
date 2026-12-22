@@ -277,15 +277,13 @@ public sealed partial class EngineSession
         if (needDeltas.Length > 0)
         {
             var pendingNeedDeltas = new Dictionary<string, NeedDelta>(StringComparer.Ordinal);
-            var (simCount, simFolded) = beh!.GetNeedDeltaSimulationState();
             for (int i = 0; i < needDeltas.Length; i++)
             {
                 var nd = needDeltas[i];
                 ArgumentNullException.ThrowIfNull(nd);
                 if (nd.Tick != request.Tick)
                     throw new ArgumentException("Need delta tick must match host frame tick.");
-                if (beh.ValidateApplyNeedDelta(nd, Departed(nd.ActorId), NetworkInTransit(nd.ActorId),
-                    pendingNeedDeltas, ref simCount, ref simFolded))
+                if (beh!.ValidateApplyNeedDelta(nd, Departed(nd.ActorId), NetworkInTransit(nd.ActorId), pendingNeedDeltas))
                     pendingNeedDeltas[nd.EventId] = nd;
             }
         }
@@ -437,8 +435,6 @@ internal sealed partial class Behavior
         Require(clamp != false, "Omit clampNeedUnderflow or set it to true.");
         Require(clamp != true || success, "clampNeedUnderflow applies only to successful outcomes.");
     }
-
-    internal (int Count, int Folded) GetNeedDeltaSimulationState() => (needDeltas.Count, foldedNeedDeltaHashes.Count);
 
     internal bool TryGetNeedLevel(string actorId, string needId, out int level, out long? reconciliationRevision)
     {
