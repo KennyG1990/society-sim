@@ -21,7 +21,8 @@ Input (`DecisionRequest`):
   "tick": 0,
   "maxCandidates": 8,
   "maxEvidence": 5,
-  "listenerId": null
+  "listenerId": null,
+  "maxContacts": 16
 }
 ```
 
@@ -33,6 +34,7 @@ Output (`DecisionPacket`):
 * `visibleEvidence[]` — up to `maxEvidence` non-private evidence rows visible to `actorId`.
 * `personality` — actor's `Disposition` when `social` is enabled, otherwise `null`.
 * `affect` — audience-scoped `AffectSnapshot` (`stress`, `grief`, `resentment`, `morale`, `mood`, `visibleCauses`) when `affect` is enabled, otherwise `null`.
+* `visibleContacts[]`, `omittedContacts` — when `sensors` is enabled, up to `maxContacts` (`0..128`, default `16`) best-ranked live affiliation sensor tracks visible to the audience (`actorId` / `listenerId`), plus the count of excluded live tracks; both are `null` / omitted when `sensors` is disabled.
 * `responseSchema` — JSON Schema string enforcing exact `choice` integer and optional short `reason` (`<= 256` chars), with `additionalProperties: false`.
 
 ```json

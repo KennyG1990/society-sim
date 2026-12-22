@@ -4,7 +4,10 @@ using System.Text.Json;
 
 namespace SocietySim.Hosting;
 
-public sealed record DecisionRequest(string ActorId, long Tick, int MaxCandidates = 8, int MaxEvidence = 5, string? ListenerId = null);
+public sealed record DecisionRequest(string ActorId, long Tick, int MaxCandidates = 8, int MaxEvidence = 5, string? ListenerId = null)
+{
+    public int MaxContacts { get; init; } = 16;
+}
 public sealed record DecisionCandidate(int Choice, string ActionId, string TargetId, string Site,
     int Cost, int Duration, long DeterministicScore);
 public sealed record DecisionPacket(string PacketId, string World, string ActorId, long Tick, long GoalRevision,
@@ -12,6 +15,7 @@ public sealed record DecisionPacket(string PacketId, string World, string ActorI
 {
     public AffectSnapshot? Affect { get; init; }
     public SensorContactView[]? VisibleContacts { get; init; }
+    public int? OmittedContacts { get; init; }
 }
 public sealed record DecisionProposal(string PacketId, string Response);
 public sealed record DecisionReceipt(string PacketId, string Status, DecisionCandidate? Selected = null, string? Reason = null);
@@ -104,8 +108,8 @@ internal sealed class DecisionPacketBook
         }
         if (request.Tick != behavior.Now || request.Tick < 0)
             throw new ArgumentException("Use the current behavior simulation tick.");
-        if (request.MaxCandidates is < 1 or > 32 || request.MaxEvidence is < 0 or > 16)
-            throw new ArgumentException("MaxCandidates must be 1..32 and MaxEvidence must be 0..16.");
+        if (request.MaxCandidates is < 1 or > 32 || request.MaxEvidence is < 0 or > 16 || request.MaxContacts is < 0 or > 128)
+            throw new ArgumentException("MaxCandidates must be 1..32, MaxEvidence 0..16, and MaxContacts 0..128.");
 
         var legal = behavior.LegalCandidates(request.ActorId, ids, request.MaxCandidates);
         long goalRevision = deliberation?.Goal(request.ActorId)?.Revision ?? 0;
@@ -124,7 +128,14 @@ internal sealed class DecisionPacketBook
 
         var affectSnap = affect?.SnapshotFor(request.ActorId, request.Tick, request.ListenerId,
             listenerCanSee ?? ((_, _, _) => false));
-        var visibleContacts = sensors?.VisibleContactsForDecision(request.ActorId, request.ListenerId, request.Tick, ids);
+        SensorContactView[]? visibleContacts = null;
+        int? omittedContacts = null;
+        if (sensors != null)
+        {
+            visibleContacts = sensors.VisibleContactsForDecision(
+                request.ActorId, request.ListenerId, request.Tick, ids, request.MaxContacts, out int omitted);
+            omittedContacts = omitted;
+        }
 
         string id = Guid.NewGuid().ToString("N");
         if (oldest.Count == Capacity) packets.Remove(oldest.Dequeue());
@@ -132,7 +143,8 @@ internal sealed class DecisionPacketBook
         var packet = new DecisionPacket(id, world, request.ActorId, request.Tick, goalRevision, legal, evidence, Schema, personality)
         {
             Affect = affectSnap,
-            VisibleContacts = visibleContacts
+            VisibleContacts = visibleContacts,
+            OmittedContacts = omittedContacts
         };
         packets.Add(id, new(packet));
         return packet;
