@@ -152,12 +152,14 @@ def run_genre_scenario(
         assert std["edges"] == sts["edges"]
 
         # Fork isolation on sparse instance
-        fork_res = gs.call("forkSession", operations=[
-            {"op": "updateSupplyEdge", "data": {"eventId": "fk-edge", "tick": 89, "edgeId": "e-det-2", "interdicted": False, "clearInterdictionReason": True}},
-            {"op": "advanceSupply", "data": {"eventId": "fk-adv", "tick": 92}},
-            {"op": "supplyStatus", "data": {}},
-        ])
-        assert fork_res[-1]["tick"] == 92
+        fk = gs.call("forkSession", maxOperations=8, maxTickAdvance=20, readOnly=False)
+        gs.call("forkCall", forkId=fk["forkId"], op="updateSupplyEdge",
+                data={"eventId": "fk-edge", "tick": 89, "edgeId": "e-det-2", "interdicted": False, "clearInterdictionReason": True})
+        gs.call("forkCall", forkId=fk["forkId"], op="advanceSupply",
+                data={"eventId": "fk-adv", "tick": 92})
+        fk_st = gs.call("forkCall", forkId=fk["forkId"], op="supplyStatus", data={})
+        assert fk_st["tick"] == 92
+        gs.call("closeFork", forkId=fk["forkId"])
         assert gs.call("supplyStatus")["tick"] == 89
 
         gd.call("save")
