@@ -713,6 +713,16 @@ internal static class LinkedAgreementsContract
             Require(s.OfferStatus(refP).WithdrawnEffectiveAt == 6, "WithdrawnEffectiveAt not persisted.");
         }
 
+        // The order of properties and explicit nulls mean nothing to the engine, so they must not look like damage.
+        SaveEdits.Open(cfg, slot, root =>
+        {
+            var entry = root["behavior"]!["autonomy"]!["agreements"]!["entries"]![0]!.AsObject();
+            var terms = entry["terms"]!;
+            entry.Remove("terms");
+            entry["terms"] = terms;
+            entry["terminatedAt"] = null;
+        });
+
         // Checkpoint tamper suite
         TamperBehaviorAndExpectReject(cfg, slot, "Invalid agreement checkpoint.", b =>
         {
@@ -740,6 +750,27 @@ internal static class LinkedAgreementsContract
             cloned["withdrawal"] = null;
             cloned["withdrawnEffectiveAt"] = null;
             b["autonomy"]!["agreements"]!["entries"]!.AsArray().Add(cloned);
+        });
+
+        // Once alice has withdrawn, the director may use the lab from tick 6. Undoing the withdrawal books it twice.
+        string twice = Path.Combine(root, "br2-booked-twice.sim");
+        File.Copy(slot, twice);
+        using (var s = EngineSession.Connect(cfg, twice))
+        {
+            s.SubmitOffer(new("p-next", 1, "director", "alice", "board", 10,
+                [new OfferTerm("opt")
+                {
+                    Rights = [new LinkedRight("r1", "bay-b", 6, 30, Exclusive: true, ActionId: "useLab", Version: 1, TargetId: "labBay")],
+                    ValidUntil = 30
+                }]));
+            var next = s.ConsiderOffer(new("p-next", 1, "director", "board"));
+            Require(next.Token != null && s.AuthorizeOffer(new("p-next", 1, "director", "board", "opt", next.Token, true)), "Setup: the second booking.");
+            s.Save();
+        }
+        TamperBehaviorAndExpectReject(cfg, twice, "Conflicting active exclusive rights in checkpoint.", b =>
+        {
+            var first = b["autonomy"]!["agreements"]!["entries"]!.AsArray().Single(e => (string?)e!["terms"]!["proposalId"] == "p-br2")!.AsObject();
+            Require(first.Remove("withdrawal") && first.Remove("withdrawnEffectiveAt"), "Setup: the withdrawal.");
         });
     }
 

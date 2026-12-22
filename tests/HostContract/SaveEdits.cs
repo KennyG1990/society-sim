@@ -19,6 +19,7 @@ internal static class SaveEdits
     /// <param name="seal">False when the edit is about the section's own checksum.</param>
     internal static void Refuse(HostManifest manifest, string slot, string reason, Action<JsonObject> edit, bool seal = true)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
         string? refused = TryOpen(manifest, slot, edit, seal);
         if (refused?.Contains(reason, StringComparison.Ordinal) != true)
             throw new Exception($"Expected an edited save to be refused with '{reason}', got '{refused ?? "opened"}'.");
@@ -34,6 +35,7 @@ internal static class SaveEdits
     {
         byte[] raw = File.ReadAllBytes(slot);
         int body = Array.IndexOf(raw, (byte)'\n') + 1;
+        if (body == 0 || raw.Length < body + 32) throw new Exception("Setup: the save has no header or checksum.");
         bool plain = Encoding.UTF8.GetString(raw, 0, body) == "SocietySim.Host/1\n";
         using var source = new MemoryStream(raw, body + 32, raw.Length - body - 32);
         using Stream text = plain ? source : new BrotliStream(source, CompressionMode.Decompress);
@@ -82,37 +84,43 @@ internal static class SaveEdits
         SealImage<RegionsImage>(save, "regions", RegionsBook.ComputeImageDigest);
         SealImage<SupplyImage>(save, "supply", SupplyBook.ComputeImageDigest);
         if (save["behavior"] is not JsonObject behavior) return;
-        if (behavior["inclinations"] is JsonObject inclinations) inclinations["digest"] = Hash(Unsealed(inclinations));
-        if (behavior["autonomy"] is not JsonObject autonomy) return;
-        var minds = autonomy["minds"]!.AsArray().OfType<JsonObject>()
-            .OrderBy(m => (string?)m["profile"]?["actorId"], StringComparer.Ordinal).ToArray();
-        JsonNode? world = save["world"];
-
-        JsonArray Receipts(string part, params string[] kinds) => new([.. minds
-            .Where(m => m["lastReceipt"]?[part] != null || kinds.Contains((string?)m["lastResult"]?["kind"]))
-            .Select(m => Fields(("lastReceipt", m["lastReceipt"]), ("lastResult", m["lastResult"])))]);
-        if (autonomy["work"] is JsonObject work)
-            work["digest"] = Hash(Fields(("world", world), ("image", Unsealed(work)), ("receipts", Receipts("work", "cancelled", "checkpointed"))));
-        if (autonomy["assets"] is JsonObject assets)
-            assets["digest"] = Hash(Fields(("world", world), ("image", Unsealed(assets)), ("receipts", Receipts("asset", "assetReturned", "assetReturnRefused"))));
-        if (autonomy["sustained"] is JsonObject s)
-            s["digest"] = Hash(Fields(("world", world), ("rules", s["rules"]), ("active", s["active"]), ("history", s["history"]), ("events", s["events"]), ("denials", s["denials"])));
-        if (autonomy["agreements"] is JsonObject agreements) SealAgreements(agreements, minds, world);
+        BehaviorImage image;
+        try { image = behavior.Deserialize<BehaviorImage>(EngineSession.Json)!; }
+        catch (JsonException) { return; } // The engine can't read it either.
+        if (image.Inclinations is { } inclinations) behavior["inclinations"]!["digest"] = Hash(inclinations with { Digest = "" });
+        if (image.Autonomy is not { } autonomy) return;
+        string? world = (string?)save["world"];
+        var part = behavior["autonomy"]!;
+        var minds = autonomy.Minds.Where(m => m != null).OrderBy(m => m.Profile.ActorId, StringComparer.Ordinal).ToArray();
+        if (autonomy.Work is { } work)
+        {
+            var receipts = minds.Where(m => m.LastReceipt?.Work != null || m.LastResult?.Kind is "cancelled" or "checkpointed")
+                .Select(m => new { m.LastReceipt, m.LastResult });
+            part["work"]!["digest"] = Hash(new { world, image = work with { Digest = "" }, receipts });
+        }
+        if (autonomy.Assets is { } assets)
+        {
+            var receipts = minds.Where(m => m.LastReceipt?.Asset != null || m.LastResult?.Kind is "assetReturned" or "assetReturnRefused")
+                .Select(m => new { m.LastReceipt, m.LastResult });
+            part["assets"]!["digest"] = Hash(new { world, image = assets with { Digest = "" }, receipts });
+        }
+        if (autonomy.Sustained is { } s)
+            part["sustained"]!["digest"] = Hash(new { world, rules = s.Rules, active = s.Active, history = s.History, events = s.Events, denials = s.Denials });
+        if (autonomy.Agreements is { } agreements) part["agreements"]!["digest"] = AgreementDigest(agreements, minds, world);
     }
 
-    private static void SealAgreements(JsonObject agreements, JsonObject[] minds, JsonNode? world)
+    private static string AgreementDigest(AgreementImage image, Mind[] minds, string? world)
     {
-        var rows = agreements["entries"]!.AsArray();
-        JsonNode?[] Duties(JsonNode? row) => [.. (minds.FirstOrDefault(m => (string?)m["profile"]?["actorId"] == (string?)row!["terms"]!["actorId"])?["goals"] as JsonArray ?? [])
-            .Where(g => (string?)g!["rule"]!["proposalId"] == (string?)row!["terms"]!["proposalId"])];
-        var signed = rows.Where(r => (bool?)r?["receipt"]?["approved"] == true).ToArray();
+        var rows = image.Entries.Where(a => a != null).OrderBy(a => a.Terms.ProposalId, StringComparer.Ordinal).ToArray();
+        var signed = rows.Where(a => a.Receipt?.Approved == true);
+        GoalState[] Duties(Agreement a) => [.. (minds.FirstOrDefault(m => m.Profile.ActorId == a.Terms.ActorId)?.Goals ?? [])
+            .Where(g => g.Rule.ProposalId == a.Terms.ProposalId)];
+        var entitlements = (image.Entitlements ?? []).Where(e => e != null).OrderBy(e => e.EntitlementId, StringComparer.Ordinal).ToArray();
         // Offers with linked terms list every duty, plain ones only the first.
-        bool linked = agreements["entitlements"] != null || JsonSerializer.Deserialize<AgreementImage>(agreements, EngineSession.Json)!.Entries
-            .Any(a => Behavior.HasLinkedTerms(a.Terms));
-        agreements["digest"] = Hash(linked
-            ? Fields(("world", world), ("rows", rows), ("duties", new JsonArray([.. signed.Select(r => new JsonArray([.. Duties(r)
-                .OrderBy(g => (string?)g!["rule"]!["goalId"], StringComparer.Ordinal).Select(g => g!.DeepClone())]))])), ("entitlements", agreements["entitlements"] ?? new JsonArray()))
-            : Fields(("world", world), ("rows", rows), ("duties", new JsonArray([.. signed.Select(r => Duties(r).FirstOrDefault()?.DeepClone())]))));
+        if (entitlements.Length == 0 && !rows.Any(a => Behavior.HasLinkedTerms(a.Terms)))
+            return Hash(new { world, rows, duties = signed.Select(a => Duties(a).FirstOrDefault()) });
+        var duties = signed.Select(a => Duties(a).OrderBy(g => g.Rule.GoalId, StringComparer.Ordinal).ToArray());
+        return Hash(new { world, rows, duties, entitlements });
     }
 
     private static void SealImage<T>(JsonObject save, string section, Func<T, string> digest)
@@ -124,15 +132,6 @@ internal static class SaveEdits
         part["digest"] = digest(image);
     }
 
-    private static JsonObject Unsealed(JsonObject part)
-    {
-        var copy = part.DeepClone().AsObject();
-        copy["digest"] = "";
-        return copy;
-    }
-
-    private static JsonObject Fields(params (string Name, JsonNode? Value)[] fields) =>
-        new(fields.Where(f => f.Value != null).Select(f => KeyValuePair.Create<string, JsonNode?>(f.Name, f.Value!.DeepClone())));
-
-    private static string Hash(JsonObject value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value.ToJsonString())));
+    // The engine hashes its records, not the saved text, so property order and explicit nulls in an edit make no difference.
+    private static string Hash<T>(T value) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, EngineSession.Json)));
 }

@@ -840,6 +840,12 @@ internal static class SensorContactsContract
         File.WriteAllBytes(corruptSlot, corrupted);
         Reject<InvalidDataException>(() => { using var _ = EngineSession.Connect(mfBr2, corruptSlot); });
 
+        // The sensor section has a checksum of its own.
+        SaveEdits.Refuse(mfBr2, slot, "Sensors checkpoint digest mismatch.", json =>
+        {
+            json["sensors"]!["tracks"]![0]!["summary"] = "forged";
+        }, seal: false);
+
         // Forged-SHA256 structural/semantic tampers all rejected on br2 (M2)!
         SaveEdits.Refuse(mfBr2, slot, "Sensor track terminalPolicy presence disagrees with state in checkpoint.", json =>
         {
@@ -860,6 +866,11 @@ internal static class SensorContactsContract
         SaveEdits.Refuse(mfBr2, slot, "Invalid sensor track record in checkpoint.", json =>
         {
             json["sensors"]!["tracks"]![0]!["receivedTick"] = 12;
+        });
+        SaveEdits.Refuse(mfBr2, slot, "Unshared sensor track carries invalid relay or reception metadata in checkpoint.", json =>
+        {
+            json["sensors"]!["tracks"]![0]!["receivedTick"] = 12;
+            json["sensors"]!["tracks"]![0]!["anchorTick"] = 12;
         });
         SaveEdits.Refuse(mfBr2, slot, "Sensor track missing prior policy spans or anchor confidence in checkpoint.", json =>
         {
