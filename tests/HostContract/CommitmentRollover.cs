@@ -111,7 +111,8 @@ internal static class CommitmentRolloverContract
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
         ("long run", LongRun), ("all live", AllLive), ("this tick", ThisTick), ("order", Order), ("free choice", FreeChoice),
-        ("step past the window", StepPastTheWindow), ("on the way", OnTheWay), ("open help", OpenHelp), ("directions", Directions),
+        ("step past the window", StepPastTheWindow), ("on the way", OnTheWay), ("open help", OpenHelp),
+        ("help over", HelpOver), ("help again", HelpAgain), ("walk home", WalkHome), ("directions", Directions),
         ("late repeats", LateRepeats), ("agreements", Agreements), ("revoked again", RevokedAgain), ("older saves", OlderSaves), ("random play", RandomPlay)
     ];
 
@@ -245,7 +246,17 @@ internal static class CommitmentRolloverContract
         Require(Names(other) == string.Join(" ", Enumerable.Range(8, Max).Select(i => $"stall{i:D2}")), $"Different targets: {Names(other)}");
         // A new one for any target covers them all, so the oldest goes first again.
         Accept(other, Once("any", 90, 99, "feast", null));
-        Require(!Has(other, "stall08") && Has(other, "stall09"), "A commitment without a target covers every target.");
+        Require(!Has(other, "stall08") && Has(other, "stall09"), "A new commitment without a target covers every target.");
+
+        using var third = Start(Path.Combine(root, "covered.sim"));
+        for (int i = 0; i < Max - 3; i++) Accept(third, Always($"live{i:D2}", "craft"));
+        Accept(third, Always("any", "chat", null));
+        Accept(third, Once("only", 0, 1, "read"));
+        To(third, 2);
+        Accept(third, Once("covered", 2, 3, "chat"));
+        To(third, 5);
+        Accept(third, Always("next", "craft"));
+        Require(Has(third, "only") && !Has(third, "covered"), $"One without a target covers every target: {Names(third)}");
     }
 
     /// <summary>With host execution a step stays open until the host reports back.</summary>
@@ -257,6 +268,7 @@ internal static class CommitmentRolloverContract
         game.DefineAction(new("chat", 1, "slot", 1, 2, [new("fun", 1)]) { Family = "talk" });
         game.DefineAction(new("read", 1, "slot", 1, 1, [new("fun", 1)]));
         game.SupplyTarget(new("bench", "slot", 900, 1));
+        game.SupplyTarget(new("shelf", "slot", 1, 1)); // At no place.
         game.SetupAutonomy(new([new("home", ["park"], place == "home" ? ["bench"] : []), new("park", ["home"], place == "park" ? ["bench"] : [])], Execution: "host"));
         game.BindActor(new("ada", "ada", "person"));
         game.AddNeed(new("ada", "fun", 90));
@@ -343,6 +355,106 @@ internal static class CommitmentRolloverContract
             To(game, 80);
             game.Dispose();
         }
+    }
+
+    // Help that can't ask any more holds nothing, even if the actor is too busy to notice.
+    private static void HelpOver(string root)
+    {
+        foreach (bool legacy in new[] { false, true })
+        foreach (string way in new[] { "time is up", "switched off", "revoked", "resolved" })
+        {
+            string name = $"{way}, policy: {legacy}";
+            string slot = Path.Combine(root, $"over-{legacy}-{way.Replace(' ', '-')}.sim");
+            var game = HostWorld(slot, "home");
+            bool timed = way is "time is up" or "switched off";
+            string duty = timed ? "missed" : "habit";
+            for (int i = 0; i < Max - 2; i++) Accept(game, Once($"live{i:D2}", 5_000, 5_005, "read", "bench"));
+            Accept(game, Once("busy", 0, 9_000, "chat", "bench"));
+            Accept(game, (timed ? Once(duty, 0, 5, "read", "bench") : Always(duty, "read", "bench")) with { Importance = 1 });
+            void Help(int revision, bool active = true)
+            {
+                long until = timed ? 20 : 9_000;
+                if (legacy) game.SetHelpPolicy(new("ada", revision, Now(game), until, "fun", 95, 1, "assist", [], GoalId: duty, Active: active));
+                else game.SetHelpConcern(new("ada", "ask", revision, Now(game), until, 1, "assist", [], NeedId: "fun", Below: 95, GoalId: duty, Active: active));
+            }
+            string State() => legacy ? Ada(game).Help!.State : Ada(game).HelpConcerns!.Single().State;
+            Help(1);
+            To(game, 10);
+            Require(Ada(game).Step is { ActionId: "chat" } && State() is "watching" or "busy" or "noListener", $"Setup: {State()} ({name}).");
+            if (way == "resolved")
+            {
+                Require(game.ReportNeedDelta(new("wishes", "treat", "ada", "fun", 9, 10, "host", "treat")) && State() == "resolved", $"Setup: {State()} ({name}).");
+                To(game, 12);
+            }
+            if (timed)
+            {
+                To(game, 19);
+                Require(Set(game, Always("next", "read")) == Full && Has(game, duty), $"The help can still ask ({name}).");
+                if (way == "switched off") Help(2, false);
+                else To(game, 20);
+            }
+            else
+            {
+                Accept(game, Revoked(Always(duty, "read", "bench") with { Importance = 1 }));
+                Require(Set(game, Always("next", "read")) == Full && Has(game, duty), $"Revoked in this tick ({name}).");
+                To(game, Now(game) + 1);
+            }
+            game = Reopen(game, slot);
+            Require(way == "switched off" || State() is not ("withdrawn" or "expired"), $"Setup: the actor must not have noticed: {State()} ({name}).");
+            Require(Set(game, Always("next", "read")) == "true" && !Has(game, duty), $"The help can't ask about it any more: {Names(game)} ({name}).");
+            Accept(game, Revoked(Always("next", "read")));
+            To(game, Now(game) + 1);
+            string again = Set(game, Always(duty, "read", "bench"));
+            if (timed) Require(again == "true", $"Help that is over names nothing: {again} ({name}).");
+            else
+            {
+                Require(again == "Help for an earlier commitment with this ID is still on. Switch that help off first." && !Has(game, duty), $"Old help must not start for a new commitment: {again} ({name}).");
+                Help(2, false);
+                Require(Set(game, Always(duty, "read", "bench")) == "true", $"With the help switched off it's free again ({name}).");
+            }
+            game = Reopen(game, slot);
+            Require(Has(game, duty), $"After opening the save: {Names(game)} ({name}).");
+            game.Dispose();
+        }
+    }
+
+    // With room in the list, revoking a commitment only pauses its help.
+    private static void HelpAgain(string root)
+    {
+        using var game = Start(Path.Combine(root, "again.sim"));
+        var duty = Always("duty", "craft", "shut");
+        Accept(game, duty);
+        game.SetHelpConcern(new("ada", "ask", 1, 0, 9_000, 1, "assist", [new("bob", "assist", true)], NeedId: "pay", Below: 60, GoalId: "duty"));
+        To(game, 3);
+        Require(game.ReportNeedDelta(new("wishes", "gift", "ada", "pay", 50, 3, "host", "gift")) && Ada(game).HelpConcerns is [{ State: "resolved" }], "Setup: resolved.");
+        Accept(game, Revoked(duty));
+        To(game, 8);
+        Accept(game, duty with { Revision = 3 });
+        Require(game.ReportNeedDelta(new("wishes", "bill", "ada", "pay", -60, 8, "host", "bill")), "Setup: bill.");
+        To(game, 12);
+        Require(Ada(game).HelpConcerns is [{ Since: >= 8, State: not ("resolved" or "withdrawn") }], $"The help must start again: {JsonSerializer.Serialize(Ada(game).HelpConcerns)}");
+    }
+
+    // The last choice can name a lead that didn't work out. The walk home isn't for that commitment.
+    private static void WalkHome(string root)
+    {
+        using var game = HostWorld(Path.Combine(root, "home.sim"), "park");
+        for (int i = 0; i < Max - 2; i++) Accept(game, Once($"live{i:D2}", 5_000, 5_005, "read", "bench"));
+        Accept(game, Once("trip", 0, 9, "chat", "bench"));
+        Require(game.ReportDirection(new("ada", "trip", 1, 1, 0, 100, "park", "bench", "office", "reported")), "Setup: direction.");
+        To(game, 1);
+        Require(game.RespondAutonomy(new("ada", Ada(game).Step!.Token, true)) != null, "Setup: arrival.");
+        To(game, 3);
+        Require(Ada(game).Step is { ActionId: "chat" }, $"Setup: {JsonSerializer.Serialize(Ada(game))}");
+        To(game, 5);
+        Require(game.RespondAutonomy(new("ada", Ada(game).Step!.Token, true)) != null, "Setup: chat.");
+        long now = Now(game);
+        Accept(game, Once("rumour", now, now + 2, "chat", "shelf"));
+        Require(game.ReportDirection(new("ada", "rumour", 1, 1, now, 100, "home", "shelf", "office", "reported")), "Setup: rumour.");
+        To(game, now + 1);
+        Require(Ada(game) is { Step: { Purpose: "return" }, Choice: { Reason: "leadInfeasible", GoalId: "rumour" } }, $"Setup: {JsonSerializer.Serialize(Ada(game))}");
+        To(game, now + 9);
+        Require(Set(game, Always("next", "read")) == "true" && Set(game, Always("next2", "read")) == "true" && !Has(game, "rumour"), $"The walk home must not hold the rumour: {Names(game)}");
     }
 
     private static void Directions(string root)

@@ -13,7 +13,8 @@ Start is inclusive. Finish by end, with travel included. Period zero means once.
 With 32 commitments, a new one takes the place of the one that ended longest ago. Below 32, nothing is dropped.
 
 - **Ended** means that a one-off's window is over, or that a commitment was revoked. It must have ended before the current tick. A recurring commitment goes on until you revoke it.
-- **What stays:** a commitment that the actor's current step was started for, or that open help names. One with a `family` stays too if the step began in its window, because a failure still counts for that family.
+- **What stays:** a commitment that the actor's current step was started for. One with a `family` stays too if the step began in its window, because a failure still counts for that family.
+- **Help** that names a commitment keeps it until the help's `until`, or until you revoke the commitment or switch the help off.
 - **The last commitment for an action and target** goes only when no other can. As long as it's there, the actor doesn't choose that action by itself. Once it's gone, the actor may.
 - **Directions** for a commitment leave with it.
 - **Agreements** get room in the same way when they're accepted.
@@ -23,6 +24,7 @@ If nothing can go, `setCommitment` fails with `Commitment limit reached.` and ch
 Late calls:
 - **A new one-off needs a window that is still open.** Otherwise: `The window of this commitment is already over.` This also stops a late repeat from bringing a dropped commitment back. A repeat of one that's still in the list returns `applied` false as before.
 - **A dropped commitment starts again at revision 1.** A later revision fails with `Unknown commitment. A new one starts at revision 1.`
+- **Help still names a dropped commitment** if you revoked only the commitment. Until that help's `until`, a new commitment with the same ID fails with `Help for an earlier commitment with this ID is still on. Switch that help off first.`
 - **Don't repeat the first call after revoking.** Once a revoked commitment is dropped, that call would create it again if it recurs or its window is still open.
 
 `autonomyStatus.actor.goals` shows `revokedAt`, the tick in which a commitment was revoked. It's also in the save, so older engines can't open a save with a commitment that was revoked on this version. Saves from older versions open. Their revoked commitments have no such tick and are dropped first.

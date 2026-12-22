@@ -156,13 +156,17 @@ internal sealed partial class Behavior
         !g.Rule.Active ? g.RevokedAt??-1 : g.Rule.Period==0 ? g.Rule.End : null;
 
     // Once its window is over, a commitment can no longer be fulfilled. But if the step that began in it fails,
-    // that still counts for its family. Help about a missed duty needs it as well.
+    // that still counts for its family. Help about a missed duty needs it as well, but can't ask about a revoked one.
     private bool CommitmentInUse(Mind m,GoalState g) =>
-        m.Step is {} step && (m.Choice?.GoalId==g.Rule.GoalId ||
+        m.Step is {} step && (m.Choice is { Reason:"commitment" or "investigate" } choice && choice.GoalId==g.Rule.GoalId ||
             g.Rule.Family!=null && g.IssuedTurn<m.Turns && step.ActionId is string act && Matches(g.Rule,act,step.TargetId??"") &&
             actors[m.Profile.ActorId].Last is {} last && BeganInWindow(g,last.Tick)) ||
-        m.Help is {} h && h.Policy.GoalId==g.Rule.GoalId && HelpOpen(h.State,h.Policy.Until) ||
-        m.HelpConcerns?.Any(c=>c.Policy.GoalId==g.Rule.GoalId && HelpOpen(c.State,c.Policy.Until))==true;
+        g.Rule.Active && HelpHolds(m,g.Rule.GoalId);
+
+    // Help keeps naming a commitment that was dropped. It would start again for any other one with the same ID.
+    private bool HelpNames(Mind m,string goalId) =>
+        m.Help is { Policy:{ Active:true } p } && p.GoalId==goalId && tick<p.Until ||
+        m.HelpConcerns?.Any(c=>c.Policy.Active && c.Policy.GoalId==goalId && tick<c.Policy.Until)==true;
 
     // A full agenda gives up the commitments that ended longest ago. Returns null if too few can go.
     // Any commitment keeps its action out of free choice, so the last one for an action goes only when no other can.
@@ -206,6 +210,7 @@ internal sealed partial class Behavior
         Require(old!=null || c.Revision==1,"Unknown commitment. A new one starts at revision 1.");
         // A late repeat must not bring back a commitment that was dropped after its window.
         Require(old!=null || authorized || c.Period!=0 || c.End>tick,"The window of this commitment is already over.");
+        Require(old!=null || authorized || !HelpNames(m,c.GoalId),"Help for an earlier commitment with this ID is still on. Switch that help off first.");
         Require(m.RetiredAt==null && c.Revision-1==(old?.Rule.Revision??0) &&
             (old==null ? c.Active :
             old.Rule.Authority==c.Authority && c.ActionId==old.Rule.ActionId && c.TargetId==old.Rule.TargetId &&
