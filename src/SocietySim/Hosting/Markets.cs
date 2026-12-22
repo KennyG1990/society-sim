@@ -162,31 +162,43 @@ internal sealed class MarketsBook
             return price > BasePrice ? price - (long)moved : price + (long)moved;
         }
 
+        // The exact price, whole coins plus the carried part, never leaves the limits.
+        private void Set(long value, Int128 rest)
+        {
+            price = value;
+            carry = value == MaxPrice && rest > 0 || value == MinPrice && rest < 0 ? 0 : rest;
+        }
+
+        private void AdvanceTo(long tick)
+        {
+            Set(PriceAt(tick), carry);
+            LastTick = tick;
+        }
+
         public void Signal(MarketSignalRequest signal)
         {
-            long now = PriceAt(signal.Tick);
+            AdvanceTo(signal.Tick);
             int sign = signal.Kind == "shortage" ? 1 : -1;
-            Int128 next;
+            Int128 next, rest = 0;
             if (config.ReferenceUnits is int reference)
             {
                 Int128 coin = (Int128)10_000 * reference;
-                Int128 due = carry + sign * (Int128)now * StepBps * signal.Units;
-                next = now + due / coin;
-                carry = next <= MinPrice || next >= MaxPrice ? 0 : due % coin;
+                Int128 due = carry + sign * (Int128)price * StepBps * signal.Units;
+                next = price + due / coin;
+                rest = due % coin;
             }
             else
             {
-                next = now + sign * Math.Max(1L, now * StepBps / 10_000);
+                next = price + sign * Math.Max(1L, price * StepBps / 10_000);
             }
-            price = (long)Int128.Clamp(next, MinPrice, MaxPrice);
-            LastTick = signal.Tick;
+            Set((long)Int128.Clamp(next, MinPrice, MaxPrice), rest);
         }
 
         public void Trade(MarketTradeRequest trade)
         {
-            price = Math.Clamp((PriceAt(trade.Tick) + trade.UnitPrice) / 2, MinPrice, MaxPrice);
+            AdvanceTo(trade.Tick);
+            Set(Math.Clamp((price + trade.UnitPrice) / 2, MinPrice, MaxPrice), carry);
             ClearedUnits = checked(ClearedUnits + trade.Units);
-            LastTick = trade.Tick;
         }
 
         public MarketQuoteView View(long tick) =>

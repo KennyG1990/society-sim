@@ -32,6 +32,13 @@ internal static class MarketPricingContract
         throw new Exception($"Expected {typeof(T).Name} containing '{contains}'.");
     }
 
+    private static void Trade(EngineSession s, string good, long tick, long unitPrice)
+    {
+        string id = $"trade-{++events}";
+        s.Trade(new(EventId: $"lot-{id}", Kind: "stock", ActorId: "seller", Tick: tick, Site: "hub", Good: good, Units: 1));
+        s.MarketTrade(new(id, tick, "buyer", "seller", "hub", good, $"lot-{id}", 1, unitPrice));
+    }
+
     private static HostManifest Manifest(string? encoding = null) =>
         new(1, "market-pricing", ["actorIds", "accountIds", "openingBalances", "witnesses"],
             ["identity", "social", "economy", "commerce", "institutions", "markets", "network"]) { CheckpointEncoding = encoding };
@@ -39,7 +46,13 @@ internal static class MarketPricingContract
     private static EngineSession Open(string? slot = null, string? encoding = null)
     {
         var s = EngineSession.Connect(Manifest(encoding), slot);
-        if (s.NetworkStatus().Settlements.Length == 0) s.DefineSettlement(new("site", 0, "hub"));
+        if (s.NetworkStatus().Settlements.Length > 0) return s;
+        s.DefineSettlement(new("site", 0, "hub"));
+        foreach (string id in new[] { "buyer", "seller" })
+        {
+            s.BindActor(new(id, id, "person"));
+            s.OpenAccount(new(id, "coin", 1_000_000));
+        }
         return s;
     }
 
@@ -114,6 +127,21 @@ internal static class MarketPricingContract
         Require(Price(s, "even") == 100, "Opposite small signals did not cancel.");
         Signal(s, "even", 0, -1);
         Require(Price(s, "even") == 99, "The remainder was lost when small signals changed direction.");
+        // At a limit, small signals back into the range still add up. One unit is a fifth of a coin at 200.
+        Market(s, "ceiling", reference: 100);
+        Signal(s, "ceiling", 0, 5_000);
+        for (int i = 0; i < 5; i++) Signal(s, "ceiling", 0, -1);
+        Require(Price(s, "ceiling") == 199, $"Five small surpluses left a capped price at {Price(s, "ceiling")}, expected 199.");
+        Market(s, "floor", reference: 100, basePrice: 50);
+        for (int i = 0; i < 20; i++) Signal(s, "floor", 0, 1);
+        Require(Price(s, "floor") == 51, $"Twenty small shortages left a floor price at {Price(s, "floor")}, expected 51.");
+        // Reaching a limit by trade or by return drops what points past it, exactly as a signal does.
+        Market(s, "traded", reference: 100);
+        for (int i = 0; i < 9; i++) Signal(s, "traded", 0, 1);
+        Trade(s, "traded", 0, 300);
+        Require(Price(s, "traded") == 200, "Trade setup is wrong.");
+        Signal(s, "traded", 0, -5);
+        Require(Price(s, "traded") == 199, $"After a trade to the limit, one coin of surplus gave {Price(s, "traded")}, expected 199.");
         // A price held at its limit keeps no hidden remainder.
         Market(s, "capped", reference: 100);
         Signal(s, "capped", 0, 5_009);
@@ -151,6 +179,15 @@ internal static class MarketPricingContract
         Signal(s, "high", 60, 100);
         Require(Price(s, "high") == 165, $"A signal on 150 gave {Price(s, "high")}, expected 165.");
 
+        // Base is the maximum here, so the price returns to a limit. What pointed past it is dropped.
+        Market(s, "peak", reference: 200, revert: 100, basePrice: 200, min: 50, max: 200, tick: 60);
+        Signal(s, "peak", 60, -100);
+        Signal(s, "peak", 60, 5);
+        Require(Price(s, "peak") == 190 && Price(s, "peak", 65) == 200, $"Peak setup is wrong: {Price(s, "peak")}.");
+        Signal(s, "peak", 65, -2);
+        for (int i = 0; i < 4; i++) Signal(s, "peak", 65, -2);
+        Require(Price(s, "peak") == 199, $"After returning to the limit, one coin of surplus gave {Price(s, "peak")}, expected 199.");
+
         // Half a coin per tick with activity every tick. Rounding each gap on its own would never move.
         Market(s, "slow", reference: 1_000_000, revert: 500, basePrice: 10, min: 1, max: 100, tick: 100);
         Signal(s, "slow", 100, 9_000_000);
@@ -186,6 +223,14 @@ internal static class MarketPricingContract
         private long price = basePrice, tick = start;
         private decimal rest;
         public long Price => price;
+        public bool AtLimit => min < max && (price == min || price == max);
+        // The exact price, whole coins plus remainder, never leaves the limits.
+        private void Settle() => rest = Math.Clamp(price + rest, min, max) - price;
+        public void Trade(long unitPrice)
+        {
+            price = Math.Clamp((price + unitPrice) / 2, min, max);
+            Settle();
+        }
         public void To(long target)
         {
             while (tick < target)
@@ -193,6 +238,7 @@ internal static class MarketPricingContract
                 tick++;
                 long due = (long)Math.Floor((decimal)basePrice * (rate ?? 0) * (tick - start) / 10_000m) - (long)Math.Floor((decimal)basePrice * (rate ?? 0) * (tick - 1 - start) / 10_000m);
                 price += Math.Sign(basePrice - price) * Math.Min(due, Math.Abs(basePrice - price));
+                Settle();
             }
         }
         public void Signal(int units)
@@ -202,16 +248,16 @@ internal static class MarketPricingContract
                 decimal exact = rest + (decimal)price * step * units / (10_000m * r);
                 price += (long)decimal.Truncate(exact);
                 rest = exact - decimal.Truncate(exact);
-                if (price <= min || price >= max) rest = 0;
             }
             else price += Math.Sign(units) * Math.Max(1, price * step / 10_000);
-            price = Math.Clamp(price, min, max);
+            if (price < min || price > max) (price, rest) = (Math.Clamp(price, min, max), 0);
+            Settle();
         }
     }
 
     private static void CheckRandomHistories(string root)
     {
-        int moved = 0, returned = 0;
+        int moved = 0, returned = 0, traded = 0, limited = 0;
         for (int seed = 0; seed < 60; seed++)
         {
             var r = new Random(seed);
@@ -240,12 +286,20 @@ internal static class MarketPricingContract
                     if (model.Price != old) returned++;
                     if (r.Next(2) == 0)
                     {
-                        int units = r.Next(1, 200) * (r.Next(2) == 0 ? 1 : -1);
+                        int units = r.Next(1, r.Next(2) == 0 ? 4 : 200) * (r.Next(2) == 0 ? 1 : -1);
                         old = model.Price;
                         model.Signal(units);
                         if (model.Price != old) moved++;
                         Signal(s, name, tick, units);
                     }
+                    if (r.Next(12) == 0)
+                    {
+                        long unitPrice = r.Next(1, 1_200);
+                        model.Trade(unitPrice);
+                        Trade(s, name, tick, unitPrice);
+                        traded++;
+                    }
+                    if (model.AtLimit) limited++;
                 }
                 foreach (var (name, (model, _)) in goods)
                     Require(Price(s, name, tick) == model.Price, $"seed {seed} tick {tick} {name}: {Price(s, name, tick)}, model {model.Price}.");
@@ -268,7 +322,8 @@ internal static class MarketPricingContract
             }
             s.Dispose();
         }
-        Require(moved > 1_000 && returned > 500, $"The random histories hardly used the options: {moved} moves, {returned} returns.");
+        Require(moved > 1_000 && returned > 500 && traded > 500 && limited > 1_000,
+            $"The random histories hardly used the options: {moved} moves, {returned} returns, {traded} trades, {limited} times at a limit.");
     }
 
     private static void CheckRefusals(string root)

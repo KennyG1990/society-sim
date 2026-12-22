@@ -23,7 +23,7 @@ The opt-in `markets` module (`marketDynamicsVersion: 1`, `marketPricingVersion: 
 
 Set these on `configureMarket`. A market is configured once, so they cannot be added to an existing market. Without them, prices, replies and saves are unchanged. A save that uses either one does not open in an engine without `marketPricingVersion`.
 
-**Signal size: `referenceUnits` (1 or more).** A signal of `referenceUnits` moves one normal step (`currentPrice * stepBps / 10000`). Half as many units move half a step, and ten times as many move ten steps, inside `[minPrice, maxPrice]`. Parts of a coin carry over to the next signal, so many small signals add up. The carried part is dropped when the price reaches a limit.
+**Signal size: `referenceUnits` (1 or more).** A signal of `referenceUnits` moves one normal step (`currentPrice * stepBps / 10000`). Half as many units move half a step, and ten times as many move ten steps, inside `[minPrice, maxPrice]`. Parts of a coin carry over to the next signal, so many small signals add up. A carried part that would take the price past a limit is dropped.
 
 **Return to base: `meanReversionBpsPerTick` (0–10000, 0 means none).** Each tick, the price moves toward `basePrice` by this share of `basePrice` and stops there. With `basePrice: 100` and a rate of `100`, a price of 200 is back at 100 after 100 ticks. Whole coins fall due on a schedule fixed when the market is configured, so reading, saving or extra signals never change the result. Signals and public trades start from the returned price.
 
