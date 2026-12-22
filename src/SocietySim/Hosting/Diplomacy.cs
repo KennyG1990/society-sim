@@ -596,7 +596,7 @@ internal sealed class DiplomacyBook
         }
         if (IsTreatyEnded(t))
         {
-            var ev = (t.EndedTick ?? t.UpdatedTick, t.TreatyId);
+            var ev = (t.UpdatedTick, t.TreatyId);
             if (add) evictableTreaties.Add(ev);
             else evictableTreaties.Remove(ev);
         }
@@ -639,7 +639,7 @@ internal sealed class DiplomacyBook
         }
         if (!r.Active)
         {
-            var ev = (r.EndedTick ?? r.UpdatedTick, r.RuleId);
+            var ev = (r.UpdatedTick, r.RuleId);
             if (add) evictableRules.Add(ev);
             else evictableRules.Remove(ev);
         }

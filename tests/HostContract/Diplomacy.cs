@@ -722,6 +722,30 @@ internal static class DiplomacyContract
                     sh.DiplomacyStatus(new(TreatyId: secondHostileId)).Breaches.Length == 0,
                 "Synthetic hostile treaty ID collided with evicted treaty whose breach still existed.");
         }
+
+        // Round 4 Low regression: inactive rule updated on tick T must not evict on tick T, and tick T+1 reuse must not bleed tick-T transition
+        string stRuleSlot = Path.Combine(root, "dip-rule-sametick.sim");
+        var mfStRule = Manifest("w-dip-strule", encoding: "br2");
+        using (var st = EngineSession.Connect(mfStRule, stRuleSlot))
+        {
+            st.DefinePostureRule(new("st-r0", 1, "r-0", "affiliation", "aff-s", Active: false));
+            for (int i = 0; i < DiplomacyBook.MaxPostureRules - 1; i++)
+                st.DefinePostureRule(new($"st-z-{i}", 3, $"zz-s-{i:D4}", "affiliation", "aff-s", Active: false));
+            st.DefinePostureRule(new("st-r0-upd", 3, "r-0", "affiliation", "aff-s", DefaultPosture: "shelter", Active: false));
+            Reject<InvalidOperationException>(() => st.DefinePostureRule(new("st-fail", 3, "zz-fail", "global", Active: true)), "capacity");
+
+            st.DefinePostureRule(new("st-ok", 4, "zz-ok", "global", Active: true));
+            Require(st.DiplomacyStatus().FoldedPostureRules == 1 &&
+                    st.DiplomacyStatus(new(PostureRuleId: "r-0", IncludeInactive: true)).PostureRules.Length == 0,
+                "Expected updated inactive rule r-0 to wait until tick 4 for eviction.");
+
+            st.DefinePostureRule(new("st-reuse", 4, "r-0", "affiliation", "aff-s", Active: true));
+            var r0Tr = st.DiplomacyStatus(new(ObserverAffiliationId: "aff-s", IncludeHistory: true)).RecentTransitions
+                .Where(tr => tr.EntityId == "r-0")
+                .ToArray();
+            Require(r0Tr.Length == 1 && r0Tr[0].Tick == 4,
+                "Evicted rule r-0 reuse exposed prior tick-3 inactive update transition.");
+        }
     }
 
     private static void CheckWakeupsDeltaForkAndTamper(string root)
