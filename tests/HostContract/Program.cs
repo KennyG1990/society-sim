@@ -171,6 +171,7 @@ try
     MarketPricingContract.Check(directory.FullName);
     MarketHistoryContract.Check(directory.FullName);
     HistoryRolloverContract.Check(directory.FullName);
+    HabitatRolloverContract.Check(directory.FullName);
     EndedCommandRecordsContract.Check(directory.FullName);
 }
 finally
