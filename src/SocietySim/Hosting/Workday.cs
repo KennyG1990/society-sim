@@ -282,7 +282,7 @@ internal sealed partial class Workday
     }
 
     public WorkdayProgress Advance(WorkdayAdvance request, AccountLedger ledger, PersonalMemory? memory, ActorIdentities? identities,
-        Func<string, WorkRoute, long, bool>? canSchedule = null)
+        Func<string, WorkRoute, long, bool>? canSchedule = null, Func<long, long?>? nextRuleChange = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (request.TargetTick < tick || request.TargetTick > 1_000_000_000_000 || request.MaxSteps is < 1 or > 256)
@@ -292,6 +292,8 @@ internal sealed partial class Workday
         {
             long next = Math.Min(workers.Values.Min(w => w.Due) ?? request.TargetTick,
                 meals.Count == 0 ? request.TargetTick : meals.Values.Min(m => m.NextTick));
+            // A clock that is catching up stops where scheduling rules changed, as it would have in step.
+            if (nextRuleChange?.Invoke(tick) is long change) next = Math.Min(next, change);
             tick = Math.Min(next, request.TargetTick);
             Settle(ledger, memory, identities, canSchedule);
         }
