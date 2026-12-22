@@ -89,7 +89,7 @@ def run_domain_scenario(
             g.call("enrollActor", actorId=vocab["actor_a1"], home=vocab["site_a"], threshold=50)
             g.call("enrollActor", actorId=vocab["actor_b1"], home=vocab["site_b"], threshold=50)
             g.call("enrollActor", actorId=vocab["actor_c1"], home=vocab["site_b"], threshold=50)
-            step(g, 1, 0)
+            step(g, 1)
 
             # Command + supply + sensor setup for live integrated posture checks
             g.call("defineCommandGroup", eventId="cmd-a", tick=0, groupId=vocab["group_a"],
@@ -158,7 +158,7 @@ def run_domain_scenario(
                         "initiator": True, "participantActorIds": [vocab["actor_b1"]]},
                    ])
             # Report hostile sensor contact at site_a referencing actor_b1 (now hostile via synthetic treaty)
-            g.call("recordSensorDetection", eventId="det-b1", tick=2, trackId="trk-hostile-1",
+            g.call("reportSensorDetection", eventId="det-b1", tick=2, trackId="trk-hostile-1",
                    affiliationId=vocab["aff_a"], fidelity="identified", confidence=90,
                    siteId=vocab["site_a"], subjectId=vocab["actor_b1"], category="contact")
             # Drop supply buffer below threshold (30/100 = 3000 < 5000)
@@ -191,6 +191,7 @@ def run_domain_scenario(
             # Direct cohesion boost + triage clear on actor_a2 so recovery rates take over cleanly
             g.call("setCohesionState", eventId="coh-fix", tick=8, scope="actor", scopeId=vocab["actor_a2"],
                    cohesionDelta=20, recoveryRatePerTick=4, clearTriage=True)
+            step(g, 9)
 
         # Wakeup verification: actor_a1 sleeping beyond tick 14 should be woken on treaty expiry at tick 14
         pre_due = gs.call("autonomyStatus", actorId=vocab["actor_a1"])["actor"]["due"]

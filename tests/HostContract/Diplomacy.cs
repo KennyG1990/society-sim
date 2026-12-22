@@ -168,7 +168,7 @@ internal static class DiplomacyContract
         Require(spec.Operations!.Order().SequenceEqual(expectedOps), "Unexpected diplomacy operations catalog.");
 
         var planMissingDep = ModuleCatalog.Check(new(1, "w-dip-nodep", ["actorIds"], ["diplomacy"]));
-        Require(!planMissingDep.Ready && planMissingDep.Problems.Any(p => p.Issue == "missingModule"),
+        Require(!planMissingDep.Ready && planMissingDep.Problems.Any(p => p.Code == "missingModule"),
             "Expected missing dependency rejection without identity.");
 
         foreach (string? enc in new string?[] { null, "br1", "br2" })
@@ -346,7 +346,7 @@ internal static class DiplomacyContract
         s.DefineAction(new("rest", 1, "ration", 1, 2, [new("stamina", 20)]));
         s.SupplyTarget(new("depot", "ration", 20, 1));
         s.SetupAutonomy(new([new("forward-base", ["rear-base"], ["depot"]), new("rear-base", ["forward-base"], [])], Execution: "host"));
-        s.DefineRegion(new("reg-def", 0, "sector-north", ["forward-base"]));
+        s.DefineRegion(new("reg-def", 0, "sector-north", SiteIds: ["forward-base"]));
 
         s.BindActor(new("hk-u1", "alpha-lead", "officer", Affiliations: ["coalition"]));
         s.BindActor(new("hk-u2", "alpha-mate", "crew", Affiliations: ["coalition"]));
@@ -376,7 +376,7 @@ internal static class DiplomacyContract
 
         // Establish hostile treaty with adversary and report identified foe sensor contact -> triggers live hostileContact!
         s.DefineDiplomaticTreaty(new("tr-war", 1, "tr-hostile", "establish", "hostile", ["coalition", "adversary"]));
-        s.RecordSensorDetection(new("sd-1", 1, "trk-1", "coalition", "identified", 90,
+        s.ReportSensorDetection(new("sd-1", 1, "trk-1", "coalition", "identified", 90,
             SiteId: "forward-base", SubjectId: "foe-unit", Category: "contact"));
         // Drain group consumer supply buffer to 20/100 (2000 < 5000) -> triggers lowSupply!
         s.ReplenishSupplyBuffer(new("sup-dr", 1, "cons-grp", -50));
