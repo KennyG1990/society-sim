@@ -12,6 +12,8 @@ public sealed record Commitment(string ActorId, string GoalId, string Authority,
 public sealed record GoalState(Commitment Rule,long? Fulfilled=null,long IssuedTurn=0)
 {
     public long? FulfilledAt { get; init; }
+    /// <summary>When a commitment was revoked. Missing for one revoked by an older engine.</summary>
+    public long? RevokedAt { get; init; }
 }
 public sealed record ChoiceReason(long Tick,string Reason,string? GoalId=null,long? WindowEnd=null,long? Value=null);
 
@@ -148,6 +150,36 @@ internal sealed partial class Behavior
             "Invalid commitment window, score or action.");
     }
 
+    // The last tick in which a commitment could still matter. A recurring one goes on until it is revoked.
+    // An older engine didn't save when it was revoked, so that one counts as the oldest.
+    private static long? CommitmentOver(GoalState g) => g.Rule.ProposalId!=null ? null :
+        !g.Rule.Active ? g.RevokedAt??-1 : g.Rule.Period==0 ? g.Rule.End : null;
+
+    // An ended one still counts for the step that began in its window, and for help about a missed duty.
+    private bool CommitmentInUse(Mind m,GoalState g) =>
+        m.Step is {} step && (m.Choice?.GoalId==g.Rule.GoalId ||
+            step.ActionId is string act && Matches(g.Rule,act,step.TargetId??"") &&
+            g.Rule.Active && actors[m.Profile.ActorId].Last is {} last && last.Tick<g.Rule.End) ||
+        m.Help is {} h && h.Policy.GoalId==g.Rule.GoalId && HelpOpen(h.State,h.Policy.Until) ||
+        m.HelpConcerns?.Any(c=>c.Policy.GoalId==g.Rule.GoalId && HelpOpen(c.State,c.Policy.Until))==true;
+
+    // A full agenda gives up the commitments that ended longest ago. Returns null if too few can go.
+    // Any commitment keeps its action out of free choice, so the last one for an action goes only when no other can.
+    private GoalState[]? MakeRoom(Mind m,GoalState[] goals,int needed,Commitment? coming=null)
+    {
+        static bool Covers(Commitment by,Commitment c) =>
+            by.ActionId==c.ActionId && (by.TargetId==null || by.TargetId==c.TargetId);
+        while (goals.Length+needed>32)
+        {
+            var oldest=goals.Where(g=>CommitmentOver(g)<tick && !CommitmentInUse(m,g))
+                .OrderBy(g=>coming!=null && Covers(coming,g.Rule) || goals.Any(o=>o!=g && Covers(o.Rule,g.Rule)) ? 0 : 1)
+                .ThenBy(CommitmentOver).ThenBy(g=>g.Rule.GoalId,StringComparer.Ordinal).FirstOrDefault();
+            if (oldest==null) return null;
+            goals=goals.Where(g=>g!=oldest).ToArray();
+        }
+        return goals;
+    }
+
     internal bool SetGoal(Commitment c,bool authorized=false,ActorIdentities? ids=null)
     {
         var m=minds[c.ActorId];
@@ -170,13 +202,21 @@ internal sealed partial class Behavior
         Require(old?.Rule.ProposalId==null && (authorized || !ReservedAgreementGoalId(c.ActorId, c.GoalId)) &&
             (!c.Active || !goals.Any(g=>g.Rule.ProposalId!=null &&
             IsGoalLiveForCap(g.Rule,tick) && CommitmentsOverlap(g.Rule,c,tick))),"Conflicting authorized commitment.");
+        Require(old!=null || c.Revision==1,"Unknown commitment. A new one starts at revision 1.");
+        // A late repeat must not bring back a commitment that was dropped after its window.
+        Require(old!=null || authorized || c.Period!=0 || c.End>tick,"The window of this commitment is already over.");
         Require(m.RetiredAt==null && c.Revision-1==(old?.Rule.Revision??0) &&
-            (old==null ? goals.Length<32 && c.Active :
+            (old==null ? c.Active :
             old.Rule.Authority==c.Authority && c.ActionId==old.Rule.ActionId && c.TargetId==old.Rule.TargetId &&
             c.Family==old.Rule.Family &&
             c.Start==old.Rule.Start && c.Period==old.Rule.Period && c.End==old.Rule.End),
-            "Wrong owner, definition, revision or goal limit.");
-        var next=goals.Where(g=>g!=old).Append(new GoalState(c,old?.Fulfilled,m.Turns) { FulfilledAt = old?.FulfilledAt })
+            "Wrong owner, definition or revision.");
+        if (old==null) goals=MakeRoom(m,goals,1,c) ?? throw new ArgumentException("Commitment limit reached.");
+        var next=goals.Where(g=>g!=old).Append(new GoalState(c,old?.Fulfilled,m.Turns)
+            {
+                FulfilledAt=old?.FulfilledAt,
+                RevokedAt=c.Active ? null : old is { Rule.Active:false } ? old.RevokedAt : tick
+            })
             .OrderBy(g=>g.Rule.GoalId,StringComparer.Ordinal).ToArray();
         var kept=m.Directions?.Where(d=>next.Any(g=>g.Rule.GoalId==d.Report.GoalId &&
             g.Rule.Revision==d.Report.GoalRevision)).ToArray();
@@ -206,6 +246,8 @@ internal sealed partial class Behavior
         {
             CheckGoal(g.Rule,m.Profile.ActorId);
             Require(g.IssuedTurn>=0 && g.IssuedTurn<=m.Turns,"Invalid commitment turn.");
+            Require(g.RevokedAt==null || !g.Rule.Active && g.RevokedAt>=0 && g.RevokedAt<=tick,
+                "Invalid commitment revocation.");
             if (g.Fulfilled is long at)
                 Require(at>=g.Rule.Start && at<=tick && Window(g.Rule,at)==at,"Invalid fulfilled window.");
             if (g.FulfilledAt is long fat)

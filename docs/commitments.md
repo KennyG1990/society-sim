@@ -6,7 +6,26 @@ Enable identity and behavior and check commitmentVersion 1. After [enrollment](a
 {"actorId":"a","goalId":"route","authority":"dispatch","revision":1,"actionId":"carry","targetId":"bin","start":2,"end":10,"period":20,"importance":40,"urgency":10,"estimatedCost":5,"interruptible":true}
 ```
 
-Start is inclusive. Finish by end, with travel included. Period zero means once. A positive period must cover the full window. Target is optional. Use consecutive revisions by the same authority. The trusted adapter authenticates who can use each authority. Keep the actor, authority, goal ID, action, target and window fixed. Use active=false to revoke future starts. Keep pending physical outcomes under their current executor. At most 32 goal IDs per actor, including revoked IDs. Enabling a goal takes its matching action and target out of unrestricted planning for this actor. Use a separate action ID for unrelated discretionary work.
+Start is inclusive. Finish by end, with travel included. Period zero means once. A positive period must cover the full window. Target is optional. Use consecutive revisions by the same authority. The trusted adapter authenticates who can use each authority. Keep the actor, authority, goal ID, action, target and window fixed. Use active=false to revoke future starts. Keep pending physical outcomes under their current executor. An actor holds up to 32 commitments and [forgets old ones](#a-full-list) when it needs room. Enabling a goal takes its matching action and target out of unrestricted planning for this actor. Use a separate action ID for unrelated discretionary work.
+
+## A full list
+
+With 32 commitments, a new one takes the place of the one that ended longest ago. Below 32, nothing is dropped.
+
+- **Ended** means that a one-off's window is over, or that a commitment was revoked. It must have ended before the current tick. A recurring commitment goes on until you revoke it.
+- **What stays:** a commitment that the actor's current step was started for, or that open help names.
+- **The last commitment for an action and target** goes only when no other can. As long as it's there, the actor doesn't choose that action by itself. Once it's gone, the actor may.
+- **Directions** for a commitment leave with it.
+- **Agreements** get room in the same way when they're accepted.
+
+If nothing can go, `setCommitment` fails with `Commitment limit reached.` and changes nothing. An offer gets `defer`. To make room, revoke a recurring commitment and try again in a later tick.
+
+Late calls:
+- **A new one-off needs a window that is still open.** Otherwise: `The window of this commitment is already over.` This also stops a late repeat from bringing a dropped commitment back. A repeat of one that's still in the list returns `applied` false as before.
+- **A dropped commitment starts again at revision 1.** A later revision fails with `Unknown commitment. A new one starts at revision 1.`
+- **Don't repeat the first call after revoking.** Once a revoked commitment is dropped, that call would create it again if it recurs or its window is still open.
+
+`autonomyStatus.actor.goals` shows `revokedAt`, the tick in which a commitment was revoked. It's also in the save, so older engines can't open a save with a commitment that was revoked on this version. Saves from older versions open. Their revoked commitments have no such tick and are dropped first.
 
 ## Give one actor directions
 

@@ -991,7 +991,7 @@ internal sealed partial class Behavior
     {
         var duties = term.Duties ?? [];
         var rights = term.Rights ?? [];
-        if (goals.Count(g => IsGoalLiveForCap(g.Rule, tick)) + duties.Length > 32)
+        if (MakeRoom(m, goals.Where(g => IsGoalLiveForCap(g.Rule, tick)).ToArray(), duties.Length) == null)
             return (false, true, 0);
 
         long validUntil = term.ValidUntil!.Value;
@@ -1180,8 +1180,8 @@ internal sealed partial class Behavior
         var identity = ids.Resolve(new(ActorId: p.ActorId))!;
         Require(NetworkTransit?.Invoke(p.ActorId) != true && m.RetiredAt == null, "Unavailable party.");
 
-        var liveGoals = (m.Goals ?? []).Where(g => g.Rule.ProposalId == null || IsGoalLiveForCap(g.Rule, tick)).ToArray();
-        Require(liveGoals.Length + duties.Length <= 32, "Too many goals.");
+        var liveGoals = MakeRoom(m, (m.Goals ?? []).Where(g => IsGoalLiveForCap(g.Rule, tick)).ToArray(), duties.Length)
+            ?? throw new ArgumentException("Commitment limit reached.");
 
         foreach (var r in rights)
         {

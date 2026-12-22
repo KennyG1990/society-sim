@@ -343,7 +343,7 @@ internal sealed partial class Behavior
         var m=minds[p.ActorId];
         var goals=m.Goals??[];
         if (m.Step!=null || m.BusyAt==tick || carrying.ContainsKey(p.ActorId) ||
-            goals.Count(g=>g.Rule.ProposalId==null || IsGoalLiveForCap(g.Rule,tick))>=32 ||
+            MakeRoom(m,goals.Where(g=>IsGoalLiveForCap(g.Rule,tick)).ToArray(),1)==null ||
             goals.Any(g=>g.Rule.GoalId==GoalKey(p) || (g.Rule.ProposalId==p.ProposalId && IsGoalLiveForCap(g.Rule,tick))))
             return Decide(p,tick,"defer","unavailable");
         var identity=ids.Resolve(new(ActorId:p.ActorId))!;
