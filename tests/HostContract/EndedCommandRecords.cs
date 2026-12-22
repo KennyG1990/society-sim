@@ -55,7 +55,7 @@ internal static class EndedCommandRecordsContract
 
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
-        ("groups", Groups), ("moved groups", MovedGroups), ("orders of a dropped group", OrdersOfADroppedGroup), ("delegations", Delegations),
+        ("groups", Groups), ("moved groups", MovedGroups), ("orders of a dropped group", OrdersOfADroppedGroup), ("reused issuer ID", ReusedIssuer), ("delegations", Delegations),
         ("standing orders", StandingOrders), ("long runs", LongRuns)
     ];
 
@@ -168,6 +168,43 @@ internal static class EndedCommandRecordsContract
             for (int i = 0; i < 101; i++) Order("hq", 5);
             var kept = Status(game).Orders;
             Require(kept.Length == MaxOrders && kept[0].OrderId == "hq-00102", "A full order list must still drop its oldest settled orders.");
+            game = Reopen(game, slot);
+        }
+        finally { game.Dispose(); }
+    }
+
+    // An order on its way remembers its issuing group by ID, and that ID can be used again once the group is dropped (#350).
+    private static void ReusedIssuer(string root)
+    {
+        string slot = Path.Combine(root, "ended-issuer.sim");
+        var game = Start(slot);
+        try
+        {
+            void Define(string id, long tick) => game.DefineCommandGroup(new($"def-{id}@{tick}", tick, id, "boss", "hq"));
+            void Manage(string id, string kind, long tick, string? parent = null) =>
+                game.ManageCommandGroup(new($"{kind}-{id}@{tick}", tick, id, kind, "boss", NewParentGroupId: parent));
+            CommandOrderView Order(string id) => Status(game).Orders.Single(o => o.OrderId == id);
+            game.DefineCommandGroup(new("old", 1, "old", "aide", "hq", IssuerId: "boss"));
+            game.DefineCommandGroup(new("team", 1, "team", "scout", "old", IssuerId: "boss"));
+            game.IssueCommandOrder(new("open", 1, "open", "team", "aide", "advance", LatencyTicks: 10));
+            game.IssueCommandOrder(new("done", 1, "done", "team", "aide", "advance", LatencyTicks: 1, ExpiresAt: 2));
+            game.DeliverCommandOrders(new("expire", 2));
+            Manage("team", "reparent", 2, "hq");
+            Manage("old", "dissolve", 2);
+            Require(Order("open").IssuerGroupId == "old", "A dissolved group is still the known issuer.");
+            for (int i = 3; i <= MaxGroups; i++) Define($"f{i}", 3);
+            Require(Status(game).Groups.All(g => g.GroupId != "old") && Order("open").IssuerGroupId == null && Order("done").IssuerGroupId == "old",
+                "Only an open order may forget its dropped issuer.");
+
+            Manage("f3", "dissolve", 4);
+            Define("old", 5);
+            Manage("team", "reparent", 5, "old");
+            game.ReportCommandLink(new("cut", 5, "hq", "cutOff"));
+            game = Reopen(game, slot);
+            var held = game.DeliverCommandOrders(new("held", 20));
+            Require(held.BlockedOrderIds.Single() == "open" && Order("open").Status == "delayed", "An order must not skip a cut link through a group that reuses its issuer's ID.");
+            game.ReportCommandLink(new("mend", 21, "hq", "connected"));
+            Require(game.DeliverCommandOrders(new("sent", 21)).DeliveredOrderIds.Single() == "open", "The order must arrive once every link is up.");
             game = Reopen(game, slot);
         }
         finally { game.Dispose(); }

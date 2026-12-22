@@ -810,6 +810,9 @@ internal sealed class CommandBook
         foreach (var o in lostOrders) orders.Remove(o.OrderId);
         if (lostOrders.Length > 0)
             settledOrders.Reset(orders.Values.Where(o => o.ResolvedTick != null).Select(o => (o.OrderId, o.ResolvedTick!.Value)));
+        // Another group may take over a dropped ID. It did not issue these orders.
+        foreach (var o in orders.Values.Where(o => o.ResolvedTick == null && o.IssuerGroupId != null && gone.Contains(o.IssuerGroupId)).ToArray())
+            orders[o.OrderId] = o with { IssuerGroupId = null };
         successions.RemoveAll(s => gone.Contains(s.GroupId));
     }
 
