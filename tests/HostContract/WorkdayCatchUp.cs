@@ -117,6 +117,103 @@ internal static class WorkdayCatchUpContract
             });
     }
 
+    // Expiry leaves no journal entry, so catch-up must find it whichever history is ahead.
+    private static void CheckExpiry()
+    {
+        foreach (string kind in new[] { "strike", "boycott" })
+            foreach (string ahead in new[] { "coalitions", "network" })
+            {
+                const long recorded = 15;
+                void Expiring(EngineSession s)
+                {
+                    s.FormCoalition(new("form", 1, "union", "bo", "union"));
+                    s.PledgeCoalition(new("join", 1, "union", "ann", "join"));
+                    s.PledgeCoalition(new("join-cy", 1, "union", "cy", "join"));
+                    s.DeclareCoalitionAction(new("stop", 1, "union", "bo", "walkout", kind, TargetActor: "emp", UntilTick: Change));
+                }
+                void Record(EngineSession s)
+                {
+                    if (ahead == "network") s.DefineSettlement(new("site", recorded, "hub"));
+                    else s.FormCoalition(new("other", recorded, "guild", "dan", "guild"));
+                }
+                using var inStep = Found(Manifest("catch-up-expiry", "coalitions", "network"));
+                Expiring(inStep);
+                AdvanceTo(inStep, Change);
+                AdvanceTo(inStep, recorded);
+                Record(inStep);
+                AdvanceTo(inStep, End);
+                Require(Trips(inStep, "ann") > 1, $"{kind} expiry: reference never resumed work.");
+
+                using var late = Found(Manifest("catch-up-expiry", "coalitions", "network"));
+                Expiring(late);
+                AdvanceTo(late, Behind);
+                Record(late);
+                AdvanceTo(late, End);
+                Require(State(late) == State(inStep), $"{kind} expiry behind {ahead}: catch-up differs.\nin step: {State(inStep)}\ncaught up: {State(late)}");
+            }
+    }
+
+    // Random rule changes: one world advances every tick, the other stops early and catches up in one target.
+    private static void CheckRandomHistories()
+    {
+        int changes = 0, blocked = 0; long skipped = 0;
+        for (int seed = 0; seed < 60; seed++)
+        {
+            const long end = 60;
+            using var stepped = Found(Manifest("catch-up-random", "coalitions", "network"));
+            using var late = Found(Manifest("catch-up-random", "coalitions", "network"));
+            var rng = new Random(seed);
+            long stop = rng.Next(1, 30), known = 0;
+            foreach (var s in new[] { stepped, late })
+            {
+                s.FormCoalition(new("form", 0, "union", "bo", "union"));
+                s.DefineNorm(new("norm", 0, "honest", "conduct", 5, 5, 2, "Deal fairly"));
+            }
+            for (long t = 1; t <= end; t++)
+            {
+                int kind = rng.Next(12);
+                string who = rng.Next(2) == 0 ? "ann" : "cy";
+                long until = t + rng.Next(2, 12);
+                bool open = rng.Next(3) == 0;
+                bool first = true, applied = false;
+                foreach (var s in new[] { stepped, late })
+                {
+                    bool ok = Try(() =>
+                    {
+                        if (kind == 0) s.PledgeCoalition(new($"p{t}", t, "union", who, "join"));
+                        else if (kind == 1) s.PledgeCoalition(new($"p{t}", t, "union", who, "leave"));
+                        else if (kind == 2) s.DeclareCoalitionAction(new($"a{t}", t, "union", "bo", $"x{t}", "strike", TargetActor: "emp", UntilTick: open ? null : until));
+                        else if (kind == 3) s.DeclareCoalitionAction(new($"a{t}", t, "union", "bo", $"x{t}", "boycott", TargetActor: "emp", UntilTick: until));
+                        else if (kind == 4) s.DeclareCoalitionAction(new($"e{t}", t, "union", "bo", $"x{t - 3}", "endStrike"));
+                        else if (kind == 5 && t > 40)
+                        {
+                            s.RecordSocial(new($"see{t}", t, "emp", "see", Subject: who, Predicate: "conduct", Value: $"theft{t}", Until: t + 50));
+                            s.ReportNormBreach(new($"b{t}", t, "honest", "emp", who, $"see{t}"));
+                        }
+                        else if (kind == 6) s.DefineSettlement(new($"s{t}", t, $"place{t}"));
+                    });
+                    Require(first || ok == applied, $"seed {seed}: worlds disagreed on the change at {t}.");
+                    (first, applied) = (false, ok);
+                }
+                if (applied && (kind is >= 0 and <= 4 or 6 || kind == 5 && t > 40)) { changes++; known = t; }
+                AdvanceTo(stepped, t);
+                if (t <= stop) AdvanceTo(late, t);
+            }
+            // One target covers everything recorded. Past that the clock is no longer behind and the host paces it.
+            if (known > stop) { AdvanceTo(late, known); skipped += known - stop; }
+            for (long t = Math.Max(known, stop) + 1; t <= end; t++) AdvanceTo(late, t);
+            if (Trips(stepped, "ann") + Trips(stepped, "cy") < 25) blocked++;
+            Require(State(late) == State(stepped), $"seed {seed}, stopped at {stop}: catch-up differs.\nin step: {State(stepped)}\ncaught up: {State(late)}");
+        }
+        Require(changes > 500 && blocked > 5 && skipped > 1_500, $"Random histories are too quiet: {changes} changes, {blocked} worlds lost shifts, {skipped} ticks caught up.");
+    }
+
+    private static bool Try(Action attempt)
+    {
+        try { attempt(); return true; }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { return false; }
+    }
+
     // Stopping, saving and reopening after every single step must land on the same checkpoint bytes.
     private static void CheckInterrupted(string root)
     {
@@ -192,6 +289,8 @@ internal static class WorkdayCatchUpContract
     public static void Check(string root)
     {
         CheckRules();
+        CheckExpiry();
+        CheckRandomHistories();
         CheckInterrupted(root);
         CheckTravellers();
         CheckSignals();
@@ -203,7 +302,7 @@ internal static class WorkdayCatchUpContract
     {
         int failed = 0;
         foreach (var (name, check) in new (string, Action)[]
-                 { ("rules", CheckRules), ("interrupted", () => CheckInterrupted(root)), ("travellers", CheckTravellers), ("signals", CheckSignals) })
+                 { ("rules", CheckRules), ("expiry", CheckExpiry), ("random", CheckRandomHistories), ("interrupted", () => CheckInterrupted(root)), ("travellers", CheckTravellers), ("signals", CheckSignals) })
             try { check(); Console.WriteLine($"ok   {name}"); }
             catch (Exception ex) { failed++; Console.WriteLine($"FAIL {name}: {ex.GetType().Name}: {ex.Message}"); }
         return failed;

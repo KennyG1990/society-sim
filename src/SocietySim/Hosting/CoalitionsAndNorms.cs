@@ -625,10 +625,11 @@ internal sealed class CoalitionsBook
     private bool WasOstracized(string observer, string offender, long atTick) =>
         ostracizedPairs.TryGetValue((observer, offender), out long since) && since <= atTick;
 
-    // The next recorded coalition change after a tick, or null once the caller's clock is not behind this book.
-    internal long? NextChange(long after)
+    // The next tick at which a clock catching up to the horizon meets different rules, or null once it is there.
+    // Expiry changes the rules without a journal entry.
+    internal long? NextChange(long after, long horizon)
     {
-        if (after >= Tick) return null;
+        if (after >= horizon) return null;
         int low = 0, high = ordered.Count;
         while (low < high)
         {
@@ -636,7 +637,11 @@ internal sealed class CoalitionsBook
             if (EntryTick(ordered[mid]) > after) high = mid;
             else low = mid + 1;
         }
-        return low < ordered.Count ? EntryTick(ordered[low]) : null;
+        long? next = low < ordered.Count ? EntryTick(ordered[low]) : null;
+        foreach (var act in actionOrder)
+            if (act.UntilTick is long until && until > after && until <= horizon && (next == null || until < next))
+                next = until;
+        return next;
     }
 
     private static long EntryTick(CoalitionJournalEntry e) =>
