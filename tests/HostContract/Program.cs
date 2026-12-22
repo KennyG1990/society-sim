@@ -177,6 +177,7 @@ try
     AgreementRolloverContract.Check(directory.FullName);
     PermissionRolloverContract.Check(directory.FullName);
     EndedCommandRecordsContract.Check(directory.FullName);
+    SocialTellableContract.Check(directory.FullName);
 }
 finally
 {
