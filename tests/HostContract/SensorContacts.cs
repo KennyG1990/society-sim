@@ -65,48 +65,6 @@ internal static class SensorContactsContract
         return JsonNode.Parse(jsonText)!.AsObject();
     }
 
-    private static void TamperAndExpectReject(HostManifest mf, string slot, Action<JsonObject> mutate)
-    {
-        string badSlot = slot + "." + Guid.NewGuid().ToString("N")[..8] + ".tamper.sim";
-        var root = ReadCheckpointRoot(slot);
-        mutate(root);
-        byte[] plain = Encoding.UTF8.GetBytes(root.ToJsonString());
-        byte[] payload;
-        byte[] header;
-        if (mf.CheckpointEncoding == "br2")
-        {
-            using var ms = new MemoryStream();
-            using (var br = new BrotliStream(ms, CompressionLevel.Optimal, leaveOpen: true))
-                br.Write(plain, 0, plain.Length);
-            payload = ms.ToArray();
-            header = Encoding.UTF8.GetBytes("SocietySim.Host/E\n");
-        }
-        else
-        {
-            payload = plain;
-            header = Encoding.UTF8.GetBytes("SocietySim.Host/1\n");
-        }
-        byte[] digest = SHA256.HashData(payload);
-        using (var fs = File.Create(badSlot))
-        {
-            fs.Write(header, 0, header.Length);
-            fs.Write(digest, 0, digest.Length);
-            fs.Write(payload, 0, payload.Length);
-        }
-        try
-        {
-            Reject<InvalidDataException>(() =>
-            {
-                using var _ = EngineSession.Connect(mf, badSlot);
-            });
-        }
-        finally
-        {
-            File.Delete(badSlot);
-            File.Delete(badSlot + ".lock");
-        }
-    }
-
     private static List<LifeEvent> StepTo(EngineSession s, long until, ref long batch, int budget = 128)
     {
         var all = new List<LifeEvent>();
@@ -882,32 +840,43 @@ internal static class SensorContactsContract
         File.WriteAllBytes(corruptSlot, corrupted);
         Reject<InvalidDataException>(() => { using var _ = EngineSession.Connect(mfBr2, corruptSlot); });
 
+        // The sensor section has a checksum of its own.
+        SaveEdits.Refuse(mfBr2, slot, "Sensors checkpoint digest mismatch.", json =>
+        {
+            json["sensors"]!["tracks"]![0]!["summary"] = "forged";
+        }, seal: false);
+
         // Forged-SHA256 structural/semantic tampers all rejected on br2 (M2)!
-        TamperAndExpectReject(mfBr2, slot, json =>
+        SaveEdits.Refuse(mfBr2, slot, "Sensor track terminalPolicy presence disagrees with state in checkpoint.", json =>
         {
             json["sensors"]!["tracks"]![0]!["state"] = "disproven";
         });
-        TamperAndExpectReject(mfBr2, slot, json =>
+        SaveEdits.Refuse(mfBr2, slot, "Active sensor track disagrees with confidence decay or lost threshold.", json =>
         {
             json["sensors"]!["tick"] = 50;
         });
-        TamperAndExpectReject(mfBr2, slot, json =>
+        SaveEdits.Refuse(mfBr2, slot, "Unshared sensor track carries invalid relay or reception metadata in checkpoint.", json =>
         {
             json["sensors"]!["tracks"]![0]!["sharedFromAffiliationId"] = "aff-z";
         });
-        TamperAndExpectReject(mfBr2, slot, json =>
+        SaveEdits.Refuse(mfBr2, slot, "Invalid sensor track record in checkpoint.", json =>
         {
             json["sensors"]!["tracks"]![0]!["observerActorId"] = "ghost-actor";
         });
-        TamperAndExpectReject(mfBr2, slot, json =>
+        SaveEdits.Refuse(mfBr2, slot, "Invalid sensor track record in checkpoint.", json =>
         {
             json["sensors"]!["tracks"]![0]!["receivedTick"] = 12;
         });
-        TamperAndExpectReject(mfBr2, slot, json =>
+        SaveEdits.Refuse(mfBr2, slot, "Unshared sensor track carries invalid relay or reception metadata in checkpoint.", json =>
+        {
+            json["sensors"]!["tracks"]![0]!["receivedTick"] = 12;
+            json["sensors"]!["tracks"]![0]!["anchorTick"] = 12;
+        });
+        SaveEdits.Refuse(mfBr2, slot, "Sensor track missing prior policy spans or anchor confidence in checkpoint.", json =>
         {
             json["sensors"]!["tracks"]![0]!["anchorTick"] = 13;
         });
-        TamperAndExpectReject(mfBr2, slot, json =>
+        SaveEdits.Refuse(mfBr2, slot, "Invalid disproven sensor track metadata in checkpoint.", json =>
         {
             var trk = json["sensors"]!["tracks"]![1]!.AsObject();
             trk["state"] = "disproven";
@@ -917,7 +886,7 @@ internal static class SensorContactsContract
             trk["disprovenByEventId"] = "sw-forged";
             trk["terminalPolicy"] = json["sensors"]!["defaultPolicy"]!.DeepClone();
         });
-        TamperAndExpectReject(mfBr2, slot, json =>
+        SaveEdits.Refuse(mfBr2, slot, "Invalid lost sensor track confidence or timing in checkpoint.", json =>
         {
             var trk = json["sensors"]!["tracks"]![0]!.AsObject();
             trk["state"] = "lost";
@@ -925,17 +894,17 @@ internal static class SensorContactsContract
             trk["lastStateChangeTick"] = 13;
             trk["terminalPolicy"] = json["sensors"]!["defaultPolicy"]!.DeepClone();
         });
-        TamperAndExpectReject(mfBr2, slot, json =>
+        SaveEdits.Refuse(mfBr2, slot, "Sensor track terminalPolicy presence disagrees with state in checkpoint.", json =>
         {
             // Active confirmed track carrying terminalPolicy rejected
             var trk = json["sensors"]!["tracks"]![0]!.AsObject();
             trk["terminalPolicy"] = json["sensors"]!["defaultPolicy"]!.DeepClone();
         });
-        TamperAndExpectReject(mfBr2, slot, json =>
+        SaveEdits.Refuse(mfBr2, slot, "Invalid sensor sweep coverage record in checkpoint.", json =>
         {
             json["sensors"]!["sweepCoverage"]![0]!["ticks"] = new JsonArray();
         });
-        TamperAndExpectReject(mfBr2, slot, json =>
+        SaveEdits.Refuse(mfBr2, slot, "Invalid sweep result payload in sensor checkpoint.", json =>
         {
             var ev = json["sensors"]!["events"]!.AsArray()
                 .First(e => (string?)e!["kind"] == "sweep")!.AsObject();
@@ -1368,32 +1337,32 @@ internal static class SensorContactsContract
             s.ShareSensorTrack(new("sh-8", 2, "trk-8", "trk-8b", "aff-a", "aff-b", SenderActorId: "a8", RecipientActorId: "b8", ConfidencePenalty: 5));
             s.Save();
         }
-        TamperAndExpectReject(mfR8, slotR8, json =>
+        SaveEdits.Refuse(mfR8, slotR8, "Invalid advance result transition payload in sensor checkpoint.", json =>
         {
             var adv = json["sensors"]!["events"]!.AsArray()
                 .First(e => (string?)e!["kind"] == "advance")!.AsObject();
             adv["advanceResult"]!["transitions"]![0]!["trigger"] = "detection";
         });
-        TamperAndExpectReject(mfR8, slotR8, json =>
+        SaveEdits.Refuse(mfR8, slotR8, "Invalid shared sensor track provenance in checkpoint.", json =>
         {
             var trkB = json["sensors"]!["tracks"]!.AsArray()
                 .First(t => (string?)t!["trackId"] == "trk-8b")!.AsObject();
             trkB["confirmedSinceTick"] = 0;
         });
-        TamperAndExpectReject(mfR8, slotR8, json =>
+        SaveEdits.Refuse(mfR8, slotR8, "Invalid staleSinceTick at sensor anchor in checkpoint.", json =>
         {
             var trkB = json["sensors"]!["tracks"]!.AsArray()
                 .First(t => (string?)t!["trackId"] == "trk-8b")!.AsObject();
             trkB["anchorStaleSinceTick"] = 0;
         });
-        TamperAndExpectReject(mfR8, slotR8, json =>
+        SaveEdits.Refuse(mfR8, slotR8, "Sensor track state 'stale' disagrees with stale transition tick.", json =>
         {
             json["sensors"]!["defaultPolicy"]!["staleConfidenceThreshold"] = 99;
             var trkA = json["sensors"]!["tracks"]!.AsArray()
                 .First(t => (string?)t!["trackId"] == "trk-8")!.AsObject();
             trkA["lastStateChangeTick"] = 0;
         });
-        TamperAndExpectReject(mfR8, slotR8, json =>
+        SaveEdits.Refuse(mfR8, slotR8, "Stored sensors history conflicts with manual 'sensors/' intelligence cards in memory.", json =>
         {
             json["memory"]!["cards"] = new JsonArray(new JsonObject
             {
@@ -1501,9 +1470,9 @@ internal static class SensorContactsContract
                     "Sweep at tick 5000 failed after rollover.");
                 Require(s.SensorStatus().FoldedSweepTicks == 15, "Expected foldedSweepTicks == 15.");
             }
-            TamperAndExpectReject(swMf, swSlot, json => json["sensors"]!["foldedSweepTicks"] = 0);
-            TamperAndExpectReject(swMf, swSlot, json => json["sensors"]!["foldedSweepTicks"] = SensorsBook.MaxFoldedSensors + 1);
-            TamperAndExpectReject(swMf, swSlot, json =>
+            SaveEdits.Refuse(swMf, swSlot, "Invalid sensors checkpoint header or counts.", json => json["sensors"]!["foldedSweepTicks"] = 0);
+            SaveEdits.Refuse(swMf, swSlot, "Invalid sensors checkpoint header or counts.", json => json["sensors"]!["foldedSweepTicks"] = SensorsBook.MaxFoldedSensors + 1);
+            SaveEdits.Refuse(swMf, swSlot, "Saved sensor sweep folding requires at least one full sweep log or full location table.", json =>
             {
                 var ticks = json["sensors"]!["sweepCoverage"]![0]!["ticks"]!.AsArray();
                 ticks.RemoveAt(0);
@@ -1576,11 +1545,11 @@ internal static class SensorContactsContract
                 Require(affBIds.SequenceEqual(["trk-7500", "trk-7501"]),
                     $"Reused trackIds trk-7500/trk-7501 missing for aff-b: {string.Join(',', affBIds)}.");
             }
-            TamperAndExpectReject(trkMf, trkSparseSlot, json => json["sensors"]!.AsObject().Remove("foldedTracks"));
-            TamperAndExpectReject(trkMf, trkSparseSlot, json => json["sensors"]!["tracks"]!.AsArray().RemoveAt(0));
-            TamperAndExpectReject(trkMf, trkSparseSlot, json => json["sensors"]!["foldedTracks"] = SensorsBook.MaxFoldedSensors + 1);
-            TamperAndExpectReject(trkMf, trkSparseSlot, json => json["sensors"]!["foldedTracks"] = 200);
-            TamperAndExpectReject(trkMf, trkSparseSlot, json => json["sensors"]!["affiliationSequences"]![0]!["sequence"] = 1);
+            SaveEdits.Refuse(trkMf, trkSparseSlot, "Invalid sensor transition history entry in checkpoint.", json => json["sensors"]!.AsObject().Remove("foldedTracks"));
+            SaveEdits.Refuse(trkMf, trkSparseSlot, "Invalid sensors checkpoint header or counts.", json => json["sensors"]!["tracks"]!.AsArray().RemoveAt(0));
+            SaveEdits.Refuse(trkMf, trkSparseSlot, "Invalid sensors checkpoint header or counts.", json => json["sensors"]!["foldedTracks"] = SensorsBook.MaxFoldedSensors + 1);
+            SaveEdits.Refuse(trkMf, trkSparseSlot, "Invalid sensors checkpoint header or counts.", json => json["sensors"]!["foldedTracks"] = 200);
+            SaveEdits.Refuse(trkMf, trkSparseSlot, "Affiliation transition sequences do not sum to transitionSequence in sensor checkpoint.", json => json["sensors"]!["affiliationSequences"]![0]!["sequence"] = 1);
 
             // 3. Events rollover (65,536 max): Ordinal min-tick eviction, same-tick refusal, clock-backward on evicted replay, save/reopen, tick-0 burst tamper
             string evSlot = Path.Combine(root, $"roll-events-{tag}.sim");
@@ -1613,8 +1582,8 @@ internal static class SensorContactsContract
                 Require(s.AdvanceSensors(new("ev-roll-3", 3)).Applied && s.SensorStatus().FoldedEvents == 4,
                     "Post-reload event rollover failed.");
             }
-            TamperAndExpectReject(evMf, evSlot, json => json["sensors"]!["foldedEvents"] = long.MaxValue);
-            TamperAndExpectReject(evMf, evSlot, json =>
+            SaveEdits.Refuse(evMf, evSlot, "Invalid sensors checkpoint header or counts.", json => json["sensors"]!["foldedEvents"] = long.MaxValue);
+            SaveEdits.Refuse(evMf, evSlot, "Invalid sensors checkpoint header or counts.", json =>
             {
                 json["sensors"]!["events"]!.AsArray().RemoveAt(0);
             });
@@ -1625,7 +1594,7 @@ internal static class SensorContactsContract
                 for (int i = 0; i < 65536; i++) s.AdvanceSensors(new($"b-{i}", 0));
                 s.Save();
             }
-            TamperAndExpectReject(evMf, evBurstSlot, json => json["sensors"]!["foldedEvents"] = 1);
+            SaveEdits.Refuse(evMf, evBurstSlot, "Saved sensor event folding exceeds what its ticks allow.", json => json["sensors"]!["foldedEvents"] = 1);
         }
     }
 

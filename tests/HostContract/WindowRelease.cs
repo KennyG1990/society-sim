@@ -3,7 +3,6 @@ using System;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using SocietySim.Hosting;
@@ -55,70 +54,8 @@ internal static class WindowReleaseContract
         return JsonNode.Parse(jsonText)!.AsObject()["behavior"]!.AsObject();
     }
 
-    private static void TamperBehaviorAndExpectReject(HostManifest manifest, string slot, Action<JsonObject> mutate)
-    {
-        byte[] original = File.ReadAllBytes(slot);
-        try
-        {
-            int nl = Array.IndexOf(original, (byte)'\n');
-            Require(nl > 0, "Invalid checkpoint header.");
-            string header = Encoding.UTF8.GetString(original, 0, nl + 1);
-            byte[] body = original[(nl + 1 + 32)..];
-            string jsonText;
-            bool compressed = header != "SocietySim.Host/1\n";
-            if (!compressed)
-            {
-                jsonText = Encoding.UTF8.GetString(body);
-            }
-            else
-            {
-                using var ms = new MemoryStream(body);
-                using var br = new BrotliStream(ms, CompressionMode.Decompress);
-                using var sr = new StreamReader(br, Encoding.UTF8);
-                jsonText = sr.ReadToEnd();
-            }
-
-            var root = JsonNode.Parse(jsonText)!.AsObject();
-            var behaviorNode = root["behavior"]!.AsObject();
-            mutate(behaviorNode);
-
-            byte[] outBody;
-            if (!compressed)
-            {
-                outBody = Encoding.UTF8.GetBytes(root.ToJsonString());
-            }
-            else
-            {
-                using var ms = new MemoryStream();
-                using (var br = new BrotliStream(ms, CompressionLevel.SmallestSize, leaveOpen: true))
-                    br.Write(Encoding.UTF8.GetBytes(root.ToJsonString()));
-                outBody = ms.ToArray();
-            }
-            byte[] digest = SHA256.HashData(outBody);
-            byte[] headBytes = Encoding.UTF8.GetBytes(header);
-            byte[] tampered = new byte[headBytes.Length + digest.Length + outBody.Length];
-            headBytes.CopyTo(tampered, 0);
-            digest.CopyTo(tampered, headBytes.Length);
-            outBody.CopyTo(tampered, headBytes.Length + digest.Length);
-            File.WriteAllBytes(slot, tampered);
-            string hex = Convert.ToHexStringLower(digest);
-
-            bool rejected = false;
-            try
-            {
-                using var s = EngineSession.OpenVerified(manifest, slot, hex);
-            }
-            catch (Exception ex) when (ex is ArgumentException or InvalidDataException)
-            {
-                rejected = true;
-            }
-            Require(rejected, "Expected OpenVerified to reject tampered agreement release checkpoint.");
-        }
-        finally
-        {
-            File.WriteAllBytes(slot, original);
-        }
-    }
+    private static void TamperBehaviorAndExpectReject(HostManifest manifest, string slot, string reason, Action<JsonObject> edit) =>
+        SaveEdits.Refuse(manifest, slot, reason, root => edit(root["behavior"]!.AsObject()));
 
     private static string CheckpointDigestHex(string slot)
     {
@@ -507,7 +444,7 @@ internal static class WindowReleaseContract
             s.RespondAutonomy(new("w", st.Token, true));
             s.Save();
         }
-        TamperBehaviorAndExpectReject(mfEx, exclSlot, beh =>
+        TamperBehaviorAndExpectReject(mfEx, exclSlot, "Invalid saved agreement release timestamp.", beh =>
         {
             beh["autonomy"]!["agreements"]!["entries"]![0]!.AsObject()["releasedAt"] = 1;
         });
@@ -527,22 +464,21 @@ internal static class WindowReleaseContract
             s.RespondAutonomy(new("w", st.Token, true));
             s.Save();
         }
-        TamperBehaviorAndExpectReject(mfRel, relSlot, beh =>
+        TamperBehaviorAndExpectReject(mfRel, relSlot, "Missing authorized duty.", beh =>
         {
             var entry = beh["autonomy"]!["agreements"]!["entries"]![0]!.AsObject();
             entry.Remove("releasedAt");
         });
-        TamperBehaviorAndExpectReject(mfRel, relSlot, beh =>
+        TamperBehaviorAndExpectReject(mfRel, relSlot, "Missing release timestamp on fulfilled goal.", beh =>
         {
             var mindW = beh["autonomy"]!["minds"]!.AsArray().Single(m => m!["profile"]!["actorId"]!.GetValue<string>() == "w")!.AsObject();
             mindW["goals"]![0]!.AsObject().Remove("fulfilledAt");
         });
-        TamperBehaviorAndExpectReject(mfRel, relSlot, beh =>
+        TamperBehaviorAndExpectReject(mfRel, relSlot, "Missing authorized duty.", beh =>
         {
-            var entry = beh["autonomy"]!["agreements"]!["entries"]![0]!.AsObject();
-            entry.Remove("releasedAt");
+            beh["autonomy"]!["agreements"]!["entries"]![0]!.AsObject().Remove("releasedAt");
             var mindW = beh["autonomy"]!["minds"]!.AsArray().Single(m => m!["profile"]!["actorId"]!.GetValue<string>() == "w")!.AsObject();
-            mindW["goals"]!.AsArray().RemoveAt(0);
+            mindW.Remove("goals");
         });
     }
 

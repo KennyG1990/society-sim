@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -75,48 +74,6 @@ internal static class SpatialRegionsContract
             jsonText = sr.ReadToEnd();
         }
         return JsonNode.Parse(jsonText)!.AsObject();
-    }
-
-    private static void TamperAndExpectReject(HostManifest mf, string slot, Action<JsonObject> mutate)
-    {
-        string badSlot = slot + "." + Guid.NewGuid().ToString("N")[..8] + ".tamper.sim";
-        var root = ReadCheckpointRoot(slot);
-        mutate(root);
-        byte[] plain = Encoding.UTF8.GetBytes(root.ToJsonString());
-        byte[] payload;
-        byte[] header;
-        if (mf.CheckpointEncoding == "br2")
-        {
-            using var ms = new MemoryStream();
-            using (var br = new BrotliStream(ms, CompressionLevel.Optimal, leaveOpen: true))
-                br.Write(plain, 0, plain.Length);
-            payload = ms.ToArray();
-            header = Encoding.UTF8.GetBytes("SocietySim.Host/E\n");
-        }
-        else
-        {
-            payload = plain;
-            header = Encoding.UTF8.GetBytes("SocietySim.Host/1\n");
-        }
-        byte[] digest = SHA256.HashData(payload);
-        using (var fs = File.Create(badSlot))
-        {
-            fs.Write(header, 0, header.Length);
-            fs.Write(digest, 0, digest.Length);
-            fs.Write(payload, 0, payload.Length);
-        }
-        try
-        {
-            Reject<InvalidDataException>(() =>
-            {
-                using var _ = EngineSession.Connect(mf, badSlot);
-            });
-        }
-        finally
-        {
-            File.Delete(badSlot);
-            File.Delete(badSlot + ".lock");
-        }
     }
 
     public static void Check(string root)
@@ -821,100 +778,6 @@ internal static class SpatialRegionsContract
         }
     }
 
-    private static string RecomputeRegionDigestWithNulls(JsonObject regObj)
-    {
-        // Match SpatialRegions DigestJson (Web defaults without WhenWritingNull) over anonymous payload:
-        // { tick, transitionSeq, regs, edgeList, recents, evs }
-        var opts = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-        var regs = new JsonArray();
-        foreach (var node in regObj["regions"]!.AsArray())
-        {
-            var r = node!.AsObject();
-            regs.Add(new JsonObject
-            {
-                ["regionId"] = r["regionId"]!.DeepClone(),
-                ["weight"] = r["weight"]!.DeepClone(),
-                ["state"] = r["state"]!.DeepClone(),
-                ["lastStateChangeTick"] = r["lastStateChangeTick"]!.DeepClone(),
-                ["maxInfluence"] = r["maxInfluence"]!.DeepClone(),
-                ["captureThreshold"] = r["captureThreshold"]!.DeepClone(),
-                ["holdThreshold"] = r["holdThreshold"]!.DeepClone(),
-                ["contestThreshold"] = r["contestThreshold"]!.DeepClone(),
-                ["decayPerTick"] = r["decayPerTick"]!.DeepClone(),
-                ["spilloverBps"] = r["spilloverBps"]!.DeepClone(),
-                ["gateOperations"] = r["gateOperations"]!.DeepClone(),
-                ["gateFacilities"] = r["gateFacilities"]!.DeepClone(),
-                ["gateTransit"] = r["gateTransit"]!.DeepClone(),
-                ["allowNeutralAccess"] = r["allowNeutralAccess"]!.DeepClone(),
-                ["allowContestedAccess"] = r["allowContestedAccess"]!.DeepClone(),
-                ["allowedAffiliations"] = r["allowedAffiliations"]!.DeepClone(),
-                ["siteIds"] = r["siteIds"]!.DeepClone(),
-                ["tags"] = r["tags"]!.DeepClone(),
-                ["presence"] = r["presence"]!.DeepClone(),
-                ["influences"] = r["influences"]!.DeepClone(),
-                ["controllerId"] = r.TryGetPropertyValue("controllerId", out var c) ? c?.DeepClone() : null,
-                ["lastControllerId"] = r.TryGetPropertyValue("lastControllerId", out var lc) ? lc?.DeepClone() : null,
-            });
-        }
-        var edgeList = new JsonArray();
-        foreach (var node in regObj["edges"]!.AsArray())
-        {
-            var e = node!.AsObject();
-            edgeList.Add(new JsonObject
-            {
-                ["edgeId"] = e["edgeId"]!.DeepClone(),
-                ["fromRegionId"] = e["fromRegionId"]!.DeepClone(),
-                ["toRegionId"] = e["toRegionId"]!.DeepClone(),
-                ["cost"] = e["cost"]!.DeepClone(),
-                ["open"] = e["open"]!.DeepClone(),
-                ["bidirectional"] = e["bidirectional"]!.DeepClone(),
-                ["updatedTick"] = e["updatedTick"]!.DeepClone(),
-                ["tags"] = e["tags"]!.DeepClone(),
-                ["spilloverBps"] = e.TryGetPropertyValue("spilloverBps", out var sb) ? sb?.DeepClone() : null,
-                ["blockadeReason"] = e.TryGetPropertyValue("blockadeReason", out var br) ? br?.DeepClone() : null,
-            });
-        }
-        var recents = new JsonArray();
-        foreach (var node in regObj["recentTransitions"]!.AsArray())
-        {
-            var t = node!.AsObject();
-            recents.Add(new JsonObject
-            {
-                ["sequence"] = t["sequence"]!.DeepClone(),
-                ["tick"] = t["tick"]!.DeepClone(),
-                ["regionId"] = t["regionId"]!.DeepClone(),
-                ["previousState"] = t["previousState"]!.DeepClone(),
-                ["newState"] = t["newState"]!.DeepClone(),
-                ["trigger"] = t["trigger"]!.DeepClone(),
-                ["previousControllerId"] = t.TryGetPropertyValue("previousControllerId", out var pc) ? pc?.DeepClone() : null,
-                ["newControllerId"] = t.TryGetPropertyValue("newControllerId", out var nc) ? nc?.DeepClone() : null,
-            });
-        }
-        var evs = new JsonArray();
-        foreach (var node in regObj["events"]!.AsArray())
-        {
-            var ev = node!.AsObject();
-            evs.Add(new JsonObject
-            {
-                ["eventId"] = ev["eventId"]!.DeepClone(),
-                ["tick"] = ev["tick"]!.DeepClone(),
-                ["kind"] = ev["kind"]!.DeepClone(),
-                ["requestHash"] = ev["requestHash"]!.DeepClone(),
-                ["advanceResult"] = ev.TryGetPropertyValue("advanceResult", out var ar) ? ar?.DeepClone() : null,
-            });
-        }
-        var envelope = new JsonObject
-        {
-            ["tick"] = regObj["tick"]!.DeepClone(),
-            ["transitionSeq"] = regObj["transitionSequence"]!.DeepClone(),
-            ["regs"] = regs,
-            ["edgeList"] = edgeList,
-            ["recents"] = recents,
-            ["evs"] = evs,
-        };
-        return Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(envelope, opts)));
-    }
-
     private static void CheckDeltasForksParkingAtomicAndTamper(string root)
     {
         string slot = Path.Combine(root, "reg-dfp.sim");
@@ -969,11 +832,11 @@ internal static class SpatialRegionsContract
 
         // Tamper checks while regions is parked in enable:["identity"]
         var parkedMf = new HostManifest(1, "w-dfp", ["actorIds"], ["identity"]);
-        TamperAndExpectReject(parkedMf, slot, r =>
+        SaveEdits.Refuse(parkedMf, slot, "Regions checkpoint digest mismatch.", r =>
         {
             r["regions"]!["tick"] = 999;
-        });
-        TamperAndExpectReject(parkedMf, slot, r =>
+        }, seal: false);
+        SaveEdits.Refuse(parkedMf, slot, "Region state/controller disagrees with influences and thresholds in checkpoint.", r =>
         {
             var rNode = r["regions"]!["regions"]![0]!.AsObject();
             rNode["state"] = "neutral";
@@ -1001,13 +864,12 @@ internal static class SpatialRegionsContract
             s.DefineRegion(new("s1", 0, "r-x", InitialControllerId: "a", InitialInfluence: 85, SiteIds: ["sx"]));
             s.Save();
         }
-        TamperAndExpectReject(structMf, structSlot, r =>
+        SaveEdits.Refuse(structMf, structSlot, "Region state/controller disagrees with influences and thresholds in checkpoint.", r =>
         {
             var regRoot = r["regions"]!.AsObject();
             var rx = regRoot["regions"]![0]!.AsObject();
             rx["state"] = "neutral";
             rx.Remove("controllerId");
-            regRoot["digest"] = RecomputeRegionDigestWithNulls(regRoot);
         });
 
         // Verify br2 tamper rejection on active regions and unsorted region rejection on plain
@@ -1019,14 +881,13 @@ internal static class SpatialRegionsContract
             s.DefineRegion(new("t2", 0, "r-y", SiteIds: ["sy"]));
             s.Save();
         }
-        TamperAndExpectReject(br2Mf, br2Slot, r =>
+        SaveEdits.Refuse(br2Mf, br2Slot, "Duplicate site across regions in checkpoint.", r =>
         {
             var regRoot = r["regions"]!.AsObject();
             var ry = regRoot["regions"]![1]!.AsObject();
             ry["siteIds"] = new JsonArray("sx");
-            regRoot["digest"] = RecomputeRegionDigestWithNulls(regRoot);
         });
-        TamperAndExpectReject(Manifest("w-inv-plain"), Path.Combine(root, "reg-sparse-plain.sim"), r =>
+        SaveEdits.Refuse(Manifest("w-inv-plain"), Path.Combine(root, "reg-sparse-plain.sim"), "Invalid region record in checkpoint.", r =>
         {
             var arr = r["regions"]!["regions"]!.AsArray();
             var tmp = arr[0]!.DeepClone();

@@ -2,51 +2,29 @@ namespace SocietySim.Hosting;
 
 internal sealed partial class Behavior
 {
-    public BehaviorImage Capture() => new(1, tick, Describe(),
-        actors.Values.OrderBy(a => a.ActorId, StringComparer.Ordinal).ToArray(),
-        CaptureMaterializedTargets(), CaptureAutonomy())
+    public BehaviorImage Capture()
     {
-        NeedDeltas = needDeltas.Count == 0 ? null : needDeltas.ToArray(),
-        CompactedNeedDeltas = foldedNeedDeltas > 0
-            ? new(foldedNeedDeltas, new(foldedNeedDeltaHashes, StringComparer.Ordinal))
-            : null,
-        Inclinations = CaptureInclinations()
-    };
+        var (kept, folded) = CaptureNeedDeltas(retain: null);
+        return new(1, tick, Describe(),
+            actors.Values.OrderBy(a => a.ActorId, StringComparer.Ordinal).ToArray(),
+            CaptureMaterializedTargets(), CaptureAutonomy())
+        {
+            NeedDeltas = kept,
+            CompactedNeedDeltas = folded,
+            Inclinations = CaptureInclinations()
+        };
+    }
 
     internal BehaviorImage CaptureCompacted(int? retainHabitatChanges, int? retainNeedDeltas = null, int? retainSustainedEvents = null)
     {
-        NeedDelta[]? savedDeltas;
-        NeedDeltaCompaction? compactedDeltas;
-        int remainingFoldBudget = Math.Max(0, MaxFoldedNeedDeltas - foldedNeedDeltaHashes.Count);
-        int foldCount = retainNeedDeltas == null
-            ? 0
-            : Math.Min(Math.Max(0, needDeltas.Count - retainNeedDeltas.Value), remainingFoldBudget);
-        if (foldCount <= 0)
-        {
-            savedDeltas = needDeltas.Count == 0 ? null : needDeltas.ToArray();
-            compactedDeltas = foldedNeedDeltas > 0
-                ? new(foldedNeedDeltas, new(foldedNeedDeltaHashes, StringComparer.Ordinal))
-                : null;
-        }
-        else
-        {
-            var nextHashes = new Dictionary<string, string>(foldedNeedDeltaHashes, StringComparer.Ordinal);
-            for (int i = 0; i < foldCount; i++)
-            {
-                var d = needDeltas[i];
-                nextHashes[d.EventId] = NeedDeltaFingerprint(d);
-            }
-            var retained = needDeltas.Skip(foldCount).ToArray();
-            savedDeltas = retained.Length == 0 ? null : retained;
-            compactedDeltas = new(nextHashes.Count, nextHashes);
-        }
+        var (kept, folded) = CaptureNeedDeltas(retainNeedDeltas);
         return new(1, tick, Describe(),
             actors.Values.OrderBy(a => a.ActorId, StringComparer.Ordinal).ToArray(),
             CaptureMaterializedTargets(),
             CaptureAutonomyCompacted(retainHabitatChanges, retainSustainedEvents))
         {
-            NeedDeltas = savedDeltas,
-            CompactedNeedDeltas = compactedDeltas,
+            NeedDeltas = kept,
+            CompactedNeedDeltas = folded,
             Inclinations = CaptureInclinations()
         };
     }
@@ -147,8 +125,9 @@ internal sealed partial class Behavior
         }
         if (image.CompactedNeedDeltas is { } compactedNeeds)
         {
+            // Older engines kept a fingerprint of every folded change.
             if (compactedNeeds.FoldedHashes is not { } hashes || compactedNeeds.FoldedCount < 1 ||
-                compactedNeeds.FoldedCount > MaxFoldedNeedDeltas || hashes.Count != compactedNeeds.FoldedCount)
+                hashes.Count > MaxFoldedNeedDeltas || hashes.Count > compactedNeeds.FoldedCount)
                 throw new ArgumentException("Invalid compacted need deltas.");
             foreach (var (eventId, hash) in hashes)
             {
@@ -158,9 +137,12 @@ internal sealed partial class Behavior
             }
             foldedNeedDeltas = compactedNeeds.FoldedCount;
         }
+        needDeltaTick = tick;
+        needDeltasThisTick = foldedNeedDeltaHashes.Count;
         if (image.NeedDeltas is { } savedNeedDeltas)
         {
             Require(savedNeedDeltas.Length <= MaxNeedDeltas, "Too many saved need deltas.");
+            long last = 0;
             foreach (var d in savedNeedDeltas)
             {
                 ArgumentNullException.ThrowIfNull(d);
@@ -173,9 +155,11 @@ internal sealed partial class Behavior
                     d.Tick >= 0 && d.Tick <= tick && d.Delta != 0 &&
                     needs.TryGetValue(d.NeedId, out var rule) && Math.Abs((long)d.Delta) <= rule.Capacity &&
                     actors.TryGetValue(d.ActorId, out var actor) && actor.Levels.Any(l => l.NeedId == d.NeedId) &&
-                    !foldedNeedDeltaHashes.ContainsKey(d.EventId) && needDeltasById.TryAdd(d.EventId, d),
+                    !foldedNeedDeltaHashes.ContainsKey(d.EventId) && !needDeltasById.ContainsKey(d.EventId),
                     "Invalid saved need delta.");
-                needDeltas.Add(d);
+                Require(d.Tick >= last, "Saved need deltas are out of order.");
+                last = d.Tick;
+                HoldNeedDelta(d);
             }
         }
         if (image.Autonomy != null) RestoreAutonomy(image.Autonomy, directory);

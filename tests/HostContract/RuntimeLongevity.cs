@@ -93,7 +93,7 @@ internal static class RuntimeLongevityContract
         return Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path)[50..]));
     }
 
-    private static string ExtractJsonPayload(string checkpointPath)
+    internal static string ExtractJsonPayload(string checkpointPath)
     {
         byte[] raw = File.ReadAllBytes(checkpointPath);
         int nl = Array.IndexOf(raw, (byte)'\n');
@@ -109,7 +109,7 @@ internal static class RuntimeLongevityContract
         return sr.ReadToEnd();
     }
 
-    private static void WriteTamperedCheckpoint(string path, string? encoding, string sourcePath, Action<JsonObject> mutate)
+    internal static void WriteTamperedCheckpoint(string path, string? encoding, string sourcePath, Action<JsonObject> mutate)
     {
         var root = JsonNode.Parse(ExtractJsonPayload(sourcePath))!.AsObject();
         mutate(root);

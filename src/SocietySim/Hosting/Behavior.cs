@@ -32,12 +32,17 @@ internal sealed partial class Behavior(string world)
     internal const int MaxFoldedNeedDeltas = 1_000_000;
     private readonly Dictionary<string, Participant> actors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Store> targets = new(StringComparer.Ordinal);
-    private readonly List<NeedDelta> needDeltas = [];
-    private readonly Dictionary<string, NeedDelta> needDeltasById = new(StringComparer.Ordinal);
+    private readonly Queue<NeedDelta> needDeltas = [];
+    private readonly Dictionary<string, (NeedDelta Delta, long Number)> needDeltasById = new(StringComparer.Ordinal);
+    private long nextNeedDeltaNumber;
+    // While folding is on, the fingerprints and the count cover only the changes made at needDeltaTick.
     private readonly Dictionary<string, string> foldedNeedDeltaHashes = new(StringComparer.Ordinal);
+    private int needDeltasThisTick;
+    private long needDeltaTick;
     private int foldedNeedDeltas;
     internal int FoldedNeedDeltaCount => foldedNeedDeltas;
     internal int? RuntimeRetainNeedDeltas { get; set; }
+    private bool FoldsNeedDeltas => RuntimeRetainNeedDeltas < MaxNeedDeltas;
     private string NeedDeltaFingerprint(NeedDelta d) => Hash(d)[..32];
     internal Func<string, ActionRule, long, int>? AffectBias { get; set; }
     internal Func<string, string, bool>? RegionOperationBlocked { get; set; }
@@ -163,9 +168,7 @@ internal sealed partial class Behavior(string world)
         NeedDelta input,
         bool actorDeparted,
         bool actorInTransit,
-        Dictionary<string, NeedDelta>? pendingDeltas,
-        ref int simCount,
-        ref int simFolded)
+        Dictionary<string, NeedDelta>? pendingDeltas)
     {
         ArgumentNullException.ThrowIfNull(input);
         if (input.World != world) throw new ArgumentException("Need delta world mismatch.");
@@ -176,12 +179,15 @@ internal sealed partial class Behavior(string world)
         if (string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length > 256)
             throw new ArgumentException("Supply a need delta reason up to 256 characters.");
 
-        if (needDeltasById.TryGetValue(input.EventId, out var prev))
+        int pending = pendingDeltas?.Count ?? 0;
+        // Some older changes are still held until the next one is accepted. Reopening would drop them, so they don't count.
+        if (needDeltasById.TryGetValue(input.EventId, out var prev) && (!FoldsNeedDeltas || prev.Delta.Tick == tick ||
+            prev.Number >= nextNeedDeltaNumber + pending - RuntimeRetainNeedDeltas))
         {
-            if (prev == input) return false;
+            if (prev.Delta == input) return false;
             throw new InvalidOperationException("Conflicting need delta for eventId.");
         }
-        if (foldedNeedDeltaHashes.TryGetValue(input.EventId, out var foldedHash))
+        if ((!FoldsNeedDeltas || needDeltaTick == tick) && foldedNeedDeltaHashes.TryGetValue(input.EventId, out var foldedHash))
         {
             if (foldedHash == NeedDeltaFingerprint(input)) return false;
             throw new InvalidOperationException("Conflicting need delta for eventId.");
@@ -204,39 +210,17 @@ internal sealed partial class Behavior(string world)
         if (idx < 0) throw new ArgumentException("Actor does not track this need.");
         if (Math.Abs((long)input.Delta) > rule.Capacity)
             throw new ArgumentException("Need delta magnitude exceeds need capacity.");
-        if (RuntimeRetainNeedDeltas is int retain && retain < MaxNeedDeltas)
-        {
-            int trigger = Math.Min(MaxNeedDeltas, Math.Max(retain * 2, retain + 256));
-            if (simCount >= trigger)
-            {
-                int remainingBudget = Math.Max(0, MaxFoldedNeedDeltas - simFolded);
-                int foldCount = Math.Min(simCount - retain, remainingBudget);
-                if (foldCount > 0)
-                {
-                    simCount -= foldCount;
-                    simFolded += foldCount;
-                }
-            }
-        }
-        if (simCount >= MaxNeedDeltas)
+        int room = !FoldsNeedDeltas ? MaxNeedDeltas - needDeltas.Count
+            : MaxNeedDeltas + MaxFoldedNeedDeltas - (needDeltaTick == tick ? needDeltasThisTick : 0);
+        if (pending >= room)
             throw new InvalidOperationException("Need delta log limit reached.");
-        simCount++;
         return true;
     }
 
     internal bool ApplyNeedDelta(NeedDelta input, bool actorDeparted, bool actorInTransit)
     {
-        int simCount = needDeltas.Count;
-        int simFolded = foldedNeedDeltaHashes.Count;
-        if (!ValidateApplyNeedDelta(input, actorDeparted, actorInTransit, null, ref simCount, ref simFolded))
-            return false;
-        if (RuntimeRetainNeedDeltas is int retain && retain < MaxNeedDeltas)
-        {
-            int trigger = Math.Min(MaxNeedDeltas, Math.Max(retain * 2, retain + 256));
-            if (needDeltas.Count >= trigger) CompactNeedDeltasInMemory(retain);
-        }
-        if (needDeltas.Count >= MaxNeedDeltas)
-            throw new InvalidOperationException("Need delta log limit reached.");
+        if (!ValidateApplyNeedDelta(input, actorDeparted, actorInTransit, null)) return false;
+        if (FoldsNeedDeltas) FoldNeedDeltasInMemory(RuntimeRetainNeedDeltas!.Value);
 
         var actor = actors[input.ActorId];
         var rule = needs[input.NeedId];
@@ -247,8 +231,7 @@ internal sealed partial class Behavior(string world)
         var updatedLevels = (LevelState[])actor.Levels.Clone();
         updatedLevels[idx] = state with { Level = nextLevel, At = tick };
         actors[input.ActorId] = actor with { Levels = updatedLevels };
-        needDeltas.Add(input);
-        needDeltasById.Add(input.EventId, input);
+        HoldNeedDelta(input);
 
         UpdateMindAfterNeedChange(input.ActorId, input.NeedId, rule, nextLevel, input.Delta < 0, input.Wake);
         return true;
@@ -308,19 +291,46 @@ internal sealed partial class Behavior(string world)
         return true;
     }
 
-    private void CompactNeedDeltasInMemory(int retain)
+    private void HoldNeedDelta(NeedDelta d)
     {
-        int remainingBudget = Math.Max(0, MaxFoldedNeedDeltas - foldedNeedDeltaHashes.Count);
-        int foldCount = Math.Min(needDeltas.Count - retain, remainingBudget);
-        if (foldCount <= 0) return;
-        for (int i = 0; i < foldCount; i++)
+        needDeltasById.Add(d.EventId, (d, nextNeedDeltaNumber++));
+        needDeltas.Enqueue(d);
+        if (d.Tick == tick) needDeltasThisTick++;
+    }
+
+    // Changes from before this tick are forgotten: their tick is over, so they can't be applied again.
+    private void FoldNeedDeltasInMemory(int retain)
+    {
+        if (needDeltaTick != tick)
         {
-            var d = needDeltas[i];
-            foldedNeedDeltaHashes[d.EventId] = NeedDeltaFingerprint(d);
-            needDeltasById.Remove(d.EventId);
+            foldedNeedDeltaHashes.Clear();
+            needDeltasThisTick = 0;
+            needDeltaTick = tick;
         }
-        needDeltas.RemoveRange(0, foldCount);
-        foldedNeedDeltas = foldedNeedDeltaHashes.Count;
+        bool full = needDeltas.Count >= Math.Min(MaxNeedDeltas, Math.Max(retain * 2, retain + 256));
+        while (needDeltas.Count > retain && needDeltas.Peek() is var d &&
+            (d.Tick < tick || full && foldedNeedDeltaHashes.Count < MaxFoldedNeedDeltas))
+        {
+            if (d.Tick == tick) foldedNeedDeltaHashes.Add(d.EventId, NeedDeltaFingerprint(d));
+            needDeltasById.Remove(d.EventId);
+            needDeltas.Dequeue();
+            if (foldedNeedDeltas < int.MaxValue) foldedNeedDeltas++;
+        }
+    }
+
+    private (NeedDelta[]? Kept, NeedDeltaCompaction? Folded) CaptureNeedDeltas(int? retain)
+    {
+        var hashes = !FoldsNeedDeltas || needDeltaTick == tick
+            ? new Dictionary<string, string>(foldedNeedDeltaHashes, StringComparer.Ordinal) : new(StringComparer.Ordinal);
+        int fold = 0, most = Math.Max(0, needDeltas.Count - (retain ?? needDeltas.Count));
+        foreach (var d in needDeltas)
+        {
+            if (fold == most || d.Tick == tick && hashes.Count >= MaxFoldedNeedDeltas) break;
+            if (d.Tick == tick) hashes.Add(d.EventId, NeedDeltaFingerprint(d));
+            fold++;
+        }
+        int total = (int)Math.Min(int.MaxValue, (long)foldedNeedDeltas + fold);
+        return (needDeltas.Count == fold ? null : needDeltas.Skip(fold).ToArray(), total == 0 ? null : new(total, hashes));
     }
 
     private void UpdateMindAfterNeedChange(string actorId, string needId, NeedRule rule, int nextLevel, bool dropped, bool wake)
