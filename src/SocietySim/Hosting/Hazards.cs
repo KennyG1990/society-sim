@@ -549,6 +549,9 @@ internal sealed partial class Behavior
         {
             var m = minds[id];
             if (m.RetiredAt != null || NetworkTransit?.Invoke(id) == true) continue;
+            // Between changes only running steps are checked. Somebody without a step has already decided about these hazards
+            // and waits for a change. Waking them again would stop the clock (#391) or let the host's pace decide.
+            if (updatedConditionId == null && m.Step == null) continue;
             int sev = MaxHazardSeverityAt(m.Place, sites[m.Place].Sheltered == true, out var dom);
             if (sev <= 0)
             {
@@ -568,10 +571,6 @@ internal sealed partial class Behavior
             if (m.Step == null && !m.Waiting)
             {
                 if (activeSustainedByActor.TryGetValue(id, out var susOcc) && susOcc.State == "releasing")
-                    continue;
-                // One decision per tick unless the host reports a change. Otherwise trapped people wake each other
-                // in the same tick without end and the clock stops (#391).
-                if (updatedConditionId == null && m.Choice?.Tick == tick)
                     continue;
                 if (m.Due > tick && queue.Contains(Key(m)))
                 {
@@ -606,8 +605,9 @@ internal sealed partial class Behavior
             var m = minds[id];
             if (m.RetiredAt != null) continue;
             bool hadThisShelter = m.Shelter?.ConditionId == conditionId;
+            // The end of one hazard can open the way out of another.
             bool relevant = hadThisShelter || (!anyActive && m.Shelter != null) ||
-                m.Progress?.State is "ready" or "paused";
+                m.Progress?.State is "ready" or "paused" || IsExposedAndIdle(m);
             if (!relevant) continue;
 
             ShelterState? nextShelter = m.Step == null && (!anyActive || hadThisShelter) ? null : m.Shelter;
@@ -628,6 +628,11 @@ internal sealed partial class Behavior
             changed |= WakeDueAssetHoldersForHazardRecord(clearedHazard);
         return changed;
     }
+
+    private bool IsExposedAndIdle(Mind m) =>
+        m.Step == null && NetworkTransit?.Invoke(m.Profile.ActorId) != true &&
+        !(activeSustainedByActor.TryGetValue(m.Profile.ActorId, out var occupancy) && occupancy.State == "releasing") &&
+        MaxHazardSeverityAt(m.Place, sites[m.Place].Sheltered == true, out _) > 0;
 
     private long NextHazardEventTick(long until)
     {

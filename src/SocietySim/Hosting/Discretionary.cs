@@ -659,13 +659,13 @@ internal sealed partial class Behavior
             long minTick = Math.Max(tick, last.Tick + 1);
             long maxTick = Math.Min(until, m.Due - 1);
             if (minTick > maxTick) continue;
-            // When a need can't pay for the part that is done, the interruption is refused at every try,
-            // so waiting for it would never end (#392). The action runs to its end instead.
-            if (TryComputeInterruptedLevels(actor, rule, checked((int)(minTick - last.Tick))) == null) continue;
+            // When a need can't pay for the part that is done by then, the interruption is refused at that tick and at every
+            // later one, so waiting for it would never end (#392). The action runs to its end instead.
+            bool CanStopAt(long at) => TryComputeInterruptedLevels(actor, rule, checked((int)(at - last.Tick)), at) != null;
 
             if (GetPreemptionReason(m, directory) != null)
             {
-                earliest = Math.Min(earliest, minTick);
+                if (CanStopAt(minTick)) earliest = Math.Min(earliest, minTick);
                 continue;
             }
 
@@ -684,7 +684,7 @@ internal sealed partial class Behavior
                 if (nextGoal <= maxTick) cand = Math.Min(cand, Math.Max(minTick, nextGoal));
                 else if (HasActiveCommitment(m, minTick, identity)) cand = Math.Min(cand, minTick);
             }
-            if (cand <= maxTick) earliest = Math.Min(earliest, cand);
+            if (cand <= maxTick && CanStopAt(cand)) earliest = Math.Min(earliest, cand);
         }
         return earliest;
     }
@@ -1429,6 +1429,29 @@ internal sealed partial class Behavior
         return new(route, target, rule);
     }
 
+    private static bool LeftForShelterOrWork(PendingStep step) => step.Purpose == "shelter" || step.Work != null;
+
+    // Before #390 an actor could leave a visit, or the way to one, for shelter or work without ending it. The save kept both.
+    // Runs once the whole save has been checked, so it hides nothing that has to be refused.
+    private void EndLeftVisits()
+    {
+        foreach (var m in minds.Values.ToArray())
+        {
+            if (m is not { Step: { } step, Discretionary: { Active: { } visit } d } || !LeftForShelterOrWork(step)) continue;
+            long left = step.Work?.Started ?? m.Choice?.Tick ?? tick;
+            minds[m.Profile.ActorId] = m with
+            {
+                Discretionary = d with
+                {
+                    Active = null,
+                    LastDiscretionaryTick = Math.Clamp(left, Math.Max(visit.StartedTick, d.LastDiscretionaryTick ?? 0), tick),
+                    LastPreemptReason = step.Work == null ? "hazard"
+                        : batches[step.Work.OrderId].ShortageTicketId != null ? "shortage" : "order"
+                }
+            };
+        }
+    }
+
     private void ValidateDiscretionary(Mind m, HashSet<string> knownMindIds)
     {
         if (m.RetiredAt != null)
@@ -1498,7 +1521,7 @@ internal sealed partial class Behavior
                     act.Score is >= 1 and <= MaxDiscretionaryScore,
                 "Invalid active discretionary intent.");
             if (act.DwellUntil is long du)
-                Require(m.Step == null && act.ActionId == null &&
+                Require((m.Step == null || LeftForShelterOrWork(m.Step)) && act.ActionId == null &&
                         du >= act.StartedTick && du <= MaxTick && du - tick <= 32,
                     "Invalid active discretionary dwell window.");
             switch (act.Kind)

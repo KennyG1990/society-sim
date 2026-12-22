@@ -79,15 +79,16 @@ internal sealed partial class Behavior
         return true;
     }
 
-    private LevelState[]? TryComputeInterruptedLevels(Participant actor,ActionRule rule,int delta)
+    private LevelState[]? TryComputeInterruptedLevels(Participant actor,ActionRule rule,int delta,long? atTick=null)
     {
+        long at=atTick??tick;
         var levels=actor.Levels.ToArray();
         foreach (var e in rule.Effects)
         {
             int i=Array.FindIndex(levels,l=>l.NeedId==e.NeedId);
-            int level=Level(levels[i],tick)+e.Delta/rule.Duration*delta;
+            int level=Level(levels[i],at)+e.Delta/rule.Duration*delta;
             if (level<0) return null;
-            levels[i]=levels[i] with { At=tick,Level=Math.Min(level,needs[e.NeedId].Capacity) };
+            levels[i]=levels[i] with { At=at,Level=Math.Min(level,needs[e.NeedId].Capacity) };
         }
         return levels;
     }
