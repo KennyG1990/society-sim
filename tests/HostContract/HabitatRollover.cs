@@ -60,6 +60,14 @@ internal static class HabitatRolloverContract
             Game.EnrollActor(new("ada", "hub", 80));
         }
 
+        /// <summary>Makes every road between hub, relay and far take this many ticks.</summary>
+        internal void SlowRoads(int ticks)
+        {
+            foreach (var (from, to) in new[] { ("hub", "relay"), ("relay", "far"), ("hub", "far") })
+                Require(Game.ReviseHabitat(new(++Changes, "connect", from, to, ticks)), "Setup: the road was not changed.");
+            if (Changes % 2 == 1) Change();
+        }
+
         internal Mind Ada => Game.ReadAutonomy(new("ada")).Actor!;
         internal long Tick => Game.ReadAutonomy(new()).Tick;
         internal int Folded => Game.ReadStats().Epoch?.FoldedHabitatChanges ?? 0;
@@ -142,7 +150,7 @@ internal static class HabitatRolloverContract
 
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
-        ("one long session", LongSession), ("old stop", OldStop), ("forged stop", ForgedStop), ("paused activity", PausedActivity),
+        ("one long session", LongSession), ("old stop", OldStop), ("forged stop", ForgedStop), ("slow road", SlowRoad), ("paused activity", PausedActivity),
         ("trip under way", TripUnderWay), ("same save", SameSave)
     ];
 
@@ -165,8 +173,11 @@ internal static class HabitatRolloverContract
             }
             Refused(() => world.Game.ReviseHabitat(World.Door(world.Changes + 2)), Full, "A change skipped a revision.");
         }
-        world.ChangeUpTo(Limit + 4_001);
-        Require(world.Folded >= Limit, "The running world must fold.");
+        while (world.Changes < Limit + 4_000)
+        {
+            world.ChangeUpTo(world.Changes + 101);
+            Require(world.Changes - world.Folded <= Retain + 256, $"The running world kept {world.Changes - world.Folded} changes.");
+        }
         Repeats();
         var map = world.Saved()["behavior"]!["autonomy"]!;
         Require(map["changes"]!.AsArray().Count == Retain && map["foldedMap"]!["foldedThroughRevision"]!.GetValue<int>() == world.Changes - Retain &&
@@ -181,6 +192,13 @@ internal static class HabitatRolloverContract
         using var world = new World(root, "forged", retain: 8);
         world.ChangeUpTo(10);
         world.StopAtRelay("first");
+        foreach (int revision in new[] { 10, 17, 18 })
+        {
+            world.ChangeUpTo(revision);
+            world.Reopen();
+            Require(world.Folded == revision - 8, $"Setup: expected {revision - 8} folded changes, got {world.Folded}.");
+            world.Forged("Expected a confirmed intermediate site", a => Stop(a)["siteId"] = "y");
+        }
         world.ChangeUpTo(300);
         world.Reopen();
         Require(world.Folded == 292, "Setup: the stop must be older than the folded changes.");
@@ -217,6 +235,21 @@ internal static class HabitatRolloverContract
         Require(world.Folded == world.Changes - Retain, "A finished stop must not hold the fold back.");
         Repeats();
         world.Change();
+    }
+
+    private static void SlowRoad(string root)
+    {
+        using var world = new World(root, "slow", retain: 8);
+        world.SlowRoads(50);
+        var walk = world.Step();
+        world.Advance(3);
+        var stop = world.StopAtRelay("early");
+        Require(walk.DueTick - stop.Tick > 40, "Setup: the stop must come early in a long trip.");
+        world.ChangeUpTo(300);
+        world.Reopen();
+        Require(world.Folded == 292 && world.Ada.LastStop == stop, "An early stop on a slow road was lost.");
+        world.Reopen();
+        Require(!world.Game.StopJourney(stop), "Repeating the stop must do nothing.");
     }
 
     private static void PausedActivity(string root)
