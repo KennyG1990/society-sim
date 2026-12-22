@@ -101,7 +101,7 @@ internal static class DiplomacyContract
             using (var br = new BrotliStream(ms, CompressionLevel.Optimal, leaveOpen: true))
                 br.Write(plain, 0, plain.Length);
             payload = ms.ToArray();
-            header = Encoding.UTF8.GetBytes("SocietySim.Host/Z\n");
+            header = Encoding.UTF8.GetBytes("SocietySim.Host/B\n");
         }
         else
         {
@@ -421,6 +421,15 @@ internal static class DiplomacyContract
         var overrideEval = s.EvaluatePosture(new(ActorId: "alpha-mate", HostileContactCount: 0, SupplyRatioBps: 9000, ReadinessTags: ["comms"]));
         Require(!overrideEval.DisengageTriggered && overrideEval.RecommendedPosture == "patrol",
             "Explicit overrides must supersede live sensor/supply triggers.");
+
+        // LOW-2(a): Supplying both ActorId and GroupId where group has AffiliationId == null still falls back to actor affiliation
+        s.DefineCommandGroup(new("cg-noaff", 2, "detach-1", "alpha-lead", SiteId: "forward-base"));
+        var bothEval = s.EvaluatePosture(new(ActorId: "alpha-lead", GroupId: "detach-1", HostileContactCount: 0, SupplyRatioBps: 9000));
+        Require(bothEval.ActiveTreatyIds.Contains("tr-hostile"),
+            "Actor+GroupId without group affiliation must fall back to actor affiliation.");
+
+        // LOW-1: Reassigning scope/scopeId of an existing PostureRuleId must reject cleanly
+        Reject<ArgumentException>(() => s.DefinePostureRule(new("pr-rebind", 2, "rule-global", "affiliation", "coalition")), "scope");
     }
 
     private static void CheckPovIsolationSparseDenseAndReplay(string root)
@@ -489,6 +498,15 @@ internal static class DiplomacyContract
             rSp.BindActor(new("hk-col", "f-b", "decoy", Affiliations: ["f-a"]));
             Require(rSp.DiplomacyStatus(new(ObserverActorId: "f-b", IncludeInactive: true, IncludeHistory: true)).Encounters.Length == 0,
                 "ActorId matching rival AffiliationId must not leak rival encounters.");
+            // LOW-2(b): EvaluateDiplomacyAccess with ActorId "f-b" (bound to f-a) vs "b-1" (bound to f-b) must NOT self-match!
+            var accCol = rSp.EvaluateDiplomacyAccess(new("f-b", "b-1", "mutualDefense"));
+            Require(!accCol.Allowed && accCol.Reason != "sameAffiliationOrSelf",
+                "ActorId matching another affiliationId must evaluate via actor's bound affiliations only.");
+            // Also verify self-evaluation for a zero-affiliation bound actor still resolves as sameAffiliationOrSelf
+            rSp.BindActor(new("hk-solo", "a-solo", "agent", Affiliations: []));
+            var accSelf = rSp.EvaluateDiplomacyAccess(new("a-solo", "a-solo", "transit"));
+            Require(accSelf.Allowed && accSelf.Reason == "sameAffiliationOrSelf",
+                "Identical party IDs with zero affiliations must still match sameAffiliationOrSelf.");
 
             // L2 Defensive copy verification: mutating returned Status / Advance arrays does not corrupt stored state
             povA.Treaties[0].MemberAffiliations[0] = "corrupted";
@@ -568,12 +586,38 @@ internal static class DiplomacyContract
         s.Save();
         using var reloaded = EngineSession.Connect(mf, slot);
         Require(reloaded.DiplomacyStatus().FoldedEvents == finalSt.FoldedEvents, "Reloaded foldedEvents mismatch.");
+
+        // LOW-1: Evicted TreatyId reuse must not expose old transitions (before new CreatedTick)
+        string reuseSlot = Path.Combine(root, "dip-evict-reuse.sim");
+        var mfReuse = Manifest("w-dip-reuse", encoding: "br2");
+        using var sr = EngineSession.Connect(mfReuse, reuseSlot);
+        for (int i = 0; i < DiplomacyBook.MaxTreaties; i++)
+        {
+            string relA = i == 0 ? "aff-x" : "aff-y";
+            sr.DefineDiplomaticTreaty(new($"re-e-{i}", 1, $"rt-{i}", "establish", "pact", [relA, "aff-z"]));
+            if (i == 0) sr.DefineDiplomaticTreaty(new("re-t-0", 1, "rt-0", "terminate"));
+            else sr.DefineDiplomaticTreaty(new($"re-t-{i}", 2, $"rt-{i}", "terminate"));
+        }
+        sr.DefineDiplomaticTreaty(new("re-over", 3, "rt-over", "establish", "pact", ["aff-y", "aff-z"]));
+        sr.DefineDiplomaticTreaty(new("re-reuse-0", 4, "rt-0", "establish", "pact", ["aff-new1", "aff-new2"]));
+        var povNew = sr.DiplomacyStatus(new(ObserverAffiliationId: "aff-new1", IncludeInactive: true, IncludeHistory: true));
+        Require(povNew.RecentTransitions.Where(tr => tr.EntityId == "rt-0").All(tr => tr.Tick >= 4),
+            "Evicted TreatyId reuse leaked old transition from prior treaty.");
+
+        // Also verify evicted PostureRuleId reuse does not leak prior cross-scope transitions
+        for (int i = 0; i < DiplomacyBook.MaxPostureRules; i++)
+            sr.DefinePostureRule(new($"rpr-d-{i}", i == 0 ? 4 : 5, $"prx-{i}", "affiliation", "aff-x", Active: false));
+        sr.DefinePostureRule(new("rpr-over", 6, "prx-over", "affiliation", "aff-x", Active: true));
+        sr.DefinePostureRule(new("rpr-reuse-0", 7, "prx-0", "affiliation", "aff-new1", Active: true));
+        var povRuleNew = sr.DiplomacyStatus(new(ObserverAffiliationId: "aff-new1", IncludeInactive: true, IncludeHistory: true));
+        Require(povRuleNew.RecentTransitions.Where(tr => tr.EntityId == "prx-0").All(tr => tr.SecondaryId == "aff-new1" && tr.Tick >= 7),
+            "Evicted PostureRuleId reuse leaked prior transition.");
     }
 
     private static void CheckWakeupsDeltaForkAndTamper(string root)
     {
         string slot = Path.Combine(root, "dip-wake-fork.sim");
-        var mf = Manifest("w-dip-wk", ["behavior"], ["opportunities", "actionOutcomes"], encoding: "plain");
+        var mf = Manifest("w-dip-wk", ["behavior"], ["opportunities", "actionOutcomes"], encoding: null);
         using (var s = EngineSession.Connect(mf, slot))
         {
             s.BeginDeltaFeed(new DeltaFeedOptions(128, Categories: ["diplomacy"]));
@@ -678,5 +722,19 @@ internal static class DiplomacyContract
         }, recomputeInnerDigest: true, "Duplicate encounter participant");
 
         WriteTamperAndExpectReject(mf, slot, root => root["identities"] = null, recomputeInnerDigest: false, "Missing identity");
+
+        // Exercise br1 and br2 checkpoint headers in tamper rejection as well
+        foreach (string enc in new[] { "br1", "br2" })
+        {
+            string encSlot = Path.Combine(root, $"dip-tamper-{enc}.sim");
+            var mfEnc = Manifest($"w-dip-t-{enc}", encoding: enc);
+            using (var se = EngineSession.Connect(mfEnc, encSlot))
+            {
+                se.BindActor(new("hk-t", "act-t", "agent", Affiliations: ["blue"]));
+                se.DefineDiplomaticTreaty(new("et-1", 1, "tr-t", "establish", "pact", ["blue", "green"]));
+                se.Save();
+            }
+            WriteTamperAndExpectReject(mfEnc, encSlot, root => root["diplomacy"]!["tick"] = 777, recomputeInnerDigest: false, "digest mismatch");
+        }
     }
 }

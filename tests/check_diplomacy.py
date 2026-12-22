@@ -131,7 +131,7 @@ def run_domain_scenario(
         acc0 = gs.call("evaluateDiplomacyAccess", fromId=vocab["actor_a1"], toId=vocab["actor_b1"], actionKind="trade")
         assert acc0["allowed"] is True and acc0["reason"] == "allowedByTreaty"
 
-        # Initial posture check at t=0 (supply 90/100=9000 bps >= 5000, no hostile sensors, cohesion 100)
+        # Initial posture check at t=0 (supply 70/100=7000 bps >= 5000, no hostile sensors, cohesion 100)
         p0 = gs.call("evaluatePosture", actorId=vocab["actor_a1"], readinessTags=["fueled"])
         assert p0["recommendedPosture"] == "patrol" and p0["disengageTriggered"] is False
         assert p0["winningRuleId"] == "rule-aff-a"

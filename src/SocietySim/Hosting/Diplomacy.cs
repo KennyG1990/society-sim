@@ -331,14 +331,32 @@ internal sealed class DiplomacyBook
             int t = a.Ended.CompareTo(b.Ended);
             return t != 0 ? t : string.CompareOrdinal(a.Id, b.Id);
         });
+    private static readonly IComparer<(string Scope, string ScopeId)> CohesionKeyOrder =
+        Comparer<(string Scope, string ScopeId)>.Create(static (a, b) =>
+        {
+            int s = string.CompareOrdinal(a.Scope, b.Scope);
+            return s != 0 ? s : string.CompareOrdinal(a.ScopeId, b.ScopeId);
+        });
+    private static readonly IComparer<(long Updated, string Scope, string ScopeId)> CohesionEvictOrder =
+        Comparer<(long Updated, string Scope, string ScopeId)>.Create(static (a, b) =>
+        {
+            int t = a.Updated.CompareTo(b.Updated);
+            return t != 0 ? t : CohesionKeyOrder.Compare((a.Scope, a.ScopeId), (b.Scope, b.ScopeId));
+        });
 
     private readonly Dictionary<string, DiplomaticTreatyView> treaties = new(StringComparer.Ordinal);
+    private readonly SortedSet<string> timedTreaties = new(StringComparer.Ordinal);
+    private readonly SortedSet<(long Ended, string Id)> evictableTreaties = new(EndedIdOrder);
     private readonly Dictionary<string, TreatyBreachView> breaches = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PostureRuleView> postureRules = new(StringComparer.Ordinal);
+    private readonly SortedSet<string> timedRules = new(StringComparer.Ordinal);
+    private readonly SortedSet<(long Ended, string Id)> evictableRules = new(EndedIdOrder);
     private readonly Dictionary<string, EncounterView> encounters = new(StringComparer.Ordinal);
     private readonly SortedSet<(long Tick, string Id)> encountersByTick = new(TickIdOrder);
     private readonly SortedSet<(long Tick, string Id)> breachesByTick = new(TickIdOrder);
     private readonly Dictionary<(string Scope, string ScopeId), CohesionStateView> cohesion = new();
+    private readonly SortedSet<(string Scope, string ScopeId)> activeCohesion = new(CohesionKeyOrder);
+    private readonly SortedSet<(long Updated, string Scope, string ScopeId)> evictableCohesion = new(CohesionEvictOrder);
     private readonly List<DiplomacyTransition> recentTransitions = [];
     private readonly Dictionary<string, DiplomacyEventRecord> eventLog = new(StringComparer.Ordinal);
     private readonly SortedSet<(long Tick, string Id)> eventsByTick = new(TickIdOrder);
@@ -354,6 +372,49 @@ internal sealed class DiplomacyBook
     private long foldedEvents;
     private long foldedThroughTick = -1;
     private int cachedAdvanceTransitionCount;
+
+    private sealed class UndoLog(DiplomacyBook b)
+    {
+        public readonly long Tick = b.Tick;
+        public readonly long TransitionSequence = b.transitionSequence;
+        public readonly long FoldedTreaties = b.foldedTreaties;
+        public readonly long FoldedPostureRules = b.foldedPostureRules;
+        public readonly long FoldedEncounters = b.foldedEncounters;
+        public readonly long FoldedBreaches = b.foldedBreaches;
+        public readonly long FoldedCohesionStates = b.foldedCohesionStates;
+        public readonly long FoldedEvents = b.foldedEvents;
+        public readonly long FoldedThroughTick = b.foldedThroughTick;
+        public readonly int CachedAdvanceTransitionCount = b.cachedAdvanceTransitionCount;
+        public readonly int InitialRecentCount = b.recentTransitions.Count;
+        public List<DiplomacyTransition>? ShiftedInitial;
+        public int ShiftedInitialCount;
+        public readonly List<Action> Steps = new(4);
+    }
+
+    private UndoLog BeginUndo() => new(this);
+
+    private void Rollback(UndoLog undo)
+    {
+        for (int i = undo.Steps.Count - 1; i >= 0; i--)
+            undo.Steps[i]();
+
+        int survivingInitial = undo.InitialRecentCount - undo.ShiftedInitialCount;
+        if (recentTransitions.Count > survivingInitial)
+            recentTransitions.RemoveRange(survivingInitial, recentTransitions.Count - survivingInitial);
+        if (undo.ShiftedInitial is { Count: > 0 } shifted)
+            recentTransitions.InsertRange(0, shifted);
+
+        Tick = undo.Tick;
+        transitionSequence = undo.TransitionSequence;
+        foldedTreaties = undo.FoldedTreaties;
+        foldedPostureRules = undo.FoldedPostureRules;
+        foldedEncounters = undo.FoldedEncounters;
+        foldedBreaches = undo.FoldedBreaches;
+        foldedCohesionStates = undo.FoldedCohesionStates;
+        foldedEvents = undo.FoldedEvents;
+        foldedThroughTick = undo.FoldedThroughTick;
+        cachedAdvanceTransitionCount = undo.CachedAdvanceTransitionCount;
+    }
 
     internal bool HasEvent(string eventId) => eventLog.ContainsKey(eventId);
 
@@ -514,18 +575,244 @@ internal sealed class DiplomacyBook
         return true;
     }
 
-    private void EnsureEventCapacity(long tick)
+    private static bool IsTimedTreaty(DiplomaticTreatyView t) =>
+        !IsTreatyEnded(t) && (t.UntilTick != null || (t.Status == "notice" && t.NoticeEndsTick != null));
+
+    private static bool IsTimedRule(PostureRuleView r) =>
+        r.Active && r.UntilTick != null;
+
+    private static bool HasActiveCohesionDelta(CohesionStateView s) =>
+        (s.Cohesion < 100 && s.RecoveryRatePerTick > 0) ||
+        (s.Strain > 0 && s.StrainDecayPerTick > 0) ||
+        (s.Morale != 0 && s.MoraleDecayPerTick > 0);
+
+    private void IndexTreaty(DiplomaticTreatyView t, bool add)
+    {
+        if (IsTimedTreaty(t))
+        {
+            if (add) timedTreaties.Add(t.TreatyId);
+            else timedTreaties.Remove(t.TreatyId);
+        }
+        if (IsTreatyEnded(t))
+        {
+            var ev = (t.EndedTick ?? t.UpdatedTick, t.TreatyId);
+            if (add) evictableTreaties.Add(ev);
+            else evictableTreaties.Remove(ev);
+        }
+    }
+
+    private void ApplyTreatyDirect(DiplomaticTreatyView t)
+    {
+        if (treaties.TryGetValue(t.TreatyId, out var old))
+            IndexTreaty(old, add: false);
+        treaties[t.TreatyId] = t;
+        IndexTreaty(t, add: true);
+    }
+
+    private void RemoveTreatyDirect(string id)
+    {
+        if (treaties.Remove(id, out var old))
+            IndexTreaty(old, add: false);
+    }
+
+    private void SetTreaty(DiplomaticTreatyView t, UndoLog undo)
+    {
+        bool hadOld = treaties.TryGetValue(t.TreatyId, out var old);
+        undo.Steps.Add(hadOld ? () => ApplyTreatyDirect(old!) : () => RemoveTreatyDirect(t.TreatyId));
+        ApplyTreatyDirect(t);
+    }
+
+    private void RemoveTreaty(string id, UndoLog undo)
+    {
+        if (!treaties.Remove(id, out var old)) return;
+        IndexTreaty(old, add: false);
+        undo.Steps.Add(() => ApplyTreatyDirect(old));
+    }
+
+    private void IndexRule(PostureRuleView r, bool add)
+    {
+        if (IsTimedRule(r))
+        {
+            if (add) timedRules.Add(r.RuleId);
+            else timedRules.Remove(r.RuleId);
+        }
+        if (!r.Active)
+        {
+            var ev = (r.EndedTick ?? r.UpdatedTick, r.RuleId);
+            if (add) evictableRules.Add(ev);
+            else evictableRules.Remove(ev);
+        }
+    }
+
+    private void ApplyRuleDirect(PostureRuleView r)
+    {
+        if (postureRules.TryGetValue(r.RuleId, out var old))
+            IndexRule(old, add: false);
+        postureRules[r.RuleId] = r;
+        IndexRule(r, add: true);
+    }
+
+    private void RemoveRuleDirect(string id)
+    {
+        if (postureRules.Remove(id, out var old))
+            IndexRule(old, add: false);
+    }
+
+    private void SetRule(PostureRuleView r, UndoLog undo)
+    {
+        bool hadOld = postureRules.TryGetValue(r.RuleId, out var old);
+        undo.Steps.Add(hadOld ? () => ApplyRuleDirect(old!) : () => RemoveRuleDirect(r.RuleId));
+        ApplyRuleDirect(r);
+    }
+
+    private void RemoveRule(string id, UndoLog undo)
+    {
+        if (!postureRules.Remove(id, out var old)) return;
+        IndexRule(old, add: false);
+        undo.Steps.Add(() => ApplyRuleDirect(old));
+    }
+
+    private void IndexCohesion(CohesionStateView c, bool add)
+    {
+        var k = (c.Scope, c.ScopeId);
+        if (HasActiveCohesionDelta(c))
+        {
+            if (add) activeCohesion.Add(k);
+            else activeCohesion.Remove(k);
+        }
+        if (IsIdleBaseline(c))
+        {
+            var ev = (c.LastUpdatedTick, c.Scope, c.ScopeId);
+            if (add) evictableCohesion.Add(ev);
+            else evictableCohesion.Remove(ev);
+        }
+    }
+
+    private void ApplyCohesionDirect(CohesionStateView c)
+    {
+        var k = (c.Scope, c.ScopeId);
+        if (cohesion.TryGetValue(k, out var old))
+            IndexCohesion(old, add: false);
+        cohesion[k] = c;
+        IndexCohesion(c, add: true);
+    }
+
+    private void RemoveCohesionDirect((string Scope, string ScopeId) k)
+    {
+        if (cohesion.Remove(k, out var old))
+            IndexCohesion(old, add: false);
+    }
+
+    private void SetCohesion(CohesionStateView c, UndoLog undo)
+    {
+        var k = (c.Scope, c.ScopeId);
+        bool hadOld = cohesion.TryGetValue(k, out var old);
+        undo.Steps.Add(hadOld ? () => ApplyCohesionDirect(old!) : () => RemoveCohesionDirect(k));
+        ApplyCohesionDirect(c);
+    }
+
+    private void RemoveCohesion((string Scope, string ScopeId) k, UndoLog undo)
+    {
+        if (!cohesion.Remove(k, out var old)) return;
+        IndexCohesion(old, add: false);
+        undo.Steps.Add(() => ApplyCohesionDirect(old));
+    }
+
+    private void ApplyBreachDirect(TreatyBreachView b)
+    {
+        if (breaches.TryGetValue(b.BreachId, out var old))
+            breachesByTick.Remove((old.Tick, old.BreachId));
+        breaches[b.BreachId] = b;
+        breachesByTick.Add((b.Tick, b.BreachId));
+    }
+
+    private void RemoveBreachDirect(string id)
+    {
+        if (breaches.Remove(id, out var old))
+            breachesByTick.Remove((old.Tick, old.BreachId));
+    }
+
+    private void SetBreach(TreatyBreachView b, UndoLog undo)
+    {
+        bool hadOld = breaches.TryGetValue(b.BreachId, out var old);
+        undo.Steps.Add(hadOld ? () => ApplyBreachDirect(old!) : () => RemoveBreachDirect(b.BreachId));
+        ApplyBreachDirect(b);
+    }
+
+    private void RemoveBreach(string id, UndoLog undo)
+    {
+        if (!breaches.Remove(id, out var old)) return;
+        breachesByTick.Remove((old.Tick, old.BreachId));
+        undo.Steps.Add(() => ApplyBreachDirect(old));
+    }
+
+    private void ApplyEncounterDirect(EncounterView e)
+    {
+        if (encounters.TryGetValue(e.EncounterId, out var old))
+            encountersByTick.Remove((old.Tick, old.EncounterId));
+        encounters[e.EncounterId] = e;
+        encountersByTick.Add((e.Tick, e.EncounterId));
+    }
+
+    private void RemoveEncounterDirect(string id)
+    {
+        if (encounters.Remove(id, out var old))
+            encountersByTick.Remove((old.Tick, old.EncounterId));
+    }
+
+    private void SetEncounter(EncounterView e, UndoLog undo)
+    {
+        bool hadOld = encounters.TryGetValue(e.EncounterId, out var old);
+        undo.Steps.Add(hadOld ? () => ApplyEncounterDirect(old!) : () => RemoveEncounterDirect(e.EncounterId));
+        ApplyEncounterDirect(e);
+    }
+
+    private void RemoveEncounter(string id, UndoLog undo)
+    {
+        if (!encounters.Remove(id, out var old)) return;
+        encountersByTick.Remove((old.Tick, old.EncounterId));
+        undo.Steps.Add(() => ApplyEncounterDirect(old));
+    }
+
+    private void ApplyEventDirect(DiplomacyEventRecord ev)
+    {
+        if (eventLog.TryGetValue(ev.EventId, out var old))
+        {
+            eventsByTick.Remove((old.Tick, old.EventId));
+            if (old.AdvanceResult?.Transitions is { Length: > 0 })
+                cachedAdvanceEvents.Remove((old.Tick, old.EventId));
+        }
+        eventLog[ev.EventId] = ev;
+        eventsByTick.Add((ev.Tick, ev.EventId));
+        if (ev.AdvanceResult?.Transitions is { Length: > 0 })
+            cachedAdvanceEvents.Add((ev.Tick, ev.EventId));
+    }
+
+    private void RemoveEventDirect(string id)
+    {
+        if (eventLog.Remove(id, out var old))
+        {
+            eventsByTick.Remove((old.Tick, old.EventId));
+            if (old.AdvanceResult?.Transitions is { Length: > 0 })
+                cachedAdvanceEvents.Remove((old.Tick, old.EventId));
+        }
+    }
+
+    private void EnsureEventCapacity(long tick, UndoLog undo)
     {
         if (eventLog.Count < MaxEvents) return;
-        foreach (var candidate in eventsByTick)
+        if (eventsByTick.Count > 0 && eventsByTick.Min is var candidate && candidate.Tick < tick)
         {
-            if (candidate.Tick >= tick) break;
             Require(foldedEvents < MaxFolded, "Folded diplomacy event counter exceeded bounds.");
             eventsByTick.Remove(candidate);
-            if (eventLog.Remove(candidate.Id, out var removed) && removed.AdvanceResult?.Transitions is { Length: > 0 } cached)
+            if (eventLog.Remove(candidate.Id, out var removed))
             {
-                cachedAdvanceTransitionCount -= cached.Length;
-                cachedAdvanceEvents.Remove(candidate);
+                if (removed.AdvanceResult?.Transitions is { Length: > 0 } cached)
+                {
+                    cachedAdvanceTransitionCount -= cached.Length;
+                    cachedAdvanceEvents.Remove(candidate);
+                }
+                undo.Steps.Add(() => ApplyEventDirect(removed));
             }
             foldedEvents++;
             if (candidate.Tick > foldedThroughTick) foldedThroughTick = candidate.Tick;
@@ -534,29 +821,34 @@ internal sealed class DiplomacyBook
         throw new InvalidOperationException("Diplomacy event capacity reached on the current tick.");
     }
 
-    private void RecordEvent(string eventId, long tick, string kind, string hash, DiplomacyAdvanceResult? advance = null)
+    private void RecordEvent(string eventId, long tick, string kind, string hash, UndoLog undo, DiplomacyAdvanceResult? advance = null)
     {
         var rec = new DiplomacyEventRecord(eventId, tick, kind, hash, advance);
-        eventLog.Add(eventId, rec);
-        eventsByTick.Add((tick, eventId));
+        ApplyEventDirect(rec);
+        undo.Steps.Add(() => RemoveEventDirect(eventId));
         if (advance?.Transitions is { Length: > 0 } arr)
         {
             cachedAdvanceTransitionCount += arr.Length;
-            cachedAdvanceEvents.Add((tick, eventId));
-            PruneAdvanceCache();
+            PruneAdvanceCache(undo);
         }
     }
 
-    private void PruneAdvanceCache()
+    private void PruneAdvanceCache(UndoLog undo)
     {
         while (cachedAdvanceTransitionCount > MaxCachedAdvanceTransitions && cachedAdvanceEvents.Count > 0)
         {
             var oldest = cachedAdvanceEvents.Min;
-            cachedAdvanceEvents.Remove(oldest);
             if (eventLog.TryGetValue(oldest.Id, out var ev) && ev.AdvanceResult is { } ar)
             {
+                var prevEv = ev;
                 cachedAdvanceTransitionCount -= ar.Transitions.Length;
-                eventLog[oldest.Id] = ev with { AdvanceResult = ar with { Transitions = [], TransitionsPruned = true } };
+                var updated = ev with { AdvanceResult = ar with { Transitions = [], TransitionsPruned = true } };
+                ApplyEventDirect(updated);
+                undo.Steps.Add(() => ApplyEventDirect(prevEv));
+            }
+            else
+            {
+                cachedAdvanceEvents.Remove(oldest);
             }
         }
     }
@@ -568,14 +860,23 @@ internal sealed class DiplomacyBook
         string? secondaryId,
         string? siteId,
         string? detail,
-        List<DiplomacyTransition> emitted)
+        List<DiplomacyTransition> emitted,
+        UndoLog undo)
     {
         transitionSequence = checked(transitionSequence + 1);
         var tr = new DiplomacyTransition(transitionSequence, tick, kind, entityId, secondaryId, siteId, detail);
         emitted.Add(tr);
         recentTransitions.Add(tr);
         if (recentTransitions.Count > MaxTransitionHistory)
+        {
+            var popped = recentTransitions[0];
             recentTransitions.RemoveAt(0);
+            if (undo.ShiftedInitialCount < undo.InitialRecentCount)
+            {
+                (undo.ShiftedInitial ??= []).Add(popped);
+                undo.ShiftedInitialCount++;
+            }
+        }
     }
 
     private static (int Cohesion, int Morale, int Strain) ProjectCohesionAt(CohesionStateView s, long targetTick)
@@ -655,118 +956,91 @@ internal sealed class DiplomacyBook
 
     private bool TryFindEvictableTreatyBefore(long tick, out string treatyId)
     {
-        (long Ended, string Id)? best = null;
-        foreach (var t in treaties.Values)
+        if (evictableTreaties.Count > 0 && evictableTreaties.Min is var min && min.Ended < tick)
         {
-            if (!IsTreatyEnded(t)) continue;
-            long ended = t.EndedTick ?? t.UpdatedTick;
-            if (ended >= tick) continue;
-            var cand = (ended, t.TreatyId);
-            if (best == null || EndedIdOrder.Compare(cand, best.Value) < 0) best = cand;
+            treatyId = min.Id;
+            return true;
         }
-        treatyId = best?.Id ?? "";
-        return best != null;
+        treatyId = "";
+        return false;
     }
 
-    private void EvictOneTreatyBefore(long tick)
+    private void EvictOneTreatyBefore(long tick, UndoLog undo)
     {
         if (!TryFindEvictableTreatyBefore(tick, out string id))
             throw new InvalidOperationException("Maximum diplomatic treaty capacity reached.");
         Require(foldedTreaties < MaxFolded, "Folded treaty counter exceeded bounds.");
-        treaties.Remove(id);
+        RemoveTreaty(id, undo);
         foldedTreaties++;
     }
 
     private bool TryFindEvictableRuleBefore(long tick, out string ruleId)
     {
-        (long Ended, string Id)? best = null;
-        foreach (var r in postureRules.Values)
+        if (evictableRules.Count > 0 && evictableRules.Min is var min && min.Ended < tick)
         {
-            if (r.Active) continue;
-            long ended = r.EndedTick ?? r.UpdatedTick;
-            if (ended >= tick) continue;
-            var cand = (ended, r.RuleId);
-            if (best == null || EndedIdOrder.Compare(cand, best.Value) < 0) best = cand;
+            ruleId = min.Id;
+            return true;
         }
-        ruleId = best?.Id ?? "";
-        return best != null;
+        ruleId = "";
+        return false;
     }
 
-    private void EvictOneRuleBefore(long tick)
+    private void EvictOneRuleBefore(long tick, UndoLog undo)
     {
         if (!TryFindEvictableRuleBefore(tick, out string id))
             throw new InvalidOperationException("Maximum posture rule capacity reached.");
         Require(foldedPostureRules < MaxFolded, "Folded posture rule counter exceeded bounds.");
-        postureRules.Remove(id);
+        RemoveRule(id, undo);
         foldedPostureRules++;
     }
 
     private bool CanEvictEncounterBefore(long tick) =>
         encountersByTick.Count > 0 && encountersByTick.Min.Tick < tick;
 
-    private void EvictOneEncounterBefore(long tick)
+    private void EvictOneEncounterBefore(long tick, UndoLog undo)
     {
         if (!CanEvictEncounterBefore(tick))
             throw new InvalidOperationException("Maximum encounter capacity reached on the current tick.");
         Require(foldedEncounters < MaxFolded, "Folded encounter counter exceeded bounds.");
         var oldest = encountersByTick.Min;
-        encountersByTick.Remove(oldest);
-        encounters.Remove(oldest.Id);
+        RemoveEncounter(oldest.Id, undo);
         foldedEncounters++;
     }
 
     private bool CanEvictBreachBefore(long tick) =>
         breachesByTick.Count > 0 && breachesByTick.Min.Tick < tick;
 
-    private void EvictOneBreachBefore(long tick)
+    private void EvictOneBreachBefore(long tick, UndoLog undo)
     {
         if (!CanEvictBreachBefore(tick))
             throw new InvalidOperationException("Maximum breach record capacity reached on the current tick.");
         Require(foldedBreaches < MaxFolded, "Folded breach counter exceeded bounds.");
         var oldest = breachesByTick.Min;
-        breachesByTick.Remove(oldest);
-        breaches.Remove(oldest.Id);
+        RemoveBreach(oldest.Id, undo);
         foldedBreaches++;
     }
 
     private bool TryFindEvictableCohesionBefore(long tick, out (string Scope, string ScopeId) key)
     {
-        (long Ended, string Id)? best = null;
-        (string Scope, string ScopeId) bestKey = default;
-        foreach (var (k, v) in cohesion)
+        if (evictableCohesion.Count > 0 && evictableCohesion.Min is var min && min.Updated < tick)
         {
-            if (!IsIdleBaseline(v) || v.LastUpdatedTick >= tick) continue;
-            string compId = $"{k.Scope}/{k.ScopeId}";
-            var cand = (v.LastUpdatedTick, compId);
-            if (best == null || EndedIdOrder.Compare(cand, best.Value) < 0)
-            {
-                best = cand;
-                bestKey = k;
-            }
+            key = (min.Scope, min.ScopeId);
+            return true;
         }
-        key = bestKey;
-        return best != null;
+        key = default;
+        return false;
     }
 
-    private void EnsureCohesionRoomFor(int newSlots, long tick)
+    private void EnsureCohesionRoomFor(int newSlots, long tick, UndoLog undo)
     {
         if (cohesion.Count + newSlots <= MaxCohesionStates) return;
         int needed = cohesion.Count + newSlots - MaxCohesionStates;
         Require(foldedCohesionStates <= MaxFolded - needed, "Folded cohesion counter exceeded bounds.");
-        var evicted = new List<((string Scope, string ScopeId) Key, CohesionStateView Value)>(needed);
         for (int i = 0; i < needed; i++)
         {
             if (!TryFindEvictableCohesionBefore(tick, out var k))
-            {
-                for (int r = evicted.Count - 1; r >= 0; r--)
-                {
-                    cohesion[evicted[r].Key] = evicted[r].Value;
-                    foldedCohesionStates--;
-                }
                 throw new InvalidOperationException("Maximum active cohesion state capacity reached.");
-            }
-            evicted.Add((k, cohesion[k]));
-            cohesion.Remove(k);
+            RemoveCohesion(k, undo);
             foldedCohesionStates++;
         }
     }
@@ -776,134 +1050,85 @@ internal sealed class DiplomacyBook
         bool computeWakeups,
         HashSet<string> wakeActors,
         HashSet<string> wakeSites,
-        HashSet<string> wakeAffiliations)
+        HashSet<string> wakeAffiliations,
+        UndoLog undo)
     {
         var emitted = new List<DiplomacyTransition>();
         if (targetTick <= Tick) return emitted;
 
         // Collect all exact treaty and rule deadlines in (Tick, targetTick] cleanly before mutating.
         var deadlines = new SortedSet<long>();
-        foreach (var t in treaties.Values)
+        foreach (string tid in timedTreaties)
         {
+            var t = treaties[tid];
             if (t.Status == "notice" && t.NoticeEndsTick is long nt && nt > Tick && nt <= targetTick)
                 deadlines.Add(nt);
             if (t.Status is "active" or "notice" or "suspended" && t.UntilTick is long ut && ut > Tick && ut <= targetTick)
                 deadlines.Add(ut);
         }
-        foreach (var r in postureRules.Values)
+        foreach (string rid in timedRules)
         {
+            var r = postureRules[rid];
             if (r.Active && r.UntilTick is long rut && rut > Tick && rut <= targetTick)
                 deadlines.Add(rut);
         }
 
         void StepPoint(long stepTick)
         {
-            foreach (var tid in treaties.Keys.Order(StringComparer.Ordinal).ToArray())
+            if (timedTreaties.Count > 0)
             {
-                var t = treaties[tid];
-                if (IsTreatyEnded(t)) continue;
-                bool expired = t.UntilTick is long ut && stepTick >= ut;
-                bool noticedOut = !expired && t.Status == "notice" && t.NoticeEndsTick is long nt && stepTick >= nt;
-                if (!expired && !noticedOut) continue;
-
-                string nextStatus = expired ? "expired" : "terminated";
-                string trKind = expired ? "treatyExpired" : "treatyTerminated";
-                treaties[tid] = t with
+                foreach (string tid in timedTreaties.ToArray())
                 {
-                    Status = nextStatus,
-                    UpdatedTick = stepTick,
-                    NoticeEndsTick = null,
-                    EndedTick = stepTick
-                };
-                RecordTransition(stepTick, trKind, tid, t.Relation, null, nextStatus, emitted);
-                if (computeWakeups) AddAllAffiliations(t.MemberAffiliations, wakeAffiliations);
+                    var t = treaties[tid];
+                    if (IsTreatyEnded(t)) continue;
+                    bool expired = t.UntilTick is long ut && stepTick >= ut;
+                    bool noticedOut = !expired && t.Status == "notice" && t.NoticeEndsTick is long nt && stepTick >= nt;
+                    if (!expired && !noticedOut) continue;
+
+                    string nextStatus = expired ? "expired" : "terminated";
+                    string trKind = expired ? "treatyExpired" : "treatyTerminated";
+                    SetTreaty(t with
+                    {
+                        Status = nextStatus,
+                        UpdatedTick = stepTick,
+                        NoticeEndsTick = null,
+                        EndedTick = stepTick
+                    }, undo);
+                    RecordTransition(stepTick, trKind, tid, t.Relation, null, nextStatus, emitted, undo);
+                    if (computeWakeups) AddAllAffiliations(t.MemberAffiliations, wakeAffiliations);
+                }
             }
 
-            foreach (var rid in postureRules.Keys.Order(StringComparer.Ordinal).ToArray())
+            if (timedRules.Count > 0)
             {
-                var r = postureRules[rid];
-                if (!r.Active || r.UntilTick is not long rut || stepTick < rut) continue;
-                postureRules[rid] = r with { Active = false, UpdatedTick = stepTick, EndedTick = stepTick };
-                RecordTransition(stepTick, "postureRuleExpired", rid, r.ScopeId, r.Scope == "site" ? r.ScopeId : null, r.DefaultPosture, emitted);
-                if (computeWakeups) AddScopeWake(r.Scope, r.ScopeId, wakeActors, wakeSites, wakeAffiliations);
+                foreach (string rid in timedRules.ToArray())
+                {
+                    var r = postureRules[rid];
+                    if (!r.Active || r.UntilTick is not long rut || stepTick < rut) continue;
+                    SetRule(r with { Active = false, UpdatedTick = stepTick, EndedTick = stepTick }, undo);
+                    RecordTransition(stepTick, "postureRuleExpired", rid, r.ScopeId, r.Scope == "site" ? r.ScopeId : null, r.DefaultPosture, emitted, undo);
+                    if (computeWakeups) AddScopeWake(r.Scope, r.ScopeId, wakeActors, wakeSites, wakeAffiliations);
+                }
             }
         }
 
         foreach (long d in deadlines)
             StepPoint(d);
 
-        // Project all tracked cohesion scopes directly using exact closed-form last-change tick (piecewise invariant).
-        foreach (var k in cohesion.Keys.OrderBy(x => x.Scope, StringComparer.Ordinal).ThenBy(x => x.ScopeId, StringComparer.Ordinal).ToArray())
+        // Project tracked active cohesion scopes using exact closed-form last-change tick (piecewise invariant).
+        if (activeCohesion.Count > 0)
         {
-            var (nextView, changed) = ProjectCohesionViewAt(cohesion[k], targetTick);
-            if (!changed) continue;
-            cohesion[k] = nextView;
-            if (computeWakeups) AddScopeWake(k.Scope, k.ScopeId == "" ? null : k.ScopeId, wakeActors, wakeSites, wakeAffiliations);
+            foreach (var k in activeCohesion.ToArray())
+            {
+                var (nextView, changed) = ProjectCohesionViewAt(cohesion[k], targetTick);
+                if (!changed) continue;
+                SetCohesion(nextView, undo);
+                if (computeWakeups) AddScopeWake(k.Scope, k.ScopeId == "" ? null : k.ScopeId, wakeActors, wakeSites, wakeAffiliations);
+            }
         }
 
         Tick = targetTick;
         return emitted;
-    }
-
-    private sealed record RollbackSnapshot(
-        long Tick,
-        long TransitionSequence,
-        long FoldedTreaties,
-        long FoldedPostureRules,
-        long FoldedEncounters,
-        long FoldedBreaches,
-        long FoldedCohesionStates,
-        long FoldedEvents,
-        long FoldedThroughTick,
-        int CachedAdvanceTransitionCount,
-        Dictionary<string, DiplomaticTreatyView> Treaties,
-        Dictionary<string, TreatyBreachView> Breaches,
-        Dictionary<string, PostureRuleView> PostureRules,
-        Dictionary<string, EncounterView> Encounters,
-        Dictionary<(string Scope, string ScopeId), CohesionStateView> Cohesion,
-        List<DiplomacyTransition> RecentTransitions,
-        Dictionary<string, DiplomacyEventRecord> EventLog);
-
-    private RollbackSnapshot CaptureRollback() => new(
-        Tick, transitionSequence, foldedTreaties, foldedPostureRules, foldedEncounters, foldedBreaches,
-        foldedCohesionStates, foldedEvents, foldedThroughTick, cachedAdvanceTransitionCount,
-        new(treaties, StringComparer.Ordinal),
-        new(breaches, StringComparer.Ordinal),
-        new(postureRules, StringComparer.Ordinal),
-        new(encounters, StringComparer.Ordinal),
-        new(cohesion),
-        [.. recentTransitions],
-        new(eventLog, StringComparer.Ordinal));
-
-    private void RestoreRollback(RollbackSnapshot snap)
-    {
-        Tick = snap.Tick;
-        transitionSequence = snap.TransitionSequence;
-        foldedTreaties = snap.FoldedTreaties;
-        foldedPostureRules = snap.FoldedPostureRules;
-        foldedEncounters = snap.FoldedEncounters;
-        foldedBreaches = snap.FoldedBreaches;
-        foldedCohesionStates = snap.FoldedCohesionStates;
-        foldedEvents = snap.FoldedEvents;
-        foldedThroughTick = snap.FoldedThroughTick;
-        cachedAdvanceTransitionCount = snap.CachedAdvanceTransitionCount;
-        treaties.Clear(); foreach (var kv in snap.Treaties) treaties[kv.Key] = kv.Value;
-        breaches.Clear(); foreach (var kv in snap.Breaches) breaches[kv.Key] = kv.Value;
-        postureRules.Clear(); foreach (var kv in snap.PostureRules) postureRules[kv.Key] = kv.Value;
-        encounters.Clear(); encountersByTick.Clear();
-        foreach (var kv in snap.Encounters) { encounters[kv.Key] = kv.Value; encountersByTick.Add((kv.Value.Tick, kv.Key)); }
-        breachesByTick.Clear();
-        foreach (var kv in snap.Breaches) breachesByTick.Add((kv.Value.Tick, kv.Key));
-        cohesion.Clear(); foreach (var kv in snap.Cohesion) cohesion[kv.Key] = kv.Value;
-        recentTransitions.Clear(); recentTransitions.AddRange(snap.RecentTransitions);
-        eventLog.Clear(); eventsByTick.Clear(); cachedAdvanceEvents.Clear();
-        foreach (var kv in snap.EventLog)
-        {
-            eventLog[kv.Key] = kv.Value;
-            eventsByTick.Add((kv.Value.Tick, kv.Key));
-            if (kv.Value.AdvanceResult?.Transitions is { Length: > 0 })
-                cachedAdvanceEvents.Add((kv.Value.Tick, kv.Key));
-        }
     }
 
     private static string ShortShaHex(string input) =>
@@ -942,22 +1167,22 @@ internal sealed class DiplomacyBook
         DiplomaticTreatyView treaty,
         bool computeWakeups,
         List<DiplomacyTransition> transitions,
-        HashSet<string> wakeAffiliations)
+        HashSet<string> wakeAffiliations,
+        UndoLog undo)
     {
-        breaches[breach.BreachId] = breach;
-        breachesByTick.Add((breach.Tick, breach.BreachId));
-        RecordTransition(tick, "treatyBreached", treaty.TreatyId, breach.OffenderId, null, breach.BreachId, transitions);
+        SetBreach(breach, undo);
+        RecordTransition(tick, "treatyBreached", treaty.TreatyId, breach.OffenderId, null, breach.BreachId, transitions, undo);
         if (computeWakeups) AddAllAffiliations(treaty.MemberAffiliations, wakeAffiliations);
 
         if (treaty.BreachPolicy == "suspend" && treaty.Status is "active" or "notice")
         {
-            treaties[treaty.TreatyId] = treaty with { Status = "suspended", UpdatedTick = tick, NoticeEndsTick = null };
-            RecordTransition(tick, "treatySuspended", treaty.TreatyId, breach.OffenderId, null, breach.BreachId, transitions);
+            SetTreaty(treaty with { Status = "suspended", UpdatedTick = tick, NoticeEndsTick = null }, undo);
+            RecordTransition(tick, "treatySuspended", treaty.TreatyId, breach.OffenderId, null, breach.BreachId, transitions, undo);
         }
         else if (treaty.BreachPolicy == "terminateToHostile")
         {
-            treaties[treaty.TreatyId] = treaty with { Status = "broken", UpdatedTick = tick, NoticeEndsTick = null, EndedTick = tick };
-            RecordTransition(tick, "treatyBroken", treaty.TreatyId, breach.OffenderId, null, breach.BreachId, transitions);
+            SetTreaty(treaty with { Status = "broken", UpdatedTick = tick, NoticeEndsTick = null, EndedTick = tick }, undo);
+            RecordTransition(tick, "treatyBroken", treaty.TreatyId, breach.OffenderId, null, breach.BreachId, transitions, undo);
 
             string[] victims = breach.VictimId != null
                 ? [breach.VictimId]
@@ -965,16 +1190,16 @@ internal sealed class DiplomacyBook
             foreach (string victim in victims)
             {
                 if (HasActiveHostilePair(breach.OffenderId, victim)) continue;
-                if (treaties.Count >= MaxTreaties) EvictOneTreatyBefore(tick);
+                if (treaties.Count >= MaxTreaties) EvictOneTreatyBefore(tick, undo);
                 string[] pair = string.CompareOrdinal(breach.OffenderId, victim) < 0
                     ? [breach.OffenderId, victim]
                     : [victim, breach.OffenderId];
                 string hostileId = ResolveSyntheticId("hostile", [treaty.TreatyId, pair[0], pair[1]], treaties.ContainsKey);
                 var hf = DefaultFlagsFor("hostile");
-                treaties[hostileId] = new(
+                SetTreaty(new(
                     hostileId, "hostile", "active", pair, hf.Transit, hf.Trade, hf.Support, hf.SharedAccess, hf.MutualDefense,
-                    0, tick, tick, "recordOnly", [], InitiatorId: breach.OffenderId, Reason: breach.BreachId);
-                RecordTransition(tick, "treatyEstablished", hostileId, "hostile", null, breach.BreachId, transitions);
+                    0, tick, tick, "recordOnly", [], InitiatorId: breach.OffenderId, Reason: breach.BreachId), undo);
+                RecordTransition(tick, "treatyEstablished", hostileId, "hostile", null, breach.BreachId, transitions, undo);
             }
         }
     }
@@ -1023,11 +1248,11 @@ internal sealed class DiplomacyBook
             Require(members != null, "Establishing a treaty requires memberAffiliations.");
         }
 
-        RollbackSnapshot? rollback = req.Tick > Tick || eventLog.Count >= MaxEvents || (req.Action == "establish" && treaties.Count >= MaxTreaties) ? CaptureRollback() : null;
+        var undo = BeginUndo();
         try
         {
-            EnsureEventCapacity(req.Tick);
-            transitions = AdvanceTo(req.Tick, computeWakeups, wakeActors, wakeSites, wakeAffiliations);
+            EnsureEventCapacity(req.Tick, undo);
+            transitions = AdvanceTo(req.Tick, computeWakeups, wakeActors, wakeSites, wakeAffiliations, undo);
 
             treaties.TryGetValue(req.TreatyId, out var prev);
             DiplomaticTreatyView next;
@@ -1038,7 +1263,7 @@ internal sealed class DiplomacyBook
                 Require(prev == null && !breaches.Values.Any(b => b.TreatyId == req.TreatyId),
                     $"Treaty '{req.TreatyId}' already exists or has recorded breaches.");
                 if (treaties.Count >= MaxTreaties)
-                    EvictOneTreatyBefore(req.Tick);
+                    EvictOneTreatyBefore(req.Tick, undo);
 
                 var def = DefaultFlagsFor(req.Relation!);
                 next = new(
@@ -1121,19 +1346,19 @@ internal sealed class DiplomacyBook
                 }
             }
 
-            treaties[req.TreatyId] = next;
-            RecordTransition(req.Tick, transKind, next.TreatyId, next.Relation, null, next.Status, transitions);
+            SetTreaty(next, undo);
+            RecordTransition(req.Tick, transKind, next.TreatyId, next.Relation, null, next.Status, transitions, undo);
             if (computeWakeups)
             {
                 AddAllAffiliations(next.MemberAffiliations, wakeAffiliations);
                 if (prev != null) AddAllAffiliations(prev.MemberAffiliations, wakeAffiliations);
             }
-            RecordEvent(req.EventId, req.Tick, "defineTreaty", hash);
+            RecordEvent(req.EventId, req.Tick, "defineTreaty", hash, undo);
             return true;
         }
         catch
         {
-            if (rollback != null) RestoreRollback(rollback);
+            Rollback(undo);
             throw;
         }
     }
@@ -1175,11 +1400,11 @@ internal sealed class DiplomacyBook
 
         ValidateClock(req.Tick);
 
-        RollbackSnapshot rollback = CaptureRollback();
+        var undo = BeginUndo();
         try
         {
-            EnsureEventCapacity(req.Tick);
-            transitions = AdvanceTo(req.Tick, computeWakeups, wakeActors, wakeSites, wakeAffiliations);
+            EnsureEventCapacity(req.Tick, undo);
+            transitions = AdvanceTo(req.Tick, computeWakeups, wakeActors, wakeSites, wakeAffiliations, undo);
 
             Require(!breaches.ContainsKey(req.BreachId), $"Breach '{req.BreachId}' already exists.");
             Require(treaties.TryGetValue(req.TreatyId, out var treaty) && !IsTreatyEnded(treaty!),
@@ -1190,17 +1415,17 @@ internal sealed class DiplomacyBook
                 Require(Array.BinarySearch(treaty.MemberAffiliations, req.VictimId, StringComparer.Ordinal) >= 0,
                     "VictimId is not a member of the treaty.");
 
-            if (breaches.Count >= MaxBreaches) EvictOneBreachBefore(req.Tick);
+            if (breaches.Count >= MaxBreaches) EvictOneBreachBefore(req.Tick, undo);
             var breach = new TreatyBreachView(
                 req.BreachId, req.TreatyId, req.OffenderId, req.Severity, req.Tick,
                 treaty.BreachPolicy, req.VictimId, req.EncounterId, req.EvidenceId, reason);
-            ApplyBreachConsequences(req.Tick, breach, treaty, computeWakeups, transitions, wakeAffiliations);
-            RecordEvent(req.EventId, req.Tick, "reportBreach", hash);
+            ApplyBreachConsequences(req.Tick, breach, treaty, computeWakeups, transitions, wakeAffiliations, undo);
+            RecordEvent(req.EventId, req.Tick, "reportBreach", hash, undo);
             return true;
         }
         catch
         {
-            RestoreRollback(rollback);
+            Rollback(undo);
             throw;
         }
     }
@@ -1247,35 +1472,43 @@ internal sealed class DiplomacyBook
 
         ValidateClock(req.Tick);
 
-        RollbackSnapshot? rollback = req.Tick > Tick || eventLog.Count >= MaxEvents || (!postureRules.ContainsKey(req.RuleId) && postureRules.Count >= MaxPostureRules) ? CaptureRollback() : null;
+        var undo = BeginUndo();
         try
         {
-            EnsureEventCapacity(req.Tick);
-            transitions = AdvanceTo(req.Tick, computeWakeups, wakeActors, wakeSites, wakeAffiliations);
+            EnsureEventCapacity(req.Tick, undo);
+            transitions = AdvanceTo(req.Tick, computeWakeups, wakeActors, wakeSites, wakeAffiliations, undo);
 
             bool hadPrev = postureRules.TryGetValue(req.RuleId, out var prev);
-            if (!hadPrev && postureRules.Count >= MaxPostureRules)
-                EvictOneRuleBefore(req.Tick);
+            string? normScopeId = req.Scope == "global" ? null : req.ScopeId;
+            if (hadPrev)
+            {
+                Require(prev!.Scope == req.Scope && string.Equals(prev.ScopeId, normScopeId, StringComparison.Ordinal),
+                    $"Posture rule '{req.RuleId}' cannot change scope after creation.");
+            }
+            else if (postureRules.Count >= MaxPostureRules)
+            {
+                EvictOneRuleBefore(req.Tick, undo);
+            }
 
             long? endedTick = req.Active ? null : (prev != null && !prev.Active ? (prev.EndedTick ?? req.Tick) : req.Tick);
             var next = new PostureRuleView(
                 req.RuleId, req.Scope, req.Priority, req.DefaultPosture, req.DisengagePosture,
                 req.MinCohesion, req.MaxAttritionBps, req.MinMorale, req.MinSupplyRatioBps,
                 req.HostileContactTrigger, reqTags, req.Active, req.Tick,
-                req.Scope == "global" ? null : req.ScopeId, req.FallbackSiteId, req.UntilTick, endedTick, reason);
-            postureRules[req.RuleId] = next;
-            RecordTransition(req.Tick, "postureRuleUpdated", req.RuleId, next.ScopeId, next.Scope == "site" ? next.ScopeId : null, next.Active ? next.DefaultPosture : "inactive", transitions);
+                normScopeId, req.FallbackSiteId, req.UntilTick, endedTick, reason);
+            SetRule(next, undo);
+            RecordTransition(req.Tick, "postureRuleUpdated", req.RuleId, next.ScopeId, next.Scope == "site" ? next.ScopeId : null, next.Active ? next.DefaultPosture : "inactive", transitions, undo);
             if (computeWakeups)
             {
                 AddScopeWake(next.Scope, next.ScopeId, wakeActors, wakeSites, wakeAffiliations);
                 if (prev != null) AddScopeWake(prev.Scope, prev.ScopeId, wakeActors, wakeSites, wakeAffiliations);
             }
-            RecordEvent(req.EventId, req.Tick, "definePostureRule", hash);
+            RecordEvent(req.EventId, req.Tick, "definePostureRule", hash, undo);
             return true;
         }
         catch
         {
-            if (rollback != null) RestoreRollback(rollback);
+            Rollback(undo);
             throw;
         }
     }
@@ -1323,15 +1556,15 @@ internal sealed class DiplomacyBook
         ValidateClock(req.Tick);
 
         var key = (req.Scope, req.ScopeId);
-        RollbackSnapshot? rollback = req.Tick > Tick || eventLog.Count >= MaxEvents || (!cohesion.ContainsKey(key) && cohesion.Count >= MaxCohesionStates) ? CaptureRollback() : null;
+        var undo = BeginUndo();
         try
         {
-            EnsureEventCapacity(req.Tick);
-            transitions = AdvanceTo(req.Tick, computeWakeups, wakeActors, wakeSites, wakeAffiliations);
+            EnsureEventCapacity(req.Tick, undo);
+            transitions = AdvanceTo(req.Tick, computeWakeups, wakeActors, wakeSites, wakeAffiliations, undo);
 
             if (!cohesion.TryGetValue(key, out var cur))
             {
-                EnsureCohesionRoomFor(1, req.Tick);
+                EnsureCohesionRoomFor(1, req.Tick, undo);
                 cur = new(req.Scope, req.ScopeId, 100, 0, 0, 0, false, 1, 1, 1, req.Tick);
             }
 
@@ -1340,7 +1573,7 @@ internal sealed class DiplomacyBook
             int nextStr = req.StrainSet ?? Math.Clamp(cur.Strain + (req.StrainDelta ?? 0), 0, 100);
             bool nextTriage = req.ClearTriage == true ? false : cur.TriagePending;
             int nextAttr = req.ClearTriage == true ? 0 : cur.LastAttritionBps;
-            cohesion[key] = cur with
+            SetCohesion(cur with
             {
                 Cohesion = nextCoh,
                 Morale = nextMor,
@@ -1351,15 +1584,15 @@ internal sealed class DiplomacyBook
                 StrainDecayPerTick = req.StrainDecayPerTick ?? cur.StrainDecayPerTick,
                 MoraleDecayPerTick = req.MoraleDecayPerTick ?? cur.MoraleDecayPerTick,
                 LastUpdatedTick = req.Tick
-            };
-            RecordTransition(req.Tick, "cohesionUpdated", req.ScopeId, req.Scope, req.Scope == "site" ? req.ScopeId : null, $"{nextCoh}/{nextMor}/{nextStr}", transitions);
+            }, undo);
+            RecordTransition(req.Tick, "cohesionUpdated", req.ScopeId, req.Scope, req.Scope == "site" ? req.ScopeId : null, $"{nextCoh}/{nextMor}/{nextStr}", transitions, undo);
             if (computeWakeups) AddScopeWake(req.Scope, req.ScopeId, wakeActors, wakeSites, wakeAffiliations);
-            RecordEvent(req.EventId, req.Tick, "setCohesion", hash);
+            RecordEvent(req.EventId, req.Tick, "setCohesion", hash, undo);
             return true;
         }
         catch
         {
-            if (rollback != null) RestoreRollback(rollback);
+            Rollback(undo);
             throw;
         }
     }
@@ -1427,14 +1660,14 @@ internal sealed class DiplomacyBook
 
         ValidateClock(req.Tick);
 
-        RollbackSnapshot rollback = CaptureRollback();
+        var undo = BeginUndo();
         try
         {
-            EnsureEventCapacity(req.Tick);
-            transitions = AdvanceTo(req.Tick, computeWakeups, wakeActors, wakeSites, wakeAffiliations);
+            EnsureEventCapacity(req.Tick, undo);
+            transitions = AdvanceTo(req.Tick, computeWakeups, wakeActors, wakeSites, wakeAffiliations, undo);
 
             Require(!encounters.ContainsKey(req.EncounterId), $"Encounter '{req.EncounterId}' already exists.");
-            if (encounters.Count >= MaxEncounters) EvictOneEncounterBefore(req.Tick);
+            if (encounters.Count >= MaxEncounters) EvictOneEncounterBefore(req.Tick, undo);
 
             int newScopeSlots = 0;
             foreach (var s in normalizedSides)
@@ -1443,7 +1676,7 @@ internal sealed class DiplomacyBook
                 foreach (string p in s.ParticipantActorIds)
                     if (!cohesion.ContainsKey(("actor", p))) newScopeSlots++;
             }
-            EnsureCohesionRoomFor(newScopeSlots, req.Tick);
+            EnsureCohesionRoomFor(newScopeSlots, req.Tick, undo);
 
             foreach (var s in normalizedSides)
             {
@@ -1491,13 +1724,13 @@ internal sealed class DiplomacyBook
                             {
                                 var liveTreaty = treaties[tr.TreatyId];
                                 if (IsTreatyEnded(liveTreaty)) break;
-                                if (breaches.Count >= MaxBreaches) EvictOneBreachBefore(req.Tick);
+                                if (breaches.Count >= MaxBreaches) EvictOneBreachBefore(req.Tick, undo);
                                 string breachId = ResolveSyntheticId("breach", [req.EncounterId, liveTreaty.TreatyId, off, vic], breaches.ContainsKey);
                                 int severity = liveTreaty.Relation == "allied" ? 90 : liveTreaty.Relation == "pact" ? 75 : 60;
                                 var bv = new TreatyBreachView(
                                     breachId, liveTreaty.TreatyId, off, severity, req.Tick,
                                     liveTreaty.BreachPolicy, vic, req.EncounterId, null, reason);
-                                ApplyBreachConsequences(req.Tick, bv, liveTreaty, computeWakeups, transitions, wakeAffiliations);
+                                ApplyBreachConsequences(req.Tick, bv, liveTreaty, computeWakeups, transitions, wakeAffiliations, undo);
                                 detectedBreaches.Add(breachId);
                             }
                         }
@@ -1510,15 +1743,14 @@ internal sealed class DiplomacyBook
                 req.EncounterId, req.Tick, req.Category, req.Outcome,
                 normalizedSides.ToArray(), witnesses, detectedBreaches.ToArray(),
                 req.SiteId, req.RegionId, reason);
-            encounters[req.EncounterId] = enc;
-            encountersByTick.Add((req.Tick, req.EncounterId));
-            RecordTransition(req.Tick, "encounterRecorded", req.EncounterId, req.Category, req.SiteId, req.Outcome, transitions);
-            RecordEvent(req.EventId, req.Tick, "recordEncounter", hash);
+            SetEncounter(enc, undo);
+            RecordTransition(req.Tick, "encounterRecorded", req.EncounterId, req.Category, req.SiteId, req.Outcome, transitions, undo);
+            RecordEvent(req.EventId, req.Tick, "recordEncounter", hash, undo);
             return true;
         }
         catch
         {
-            RestoreRollback(rollback);
+            Rollback(undo);
             throw;
         }
 
@@ -1526,7 +1758,7 @@ internal sealed class DiplomacyBook
         {
             if (!cohesion.TryGetValue(scopeKey, out var cur))
                 cur = new(scopeKey.Scope, scopeKey.ScopeId, 100, 0, 0, 0, false, 1, 1, 1, atTick);
-            cohesion[scopeKey] = cur with
+            SetCohesion(cur with
             {
                 Cohesion = Math.Clamp(cur.Cohesion + s.CohesionDelta, 0, 100),
                 Morale = Math.Clamp(cur.Morale + s.MoraleDelta, -100, 100),
@@ -1534,7 +1766,7 @@ internal sealed class DiplomacyBook
                 LastAttritionBps = s.AttritionBps,
                 TriagePending = cur.TriagePending || s.TriageNeeded || s.AttritionBps >= 2500,
                 LastUpdatedTick = atTick
-            };
+            }, undo);
         }
     }
 
@@ -1559,41 +1791,38 @@ internal sealed class DiplomacyBook
 
         ValidateClock(req.Tick);
 
-        RollbackSnapshot? rollback = req.Tick > Tick || eventLog.Count >= MaxEvents ? CaptureRollback() : null;
+        var undo = BeginUndo();
         try
         {
-            EnsureEventCapacity(req.Tick);
-            emittedTransitions = AdvanceTo(req.Tick, computeWakeups, wakeActors, wakeSites, wakeAffiliations);
+            EnsureEventCapacity(req.Tick, undo);
+            emittedTransitions = AdvanceTo(req.Tick, computeWakeups, wakeActors, wakeSites, wakeAffiliations, undo);
             bool pruned = emittedTransitions.Count > MaxTransitionHistory;
             DiplomacyTransition[] bounded = pruned
                 ? emittedTransitions.Skip(emittedTransitions.Count - MaxTransitionHistory).ToArray()
                 : emittedTransitions.ToArray();
             var result = new DiplomacyAdvanceResult(true, req.Tick, emittedTransitions.Count, bounded, pruned);
-            RecordEvent(req.EventId, req.Tick, "advance", hash, result with { Transitions = [.. bounded] });
+            RecordEvent(req.EventId, req.Tick, "advance", hash, undo, result with { Transitions = [.. bounded] });
             return result;
         }
         catch
         {
-            if (rollback != null) RestoreRollback(rollback);
+            Rollback(undo);
             throw;
         }
     }
 
-    private HashSet<string> PartyAffiliations(string partyId, ActorIdentities ids)
+    private static HashSet<string> PartyAffiliations(string partyId, ActorIdentities ids)
     {
-        var set = new HashSet<string>(StringComparer.Ordinal) { partyId };
         if (ids.Resolve(new(ActorId: partyId)) is { } actor)
-        {
-            foreach (string aff in actor.Affiliations)
-                set.Add(aff);
-        }
-        return set;
+            return new HashSet<string>(actor.Affiliations, StringComparer.Ordinal);
+        return new HashSet<string>(StringComparer.Ordinal) { partyId };
     }
 
     internal bool IsHostilePairAt(string fromId, string toId, long asOfTick, ActorIdentities ids)
     {
         ArgumentNullException.ThrowIfNull(ids);
         if (string.IsNullOrWhiteSpace(fromId) || string.IsNullOrWhiteSpace(toId)) return false;
+        if (string.Equals(fromId, toId, StringComparison.Ordinal)) return false;
         var fromSet = PartyAffiliations(fromId, ids);
         var toSet = PartyAffiliations(toId, ids);
         if (fromSet.Overlaps(toSet)) return false;
@@ -1617,6 +1846,8 @@ internal sealed class DiplomacyBook
         long asOf = q.AsOfTick ?? Tick;
         Require(asOf >= Tick && asOf <= MaxTick, "Invalid evaluation tick.");
 
+        if (string.Equals(q.FromId, q.ToId, StringComparison.Ordinal))
+            return new(asOf, q.FromId, q.ToId, q.ActionKind, true, "allied", [], [], "sameAffiliationOrSelf");
         var fromSet = PartyAffiliations(q.FromId, ids);
         var toSet = PartyAffiliations(q.ToId, ids);
         if (fromSet.Overlaps(toSet))
@@ -1870,17 +2101,20 @@ internal sealed class DiplomacyBook
             {
                 "treatyEstablished" or "treatyRevised" or "treatyNoticeGiven" or "treatyNoticeCancelled"
                     or "treatySuspended" or "treatyResumed" or "treatyTerminated" or "treatyExpired"
-                    => treaties.TryGetValue(tr.EntityId, out var tt) && TreatyVisible(tt),
+                    => treaties.TryGetValue(tr.EntityId, out var tt) && tr.Tick >= tt.CreatedTick && TreatyVisible(tt),
                 "treatyBreached" or "treatyBroken"
-                    => (treaties.TryGetValue(tr.EntityId, out var tb) && TreatyVisible(tb))
-                       || (tr.SecondaryId != null && obsAffs!.Contains(tr.SecondaryId)),
+                    => (treaties.TryGetValue(tr.EntityId, out var tb) && tr.Tick >= tb.CreatedTick && TreatyVisible(tb))
+                       || (tr.SecondaryId != null && obsAffs!.Contains(tr.SecondaryId) &&
+                           (!treaties.TryGetValue(tr.EntityId, out var tb2) || tr.Tick >= tb2.CreatedTick)),
                 "encounterRecorded"
-                    => encounters.TryGetValue(tr.EntityId, out var ee) && EncounterVisible(ee),
+                    => encounters.TryGetValue(tr.EntityId, out var ee) && tr.Tick == ee.Tick && EncounterVisible(ee),
                 "cohesionUpdated"
                     => (tr.SecondaryId == "actor" && q.ObserverActorId == tr.EntityId) ||
                        (tr.SecondaryId == "affiliation" && obsAffs!.Contains(tr.EntityId)),
                 "postureRuleUpdated" or "postureRuleExpired"
-                    => postureRules.TryGetValue(tr.EntityId, out var pr) && RuleVisible(pr),
+                    => postureRules.TryGetValue(tr.EntityId, out var pr) &&
+                       string.Equals(tr.SecondaryId, pr.ScopeId, StringComparison.Ordinal) &&
+                       RuleVisible(pr),
                 _ => false
             };
         }
@@ -2029,7 +2263,7 @@ internal sealed class DiplomacyBook
             if (t.Status == "expired" && (t.UntilTick is not long expUt || t.EndedTick != expUt))
                 throw new InvalidDataException("Expired treaty metadata mismatch in checkpoint.");
             prevId = t.TreatyId;
-            book.treaties[t.TreatyId] = t;
+            book.ApplyTreatyDirect(t);
         }
 
         prevId = null;
@@ -2046,8 +2280,7 @@ internal sealed class DiplomacyBook
                 (b.Reason != null && (string.IsNullOrWhiteSpace(b.Reason) || b.Reason.Length > MaxReasonLength || HasControlChars(b.Reason))))
                 throw new InvalidDataException("Invalid treaty breach in checkpoint.");
             prevId = b.BreachId;
-            book.breaches[b.BreachId] = b;
-            book.breachesByTick.Add((b.Tick, b.BreachId));
+            book.ApplyBreachDirect(b);
         }
 
         prevId = null;
@@ -2072,7 +2305,7 @@ internal sealed class DiplomacyBook
             if (r.UntilTick is long rut && (rut <= 0 || rut > MaxTick || (r.Active && rut <= image.Tick)))
                 throw new InvalidDataException("Invalid posture rule deadline in checkpoint.");
             prevId = r.RuleId;
-            book.postureRules[r.RuleId] = r;
+            book.ApplyRuleDirect(r);
         }
 
         prevId = null;
@@ -2114,8 +2347,7 @@ internal sealed class DiplomacyBook
                 prevAff = s.AffiliationId;
             }
             prevId = e.EncounterId;
-            book.encounters[e.EncounterId] = e;
-            book.encountersByTick.Add((e.Tick, e.EncounterId));
+            book.ApplyEncounterDirect(e);
         }
 
         (string Scope, string ScopeId)? prevC = null;
@@ -2132,7 +2364,7 @@ internal sealed class DiplomacyBook
             if (prevC != null && (string.CompareOrdinal(prevC.Value.Scope, key.Scope) is var sc && (sc > 0 || (sc == 0 && string.CompareOrdinal(prevC.Value.ScopeId, key.ScopeId) >= 0))))
                 throw new InvalidDataException("Unsorted or duplicate cohesion state in checkpoint.");
             prevC = key;
-            book.cohesion[key] = c;
+            book.ApplyCohesionDirect(c);
         }
 
         long expectedRecentCount = Math.Min(image.TransitionSequence, MaxTransitionHistory);
@@ -2176,11 +2408,9 @@ internal sealed class DiplomacyBook
                     prevArTick = tr.Tick;
                 }
                 totalCached = checked(totalCached + ar.Transitions.Length);
-                if (ar.Transitions.Length > 0) book.cachedAdvanceEvents.Add((ev.Tick, ev.EventId));
             }
             prevId = ev.EventId;
-            book.eventLog[ev.EventId] = ev;
-            book.eventsByTick.Add((ev.Tick, ev.EventId));
+            book.ApplyEventDirect(ev);
         }
         if (totalCached > MaxCachedAdvanceTransitions)
             throw new InvalidDataException("Diplomacy checkpoint exceeds cached advance transition budget.");

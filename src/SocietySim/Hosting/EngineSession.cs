@@ -2979,10 +2979,10 @@ public sealed partial class EngineSession : IDisposable
                     if (q.SiteId == null) resolvedSite = grp.SiteId;
                 }
             }
-            if (q.AffiliationId == null && resolvedAff == null &&
-                identities!.AffiliationsUnsafe(q.ActorId) is { Length: > 0 } actorAffs)
-                resolvedAff = actorAffs[0];
         }
+        if (q.AffiliationId == null && resolvedAff == null && q.ActorId != null &&
+            identities!.AffiliationsUnsafe(q.ActorId) is { Length: > 0 } actorAffs)
+            resolvedAff = actorAffs[0];
         if (q.SiteId == null && resolvedSite == null && q.ActorId != null)
             resolvedSite = behavior?.SiteOfActor(q.ActorId);
 
