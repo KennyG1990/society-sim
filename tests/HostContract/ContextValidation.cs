@@ -380,7 +380,7 @@ internal static class ContextValidation
         ExpectStale(s, pSoc.PacketId, "RecordSocial see");
 
         // 3. Affect + listener observation unlocking affect cause via CanListenerSeeAffectEvidence
-        s.Observe(new("aff-ev-mem", 0, "Hardship at depot", ["a1"]));
+        s.Observe(new("aff-ev-mem", 0, "Hardship at depot", ["a1"], Site: "depot"));
         var pAff = s.PrepareDecision(new("a1", 0) { MaxEvidence = 16 });
         s.RecordAffect(new("aff-hard", 0, "a1", "hardship", "aff-ev-mem", Site: "depot", Intensity: 2));
         ExpectStale(s, pAff.PacketId, "RecordAffect");
@@ -401,6 +401,11 @@ internal static class ContextValidation
         s.ReportSensorDetection(new("det-2", 0, "trk-1", "aff-a", "contact", 90, SiteId: "depot", ObserverActorId: "a1",
             Summary: "Updated radar contact confirmed"));
         ExpectStale(s, pSensUpd.PacketId, "in-place ReportSensorDetection Summary update");
+
+        var pSensCap = s.PrepareDecision(new("a1", 0, MaxEvidence: 0) { MaxContacts = 1 });
+        s.ReportSensorDetection(new("det-3", 0, "trk-2", "aff-a", "contact", 50, SiteId: "depot", ObserverActorId: "a1",
+            Summary: "Lower-confidence second contact"));
+        ExpectStale(s, pSensCap.PacketId, "OmittedContacts increase under MaxContacts=1");
 
         // 5. TurnContext non-interference + scoped invalidation
         var scopeA1 = s.TurnContextStatus(new("a1", "listener"));
@@ -429,20 +434,23 @@ internal static class ContextValidation
         ExpectStale(s, pLifeSelf.PacketId, "actor lifecycle death");
 
         // 8. Behavior/Deliberation envelope changes + Fork operation budget
-        var pAmb = s.PrepareDecision(new("other", 0));
-        s.SetAmbition(new("other", "hull", 1, 10));
-        ExpectStale(s, pAmb.PacketId, "SetAmbition");
-
         var pAct = s.PrepareDecision(new("other", 0));
+        Require(pAct.LegalMoves.Length == 1 && pAct.LegalMoves[0].ActionId == "repair",
+            "Expected legal move 'repair' before DefineAction version bump.");
         s.DefineAction(new("repair", 2, "parts", 1, 1, [new("hull", 25)]));
         ExpectStale(s, pAct.PacketId, "DefineAction version bump");
 
         var pRec = s.PrepareDecision(new("other", 0));
+        Require(pRec.LegalMoves.Length == 1, "Expected legal move before ReconcileTarget.");
         s.ReconcileTarget(new("rev-sources", "depot", 0, 1, 0, "host", "depleted"));
         ExpectStale(s, pRec.PacketId, "ReconcileTarget");
 
         s.SetupAutonomy(new([new("base", [], ["depot"])]));
         s.EnrollActor(new("other", "base"));
+        var pAmb = s.PrepareDecision(new("other", 0));
+        s.SetAmbition(new("other", "hull", 1, 10));
+        ExpectStale(s, pAmb.PacketId, "SetAmbition");
+
         var pCom = s.PrepareDecision(new("other", 0));
         s.SetCommitment(new("other", "g-o", "hq", 1, "repair", 0, 5, 50));
         ExpectStale(s, pCom.PacketId, "SetCommitment");
