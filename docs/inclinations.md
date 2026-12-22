@@ -17,8 +17,18 @@ Hosts may attach optional `family` identifiers to:
 - `setInclination`: supplies `(actorId, family, affinity, revision, tick, source)` with optional `until`, `reason`, `disclosable`, and `discloseTo` (`string[]`).
   - `affinity` is bounded to `[-100, 100]` (`50` bps per point -> multiplier in `[5000, 15000]` bps).
   - `revision` increases strictly (`1, 2, ...`); identical payload replay at the current revision returns `applied: false` even after caravan departure or `networkTick` advances, while conflicts reject.
-  - Up to `64` distinct activity families per actor and `8,192` historical updates per save.
+  - Up to `64` distinct activity families per actor and `8,192` retained updates per save. See [History limits](#history-limits).
 - `recordFamilyExperience`: records an attested experience `(eventId, actorId, family, tick, positive, source)` with optional `evidenceId`, `siteId`, `otherActorId`, `reason`, `disclosable`, and `discloseTo`, feeding the bounded `[6500, 13500]` bps experience multiplier (`2 * (wins + 1) / (wins + losses + 2)`). Confirmed action, `OfferTerm.family` agreement, `Commitment.family` goal, and procedure operation completions also update the actor's family counter cleanly without double-counting.
+
+## History limits
+
+Check `inclinationRolloverVersion: 1` on `behavior`. Inclination updates and witnessed experiences each keep the newest `8,192` entries, so a long-running host needs no cap of its own.
+
+- **Inclinations:** at the limit, the oldest replaced revision is dropped. An actor's current inclination is never dropped. If all `8,192` entries are current, a further actor and family pair is refused.
+- **Witnessed experiences:** at the limit, the oldest event is dropped once its tick has passed. Repeating a dropped event is refused, because its tick no longer matches the behavior clock. More than `8,192` events in one tick are refused.
+- **Choices do not change.** Win and loss counters are kept separately from the history.
+- **Older answers become partial.** `asOfTick` queries before a dropped entry, and `witnessedReasons`, cover only what is retained. `inclinationStatus` reports `foldedInclinations` and `foldedExperiences` once either is above zero. Both are omitted for a `listenerId`.
+- **Saves:** a save that has dropped entries cannot be opened by an engine without this capability.
 
 ## Capability, eligibility and diagnostics separation
 
