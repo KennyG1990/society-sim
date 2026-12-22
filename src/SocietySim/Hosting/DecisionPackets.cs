@@ -129,7 +129,7 @@ internal sealed class DecisionPacketBook
         Deliberation? deliberation, PersonalMemory? memory, Social? social,
         AffectBook? affect, Func<string, string, long, bool> listenerCanSee,
         IReadOnlySet<string>? domains, Func<ContextQuery, ContextQuery> project,
-        SensorsBook? sensors = null)
+        SensorsBook? sensors = null, Func<long>? stateVersion = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         ModuleCatalog.CheckId(request.ActorId, "actorId");
@@ -151,12 +151,13 @@ internal sealed class DecisionPacketBook
         {
             var legal = behavior.LegalCandidates(request.ActorId, ids, request.MaxCandidates);
             var goal = deliberation?.Goal(request.ActorId);
-            var question = request.Question ?? behavior.DecisionFocus(request.ActorId, goal, legal);
+            string? autoFocus = request.Question == null ? behavior.DecisionFocus(request.ActorId, goal, legal) : null;
+            string question = request.Question ?? "?";
             var query = project(new(request.ActorId, question, request.Tick, request.ListenerId,
                 Limit: Math.Max(1, request.MaxEvidence), MaxBytes: request.MaxBytes)
             {
-                Automatic = request.Question == null, Domains = selected, AdditionalListeners = listeners, EpisodeId = request.EpisodeId,
-                Practice = request.Practice
+                Automatic = request.Question == null, AutoFocus = autoFocus, Domains = selected, AdditionalListeners = listeners,
+                EpisodeId = request.EpisodeId, Practice = request.Practice
             });
             var retrieval = new ContextRetrieval(world, request.MaxEvidence == 0 ? null : memory, query, domains,
                 request.MaxEvidence == 0 ? null : social, request.MaxEvidence == 0 ? null : sensors, ids);
@@ -169,6 +170,7 @@ internal sealed class DecisionPacketBook
                 VisibleContacts = sensors?.VisibleContactsForDecision(request.ActorId, request.ListenerId, request.Tick, ids, listeners)
             };
         }
+        long preparedVersion = stateVersion?.Invoke() ?? -1;
         var packet = Snapshot();
         // Rebuild the same bounded projection at resolve. Unrelated world edits need not invalidate it.
         byte[] Digest(DecisionPacket value) =>
@@ -182,9 +184,21 @@ internal sealed class DecisionPacketBook
                 commitments = behavior.DecisionGoals(request.ActorId)
             }, EngineSession.Json));
         var digest = Digest(packet);
+        long lastCheckedVersion = preparedVersion;
         if (oldest.Count == Capacity) packets.Remove(oldest.Dequeue());
         oldest.Enqueue(id);
-        packets.Add(id, new(packet, () => digest.AsSpan().SequenceEqual(Digest(Snapshot()))));
+        packets.Add(id, new(packet, () =>
+        {
+            if (stateVersion != null)
+            {
+                long currentVersion = stateVersion();
+                if (currentVersion == lastCheckedVersion) return true;
+                if (!digest.AsSpan().SequenceEqual(Digest(Snapshot()))) return false;
+                lastCheckedVersion = currentVersion;
+                return true;
+            }
+            return digest.AsSpan().SequenceEqual(Digest(Snapshot()));
+        }));
         return packet;
     }
 

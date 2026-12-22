@@ -52,6 +52,8 @@ public sealed partial class EngineSession
     private string[]? currentDomains;
     private readonly Dictionary<string, EngineSession> activeForks = new(StringComparer.Ordinal);
     private long forkSequence;
+    private long stateMutationVersion;
+    internal long StateMutationVersion => stateMutationVersion;
 
     private EngineSession(EngineSession parent, Image clonedImage, HostPlan plan, string[]? domains, ForkBudget budget)
     {
@@ -192,6 +194,7 @@ public sealed partial class EngineSession
 
     internal void CommitForkMutation()
     {
+        stateMutationVersion++;
         if (forkBudget != null)
             forkBudget.OperationsUsed++;
     }

@@ -341,10 +341,11 @@ def population(root, client, count):
                 start = perf_counter_ns()
                 if op == "prepareDecision":
                     out = decision(g, actorId=actor)
+                    assert ids(out)[:1] == [f"promise{n}"], (n, op, ids(out))
                 else:
                     out = dialogue(g, "carry sealed parcel", actorId=actor)
+                    assert ids(out) == [f"promise{n}"], (n, op, ids(out))
                 elapsed.append((perf_counter_ns() - start) / 1e6)
-                assert ids(out) == [f"promise{n}"], (n, op, ids(out))
                 if n % 100 == 0:
                     rss = max(rss, host.memory_info().rss)
             elapsed.sort()

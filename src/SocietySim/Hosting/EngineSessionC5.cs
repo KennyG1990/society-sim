@@ -360,7 +360,7 @@ public sealed partial class EngineSession
             return ContextAt(query);
         }
         return decisionPackets.Prepare(world, request, Decisions, identities!, deliberation, memory, social, affect,
-            CanListenerSeeAffectEvidence, retrievalDomains, Project, sensors);
+            CanListenerSeeAffectEvidence, retrievalDomains, Project, sensors, () => StateMutationVersion);
     }
 
     public DecisionReceipt ResolveDecision(DecisionProposal proposal)

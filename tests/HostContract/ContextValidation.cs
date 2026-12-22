@@ -1,4 +1,5 @@
 #nullable enable
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -104,6 +105,151 @@ internal static class ContextValidation
         Console.WriteLine("PASS lesson tampering, restriction and legacy receipt replay.");
     }
 
+    private static void DecisionRetrievalReviewChecks()
+    {
+        var caps = ModuleCatalog.Capabilities();
+        foreach (string cap in new[] { "practiceScope", "episodeRecall", "groupAudience", "rankFusion", "lessonLineage" })
+            Require(caps.TryGetValue(cap, out var info) && info.Module == "retrieval" && info.Version == 1,
+                $"Missing retrieval capability {cap}.");
+        Require(caps.TryGetValue("decisionRetrieval", out var delInfo) && delInfo.Module == "deliberation" && delInfo.Version == 1,
+            "Missing decisionRetrieval capability on deliberation.");
+
+        // F1 & F5: Unscoped automatic decision newest-visible backfill + unknown-serial anchor clearing
+        var mfBasic = new HostManifest(1, "rev-basic", ["actorIds", "witnesses", "opportunities", "actionOutcomes"],
+            ["identity", "memory", "retrieval", "behavior", "deliberation"]);
+        using (var s = EngineSession.Connect(mfBasic))
+        {
+            s.BindActor(new("hk-a1", "a1", "unit", Capabilities: ["witness"]));
+            s.DefineNeed(new("hull", 100, 1, 10));
+            s.DefineResource(new("parts", 100));
+            s.DefineAction(new("repair", 1, "parts", 1, 1, [new("hull", 20)]));
+            s.SupplyTarget(new("depot", "parts", 10, 1));
+            s.AddNeed(new("a1", "hull", 40));
+            s.SetupAutonomy(new([new("base", [], ["depot"])]));
+
+            s.AdvanceAutonomy(new(1, 16, 1));
+            s.Observe(new("ev-tanks", 1, "Enemy tanks are crossing the river toward us", ["a1"]));
+            s.AdvanceAutonomy(new(2, 16, 2));
+            s.Observe(new("ev-fuel", 2, "Fuel is nearly gone", ["a1"]));
+
+            var noMatchBackfill = s.PrepareDecision(new("a1", 2));
+            Require(noMatchBackfill.VisibleEvidence.Select(e => e.Id).SequenceEqual(["ev-fuel", "ev-tanks"]),
+                "Automatic decision dropped recent memories when none matched legal moves.");
+
+            s.Observe(new("ev-kit", 0, "repair kit in north bunker", ["a1"]));
+            var matchFirst = s.PrepareDecision(new("a1", 2));
+            Require(matchFirst.VisibleEvidence.Select(e => e.Id).SequenceEqual(["ev-kit", "ev-fuel", "ev-tanks"]),
+                "Automatic decision failed to rank matching memory before newest backfill.");
+
+            var explicitMismatch = s.PrepareDecision(new("a1", 2) { Question = "amphibians" });
+            Require(explicitMismatch.VisibleEvidence.Length == 0,
+                "Explicit mismatching question unexpectedly backfilled unrelated rows.");
+
+            s.Learn(new("scene-1", "lore", "canon", "observer", 0, "The accordion rests by the window.", ["a1"]));
+            var missingSerial = s.CompileContext(new("a1", "Where is order-77?", 2, Anchors: [new("lore", "scene-1")]));
+            Require(missingSerial.Evidence.Length == 0 && missingSerial.Outcome == "no-match" && missingSerial.OmittedForBudget == 0,
+                "Missing exact serial retained unrelated pinned anchor or misreported outcome.");
+            var normalAnchor = s.CompileContext(new("a1", "Where is the accordion?", 2, Anchors: [new("lore", "scene-1")]));
+            Require(normalAnchor.Evidence.Single().Id == "scene-1",
+                "Answerable query dropped its matching record.");
+        }
+
+        // F2 & F4: 1,000-memory prepare/resolve latency, fast-path invalidation accuracy, and small maxBytes with long target IDs
+        var mfBench = new HostManifest(1, "rev-bench", ["actorIds", "witnesses", "opportunities", "actionOutcomes"],
+            ["identity", "memory", "retrieval", "behavior", "deliberation"]);
+        using (var s = EngineSession.Connect(mfBench))
+        {
+            s.BindActor(new("hk-b", "bench", "unit", Capabilities: ["witness"]));
+            s.BindActor(new("hk-o", "other", "unit", Capabilities: ["witness"]));
+            s.DefineNeed(new("hull", 100, 1, 10));
+            var targetIds = new string[8];
+            for (int k = 0; k < 8; k++)
+            {
+                string resId = $"long_resource_identifier_{k}_abcdefghijklmnopqrstuvwxyz";
+                string actId = $"long_action_identifier_{k}_abcdefghijklmnopqrstuvwxyz";
+                string tgtId = $"long_target_identifier_{k}_abcdefghijklmnopqrstuvwxyz";
+                targetIds[k] = tgtId;
+                s.DefineResource(new(resId, 100));
+                s.DefineAction(new(actId, 1, resId, 1, 1, [new("hull", 20)]));
+                s.SupplyTarget(new(tgtId, resId, 10, 1));
+            }
+            s.AddNeed(new("bench", "hull", 40));
+            for (int i = 0; i < 1000; i++)
+                s.Observe(new($"m{i:D4}", 0, $"Routine logistics log entry {i} along sector corridor", ["bench"]));
+
+            // F4: AutoFocus never pushes 384 or 512 maxBytes over the fixed budget despite 8 long target names
+            foreach (int smallBudget in new[] { 384, 512 })
+            {
+                var smallPkt = s.PrepareDecision(new("bench", 0) { MaxBytes = smallBudget });
+                Require(smallPkt.LegalMoves.Length == 8, "Expected 8 legal moves on small budget decision packet.");
+            }
+
+            // Warm up JIT before measuring
+            for (int w = 0; w < 5; w++)
+            {
+                var wp = s.PrepareDecision(new("bench", 0));
+                s.ResolveDecision(new(wp.PacketId, "{\"choice\":0}"));
+            }
+            var prepMs = new double[100];
+            var resMs = new double[100];
+            for (int run = 0; run < 100; run++)
+            {
+                long t0 = Stopwatch.GetTimestamp();
+                var pkt = s.PrepareDecision(new("bench", 0));
+                prepMs[run] = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+
+                long t1 = Stopwatch.GetTimestamp();
+                s.ResolveDecision(new(pkt.PacketId, "{\"choice\":0}"));
+                resMs[run] = Stopwatch.GetElapsedTime(t1).TotalMilliseconds;
+            }
+            Array.Sort(prepMs);
+            Array.Sort(resMs);
+            double prepP50 = prepMs[50], prepP95 = prepMs[95];
+            double resP50 = resMs[50], resP95 = resMs[95];
+            Console.WriteLine(FormattableString.Invariant(
+                $"PASS decision retrieval benchmark n=1000 prepareP50={prepP50:F4}ms prepareP95={prepP95:F4}ms resolveP50={resP50:F4}ms resolveP95={resP95:F4}ms"));
+            Require(prepP50 < 20.0 && resP50 < 2.0 && resP50 < prepP50 * 0.25,
+                $"Expected fast prepare (<20ms) and O(1) resolve (<2ms and <25% of prepare), got prepare={prepP50:F4}ms resolve={resP50:F4}ms.");
+
+            // Unrelated observation preserves validity; relevant mutations invalidate
+            var live = s.PrepareDecision(new("bench", 0));
+            s.Observe(new("other-only", 0, "Unrelated chatter for other actor", ["other"]));
+            Require(s.ResolveDecision(new(live.PacketId, "{\"choice\":0}")).Status == "abstained",
+                "Unrelated observation wrongly invalidated decision packet.");
+
+            var staleMem = s.PrepareDecision(new("bench", 0));
+            s.Observe(new("bench-new", 0, "hull damage blocks long_action_identifier_0_abcdefghijklmnopqrstuvwxyz at long_target_identifier_0_abcdefghijklmnopqrstuvwxyz", ["bench"]));
+            try { s.ResolveDecision(new(staleMem.PacketId, "{\"choice\":0}")); throw new Exception("Relevant memory did not invalidate packet."); }
+            catch (InvalidOperationException) { }
+
+            var staleTarget = s.PrepareDecision(new("bench", 0));
+            s.ReconcileTarget(new("rev-bench", "long_target_identifier_0_abcdefghijklmnopqrstuvwxyz", 0, 1, 0, "host", "empty"));
+            try { s.ResolveDecision(new(staleTarget.PacketId, "{\"choice\":0}")); throw new Exception("Target depletion did not invalidate packet."); }
+            catch (InvalidOperationException) { }
+
+            var staleRole = s.PrepareDecision(new("bench", 0));
+            s.BindActor(new("hk-b", "bench", "unit", Roles: ["scout"], Capabilities: ["witness"], ExpectedRevision: 1));
+            try { s.ResolveDecision(new(staleRole.PacketId, "{\"choice\":0}")); throw new Exception("Actor revision change did not invalidate packet."); }
+            catch (InvalidOperationException) { }
+
+            var staleDef = s.PrepareDecision(new("bench", 0));
+            s.DefineAction(new("long_action_identifier_2_abcdefghijklmnopqrstuvwxyz", 2,
+                "long_resource_identifier_2_abcdefghijklmnopqrstuvwxyz", 1, 2, [new("hull", 25)]));
+            try { s.ResolveDecision(new(staleDef.PacketId, "{\"choice\":0}")); throw new Exception("Action version bump did not invalidate packet."); }
+            catch (InvalidOperationException) { }
+
+            s.SetupAutonomy(new([new("base", [], targetIds)]));
+            s.EnrollActor(new("bench", "base"));
+            var staleCommit = s.PrepareDecision(new("bench", 0));
+            s.SetCommitment(new("bench", "g1", "hq", 1, "long_action_identifier_1_abcdefghijklmnopqrstuvwxyz", 0, 5, 50,
+                TargetId: "long_target_identifier_1_abcdefghijklmnopqrstuvwxyz"));
+            try { s.ResolveDecision(new(staleCommit.PacketId, "{\"choice\":0}")); throw new Exception("Commitment update did not invalidate packet."); }
+            catch (InvalidOperationException) { }
+        }
+
+        Console.WriteLine("PASS PR #319 decision retrieval backfill, small-budget auto-focus, capabilities, unknown-serial anchors, and 1000-memory benchmark.");
+    }
+
     public static void TransportChecks()
     {
         // Dummy credentials exist only in this test executable. It receives an in-memory handler.
@@ -112,6 +258,7 @@ internal static class ContextValidation
         SnapshotChecks();
         RankingChecks.Run();
         LineageChecks();
+        DecisionRetrievalReviewChecks();
         Environment.SetEnvironmentVariable("PLAYER2_API_KEY", "fixture");
         var memory = new PersonalMemory();
         foreach (var person in new[] { "sender", "listener", "elsewhere" }) memory.Register(person);
