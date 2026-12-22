@@ -165,7 +165,7 @@ Other hosts can launch `dotnet SocietySim.Cli.dll connect memory.json slot-a.sim
 
 | Operation | Fields in `data` | Effect |
 | --- | --- | --- |
-| `registerActor`, `recall` | `actorId`; optional `limit` for recall | Bind a character or return their latest received observations in receipt order, up to 256. |
+| `registerActor`, `recall` | `actorId`; optional `limit`, `subject`, `kind` for recall | Bind a character or return up to `limit` (max 256) latest matching observations in receipt order across the actor's history. |
 | `observe` | `eventId, tick, text, witnesses[]` and optional `site, kind, subject` | Record only what the listed characters observed. An empty list gives nobody a memory. Send distinct events when witnesses perceived different facts. |
 | `reportFromMemory` | `reportId, actorId, eventId` | File a report from this actor’s observation. Requires a recorded site and kind. Carries over the event tick, subject if known, and witness event ID. |
 | `openAccount`, `balance` | Opening uses `account, currency, amount`. Balance uses `accountId`. | Establish the initial integer balance once, or read the current amount. |

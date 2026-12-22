@@ -58,7 +58,7 @@ internal sealed class HostedContext : IDisposable
     {
         ContextJob Fallback(string detail) => new(id, "ready", search.Compile(search.Search()), detail);
         if (search.Query.AdditionalListeners != null) return Fallback("group-local");
-        if (search.Candidates.Length == 0 || search.Query.MatchFields || search.Query.RecordId != null || search.ExactIdentifiers)
+        if (search.Candidates.Length == 0 || search.Query.MatchFields || search.Query.RecordId != null || search.ExactIdentifiers || search.Query.Order != null)
             return Fallback("exact-or-empty");
         bool router = request.Provider == "openrouter";
         bool desktop = request.Provider == "player2-desktop";

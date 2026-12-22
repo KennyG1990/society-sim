@@ -359,12 +359,12 @@ internal static class ModuleCommands
     private static T? OptData<T>(JsonElement value) where T : class =>
         value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ? null : Data<T>(value);
     private sealed record Actor(string ActorId);
-    private sealed record Query(string ActorId, int Limit = 16);
+    private sealed record Query(string ActorId, int Limit = 16, string? Subject = null, string? Kind = null);
     private sealed record Account(string AccountId);
     private sealed record ReportQuery(string ReportId);
     private sealed record CheckpointQuery(string Ticket);
     private sealed record ExportPathRequest(string Path);
-    private static Recollection[] Recall(EngineSession session, Query query) => session.Recall(query.ActorId, query.Limit);
+    private static Recollection[] Recall(EngineSession session, Query query) => session.Recall(query.ActorId, query.Limit, query.Subject, query.Kind);
     private static object Save(EngineSession session) { session.Save(); return new { saved = true }; }
     private static void Write(object value) => Console.WriteLine(JsonSerializer.Serialize(value, Json));
 }
