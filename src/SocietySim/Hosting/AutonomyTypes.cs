@@ -29,6 +29,7 @@ public sealed record HostResult(string ActorId, string Token, bool Success)
     public int? RetryAfterTicks { get; init; }
     public string? ReasonCode { get; init; }
     public bool? ClampNeedUnderflow { get; init; }
+    public bool? OutcomePending { get; init; }
 }
 public sealed record MindQuery(string? ActorId = null);
 public sealed record Sighting(string SiteId, long Tick, string[] Exits, SeenTarget[] Targets)
@@ -119,6 +120,7 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
     public ShelterState? Shelter { get; init; }
     public DiscretionaryState? Discretionary { get; init; }
     public ActionSuppression[]? Suppressions { get; init; }
+    public DelayedOutcomes? Delayed { get; init; }
 }
 public sealed record AutonomyView(long Tick, long Batch, int Population, int Waiting, long? NextTick, Mind? Actor = null);
 

@@ -290,6 +290,7 @@ internal sealed partial class Behavior
             Require((action?.State == "pending") == (mind.Step?.ActionId != null), "Missing autonomous intent.");
             if (mind.LastReceipt is { } r)
                 ValidateReceipt(mind, r, action);
+            ValidateDelayedOutcomes(mind);
             if (mind.LastResult?.Step is { } lrStep)
                 ValidateStepAttribution(lrStep);
             if (mind.RetiredAt!=null) minds.Add(id,mind);
@@ -356,6 +357,8 @@ internal sealed partial class Behavior
         CheckElapsed(step,receipt,last.Tick);
         ValidateRejectionMetadata(receipt.Success, receipt.Disposition, receipt.RetryAfterTicks, receipt.ReasonCode);
         ValidateClampNeedUnderflow(receipt.Success, receipt.ClampNeedUnderflow);
+        Require(receipt.OutcomePending is null || receipt.OutcomePending == true && receipt.Success &&
+            step is { ActionId: not null, Setting: null }, "Invalid deferred receipt.");
         bool matches = step.Work is {} work
             ? last.Kind==(receipt.Success ? work.Pickup!=null?"collected":work.Operation==null?"delivered":"processed" : "refused") &&
                 receipt.Work!.SubjectId==work.SubjectId && receipt.Work.OrderId==work.OrderId
