@@ -4,13 +4,16 @@ internal sealed partial class Behavior
 {
     // Rows and their inner arrays are replaced, never mutated. Rebuild the queue and local teaching index.
     private AutonomyImage? CaptureAutonomy(int? retainSustainedEvents = null) => habitat == null ? null :
-        new(habitat, minds.Values.OrderBy(m => m.Profile.ActorId, StringComparer.Ordinal).ToArray(),
+        CaptureAutonomy(CurrentFoldedMap(), changes.Count == 0 ? null : changes.ToArray(), retainSustainedEvents);
+
+    private AutonomyImage CaptureAutonomy(FoldedHabitat? folded, HabitatChange[]? kept, int? retainSustainedEvents) =>
+        new(habitat!, minds.Values.OrderBy(m => m.Profile.ActorId, StringComparer.Ordinal).ToArray(),
             passages.Values.OrderBy(p => p.From, StringComparer.Ordinal).ThenBy(p => p.To, StringComparer.Ordinal).ToArray(),
-            lastRequest, lastBatch,changes.Count==0?null:changes.ToArray(),
+            lastRequest, lastBatch, kept,
             journeys.Count==0?null:journeys.Values.OrderBy(b=>b.Policy.ActorId,StringComparer.Ordinal).ToArray(),
             CaptureWork(),CaptureAgreements(),stops.Count==0?null:stops.Values.ToArray(),CaptureFences())
         {
-            FoldedMap = foldedMap,
+            FoldedMap = folded,
             Hazards = CaptureHazards(),
             Assets = CaptureAssets(),
             Sustained = CaptureSustained(retainSustainedEvents),
@@ -22,23 +25,47 @@ internal sealed partial class Behavior
     private AutonomyImage? CaptureAutonomyCompacted(int? retainHabitatChanges, int? retainSustainedEvents = null)
     {
         if (habitat == null || retainHabitatChanges == null) return CaptureAutonomy(retainSustainedEvents);
-        long minPinned = (long)CurrentMapRevision + 1;
-        foreach (var s in stops.Values)
-        {
-            if (s.Stop.MapRevision > 0) minPinned = Math.Min(minPinned, s.Stop.MapRevision);
-            if (s.Trip.MapRevision is int tr && tr > 0) minPinned = Math.Min(minPinned, tr);
-        }
+        int targetFold = FoldableThrough(retainHabitatChanges.Value);
+        if (targetFold <= foldedThrough) return CaptureAutonomy(retainSustainedEvents);
+        var kept = changes.Skip(targetFold - foldedThrough).ToArray();
+        return CaptureAutonomy(FoldMap(targetFold), kept.Length == 0 ? null : kept, retainSustainedEvents);
+    }
+
+    // Trips and actions in progress still need the map they started with. Stops and interrupted activities are over.
+    private int FoldableThrough(int retain)
+    {
+        long through = Math.Min((long)CurrentMapRevision - retain, int.MaxValue - 1);
         foreach (var m in minds.Values)
-            if (m.Step?.MapRevision is int mr && mr > 0) minPinned = Math.Min(minPinned, mr);
+            if (m.Step?.MapRevision is int mr && mr > 0) through = Math.Min(through, mr - 1);
         foreach (var a in actors.Values)
-            if (a.Last is { State: "pending" or "interrupted", Intent.MapRevision: int imr } && imr > 0)
-                minPinned = Math.Min(minPinned, imr);
+            if (a.Last is { State: "pending", Intent.MapRevision: int imr } && imr > 0) through = Math.Min(through, imr - 1);
+        return (int)Math.Max(through, foldedThrough);
+    }
 
-        long maxFold = Math.Min((long)CurrentMapRevision - retainHabitatChanges.Value, minPinned - 1);
-        maxFold = Math.Min(maxFold, int.MaxValue - 1);
-        if (maxFold <= foldedThrough) return CaptureAutonomy(retainSustainedEvents);
-        int targetFold = (int)maxFold;
+    private void FoldHabitatChangesInMemory(int retain)
+    {
+        int trigger = Math.Min(MaxHabitatChanges, Math.Max(retain * 2, retain + 256));
+        if (changes.Count < trigger || changes.Count < nextHabitatFold && changes.Count < MaxHabitatChanges) return;
+        int targetFold = FoldableThrough(retain), count = targetFold - foldedThrough;
+        if (count > 0)
+        {
+            foldedMap = FoldMap(targetFold, withHashes: false);
+            for (int i = 0; i < count; i++) foldedChangeHashes.Add(changes[i].Revision, ChangeFingerprint(changes[i]));
+            changes.RemoveRange(0, count);
+            foldedThrough = targetFold;
+        }
+        // Someone still under way holds the rest. Look again after as many changes as a full round adds.
+        nextHabitatFold = changes.Count + trigger - retain;
+    }
 
+    // Copying every fingerprint on each fold would slow a long session down, so only a save does it.
+    private FoldedHabitat? CurrentFoldedMap() =>
+        foldedMap is { } fm && fm.FoldedHashes.Count != foldedThrough
+            ? foldedMap = fm with { FoldedHashes = new(foldedChangeHashes) }
+            : foldedMap;
+
+    private FoldedHabitat FoldMap(int targetFold, bool withHashes = true)
+    {
         var sSites = new Dictionary<string, Site>(StringComparer.Ordinal);
         var sRetired = new HashSet<string>(StringComparer.Ordinal);
         var sDisconnected = new HashSet<(string, string)>();
@@ -60,7 +87,7 @@ internal sealed partial class Behavior
         }
         else
         {
-            foreach (var s in habitat.Sites)
+            foreach (var s in habitat!.Sites)
                 sSites.Add(s.SiteId, new(s.SiteId, [.. s.Neighbors.Order(StringComparer.Ordinal)], [.. s.Targets.Order(StringComparer.Ordinal)])
                 {
                     Sheltered = s.Sheltered == true ? true : null,
@@ -72,17 +99,17 @@ internal sealed partial class Behavior
         foreach (var kv in sSites)
             foreach (var tid in kv.Value.Targets)
                 sTargetSites[tid] = kv.Key;
-        var sHashes = new Dictionary<int, string>(foldedChangeHashes);
+        var sHashes = withHashes ? new Dictionary<int, string>(foldedChangeHashes) : [];
         int foldCountFromLive = targetFold - foldedThrough;
         for (int i = 0; i < foldCountFromLive; i++)
         {
             var c = changes[i];
             ApplyHabitatChange(c, sSites, sRetired, sDisconnected, sTravel, sBrokenAt, sDetached, sDetachedAt,
                 checkRetireGuards: false, targetExists: null, targetSiteMap: c.Kind == "attach" ? sTargetSites : null);
-            sHashes[c.Revision] = ChangeFingerprint(c);
+            if (withHashes) sHashes[c.Revision] = ChangeFingerprint(c);
         }
 
-        var nextFolded = new FoldedHabitat(
+        return new FoldedHabitat(
             targetFold,
             sSites.Values.OrderBy(s => s.SiteId, StringComparer.Ordinal).ToArray(),
             sRetired.Order(StringComparer.Ordinal).ToArray(),
@@ -96,22 +123,6 @@ internal sealed partial class Behavior
             sDetachedAt.OrderBy(kv => kv.Key, StringComparer.Ordinal)
                 .Select(kv => new FoldedRevisionEntry(kv.Key, kv.Value)).ToArray(),
             sHashes);
-
-        var retained = changes.Skip(foldCountFromLive).ToArray();
-        return new(habitat, minds.Values.OrderBy(m => m.Profile.ActorId, StringComparer.Ordinal).ToArray(),
-            passages.Values.OrderBy(p => p.From, StringComparer.Ordinal).ThenBy(p => p.To, StringComparer.Ordinal).ToArray(),
-            lastRequest, lastBatch, retained.Length == 0 ? null : retained,
-            journeys.Count == 0 ? null : journeys.Values.OrderBy(b => b.Policy.ActorId, StringComparer.Ordinal).ToArray(),
-            CaptureWork(), CaptureAgreements(), stops.Count == 0 ? null : stops.Values.ToArray(), CaptureFences())
-        {
-            FoldedMap = nextFolded,
-            Hazards = CaptureHazards(),
-            Assets = CaptureAssets(),
-            Sustained = CaptureSustained(retainSustainedEvents),
-            StepCancellations = CaptureStepCancellations(),
-            StepCancellationEvidenceIds = CaptureStepCancellationEvidenceIds(),
-            ExecutionPreemptions = CaptureExecutionPreemptions()
-        };
     }
 
     private void ApplyFoldedMap(FoldedHabitat fm, Habitat setup)
