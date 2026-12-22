@@ -1,0 +1,1867 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace SocietySim.Hosting;
+
+public sealed record SupplyNodeRequest(
+    string EventId,
+    long Tick,
+    string NodeId,
+    string Kind,
+    string SupplyKind,
+    int CapacityPerTick,
+    string? AffiliationId = null,
+    string? SiteId = null,
+    string? RegionId = null,
+    bool Enabled = true,
+    string[]? Tags = null);
+
+public sealed record SupplyEdgeRequest(
+    string EventId,
+    long Tick,
+    string EdgeId,
+    string FromNodeId,
+    string ToNodeId,
+    string SupplyKind,
+    int CapacityPerTick,
+    int Cost = 1,
+    bool Open = true,
+    bool Bidirectional = false,
+    int CongestionBps = 0,
+    bool Interdicted = false,
+    string? InterdictionReason = null,
+    string[]? Tags = null);
+
+public sealed record SupplyEdgeUpdateRequest(
+    string EventId,
+    long Tick,
+    string EdgeId,
+    bool? Open = null,
+    int? CapacityPerTick = null,
+    int? Cost = null,
+    int? CongestionBps = null,
+    bool? Interdicted = null,
+    string? InterdictionReason = null,
+    bool ClearInterdictionReason = false);
+
+public sealed record SupplyConsumerRequest(
+    string EventId,
+    long Tick,
+    string ConsumerId,
+    string NodeId,
+    string SupplyKind,
+    int BaseConsumptionPerTick,
+    int BufferCapacity,
+    int? InitialBuffer = null,
+    int? TargetBuffer = null,
+    int? RefillRatePerTick = null,
+    int StrainThreshold = 0,
+    int Priority = 100,
+    int AttritionPerShortfallUnit = 1,
+    int MaxReadinessPenalty = 10_000,
+    int ReadinessRecoveryPerTick = 0,
+    string? ActorId = null,
+    string? GroupId = null,
+    string? AffiliationId = null,
+    string? SiteId = null,
+    bool Active = true);
+
+public sealed record SupplyRegimeRequest(
+    string EventId,
+    long Tick,
+    string RegimeId,
+    string Scope,
+    string? ScopeId = null,
+    string? SupplyKind = null,
+    int ConsumptionMultiplierBps = 10_000,
+    int TargetBufferMultiplierBps = 10_000,
+    int AttritionMultiplierBps = 10_000,
+    long? UntilTick = null,
+    bool Active = true,
+    string? Reason = null);
+
+public sealed record SupplyReplenishRequest(
+    string EventId,
+    long Tick,
+    string ConsumerId,
+    int Delta,
+    string? Source = null,
+    string? Reason = null);
+
+public sealed record SupplyAdvanceRequest(
+    string EventId,
+    long Tick);
+
+public sealed record SupplyTransitionView(
+    long Sequence,
+    long Tick,
+    string ConsumerId,
+    string SupplyKind,
+    string PreviousStatus,
+    string NewStatus,
+    string Trigger,
+    int Buffer,
+    int ReadinessPenalty,
+    string? SiteId = null,
+    string? ActorId = null,
+    string? AffiliationId = null);
+
+public sealed record SupplyAdvanceResult(
+    bool Applied,
+    long Tick,
+    SupplyTransitionView[] Transitions);
+
+public sealed record SupplyFlowQuery(
+    string? SupplyKind = null,
+    string? AffiliationId = null,
+    string? ConsumerId = null,
+    string? NodeId = null,
+    string? EdgeId = null);
+
+public sealed record SupplyNodeFlowView(
+    string NodeId,
+    string Kind,
+    string SupplyKind,
+    bool Enabled,
+    int CapacityPerTick,
+    int EffectiveCapacityPerTick,
+    int FlowUsed,
+    bool Bottlenecked,
+    string? AffiliationId = null,
+    string? SiteId = null,
+    string? RegionId = null);
+
+public sealed record SupplyEdgeFlowView(
+    string EdgeId,
+    string FromNodeId,
+    string ToNodeId,
+    string SupplyKind,
+    bool Open,
+    bool Interdicted,
+    int CongestionBps,
+    int EffectiveCapacityPerTick,
+    int ForwardFlowUsed,
+    int ReverseFlowUsed,
+    bool Bottlenecked,
+    string? InterdictionReason = null);
+
+public sealed record SupplyConsumerFlowView(
+    string ConsumerId,
+    string NodeId,
+    string SupplyKind,
+    int EffectiveConsumptionPerTick,
+    int EffectiveTargetBuffer,
+    int SteadyDelivered,
+    int RefillDelivered,
+    int TotalDelivered,
+    int UnmetSteadyDemand,
+    string ProjectedStatus,
+    string? AffiliationId = null,
+    string? SiteId = null);
+
+public sealed record SupplyFlowView(
+    long Tick,
+    SupplyNodeFlowView[] Nodes,
+    SupplyEdgeFlowView[] Edges,
+    SupplyConsumerFlowView[] Consumers);
+
+public sealed record SupplyStatusQuery(
+    string? NodeId = null,
+    string? EdgeId = null,
+    string? ConsumerId = null,
+    string? SupplyKind = null,
+    string? AffiliationId = null,
+    string? SiteId = null,
+    string? Status = null,
+    bool IncludeInactive = false,
+    bool IncludeHistory = false);
+
+public sealed record SupplyNodeView(
+    string NodeId,
+    string Kind,
+    string SupplyKind,
+    int CapacityPerTick,
+    bool Enabled,
+    long UpdatedTick,
+    string[] Tags,
+    string? AffiliationId = null,
+    string? SiteId = null,
+    string? RegionId = null);
+
+public sealed record SupplyEdgeView(
+    string EdgeId,
+    string FromNodeId,
+    string ToNodeId,
+    string SupplyKind,
+    int CapacityPerTick,
+    int Cost,
+    bool Open,
+    bool Bidirectional,
+    int CongestionBps,
+    bool Interdicted,
+    long UpdatedTick,
+    string[] Tags,
+    string? InterdictionReason = null);
+
+public sealed record SupplyConsumerView(
+    string ConsumerId,
+    string NodeId,
+    string SupplyKind,
+    int BaseConsumptionPerTick,
+    int EffectiveConsumptionPerTick,
+    int BufferCapacity,
+    int TargetBuffer,
+    int EffectiveTargetBuffer,
+    int CurrentBuffer,
+    int RefillRatePerTick,
+    int StrainThreshold,
+    int Priority,
+    int AttritionPerShortfallUnit,
+    int MaxReadinessPenalty,
+    int ReadinessRecoveryPerTick,
+    int ReadinessPenalty,
+    long CumulativeFlowDelivered,
+    long CumulativeShortfall,
+    long ConsecutiveShortfallTicks,
+    string Status,
+    bool Active,
+    long LastEvaluatedTick,
+    long UpdatedTick,
+    string? ActorId = null,
+    string? GroupId = null,
+    string? AffiliationId = null,
+    string? SiteId = null);
+
+public sealed record SupplyRegimeView(
+    string RegimeId,
+    string Scope,
+    int ConsumptionMultiplierBps,
+    int TargetBufferMultiplierBps,
+    int AttritionMultiplierBps,
+    bool Active,
+    long UpdatedTick,
+    string? ScopeId = null,
+    string? SupplyKind = null,
+    long? UntilTick = null,
+    string? Reason = null);
+
+public sealed record SupplyStatusView(
+    long Tick,
+    long TransitionSequence,
+    SupplyNodeView[] Nodes,
+    SupplyEdgeView[] Edges,
+    SupplyConsumerView[] Consumers,
+    SupplyRegimeView[] Regimes,
+    SupplyTransitionView[] RecentTransitions);
+
+internal sealed record SupplyConsumerSaved(
+    string ConsumerId,
+    string NodeId,
+    string SupplyKind,
+    int BaseConsumptionPerTick,
+    int BufferCapacity,
+    int TargetBuffer,
+    int CurrentBuffer,
+    int RefillRatePerTick,
+    int StrainThreshold,
+    int Priority,
+    int AttritionPerShortfallUnit,
+    int MaxReadinessPenalty,
+    int ReadinessRecoveryPerTick,
+    int ReadinessPenalty,
+    long CumulativeFlowDelivered,
+    long CumulativeShortfall,
+    long ConsecutiveShortfallTicks,
+    string Status,
+    bool Active,
+    long LastEvaluatedTick,
+    long UpdatedTick,
+    string? ActorId = null,
+    string? GroupId = null,
+    string? AffiliationId = null,
+    string? SiteId = null);
+
+internal sealed record SupplyEventRecord(
+    string EventId,
+    long Tick,
+    string Kind,
+    string RequestHash,
+    SupplyAdvanceResult? AdvanceResult = null);
+
+internal sealed record SupplyImage(
+    long Tick,
+    long TransitionSequence,
+    SupplyNodeView[] Nodes,
+    SupplyEdgeView[] Edges,
+    SupplyConsumerSaved[] Consumers,
+    SupplyRegimeView[] Regimes,
+    SupplyTransitionView[] RecentTransitions,
+    SupplyEventRecord[] Events,
+    long FoldedEvents,
+    long FoldedConsumers,
+    long FoldedRegimes,
+    string Digest);
+
+internal sealed class SupplyBook
+{
+    internal const long MaxTick = 1_000_000_000_000L;
+    internal const int MaxNodes = 1_024;
+    internal const int MaxEdges = 4_096;
+    internal const int MaxConsumers = 4_096;
+    internal const int MaxRegimes = 256;
+    internal const int MaxTransitionHistory = 1_024;
+    internal const int MaxEvents = 65_536;
+    internal const int MaxTags = 16;
+    internal const int MaxTagLength = 64;
+    internal const int MaxReasonLength = 256;
+    internal const int MaxBuffer = 1_000_000_000;
+    internal const int MaxRate = 1_000_000;
+    internal const int MaxCost = 10_000;
+    internal const int MaxMultiplierBps = 100_000;
+    internal const int MaxReadinessPenaltyCap = 100_000;
+    internal const long MaxFolded = 1_000_000_000L;
+
+    private static readonly JsonSerializerOptions DigestJson = new(JsonSerializerDefaults.Web);
+
+    private static readonly IComparer<(long Tick, string Id)> TickIdOrder =
+        Comparer<(long Tick, string Id)>.Create(static (a, b) =>
+        {
+            int c = a.Tick.CompareTo(b.Tick);
+            return c != 0 ? c : StringComparer.Ordinal.Compare(a.Id, b.Id);
+        });
+
+    private sealed class ConsumerRuntime
+    {
+        public required string ConsumerId;
+        public required string NodeId;
+        public required string SupplyKind;
+        public int BaseConsumptionPerTick;
+        public int BufferCapacity;
+        public int TargetBuffer;
+        public int CurrentBuffer;
+        public int RefillRatePerTick;
+        public int StrainThreshold;
+        public int Priority;
+        public int AttritionPerShortfallUnit;
+        public int MaxReadinessPenalty;
+        public int ReadinessRecoveryPerTick;
+        public int ReadinessPenalty;
+        public long CumulativeFlowDelivered;
+        public long CumulativeShortfall;
+        public long ConsecutiveShortfallTicks;
+        public required string Status;
+        public bool Active;
+        public long LastEvaluatedTick;
+        public long UpdatedTick;
+        public string? ActorId;
+        public string? GroupId;
+        public string? AffiliationId;
+        public string? SiteId;
+    }
+
+    private sealed class EdgeLane(string edgeId, string toNodeId, long capacity, int cost, int edgeIndex, bool isReverse)
+    {
+        public readonly string EdgeId = edgeId;
+        public readonly string ToNodeId = toNodeId;
+        public readonly long Capacity = capacity;
+        public readonly int Cost = cost;
+        public readonly int EdgeIndex = edgeIndex;
+        public readonly bool IsReverse = isReverse;
+        public long Remaining = capacity;
+    }
+
+    private sealed class FlowSnapshot
+    {
+        public Dictionary<string, (int EffectiveCap, int Used)> Nodes { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, (int EffectiveCap, int ForwardUsed, int ReverseUsed)> Edges { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, (int EffConsumption, int EffTarget, int Steady, int Refill)> Consumers { get; } = new(StringComparer.Ordinal);
+    }
+
+    private readonly Dictionary<string, SupplyNodeView> nodes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SupplyEdgeView> edges = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ConsumerRuntime> consumers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SupplyRegimeView> regimes = new(StringComparer.Ordinal);
+    private readonly List<SupplyTransitionView> recentTransitions = [];
+    private readonly Dictionary<string, SupplyEventRecord> eventLog = new(StringComparer.Ordinal);
+    private readonly SortedSet<(long Tick, string Id)> eventsByTick = new(TickIdOrder);
+
+    private long foldedEvents;
+    private long foldedConsumers;
+    private long foldedRegimes;
+
+    internal long Tick { get; private set; }
+    internal long TransitionSequence { get; private set; }
+
+    internal bool HasEvent(string eventId) => eventLog.ContainsKey(eventId);
+
+    private static void Require([DoesNotReturnIf(false)] bool ok, string message)
+    {
+        if (!ok) throw new ArgumentException(message);
+    }
+
+    private static string RequestHash(object payload) =>
+        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(payload, DigestJson)));
+
+    private void ValidateClock(long atTick)
+    {
+        Require(atTick is >= 0 and <= MaxTick, "Invalid supply tick.");
+        Require(atTick >= Tick, "Supply clock cannot move backward.");
+    }
+
+    private static string[] NormalizeTags(string[]? raw)
+    {
+        if (raw == null || raw.Length == 0) return [];
+        Require(raw.Length <= MaxTags, $"Exceeded maximum {MaxTags} supply tags.");
+        var set = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (string item in raw)
+        {
+            Require(!string.IsNullOrWhiteSpace(item) && item.Length <= MaxTagLength && ModuleCatalog.ValidId(item),
+                "Invalid supply tag.");
+            Require(set.Add(item), "Duplicate entry in supply tags.");
+        }
+        return [.. set];
+    }
+
+    private static string? NormalizeText(string? value, int maxLen, string name)
+    {
+        if (value == null) return null;
+        Require(!string.IsNullOrWhiteSpace(value) && value.Length <= maxLen, $"Supply valid {name} up to {maxLen} characters.");
+        return value;
+    }
+
+    private static void ValidateReason(string? reason, string name)
+    {
+        if (reason != null)
+            Require(!string.IsNullOrWhiteSpace(reason) && reason.Length <= MaxReasonLength, $"Supply {name} up to {MaxReasonLength} characters.");
+    }
+
+    private bool CheckReplay(string eventId, string kind, string hash, out SupplyAdvanceResult? priorAdvance)
+    {
+        priorAdvance = null;
+        if (!eventLog.TryGetValue(eventId, out var prev)) return false;
+        if (prev.Kind != kind || prev.RequestHash != hash)
+            throw new InvalidOperationException("Conflicting supply eventId replay.");
+        priorAdvance = prev.AdvanceResult;
+        return true;
+    }
+
+    private void EnsureEventCapacity(long atTick)
+    {
+        if (eventLog.Count >= MaxEvents &&
+            (foldedEvents >= MaxFolded || eventsByTick.Count == 0 || eventsByTick.Min.Tick >= atTick))
+            throw new InvalidOperationException("Supply event capacity reached.");
+    }
+
+    private void RecordEvent(string eventId, long tick, string kind, string hash, SupplyAdvanceResult? advance = null)
+    {
+        if (eventLog.Count >= MaxEvents)
+        {
+            if (foldedEvents >= MaxFolded || eventsByTick.Count == 0 || eventsByTick.Min.Tick >= tick)
+                throw new InvalidOperationException("Supply event capacity reached.");
+            var oldest = eventsByTick.Min;
+            eventsByTick.Remove(oldest);
+            eventLog.Remove(oldest.Id);
+            foldedEvents++;
+        }
+        eventLog.Add(eventId, new(eventId, tick, kind, hash, advance));
+        eventsByTick.Add((tick, eventId));
+    }
+
+    private static string? EffectiveSite(ConsumerRuntime c, SupplyNodeView node) => c.SiteId ?? node.SiteId;
+
+    private bool RegimeMatches(SupplyRegimeView r, ConsumerRuntime c, SupplyNodeView node, long atTick)
+    {
+        if (!r.Active || (r.UntilTick is long until && until <= atTick))
+            return false;
+        if (r.SupplyKind != null && r.SupplyKind != c.SupplyKind)
+            return false;
+        return r.Scope switch
+        {
+            "global" => true,
+            "affiliation" => c.AffiliationId != null && c.AffiliationId == r.ScopeId,
+            "region" => node.RegionId != null && node.RegionId == r.ScopeId,
+            "site" => EffectiveSite(c, node) is string sid && sid == r.ScopeId,
+            "consumer" => c.ConsumerId == r.ScopeId,
+            _ => false
+        };
+    }
+
+    private (int Consumption, int TargetBuffer, BigInteger AttrNum, BigInteger AttrDen) EffectiveParameters(
+        ConsumerRuntime c, SupplyNodeView node, long atTick)
+    {
+        BigInteger consNum = 1, consDen = 1;
+        BigInteger tgtNum = 1, tgtDen = 1;
+        BigInteger attrNum = 1, attrDen = 1;
+        foreach (var r in regimes.Values)
+        {
+            if (!RegimeMatches(r, c, node, atTick)) continue;
+            if (r.ConsumptionMultiplierBps != 10_000)
+            {
+                consNum *= r.ConsumptionMultiplierBps;
+                consDen *= 10_000;
+            }
+            if (r.TargetBufferMultiplierBps != 10_000)
+            {
+                tgtNum *= r.TargetBufferMultiplierBps;
+                tgtDen *= 10_000;
+            }
+            if (r.AttritionMultiplierBps != 10_000)
+            {
+                attrNum *= r.AttritionMultiplierBps;
+                attrDen *= 10_000;
+            }
+        }
+        int effCons = c.BaseConsumptionPerTick == 0
+            ? 0
+            : consNum == 0
+                ? 0
+                : (int)BigInteger.Clamp((BigInteger)c.BaseConsumptionPerTick * consNum / consDen, 1, MaxRate);
+        int effTarget = c.TargetBuffer == 0 || c.BufferCapacity == 0
+            ? 0
+            : (int)BigInteger.Clamp((BigInteger)c.TargetBuffer * tgtNum / tgtDen, 0, c.BufferCapacity);
+        return (effCons, effTarget, attrNum, attrDen);
+    }
+
+    private static int EffectiveAttritionPenalty(
+        ConsumerRuntime c, long shortfall, BigInteger attrNum, BigInteger attrDen)
+    {
+        if (shortfall <= 0 || c.AttritionPerShortfallUnit == 0 || c.MaxReadinessPenalty == 0)
+            return 0;
+        BigInteger raw = (BigInteger)shortfall * c.AttritionPerShortfallUnit * attrNum / attrDen;
+        return (int)BigInteger.Clamp(raw, 0, c.MaxReadinessPenalty);
+    }
+
+    private static bool CanTraverseNode(SupplyNodeView node, string? consumerAffiliation) =>
+        node.Enabled && (node.AffiliationId == null || (consumerAffiliation != null && node.AffiliationId == consumerAffiliation));
+
+    private static int EffectiveEdgeCapacity(SupplyEdgeView e) =>
+        !e.Open || e.Interdicted ? 0 : (int)((long)e.CapacityPerTick * (10_000 - e.CongestionBps) / 10_000);
+
+    private static string ClassifyStatus(
+        int effCons, int effTarget, int strainThreshold, int steadyDelivered, int newBuffer, int shortfall = 0)
+    {
+        if (effCons > 0 && steadyDelivered == 0 && (newBuffer == 0 || shortfall > 0))
+            return "cutOff";
+        if ((effCons > 0 && steadyDelivered < effCons) ||
+            newBuffer < effTarget ||
+            (strainThreshold > 0 && newBuffer <= strainThreshold))
+            return "strained";
+        return "supplied";
+    }
+
+    private static bool IsBetterPathKey(
+        (long Cost, int Hops, string NodeId) candidate,
+        (long Cost, int Hops, string NodeId) incumbent)
+    {
+        int c = candidate.Cost.CompareTo(incumbent.Cost);
+        if (c != 0) return c < 0;
+        c = candidate.Hops.CompareTo(incumbent.Hops);
+        if (c != 0) return c < 0;
+        return StringComparer.Ordinal.Compare(candidate.NodeId, incumbent.NodeId) < 0;
+    }
+
+    private FlowSnapshot ComputeFlow(long atTick, Dictionary<string, int>? bufferOverride = null)
+    {
+        var snap = new FlowSnapshot();
+        foreach (var n in nodes.Values)
+            snap.Nodes[n.NodeId] = (n.Enabled ? n.CapacityPerTick : 0, 0);
+        foreach (var e in edges.Values)
+            snap.Edges[e.EdgeId] = (EffectiveEdgeCapacity(e), 0, 0);
+
+        var activeByKind = new Dictionary<string, List<ConsumerRuntime>>(StringComparer.Ordinal);
+        foreach (var c in consumers.Values)
+        {
+            if (!c.Active) continue;
+            if (!activeByKind.TryGetValue(c.SupplyKind, out var list))
+                activeByKind[c.SupplyKind] = list = [];
+            list.Add(c);
+        }
+
+        foreach (string supplyKind in activeByKind.Keys.Order(StringComparer.Ordinal))
+        {
+            var kindConsumers = activeByKind[supplyKind];
+            kindConsumers.Sort(static (a, b) =>
+            {
+                int cmp = b.Priority.CompareTo(a.Priority);
+                return cmp != 0 ? cmp : StringComparer.Ordinal.Compare(a.ConsumerId, b.ConsumerId);
+            });
+
+            var kindNodes = nodes.Values.Where(n => n.SupplyKind == supplyKind)
+                .OrderBy(n => n.NodeId, StringComparer.Ordinal).ToArray();
+            var nodeIndex = new Dictionary<string, int>(kindNodes.Length, StringComparer.Ordinal);
+            var nodeRem = new long[kindNodes.Length];
+            var nodeUsed = new long[kindNodes.Length];
+            for (int i = 0; i < kindNodes.Length; i++)
+            {
+                var n = kindNodes[i];
+                nodeIndex[n.NodeId] = i;
+                long cap = !n.Enabled ? 0L
+                    : n.Kind == "source" ? n.CapacityPerTick
+                    : n.CapacityPerTick == 0 ? long.MaxValue : n.CapacityPerTick;
+                nodeRem[i] = cap;
+            }
+
+            var kindEdges = edges.Values.Where(e => e.SupplyKind == supplyKind)
+                .OrderBy(e => e.EdgeId, StringComparer.Ordinal).ToArray();
+            var adj = new List<EdgeLane>[kindNodes.Length];
+            for (int i = 0; i < kindNodes.Length; i++) adj[i] = [];
+            var fwdLanes = new List<EdgeLane>(kindEdges.Length);
+            var revLanes = new List<EdgeLane?>(kindEdges.Length);
+            for (int ei = 0; ei < kindEdges.Length; ei++)
+            {
+                var e = kindEdges[ei];
+                int cap = EffectiveEdgeCapacity(e);
+                var fLane = new EdgeLane(e.EdgeId, e.ToNodeId, cap, e.Cost, ei, false);
+                fwdLanes.Add(fLane);
+                adj[nodeIndex[e.FromNodeId]].Add(fLane);
+                if (e.Bidirectional)
+                {
+                    var rLane = new EdgeLane(e.EdgeId, e.FromNodeId, cap, e.Cost, ei, true);
+                    revLanes.Add(rLane);
+                    adj[nodeIndex[e.ToNodeId]].Add(rLane);
+                }
+                else
+                {
+                    revLanes.Add(null);
+                }
+            }
+            for (int i = 0; i < adj.Length; i++)
+            {
+                adj[i].Sort(static (a, b) =>
+                {
+                    int c = a.Cost.CompareTo(b.Cost);
+                    return c != 0 ? c : StringComparer.Ordinal.Compare(a.EdgeId, b.EdgeId);
+                });
+            }
+
+            long RouteDemand(string targetNodeId, string? consumerAff, long wanted)
+            {
+                if (wanted <= 0) return 0;
+                if (!nodeIndex.TryGetValue(targetNodeId, out int tIdx)) return 0;
+                long pushedTotal = 0;
+                var bestDist = new (long Cost, int Hops, string NodeId)[kindNodes.Length];
+                var parentNode = new int[kindNodes.Length];
+                var parentLane = new EdgeLane?[kindNodes.Length];
+                var settled = new bool[kindNodes.Length];
+
+                while (pushedTotal < wanted && nodeRem[tIdx] > 0)
+                {
+                    var tNode = kindNodes[tIdx];
+                    if (!CanTraverseNode(tNode, consumerAff)) break;
+
+                    Array.Fill(settled, false);
+                    Array.Fill(parentNode, -1);
+                    Array.Fill(parentLane, null);
+                    var pq = new PriorityQueue<(int Idx, long Cost, int Hops), (long Cost, int Hops, string NodeId)>(
+                        Comparer<(long Cost, int Hops, string NodeId)>.Create(static (a, b) =>
+                        {
+                            int c = a.Cost.CompareTo(b.Cost);
+                            if (c != 0) return c;
+                            c = a.Hops.CompareTo(b.Hops);
+                            return c != 0 ? c : StringComparer.Ordinal.Compare(a.NodeId, b.NodeId);
+                        }));
+
+                    bool anySource = false;
+                    for (int i = 0; i < kindNodes.Length; i++)
+                    {
+                        bestDist[i] = (long.MaxValue, int.MaxValue, kindNodes[i].NodeId);
+                        var n = kindNodes[i];
+                        if (n.Kind == "source" && nodeRem[i] > 0 && CanTraverseNode(n, consumerAff))
+                        {
+                            bestDist[i] = (0L, 0, n.NodeId);
+                            pq.Enqueue((i, 0L, 0), bestDist[i]);
+                            anySource = true;
+                        }
+                    }
+                    if (!anySource) break;
+
+                    while (pq.Count > 0)
+                    {
+                        var (u, dCost, dHops) = pq.Dequeue();
+                        if (settled[u]) continue;
+                        settled[u] = true;
+                        if (u == tIdx) break;
+                        foreach (var lane in adj[u])
+                        {
+                            if (lane.Remaining <= 0) continue;
+                            int v = nodeIndex[lane.ToNodeId];
+                            if (settled[v] || nodeRem[v] <= 0 || !CanTraverseNode(kindNodes[v], consumerAff))
+                                continue;
+                            (long Cost, int Hops, string NodeId) nextKey = (dCost + lane.Cost, dHops + 1, kindNodes[v].NodeId);
+                            if (IsBetterPathKey(nextKey, bestDist[v]) ||
+                                (nextKey.Cost == bestDist[v].Cost && nextKey.Hops == bestDist[v].Hops &&
+                                 parentLane[v] != null && StringComparer.Ordinal.Compare(lane.EdgeId, parentLane[v]!.EdgeId) < 0))
+                            {
+                                bestDist[v] = nextKey;
+                                parentNode[v] = u;
+                                parentLane[v] = lane;
+                                pq.Enqueue((v, nextKey.Cost, nextKey.Hops), nextKey);
+                            }
+                        }
+                    }
+
+                    if (!settled[tIdx] || bestDist[tIdx].Cost == long.MaxValue) break;
+
+                    long bottleneck = Math.Min(wanted - pushedTotal, nodeRem[tIdx]);
+                    int cur = tIdx;
+                    while (parentNode[cur] >= 0)
+                    {
+                        var lane = parentLane[cur]!;
+                        bottleneck = Math.Min(bottleneck, lane.Remaining);
+                        cur = parentNode[cur];
+                        bottleneck = Math.Min(bottleneck, nodeRem[cur]);
+                    }
+                    if (bottleneck <= 0) break;
+
+                    nodeRem[tIdx] -= bottleneck;
+                    nodeUsed[tIdx] += bottleneck;
+                    cur = tIdx;
+                    while (parentNode[cur] >= 0)
+                    {
+                        parentLane[cur]!.Remaining -= bottleneck;
+                        cur = parentNode[cur];
+                        nodeRem[cur] -= bottleneck;
+                        nodeUsed[cur] += bottleneck;
+                    }
+                    pushedTotal += bottleneck;
+                }
+                return pushedTotal;
+            }
+
+            var paramsMap = new Dictionary<string, (int EffCons, int EffTarget)>(kindConsumers.Count, StringComparer.Ordinal);
+            var steadyMap = new Dictionary<string, int>(kindConsumers.Count, StringComparer.Ordinal);
+            var refillMap = new Dictionary<string, int>(kindConsumers.Count, StringComparer.Ordinal);
+
+            // Pass 1: allocate steady consumption by Priority DESC, ConsumerId ASC
+            foreach (var c in kindConsumers)
+            {
+                var node = nodes[c.NodeId];
+                var (effCons, effTarget, _, _) = EffectiveParameters(c, node, atTick);
+                paramsMap[c.ConsumerId] = (effCons, effTarget);
+                int gotSteady = (int)RouteDemand(c.NodeId, c.AffiliationId, effCons);
+                steadyMap[c.ConsumerId] = gotSteady;
+            }
+
+            // Pass 2: allocate buffer refill from remaining capacities by Priority DESC, ConsumerId ASC
+            foreach (var c in kindConsumers)
+            {
+                var (effCons, effTarget) = paramsMap[c.ConsumerId];
+                int curBuf = bufferOverride != null && bufferOverride.TryGetValue(c.ConsumerId, out int bv)
+                    ? bv
+                    : c.CurrentBuffer;
+                int steadyGot = steadyMap[c.ConsumerId];
+                int refillGot = 0;
+                if (steadyGot >= effCons && c.RefillRatePerTick > 0 && curBuf < effTarget)
+                {
+                    int needRefill = Math.Min(c.RefillRatePerTick, effTarget - curBuf);
+                    refillGot = (int)RouteDemand(c.NodeId, c.AffiliationId, needRefill);
+                }
+                refillMap[c.ConsumerId] = refillGot;
+                snap.Consumers[c.ConsumerId] = (effCons, effTarget, steadyGot, refillGot);
+            }
+
+            for (int i = 0; i < kindNodes.Length; i++)
+            {
+                var n = kindNodes[i];
+                int effCap = n.Enabled ? n.CapacityPerTick : 0;
+                int used = (int)Math.Min(int.MaxValue, nodeUsed[i]);
+                snap.Nodes[n.NodeId] = (effCap, used);
+            }
+
+            for (int ei = 0; ei < kindEdges.Length; ei++)
+            {
+                var fLane = fwdLanes[ei];
+                var rLane = revLanes[ei];
+                int fwdUsed = (int)(fLane.Capacity - fLane.Remaining);
+                int revUsed = rLane == null ? 0 : (int)(rLane.Capacity - rLane.Remaining);
+                snap.Edges[kindEdges[ei].EdgeId] = ((int)fLane.Capacity, fwdUsed, revUsed);
+            }
+        }
+
+        return snap;
+    }
+
+    private void RecordTransition(
+        ConsumerRuntime c,
+        long atTick,
+        string prevStatus,
+        string newStatus,
+        string trigger,
+        SupplyNodeView node,
+        List<SupplyTransitionView> emitted,
+        HashSet<string> wakeActors,
+        HashSet<string> wakeSites)
+    {
+        if (prevStatus == newStatus) return;
+        var tr = new SupplyTransitionView(
+            ++TransitionSequence,
+            atTick,
+            c.ConsumerId,
+            c.SupplyKind,
+            prevStatus,
+            newStatus,
+            trigger,
+            c.CurrentBuffer,
+            c.ReadinessPenalty,
+            EffectiveSite(c, node),
+            c.ActorId,
+            c.AffiliationId);
+        recentTransitions.Add(tr);
+        if (recentTransitions.Count > MaxTransitionHistory)
+            recentTransitions.RemoveAt(0);
+        emitted.Add(tr);
+        if (c.ActorId != null) wakeActors.Add(c.ActorId);
+        if (EffectiveSite(c, node) is string sid) wakeSites.Add(sid);
+    }
+
+    private static string ResolveTrigger(
+        string newStatus, int steadyDelivered, int effCons)
+    {
+        if (newStatus == "supplied") return "recovery";
+        if (newStatus == "cutOff") return "cutOff";
+        if (effCons > 0 && steadyDelivered < effCons) return "shortfall";
+        return "reserveLow";
+    }
+
+    private List<SupplyTransitionView> AdvanceTo(
+        long targetTick,
+        HashSet<string> wakeActors,
+        HashSet<string> wakeSites)
+    {
+        var transitions = new List<SupplyTransitionView>();
+        if (targetTick <= Tick)
+        {
+            Tick = targetTick;
+            return transitions;
+        }
+
+        long t = Tick;
+        while (t < targetTick)
+        {
+            long regimeLimit = targetTick;
+            foreach (var r in regimes.Values)
+            {
+                if (r.Active && r.UntilTick is long until && until > t && until < regimeLimit)
+                    regimeLimit = until;
+            }
+
+            while (t < regimeLimit)
+            {
+                var flow = ComputeFlow(t);
+                long safeLinear = regimeLimit - t;
+                bool anyTransitionOnFirstTick = false;
+
+                var orderedConsumers = consumers.Values
+                    .Where(c => c.Active)
+                    .OrderBy(c => c.ConsumerId, StringComparer.Ordinal)
+                    .ToArray();
+
+                var evalCache = new (ConsumerRuntime Consumer, SupplyNodeView Node, int EffCons, int EffTarget,
+                    int Steady, int Refill, BigInteger AttrNum, BigInteger AttrDen)[orderedConsumers.Length];
+
+                for (int i = 0; i < orderedConsumers.Length; i++)
+                {
+                    var c = orderedConsumers[i];
+                    var node = nodes[c.NodeId];
+                    var (effCons, effTarget, attrNum, attrDen) = EffectiveParameters(c, node, t);
+                    var (_, _, steady, refill) = flow.Consumers[c.ConsumerId];
+                    evalCache[i] = (c, node, effCons, effTarget, steady, refill, attrNum, attrDen);
+
+                    int needFromBuffer = Math.Max(0, effCons - steady);
+                    if (needFromBuffer == 0)
+                    {
+                        int nextBuf = c.CurrentBuffer + refill;
+                        string nextStatus = ClassifyStatus(effCons, effTarget, c.StrainThreshold, steady, nextBuf);
+                        if (nextStatus != c.Status || c.ConsecutiveShortfallTicks > 0)
+                            anyTransitionOnFirstTick = true;
+
+                        if (refill > 0)
+                        {
+                            int threshold = effTarget - c.RefillRatePerTick;
+                            if (c.CurrentBuffer > threshold)
+                            {
+                                anyTransitionOnFirstTick = true;
+                            }
+                            else
+                            {
+                                long dist = (long)threshold - c.CurrentBuffer;
+                                safeLinear = Math.Min(safeLinear, dist / refill);
+                            }
+                        }
+                        if (c.ReadinessPenalty > 0 && c.ReadinessRecoveryPerTick > 0)
+                        {
+                            if (c.ReadinessPenalty <= c.ReadinessRecoveryPerTick)
+                                anyTransitionOnFirstTick = true;
+                            else
+                                safeLinear = Math.Min(safeLinear, (long)(c.ReadinessPenalty - 1) / c.ReadinessRecoveryPerTick);
+                        }
+                    }
+                    else
+                    {
+                        int fromBuf = Math.Min(c.CurrentBuffer, needFromBuffer);
+                        int shortfall1 = needFromBuffer - fromBuf;
+                        int nextBuf1 = c.CurrentBuffer - fromBuf;
+                        string nextStatus1 = ClassifyStatus(effCons, effTarget, c.StrainThreshold, steady, nextBuf1, shortfall1);
+                        if (nextStatus1 != c.Status)
+                            anyTransitionOnFirstTick = true;
+
+                        if (c.CurrentBuffer > 0)
+                        {
+                            if (c.CurrentBuffer < needFromBuffer)
+                            {
+                                anyTransitionOnFirstTick = true;
+                            }
+                            else
+                            {
+                                long bufSteps = (long)(c.CurrentBuffer - needFromBuffer) / needFromBuffer;
+                                safeLinear = Math.Min(safeLinear, bufSteps);
+                                if (c.StrainThreshold > 0 && c.CurrentBuffer > c.StrainThreshold)
+                                {
+                                    long toStrain = ((long)(c.CurrentBuffer - c.StrainThreshold + needFromBuffer - 1)) / needFromBuffer;
+                                    if (toStrain <= 1) anyTransitionOnFirstTick = true;
+                                    else safeLinear = Math.Min(safeLinear, toStrain - 1);
+                                }
+                            }
+                            if (c.ReadinessPenalty > 0 && c.ReadinessRecoveryPerTick > 0)
+                            {
+                                if (c.ReadinessPenalty <= c.ReadinessRecoveryPerTick)
+                                    anyTransitionOnFirstTick = true;
+                                else
+                                    safeLinear = Math.Min(safeLinear, (long)(c.ReadinessPenalty - 1) / c.ReadinessRecoveryPerTick);
+                            }
+                        }
+                        else
+                        {
+                            if (shortfall1 > 0 && c.ConsecutiveShortfallTicks == 0)
+                                anyTransitionOnFirstTick = true;
+                            int penDelta = EffectiveAttritionPenalty(c, shortfall1, attrNum, attrDen);
+                            if (penDelta > 0 && c.ReadinessPenalty < c.MaxReadinessPenalty)
+                            {
+                                int remPen = c.MaxReadinessPenalty - c.ReadinessPenalty;
+                                if (remPen <= penDelta) anyTransitionOnFirstTick = true;
+                                else safeLinear = Math.Min(safeLinear, (long)(remPen - 1) / penDelta);
+                            }
+                        }
+                    }
+                }
+
+                long jump = anyTransitionOnFirstTick || safeLinear <= 1 ? 1L : safeLinear;
+                long nextTick = t + jump;
+
+                for (int i = 0; i < evalCache.Length; i++)
+                {
+                    var (c, node, effCons, effTarget, steady, refill, attrNum, attrDen) = evalCache[i];
+                    int needFromBuffer = Math.Max(0, effCons - steady);
+                    int stepShortfall = 0;
+                    if (needFromBuffer == 0)
+                    {
+                        c.CurrentBuffer += (int)(jump * refill);
+                        c.CumulativeFlowDelivered += jump * ((long)steady + refill);
+                        c.ConsecutiveShortfallTicks = 0;
+                        if (c.ReadinessPenalty > 0 && c.ReadinessRecoveryPerTick > 0)
+                            c.ReadinessPenalty = (int)Math.Max(0L, c.ReadinessPenalty - jump * c.ReadinessRecoveryPerTick);
+                    }
+                    else if (c.CurrentBuffer > 0)
+                    {
+                        // jump is guaranteed 1 if CurrentBuffer < needFromBuffer, or <= (Buffer - need) / need
+                        int totalDraw = (int)(jump * needFromBuffer);
+                        int fromBuf = Math.Min(c.CurrentBuffer, totalDraw);
+                        int shortfall = totalDraw - fromBuf;
+                        stepShortfall = shortfall;
+                        c.CurrentBuffer -= fromBuf;
+                        c.CumulativeFlowDelivered += jump * steady;
+                        if (shortfall > 0)
+                        {
+                            c.CumulativeShortfall += shortfall;
+                            c.ConsecutiveShortfallTicks += jump;
+                            int penDelta = EffectiveAttritionPenalty(c, shortfall, attrNum, attrDen);
+                            c.ReadinessPenalty = Math.Min(c.MaxReadinessPenalty, c.ReadinessPenalty + penDelta);
+                        }
+                        else
+                        {
+                            c.ConsecutiveShortfallTicks = 0;
+                            if (c.ReadinessPenalty > 0 && c.ReadinessRecoveryPerTick > 0)
+                                c.ReadinessPenalty = (int)Math.Max(0L, c.ReadinessPenalty - jump * c.ReadinessRecoveryPerTick);
+                        }
+                    }
+                    else
+                    {
+                        int shortfallPerTick = needFromBuffer;
+                        stepShortfall = shortfallPerTick;
+                        c.CumulativeFlowDelivered += jump * steady;
+                        c.CumulativeShortfall += jump * shortfallPerTick;
+                        c.ConsecutiveShortfallTicks += jump;
+                        int penPerTick = EffectiveAttritionPenalty(c, shortfallPerTick, attrNum, attrDen);
+                        if (penPerTick > 0 && c.ReadinessPenalty < c.MaxReadinessPenalty)
+                        {
+                            long inc = jump * penPerTick;
+                            c.ReadinessPenalty = (int)Math.Min(c.MaxReadinessPenalty, c.ReadinessPenalty + inc);
+                        }
+                    }
+
+                    c.LastEvaluatedTick = nextTick;
+                    string newStatus = ClassifyStatus(effCons, effTarget, c.StrainThreshold, steady, c.CurrentBuffer, stepShortfall);
+                    string prevStatus = c.Status;
+                    if (newStatus != prevStatus)
+                    {
+                        c.Status = newStatus;
+                        RecordTransition(c, nextTick, prevStatus, newStatus, ResolveTrigger(newStatus, steady, effCons),
+                            node, transitions, wakeActors, wakeSites);
+                    }
+                }
+
+                t = nextTick;
+                Tick = nextTick;
+            }
+        }
+
+        return transitions;
+    }
+
+    private void CollectDemandWakeups(HashSet<string> wakeActors, HashSet<string> wakeSites)
+    {
+        var flow = ComputeFlow(Tick);
+        foreach (var c in consumers.Values)
+        {
+            if (!c.Active) continue;
+            var node = nodes[c.NodeId];
+            var (effCons, effTarget, steady, _) = flow.Consumers[c.ConsumerId];
+            string projected = ClassifyStatus(effCons, effTarget, c.StrainThreshold, steady, c.CurrentBuffer,
+                Math.Max(0, Math.Max(0, effCons - steady) - c.CurrentBuffer));
+            if (projected != "supplied" || projected != c.Status)
+            {
+                if (c.ActorId != null) wakeActors.Add(c.ActorId);
+                if (EffectiveSite(c, node) is string sid) wakeSites.Add(sid);
+            }
+        }
+    }
+
+    private static int CompareUpdatedOrdinal((long UpdatedTick, string Id) a, (long UpdatedTick, string Id) b)
+    {
+        int c = a.UpdatedTick.CompareTo(b.UpdatedTick);
+        return c != 0 ? c : StringComparer.Ordinal.Compare(a.Id, b.Id);
+    }
+
+    private static long EffectiveRegimeEndTick(SupplyRegimeView r)
+    {
+        if (!r.Active && r.UntilTick is long until)
+            return Math.Min(r.UpdatedTick, until);
+        return r.Active ? r.UntilTick!.Value : r.UpdatedTick;
+    }
+
+    private bool HasEvictableInactiveConsumerBefore(long atTick)
+    {
+        foreach (var c in consumers.Values)
+            if (!c.Active && c.UpdatedTick < atTick)
+                return true;
+        return false;
+    }
+
+    private void EvictOldestInactiveConsumerBefore(long atTick)
+    {
+        ConsumerRuntime? victim = null;
+        foreach (var c in consumers.Values)
+        {
+            if (c.Active || c.UpdatedTick >= atTick) continue;
+            if (victim == null || CompareUpdatedOrdinal((c.UpdatedTick, c.ConsumerId), (victim.UpdatedTick, victim.ConsumerId)) < 0)
+                victim = c;
+        }
+        if (victim == null || foldedConsumers >= MaxFolded)
+            throw new InvalidOperationException("Maximum supply consumer count reached.");
+        consumers.Remove(victim.ConsumerId);
+        foldedConsumers++;
+    }
+
+    private static bool IsEvictableRegimeBefore(SupplyRegimeView r, long atTick)
+    {
+        if (!r.Active)
+            return EffectiveRegimeEndTick(r) < atTick;
+        return r.UntilTick is long until && until <= atTick && until < atTick;
+    }
+
+    private bool HasEvictableRegimeBefore(long atTick)
+    {
+        foreach (var r in regimes.Values)
+            if (IsEvictableRegimeBefore(r, atTick))
+                return true;
+        return false;
+    }
+
+    private void EvictOldestEndedRegimeBefore(long atTick)
+    {
+        SupplyRegimeView? victim = null;
+        foreach (var r in regimes.Values)
+        {
+            if (!IsEvictableRegimeBefore(r, atTick)) continue;
+            if (victim == null ||
+                CompareUpdatedOrdinal((EffectiveRegimeEndTick(r), r.RegimeId), (EffectiveRegimeEndTick(victim), victim.RegimeId)) < 0)
+                victim = r;
+        }
+        if (victim == null || foldedRegimes >= MaxFolded)
+            throw new InvalidOperationException("Maximum supply regime count reached.");
+        regimes.Remove(victim.RegimeId);
+        foldedRegimes++;
+    }
+
+    internal bool DefineNode(
+        SupplyNodeRequest req,
+        out HashSet<string> wakeActors,
+        out HashSet<string> wakeSites)
+    {
+        ArgumentNullException.ThrowIfNull(req);
+        ModuleCatalog.CheckId(req.EventId, "eventId");
+        ModuleCatalog.CheckId(req.NodeId, "nodeId");
+        ModuleCatalog.CheckId(req.SupplyKind, "supplyKind");
+        Require(req.Kind is "source" or "relay" or "depot", "Supply node kind must be source, relay, or depot.");
+        Require(req.CapacityPerTick is >= 0 and <= MaxRate, $"Supply capacityPerTick must be 0..{MaxRate}.");
+        if (req.AffiliationId != null) ModuleCatalog.CheckId(req.AffiliationId, "affiliationId");
+        if (req.SiteId != null) ModuleCatalog.CheckId(req.SiteId, "siteId");
+        if (req.RegionId != null) ModuleCatalog.CheckId(req.RegionId, "regionId");
+        var tags = NormalizeTags(req.Tags);
+
+        wakeActors = new HashSet<string>(StringComparer.Ordinal);
+        wakeSites = new HashSet<string>(StringComparer.Ordinal);
+        string hash = RequestHash(new
+        {
+            req.Tick, req.NodeId, req.Kind, req.SupplyKind, req.CapacityPerTick,
+            req.AffiliationId, req.SiteId, req.RegionId, req.Enabled, tags
+        });
+        if (CheckReplay(req.EventId, "defineNode", hash, out _)) return false;
+
+        ValidateClock(req.Tick);
+        EnsureEventCapacity(req.Tick);
+        if (nodes.TryGetValue(req.NodeId, out var existing))
+        {
+            Require(existing.SupplyKind == req.SupplyKind, "Cannot change supplyKind of an existing supply node.");
+        }
+        else
+        {
+            Require(nodes.Count < MaxNodes, "Maximum supply node count reached.");
+        }
+
+        nodes[req.NodeId] = new(
+            req.NodeId, req.Kind, req.SupplyKind, req.CapacityPerTick, req.Enabled,
+            req.Tick, tags, req.AffiliationId, req.SiteId, req.RegionId);
+        Tick = req.Tick;
+        RecordEvent(req.EventId, req.Tick, "defineNode", hash);
+        CollectDemandWakeups(wakeActors, wakeSites);
+        return true;
+    }
+
+    internal bool DefineEdge(
+        SupplyEdgeRequest req,
+        out HashSet<string> wakeActors,
+        out HashSet<string> wakeSites)
+    {
+        ArgumentNullException.ThrowIfNull(req);
+        ModuleCatalog.CheckId(req.EventId, "eventId");
+        ModuleCatalog.CheckId(req.EdgeId, "edgeId");
+        ModuleCatalog.CheckId(req.FromNodeId, "fromNodeId");
+        ModuleCatalog.CheckId(req.ToNodeId, "toNodeId");
+        Require(req.FromNodeId != req.ToNodeId, "Supply edge endpoints must differ.");
+        ModuleCatalog.CheckId(req.SupplyKind, "supplyKind");
+        Require(req.CapacityPerTick is >= 0 and <= MaxRate, $"Supply edge capacityPerTick must be 0..{MaxRate}.");
+        Require(req.Cost is >= 1 and <= MaxCost, $"Supply edge cost must be 1..{MaxCost}.");
+        Require(req.CongestionBps is >= 0 and <= 10_000, "Supply congestionBps must be 0..10000.");
+        ValidateReason(req.InterdictionReason, "interdictionReason");
+        Require(req.Interdicted || req.InterdictionReason == null, "Interdiction reason requires interdicted=true.");
+        var tags = NormalizeTags(req.Tags);
+
+        wakeActors = new HashSet<string>(StringComparer.Ordinal);
+        wakeSites = new HashSet<string>(StringComparer.Ordinal);
+        string hash = RequestHash(new
+        {
+            req.Tick, req.EdgeId, req.FromNodeId, req.ToNodeId, req.SupplyKind,
+            req.CapacityPerTick, req.Cost, req.Open, req.Bidirectional,
+            req.CongestionBps, req.Interdicted, req.InterdictionReason, tags
+        });
+        if (CheckReplay(req.EventId, "defineEdge", hash, out _)) return false;
+
+        ValidateClock(req.Tick);
+        EnsureEventCapacity(req.Tick);
+        if (!nodes.TryGetValue(req.FromNodeId, out var fromNode) || !nodes.TryGetValue(req.ToNodeId, out var toNode))
+            throw new ArgumentException("Supply edge endpoints must exist.");
+        Require(fromNode.SupplyKind == req.SupplyKind && toNode.SupplyKind == req.SupplyKind,
+            "Supply edge supplyKind must match both endpoint nodes.");
+        if (edges.TryGetValue(req.EdgeId, out var existing))
+        {
+            Require(existing.SupplyKind == req.SupplyKind &&
+                    existing.FromNodeId == req.FromNodeId &&
+                    existing.ToNodeId == req.ToNodeId &&
+                    existing.Bidirectional == req.Bidirectional,
+                "Cannot change supplyKind or topology endpoints of an existing supply edge.");
+        }
+        else
+        {
+            Require(edges.Count < MaxEdges, "Maximum supply edge count reached.");
+        }
+
+        edges[req.EdgeId] = new(
+            req.EdgeId, req.FromNodeId, req.ToNodeId, req.SupplyKind,
+            req.CapacityPerTick, req.Cost, req.Open, req.Bidirectional,
+            req.CongestionBps, req.Interdicted, req.Tick, tags, req.InterdictionReason);
+        Tick = req.Tick;
+        RecordEvent(req.EventId, req.Tick, "defineEdge", hash);
+        CollectDemandWakeups(wakeActors, wakeSites);
+        return true;
+    }
+
+    internal bool UpdateEdge(
+        SupplyEdgeUpdateRequest req,
+        out HashSet<string> wakeActors,
+        out HashSet<string> wakeSites)
+    {
+        ArgumentNullException.ThrowIfNull(req);
+        ModuleCatalog.CheckId(req.EventId, "eventId");
+        ModuleCatalog.CheckId(req.EdgeId, "edgeId");
+        Require(!(req.InterdictionReason != null && req.ClearInterdictionReason),
+            "Cannot both supply and clear interdictionReason.");
+        ValidateReason(req.InterdictionReason, "interdictionReason");
+        if (req.CapacityPerTick is int cap) Require(cap is >= 0 and <= MaxRate, $"Supply edge capacityPerTick must be 0..{MaxRate}.");
+        if (req.Cost is int cost) Require(cost is >= 1 and <= MaxCost, $"Supply edge cost must be 1..{MaxCost}.");
+        if (req.CongestionBps is int cong) Require(cong is >= 0 and <= 10_000, "Supply congestionBps must be 0..10000.");
+
+        wakeActors = new HashSet<string>(StringComparer.Ordinal);
+        wakeSites = new HashSet<string>(StringComparer.Ordinal);
+        string hash = RequestHash(req);
+        if (CheckReplay(req.EventId, "updateEdge", hash, out _)) return false;
+
+        ValidateClock(req.Tick);
+        EnsureEventCapacity(req.Tick);
+        Require(edges.TryGetValue(req.EdgeId, out var prev), "Unknown supply edge.");
+
+        bool nextOpen = req.Open ?? prev.Open;
+        bool nextInterdicted = req.Interdicted ?? prev.Interdicted;
+        Require(nextInterdicted || req.InterdictionReason == null, "Interdiction reason requires interdicted=true.");
+        string? nextReason = !nextInterdicted || req.ClearInterdictionReason
+            ? null
+            : (req.InterdictionReason ?? prev.InterdictionReason);
+
+        edges[req.EdgeId] = prev with
+        {
+            Open = nextOpen,
+            CapacityPerTick = req.CapacityPerTick ?? prev.CapacityPerTick,
+            Cost = req.Cost ?? prev.Cost,
+            CongestionBps = req.CongestionBps ?? prev.CongestionBps,
+            Interdicted = nextInterdicted,
+            UpdatedTick = req.Tick,
+            InterdictionReason = nextReason
+        };
+        Tick = req.Tick;
+        RecordEvent(req.EventId, req.Tick, "updateEdge", hash);
+        CollectDemandWakeups(wakeActors, wakeSites);
+        return true;
+    }
+
+    internal bool RegisterConsumer(
+        SupplyConsumerRequest req,
+        ActorIdentities ids,
+        out HashSet<string> wakeActors,
+        out HashSet<string> wakeSites)
+    {
+        ArgumentNullException.ThrowIfNull(req);
+        ArgumentNullException.ThrowIfNull(ids);
+        ModuleCatalog.CheckId(req.EventId, "eventId");
+        ModuleCatalog.CheckId(req.ConsumerId, "consumerId");
+        ModuleCatalog.CheckId(req.NodeId, "nodeId");
+        ModuleCatalog.CheckId(req.SupplyKind, "supplyKind");
+        Require(req.BaseConsumptionPerTick is >= 0 and <= MaxRate, $"BaseConsumptionPerTick must be 0..{MaxRate}.");
+        Require(req.BufferCapacity is >= 0 and <= MaxBuffer, $"BufferCapacity must be 0..{MaxBuffer}.");
+        int target = req.TargetBuffer ?? req.BufferCapacity;
+        int refill = req.RefillRatePerTick ?? req.BufferCapacity;
+        Require(target >= 0 && target <= req.BufferCapacity, "TargetBuffer must be in 0..BufferCapacity.");
+        Require(refill is >= 0 and <= MaxBuffer, $"RefillRatePerTick must be 0..{MaxBuffer}.");
+        Require(req.InitialBuffer == null || (req.InitialBuffer.Value >= 0 && req.InitialBuffer.Value <= req.BufferCapacity),
+            "InitialBuffer must be in 0..BufferCapacity.");
+        Require(req.StrainThreshold >= 0 && req.StrainThreshold <= req.BufferCapacity,
+            "StrainThreshold must be in 0..BufferCapacity.");
+        Require(req.Priority is >= -100_000 and <= 100_000, "Priority must be in -100000..100000.");
+        Require(req.AttritionPerShortfallUnit is >= 0 and <= 10_000, "AttritionPerShortfallUnit must be 0..10000.");
+        Require(req.MaxReadinessPenalty is >= 0 and <= MaxReadinessPenaltyCap, $"MaxReadinessPenalty must be 0..{MaxReadinessPenaltyCap}.");
+        Require(req.ReadinessRecoveryPerTick is >= 0 and <= MaxReadinessPenaltyCap, $"ReadinessRecoveryPerTick must be 0..{MaxReadinessPenaltyCap}.");
+        if (req.ActorId != null)
+        {
+            ModuleCatalog.CheckId(req.ActorId, "actorId");
+            Require(ids.Known(req.ActorId), "Unknown supply consumer actorId.");
+        }
+        if (req.GroupId != null) ModuleCatalog.CheckId(req.GroupId, "groupId");
+        if (req.AffiliationId != null) ModuleCatalog.CheckId(req.AffiliationId, "affiliationId");
+        if (req.SiteId != null) ModuleCatalog.CheckId(req.SiteId, "siteId");
+
+        wakeActors = new HashSet<string>(StringComparer.Ordinal);
+        wakeSites = new HashSet<string>(StringComparer.Ordinal);
+        string hash = RequestHash(req);
+        if (CheckReplay(req.EventId, "registerConsumer", hash, out _)) return false;
+
+        ValidateClock(req.Tick);
+        EnsureEventCapacity(req.Tick);
+        Require(nodes.TryGetValue(req.NodeId, out var node), "Unknown supply consumer nodeId.");
+        Require(node.SupplyKind == req.SupplyKind, "Supply consumer supplyKind must match its node.");
+
+        bool existingFound = consumers.TryGetValue(req.ConsumerId, out var prev);
+        if (existingFound)
+        {
+            Require(prev!.SupplyKind == req.SupplyKind, "Cannot change supplyKind of an existing supply consumer.");
+        }
+        else if (consumers.Count >= MaxConsumers)
+        {
+            Require(HasEvictableInactiveConsumerBefore(req.Tick) && foldedConsumers < MaxFolded,
+                "Maximum supply consumer count reached.");
+            EvictOldestInactiveConsumerBefore(req.Tick);
+        }
+
+        if (existingFound)
+        {
+            int curBuf = req.InitialBuffer ?? Math.Min(prev!.CurrentBuffer, req.BufferCapacity);
+            int curPen = Math.Min(prev!.ReadinessPenalty, req.MaxReadinessPenalty);
+            consumers[req.ConsumerId] = new ConsumerRuntime
+            {
+                ConsumerId = req.ConsumerId,
+                NodeId = req.NodeId,
+                SupplyKind = req.SupplyKind,
+                BaseConsumptionPerTick = req.BaseConsumptionPerTick,
+                BufferCapacity = req.BufferCapacity,
+                TargetBuffer = target,
+                CurrentBuffer = curBuf,
+                RefillRatePerTick = refill,
+                StrainThreshold = req.StrainThreshold,
+                Priority = req.Priority,
+                AttritionPerShortfallUnit = req.AttritionPerShortfallUnit,
+                MaxReadinessPenalty = req.MaxReadinessPenalty,
+                ReadinessRecoveryPerTick = req.ReadinessRecoveryPerTick,
+                ReadinessPenalty = curPen,
+                CumulativeFlowDelivered = prev!.CumulativeFlowDelivered,
+                CumulativeShortfall = prev.CumulativeShortfall,
+                ConsecutiveShortfallTicks = req.Active ? prev.ConsecutiveShortfallTicks : 0,
+                Status = req.Active ? (prev.Active ? prev.Status : "supplied") : "inactive",
+                Active = req.Active,
+                LastEvaluatedTick = prev.LastEvaluatedTick,
+                UpdatedTick = req.Tick,
+                ActorId = req.ActorId,
+                GroupId = req.GroupId,
+                AffiliationId = req.AffiliationId,
+                SiteId = req.SiteId
+            };
+        }
+        else
+        {
+            int initBuf = req.InitialBuffer ?? req.BufferCapacity;
+            consumers[req.ConsumerId] = new ConsumerRuntime
+            {
+                ConsumerId = req.ConsumerId,
+                NodeId = req.NodeId,
+                SupplyKind = req.SupplyKind,
+                BaseConsumptionPerTick = req.BaseConsumptionPerTick,
+                BufferCapacity = req.BufferCapacity,
+                TargetBuffer = target,
+                CurrentBuffer = initBuf,
+                RefillRatePerTick = refill,
+                StrainThreshold = req.StrainThreshold,
+                Priority = req.Priority,
+                AttritionPerShortfallUnit = req.AttritionPerShortfallUnit,
+                MaxReadinessPenalty = req.MaxReadinessPenalty,
+                ReadinessRecoveryPerTick = req.ReadinessRecoveryPerTick,
+                ReadinessPenalty = 0,
+                CumulativeFlowDelivered = 0,
+                CumulativeShortfall = 0,
+                ConsecutiveShortfallTicks = 0,
+                Status = req.Active ? "supplied" : "inactive",
+                Active = req.Active,
+                LastEvaluatedTick = req.Tick,
+                UpdatedTick = req.Tick,
+                ActorId = req.ActorId,
+                GroupId = req.GroupId,
+                AffiliationId = req.AffiliationId,
+                SiteId = req.SiteId
+            };
+        }
+
+        Tick = req.Tick;
+        RecordEvent(req.EventId, req.Tick, "registerConsumer", hash);
+        CollectDemandWakeups(wakeActors, wakeSites);
+        return true;
+    }
+
+    internal bool SetRegime(
+        SupplyRegimeRequest req,
+        out HashSet<string> wakeActors,
+        out HashSet<string> wakeSites)
+    {
+        ArgumentNullException.ThrowIfNull(req);
+        ModuleCatalog.CheckId(req.EventId, "eventId");
+        ModuleCatalog.CheckId(req.RegimeId, "regimeId");
+        Require(req.Scope is "global" or "affiliation" or "region" or "site" or "consumer",
+            "Regime scope must be global, affiliation, region, site, or consumer.");
+        if (req.Scope == "global")
+            Require(req.ScopeId == null, "Global supply regime cannot supply scopeId.");
+        else
+        {
+            Require(req.ScopeId != null, $"Supply regime scope '{req.Scope}' requires scopeId.");
+            ModuleCatalog.CheckId(req.ScopeId, "scopeId");
+        }
+        if (req.SupplyKind != null) ModuleCatalog.CheckId(req.SupplyKind, "supplyKind");
+        Require(req.ConsumptionMultiplierBps is >= 0 and <= MaxMultiplierBps, $"ConsumptionMultiplierBps must be 0..{MaxMultiplierBps}.");
+        Require(req.TargetBufferMultiplierBps is >= 0 and <= MaxMultiplierBps, $"TargetBufferMultiplierBps must be 0..{MaxMultiplierBps}.");
+        Require(req.AttritionMultiplierBps is >= 0 and <= MaxMultiplierBps, $"AttritionMultiplierBps must be 0..{MaxMultiplierBps}.");
+        Require(req.UntilTick == null || (req.UntilTick.Value >= req.Tick && req.UntilTick.Value <= MaxTick),
+            "Regime untilTick must be null or in tick..MaxTick.");
+        ValidateReason(req.Reason, "reason");
+
+        wakeActors = new HashSet<string>(StringComparer.Ordinal);
+        wakeSites = new HashSet<string>(StringComparer.Ordinal);
+        string hash = RequestHash(req);
+        if (CheckReplay(req.EventId, "setRegime", hash, out _)) return false;
+
+        ValidateClock(req.Tick);
+        EnsureEventCapacity(req.Tick);
+        if (!regimes.ContainsKey(req.RegimeId) && regimes.Count >= MaxRegimes)
+        {
+            Require(HasEvictableRegimeBefore(req.Tick) && foldedRegimes < MaxFolded,
+                "Maximum supply regime count reached.");
+            EvictOldestEndedRegimeBefore(req.Tick);
+        }
+
+        regimes[req.RegimeId] = new(
+            req.RegimeId, req.Scope,
+            req.ConsumptionMultiplierBps, req.TargetBufferMultiplierBps, req.AttritionMultiplierBps,
+            req.Active, req.Tick, req.ScopeId, req.SupplyKind, req.UntilTick, req.Reason);
+        Tick = req.Tick;
+        RecordEvent(req.EventId, req.Tick, "setRegime", hash);
+        CollectDemandWakeups(wakeActors, wakeSites);
+        return true;
+    }
+
+    internal bool ReplenishBuffer(
+        SupplyReplenishRequest req,
+        out HashSet<string> wakeActors,
+        out HashSet<string> wakeSites)
+    {
+        ArgumentNullException.ThrowIfNull(req);
+        ModuleCatalog.CheckId(req.EventId, "eventId");
+        ModuleCatalog.CheckId(req.ConsumerId, "consumerId");
+        Require(req.Delta > 0 && req.Delta <= MaxBuffer, $"Supply replenish delta must be 1..{MaxBuffer}.");
+        if (req.Source != null) ModuleCatalog.CheckId(req.Source, "source");
+        ValidateReason(req.Reason, "reason");
+
+        wakeActors = new HashSet<string>(StringComparer.Ordinal);
+        wakeSites = new HashSet<string>(StringComparer.Ordinal);
+        string hash = RequestHash(req);
+        if (CheckReplay(req.EventId, "replenish", hash, out _)) return false;
+
+        ValidateClock(req.Tick);
+        EnsureEventCapacity(req.Tick);
+        Require(consumers.TryGetValue(req.ConsumerId, out var c) && c.Active,
+            "Supply replenishment requires an active supply consumer.");
+
+        c.CurrentBuffer = (int)Math.Min(c.BufferCapacity, (long)c.CurrentBuffer + req.Delta);
+        c.UpdatedTick = req.Tick;
+        Tick = req.Tick;
+        RecordEvent(req.EventId, req.Tick, "replenish", hash);
+        CollectDemandWakeups(wakeActors, wakeSites);
+        return true;
+    }
+
+    internal SupplyAdvanceResult Advance(
+        SupplyAdvanceRequest req,
+        out List<SupplyTransitionView> transitions,
+        out HashSet<string> wakeActors,
+        out HashSet<string> wakeSites)
+    {
+        ArgumentNullException.ThrowIfNull(req);
+        ModuleCatalog.CheckId(req.EventId, "eventId");
+        transitions = [];
+        wakeActors = new HashSet<string>(StringComparer.Ordinal);
+        wakeSites = new HashSet<string>(StringComparer.Ordinal);
+
+        string hash = RequestHash(req);
+        if (CheckReplay(req.EventId, "advance", hash, out var prior))
+            return prior! with { Applied = false, Transitions = [.. prior.Transitions] };
+
+        ValidateClock(req.Tick);
+        EnsureEventCapacity(req.Tick);
+
+        transitions = AdvanceTo(req.Tick, wakeActors, wakeSites);
+        var stored = new SupplyAdvanceResult(true, Tick, [.. transitions]);
+        RecordEvent(req.EventId, req.Tick, "advance", hash, stored);
+        return stored with { Transitions = [.. stored.Transitions] };
+    }
+
+    internal SupplyFlowView QueryFlow(SupplyFlowQuery? query = null)
+    {
+        var q = query ?? new SupplyFlowQuery();
+        if (q.SupplyKind != null) ModuleCatalog.CheckId(q.SupplyKind, "supplyKind");
+        if (q.AffiliationId != null) ModuleCatalog.CheckId(q.AffiliationId, "affiliationId");
+        if (q.ConsumerId != null) ModuleCatalog.CheckId(q.ConsumerId, "consumerId");
+        if (q.NodeId != null) ModuleCatalog.CheckId(q.NodeId, "nodeId");
+        if (q.EdgeId != null) ModuleCatalog.CheckId(q.EdgeId, "edgeId");
+
+        var flow = ComputeFlow(Tick);
+
+        var nodeViews = new List<SupplyNodeFlowView>();
+        foreach (var n in nodes.Values.OrderBy(n => n.NodeId, StringComparer.Ordinal))
+        {
+            if (q.NodeId != null && n.NodeId != q.NodeId) continue;
+            if (q.SupplyKind != null && n.SupplyKind != q.SupplyKind) continue;
+            if (q.AffiliationId != null && n.AffiliationId != null && n.AffiliationId != q.AffiliationId) continue;
+            var (effCap, used) = flow.Nodes[n.NodeId];
+            bool bottled = !n.Enabled || (n.Kind == "source" ? used >= effCap : (n.CapacityPerTick > 0 && used >= effCap));
+            nodeViews.Add(new(n.NodeId, n.Kind, n.SupplyKind, n.Enabled, n.CapacityPerTick, effCap, used,
+                Bottlenecked: bottled, n.AffiliationId, n.SiteId, n.RegionId));
+        }
+
+        var edgeViews = new List<SupplyEdgeFlowView>();
+        foreach (var e in edges.Values.OrderBy(e => e.EdgeId, StringComparer.Ordinal))
+        {
+            if (q.EdgeId != null && e.EdgeId != q.EdgeId) continue;
+            if (q.SupplyKind != null && e.SupplyKind != q.SupplyKind) continue;
+            var (effCap, fwd, rev) = flow.Edges[e.EdgeId];
+            bool bottled = !e.Open || e.Interdicted || effCap == 0 || fwd >= effCap || (e.Bidirectional && rev >= effCap);
+            edgeViews.Add(new(e.EdgeId, e.FromNodeId, e.ToNodeId, e.SupplyKind, e.Open, e.Interdicted,
+                e.CongestionBps, effCap, fwd, rev, bottled, e.InterdictionReason));
+        }
+
+        var consumerViews = new List<SupplyConsumerFlowView>();
+        foreach (var c in consumers.Values.Where(x => x.Active).OrderBy(x => x.ConsumerId, StringComparer.Ordinal))
+        {
+            if (q.ConsumerId != null && c.ConsumerId != q.ConsumerId) continue;
+            if (q.NodeId != null && c.NodeId != q.NodeId) continue;
+            if (q.SupplyKind != null && c.SupplyKind != q.SupplyKind) continue;
+            if (q.AffiliationId != null && c.AffiliationId != q.AffiliationId) continue;
+            var node = nodes[c.NodeId];
+            var (effCons, effTarget, steady, refill) = flow.Consumers[c.ConsumerId];
+            int shortfall = steady < effCons ? Math.Max(0, (effCons - steady) - c.CurrentBuffer) : 0;
+            int projectedBuf = steady < effCons
+                ? Math.Max(0, c.CurrentBuffer - (effCons - steady))
+                : c.CurrentBuffer + refill;
+            string projected = ClassifyStatus(effCons, effTarget, c.StrainThreshold, steady, projectedBuf, shortfall);
+            consumerViews.Add(new(
+                c.ConsumerId, c.NodeId, c.SupplyKind, effCons, effTarget,
+                steady, refill, steady + refill, Math.Max(0, effCons - steady),
+                projected, c.AffiliationId, EffectiveSite(c, node)));
+        }
+
+        return new(Tick, [.. nodeViews], [.. edgeViews], [.. consumerViews]);
+    }
+
+    internal SupplyStatusView Status(SupplyStatusQuery? query = null)
+    {
+        var q = query ?? new SupplyStatusQuery();
+        if (q.NodeId != null) ModuleCatalog.CheckId(q.NodeId, "nodeId");
+        if (q.EdgeId != null) ModuleCatalog.CheckId(q.EdgeId, "edgeId");
+        if (q.ConsumerId != null) ModuleCatalog.CheckId(q.ConsumerId, "consumerId");
+        if (q.SupplyKind != null) ModuleCatalog.CheckId(q.SupplyKind, "supplyKind");
+        if (q.AffiliationId != null) ModuleCatalog.CheckId(q.AffiliationId, "affiliationId");
+        if (q.SiteId != null) ModuleCatalog.CheckId(q.SiteId, "siteId");
+        if (q.Status != null) Require(q.Status is "supplied" or "strained" or "cutOff" or "inactive",
+            "Status filter must be supplied, strained, cutOff, or inactive.");
+
+        var nodeViews = nodes.Values
+            .Where(n => (q.NodeId == null || n.NodeId == q.NodeId) &&
+                        (q.SupplyKind == null || n.SupplyKind == q.SupplyKind) &&
+                        (q.SiteId == null || n.SiteId == q.SiteId) &&
+                        (q.AffiliationId == null || n.AffiliationId == null || n.AffiliationId == q.AffiliationId))
+            .OrderBy(n => n.NodeId, StringComparer.Ordinal)
+            .Select(n => n with { Tags = [.. n.Tags] })
+            .ToArray();
+
+        var edgeViews = edges.Values
+            .Where(e => (q.EdgeId == null || e.EdgeId == q.EdgeId) &&
+                        (q.SupplyKind == null || e.SupplyKind == q.SupplyKind) &&
+                        (q.NodeId == null || e.FromNodeId == q.NodeId || e.ToNodeId == q.NodeId))
+            .OrderBy(e => e.EdgeId, StringComparer.Ordinal)
+            .Select(e => e with { Tags = [.. e.Tags] })
+            .ToArray();
+
+        var consumerViews = new List<SupplyConsumerView>();
+        foreach (var c in consumers.Values.OrderBy(x => x.ConsumerId, StringComparer.Ordinal))
+        {
+            if (!q.IncludeInactive && !c.Active) continue;
+            if (q.ConsumerId != null && c.ConsumerId != q.ConsumerId) continue;
+            if (q.NodeId != null && c.NodeId != q.NodeId) continue;
+            if (q.SupplyKind != null && c.SupplyKind != q.SupplyKind) continue;
+            if (q.AffiliationId != null && c.AffiliationId != q.AffiliationId) continue;
+            var node = nodes[c.NodeId];
+            string? effSite = EffectiveSite(c, node);
+            if (q.SiteId != null && effSite != q.SiteId) continue;
+            if (q.Status != null && c.Status != q.Status) continue;
+            var (effCons, effTarget, _, _) = EffectiveParameters(c, node, Tick);
+            consumerViews.Add(new(
+                c.ConsumerId, c.NodeId, c.SupplyKind, c.BaseConsumptionPerTick, effCons,
+                c.BufferCapacity, c.TargetBuffer, effTarget, c.CurrentBuffer, c.RefillRatePerTick,
+                c.StrainThreshold, c.Priority, c.AttritionPerShortfallUnit, c.MaxReadinessPenalty,
+                c.ReadinessRecoveryPerTick, c.ReadinessPenalty, c.CumulativeFlowDelivered,
+                c.CumulativeShortfall, c.ConsecutiveShortfallTicks, c.Status, c.Active,
+                c.LastEvaluatedTick, c.UpdatedTick, c.ActorId, c.GroupId, c.AffiliationId, c.SiteId));
+        }
+
+        var regimeViews = regimes.Values
+            .Where(r => (q.IncludeInactive || (r.Active && (r.UntilTick == null || r.UntilTick > Tick))) &&
+                        (q.SupplyKind == null || r.SupplyKind == null || r.SupplyKind == q.SupplyKind))
+            .OrderBy(r => r.RegimeId, StringComparer.Ordinal)
+            .ToArray();
+
+        var hist = !q.IncludeHistory
+            ? []
+            : recentTransitions.Where(tr =>
+                    (q.ConsumerId == null || tr.ConsumerId == q.ConsumerId) &&
+                    (q.SupplyKind == null || tr.SupplyKind == q.SupplyKind) &&
+                    (q.AffiliationId == null || tr.AffiliationId == q.AffiliationId) &&
+                    (q.SiteId == null || tr.SiteId == q.SiteId))
+                .ToArray();
+
+        return new(Tick, TransitionSequence, nodeViews, edgeViews, [.. consumerViews], regimeViews, hist);
+    }
+
+    private static string ComputeDigest(
+        long tick,
+        long transitionSeq,
+        SupplyNodeView[] nodeList,
+        SupplyEdgeView[] edgeList,
+        SupplyConsumerSaved[] consumerList,
+        SupplyRegimeView[] regimeList,
+        SupplyTransitionView[] recents,
+        SupplyEventRecord[] evs,
+        long foldedEvents,
+        long foldedConsumers,
+        long foldedRegimes) =>
+        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            new { tick, transitionSeq, nodeList, edgeList, consumerList, regimeList, recents, evs, foldedEvents, foldedConsumers, foldedRegimes },
+            DigestJson)));
+
+    internal SupplyImage Capture()
+    {
+        var nodeList = nodes.Values.OrderBy(n => n.NodeId, StringComparer.Ordinal)
+            .Select(n => n with { Tags = [.. n.Tags] }).ToArray();
+        var edgeList = edges.Values.OrderBy(e => e.EdgeId, StringComparer.Ordinal)
+            .Select(e => e with { Tags = [.. e.Tags] }).ToArray();
+        var consumerList = consumers.Values.OrderBy(c => c.ConsumerId, StringComparer.Ordinal)
+            .Select(c => new SupplyConsumerSaved(
+                c.ConsumerId, c.NodeId, c.SupplyKind, c.BaseConsumptionPerTick,
+                c.BufferCapacity, c.TargetBuffer, c.CurrentBuffer, c.RefillRatePerTick,
+                c.StrainThreshold, c.Priority, c.AttritionPerShortfallUnit, c.MaxReadinessPenalty,
+                c.ReadinessRecoveryPerTick, c.ReadinessPenalty, c.CumulativeFlowDelivered,
+                c.CumulativeShortfall, c.ConsecutiveShortfallTicks, c.Status, c.Active,
+                c.LastEvaluatedTick, c.UpdatedTick, c.ActorId, c.GroupId, c.AffiliationId, c.SiteId))
+            .ToArray();
+        var regimeList = regimes.Values.OrderBy(r => r.RegimeId, StringComparer.Ordinal).ToArray();
+        var recents = recentTransitions.ToArray();
+        var evs = eventLog.Values.OrderBy(e => e.EventId, StringComparer.Ordinal)
+            .Select(e => e.AdvanceResult == null ? e
+                : e with { AdvanceResult = e.AdvanceResult with { Transitions = [.. e.AdvanceResult.Transitions] } })
+            .ToArray();
+        string digest = ComputeDigest(Tick, TransitionSequence, nodeList, edgeList, consumerList,
+            regimeList, recents, evs, foldedEvents, foldedConsumers, foldedRegimes);
+        return new(Tick, TransitionSequence, nodeList, edgeList, consumerList, regimeList, recents, evs,
+            foldedEvents, foldedConsumers, foldedRegimes, digest);
+    }
+
+    internal static SupplyBook Restore(SupplyImage image, ActorIdentities ids)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        ArgumentNullException.ThrowIfNull(ids);
+        if (image.Tick is < 0 or > MaxTick ||
+            image.TransitionSequence < 0 ||
+            image.FoldedEvents is < 0 or > MaxFolded ||
+            image.FoldedConsumers is < 0 or > MaxFolded ||
+            image.FoldedRegimes is < 0 or > MaxFolded ||
+            image.Nodes == null || image.Edges == null ||
+            image.Consumers == null || image.Regimes == null ||
+            image.RecentTransitions == null || image.Events == null ||
+            image.Nodes.Length > MaxNodes || image.Edges.Length > MaxEdges ||
+            image.Consumers.Length > MaxConsumers || image.Regimes.Length > MaxRegimes ||
+            image.RecentTransitions.Length > MaxTransitionHistory || image.Events.Length > MaxEvents)
+            throw new InvalidDataException("Invalid supply checkpoint header or counts.");
+
+        string expected = ComputeDigest(
+            image.Tick, image.TransitionSequence,
+            image.Nodes, image.Edges, image.Consumers, image.Regimes,
+            image.RecentTransitions, image.Events,
+            image.FoldedEvents, image.FoldedConsumers, image.FoldedRegimes);
+        if (!string.Equals(image.Digest, expected, StringComparison.Ordinal))
+            throw new InvalidDataException("Supply checkpoint digest mismatch.");
+
+        var book = new SupplyBook
+        {
+            Tick = image.Tick,
+            TransitionSequence = image.TransitionSequence,
+            foldedEvents = image.FoldedEvents,
+            foldedConsumers = image.FoldedConsumers,
+            foldedRegimes = image.FoldedRegimes
+        };
+
+        string? prevId = null;
+        foreach (var n in image.Nodes)
+        {
+            if (n == null || !ModuleCatalog.ValidId(n.NodeId) ||
+                (prevId != null && string.CompareOrdinal(prevId, n.NodeId) >= 0) ||
+                n.Kind is not ("source" or "relay" or "depot") ||
+                !ModuleCatalog.ValidId(n.SupplyKind) ||
+                n.CapacityPerTick is < 0 or > MaxRate ||
+                n.UpdatedTick < 0 || n.UpdatedTick > image.Tick ||
+                (n.AffiliationId != null && !ModuleCatalog.ValidId(n.AffiliationId)) ||
+                (n.SiteId != null && !ModuleCatalog.ValidId(n.SiteId)) ||
+                (n.RegionId != null && !ModuleCatalog.ValidId(n.RegionId)) ||
+                n.Tags == null || n.Tags.Length > MaxTags)
+                throw new InvalidDataException("Invalid supply node in checkpoint.");
+            ValidateSortedTags(n.Tags);
+            prevId = n.NodeId;
+            book.nodes[n.NodeId] = n with { Tags = [.. n.Tags] };
+        }
+
+        prevId = null;
+        foreach (var e in image.Edges)
+        {
+            if (e == null || !ModuleCatalog.ValidId(e.EdgeId) ||
+                (prevId != null && string.CompareOrdinal(prevId, e.EdgeId) >= 0) ||
+                !ModuleCatalog.ValidId(e.FromNodeId) || !ModuleCatalog.ValidId(e.ToNodeId) ||
+                e.FromNodeId == e.ToNodeId || !ModuleCatalog.ValidId(e.SupplyKind) ||
+                !book.nodes.TryGetValue(e.FromNodeId, out var fn) ||
+                !book.nodes.TryGetValue(e.ToNodeId, out var tn) ||
+                fn.SupplyKind != e.SupplyKind || tn.SupplyKind != e.SupplyKind ||
+                e.CapacityPerTick is < 0 or > MaxRate ||
+                e.Cost is < 1 or > MaxCost ||
+                e.CongestionBps is < 0 or > 10_000 ||
+                e.UpdatedTick < 0 || e.UpdatedTick > image.Tick ||
+                (!e.Interdicted && e.InterdictionReason != null) ||
+                (e.InterdictionReason != null && (string.IsNullOrWhiteSpace(e.InterdictionReason) || e.InterdictionReason.Length > MaxReasonLength)) ||
+                e.Tags == null || e.Tags.Length > MaxTags)
+                throw new InvalidDataException("Invalid supply edge in checkpoint.");
+            ValidateSortedTags(e.Tags);
+            prevId = e.EdgeId;
+            book.edges[e.EdgeId] = e with { Tags = [.. e.Tags] };
+        }
+
+        prevId = null;
+        foreach (var c in image.Consumers)
+        {
+            if (c == null || !ModuleCatalog.ValidId(c.ConsumerId) ||
+                (prevId != null && string.CompareOrdinal(prevId, c.ConsumerId) >= 0) ||
+                !ModuleCatalog.ValidId(c.NodeId) || !ModuleCatalog.ValidId(c.SupplyKind) ||
+                !book.nodes.TryGetValue(c.NodeId, out var cn) || cn.SupplyKind != c.SupplyKind ||
+                c.BaseConsumptionPerTick is < 0 or > MaxRate ||
+                c.BufferCapacity is < 0 or > MaxBuffer ||
+                c.TargetBuffer < 0 || c.TargetBuffer > c.BufferCapacity ||
+                c.CurrentBuffer < 0 || c.CurrentBuffer > c.BufferCapacity ||
+                c.RefillRatePerTick is < 0 or > MaxBuffer ||
+                c.StrainThreshold < 0 || c.StrainThreshold > c.BufferCapacity ||
+                c.Priority is < -100_000 or > 100_000 ||
+                c.AttritionPerShortfallUnit is < 0 or > 10_000 ||
+                c.MaxReadinessPenalty is < 0 or > MaxReadinessPenaltyCap ||
+                c.ReadinessRecoveryPerTick is < 0 or > MaxReadinessPenaltyCap ||
+                c.ReadinessPenalty < 0 || c.ReadinessPenalty > c.MaxReadinessPenalty ||
+                c.CumulativeFlowDelivered < 0 || c.CumulativeShortfall < 0 || c.ConsecutiveShortfallTicks < 0 ||
+                c.Status is not ("supplied" or "strained" or "cutOff" or "inactive") ||
+                (!c.Active) != (c.Status == "inactive") ||
+                c.LastEvaluatedTick < 0 || c.LastEvaluatedTick > image.Tick ||
+                c.UpdatedTick < 0 || c.UpdatedTick > image.Tick ||
+                (c.ActorId != null && (!ModuleCatalog.ValidId(c.ActorId) || !ids.Known(c.ActorId))) ||
+                (c.GroupId != null && !ModuleCatalog.ValidId(c.GroupId)) ||
+                (c.AffiliationId != null && !ModuleCatalog.ValidId(c.AffiliationId)) ||
+                (c.SiteId != null && !ModuleCatalog.ValidId(c.SiteId)))
+                throw new InvalidDataException("Invalid supply consumer in checkpoint.");
+            prevId = c.ConsumerId;
+            book.consumers[c.ConsumerId] = new ConsumerRuntime
+            {
+                ConsumerId = c.ConsumerId,
+                NodeId = c.NodeId,
+                SupplyKind = c.SupplyKind,
+                BaseConsumptionPerTick = c.BaseConsumptionPerTick,
+                BufferCapacity = c.BufferCapacity,
+                TargetBuffer = c.TargetBuffer,
+                CurrentBuffer = c.CurrentBuffer,
+                RefillRatePerTick = c.RefillRatePerTick,
+                StrainThreshold = c.StrainThreshold,
+                Priority = c.Priority,
+                AttritionPerShortfallUnit = c.AttritionPerShortfallUnit,
+                MaxReadinessPenalty = c.MaxReadinessPenalty,
+                ReadinessRecoveryPerTick = c.ReadinessRecoveryPerTick,
+                ReadinessPenalty = c.ReadinessPenalty,
+                CumulativeFlowDelivered = c.CumulativeFlowDelivered,
+                CumulativeShortfall = c.CumulativeShortfall,
+                ConsecutiveShortfallTicks = c.ConsecutiveShortfallTicks,
+                Status = c.Status,
+                Active = c.Active,
+                LastEvaluatedTick = c.LastEvaluatedTick,
+                UpdatedTick = c.UpdatedTick,
+                ActorId = c.ActorId,
+                GroupId = c.GroupId,
+                AffiliationId = c.AffiliationId,
+                SiteId = c.SiteId
+            };
+        }
+
+        prevId = null;
+        foreach (var r in image.Regimes)
+        {
+            if (r == null || !ModuleCatalog.ValidId(r.RegimeId) ||
+                (prevId != null && string.CompareOrdinal(prevId, r.RegimeId) >= 0) ||
+                r.Scope is not ("global" or "affiliation" or "region" or "site" or "consumer") ||
+                (r.Scope == "global" ? r.ScopeId != null : (r.ScopeId == null || !ModuleCatalog.ValidId(r.ScopeId))) ||
+                (r.SupplyKind != null && !ModuleCatalog.ValidId(r.SupplyKind)) ||
+                r.ConsumptionMultiplierBps is < 0 or > MaxMultiplierBps ||
+                r.TargetBufferMultiplierBps is < 0 or > MaxMultiplierBps ||
+                r.AttritionMultiplierBps is < 0 or > MaxMultiplierBps ||
+                r.UpdatedTick < 0 || r.UpdatedTick > image.Tick ||
+                (r.UntilTick is long until && (until < r.UpdatedTick || until > MaxTick)) ||
+                (r.Reason != null && (string.IsNullOrWhiteSpace(r.Reason) || r.Reason.Length > MaxReasonLength)))
+                throw new InvalidDataException("Invalid supply regime in checkpoint.");
+            prevId = r.RegimeId;
+            book.regimes[r.RegimeId] = r;
+        }
+
+        long prevSeq = 0;
+        long prevTick = 0;
+        foreach (var tv in image.RecentTransitions)
+        {
+            if (tv == null || tv.Sequence <= prevSeq || tv.Sequence > image.TransitionSequence ||
+                tv.Tick < prevTick || tv.Tick > image.Tick ||
+                !ModuleCatalog.ValidId(tv.ConsumerId) || !ModuleCatalog.ValidId(tv.SupplyKind) ||
+                tv.PreviousStatus is not ("supplied" or "strained" or "cutOff" or "inactive") ||
+                tv.NewStatus is not ("supplied" or "strained" or "cutOff" or "inactive") ||
+                tv.PreviousStatus == tv.NewStatus ||
+                tv.Trigger is not ("recovery" or "cutOff" or "shortfall" or "reserveLow") ||
+                tv.Buffer < 0 || tv.Buffer > MaxBuffer ||
+                tv.ReadinessPenalty < 0 || tv.ReadinessPenalty > MaxReadinessPenaltyCap ||
+                (tv.SiteId != null && !ModuleCatalog.ValidId(tv.SiteId)) ||
+                (tv.ActorId != null && !ModuleCatalog.ValidId(tv.ActorId)) ||
+                (tv.AffiliationId != null && !ModuleCatalog.ValidId(tv.AffiliationId)))
+                throw new InvalidDataException("Invalid supply transition history entry in checkpoint.");
+            prevSeq = tv.Sequence;
+            prevTick = tv.Tick;
+            book.recentTransitions.Add(tv);
+        }
+
+        prevId = null;
+        foreach (var ev in image.Events)
+        {
+            if (ev == null || !ModuleCatalog.ValidId(ev.EventId) ||
+                (prevId != null && string.CompareOrdinal(prevId, ev.EventId) >= 0) ||
+                ev.Tick < 0 || ev.Tick > image.Tick || string.IsNullOrWhiteSpace(ev.RequestHash) ||
+                ev.Kind is not ("defineNode" or "defineEdge" or "updateEdge" or "registerConsumer" or "setRegime" or "replenish" or "advance") ||
+                (ev.Kind == "advance") != (ev.AdvanceResult != null))
+                throw new InvalidDataException("Invalid supply event record in checkpoint.");
+            if (ev.AdvanceResult is { } ar &&
+                (ar.Tick != ev.Tick || ar.Transitions == null || ar.Transitions.Length > MaxTransitionHistory))
+                throw new InvalidDataException("Invalid advance event payload in supply checkpoint.");
+            prevId = ev.EventId;
+            book.eventLog[ev.EventId] = ev;
+            book.eventsByTick.Add((ev.Tick, ev.EventId));
+        }
+
+        return book;
+
+        static void ValidateSortedTags(string[] tags)
+        {
+            string? prev = null;
+            foreach (string t in tags)
+            {
+                if (string.IsNullOrWhiteSpace(t) || t.Length > MaxTagLength || !ModuleCatalog.ValidId(t) ||
+                    (prev != null && string.CompareOrdinal(prev, t) >= 0))
+                    throw new InvalidDataException("Invalid or unsorted supply tag in checkpoint.");
+                prev = t;
+            }
+        }
+    }
+}
