@@ -109,6 +109,8 @@ internal static class ReusableCapacityContract
         TestFullReleaseHistory(root);
         TestReleaseRepeatedAfterReuseInOneTick(root);
         TestCancelledShortageKeepsItsRelease(root);
+        TestReturnedWorkKeepsItsRelease(root);
+        TestReleaseHistoryFilledInOneTick(root);
         TestSingleSlotContentionSwitchOtherWorkAndReuse(root);
         TestTwoSlotPoolAndUniqueAssets(root);
         TestCustodyOutlivesOperatorTransferAndReclaim(root);
@@ -283,6 +285,80 @@ internal static class ReusableCapacityContract
         Fill("other-b", 1);
         Reject<ArgumentException>(() => s.ReleaseCapacity(release), "Unknown or already released");
         Require(Post("job"), "The ID of a dropped shortage order must be free again.");
+    }
+
+    // The same for a slot that was emptied right after the work in it was confirmed (#331).
+    private static void TestReturnedWorkKeepsItsRelease(string root)
+    {
+        const int retain = 8, limit = retain + 64;
+        var manifest = MakeManifest("cap-held", "br2") with { Compaction = new CompactionPolicy(8, 8, 8) { RetainSettledOrders = retain } };
+        using var s = OpenBay(manifest, Path.Combine(root, "cap-held.sim"), 1);
+        bool Open(string id) => s.OpenOrder(new(id, "ada", $"item-{id}", 1, "c0", "job", 1, "c1", "bay", "observer", 500, Source: "observer"));
+        void Fill(string name)
+        {
+            for (int i = 0; i < limit + 8; i++)
+            {
+                Open($"{name}{i:D3}");
+                s.ReturnOrder(new($"{name}{i:D3}", "ada", "observer", 0, "bay", $"item-{name}{i:D3}", 1, "c0"));
+            }
+        }
+
+        Open("job");
+        s.AdvanceAutonomy(new(1, 64, 1));
+        s.AdvanceAutonomy(new(2, 64, 2));
+        ConfirmStep(s, "ada", "c1");
+        var held = s.OrderStatus(new("job")).CapacityClaim!;
+        Require(held.State == "held", "Setup: the finished work must still hold its slot.");
+        var release = new CapacityRelease(held.ClaimId, held.Token, "bay", "cradle", "job", "observer", held.Assignment, 2, "ev-job", "ada");
+        Require(s.ReleaseCapacity(release), "The slot was not released.");
+        s.ReturnOrder(new("job", "ada", "observer", 0, "bay", "item-job", 1, "c1"));
+        Fill("other-a");
+        Require(!s.ReleaseCapacity(release), "An order that emptied its slot in this tick was dropped.");
+        FinishOrder(s, "next", 1); // Until then, Ada's last receipt keeps the order as well.
+        Fill("other-b");
+        Reject<ArgumentException>(() => s.ReleaseCapacity(release), "Unknown or already released");
+    }
+
+    // Releases of this tick never go. A list full of them refuses the next release, but only until the next tick (#331).
+    private static void TestReleaseHistoryFilledInOneTick(string root)
+    {
+        const int max = 8_192;
+        var manifest = MakeManifest("cap-tick");
+        string slot = Path.Combine(root, "cap-tick.sim");
+        var s = OpenBay(manifest, slot, 1);
+        try
+        {
+            s.ReportCapacity(new("bay", "shelf", "observer", 1, 0, 1, true, "custody"));
+            s.PostShortageOrder(new("t-job", "job", "item-job", 1, "c0", "job", 1, "c1", "bay", "observer", 500, Source: "observer"));
+            // Ada takes the order, stores the goods and empties the shelf again.
+            CapacityRelease Store(int round)
+            {
+                s.ClaimShortageOrder(new("t-job", "ada", "observer", round * 2 + 1, 0));
+                s.DepositOrder(new("job", "ada", "item-job", 1, "c0", "bay", "observer", s.OrderStatus(new("job")).Assignment, round + 1, 0, 400, 1) { CapacityId = "shelf" });
+                var claim = s.OrderStatus(new("job")).CapacityClaim!;
+                return new(claim.ClaimId, claim.Token, "bay", "shelf", "job", "observer", claim.Assignment, 0, $"ev-{round}", "ada", round + 1);
+            }
+            var releases = new List<CapacityRelease>();
+            for (int i = 0; i < max; i++)
+            {
+                releases.Add(Store(i));
+                Require(s.ReleaseCapacity(releases[i]), "The shelf was not released.");
+                s.ReleaseShortageOrder(new("t-job", "ada", "observer", i * 2 + 2, 0, "again", "bay", i + 1, "observer"));
+            }
+            var next = Store(max);
+            string before = WorkState(s);
+            Reject<ArgumentException>(() => s.ReleaseCapacity(next), "Released capacity history limit reached.");
+            Require(WorkState(s) == before && releases.All(r => !s.ReleaseCapacity(r)), "The refused release changed something.");
+            s.Save();
+            s.Dispose();
+            s = OpenBay(manifest, slot, 1);
+            Reject<ArgumentException>(() => s.ReleaseCapacity(next), "Released capacity history limit reached.");
+
+            s.AdvanceAutonomy(new(1, 64, 1));
+            Require(s.ReleaseCapacity(next with { Tick = 1 }), "The next tick must make room again.");
+            Require(releases.Count(r => { try { return !s.ReleaseCapacity(r); } catch (ArgumentException) { return false; } }) == max - 1, "Exactly one old release must go.");
+        }
+        finally { s.Dispose(); }
     }
 
     // Without order clean-up, a full list of releases drops the oldest one instead of locking every slot (#331).
