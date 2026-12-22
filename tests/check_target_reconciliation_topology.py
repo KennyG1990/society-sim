@@ -319,7 +319,7 @@ def test_scaled_topology_and_br2_folding(root: Path, dotnet: str, GameConnection
     plain_cfg, _ = _cfg(root, "scale-plain", world="scale-w")
     _rejected_connect(root, dotnet, plain_cfg, br2_slot, br2_sha)
 
-    # 2. Pinning guarantees: active Step.MapRevision and JourneyStop pins must NEVER be folded away.
+    # 2. The map of a step under way must NEVER be folded away. A finished JourneyStop outlives its map (#332).
     pin_cfg, pin_slot = _cfg(
         root, "pin-br2", world="pin-w", encoding="br2",
         compaction={"retainObservations": 8, "retainTransfers": 8, "retainUses": 8, "retainHabitatChanges": 2},
@@ -351,18 +351,24 @@ def test_scaled_topology_and_br2_folding(root: Path, dotnet: str, GameConnection
         g.call("reviseHabitat", revision=5, kind="add", siteId="C")
         g.call("reviseHabitat", revision=6, kind="connect", siteId="A", other="C", cost=3)
         g.call("reviseHabitat", revision=7, kind="connect", siteId="C", other="B", cost=4)
-        g.call("stopJourney", world="pin-w", eventId="stop-1", actorId="a1", revision=0,
-               token=trip["token"], origin="A", destination="B", siteId="C", tick=2, mapRevision=7, reason="detour", elapsed=2)
+        _durable(g)
+        ep = g.call("sessionStats")["epoch"]
+        assert ep["foldedHabitatChanges"] == 3, f"Pin violated! Expected 3 (minPinned=4 -> targetFold<=3), got {ep}"
+        stop = dict(world="pin-w", eventId="stop-1", actorId="a1", revision=0, token=trip["token"], origin="A",
+                    destination="B", siteId="C", tick=2, mapRevision=7, reason="detour", elapsed=2)
+        g.call("stopJourney", **stop)
 
         for r in range(8, 28):
             g.call("reviseHabitat", revision=r, kind="add", siteId=f"aux-{r}")
 
         pin_sha = _durable(g)
         ep = g.call("sessionStats")["epoch"]
-        assert ep["foldedHabitatChanges"] == 3, f"Pin violated! Expected 3 (minPinned=4 -> targetFold<=3), got {ep}"
+        assert ep["foldedHabitatChanges"] == 25, f"A finished stop must not hold back folding. Expected 27 - 2, got {ep}"
 
     with GameConnection(pin_cfg, pin_slot, dotnet=dotnet, expected_sha256=pin_sha) as g:
-        assert g.call("sessionStats")["epoch"]["foldedHabitatChanges"] == 3
+        assert g.call("sessionStats")["epoch"]["foldedHabitatChanges"] == 25
+        assert g.call("stopJourney", **stop) == {"applied": False}
+        denied(g, "stopJourney", **{**stop, "reason": "other"})
         assert g.call("knownSite", actorId="a1", siteId="aux-27")["state"] == "unknown"
 
     # 3. Exact boundary retainHabitatChanges=0 with active Step created AT foldedThrough == CurrentMapRevision
