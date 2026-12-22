@@ -465,6 +465,30 @@ internal static class ContextValidation
             throw new Exception("Fork ResolveDecision did not charge operation budget.");
         }
         catch (InvalidOperationException) { }
+
+        static void ExpectInvalid(Action act, string why)
+        {
+            try
+            {
+                act();
+                throw new Exception($"Expected ArgumentException: {why}");
+            }
+            catch (ArgumentException) { }
+        }
+
+        // 9. MaxEvidence == 0 still runs ContextRetrieval query validation
+        ExpectInvalid(() => s.PrepareDecision(new("other", 0, MaxEvidence: 0) { Question = " " }),
+            "MaxEvidence=0 with blank Question");
+        ExpectInvalid(() => s.PrepareDecision(new("other", 0, MaxEvidence: 0) { MaxBytes = 100 }),
+            "MaxEvidence=0 with out-of-range MaxBytes");
+        ExpectInvalid(() => s.PrepareDecision(new("other", 0, MaxEvidence: 0) { Domains = ["event", "event"] }),
+            "MaxEvidence=0 with duplicate Domains");
+        ExpectInvalid(() => s.PrepareDecision(new("other", 0, MaxEvidence: 0) { Practice = new PracticeScope() }),
+            "MaxEvidence=0 with empty Practice");
+        ExpectInvalid(() => s.PrepareDecision(new("other", 0, MaxEvidence: 0) { EpisodeId = "ep-1", Practice = new PracticeScope("repair") }),
+            "MaxEvidence=0 with conflicting EpisodeId and Practice");
+        ExpectInvalid(() => s.PrepareDecision(new("other", 0, MaxEvidence: 0) { AdditionalListeners = ["listener"] }),
+            "MaxEvidence=0 with AdditionalListeners and null ListenerId");
     }
 
     public static void TransportChecks()

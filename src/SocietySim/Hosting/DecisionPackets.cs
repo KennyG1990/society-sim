@@ -245,9 +245,9 @@ internal sealed class DecisionPacketBook
 
         Evidence[] BuildEvidence(ContextQuery query)
         {
-            if (request.MaxEvidence == 0) return [];
-            var retrieval = new ContextRetrieval(world, memory, query, domains, social, sensors, ids);
-            return retrieval.Compile(retrieval.Search()).Evidence;
+            var retrieval = new ContextRetrieval(world, request.MaxEvidence == 0 ? null : memory, query, domains,
+                request.MaxEvidence == 0 ? null : social, request.MaxEvidence == 0 ? null : sensors, ids);
+            return request.MaxEvidence == 0 ? [] : retrieval.Compile(retrieval.Search()).Evidence;
         }
 
         byte[] EnvelopeDigest(long goalRevision, DecisionCandidate[] legal, Disposition? personality,
