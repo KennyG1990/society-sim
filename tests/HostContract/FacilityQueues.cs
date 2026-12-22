@@ -768,7 +768,7 @@ internal static class FacilityQueuesContract
             smg.SetCapabilityGrant(new("mg-exp", 0, "exp-0", "global", null, "cap-ma", true, UntilTick: 3));
             smg.EnqueueFacilityItem(new("me-1", 3, "it-mu", "fac-m", "rec-mu"));
 
-            // At tick 8 it-mu finishes & evicts exp-0 to store unlock/it-mu/cap-mb (4096 grants total, 0 evictable left!).
+            // At tick 8 it-mu finishes & evicts exp-0 to store unlock/global/0:/cap-mb (4096 grants total, 0 evictable left!).
             // Calling SetCapabilityGrant on exp-0 at tick 10 must roll back cleanly instead of writing 4097 grants or advancing clock!
             Reject<InvalidOperationException>(() =>
                 smg.SetCapabilityGrant(new("mg-fail", 10, "exp-0", "global", null, "cap-ma", true, UntilTick: 20)), "Maximum");
@@ -1567,22 +1567,126 @@ internal static class FacilityQueuesContract
                 "unavailable on an open item's facility");
         }
 
-        // #8 ItemId + CapabilityId containing '/' do not collide
+        // #8 ScopeId + CapabilityId containing '/' do not collide, and reused item IDs / matching host grant IDs preserve prior unlocks
         {
             string slot = Path.Combine(root, "q-slash-id.sim");
             var mf = Manifest("w-slash");
             using var s = EngineSession.Connect(mf, slot);
             s.DefineCapability(new("c1", 0, "c"));
             s.DefineCapability(new("c2", 0, "b/c"));
-            s.DefineFacility(new("f", 0, "fac-s", "lab", ConcurrencySlots: 2));
-            s.DefineQueueRecipe(new("r1", 0, "r1", "lab", 1, GrantsCapabilityId: "c", GrantsScope: "global"));
-            s.DefineQueueRecipe(new("r2", 0, "r2", "lab", 2, GrantsCapabilityId: "b/c", GrantsScope: "global"));
-            s.EnqueueFacilityItem(new("e1", 0, "a/b", "fac-s", "r1"));
-            s.EnqueueFacilityItem(new("e2", 0, "a", "fac-s", "r2"));
+            s.DefineFacility(new("f1", 0, "a/b", "lab", ConcurrencySlots: 2));
+            s.DefineFacility(new("f2", 0, "a", "lab", ConcurrencySlots: 2));
+            s.DefineQueueRecipe(new("r1", 0, "r1", "lab", 1, GrantsCapabilityId: "c", GrantsScope: "facility"));
+            s.DefineQueueRecipe(new("r2", 0, "r2", "lab", 2, GrantsCapabilityId: "b/c", GrantsScope: "facility"));
+            s.EnqueueFacilityItem(new("e1", 0, "same-item", "a/b", "r1"));
+            s.EnqueueFacilityItem(new("e2", 0, "same-item-2", "a", "r2"));
             s.AdvanceQueues(new("adv", 2));
-            var unlocked = s.EvaluateCapabilities().UnlockedCapabilities;
-            Require(unlocked.Contains("c") && unlocked.Contains("b/c") && s.QueueStatus().Grants.Length == 2,
-                $"Slash grant ID collision dropped capability: [{string.Join(", ", unlocked)}].");
+            Require(s.EvaluateCapabilities(new(FacilityId: "a/b")).UnlockedCapabilities.Contains("c") &&
+                    s.EvaluateCapabilities(new(FacilityId: "a")).UnlockedCapabilities.Contains("b/c") &&
+                    s.QueueStatus().Grants.Length == 2,
+                "Slash grant ID collision dropped capability.");
+        }
+
+        // Claude R3 MEDIUM (item rollover + recipe rollover): reusing a rolled-over itemId never overwrites another facility's unlock grant
+        foreach (bool viaItemRollover in new[] { false, true })
+        {
+            string slot = Path.Combine(root, $"q-reuse-item-id-{viaItemRollover}.sim");
+            var mf = Manifest($"w-reuse-{viaItemRollover}", encoding: "br2");
+            long t = 0;
+            int ev = 0;
+            string Ev() => $"eu-{ev++}";
+            using (var s = EngineSession.Connect(mf, slot))
+            {
+                s.DefineCapability(new(Ev(), 0, "badge"));
+                s.DefineFacility(new(Ev(), 0, "f0", "lab", ConcurrencySlots: 4, MaxQueueDepth: 256));
+                s.DefineFacility(new(Ev(), 0, "f1", "lab", ConcurrencySlots: 4, MaxQueueDepth: 256));
+                s.DefineQueueRecipe(new(Ev(), 0, "train", "lab", 1, GrantsCapabilityId: "badge", GrantsScope: "facility"));
+
+                if (viaItemRollover)
+                {
+                    for (int f = 0; f < 32; f++)
+                        s.DefineFacility(new(Ev(), 0, $"m{f}", "mill", ConcurrencySlots: 64, MaxQueueDepth: 256));
+                    s.DefineQueueRecipe(new(Ev(), 0, "grind", "mill", 1));
+                    s.EnqueueFacilityItem(new(Ev(), 0, "train-1", "f0", "train"));
+                    t = 5;
+                    s.AdvanceQueues(new(Ev(), t));
+
+                    int n = 0;
+                    while (n < 8_300)
+                    {
+                        for (int k = 0; k < 4_000 && n < 8_300; k++, n++)
+                            s.EnqueueFacilityItem(new(Ev(), t, $"x{n}", $"m{n % 32}", "grind"));
+                        t += 10;
+                        s.AdvanceQueues(new(Ev(), t));
+                    }
+                }
+                else
+                {
+                    // Cascade-drop train-1's terminal record via recipe rollover past 1,024 recipes
+                    s.DefineQueueRecipe(new(Ev(), 0, "r-temp", "lab", 1, GrantsCapabilityId: "badge", GrantsScope: "facility"));
+                    s.EnqueueFacilityItem(new(Ev(), 0, "train-1", "f0", "r-temp"));
+                    t = 2;
+                    s.AdvanceQueues(new(Ev(), t));
+                    s.DefineQueueRecipe(new(Ev(), t, "r-temp", "lab", 1, GrantsCapabilityId: "badge", GrantsScope: "facility", Active: false));
+                    t++;
+                    for (int r = 0; r < 1_024; r++)
+                    {
+                        s.DefineQueueRecipe(new(Ev(), t, $"pad-{r:D4}", "lab", 1, Active: false));
+                        t++;
+                    }
+                    Require(!s.QueueStatus(new(IncludeTerminal: true)).Items.Any(i => i.ItemId == "train-1"),
+                        "Setup: expected train-1 to roll out via recipe eviction.");
+                }
+
+                s.EnqueueFacilityItem(new(Ev(), t, "train-1", "f1", "train"));
+                t += 5;
+                s.AdvanceQueues(new(Ev(), t));
+                Require(s.EvaluateCapabilities(new(FacilityId: "f0")).UnlockedCapabilities.Contains("badge") &&
+                        s.EvaluateCapabilities(new(FacilityId: "f1")).UnlockedCapabilities.Contains("badge"),
+                    $"Reused itemId overwrote f0's badge unlock (viaItemRollover={viaItemRollover}).");
+                s.Save();
+            }
+            using (var re = EngineSession.Connect(mf, slot))
+            {
+                Require(re.EvaluateCapabilities(new(FacilityId: "f0")).UnlockedCapabilities.Contains("badge") &&
+                        re.EvaluateCapabilities(new(FacilityId: "f1")).UnlockedCapabilities.Contains("badge"),
+                    $"Reused itemId unlock retention failed reopen parity (viaItemRollover={viaItemRollover}).");
+            }
+        }
+
+        // Host grant ID matching deterministic unlock ID for a different scope/capability is preserved without overwrite
+        {
+            string slot = Path.Combine(root, "q-host-grant-collision.sim");
+            var mf = Manifest("w-host-col", encoding: "br2");
+            using (var s = EngineSession.Connect(mf, slot))
+            {
+                s.DefineCapability(new("cp", 0, "cap-p"));
+                s.DefineCapability(new("cb", 0, "badge"));
+                s.DefineCapability(new("co", 0, "cap-other"));
+                s.DefineFacility(new("ff", 0, "f0", "lab"));
+                s.DefineQueueRecipe(new("rr", 0, "train", "lab", 1, GrantsCapabilityId: "badge", GrantsScope: "facility"));
+                for (int i = 0; i < 4_094; i++)
+                    s.SetCapabilityGrant(new($"gp-{i}", 0, $"gp-{i:D4}", "global", null, "cap-p", true));
+                // Host grant occupying the exact base unlock ID for a different scope & capability
+                s.SetCapabilityGrant(new("gh", 0, "unlock/facility/2:f0/badge", "global", null, "cap-other", true));
+                s.EnqueueFacilityItem(new("et", 0, "train-1", "f0", "train"));
+                s.AdvanceQueues(new("adv", 2));
+                var st = s.QueueStatus();
+                var hostGrant = st.Grants.Single(g => g.GrantId == "unlock/facility/2:f0/badge");
+                Require(st.Grants.Length == 4_096 &&
+                        hostGrant.Scope == "global" && hostGrant.CapabilityId == "cap-other" &&
+                        st.Grants.Any(g => g.GrantId == "unlock/facility/2:f0/badge#1" && g.Scope == "facility" && g.ScopeId == "f0" && g.CapabilityId == "badge") &&
+                        s.EvaluateCapabilities(new(FacilityId: "f0")).UnlockedCapabilities.Contains("badge") &&
+                        s.EvaluateCapabilities().UnlockedCapabilities.Contains("cap-other"),
+                    "Unlock grant overwrote unrelated host grant or failed #1 disambiguation.");
+                s.Save();
+            }
+            using (var re = EngineSession.Connect(mf, slot))
+            {
+                Require(re.EvaluateCapabilities(new(FacilityId: "f0")).UnlockedCapabilities.Contains("badge") &&
+                        re.EvaluateCapabilities().UnlockedCapabilities.Contains("cap-other"),
+                    "Disambiguated unlock grant failed reopen parity.");
+            }
         }
 
         // Challenger regression checks (45f14159 M1, M2, L1, L2, L3, L4)

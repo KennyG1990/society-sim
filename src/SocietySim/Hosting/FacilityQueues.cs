@@ -826,11 +826,29 @@ internal sealed class QueuesBook
         return $"recipe:{recipeId[..prefixLen]}#{hash}";
     }
 
-    private static string DeterministicUnlockGrantId(string itemId, string capId)
+    private static string DeterministicUnlockGrantId(string scope, string? scopeId, string capId)
     {
-        string raw = $"unlock/{itemId.Length}:{itemId}/{capId}";
+        string sId = scopeId ?? "";
+        string raw = $"unlock/{scope}/{sId.Length}:{sId}/{capId}";
         if (raw.Length <= MaxTextLength) return raw;
         return "unlock/h/" + Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(raw)))[..32];
+    }
+
+    private string ResolveWritableUnlockGrantId(string baseGrantId, string scope, string? scopeId, string capId)
+    {
+        if (!grants.TryGetValue(baseGrantId, out var existing) ||
+            (existing.Scope == scope && existing.ScopeId == scopeId && existing.CapabilityId == capId))
+            return baseGrantId;
+
+        for (int n = 1; ; n++)
+        {
+            string cand = baseGrantId.Length + 12 <= MaxTextLength
+                ? $"{baseGrantId}#{n}"
+                : "unlock/h/" + Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{baseGrantId}#{n}")))[..32];
+            if (!grants.TryGetValue(cand, out var ex) ||
+                (ex.Scope == scope && ex.ScopeId == scopeId && ex.CapabilityId == capId))
+                return cand;
+        }
     }
 
     private static bool TryResolveUnlockGrant(
@@ -870,7 +888,7 @@ internal sealed class QueuesBook
             capId = "";
             return false;
         }
-        grantId = DeterministicUnlockGrantId(itemId, gCap);
+        grantId = DeterministicUnlockGrantId(s, sId, gCap);
         scope = s;
         scopeId = sId;
         capId = gCap;
@@ -984,7 +1002,7 @@ internal sealed class QueuesBook
             var it = items[id];
             if (TryResolveUnlockGrant(it, facilities[it.FacilityId], out string grantId, out string scope, out string? scopeId, out string capId) &&
                 !HasPermanentGrant(scope, scopeId, capId) &&
-                !grants.ContainsKey(grantId))
+                (!grants.TryGetValue(grantId, out var ex) || ex.Scope != scope || ex.ScopeId != scopeId || ex.CapabilityId != capId))
             {
                 pendingUnlockers++;
                 if (grants.Count + pendingUnlockers + extraSlots > MaxGrants) return true;
@@ -1206,12 +1224,16 @@ internal sealed class QueuesBook
                 var rec = recipes[it.RecipeId];
                 bool resolvesUnlock = TryResolveUnlockGrant(it, fac, out string grantId, out string scope, out string? scopeId, out string grantCap);
                 bool needsNewGrant = resolvesUnlock && !HasPermanentGrant(scope, scopeId, grantCap);
-                if (needsNewGrant && !grants.ContainsKey(grantId) && grants.Count >= MaxGrants)
+                if (needsNewGrant)
                 {
-                    if (HasEvictableGrantBefore(nextTick) && foldedGrants < MaxFolded)
-                        EvictOldestGrantBefore(nextTick);
-                    else
-                        throw new InvalidOperationException("Maximum capability grant count reached.");
+                    grantId = ResolveWritableUnlockGrantId(grantId, scope, scopeId, grantCap);
+                    if (!grants.ContainsKey(grantId) && grants.Count >= MaxGrants)
+                    {
+                        if (HasEvictableGrantBefore(nextTick) && foldedGrants < MaxFolded)
+                            EvictOldestGrantBefore(nextTick);
+                        else
+                            throw new InvalidOperationException("Maximum capability grant count reached.");
+                    }
                 }
 
                 it.Status = "completed";
