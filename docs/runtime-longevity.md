@@ -44,7 +44,7 @@ Long-running simulations with continuous procedures or shortage dispatches recyc
 
 A capacity claim released in the current tick keeps its order until the next tick, so a repeated release can't reach a new order with the same ID.
 
-Borrowed assets and command records clean up full lists without a setting: see [borrowed assets](borrowed-assets.md#long-running-worlds) and [command](command.md).
+Borrowed assets and command records clean up full lists without a setting: see [borrowed assets](borrowed-assets.md#long-running-worlds) and [command](command.md). Map changes do it with `retainHabitatChanges`: see [habitat](habitat.md).
 
 ## 5. Lockless Checkpoint Export & Stream/Byte Restore
 

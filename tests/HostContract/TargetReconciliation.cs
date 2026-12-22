@@ -216,7 +216,7 @@ internal static class TargetReconciliationContract
         catch (InvalidDataException) { mismatchRejected = true; }
         Require(mismatchRejected, "Mismatched Epoch.FoldedHabitatChanges vs FoldedMap must be rejected.");
 
-        // Exact scaled limits: 2048 sites / 64 neighbors / 256 targets / 65536 changes accepted; +1 rejected; br2 fold clears 65536 ceiling
+        // Exact scaled limits: 2048 sites / 64 neighbors / 256 targets / 65536 changes accepted; +1 rejected without retainHabitatChanges, accepted with it
         string limitSlot = Path.Combine(directory, "limit-ceiling.sim");
         var limitManifest = scaledManifest with { World = "v4-limits", Compaction = new(16, 16, 16) { RetainHabitatChanges = 16 } };
         var okSites = new Site[2048];
@@ -247,25 +247,35 @@ internal static class TargetReconciliationContract
             for (int rev = 1; rev <= 65_536; rev++)
                 lim.ReviseHabitat(new(rev, "connect", "s-0", $"s-{(rev % 64) + 1}", (rev % 5) + 1));
 
-            bool overChangeCap = false;
-            try { lim.ReviseHabitat(new(65_537, "connect", "s-0", "s-1", 2)); }
-            catch (ArgumentException) { overChangeCap = true; }
-            Require(overChangeCap, "Expected 65,537th live habitat change before compaction to be rejected.");
+            Require(lim.ReviseHabitat(new(65_537, "connect", "s-0", "s-1", 2)),
+                "Expected a running world with retainHabitatChanges to accept its 65,537th habitat change (#332).");
 
             var tkt = lim.BeginSave();
             CheckpointReceipt rec;
             while ((rec = lim.SaveStatus(tkt)).State == "writing")
                 System.Threading.Thread.Sleep(5);
             Require(rec.State == "durable", "Expected durable limit-ceiling br2 save.");
-            Require(lim.ReadStats().Epoch?.FoldedHabitatChanges == 65_536 - 16,
-                "Expected 65,520 folded habitat changes on 65,536-edit br2 save.");
+            Require(lim.ReadStats().Epoch?.FoldedHabitatChanges == 65_537 - 16,
+                "Expected 65,521 folded habitat changes on 65,537-edit br2 save.");
             scaledSha = rec.PayloadSha256!;
         }
 
         using (var limReopen = EngineSession.OpenVerified(limitManifest, limitSlot, scaledSha))
         {
-            Require(limReopen.ReviseHabitat(new(65_537, "connect", "s-0", "s-1", 3)),
-                "Expected br2 habitat folding to allow 65,537th cumulative revision across epochs.");
+            Require(limReopen.ReviseHabitat(new(65_538, "connect", "s-0", "s-1", 3)),
+                "Expected br2 habitat folding to allow 65,538th cumulative revision across epochs.");
+        }
+
+        using (var full = EngineSession.Connect(limitManifest with { World = "v4-limits-full", Compaction = new(16, 16, 16) }, Path.Combine(directory, "limit-full.sim")))
+        {
+            full.SetupAutonomy(new(okSites.Select((s, i) => i == 0 ? s with { Targets = [] } : s).ToArray()));
+            for (int rev = 1; rev <= 65_536; rev++)
+                full.ReviseHabitat(new(rev, "connect", "s-0", $"s-{(rev % 64) + 1}", (rev % 5) + 1));
+
+            bool overChangeCap = false;
+            try { full.ReviseHabitat(new(65_537, "connect", "s-0", "s-1", 2)); }
+            catch (ArgumentException) { overChangeCap = true; }
+            Require(overChangeCap, "Expected 65,537th habitat change without retainHabitatChanges to be rejected.");
         }
 
         Console.WriteLine("PASS: reconcileTarget, scaled habitat topology, br2 habitat compaction, and tamper rejection.");

@@ -1763,7 +1763,8 @@ internal sealed partial class Behavior
             if (m.LastReceipt?.Asset is { } proof)
             {
                 if (m.LastResult is not { Step.Asset: { } intent } last ||
-                    (!assets.TryGetValue(proof.AssetId, out var a) && droppedAssets == 0) ||
+                    // An item is only dropped in a later tick than the one it came back in.
+                    (!assets.TryGetValue(proof.AssetId, out var a) && (droppedAssets == 0 || last.Tick >= tick)) ||
                     proof.AssetId != intent.AssetId ||
                     proof.HolderId != m.Profile.ActorId ||
                     proof.RecipientId != intent.RecipientId ||
