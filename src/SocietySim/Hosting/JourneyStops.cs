@@ -135,21 +135,29 @@ internal sealed partial class Behavior
 
     private void RestoreStops(StopRecord[]? saved)
     {
-        var latest=new Dictionary<string,JourneyStop>(StringComparer.Ordinal);
+        const string invalid="Invalid stop history.";
+        var latest=new Dictionary<string,StopRecord>(StringComparer.Ordinal);
         var tokens=new HashSet<string>(StringComparer.Ordinal);
+        JourneyStop? last=null;
         foreach (var row in saved??[])
         {
+            ArgumentNullException.ThrowIfNull(row);
             var r=row.Stop;
             var m=minds[r.ActorId];
+            // The order decides which stop is an actor's latest and which one is dropped first, so it must be the real one.
+            Require(last==null || last.Tick<=r.Tick && last.MapRevision<=r.MapRevision,invalid);
+            if (latest.TryGetValue(r.ActorId,out var before))
+                Require(before.Turns<row.Turns && before.Stop.Revision<=r.Revision,invalid);
+            last=r;
             ValidateStop(r,m,row.Trip,row.Turns);
             Require(row.Proof==Hash(row with { Proof="" }) && tokens.Add(r.Token) &&
-                m.Step?.Token!=r.Token && !stops.ContainsKey(r.EventId),"Invalid stop history.");
-            AddStop(row,latest.GetValueOrDefault(r.ActorId));
-            latest[r.ActorId]=r;
+                m.Step?.Token!=r.Token && !stops.ContainsKey(r.EventId),invalid);
+            AddStop(row,before?.Stop);
+            latest[r.ActorId]=row;
         }
         foreach (var m in minds.Values)
         {
-            Require(m.LastStop==latest.GetValueOrDefault(m.Profile.ActorId),"Missing stop receipt.");
+            Require(m.LastStop==latest.GetValueOrDefault(m.Profile.ActorId)?.Stop,"Missing stop receipt.");
             if (m.LastResult is { Kind:"stopped" } e)
                 Require(m.LastStop is {} r && e==new LifeEvent(r.ActorId,r.Tick,"stopped",r.SiteId,stops[r.EventId].Row.Trip)
                     && m.Place==r.SiteId,"Incorrect stopped position.");

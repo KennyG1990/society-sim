@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using SocietySim.Hosting;
 
 /// <summary>A host can stop journeys for years. The save keeps each actor's latest stop and 4,096 earlier ones (#381).</summary>
@@ -21,14 +23,16 @@ internal static class JourneyStopRolloverContract
         new(1, "roads", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { CheckpointEncoding = encoding };
 
     /// <summary>The meal is at "inn". The two other places lie next to each other, so every way there can be stopped at the third.</summary>
-    private static EngineSession Start(string slot, string? encoding, params string[] actors)
+    private static EngineSession Start(string slot, string? encoding, params string[] actors) => Start(slot, encoding, "host", actors);
+
+    private static EngineSession Start(string slot, string? encoding, string execution, string[] actors)
     {
         var game = EngineSession.Connect(Manifest(encoding), slot);
         game.DefineNeed(new("food", 100, 0));
         game.DefineResource(new("meal", 1_000));
         game.DefineAction(new("eat", 1, "meal", 1, 1, [new("food", 50)]));
         game.SupplyTarget(new("table", "meal", 900, 1));
-        game.SetupAutonomy(new([new("inn", ["north", "south"], ["table"]), new("north", ["inn", "south"], []), new("south", ["inn", "north"], [])], Execution: "host"));
+        game.SetupAutonomy(new([new("inn", ["north", "south"], ["table"]), new("north", ["inn", "south"], []), new("south", ["inn", "north"], [])], Execution: execution));
         foreach (string who in actors)
         {
             game.BindActor(new(who, who, "person"));
@@ -74,7 +78,7 @@ internal static class JourneyStopRolloverContract
     }
 
     internal static readonly (string Name, Action<string> Run)[] Sections =
-        [("oldest first", OldestFirst), ("one tick", OneTick), ("back on the road", BackOnTheRoad)];
+        [("oldest first", OldestFirst), ("one tick", OneTick), ("back on the road", BackOnTheRoad), ("edited saves", EditedSaves)];
 
     public static void Check(string directory)
     {
@@ -170,5 +174,75 @@ internal static class JourneyStopRolloverContract
         var step = game.ReadAutonomy(new("idle")).Actor!;
         Require(game.StopJourney(new("roads", all[0].EventId, "idle", 0, step.Step!.Token, step.Place, "inn", step.Place == "north" ? "south" : "north", 69, 0, "blocked")), "The ID of a dropped stop is free.");
         Reopen(game, slot, null).Dispose();
+    }
+
+    // The order in the save says which stop is an actor's latest and which one goes first, so a save with another order is refused.
+    private static void EditedSaves(string root)
+    {
+        string slot = Path.Combine(root, "edited.sim");
+        const string invalid = "Invalid stop history.";
+        using (var game = Start(slot, null, "mixed", ["ada", "bo"]))
+        {
+            string session = game.ReadExecution(new()).SessionId;
+            void Owner(string who, string executor, long revision) =>
+                Require(game.SetExecutor(new(session, who, executor, revision, game.ReadExecution(new()).Batch, game.ReadExecution(new(who)).Turns!.Value)), $"Setup: {executor}.");
+            int count = 0;
+            void Stops(long tick, int map, params string[] actors)
+            {
+                while (!game.AdvanceAutonomy(new(tick, 512, game.ReadAutonomy(new()).Batch + 1) { SessionId = session }).CaughtUp) { }
+                foreach (string who in actors)
+                {
+                    var mind = game.ReadAutonomy(new(who)).Actor!;
+                    Require(mind.Step is { ActionId: null, Destination: "inn" }, $"Setup: {who} must be on the way at tick {tick}.");
+                    Require(game.StopJourney(new("roads", $"stop{count++}", who, 1, mind.Step!.Token, mind.Place, "inn", mind.Place == "north" ? "south" : "north", tick, map, "blocked", SessionId: session)), "Setup: stop.");
+                }
+            }
+            Owner("ada", "host", 1);
+            Owner("bo", "host", 1);
+            Stops(0, 0, "ada", "bo");  // 0 and 1
+            Stops(3, 0, "ada", "bo");  // 2 and 3
+            Require(game.ReviseHabitat(new(1, "shelter", "inn")), "Setup: a new map.");
+            Stops(3, 1, "ada", "bo");  // 4 and 5
+            Stops(3, 1, "ada");        // 6
+            Stops(3, 1, "ada");        // 7
+            Owner("ada", "sim", 2);
+            game.Save();
+        }
+
+        var manifest = Manifest(null);
+        static JsonArray Rows(JsonObject save) => save["behavior"]!["autonomy"]!["stops"]!.AsArray();
+        static string Hash(object value) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, EngineSession.Json)));
+        // A row with its own token and proof, so that only the checks on the order can refuse it.
+        static JsonNode Edited(JsonObject save, int index, Func<StopRecord, StopRecord> edit)
+        {
+            var row = edit(Rows(save)[index].Deserialize<StopRecord>(EngineSession.Json)!);
+            string token = Hash(new { world = "roads", row.Stop.ActorId, row.Turns, Place = row.Stop.Origin, trip = row.Trip with { Token = "" } });
+            row = row with { Stop = row.Stop with { Token = token }, Trip = row.Trip with { Token = token }, Proof = "" };
+            return JsonSerializer.SerializeToNode(row with { Proof = Hash(row) }, EngineSession.Json)!;
+        }
+        static void Swap(JsonObject save, int a, int b)
+        {
+            var rows = Rows(save);
+            var (first, second) = (rows[a]!.DeepClone(), rows[b]!.DeepClone());
+            (rows[a], rows[b]) = (second, first);
+        }
+
+        SaveEdits.Open(manifest, slot, save => Rows(save)[0] = Edited(save, 0, row => row with { Stop = row.Stop with { Reason = "delayed" } }));
+        SaveEdits.Open(manifest, slot, save => Swap(save, 0, 1)); // Two actors, same tick and map: either may have come first.
+        SaveEdits.Refuse(manifest, slot, invalid, save => Swap(save, 1, 2)); // Later tick first.
+        SaveEdits.Refuse(manifest, slot, invalid, save => Swap(save, 3, 4)); // Newer map first.
+        SaveEdits.Refuse(manifest, slot, invalid, save => Swap(save, 4, 6)); // Later turn first.
+        SaveEdits.Refuse(manifest, slot, invalid, save => Rows(save).Insert(5, Edited(save, 4, row => row with // Two stops in one turn.
+        {
+            Stop = row.Stop with { EventId = "twice" }, Trip = row.Trip with { TravelTicks = 2 }
+        })));
+        SaveEdits.Refuse(manifest, slot, invalid, save => Rows(save)[0] = Edited(save, 0, row => row with { Stop = row.Stop with { Revision = 2 } })); // Newer owner first.
+
+        // Missing parts are refused with a clear error too.
+        SaveEdits.Refuse(manifest, slot, "Value cannot be null. (Parameter 'row')", save => Rows(save)[0] = null);
+        foreach (string part in new[] { "stop", "trip", "proof" })
+            SaveEdits.Refuse(manifest, slot, "doesn't allow null values", save => Rows(save)[0]![part] = null);
+        foreach (string part in new[] { "eventId", "actorId", "token", "origin", "destination", "siteId", "reason" })
+            SaveEdits.Refuse(manifest, slot, "doesn't allow null values", save => Rows(save)[0]!["stop"]![part] = null);
     }
 }
