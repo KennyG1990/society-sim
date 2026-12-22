@@ -10,6 +10,7 @@ The opt-in `regions` module (`regionsVersion: 1`, requires `identity`, owns `["s
 ## Deterministic Influence, Spillover & Hysteresis State Machine
 
 - **Presence & Clock (`reportRegionPresence`, `advanceRegions`):** Records host-attested affiliation presence (`0..1000000`) and advances the region simulation monotonically up to `MaxTick` (`1e12`).
+- **Full history:** `regions` keeps `65536` events. After that, a new event drops the oldest event from an earlier tick, so the clock never stops; it is refused (`Regions event capacity reached.`) only when a single tick fills the whole history. Repeating a dropped event is refused because its tick has passed.
 - **Spillover & Net Delta:** Open outgoing edges from a `controlled` region project `Weight * (edge.SpilloverBps ?? region.SpilloverBps) / 10000` pressure onto neighboring regions for the controlling affiliation. For each affiliation `a` in a region with effective pressure `P(a) = presence(a) + incomingSpillover(a)` and strongest rival pressure `R(a) = max_{b != a} P(b)`:
   - if `R(a) > P(a)`: `delta(a) = -(R(a) - P(a)) - (P(a) == 0 ? DecayPerTick : 0)`
   - else if `P(a) > 0`: `delta(a) = P(a) - (R(a) / 2)`
