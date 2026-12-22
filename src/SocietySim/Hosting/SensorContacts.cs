@@ -14,7 +14,8 @@ public sealed record SensorPolicyConfig(
     int StaleConfidenceThreshold = 50,
     int LostConfidenceThreshold = 10,
     bool EnforceBehaviorVisibility = false,
-    bool AllowStaleTargetSelection = false);
+    bool AllowStaleTargetSelection = false,
+    bool SweepDisprovesUntrackedSightings = false);
 
 public sealed record SensorPolicyRequest(
     string EventId,
@@ -27,7 +28,8 @@ public sealed record SensorPolicyRequest(
     int? LostConfidenceThreshold = null,
     bool? EnforceBehaviorVisibility = null,
     bool? AllowStaleTargetSelection = null,
-    bool ClearAffiliationOverride = false);
+    bool ClearAffiliationOverride = false,
+    bool? SweepDisprovesUntrackedSightings = null);
 
 public sealed record SensorDetectionRequest(
     string EventId,
@@ -191,7 +193,12 @@ public sealed record SensorStatusView(
     SensorPolicyConfig DefaultPolicy,
     AffiliationSensorPolicyView[] AffiliationPolicies,
     SensorContactView[] Tracks,
-    SensorTransitionView[]? RecentTransitions = null);
+    SensorTransitionView[]? RecentTransitions = null)
+{
+    public long? FoldedSweepTicks { get; init; }
+    public long? FoldedTracks { get; init; }
+    public long? FoldedEvents { get; init; }
+}
 
 internal sealed record SensorPolicySpan(
     long FromTick,
@@ -260,6 +267,10 @@ internal sealed record SensorEventRecord(
     SensorAdvanceResult? AdvanceResult = null,
     SensorSweepResult? SweepResult = null);
 
+internal sealed record SensorAffiliationSequenceRecord(
+    string AffiliationId,
+    long Sequence);
+
 internal sealed record SensorsImage(
     long Tick,
     long TransitionSequence,
@@ -270,7 +281,13 @@ internal sealed record SensorsImage(
     SensorTransitionView[] RecentTransitions,
     SensorEventRecord[] Events,
     SensorActorActivityRecord[] ActorActivity,
-    string Digest);
+    string Digest)
+{
+    public long? FoldedSweepTicks { get; init; }
+    public long? FoldedTracks { get; init; }
+    public long? FoldedEvents { get; init; }
+    public SensorAffiliationSequenceRecord[]? AffiliationSequences { get; init; }
+}
 
 /// <summary>Affiliation-scoped epistemic sensor contact ledger with deterministic decay, sweep disproof, and zero cross-affiliation leakage.</summary>
 internal sealed class SensorsBook
@@ -279,6 +296,7 @@ internal sealed class SensorsBook
     internal const int MaxTrackIdLength = 240;
     internal const int MaxPolicies = 256;
     internal const int MaxTracks = 8_192;
+    internal const int MaxAffiliationSequences = MaxTracks * 2;
     internal const int MaxPropertiesPerTrack = 16;
     internal const int MaxPropertyValueLength = 128;
     internal const int MaxSummaryLength = 512;
@@ -290,6 +308,7 @@ internal sealed class SensorsBook
     internal const int MaxPolicySpans = 128;
     internal const int MaxTransitionHistory = 1_024;
     internal const int MaxEvents = 65_536;
+    internal const long MaxFoldedSensors = long.MaxValue / 2;
 
     internal const string TrackEvidencePrefix = "sensors/";
 
@@ -350,15 +369,142 @@ internal sealed class SensorsBook
     private SensorPolicyConfig defaultPolicy = new();
     private readonly Dictionary<string, SensorPolicyConfig> affiliationPolicies = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TrackRuntime> tracks = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<TrackRuntime>> tracksByAffiliation = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string AffiliationId, string SubjectId), List<TrackRuntime>> tracksByAffSubject = new();
+    private readonly HashSet<TrackRuntime> activeTracks = [];
     private readonly Dictionary<(string AffiliationId, string ScopeKind, string LocationId), List<long>> sweepCoverage = new();
     private readonly List<SensorTransitionView> recentTransitions = [];
     private readonly Dictionary<string, SensorEventRecord> eventLog = new(StringComparer.Ordinal);
+    private static readonly IComparer<(long Tick, string EventId)> EventOrder =
+        Comparer<(long Tick, string EventId)>.Create(static (a, b) =>
+        {
+            int c = a.Tick.CompareTo(b.Tick);
+            return c != 0 ? c : StringComparer.Ordinal.Compare(a.EventId, b.EventId);
+        });
+    private readonly SortedSet<(long Tick, string EventId)> eventsByTick = new(EventOrder);
+    private readonly Dictionary<string, long> affiliationSequences = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> actorActivity = new(StringComparer.Ordinal);
+    private long foldedSweepTicks;
+    private long foldedTracks;
+    private long foldedEvents;
 
     internal long Tick { get; private set; }
     internal long TransitionSequence { get; private set; }
 
     internal bool HasEvent(string eventId) => eventLog.ContainsKey(eventId);
+
+    private void IncrementTransition(string affiliationId)
+    {
+        TransitionSequence++;
+        if (affiliationSequences.TryGetValue(affiliationId, out long cur))
+        {
+            affiliationSequences[affiliationId] = cur + 1;
+            return;
+        }
+        if (affiliationSequences.Count >= MaxAffiliationSequences)
+        {
+            string? victim = null;
+            foreach (string candidate in affiliationSequences.Keys)
+            {
+                if (tracksByAffiliation.ContainsKey(candidate)) continue;
+                bool inRecent = false;
+                foreach (var tv in recentTransitions)
+                {
+                    if (tv.AffiliationId == candidate) { inRecent = true; break; }
+                }
+                if (inRecent) continue;
+                if (victim == null || StringComparer.Ordinal.Compare(candidate, victim) < 0)
+                    victim = candidate;
+            }
+            if (victim != null) affiliationSequences.Remove(victim);
+        }
+        affiliationSequences[affiliationId] = 1;
+    }
+
+    private void IndexSecondary(TrackRuntime t)
+    {
+        if (!tracksByAffiliation.TryGetValue(t.AffiliationId, out var affList))
+            tracksByAffiliation[t.AffiliationId] = affList = [];
+        affList.Add(t);
+        if (t.SubjectId != null)
+        {
+            var subjKey = (t.AffiliationId, t.SubjectId);
+            if (!tracksByAffSubject.TryGetValue(subjKey, out var subjList))
+                tracksByAffSubject[subjKey] = subjList = [];
+            subjList.Add(t);
+        }
+        if (t.State is "confirmed" or "stale")
+            activeTracks.Add(t);
+    }
+
+    private void UnindexSecondary(TrackRuntime t)
+    {
+        if (tracksByAffiliation.TryGetValue(t.AffiliationId, out var affList))
+        {
+            affList.Remove(t);
+            if (affList.Count == 0) tracksByAffiliation.Remove(t.AffiliationId);
+        }
+        if (t.SubjectId != null && tracksByAffSubject.TryGetValue((t.AffiliationId, t.SubjectId), out var subjList))
+        {
+            subjList.Remove(t);
+            if (subjList.Count == 0) tracksByAffSubject.Remove((t.AffiliationId, t.SubjectId));
+        }
+        activeTracks.Remove(t);
+    }
+
+    private void AddTrack(TrackRuntime t)
+    {
+        tracks.Add(t.TrackId, t);
+        IndexSecondary(t);
+    }
+
+    private void RemoveTrack(TrackRuntime t)
+    {
+        tracks.Remove(t.TrackId);
+        UnindexSecondary(t);
+    }
+
+    private bool HasEvictableTrackAt(long atTick, string? protectedTrackId = null)
+    {
+        int protectedTerminal = protectedTrackId != null &&
+            tracks.TryGetValue(protectedTrackId, out var pt) &&
+            pt.State is "lost" or "disproven"
+            ? 1 : 0;
+        if (tracks.Count - activeTracks.Count - protectedTerminal > 0)
+            return true;
+        foreach (var t in activeTracks)
+        {
+            if (t.TrackId == protectedTrackId) continue;
+            var (_, tLost, _, _) = ComputeTransitions(
+                t.LastObservedTick, t.AnchorTick, t.AnchorConfidence, PolicyFor(t.AffiliationId));
+            if (tLost <= atTick) return true;
+        }
+        return false;
+    }
+
+    private void EvictOldestTerminalTrack(string? protectedTrackId = null)
+    {
+        TrackRuntime? victim = null;
+        (long KeyTick, long ChangeTick, long RecvTick, string TrackId) best = default;
+        foreach (var t in tracks.Values)
+        {
+            if (t.State is "confirmed" or "stale" || t.TrackId == protectedTrackId) continue;
+            long keyTick = t.DisprovenAtTick ?? t.LostAtTick ?? t.LastStateChangeTick;
+            if (victim == null ||
+                keyTick < best.KeyTick ||
+                (keyTick == best.KeyTick && (t.LastStateChangeTick < best.ChangeTick ||
+                (t.LastStateChangeTick == best.ChangeTick && (t.ReceivedTick < best.RecvTick ||
+                (t.ReceivedTick == best.RecvTick && StringComparer.Ordinal.Compare(t.TrackId, best.TrackId) < 0))))))
+            {
+                victim = t;
+                best = (keyTick, t.LastStateChangeTick, t.ReceivedTick, t.TrackId);
+            }
+        }
+        if (victim == null)
+            throw new ArgumentException("Maximum sensor track count reached.");
+        RemoveTrack(victim);
+        foldedTracks++;
+    }
 
     private void RecordActorActivity(string? actorId, long atTick)
     {
@@ -384,9 +530,10 @@ internal sealed class SensorsBook
         Require(atTick >= Tick, "Sensors clock cannot move backward.");
     }
 
-    private void EnsureEventCapacity()
+    private void EnsureEventCapacity(long targetTick)
     {
-        if (eventLog.Count >= MaxEvents)
+        if (eventLog.Count >= MaxEvents &&
+            (foldedEvents >= MaxFoldedSensors || eventsByTick.Count == 0 || eventsByTick.Min.Tick >= targetTick))
             throw new InvalidOperationException("Sensors event capacity reached.");
     }
 
@@ -408,8 +555,17 @@ internal sealed class SensorsBook
         SensorAdvanceResult? advance = null,
         SensorSweepResult? sweep = null)
     {
-        EnsureEventCapacity();
+        if (eventLog.Count >= MaxEvents)
+        {
+            if (foldedEvents >= MaxFoldedSensors || eventsByTick.Count == 0 || eventsByTick.Min.Tick >= tick)
+                throw new InvalidOperationException("Sensors event capacity reached.");
+            var oldest = eventsByTick.Min;
+            eventsByTick.Remove(oldest);
+            eventLog.Remove(oldest.EventId);
+            foldedEvents++;
+        }
         eventLog.Add(eventId, new(eventId, tick, kind, hash, advance, sweep));
+        eventsByTick.Add((tick, eventId));
     }
 
     private SensorPolicyConfig PolicyFor(string affiliationId) =>
@@ -667,9 +823,8 @@ internal sealed class SensorsBook
         if (targetTick <= Tick) return transitions;
 
         var scheduled = new List<ScheduledTransition>();
-        foreach (var t in tracks.Values)
+        foreach (var t in activeTracks)
         {
-            if (t.State is not ("confirmed" or "stale")) continue;
             var policy = PolicyFor(t.AffiliationId);
             var (tStale, tLost, staleByAge, lostByAge) = ComputeTransitions(
                 t.LastObservedTick, t.AnchorTick, t.AnchorConfidence, policy);
@@ -706,9 +861,10 @@ internal sealed class SensorsBook
                 {
                     t.LostAtTick = ev.Tick;
                     t.TerminalPolicy = PolicyFor(t.AffiliationId);
+                    activeTracks.Remove(t);
                 }
                 t.CurrentConfidence = ev.Confidence;
-                TransitionSequence++;
+                IncrementTransition(t.AffiliationId);
                 var tv = new SensorTransitionView(
                     TransitionSequence, ev.Tick, t.AffiliationId, t.TrackId, ev.PreviousState, ev.NewState, ev.Trigger, ev.Confidence);
                 AppendRecentTransition(tv);
@@ -718,13 +874,10 @@ internal sealed class SensorsBook
             }
         }
 
-        foreach (var t in tracks.Values)
+        foreach (var t in activeTracks)
         {
-            if (t.State is "confirmed" or "stale")
-            {
-                var policy = PolicyFor(t.AffiliationId);
-                t.CurrentConfidence = ConfidenceAt(t.AnchorTick, t.AnchorConfidence, policy.ConfidenceDecayPerTick, targetTick);
-            }
+            var policy = PolicyFor(t.AffiliationId);
+            t.CurrentConfidence = ConfidenceAt(t.AnchorTick, t.AnchorConfidence, policy.ConfidenceDecayPerTick, targetTick);
         }
 
         Tick = targetTick;
@@ -747,7 +900,8 @@ internal sealed class SensorsBook
         Require(!(req.ClearAffiliationOverride && (
             req.StaleAfterTicks != null || req.LostAfterTicks != null || req.ConfidenceDecayPerTick != null ||
             req.StaleConfidenceThreshold != null || req.LostConfidenceThreshold != null ||
-            req.EnforceBehaviorVisibility != null || req.AllowStaleTargetSelection != null)),
+            req.EnforceBehaviorVisibility != null || req.AllowStaleTargetSelection != null ||
+            req.SweepDisprovesUntrackedSightings != null)),
             "Cannot both clear and set affiliation policy fields.");
         transitions = [];
         affectedAffiliations = new HashSet<string>(StringComparer.Ordinal);
@@ -758,7 +912,7 @@ internal sealed class SensorsBook
         if (CheckReplay(req.EventId, "setPolicy", hash, out _)) return false;
 
         ValidateClock(req.Tick);
-        EnsureEventCapacity();
+        EnsureEventCapacity(req.Tick);
 
         SensorPolicyConfig candidate;
         if (req.ClearAffiliationOverride)
@@ -777,15 +931,15 @@ internal sealed class SensorsBook
                 req.StaleConfidenceThreshold ?? basePolicy.StaleConfidenceThreshold,
                 req.LostConfidenceThreshold ?? basePolicy.LostConfidenceThreshold,
                 req.EnforceBehaviorVisibility ?? basePolicy.EnforceBehaviorVisibility,
-                req.AllowStaleTargetSelection ?? basePolicy.AllowStaleTargetSelection);
+                req.AllowStaleTargetSelection ?? basePolicy.AllowStaleTargetSelection,
+                req.SweepDisprovesUntrackedSightings ?? basePolicy.SweepDisprovesUntrackedSightings);
             ValidatePolicy(candidate);
             if (req.AffiliationId != null && !affiliationPolicies.ContainsKey(req.AffiliationId))
                 Require(affiliationPolicies.Count < MaxPolicies, "Maximum affiliation sensor policy limit exceeded.");
         }
 
-        foreach (var t in tracks.Values)
+        foreach (var t in activeTracks)
         {
-            if (t.State is not ("confirmed" or "stale")) continue;
             bool willBeAffected = req.AffiliationId == null
                 ? !affiliationPolicies.ContainsKey(t.AffiliationId)
                 : t.AffiliationId == req.AffiliationId;
@@ -804,10 +958,12 @@ internal sealed class SensorsBook
 
         bool globalGatingChanged = req.AffiliationId == null && (
             candidate.EnforceBehaviorVisibility != defaultPolicy.EnforceBehaviorVisibility ||
-            candidate.AllowStaleTargetSelection != defaultPolicy.AllowStaleTargetSelection);
+            candidate.AllowStaleTargetSelection != defaultPolicy.AllowStaleTargetSelection ||
+            candidate.SweepDisprovesUntrackedSightings != defaultPolicy.SweepDisprovesUntrackedSightings);
         bool affGatingChanged = req.AffiliationId != null && (
             candidate.EnforceBehaviorVisibility != PolicyFor(req.AffiliationId).EnforceBehaviorVisibility ||
-            candidate.AllowStaleTargetSelection != PolicyFor(req.AffiliationId).AllowStaleTargetSelection);
+            candidate.AllowStaleTargetSelection != PolicyFor(req.AffiliationId).AllowStaleTargetSelection ||
+            candidate.SweepDisprovesUntrackedSightings != PolicyFor(req.AffiliationId).SweepDisprovesUntrackedSightings);
         if (globalGatingChanged || affGatingChanged) wakeAllSites = true;
 
         if (req.AffiliationId == null)
@@ -827,15 +983,14 @@ internal sealed class SensorsBook
 
         if (globalGatingChanged)
         {
-            foreach (string aff in tracks.Values.Select(t => t.AffiliationId).Distinct(StringComparer.Ordinal))
+            foreach (string aff in tracksByAffiliation.Keys)
                 affectedAffiliations.Add(aff);
             foreach (string aff in affiliationPolicies.Keys)
                 affectedAffiliations.Add(aff);
         }
 
-        foreach (var t in tracks.Values.OrderBy(x => x.TrackId, StringComparer.Ordinal))
+        foreach (var t in activeTracks.OrderBy(x => x.TrackId, StringComparer.Ordinal).ToArray())
         {
-            if (t.State is not ("confirmed" or "stale")) continue;
             bool affected = req.AffiliationId == null
                 ? !affiliationPolicies.ContainsKey(t.AffiliationId)
                 : t.AffiliationId == req.AffiliationId;
@@ -872,7 +1027,8 @@ internal sealed class SensorsBook
                 t.LastStateChangeTick = req.Tick;
                 t.LostAtTick = req.Tick;
                 t.TerminalPolicy = policy;
-                TransitionSequence++;
+                activeTracks.Remove(t);
+                IncrementTransition(t.AffiliationId);
                 var tv = new SensorTransitionView(
                     TransitionSequence, req.Tick, t.AffiliationId, t.TrackId, prev, "lost", "policy", 0, req.EventId);
                 AppendRecentTransition(tv);
@@ -886,7 +1042,7 @@ internal sealed class SensorsBook
                 t.LastStateChangeTick = req.Tick;
                 t.AnchorStartedStale = true;
                 t.AnchorStaleSinceTick = req.Tick;
-                TransitionSequence++;
+                IncrementTransition(t.AffiliationId);
                 var tv = new SensorTransitionView(
                     TransitionSequence, req.Tick, t.AffiliationId, t.TrackId, "confirmed", "stale", "policy", t.CurrentConfidence, req.EventId);
                 AppendRecentTransition(tv);
@@ -932,7 +1088,7 @@ internal sealed class SensorsBook
         if (CheckReplay(req.EventId, "detect", hash, out _)) return false;
 
         ValidateClock(req.Tick);
-        EnsureEventCapacity();
+        EnsureEventCapacity(req.Tick);
         Require(req.Confidence is >= 1 and <= 100, "Sensor detection confidence must be in 1..100.");
         Require(req.EstimatedCount is >= 1 and <= MaxEstimatedCount, $"estimatedCount must be in 1..{MaxEstimatedCount}.");
         Require(req.SiteId != null || req.RegionId != null, "Supply siteId or regionId on sensor detection.");
@@ -961,8 +1117,11 @@ internal sealed class SensorsBook
             if (existing.AffiliationId != req.AffiliationId)
                 throw new InvalidOperationException("Cannot overwrite a track owned by another affiliation.");
         }
-        else
-            Require(tracks.Count < MaxTracks, "Maximum sensor track count reached.");
+        else if (tracks.Count >= MaxTracks)
+        {
+            Require(foldedTracks < MaxFoldedSensors && HasEvictableTrackAt(req.Tick),
+                "Maximum sensor track count reached.");
+        }
 
         transitions = AdvanceTo(req.Tick, affectedAffiliations, wakeSites, ref wakeAllSites, sitesInRegion);
 
@@ -974,6 +1133,8 @@ internal sealed class SensorsBook
 
         if (existing == null)
         {
+            if (tracks.Count >= MaxTracks)
+                EvictOldestTerminalTrack();
             var created = new TrackRuntime
             {
                 TrackId = req.TrackId,
@@ -1016,8 +1177,8 @@ internal sealed class SensorsBook
                 PriorSpans = null,
                 TerminalPolicy = nextState == "lost" ? policy : null
             };
-            tracks.Add(req.TrackId, created);
-            TransitionSequence++;
+            AddTrack(created);
+            IncrementTransition(req.AffiliationId);
             var tv = new SensorTransitionView(
                 TransitionSequence, req.Tick, req.AffiliationId, req.TrackId, "none", nextState, "detection", curConf, req.EventId);
             AppendRecentTransition(tv);
@@ -1028,6 +1189,7 @@ internal sealed class SensorsBook
             string prevState = existing.State;
             string? oldSite = existing.SiteId;
             string? oldRegion = existing.RegionId;
+            UnindexSecondary(existing);
             existing.State = nextState;
             existing.Fidelity = req.Fidelity;
             existing.CurrentConfidence = curConf;
@@ -1068,9 +1230,10 @@ internal sealed class SensorsBook
             existing.Summary = req.Summary;
             existing.PriorSpans = null;
             existing.TerminalPolicy = nextState == "lost" ? policy : null;
+            IndexSecondary(existing);
             if (prevState != nextState)
             {
-                TransitionSequence++;
+                IncrementTransition(req.AffiliationId);
                 var tv = new SensorTransitionView(
                     TransitionSequence, req.Tick, req.AffiliationId, req.TrackId, prevState, nextState, "detection", curConf, req.EventId);
                 AppendRecentTransition(tv);
@@ -1117,7 +1280,7 @@ internal sealed class SensorsBook
             return prior!.SweepResult! with { Applied = false, DisprovenTrackIds = [.. prior.SweepResult.DisprovenTrackIds] };
 
         ValidateClock(req.Tick);
-        EnsureEventCapacity();
+        EnsureEventCapacity(req.Tick);
         Require(req.SiteId != null || req.RegionId != null, "Supply siteId or regionId on area sweep.");
         ValidateActorWithAffiliation(req.ObserverActorId, req.AffiliationId, "observerActorId", ids, isDeparted);
 
@@ -1144,50 +1307,78 @@ internal sealed class SensorsBook
             }
         }
 
+        (string Aff, string Scope, string Loc)? evictSweepKey = null;
         if (req.CategoryFilter == null)
         {
             var covKey = req.SiteId != null
                 ? (req.AffiliationId, "site", req.SiteId)
                 : (req.AffiliationId, "region", req.RegionId!);
             if (!sweepCoverage.TryGetValue(covKey, out var covList))
-                Require(sweepCoverage.Count < MaxSweepCoverage, "Maximum sensor sweep coverage limit reached.");
-            else if (covList.Count == 0 || covList[^1] < req.Tick)
-                Require(covList.Count < MaxSweepTicksPerLocation,
+            {
+                if (sweepCoverage.Count >= MaxSweepCoverage)
+                {
+                    long bestLast = long.MaxValue;
+                    int bestLen = 0;
+                    (string Aff, string Scope, string Loc) bestKey = default;
+                    foreach (var kv in sweepCoverage)
+                    {
+                        long last = kv.Value[^1];
+                        if (evictSweepKey == null || last < bestLast ||
+                            (last == bestLast && (StringComparer.Ordinal.Compare(kv.Key.AffiliationId, bestKey.Aff) < 0 ||
+                            (kv.Key.AffiliationId == bestKey.Aff && (StringComparer.Ordinal.Compare(kv.Key.ScopeKind, bestKey.Scope) < 0 ||
+                            (kv.Key.ScopeKind == bestKey.Scope && StringComparer.Ordinal.Compare(kv.Key.LocationId, bestKey.Loc) < 0))))))
+                        {
+                            evictSweepKey = kv.Key;
+                            bestKey = kv.Key;
+                            bestLast = last;
+                            bestLen = kv.Value.Count;
+                        }
+                    }
+                    Require(foldedSweepTicks <= MaxFoldedSensors - bestLen, "Maximum sensor sweep coverage limit reached.");
+                }
+            }
+            else if ((covList.Count == 0 || covList[^1] < req.Tick) && covList.Count >= MaxSweepTicksPerLocation)
+            {
+                Require(foldedSweepTicks < MaxFoldedSensors,
                     $"Maximum sweep history ticks ({MaxSweepTicksPerLocation}) reached for location.");
+            }
         }
 
         transitions = AdvanceTo(req.Tick, affectedAffiliations, wakeSites, ref wakeAllSites, sitesInRegion);
 
         string sweepSrc = req.Source ?? req.ObserverActorId ?? req.AffiliationId;
         var disproven = new List<string>();
-        foreach (var t in tracks.Values.OrderBy(x => x.TrackId, StringComparer.Ordinal))
+        if (tracksByAffiliation.TryGetValue(req.AffiliationId, out var affTracks))
         {
-            if (t.AffiliationId != req.AffiliationId) continue;
-            if (t.State is not ("confirmed" or "stale") && !(req.IncludeLost && t.State == "lost")) continue;
-            if (observedSet.Contains(t.TrackId)) continue;
-            if (req.CategoryFilter != null && t.Category != req.CategoryFilter) continue;
+            foreach (var t in affTracks.OrderBy(x => x.TrackId, StringComparer.Ordinal).ToArray())
+            {
+                if (t.State is not ("confirmed" or "stale") && !(req.IncludeLost && t.State == "lost")) continue;
+                if (observedSet.Contains(t.TrackId)) continue;
+                if (req.CategoryFilter != null && t.Category != req.CategoryFilter) continue;
 
-            bool matchesLocation = req.SiteId != null
-                ? t.SiteId == req.SiteId
-                : (t.RegionId == req.RegionId || (t.SiteId != null && siteToRegion?.Invoke(t.SiteId) == req.RegionId));
-            if (!matchesLocation) continue;
+                bool matchesLocation = req.SiteId != null
+                    ? t.SiteId == req.SiteId
+                    : (t.RegionId == req.RegionId || (t.SiteId != null && siteToRegion?.Invoke(t.SiteId) == req.RegionId));
+                if (!matchesLocation) continue;
 
-            string prev = t.State;
-            t.State = "disproven";
-            t.CurrentConfidence = 0;
-            t.LastStateChangeTick = req.Tick;
-            t.DisprovenAtTick = req.Tick;
-            t.DisprovenByEventId = req.EventId;
-            t.DisprovenByObserverActorId = req.ObserverActorId;
-            t.DisprovenBySource = sweepSrc;
-            t.TerminalPolicy ??= PolicyFor(t.AffiliationId);
-            TransitionSequence++;
-            var tv = new SensorTransitionView(
-                TransitionSequence, req.Tick, t.AffiliationId, t.TrackId, prev, "disproven", "sweep", 0, req.EventId);
-            AppendRecentTransition(tv);
-            AppendResultTransition(transitions, tv);
-            disproven.Add(t.TrackId);
-            AddWakeLocation(wakeSites, ref wakeAllSites, t.SiteId, t.RegionId, sitesInRegion);
+                string prev = t.State;
+                t.State = "disproven";
+                t.CurrentConfidence = 0;
+                t.LastStateChangeTick = req.Tick;
+                t.DisprovenAtTick = req.Tick;
+                t.DisprovenByEventId = req.EventId;
+                t.DisprovenByObserverActorId = req.ObserverActorId;
+                t.DisprovenBySource = sweepSrc;
+                t.TerminalPolicy ??= PolicyFor(t.AffiliationId);
+                activeTracks.Remove(t);
+                IncrementTransition(t.AffiliationId);
+                var tv = new SensorTransitionView(
+                    TransitionSequence, req.Tick, t.AffiliationId, t.TrackId, prev, "disproven", "sweep", 0, req.EventId);
+                AppendRecentTransition(tv);
+                AppendResultTransition(transitions, tv);
+                disproven.Add(t.TrackId);
+                AddWakeLocation(wakeSites, ref wakeAllSites, t.SiteId, t.RegionId, sitesInRegion);
+            }
         }
 
         if (req.CategoryFilter == null)
@@ -1197,13 +1388,22 @@ internal sealed class SensorsBook
                 : (req.AffiliationId, "region", req.RegionId!);
             if (!sweepCoverage.TryGetValue(covKey, out var covTicks))
             {
+                if (evictSweepKey is { } victimKey && sweepCoverage.Remove(victimKey, out var evicted))
+                    foldedSweepTicks += evicted.Count;
                 covTicks = [];
                 sweepCoverage[covKey] = covTicks;
             }
             if (covTicks.Count == 0 || covTicks[^1] < req.Tick)
+            {
+                if (covTicks.Count >= MaxSweepTicksPerLocation)
+                {
+                    covTicks.RemoveAt(0);
+                    foldedSweepTicks++;
+                }
                 covTicks.Add(req.Tick);
+            }
         }
-        if (req.CategoryFilter == null || disproven.Count > 0)
+        if (disproven.Count > 0 || (req.CategoryFilter == null && PolicyFor(req.AffiliationId).SweepDisprovesUntrackedSightings))
         {
             AddWakeLocation(wakeSites, ref wakeAllSites, req.SiteId, req.RegionId, sitesInRegion);
             affectedAffiliations.Add(req.AffiliationId);
@@ -1241,14 +1441,16 @@ internal sealed class SensorsBook
         if (CheckReplay(req.EventId, "share", hash, out _)) return false;
 
         ValidateClock(req.Tick);
-        EnsureEventCapacity();
+        EnsureEventCapacity(req.Tick);
         Require(req.FromAffiliationId != req.ToAffiliationId, "Share requires distinct fromAffiliationId and toAffiliationId.");
         Require(req.SourceTrackId != req.TargetTrackId, "Share targetTrackId must differ from sourceTrackId.");
         Require(req.ConfidencePenalty is >= 0 and <= 99, "confidencePenalty must be in 0..99.");
         Require(!tracks.ContainsKey(req.TargetTrackId), $"Target track '{req.TargetTrackId}' already exists.");
-        Require(tracks.Count < MaxTracks, "Maximum sensor track count reached.");
         Require(tracks.TryGetValue(req.SourceTrackId, out var src) && src.AffiliationId == req.FromAffiliationId,
             "Unknown source track for fromAffiliationId.");
+        if (tracks.Count >= MaxTracks)
+            Require(foldedTracks < MaxFoldedSensors && HasEvictableTrackAt(req.Tick, req.SourceTrackId),
+                "Maximum sensor track count reached.");
         Require(src.Hops < MaxHops, "Maximum sensor sharing hop limit exceeded.");
 
         ValidateActorWithAffiliation(req.SenderActorId, req.FromAffiliationId, "senderActorId", ids, isDeparted);
@@ -1264,6 +1466,8 @@ internal sealed class SensorsBook
             "Shared track confidence or age falls below recipient retention thresholds.");
 
         transitions = AdvanceTo(req.Tick, affectedAffiliations, wakeSites, ref wakeAllSites, sitesInRegion);
+        if (tracks.Count >= MaxTracks)
+            EvictOldestTerminalTrack(req.SourceTrackId);
 
         var (tStaleTo, _, _, _) = ComputeTransitions(src.LastObservedTick, req.Tick, sharedConf, toPolicy);
         string targetState = (evalSrcState == "stale" || tStaleTo <= req.Tick) ? "stale" : "confirmed";
@@ -1311,11 +1515,11 @@ internal sealed class SensorsBook
             PriorSpans = null,
             TerminalPolicy = null
         };
-        tracks.Add(req.TargetTrackId, shared);
+        AddTrack(shared);
 
         RecordActorActivity(req.SenderActorId, req.Tick);
         RecordActorActivity(req.RecipientActorId, req.Tick);
-        TransitionSequence++;
+        IncrementTransition(req.ToAffiliationId);
         var tv = new SensorTransitionView(
             TransitionSequence, req.Tick, req.ToAffiliationId, req.TargetTrackId, "none", targetState, "share", sharedConf, req.EventId);
         AppendRecentTransition(tv);
@@ -1347,7 +1551,7 @@ internal sealed class SensorsBook
             return prior!.AdvanceResult! with { Applied = false, Transitions = [.. prior.AdvanceResult.Transitions] };
 
         ValidateClock(req.Tick);
-        EnsureEventCapacity();
+        EnsureEventCapacity(req.Tick);
 
         transitions = AdvanceTo(req.Tick, affectedAffiliations, wakeSites, ref wakeAllSites, sitesInRegion);
         var stored = new SensorAdvanceResult(true, Tick, [.. transitions]);
@@ -1437,19 +1641,25 @@ internal sealed class SensorsBook
         if (q.MinFidelity != null) Require(minFidelity > 0, "Invalid minFidelity filter.");
         Require(q.Limit is >= 1 and <= 1024, "Limit must be in 1..1024.");
 
-        var affSet = affs.Length == 0 ? null : new HashSet<string>(affs, StringComparer.Ordinal);
         var matched = new List<SensorContactView>();
-        if (affSet != null)
+        foreach (string aff in affs)
         {
-            foreach (var t in tracks.Values)
+            List<TrackRuntime>? pool;
+            if (q.SubjectId != null)
             {
-                if (!affSet.Contains(t.AffiliationId)) continue;
+                if (!tracksByAffSubject.TryGetValue((aff, q.SubjectId), out pool)) continue;
+            }
+            else if (!tracksByAffiliation.TryGetValue(aff, out pool))
+            {
+                continue;
+            }
+            foreach (var t in pool)
+            {
                 if (t.ReceivedTick > asOf) continue;
                 if (q.SiteId != null && t.SiteId != q.SiteId) continue;
                 if (q.RegionId != null && t.RegionId != q.RegionId &&
                     (t.SiteId == null || siteToRegion?.Invoke(t.SiteId) != q.RegionId))
                     continue;
-                if (q.SubjectId != null && t.SubjectId != q.SubjectId) continue;
                 if (q.Category != null && t.Category != q.Category) continue;
                 if (FidelityRank(t.Fidelity) < minFidelity) continue;
 
@@ -1499,19 +1709,41 @@ internal sealed class SensorsBook
         int minFidelity = q.MinFidelity != null ? FidelityRank(q.MinFidelity) : 0;
         if (q.MinFidelity != null) Require(minFidelity > 0, "Invalid minFidelity filter.");
 
-        var affSet = affs.Length == 0 ? null : new HashSet<string>(affs, StringComparer.Ordinal);
         bool sawDisproven = false;
         bool sawExpired = false;
         bool ownObs = false;
         var active = new List<(TrackRuntime Track, string State, int Conf)>();
 
-        if (affSet != null)
+        if (affs.Length > 0)
         {
-            foreach (var t in tracks.Values.OrderBy(x => x.TrackId, StringComparer.Ordinal))
+            IEnumerable<TrackRuntime> EnumeratePool()
             {
-                if (!affSet.Contains(t.AffiliationId)) continue;
+                if (q.TrackId != null)
+                {
+                    if (tracks.TryGetValue(q.TrackId, out var single) &&
+                        Array.BinarySearch(affs, single.AffiliationId, StringComparer.Ordinal) >= 0)
+                        yield return single;
+                    yield break;
+                }
+                foreach (string aff in affs)
+                {
+                    List<TrackRuntime>? pool;
+                    if (q.SubjectId != null)
+                    {
+                        if (!tracksByAffSubject.TryGetValue((aff, q.SubjectId), out pool)) continue;
+                    }
+                    else if (!tracksByAffiliation.TryGetValue(aff, out pool))
+                    {
+                        continue;
+                    }
+                    foreach (var t in pool)
+                        yield return t;
+                }
+            }
+
+            foreach (var t in EnumeratePool())
+            {
                 if (t.ReceivedTick > asOf) continue;
-                if (q.TrackId != null && t.TrackId != q.TrackId) continue;
                 if (q.SubjectId != null && t.SubjectId != q.SubjectId) continue;
                 if (q.SiteId != null && t.SiteId != q.SiteId) continue;
                 if (q.RegionId != null && t.RegionId != q.RegionId &&
@@ -1575,7 +1807,7 @@ internal sealed class SensorsBook
                 best.Conf,
                 best.Track.Fidelity,
                 best.Track.AffiliationId,
-                active.Select(x => x.Track.TrackId).ToArray());
+                active.Select(x => x.Track.TrackId).Order(StringComparer.Ordinal).ToArray());
         }
 
         if (ownObs)
@@ -1621,33 +1853,73 @@ internal sealed class SensorsBook
             .Select(kv => new AffiliationSensorPolicyView(kv.Key, kv.Value))
             .ToArray();
 
-        var trackViews = tracks.Values
-            .Where(t => affFilter == null || affFilter.Contains(t.AffiliationId))
+        IEnumerable<TrackRuntime> trackSource = affFilter == null
+            ? tracks.Values
+            : affFilter.SelectMany(aff => tracksByAffiliation.TryGetValue(aff, out var list) ? (IEnumerable<TrackRuntime>)list : []);
+        var trackViews = trackSource
             .OrderBy(t => t.TrackId, StringComparer.Ordinal)
             .Select(t => ToView(t, t.State, t.CurrentConfidence, t.LastStateChangeTick))
             .ToArray();
 
-        SensorTransitionView[]? hist = q.IncludeHistory
-            ? recentTransitions.Where(tv => affFilter == null || affFilter.Contains(tv.AffiliationId)).ToArray()
-            : null;
+        if (q.View == "world")
+        {
+            SensorTransitionView[]? hist = q.IncludeHistory
+                ? recentTransitions.Where(tv => affFilter == null || affFilter.Contains(tv.AffiliationId)).ToArray()
+                : null;
+            return new(q.View, Tick, TransitionSequence, defaultPolicy, policyViews, trackViews, hist)
+            {
+                FoldedSweepTicks = foldedSweepTicks > 0 ? foldedSweepTicks : null,
+                FoldedTracks = foldedTracks > 0 ? foldedTracks : null,
+                FoldedEvents = foldedEvents > 0 ? foldedEvents : null
+            };
+        }
 
-        return new(q.View, Tick, TransitionSequence, defaultPolicy, policyViews, trackViews, hist);
+        long scopedSeq = 0;
+        foreach (string aff in affFilter!)
+            scopedSeq += affiliationSequences.GetValueOrDefault(aff);
+        SensorTransitionView[]? scopedHist = null;
+        if (q.IncludeHistory)
+        {
+            var filtered = recentTransitions.Where(tv => affFilter.Contains(tv.AffiliationId)).ToArray();
+            long seqStart = Math.Max(0L, scopedSeq - filtered.Length);
+            scopedHist = new SensorTransitionView[filtered.Length];
+            for (int i = 0; i < filtered.Length; i++)
+                scopedHist[i] = filtered[i] with { Sequence = seqStart + i + 1 };
+        }
+        return new(q.View, Tick, scopedSeq, defaultPolicy, policyViews, trackViews, scopedHist);
     }
 
     internal SensorContactView[] VisibleContactsForDecision(
-        string actorId, string? listenerId, long asOfTick, ActorIdentities ids)
+        string actorId, string? listenerId, long asOfTick, ActorIdentities ids,
+        int maxContacts, out int omittedContacts)
     {
+        omittedContacts = 0;
         var affs = ResolveScopeAffiliations(actorId, listenerId, ids);
         if (affs.Length == 0) return [];
-        var affSet = new HashSet<string>(affs, StringComparer.Ordinal);
-        var list = new List<SensorContactView>();
-        foreach (var t in tracks.Values)
+        var list = maxContacts > 0 ? new List<SensorContactView>() : null;
+        int liveCount = 0;
+        foreach (string aff in affs)
         {
-            if (!affSet.Contains(t.AffiliationId) || t.ReceivedTick > asOfTick) continue;
-            var (st, conf, chgTick) = EvaluateTrackAt(t, PolicyFor(t.AffiliationId), asOfTick);
-            if (st is not ("confirmed" or "stale")) continue;
-            list.Add(ToView(t, st, conf, chgTick));
+            if (!tracksByAffiliation.TryGetValue(aff, out var affTracks)) continue;
+            foreach (var t in affTracks)
+            {
+                if (t.ReceivedTick > asOfTick) continue;
+                var (st, conf, chgTick) = EvaluateTrackAt(t, PolicyFor(t.AffiliationId), asOfTick);
+                if (st is not ("confirmed" or "stale")) continue;
+                if (list == null)
+                {
+                    liveCount++;
+                    continue;
+                }
+                list.Add(ToView(t, st, conf, chgTick));
+            }
         }
+        if (list == null)
+        {
+            omittedContacts = liveCount;
+            return [];
+        }
+        if (list.Count == 0) return [];
         list.Sort(static (a, b) =>
         {
             int cmp = StateRank(a.State).CompareTo(StateRank(b.State));
@@ -1657,6 +1929,11 @@ internal sealed class SensorsBook
             cmp = b.LastObservedTick.CompareTo(a.LastObservedTick);
             return cmp != 0 ? cmp : StringComparer.Ordinal.Compare(a.TrackId, b.TrackId);
         });
+        if (list.Count > maxContacts)
+        {
+            omittedContacts = list.Count - maxContacts;
+            list.RemoveRange(maxContacts, list.Count - maxContacts);
+        }
         return [.. list];
     }
 
@@ -1666,12 +1943,29 @@ internal sealed class SensorsBook
         bool external = observerActorId != null && observerActorId != subjectActorId;
         var viewerAffs = ids.AffiliationsUnsafe(external ? observerActorId! : subjectActorId);
         if (viewerAffs == null || viewerAffs.Length == 0) return [];
-        var affSet = new HashSet<string>(viewerAffs, StringComparer.Ordinal);
-        var list = new List<SensorContactView>();
-        foreach (var t in tracks.Values.OrderBy(x => x.TrackId, StringComparer.Ordinal))
+        var matched = new List<TrackRuntime>();
+        foreach (string aff in viewerAffs)
         {
-            if (!affSet.Contains(t.AffiliationId) || t.ReceivedTick > asOfTick) continue;
-            if (external && (t.Fidelity != "identified" || t.SubjectId != subjectActorId)) continue;
+            List<TrackRuntime>? pool;
+            if (external)
+            {
+                if (!tracksByAffSubject.TryGetValue((aff, subjectActorId), out pool)) continue;
+            }
+            else if (!tracksByAffiliation.TryGetValue(aff, out pool))
+            {
+                continue;
+            }
+            foreach (var t in pool)
+            {
+                if (t.ReceivedTick > asOfTick) continue;
+                if (external && (t.Fidelity != "identified" || t.SubjectId != subjectActorId)) continue;
+                matched.Add(t);
+            }
+        }
+        matched.Sort(static (a, b) => StringComparer.Ordinal.Compare(a.TrackId, b.TrackId));
+        var list = new List<SensorContactView>();
+        foreach (var t in matched)
+        {
             var (st, conf, chgTick) = EvaluateTrackAt(t, PolicyFor(t.AffiliationId), asOfTick);
             if (st is not ("confirmed" or "stale")) continue;
             list.Add(ToView(t, st, conf, chgTick));
@@ -1722,10 +2016,17 @@ internal sealed class SensorsBook
     {
         var affs = ResolveScopeAffiliations(q.ActorId, q.ListenerId, ids);
         if (affs.Length == 0) yield break;
-        var affSet = new HashSet<string>(affs, StringComparer.Ordinal);
-        foreach (var t in tracks.Values.OrderBy(x => x.TrackId, StringComparer.Ordinal))
+        var selected = new List<TrackRuntime>();
+        foreach (string aff in affs)
         {
-            if (!affSet.Contains(t.AffiliationId) || t.ReceivedTick > q.AsOfTick) continue;
+            if (!tracksByAffiliation.TryGetValue(aff, out var affTracks)) continue;
+            foreach (var t in affTracks)
+                if (t.ReceivedTick <= q.AsOfTick)
+                    selected.Add(t);
+        }
+        selected.Sort(static (a, b) => StringComparer.Ordinal.Compare(a.TrackId, b.TrackId));
+        foreach (var t in selected)
+        {
             var (st, conf, _) = EvaluateTrackAt(t, PolicyFor(t.AffiliationId), q.AsOfTick);
             yield return BuildEvidence(t, st, conf, q.AsOfTick, q.ActorId);
         }
@@ -1783,16 +2084,18 @@ internal sealed class SensorsBook
     {
         var affs = ids.AffiliationsUnsafe(actorId);
         if (affs == null || affs.Length == 0) return false;
-        var affSet = new HashSet<string>(affs, StringComparer.Ordinal);
-        foreach (var t in tracks.Values)
+        foreach (string aff in affs)
         {
-            if (!affSet.Contains(t.AffiliationId) || t.ReceivedTick > asOfTick) continue;
-            if (t.Fidelity != "identified" || t.SubjectId != targetId) continue;
-            if (!TrackMatchesLocation(t, siteId, regionId, siteToRegion)) continue;
-            var policy = PolicyFor(t.AffiliationId);
-            var (st, _, _) = EvaluateTrackAt(t, policy, asOfTick);
-            if (st == "confirmed" || (st == "stale" && policy.AllowStaleTargetSelection))
-                return true;
+            if (!tracksByAffSubject.TryGetValue((aff, targetId), out var subjTracks)) continue;
+            var policy = PolicyFor(aff);
+            foreach (var t in subjTracks)
+            {
+                if (t.ReceivedTick > asOfTick || t.Fidelity != "identified") continue;
+                if (!TrackMatchesLocation(t, siteId, regionId, siteToRegion)) continue;
+                var (st, _, _) = EvaluateTrackAt(t, policy, asOfTick);
+                if (st == "confirmed" || (st == "stale" && policy.AllowStaleTargetSelection))
+                    return true;
+            }
         }
         return false;
     }
@@ -1827,20 +2130,22 @@ internal sealed class SensorsBook
         string? resolvedRegion = regionId ?? (siteId == null ? null : siteToRegion?.Invoke(siteId));
         foreach (string aff in affs)
         {
-            if (targetId != null)
+            if (targetId != null && tracksByAffSubject.TryGetValue((aff, targetId), out var subjTracks))
             {
-                foreach (var t in tracks.Values)
+                foreach (var t in subjTracks)
                 {
-                    if (t.AffiliationId == aff && t.SubjectId == targetId &&
-                        t.DisprovenAtTick is long dt && dt > sightingTick && dt <= asOfTick &&
+                    if (t.DisprovenAtTick is long dt && dt > sightingTick && dt <= asOfTick &&
                         TrackMatchesLocation(t, siteId, resolvedRegion, siteToRegion))
                         return true;
                 }
             }
-            if (siteId != null && HasSweepInRange(aff, "site", siteId, sightingTick, asOfTick))
-                return true;
-            if (resolvedRegion != null && HasSweepInRange(aff, "region", resolvedRegion, sightingTick, asOfTick))
-                return true;
+            if (PolicyFor(aff).SweepDisprovesUntrackedSightings)
+            {
+                if (siteId != null && HasSweepInRange(aff, "site", siteId, sightingTick, asOfTick))
+                    return true;
+                if (resolvedRegion != null && HasSweepInRange(aff, "region", resolvedRegion, sightingTick, asOfTick))
+                    return true;
+            }
         }
         return false;
     }
@@ -1854,9 +2159,17 @@ internal sealed class SensorsBook
         SensorSweepCoverageRecord[] sweeps,
         SensorTransitionView[] recents,
         SensorEventRecord[] evs,
-        SensorActorActivityRecord[] activity) =>
+        SensorActorActivityRecord[] activity,
+        long? foldedSweepTicks,
+        long? foldedTracks,
+        long? foldedEvents,
+        SensorAffiliationSequenceRecord[]? affiliationSequences) =>
         Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            new { tick, transitionSeq, defaultPolicy, affiliationPolicies, trackStates, sweeps, recents, evs, activity }, DigestJson)));
+            new
+            {
+                tick, transitionSeq, defaultPolicy, affiliationPolicies, trackStates, sweeps, recents, evs, activity,
+                foldedSweepTicks, foldedTracks, foldedEvents, affiliationSequences
+            }, DigestJson)));
 
     internal SensorsImage Capture()
     {
@@ -1900,8 +2213,25 @@ internal sealed class SensorsBook
             .OrderBy(kv => kv.Key, StringComparer.Ordinal)
             .Select(kv => new SensorActorActivityRecord(kv.Key, kv.Value))
             .ToArray();
-        string digest = ComputeDigest(Tick, TransitionSequence, defaultPolicy, pols, trks, sweeps, recents, evs, activity);
-        return new(Tick, TransitionSequence, defaultPolicy, pols, trks, sweeps, recents, evs, activity, digest);
+        long? fSweeps = foldedSweepTicks > 0 ? foldedSweepTicks : null;
+        long? fTracks = foldedTracks > 0 ? foldedTracks : null;
+        long? fEvents = foldedEvents > 0 ? foldedEvents : null;
+        var affSeqs = affiliationSequences.Count == 0
+            ? null
+            : affiliationSequences
+                .OrderBy(kv => kv.Key, StringComparer.Ordinal)
+                .Select(kv => new SensorAffiliationSequenceRecord(kv.Key, kv.Value))
+                .ToArray();
+        string digest = ComputeDigest(
+            Tick, TransitionSequence, defaultPolicy, pols, trks, sweeps, recents, evs, activity,
+            fSweeps, fTracks, fEvents, affSeqs);
+        return new(Tick, TransitionSequence, defaultPolicy, pols, trks, sweeps, recents, evs, activity, digest)
+        {
+            FoldedSweepTicks = fSweeps,
+            FoldedTracks = fTracks,
+            FoldedEvents = fEvents,
+            AffiliationSequences = affSeqs
+        };
     }
 
     internal static SensorsBook Restore(SensorsImage image, ActorIdentities ids)
@@ -1910,6 +2240,9 @@ internal sealed class SensorsBook
         ArgumentNullException.ThrowIfNull(ids);
         if (image.Tick is < 0 or > MaxTick ||
             image.TransitionSequence < 0 ||
+            image.FoldedSweepTicks is < 1 or > MaxFoldedSensors ||
+            image.FoldedTracks is < 1 or > MaxFoldedSensors ||
+            image.FoldedEvents is < 1 or > MaxFoldedSensors ||
             image.DefaultPolicy == null ||
             image.AffiliationPolicies == null || image.Tracks == null ||
             image.SweepCoverage == null || image.RecentTransitions == null || image.Events == null ||
@@ -1917,13 +2250,17 @@ internal sealed class SensorsBook
             image.AffiliationPolicies.Length > MaxPolicies || image.Tracks.Length > MaxTracks ||
             image.SweepCoverage.Length > MaxSweepCoverage ||
             image.RecentTransitions.Length > MaxTransitionHistory || image.Events.Length > MaxEvents ||
-            image.ActorActivity.Length > MaxEvents * 2)
+            image.ActorActivity.Length > MaxEvents * 2 ||
+            (image.FoldedTracks ?? 0) > image.TransitionSequence - image.Tracks.Length ||
+            (image.FoldedTracks > 0 && image.Tracks.Length != MaxTracks) ||
+            (image.FoldedEvents > 0 && image.Events.Length != MaxEvents))
             throw new InvalidDataException("Invalid sensors checkpoint header or counts.");
 
         string expected = ComputeDigest(
             image.Tick, image.TransitionSequence, image.DefaultPolicy,
             image.AffiliationPolicies, image.Tracks, image.SweepCoverage,
-            image.RecentTransitions, image.Events, image.ActorActivity);
+            image.RecentTransitions, image.Events, image.ActorActivity,
+            image.FoldedSweepTicks, image.FoldedTracks, image.FoldedEvents, image.AffiliationSequences);
         if (!string.Equals(image.Digest, expected, StringComparison.Ordinal))
             throw new InvalidDataException("Sensors checkpoint digest mismatch.");
 
@@ -1934,8 +2271,44 @@ internal sealed class SensorsBook
         {
             Tick = image.Tick,
             TransitionSequence = image.TransitionSequence,
-            defaultPolicy = image.DefaultPolicy
+            defaultPolicy = image.DefaultPolicy,
+            foldedSweepTicks = image.FoldedSweepTicks ?? 0,
+            foldedTracks = image.FoldedTracks ?? 0,
+            foldedEvents = image.FoldedEvents ?? 0
         };
+
+        if (image.TransitionSequence == 0)
+        {
+            if (image.AffiliationSequences != null)
+                throw new InvalidDataException("Unexpected affiliationSequences in zero-transition sensor checkpoint.");
+        }
+        else
+        {
+            if (image.AffiliationSequences == null || image.AffiliationSequences.Length == 0 ||
+                image.AffiliationSequences.Length > MaxAffiliationSequences)
+                throw new InvalidDataException("Missing or oversized affiliationSequences in sensor checkpoint.");
+            string? prevSeqAff = null;
+            long sumSeq = 0;
+            foreach (var rec in image.AffiliationSequences)
+            {
+                if (rec == null || !ModuleCatalog.ValidId(rec.AffiliationId) || rec.Sequence <= 0 ||
+                    (prevSeqAff != null && StringComparer.Ordinal.Compare(prevSeqAff, rec.AffiliationId) >= 0) ||
+                    rec.Sequence > image.TransitionSequence - sumSeq)
+                    throw new InvalidDataException("Invalid or unsorted affiliationSequences in sensor checkpoint.");
+                prevSeqAff = rec.AffiliationId;
+                sumSeq += rec.Sequence;
+                book.affiliationSequences[rec.AffiliationId] = rec.Sequence;
+            }
+            if (image.AffiliationSequences.Length < MaxAffiliationSequences)
+            {
+                if (sumSeq != image.TransitionSequence)
+                    throw new InvalidDataException("Affiliation transition sequences do not sum to transitionSequence in sensor checkpoint.");
+            }
+            else if (sumSeq > image.TransitionSequence || book.foldedTracks == 0)
+            {
+                throw new InvalidDataException("Affiliation transition sequences invalid in rolled sensor checkpoint.");
+            }
+        }
 
         string? prevAff = null;
         foreach (var ap in image.AffiliationPolicies)
@@ -2175,7 +2548,7 @@ internal sealed class SensorsBook
             }
 
             prevTrackId = st.TrackId;
-            book.tracks.Add(st.TrackId, new TrackRuntime
+            book.AddTrack(new TrackRuntime
             {
                 TrackId = st.TrackId,
                 AffiliationId = st.AffiliationId,
@@ -2245,10 +2618,13 @@ internal sealed class SensorsBook
             prevSweep = key;
             book.sweepCoverage[key] = [.. sc.Ticks];
         }
+        if (book.foldedSweepTicks > 0 && image.SweepCoverage.Length != MaxSweepCoverage &&
+            !image.SweepCoverage.Any(sc => sc.Ticks.Length == MaxSweepTicksPerLocation))
+            throw new InvalidDataException("Saved sensor sweep folding requires at least one full sweep log or full location table.");
 
         static bool IsValidTransition(
             SensorTransitionView? tv, long minSeq, long maxSeq, long minTick, long maxTick,
-            Dictionary<string, TrackRuntime> knownTracks, bool advanceOnly) =>
+            Dictionary<string, TrackRuntime> knownTracks, long foldedTrackCount, bool advanceOnly) =>
             tv != null &&
             tv.Sequence > minSeq &&
             tv.Sequence <= maxSeq &&
@@ -2256,8 +2632,9 @@ internal sealed class SensorsBook
             tv.Tick <= maxTick &&
             ModuleCatalog.ValidId(tv.AffiliationId) &&
             ModuleCatalog.ValidId(tv.TrackId) &&
-            knownTracks.TryGetValue(tv.TrackId, out var tvTrack) &&
-            tvTrack.AffiliationId == tv.AffiliationId &&
+            (knownTracks.TryGetValue(tv.TrackId, out var tvTrack)
+                ? (tvTrack.AffiliationId == tv.AffiliationId || (foldedTrackCount > 0 && tv.Tick <= tvTrack.ReceivedTick))
+                : foldedTrackCount > 0) &&
             (advanceOnly
                 ? tv.PreviousState is "confirmed" or "stale" && tv.NewState is "stale" or "lost" &&
                   tv.Trigger is "age" or "confidence" && tv.ReferenceEventId == null
@@ -2272,7 +2649,7 @@ internal sealed class SensorsBook
         long prevTick = 0;
         foreach (var tv in image.RecentTransitions)
         {
-            if (!IsValidTransition(tv, prevSeq, image.TransitionSequence, prevTick, image.Tick, book.tracks, advanceOnly: false))
+            if (!IsValidTransition(tv, prevSeq, image.TransitionSequence, prevTick, image.Tick, book.tracks, book.foldedTracks, advanceOnly: false))
                 throw new InvalidDataException("Invalid sensor transition history entry in checkpoint.");
             prevSeq = tv.Sequence;
             prevTick = tv.Tick;
@@ -2297,7 +2674,7 @@ internal sealed class SensorsBook
                 long prevArTick = 0;
                 foreach (var artv in ar.Transitions)
                 {
-                    if (!IsValidTransition(artv, prevArSeq, image.TransitionSequence, prevArTick, ar.Tick, book.tracks, advanceOnly: true))
+                    if (!IsValidTransition(artv, prevArSeq, image.TransitionSequence, prevArTick, ar.Tick, book.tracks, book.foldedTracks, advanceOnly: true))
                         throw new InvalidDataException("Invalid advance result transition payload in sensor checkpoint.");
                     prevArSeq = artv.Sequence;
                     prevArTick = artv.Tick;
@@ -2308,6 +2685,21 @@ internal sealed class SensorsBook
                 throw new InvalidDataException("Invalid sweep result payload in sensor checkpoint.");
             prevEvId = ev.EventId;
             book.eventLog[ev.EventId] = ev;
+            book.eventsByTick.Add((ev.Tick, ev.EventId));
+        }
+
+        if (book.foldedEvents > 0)
+        {
+            long oldestEv = book.eventsByTick.Min.Tick;
+            int atOldest = 0;
+            foreach (var item in book.eventsByTick)
+            {
+                if (item.Tick > oldestEv) break;
+                atOldest++;
+            }
+            long maxFoldedEv = (long)MaxEvents * (oldestEv + 1L) - atOldest;
+            if (book.foldedEvents > maxFoldedEv)
+                throw new InvalidDataException("Saved sensor event folding exceeds what its ticks allow.");
         }
 
         return book;
