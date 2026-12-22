@@ -258,6 +258,11 @@ internal static class HabitatRolloverContract
         long earliest = stop.Tick + 1 - 10_000;
         world.Forged("opened", a => Reseal(a, row => row with { Stop = row.Stop with { Tick = earliest } }));
         world.Forged("Inconsistent elapsed travel.", a => Reseal(a, row => row with { Stop = row.Stop with { Tick = earliest - 1 } }));
+        // Every road takes at least one tick, so no trip ends at tick 0.
+        void Due(string expected, long due) => world.Forged(expected, a => Reseal(a, row => row with { Stop = row.Stop with { Tick = 0 }, Trip = row.Trip with { DueTick = due } }));
+        Due("opened", 1);
+        Due("Inconsistent elapsed travel.", 0);
+        Due("Inconsistent elapsed travel.", -1);
     }
 
     private static void OldStop(string root)

@@ -59,7 +59,7 @@ internal sealed partial class Behavior
         int cost;
         if (trip.TravelTicks is int tt) cost = tt;
         else if (tripRev == 0) cost = 1;
-        else if (tripRev < foldedThrough) cost = (int)Math.Min(trip.DueTick, 10000);
+        else if (tripRev < foldedThrough) cost = (int)Math.Clamp(trip.DueTick, 1, 10000);
         else
         {
             cost = changes.Take(tripRev - foldedThrough)
