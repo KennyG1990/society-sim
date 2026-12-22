@@ -565,6 +565,7 @@ public sealed partial class EngineSession : IDisposable
         }
         if (behavior != null)
         {
+            behavior.RuntimeRetainHabitatChanges = checkpointEncoding == "br2" ? compactionPolicy.RetainHabitatChanges : null;
             behavior.RuntimeRetainNeedDeltas = checkpointEncoding == "br2" ? compactionPolicy.RetainNeedDeltas : null;
             behavior.RuntimeRetainSettledOrders = checkpointEncoding == "br2" ? compactionPolicy.RetainSettledOrders : null;
             behavior.RuntimeRetainSettledHazards = checkpointEncoding == "br2" ? compactionPolicy.RetainSettledHazards : null;

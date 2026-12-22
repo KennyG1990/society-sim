@@ -29,6 +29,8 @@ internal sealed partial class Behavior
     private readonly Dictionary<string,int> detachedAt=new(StringComparer.Ordinal);
     private FoldedHabitat? foldedMap;
     private int foldedThrough;
+    private int nextHabitatFold;
+    internal int? RuntimeRetainHabitatChanges { get; set; }
     private readonly Dictionary<int, string> foldedChangeHashes = [];
     private Habitat? cachedTargetHabitat;
     private Dictionary<string, string>? targetSiteCache;
@@ -72,6 +74,8 @@ internal sealed partial class Behavior
         bool needsOther=c.Kind is "connect" or "disconnect" or "attach" or "detach" or "tag" or "untag";
         if (needsOther) ModuleCatalog.CheckId(c.Other,"other");
         string b=c.Other??"";
+        if (!restoring && RuntimeRetainHabitatChanges is int retain && retain < MaxHabitatChanges)
+            FoldHabitatChangesInMemory(retain);
         Require(changes.Count < MaxHabitatChanges && CurrentMapRevision < int.MaxValue &&
             c.Revision == CurrentMapRevision + 1 && needsOther == (c.Other != null) &&
             c.Cost is >=1 and <=10000 && (c.Kind=="connect" || c.Cost==1) &&
