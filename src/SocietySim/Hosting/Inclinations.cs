@@ -226,6 +226,7 @@ internal sealed partial class Behavior
     private const int MaxActorFamilies = 64;
     private const int MaxInclinationHistory = 8192;
     private const int MaxWitnessedExperiences = 8192;
+    private const long MaxFoldedInclinations = long.MaxValue / 2;
     private const int MaxFirsthandOutcomes = 8192;
 
     private readonly List<InclinationUpdate> inclinationHistory = [];
@@ -349,7 +350,7 @@ internal sealed partial class Behavior
             // Only a replaced revision may go, including the one this update replaces. Current state is never dropped.
             int replaced = inclinationHistory.FindIndex(u =>
                 (u.ActorId, u.Family) == key || !ReferenceEquals(latestInclinations[(u.ActorId, u.Family)], u));
-            Require(replaced >= 0, "Inclination history limit reached.");
+            Require(replaced >= 0 && foldedInclinations < MaxFoldedInclinations, "Inclination history limit reached.");
             inclinationHistory.RemoveAt(replaced);
             foldedInclinations++;
         }
@@ -763,7 +764,7 @@ internal sealed partial class Behavior
     {
         if (img == null) return;
         Require(Hash(img with { Digest = "" }) == img.Digest, "Corrupt saved inclination checkpoint.");
-        Require((img.FoldedHistory == null || (img.FoldedHistory > 0 && img.History?.Length == MaxInclinationHistory)) &&
+        Require((img.FoldedHistory == null || (img.FoldedHistory is > 0 and <= MaxFoldedInclinations && img.History?.Length == MaxInclinationHistory)) &&
             (img.FoldedWitnessed == null || (img.FoldedWitnessed > 0 && img.WitnessedEvents?.Length == MaxWitnessedExperiences)),
             "Invalid saved inclination folding.");
         foldedInclinations = img.FoldedHistory ?? 0;
@@ -902,6 +903,14 @@ internal sealed partial class Behavior
                     Require(famCount == MaxActorFamilies,
                         "Saved witnessed experience missing corresponding family experience record.");
             }
+        }
+
+        // One tick accepts at most a full log of events, so the oldest retained tick limits how many can have been dropped.
+        if (foldedWitnessed > 0)
+        {
+            long oldest = witnessedExperiences[0].Tick;
+            Require(foldedWitnessed <= MaxWitnessedExperiences * (oldest + 1) - witnessedExperiences.TakeWhile(e => e.Tick == oldest).Count(),
+                "Saved witnessed experience folding exceeds what its ticks allow.");
         }
 
         if (img.FirsthandOutcomes is { } fhList)

@@ -39,7 +39,7 @@ internal static class InclinationsContract
             CheckpointEncoding = encoding
         };
 
-    private static void TamperBehaviorAndExpectReject(HostManifest manifest, string slot, Action<JsonObject> mutate)
+    private static void TamperBehaviorAndExpectReject(HostManifest manifest, string slot, Action<JsonObject> mutate, Action<EngineSession>? opens = null)
     {
         byte[] original = File.ReadAllBytes(slot);
         try
@@ -89,6 +89,7 @@ internal static class InclinationsContract
             Reject<Exception>(() =>
             {
                 using var opened = EngineSession.OpenVerified(manifest, slot, hex);
+                opens?.Invoke(opened);
             });
         }
         finally
@@ -969,7 +970,7 @@ internal static class InclinationsContract
         System.Text.Json.JsonSerializer.Serialize(s.InclinationStatus(new(actor, AsOfTick: asOf)).Actors.Single());
 
     // Changes one saved field and re-signs the section, so the structural checks are tested and not only the digest.
-    private static void ResignAndExpect(HostManifest manifest, string slot, bool accepted, Action<JsonObject> mutate)
+    private static void ResignAndExpect(HostManifest manifest, string slot, bool accepted, Action<JsonObject> mutate, Action<EngineSession>? use = null)
     {
         void Sign(JsonObject behavior)
         {
@@ -980,9 +981,18 @@ internal static class InclinationsContract
         }
         if (!accepted) { TamperBehaviorAndExpectReject(manifest, slot, Sign); return; }
         bool opened = false;
-        try { TamperBehaviorAndExpectReject(manifest, slot, Sign); }
+        Exception? failed = null;
+        try
+        {
+            TamperBehaviorAndExpectReject(manifest, slot, Sign, s =>
+            {
+                try { use?.Invoke(s); }
+                catch (Exception ex) { failed = ex; }
+            });
+        }
         catch (Exception ex) when (ex.Message == "Expected Exception.") { opened = true; }
         Require(opened, "Control: a correctly re-signed save must open, or the tamper checks prove nothing.");
+        if (failed != null) throw new Exception($"Re-signed save misbehaved: {failed.Message}", failed);
     }
 
     // Everything saved except the br2 save counter, which differs whenever one world was saved more often.
@@ -1063,6 +1073,22 @@ internal static class InclinationsContract
         ResignAndExpect(mf, whole, false, x => x["foldedHistory"] = x["foldedHistory"]!.GetValue<long>() - 1);
         ResignAndExpect(mf, whole, false, x => x.Remove("foldedHistory"));
         ResignAndExpect(mf, whole, false, x => x["history"]!.AsArray().RemoveAt(HistoryLimit / 2));
+
+        // A consistent save whose counter is close to overflow. The last accepted value must stay usable and never wrap.
+        void Folded(JsonObject x, long target)
+        {
+            long added = target - x["foldedHistory"]!.GetValue<long>();
+            x["foldedHistory"] = target;
+            foreach (var u in x["history"]!.AsArray())
+                if (u!["actorId"]!.GetValue<string>() == "busy") u["revision"] = checked(u["revision"]!.GetValue<long>() + added);
+        }
+        ResignAndExpect(mf, whole, true, x => Folded(x, long.MaxValue / 2), s =>
+        {
+            long next = s.InclinationStatus(new("busy")).Actors.Single().Inclinations.Single().Revision + 1;
+            Reject<ArgumentException>(() => s.SetInclination(new("busy", "wave", 5, next, 0, "director")), "limit reached");
+            Require(s.InclinationStatus().FoldedInclinations == long.MaxValue / 2, "A refused update changed the folded count.");
+        });
+        ResignAndExpect(mf, whole, false, x => Folded(x, long.MaxValue / 2 + 1));
     }
 
     private static void TestAllCurrentInclinationsRefuse()
@@ -1150,7 +1176,34 @@ internal static class InclinationsContract
         ResignAndExpect(mf, whole, false, x => x["foldedWitnessed"] = -1);
         ResignAndExpect(mf, whole, false, x => x["witnessedEvents"]!.AsArray().RemoveAt(0));
 
+        // Every tick accepts at most a full log of events, so the oldest retained tick limits how many can have been dropped.
+        // Own outcomes are removed because they also cite the count and would hide a missing limit.
+        void Dropped(JsonObject x, Func<long, long> pick)
+        {
+            Require(x.Remove("firsthandOutcomes"), "Expected own outcomes in this world.");
+            var events = x["witnessedEvents"]!.AsArray();
+            long oldest = events[0]!["tick"]!.GetValue<long>();
+            x["foldedWitnessed"] = pick(HistoryLimit * (oldest + 1) - events.Count(e => e!["tick"]!.GetValue<long>() == oldest));
+        }
+        ResignAndExpect(mf, whole, true, x => Dropped(x, most => most), s =>
+        {
+            Require(s.RecordFamilyExperience(new("n-after", "noise", "chatter", 2, true, "witness")), "The highest possible count must keep working.");
+            s.Save();
+        });
+        ResignAndExpect(mf, whole, false, x => Dropped(x, most => most + 1));
+        ResignAndExpect(mf, whole, false, x => Dropped(x, _ => long.MaxValue));
+
         // One tick can still fill the log. Dropping an event whose tick is current would let its repeat count twice.
+        string burstSlot = Path.Combine(root, $"exp-burst-{encoding ?? "plain"}.sim");
+        var burstManifest = MakeManifest("exp-burst", encoding);
+        using (var full = EngineSession.Connect(burstManifest, burstSlot))
+        {
+            ForagingWorld(full, "ann");
+            for (int i = 0; i < HistoryLimit; i++) full.RecordFamilyExperience(new($"b-{i}", "ann", "chatter", 0, true, "witness"));
+            full.Save();
+        }
+        ResignAndExpect(burstManifest, burstSlot, true, _ => { });
+        ResignAndExpect(burstManifest, burstSlot, false, x => x["foldedWitnessed"] = 1);
         using var burst = EngineSession.Connect(MakeManifest("exp-burst"));
         ForagingWorld(burst, "ann");
         for (int i = 0; i < HistoryLimit; i++) burst.RecordFamilyExperience(new($"b-{i}", "ann", "chatter", 0, true, "witness"));
