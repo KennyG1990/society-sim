@@ -55,7 +55,7 @@ internal static class EndedCommandRecordsContract
 
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
-        ("groups", Groups), ("moved groups", MovedGroups), ("delegations", Delegations),
+        ("groups", Groups), ("moved groups", MovedGroups), ("orders of a dropped group", OrdersOfADroppedGroup), ("delegations", Delegations),
         ("standing orders", StandingOrders), ("leader changes", LeaderChanges), ("long runs", LongRuns)
     ];
 
@@ -107,9 +107,17 @@ internal static class EndedCommandRecordsContract
             Require(!game.DefineCommandGroup(new("def-g00010@1", 1, "g00010", "boss", "hq")), "A repeated event must still do nothing.");
             Define("next", 8);
 
-            Dissolve("z-child", 9);
-            Dissolve("a-parent", 9);
-            Define("last", 10);
+            // "next" took the place of "g00400" in memory, so memory order and ID order disagree. A reopened save only knows ID order.
+            Dissolve("next", 9);
+            Dissolve("g00450", 9);
+            Define("tie", 10);
+            Require(Status(game).Groups.All(g => g.GroupId != "g00450") && Status(game).Groups.Any(g => g.GroupId == "next"),
+                "Groups dissolved in the same tick must be dropped by ID.");
+            Define("tie2", 10);
+
+            Dissolve("z-child", 11);
+            Dissolve("a-parent", 11);
+            Define("last", 12);
             Require(Status(game).Groups.All(g => g.GroupId is not ("a-parent" or "z-child")), "A dropped group must take its dissolved children along.");
             game = Reopen(game, slot);
         }
@@ -136,6 +144,30 @@ internal static class EndedCommandRecordsContract
             var now = Status(game);
             Require(now.Groups.All(g => g.GroupId != "old") && now.Groups.Any(g => g.GroupId == "team") &&
                 now.Delegations.Single().DelegationId == "own", "Rights granted under a dropped group must go with it, and no others.");
+            game = Reopen(game, slot);
+        }
+        finally { game.Dispose(); }
+    }
+
+    private static void OrdersOfADroppedGroup(string root)
+    {
+        string slot = Path.Combine(root, "ended-orders.sim");
+        var game = Start(slot);
+        try
+        {
+            int n = 0;
+            void Order(string group, long tick, long? until = null) =>
+                game.IssueCommandOrder(new($"i{n}", tick, $"{group}-{n++:D5}", group, "boss", "advance", ExpiresAt: until));
+            game.DefineCommandGroup(new("def", 1, "a", "boss", "hq"));
+            for (int i = 0; i < MaxOrders; i++) Order(i < 100 ? "a" : "hq", 1, 2);
+            game.DeliverCommandOrders(new("deliver", 2));
+            Order("hq", 3); // Full, so this drops the first order of "a". The other 99 would be next.
+            game.ManageCommandGroup(new("end", 3, "a", "dissolve", "boss"));
+            for (int i = 2; i <= MaxGroups; i++) game.DefineCommandGroup(new($"f{i}", 4, $"f{i}", "boss", "hq"));
+            Require(Status(game).Orders.Length == MaxOrders - 99 && Status(game).Orders.All(o => o.GroupId == "hq"), "A dropped group must take its orders along.");
+            for (int i = 0; i < 101; i++) Order("hq", 5);
+            var kept = Status(game).Orders;
+            Require(kept.Length == MaxOrders && kept[0].OrderId == "hq-00102", "A full order list must still drop its oldest settled orders.");
             game = Reopen(game, slot);
         }
         finally { game.Dispose(); }
