@@ -184,7 +184,7 @@ public static class ModuleCatalog
              "defineQueueRecipe", "enqueueFacilityItem", "manageQueueItem", "advanceQueues",
              "evaluateCapabilities", "queueStatus"],
             ["identity"]) { QueuesVersion = 1 },
-        new("diplomacy", [], ["encounters", "postureRules", "diplomacy"],
+        new("diplomacy", [], ["encounters", "postureRules", "diplomaticTreaties"],
             ["defineDiplomaticTreaty", "reportTreatyBreach", "definePostureRule", "recordEncounter",
              "setCohesionState", "advanceDiplomacy", "evaluatePosture", "evaluateDiplomacyAccess",
              "diplomacyStatus"],

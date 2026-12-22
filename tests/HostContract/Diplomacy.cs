@@ -158,7 +158,7 @@ internal static class DiplomacyContract
             "Missing diplomacy v1 capability.");
         var spec = ModuleCatalog.Describe().Single(m => m.Id == "diplomacy");
         Require(spec.RequiresModules!.SequenceEqual(["identity"]), "Unexpected diplomacy module dependencies.");
-        Require(spec.Owns!.Order().SequenceEqual(["diplomacy", "encounters", "postureRules"]), "Unexpected diplomacy owned claims.");
+        Require(spec.Owns!.Order().SequenceEqual(["diplomaticTreaties", "encounters", "postureRules"]), "Unexpected diplomacy owned claims.");
         string[] expectedOps =
         [
             "advanceDiplomacy", "defineDiplomaticTreaty", "definePostureRule",

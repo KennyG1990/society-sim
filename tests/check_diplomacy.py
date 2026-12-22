@@ -28,7 +28,7 @@ def verify_modules(dotnet: str) -> None:
     mod = next(m for m in info["modules"] if m["id"] == "diplomacy")
     assert mod["diplomacyVersion"] == 1
     assert mod["requiresModules"] == ["identity"]
-    assert set(mod["owns"]) == {"encounters", "postureRules", "diplomacy"}
+    assert set(mod["owns"]) == {"encounters", "postureRules", "diplomaticTreaties"}
     expected_ops = {
         "defineDiplomaticTreaty", "reportTreatyBreach", "definePostureRule",
         "recordEncounter", "setCohesionState", "advanceDiplomacy",
