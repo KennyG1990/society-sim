@@ -39,6 +39,10 @@ Long-running simulations with continuous procedures or shortage dispatches recyc
 - `OpenOrder`, `PostShortageOrder`, and `ClaimShortageOrder` deterministically prune older settled batches (`Returned != null` or `Last.Kind == "delivered"`, or `Unclaimed == true` on a `cancelled`/`expired` shortage without custody deposit) and unbatched terminal shortages (`cancelled`/`expired`) not pinned by any `Mind` (`Step`, `LastReceipt`, `LastResult`, `HelpConcerns`), `CapacityClaim`, `WorkCompletion`, or active `BorrowedAsset.DueOnOrderId`.
 - Pruning cleans `subjects`, `usedOperationCheckpoints`, `passiveHistory`, `passiveById`, `passiveByDeposit`, released capacity records, and linked shortage maps so checkpoints and `RestoreWork` invariants stay consistent. When `retainSettledOrders` is omitted, strict V4 `4,096` retention applies; simultaneously active or pinned orders beyond `4,096` always fail cleanly with `"Order limit reached."`.
 
+A capacity claim released in the current tick keeps its order until the next tick, so a repeated release can't reach a new order with the same ID.
+
+Borrowed assets and command records clean up full lists without a setting: see [borrowed assets](borrowed-assets.md#long-running-worlds) and [command](command.md).
+
 ## 5. Lockless Checkpoint Export & Stream/Byte Restore
 
 To support host-managed quicksaves and in-memory persistence pipelines without `.lock` sidecar contention:

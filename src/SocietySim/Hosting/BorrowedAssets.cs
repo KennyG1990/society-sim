@@ -390,9 +390,17 @@ internal sealed record AssetRecord(
 
 internal sealed record AssetImage(AssetRecord[] Assets, string[] UsedEvents, string Digest)
 {
+    /// <summary>Events of the saved tick, counted only while the event list is at least half full.</summary>
+    public int? EventsThisTick { get; init; }
+
+    /// <summary>Returned assets dropped from a full list. A last receipt may still name one.</summary>
+    public long? DroppedAssets { get; init; }
+
     public bool Equals(AssetImage? other) =>
         other is not null &&
         Digest == other.Digest &&
+        EventsThisTick == other.EventsThisTick &&
+        DroppedAssets == other.DroppedAssets &&
         Assets.SequenceEqual(other.Assets) &&
         UsedEvents.SequenceEqual(other.UsedEvents, StringComparer.Ordinal);
 
@@ -400,6 +408,8 @@ internal sealed record AssetImage(AssetRecord[] Assets, string[] UsedEvents, str
     {
         var hash = new HashCode();
         hash.Add(Digest, StringComparer.Ordinal);
+        hash.Add(EventsThisTick);
+        hash.Add(DroppedAssets);
         foreach (var a in Assets) hash.Add(a);
         foreach (var e in UsedEvents) hash.Add(e, StringComparer.Ordinal);
         return hash.ToHashCode();
@@ -486,10 +496,13 @@ public sealed partial class EngineSession
 internal sealed partial class Behavior
 {
     private const int MaxTrackedAssets = 4096, MaxBorrowedPerHolder = 16;
+    private const int MaxAssetEvents = 32768, HalfAssetEvents = MaxAssetEvents / 2, AssetEventsPerCleanup = 1024;
     private readonly Dictionary<string, AssetRecord> assets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<string>> borrowedByHolder = new(StringComparer.Ordinal);
     private readonly HashSet<string> usedAssetEvents = new(StringComparer.Ordinal);
     private readonly List<string> assetEventOrder = [];
+    private (long Tick, int Count) recentAssetEvents;
+    private long droppedAssets;
 
     private sealed record AssetReturnOffer(string AssetId, AssetRecord Asset, Route Path, string SiteId, string RecipientId,
         FacilityReport Report, long Score, bool Immediate);
@@ -587,10 +600,53 @@ internal sealed partial class Behavior
         if (set.Count == 0) borrowedByHolder.Remove(holderId);
     }
 
+    // Counts this tick's events once the list is half full. Before that they can never be old enough to drop.
+    private int AssetEventsThisTick => recentAssetEvents.Tick == tick ? recentAssetEvents.Count : 0;
+
+    // With less than half the list from this tick, more than enough older events are free: a tracked asset needs three at most.
+    private void EnsureAssetEventCapacity() =>
+        Require(usedAssetEvents.Count < MaxAssetEvents || AssetEventsThisTick < HalfAssetEvents, "Asset event log limit reached.");
+
     private void RecordAssetEvent(string eventId)
     {
+        if (usedAssetEvents.Count >= MaxAssetEvents) DropOldAssetEvents();
+        if (usedAssetEvents.Count >= HalfAssetEvents)
+            recentAssetEvents = (tick, Math.Min(AssetEventsThisTick + 1, HalfAssetEvents));
         usedAssetEvents.Add(eventId);
         assetEventOrder.Add(eventId);
+    }
+
+    // Every asset request must carry the current tick, so a request from an earlier one cannot come back once its event is gone.
+    private void DropOldAssetEvents()
+    {
+        var needed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var a in assets.Values)
+        {
+            if (a.ActiveLoan is { } l)
+            {
+                needed.Add(l.TransferEventId);
+                if (l.LastHandoff is { } h) needed.Add(h.EventId);
+            }
+            if (a.LastReport is { } r) needed.Add(r.EventId);
+        }
+        int left = AssetEventsPerCleanup;
+        assetEventOrder.RemoveAll(id =>
+        {
+            if (left == 0 || needed.Contains(id)) return false;
+            left--;
+            return usedAssetEvents.Remove(id);
+        });
+    }
+
+    // The asset returned longest ago makes room. One on loan or missing is still owed to someone and never goes.
+    private AssetRecord? OldestReturnedAsset()
+    {
+        AssetRecord? oldest = null;
+        foreach (var a in assets.Values)
+            if (a.Status == "available" && a.LastReturn!.Tick < tick && (oldest == null || a.LastReturn.Tick < oldest.LastReturn!.Tick ||
+                (a.LastReturn.Tick == oldest.LastReturn.Tick && string.CompareOrdinal(a.AssetId, oldest.AssetId) < 0)))
+                oldest = a;
+        return oldest;
     }
 
     internal bool IsAssetBorrowReplay(AssetBorrow r) =>
@@ -866,6 +922,7 @@ internal sealed partial class Behavior
         Require(durable.PermittedRecipients.Any(rec => rec != r.HolderId),
             "Permitted recipients must include at least one custodian other than the borrower.");
 
+        AssetRecord? dropped = null;
         if (assets.TryGetValue(r.AssetId, out var existing))
         {
             if (existing.ActiveLoan?.LastBorrow == durable) return false;
@@ -877,7 +934,8 @@ internal sealed partial class Behavior
         }
         else
         {
-            Require(assets.Count < MaxTrackedAssets, "Tracked asset limit reached.");
+            if (assets.Count >= MaxTrackedAssets)
+                dropped = OldestReturnedAsset() ?? throw new ArgumentException("Tracked asset limit reached.");
             Require(sites.ContainsKey(r.OriginSiteId) && !retiredSites.Contains(r.OriginSiteId),
                 "Unknown or retired origin site.");
         }
@@ -885,7 +943,7 @@ internal sealed partial class Behavior
             Require(!retiredSites.Contains(rs.SiteId), "Unknown or retired return site.");
 
         Require(!usedAssetEvents.Contains(r.TransferEventId), "Conflicting or duplicate asset transfer event.");
-        Require(usedAssetEvents.Count < 32768, "Asset event log limit reached.");
+        EnsureAssetEventCapacity();
         Require(r.Tick == tick && r.DueTick >= r.Tick && r.DueTick <= MaxTick &&
             (r.UseUntilTick == null || (r.UseUntilTick.Value >= r.Tick && r.UseUntilTick.Value <= r.DueTick)),
             "Invalid asset borrow schedule.");
@@ -911,6 +969,11 @@ internal sealed partial class Behavior
             "borrowed", nextRev, loan, existing?.LastReturn, existing?.LastReport);
 
         TrackBorrowedAsset(r.HolderId, r.AssetId);
+        if (dropped != null)
+        {
+            assets.Remove(dropped.AssetId);
+            droppedAssets++;
+        }
         assets[r.AssetId] = updated;
         RecordAssetEvent(r.TransferEventId);
         WakeAssetHolder(r.HolderId);
@@ -942,7 +1005,7 @@ internal sealed partial class Behavior
             throw new ArgumentException("Unknown handoff participant.");
 
         Require(!usedAssetEvents.Contains(r.EventId), "Duplicate asset handoff event.");
-        Require(usedAssetEvents.Count < 32768, "Asset event log limit reached.");
+        EnsureAssetEventCapacity();
         if (asset.Status != "borrowed" || asset.ActiveLoan is not { } loan ||
             r.LoanRevision != asset.LoanRevision || r.Authority != loan.Authority ||
             (r.Source != null && r.Source != loan.Source))
@@ -1067,7 +1130,7 @@ internal sealed partial class Behavior
             throw new ArgumentException("Unknown borrowed asset.");
         if (asset.LastReport == r) return false;
         Require(!usedAssetEvents.Contains(r.EventId), "Duplicate asset state event.");
-        Require(usedAssetEvents.Count < 32768, "Asset event log limit reached.");
+        EnsureAssetEventCapacity();
         Require(r.Tick == tick && r.LoanRevision == asset.LoanRevision &&
             sites.ContainsKey(r.SiteId) && !retiredSites.Contains(r.SiteId),
             "Invalid clock, loan revision, or site for asset state report.");
@@ -1544,7 +1607,11 @@ internal sealed partial class Behavior
                     }
                 }
             }).ToArray();
-        var image = new AssetImage(recs, assetEventOrder.ToArray(), "");
+        var image = new AssetImage(recs, assetEventOrder.ToArray(), "")
+        {
+            EventsThisTick = AssetEventsThisTick > 0 ? AssetEventsThisTick : null,
+            DroppedAssets = droppedAssets > 0 ? droppedAssets : null
+        };
         return image with { Digest = AssetDigest(image) };
     }
 
@@ -1579,11 +1646,16 @@ internal sealed partial class Behavior
         borrowedByHolder.Clear();
         usedAssetEvents.Clear();
         assetEventOrder.Clear();
+        recentAssetEvents = default;
+        droppedAssets = 0;
         if (saved != null)
         {
             var image = saved with { Digest = "" };
-            Require(saved.Digest == AssetDigest(image) && image.Assets.Length <= MaxTrackedAssets && image.UsedEvents.Length <= 32768,
+            Require(saved.Digest == AssetDigest(image) && image.Assets.Length <= MaxTrackedAssets && image.UsedEvents.Length <= MaxAssetEvents &&
+                (image.EventsThisTick == null || (image.EventsThisTick is > 0 and <= HalfAssetEvents && image.UsedEvents.Length > HalfAssetEvents)) &&
+                (image.DroppedAssets == null || (image.DroppedAssets > 0 && image.Assets.Length == MaxTrackedAssets)),
                 "Invalid borrowed asset checkpoint.");
+            droppedAssets = image.DroppedAssets ?? 0;
 
             foreach (var evId in image.UsedEvents)
             {
@@ -1672,6 +1744,13 @@ internal sealed partial class Behavior
                         "Invalid saved asset return record.");
                 assets.Add(a.AssetId, a);
             }
+
+            // Each event leaves its tick on its asset, and no asset touched in this tick can have been dropped.
+            bool recent = assets.Values.Any(a => a.ActiveLoan?.BorrowedAt == tick || a.ActiveLoan?.LastHandoff?.Tick == tick || a.LastReport?.Tick == tick);
+            Require(recent || image.EventsThisTick == null, "Invalid borrowed asset checkpoint.");
+            // An older engine saved no count. Drop nothing until the next tick.
+            if (recent && image.UsedEvents.Length > HalfAssetEvents)
+                recentAssetEvents = (tick, image.EventsThisTick ?? HalfAssetEvents);
         }
 
         foreach (var m in minds.Values)
@@ -1684,7 +1763,7 @@ internal sealed partial class Behavior
             if (m.LastReceipt?.Asset is { } proof)
             {
                 if (m.LastResult is not { Step.Asset: { } intent } last ||
-                    !assets.TryGetValue(proof.AssetId, out var a) ||
+                    (!assets.TryGetValue(proof.AssetId, out var a) && droppedAssets == 0) ||
                     proof.AssetId != intent.AssetId ||
                     proof.HolderId != m.Profile.ActorId ||
                     proof.RecipientId != intent.RecipientId ||
@@ -1696,7 +1775,7 @@ internal sealed partial class Behavior
                 {
                     Require(proof.PossessionConfirmed && proof.Failure == null && !IsMissingCondition(proof.Condition) &&
                         last.Kind == "assetReturned" &&
-                        (a.LastReturn?.Token != last.Step.Token ||
+                        (a?.LastReturn == null || a.LastReturn.Token != last.Step.Token ||
                          (a.LastReturn.HolderId == proof.HolderId && a.LastReturn.RecipientId == proof.RecipientId &&
                           a.LastReturn.SiteId == proof.SiteId && a.LastReturn.Condition == proof.Condition &&
                           a.LastReturn.LoanRevision == proof.LoanRevision && a.LastReturn.Source == proof.Source)),
