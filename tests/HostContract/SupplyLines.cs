@@ -537,8 +537,8 @@ internal static class SupplyLinesContract
         using (var s = EngineSession.Connect(Manifest("w-sup-bi"), slotBi))
         {
             Reject<ArgumentException>(() => s.DefineSupplyNode(new(null!, 0, "n", "source", "fuel", 5)), "eventId");
-            s.DefineSupplyNode(new("n1", 0, "s1", "source", "fuel", 20));
-            s.DefineSupplyNode(new("n2", 0, "s2", "source", "fuel", 20));
+            s.DefineSupplyNode(new("n1", 0, "s1", "source", "fuel", 20, AffiliationId: "east"));
+            s.DefineSupplyNode(new("n2", 0, "s2", "source", "fuel", 20, AffiliationId: "west"));
             s.DefineSupplyNode(new("n3", 0, "r1", "relay", "fuel", 0));
             s.DefineSupplyNode(new("n4", 0, "r2", "relay", "fuel", 0));
             s.DefineSupplyNode(new("n5", 0, "d1", "depot", "fuel", 0));
@@ -551,8 +551,8 @@ internal static class SupplyLinesContract
             // Shared bidirectional corridor r1 <-> r2 capped at 10 total!
             s.DefineSupplyEdge(new("ebi", 0, "e-bi", "r1", "r2", "fuel", 10, Cost: 1, Bidirectional: true));
 
-            s.RegisterSupplyConsumer(new("c2", 0, "c-east", "d2", "fuel", 6, 10, InitialBuffer: 10, Priority: 200));
-            s.RegisterSupplyConsumer(new("c1", 0, "c-west", "d1", "fuel", 6, 10, InitialBuffer: 10, Priority: 100));
+            s.RegisterSupplyConsumer(new("c2", 0, "c-east", "d2", "fuel", 6, 10, InitialBuffer: 10, Priority: 200, AffiliationId: "east"));
+            s.RegisterSupplyConsumer(new("c1", 0, "c-west", "d1", "fuel", 6, 10, InitialBuffer: 10, Priority: 100, AffiliationId: "west"));
 
             var flow = s.QuerySupplyFlow();
             var ce = flow.Consumers.Single(c => c.ConsumerId == "c-east");
