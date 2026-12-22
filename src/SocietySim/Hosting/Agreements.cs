@@ -204,7 +204,8 @@ internal sealed partial class Behavior
     }
 
     // An ended agreement still matters while its actor's step may be judged by it, or while a help policy names its duty.
-    // An actor without an agenda can do several jobs in one tick, so the last duty goes only when no other agreement can.
+    // An actor without an agenda can take a second job in one tick or during a step, so the last duty goes only when no other
+    // agreement can, and not while the actor is busy.
     private bool AgreementInUse(Agreement a,out bool last)
     {
         string id=a.Terms.ProposalId;
@@ -214,7 +215,8 @@ internal sealed partial class Behavior
         if (m.Step?.RightProposalId==id) return true;
         if (m.Goals?.Any(g=>g.Rule.ProposalId==id)!=true) return false;
         last=m.Goals.All(g=>g.Rule.ProposalId==id);
-        if (m.Step?.ActionId is string act && actions[act].AgreementOnly==true || last && m.BusyAt==tick) return true;
+        if (m.Step?.ActionId is string act && actions[act].AgreementOnly==true ||
+            last && (m.Step!=null || m.BusyAt==tick)) return true;
         return m.Goals.Any(g=>g.Rule.ProposalId==id &&
             (m.Help is {} h && h.Policy.GoalId==g.Rule.GoalId && HelpOpen(h.State,h.Policy.Until) ||
              m.HelpConcerns?.Any(c=>c.Policy.GoalId==g.Rule.GoalId && HelpOpen(c.State,c.Policy.Until))==true));

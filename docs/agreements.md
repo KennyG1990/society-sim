@@ -66,10 +66,10 @@ When the list is full, a new offer drops the agreement that ended longest ago, w
 
 - An offer ends when it expires. An authorized one lasts at least until its chosen term ends. For a linked bundle that is `validUntil`, or the tick it was withdrawn or terminated.
 - Duties of a dropped agreement leave the actor's agenda, along with any directions for them.
-- An agreement stays while the actor's current step may depend on it, or while open help from `setHelpPolicy` or `setHelpConcern` names its duty. An actor's last agenda entry goes only when no other agreement can.
+- An agreement stays while the actor's current step may depend on it, or while open help from `setHelpPolicy` or `setHelpConcern` names its duty. An actor's last agenda entry goes only when no other agreement can, and never while the actor has a step under way or has already worked in the current tick.
 - If nothing can go, the offer is refused with `Agreement limit reached.` and nothing changes.
 
-A dropped proposal is unknown to `offerStatus`, and its ID can be used again from revision 1. Permission revisions from `permitOffer` carry on where they were. Resubmitting the dropped offer itself is refused, because it has expired. Don't reuse the ID, actor and authority of an offer in the same tick you withdraw it: a repeated withdrawal could then reach the new offer.
+A dropped proposal is unknown to `offerStatus`, and its ID can be used again from revision 1. Permission revisions from `permitOffer` carry on where they were. Resubmitting the dropped offer itself is refused, because it has expired. Withdrawals carry no tick, so don't reuse the ID, actor and authority of a withdrawn offer while your host might still repeat the withdrawal: the repeat would reach the new offer, even in a later tick.
 
 Run tests/check_agreements.py with a starter ZIP for both vocabularies, vetoes, conflicts and rewind.
 

@@ -21,16 +21,24 @@ internal static class AgreementRolloverContract
     private static HostManifest Manifest(string? encoding = null) =>
         new(1, "deals", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { CheckpointEncoding = encoding };
 
-    private static EngineSession Start(string slot, string execution = "host", string? encoding = null)
+    private static EngineSession Start(string slot, string execution = "host", string? encoding = null) =>
+        Setup(EngineSession.Connect(Manifest(encoding), slot), execution);
+
+    private static EngineSession Setup(EngineSession game, string execution, int beds = 0, int free = 0)
     {
-        var game = EngineSession.Connect(Manifest(encoding), slot);
         game.DefineNeed(new("pay", 100, 1));
         game.DefineNeed(new("access", 100, 1));
         game.DefineResource(new("slot", 1_000_000));
         game.DefineAction(new("shift", 1, "slot", 1, 1, [new("pay", 5)]) { AgreementOnly = true, Family = "work" });
         game.DefineAction(new("useLab", 1, "slot", 1, 1, [new("access", 5)]) { AgreementOnly = true, Family = "study" });
         game.SupplyTarget(new("bay", "slot", 1_000_000, 1));
-        game.SetupAutonomy(new([new("home", [], ["bay"])], Execution: execution));
+        if (beds > 0)
+        {
+            game.DefineResource(new("bed", beds));
+            game.DefineAction(new("rest", 1, "bed", 2, 6, [new("access", 60)]));
+            game.SupplyTarget(new("cot", "bed", free, 1));
+        }
+        game.SetupAutonomy(new([new("home", [], beds > 0 ? ["bay", "cot"] : ["bay"])], Execution: execution));
         foreach (string who in new[] { "ada", "bob", "clerk" })
         {
             game.BindActor(new(who, who, "worker"));
@@ -96,7 +104,8 @@ internal static class AgreementRolloverContract
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
         ("long run", LongRun), ("nothing to drop", NothingToDrop), ("duty under way", DutyUnderWay), ("right under way", RightUnderWay),
-        ("missed duty", MissedDuty), ("help again", HelpAgain), ("help over", HelpOver), ("last duty", LastDuty), ("two duties", TwoDuties), ("lost actor", LostActor), ("reopened", Reopened)
+        ("missed duty", MissedDuty), ("help again", HelpAgain), ("help over", HelpOver), ("last duty", LastDuty), ("job under way", JobUnderWay), ("ended early", EndedEarly), ("permitted again", PermittedAgain), ("copies", Copies),
+        ("two duties", TwoDuties), ("lost actor", LostActor), ("reopened", Reopened)
     ];
 
     public static void Check(string root)
@@ -435,15 +444,147 @@ internal static class AgreementRolloverContract
         finally { game.Dispose(); }
     }
 
+    // An actor with a duty is refused a second job while its step runs. Forgetting that duty must not lift the refusal.
+    private static void JobUnderWay(string root)
+    {
+        string slot = Path.Combine(root, "deals-job.sim");
+        var jobs = Manifest() with { Provides = ["actorIds", "opportunities", "actionOutcomes", "placeIds", "goodIds"], Enable = ["identity", "behavior", "commerce"] };
+        var game = Setup(EngineSession.Connect(jobs, slot), "host", beds: 2, free: 1);
+        try
+        {
+            string Job(string id) => Refusal(() => game.Trade(new(id, "produce", "bob", Now(game), "wool", "ada", Good: "cloth", Units: 1)));
+            void Kept(string why) => Require(Refusal(() => game.SubmitOffer(Shift("new", Now(game), 90, 80))) == Full && Status(game, "only") == "authorized", why);
+            Require(game.Trade(new("wool", "stock", "bob", 0, Site: "home", Good: "wool", Units: 9)), "Setup: stock.");
+            Agree(game, Shift("only", 0, 2, 1));
+            for (int i = 0; i < Max - 1; i++) Require(game.SubmitOffer(Shift($"live{i:D5}", 0, 90, 80)), "Setup.");
+            To(game, 1);
+            game.RespondAutonomy(new("ada", StepOf(game).Token, true));
+            game.SupplyTarget(new("cot", "bed", 1, 2));
+            To(game, 5);
+            for (int pass = 0; pass < 2; pass++)
+            {
+                Require(StepOf(game) is { ActionId: "rest", RightProposalId: null }, "Setup: ada must be busy with an ordinary action.");
+                Require(Job("cloth") == "Conflicting timeline work.", "A busy actor must be refused a second job.");
+                Kept("An actor with a step under way must keep the last duty.");
+                game.Save();
+                game.Dispose();
+                game = EngineSession.Connect(jobs, slot);
+            }
+            To(game, 12);
+            game.RespondAutonomy(new("ada", StepOf(game).Token, true));
+            To(game, Now(game) + 1);
+            Require(game.ReadAutonomy(new("ada")).Actor!.Step == null, "Setup: ada must be idle.");
+            Require(Job("cloth") == "accepted" && Job("more") == "Conflicting timeline work.", "One job in a tick must be enough.");
+            Kept("An actor that worked in this tick must keep the last duty.");
+            To(game, Now(game) + 1);
+            Require(game.SubmitOffer(Shift("new", Now(game), 90, 80)) && Status(game, "only") == "unknown", "The last duty of an idle actor must be free to go.");
+        }
+        finally { game.Dispose(); }
+    }
+
+    // Withdrawn and terminated bundles end long before they would have, and go in the order they really ended.
+    private static void EndedEarly(string root)
+    {
+        string slot = Path.Combine(root, "deals-early.sim");
+        var game = Start(slot);
+        try
+        {
+            Proposal Bundle(string id, long start) => Shift(id, 0, 0, 1) with { Terms = [new("t")
+            {
+                Duties = [new("d", "shift", 1, "bay", start, start + 5)],
+                Rights = [new("r", id == "z-lost" ? "gate" : "lab", 0, 60, false, "useLab", 1, "bay")],
+                ValidUntil = 60, Withdrawal = new(NoticeTicks: 1, TerminateOnEntitlementLoss: true)
+            }] };
+            EntitlementReport Access(string id, long revision, bool open) => new("deals", id, "office", revision, Now(game), 90, open, SiteId: "home", TargetId: "bay");
+            Require(game.ReportEntitlement(Access("lab", 1, true)) && game.ReportEntitlement(Access("gate", 1, true)), "Setup: entitlements.");
+            Agree(game, Bundle("z-lost", 20));
+            Agree(game, Bundle("a-quit", 30));
+            Agree(game, Bundle("b-kept", 40));
+            FailUntil(game, 1);
+            Require(game.ReportEntitlement(Access("gate", 2, false)), "Setup: lost access.");
+            Flood(game, 1, "m");
+            FailUntil(game, 2);
+            Require(game.WithdrawAgreement(new("deals", "a-quit", 1, "ada", "office", "bob", 2, "enough")), "Setup: withdrawal.");
+            for (int i = 0; i < Max - 4; i++) Require(game.SubmitOffer(Shift($"live{i:D5}", 2, 90, 80, "bob")), "Setup.");
+            FailUntil(game, 3);
+            string[] Left() => new[] { "z-lost", "m00000", "a-quit", "b-kept" }.Where(id => Status(game, id, id[0] == 'm' ? "bob" : "ada") != "unknown").ToArray();
+            int Agenda() => game.ReadAutonomy(new("ada")).Actor!.Goals!.Length;
+            void Next(int number, string[] left, int agenda)
+            {
+                Require(game.SubmitOffer(Shift($"new{number}", Now(game), 90, 80, "bob")), $"Offer {number} must be taken.");
+                Require(Left().SequenceEqual(left) && Agenda() == agenda, $"After offer {number}: left {string.Join(", ", Left())}, agenda {Agenda()}.");
+            }
+            Next(1, ["m00000", "a-quit", "b-kept"], 2);
+            Next(2, ["a-quit", "b-kept"], 2);
+            Require(Refusal(() => game.SubmitOffer(Shift("new3", 3, 90, 80, "bob"))) == Full, "A bundle in its notice period must stay.");
+            FailUntil(game, 4);
+            game = Reopen(game, slot);
+            Next(3, ["b-kept"], 1);
+            FailUntil(game, 5);
+            Require(Refusal(() => game.SubmitOffer(Shift("new4", 5, 90, 80, "bob"))) == Full, "A bundle in force must stay.");
+        }
+        finally { game.Dispose(); }
+    }
+
+    // The game numbers its permissions per offer ID. A dropped offer doesn't restart them, so an old permission can't come back.
+    private static void PermittedAgain(string root)
+    {
+        string slot = Path.Combine(root, "deals-permit.sim");
+        var game = Start(slot);
+        try
+        {
+            game.BindActor(new("outside", "guest", "visitor"));
+            Proposal Visit(long now) => Shift("visit", now, now + 4, now + 2) with { Other = "guest", IdentityRevision = 1 };
+            OfferPermit Permit(long now, long revision) => new("deals", Visit(now), revision, now, now + 2, true);
+            Require(game.PermitOffer(Permit(0, 1)) && game.SubmitOffer(Visit(0)), "Setup: permitted offer.");
+            for (int i = 0; i < Max - 1; i++) Require(game.SubmitOffer(Shift($"live{i:D5}", 0, 90, i == 0 ? 3 : 80)), "Setup.");
+            To(game, 5);
+            Require(game.SubmitOffer(Shift("new", 5, 90, 80)) && Status(game, "visit") == "unknown", "The permitted offer must go first.");
+            game = Reopen(game, slot);
+            Require(Refusal(() => game.SubmitOffer(Visit(5))) != "accepted", "The old permission must not cover a new offer.");
+            Require(Refusal(() => game.PermitOffer(Permit(5, 1))) != "accepted", "Permission revisions must carry on.");
+            Require(game.PermitOffer(Permit(5, 2)) && game.SubmitOffer(Visit(5)), "The next revision must permit a new offer under the old ID.");
+            Require(Status(game, "visit") == "open" && Status(game, "live00000") == "unknown", "The new offer must take the next free place.");
+        }
+        finally { game.Dispose(); }
+    }
+
+    // A fork, a compressed save and the running world drop the same agreement.
+    private static void Copies(string root)
+    {
+        string slot = Path.Combine(root, "deals-copies.sim");
+        var game = Start(slot, encoding: "br1");
+        try
+        {
+            for (int i = 0; i < Max; i++) Require(game.SubmitOffer(Shift($"p{i:D5}", 0, 90, i == 7 ? 1 : i == 3 ? 2 : 80)), "Setup.");
+            To(game, 4);
+            void Drops(EngineSession world, string who)
+            {
+                foreach (string id in new[] { "p00007", "p00003" })
+                    Require(Status(world, id) == "expired" && world.SubmitOffer(Shift("new-" + id, 4, 90, 80)) && Status(world, id) == "unknown", $"{who} must drop {id}.");
+                Require(Refusal(() => world.SubmitOffer(Shift("late", 4, 90, 80))) == Full, $"{who} must have nothing left to drop.");
+            }
+            using (var fork = game.Fork()) Drops(fork, "A fork");
+            Require(Status(game, "p00007") == "expired", "A fork must not touch the world it came from.");
+            game.Save();
+            File.Copy(slot, slot + ".copy");
+            using (var copy = EngineSession.Connect(Manifest("br1"), slot + ".copy")) Drops(copy, "A reopened world");
+            Drops(game, "The running world");
+        }
+        finally { game.Dispose(); }
+    }
+
     internal static int Seed = 11;
+    internal static (int Dropped, int Held, int Resting) Seen;
 
     // One world is saved and reopened all the time, the other never. The host must not be able to tell,
     // and both must drop what a separate, simpler model says.
     private static void Reopened(string root)
     {
         string slotA = Path.Combine(root, "deals-steady.sim"), slotB = Path.Combine(root, "deals-reopened.sim");
-        using var steady = Start(slotA, "sim");
-        var reopened = Start(slotB, "sim");
+        EngineSession World(string slot) => Setup(EngineSession.Connect(Manifest(), slot), "sim", beds: 1_000, free: 1);
+        using var steady = World(slotA);
+        var reopened = World(slotB);
         try
         {
             var random = new Random(Seed);
@@ -451,7 +592,7 @@ internal static class AgreementRolloverContract
             foreach (var game in new[] { steady, reopened }) { Flood(game, Max - 5, "f"); To(game, 2); }
             for (int i = 0; i < Max - 5; i++) model.Add($"f{i:D5}", (1, null));
             var offers = new Dictionary<string, Proposal>();
-            int dropped = 0, held = 0;
+            int dropped = 0, held = 0, resting = 0, beds = 1;
             string Both(Func<EngineSession, string> call, int step)
             {
                 string a = call(steady), b = call(reopened);
@@ -464,8 +605,12 @@ internal static class AgreementRolloverContract
                 var agenda = (ada.Goals ?? []).Select(g => g.Rule.GoalId).ToHashSet();
                 bool Agenda(string? goal) => goal != null && agenda.Contains(goal);
                 var ended = model.Where(p => p.Value.End < Now(steady)).ToArray();
-                if (ada.Step != null) held += ended.Count(p => Agenda(p.Value.Goal));
-                return ended.Where(p => ada.Step == null || !Agenda(p.Value.Goal))
+                // A duty step may depend on any duty. An ordinary one only keeps ada from losing the last.
+                bool rest = ada.Step?.ActionId == "rest";
+                bool Held(string? goal) => Agenda(goal) && ada.Step != null && (!rest || agenda.Count == 1);
+                if (rest) resting += ended.Count(p => Held(p.Value.Goal));
+                else held += ended.Count(p => Held(p.Value.Goal));
+                return ended.Where(p => !Held(p.Value.Goal))
                     .OrderBy(p => Agenda(p.Value.Goal) && agenda.Count == 1).ThenBy(p => p.Value.End).ThenBy(p => p.Key, StringComparer.Ordinal)
                     .Select(p => p.Key).FirstOrDefault();
             }
@@ -475,6 +620,11 @@ internal static class AgreementRolloverContract
                 long now = Now(steady);
                 if (roll < 15) { long next = now + random.Next(1, 4); To(steady, next); To(reopened, next); }
                 else if (roll < 19) reopened = Reopen(reopened, slotB);
+                else if (roll < 25)
+                {
+                    beds++;
+                    Both(g => $"{g.SupplyTarget(new("cot", "bed", 1, beds))}", i);
+                }
                 else if (roll < 60)
                 {
                     string id = offers.Count > 0 && random.Next(5) == 0 ? offers.Keys.ElementAt(random.Next(offers.Count)) : $"p{i}";
@@ -508,7 +658,8 @@ internal static class AgreementRolloverContract
                     else Require(Both(g => Status(g, id), i) == "unknown" == !model.ContainsKey(id), $"Step {i}: wrong answer about {id}.");
                 }
             }
-            Require(dropped > 100 && held > 0, $"Setup: {dropped} dropped, {held} held back.");
+            Seen = (dropped, held, resting);
+            Require(Seed != 11 || dropped > 100 && held > 0 && resting > 0, $"Setup: {dropped} dropped, {held} held back by a duty, {resting} by a rest.");
             Both(g => MindOf(g), -1);
             steady.Save();
             reopened.Save();
