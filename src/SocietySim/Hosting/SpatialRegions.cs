@@ -280,6 +280,7 @@ internal sealed class RegionsBook
     private readonly Dictionary<string, string> siteToRegion = new(StringComparer.Ordinal);
     private readonly List<RegionTransitionView> recentTransitions = [];
     private readonly Dictionary<string, RegionEventRecord> eventLog = new(StringComparer.Ordinal);
+    private readonly EventAges eventAges = new();
 
     internal long Tick { get; private set; }
     internal long TransitionSequence { get; private set; }
@@ -308,9 +309,10 @@ internal sealed class RegionsBook
         Require(atTick >= Tick, "Regions clock cannot move backward.");
     }
 
-    private void EnsureEventCapacity()
+    private void EnsureEventCapacity(long tick)
     {
-        if (eventLog.Count >= MaxEvents)
+        // A dropped event loses its repeat protection, so its tick must have passed: the clock check then refuses a repeat.
+        if (eventLog.Count >= MaxEvents && !eventAges.AnyBefore(tick))
             throw new InvalidOperationException("Regions event capacity reached.");
     }
 
@@ -326,8 +328,10 @@ internal sealed class RegionsBook
 
     private void RecordEvent(string eventId, long tick, string kind, string hash, RegionAdvanceResult? advance = null)
     {
-        EnsureEventCapacity();
+        EnsureEventCapacity(tick);
+        if (eventLog.Count >= MaxEvents) eventLog.Remove(eventAges.TakeOldest());
         eventLog.Add(eventId, new(eventId, tick, kind, hash, advance));
+        eventAges.Add(eventId, tick);
     }
 
     private static string[] NormalizeUniqueIds(string[]? input, int maxCount, string paramName)
@@ -681,7 +685,7 @@ internal sealed class RegionsBook
         if (CheckReplay(req.EventId, "defineRegion", hash, out _)) return false;
 
         ValidateClock(req.Tick);
-        EnsureEventCapacity();
+        EnsureEventCapacity(req.Tick);
         Require(regions.Count < MaxRegions, "Maximum region count reached.");
         Require(!regions.ContainsKey(req.RegionId), $"Region '{req.RegionId}' already exists.");
         Require(req.Weight is >= 1 and <= MaxWeight, "Region weight must be in 1..10000.");
@@ -783,7 +787,7 @@ internal sealed class RegionsBook
         if (CheckReplay(req.EventId, "defineEdge", hash, out _)) return false;
 
         ValidateClock(req.Tick);
-        EnsureEventCapacity();
+        EnsureEventCapacity(req.Tick);
         Require(edges.Count < MaxEdges, "Maximum region edge count reached.");
         Require(!edges.ContainsKey(req.EdgeId), $"Region edge '{req.EdgeId}' already exists.");
         Require(req.FromRegionId != req.ToRegionId, "Region edge cannot connect a region to itself.");
@@ -840,7 +844,7 @@ internal sealed class RegionsBook
         if (CheckReplay(req.EventId, "updateEdge", hash, out _)) return false;
 
         ValidateClock(req.Tick);
-        EnsureEventCapacity();
+        EnsureEventCapacity(req.Tick);
         Require(edges.TryGetValue(req.EdgeId, out var prev), $"Unknown region edge '{req.EdgeId}'.");
         Require(!(req.ClearSpilloverOverride && req.SpilloverBps != null),
             "Cannot both set and clear edge spilloverBps.");
@@ -910,7 +914,7 @@ internal sealed class RegionsBook
         if (CheckReplay(req.EventId, "setPolicy", hash, out _)) return false;
 
         ValidateClock(req.Tick);
-        EnsureEventCapacity();
+        EnsureEventCapacity(req.Tick);
         Require(regions.TryGetValue(req.RegionId, out var r), $"Unknown region '{req.RegionId}'.");
         Require(!(req.ClearAllowedAffiliations && req.AllowedAffiliations != null),
             "Cannot both set and clear allowedAffiliations.");
@@ -1002,7 +1006,7 @@ internal sealed class RegionsBook
         if (CheckReplay(req.EventId, "bindSite", hash, out _)) return false;
 
         ValidateClock(req.Tick);
-        EnsureEventCapacity();
+        EnsureEventCapacity(req.Tick);
         Require(regions.TryGetValue(req.RegionId, out var r), $"Unknown region '{req.RegionId}'.");
         Require(req.Action is "bind" or "unbind", "Action must be 'bind' or 'unbind'.");
 
@@ -1055,7 +1059,7 @@ internal sealed class RegionsBook
         if (CheckReplay(req.EventId, "reportPresence", hash, out _)) return false;
 
         ValidateClock(req.Tick);
-        EnsureEventCapacity();
+        EnsureEventCapacity(req.Tick);
         Require(regions.TryGetValue(req.RegionId, out var r), $"Unknown region '{req.RegionId}'.");
         Require(req.Weight is >= 0 and <= MaxPresenceWeight, "Presence weight must be in 0..1000000.");
         if (req.Weight > 0)
@@ -1092,7 +1096,7 @@ internal sealed class RegionsBook
             return prior! with { Applied = false, Transitions = [.. prior.Transitions] };
 
         ValidateClock(req.Tick);
-        EnsureEventCapacity();
+        EnsureEventCapacity(req.Tick);
 
         var affected = new HashSet<string>(StringComparer.Ordinal);
         transitions = AdvanceTo(req.Tick, affected);
@@ -1670,6 +1674,7 @@ internal sealed class RegionsBook
                 throw new InvalidDataException("Invalid advance event payload in region checkpoint.");
             prevId = ev.EventId;
             book.eventLog[ev.EventId] = ev;
+            book.eventAges.Add(ev.EventId, ev.Tick);
         }
 
         return book;
