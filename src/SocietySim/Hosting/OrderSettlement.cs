@@ -595,9 +595,10 @@ internal sealed partial class Behavior
                 foreach (var rec in comps)
                 {
                     ArgumentNullException.ThrowIfNull(rec);
-                    Require(!string.IsNullOrWhiteSpace(rec.OrderId) && !string.IsNullOrWhiteSpace(rec.Token) &&
-                        !string.IsNullOrWhiteSpace(rec.ActorId) && (rec.OperationId == null || !string.IsNullOrWhiteSpace(rec.OperationId)) &&
-                        rec.Quantity > 0 && rec.Tick >= 0 && rec.Tick <= tick, "Invalid saved completion record.");
+                    // A skill receipt is "order/token". Order IDs may hold a slash, tokens never do, so each receipt names one order.
+                    Require(ModuleCatalog.ValidId(rec.OrderId) && ModuleCatalog.ValidId(rec.Token) && !rec.Token.Contains('/') &&
+                        ModuleCatalog.ValidId(rec.ActorId) && (rec.OperationId == null || ModuleCatalog.ValidId(rec.OperationId)) &&
+                        rec.Quantity is > 0 and <= 10000 && rec.Tick >= 0 && rec.Tick <= tick, "Invalid saved completion record.");
                     if (!minds.ContainsKey(rec.ActorId) || batches.TryGetValue(rec.OrderId, out var b) &&
                         rec.Quantity != b.Order.Quantity)
                         throw new InvalidDataException("Invalid saved completion order reference.");

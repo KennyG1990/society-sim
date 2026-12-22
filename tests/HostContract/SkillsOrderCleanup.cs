@@ -266,14 +266,14 @@ internal static class SkillsOrderCleanupContract
         JsonObject saved;
         using (var s = OpenShop(manifest, slot))
         {
-            string receipt = Finish(s, "a-job")[0];
+            string receipt = Finish(s, "a/job")[0];
             Advance(s);
             Gain(s, "gain", receipt);
             Finish(s, "kept");
             Fill(s, "b");
             s.PostShortageOrder(new("ticket", "wanted", "item", 1, "raw", "job", 1, "done", "shop", "observer", Tick(s) + 50));
             saved = ReadSave(s, slot);
-            Require(!Kept(s, "a-job") && Kept(s, "kept") && Completions(saved).Count == 4, "Setup: one completion without and three with their order.");
+            Require(!Kept(s, "a/job") && Kept(s, "kept") && Completions(saved).Count == 4, "Setup: one completion without and three with their order.");
         }
 
         JsonObject Lone(JsonObject save) => Completions(save)[0]!.AsObject();
@@ -305,6 +305,25 @@ internal static class SkillsOrderCleanupContract
             extra["token"] = "forged";
             Completions(save).Insert(1, extra);
         });
+        // Order "a" with token "job/T" reads the same as order "a/job" with token "T".
+        const string badRecord = "Invalid saved completion record";
+        Expect("completion borrows the gain of another order", badRecord, save =>
+        {
+            var extra = Lone(save).DeepClone().AsObject();
+            extra["orderId"] = "a";
+            extra["token"] = $"job/{Lone(save)["token"]}";
+            Completions(save).Insert(1, extra);
+        });
+        Expect("kept order, token with a slash", badRecord, save => Live(save)["token"] = $"x/{Live(save)["token"]}");
+        Expect("largest quantity", null, save => Lone(save)["quantity"] = 10_000);
+        Expect("quantity too large", badRecord, save => Lone(save)["quantity"] = 10_001);
+        Expect("order ID too long", badRecord, save =>
+        {
+            string longId = new('o', 257);
+            GainRow(save)["receiptId"] = $"{longId}/{Lone(save)["token"]}";
+            Lone(save)["orderId"] = longId;
+        });
+        Expect("operation ID too long", badRecord, save => Lone(save)["operationId"] = new string('o', 257));
         Expect("completion missing", NoReceipt, save => Completions(save).RemoveAt(0));
         Expect("other worker", NoReceipt, save => Lone(save)["actorId"] = "ben");
         Expect("unknown worker", "Invalid saved completion order reference", save => Lone(save)["actorId"] = "nobody");
