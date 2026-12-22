@@ -2,6 +2,24 @@
 
 **Contract v1 · 2 December 2026.** Society Sim maintains one retrieval service over a game's saved knowledge. Each game selects the domains it uses. A retrieved statement describes what a particular speaker may know or disclose at a particular time. The host owns perception, live inventory, physical actions and their outcomes. The LLM can express a recorded reason. It cannot create that reason. [Research taxonomy](https://github.com/KennyG1990/society-sim/blob/main/docs/research/retrieval/rag-types-for-games.md#2-rp-specific-rag-logics-definitions-and-comparisons) · [Owning issue](https://github.com/KennyG1990/society-sim/issues/3)
 
+## Recall an exact episode
+
+For enabled memory, retrieval and chronicle, pass `episodeId` to `compileContext`, `prepareReply.query` or `prepareDecision`. Use `listenerId` equal to the speaker for private recollection. An unspecified listener permits only public entries. Otherwise every participant must have witnessed a nonpublic entry. Private inspector reports never authorize disclosure.
+
+The event domain returns the named entry and its recorded causes, never later effects. Each record has a `chronicleId` and each retained ancestor gives the immediate `causeOf`. This is a bounded path sample (eight hops, 128 inspected links, 32 entries before request limits). Hidden or missing roots return nothing. No lexical fallback or external embedding. To ask about delivery, supply the actual delivery entry. An acceptance alone cannot establish it.
+
+## Guidance for a particular job or institution
+
+Attach the same `practice` object to `learn` and to the question or decision that needs it. For example, `{"actionId":"carry","institutionId":"north"}` selects guidance for that procedure at that institution. Either ID can stand alone. Omitted fields must also be absent on the card. An unscoped search skips scoped guidance. Exact `readAccount` remains available to an authorized holder.
+
+Use a fresh record ID for each edition and nonoverlapping `tick` and `untilTick` ranges. Overlapping accounts can disagree. Supply `knownTo` and `discloseTo` for access control. A scope describes applicability and never grants membership, skill, a legal move or permission. Explicit practice selection narrows the entire evidence set, including linked records and anchors.
+
+## Optional hybrid ranking
+
+For a hosted single-audience search, set `query.ranking` to `"rrf"` in `beginContext`. The default remains `"hybrid"`. Reciprocal rank fusion gives each supported lexical or vector rank a vote of `1/(60+rank)`. Ties prefer complete multi-term coverage, then the existing hybrid score. Exact selectors and lexical-only requests retain their existing behavior. No new provider request is required. Test transport is in-memory.
+
+Run `dotnet run --project tests/HostContract -c Release` to compare the three rankings. The fixture uses nine answerable and three unanswerable queries, fixed artificial similarities, close IDs and a hidden distractor. It is a regression fixture tuned during development. It cannot establish performance on unseen questions or real embedding models.
+
 ## Domain sheet
 
 | Research domain | API name | What the host supplies |
@@ -38,7 +56,7 @@ Use the existing actor IDs, knowledge cards, event records, session clock and ch
 2. Optionally set `retrievalDomains` in the host manifest. Omitting it permits standard and host-defined domain names. An empty array disables all retrieval domains. Reconfiguring the same world preserves saved records, discards pending dialogue turns and applies the new permissions immediately. Direct chronological `recall` is an independent operation of the memory module.
 3. For a question, send its speaker, listener if applicable, and the game tick. Use `domains` to narrow the manifest selection. Use either `domains` or the original single `domain` filter. Set `linkDepth` to 1 or 2 to follow associated records. Its default is 0. Each card can supply up to eight distinct ordered links. A forward reference begins working when its target exists and the audience can access it. Cycles terminate. A private intermediate record cannot lead the listener to the next record.
 4. Use `compileContext` to inspect the evidence and its links. Use `prepareReply`, `resolveReply` and, when requested, `confirmReply` for a cited line. The packet budget is measured in UTF-8 bytes. A supporting record reached only through a link needs its parent to fit. Queries with exact serials such as GLY-17 use literal matching. Multi-serial questions require all requested IDs to survive the evidence and reply budgets. Coverage checks identity in indexed record fields. Whether the selected records answer the *question* still needs semantic review.
-5. Send `teach` when a teaching interaction actually takes place. Both actors must be registered. The source must be a visible, shareable `lore` or `skill` record at that tick. The learner receives the source words as a report attributed to their teacher, with the source's expiry, disclosure restrictions and a link to the original. The host validates materials, prerequisites, time and success when the learner uses it.
+5. Send `teach` when a teaching interaction actually takes place. Both actors must be registered. The source must be visible and shareable at that tick. `lore` and `skill` produce `skill` reports. `rules` and `faction` stay in their original domains. The learner receives the source words as a report attributed to their teacher, with the source's expiry, disclosure restrictions and the same practice scope and a link to the preceding record. New lessons carry `lessonDepth` and `originId` through later teachers. The teacher is the immediate source. Repetitions from one origin are dependent reports. An origin is an identifier, never permission to read the source. A legacy lesson without this metadata remains unchanged and starts a new trace when passed on. The host validates materials, prerequisites, time and success when the learner uses it.
 
 For a settlement game that wants teaching and witnessed practice, a minimal manifest is
 

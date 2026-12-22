@@ -62,6 +62,21 @@ public sealed partial class EngineSession
     private ContextQuery ContextAt(ContextQuery query)
     {
         var q=replies.WithTopic(query);
+        if (q.EpisodeId != null)
+        {
+            ModuleCatalog.CheckId(q.EpisodeId, "episodeId");
+            if (q.AdditionalListeners is { Length: > 15 }) throw new ArgumentException("Audience too large.");
+            if (memory == null || !memory.Registered(q.ActorId) ||
+                q.ListenerId != null && !memory.Registered(q.ListenerId) ||
+                q.AdditionalListeners?.Any(id => id == null || !memory.Registered(id)) == true)
+                throw new ArgumentException("Episode recall needs a registered audience.");
+            return q with
+            {
+                AdditionalListeners = q.AdditionalListeners?.Order(StringComparer.Ordinal).ToArray(),
+                Episode = Enabled(chronicle, "chronicle").RecallEpisode(q)
+            };
+        }
+        if (q.AdditionalListeners != null) return q with { AdditionalListeners = q.AdditionalListeners.Order(StringComparer.Ordinal).ToArray() };
         if (Current(q) is not {} current) return q;
         return q with
         {
@@ -75,7 +90,7 @@ public sealed partial class EngineSession
 
     private void CheckCurrent(ContextQuery? query)
     {
-        if (query!=null && (Current(query)?.Revision??0)!=query.AudienceRevision)
+        if (query!=null && query.EpisodeId == null && query.AdditionalListeners == null && (Current(query)?.Revision??0)!=query.AudienceRevision)
             throw new InvalidOperationException("Context replaced. Prepare this turn again.");
     }
 

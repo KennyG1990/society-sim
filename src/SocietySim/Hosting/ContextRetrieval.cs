@@ -9,6 +9,13 @@ public sealed record ContextQuery(string ActorId, string Question, long AsOfTick
     string? Domain = null, string? RecordId = null, int Limit = 5, int MaxBytes = 4096, ContextRef[]? Anchors = null,
     string? Kind = null, string? Subject = null, string? Site = null, string? Basis = null, bool MatchFields = false)
 {
+    public string? Ranking { get; init; }
+    public PracticeScope? Practice { get; init; }
+    public string? EpisodeId { get; init; }
+    internal Retrieved[]? Episode { get; init; }
+    public string[]? AdditionalListeners { get; init; }
+    internal bool ObservationsOnly { get; init; }
+    internal bool Automatic { get; init; }
     public string? FollowUpTo { get; init; }
     public string[]? Domains { get; init; }
     public int LinkDepth { get; init; }
@@ -57,13 +64,14 @@ internal sealed class ContextRetrieval
     private static HashSet<string> Identifiers(Evidence e) =>
         Identifiers(string.Join(' ', e.Id, e.Subject, e.Site, e.Kind, e.Text));
 
-    internal static bool CoversQuestion(string question, IEnumerable<Evidence> evidence)
+    internal static bool CoversQuestion(ContextQuery query, IEnumerable<Evidence> evidence)
     {
-        var required = Identifiers(question);
-        return required.Count < 2 || required.IsSubsetOf(evidence.SelectMany(e => Identifiers(e)));
+        if (query.Automatic) return true;
+        var required = Identifiers(query.Question);
+        return required.Count == 0 || required.IsSubsetOf(evidence.SelectMany(Identifiers));
     }
 
-    public ContextRetrieval(string world, PersonalMemory memory, ContextQuery query, IReadOnlySet<string>? enabledDomains = null)
+    public ContextRetrieval(string world, PersonalMemory? memory, ContextQuery query, IReadOnlySet<string>? enabledDomains = null, Social? social = null, SensorsBook? sensors = null, ActorIdentities? identities = null)
     {
         ArgumentNullException.ThrowIfNull(query);
         ModuleCatalog.CheckId(query.ActorId, "actorId");
@@ -80,30 +88,66 @@ internal sealed class ContextRetrieval
             query.Domains is { } domains && (domains.Length > 64 || domains.Any(d => !ModuleCatalog.ValidId(d)) ||
                 domains.Distinct(StringComparer.Ordinal).Count() != domains.Length))
             throw new ArgumentException("Use domain or up to 64 distinct domains and a linkDepth between zero and two.");
-        Query = query with { Domains = query.Domains?.ToArray(), Anchors = query.Anchors?.ToArray() };
+        if (query.AdditionalListeners is { } group &&
+            (query.ListenerId == null || group.Length is < 1 or > 15 || group.Contains(query.ListenerId) ||
+             group.Any(id => !ModuleCatalog.ValidId(id)) || group.Distinct().Count() != group.Length))
+            throw new ArgumentException("Use a primary listener and 1–15 distinct additional listeners.");
+        Query = query with { AdditionalListeners = query.AdditionalListeners?.Order(StringComparer.Ordinal).ToArray(), Domains = query.Domains?.ToArray(), Anchors = query.Anchors?.ToArray() };
         var selectedDomains = query.Domains?.ToHashSet(StringComparer.Ordinal);
         var requested = query.Anchors ?? [];
         if (requested.Length > 4 || requested.Any(r => r == null || !ModuleCatalog.ValidId(r.Domain) || !ModuleCatalog.ValidId(r.Id)))
             throw new ArgumentException("Supply up to four valid context anchors.");
-        var durable = memory.Visible(query);
-        if (query.AudienceRevision>0) durable=durable.Where(e=>e.Domain!="turn");
-        var visible = durable.Concat(query.Temporary).Where(e => (enabledDomains == null || enabledDomains.Contains(e.Domain)) &&
+        if (query.Ranking is not (null or "hybrid" or "rrf"))
+            throw new ArgumentException("Choose hybrid or rrf ranking.");
+        query.Practice?.Check();
+        if (query.EpisodeId != null)
+        {
+            if (query.Practice != null || requested.Length != 0 || query.FollowUpTo != null || query.RecordId != null || query.Kind != null ||
+                query.Subject != null || query.Site != null || query.Basis != null || query.LinkDepth != 0 ||
+                query.Domain is not (null or "event"))
+                throw new ArgumentException("Episode recall uses a single event root without other filters.");
+            identifiers = query.Automatic ? [] : Identifiers(query.Question);
+            anchors = [];
+            candidates = new(() => []);
+            if (enabledDomains?.Contains("event") == false || selectedDomains?.Contains("event") == false)
+                Query = Query with { Episode = [] };
+            return;
+        }
+        IEnumerable<Evidence> Read(ContextQuery q)
+        {
+            if (memory != null) return memory.Visible(q);
+            IEnumerable<Evidence> raw = social?.Visible(q) ?? [];
+            if (sensors != null && identities != null)
+                raw = raw.Concat(sensors.Visible(q, identities));
+            return raw;
+        }
+        var durable = Read(query);
+        if (query.AdditionalListeners != null)
+        {
+            // The same ID can render differently for different listeners. Intersect whole accounts.
+            var common = durable.Where(e => e.Domain != "turn").ToHashSet();
+            foreach (string listener in query.AdditionalListeners)
+                common.IntersectWith(Read(query with { ListenerId = listener }));
+            durable = common;
+        }
+        else if (query.AudienceRevision > 0) durable = durable.Where(e => e.Domain != "turn");
+        var visible = durable.Concat(query.Temporary).Where(e => e.Practice == query.Practice && (enabledDomains == null || enabledDomains.Contains(e.Domain)) &&
             (selectedDomains == null || selectedDomains.Contains(e.Domain))).ToArray();
         anchors = requested.SelectMany(r => visible.Where(e => e.Domain == r.Domain && e.Id == r.Id)).ToArray();
         var evidence = visible.Where(e => (query.Domain == null || e.Domain == query.Domain) &&
             (query.RecordId == null || e.Id == query.RecordId) && (query.Kind == null || e.Kind == query.Kind) &&
             (query.Subject == null || e.Subject == query.Subject) && (query.Site == null || e.Site == query.Site) &&
             (query.Basis == null || e.Basis == query.Basis)).ToArray();
-        identifiers = Identifiers(query.Question);
+        identifiers = query.Automatic ? new(StringComparer.OrdinalIgnoreCase) : Identifiers(query.Question);
         if (ExactIdentifiers)
             evidence = evidence.Where(e => identifiers.Overlaps(Identifiers(e))).ToArray();
         if (query.LinkDepth > 0 && !ExactIdentifiers)
-            linkedRecords = evidence.ToDictionary(e => new ContextRef(e.Domain, e.Id), e => (e, memory.LinksFor(e)
+            linkedRecords = evidence.ToDictionary(e => new ContextRef(e.Domain, e.Id), e => (e, (memory?.LinksFor(e) ?? [])
                 .Where(link=>link.Domain!="turn" || !query.Temporary.Any(f=>f.Id==link.Id)).ToArray()));
-        candidates = new(() => ScoreWords(query.SearchText, evidence));
+        candidates = new(() => ScoreWords(query.SearchText, evidence, query.Automatic));
     }
 
-    private static Candidate[] ScoreWords(string question, Evidence[] evidence)
+    private static Candidate[] ScoreWords(string question, Evidence[] evidence, bool includeIds)
     {
         var keys = Tokens(question).Distinct().ToArray();
         var positions = keys.Select((word, index) => (word, index)).ToDictionary(x => x.word, x => x.index, StringComparer.Ordinal);
@@ -117,7 +161,7 @@ internal sealed class ContextRetrieval
             var e = evidence[i];
             int length = 0;
             string? attribution = e.Basis == "witnessed" ? null : e.Source;
-            foreach (string term in Tokens(string.Join(' ', e.Text, e.Site, e.Kind, e.Subject, attribution)))
+            foreach (string term in Tokens(string.Join(' ', e.Text, e.Site, e.Kind, e.Subject, attribution, includeIds ? e.Id : null)))
             {
                 length++;
                 if (positions.TryGetValue(term, out int key) && counts[key]++ == 0)
@@ -151,6 +195,13 @@ internal sealed class ContextRetrieval
 
     public SearchResult Search(string method = "lexical", IReadOnlyDictionary<string, float[]>? vectors = null)
     {
+        if (Query.EpisodeId != null)
+        {
+            var episode = Query.Episode ?? [];
+            var window = episode.Take(Query.Limit).ToArray();
+            if (!CoversQuestion(Query, window.Select(r => r.Evidence))) return new("episode", 0, 0, []);
+            return new("episode", episode.Length, 0, window);
+        }
         float[]? q = null;
         vectors?.TryGetValue(Query.SearchText, out q);
         var hits = new List<Retrieved>();
@@ -167,7 +218,31 @@ internal sealed class ContextRetrieval
         }
         var dense = Distribution(hits.Where(h => h.Cosine.HasValue).Select(h => h.Cosine!.Value));
         var lexical = Distribution(hits.Select(h => h.Lexical));
-        double Rank(Retrieved h)
+        bool DenseMatch(Retrieved h) => h.Cosine >= .40 ||
+            (coverage >= 8 && h.Cosine >= .22 && (h.Cosine - dense.Mean) / dense.Scale >= 1);
+        // Fuse supported ranks only. An absent vector contributes no vote.
+        Dictionary<Retrieved, double>? scores = null;
+        if (Query.Ranking == "rrf" && !ExactIdentifiers && !Query.MatchFields && Query.RecordId == null &&
+            hits.Any(DenseMatch))
+        {
+            scores = new();
+            void AddRanks(IEnumerable<Retrieved> items, Func<Retrieved, double> key)
+            {
+                int rank = 0, index = 0;
+                double last = double.NaN;
+                foreach (var hit in items.OrderByDescending(key))
+                {
+                    index++;
+                    if (key(hit) != last) rank = index;
+                    last = key(hit);
+                    scores[hit] = scores.GetValueOrDefault(hit) + 1.0 / (60 + rank);
+                }
+            }
+            AddRanks(hits.Where(h => h.Lexical > 0), h => h.Lexical);
+            AddRanks(hits.Where(DenseMatch), h => h.Cosine!.Value);
+            method += "+rrf";
+        }
+        double Hybrid(Retrieved h)
         {
             double wordScore = (h.Lexical - lexical.Mean) / lexical.Scale;
             if (h.Cosine is not double cosine) return wordScore;
@@ -175,11 +250,18 @@ internal sealed class ContextRetrieval
             return (cosine - dense.Mean) / dense.Scale + .1 * wordScore;
         }
         // A relative winner alone can be entirely unrelated. Keep an absolute floor as well.
-        bool Earned(Retrieved h) => Query.MatchFields || Query.RecordId != null || ExactIdentifiers ||
+        bool Earned(Retrieved h) => (Query.Automatic && Query.Practice != null) || Query.MatchFields || Query.RecordId != null || ExactIdentifiers ||
             (Query.PreviousEvidence.Length > 0 && Query.PreviousEvidence.Contains(new(h.Evidence.Domain, h.Evidence.Id))) ||
-            h.Lexical > 0 || h.Cosine >= .40 ||
-            (coverage >= 8 && h.Cosine >= .22 && (h.Cosine - dense.Mean) / dense.Scale >= 1);
-        var sorted = hits.Where(Earned).OrderByDescending(Rank).ThenByDescending(h => h.Evidence.Tick)
+            h.Lexical > 0 || DenseMatch(h);
+        // Swapped first/second ranks have identical sums. Prefer complete term coverage,
+        // then the calibrated hybrid score, before applying the normal deterministic ties.
+        var words = scores == null ? [] : Tokens(Query.SearchText).Distinct().ToArray();
+        bool CoversTerms(Retrieved hit) => words.Length > 1 &&
+            !words.Except(Tokens(hit.Evidence.Text)).Any();
+        var ordered = scores == null ? hits.Where(Earned).OrderByDescending(Hybrid)
+            : hits.Where(Earned).OrderByDescending(h => scores.GetValueOrDefault(h))
+                .ThenByDescending(CoversTerms).ThenByDescending(Hybrid);
+        var sorted = ordered.ThenByDescending(h => h.Evidence.Tick)
             .ThenBy(h => h.Evidence.Domain, StringComparer.Ordinal).ThenBy(h => h.Evidence.Id, StringComparer.Ordinal);
         // Repeated identical observations at one site should not consume the entire dialogue budget.
         // Keep distinct speakers, sources and event metadata for accounts that may corroborate each other.
@@ -285,7 +367,7 @@ internal sealed class ContextRetrieval
             if (Size(candidate) <= Query.MaxBytes) content = candidate;
             else kept.RemoveAt(kept.Count - 1);
         }
-        if (identifiers.Count > 1 && (search.Hits.Length == 0 || !CoversQuestion(Query.Question, kept)))
+        if (identifiers.Count > 0 && (search.Hits.Length == 0 || !CoversQuestion(Query, kept)))
         {
             kept.Clear();
             content = Serialize();

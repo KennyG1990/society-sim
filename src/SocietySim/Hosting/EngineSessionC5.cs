@@ -342,23 +342,25 @@ public sealed partial class EngineSession
         if (request.Tick < NetworkTick)
             throw new ArgumentException("Decision tick precedes settlement network clock.");
         _ = Enabled(deliberation, "deliberation");
-        var decisions = Decisions;
-        if (memory != null)
-            return decisionPackets.Prepare(world, request, decisions, identities!, deliberation, memory, social, affect,
-                CanListenerSeeAffectEvidence, sensors);
-        var packet = decisionPackets.Prepare(world, request, decisions, identities!, deliberation, null, social, affect,
-            CanListenerSeeAffectEvidence, sensors);
-        if (request.MaxEvidence > 0 && (social != null || sensors != null))
+        ContextQuery Project(ContextQuery query)
         {
-            var q = new ContextQuery(request.ActorId, "decision", request.Tick, ListenerId: request.ListenerId);
-            IEnumerable<Evidence> raw = social?.Visible(q) ?? [];
-            if (sensors != null)
-                raw = raw.Concat(sensors.Visible(q, identities!));
-            var ev = raw.OrderByDescending(e => e.Tick).ThenBy(e => e.Id, StringComparer.Ordinal)
-                .Take(request.MaxEvidence).ToArray();
-            return packet with { VisibleEvidence = ev };
+            if (query.AdditionalListeners is { Length: > 15 }) throw new ArgumentException("Audience too large.");
+            foreach (var listener in query.AdditionalListeners ?? [])
+                if (identities!.Resolve(new(ActorId: listener)) == null || Departed(listener) || NetworkInTransit(listener))
+                    throw new ArgumentException("Unavailable additional listener.");
+            if (NetworkInTransit(query.ActorId) || (query.ListenerId != null &&
+                (NetworkInTransit(query.ListenerId) || Departed(query.ListenerId))) || query.AsOfTick < NetworkTick)
+                throw new InvalidOperationException("Decision audience or timeline changed.");
+            if (!active.Contains("retrieval"))
+            {
+                if (query.Practice != null || query.EpisodeId != null)
+                    throw new InvalidOperationException("Enable retrieval to use practices or episodes.");
+                return query with { ObservationsOnly = true };
+            }
+            return ContextAt(query);
         }
-        return packet;
+        return decisionPackets.Prepare(world, request, Decisions, identities!, deliberation, memory, social, affect,
+            CanListenerSeeAffectEvidence, retrievalDomains, Project, sensors);
     }
 
     public DecisionReceipt ResolveDecision(DecisionProposal proposal)

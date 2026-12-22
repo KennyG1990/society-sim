@@ -1386,16 +1386,41 @@ internal sealed class SensorsBook
             state == "disproven" ? t.DisprovenByEventId : null,
             t.Summary);
 
-    private static string[] ResolveScopeAffiliations(string actorId, string? listenerId, ActorIdentities ids)
+    private static string[] ResolveScopeAffiliations(
+        string actorId,
+        string? listenerId,
+        ActorIdentities ids,
+        string[]? additionalListeners = null)
     {
         var actorAffs = ids.AffiliationsUnsafe(actorId);
         if (actorAffs == null || actorAffs.Length == 0) return [];
-        if (listenerId == null || listenerId == actorId) return actorAffs;
-        var listenerAffs = ids.AffiliationsUnsafe(listenerId);
-        if (listenerAffs == null || listenerAffs.Length == 0) return [];
-        var shared = new List<string>(Math.Min(actorAffs.Length, listenerAffs.Length));
-        foreach (string a in actorAffs)
-            if (Array.BinarySearch(listenerAffs, a, StringComparer.Ordinal) >= 0)
+        string[] current = actorAffs;
+        if (listenerId != null && listenerId != actorId)
+        {
+            var listenerAffs = ids.AffiliationsUnsafe(listenerId);
+            if (listenerAffs == null || listenerAffs.Length == 0) return [];
+            current = IntersectSortedAffiliations(current, listenerAffs);
+            if (current.Length == 0) return [];
+        }
+        if (additionalListeners != null)
+        {
+            foreach (string extra in additionalListeners)
+            {
+                if (extra == actorId || extra == listenerId) continue;
+                var extraAffs = ids.AffiliationsUnsafe(extra);
+                if (extraAffs == null || extraAffs.Length == 0) return [];
+                current = IntersectSortedAffiliations(current, extraAffs);
+                if (current.Length == 0) return [];
+            }
+        }
+        return current;
+    }
+
+    private static string[] IntersectSortedAffiliations(string[] left, string[] right)
+    {
+        var shared = new List<string>(Math.Min(left.Length, right.Length));
+        foreach (string a in left)
+            if (Array.BinarySearch(right, a, StringComparer.Ordinal) >= 0)
                 shared.Add(a);
         return [.. shared];
     }
@@ -1635,9 +1660,9 @@ internal sealed class SensorsBook
     }
 
     internal SensorContactView[] VisibleContactsForDecision(
-        string actorId, string? listenerId, long asOfTick, ActorIdentities ids)
+        string actorId, string? listenerId, long asOfTick, ActorIdentities ids, string[]? additionalListeners = null)
     {
-        var affs = ResolveScopeAffiliations(actorId, listenerId, ids);
+        var affs = ResolveScopeAffiliations(actorId, listenerId, ids, additionalListeners);
         if (affs.Length == 0) return [];
         var affSet = new HashSet<string>(affs, StringComparer.Ordinal);
         var list = new List<SensorContactView>();
