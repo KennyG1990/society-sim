@@ -21,10 +21,14 @@ internal sealed class PersonalMemory
     private int foldedCount;
     private long foldedThroughTick;
     private readonly Dictionary<string, string> foldedHashes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> actorObsVersions = new(StringComparer.Ordinal);
 
     internal int ActorCount => actors.Count;
     internal bool Registered(string actor) => actors.ContainsKey(actor);
     internal int ObservationCount => events.Count;
+    internal long ObservationVersion(string actorId) => actorObsVersions.GetValueOrDefault(actorId);
+    internal long PublicKnowledgeVersion => knowledge.PublicVersion;
+    internal long KnowledgeVersion(string actorId) => knowledge.ActorVersion(actorId);
     private long lastObsTick;
     internal long LastTick => Math.Max(lastObsTick, Math.Max(foldedThroughTick, knowledge.LastTick));
     internal void NoteObservationTick(long tick) { if (tick > lastObsTick) lastObsTick = tick; }
@@ -154,7 +158,11 @@ internal sealed class PersonalMemory
         events.Add(stored.EventId, stored);
         ordered.Add(stored);
         var memory = new Recollection(stored.EventId, stored.Tick, stored.Text, stored.Site, stored.Kind, stored.Subject);
-        foreach (var witness in witnesses) actors[witness].Add(memory);
+        foreach (var witness in witnesses)
+        {
+            actors[witness].Add(memory);
+            actorObsVersions[witness] = actorObsVersions.GetValueOrDefault(witness) + 1;
+        }
         return true;
     }
 
@@ -211,7 +219,8 @@ internal sealed class PersonalMemory
         foreach (var e in witnessed)
             if (e.Tick <= query.AsOfTick)
                 yield return new(e.EventId, "memory", "witnessed", e.EventId, e.Tick, e.Text, e.Site, e.Kind, e.Subject);
-        foreach (var card in knowledge.Visible(query)) yield return card;
+        if (!query.ObservationsOnly)
+            foreach (var card in knowledge.Visible(query)) yield return card;
         if (Social != null) foreach (var evidence in Social.Visible(query)) yield return evidence;
         if (Affect != null)
             foreach (var evidence in Affect.Visible(query, AffectListenerCanSee ?? ((_, _, _) => false)))
@@ -364,6 +373,7 @@ internal sealed class PersonalMemory
             book.NoteObservationTick(entry.Tick);
         }
         foreach (var card in image.Cards ?? []) if (!book.Learn(card)) throw new InvalidDataException("Duplicate knowledge in checkpoint.");
+        book.knowledge.ValidateLessons(book.Registered);
         return book;
     }
 }

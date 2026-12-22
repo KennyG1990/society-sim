@@ -279,6 +279,38 @@ internal sealed class ChronicleBook
         return asOfTick ?? long.MaxValue;
     }
 
+    // A speaker's private inspector view can contain hearsay. It cannot authorize redisclosure.
+    // Admit explicit witnesses or public entries only, checking every hop before expansion.
+    internal Retrieved[] RecallEpisode(ContextQuery query)
+    {
+        var result = new List<Retrieved>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var queue = new Queue<(string Id, string? Child, int Depth)>();
+        queue.Enqueue((query.EpisodeId!, null, 0));
+        int remainingEdges = 128;
+        while (result.Count < 32 && queue.TryDequeue(out var next))
+        {
+            if (!seen.Add(next.Id) || !byId.TryGetValue(next.Id, out var entry) || entry.Tick > query.AsOfTick)
+                continue;
+            bool Saw(string id) => Array.BinarySearch(entry.Witnesses!, id, StringComparer.Ordinal) >= 0;
+            if (entry.Visibility != "public" && (!Saw(query.ActorId) || query.ListenerId == null ||
+                !Saw(query.ListenerId) || query.AdditionalListeners?.All(Saw) == false)) continue;
+
+            var item = new Evidence(entry.EntryId, "event", Saw(query.ActorId) ? "witnessed" : "canon",
+                "chronicle", entry.Tick, entry.Summary, entry.Site, entry.Kind)
+                { ChronicleId = entry.EntryId, CauseOf = next.Child };
+            result.Add(new(item, 0, null) { Via = next.Child == null ? null : new("event", next.Child) });
+            if (next.Depth == 8) continue;
+            foreach (var cause in entry.CauseIds!)
+            {
+                if (remainingEdges == 0) break;
+                remainingEdges--;
+                queue.Enqueue((cause, next.Id, next.Depth + 1));
+            }
+        }
+        return result.ToArray();
+    }
+
     public ChronicleExplanation Explain(
         ChronicleExplainQuery query,
         Func<string, string, long, string?>? evidenceBasis)

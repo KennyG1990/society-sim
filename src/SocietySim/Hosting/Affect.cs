@@ -103,6 +103,7 @@ internal sealed class AffectBook
     private readonly Dictionary<string, int> retiredAfterCount = new(StringComparer.Ordinal);
 
     public long Tick { get; private set; }
+    internal int EvidenceVersion => ordered.Count;
     internal bool HasEvent(string eventId) => byEventId.ContainsKey(eventId);
     internal void MarkRetiredWithoutExit(string actorId) => retiredAfterCount[actorId] = ordered.Count;
     internal string[] ReferencedEvidenceIds() =>

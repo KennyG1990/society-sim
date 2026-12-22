@@ -91,6 +91,12 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? ContestVersion { get; init; }
     public int? GossipDialogueVersion { get; init; }
     public int? DecisionPacketVersion { get; init; }
+    public int? DecisionRetrievalVersion { get; init; }
+    public int? PracticeScopeVersion { get; init; }
+    public int? EpisodeRecallVersion { get; init; }
+    public int? GroupAudienceVersion { get; init; }
+    public int? RankFusionVersion { get; init; }
+    public int? LessonLineageVersion { get; init; }
     public int? ChronicleVersion { get; init; }
     public int? MarketDynamicsVersion { get; init; }
     public int? MarketPricingVersion { get; init; }
@@ -134,7 +140,7 @@ public static class ModuleCatalog
         new("chronicle", [], ["causalChronicle"], ["recordChronicle", "explainChronicle", "chronicleStatus"]) { ChronicleVersion = 1 },
         new("institutions", [], ["collectiveMandates"], ["govern", "institutionStatus"], ["identity", "social", "economy"]) { InstitutionVersion = 1, SuccessionVersion = 1, InstructionVersion = 1, MultiHeirEstateVersion = 1, FundedDispatchVersion = 1, SecretBallotVersion = 1, UtilityVersion = 1, FacilityVersion = 1, MarketZoneVersion = 1 },
         new("cooperation", [], ["mutualAid"], ["setCooperation", "cooperationStatus"], ["institutions", "behavior"]) { CooperationVersion = 1 },
-        new("deliberation", [], ["ambitions", "experiments"], ["setAmbition", "suggestAction", "measure", "studyStatus", "prepareDecision", "resolveDecision"], ["identity", "behavior"]) { DeliberationVersion = 1, ComparisonVersion = 1, ProjectVersion = 1, DecisionPacketVersion = 1 },
+        new("deliberation", [], ["ambitions", "experiments"], ["setAmbition", "suggestAction", "measure", "studyStatus", "prepareDecision", "resolveDecision"], ["identity", "behavior"]) { DeliberationVersion = 1, ComparisonVersion = 1, ProjectVersion = 1, DecisionPacketVersion = 1, DecisionRetrievalVersion = 1 },
         new("commerce", [], ["tradeLots", "tradeOrders"], ["trade", "tradeStatus", "previewSettlement", "planWorkshop", "planBusiness", "planProcess"]) { CommerceVersion = 1, SupplierVersion = 1, SettlementVersion = 1, ProcurementVersion = 1, WorkshopVersion = 1, BusinessVersion = 1, ProcessVersion = 1, LeaseVersion = 1 },
         new("markets", [], ["marketDynamics", "civicTaxation", "covertMarkets"], ["configureMarket", "setTaxPolicy", "marketTrade", "recordMarketSignal", "seizeCovert", "marketStatus"], ["economy", "commerce", "institutions"]) { MarketDynamicsVersion = 1, MarketPricingVersion = 1, TaxationVersion = 1, CovertMarketVersion = 1 },
         new("social", [], ["socialBeliefs"], ["recordSocial", "socialStatus", "socialVeracity", "recordContest", "contestStatus"], ["identity"]) { SocialVersion = 1, SocialExchangeVersion = 1, RivalryVersion = 1, MandateVersion = 1, DeceptionVersion = 1, ContestVersion = 1, GossipDialogueVersion = 1 },
@@ -193,6 +199,7 @@ public static class ModuleCatalog
         new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply", "turnContextStatus", "replaceTurnContext"], ["memory"])
         {
             SourcedDialogueVersion = 1, DomainVersion = 1, PreferenceVersion = 1, TurnContextVersion = 1,
+            PracticeScopeVersion = 1, EpisodeRecallVersion = 1, GroupAudienceVersion = 1, RankFusionVersion = 1, LessonLineageVersion = 1,
             Domains = ["memory", "persona", "faction", "lore", "world", "location", "relationship", "quest",
                 "conversation", "event", "intelligence", "rules", "inventory", "skill"]
         },
