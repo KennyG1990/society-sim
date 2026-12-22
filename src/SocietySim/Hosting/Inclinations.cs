@@ -162,18 +162,25 @@ public sealed record ActorInclinationDiagnostics(
     string? ListenerId = null,
     ActorChoiceFactors? Factors = null);
 
-public sealed record InclinationStatusView(long Tick, ActorInclinationDiagnostics[] Actors);
+public sealed record InclinationStatusView(long Tick, ActorInclinationDiagnostics[] Actors)
+{
+    // Older entries dropped at the history limit. Null until that happens, and always null for a listener.
+    public long? FoldedInclinations { get; init; }
+    public long? FoldedExperiences { get; init; }
+}
 
 internal sealed record FamilyExperienceRecord(string ActorId, string Family, int Wins, int Losses, long LastTick);
 
-internal sealed record FirsthandExperienceRecord(string ActorId, string Family, long Tick, bool Win, int WitnessedCount = 0);
+internal sealed record FirsthandExperienceRecord(string ActorId, string Family, long Tick, bool Win, long WitnessedCount = 0);
 
 internal sealed record InclinationImage(
     InclinationUpdate[]? History = null,
     FamilyExperienceRecord[]? Experience = null,
     FamilyExperienceReport[]? WitnessedEvents = null,
     string Digest = "",
-    FirsthandExperienceRecord[]? FirsthandOutcomes = null);
+    FirsthandExperienceRecord[]? FirsthandOutcomes = null,
+    long? FoldedHistory = null,
+    long? FoldedWitnessed = null);
 
 public sealed partial class EngineSession
 {
@@ -229,6 +236,9 @@ internal sealed partial class Behavior
     private readonly List<FamilyExperienceReport> witnessedExperiences = [];
     private readonly Dictionary<string, FamilyExperienceReport> witnessedById = new(StringComparer.Ordinal);
     private readonly List<FirsthandExperienceRecord> firsthandOutcomes = [];
+    // How many older entries each full history has dropped. A witnessed event's position is this plus its index.
+    private long foldedInclinations;
+    private long foldedWitnessed;
 
     internal bool HasInclinationRevision(string? actorId, string? family, long revision) =>
         actorId != null && family != null &&
@@ -334,7 +344,15 @@ internal sealed partial class Behavior
             ActorDeparted?.Invoke(normalized.ActorId) != true &&
             (!minds.TryGetValue(normalized.ActorId, out var m) || m.RetiredAt == null),
             "Unknown, departed, or retired actor.");
-        Require(inclinationHistory.Count < MaxInclinationHistory, "Inclination history limit reached.");
+        if (inclinationHistory.Count >= MaxInclinationHistory)
+        {
+            // Only a replaced revision may go, including the one this update replaces. Current state is never dropped.
+            int replaced = inclinationHistory.FindIndex(u =>
+                (u.ActorId, u.Family) == key || !ReferenceEquals(latestInclinations[(u.ActorId, u.Family)], u));
+            Require(replaced >= 0, "Inclination history limit reached.");
+            inclinationHistory.RemoveAt(replaced);
+            foldedInclinations++;
+        }
 
         inclinationHistory.Add(normalized);
         latestInclinations[key] = normalized;
@@ -374,7 +392,9 @@ internal sealed partial class Behavior
             Require(ids.Resolve(new(ActorId: normalized.OtherActorId)) != null, "Unknown counterparty actor.");
         if (normalized.SiteId != null)
             Require(habitat != null && sites.ContainsKey(normalized.SiteId), "Unknown site in family experience.");
-        Require(witnessedExperiences.Count < MaxWitnessedExperiences, "Witnessed family experience limit reached.");
+        // A dropped event loses its repeat protection, so its tick must have passed: the tick check above then refuses it.
+        bool full = witnessedExperiences.Count >= MaxWitnessedExperiences;
+        Require(!full || witnessedExperiences[0].Tick < tick, "Witnessed family experience limit reached.");
         if (!familyExperience.ContainsKey((normalized.ActorId, normalized.Family)) &&
             actorExperienceFamilies.TryGetValue(normalized.ActorId, out var expSet) &&
             expSet.Count >= MaxActorFamilies)
@@ -382,6 +402,12 @@ internal sealed partial class Behavior
             throw new ArgumentException("Maximum experienced activity families reached for actor.");
         }
 
+        if (full)
+        {
+            witnessedById.Remove(witnessedExperiences[0].EventId);
+            witnessedExperiences.RemoveAt(0);
+            foldedWitnessed++;
+        }
         witnessedExperiences.Add(normalized);
         witnessedById.Add(normalized.EventId, normalized);
         RecordFamilyOutcome(normalized.ActorId, normalized.Family, normalized.Positive, normalized.Tick, witnessed: true);
@@ -425,7 +451,7 @@ internal sealed partial class Behavior
         {
             if (firsthandOutcomes.Count >= MaxFirsthandOutcomes)
                 firsthandOutcomes.RemoveAt(0);
-            firsthandOutcomes.Add(new(actorId, family, atTick, win, witnessedExperiences.Count));
+            firsthandOutcomes.Add(new(actorId, family, atTick, win, foldedWitnessed + witnessedExperiences.Count));
         }
         var key = (actorId, family);
         if (!actorExperienceFamilies.TryGetValue(actorId, out var fams))
@@ -563,7 +589,7 @@ internal sealed partial class Behavior
                     (wi < witnessedExperiences.Count &&
                      (witnessedExperiences[wi].Tick < firsthandOutcomes[fi].Tick ||
                       (witnessedExperiences[wi].Tick == firsthandOutcomes[fi].Tick &&
-                       wi < firsthandOutcomes[fi].WitnessedCount)));
+                       foldedWitnessed + wi < firsthandOutcomes[fi].WitnessedCount)));
                 if (takeWitnessed)
                 {
                     var ev = witnessedExperiences[wi++];
@@ -707,7 +733,11 @@ internal sealed partial class Behavior
                 affectListenerCanSee, query.Family, returnWhenEmpty: query.ActorId != null)!)
             .Where(v => v != null)
             .ToArray();
-        return new(tick, rows);
+        return new(tick, rows)
+        {
+            FoldedInclinations = query.ListenerId == null && foldedInclinations > 0 ? foldedInclinations : null,
+            FoldedExperiences = query.ListenerId == null && foldedWitnessed > 0 ? foldedWitnessed : null
+        };
     }
 
     private InclinationImage? CaptureInclinations()
@@ -723,7 +753,9 @@ internal sealed partial class Behavior
                 .ToArray(),
             witnessedExperiences.Count == 0 ? null : witnessedExperiences.Select(e => e with { DiscloseTo = e.DiscloseTo?.ToArray() }).ToArray(),
             "",
-            firsthandOutcomes.Count == 0 ? null : firsthandOutcomes.ToArray());
+            firsthandOutcomes.Count == 0 ? null : firsthandOutcomes.ToArray(),
+            foldedInclinations == 0 ? null : foldedInclinations,
+            foldedWitnessed == 0 ? null : foldedWitnessed);
         return img with { Digest = Hash(img) };
     }
 
@@ -731,6 +763,12 @@ internal sealed partial class Behavior
     {
         if (img == null) return;
         Require(Hash(img with { Digest = "" }) == img.Digest, "Corrupt saved inclination checkpoint.");
+        Require((img.FoldedHistory == null || (img.FoldedHistory > 0 && img.History?.Length == MaxInclinationHistory)) &&
+            (img.FoldedWitnessed == null || (img.FoldedWitnessed > 0 && img.WitnessedEvents?.Length == MaxWitnessedExperiences)),
+            "Invalid saved inclination folding.");
+        foldedInclinations = img.FoldedHistory ?? 0;
+        foldedWitnessed = img.FoldedWitnessed ?? 0;
+        long unexplained = foldedInclinations;
 
         if (img.History is { } hist)
         {
@@ -771,7 +809,9 @@ internal sealed partial class Behavior
                 }
                 else
                 {
-                    Require(raw.Revision == 1, "Invalid initial saved inclination revision.");
+                    // Dropping always takes the oldest revision first, so the missing ones are exactly those before this.
+                    Require(raw.Revision - 1 <= unexplained, "Invalid initial saved inclination revision.");
+                    unexplained -= raw.Revision - 1;
                 }
                 var stored = raw with { DiscloseTo = raw.DiscloseTo?.ToArray() };
                 inclinationHistory.Add(stored);
@@ -784,6 +824,7 @@ internal sealed partial class Behavior
                 fams.Add(stored.Family);
             }
         }
+        Require(unexplained == 0, "Saved inclination folding does not match its revisions.");
 
         if (img.Experience is { } expList)
         {
@@ -867,7 +908,7 @@ internal sealed partial class Behavior
         {
             Require(fhList.Length <= MaxFirsthandOutcomes, "Too many saved firsthand family outcomes.");
             long prevFhTick = 0;
-            int prevFhWit = 0;
+            long prevFhWit = 0;
             foreach (var raw in fhList)
             {
                 ArgumentNullException.ThrowIfNull(raw);
@@ -875,7 +916,7 @@ internal sealed partial class Behavior
                 ModuleCatalog.CheckId(raw.Family, "family");
                 Require(ids.Resolve(new(ActorId: raw.ActorId)) != null &&
                     raw.Tick >= prevFhTick && raw.Tick <= tick &&
-                    raw.WitnessedCount >= prevFhWit && raw.WitnessedCount <= witnessedExperiences.Count,
+                    raw.WitnessedCount >= prevFhWit && raw.WitnessedCount <= foldedWitnessed + witnessedExperiences.Count,
                     "Invalid saved firsthand family outcome.");
                 firsthandOutcomes.Add(raw);
                 prevFhTick = raw.Tick;

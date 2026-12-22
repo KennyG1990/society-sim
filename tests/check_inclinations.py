@@ -23,6 +23,8 @@ def verify_modules(dotnet):
     assert info["capabilities"]["preference"]["version"] == 1
     beh = next(m for m in info["modules"] if m["id"] == "behavior")
     assert beh["inclinationVersion"] == 1
+    assert beh["inclinationRolloverVersion"] == 1
+    assert info["capabilities"]["inclinationRollover"] == {"module": "behavior", "version": 1}
     for op in ("setInclination", "recordFamilyExperience", "inclinationStatus"):
         assert op in beh["operations"]
 

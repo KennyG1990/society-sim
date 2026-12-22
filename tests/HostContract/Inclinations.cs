@@ -103,6 +103,7 @@ internal static class InclinationsContract
         TestWitnessedExperienceDiscretionaryAndReluctant(root);
         TestAuthorizedDiagnosticsDisclosureAndTamper(root);
         TestChallengerRegressions(root);
+        CheckRollover(root);
         Console.WriteLine("PASS: C# #191 activity inclinations across actions, procedures, shortages, offers, #179, diagnostics, and tamper guards.");
     }
 
@@ -948,5 +949,215 @@ internal static class InclinationsContract
                     comLateExp.All(f => f.Family != "ruleFam"),
                 "R5-2 Late decline past End failed to record loss against OfferTerm.Family / Commitment.Family.");
         }
+    }
+
+    private const int HistoryLimit = 8192;
+
+    // #312: both histories roll over at the limit instead of refusing for the rest of the world's life.
+    public static void CheckRollover(string root)
+    {
+        foreach (string? encoding in new[] { null, "br2" })
+        {
+            TestInclinationRollover(root, encoding);
+            TestExperienceRollover(root, encoding);
+        }
+        TestAllCurrentInclinationsRefuse();
+        Console.WriteLine("PASS: C# #312 inclination and witnessed-experience history rolls over without losing current state, repeat protection, same-tick order or save parity.");
+    }
+
+    private static string Row(EngineSession s, string actor, long? asOf = null) =>
+        System.Text.Json.JsonSerializer.Serialize(s.InclinationStatus(new(actor, AsOfTick: asOf)).Actors.Single());
+
+    // Changes one saved field and re-signs the section, so the structural checks are tested and not only the digest.
+    private static void ResignAndExpect(HostManifest manifest, string slot, bool accepted, Action<JsonObject> mutate)
+    {
+        void Sign(JsonObject behavior)
+        {
+            var section = behavior["inclinations"]!.AsObject();
+            mutate(section);
+            section["digest"] = "";
+            section["digest"] = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(section.ToJsonString())));
+        }
+        if (!accepted) { TamperBehaviorAndExpectReject(manifest, slot, Sign); return; }
+        bool opened = false;
+        try { TamperBehaviorAndExpectReject(manifest, slot, Sign); }
+        catch (Exception ex) when (ex.Message == "Expected Exception.") { opened = true; }
+        Require(opened, "Control: a correctly re-signed save must open, or the tamper checks prove nothing.");
+    }
+
+    // Everything saved except the br2 save counter, which differs whenever one world was saved more often.
+    private static string SavedWorld(string slot)
+    {
+        byte[] raw = File.ReadAllBytes(slot);
+        int nl = Array.IndexOf(raw, (byte)'\n');
+        byte[] body = raw[(nl + 1 + 32)..];
+        if (Encoding.UTF8.GetString(raw, 0, nl + 1) == "SocietySim.Host/1\n") return Encoding.UTF8.GetString(body);
+        using var decoded = new StreamReader(new BrotliStream(new MemoryStream(body), CompressionMode.Decompress), Encoding.UTF8);
+        var world = JsonNode.Parse(decoded.ReadToEnd())!.AsObject();
+        Require(world["epoch"]!.AsObject().Remove("sequence"), "Expected a br2 save counter.");
+        return world.ToJsonString();
+    }
+
+    private static void ForagingWorld(EngineSession s, params string[] actors)
+    {
+        foreach (var who in actors) s.BindActor(new($"hk-{who}", who, "forager"));
+        s.DefineNeed(new("food", 1_000, 0));
+        s.DefineResource(new("canopy", 500));
+        s.DefineResource(new("ground", 500));
+        s.DefineAction(new("forageCanopy", 1, "canopy", 1, 1, [new("food", 1)]) { Family = "forage-canopy" });
+        s.DefineAction(new("forageGround", 1, "ground", 1, 1, [new("food", 1)]) { Family = "forage-ground" });
+        s.SupplyTarget(new("t-canopy", "canopy", 400, 1));
+        s.SupplyTarget(new("t-ground", "ground", 400, 1));
+        foreach (var who in actors) s.AddNeed(new(who, "food", 10));
+    }
+
+    private static void TestInclinationRollover(string root, string? encoding)
+    {
+        const int updates = HistoryLimit + 300;
+        var mf = MakeManifest("inc-rollover", encoding);
+        string Run(string name, params int[] stops)
+        {
+            string slot = Path.Combine(root, $"inc-rollover-{encoding ?? "plain"}-{name}.sim");
+            var s = EngineSession.Connect(mf, slot);
+            try
+            {
+                ForagingWorld(s, "keeper", "busy", "calm");
+                Require(s.SetInclination(new("keeper", "forage-ground", 90, 1, 0, "upbringing")), "keeper setup failed.");
+                for (int i = 0; i < updates; i++)
+                {
+                    string who = i % 3 == 0 ? "calm" : "busy";
+                    long revision = who == "calm" ? i / 3 + 1 : i - i / 3;
+                    Require(s.SetInclination(new(who, "wave", i % 201 - 100, revision, 0, "director")), $"update {i} was not applied.");
+                    if (!stops.Contains(i)) continue;
+                    s.Save();
+                    s.Dispose();
+                    s = EngineSession.Connect(mf, slot);
+                }
+                s.Save();
+                return slot;
+            }
+            finally { s.Dispose(); }
+        }
+
+        string whole = Run("whole"), parts = Run("parts", 8_000, HistoryLimit - 2, HistoryLimit - 1, HistoryLimit, HistoryLimit + 150);
+        Require(SavedWorld(whole) == SavedWorld(parts), "Saving during rollover changed the final checkpoint.");
+        using (var s = EngineSession.Connect(mf, whole))
+        {
+            var view = s.InclinationStatus();
+            Require(view.FoldedInclinations == updates + 1 - HistoryLimit && view.FoldedExperiences == null,
+                $"Wrong folded count {view.FoldedInclinations}.");
+            var heard = s.InclinationStatus(new(ListenerId: "calm"));
+            Require(heard.FoldedInclinations == null, "A listener must not learn how much private history exists.");
+            var busy = view.Actors.Single(a => a.ActorId == "busy").Inclinations.Single();
+            Require(busy.Revision == updates - (updates + 2) / 3 && busy.Affinity == (updates - 1) % 201 - 100, "The newest inclination is wrong after rollover.");
+            Require(view.Actors.Single(a => a.ActorId == "keeper").Inclinations.Single().Affinity == 90, "A current inclination was dropped.");
+            Require(!s.SetInclination(new("keeper", "forage-ground", 90, 1, 0, "upbringing")), "An identical repeat must stay a no-op.");
+            Reject<ArgumentException>(() => s.SetInclination(new("busy", "wave", 5, 3, 0, "director")), "next inclination revision");
+            Require(s.ChooseAction(new("keeper", 1, 0, [new("t-canopy", 1), new("t-ground", 1)])).Intent?.ActionId == "forageGround",
+                "The oldest inclination stopped steering choices after rollover.");
+            Require(s.ChooseAction(new("calm", 1, 0, [new("t-canopy", 1), new("t-ground", 1)])).Intent?.ActionId == "forageCanopy",
+                "Control: without that inclination the choice must differ.");
+        }
+        ResignAndExpect(mf, whole, true, _ => { });
+        ResignAndExpect(mf, whole, false, x => x["foldedHistory"] = x["foldedHistory"]!.GetValue<long>() + 1);
+        ResignAndExpect(mf, whole, false, x => x["foldedHistory"] = x["foldedHistory"]!.GetValue<long>() - 1);
+        ResignAndExpect(mf, whole, false, x => x.Remove("foldedHistory"));
+        ResignAndExpect(mf, whole, false, x => x["history"]!.AsArray().RemoveAt(HistoryLimit / 2));
+    }
+
+    private static void TestAllCurrentInclinationsRefuse()
+    {
+        using var s = EngineSession.Connect(MakeManifest("inc-all-current"));
+        for (int a = 0; a <= HistoryLimit / 64; a++) s.BindActor(new($"hk-{a}", $"p{a}", "person"));
+        for (int i = 0; i < HistoryLimit; i++) s.SetInclination(new($"p{i / 64}", $"f{i % 64}", 1, 1, 0, "host"));
+        Reject<ArgumentException>(() => s.SetInclination(new($"p{HistoryLimit / 64}", "f0", 1, 1, 0, "host")), "limit reached");
+        Require(s.InclinationStatus(new("p0")).FoldedInclinations == null, "A refused update must not drop history.");
+        Require(s.SetInclination(new("p7", "f7", 2, 2, 0, "host")), "A replacement must fit when every entry is current.");
+        Require(s.InclinationStatus().Actors.Sum(a => a.Inclinations.Length) == HistoryLimit, "A replacement dropped somebody's current inclination.");
+    }
+
+    private static void TestExperienceRollover(string root, string? encoding)
+    {
+        var mf = MakeManifest("exp-rollover", encoding);
+        string[]? expected = null;
+        string Run(string name, bool interrupt)
+        {
+            string slot = Path.Combine(root, $"exp-rollover-{encoding ?? "plain"}-{name}.sim");
+            var s = EngineSession.Connect(mf, slot);
+            void Pause()
+            {
+                if (!interrupt) return;
+                s.Save();
+                s.Dispose();
+                s = EngineSession.Connect(mf, slot);
+            }
+            int noise = 0, wins = 0, losses = 0;
+            void Noise(int count, long tick)
+            {
+                for (int i = 0; i < count; i++, noise++)
+                {
+                    bool win = noise % 7 < 3;
+                    Require(s.RecordFamilyExperience(new($"n-{noise}", "noise", "chatter", tick, win, "witness")), $"noise {noise} was not applied.");
+                    if (wins + losses >= 64) { wins /= 2; losses /= 2; }
+                    if (win) wins++; else losses++;
+                }
+            }
+            void Seen(string id, long tick, bool win) =>
+                Require(s.RecordFamilyExperience(new(id, "ann", "forage-canopy", tick, win, "witness")), $"{id} was not applied.");
+            try
+            {
+                ForagingWorld(s, "ann", "noise", "clock");
+                Noise(8_000, 0);
+                var held = s.ChooseAction(new("ann", 1, 0, [new("t-canopy", 1)]));
+                var ticking = s.ChooseAction(new("clock", 1, 1, [new("t-ground", 1)]));
+                // Same tick, and the 64-outcome halving makes the order observable: 62 seen, one own failure, 3 seen.
+                for (int i = 0; i < 62; i++) Seen($"a-{i}", 1, true);
+                s.ResolveAction(new("ann", held.Intent!.IntentId, 1, false));
+                for (int i = 62; i < 65; i++) Seen($"a-{i}", 1, true);
+                s.ResolveAction(new("clock", ticking.Intent!.IntentId, 2, true));
+                Seen("a-later", 2, false);
+                string before = Row(s, "ann", 1), live = Row(s, "ann");
+                var past = s.InclinationStatus(new("ann", AsOfTick: 1)).Actors.Single().FamilyExperience.Single();
+                Require(past.Wins == 33 && past.Losses == 0, $"Control: same-tick order gave {past.Wins}/{past.Losses}.");
+                Noise(HistoryLimit - 8_066, 2);
+                Require(s.InclinationStatus().FoldedExperiences == null, "Nothing may be dropped at exactly the limit.");
+                Pause();
+                Noise(1, 2);
+                Pause();
+                Noise(499, 2);
+                Pause();
+                var view = s.InclinationStatus();
+                Require(view.FoldedExperiences == 500 && view.FoldedInclinations == null, $"Wrong folded count {view.FoldedExperiences}.");
+                Require(s.InclinationStatus(new(ListenerId: "clock")).FoldedExperiences == null, "A listener must not learn how much private history exists.");
+                Require(Row(s, "ann", 1) == before && Row(s, "ann") == live, "Dropping another actor's events changed this actor's history.");
+                var chatter = view.Actors.Single(a => a.ActorId == "noise").FamilyExperience.Single();
+                Require(chatter.Wins == wins && chatter.Losses == losses && chatter.WitnessedReasons.Length == noise - 500,
+                    $"Counters {chatter.Wins}/{chatter.Losses} differ from a full replay {wins}/{losses}.");
+                Reject<ArgumentException>(() => s.RecordFamilyExperience(new("n-0", "noise", "chatter", 0, true, "witness")), "tick must match");
+                Require(!s.RecordFamilyExperience(new("a-later", "ann", "forage-canopy", 2, false, "witness")), "A retained repeat must stay a no-op.");
+                expected ??= [Row(s, "ann"), Row(s, "noise")];
+                Require(expected.SequenceEqual([Row(s, "ann"), Row(s, "noise")]), "Interrupted rollover reads differently.");
+                s.Save();
+                return slot;
+            }
+            finally { s.Dispose(); }
+        }
+
+        string whole = Run("whole", false), parts = Run("parts", true);
+        Require(SavedWorld(whole) == SavedWorld(parts), "Saving during rollover changed the final checkpoint.");
+        ResignAndExpect(mf, whole, true, _ => { });
+        ResignAndExpect(mf, whole, false, x => x["foldedWitnessed"] = 0);
+        ResignAndExpect(mf, whole, false, x => x["foldedWitnessed"] = -1);
+        ResignAndExpect(mf, whole, false, x => x["witnessedEvents"]!.AsArray().RemoveAt(0));
+
+        // One tick can still fill the log. Dropping an event whose tick is current would let its repeat count twice.
+        using var burst = EngineSession.Connect(MakeManifest("exp-burst"));
+        ForagingWorld(burst, "ann");
+        for (int i = 0; i < HistoryLimit; i++) burst.RecordFamilyExperience(new($"b-{i}", "ann", "chatter", 0, true, "witness"));
+        Reject<ArgumentException>(() => burst.RecordFamilyExperience(new("b-over", "ann", "chatter", 0, true, "witness")), "limit reached");
+        Require(!burst.RecordFamilyExperience(new("b-0", "ann", "chatter", 0, true, "witness")), "The first event of a full tick lost its repeat protection.");
+        var move = burst.ChooseAction(new("ann", 1, 0, [new("t-canopy", 1)]));
+        burst.ResolveAction(new("ann", move.Intent!.IntentId, 1, true));
+        Require(burst.RecordFamilyExperience(new("b-next", "ann", "chatter", 1, true, "witness")), "The next tick must accept events again.");
     }
 }
