@@ -282,6 +282,32 @@ internal sealed partial class Behavior
         }
     }
 
+    internal void WakeForQueues(HashSet<string> wakeActors, HashSet<string> wakeSites, long wakeTick)
+    {
+        if ((wakeActors.Count == 0 && wakeSites.Count == 0) || habitat == null || minds.Count == 0) return;
+        long wakeAt = Math.Max(tick, wakeTick);
+        foreach (string siteId in wakeSites)
+            WakeSustainedAtSite(siteId, wakeAt);
+        foreach (string id in minds.Keys.Order(StringComparer.Ordinal).ToArray())
+        {
+            var m = minds[id];
+            if (m.RetiredAt != null || NetworkTransit?.Invoke(id) == true) continue;
+            if (activeSustainedByActor.TryGetValue(id, out var susOcc) && susOcc.State == "releasing") continue;
+            bool relevant =
+                wakeActors.Contains(id) ||
+                wakeSites.Contains(m.Place) ||
+                wakeSites.Contains(m.Profile.Home);
+            if (!relevant) continue;
+            if (m.Step == null && !m.Waiting && m.Due > wakeAt && queue.Contains(Key(m)))
+            {
+                queue.Remove(Key(m));
+                var woken = m with { Due = wakeAt, Priority = Urgency(m.Profile, wakeAt) };
+                minds[id] = woken;
+                queue.Add(Key(woken));
+            }
+        }
+    }
+
     public AutonomyView Status(MindQuery query)
     {
         ArgumentNullException.ThrowIfNull(query);
