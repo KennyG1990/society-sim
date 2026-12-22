@@ -156,10 +156,10 @@ internal sealed class CoalitionsBook
             terms.Add((actorId, seq, tick, null));
         }
 
-        public void Leave(string actorId, long tick)
+        public void Leave(string actorId, int seq, long tick)
         {
             Members.Remove(actorId);
-            int open = terms.FindLastIndex(t => t.ActorId == actorId && t.To == null);
+            int open = terms.FindLastIndex(t => t.ActorId == actorId && t.Seq == seq && t.To == null);
             terms[open] = terms[open] with { To = tick };
         }
 
@@ -337,7 +337,7 @@ internal sealed class CoalitionsBook
             case "leave":
                 if (!coalition.IsActiveMember(input.ActorId, activeDepSeq))
                     throw new InvalidOperationException("Actor is not an active member of this coalition.");
-                coalition.Leave(input.ActorId, input.Tick);
+                coalition.Leave(input.ActorId, actorDepSeq, input.Tick);
                 if (!coalition.ActiveMembers(activeDepSeq).Any())
                 {
                     coalition.Dissolved = true;
@@ -678,20 +678,24 @@ internal sealed class CoalitionsBook
         return false;
     }
 
+    // Historical judges membership and ostracism at the tick too. Only a catching-up workday asks for it:
+    // every other caller also reads present-day site and relationship rules, and must agree with them.
     internal bool BlocksUnrestricted(
         string actor,
         string counterparty,
         string? site,
         long tick,
-        Func<string, int?> activeDepSeq)
+        Func<string, int?> activeDepSeq,
+        bool historical = false)
     {
         if (actor == counterparty || activeDepSeq(actor) == null) return false;
-        if (WasOstracized(actor, counterparty, tick)) return true;
+        if (historical ? WasOstracized(actor, counterparty, tick) : IsOstracized(actor, counterparty)) return true;
         foreach (var act in actionOrder)
         {
             if (act.Kind != "boycott" || act.Good != null || act.TargetActor != counterparty) continue;
             var col = coalitions[act.CoalitionId];
-            if (!act.IsActive(col, tick) || !col.WasActiveMember(actor, tick, activeDepSeq)) continue;
+            if (!act.IsActive(col, tick) || !(historical
+                ? col.WasActiveMember(actor, tick, activeDepSeq) : col.IsActiveMember(actor, activeDepSeq))) continue;
             if (act.Site == null || site == null || act.Site == site)
                 return true;
         }
@@ -722,15 +726,17 @@ internal sealed class CoalitionsBook
         string? altSite,
         long wage,
         long tick,
-        Func<string, int?> activeDepSeq)
+        Func<string, int?> activeDepSeq,
+        bool historical = false)
     {
         if (worker == employer || activeDepSeq(worker) == null) return false;
-        if (WasOstracized(worker, employer, tick)) return true;
+        if (historical ? WasOstracized(worker, employer, tick) : IsOstracized(worker, employer)) return true;
         foreach (var act in actionOrder)
         {
             if (act.TargetActor != employer || act.Kind is not ("strike" or "boycott")) continue;
             var col = coalitions[act.CoalitionId];
-            if (!act.IsActive(col, tick) || !col.WasActiveMember(worker, tick, activeDepSeq)) continue;
+            if (!act.IsActive(col, tick) || !(historical
+                ? col.WasActiveMember(worker, tick, activeDepSeq) : col.IsActiveMember(worker, activeDepSeq))) continue;
             bool siteMatch = act.Site == null || (site == null && altSite == null) ||
                 act.Site == site || (altSite != null && act.Site == altSite);
             if (!siteMatch) continue;

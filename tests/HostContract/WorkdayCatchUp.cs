@@ -269,6 +269,28 @@ internal static class WorkdayCatchUpContract
         Reject<ArgumentException>(() => t.SetUpWorkday(roster), "timeline");
     }
 
+    // Only the workday looks back. Social choices read present-day coalition rules, which is sound because
+    // these two gates never let behavior run behind coalition history.
+    private static void CheckSocialClock(string root)
+    {
+        string[] provides = ["actorIds", "witnesses", "opportunities", "actionOutcomes"];
+        string[] lives = ["identity", "social", "coalitions", "behavior"];
+        string slot = Path.Combine(root, "catch-up-social.sim");
+        using (var s = EngineSession.Connect(new(1, "catch-up-social", provides, lives)))
+        {
+            s.BindActor(new("bo", "bo", "resident"));
+            Require(s.FormCoalition(new("form", 0, "guild", "bo", "guild")), "Control: coalition refused at the behavior tick.");
+            Reject<ArgumentException>(() => s.FormCoalition(new("ahead", 10, "other", "bo", "guild")), "shared behavior tick");
+        }
+        using (var s = EngineSession.Connect(new(1, "catch-up-social", provides, ["identity", "social", "coalitions"]), slot))
+        {
+            s.BindActor(new("bo", "bo", "resident"));
+            s.FormCoalition(new("form", 10, "guild", "bo", "guild"));
+            s.Save();
+        }
+        Reject<ArgumentException>(() => EngineSession.Connect(new(1, "catch-up-social", provides, lives), slot).Dispose(), "ahead of behavior");
+    }
+
     private static void CheckSignals()
     {
         using var s = Found(Manifest("catch-up-signals", "commerce", "institutions", "markets", "network"));
@@ -293,6 +315,7 @@ internal static class WorkdayCatchUpContract
         CheckRandomHistories();
         CheckInterrupted(root);
         CheckTravellers();
+        CheckSocialClock(root);
         CheckSignals();
         Console.WriteLine("PASS: #292 workday catch-up judges each shift by the rules of its tick, resumes across saves, and default settlement signals are current.");
     }
@@ -302,7 +325,7 @@ internal static class WorkdayCatchUpContract
     {
         int failed = 0;
         foreach (var (name, check) in new (string, Action)[]
-                 { ("rules", CheckRules), ("expiry", CheckExpiry), ("random", CheckRandomHistories), ("interrupted", () => CheckInterrupted(root)), ("travellers", CheckTravellers), ("signals", CheckSignals) })
+                 { ("rules", CheckRules), ("expiry", CheckExpiry), ("random", CheckRandomHistories), ("interrupted", () => CheckInterrupted(root)), ("travellers", CheckTravellers), ("social", () => CheckSocialClock(root)), ("signals", CheckSignals) })
             try { check(); Console.WriteLine($"ok   {name}"); }
             catch (Exception ex) { failed++; Console.WriteLine($"FAIL {name}: {ex.GetType().Name}: {ex.Message}"); }
         return failed;
