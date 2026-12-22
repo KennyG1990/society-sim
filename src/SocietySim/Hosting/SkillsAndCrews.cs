@@ -289,6 +289,9 @@ internal sealed class SkillsBook
 
     public long Tick { get; private set; }
     internal bool HasEvent(string eventId) => byEventId.ContainsKey(eventId);
+    internal bool GrantedByProcedure(string receiptId) => usedReceipts.Contains(("procedure", receiptId));
+    internal HashSet<string> ProcedureReceiptsCopy() =>
+        usedReceipts.Where(r => r.SourceKind == "procedure").Select(r => r.CanonicalReceipt).ToHashSet(StringComparer.Ordinal);
     internal void MarkRetiredWithoutExit(string actorId) => retiredAfterCount[actorId] = ordered.Count;
     internal bool BusyAt(string actorId, long tick) => bookedShifts.ContainsKey((actorId, tick));
     internal HashSet<(string ActorId, long Tick)> BookedShiftsCopy() => bookedShifts.Keys.ToHashSet();
