@@ -15,4 +15,10 @@ internal sealed class EventAges
     internal bool AnyBefore(long tick) => queue.TryPeek(out _, out var oldest) && oldest.Tick < tick;
 
     internal string TakeOldest() => queue.Dequeue();
+
+    internal void Reset(IEnumerable<(string Id, long Tick)> entries)
+    {
+        queue.Clear();
+        queue.EnqueueRange(entries.Select(static e => (e.Id, (e.Tick, e.Id))));
+    }
 }
