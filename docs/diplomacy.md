@@ -11,7 +11,7 @@ Enable `"diplomacy"` (alongside `"identity"`) when the host wants Society Sim to
 ## Treaty Lifecycle and Access Precedence
 
 - Treaties require `2..32` distinct `memberAffiliations` and enter `"active"` with default flags per `relation` unless overridden (`allowTransit`, `allowTrade`, `allowSupport`, `allowSharedAccess`, `mutualDefense`).
-- Supported treaty actions via `defineDiplomaticTreaty`: `establish`, `revise`, `giveNotice` (`noticeTicks` = `0` terminates immediately; `> 0` enters `"notice"` until `tick + noticeTicks`), `cancelNotice`, `suspend`, `resume`, `terminate`. Treaties with `untilTick` transition to `"expired"` automatically when advancing to or past `untilTick`.
+- Supported treaty actions via `defineDiplomaticTreaty`: `establish`, `revise`, `giveNotice` (`noticeTicks` = `0` terminates immediately; `> 0` enters `"notice"` until `tick + noticeTicks`; applies only to active treaties — suspended treaties must `resume` first or `terminate` directly), `cancelNotice`, `suspend`, `resume`, `terminate`. Treaties with `untilTick` transition to `"expired"` automatically when advancing to or past `untilTick`.
 - Breach policies (`recordOnly`, `suspend`, `terminateToHostile`) apply both on explicit `reportTreatyBreach` and on `recordEncounter` (`autoDetectBreaches: true` when an initiating member acts against a non-initiating member of a `truce`, `pact`, or `allied` treaty). Under `terminateToHostile`, Society Sim marks the breached treaty `"broken"` and establishes deterministic `"hostile"` treaties for each offender/victim pair.
 - `evaluateDiplomacyAccess` resolves all affiliations for `fromId` and `toId` (`sameAffiliationOrSelf` yields immediate access). For distinct parties, suspended/ended treaties do not participate; across all live matching treaties:
   1. Any `hostile` or `embargoed` treaty denying the requested `actionKind` hard-blocks (`blockedByTreaty`).
@@ -26,7 +26,7 @@ Enable `"diplomacy"` (alongside `"identity"`) when the host wants Society Sim to
 
 ## Point-of-View Isolation and Bounded Memory
 
-- `diplomacyStatus` filters treaties, breaches, posture rules, encounters, cohesion states, and transition history strictly to what `observerAffiliationId` or `observerActorId` (and their bound affiliations) are party to or witnessed, excluding rival private rules, states, and encounters.
+- `diplomacyStatus` filters treaties, breaches, posture rules, encounters, cohesion states, and transition history strictly to what `observerAffiliationId` or `observerActorId` (and their bound affiliations) are party to or witnessed, excluding rival private rules, states, and encounters. Observer-scoped queries re-index visible `recentTransitions` and `transitionSequence` sequentially from `1` and zero global folded counters.
 - Active state is strictly capped and deterministically evicts oldest closed/idle records into folded counters at `2,048` treaties, `2,048` posture rules, `8,192` encounters, `8,192` breaches, `8,192` cohesion scopes, `65,536` events, and `1,024` recent transitions.
 
 ## Operations

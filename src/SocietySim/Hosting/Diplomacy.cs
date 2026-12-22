@@ -504,8 +504,6 @@ internal sealed class DiplomacyBook
     private void ValidateClock(long tick)
     {
         Require(tick >= Tick && tick <= MaxTick, "Supply a nondecreasing tick within valid bounds.");
-        if (foldedThroughTick >= 0 && tick <= foldedThroughTick)
-            throw new ArgumentException("Event tick precedes the folded diplomacy checkpoint horizon.");
     }
 
     private bool CheckReplay(string eventId, string kind, string requestHash, out DiplomacyEventRecord? prior)
@@ -522,14 +520,14 @@ internal sealed class DiplomacyBook
         foreach (var candidate in eventsByTick)
         {
             if (candidate.Tick >= tick) break;
+            Require(foldedEvents < MaxFolded, "Folded diplomacy event counter exceeded bounds.");
             eventsByTick.Remove(candidate);
             if (eventLog.Remove(candidate.Id, out var removed) && removed.AdvanceResult?.Transitions is { Length: > 0 } cached)
             {
                 cachedAdvanceTransitionCount -= cached.Length;
                 cachedAdvanceEvents.Remove(candidate);
             }
-            foldedEvents = checked(foldedEvents + 1);
-            Require(foldedEvents <= MaxFolded, "Folded diplomacy event counter exceeded bounds.");
+            foldedEvents++;
             if (candidate.Tick > foldedThroughTick) foldedThroughTick = candidate.Tick;
             return;
         }
@@ -601,6 +599,40 @@ internal sealed class DiplomacyBook
         return (nextCohesion, nextMorale, nextStrain);
     }
 
+    private static (CohesionStateView View, bool Changed) ProjectCohesionViewAt(CohesionStateView s, long targetTick)
+    {
+        if (targetTick <= s.LastUpdatedTick) return (s, false);
+        long dtC = s.Cohesion >= 100 || s.RecoveryRatePerTick <= 0
+            ? 0L
+            : (100L - s.Cohesion + s.RecoveryRatePerTick - 1) / s.RecoveryRatePerTick;
+        long dtSt = s.Strain <= 0 || s.StrainDecayPerTick <= 0
+            ? 0L
+            : (s.Strain + s.StrainDecayPerTick - 1) / s.StrainDecayPerTick;
+        long dtM = s.Morale == 0 || s.MoraleDecayPerTick <= 0
+            ? 0L
+            : (Math.Abs(s.Morale) + s.MoraleDecayPerTick - 1) / s.MoraleDecayPerTick;
+        long maxDt = Math.Max(dtC, Math.Max(dtSt, dtM));
+        if (maxDt == 0) return (s, false);
+        var (c, m, st) = ProjectCohesionAt(s, targetTick);
+        long lastChangeTick = s.LastUpdatedTick <= targetTick - maxDt
+            ? s.LastUpdatedTick + maxDt
+            : targetTick;
+        return (s with { Cohesion = c, Morale = m, Strain = st, LastUpdatedTick = lastChangeTick }, true);
+    }
+
+    private static DiplomaticTreatyView CloneTreaty(DiplomaticTreatyView t) =>
+        t with { MemberAffiliations = [.. t.MemberAffiliations], Tags = [.. t.Tags] };
+
+    private static PostureRuleView CloneRule(PostureRuleView r) =>
+        r with { RequiredReadinessTags = [.. r.RequiredReadinessTags] };
+
+    private static EncounterView CloneEncounter(EncounterView e) =>
+        e with
+        {
+            Sides = e.Sides.Select(s => s with { ParticipantActorIds = [.. s.ParticipantActorIds] }).ToArray(),
+            WitnessActorIds = [.. e.WitnessActorIds],
+            DetectedBreachIds = [.. e.DetectedBreachIds]
+        };
     private static bool IsIdleBaseline(CohesionStateView s) =>
         s.Cohesion == 100 && s.Morale == 0 && s.Strain == 0 && !s.TriagePending && s.LastAttritionBps == 0;
 
@@ -640,9 +672,9 @@ internal sealed class DiplomacyBook
     {
         if (!TryFindEvictableTreatyBefore(tick, out string id))
             throw new InvalidOperationException("Maximum diplomatic treaty capacity reached.");
+        Require(foldedTreaties < MaxFolded, "Folded treaty counter exceeded bounds.");
         treaties.Remove(id);
-        foldedTreaties = checked(foldedTreaties + 1);
-        Require(foldedTreaties <= MaxFolded, "Folded treaty counter exceeded bounds.");
+        foldedTreaties++;
     }
 
     private bool TryFindEvictableRuleBefore(long tick, out string ruleId)
@@ -664,9 +696,9 @@ internal sealed class DiplomacyBook
     {
         if (!TryFindEvictableRuleBefore(tick, out string id))
             throw new InvalidOperationException("Maximum posture rule capacity reached.");
+        Require(foldedPostureRules < MaxFolded, "Folded posture rule counter exceeded bounds.");
         postureRules.Remove(id);
-        foldedPostureRules = checked(foldedPostureRules + 1);
-        Require(foldedPostureRules <= MaxFolded, "Folded posture rule counter exceeded bounds.");
+        foldedPostureRules++;
     }
 
     private bool CanEvictEncounterBefore(long tick) =>
@@ -676,11 +708,11 @@ internal sealed class DiplomacyBook
     {
         if (!CanEvictEncounterBefore(tick))
             throw new InvalidOperationException("Maximum encounter capacity reached on the current tick.");
+        Require(foldedEncounters < MaxFolded, "Folded encounter counter exceeded bounds.");
         var oldest = encountersByTick.Min;
         encountersByTick.Remove(oldest);
         encounters.Remove(oldest.Id);
-        foldedEncounters = checked(foldedEncounters + 1);
-        Require(foldedEncounters <= MaxFolded, "Folded encounter counter exceeded bounds.");
+        foldedEncounters++;
     }
 
     private bool CanEvictBreachBefore(long tick) =>
@@ -690,11 +722,11 @@ internal sealed class DiplomacyBook
     {
         if (!CanEvictBreachBefore(tick))
             throw new InvalidOperationException("Maximum breach record capacity reached on the current tick.");
+        Require(foldedBreaches < MaxFolded, "Folded breach counter exceeded bounds.");
         var oldest = breachesByTick.Min;
         breachesByTick.Remove(oldest);
         breaches.Remove(oldest.Id);
-        foldedBreaches = checked(foldedBreaches + 1);
-        Require(foldedBreaches <= MaxFolded, "Folded breach counter exceeded bounds.");
+        foldedBreaches++;
     }
 
     private bool TryFindEvictableCohesionBefore(long tick, out (string Scope, string ScopeId) key)
@@ -720,13 +752,22 @@ internal sealed class DiplomacyBook
     {
         if (cohesion.Count + newSlots <= MaxCohesionStates) return;
         int needed = cohesion.Count + newSlots - MaxCohesionStates;
+        Require(foldedCohesionStates <= MaxFolded - needed, "Folded cohesion counter exceeded bounds.");
+        var evicted = new List<((string Scope, string ScopeId) Key, CohesionStateView Value)>(needed);
         for (int i = 0; i < needed; i++)
         {
             if (!TryFindEvictableCohesionBefore(tick, out var k))
+            {
+                for (int r = evicted.Count - 1; r >= 0; r--)
+                {
+                    cohesion[evicted[r].Key] = evicted[r].Value;
+                    foldedCohesionStates--;
+                }
                 throw new InvalidOperationException("Maximum active cohesion state capacity reached.");
+            }
+            evicted.Add((k, cohesion[k]));
             cohesion.Remove(k);
-            foldedCohesionStates = checked(foldedCohesionStates + 1);
-            Require(foldedCohesionStates <= MaxFolded, "Folded cohesion counter exceeded bounds.");
+            foldedCohesionStates++;
         }
     }
 
@@ -791,21 +832,13 @@ internal sealed class DiplomacyBook
         foreach (long d in deadlines)
             StepPoint(d);
 
-        // Project all tracked cohesion scopes directly from their last update to targetTick (closed form, piecewise invariant).
+        // Project all tracked cohesion scopes directly using exact closed-form last-change tick (piecewise invariant).
         foreach (var k in cohesion.Keys.OrderBy(x => x.Scope, StringComparer.Ordinal).ThenBy(x => x.ScopeId, StringComparer.Ordinal).ToArray())
         {
-            var s = cohesion[k];
-            if (targetTick <= s.LastUpdatedTick) continue;
-            var (c, m, st) = ProjectCohesionAt(s, targetTick);
-            if (c != s.Cohesion || m != s.Morale || st != s.Strain)
-            {
-                cohesion[k] = s with { Cohesion = c, Morale = m, Strain = st, LastUpdatedTick = targetTick };
-                if (computeWakeups) AddScopeWake(k.Scope, k.ScopeId == "" ? null : k.ScopeId, wakeActors, wakeSites, wakeAffiliations);
-            }
-            else
-            {
-                cohesion[k] = s with { LastUpdatedTick = targetTick };
-            }
+            var (nextView, changed) = ProjectCohesionViewAt(cohesion[k], targetTick);
+            if (!changed) continue;
+            cohesion[k] = nextView;
+            if (computeWakeups) AddScopeWake(k.Scope, k.ScopeId == "" ? null : k.ScopeId, wakeActors, wakeSites, wakeAffiliations);
         }
 
         Tick = targetTick;
@@ -1002,9 +1035,9 @@ internal sealed class DiplomacyBook
 
             if (req.Action == "establish")
             {
-                if (prev != null)
-                    Require(IsTreatyEnded(prev), $"Treaty '{req.TreatyId}' already exists and has not ended.");
-                else if (treaties.Count >= MaxTreaties)
+                Require(prev == null && !breaches.Values.Any(b => b.TreatyId == req.TreatyId),
+                    $"Treaty '{req.TreatyId}' already exists or has recorded breaches.");
+                if (treaties.Count >= MaxTreaties)
                     EvictOneTreatyBefore(req.Tick);
 
                 var def = DefaultFlagsFor(req.Relation!);
@@ -1049,7 +1082,7 @@ internal sealed class DiplomacyBook
                     }
                     case "giveNotice":
                     {
-                        Require(prev!.Status is "active" or "suspended", "Can only give notice on an active or suspended treaty.");
+                        Require(prev!.Status == "active", "Can only give notice on an active treaty; resume first or terminate directly.");
                         long effNotice = req.NoticeTicks ?? prev.NoticeTicks;
                         Require(req.Tick <= MaxTick - effNotice, "Notice period exceeds valid tick ceiling.");
                         if (effNotice == 0)
@@ -1522,19 +1555,28 @@ internal sealed class DiplomacyBook
         wakeAffiliations = new HashSet<string>(StringComparer.Ordinal);
 
         if (CheckReplay(req.EventId, "advance", hash, out var prior))
-            return prior!.AdvanceResult! with { Applied = false };
+            return prior!.AdvanceResult! with { Applied = false, Transitions = [.. prior.AdvanceResult.Transitions] };
 
         ValidateClock(req.Tick);
-        EnsureEventCapacity(req.Tick);
 
-        emittedTransitions = AdvanceTo(req.Tick, computeWakeups, wakeActors, wakeSites, wakeAffiliations);
-        bool pruned = emittedTransitions.Count > MaxTransitionHistory;
-        DiplomacyTransition[] bounded = pruned
-            ? emittedTransitions.Skip(emittedTransitions.Count - MaxTransitionHistory).ToArray()
-            : emittedTransitions.ToArray();
-        var result = new DiplomacyAdvanceResult(true, req.Tick, emittedTransitions.Count, bounded, pruned);
-        RecordEvent(req.EventId, req.Tick, "advance", hash, result);
-        return result;
+        RollbackSnapshot? rollback = req.Tick > Tick || eventLog.Count >= MaxEvents ? CaptureRollback() : null;
+        try
+        {
+            EnsureEventCapacity(req.Tick);
+            emittedTransitions = AdvanceTo(req.Tick, computeWakeups, wakeActors, wakeSites, wakeAffiliations);
+            bool pruned = emittedTransitions.Count > MaxTransitionHistory;
+            DiplomacyTransition[] bounded = pruned
+                ? emittedTransitions.Skip(emittedTransitions.Count - MaxTransitionHistory).ToArray()
+                : emittedTransitions.ToArray();
+            var result = new DiplomacyAdvanceResult(true, req.Tick, emittedTransitions.Count, bounded, pruned);
+            RecordEvent(req.EventId, req.Tick, "advance", hash, result with { Transitions = [.. bounded] });
+            return result;
+        }
+        catch
+        {
+            if (rollback != null) RestoreRollback(rollback);
+            throw;
+        }
     }
 
     private HashSet<string> PartyAffiliations(string partyId, ActorIdentities ids)
@@ -1635,7 +1677,8 @@ internal sealed class DiplomacyBook
         int? liveSupplyRatioBps,
         string? resolvedAffiliationId,
         string? resolvedGroupId,
-        string? resolvedSiteId)
+        string? resolvedSiteId,
+        string? resolvedRegionId = null)
     {
         ArgumentNullException.ThrowIfNull(q);
         ArgumentNullException.ThrowIfNull(ids);
@@ -1657,7 +1700,7 @@ internal sealed class DiplomacyBook
         string? affId = q.AffiliationId ?? resolvedAffiliationId;
         string? groupId = q.GroupId ?? resolvedGroupId;
         string? siteId = q.SiteId ?? resolvedSiteId;
-        string? regionId = q.RegionId;
+        string? regionId = q.RegionId ?? resolvedRegionId;
         int? effSupply = q.SupplyRatioBps ?? liveSupplyRatioBps;
         int effHostiles = q.HostileContactCount ?? liveHostileContacts ?? 0;
 
@@ -1754,7 +1797,6 @@ internal sealed class DiplomacyBook
             if (q.ObserverAffiliationId != null) obsAffs.Add(q.ObserverAffiliationId);
             if (q.ObserverActorId != null && ids.Resolve(new(ActorId: q.ObserverActorId)) is { } oa)
             {
-                obsAffs.Add(q.ObserverActorId);
                 foreach (string a in oa.Affiliations) obsAffs.Add(a);
             }
         }
@@ -1784,6 +1826,7 @@ internal sealed class DiplomacyBook
                         (q.IncludeInactive || IsTreatyNotEndedAt(t, asOf)) &&
                         TreatyVisible(t))
             .OrderBy(t => t.TreatyId, StringComparer.Ordinal)
+            .Select(CloneTreaty)
             .ToArray();
 
         var visRules = postureRules.Values
@@ -1792,6 +1835,7 @@ internal sealed class DiplomacyBook
                         (q.IncludeInactive || IsRuleActiveAt(r, asOf)) &&
                         RuleVisible(r))
             .OrderBy(r => r.RuleId, StringComparer.Ordinal)
+            .Select(CloneRule)
             .ToArray();
 
         var visEncounters = encounters.Values
@@ -1799,6 +1843,7 @@ internal sealed class DiplomacyBook
                         EncounterVisible(e))
             .OrderBy(e => e.Tick)
             .ThenBy(e => e.EncounterId, StringComparer.Ordinal)
+            .Select(CloneEncounter)
             .ToArray();
 
         var visBreaches = !q.IncludeHistory && q.TreatyId == null
@@ -1813,11 +1858,7 @@ internal sealed class DiplomacyBook
 
         var visCohesion = cohesion.Values
             .Where(CohesionVisible)
-            .Select(c =>
-            {
-                var (pc, pm, ps) = ProjectCohesionAt(c, asOf);
-                return c with { Cohesion = pc, Morale = pm, Strain = ps, LastUpdatedTick = asOf };
-            })
+            .Select(c => ProjectCohesionViewAt(c, asOf).View)
             .OrderBy(c => c.Scope, StringComparer.Ordinal)
             .ThenBy(c => c.ScopeId, StringComparer.Ordinal)
             .ToArray();
@@ -1829,8 +1870,9 @@ internal sealed class DiplomacyBook
             {
                 "treatyEstablished" or "treatyRevised" or "treatyNoticeGiven" or "treatyNoticeCancelled"
                     or "treatySuspended" or "treatyResumed" or "treatyTerminated" or "treatyExpired"
-                    or "treatyBreached" or "treatyBroken"
-                    => (treaties.TryGetValue(tr.EntityId, out var tt) && TreatyVisible(tt))
+                    => treaties.TryGetValue(tr.EntityId, out var tt) && TreatyVisible(tt),
+                "treatyBreached" or "treatyBroken"
+                    => (treaties.TryGetValue(tr.EntityId, out var tb) && TreatyVisible(tb))
                        || (tr.SecondaryId != null && obsAffs!.Contains(tr.SecondaryId)),
                 "encounterRecorded"
                     => encounters.TryGetValue(tr.EntityId, out var ee) && EncounterVisible(ee),
@@ -1845,11 +1887,20 @@ internal sealed class DiplomacyBook
 
         var visTrans = !q.IncludeHistory
             ? []
-            : recentTransitions.Where(TransitionVisible).ToArray();
+            : recentTransitions
+                .Where(TransitionVisible)
+                .Select((tr, idx) => hasObserver ? tr with { Sequence = idx + 1L } : tr)
+                .ToArray();
+        long outSeq = hasObserver ? recentTransitions.Count(TransitionVisible) : transitionSequence;
 
         return new(
-            asOf, transitionSequence, foldedTreaties, foldedPostureRules, foldedEncounters,
-            foldedBreaches, foldedCohesionStates, foldedEvents,
+            asOf, outSeq,
+            hasObserver ? 0 : foldedTreaties,
+            hasObserver ? 0 : foldedPostureRules,
+            hasObserver ? 0 : foldedEncounters,
+            hasObserver ? 0 : foldedBreaches,
+            hasObserver ? 0 : foldedCohesionStates,
+            hasObserver ? 0 : foldedEvents,
             visTreaties, visBreaches, visRules, visEncounters, visCohesion, visTrans);
     }
 
@@ -1917,7 +1968,8 @@ internal sealed class DiplomacyBook
             image.FoldedEvents is < 0 or > MaxFolded ||
             image.FoldedThroughTick is < -1 or > MaxTick ||
             image.FoldedThroughTick > image.Tick ||
-            (image.FoldedEvents == 0 && image.FoldedThroughTick != -1) ||
+            (image.FoldedEvents > 0) != (image.FoldedThroughTick >= 0) ||
+            (image.FoldedEvents > 0 && image.Events?.Length != MaxEvents) ||
             image.Treaties == null || image.Treaties.Length > MaxTreaties ||
             image.Breaches == null || image.Breaches.Length > MaxBreaches ||
             image.PostureRules == null || image.PostureRules.Length > MaxPostureRules ||
@@ -2043,6 +2095,7 @@ internal sealed class DiplomacyBook
             foreach (string w in e.WitnessActorIds)
                 if (!ids.Known(w)) throw new InvalidDataException("Unknown encounter witness actor in checkpoint.");
             string? prevAff = null;
+            var seenEncParticipants = new HashSet<string>(StringComparer.Ordinal);
             foreach (var s in e.Sides)
             {
                 if (s == null || !ModuleCatalog.ValidId(s.AffiliationId) ||
@@ -2054,7 +2107,10 @@ internal sealed class DiplomacyBook
                     throw new InvalidDataException("Invalid encounter side in checkpoint.");
                 ValidateSortedIds(s.ParticipantActorIds);
                 foreach (string p in s.ParticipantActorIds)
+                {
                     if (!ids.Known(p)) throw new InvalidDataException("Unknown encounter participant actor in checkpoint.");
+                    if (!seenEncParticipants.Add(p)) throw new InvalidDataException("Duplicate encounter participant actor across sides in checkpoint.");
+                }
                 prevAff = s.AffiliationId;
             }
             prevId = e.EncounterId;
@@ -2098,14 +2154,17 @@ internal sealed class DiplomacyBook
         {
             if (ev == null || !ModuleCatalog.ValidId(ev.EventId) ||
                 (prevId != null && string.CompareOrdinal(prevId, ev.EventId) >= 0) ||
-                ev.Tick < 0 || ev.Tick > image.Tick || string.IsNullOrWhiteSpace(ev.RequestHash) ||
+                ev.Tick < 0 || ev.Tick > image.Tick ||
+                (image.FoldedEvents > 0 && ev.Tick < image.FoldedThroughTick) ||
+                string.IsNullOrWhiteSpace(ev.RequestHash) ||
                 ev.Kind is not ("defineTreaty" or "reportBreach" or "definePostureRule" or "setCohesion" or "recordEncounter" or "advance") ||
                 (ev.Kind == "advance") != (ev.AdvanceResult != null))
                 throw new InvalidDataException("Invalid diplomacy event record in checkpoint.");
             if (ev.AdvanceResult is { } ar)
             {
                 if (!ar.Applied || ar.Tick != ev.Tick || ar.Transitions == null || ar.Transitions.Length > MaxTransitionHistory ||
-                    ar.TransitionsCount < ar.Transitions.Length || (!ar.TransitionsPruned && ar.TransitionsCount != ar.Transitions.Length))
+                    ar.TransitionsCount < ar.Transitions.Length || (!ar.TransitionsPruned && ar.TransitionsCount != ar.Transitions.Length) ||
+                    (ar.TransitionsPruned && ar.Transitions.Length != 0 && ar.Transitions.Length != MaxTransitionHistory))
                     throw new InvalidDataException("Invalid advance event payload in diplomacy checkpoint.");
                 long prevArSeq = 0;
                 long prevArTick = 0;

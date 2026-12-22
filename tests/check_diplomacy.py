@@ -97,11 +97,11 @@ def run_domain_scenario(
                    members=[{"actorId": vocab["actor_a2"], "roleTag": "crew"}],
                    siteId=vocab["site_a"])
             g.call("defineSupplyNode", eventId="sn-a", tick=0, nodeId=vocab["node_a"],
-                   kind="depot", supplyKind=vocab["supply_kind"], capacityPerTick=20,
+                   kind="depot", supplyKind=vocab["supply_kind"], capacityPerTick=0,
                    affiliationId=vocab["aff_a"], siteId=vocab["site_a"])
             g.call("registerSupplyConsumer", eventId="sc-a", tick=0, consumerId=vocab["cons_a"],
                    nodeId=vocab["node_a"], supplyKind=vocab["supply_kind"],
-                   baseConsumptionPerTick=1, bufferCapacity=100, initialBuffer=90, targetBuffer=100,
+                   baseConsumptionPerTick=25, bufferCapacity=100, initialBuffer=70, targetBuffer=100,
                    groupId=vocab["group_a"], affiliationId=vocab["aff_a"], siteId=vocab["site_a"])
 
             # Multi-party treaties:
@@ -161,8 +161,8 @@ def run_domain_scenario(
             g.call("reportSensorDetection", eventId="det-b1", tick=2, trackId="trk-hostile-1",
                    affiliationId=vocab["aff_a"], fidelity="identified", confidence=90,
                    siteId=vocab["site_a"], subjectId=vocab["actor_b1"], category="contact")
-            # Drop supply buffer below threshold (30/100 = 3000 < 5000)
-            g.call("replenishSupplyBuffer", eventId="sup-drain", tick=2, consumerId=vocab["cons_a"], delta=-60)
+            # Drain supply buffer below threshold (70 - 2*25 = 20 => 2000 < 5000 bps)
+            g.call("advanceSupply", eventId="sup-adv", tick=2)
 
         # Posture at tick 2 must trigger multiple live reasons (lowCohesion, highAttrition, lowSupply, hostileContact, triagePending)
         p2 = gs.call("evaluatePosture", actorId=vocab["actor_a2"], readinessTags=["fueled"])

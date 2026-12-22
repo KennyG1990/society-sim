@@ -2968,7 +2968,10 @@ public sealed partial class EngineSession : IDisposable
         {
             if (command != null)
             {
-                var grp = command.Status(new(ActorId: q.ActorId)).Groups.FirstOrDefault();
+                var grp = command.Status(new(ActorId: q.ActorId)).Groups
+                    .OrderByDescending(g => g.Depth)
+                    .ThenBy(g => g.GroupId, StringComparer.Ordinal)
+                    .FirstOrDefault();
                 if (grp != null)
                 {
                     if (q.GroupId == null) resolvedGroup = grp.GroupId;
@@ -2986,6 +2989,9 @@ public sealed partial class EngineSession : IDisposable
         string? effGroup = q.GroupId ?? resolvedGroup;
         string? effAff = q.AffiliationId ?? resolvedAff;
         string? effSite = q.SiteId ?? resolvedSite;
+        string? resolvedRegion = q.RegionId == null && effSite != null && regions != null
+            ? regions.RegionOfSite(effSite)
+            : null;
 
         int? liveHostiles = null;
         if (q.HostileContactCount == null && sensors != null && (q.ActorId != null || effAff != null))
@@ -3025,6 +3031,9 @@ public sealed partial class EngineSession : IDisposable
             int bestRank = 0;
             foreach (var c in consumers)
             {
+                if (effAff != null && c.AffiliationId != null && c.AffiliationId != effAff) continue;
+                if (c.ActorId != null && c.ActorId != q.ActorId) continue;
+                if (c.GroupId != null && c.GroupId != effGroup) continue;
                 int rank =
                     q.ActorId != null && c.ActorId == q.ActorId ? 4 :
                     effGroup != null && c.GroupId == effGroup ? 3 :
@@ -3032,7 +3041,7 @@ public sealed partial class EngineSession : IDisposable
                     effAff != null && c.AffiliationId == effAff ? 1 : 0;
                 if (rank == 0 || rank < bestRank) continue;
                 int ratio = c.EffectiveTargetBuffer > 0
-                    ? Math.Clamp((int)(((long)c.CurrentBuffer * 10_000L) / c.EffectiveTargetBuffer), 0, 10_000)
+                    ? (int)Math.Clamp(((long)c.CurrentBuffer * 10_000L) / c.EffectiveTargetBuffer, 0L, 10_000L)
                     : (c.Status == "cutOff" ? 0 : 10_000);
                 if (rank > bestRank)
                 {
@@ -3047,7 +3056,7 @@ public sealed partial class EngineSession : IDisposable
             if (bestRank > 0) liveSupplyBps = minRatio;
         }
 
-        return book.EvaluatePosture(q, identities!, liveHostiles, liveSupplyBps, resolvedAff, resolvedGroup, resolvedSite);
+        return book.EvaluatePosture(q, identities!, liveHostiles, liveSupplyBps, resolvedAff, resolvedGroup, resolvedSite, resolvedRegion);
     }
 
     public DiplomacyAccessView EvaluateDiplomacyAccess(DiplomacyAccessQuery query)

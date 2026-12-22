@@ -281,11 +281,16 @@ internal static class DiplomacyContract
         Require(s.EvaluateDiplomacyAccess(new("league-a", "league-c", "mutualDefense")).Allowed,
             "Allied mutualDefense must succeed once temporary embargo expires.");
 
-        // Zero-tick immediate notice termination
+        // Zero-tick immediate notice termination + M3/M4 guards (no giveNotice from suspended, no TreatyId reuse)
         Require(s.DefineDiplomaticTreaty(new("ev-nz", 10, "tr-allied", "giveNotice", NoticeTicks: 0)),
             "Zero-tick giveNotice failed.");
         Require(s.DiplomacyStatus(new(TreatyId: "tr-allied", IncludeInactive: true)).Treaties.Single().Status == "terminated",
             "Zero noticeTicks should terminate immediately.");
+        Reject<ArgumentException>(() => s.DefineDiplomaticTreaty(new("ev-reuse", 10, "tr-allied", "establish", "pact", ["league-b", "league-c"])),
+            "already exists");
+        Require(s.DefineDiplomaticTreaty(new("ev-s2", 10, "tr-susp-test", "establish", "pact", ["league-a", "league-b"], NoticeTicks: 5)), "est susp");
+        Require(s.DefineDiplomaticTreaty(new("ev-s3", 10, "tr-susp-test", "suspend")), "susp");
+        Reject<ArgumentException>(() => s.DefineDiplomaticTreaty(new("ev-s4", 10, "tr-susp-test", "giveNotice")), "active");
     }
 
     private static void CheckBreachesEncountersAndCohesion(string root)
@@ -354,22 +359,45 @@ internal static class DiplomacyContract
         s.AddNeed(new("alpha-lead", "stamina", 80));
         s.EnrollActor(new("alpha-lead", "forward-base"));
 
-        s.DefineCommandGroup(new("cg-1", 0, "squad-1", "alpha-lead", AffiliationId: "coalition",
+        s.DefineCommandGroup(new("cg-root", 0, "a-corps", "alpha-lead", AffiliationId: "coalition",
+            Members: [new("alpha-mate", "crew")], SiteId: "rear-base"));
+        s.DefineCommandGroup(new("cg-1", 0, "squad-1", "alpha-lead", ParentGroupId: "a-corps", AffiliationId: "coalition",
             Members: [new("alpha-mate", "crew")], SiteId: "forward-base"));
-        s.DefineSupplyNode(new("sn-1", 0, "node-1", "depot", "fuel", 50, AffiliationId: "coalition", SiteId: "forward-base"));
-        s.RegisterSupplyConsumer(new("sc-aff", 0, "cons-aff", "node-1", "fuel", 1, 100, InitialBuffer: 90, TargetBuffer: 100,
+        s.DefineSupplyNode(new("sn-1", 0, "node-1", "depot", "fuel", 0, AffiliationId: "coalition", SiteId: "forward-base"));
+        s.RegisterSupplyConsumer(new("sc-aff", 0, "cons-aff", "node-1", "fuel", 0, 100, InitialBuffer: 90, TargetBuffer: 100,
             AffiliationId: "coalition"));
-        s.RegisterSupplyConsumer(new("sc-grp", 0, "cons-grp", "node-1", "fuel", 1, 100, InitialBuffer: 70, TargetBuffer: 100,
+        s.RegisterSupplyConsumer(new("sc-grp", 0, "cons-grp", "node-1", "fuel", 25, 100, InitialBuffer: 70, TargetBuffer: 100,
             GroupId: "squad-1", AffiliationId: "coalition", SiteId: "forward-base"));
+        // Rival site consumer with 0 buffer at shared forward-base must NOT pollute coalition (M2 #1)
+        s.DefineSupplyNode(new("sn-rival", 0, "node-rival", "depot", "fuel", 0, AffiliationId: "adversary", SiteId: "forward-base"));
+        s.RegisterSupplyConsumer(new("sc-rival", 0, "cons-rival", "node-rival", "fuel", 0, 100, InitialBuffer: 0, TargetBuffer: 100,
+            AffiliationId: "adversary", SiteId: "forward-base"));
+        // Large integer clamp regression test (M1): overflow guard when CurrentBuffer * 10_000 > int.MaxValue
+        s.BindActor(new("hk-big", "big-unit", "heavy", Affiliations: ["mega-aff"]));
+        s.DefineSupplyNode(new("sn-big", 0, "node-big", "depot", "fuel", 0, AffiliationId: "mega-aff"));
+        s.RegisterSupplyConsumer(new("sc-big", 0, "cons-big", "node-big", "fuel", 0, 1_000_000_000, InitialBuffer: 1_000_000_000, TargetBuffer: 3_000,
+            ActorId: "big-unit", AffiliationId: "mega-aff"));
+        s.DefinePostureRule(new("pr-big", 0, "rule-big", "affiliation", "mega-aff", MinSupplyRatioBps: 5000, DefaultPosture: "patrol", DisengagePosture: "withdraw"));
+        var bigEval = s.EvaluatePosture(new(ActorId: "big-unit"));
+        Require(!bigEval.DisengageTriggered && bigEval.RecommendedPosture == "patrol", "Large supply buffer overflowed int ratio before clamp.");
 
-        // Define rules across global / affiliation / group with priorities
+        // Define rules across global / region / affiliation / group with priorities
         s.DefinePostureRule(new("pr-glob", 0, "rule-global", "global", Priority: 10, DefaultPosture: "standby", DisengagePosture: "evade"));
+        s.DefinePostureRule(new("pr-reg", 0, "rule-region", "region", "sector-north", Priority: 100, DefaultPosture: "hold", DisengagePosture: "shelter"));
         s.DefinePostureRule(new("pr-grp", 0, "rule-group", "group", "squad-1", Priority: 150,
             DefaultPosture: "patrol", DisengagePosture: "withdraw", MinCohesion: 60, MaxAttritionBps: 3000,
             MinMorale: -30, MinSupplyRatioBps: 5000, HostileContactTrigger: true,
             RequiredReadinessTags: ["comms"], FallbackSiteId: "rear-base"));
 
-        // Clean evaluation: resolves squad-1, coalition, forward-base, supply 70% (group rank beats aff rank 90%) -> patrol!
+        // Regions auto-resolution test (M2 #3): coalition affiliation actor at site forward-base (sector-north) matches region rule when RegionId omitted!
+        s.BindActor(new("hk-reg", "reg-scout", "scout", Affiliations: ["coalition"]));
+        s.AddNeed(new("reg-scout", "stamina", 80));
+        s.EnrollActor(new("reg-scout", "forward-base"));
+        var regEval = s.EvaluatePosture(new(ActorId: "reg-scout"));
+        Require(regEval.WinningRuleId == "rule-region" && regEval.RecommendedPosture == "hold",
+            $"Expected region rule from auto-resolved site region, got {regEval.WinningRuleId}");
+
+        // Clean evaluation: resolves squad-1 (depth 1 beats a-corps depth 0!), coalition, forward-base, supply 70% (rival 0% ignored!) -> patrol!
         var okEval = s.EvaluatePosture(new(ActorId: "alpha-lead", ReadinessTags: ["comms"]));
         Require(okEval.WinningRuleId == "rule-group" && okEval.RecommendedPosture == "patrol" && !okEval.DisengageTriggered,
             "Expected normal patrol posture from live group/supply state.");
@@ -378,8 +406,8 @@ internal static class DiplomacyContract
         s.DefineDiplomaticTreaty(new("tr-war", 1, "tr-hostile", "establish", "hostile", ["coalition", "adversary"]));
         s.ReportSensorDetection(new("sd-1", 1, "trk-1", "coalition", "identified", 90,
             SiteId: "forward-base", SubjectId: "foe-unit", Category: "contact"));
-        // Drain group consumer supply buffer to 20/100 (2000 < 5000) -> triggers lowSupply!
-        s.ReplenishSupplyBuffer(new("sup-dr", 1, "cons-grp", -50));
+        // Drain group consumer supply buffer to 20/100 (70 - 2*25 = 20 => 2000 < 5000) via AdvanceSupply -> triggers lowSupply!
+        s.AdvanceSupply(new("sup-adv-2", 2));
 
         var trigEval = s.EvaluatePosture(new(ActorId: "alpha-mate", ReadinessTags: []));
         Require(trigEval.DisengageTriggered && trigEval.RecommendedPosture == "withdraw" && trigEval.FallbackSiteId == "rear-base",
@@ -453,6 +481,19 @@ internal static class DiplomacyContract
             Require(povA.Encounters.Length == 0, "f-a leaked rival encounter.");
             Require(povA.CohesionStates.All(c => c.ScopeId is "f-a" or "a-1"), "f-a leaked rival cohesion.");
             Require(povA.RecentTransitions.All(tr => tr.EntityId is "tr-ab" or "rule-a"), "f-a leaked rival transitions.");
+            // M4 #2/#3/#4: affiliation named "allied" sees nothing; actor whose ActorId == rival AffiliationId "f-b" sees zero of f-b; observer sequences re-index from 1!
+            Require(povA.RecentTransitions.Select((tr, idx) => (tr, idx)).All(p => p.tr.Sequence == p.idx + 1L),
+                "Observer RecentTransitions must be sequentially re-indexed from 1.");
+            Require(rSp.DiplomacyStatus(new(ObserverAffiliationId: "allied", IncludeHistory: true)).RecentTransitions.Length == 0,
+                "Relation string 'allied' must not match ObserverAffiliationId transitions.");
+            rSp.BindActor(new("hk-col", "f-b", "decoy", Affiliations: ["f-a"]));
+            Require(rSp.DiplomacyStatus(new(ObserverActorId: "f-b", IncludeInactive: true, IncludeHistory: true)).Encounters.Length == 0,
+                "ActorId matching rival AffiliationId must not leak rival encounters.");
+
+            // L2 Defensive copy verification: mutating returned Status / Advance arrays does not corrupt stored state
+            povA.Treaties[0].MemberAffiliations[0] = "corrupted";
+            Require(rSp.DiplomacyStatus(new(TreatyId: "tr-ab", IncludeInactive: true)).Treaties[0].MemberAffiliations[0] == "f-a",
+                "Mutating returned MemberAffiliations modified stored engine state.");
 
             // Replay idempotency after reload
             Require(!rSp.AdvanceDiplomacy(new("adv-20", 20)).Applied, "Replay advance must return applied=false.");
@@ -517,8 +558,12 @@ internal static class DiplomacyContract
         Require(finalSt.RecentTransitions.Length == DiplomacyBook.MaxTransitionHistory,
             "RecentTransitions should remain bounded at MaxTransitionHistory.");
 
-        // Event older than foldedThroughTick must reject safely
-        Reject<ArgumentException>(() => s.DefinePostureRule(new("ev-too-old", 1, "r-bad", "global")), "folded");
+        // Event older than clock / foldedThroughTick must reject safely, and observer POV zeroes folded counters
+        Reject<ArgumentException>(() => s.DefinePostureRule(new("ev-too-old", 1, "r-bad", "global")), "nondecreasing");
+        var povFolded = s.DiplomacyStatus(new(ObserverActorId: "a-1"));
+        Require(povFolded.FoldedEvents == 0 && povFolded.FoldedTreaties == 0 && povFolded.FoldedBreaches == 0 &&
+                povFolded.FoldedEncounters == 0 && povFolded.FoldedPostureRules == 0 && povFolded.FoldedCohesionStates == 0,
+            "Observer POV DiplomacyStatus must zero global folded counters.");
 
         s.Save();
         using var reloaded = EngineSession.Connect(mf, slot);
@@ -617,6 +662,20 @@ internal static class DiplomacyContract
             var advEv = evs.First(e => e!["kind"]!.GetValue<string>() == "advance")!.AsObject();
             advEv["advanceResult"]!["transitionsCount"] = 999;
         }, recomputeInnerDigest: true, "advance event");
+
+        WriteTamperAndExpectReject(mf, slot, root =>
+        {
+            root["diplomacy"]!["foldedEvents"] = 1;
+            root["diplomacy"]!["foldedThroughTick"] = -1;
+        }, recomputeInnerDigest: true, "header");
+
+        WriteTamperAndExpectReject(mf, slot, root =>
+        {
+            var encs = root["diplomacy"]!["encounters"]!.AsArray();
+            var sides = encs[0]!["sides"]!.AsArray();
+            sides[0]!["participantActorIds"] = new JsonArray("act-1");
+            sides[1]!["participantActorIds"] = new JsonArray("act-1");
+        }, recomputeInnerDigest: true, "Duplicate encounter participant");
 
         WriteTamperAndExpectReject(mf, slot, root => root["identities"] = null, recomputeInnerDigest: false, "Missing identity");
     }
