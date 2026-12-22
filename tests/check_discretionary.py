@@ -103,22 +103,26 @@ def run_checks(root: Path, dotnet: str, GameConnection):
         require(any(d.get("kind") == "discretionaryCompleted" and d.get("actorId") == "a1" for d in disc_deltas),
                 f"Expected discretionary completion in deltas: {disc_deltas}")
 
-        # Enable selfMaintenance only with cooldown=0; at tick=5 a1 walks hub->plaza (5->6) and starts drinkTea (6..8)
+        # Enable selfMaintenance only with cooldown=0; setDiscretionaryPolicy wakes a1 at tick=4 -> walks hub->plaza (4->5) and starts drinkTea (5..7)
         g.call("setDiscretionaryPolicy", actorId="a1", revision=1, policy={
             "enabled": True, "cooldown": 0, "dwellTicks": 2, "socialWeight": 0,
             "gatheringWeight": 0, "selfMaintenanceWeight": 120, "minStockReserve": 4
         })
-        g.call("advanceAutonomy", until=7, budget=32, batch=2)
-        # Negative control: reportNeedDelta at tick=7 mid-action (elapsed=1) must preempt drinkTea cleanly!
+        g.call("advanceAutonomy", until=6, budget=32, batch=2)
+        mid = g.call("autonomyStatus", actorId="a1")["actor"]
+        require(mid["place"] == "plaza" and (mid.get("step") or {}).get("actionId") == "drinkTea",
+                f"Expected a1 actively running drinkTea at plaza at tick 6: {mid}")
+        # Negative control: reportNeedDelta at tick=6 mid-action (elapsed=1) must preempt drinkTea cleanly!
         g.call("reportNeedDelta", world="v4-s5-cli", eventId="drain-1", actorId="a1", needId="energy",
-               delta=-25, tick=7, source="env", reason="fatigue", wake=True)
-        g.call("advanceAutonomy", until=8, budget=32, batch=3)
+               delta=-25, tick=6, source="env", reason="fatigue", wake=True)
+        g.call("advanceAutonomy", until=7, budget=32, batch=3)
         st = g.call("discretionaryStatus", actorId="a1")["actors"][0]
         require(st.get("active") is None and st.get("lastPreemptReason") == "need",
                 f"Need deficit failed to preempt discretionary leisure cleanly: {st}")
         # Negative control: scarce stock ReserveFloor=6 -> kettle started at 8, lost 1 unit on interrupt -> 7 >= 6
         tea = g.call("behaviorStatus", actorId="a1", targetId="kettle")["stock"]
-        require(tea["units"] >= 6, f"ReserveFloor violated on tea kettle: {tea}")
+        require(tea["units"] == 7 and tea["reserved"] == 0 and tea["units"] >= 6,
+                f"Expected partial drinkTea consumption (8->7) preserving ReserveFloor=6: {tea}")
         g.call("save")
 
     # 2. Reconnect & verify br2 persistence
