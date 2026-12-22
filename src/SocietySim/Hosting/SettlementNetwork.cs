@@ -248,7 +248,8 @@ public sealed record NetworkStatusView(
 
 public sealed record SettlementSignalQuery(
     string? SiteId = null,
-    long? AsOfTick = null);
+    long? AsOfTick = null,
+    bool IncludeSurplus = false);
 
 public sealed record SettlementSignalView(
     string SiteId,
@@ -265,7 +266,8 @@ public sealed record SettlementSignalView(
     int ActiveEmbargoes,
     string? Region = null,
     string? AuthorityGroup = null,
-    string? TariffAccount = null);
+    string? TariffAccount = null,
+    int? MarketSurplusScore = null);
 
 public sealed record SettlementSignalsView(
     long Tick,
@@ -1907,7 +1909,7 @@ internal sealed class NetworkBook
             .Select(s =>
             {
                 int activePop = lifecycle?.ActiveAtSiteCount(s.SiteId, asOf) ?? 0;
-                int stress = markets?.SiteStressScore(s.SiteId, asOf) ?? 0;
+                var (stress, surplus) = markets?.SiteScores(s.SiteId, asOf) ?? (0, 0);
                 int outbound = caravans.Values.Count(c => c.FromSiteId == s.SiteId && c.DispatchTick <= asOf && (c.CompletedTick == null || c.CompletedTick > asOf));
                 int inbound = caravans.Values.Count(c => c.ToSiteId == s.SiteId && c.DispatchTick <= asOf && (c.CompletedTick == null || c.CompletedTick > asOf));
                 int arrived = caravans.Values.Count(c => c.Status == "arrived" && c.ToSiteId == s.SiteId && c.CompletedTick <= asOf);
@@ -1919,7 +1921,7 @@ internal sealed class NetworkBook
                 int embargoes = asOfRelations.Count(r => r.Kind == "embargo" && (r.FromSiteId == s.SiteId || r.ToSiteId == s.SiteId));
                 return new SettlementSignalView(s.SiteId, s.Kind,
                     s.Capacity, activePop, stress, outbound, inbound, arrived, aborted, pendingMsgs, treaties, embargoes,
-                    s.Region, s.AuthorityGroup, s.TariffAccount);
+                    s.Region, s.AuthorityGroup, s.TariffAccount, query?.IncludeSurplus == true ? surplus : null);
             })
             .ToArray();
 
@@ -1931,6 +1933,7 @@ internal sealed class NetworkBook
               .Append(':').Append(v.OutboundCaravans).Append(':').Append(v.InboundCaravans)
               .Append(':').Append(v.ArrivedCaravans).Append(':').Append(v.AbortedCaravans)
               .Append(':').Append(v.PendingInboundMessages).Append(':').Append(v.ActiveTreaties).Append(':').Append(v.ActiveEmbargoes);
+            if (v.MarketSurplusScore is int surplus) sb.Append(":surplus=").Append(surplus);
         }
         string sigDigest = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
         return new(Tick, asOf, list, sigDigest);

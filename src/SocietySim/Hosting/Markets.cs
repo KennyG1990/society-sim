@@ -11,7 +11,9 @@ public sealed record MarketConfigRequest(
     long BasePrice,
     long MinPrice,
     long MaxPrice,
-    int StepBps = 500);
+    int StepBps = 500,
+    int? ReferenceUnits = null,
+    int? MeanReversionBpsPerTick = null);
 
 public sealed record MarketSignalRequest(
     string EventId,
@@ -58,7 +60,8 @@ public sealed record MarketQuery(
     string View = "public",
     string? ActorId = null,
     string? Site = null,
-    string? Good = null);
+    string? Good = null,
+    long? AsOfTick = null);
 
 public sealed record MarketQuoteView(
     string Site,
@@ -69,7 +72,9 @@ public sealed record MarketQuoteView(
     long MaxPrice,
     int StepBps,
     long ClearedUnits,
-    long LastTick);
+    long LastTick,
+    int? ReferenceUnits = null,
+    int? MeanReversionBpsPerTick = null);
 
 public sealed record TaxPolicyView(
     string EventId,
@@ -112,7 +117,8 @@ public sealed record MarketStatusView(
     TaxPolicyView[] TaxPolicies,
     string TaxCollectedTotal,
     CovertTradeView[]? CovertTrades = null,
-    SeizureView[]? Seizures = null);
+    SeizureView[]? Seizures = null,
+    long? AsOfTick = null);
 
 internal sealed record MarketJournalEntry(
     MarketConfigRequest? Config = null,
@@ -139,12 +145,65 @@ internal sealed class MarketsBook
         public long MinPrice { get; } = config.MinPrice;
         public long MaxPrice { get; } = config.MaxPrice;
         public int StepBps { get; } = config.StepBps;
-        public long CurrentPrice { get; set; } = config.BasePrice;
-        public long ClearedUnits { get; set; }
-        public long LastTick { get; set; } = config.Tick;
+        public long ClearedUnits { get; private set; }
+        public long LastTick { get; private set; } = config.Tick;
+        private long price = config.BasePrice;
+        // Part of a coin left over from scaled signals, in 1 / (10,000 * ReferenceUnits) of a coin.
+        private Int128 carry;
 
-        public MarketQuoteView View() =>
-            new(Site, Good, CurrentPrice, BasePrice, MinPrice, MaxPrice, StepBps, ClearedUnits, LastTick);
+        // The price after LastTick is always worked out, never stored, so reading it cannot change anything.
+        public long PriceAt(long tick)
+        {
+            if (config.MeanReversionBpsPerTick is not int rate || price == BasePrice || tick <= LastTick) return price;
+            // Whole coins fall due on a schedule fixed at configuration, so activity in between never loses a fraction.
+            Int128 Due(long at) => (Int128)BasePrice * rate * (at - config.Tick) / 10_000;
+            Int128 moved = Due(tick) - Due(LastTick);
+            if (moved >= Math.Abs(price - BasePrice)) return BasePrice;
+            return price > BasePrice ? price - (long)moved : price + (long)moved;
+        }
+
+        // The exact price, whole coins plus the carried part, never leaves the limits.
+        private void Set(long value, Int128 rest)
+        {
+            price = value;
+            carry = value == MaxPrice && rest > 0 || value == MinPrice && rest < 0 ? 0 : rest;
+        }
+
+        private void AdvanceTo(long tick)
+        {
+            Set(PriceAt(tick), carry);
+            LastTick = tick;
+        }
+
+        public void Signal(MarketSignalRequest signal)
+        {
+            AdvanceTo(signal.Tick);
+            int sign = signal.Kind == "shortage" ? 1 : -1;
+            Int128 next, rest = 0;
+            if (config.ReferenceUnits is int reference)
+            {
+                Int128 coin = (Int128)10_000 * reference;
+                Int128 due = carry + sign * (Int128)price * StepBps * signal.Units;
+                next = price + due / coin;
+                rest = due % coin;
+            }
+            else
+            {
+                next = price + sign * Math.Max(1L, price * StepBps / 10_000);
+            }
+            Set((long)Int128.Clamp(next, MinPrice, MaxPrice), rest);
+        }
+
+        public void Trade(MarketTradeRequest trade)
+        {
+            AdvanceTo(trade.Tick);
+            Set(Math.Clamp((price + trade.UnitPrice) / 2, MinPrice, MaxPrice), carry);
+            ClearedUnits = checked(ClearedUnits + trade.Units);
+        }
+
+        public MarketQuoteView View(long tick) =>
+            new(Site, Good, PriceAt(tick), BasePrice, MinPrice, MaxPrice, StepBps, ClearedUnits, LastTick,
+                config.ReferenceUnits, config.MeanReversionBpsPerTick);
     }
 
     private sealed class CovertState(MarketTradeRequest trade, long gross, long evadedTax, string[] witnesses)
@@ -186,54 +245,38 @@ internal sealed class MarketsBook
     internal bool HasEvent(string eventId) => byEventId.ContainsKey(eventId);
     internal bool HasShortageSignal(string eventId) =>
         byEventId.TryGetValue(eventId, out var entry) && entry.Signal?.Kind == "shortage";
-    internal int SiteStressScore(string siteId, long? asOfTick = null)
+    // Stress averages how far prices stand above base, surplus how far below. They are separate so that a shortage of
+    // one good cannot hide a glut of another.
+    internal (int Stress, int Surplus) SiteScores(string siteId, long asOfTick)
     {
-        IEnumerable<(long BasePrice, long MinPrice, long MaxPrice, int StepBps, long CurrentPrice)> siteQuotes;
-        if (asOfTick == null || asOfTick.Value >= Tick)
+        IEnumerable<QuoteState> known = quotes.Values.Where(q => q.Site == siteId);
+        if (asOfTick < Tick)
         {
-            siteQuotes = quotes.Values
-                .Where(q => q.Site == siteId && q.BasePrice > 0)
-                .Select(q => (q.BasePrice, q.MinPrice, q.MaxPrice, q.StepBps, q.CurrentPrice));
-        }
-        else
-        {
-            long cutoff = asOfTick.Value;
-            var replay = new Dictionary<string, (long BasePrice, long MinPrice, long MaxPrice, int StepBps, long CurrentPrice)>(StringComparer.Ordinal);
+            var replay = new Dictionary<string, QuoteState>(StringComparer.Ordinal);
             foreach (var entry in ordered)
             {
                 long entryTick = entry.Config?.Tick ?? entry.Signal?.Tick ?? entry.Trade?.Tick ?? entry.Policy?.Tick ?? entry.Seizure?.Tick ?? 0;
-                if (entryTick > cutoff) break;
+                if (entryTick > asOfTick) break;
                 if (entry.Config is { } cfg && cfg.Site == siteId)
-                {
-                    replay[cfg.Good] = (cfg.BasePrice, cfg.MinPrice, cfg.MaxPrice, cfg.StepBps, cfg.BasePrice);
-                }
-                else if (entry.Signal is { } sig && sig.Site == siteId && replay.TryGetValue(sig.Good, out var sq))
-                {
-                    long step = Math.Max(1L, (long)((BigInteger)sq.CurrentPrice * sq.StepBps / 10_000));
-                    long nextPrice = sig.Kind == "shortage"
-                        ? Math.Min(sq.MaxPrice, sq.CurrentPrice + step)
-                        : Math.Max(sq.MinPrice, sq.CurrentPrice - step);
-                    replay[sig.Good] = sq with { CurrentPrice = nextPrice };
-                }
-                else if (entry.Trade is { } tr && !tr.Covert && tr.Site == siteId && replay.TryGetValue(tr.Good, out var tq))
-                {
-                    long blended = (long)(((BigInteger)tq.CurrentPrice + tr.UnitPrice) / 2);
-                    replay[tr.Good] = tq with { CurrentPrice = Math.Clamp(blended, tq.MinPrice, tq.MaxPrice) };
-                }
+                    replay[cfg.Good] = new(cfg);
+                else if (entry.Signal is { } sig && sig.Site == siteId && replay.TryGetValue(sig.Good, out var signalled))
+                    signalled.Signal(sig);
+                else if (entry.Trade is { Covert: false } tr && tr.Site == siteId && replay.TryGetValue(tr.Good, out var traded))
+                    traded.Trade(tr);
             }
-            siteQuotes = replay.Values.Where(q => q.BasePrice > 0);
+            known = replay.Values;
         }
 
-        long sumPct = 0;
+        long above = 0, below = 0;
         int count = 0;
-        foreach (var q in siteQuotes)
+        foreach (var q in known)
         {
-            long diff = q.CurrentPrice - q.BasePrice;
-            if (diff > 0) sumPct += Math.Min(100L, diff * 100L / q.BasePrice);
+            long pct = (q.PriceAt(asOfTick) - q.BasePrice) * 100L / q.BasePrice;
+            if (pct > 0) above += Math.Min(100L, pct);
+            else below -= pct;
             count++;
         }
-        if (count == 0) return 0;
-        return (int)Math.Clamp(sumPct / count, 0L, 100L);
+        return count == 0 ? (0, 0) : ((int)(above / count), (int)(below / count));
     }
 
     private static string[] NormalizeWitnesses(string[]? raw)
@@ -304,6 +347,9 @@ internal sealed class MarketsBook
         if (input.MinPrice <= 0 || input.MinPrice > input.BasePrice || input.BasePrice > input.MaxPrice ||
             input.MaxPrice > MaxPriceLimit || input.StepBps is < 10 or > 5000)
             throw new ArgumentException("Invalid price bounds or stepBps (must satisfy 0 < minPrice <= basePrice <= maxPrice <= 1000000000 and stepBps in 10..5000).");
+        if (input.ReferenceUnits <= 0 || input.MeanReversionBpsPerTick is < 0 or > 10_000)
+            throw new ArgumentException("Supply referenceUnits of at least 1 and meanReversionBpsPerTick in 0..10000, or omit them.");
+        if (input.MeanReversionBpsPerTick == 0) input = input with { MeanReversionBpsPerTick = null };
 
         var entry = new MarketJournalEntry(Config: input);
         if (!CheckIdempotent(input.EventId, entry)) return false;
@@ -337,11 +383,7 @@ internal sealed class MarketsBook
         if (!quotes.TryGetValue((input.Site, input.Good), out var quote))
             throw new ArgumentException("Configure market before recording price signals.");
 
-        long step = Math.Max(1L, (long)((BigInteger)quote.CurrentPrice * quote.StepBps / 10_000));
-        quote.CurrentPrice = input.Kind == "shortage"
-            ? Math.Min(quote.MaxPrice, quote.CurrentPrice + step)
-            : Math.Max(quote.MinPrice, quote.CurrentPrice - step);
-        quote.LastTick = input.Tick;
+        quote.Signal(input);
 
         byEventId.Add(input.EventId, entry);
         ordered.Add(entry);
@@ -540,12 +582,7 @@ internal sealed class MarketsBook
         }
 
         if (!normalized.Covert && quotes.TryGetValue((normalized.Site, normalized.Good), out var quote))
-        {
-            long blended = (long)(((BigInteger)quote.CurrentPrice + normalized.UnitPrice) / 2);
-            quote.CurrentPrice = Math.Clamp(blended, quote.MinPrice, quote.MaxPrice);
-            quote.ClearedUnits = checked(quote.ClearedUnits + normalized.Units);
-            quote.LastTick = normalized.Tick;
-        }
+            quote.Trade(normalized);
 
         if (normalized.Covert)
         {
@@ -696,12 +733,15 @@ internal sealed class MarketsBook
             throw new ArgumentException("Omit actorId when querying public or world market views.");
         if (q.Site != null) ModuleCatalog.CheckId(q.Site, "site");
         if (q.Good != null) ModuleCatalog.CheckId(q.Good, "good");
+        if (q.AsOfTick < Tick || q.AsOfTick > MaxTick)
+            throw new ArgumentException("Market status cannot look back. Supply asOfTick at or after the market clock.");
+        long asOf = q.AsOfTick ?? Tick;
 
         var quoteViews = quotes.Values
             .Where(x => (q.Site == null || x.Site == q.Site) && (q.Good == null || x.Good == q.Good))
             .OrderBy(x => x.Site, StringComparer.Ordinal)
             .ThenBy(x => x.Good, StringComparer.Ordinal)
-            .Select(x => x.View())
+            .Select(x => x.View(asOf))
             .ToArray();
 
         var policyViews = activePolicies.Values
@@ -717,7 +757,7 @@ internal sealed class MarketsBook
         string totalStr = taxCollectedTotal.ToString(CultureInfo.InvariantCulture);
 
         if (q.View == "public")
-            return new(q.View, quoteViews, policyViews, totalStr);
+            return new(q.View, quoteViews, policyViews, totalStr, AsOfTick: q.AsOfTick);
 
         if (q.View == "world")
         {
@@ -732,7 +772,7 @@ internal sealed class MarketsBook
                     return (q.Site == null || c.Site == q.Site) && (q.Good == null || c.Good == q.Good);
                 })
                 .ToArray();
-            return new(q.View, quoteViews, policyViews, totalStr, allCov, visibleSeizures);
+            return new(q.View, quoteViews, policyViews, totalStr, allCov, visibleSeizures, q.AsOfTick);
         }
 
         string actorId = q.ActorId!;
@@ -744,7 +784,7 @@ internal sealed class MarketsBook
             .ToArray();
         var visibleCovIds = actorCov.Select(c => c.EventId).ToHashSet(StringComparer.Ordinal);
         var actorSeizures = seizures.Where(s => visibleCovIds.Contains(s.CovertTradeId)).ToArray();
-        return new(q.View, quoteViews, policyViews, totalStr, actorCov, actorSeizures);
+        return new(q.View, quoteViews, policyViews, totalStr, actorCov, actorSeizures, q.AsOfTick);
     }
 
     public MarketsImage Capture() => new(ordered.ToArray());

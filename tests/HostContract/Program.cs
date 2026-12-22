@@ -164,6 +164,7 @@ try
     HostThroughputAndBatching.Check(directory.FullName);
     PersistentWorldResilience.Check(directory.FullName);
     WorkdayCatchUpContract.Check(directory.FullName);
+    MarketPricingContract.Check(directory.FullName);
 }
 finally
 {
