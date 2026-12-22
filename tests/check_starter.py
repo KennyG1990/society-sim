@@ -88,6 +88,7 @@ def check(dotnet, archive):
             "sensors": ("sensorsVersion", {"setSensorPolicy", "reportSensorDetection", "reportAreaSweep", "shareSensorTrack", "advanceSensors", "querySensorContacts", "evaluateSensorVisibility", "sensorStatus"}, {"identity"}),
             "supply": ("supplyVersion", {"defineSupplyNode", "defineSupplyEdge", "updateSupplyEdge", "registerSupplyConsumer", "setSupplyRegime", "replenishSupplyBuffer", "advanceSupply", "querySupplyFlow", "supplyStatus"}, {"identity"}),
             "queues": ("queuesVersion", {"defineCapability", "setCapabilityGrant", "defineFacility", "setFacilityRate", "defineQueueRecipe", "enqueueFacilityItem", "manageQueueItem", "advanceQueues", "evaluateCapabilities", "queueStatus"}, {"identity"}),
+            "diplomacy": ("diplomacyVersion", {"defineDiplomaticTreaty", "reportTreatyBreach", "definePostureRule", "recordEncounter", "setCohesionState", "advanceDiplomacy", "evaluatePosture", "evaluateDiplomacyAccess", "diplomacyStatus"}, {"identity"}),
             "coalitions": ("coalitionVersion", {"formCoalition", "pledgeCoalition", "declareAction", "defineNorm", "reportNormBreach", "coalitionStatus"}, {"social"}),
             "markets": ("marketDynamicsVersion", {"configureMarket", "setTaxPolicy", "marketTrade", "recordMarketSignal", "seizeCovert", "marketStatus"}, {"economy", "commerce", "institutions"}),
             "social": ("socialVersion", {"recordSocial", "socialStatus", "socialVeracity", "recordContest", "contestStatus"}, {"identity"}),

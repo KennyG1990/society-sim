@@ -125,6 +125,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? SustainedEventCompactionVersion { get; init; }
     public int? ExecutionPreemptionVersion { get; init; }
     public int? TargetReplenishmentVersion { get; init; }
+    public int? DiplomacyVersion { get; init; }
     public string[]? Domains { get; init; }
 }
 public sealed record SetupProblem(string Module, string Code, string Detail);
@@ -183,6 +184,11 @@ public static class ModuleCatalog
              "defineQueueRecipe", "enqueueFacilityItem", "manageQueueItem", "advanceQueues",
              "evaluateCapabilities", "queueStatus"],
             ["identity"]) { QueuesVersion = 1 },
+        new("diplomacy", [], ["encounters", "postureRules", "diplomacy"],
+            ["defineDiplomaticTreaty", "reportTreatyBreach", "definePostureRule", "recordEncounter",
+             "setCohesionState", "advanceDiplomacy", "evaluatePosture", "evaluateDiplomacyAccess",
+             "diplomacyStatus"],
+            ["identity"]) { DiplomacyVersion = 1 },
         new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
             ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget", "reconcileTarget", "reportNeedDelta", "reconcileNeedLevel",
              "chooseAction", "resolveAction", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",
