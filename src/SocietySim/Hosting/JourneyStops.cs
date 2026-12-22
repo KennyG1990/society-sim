@@ -48,7 +48,7 @@ internal sealed partial class Behavior
             r.Revision>=0 && r.Revision<=(m.Owner?.Revision??0) && World.Execution!="sim" &&
             trip.ActionId==null && trip.Work==null && trip.Asset==null && trip.Token==r.Token &&
             trip.Destination==r.Destination && r.Origin!=r.SiteId && r.SiteId!=r.Destination &&
-            r.MapRevision>=(trip.MapRevision??0) && r.MapRevision<=CurrentMapRevision &&
+            (trip.MapRevision??0)>=0 && r.MapRevision>=(trip.MapRevision??0) && r.MapRevision<=CurrentMapRevision &&
             sites.ContainsKey(r.SiteId) && sites.ContainsKey(r.Origin) && sites.ContainsKey(r.Destination) &&
             !retiredAtStop &&
             (mapGone || Segment(r.Origin,r.SiteId,r.MapRevision) && Segment(r.SiteId,r.Destination,r.MapRevision)) &&
@@ -59,7 +59,7 @@ internal sealed partial class Behavior
         int cost;
         if (trip.TravelTicks is int tt) cost = tt;
         else if (tripRev == 0) cost = 1;
-        else if (tripRev < foldedThrough) cost = (int)Math.Min(trip.DueTick, MaxCost);
+        else if (tripRev < foldedThrough) cost = (int)Math.Min(trip.DueTick, 10000);
         else
         {
             cost = changes.Take(tripRev - foldedThrough)

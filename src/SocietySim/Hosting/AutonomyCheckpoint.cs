@@ -42,7 +42,6 @@ internal sealed partial class Behavior
         return (int)Math.Max(through, foldedThrough);
     }
 
-    // Folding changes no answer except for the limit, so a refused revision may still have folded.
     private void FoldHabitatChangesInMemory(int retain)
     {
         int trigger = Math.Min(MaxHabitatChanges, Math.Max(retain * 2, retain + 256));

@@ -74,10 +74,9 @@ internal sealed partial class Behavior
         bool needsOther=c.Kind is "connect" or "disconnect" or "attach" or "detach" or "tag" or "untag";
         if (needsOther) ModuleCatalog.CheckId(c.Other,"other");
         string b=c.Other??"";
-        if (!restoring && RuntimeRetainHabitatChanges is int retain && retain < MaxHabitatChanges)
-            FoldHabitatChangesInMemory(retain);
-        Require(changes.Count < MaxHabitatChanges && CurrentMapRevision < int.MaxValue &&
-            c.Revision == CurrentMapRevision + 1 && needsOther == (c.Other != null) &&
+        int? retain = !restoring && RuntimeRetainHabitatChanges is int r && r < MaxHabitatChanges ? r : null;
+        Require((changes.Count < MaxHabitatChanges || retain is int most && FoldableThrough(most) > foldedThrough) &&
+            CurrentMapRevision < int.MaxValue && c.Revision == CurrentMapRevision + 1 && needsOther == (c.Other != null) &&
             c.Cost is >=1 and <=10000 && (c.Kind=="connect" || c.Cost==1) &&
             (sites.ContainsKey(id) || c.Kind=="add") && !retiredSites.Contains(id),"Invalid habitat revision.");
         if (!restoring)
@@ -96,6 +95,7 @@ internal sealed partial class Behavior
             activeCustodyAt: sId => batches.Values.Any(x => x.Deposit?.SiteId == sId || x.PickupSiteId == sId) || HasActiveCapacityAt(sId) || HasAvailableAssetAt(sId),
             activeOccupantAt: sId => minds.Values.Any(m => m.RetiredAt == null && m.Place == sId),
             targetSiteMap: c.Kind == "attach" ? EnsureTargetSiteCache() : null);
+        if (retain is int keep) FoldHabitatChangesInMemory(keep);
         changes.Add(c);
         if (!restoring)
         {

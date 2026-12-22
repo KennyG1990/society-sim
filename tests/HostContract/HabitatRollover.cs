@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using SocietySim.Hosting;
 
@@ -151,7 +152,7 @@ internal static class HabitatRolloverContract
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
         ("one long session", LongSession), ("old stop", OldStop), ("forged stop", ForgedStop), ("slow road", SlowRoad), ("paused activity", PausedActivity),
-        ("trip under way", TripUnderWay), ("same save", SameSave)
+        ("trip under way", TripUnderWay), ("refused change", RefusedChange), ("resealed stop", ResealedStop), ("same save", SameSave)
     ];
 
     public static void Check(string root)
@@ -215,6 +216,48 @@ internal static class HabitatRolloverContract
         world.Forged("Inconsistent elapsed travel.", a => Stop(a)["elapsed"] = 10_001);
         world.Forged("Invalid stop history.", a => Stop(a)["siteId"] = "y");
         world.Forged("Missing stop receipt.", a => a.Remove("stops"));
+    }
+
+    // A stop edited together with its trip, token and proof, so that only the checks on its facts can refuse it.
+    private static void ResealedStop(string root)
+    {
+        using var world = new World(root, "resealed", retain: 8);
+        // ada waits for the host's answer to her first walk until tick 20,000, then sets out again.
+        world.Step();
+        world.Advance();
+        world.Advance(20_000);
+        world.Game.RespondAutonomy(new("ada", world.Ada.Step!.Token, false));
+        world.ChangeUpTo(10);
+        // By now she has forgotten the bench, so she explores the relay. She stops at far.
+        var walk = world.Step();
+        var stop = new JourneyStop("roads", "late", "ada", 0, walk.Token, "hub", "relay", "far", world.Tick, world.Changes, "divert");
+        Require(walk.Destination == "relay" && walk.DueTick == stop.Tick + 1 && stop.Tick >= 20_000 && world.Game.StopJourney(stop), "Setup: the stop must come late.");
+        world.ChangeUpTo(300);
+        world.Reopen();
+        Require(world.Folded == 292, "Setup: the stop must be older than the folded changes.");
+
+        static string Hash(object value) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, EngineSession.Json)));
+        static void Reseal(JsonObject autonomy, Func<StopRecord, StopRecord> edit)
+        {
+            var row = edit(autonomy["stops"]![0].Deserialize<StopRecord>(EngineSession.Json)!);
+            string token = Hash(new { world = "roads", row.Stop.ActorId, row.Turns, Place = row.Stop.Origin, trip = row.Trip with { Token = "" } });
+            row = row with { Stop = row.Stop with { Token = token }, Trip = row.Trip with { Token = token }, Proof = "" };
+            row = row with { Proof = Hash(row) };
+            autonomy["stops"]![0] = JsonSerializer.SerializeToNode(row, EngineSession.Json);
+            var ada = autonomy["minds"]!.AsArray().Single()!.AsObject();
+            ada["lastStop"] = JsonSerializer.SerializeToNode(row.Stop, EngineSession.Json);
+            ada["lastResult"]!["tick"] = row.Stop.Tick;
+            ada["lastResult"]!["step"] = JsonSerializer.SerializeToNode(row.Trip, EngineSession.Json);
+        }
+        world.Forged("opened", a => Reseal(a, row => row));
+        world.Forged("Expected a confirmed intermediate site", a => Reseal(a, row => row with
+        {
+            Stop = row.Stop with { MapRevision = -1 }, Trip = row.Trip with { MapRevision = -1 }
+        }));
+        // No road takes longer than 10,000 ticks, so the trip can't have begun before that.
+        long earliest = stop.Tick + 1 - 10_000;
+        world.Forged("opened", a => Reseal(a, row => row with { Stop = row.Stop with { Tick = earliest } }));
+        world.Forged("Inconsistent elapsed travel.", a => Reseal(a, row => row with { Stop = row.Stop with { Tick = earliest - 1 } }));
     }
 
     private static void OldStop(string root)
@@ -294,6 +337,30 @@ internal static class HabitatRolloverContract
         world.ChangeUpTo(world.Changes + 1_000);
         world.Reopen();
         Require(world.Ada.Place == "far" && world.Folded > Limit, "The fold must go on after the trip.");
+    }
+
+    // The next change would fold. Whatever is wrong with it, a refused one must not.
+    private static void RefusedChange(string root)
+    {
+        using var world = new World(root, "refused", retain: 8);
+        world.ChangeUpTo(8 + 256);
+        int next = world.Changes + 1;
+        string before = world.Game.ReadStats().ToString()!;
+        Require(world.Folded == 0, "Setup: nothing may be folded yet.");
+        foreach (var wrong in new HabitatChange[]
+        {
+            World.Door(next) with { Revision = next + 1 }, World.Door(next) with { Cost = 0 }, World.Door(next) with { SiteId = "nowhere" },
+            new(next, "connect", "x", "y", 10_001), new(next, "connect", "x"), new(next, "connect", "x", "nowhere"),
+            new(next, "expose", "x"), new(next, "untag", "x", "none"), new(next, "vanish", "x")
+        })
+        {
+            bool refused = false;
+            try { world.Game.ReviseHabitat(wrong); }
+            catch (ArgumentException) { refused = true; }
+            Require(refused && world.Folded == 0 && world.Game.ReadStats().ToString() == before, $"{wrong} must be refused and fold nothing.");
+        }
+        world.Change();
+        Require(world.Folded == 256, $"The next good change must fold, got {world.Folded}.");
     }
 
     // A world that folds while running saves the same as one that is reopened all the time.

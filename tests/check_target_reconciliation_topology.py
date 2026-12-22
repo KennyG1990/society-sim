@@ -482,7 +482,7 @@ foreach (var c in cases)
     }
 }
 
-// Verify LOW 1: tampered pin-br2 slot where TravelTicks != null and Trip.MapRevision < FoldedThroughRevision
+// A saved trip whose map revision was edited no longer matches its token, also when that revision is folded
 byte[] pinRaw = File.ReadAllBytes(args[2]);
 string pinJson;
 using (var ms = new MemoryStream(pinRaw, header.Length + 32, pinRaw.Length - header.Length - 32))
