@@ -600,9 +600,9 @@ internal static class SupplyLinesContract
         string slotMutB = Path.Combine(root, "sup-mut-b.sim");
         static void SeedMutWorld(EngineSession s)
         {
-            s.DefineSupplyNode(new("n1", 0, "src", "source", "grain", 2));
+            s.DefineSupplyNode(new("n1", 0, "src", "source", "grain", 10));
             s.DefineSupplyNode(new("n2", 0, "dst", "depot", "grain", 0));
-            s.DefineSupplyEdge(new("e1", 0, "lane", "src", "dst", "grain", 2));
+            s.DefineSupplyEdge(new("e1", 0, "lane", "src", "dst", "grain", 0));
             s.RegisterSupplyConsumer(new("c1", 0, "con", "dst", "grain", 5, 20, InitialBuffer: 12, TargetBuffer: 20));
         }
         using (var ma = EngineSession.Connect(Manifest("w-sup-mut"), slotMutA))
@@ -623,8 +623,10 @@ internal static class SupplyLinesContract
             Require(JsonSerializer.Serialize(ma.SupplyStatus(new() { IncludeHistory = true })) ==
                     JsonSerializer.Serialize(mb.SupplyStatus(new() { IncludeHistory = true })),
                 "Mutator clock jump diverged from tick-by-tick AdvanceSupply.");
-            Require(ma.PollDeltas(new(0, 100)).Entries.Any(d => d.Kind == "supplyCutOff" && d.Tick == 4 && d.SubjectId == "con"),
-                "Mutator clock advance failed to emit cutOff delta.");
+            var mutDeltas = ma.PollDeltas(new(0, 100)).Entries;
+            Require(mutDeltas.Any(d => d.Kind == "supplyStrained" && d.Tick == 1 && d.SubjectId == "con") &&
+                    mutDeltas.Any(d => d.Kind == "supplyCutOff" && d.Tick == 3 && d.SubjectId == "con"),
+                "Mutator clock advance failed to emit strained/cutOff deltas.");
         }
     }
 }
