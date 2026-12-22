@@ -569,6 +569,10 @@ internal sealed partial class Behavior
             {
                 if (activeSustainedByActor.TryGetValue(id, out var susOcc) && susOcc.State == "releasing")
                     continue;
+                // One decision per tick unless the host reports a change. Otherwise trapped people wake each other
+                // in the same tick without end and the clock stops (#391).
+                if (updatedConditionId == null && m.Choice?.Tick == tick)
+                    continue;
                 if (m.Due > tick && queue.Contains(Key(m)))
                 {
                     queue.Remove(Key(m));

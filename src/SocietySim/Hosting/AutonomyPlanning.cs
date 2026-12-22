@@ -436,6 +436,8 @@ internal sealed partial class Behavior
             long bDeadline=EffectiveDeadline(b);
             var required=new HashSet<string>(StringComparer.Ordinal);
             var choice=FindWork(mind,b,identity,known,routes,out string blocker,shortages:required);
+            // Waiting for work also ends a visit. Otherwise the order interrupts the same visit again and again (#391).
+            string workReason=b.ShortageTicketId!=null ? "shortage" : "order";
             if (blocker=="capacityHeld" && b.Deposit==null && assetOffer==null)
                 return mind with { Due=tick+1,Priority=Urgency(mind.Profile,tick+1),
                     Choice=new(tick,"capacityHeld",key,bDeadline) };
@@ -491,7 +493,7 @@ internal sealed partial class Behavior
                         if (depDeadline>tick) wakeAt=Math.Min(wakeAt,depDeadline);
                         if (depTicket.ClaimExpiresAt is long exp && exp>tick) wakeAt=Math.Min(wakeAt,exp);
                     }
-                    return mind with { Due=wakeAt,Priority=Urgency(mind.Profile,wakeAt),
+                    return ClearDiscretionaryForPreemption(mind,workReason) with { Due=wakeAt,Priority=Urgency(mind.Profile,wakeAt),
                         Choice=new(tick,"awaitDeparture",key,depart) };
                 }
                 orderScore = value;
@@ -509,7 +511,7 @@ internal sealed partial class Behavior
             else if (plan!=null && mind.Goals==null && assetOffer==null)
                 mind=mind with { Choice=new(tick,"need",Value:plan.Value) };
             else if (!hazardActive && plan==null && b.Deposit==null && assetOffer==null && bestSus == null)
-                return mind with { Due=tick+1,Priority=Urgency(mind.Profile,tick+1),
+                return ClearDiscretionaryForPreemption(mind,workReason) with { Due=tick+1,Priority=Urgency(mind.Profile,tick+1),
                     Choice=new(tick,blocker,key,bDeadline) };
         }
         if (!checkedSus && sustainedRulesByVersion.Count > 0)

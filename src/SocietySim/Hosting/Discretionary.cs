@@ -659,6 +659,9 @@ internal sealed partial class Behavior
             long minTick = Math.Max(tick, last.Tick + 1);
             long maxTick = Math.Min(until, m.Due - 1);
             if (minTick > maxTick) continue;
+            // When a need can't pay for the part that is done, the interruption is refused at every try,
+            // so waiting for it would never end (#392). The action runs to its end instead.
+            if (TryComputeInterruptedLevels(actor, rule, checked((int)(minTick - last.Tick))) == null) continue;
 
             if (GetPreemptionReason(m, directory) != null)
             {

@@ -179,6 +179,7 @@ try
     CommitmentRolloverContract.Check(directory.FullName);
     EndedCommandRecordsContract.Check(directory.FullName);
     RetrievalOrderAndRecallFiltersContract.Check(directory.FullName);
+    ClockKeepsMovingContract.Check(directory.FullName);
 }
 finally
 {
