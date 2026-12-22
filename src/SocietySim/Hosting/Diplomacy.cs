@@ -586,17 +586,17 @@ internal sealed class DiplomacyBook
         long dt = targetTick - s.LastUpdatedTick;
         int nextCohesion = s.Cohesion >= 100 || s.RecoveryRatePerTick == 0
             ? s.Cohesion
-            : (int)Math.Min(100, (Int128)s.Cohesion + (Int128)dt * s.RecoveryRatePerTick);
+            : (int)Int128.Min((Int128)100, (Int128)s.Cohesion + (Int128)dt * s.RecoveryRatePerTick);
         int nextStrain = s.Strain <= 0 || s.StrainDecayPerTick == 0
             ? s.Strain
-            : (int)Math.Max(0, (Int128)s.Strain - (Int128)dt * s.StrainDecayPerTick);
+            : (int)Int128.Max((Int128)0, (Int128)s.Strain - (Int128)dt * s.StrainDecayPerTick);
         int nextMorale = s.Morale;
         if (s.MoraleDecayPerTick > 0)
         {
             if (s.Morale > 0)
-                nextMorale = (int)Math.Max(0, (Int128)s.Morale - (Int128)dt * s.MoraleDecayPerTick);
+                nextMorale = (int)Int128.Max((Int128)0, (Int128)s.Morale - (Int128)dt * s.MoraleDecayPerTick);
             else if (s.Morale < 0)
-                nextMorale = (int)Math.Min(0, (Int128)s.Morale + (Int128)dt * s.MoraleDecayPerTick);
+                nextMorale = (int)Int128.Min((Int128)0, (Int128)s.Morale + (Int128)dt * s.MoraleDecayPerTick);
         }
         return (nextCohesion, nextMorale, nextStrain);
     }
