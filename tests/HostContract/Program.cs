@@ -176,6 +176,7 @@ try
     NeedChangeRolloverContract.Check(directory.FullName);
     AgreementRolloverContract.Check(directory.FullName);
     PermissionRolloverContract.Check(directory.FullName);
+    CommitmentRolloverContract.Check(directory.FullName);
     EndedCommandRecordsContract.Check(directory.FullName);
     RetrievalOrderAndRecallFiltersContract.Check(directory.FullName);
 }
