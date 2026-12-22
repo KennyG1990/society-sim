@@ -10,6 +10,7 @@ public sealed record ContextQuery(string ActorId, string Question, long AsOfTick
     string? Kind = null, string? Subject = null, string? Site = null, string? Basis = null, bool MatchFields = false)
 {
     public string? Ranking { get; init; }
+    public string? Order { get; init; }
     public PracticeScope? Practice { get; init; }
     public string? EpisodeId { get; init; }
     internal Retrieved[]? Episode { get; init; }
@@ -69,7 +70,7 @@ internal sealed class ContextRetrieval
 
     internal static bool CoversQuestion(ContextQuery query, IEnumerable<Evidence> evidence)
     {
-        if (query.Automatic) return true;
+        if (query.Automatic || query.Order != null) return true;
         var required = Identifiers(query.Question);
         return required.Count == 0 || required.IsSubsetOf(evidence.SelectMany(Identifiers));
     }
@@ -102,12 +103,14 @@ internal sealed class ContextRetrieval
             throw new ArgumentException("Supply up to four valid context anchors.");
         if (query.Ranking is not (null or "hybrid" or "rrf"))
             throw new ArgumentException("Choose hybrid or rrf ranking.");
+        if (query.Order is not (null or "newest" or "oldest"))
+            throw new ArgumentException($"Unknown context order '{query.Order}'. Choose newest or oldest.");
         query.Practice?.Check();
         if (query.EpisodeId != null)
         {
             if (query.Practice != null || requested.Length != 0 || query.FollowUpTo != null || query.RecordId != null || query.Kind != null ||
                 query.Subject != null || query.Site != null || query.Basis != null || query.LinkDepth != 0 ||
-                query.Domain is not (null or "event"))
+                query.Order != null || query.Domain is not (null or "event"))
                 throw new ArgumentException("Episode recall uses a single event root without other filters.");
             identifiers = query.Automatic ? [] : Identifiers(query.Question);
             anchors = [];
@@ -144,13 +147,15 @@ internal sealed class ContextRetrieval
                 (query.RecordId == null || e.Id == query.RecordId) && (query.Kind == null || e.Kind == query.Kind) &&
                 (query.Subject == null || e.Subject == query.Subject) && (query.Site == null || e.Site == query.Site) &&
                 (query.Basis == null || e.Basis == query.Basis)).ToArray();
-        identifiers = query.Automatic ? new(StringComparer.OrdinalIgnoreCase) : Identifiers(query.Question);
+        identifiers = (query.Automatic || query.Order != null) ? new(StringComparer.OrdinalIgnoreCase) : Identifiers(query.Question);
         if (ExactIdentifiers)
             evidence = evidence.Where(e => identifiers.Overlaps(Identifiers(e))).ToArray();
         if (query.LinkDepth > 0 && !ExactIdentifiers)
             linkedRecords = evidence.ToDictionary(e => new ContextRef(e.Domain, e.Id), e => (e, (memory?.LinksFor(e) ?? [])
                 .Where(link=>link.Domain!="turn" || !query.Temporary.Any(f=>f.Id==link.Id)).ToArray()));
-        candidates = new(() => ScoreWords(query.SearchText, evidence, query.Automatic));
+        candidates = new(() => query.Order != null
+            ? evidence.Select(e => new Candidate(e, 0)).ToArray()
+            : ScoreWords(query.SearchText, evidence, query.Automatic));
     }
 
     private static Candidate[] ScoreWords(string question, Evidence[] evidence, bool includeIds)
@@ -275,6 +280,22 @@ internal sealed class ContextRetrieval
             var window = episode.Take(Query.Limit).ToArray();
             if (!CoversQuestion(Query, window.Select(r => r.Evidence))) return new("episode", 0, 0, []);
             return new("episode", episode.Length, 0, window);
+        }
+        if (Query.Order != null)
+        {
+            IEnumerable<Retrieved> chronologicalSource = Query.Order == "oldest"
+                ? Candidates.Select(c => new Retrieved(c.Item, 0, null))
+                    .OrderBy(h => h.Evidence.Tick)
+                    .ThenBy(h => h.Evidence.Id, StringComparer.Ordinal)
+                    .ThenBy(h => h.Evidence.Domain, StringComparer.Ordinal)
+                : Candidates.Select(c => new Retrieved(c.Item, 0, null))
+                    .OrderByDescending(h => h.Evidence.Tick)
+                    .ThenBy(h => h.Evidence.Id, StringComparer.Ordinal)
+                    .ThenBy(h => h.Evidence.Domain, StringComparer.Ordinal);
+            Retrieved[] chronological = linkedRecords != null
+                ? ExpandLinks(chronologicalSource)
+                : chronologicalSource.Take(Query.Limit).ToArray();
+            return new(Query.Order, Candidates.Length, 0, chronological);
         }
         float[]? q = null;
         vectors?.TryGetValue(Query.SearchText, out q);

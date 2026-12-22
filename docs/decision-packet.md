@@ -70,3 +70,13 @@ Outcomes (`DecisionReceipt`):
 * `choice in 1..N` -> `{"packetId": "...", "status": "accepted", "selected": <DecisionCandidate>, "reason": "..."}`
 * Re-submitting the identical `response` string for the same `packetId` returns the original receipt idempotently. Any different `response` for the same `packetId` fails atomically.
 * Submitting the chosen `actionId` / execution step still goes through the engine's ordinary physical/tick/custody validation when executed.
+
+### Carry out an accepted choice
+
+`resolveDecision` records the choice and starts nothing. The actor goes on with what its needs and duties say. To have it act on the choice, use a [commitment](commitments.md) with an `importance` that beats the needs it should beat.
+
+- **Don't commit to the chosen `actionId` itself.** A commitment takes its action and target out of the actor's ordinary planning and out of later `prepareDecision` menus, even when it's over or revoked. The actor would never be offered that move again.
+- **Define a second action for it,** for example `play-wish` next to `play`, with the same duration, cost and effects, and map the accepted move to that one.
+- **Give each actor one standing commitment per second action,** with a `period`, and revoke it right away. That keeps the second action off the menu. To carry out a choice, send the next revision with `active` true. Afterwards revoke it again. It counts once per `period`.
+- `setAmbition` with `suggestAction` is not a substitute. It is weighed by how much of its need is missing, so a full need ignores the suggestion, and a nearly full one usually loses to any other.
+- **An actor holds 32 goal IDs, and used ones stay.** So don't make a new one per choice. A revision can change `importance`, `urgency`, `estimatedCost`, `interruptible` and `active`, but never the action, `targetId`, `family` or window. Leave out `targetId` if any place will do. Otherwise you need one standing commitment per place.

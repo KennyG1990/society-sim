@@ -18,7 +18,7 @@ Automatic conversation skips claims contradicted by the speaker's latest firstha
 
 Enable `identity` and `social`, supply `actorIds` and bind stable actors. Additional modules are optional. The adapter is the trusted event source. Status queries are administrative. Give dialogue the correct speaker and listener through the retrieval module.
 
-Call `recordSocial` with a unique eventId, tick, actorId, kind and the applicable fields. Keep IDs stable across retries. When behavior is enabled use its current tick. Both participants must be co-located and out of transit if either is enrolled. For two external actors the host attests the contact. A replay with identical content returns applied=false. An event receipt belongs to its module.
+Call `recordSocial` with a unique eventId, tick, actorId, kind and the applicable fields. Keep IDs stable across retries. Every ID, `subject`, `predicate` and `value` holds 1 to 256 characters and can't be blank. When behavior is enabled use its current tick. Both participants must be co-located and out of transit if either is enrolled. For two external actors the host attests the contact. A replay with identical content returns applied=false. An event receipt belongs to its module.
 
 ```jsonl
 {"id":1,"op":"recordSocial","data":{"eventId":"e1","actorId":"a","tick":0,"kind":"see","subject":"east","predicate":"availability","value":"empty","until":10}}

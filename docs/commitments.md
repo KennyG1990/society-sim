@@ -6,7 +6,28 @@ Enable identity and behavior and check commitmentVersion 1. After [enrollment](a
 {"actorId":"a","goalId":"route","authority":"dispatch","revision":1,"actionId":"carry","targetId":"bin","start":2,"end":10,"period":20,"importance":40,"urgency":10,"estimatedCost":5,"interruptible":true}
 ```
 
-Start is inclusive. Finish by end, with travel included. Period zero means once. A positive period must cover the full window. Target is optional. Use consecutive revisions by the same authority. The trusted adapter authenticates who can use each authority. Keep the actor, authority, goal ID, action, target and window fixed. Use active=false to revoke future starts. Keep pending physical outcomes under their current executor. At most 32 goal IDs per actor, including revoked IDs. Enabling a goal takes its matching action and target out of unrestricted planning for this actor. Use a separate action ID for unrelated discretionary work.
+Start is inclusive. Finish by end, with travel included. Period zero means once. A positive period must cover the full window. Target is optional. Use consecutive revisions by the same authority. The trusted adapter authenticates who can use each authority. Keep the actor, authority, goal ID, action, target and window fixed. Use active=false to revoke future starts. Keep pending physical outcomes under their current executor. An actor holds up to 32 commitments and [forgets old ones](#a-full-list) when it needs room. Enabling a goal takes its matching action and target out of unrestricted planning for this actor. Use a separate action ID for unrelated discretionary work.
+
+## A full list
+
+With 32 commitments, a new one takes the place of the one that ended longest ago. Below 32, nothing is dropped.
+
+- **Ended** means that a one-off's window is over, or that a commitment was revoked. It must have ended before the current tick. A recurring commitment goes on until you revoke it.
+- **What stays:** a commitment that the actor's current step was started for. One with a `family` stays too if the step began in its window, because a failure still counts for that family.
+- **Help** that names a commitment keeps it until the help's `until`, or until you revoke the commitment or switch the help off.
+- **The last commitment for an action and target** goes only when no other can. As long as it's there, the actor doesn't choose that action by itself. Once it's gone, the actor may.
+- **Directions** for a commitment leave with it.
+- **Agreements** get room in the same way when they're accepted.
+
+If nothing can go, `setCommitment` fails with `Commitment limit reached.` and changes nothing. An offer gets `defer`. To make room, revoke a recurring commitment and try again in a later tick.
+
+Late calls:
+- **A new one-off needs a window that is still open.** Otherwise: `The window of this commitment is already over.` This also stops a late repeat from bringing a dropped commitment back. A repeat of one that's still in the list returns `applied` false as before.
+- **A dropped commitment starts again at revision 1.** A later revision fails with `Unknown commitment. A new one starts at revision 1.`
+- **Help still names a dropped commitment** if you revoked only the commitment. Until that help's `until`, a new commitment with the same ID fails with `Help for an earlier commitment with this ID is still on. Switch that help off first.`
+- **Don't repeat the first call after revoking.** Once a revoked commitment is dropped, that call would create it again if it recurs or its window is still open.
+
+`autonomyStatus.actor.goals` shows `revokedAt`, the tick in which a commitment was revoked. It's also in the save, so older engines can't open a save with a commitment that was revoked on this version. Saves from older versions open. Their revoked commitments have no such tick and are dropped first.
 
 ## Give one actor directions
 
@@ -24,4 +45,16 @@ Follow `autonomyStatus.actor.choice`. The actor can leave early along remembered
 
 Send the next revision from the same source to correct the site or set `active` false. A commitment revision clears its lead. For a different target revoke the old commitment and issue a new one. Replaying the latest identical report returns `applied` false. Keep the paired checkpoint with the host save. See also [asking for help](help-seeking.md).
 
-Inspect autonomyStatus.actor.choice and goals. A feasible commitment adds 100 times importance (1–100) and 100 times urgency (0–100) divided by one plus slack, minus estimatedCost, to the normal weighted improvement. Experience adjusts the result. A stronger ordinary need wins ties. Compatible goals fulfilled by the same action share its one reservation and effect. The fulfilled value is the start tick of the last credited window. Timely success is required. The legacy workday roster and these timelines are mutually exclusive for the same actor, even while parked. Map shift work to a timed action if the actor must weigh it against other needs. It does not create wages automatically. Authorized one-shot agreements can additionally opt into `windowPolicy: "releaseOnFulfillment"` (see [agreements](agreements.md)) and reservation conflict inspection via `checkCommitmentConflict`.
+Inspect autonomyStatus.actor.choice and goals. A feasible commitment adds 100 times importance (1–100) and 100 times urgency (0–100) divided by one plus slack, minus estimatedCost, to the normal weighted improvement. Experience adjusts the result. A stronger ordinary need wins ties. Compatible goals fulfilled by the same action share its one reservation and effect. The fulfilled value is the start tick of the last credited window. Timely success is required. The legacy workday roster and these timelines are mutually exclusive for the same actor, even while parked. Map shift work to a timed action if the actor must weigh it against other needs. It does not create wages automatically.
+
+**Which one wins?** Ordinary needs count only while at least one need of the actor is below its enrollment `threshold` (by default 75% of the need's capacity). Then a need counts the squares: the units missing before the action, squared, minus the units missing after it, squared, all times the need's `weight`. So the size of your units decides. The table assumes `weight` 1, an action that fills the need completely, a commitment whose own action improves no need at the moment, no cost or travel, and no experience, mood or preference for either action:
+
+| Commitment `importance` (no `urgency` or cost) | The need wins from |
+| --- | --- |
+| 100 | 100 missing units |
+| 50 | 71 missing units |
+| 25 | 50 missing units |
+
+The table doesn't depend on `capacity`, but the threshold does. With a capacity of 200, the strongest commitment wins until half is missing. With a capacity of 10,000 and no other need below its threshold, it wins until more than a quarter is missing. As soon as any need is below, it loses from 100 missing units on, which is only 1%. An action that restores only part of the need wins later: at importance 100, one that restores 20 units wins from 260 missing. For a need that should give way to a character's own decision, use a capacity of about 100 to 250.
+
+Authorized one-shot agreements can additionally opt into `windowPolicy: "releaseOnFulfillment"` (see [agreements](agreements.md)) and reservation conflict inspection via `checkCommitmentConflict`.

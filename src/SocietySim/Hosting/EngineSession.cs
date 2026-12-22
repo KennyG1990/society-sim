@@ -3088,7 +3088,8 @@ public sealed partial class EngineSession : IDisposable
         return RecordApplied(applied, value.Tick, "memory", "observe", eventId: value.EventId,
             actorId: value.Witnesses?.FirstOrDefault(), siteId: value.Site, subjectId: value.Subject, isPrivate: true);
     }
-    public Recollection[] Recall(string actor, int limit = 16) => Enabled(memory, "memory").Recall(actor, limit);
+    public Recollection[] Recall(string actor, int limit = 16, string? subject = null, string? kind = null) =>
+        Enabled(memory, "memory").Recall(actor, limit, subject, kind);
     public bool OpenAccount(OpeningBalance value)
     {
         ArgumentNullException.ThrowIfNull(value);

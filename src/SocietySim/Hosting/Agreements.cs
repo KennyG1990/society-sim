@@ -224,14 +224,17 @@ internal sealed partial class Behavior
         last=m.Goals.All(g=>g.Rule.ProposalId is {} other && (other==id || together?.Contains(other)==true));
         if (m.Step?.ActionId is string act && actions[act].AgreementOnly==true ||
             last && (m.Step!=null || m.BusyAt==tick)) return true;
-        return m.Goals.Any(g=>g.Rule.ProposalId==id &&
-            (m.Help is {} h && h.Policy.GoalId==g.Rule.GoalId && HelpOpen(h.State,h.Policy.Until) ||
-             m.HelpConcerns?.Any(c=>c.Policy.GoalId==g.Rule.GoalId && HelpOpen(c.State,c.Policy.Until))==true));
+        return m.Goals.Any(g=>g.Rule.ProposalId==id && HelpHolds(m,g.Rule.GoalId));
     }
 
+    // Help can ask about the duty it names until its time is up. An actor that is asleep or busy shows that later.
     // Resolved help starts again when the need falls once more.
-    private bool HelpOpen(string state,long until) =>
-        state is not ("withdrawn" or "expired") && (state!="resolved" || tick<until);
+    private bool HelpHolds(Mind m,string goalId)
+    {
+        bool Open(string state,long until) => tick<until && state!="withdrawn";
+        return m.Help is {} h && h.Policy.GoalId==goalId && Open(h.State,h.Policy.Until) ||
+            m.HelpConcerns?.Any(c=>c.Policy.GoalId==goalId && Open(c.State,c.Policy.Until))==true;
+    }
 
     private Agreement LookupProposal(ProposalRef key)
     {
@@ -343,7 +346,7 @@ internal sealed partial class Behavior
         var m=minds[p.ActorId];
         var goals=m.Goals??[];
         if (m.Step!=null || m.BusyAt==tick || carrying.ContainsKey(p.ActorId) ||
-            goals.Count(g=>g.Rule.ProposalId==null || IsGoalLiveForCap(g.Rule,tick))>=32 ||
+            MakeRoom(m,goals.Where(g=>IsGoalLiveForCap(g.Rule,tick)).ToArray(),1)==null ||
             goals.Any(g=>g.Rule.GoalId==GoalKey(p) || (g.Rule.ProposalId==p.ProposalId && IsGoalLiveForCap(g.Rule,tick))))
             return Decide(p,tick,"defer","unavailable");
         var identity=ids.Resolve(new(ActorId:p.ActorId))!;

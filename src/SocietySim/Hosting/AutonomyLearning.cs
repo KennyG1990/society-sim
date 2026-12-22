@@ -207,10 +207,7 @@ internal sealed partial class Behavior
             bool GoalActiveForIntent(GoalState g) =>
                 g.IssuedTurn < mind.Turns &&
                 Matches(g.Rule, intent.ActionId, intent.TargetId) &&
-                (Fits(g, actor.Last.Tick, tick, identity) ||
-                 (!success && IsGoalLiveAt(g.Rule, actor.Last.Tick, identity) && g.Fulfilled != Window(g.Rule, actor.Last.Tick) &&
-                  actor.Last.Tick >= Window(g.Rule, actor.Last.Tick) &&
-                  actor.Last.Tick < Math.Min(Window(g.Rule, actor.Last.Tick) + (g.Rule.End - g.Rule.Start), GoalHorizonEnd(g.Rule))));
+                (Fits(g, actor.Last.Tick, tick, identity) || !success && BeganInWindow(g, actor.Last.Tick, identity));
 
             string? matchedGoalFam;
             if (step.RightProposalId != null)
