@@ -40,11 +40,11 @@ internal sealed partial class Behavior
 
     private void RestoreAgreements(AgreementImage? image)
     {
-        Require(image == null || (image.Entries != null && image.Entries.Length <= 4096 &&
+        Require(image == null || (image.Entries != null && image.Entries.Length <= MaxAgreements &&
             (image.Entries.Length > 0 || image.Entitlements is { Length: > 0 })), "Invalid agreement count.");
         if (image?.Entitlements is { } savedEnts)
         {
-            Require(savedEnts.Length <= 4096, "Too many saved entitlements.");
+            Require(savedEnts.Length <= MaxEntitlements, "Too many saved entitlements.");
             foreach (var e in savedEnts)
             {
                 ArgumentNullException.ThrowIfNull(e);

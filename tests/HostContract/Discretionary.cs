@@ -3,7 +3,6 @@ using System;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using SocietySim.Hosting;
@@ -41,20 +40,6 @@ internal static class DiscretionaryContract
         using var br = new BrotliStream(ms, CompressionMode.Decompress);
         using var sr = new StreamReader(br, Encoding.UTF8);
         return sr.ReadToEnd();
-    }
-
-    private static void WriteTamperedPlain(string checkpointPath, Action<JsonObject> mutate)
-    {
-        string json = ExtractJsonPayload(checkpointPath);
-        var root = JsonNode.Parse(json)!.AsObject();
-        mutate(root);
-        byte[] payload = Encoding.UTF8.GetBytes(root.ToJsonString());
-        byte[] digest = SHA256.HashData(payload);
-        byte[] header = Encoding.UTF8.GetBytes("SocietySim.Host/1\n");
-        using var fs = new FileStream(checkpointPath, FileMode.Create, FileAccess.Write, FileShare.None);
-        fs.Write(header);
-        fs.Write(digest);
-        fs.Write(payload);
     }
 
     private static HostManifest FullManifest(string world, string? encoding = null, CompactionPolicy? compaction = null) =>
@@ -487,41 +472,29 @@ internal static class DiscretionaryContract
         }
 
         // Tamper 1: unsorted Site.Tags
-        string tUnsorted = Path.Combine(directory, "v4s5-tamper-tags.sim");
-        File.Copy(tamperBase, tUnsorted, true);
-        WriteTamperedPlain(tUnsorted, root =>
+        SaveEdits.Refuse(FullManifest("v4-s5-tamper"), tamperBase, "Unsorted or duplicate saved tag.", root =>
         {
             var plaza = root["behavior"]!["autonomy"]!["setup"]!["sites"]![1]!.AsObject();
             plaza["tags"] = new JsonArray("quiet", "commons");
         });
-        Reject<InvalidDataException>(() => EngineSession.Connect(FullManifest("v4-s5-tamper"), tUnsorted));
 
         // Tamper 2: explicit ActionRule.Discretionary = false
-        string tFalseRule = Path.Combine(directory, "v4s5-tamper-rule.sim");
-        File.Copy(tamperBase, tFalseRule, true);
-        WriteTamperedPlain(tFalseRule, root =>
+        SaveEdits.Refuse(FullManifest("v4-s5-tamper"), tamperBase, "Invalid saved discretionary flag.", root =>
         {
             root["behavior"]!["definitions"]!["actions"]![0]!.AsObject()["discretionary"] = false;
         });
-        Reject<InvalidDataException>(() => EngineSession.Connect(FullManifest("v4-s5-tamper"), tFalseRule));
 
         // Tamper 3: orphan active DwellUntil > 64 ticks beyond StartedTick
-        string tDwell = Path.Combine(directory, "v4s5-tamper-dwell.sim");
-        File.Copy(tamperBase, tDwell, true);
-        WriteTamperedPlain(tDwell, root =>
+        SaveEdits.Refuse(FullManifest("v4-s5-tamper"), tamperBase, "Invalid active discretionary dwell window.", root =>
         {
             root["behavior"]!["autonomy"]!["minds"]![0]!["discretionary"]!["active"]!.AsObject()["dwellUntil"] = 9999;
         });
-        Reject<InvalidDataException>(() => EngineSession.Connect(FullManifest("v4-s5-tamper"), tDwell));
 
         // Tamper 4: empty SeenPeers array
-        string tEmptySeen = Path.Combine(directory, "v4s5-tamper-seen.sim");
-        File.Copy(tamperBase, tEmptySeen, true);
-        WriteTamperedPlain(tEmptySeen, root =>
+        SaveEdits.Refuse(FullManifest("v4-s5-tamper"), tamperBase, "Invalid saved seenPeers length.", root =>
         {
             root["behavior"]!["autonomy"]!["minds"]![0]!["discretionary"]!.AsObject()["seenPeers"] = new JsonArray();
         });
-        Reject<InvalidDataException>(() => EngineSession.Connect(FullManifest("v4-s5-tamper"), tEmptySeen));
 
         // 6. Post-review edge regressions:
         // 6A. Host InterruptActivity + checkpoint reload + ContinueActivity("resume") + reload + completion

@@ -1457,6 +1457,9 @@ internal sealed class RegionsBook
         Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             new { tick, transitionSeq, regs, edgeList, recents, evs }, DigestJson)));
 
+    internal static string ComputeImageDigest(RegionsImage image) => ComputeDigest(image.Tick, image.TransitionSequence,
+        image.Regions, image.Edges, image.RecentTransitions, image.Events);
+
     internal RegionsImage Capture()
     {
         var regs = regions.Values.OrderBy(r => r.RegionId, StringComparer.Ordinal)
@@ -1495,9 +1498,7 @@ internal sealed class RegionsBook
             image.RecentTransitions.Length > MaxTransitionHistory || image.Events.Length > MaxEvents)
             throw new InvalidDataException("Invalid regions checkpoint header or counts.");
 
-        string expected = ComputeDigest(image.Tick, image.TransitionSequence,
-            image.Regions, image.Edges, image.RecentTransitions, image.Events);
-        if (!string.Equals(image.Digest, expected, StringComparison.Ordinal))
+        if (!string.Equals(image.Digest, ComputeImageDigest(image), StringComparison.Ordinal))
             throw new InvalidDataException("Regions checkpoint digest mismatch.");
 
         var book = new RegionsBook
