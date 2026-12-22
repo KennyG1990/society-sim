@@ -162,6 +162,7 @@ try
     StepControlAndSponsorship.Check(directory.FullName);
     HostThroughputAndBatching.Check(directory.FullName);
     PersistentWorldResilience.Check(directory.FullName);
+    WorkdayCatchUpContract.Check(directory.FullName);
 }
 finally
 {
