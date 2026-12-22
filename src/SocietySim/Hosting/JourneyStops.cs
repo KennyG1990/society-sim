@@ -20,7 +20,33 @@ public sealed partial class EngineSession
 
 internal sealed partial class Behavior
 {
-    private readonly Dictionary<string,StopRecord> stops = new(StringComparer.Ordinal);
+    private const int MaxEarlierStops=4_096;
+    private readonly Dictionary<string,(long Order,StopRecord Row)> stops = new(StringComparer.Ordinal);
+    // Every stop but each actor's latest, oldest first. They only answer repeats.
+    private readonly SortedDictionary<long,string> earlierStops = [];
+    private long stopOrder;
+
+    private void AddStop(StopRecord row,JourneyStop? before)
+    {
+        stops.Add(row.Stop.EventId,(++stopOrder,row));
+        if (before!=null) earlierStops.Add(stops[before.EventId].Order,before.EventId);
+    }
+
+    // A stop counts only in its own tick, so a repeat of a dropped one is refused.
+    private void DropOldStops()
+    {
+        while (earlierStops.Count>MaxEarlierStops)
+        {
+            var (order,id)=earlierStops.First();
+            if (stops[id].Row.Stop.Tick>=tick) return;
+            earlierStops.Remove(order);
+            stops.Remove(id);
+        }
+    }
+
+    // The save must list them in the order they happened. The last one of an actor is its latest.
+    private StopRecord[]? CaptureStops() =>
+        stops.Count==0 ? null : stops.Values.OrderBy(s=>s.Order).Select(s=>s.Row).ToArray();
 
     private bool Segment(string from,string to,int revision)
     {
@@ -82,7 +108,7 @@ internal sealed partial class Behavior
         var m=minds[r.ActorId];
         if (stops.TryGetValue(r.EventId,out var old))
         {
-            Require(old.Stop==r,"Conflicting stop receipt.");
+            Require(old.Row.Stop==r,"Conflicting stop receipt.");
             return false;
         }
         Require(HostExecutes(m) && r.Revision==(m.Owner?.Revision??0) && r.Tick==tick &&
@@ -98,7 +124,8 @@ internal sealed partial class Behavior
             LastStop=r,Priority=Urgency(m.Profile,tick),LastResult=new(r.ActorId,tick,"stopped",r.SiteId,trip) });
         if (m.Waiting) waiting--;
         else Require(queue.Remove(Key(m)),"Missing journey.");
-        stops.Add(r.EventId,record with { Proof=Hash(record) });
+        AddStop(record with { Proof=Hash(record) },m.LastStop);
+        DropOldStops();
         Schedule(next);
         MoveBorrowedAssets(r.ActorId, r.SiteId);
         if (fromPlace != r.SiteId)
@@ -116,14 +143,15 @@ internal sealed partial class Behavior
             var m=minds[r.ActorId];
             ValidateStop(r,m,row.Trip,row.Turns);
             Require(row.Proof==Hash(row with { Proof="" }) && tokens.Add(r.Token) &&
-                m.Step?.Token!=r.Token && stops.TryAdd(r.EventId,row),"Invalid stop history.");
+                m.Step?.Token!=r.Token && !stops.ContainsKey(r.EventId),"Invalid stop history.");
+            AddStop(row,latest.GetValueOrDefault(r.ActorId));
             latest[r.ActorId]=r;
         }
         foreach (var m in minds.Values)
         {
             Require(m.LastStop==latest.GetValueOrDefault(m.Profile.ActorId),"Missing stop receipt.");
             if (m.LastResult is { Kind:"stopped" } e)
-                Require(m.LastStop is {} r && e==new LifeEvent(r.ActorId,r.Tick,"stopped",r.SiteId,stops[r.EventId].Trip)
+                Require(m.LastStop is {} r && e==new LifeEvent(r.ActorId,r.Tick,"stopped",r.SiteId,stops[r.EventId].Row.Trip)
                     && m.Place==r.SiteId,"Incorrect stopped position.");
         }
     }
