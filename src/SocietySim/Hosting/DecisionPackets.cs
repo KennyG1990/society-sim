@@ -12,6 +12,7 @@ public sealed record DecisionRequest(string ActorId, long Tick, int MaxCandidate
     public string[]? Domains { get; init; }
     public string[]? AdditionalListeners { get; init; }
     public int MaxBytes { get; init; } = 4096;
+    public int MaxContacts { get; init; } = 16;
 }
 public sealed record DecisionCandidate(int Choice, string ActionId, string TargetId, string Site,
     int Cost, int Duration, long DeterministicScore);
@@ -20,6 +21,7 @@ public sealed record DecisionPacket(string PacketId, string World, string ActorI
 {
     public AffectSnapshot? Affect { get; init; }
     public SensorContactView[]? VisibleContacts { get; init; }
+    public int? OmittedContacts { get; init; }
 }
 public sealed record DecisionProposal(string PacketId, string Response);
 public sealed record DecisionReceipt(string PacketId, string Status, DecisionCandidate? Selected = null, string? Reason = null);
@@ -206,14 +208,15 @@ internal sealed class DecisionPacketBook
         }
         if (request.Tick != behavior.Now || request.Tick < 0)
             throw new ArgumentException("Use the current behavior simulation tick.");
-        if (request.MaxCandidates is < 1 or > 32 || request.MaxEvidence is < 0 or > 16)
-            throw new ArgumentException("MaxCandidates must be 1..32 and MaxEvidence must be 0..16.");
+        if (request.MaxCandidates is < 1 or > 32 || request.MaxEvidence is < 0 or > 16 || request.MaxContacts is < 0 or > 128)
+            throw new ArgumentException("MaxCandidates must be 1..32, MaxEvidence 0..16, and MaxContacts 0..128.");
 
         var listeners = request.AdditionalListeners?.ToArray();
         var selected = request.Domains?.ToArray();
         string id = Guid.NewGuid().ToString("N");
         (long GoalRevision, DecisionCandidate[] Legal, string? AutoFocus, ContextQuery Query,
-            Disposition? Personality, AffectSnapshot? AffectSnap, SensorContactView[]? VisibleContacts)
+            Disposition? Personality, AffectSnapshot? AffectSnap, SensorContactView[]? VisibleContacts,
+            int? OmittedContacts)
             EvaluateEnvelope()
         {
             var legal = behavior.LegalCandidates(request.ActorId, ids, request.MaxCandidates);
@@ -228,9 +231,16 @@ internal sealed class DecisionPacketBook
             });
             var personality = social?.PersonalityOf(request.ActorId);
             var affectSnap = listeners == null ? affect?.SnapshotFor(request.ActorId, request.Tick,
-                request.ListenerId, listenerCanSee) : null;
-            var visibleContacts = sensors?.VisibleContactsForDecision(request.ActorId, request.ListenerId, request.Tick, ids, listeners);
-            return (goal?.Revision ?? 0, legal, autoFocus, query, personality, affectSnap, visibleContacts);
+                request.ListenerId, listenerCanSee ?? ((_, _, _) => false)) : null;
+            SensorContactView[]? visibleContacts = null;
+            int? omittedContacts = null;
+            if (sensors != null)
+            {
+                visibleContacts = sensors.VisibleContactsForDecision(
+                    request.ActorId, request.ListenerId, request.Tick, ids, request.MaxContacts, out int omitted, listeners);
+                omittedContacts = omitted;
+            }
+            return (goal?.Revision ?? 0, legal, autoFocus, query, personality, affectSnap, visibleContacts, omittedContacts);
         }
 
         Evidence[] BuildEvidence(ContextQuery query)
@@ -241,7 +251,7 @@ internal sealed class DecisionPacketBook
         }
 
         byte[] EnvelopeDigest(long goalRevision, DecisionCandidate[] legal, Disposition? personality,
-            AffectSnapshot? affectSnap, SensorContactView[]? visibleContacts) =>
+            AffectSnapshot? affectSnap, SensorContactView[]? visibleContacts, int? omittedContacts) =>
             SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
             {
                 id,
@@ -253,6 +263,7 @@ internal sealed class DecisionPacketBook
                 personality,
                 affectSnap,
                 visibleContacts,
+                omittedContacts,
                 actorRevision = ids.Resolve(new(ActorId: request.ActorId))?.Revision,
                 listenerRevision = request.ListenerId == null ? null : ids.Resolve(new(ActorId: request.ListenerId))?.Revision,
                 groupRevisions = listeners?.Select(who => ids.Resolve(new(ActorId: who))?.Revision),
@@ -305,9 +316,10 @@ internal sealed class DecisionPacketBook
         var packet = new DecisionPacket(id, world, request.ActorId, request.Tick, env.GoalRevision, env.Legal, evidence, Schema, env.Personality)
         {
             Affect = env.AffectSnap,
-            VisibleContacts = env.VisibleContacts
+            VisibleContacts = env.VisibleContacts,
+            OmittedContacts = env.OmittedContacts
         };
-        var preparedEnvelopeDigest = EnvelopeDigest(env.GoalRevision, env.Legal, env.Personality, env.AffectSnap, env.VisibleContacts);
+        var preparedEnvelopeDigest = EnvelopeDigest(env.GoalRevision, env.Legal, env.Personality, env.AffectSnap, env.VisibleContacts, env.OmittedContacts);
         var preparedEvidenceDigest = EvidenceDigest(evidence);
         var lastEvidenceStamp = CaptureEvidenceStamp(env.AutoFocus);
         if (oldest.Count == Capacity) packets.Remove(oldest.Dequeue());
@@ -316,7 +328,7 @@ internal sealed class DecisionPacketBook
         {
             var curEnv = EvaluateEnvelope();
             if (!preparedEnvelopeDigest.AsSpan().SequenceEqual(
-                    EnvelopeDigest(curEnv.GoalRevision, curEnv.Legal, curEnv.Personality, curEnv.AffectSnap, curEnv.VisibleContacts)))
+                    EnvelopeDigest(curEnv.GoalRevision, curEnv.Legal, curEnv.Personality, curEnv.AffectSnap, curEnv.VisibleContacts, curEnv.OmittedContacts)))
                 return false;
             if (request.MaxEvidence == 0)
                 return true;
