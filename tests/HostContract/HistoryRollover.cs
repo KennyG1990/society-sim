@@ -176,8 +176,10 @@ internal static class HistoryRolloverContract
             Refused(() => game.IssueCommandOrder(Next("n1", 2)), "Command order capacity reached.", "A live order must never be dropped.");
             Require(Json(game.CommandStatus(new(IncludeHistory: true))) == before, "A refused order changed the world.");
             Require(game.RespondCommandOrder(new("done", 5, "o7", "scout", "completed")), "Could not complete an order.");
-            Refused(() => game.IssueCommandOrder(Next("n2", 5)), "Command order capacity reached.", "An order settled this tick must stay.");
+            foreach (string id in new[] { "n2", "n2b" })
+                Refused(() => game.IssueCommandOrder(Next(id, 5)), "Command order capacity reached.", "An order settled this tick must stay.");
             game.IssueCommandOrder(Next("n3", 6));
+            Refused(() => game.IssueCommandOrder(Next("n4", 6)), "Command order capacity reached.", "One settled order made room for two.");
             var orders = game.CommandStatus(new(IncludeHistory: true)).Orders;
             Require(orders.Length == MaxOrders && orders.All(o => o.OrderId != "o7") && orders.All(o => o.Status == "active"),
                 "Only the settled order may be dropped.");

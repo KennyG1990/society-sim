@@ -1,16 +1,16 @@
 namespace SocietySim.Hosting;
 
-/// <summary>The event IDs of one history, oldest tick first, so a full history can drop its oldest event.</summary>
+/// <summary>The IDs of one history, oldest tick first, so a full history can drop its oldest entry.</summary>
 internal sealed class EventAges
 {
-    // Events of one tick go by ID, not by arrival, so a reopened save drops the same ones.
-    private static readonly IComparer<(long Tick, string EventId)> OldestFirst =
-        Comparer<(long Tick, string EventId)>.Create(static (a, b) =>
-            a.Tick != b.Tick ? a.Tick.CompareTo(b.Tick) : string.CompareOrdinal(a.EventId, b.EventId));
+    // Entries of one tick go by ID, not by arrival, so a reopened save drops the same ones.
+    private static readonly IComparer<(long Tick, string Id)> OldestFirst =
+        Comparer<(long Tick, string Id)>.Create(static (a, b) =>
+            a.Tick != b.Tick ? a.Tick.CompareTo(b.Tick) : string.CompareOrdinal(a.Id, b.Id));
 
-    private readonly PriorityQueue<string, (long Tick, string EventId)> queue = new(OldestFirst);
+    private readonly PriorityQueue<string, (long Tick, string Id)> queue = new(OldestFirst);
 
-    internal void Add(string eventId, long tick) => queue.Enqueue(eventId, (tick, eventId));
+    internal void Add(string id, long tick) => queue.Enqueue(id, (tick, id));
 
     internal bool AnyBefore(long tick) => queue.TryPeek(out _, out var oldest) && oldest.Tick < tick;
 

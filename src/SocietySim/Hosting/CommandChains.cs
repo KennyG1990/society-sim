@@ -295,7 +295,7 @@ internal sealed class CommandBook
     private readonly Dictionary<string, CommandOrderView> orders = new(StringComparer.Ordinal);
     private readonly List<CommandSuccessionView> successions = [];
     private readonly Dictionary<string, CommandEventRecord> eventLog = new(StringComparer.Ordinal);
-    private readonly EventAges eventAges = new();
+    private readonly EventAges eventAges = new(), settledOrders = new();
 
     internal long Tick { get; private set; }
 
@@ -1208,8 +1208,8 @@ internal sealed class CommandBook
         ValidateClock(request.Tick);
         EnsureEventCapacity(request.Tick);
         Require(!orders.ContainsKey(request.OrderId), "Command order ID already exists.");
-        string? dropped = orders.Count < MaxOrders ? null : OldestSettledOrder(request.Tick);
-        Require(orders.Count < MaxOrders || dropped != null, "Command order capacity reached.");
+        bool full = orders.Count >= MaxOrders;
+        Require(!full || AnySettledOrderBefore(request.Tick), "Command order capacity reached.");
         Require(request.Priority is >= 1 and <= 1000, "Order priority must be in 1..1000.");
         if (request.LatencyTicks is int lt)
             Require(lt is >= 0 and <= MaxCost, "Order latencyTicks out of range.");
@@ -1265,7 +1265,7 @@ internal sealed class CommandBook
             request.TargetId,
             request.NetworkRouteId,
             request.PayloadTag);
-        if (dropped != null) orders.Remove(dropped);
+        if (full) orders.Remove(settledOrders.TakeOldest());
         orders[request.OrderId] = view;
         RecordEvent(request.EventId, request.Tick, "issueOrder", hash);
         applied = true;
@@ -1273,17 +1273,13 @@ internal sealed class CommandBook
     }
 
     // Only orders settled before this tick count, so a newer order that reuses an ID never shares its issue tick.
-    private string? OldestSettledOrder(long tick)
+    // A settled order never changes, and later ones settle at this tick or after, so one search serves until the list runs out.
+    private bool AnySettledOrderBefore(long tick)
     {
-        CommandOrderView? oldest = null;
-        foreach (var o in orders.Values)
-        {
-            if (o.ResolvedTick is not long at || at >= tick) continue;
-            if (oldest == null || at < oldest.ResolvedTick ||
-                (at == oldest.ResolvedTick && string.CompareOrdinal(o.OrderId, oldest.OrderId) < 0))
-                oldest = o;
-        }
-        return oldest?.OrderId;
+        if (!settledOrders.AnyBefore(tick))
+            foreach (var o in orders.Values)
+                if (o.ResolvedTick < tick) settledOrders.Add(o.OrderId, o.ResolvedTick.Value);
+        return settledOrders.AnyBefore(tick);
     }
 
     private static CommandDeliveryResult CloneDelivery(CommandDeliveryResult src, bool applied) =>
