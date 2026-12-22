@@ -33,6 +33,8 @@ internal static class HistoryRolloverContract
         CheckCommandEvents(root);
         CheckSettledOrders(root);
         CheckLiveOrders(root);
+        CheckRefusedOrders(root);
+        CheckLeaderChanges(root);
         Console.WriteLine("PASS: HistoryRollover (#330) full command and region histories keep accepting new entries.");
     }
 
@@ -161,6 +163,73 @@ internal static class HistoryRolloverContract
             Require(a.CommandStatus(new(IncludeHistory: true)).Orders.Length == MaxOrders, "The order list grew past its limit.");
         }
         finally { a.Dispose(); b.Dispose(); }
+    }
+
+    private static void CheckRefusedOrders(string root)
+    {
+        // A refused order for a later tick must not change what the full list drops next, in any copy of the world.
+        var manifest = Manifest("command");
+        string slot = Path.Combine(root, "rollover-refused.sim");
+        var game = NewCommand(manifest, slot);
+        try
+        {
+            for (int i = 0; i < MaxOrders; i++) game.IssueCommandOrder(new($"i{i}", 1, $"o{i:D5}", "squad", "lead", "advance"));
+            void Complete(int order, long tick) => game.RespondCommandOrder(new($"r{order}", tick, $"o{order:D5}", "scout", "completed"));
+            string Next(EngineSession g)
+            {
+                var before = g.CommandStatus(new(IncludeHistory: true)).Orders.Select(o => o.OrderId);
+                g.IssueCommandOrder(new("next", 3, "new", "squad", "lead", "advance"));
+                return before.Except(g.CommandStatus(new(IncludeHistory: true)).Orders.Select(o => o.OrderId)).Single();
+            }
+
+            Complete(9, 2);
+            foreach (var bad in new CommandOrderRequest[]
+            {
+                new("bad", 3, "new", "squad", "lead", "advance", Priority: 0),
+                new("bad", 3, "new", "nobody", "lead", "advance"),
+                new("bad", 3, "new", "squad", "scout", "advance"),
+                new("bad", 3, "new", "squad", "lead", "advance", NetworkRouteId: "road")
+            })
+                Refused(() => game.IssueCommandOrder(bad), "", "A bad order must be refused.");
+            Complete(1, 2);
+            using (var fork = game.Fork())
+                Require(Next(fork) == "o00001", "A fork must drop the settled order with the lowest ID.");
+            game.Save();
+            File.Copy(slot, slot + ".copy");
+            using (var copy = EngineSession.Connect(manifest, slot + ".copy"))
+                Require(Next(copy) == "o00001", "A reopened world must drop the settled order with the lowest ID.");
+            File.Copy(slot, slot + ".parked");
+            using (var parked = EngineSession.Connect(manifest, slot + ".parked"))
+            {
+                parked.Configure(manifest with { Enable = ["identity"] });
+                parked.Configure(manifest);
+                Require(Next(parked) == "o00001", "Switching command off and on changed which settled order is dropped next.");
+            }
+            Require(Next(game) == "o00001", "A refused order changed which settled order is dropped next.");
+        }
+        finally { game.Dispose(); }
+    }
+
+    private static void CheckLeaderChanges(string root)
+    {
+        const int max = 4_096;
+        var manifest = Manifest("command");
+        string slot = Path.Combine(root, "rollover-leaders.sim");
+        var game = NewCommand(manifest, slot);
+        try
+        {
+            CommandSuccessionView[] Kept() => game.CommandStatus(new(IncludeHistory: true)).Successions!;
+            for (int i = 1; i <= max + 5; i++)
+            {
+                game.ManageCommandGroup(new($"l{i}", i, "squad", "appointLeader", i % 2 == 0 ? "aide" : "lead", TargetActorId: i % 2 == 0 ? "lead" : "aide"));
+                if (i == max) Require(Kept().Length == max && Kept()[0].Tick == 1, "Leader changes were dropped too early.");
+            }
+            string before = Json(Kept());
+            Require(Kept().Length == max && Kept()[0].Tick == 6 && Kept()[^1].Tick == max + 5, "A full list of leader changes must drop the oldest.");
+            game = Reopen(game, manifest, slot);
+            Require(Json(Kept()) == before, "Reopening changed the leader changes.");
+        }
+        finally { game.Dispose(); }
     }
 
     private static void CheckLiveOrders(string root)
