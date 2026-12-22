@@ -188,6 +188,7 @@ public sealed partial class EngineSession
             m.Contains("rejection disposition", StringComparison.Ordinal) ||
             m.Contains("RetryAfterTicks", StringComparison.Ordinal) ||
             m.Contains("clampNeedUnderflow", StringComparison.Ordinal) ||
+            m.Contains("outcomePending", StringComparison.Ordinal) ||
             m.Contains("nonblank ID", StringComparison.Ordinal))
             return "invalidReceipt";
         return "validationFailed";

@@ -163,6 +163,7 @@ try
     HostThroughputAndBatching.Check(directory.FullName);
     PersistentWorldResilience.Check(directory.FullName);
     WorkdayCatchUpContract.Check(directory.FullName);
+    DelayedOutcomesContract.Check(directory.FullName);
 }
 finally
 {
