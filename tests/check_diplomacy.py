@@ -61,7 +61,7 @@ def run_domain_scenario(
     with GameConnection(cfg, slot_sparse, dotnet=dotnet) as gs, \
          GameConnection(cfg, slot_dense, dotnet=dotnet) as gd:
         for g in (gs, gd):
-            g.call("beginDeltaFeed", categories=["diplomacy"], maxEntries=128)
+            g.call("beginDeltaFeed", categories=["diplomacy"], capacity=128)
             g.call("defineNeed", needId=vocab["need"], capacity=100, decay=1, weight=3)
             g.call("defineResource", resourceId=vocab["resource"], capacity=100)
             g.call("defineAction", actionId=vocab["action"], version=1, resourceId=vocab["resource"],
