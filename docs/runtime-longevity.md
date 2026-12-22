@@ -36,8 +36,8 @@ When `checkpointEncoding == "br2"` and `compaction.retainNeedDeltas` is configur
 
 Long-running simulations with continuous procedures or shortage dispatches recycle settled slots when `checkpointEncoding == "br2"` and `compaction.retainSettledOrders` (`0..4096`) is configured below `4,096`:
 
-- `OpenOrder`, `PostShortageOrder`, and `ClaimShortageOrder` deterministically prune older settled batches (`Returned != null` or `Last.Kind == "delivered"`, or `Unclaimed == true` on a `cancelled`/`expired` shortage without custody deposit) and unbatched terminal shortages (`cancelled`/`expired`) not pinned by any `Mind` (`Step`, `LastReceipt`, `LastResult`, `HelpConcerns`), `CapacityClaim`, `ReleasedCapacity`, `WorkCompletion`, or active `BorrowedAsset.DueOnOrderId`.
-- Pruning cleans `subjects`, `usedOperationCheckpoints`, `passiveHistory`, `passiveById`, `passiveByDeposit`, and linked shortage maps so checkpoints and `RestoreWork` invariants stay consistent. When `retainSettledOrders` is omitted, strict V4 `4,096` retention applies; simultaneously active or pinned orders beyond `4,096` always fail cleanly with `"Order limit reached."`.
+- `OpenOrder`, `PostShortageOrder`, and `ClaimShortageOrder` deterministically prune older settled batches (`Returned != null` or `Last.Kind == "delivered"`, or `Unclaimed == true` on a `cancelled`/`expired` shortage without custody deposit) and unbatched terminal shortages (`cancelled`/`expired`) not pinned by any `Mind` (`Step`, `LastReceipt`, `LastResult`, `HelpConcerns`), `CapacityClaim`, `WorkCompletion`, or active `BorrowedAsset.DueOnOrderId`.
+- Pruning cleans `subjects`, `usedOperationCheckpoints`, `passiveHistory`, `passiveById`, `passiveByDeposit`, released capacity records, and linked shortage maps so checkpoints and `RestoreWork` invariants stay consistent. When `retainSettledOrders` is omitted, strict V4 `4,096` retention applies; simultaneously active or pinned orders beyond `4,096` always fail cleanly with `"Order limit reached."`.
 
 ## 5. Lockless Checkpoint Export & Stream/Byte Restore
 

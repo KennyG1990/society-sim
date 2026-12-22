@@ -353,8 +353,10 @@ internal sealed partial class Behavior
                 }
             }
             foreach (var c in capacityClaims.Values) pinned.Add(c.OrderId);
-            foreach (var rc in releasedCapacityClaims.Values) pinned.Add(rc.Receipt.OrderId);
             foreach (var wc in workCompletionOrder) pinned.Add(wc.OrderId);
+            // Within one tick a reused order ID gets the same claim, so a repeated release would hit the new order.
+            foreach (var r in releasedCapacityClaims.Values)
+                if (r.ReleasedAt >= tick) pinned.Add(r.Receipt.OrderId);
             foreach (var a in assets.Values)
                 if (a.ActiveLoan?.DueOnOrderId is string doid) pinned.Add(doid);
             activeCarrying = new HashSet<string>(carrying.Values, StringComparer.Ordinal);
@@ -430,7 +432,7 @@ internal sealed partial class Behavior
                     foreach (string cpId in cpHist)
                         usedOperationCheckpoints.Remove(cpId);
                 }
-                if (passiveHistory.Count > 0)
+                if (passiveHistory.Count > 0 || releasedCapacityClaims.Count > 0)
                 {
                     evictedBatchIds ??= new HashSet<string>(StringComparer.Ordinal);
                     evictedBatchIds.Add(key);
@@ -465,6 +467,9 @@ internal sealed partial class Behavior
             foreach (var k in passiveByDeposit.Keys.Where(k => evictedBatchIds.Contains(k.OrderId)).ToArray())
                 passiveByDeposit.Remove(k);
         }
+        if (evictedBatchIds != null && releasedCapacityClaims.Count > 0)
+            foreach (var r in releasedCapacityClaims.Values.Where(r => evictedBatchIds.Contains(r.Receipt.OrderId)).ToArray())
+                releasedCapacityClaims.Remove(r.ClaimId);
     }
 
     private WorkImage? CaptureWork()
