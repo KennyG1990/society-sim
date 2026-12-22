@@ -194,12 +194,24 @@ internal sealed class PersonalMemory
         return [.. result];
     }
 
-    public Recollection[] Recall(string actor, int limit)
+    public Recollection[] Recall(string actor, int limit, string? subject = null, string? kind = null)
     {
         ModuleCatalog.CheckId(actor, nameof(actor));
         if (limit is < 1 or > 256) throw new ArgumentOutOfRangeException(nameof(limit));
+        if (subject != null) ModuleCatalog.CheckId(subject, nameof(subject));
+        if (kind != null) ModuleCatalog.CheckId(kind, nameof(kind));
         if (!actors.TryGetValue(actor, out var entries)) throw new ArgumentException("Unknown actor.");
-        return entries.GetRange(Math.Max(0, entries.Count - limit), Math.Min(limit, entries.Count)).ToArray();
+        if (subject == null && kind == null)
+            return entries.GetRange(Math.Max(0, entries.Count - limit), Math.Min(limit, entries.Count)).ToArray();
+        var matched = new List<Recollection>(Math.Min(limit, entries.Count));
+        for (int i = entries.Count - 1; i >= 0 && matched.Count < limit; i--)
+        {
+            var e = entries[i];
+            if ((subject == null || e.Subject == subject) && (kind == null || e.Kind == kind))
+                matched.Add(e);
+        }
+        matched.Reverse();
+        return [.. matched];
     }
 
     private readonly ContextKnowledge knowledge = new();

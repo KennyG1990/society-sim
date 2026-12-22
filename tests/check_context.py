@@ -58,6 +58,16 @@ def check(dotnet, directory):
         for n in range(270):
             g.call("observe", eventId=f"dust-{n}", tick=20+n, text="Dust settled beside the road.", witnesses=["ivo"])
         assert "show-1" not in [e["eventId"] for e in g.call("recall", actorId="ivo", limit=256)]
+        assert [e["eventId"] for e in g.call("recall", actorId="ivo", limit=8, subject="ena", kind="display")] == ["show-1"]
+        assert [e["eventId"] for e in g.call("recall", actorId="ivo", subject="ena")] == ["show-1"]
+        assert [e["eventId"] for e in g.call("recall", actorId="ivo", kind="display")] == ["show-1"]
+        reject(lambda: g.call("recall", actorId="ivo", subject="   "))
+        reject(lambda: g.call("recall", actorId="ivo", kind=""))
+        domainless = g.call("searchContext", actorId="ivo", question="chronology", asOfTick=500, limit=3, order="oldest")
+        assert domainless["method"] == "oldest" and len(domainless["hits"]) == 3
+        assert [h["evidence"]["id"] for h in g.call("searchContext", actorId="ivo", question="chronology", asOfTick=500, domain="memory", limit=2, order="oldest")["hits"]] == ["show-1", "dust-0"]
+        assert [h["evidence"]["id"] for h in g.call("searchContext", actorId="ivo", question="chronology", asOfTick=500, domain="memory", limit=2, order="newest")["hits"]] == ["dust-269", "dust-268"]
+        reject(lambda: g.call("searchContext", actorId="ivo", question="chronology", asOfTick=500, order="invalid"))
         assert ids(ask(g)) == ["show-1"] and ids(ask(g, "lin")) == []
         assert ids(ask(g, question="dust")) == ["dust-269"]
         r = ask(g, "ren")["evidence"][0]
@@ -105,6 +115,8 @@ def check(dotnet, directory):
         reject(lambda: g.call("beginContext", provider="local", query=dict(actorId="ivo", question="badge", asOfTick=1)))
     with GameConnection(PROFILE, slot, dotnet) as g:
         assert ids(ask(g, "ren")) == ["tell-1"]
+        assert [e["eventId"] for e in g.call("recall", actorId="ivo", limit=8, subject="ena", kind="display")] == ["show-1"]
+        assert [h["evidence"]["id"] for h in g.call("searchContext", actorId="ivo", question="chronology", asOfTick=500, domain="memory", limit=2, order="oldest")["hits"]] == ["show-1", "dust-0"]
         assert not g.call("learn", **report)["applied"]
         assert ask(g, question="mayor") == quoted
         g.call("save")
