@@ -1,9 +1,7 @@
 #nullable enable
 using System;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -31,68 +29,8 @@ internal static class HelpArbitrationContract
     private static HostManifest MakeManifest(string world = "help-arb") =>
         new(1, world, ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]);
 
-    private static void TamperConcernsAndExpectReject(HostManifest manifest, string slot, Action<JsonArray> mutate)
-    {
-        byte[] original = File.ReadAllBytes(slot);
-        try
-        {
-            int nl = Array.IndexOf(original, (byte)'\n');
-            Require(nl > 0, "Invalid checkpoint header.");
-            string header = Encoding.UTF8.GetString(original, 0, nl + 1);
-            byte[] body = original[(nl + 1 + 32)..];
-            string jsonText;
-            bool compressed = header != "SocietySim.Host/1\n";
-            if (!compressed)
-                jsonText = Encoding.UTF8.GetString(body);
-            else
-            {
-                using var ms = new MemoryStream(body);
-                using var br = new BrotliStream(ms, CompressionMode.Decompress);
-                using var sr = new StreamReader(br, Encoding.UTF8);
-                jsonText = sr.ReadToEnd();
-            }
-
-            var root = JsonNode.Parse(jsonText)!.AsObject();
-            var minds = root["behavior"]!["autonomy"]!["minds"]!.AsArray();
-            JsonArray? target = null;
-            foreach (var node in minds)
-            {
-                if (node?["helpConcerns"] is JsonArray arr)
-                {
-                    target = arr;
-                    break;
-                }
-            }
-            Require(target != null, "Expected helpConcerns array in checkpoint.");
-            mutate(target!);
-
-            byte[] nextPayload;
-            if (!compressed)
-                nextPayload = Encoding.UTF8.GetBytes(root.ToJsonString());
-            else
-            {
-                using var ms = new MemoryStream();
-                using (var br = new BrotliStream(ms, CompressionMode.Compress, leaveOpen: true))
-                    br.Write(Encoding.UTF8.GetBytes(root.ToJsonString()));
-                nextPayload = ms.ToArray();
-            }
-            byte[] digest = SHA256.HashData(nextPayload);
-            byte[] framed = new byte[nl + 1 + 32 + nextPayload.Length];
-            Encoding.UTF8.GetBytes(header, framed.AsSpan(0, nl + 1));
-            digest.CopyTo(framed, nl + 1);
-            nextPayload.CopyTo(framed, nl + 1 + 32);
-            File.WriteAllBytes(slot, framed);
-
-            Reject<Exception>(() =>
-            {
-                using var _ = EngineSession.Connect(manifest, slot);
-            });
-        }
-        finally
-        {
-            File.WriteAllBytes(slot, original);
-        }
-    }
+    private static void TamperConcernsAndExpectReject(HostManifest manifest, string slot, string reason, Action<JsonArray> edit) =>
+        SaveEdits.Refuse(manifest, slot, reason, root => edit(root["behavior"]!["autonomy"]!["minds"]!.AsArray().First(m => m!["helpConcerns"] != null)!["helpConcerns"]!.AsArray()));
 
     public static void Check(string directory)
     {
@@ -635,9 +573,9 @@ internal static class HelpArbitrationContract
                 s.Save();
             }
 
-            TamperConcernsAndExpectReject(manifest, slot, arr => arr[0]!["state"] = "acknowledged");
-            TamperConcernsAndExpectReject(manifest, slot, arr => arr[1]!["state"] = "pending");
-            TamperConcernsAndExpectReject(manifest, slot, arr =>
+            TamperConcernsAndExpectReject(manifest, slot, "Invalid help concern episode.", arr => arr[0]!["state"] = "acknowledged");
+            TamperConcernsAndExpectReject(manifest, slot, "Invalid help concern episode.", arr => arr[1]!["state"] = "pending");
+            TamperConcernsAndExpectReject(manifest, slot, "Unsorted help concerns.", arr =>
             {
                 var tmp = arr[0]!.DeepClone();
                 arr[0] = arr[1]!.DeepClone();

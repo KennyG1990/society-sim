@@ -2,10 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json.Nodes;
 using SocietySim.Hosting;
 
@@ -38,63 +35,8 @@ internal static class LinkedAgreementsContract
             CheckpointEncoding = encoding
         };
 
-    private static void TamperBehaviorAndExpectReject(HostManifest manifest, string slot, Action<JsonObject> mutate)
-    {
-        byte[] original = File.ReadAllBytes(slot);
-        try
-        {
-            int nl = Array.IndexOf(original, (byte)'\n');
-            Require(nl > 0, "Invalid checkpoint header.");
-            string header = Encoding.UTF8.GetString(original, 0, nl + 1);
-            byte[] body = original[(nl + 1 + 32)..];
-            string jsonText;
-            bool compressed = header != "SocietySim.Host/1\n";
-            if (!compressed)
-            {
-                jsonText = Encoding.UTF8.GetString(body);
-            }
-            else
-            {
-                using var ms = new MemoryStream(body);
-                using var br = new BrotliStream(ms, CompressionMode.Decompress);
-                using var sr = new StreamReader(br, Encoding.UTF8);
-                jsonText = sr.ReadToEnd();
-            }
-
-            var root = JsonNode.Parse(jsonText)!.AsObject();
-            var behaviorNode = root["behavior"]!.AsObject();
-            mutate(behaviorNode);
-
-            byte[] nextPayload;
-            if (!compressed)
-            {
-                nextPayload = Encoding.UTF8.GetBytes(root.ToJsonString());
-            }
-            else
-            {
-                using var ms = new MemoryStream();
-                using (var br = new BrotliStream(ms, CompressionMode.Compress, leaveOpen: true))
-                    br.Write(Encoding.UTF8.GetBytes(root.ToJsonString()));
-                nextPayload = ms.ToArray();
-            }
-            byte[] digest = SHA256.HashData(nextPayload);
-            using (var fs = File.Create(slot))
-            {
-                var hdrBytes = Encoding.UTF8.GetBytes(header);
-                fs.Write(hdrBytes);
-                fs.Write(digest);
-                fs.Write(nextPayload);
-            }
-            Reject<InvalidDataException>(() =>
-            {
-                using var _ = EngineSession.Connect(manifest, slot);
-            });
-        }
-        finally
-        {
-            File.WriteAllBytes(slot, original);
-        }
-    }
+    private static void TamperBehaviorAndExpectReject(HostManifest manifest, string slot, string reason, Action<JsonObject> edit, bool seal = true) =>
+        SaveEdits.Refuse(manifest, slot, reason, root => edit(root["behavior"]!.AsObject()), seal);
 
     private static void SetupLabWorld(EngineSession s, string execution = "sim")
     {
@@ -734,7 +676,7 @@ internal static class LinkedAgreementsContract
                 [new OfferTerm("opt")
                 {
                     Duties = [new LinkedDuty("d1", "shift", 1, "shiftBoard", 0, 4, Period: 10, Importance: 90)],
-                    Rights = [new LinkedRight("r1", "bay-b", 0, 30, Exclusive: true, ActionId: "useLab", Version: 1, TargetId: "labBay")],
+                    Rights = [new LinkedRight("r1", "bay-b", 0, 30, Exclusive: true, ActionId: "useLab", Version: 1, TargetId: "labBay", MaxUses: 3)],
                     ValidUntil = 30,
                     Withdrawal = new WithdrawalPolicy(NoticeTicks: 2)
                 }]);
@@ -771,25 +713,35 @@ internal static class LinkedAgreementsContract
             Require(s.OfferStatus(refP).WithdrawnEffectiveAt == 6, "WithdrawnEffectiveAt not persisted.");
         }
 
+        // The order of properties and explicit nulls mean nothing to the engine, so they must not look like damage.
+        SaveEdits.Open(cfg, slot, root =>
+        {
+            var entry = root["behavior"]!["autonomy"]!["agreements"]!["entries"]![0]!.AsObject();
+            var terms = entry["terms"]!;
+            entry.Remove("terms");
+            entry["terms"] = terms;
+            entry["terminatedAt"] = null;
+        });
+
         // Checkpoint tamper suite
-        TamperBehaviorAndExpectReject(cfg, slot, b =>
+        TamperBehaviorAndExpectReject(cfg, slot, "Invalid agreement checkpoint.", b =>
         {
             b["autonomy"]!["agreements"]!["entitlements"]![0]!["available"] = false;
-        });
-        TamperBehaviorAndExpectReject(cfg, slot, b =>
+        }, seal: false);
+        TamperBehaviorAndExpectReject(cfg, slot, "Invalid saved agreement withdrawal.", b =>
         {
             b["autonomy"]!["agreements"]!["entries"]![0]!["withdrawnEffectiveAt"] = 10;
         });
-        TamperBehaviorAndExpectReject(cfg, slot, b =>
+        TamperBehaviorAndExpectReject(cfg, slot, "Invalid saved right usage count.", b =>
         {
-            var uses = new JsonArray { new JsonObject { ["rightId"] = "r1", ["uses"] = 99 } };
+            var uses = new JsonArray { new JsonObject { ["rightId"] = "r1", ["uses"] = 4 } };
             b["autonomy"]!["agreements"]!["entries"]![0]!["rightUses"] = uses;
         });
-        TamperBehaviorAndExpectReject(cfg, slot, b =>
+        TamperBehaviorAndExpectReject(cfg, slot, "Missing authorized linked duty.", b =>
         {
             b["autonomy"]!["minds"]![0]!.AsObject().Remove("goals");
         });
-        TamperBehaviorAndExpectReject(cfg, slot, b =>
+        TamperBehaviorAndExpectReject(cfg, slot, "Invalid proposal response.", b =>
         {
             var e0 = b["autonomy"]!["agreements"]!["entries"]![0]!.DeepClone();
             var cloned = JsonNode.Parse(e0.ToJsonString())!.AsObject();
@@ -798,6 +750,27 @@ internal static class LinkedAgreementsContract
             cloned["withdrawal"] = null;
             cloned["withdrawnEffectiveAt"] = null;
             b["autonomy"]!["agreements"]!["entries"]!.AsArray().Add(cloned);
+        });
+
+        // Once alice has withdrawn, the director may use the lab from tick 6. Undoing the withdrawal books it twice.
+        string twice = Path.Combine(root, "br2-booked-twice.sim");
+        File.Copy(slot, twice);
+        using (var s = EngineSession.Connect(cfg, twice))
+        {
+            s.SubmitOffer(new("p-next", 1, "director", "alice", "board", 10,
+                [new OfferTerm("opt")
+                {
+                    Rights = [new LinkedRight("r1", "bay-b", 6, 30, Exclusive: true, ActionId: "useLab", Version: 1, TargetId: "labBay")],
+                    ValidUntil = 30
+                }]));
+            var next = s.ConsiderOffer(new("p-next", 1, "director", "board"));
+            Require(next.Token != null && s.AuthorizeOffer(new("p-next", 1, "director", "board", "opt", next.Token, true)), "Setup: the second booking.");
+            s.Save();
+        }
+        TamperBehaviorAndExpectReject(cfg, twice, "Conflicting active exclusive rights in checkpoint.", b =>
+        {
+            var first = b["autonomy"]!["agreements"]!["entries"]!.AsArray().Single(e => (string?)e!["terms"]!["proposalId"] == "p-br2")!.AsObject();
+            Require(first.Remove("withdrawal") && first.Remove("withdrawnEffectiveAt"), "Setup: the withdrawal.");
         });
     }
 

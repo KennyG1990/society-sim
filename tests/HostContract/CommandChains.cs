@@ -3,7 +3,6 @@ using System;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using SocietySim.Hosting;
@@ -70,45 +69,6 @@ internal static class CommandChainsContract
             jsonText = sr.ReadToEnd();
         }
         return JsonNode.Parse(jsonText)!.AsObject();
-    }
-
-    private static void TamperAndExpectReject(HostManifest mf, string slot, Action<JsonObject> mutate)
-    {
-        string badSlot = slot + ".tamper.sim";
-        var root = ReadCheckpointRoot(slot);
-        mutate(root);
-        byte[] payload = Encoding.UTF8.GetBytes(root.ToJsonString());
-        byte[] digest = SHA256.HashData(payload);
-        byte[] header = mf.CheckpointEncoding == "br2"
-            ? Encoding.UTF8.GetBytes("SocietySim.Host/2+br2\n")
-            : Encoding.UTF8.GetBytes("SocietySim.Host/1\n");
-        if (mf.CheckpointEncoding == "br2")
-        {
-            using var ms = new MemoryStream();
-            using (var br = new BrotliStream(ms, CompressionLevel.Optimal, leaveOpen: true))
-                br.Write(payload, 0, payload.Length);
-            payload = ms.ToArray();
-            digest = SHA256.HashData(payload);
-        }
-        using (var fs = File.Create(badSlot))
-        {
-            fs.Write(header, 0, header.Length);
-            fs.Write(digest, 0, digest.Length);
-            fs.Write(payload, 0, payload.Length);
-        }
-        try
-        {
-            string sha = Convert.ToHexStringLower(digest);
-            Reject<Exception>(() =>
-            {
-                using var _ = EngineSession.OpenVerified(mf, badSlot, sha);
-            });
-        }
-        finally
-        {
-            File.Delete(badSlot);
-            File.Delete(badSlot + ".lock");
-        }
     }
 
     private static void TestOptOutParity(string directory)
@@ -319,16 +279,20 @@ internal static class CommandChainsContract
             Require(re.CommandStatus().Groups.Length == 20, "Expected all 20 active groups after reload.");
         }
 
-        TamperAndExpectReject(mf, slot, root =>
+        SaveEdits.Refuse(mf, slot, "Command checkpoint digest mismatch.", root =>
         {
             root["command"]!["digest"] = "0000000000000000000000000000000000000000000000000000000000000000";
-        });
-        TamperAndExpectReject(mf, slot, root =>
+        }, seal: false);
+        SaveEdits.Refuse(mf, slot, "Invalid command checkpoint header or counts.", root =>
         {
-            // Force parent cycle g0 -> g1 in saved checkpoint (plus update inner digest via TamperAndExpectReject helper? Note Tamper checks header too!)
-            // Wait: TamperAndExpectReject recomputes file envelope SHA, NOT inner command digest -> caught by either digest or structural check; let's also tamper inner digest matching!
-            var cmdObj = root["command"]!.AsObject();
-            cmdObj["tick"] = -1;
+            root["command"]!["tick"] = -1;
+        });
+        SaveEdits.Refuse(mf, slot, "Cycle or broken parent in command hierarchy checkpoint.", root =>
+        {
+            // g0 is the parent of g1, so this makes a cycle.
+            var g0 = root["command"]!["groups"]!.AsArray().Single(g => (string?)g!["groupId"] == "g0")!;
+            g0["parentGroupId"] = "g1";
+            g0["depth"] = 2;
         });
     }
 
@@ -621,12 +585,12 @@ internal static class CommandChainsContract
         }
 
         // Structural checkpoint tamper validation
-        TamperAndExpectReject(mf, slot, root =>
+        SaveEdits.Refuse(mf, slot, "Root command group must have depth 0.", root =>
         {
             var g0 = root["command"]!["groups"]![0]!.AsObject();
-            g0["depth"] = 5; // root depth != 0
+            g0["depth"] = 5;
         });
-        TamperAndExpectReject(mf, slot, root =>
+        SaveEdits.Refuse(mf, slot, "Invalid command group record in checkpoint.", root =>
         {
             var cmd = root["command"]!.AsObject();
             var arr = cmd["groups"]!.AsArray();
