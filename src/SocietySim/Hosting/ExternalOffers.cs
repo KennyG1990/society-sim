@@ -32,7 +32,7 @@ internal sealed partial class Behavior
             "Expected live external offer authority.");
         var key=(p.ProposalId,p.Other);
         var terms=Hash(p);
-        if (!ObserveFence("offer",p.ProposalId,p.Other,grant.Revision,Hash(grant),permits.ContainsKey(key)))
+        if (!ObserveFence("offer",p.ProposalId,p.Other,grant.Revision,Hash(grant),permits.ContainsKey(key),p.Expires))
             return false;
         permits[key]=new(terms,grant.Until,grant.Permitted);
         return true;

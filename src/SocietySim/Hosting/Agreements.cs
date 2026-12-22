@@ -178,6 +178,8 @@ internal sealed partial class Behavior
         return true;
     }
 
+    private long AgreementOver(Agreement a)=>Math.Max(a.Terms.Expires,AgreementEffectiveEnd(a));
+
     // Once a proposal has expired it can't be submitted again, so forgetting it can't bring it back.
     private void DropOldestAgreement()
     {
@@ -185,7 +187,7 @@ internal sealed partial class Behavior
         (bool Last,long End) best=default;
         foreach (var a in agreements.Values)
         {
-            (bool Last,long End) at=(false,Math.Max(a.Terms.Expires,AgreementEffectiveEnd(a)));
+            (bool Last,long End) at=(false,AgreementOver(a));
             if (at.End>=tick || AgreementInUse(a,out at.Last)) continue;
             int order=at.CompareTo(best);
             if (drop!=null && (order>0 || order==0 && string.CompareOrdinal(a.Terms.ProposalId,drop.Terms.ProposalId)>0)) continue;
@@ -193,20 +195,25 @@ internal sealed partial class Behavior
             best=at;
         }
         Require(drop!=null,"Agreement limit reached.");
-        string id=drop!.Terms.ProposalId;
+        Forget(drop!);
+    }
+
+    private void Forget(Agreement a)
+    {
+        string id=a.Terms.ProposalId;
         agreements.Remove(id);
-        var m=minds[drop.Terms.ActorId];
+        var m=minds[a.Terms.ActorId];
         if (m.Goals?.Any(g=>g.Rule.ProposalId==id)!=true) return;
         var goals=m.Goals.Where(g=>g.Rule.ProposalId!=id).ToArray();
         var directions=m.Directions?.Where(d=>goals.Any(g=>g.Rule.GoalId==d.Report.GoalId)).ToArray();
-        minds[drop.Terms.ActorId]=m with { Goals=goals is { Length:>0 } ? goals : null,
+        minds[a.Terms.ActorId]=m with { Goals=goals is { Length:>0 } ? goals : null,
             Directions=directions is { Length:>0 } ? directions : null };
     }
 
     // An ended agreement still matters while its actor's step may be judged by it, or while a help policy names its duty.
     // An actor without an agenda can take a second job in one tick or during a step, so the last duty goes only when no other
-    // agreement can, and not while the actor is busy.
-    private bool AgreementInUse(Agreement a,out bool last)
+    // agreement can, and not while the actor is busy. `together` holds the agreements that would go in the same step.
+    private bool AgreementInUse(Agreement a,out bool last,HashSet<string>? together=null)
     {
         string id=a.Terms.ProposalId;
         var m=minds[a.Terms.ActorId];
@@ -214,7 +221,7 @@ internal sealed partial class Behavior
         if (m.RetiredAt!=null) return false;
         if (m.Step?.RightProposalId==id) return true;
         if (m.Goals?.Any(g=>g.Rule.ProposalId==id)!=true) return false;
-        last=m.Goals.All(g=>g.Rule.ProposalId==id);
+        last=m.Goals.All(g=>g.Rule.ProposalId is {} other && (other==id || together?.Contains(other)==true));
         if (m.Step?.ActionId is string act && actions[act].AgreementOnly==true ||
             last && (m.Step!=null || m.BusyAt==tick)) return true;
         return m.Goals.Any(g=>g.Rule.ProposalId==id &&
