@@ -37,4 +37,12 @@ When `returnDue` is true for a `"borrowed"` asset:
 
 Query all or filtered records via `assetStatus` (`AssetQuery`: `assetId`, `holderId`, `ownerId`, `lenderId`) returning `AssetStatusView`. Both `plain` and `br2` checkpoints persist `AutonomyImage.Assets` protected by `AssetDigest` and validate every active loan, handoff/update/report/return record, and pending `returnAsset` step on reload.
 
-See `tests/check_borrowed_assets.py` and `tests/HostContract/BorrowedAssets.cs`.
+## Long-running worlds
+
+Loans never have to stop because a list is full. This works the same in every save format and needs no setting.
+
+- **Events:** the engine keeps up to `32768` event IDs from loans, handoffs and reports. A full list drops the `1024` oldest that no tracked asset still names. Every request must carry the current tick, so one whose ID is gone still can't be applied again. Events of the current tick always stay. If they fill at least half of a full list, the next event is refused with `Asset event log limit reached.` until the next tick.
+- **Assets:** the engine tracks up to `4096` assets. When a new one is lent and the list is full, the asset returned longest ago is dropped, if that was before the current tick. Assets that are borrowed or missing are never dropped, so `4096` of those refuse a new one with `Tracked asset limit reached.` A dropped asset is unknown to `assetStatus`, no longer blocks its site from retiring, and can be lent again as a new asset, starting at `loanRevision` 1.
+- **Saves:** two optional fields are written only when needed. `eventsThisTick` appears in a save made in the same tick as an event, once more than `16384` are kept. `droppedAssets` appears after the first asset is dropped. Engines without this feature refuse a save that has either field.
+
+See `tests/check_borrowed_assets.py`, `tests/HostContract/BorrowedAssets.cs` and `tests/HostContract/BorrowedAssetLimits.cs`.

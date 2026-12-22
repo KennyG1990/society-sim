@@ -42,6 +42,10 @@ Long-running simulations with continuous procedures or shortage dispatches recyc
 - **Completions that granted skill are kept** without their order, because opening a save checks each gain against its completion. Skill levels never change through pruning. The ID of such an order cannot be used again: `openOrder` and `postShortageOrder` refuse it with `"Order ID belongs to finished work that granted skill."`.
 - **One-way save change:** a `br2` save holding such a completion cannot be opened by engines without this rule. Saves in which no order with a used completion was pruned keep their format. A completion without its order is accepted only in `br2` saves and only when a stored gain uses it.
 
+A capacity claim released in the current tick keeps its order until the next tick, so a repeated release can't reach a new order with the same ID.
+
+Borrowed assets and command records clean up full lists without a setting: see [borrowed assets](borrowed-assets.md#long-running-worlds) and [command](command.md).
+
 ## 5. Lockless Checkpoint Export & Stream/Byte Restore
 
 To support host-managed quicksaves and in-memory persistence pipelines without `.lock` sidecar contention:

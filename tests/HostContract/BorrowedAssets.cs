@@ -93,7 +93,7 @@ internal static class BorrowedAssetsContract
         return Convert.ToHexStringLower(raw.AsSpan(nl + 1, 32));
     }
 
-    private static JsonObject ReadCheckpointRoot(string slot, out bool compressed, out string header)
+    internal static JsonObject ReadCheckpointRoot(string slot, out bool compressed, out string header)
     {
         byte[] raw = File.ReadAllBytes(slot);
         int nl = Array.IndexOf(raw, (byte)'\n');
@@ -143,7 +143,31 @@ internal static class BorrowedAssetsContract
         return Convert.ToHexStringLower(SHA256.HashData(bytes));
     }
 
-    private static void TamperAssetsAndExpectReject(HostManifest manifest, string slot, Action<JsonObject, JsonObject> mutate, string expectedError)
+    /// <summary>Writes edited assets with matching digests, so only the engine's own checks can refuse them.</summary>
+    internal static string WriteAssets(string slot, JsonObject root, bool compressed, string header)
+    {
+        var assetsObj = root["behavior"]!["autonomy"]!["assets"]!.AsObject();
+        assetsObj["digest"] = ComputeTestAssetDigest(root, assetsObj);
+        byte[] nextPayload;
+        if (!compressed)
+            nextPayload = Encoding.UTF8.GetBytes(root.ToJsonString());
+        else
+        {
+            using var ms = new MemoryStream();
+            using (var br = new BrotliStream(ms, CompressionMode.Compress, leaveOpen: true))
+                br.Write(Encoding.UTF8.GetBytes(root.ToJsonString()));
+            nextPayload = ms.ToArray();
+        }
+        byte[] digest = SHA256.HashData(nextPayload);
+        byte[] framed = new byte[header.Length + 32 + nextPayload.Length];
+        Encoding.UTF8.GetBytes(header, framed.AsSpan(0, header.Length));
+        digest.CopyTo(framed, header.Length);
+        nextPayload.CopyTo(framed, header.Length + 32);
+        File.WriteAllBytes(slot, framed);
+        return Convert.ToHexStringLower(digest);
+    }
+
+    internal static void TamperAssetsAndExpectReject(HostManifest manifest, string slot, Action<JsonObject, JsonObject> mutate, string expectedError)
     {
         byte[] original = File.ReadAllBytes(slot);
         try
@@ -155,26 +179,7 @@ internal static class BorrowedAssetsContract
             Require(recomputed == origDigest, $"Test AssetDigest mismatch before tamper: {recomputed} != {origDigest}");
 
             mutate(root, assetsObj);
-            assetsObj["digest"] = ComputeTestAssetDigest(root, assetsObj);
-
-            byte[] nextPayload;
-            if (!compressed)
-                nextPayload = Encoding.UTF8.GetBytes(root.ToJsonString());
-            else
-            {
-                using var ms = new MemoryStream();
-                using (var br = new BrotliStream(ms, CompressionMode.Compress, leaveOpen: true))
-                    br.Write(Encoding.UTF8.GetBytes(root.ToJsonString()));
-                nextPayload = ms.ToArray();
-            }
-            byte[] digest = SHA256.HashData(nextPayload);
-            byte[] framed = new byte[header.Length + 32 + nextPayload.Length];
-            Encoding.UTF8.GetBytes(header, framed.AsSpan(0, header.Length));
-            digest.CopyTo(framed, header.Length);
-            nextPayload.CopyTo(framed, header.Length + 32);
-            File.WriteAllBytes(slot, framed);
-
-            string hexDigest = Convert.ToHexStringLower(digest);
+            string hexDigest = WriteAssets(slot, root, compressed, header);
             try
             {
                 using var s = EngineSession.OpenVerified(manifest, slot, hexDigest);
