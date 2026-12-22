@@ -130,7 +130,16 @@ internal sealed record MarketJournalEntry(
     int? CaseAppealCount = null,
     int? InstitutionCount = null);
 
-internal sealed record MarketsImage(MarketJournalEntry[] Events);
+/// <summary>A quote as it stood when its older price signals were dropped. Carry is the part of a coin it still owes.</summary>
+internal sealed record MarketAnchor(string Site, string Good, long Price, long Carry, long LastTick, long Signals);
+
+/// <summary>The first Kept events happened before the quotes below were taken, with the dropped signals between them.</summary>
+internal sealed record MarketsFold(int Kept, MarketAnchor[] Quotes);
+
+internal sealed record MarketsImage(MarketJournalEntry[] Events)
+{
+    public MarketsFold? Folded { get; init; }
+}
 
 internal sealed class MarketsBook
 {
@@ -147,6 +156,7 @@ internal sealed class MarketsBook
         public int StepBps { get; } = config.StepBps;
         public long ClearedUnits { get; private set; }
         public long LastTick { get; private set; } = config.Tick;
+        public long Dropped { get; set; }
         private long price = config.BasePrice;
         // Part of a coin left over from scaled signals, in 1 / (10,000 * ReferenceUnits) of a coin.
         private Int128 carry;
@@ -201,6 +211,22 @@ internal sealed class MarketsBook
             ClearedUnits = checked(ClearedUnits + trade.Units);
         }
 
+        public QuoteState Copy() => (QuoteState)MemberwiseClone();
+
+        public MarketAnchor Anchor() => new(Site, Good, price, (long)carry, LastTick, Dropped);
+
+        public void Resume(MarketAnchor saved)
+        {
+            Int128 coin = (Int128)10_000 * (config.ReferenceUnits ?? 0);
+            if (saved.Signals < 1 || saved.LastTick < LastTick || saved.Price < MinPrice || saved.Price > MaxPrice ||
+                saved.Carry != 0 && Int128.Abs(saved.Carry) >= coin ||
+                saved.Price == MaxPrice && saved.Carry > 0 || saved.Price == MinPrice && saved.Carry < 0)
+                throw new InvalidDataException("Invalid saved market price.");
+            Set(saved.Price, saved.Carry);
+            LastTick = saved.LastTick;
+            Dropped = saved.Signals;
+        }
+
         public MarketQuoteView View(long tick) =>
             new(Site, Good, PriceAt(tick), BasePrice, MinPrice, MaxPrice, StepBps, ClearedUnits, LastTick,
                 config.ReferenceUnits, config.MeanReversionBpsPerTick);
@@ -228,7 +254,7 @@ internal sealed class MarketsBook
                 EvadedTax, [.. Witnesses], Confiscated, ConfiscationId);
     }
 
-    private readonly List<MarketJournalEntry> ordered = [];
+    private readonly Queue<MarketJournalEntry> ordered = [];
     private readonly Dictionary<string, MarketJournalEntry> byEventId = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Site, string Good), QuoteState> quotes = [];
     private readonly Dictionary<(string Site, string Good), TaxPolicyRequest> activePolicies = [];
@@ -237,6 +263,87 @@ internal sealed class MarketsBook
     private readonly List<SeizureView> seizures = [];
     private readonly HashSet<string> expectedTradeLotIds = new(StringComparer.Ordinal);
     private BigInteger taxCollectedTotal = BigInteger.Zero;
+
+    // With a limit on price signals, everything up to the last dropped one moves out of `ordered`: other events to `settled`,
+    // their effect on prices to `anchors`. This happens as events arrive, so saving and reopening change no answer.
+    private readonly List<MarketJournalEntry> settled = [];
+    private readonly Dictionary<(string Site, string Good), QuoteState> anchors = [];
+    private readonly Queue<long> signalTicks = [];
+    private long historyFrom;
+    private int? retainSignals;
+
+    internal int? RetainSignals
+    {
+        set
+        {
+            retainSignals = value;
+            DropSignals();
+        }
+    }
+
+    private void Record(string eventId, long tick, MarketJournalEntry entry)
+    {
+        byEventId.Add(eventId, entry);
+        ordered.Enqueue(entry);
+        if (entry.Signal != null) signalTicks.Enqueue(tick);
+        Tick = tick;
+        DropSignals();
+    }
+
+    // Only signals from before the current tick go, so repeating one is always refused as late and can't count twice.
+    private void DropSignals()
+    {
+        while (signalTicks.Count > retainSignals && signalTicks.Peek() < Tick)
+        {
+            MarketJournalEntry entry;
+            do
+            {
+                entry = ordered.Dequeue();
+                if (entry.Config is { } config) anchors.Add((config.Site, config.Good), new(config));
+                else if (entry.Trade is { Covert: false } trade && anchors.TryGetValue((trade.Site, trade.Good), out var traded)) traded.Trade(trade);
+                if (entry.Signal == null) settled.Add(entry);
+            }
+            while (entry.Signal == null);
+            var quote = anchors[(entry.Signal.Site, entry.Signal.Good)];
+            quote.Signal(entry.Signal);
+            quote.Dropped++;
+            byEventId.Remove(entry.Signal.EventId);
+            historyFrom = signalTicks.Dequeue();
+        }
+    }
+
+    private void ResumeFrom(MarketAnchor[] saved)
+    {
+        MarketAnchor? last = null;
+        foreach (var anchor in saved)
+        {
+            if (anchor == null || !quotes.TryGetValue((anchor.Site, anchor.Good), out var quote) ||
+                last != null && InOrder(last, anchor) >= 0)
+                throw new InvalidDataException("Invalid saved market prices.");
+            quote.Resume(anchor);
+            last = anchor;
+            historyFrom = Math.Max(historyFrom, anchor.LastTick);
+        }
+        if (saved.Length == 0 || historyFrom < Tick)
+            throw new InvalidDataException("Invalid saved market prices.");
+        settled.AddRange(ordered);
+        ordered.Clear();
+        foreach (var (key, quote) in quotes) anchors.Add(key, quote.Copy());
+        Tick = historyFrom;
+    }
+
+    private static int InOrder(MarketAnchor a, MarketAnchor b) =>
+        string.CompareOrdinal(a.Site, b.Site) is var sites && sites != 0 ? sites : string.CompareOrdinal(a.Good, b.Good);
+
+    internal long DroppedCount => anchors.Values.Sum(q => q.Dropped);
+    internal static long DroppedSignals(MarketsImage? image) =>
+        image?.Folded?.Quotes.Aggregate(0L, (sum, q) => unchecked(sum + (q?.Signals ?? 0))) ?? 0;
+
+    internal void CheckHistory(long asOfTick)
+    {
+        if (asOfTick < historyFrom)
+            throw new ArgumentException(FormattableString.Invariant($"Market prices from before tick {historyFrom} are no longer kept."));
+    }
 
     public long Tick { get; private set; }
     internal int ExpectedPaymentCount { get; private set; }
@@ -252,7 +359,7 @@ internal sealed class MarketsBook
         IEnumerable<QuoteState> known = quotes.Values.Where(q => q.Site == siteId);
         if (asOfTick < Tick)
         {
-            var replay = new Dictionary<string, QuoteState>(StringComparer.Ordinal);
+            var replay = anchors.Values.Where(q => q.Site == siteId).ToDictionary(q => q.Good, q => q.Copy(), StringComparer.Ordinal);
             foreach (var entry in ordered)
             {
                 long entryTick = entry.Config?.Tick ?? entry.Signal?.Tick ?? entry.Trade?.Tick ?? entry.Policy?.Tick ?? entry.Seizure?.Tick ?? 0;
@@ -359,9 +466,7 @@ internal sealed class MarketsBook
             throw new InvalidOperationException("Market quote is already configured for this site and good.");
 
         quotes[(input.Site, input.Good)] = new(input);
-        byEventId.Add(input.EventId, entry);
-        ordered.Add(entry);
-        Tick = input.Tick;
+        Record(input.EventId, input.Tick, entry);
         return true;
     }
 
@@ -385,9 +490,7 @@ internal sealed class MarketsBook
 
         quote.Signal(input);
 
-        byEventId.Add(input.EventId, entry);
-        ordered.Add(entry);
-        Tick = input.Tick;
+        Record(input.EventId, input.Tick, entry);
         return true;
     }
 
@@ -427,9 +530,7 @@ internal sealed class MarketsBook
             SocialCount: social.Count,
             InstitutionCount: institutionCount ?? institution.Count);
         activePolicies[(input.Site, input.Good ?? "")] = input;
-        byEventId.Add(input.EventId, entry);
-        ordered.Add(entry);
-        Tick = input.Tick;
+        Record(input.EventId, input.Tick, entry);
         return true;
     }
 
@@ -595,9 +696,7 @@ internal sealed class MarketsBook
             Trade: normalized,
             InstitutionCount: institutionCount ?? institution.Count);
         expectedTradeLotIds.Add(lotLegId);
-        byEventId.Add(normalized.EventId, entry);
-        ordered.Add(entry);
-        Tick = normalized.Tick;
+        Record(normalized.EventId, normalized.Tick, entry);
         return true;
     }
 
@@ -716,9 +815,7 @@ internal sealed class MarketsBook
         covert.ConfiscationId = input.EventId;
         seizures.Add(new(input.EventId, input.Tick, input.Group, input.ActorId, input.CovertTradeId,
             input.CaseId, input.TargetActor, input.FineAmount));
-        byEventId.Add(input.EventId, entry);
-        ordered.Add(entry);
-        Tick = input.Tick;
+        Record(input.EventId, input.Tick, entry);
         return true;
     }
 
@@ -787,7 +884,11 @@ internal sealed class MarketsBook
         return new(q.View, quoteViews, policyViews, totalStr, actorCov, actorSeizures, q.AsOfTick);
     }
 
-    public MarketsImage Capture() => new(ordered.ToArray());
+    public MarketsImage Capture() => new([.. settled, .. ordered])
+    {
+        Folded = settled.Count == 0 ? null
+            : new(settled.Count, anchors.Values.Where(q => q.Dropped > 0).Select(q => q.Anchor()).Order(Comparer<MarketAnchor>.Create(InOrder)).ToArray())
+    };
 
     public static MarketsBook Restore(
         MarketsImage image,
@@ -812,10 +913,15 @@ internal sealed class MarketsBook
                 : null;
         try
         {
+            if (image.Folded is { } folded && (folded.Kept < 1 || folded.Kept >= image.Events.Length))
+                throw new InvalidDataException("Invalid saved market prices.");
+            int left = image.Folded?.Kept ?? 0;
             foreach (var row in image.Events)
             {
                 if (row == null)
                     throw new InvalidDataException("Null market journal entry in checkpoint.");
+                if (left > 0 && row.Signal != null)
+                    throw new InvalidDataException("A price signal comes before the saved market prices.");
                 int setCount = (row.Config != null ? 1 : 0) + (row.Signal != null ? 1 : 0) +
                                (row.Policy != null ? 1 : 0) + (row.Trade != null ? 1 : 0) + (row.Seizure != null ? 1 : 0);
                 if (setCount != 1)
@@ -866,7 +972,10 @@ internal sealed class MarketsBook
                 };
                 if (!applied)
                     throw new InvalidDataException("Duplicate market event in checkpoint.");
+                if (left > 0 && --left == 0) book.ResumeFrom(image.Folded!.Quotes);
             }
+            if (image.Folded != null && book.Tick <= book.historyFrom)
+                throw new InvalidDataException("Invalid saved market prices.");
             if (book.ExpectedPaymentCount != bank.MarketPaymentCount)
                 throw new InvalidDataException("Unmatched market or tax ledger payment.");
             var actualLots = commerce.MarketLotTrades.Select(t => t.EventId).ToHashSet(StringComparer.Ordinal);

@@ -1882,6 +1882,8 @@ internal sealed class NetworkBook
             throw new ArgumentException("Supply a nonnegative asOfTick within bounds.");
         long asOf = query?.AsOfTick ?? Math.Max(Tick, Math.Max(markets?.Tick ?? 0, lifecycle?.LastTick ?? 0));
 
+        markets?.CheckHistory(asOf);
+
         ICollection<SettlementRelationView> asOfRelations;
         if (asOf >= Tick)
         {
@@ -1947,14 +1949,15 @@ internal sealed class NetworkBook
     private static bool SameLifecycleEvent(LifecycleEvent a, LifecycleEvent b) =>
         a == b;
 
-    private static bool SameSummary(NetworkSummaryView a, NetworkSummaryView b) =>
-        a.Tick == b.Tick &&
-        a.NetworkDigest == b.NetworkDigest &&
-        a.Settlements.SequenceEqual(b.Settlements) &&
-        a.Routes.SequenceEqual(b.Routes) &&
-        a.Relations.SequenceEqual(b.Relations) &&
-        a.CaravanManifests.SequenceEqual(b.CaravanManifests) &&
-        a.Messages.SequenceEqual(b.Messages);
+    // A br2 save may leave the caravan list out. The network digest covers every caravan on it.
+    private static bool SameSummary(NetworkSummaryView rebuilt, NetworkSummaryView saved) =>
+        rebuilt.Tick == saved.Tick &&
+        rebuilt.NetworkDigest == saved.NetworkDigest &&
+        rebuilt.Settlements.SequenceEqual(saved.Settlements) &&
+        rebuilt.Routes.SequenceEqual(saved.Routes) &&
+        rebuilt.Relations.SequenceEqual(saved.Relations) &&
+        (saved.CaravanManifests.Length == 0 || rebuilt.CaravanManifests.SequenceEqual(saved.CaravanManifests)) &&
+        rebuilt.Messages.SequenceEqual(saved.Messages);
 
     public static NetworkBook Restore(
         NetworkImage image,

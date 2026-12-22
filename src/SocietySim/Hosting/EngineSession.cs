@@ -592,6 +592,7 @@ public sealed partial class EngineSession : IDisposable
             behavior.RuntimeRetainSettledHazards = checkpointEncoding == "br2" ? compactionPolicy.RetainSettledHazards : null;
             behavior.RuntimeRetainSustainedEvents = checkpointEncoding == "br2" ? compactionPolicy.RetainSustainedEvents : null;
         }
+        if (markets != null) markets.RetainSignals = checkpointEncoding == "br2" ? compactionPolicy.RetainMarketSignals : null;
         if (memory != null)
         {
             memory.Social = social;
@@ -658,6 +659,11 @@ public sealed partial class EngineSession : IDisposable
         int foldedUses = workImg?.Compacted?.FoldedUses ?? 0;
         int foldedHab = behImg?.Autonomy?.FoldedMap?.FoldedThroughRevision ?? 0;
         int foldedNeed = behImg?.CompactedNeedDeltas?.FoldedCount ?? 0;
+        var marketImg = markets?.Capture() ?? image.Markets;
+        long foldedSignals = MarketsBook.DroppedSignals(marketImg);
+        var networkImg = settlementNetwork?.Capture() ?? image.Network;
+        if (compactionPolicy.OmitCaravanManifests == true && networkImg != null)
+            networkImg = networkImg with { Summary = networkImg.Summary with { CaravanManifests = [] } };
         return new(world, memImg, ledImg,
             civic?.Capture() ?? image.Civic, workImg, identities?.Capture() ?? image.Identities,
             behImg, social?.Capture() ?? image.Social,
@@ -670,11 +676,11 @@ public sealed partial class EngineSession : IDisposable
             Contests = contests?.Capture() ?? image.Contests,
             Households = households?.Capture() ?? image.Households,
             Chronicle = chronicle?.Capture() ?? image.Chronicle,
-            Markets = markets?.Capture() ?? image.Markets,
+            Markets = marketImg,
             Coalitions = coalitions?.Capture() ?? image.Coalitions,
             Affect = affect?.Capture() ?? image.Affect,
             Skills = skills?.Capture() ?? image.Skills,
-            Network = settlementNetwork?.Capture() ?? image.Network,
+            Network = networkImg,
             Command = command?.Capture() ?? image.Command,
             Regions = regions?.Capture() ?? image.Regions,
             Sensors = sensors?.Capture() ?? image.Sensors,
@@ -682,7 +688,8 @@ public sealed partial class EngineSession : IDisposable
             Epoch = new(1, nextSeq, foldedObs, foldedXfer, foldedUses)
             {
                 FoldedHabitatChanges = foldedHab > 0 ? foldedHab : null,
-                FoldedNeedDeltas = foldedNeed > 0 ? foldedNeed : null
+                FoldedNeedDeltas = foldedNeed > 0 ? foldedNeed : null,
+                FoldedMarketSignals = foldedSignals > 0 ? foldedSignals : null
             }
         };
     }
@@ -1096,13 +1103,15 @@ public sealed partial class EngineSession : IDisposable
         {
             int foldedHab = behavior?.FoldedHabitatChanges ?? image.Behavior?.Autonomy?.FoldedMap?.FoldedThroughRevision ?? 0;
             int foldedNeed = behavior?.FoldedNeedDeltaCount ?? image.Behavior?.CompactedNeedDeltas?.FoldedCount ?? 0;
+            long foldedSignals = markets?.DroppedCount ?? MarketsBook.DroppedSignals(image.Markets);
             epoch = Volatile.Read(ref publishedEpoch) ?? new("br2", 0,
                 memory?.FoldedCount ?? image.Memory?.Compacted?.FoldedCount ?? 0,
                 economy?.FoldedTransferCount ?? image.Economy?.Compacted?.FoldedTransfers ?? 0,
                 workday?.FoldedUseCount ?? image.Workday?.Compacted?.FoldedUses ?? 0)
             {
                 FoldedHabitatChanges = foldedHab > 0 ? foldedHab : null,
-                FoldedNeedDeltas = foldedNeed > 0 ? foldedNeed : null
+                FoldedNeedDeltas = foldedNeed > 0 ? foldedNeed : null,
+                FoldedMarketSignals = foldedSignals > 0 ? foldedSignals : null
             };
         }
         return new(world, active.Order(StringComparer.Ordinal).ToArray(), identities?.Count, memory?.ActorCount,
@@ -3416,7 +3425,8 @@ public sealed partial class EngineSession : IDisposable
             Volatile.Write(ref publishedEpoch, new EpochSummary("br2", ep.Sequence, ep.FoldedObservations, ep.FoldedTransfers, ep.FoldedUses)
             {
                 FoldedHabitatChanges = ep.FoldedHabitatChanges,
-                FoldedNeedDeltas = ep.FoldedNeedDeltas
+                FoldedNeedDeltas = ep.FoldedNeedDeltas,
+                FoldedMarketSignals = ep.FoldedMarketSignals
             });
     }
 
@@ -3537,17 +3547,19 @@ public sealed partial class EngineSession : IDisposable
                 if (restored.Epoch is not { Version: 1, Sequence: >= 1, FoldedObservations: >= 0, FoldedTransfers: >= 0, FoldedUses: >= 0 } ||
                     restored.Epoch.FoldedHabitatChanges is not (null or >= 1) ||
                     restored.Epoch.FoldedNeedDeltas is not (null or >= 1) ||
+                    restored.Epoch.FoldedMarketSignals is not (null or >= 1) ||
                     restored.Epoch.FoldedObservations != (restored.Memory?.Compacted?.FoldedCount ?? 0) ||
                     restored.Epoch.FoldedTransfers != (restored.Economy?.Compacted?.FoldedTransfers ?? 0) ||
                     restored.Epoch.FoldedUses != (restored.Workday?.Compacted?.FoldedUses ?? 0) ||
                     (restored.Epoch.FoldedHabitatChanges ?? 0) != (restored.Behavior?.Autonomy?.FoldedMap?.FoldedThroughRevision ?? 0) ||
-                    (restored.Epoch.FoldedNeedDeltas ?? 0) != (restored.Behavior?.CompactedNeedDeltas?.FoldedCount ?? 0))
+                    (restored.Epoch.FoldedNeedDeltas ?? 0) != (restored.Behavior?.CompactedNeedDeltas?.FoldedCount ?? 0) ||
+                    (restored.Epoch.FoldedMarketSignals ?? 0) != MarketsBook.DroppedSignals(restored.Markets))
                     throw new InvalidDataException("Invalid br2 epoch metadata.");
                 PublishEpochIfBr2(true, restored);
             }
             else if (restored.Epoch != null || restored.Memory?.Compacted != null ||
                      restored.Economy?.Compacted != null || restored.Workday?.Compacted != null ||
-                     restored.Behavior?.Autonomy?.FoldedMap != null ||
+                     restored.Behavior?.Autonomy?.FoldedMap != null || restored.Markets?.Folded != null ||
                      restored.Behavior?.CompactedNeedDeltas != null ||
                      Behavior.CompletionsWithoutOrder(restored.Behavior?.Autonomy?.Work).Any())
             {
