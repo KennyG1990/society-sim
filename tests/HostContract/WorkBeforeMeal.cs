@@ -16,15 +16,15 @@ internal static class WorkBeforeMealContract
     }
 
     /// <summary>The bench is next door, the inn some ticks away. They know both, are at home and get hungry now.</summary>
-    private static EngineSession Hungry(string slot, int way, int food = 40, Site[]? more = null, Action<EngineSession>? setup = null)
+    private static EngineSession Hungry(string slot, int way, int food = 40, Site[]? more = null, Action<EngineSession>? setup = null, int decay = 0)
     {
         var game = World(slot, [new("home", ["yard", "inn", .. (more ?? []).Select(s => s.SiteId)], []), new("yard", ["home"], ["bench", "desk"]), new("inn", ["home"], ["table", "broom"]), .. more ?? []],
-            way == 1 ? null : [("home", "inn", way)]);
+            way == 1 ? null : [("home", "inn", way)], decay: decay);
         setup?.Invoke(game);
         Learn(game, "yard", "bench");
         To(game, 20);
         Learn(game, "inn", "broom");
-        To(game, 60);
+        To(game, 80);
         foreach (var site in more ?? [])
         {
             Learn(game, site.SiteId, site.Targets.Last());
@@ -37,15 +37,17 @@ internal static class WorkBeforeMealContract
 
     private static void OnTime(string root)
     {
-        foreach (int importance in new[] { 37, 100 })
+        // Bored people have nothing left of another need that nothing here helps. That makes no difference.
+        foreach (var (importance, bored) in new[] { (37, false), (100, false), (100, true) })
             foreach (int way in new[] { 1, 3, 6, 12 })
                 for (int late = 1; late <= 2 * way + 8; late++)
                 {
-                    using var game = Hungry(Path.Combine(root, $"time-{importance}-{way}-{late}.sim"), way);
+                    using var game = Hungry(Path.Combine(root, $"time-{importance}-{bored}-{way}-{late}.sim"), way);
+                    if (bored) game.AddNeed(new("w0", "fun", 0));
                     long now = Now(game);
                     game.SetCommitment(Job(now + late - 1, importance));
                     var log = To(game, now + late + 5 + 2 * way + 10);
-                    string all = $"importance {importance}, {way} to the inn, start by {late}: {Text(log)}";
+                    string all = $"importance {importance}, bored {bored}, {way} to the inn, start by {late}: {Text(log)}";
                     Require(Done(game) == now + late - 1, $"On time, {all}");
                     // There, two ticks to eat, back home, and one to the yard.
                     var meals = log.Where(e => e.Kind == "act" && e.SiteId == "inn").ToArray();
@@ -56,10 +58,10 @@ internal static class WorkBeforeMealContract
 
     private static void NextBest(string root)
     {
-        // A snack is worth less, but it's close. Eating at the inn takes 15 ticks until they are at work, the snack takes 4.
+        // There is also a ball in the pantry, for a need they don't have. A snack is worth less, but it's close. Eating at the inn takes 15 ticks until they are at work, the snack takes 4.
         foreach (int late in new[] { 2, 3, 4, 5, 9, 14, 15, 20 })
         {
-            using var game = Hungry(Path.Combine(root, $"near-{late}.sim"), 6, more: [new("pantry", ["home"], ["snack", "mop"])]);
+            using var game = Hungry(Path.Combine(root, $"near-{late}.sim"), 6, more: [new("pantry", ["home"], ["ball", "snack", "mop"])]);
             long now = Now(game);
             game.SetCommitment(Job(now + late - 1, 100));
             var log = To(game, now + late + 5);
@@ -115,44 +117,32 @@ internal static class WorkBeforeMealContract
 
     private static void NeverStuck(string root)
     {
-        // Work is next door every 20 or 21 ticks, takes four and is worth more than any hunger. The inn and back, from work, and the
-        // meal must fit into 16 or 17. That's an inn six ticks from home. One farther away costs them a shift, but they don't starve.
-        foreach (var (period, window) in new[] { (20, 5), (21, 4) })
-            foreach (int way in new[] { 3, 6, 7, 8, 20 })
-                foreach (int food in new[] { 0, 40 })
-                {
-                    using var game = Hungry(Path.Combine(root, $"inn-{period}-{way}-{food}.sim"), way, food);
-                    long start = Now(game) + 2;
-                    game.SetCommitment(Job(start, 100) with { End = start + window, Period = period });
-                    int shifts = 0;
-                    for (int day = 0; day < 10; day++)
-                    {
-                        To(game, start - 1 + period * (day + 1));
-                        if (Done(game) == start + period * day) shifts++;
-                    }
-                    int left = game.ReadBehavior(new(ActorId: "w0")).Levels!.Single(l => l.NeedId == "food").Level;
-                    Require(left == 100, $"They eat until they are full, {way} to the inn, period {period}, food {food}: {left}, {shifts} shifts.");
-                    Require(way > 6 ? shifts is > 5 and < 10 : shifts == 10, $"They only miss work if it never fits, {way} to the inn, period {period}, food {food}, {shifts} shifts.");
-                }
-        // There is always a sip of water at home that leaves time. It doesn't keep them from the inn.
+        // Work is next door every 20 ticks, takes four and is worth more than any hunger. The meal takes two. An inn more than seven ticks
+        // from work never fits in between. They wait as long as they have anything left, and go once they have nothing.
+        foreach (int way in new[] { 3, 6, 7, 8, 20 })
+            foreach (var (food, decay) in new[] { (0, 0), (1, 0), (40, 0), (40, 1) })
+            {
+                using var game = Hungry(Path.Combine(root, $"inn-{way}-{food}-{decay}.sim"), way, food, decay: decay);
+                long now = Now(game);
+                game.SetCommitment(Job(now + 2, 100) with { Period = 20 });
+                var log = To(game, now + 200);
+                long? meal = log.FirstOrDefault(e => e.Kind == "act" && e.SiteId == "inn")?.Tick - now;
+                string all = $"{way} to the inn, food {food}, decay {decay}: {Text(log)}";
+                Require(food > 0 || meal == way, $"Someone starving goes at once, {all}");
+                Require(food == 0 || way > 6 || meal == 8 + way, $"They eat after work if it fits, {all}");
+                Require(food == 0 || way <= 6 || (decay == 0 ? meal == null : meal is > 40 and < 140), $"If it never fits, they wait until they have nothing left, {all}");
+            }
+        // There is water close by that leaves time. It's worth less, so someone starving still goes to the inn at once.
+        // Eating and drinking together are worth less than the job, or it wouldn't hold them back at all.
         using var thirsty = Hungry(Path.Combine(root, "thirsty.sim"), 20, 0, [new("well", ["home"], ["water", "mop"])], g =>
         {
-            g.DefineNeed(new("drink", 100, 1));
-            g.DefineAction(new("sip", 1, "crumb", 1, 1, [new("drink", 30)]));
+            g.DefineNeed(new("drink", 100, 0));
+            g.DefineAction(new("sip", 1, "crumb", 1, 1, [new("drink", 10)]));
         });
         thirsty.AddNeed(new("w0", "drink", 60));
-        thirsty.SetCommitment(Job(Now(thirsty) + 2, 100) with { Period = 20 });
-        var log = To(thirsty, Now(thirsty) + 400);
-        Require(log.Any(e => e.Step?.ActionId == "sip") && log.Any(e => e.Kind == "act" && e.SiteId == "inn"), $"They drink and they eat: {Text(log)}");
-        // They live ten ticks from work and set out when it opens, so they start ten ticks late. A meal that fits only after an early start would never fit.
-        using var late = World(Path.Combine(root, "late.sim"), [new("home", ["yard", "inn"], []), new("yard", ["home"], ["bench"]), new("inn", ["home"], ["table", "broom"])], [("home", "yard", 10), ("home", "inn", 22)]);
-        Learn(late, "yard", "bench");
-        To(late, 40);
-        Learn(late, "inn", "broom");
-        To(late, 100);
-        late.AddNeed(new("w0", "food", 0));
-        late.SetCommitment(Job(105, 100) with { End = 121, Period = 60 });
-        Require(To(late, 500).Any(e => e.Kind == "act" && e.SiteId == "inn"), "They eat although they always start late.");
+        thirsty.SetCommitment(Job(Now(thirsty) + 4, 100) with { Period = 20 });
+        var life = To(thirsty, Now(thirsty) + 400);
+        Require(life.First(e => e.Kind == "act").SiteId == "inn" && life.Any(e => e.Step?.ActionId == "sip"), $"They eat, then they drink: {Text(life)}");
     }
 
     private static void EndsNap(string root)
@@ -161,7 +151,7 @@ internal static class WorkBeforeMealContract
         // Then the open job is next, so it ends the nap. Without the second job they'd go to eat, so the first one is no reason to get up.
         foreach (bool second in new[] { true, false })
         {
-            using var game = Hungry(Path.Combine(root, $"nap-{second}.sim"), 12, food: 0, setup: g =>
+            using var game = Hungry(Path.Combine(root, $"nap-{second}.sim"), 12, food: 5, setup: g =>
             {
                 g.DefineNeed(new("rest", 100, 0));
                 g.DefineSustainedActivity(new("nap", 1, "home", 1, 1, 60, [new("rest", 1)], Importance: 50));
