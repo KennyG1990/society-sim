@@ -31,7 +31,7 @@ internal sealed partial class Behavior(string world)
 {
     internal const int MaxNeedDeltas = 65_536;
     internal const int MaxFoldedNeedDeltas = 1_000_000;
-    private readonly Dictionary<string, Participant> actors = new(StringComparer.Ordinal);
+    private readonly ActorTable<Participant> actors = new();
     private readonly Dictionary<string, Store> targets = new(StringComparer.Ordinal);
     private readonly Queue<NeedDelta> needDeltas = [];
     private readonly Dictionary<string, (NeedDelta Delta, long Number)> needDeltasById = new(StringComparer.Ordinal);

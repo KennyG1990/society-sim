@@ -250,7 +250,7 @@ internal sealed partial class Behavior
     private readonly Dictionary<(string,int),Procedure> procedures=[];
     private readonly Dictionary<(string,string),FacilityReport> reports=[];
     private readonly Dictionary<string,BatchState> batches=new(StringComparer.Ordinal);
-    private readonly Dictionary<string,string> carrying=new(StringComparer.Ordinal);
+    private readonly ActorTable<string> carrying=new();
     private readonly HashSet<string> subjects=new(StringComparer.Ordinal);
     internal bool TrackWorkCompletions { get; set; }
     private readonly Dictionary<(string OrderId, string Token), WorkCompletionRecord> workCompletions = [];

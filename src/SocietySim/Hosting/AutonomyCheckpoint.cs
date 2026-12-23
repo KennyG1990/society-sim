@@ -4,7 +4,7 @@ internal sealed partial class Behavior
 {
     // Rows and their inner arrays are replaced, never mutated. Rebuild the queue and local teaching index.
     private AutonomyImage? CaptureAutonomy(int? retainSustainedEvents = null) => habitat == null ? null :
-        CaptureAutonomy(CurrentFoldedMap(), changes.Count == 0 ? null : changes.ToArray(), retainSustainedEvents);
+        CaptureAutonomy(foldedMap, changes.Count == 0 ? null : changes.ToArray(), retainSustainedEvents);
 
     private AutonomyImage CaptureAutonomy(FoldedHabitat? folded, HabitatChange[]? kept, int? retainSustainedEvents) =>
         new(habitat!, minds.Values.OrderBy(m => m.Profile.ActorId, StringComparer.Ordinal).ToArray(),
@@ -49,8 +49,7 @@ internal sealed partial class Behavior
         int targetFold = FoldableThrough(retain), count = targetFold - foldedThrough;
         if (count > 0)
         {
-            foldedMap = FoldMap(targetFold, withHashes: false);
-            for (int i = 0; i < count; i++) foldedChangeHashes.Add(changes[i].Revision, ChangeFingerprint(changes[i]));
+            foldedMap = FoldMap(targetFold);
             changes.RemoveRange(0, count);
             foldedThrough = targetFold;
         }
@@ -58,13 +57,7 @@ internal sealed partial class Behavior
         nextHabitatFold = changes.Count + trigger - retain;
     }
 
-    // Copying every fingerprint on each fold would slow a long session down, so only a save does it.
-    private FoldedHabitat? CurrentFoldedMap() =>
-        foldedMap is { } fm && fm.FoldedHashes.Count != foldedThrough
-            ? foldedMap = fm with { FoldedHashes = new(foldedChangeHashes) }
-            : foldedMap;
-
-    private FoldedHabitat FoldMap(int targetFold, bool withHashes = true)
+    private FoldedHabitat FoldMap(int targetFold)
     {
         var sSites = new Dictionary<string, Site>(StringComparer.Ordinal);
         var sRetired = new HashSet<string>(StringComparer.Ordinal);
@@ -99,14 +92,12 @@ internal sealed partial class Behavior
         foreach (var kv in sSites)
             foreach (var tid in kv.Value.Targets)
                 sTargetSites[tid] = kv.Key;
-        var sHashes = withHashes ? new Dictionary<int, string>(foldedChangeHashes) : [];
         int foldCountFromLive = targetFold - foldedThrough;
         for (int i = 0; i < foldCountFromLive; i++)
         {
             var c = changes[i];
             ApplyHabitatChange(c, sSites, sRetired, sDisconnected, sTravel, sBrokenAt, sDetached, sDetachedAt,
                 checkRetireGuards: false, targetExists: null, targetSiteMap: c.Kind == "attach" ? sTargetSites : null);
-            if (withHashes) sHashes[c.Revision] = ChangeFingerprint(c);
         }
 
         return new FoldedHabitat(
@@ -121,21 +112,20 @@ internal sealed partial class Behavior
                 .Select(kv => new FoldedEdgeRevision(kv.Key.Item1, kv.Key.Item2, kv.Value)).ToArray(),
             sDetached.Order(StringComparer.Ordinal).ToArray(),
             sDetachedAt.OrderBy(kv => kv.Key, StringComparer.Ordinal)
-                .Select(kv => new FoldedRevisionEntry(kv.Key, kv.Value)).ToArray(),
-            sHashes);
+                .Select(kv => new FoldedRevisionEntry(kv.Key, kv.Value)).ToArray());
     }
 
     private void ApplyFoldedMap(FoldedHabitat fm, Habitat setup)
     {
         ArgumentNullException.ThrowIfNull(fm);
         Require(fm.FoldedThroughRevision is >= 1 and < int.MaxValue, "Invalid folded habitat revision.");
-        if (fm.FoldedHashes is not { } hashes || hashes.Count != fm.FoldedThroughRevision)
-            throw new ArgumentException("Invalid folded habitat hashes.");
-        for (int rev = 1; rev <= fm.FoldedThroughRevision; rev++)
+        // Older saves hold a fingerprint of every folded change. They are checked here and not kept.
+        if (fm.FoldedHashes is { } hashes)
         {
-            Require(hashes.TryGetValue(rev, out string? h) && h is { Length: 32 } && h.All(Uri.IsHexDigit),
-                "Invalid folded habitat fingerprint.");
-            foldedChangeHashes.Add(rev, h!.ToLowerInvariant());
+            Require(hashes.Count == fm.FoldedThroughRevision, "Invalid folded habitat hashes.");
+            for (int rev = 1; rev <= fm.FoldedThroughRevision; rev++)
+                Require(hashes.TryGetValue(rev, out string? h) && h is { Length: 32 } && h.All(Uri.IsHexDigit),
+                    "Invalid folded habitat fingerprint.");
         }
 
         Require(fm.Sites is { Length: > 0 and <= MaxSites }, "Invalid folded habitat sites.");
@@ -219,7 +209,7 @@ internal sealed partial class Behavior
         }
         Require(disconnected.All(brokenAt.ContainsKey), "Missing folded break revision for disconnected edge.");
         Require(detached.All(detachedAt.ContainsKey), "Missing folded detach revision for detached target.");
-        foldedMap = fm;
+        foldedMap = fm with { FoldedHashes = null };
         foldedThrough = fm.FoldedThroughRevision;
         cachedTargetHabitat = null;
         targetSiteCache = null;
