@@ -218,9 +218,11 @@ internal static class SocialDisplayNamesAndTextContract
 
                 var dupSpoken = s.PrepareReply(new(new("listener", "gate bolted open", 1, ListenerId: "visitor"), Presentation: "spoken"));
                 int guardChoice = Array.FindIndex(dupSpoken.Options, o => o.Account.Source == "bob") + 1;
-                s.ResolveReply(new(dupSpoken.Turn, $"{{\"choice\":{guardChoice},\"line\":\"Guard told me the north gate is bolted.\"}}"));
+                var dupSpokenPending = s.ResolveReply(new(dupSpoken.Turn, $"{{\"choice\":{guardChoice},\"line\":\"Guard told me the north gate is bolted.\"}}"));
+                Require(dupSpokenPending.Status == "needs-review",
+                    $"Expected pending-support review in spoken mode, got {dupSpokenPending.Status}/{dupSpokenPending.Reason}");
                 var dupSpokenConf = s.ConfirmReply(new(dupSpoken.Turn, """{"supported":true,"quote":"North gate is bolted."}"""));
-                Require(dupSpokenConf.Reason == "review-selected-account" && dupSpokenConf.Text.StartsWith("My source was bob:", StringComparison.Ordinal),
+                Require(dupSpokenConf.Reason == "selected-account" && dupSpokenConf.Text.StartsWith("My source was bob:", StringComparison.Ordinal),
                     $"Duplicate DisplayName prose in spoken mode must not be trusted without actorId: {dupSpokenConf.Text}");
 
                 // Case C (Failure test #4): DisplayName colliding with another actor's ID ("visitor") is refused; ActorId works
@@ -230,9 +232,11 @@ internal static class SocialDisplayNamesAndTextContract
                     $"Colliding DisplayName must fall back to actorId 'dan': {idCollideRes.Text}");
 
                 var idCollideSpoken = s.PrepareReply(new(new("listener", "dam level", 1, ListenerId: "visitor"), Presentation: "spoken"));
-                s.ResolveReply(new(idCollideSpoken.Turn, """{"choice":1,"line":"visitor told me river dam is high."}"""));
+                var idCollidePending = s.ResolveReply(new(idCollideSpoken.Turn, """{"choice":1,"line":"visitor told me river dam is high."}"""));
+                Require(idCollidePending.Status == "needs-review",
+                    $"Expected pending-support review in spoken mode, got {idCollidePending.Status}/{idCollidePending.Reason}");
                 var idCollideConf = s.ConfirmReply(new(idCollideSpoken.Turn, """{"supported":true,"quote":"River dam level is high."}"""));
-                Require(idCollideConf.Reason == "review-selected-account" && idCollideConf.Text.StartsWith("My source was dan:", StringComparison.Ordinal),
+                Require(idCollideConf.Reason == "selected-account" && idCollideConf.Text.StartsWith("My source was dan:", StringComparison.Ordinal),
                     $"Colliding DisplayName spoken prose must fall back to 'dan': {idCollideConf.Text}");
 
                 // Case C2: SelfName matching only its own ActorId works cleanly
