@@ -292,7 +292,8 @@ internal sealed partial class Behavior
         if (!hazardActive && assigned && batches[key!].Deposit == null) return FindWork(mind, batches[key!], identity, known, routes, out _) != null;
         return FindUncoveredNeedExploration(mind, actor, identity, known, routes, null, later, hazardActive, hereHazardScore, 0,
                 out _, out _, out _, out bool nothingLeft) ||
-            LookAnywhere(mind, known, routes, later, nothingLeft, hazardActive) != null ||
+            // In danger they look for shelter before they look around for no particular reason.
+            hereHazardScore == 0 && LookAnywhere(mind, known, routes, later, nothingLeft, hazardActive) != null ||
             !assigned && FindPlaceSearch(mind, actor, identity, known, routes, 0, later, hazardActive, hereHazardScore) != null;
     }
 
@@ -611,7 +612,8 @@ internal sealed partial class Behavior
         long topCompetitor = Math.Max(plan?.Value ?? 0, Math.Max(assetValue, orderActionable ? orderScore : 0));
         if (bestSus != null && (bestSus.Score <= topCompetitor || bestSus.Score <= waiting && !HelpsAtZero(actor, bestSus.Rule.EffectsPerInterval)))
             bestSus = null;
-        bool thinking = Planner?.Goal(id)?.Rivals != null && mind.Search?.Cursor != null;
+        // Nobody stops to think while they are in danger.
+        bool thinking = hereSeverity == 0 && Planner?.Goal(id)?.Rivals != null && mind.Search?.Cursor != null;
         long rival = Math.Max(Math.Max(plan?.Value??0, assetValue), bestSus?.Score ?? 0);
         var search = assigned || thinking ? null
             : FindPlaceSearch(mind,actor,identity,known,routes,rival,Later,hazardActive,hereHazardScore);
@@ -685,7 +687,9 @@ internal sealed partial class Behavior
         {
             foreach (var a in Later().OrderByDescending(a => a.Value))
             {
-                long leave = LeaveAt(a, mind.Place, a.Route.Distance, mind.Profile.Home);
+                // In a shelter they wait as they would at home. Whoever has set off goes on, even if there would still be time to wait.
+                bool underWay = hereSeverity > 0 && previous.Choice is { Reason: "investigate" } going && going.GoalId == a.Rule.GoalId;
+                long leave = underWay ? tick : LeaveAt(a, mind.Place, a.Route.Distance, mind.Shelter != null ? mind.Place : mind.Profile.Home);
                 if (leave > tick)
                 {
                     if (leave < a.Start) depart = Math.Min(depart, leave);

@@ -585,6 +585,129 @@ internal static class DangerOnTheWayContract
         }
     }
 
+    /// <summary>A goal with a small budget: at every stop they start thinking again and don't finish at once.</summary>
+    private static void Slowly(string root)
+    {
+        static void Think(Land w, int budget, string need = "joy", bool rivals = true, int importance = 2) =>
+            Require(w.Game.SetAmbition(new(Me, need, 1, w.Now + 4_000, importance, Depth: 3, Budget: budget) { Rivals = rivals ? [new("pay", w.Now + 4_000)] : null }), "Setup: a goal.");
+
+        foreach (int budget in new[] { 1, 2, 3, 4, 6, 9 })
+        {
+            using (var land = new Land(Path.Combine(root, $"slow-{budget}.sim"), Row, more: "toy-attic"))
+            {
+                land.Learn("hall", "attic");
+                land.Report(1, 200);
+                land.Game.AddNeed(new(Me, "joy", 80));
+                Think(land, budget);
+                land.To(land.Until - 1);
+                Require(land.Did("act", "attic") && land.Entered == 1 && land.TurnedBack("home") == null, $"Slowly, budget {budget}: {land}");
+            }
+            // What they went in for takes a second step. The first one alone wouldn't be worth the way.
+            using (var land = new Land(Path.Combine(root, $"slow-pair-{budget}.sim"), Row, "", more: "stall-attic counter-attic"))
+            {
+                land.Learn("hall", "attic");
+                land.Report(2, 200);
+                land.Game.AddNeed(new(Me, "coin", 5));
+                land.Lose("food", 20);
+                Think(land, budget, "food");
+                land.To(land.Until - 1);
+                Require(land.Log.Count(e => e.Kind == "act" && e.SiteId == "attic") > 1 && land.Entered == 1 && land.TurnedBack("home") == null, $"Slowly in two steps, budget {budget}: {land}");
+            }
+        }
+        // Without rivals a goal only counts while they want something, and they never think on where they left off. On the way they get two more
+        // things to think about, so they don't get to the toy any more.
+        foreach (int budget in new[] { 7, 8 })
+        {
+            using var land = new Land(Path.Combine(root, $"slow-alone-{budget}.sim"), "home-hall:3 hall-attic:4", "", more: "toy-attic altar-hall leaf-hall");
+            land.Learn("hall", "attic");
+            land.Report(3, 100);
+            land.Game.AddNeed(new(Me, "joy", 80));
+            land.Game.AddNeed(new(Me, "faith", 100));
+            land.Game.AddNeed(new(Me, "tea", 10));
+            land.Lose("food", 60);
+            Think(land, budget, rivals: false, importance: 5);
+            for (int i = 0; i < 40 && land.Mind.Step is not { Destination: "hall" }; i++) land.To(land.Now + 1);
+            Require(land.Mind.Step is { Destination: "hall" }, $"Setup: on the way, budget {budget}. {land} {land.Mind.Search}");
+            land.Lose("faith", 1);
+            land.Lose("tea", 1);
+            land.To(land.Until - 1);
+            Require(land.Did("act", "attic") && land.TurnedBack("home") == null, $"Slowly without rivals, budget {budget}: {land}");
+        }
+        // They look for something they know no place for: a meal, or a job. In danger they don't stop to think about their goal either.
+        foreach (int budget in new[] { 1, 3 })
+            foreach (string what in new[] { "meal", "job" })
+            {
+                using var land = new Land(Path.Combine(root, $"slow-{what}-{budget}.sim"), Row);
+                land.Learn("hall");
+                land.Report(5, 200);
+                land.Game.AddNeed(new(Me, "joy", 80));
+                Think(land, budget);
+                if (what == "meal") land.Lose("food", 60);
+                else land.Commit("job", 50, "attic");
+                land.To(land.Until - 1);
+                Require((what == "meal" ? land.Did("act", "attic") : land.Done("job") != null) && land.TurnedBack("home") == null, $"Slowly, looking for a {what}, budget {budget}: {land}");
+            }
+        // It gets worse while they are on the way there. Then it isn't worth it any more, even if they haven't thought it over.
+        using (var land = new Land(Path.Combine(root, "slow-worse.sim"), "home-hall:3 hall-attic:6", more: "toy-attic"))
+        {
+            land.Learn("hall", "attic");
+            land.Report(1, 100);
+            land.Game.AddNeed(new(Me, "joy", 80));
+            Think(land, 1);
+            for (int i = 0; i < 40 && land.Mind.Step is not { Destination: "hall" }; i++) land.To(land.Now + 1);
+            Require(land.Mind.Step is { Destination: "hall" }, $"Setup: on the way. {land}");
+            Require(land.Game.ReportHazard(new("fire", "site", 100, "fire", land.Now, land.Until, 2, "watch", ["hall"])), "Setup: worse.");
+            land.To(land.Until - 1);
+            Require(!land.Did("arrived", "attic") && land.Entered == 1 && land.Mind.Place == "home", $"Slowly, and it gets worse: {land}");
+        }
+        // Things change while they are on the way there. If they get hungry, the bread at home comes first, but only if that's worth more. If they had
+        // the time to think it over and it isn't worth it any more, they don't go on either.
+        foreach (var (what, budget, onward) in new[] { ("starving", 1, false), ("peckish", 1, true), ("cured", 40, false) })
+        {
+            using var land = new Land(Path.Combine(root, $"slow-{what}.sim"), "home-hall:3 hall-attic:6", "home", more: "toy-attic");
+            land.Learn("hall", "attic");
+            land.Report(1, 100);
+            land.Game.AddNeed(new(Me, "joy", 80));
+            Think(land, budget, importance: 5);
+            for (int i = 0; i < 40 && land.Mind.Step is not { Destination: "hall" }; i++) land.To(land.Now + 1);
+            Require(land.Mind.Step is { Destination: "hall" }, $"Setup: on the way, {what}. {land}");
+            if (what == "cured") Require(land.Game.ReportNeedDelta(new("danger", "cured", Me, "joy", 18, land.Now, "host", "a gift")), "Setup: cured.");
+            else land.Lose("food", what == "starving" ? 80 : 30);
+            for (int i = 0; i < 30 && land.Log.Count(e => e.Kind == "arrived") < 2; i++) land.To(land.Now + 1);
+            Require(land.Log.Where(e => e.Kind == "arrived").Select(e => e.SiteId).SequenceEqual(["hall", onward ? "attic" : "home"]), $"Slowly, {what}: {land}");
+        }
+        // There are two toys. They go on to the one they set off for and play with it, even if the other one is safer by now and it could do with a clean.
+        using (var land = new Land(Path.Combine(root, "slow-which.sim"), "home-hall:1 hall-lane:1 lane-attic:1 lane-cellar:2", more: "toy-attic toy-cellar"))
+        {
+            land.Game.DefineAction(new("clean", 1, "toy", 1, 1, [new("faith", 1)]));
+            land.Learn("hall", "lane", "attic", "cellar");
+            land.Report(1, 200);
+            land.Game.AddNeed(new(Me, "joy", 80));
+            land.Game.AddNeed(new(Me, "faith", 100));
+            Think(land, 1);
+            for (int i = 0; i < 100 && land.Mind.Step is not { Destination: "hall" }; i++) land.To(land.Now + 1);
+            land.Also(1, "lane", "attic");
+            land.Lose("faith", 1);
+            for (int i = 0; i < 100 && land.Level("joy") < 100; i++) land.To(land.Now + 1);
+            Require(land.Log.Where(e => e.Kind is "arrived" or "completed").Select(e => e.SiteId).SequenceEqual(["hall", "lane", "attic", "attic"]) && land.Level("joy") == 100, $"Slowly, which toy: {land} {land.Level("joy")}");
+        }
+        // They set off for a job, which is called off on the way. What they are still thinking about has nothing to do with that desk.
+        using (var land = new Land(Path.Combine(root, "slow-job.sim"), "home-hall:3 hall-attic:6 home-yard:2", more: "toy-yard"))
+        {
+            land.Learn("hall", "attic", "yard");
+            land.Report(1, 100);
+            land.Commit("job", 100, "attic");
+            land.Game.AddNeed(new(Me, "joy", 80));
+            Think(land, 40);
+            for (int i = 0; i < 40 && land.Mind.Step is not { Destination: "hall" }; i++) land.To(land.Now + 1);
+            Require(land.Mind.Step is { Destination: "hall", NextAction: "work" }, $"Setup: on the way to the job. {land}");
+            Require(land.Game.SetAmbition(new(Me, "joy", 2, land.Now + 4_000, Depth: 3, Budget: 1) { Rivals = [new("pay", land.Now + 4_000)] }), "Setup: slower.");
+            Require(land.Game.SetCommitment(land.Mind.Goals!.Single(g => g.Rule.GoalId == "job").Rule with { Revision = 2, Active = false }), "Setup: called off.");
+            land.To(land.Until - 1);
+            Require(!land.Did("arrived", "attic") && land.Entered == 1 && land.Did("act", "yard"), $"Slowly, and the job is called off: {land}");
+        }
+    }
+
     private static void Orders(string root)
     {
         // Two pieces of work, one at the shop and one at the mill. There is a short and dangerous way to both, and a long and safe one.
@@ -724,6 +847,20 @@ internal static class DangerOnTheWayContract
             Require((report.Decision, report.Reason) == ("endEarly", "obligation"), $"Asleep, with a goal {goal}: {report.Decision} {report.Reason}");
         }
 
+        // They are tired and go through the hall for a nap in the attic. They also have a job at a place they don't know. From the hall it would be
+        // safe to look for it in the barn, but that's no reason to give up the nap halfway.
+        foreach (int severity in new[] { 30, 100 })
+        {
+            using var land = new Land(Path.Combine(root, $"nap-behind-{severity}.sim"), Row + " hall-barn:1");
+            land.Learn("hall", "attic");
+            land.Game.DefineSustainedActivity(new("nap", 1, "attic", 1, 1, 60, [new("rest", 1)], Importance: 50));
+            land.Report(severity, 60);
+            land.Game.AddNeed(new(Me, "rest", 10));
+            land.Commit("ghost", 50, null, ticks: 50);
+            land.To(land.From + 20);
+            Require(land.Entered == (severity == 30 ? 1 : 0) && land.TurnedBack("home") == null && Asleep(land) == (severity == 30), $"A nap behind the danger, severity {severity}: {land}");
+        }
+
         static bool Asleep(Land w) => w.Game.SustainedActivityStatus(new(Me)).Active.Length > 0;
         static void Home(Land w)
         {
@@ -832,7 +969,7 @@ internal static class DangerOnTheWayContract
 
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
-        ("every reason", EveryReason), ("around", Around), ("too slow", TooSlow), ("no reason", NoReason), ("edge", Edge), ("inside", Inside), ("two steps", TwoSteps), ("elsewhere", Elsewhere), ("later", Later), ("goals", Goals), ("orders", Orders), ("tickets", Tickets), ("naps", Naps), ("in the middle", InTheMiddle), ("hungrier", Hungrier), ("random maps", RandomMaps), ("same", Same)
+        ("every reason", EveryReason), ("around", Around), ("too slow", TooSlow), ("no reason", NoReason), ("edge", Edge), ("inside", Inside), ("two steps", TwoSteps), ("elsewhere", Elsewhere), ("later", Later), ("goals", Goals), ("slowly", Slowly), ("orders", Orders), ("tickets", Tickets), ("naps", Naps), ("in the middle", InTheMiddle), ("hungrier", Hungrier), ("random maps", RandomMaps), ("same", Same)
     ];
 
     public static void Check(string directory)

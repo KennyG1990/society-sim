@@ -690,7 +690,7 @@ internal static class InTimeForLaterContract
                     string at = $"Opens at {opens} for {length}, looks for the other one {looks}: {land}";
                     Require(land.Visited("hut") == looks, $"Setup: {at}");
                     Require(land.Log.Count(e => e.Kind == "shelter" && e.Tick < now + opens + 6) <= 1, $"They shelter once. {at}");
-                    Require(length == 2 || land.Done("job") == now + opens, $"They work. {at}");
+                    Require(land.Done("job") == now + opens, $"They work. {at}");
                 }
         // While they wait for that, they still set off in time for a smaller job that they reach without going through home.
         for (int opens = 9; opens <= 24; opens += 3)

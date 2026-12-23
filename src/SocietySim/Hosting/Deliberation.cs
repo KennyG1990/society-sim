@@ -188,6 +188,12 @@ internal sealed partial class Behavior
         actors[goal.ActorId].Levels.Any(l=>l.NeedId==goal.NeedId) &&
         (goal.Suggestion==null || actions.ContainsKey(goal.Suggestion));
 
+    // What someone who has just arrived set off for, unless that was a commitment.
+    private static Plan? UnderWay(Mind mind, IEnumerable<Option> options) =>
+        mind.LastResult is { Kind: "arrived", Step: { NextAction: not null } step } && mind.Search is { } search &&
+        (mind.Goals == null || mind.Choice?.Reason == "need") &&
+        options.FirstOrDefault(o => o.Target.TargetId == step.TargetId && o.Rule.ActionId == step.NextAction) is { } option ? new(option, search.Value) : null;
+
     private Plan? Extend(ref Mind mind, Participant actor, ActorIdentity identity, Dictionary<string,Sighting> known,
         List<Route> routes, Plan? fallback, Func<List<Appointment>> later, bool hazardActive, long hereHazardScore)
     {
@@ -346,8 +352,13 @@ internal sealed partial class Behavior
                 }
             }
         }
-        best ??= fallback;
         bool pending=projects && cursor<nodes && selected==null;
+        // At every stop they start thinking again. In danger there's no time for that: until they get back to what they set off for,
+        // it's worth what it was worth when they left (#458).
+        if (best==null && hereHazardScore>0 && (pending || !projects && expanded>=goal.Budget) && UnderWay(history,available) is {} trip &&
+            trip.Value>(fallback?.Value??0) && HazardAllows(trip.First.Route,trip.Value,hereHazardScore))
+            best=trip;
+        best ??= fallback;
         string reason=pending || !projects && expanded>=goal.Budget ? "budget" :
             best==null?"noPlan":projects && selected==null?"ordinary":"scored";
         mind=mind with { Search=new(expanded,length,reason,best?.Value??0)
