@@ -64,7 +64,8 @@ public sealed record EncounterSideInput(
     int MoraleDelta = 0,
     bool TriageNeeded = false,
     bool Initiator = false,
-    string[]? ParticipantActorIds = null);
+    string[]? ParticipantActorIds = null,
+    string? SideLabel = null);
 
 public sealed record EncounterRecordRequest(
     string EventId,
@@ -229,7 +230,8 @@ public sealed record EncounterSideView(
     int MoraleDelta,
     bool TriageNeeded,
     bool Initiator,
-    string[] ParticipantActorIds);
+    string[] ParticipantActorIds,
+    string? SideLabel = null);
 
 public sealed record EncounterView(
     string EncounterId,
@@ -370,7 +372,12 @@ internal sealed class DiplomacyBook
     private readonly SortedSet<(long Tick, string Id)> breachesByTick = new(TickIdOrder);
     private readonly Dictionary<(string Scope, string ScopeId), CohesionStateView> cohesion = new();
     private readonly SortedSet<(string Scope, string ScopeId)> activeCohesion = new(CohesionKeyOrder);
-    private readonly SortedSet<(long Updated, string Scope, string ScopeId)> evictableCohesion = new(CohesionEvictOrder);
+    private readonly SortedSet<(long Updated, string Scope, string ScopeId)>[] evictCohesion =
+    [
+        new(CohesionEvictOrder),
+        new(CohesionEvictOrder),
+        new(CohesionEvictOrder)
+    ];
     private readonly List<DiplomacyTransition> recentTransitions = [];
     private readonly Dictionary<string, DiplomacyEventRecord> eventLog = new(StringComparer.Ordinal);
     private readonly SortedSet<(long Tick, string Id)> eventsByTick = new(TickIdOrder);
@@ -686,6 +693,11 @@ internal sealed class DiplomacyBook
         undo.Steps.Add(() => ApplyRuleDirect(old));
     }
 
+    private static int CohesionEvictTier(CohesionStateView s) =>
+        s.Cohesion == 100 && s.Morale == 0 && s.Strain == 0 && !s.TriagePending
+            ? (s.LastAttritionBps == 0 ? 0 : 1)
+            : 2;
+
     private void IndexCohesion(CohesionStateView c, bool add)
     {
         var k = (c.Scope, c.ScopeId);
@@ -694,12 +706,10 @@ internal sealed class DiplomacyBook
             if (add) activeCohesion.Add(k);
             else activeCohesion.Remove(k);
         }
-        if (IsIdleBaseline(c))
-        {
-            var ev = (c.LastUpdatedTick, c.Scope, c.ScopeId);
-            if (add) evictableCohesion.Add(ev);
-            else evictableCohesion.Remove(ev);
-        }
+        var ev = (c.LastUpdatedTick, c.Scope, c.ScopeId);
+        var bucket = evictCohesion[CohesionEvictTier(c)];
+        if (add) bucket.Add(ev);
+        else bucket.Remove(ev);
     }
 
     private void ApplyCohesionDirect(CohesionStateView c)
@@ -948,8 +958,20 @@ internal sealed class DiplomacyBook
             WitnessActorIds = [.. e.WitnessActorIds],
             DetectedBreachIds = [.. e.DetectedBreachIds]
         };
-    private static bool IsIdleBaseline(CohesionStateView s) =>
-        s.Cohesion == 100 && s.Morale == 0 && s.Strain == 0 && !s.TriagePending && s.LastAttritionBps == 0;
+    private static bool IsRecoveredBaseline(int cohesionVal, int morale, int strain, bool triagePending) =>
+        cohesionVal == 100 && morale == 0 && strain == 0 && !triagePending;
+
+    private static bool WorseCohesion(
+        CohesionStateView cand, int cc, int cm, int cs,
+        CohesionStateView best, int bc, int bm, int bs)
+    {
+        if (cc != bc) return cc < bc;
+        if (cand.TriagePending != best.TriagePending) return cand.TriagePending;
+        if (cand.LastAttritionBps != best.LastAttritionBps) return cand.LastAttritionBps > best.LastAttritionBps;
+        if (cm != bm) return cm < bm;
+        if (cs != bs) return cs > bs;
+        return string.CompareOrdinal(cand.ScopeId, best.ScopeId) < 0;
+    }
 
     private static void AddAllAffiliations(IEnumerable<string> affs, DiplomacyWakeTargets wake)
     {
@@ -1046,13 +1068,16 @@ internal sealed class DiplomacyBook
         int needed = cohesion.Count + newSlots - MaxCohesionStates;
         Require(foldedCohesionStates <= MaxFolded - needed, "Folded cohesion counter exceeded bounds.");
         var toEvict = new List<(string Scope, string ScopeId)>(needed);
-        foreach (var cand in evictableCohesion)
+        for (int tier = 0; tier < evictCohesion.Length && toEvict.Count < needed; tier++)
         {
-            if (cand.Updated >= tick) break;
-            var k = (cand.Scope, cand.ScopeId);
-            if (protectedKeys != null && protectedKeys.Contains(k)) continue;
-            toEvict.Add(k);
-            if (toEvict.Count == needed) break;
+            foreach (var cand in evictCohesion[tier])
+            {
+                if (cand.Updated >= tick) break;
+                var k = (cand.Scope, cand.ScopeId);
+                if (protectedKeys != null && protectedKeys.Contains(k)) continue;
+                toEvict.Add(k);
+                if (toEvict.Count == needed) break;
+            }
         }
         if (toEvict.Count < needed)
             throw new InvalidOperationException("Maximum active cohesion state capacity reached.");
@@ -1132,6 +1157,7 @@ internal sealed class DiplomacyBook
             StepPoint(d);
 
         // Project tracked active cohesion scopes using exact closed-form last-change tick (piecewise invariant).
+        // Passive recovery never wakes actors on intermediate ticks (no decision dependency and step-size invariant).
         if (activeCohesion.Count > 0)
         {
             foreach (var k in activeCohesion.ToArray())
@@ -1139,7 +1165,6 @@ internal sealed class DiplomacyBook
                 var (nextView, changed) = ProjectCohesionViewAt(cohesion[k], targetTick);
                 if (!changed) continue;
                 SetCohesion(nextView, undo);
-                if (computeWakeups) AddScopeWake(k.Scope, k.ScopeId == "" ? null : k.ScopeId, wake);
             }
         }
 
@@ -1638,6 +1663,7 @@ internal sealed class DiplomacyBook
             Require(side.StrainDelta is >= -100 and <= 100, "StrainDelta must be -100..100.");
             Require(side.CohesionDelta is >= -100 and <= 100, "CohesionDelta must be -100..100.");
             Require(side.MoraleDelta is >= -200 and <= 200, "MoraleDelta must be -200..200.");
+            if (side.SideLabel != null) ModuleCatalog.CheckId(side.SideLabel, "sideLabel");
             string[] parts = NormalizeDistinctIds(side.ParticipantActorIds, MaxParticipants, "participantActorIds");
             foreach (string p in parts)
             {
@@ -1645,7 +1671,7 @@ internal sealed class DiplomacyBook
                 Require(seenParticipants.Add(p), $"Actor '{p}' cannot participate on multiple opposing sides in an encounter.");
             }
             normalizedSides.Add(new(side.AffiliationId, side.Result, side.AttritionBps, side.StrainDelta,
-                side.CohesionDelta, side.MoraleDelta, side.TriageNeeded, side.Initiator, parts));
+                side.CohesionDelta, side.MoraleDelta, side.TriageNeeded, side.Initiator, parts, side.SideLabel));
         }
         normalizedSides.Sort((a, b) => string.CompareOrdinal(a.AffiliationId, b.AffiliationId));
 
@@ -1703,8 +1729,8 @@ internal sealed class DiplomacyBook
             var detectedBreaches = new List<string>();
             if (req.AutoDetectBreaches)
             {
-                var initiators = normalizedSides.Where(s => s.Initiator).ToArray();
-                if (initiators.Length > 0)
+                bool anyInitiator = normalizedSides.Any(s => s.Initiator);
+                if (anyInitiator)
                 {
                     var activeProtected = treaties.Values
                         .Where(t => t.Status is "active" or "notice" && t.Relation is "truce" or "pact" or "allied")
@@ -1713,29 +1739,31 @@ internal sealed class DiplomacyBook
                     foreach (var tr in activeProtected)
                     {
                         if (IsTreatyEnded(treaties[tr.TreatyId])) continue;
-                        var offending = initiators
+                        var memberSides = normalizedSides
                             .Where(s => Array.BinarySearch(tr.MemberAffiliations, s.AffiliationId, StringComparer.Ordinal) >= 0)
-                            .Select(s => s.AffiliationId)
-                            .Order(StringComparer.Ordinal)
                             .ToArray();
-                        var victims = normalizedSides
-                            .Where(s => !s.Initiator && Array.BinarySearch(tr.MemberAffiliations, s.AffiliationId, StringComparer.Ordinal) >= 0)
-                            .Select(s => s.AffiliationId)
-                            .Order(StringComparer.Ordinal)
-                            .ToArray();
-                        if (offending.Length == 0 || victims.Length == 0) continue;
+                        if (memberSides.Length < 2) continue;
 
-                        foreach (string off in offending)
+                        foreach (var offSide in memberSides)
                         {
-                            foreach (string vic in victims)
+                            if (!offSide.Initiator) continue;
+                            foreach (var vicSide in memberSides)
                             {
+                                if (string.Equals(offSide.AffiliationId, vicSide.AffiliationId, StringComparison.Ordinal))
+                                    continue;
+                                bool sameLabel = offSide.SideLabel != null && vicSide.SideLabel != null &&
+                                    string.Equals(offSide.SideLabel, vicSide.SideLabel, StringComparison.Ordinal);
+                                if (sameLabel) continue;
+                                bool differentExplicitLabels = offSide.SideLabel != null && vicSide.SideLabel != null && !sameLabel;
+                                if (vicSide.Initiator && !differentExplicitLabels) continue;
+
                                 var liveTreaty = treaties[tr.TreatyId];
                                 if (breaches.Count >= MaxBreaches) EvictOneBreachBefore(req.Tick, undo);
-                                string breachId = ResolveSyntheticId("breach", [req.EncounterId, liveTreaty.TreatyId, off, vic], breaches.ContainsKey);
+                                string breachId = ResolveSyntheticId("breach", [req.EncounterId, liveTreaty.TreatyId, offSide.AffiliationId, vicSide.AffiliationId], breaches.ContainsKey);
                                 int severity = liveTreaty.Relation == "allied" ? 90 : liveTreaty.Relation == "pact" ? 75 : 60;
                                 var bv = new TreatyBreachView(
-                                    breachId, liveTreaty.TreatyId, off, severity, req.Tick,
-                                    liveTreaty.BreachPolicy, vic, req.EncounterId, null, reason);
+                                    breachId, liveTreaty.TreatyId, offSide.AffiliationId, severity, req.Tick,
+                                    liveTreaty.BreachPolicy, vicSide.AffiliationId, req.EncounterId, null, reason);
                                 ApplyBreachConsequences(req.Tick, bv, liveTreaty, computeWakeups, transitions, wake, undo);
                                 detectedBreaches.Add(breachId);
                             }
@@ -1907,7 +1935,7 @@ internal sealed class DiplomacyBook
         ActorIdentities ids,
         int? liveHostileContacts,
         int? liveSupplyRatioBps,
-        string? resolvedAffiliationId,
+        string[] resolvedAffiliations,
         string? resolvedGroupId,
         string? resolvedSiteId,
         string? resolvedRegionId = null)
@@ -1929,7 +1957,7 @@ internal sealed class DiplomacyBook
         long asOf = q.AsOfTick ?? Tick;
         Require(asOf >= Tick && asOf <= MaxTick, "Invalid evaluation tick.");
 
-        string? affId = q.AffiliationId ?? resolvedAffiliationId;
+        string[] effAffs = q.AffiliationId != null ? [q.AffiliationId] : resolvedAffiliations;
         string? groupId = q.GroupId ?? resolvedGroupId;
         string? siteId = q.SiteId ?? resolvedSiteId;
         string? regionId = q.RegionId ?? resolvedRegionId;
@@ -1937,19 +1965,41 @@ internal sealed class DiplomacyBook
         int effHostiles = q.HostileContactCount ?? liveHostileContacts ?? 0;
 
         CohesionStateView? selected = null;
+        int effCoh = 100, effMor = 0, effStr = 0;
         foreach (var cand in new (string Scope, string? Id)[]
         {
-            ("actor", q.ActorId), ("group", groupId), ("site", siteId),
-            ("region", regionId), ("affiliation", affId)
+            ("actor", q.ActorId), ("group", groupId), ("site", siteId), ("region", regionId)
         })
         {
             if (cand.Id != null && cohesion.TryGetValue((cand.Scope, cand.Id), out var hit))
             {
-                selected = hit;
-                break;
+                var (pc, pm, pst) = ProjectCohesionAt(hit, asOf);
+                if (!IsRecoveredBaseline(pc, pm, pst, hit.TriagePending))
+                {
+                    selected = hit;
+                    effCoh = pc;
+                    effMor = pm;
+                    effStr = pst;
+                    break;
+                }
             }
         }
-        var (effCoh, effMor, effStr) = selected != null ? ProjectCohesionAt(selected, asOf) : (100, 0, 0);
+        if (selected == null && effAffs.Length > 0)
+        {
+            foreach (string aff in effAffs)
+            {
+                if (!cohesion.TryGetValue(("affiliation", aff), out var hit)) continue;
+                var (pc, pm, pst) = ProjectCohesionAt(hit, asOf);
+                if (IsRecoveredBaseline(pc, pm, pst, hit.TriagePending)) continue;
+                if (selected == null || WorseCohesion(hit, pc, pm, pst, selected, effCoh, effMor, effStr))
+                {
+                    selected = hit;
+                    effCoh = pc;
+                    effMor = pm;
+                    effStr = pst;
+                }
+            }
+        }
         int lastAttr = selected?.LastAttritionBps ?? 0;
         bool triageRec = (selected?.TriagePending == true) || lastAttr >= 2500;
 
@@ -1960,7 +2010,7 @@ internal sealed class DiplomacyBook
             bool match = r.Scope switch
             {
                 "global" => true,
-                "affiliation" => affId != null && r.ScopeId == affId,
+                "affiliation" => r.ScopeId != null && Array.BinarySearch(effAffs, r.ScopeId, StringComparer.Ordinal) >= 0,
                 "region" => regionId != null && r.ScopeId == regionId,
                 "site" => siteId != null && r.ScopeId == siteId,
                 "group" => groupId != null && r.ScopeId == groupId,
@@ -1993,10 +2043,10 @@ internal sealed class DiplomacyBook
         if (triageRec) reasons.Add("triagePending");
 
         string recPosture = win == null ? "hold" : (disengage ? win.DisengagePosture : win.DefaultPosture);
-        string[] activeTreatyIds = affId == null
+        string[] activeTreatyIds = effAffs.Length == 0
             ? []
             : treaties.Values
-                .Where(t => IsTreatyInForceAt(t, asOf) && Array.BinarySearch(t.MemberAffiliations, affId, StringComparer.Ordinal) >= 0)
+                .Where(t => IsTreatyInForceAt(t, asOf) && effAffs.Any(a => Array.BinarySearch(t.MemberAffiliations, a, StringComparer.Ordinal) >= 0))
                 .Select(t => t.TreatyId)
                 .Order(StringComparer.Ordinal)
                 .ToArray();
@@ -2070,20 +2120,32 @@ internal sealed class DiplomacyBook
             .Select(CloneRule)
             .ToArray();
 
+        bool BreachVisible(TreatyBreachView b) =>
+            !hasObserver || obsAffs!.Contains(b.OffenderId) || (b.VictimId != null && obsAffs.Contains(b.VictimId)) ||
+            (treaties.TryGetValue(b.TreatyId, out var bt) && TreatyVisible(bt));
+
         var visEncounters = encounters.Values
             .Where(e => (q.EncounterId == null || e.EncounterId == q.EncounterId) &&
                         EncounterVisible(e))
             .OrderBy(e => e.Tick)
             .ThenBy(e => e.EncounterId, StringComparer.Ordinal)
-            .Select(CloneEncounter)
+            .Select(e =>
+            {
+                var cloned = CloneEncounter(e);
+                if (!hasObserver || cloned.DetectedBreachIds.Length == 0) return cloned;
+                return cloned with
+                {
+                    DetectedBreachIds = cloned.DetectedBreachIds
+                        .Where(bid => breaches.TryGetValue(bid, out var bv) && BreachVisible(bv))
+                        .ToArray()
+                };
+            })
             .ToArray();
 
         var visBreaches = !q.IncludeHistory && q.TreatyId == null
             ? []
             : breaches.Values
-                .Where(b => (q.TreatyId == null || b.TreatyId == q.TreatyId) &&
-                            (!hasObserver || obsAffs!.Contains(b.OffenderId) || (b.VictimId != null && obsAffs.Contains(b.VictimId)) ||
-                             (treaties.TryGetValue(b.TreatyId, out var bt) && TreatyVisible(bt))))
+                .Where(b => (q.TreatyId == null || b.TreatyId == q.TreatyId) && BreachVisible(b))
                 .OrderBy(b => b.Tick)
                 .ThenBy(b => b.BreachId, StringComparer.Ordinal)
                 .ToArray();
@@ -2339,6 +2401,7 @@ internal sealed class DiplomacyBook
                     s.Result is not ("win" or "loss" or "draw" or "withdrew" or "repelled" or "hold" or "incident") ||
                     s.AttritionBps is < 0 or > 10_000 || s.StrainDelta is < -100 or > 100 ||
                     s.CohesionDelta is < -100 or > 100 || s.MoraleDelta is < -200 or > 200 ||
+                    (s.SideLabel != null && !ModuleCatalog.ValidId(s.SideLabel)) ||
                     s.ParticipantActorIds == null || s.ParticipantActorIds.Length > MaxParticipants)
                     throw new InvalidDataException("Invalid encounter side in checkpoint.");
                 ValidateSortedIds(s.ParticipantActorIds);

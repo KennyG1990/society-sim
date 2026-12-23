@@ -148,6 +148,7 @@ internal static class DiplomacyContract
         CheckPovIsolationSparseDenseAndReplay(root);
         CheckRolloverAtomicityAndTransitionBudget(root);
         CheckWakeupsDeltaForkAndTamper(root);
+        CheckClaudeReviewRegressions(root);
         Console.WriteLine("PASS: Diplomacy (#264 V6-S6) multi-party treaties, breaches, encounters, posture rules, POV, rollover & tamper checks.");
     }
 
@@ -1057,30 +1058,42 @@ internal static class DiplomacyContract
                 Require(new[] { "g-lead", "g-mem", "reg-only", "bystander" }.All(aid => sw.ReadAutonomy(new(aid)).Actor!.Due == 12),
                     "Global posture rule expiry failed to wake all sleeping actors.");
 
-                // 4) activeCohesion (RecoveryRatePerTick: 1) projection wakeup for group (tick 14) and region (tick 16)
+                // 4) activeCohesion (RecoveryRatePerTick: 1) passive projection must NOT wake sleeping actors (M4 fix)
                 AdvanceUntilActorDone(sw, 12, ref scBatch);
                 sw.SetCohesionState(new("cs-sc-grp-rec", 13, "group", "grp-wk", CohesionSet: 99, RecoveryRatePerTick: 1));
                 AdvanceUntilActorDone(sw, 13, ref scBatch);
+                long glDue0 = sw.ReadAutonomy(new("g-lead")).Actor!.Due;
+                long gmDue0 = sw.ReadAutonomy(new("g-mem")).Actor!.Due;
                 roDue = sw.ReadAutonomy(new("reg-only")).Actor!.Due;
                 byDue = sw.ReadAutonomy(new("bystander")).Actor!.Due;
-                Require(roDue > 16 && byDue > 16, "Non-members woke unexpectedly before tick 14.");
+                Require(glDue0 > 16 && gmDue0 > 16 && roDue > 16 && byDue > 16,
+                    "Actors woke unexpectedly before tick 14.");
                 sw.AdvanceDiplomacy(new("adv-sc-coh-grp", 14));
-                Require(sw.ReadAutonomy(new("g-lead")).Actor!.Due == 14 && sw.ReadAutonomy(new("g-mem")).Actor!.Due == 14,
-                    "Active group cohesion recovery failed to wake group leader/member.");
-                Require(sw.ReadAutonomy(new("reg-only")).Actor!.Due == roDue && sw.ReadAutonomy(new("bystander")).Actor!.Due == byDue,
-                    "Active group cohesion recovery spuriously woke non-members.");
+                Require(sw.ReadAutonomy(new("g-lead")).Actor!.Due == glDue0 &&
+                        sw.ReadAutonomy(new("g-mem")).Actor!.Due == gmDue0 &&
+                        sw.ReadAutonomy(new("reg-only")).Actor!.Due == roDue &&
+                        sw.ReadAutonomy(new("bystander")).Actor!.Due == byDue,
+                    "Passive group cohesion recovery spuriously woke sleeping actors.");
+                Require(sw.DiplomacyStatus().CohesionStates.Single(c => c.Scope == "group" && c.ScopeId == "grp-wk").Cohesion == 100,
+                    "Expected group cohesion to recover to 100 by tick 14.");
 
                 AdvanceUntilActorDone(sw, 14, ref scBatch);
                 sw.SetCohesionState(new("cs-sc-reg-rec", 15, "region", "region-a", CohesionSet: 99, RecoveryRatePerTick: 1));
                 AdvanceUntilActorDone(sw, 15, ref scBatch);
+                long glDue1 = sw.ReadAutonomy(new("g-lead")).Actor!.Due;
+                long roDue1 = sw.ReadAutonomy(new("reg-only")).Actor!.Due;
                 gmDue = sw.ReadAutonomy(new("g-mem")).Actor!.Due;
                 byDue = sw.ReadAutonomy(new("bystander")).Actor!.Due;
-                Require(gmDue > 18 && byDue > 18, "Outside-region actors woke unexpectedly before tick 16.");
+                Require(glDue1 > 18 && roDue1 > 18 && gmDue > 18 && byDue > 18,
+                    "Actors woke unexpectedly before tick 16.");
                 sw.AdvanceDiplomacy(new("adv-sc-coh-reg", 16));
-                Require(sw.ReadAutonomy(new("g-lead")).Actor!.Due == 16 && sw.ReadAutonomy(new("reg-only")).Actor!.Due == 16,
-                    "Active region cohesion recovery failed to wake actors in region-a.");
-                Require(sw.ReadAutonomy(new("g-mem")).Actor!.Due == gmDue && sw.ReadAutonomy(new("bystander")).Actor!.Due == byDue,
-                    "Active region cohesion recovery spuriously woke actors outside region-a.");
+                Require(sw.ReadAutonomy(new("g-lead")).Actor!.Due == glDue1 &&
+                        sw.ReadAutonomy(new("g-mem")).Actor!.Due == gmDue &&
+                        sw.ReadAutonomy(new("reg-only")).Actor!.Due == roDue1 &&
+                        sw.ReadAutonomy(new("bystander")).Actor!.Due == byDue,
+                    "Passive region cohesion recovery spuriously woke sleeping actors.");
+                Require(sw.DiplomacyStatus().CohesionStates.Single(c => c.Scope == "region" && c.ScopeId == "region-a").Cohesion == 100,
+                    "Expected region cohesion to recover to 100 by tick 16.");
             }
 
             // Sustained-activity group-member wakeup + Option A EvaluatePosture affiliation precedence & affiliationless fallback wakeups
@@ -1248,6 +1261,313 @@ internal static class DiplomacyContract
                 se.Save();
             }
             WriteTamperAndExpectReject(mfEnc, encSlot, root => root["diplomacy"]!["tick"] = 777, recomputeInnerDigest: false, "digest mismatch");
+        }
+    }
+
+    private static void CheckClaudeReviewRegressions(string root)
+    {
+        // H1: 3-tier cohesion eviction allows encounters even after 8,192 participants take AttritionBps > 0,
+        // evicting Tier 0 (untouched baseline) -> Tier 1 (recovered without open triage) -> Tier 2 (oldest updated).
+        string h1Slot = Path.Combine(root, "dip-h1-tiers.sim");
+        var mfH1 = Manifest("w-dip-h1", encoding: "br2");
+        using (var sh = EngineSession.Connect(mfH1, h1Slot))
+        {
+            const int batchSize = 64;
+            const int hurtActorsNeeded = DiplomacyBook.MaxCohesionStates - 4; // + aff-tier0, aff-tier2, aff-ha, aff-hb = MaxCohesionStates
+            for (int i = 0; i < hurtActorsNeeded; i++)
+                sh.BindActor(new($"hkh-{i}", $"hurt-{i:D4}", "trooper", Affiliations: ["aff-ha"]));
+            foreach (string aid in new[] { "new-1", "new-2", "bill-1", "bill-2", "t2-u" })
+                sh.BindActor(new($"hkx-{aid}", aid, "trooper", Affiliations: [$"aff-{aid}"]));
+
+            sh.SetCohesionState(new("h1-t0", 1, "affiliation", "aff-tier0", CohesionSet: 100));
+            sh.SetCohesionState(new("h1-t2", 2, "affiliation", "aff-tier2", CohesionSet: 40, RecoveryRatePerTick: 0));
+            for (int off = 0, idx = 0; off < hurtActorsNeeded; off += batchSize, idx++)
+            {
+                int take = Math.Min(batchSize, hurtActorsNeeded - off);
+                string[] parts = Enumerable.Range(off, take).Select(i => $"hurt-{i:D4}").ToArray();
+                Require(sh.RecordEncounter(new($"h1-e-{idx}", 2, $"h1-enc-{idx}", "skirmish", "draw",
+                    [
+                        new("aff-ha", "draw", AttritionBps: 1, CohesionDelta: -5, ParticipantActorIds: parts),
+                        new("aff-hb", "draw", AttritionBps: 1, CohesionDelta: 0)
+                    ],
+                    AutoDetectBreaches: false)),
+                    $"Expected hurt setup encounter {idx} to succeed.");
+            }
+            Require(sh.DiplomacyStatus().CohesionStates.Length == DiplomacyBook.MaxCohesionStates,
+                "Expected full 8,192 cohesion capacity populated with hurt actors.");
+
+            // Advance to tick 20 so hurt actors recover (100/0/0, !TriagePending, LastAttritionBps == 1 -> Tier 1)
+            sh.AdvanceDiplomacy(new("h1-adv-rec", 20));
+
+            // Next encounter adds 2 new scopes ("aff-new-1", "aff-new-2"): must evict Tier 0 ("aff-tier0") first, then oldest Tier 1, keeping Tier 2 ("aff-tier2").
+            Require(sh.RecordEncounter(new("h1-e-next", 21, "h1-enc-next", "skirmish", "draw",
+                [new("aff-new-1", "draw", AttritionBps: 1, CohesionDelta: -5), new("aff-new-2", "draw", AttritionBps: 1)],
+                AutoDetectBreaches: false)),
+                "Expected encounter after full hurt capacity to evict Tier 0 and Tier 1.");
+            var stAfter = sh.DiplomacyStatus();
+            Require(stAfter.CohesionStates.Length == DiplomacyBook.MaxCohesionStates &&
+                    stAfter.FoldedCohesionStates == 2 &&
+                    !stAfter.CohesionStates.Any(c => c.ScopeId == "aff-tier0") &&
+                    stAfter.CohesionStates.Any(c => c.ScopeId == "aff-tier2"),
+                "H1 eviction order failed to evict Tier 0 -> Tier 1 while preserving Tier 2.");
+
+            // Also works a billion ticks later
+            Require(sh.RecordEncounter(new("h1-e-billion", 1_000_000_021L, "h1-enc-billion", "skirmish", "draw",
+                [new("aff-bill-1", "draw", AttritionBps: 1, CohesionDelta: -5), new("aff-bill-2", "draw", AttritionBps: 1)],
+                AutoDetectBreaches: false)),
+                "Expected encounter 1 billion ticks later to succeed at capacity.");
+            Require(sh.DiplomacyStatus().FoldedCohesionStates == 4,
+                "Expected FoldedCohesionStates == 4 after billion-tick encounter.");
+
+            // Same-tick capacity refusal must still guard current-tick touched rows without corrupting state
+            sh.SetCohesionState(new("h1-t2-u", 1_000_000_022L, "affiliation", "aff-tier2", CohesionDelta: -5));
+            sh.AdvanceDiplomacy(new("h1-adv-bill", 1_000_000_030L));
+            sh.Save();
+        }
+        using (var shReload = EngineSession.Connect(mfH1, h1Slot))
+        {
+            Require(shReload.DiplomacyStatus().FoldedCohesionStates == 4,
+                "H1 reloaded FoldedCohesionStates mismatch.");
+        }
+
+        // Verify Tier 2 fallback eviction (oldest active non-recovered row when no Tier 0/1 exists) & same-tick refusal
+        string tier2Slot = Path.Combine(root, "dip-h1-tier2.sim");
+        var mfT2 = Manifest("w-dip-h1-t2", encoding: null);
+        using (var st2 = EngineSession.Connect(mfT2, tier2Slot))
+        {
+            st2.SetCohesionState(new("t2-old", 1, "affiliation", "t2-oldest", CohesionSet: 45, RecoveryRatePerTick: 0));
+            for (int i = 0; i < DiplomacyBook.MaxCohesionStates - 1; i++)
+                st2.SetCohesionState(new($"t2-f-{i}", 2, "affiliation", $"t2-fill-{i:D4}", CohesionSet: 60, RecoveryRatePerTick: 0));
+            Reject<InvalidOperationException>(() => st2.RecordEncounter(new("t2-same", 2, "enc-t2-same", "patrol", "draw",
+                [new("t2-extra-1", "draw"), new("t2-extra-2", "draw")], AutoDetectBreaches: false)), "capacity");
+            Require(st2.RecordEncounter(new("t2-ok", 3, "enc-t2-ok", "patrol", "draw",
+                [new("t2-extra-1", "draw"), new("t2-extra-2", "draw")], AutoDetectBreaches: false)),
+                "Expected Tier 2 fallback eviction at tick 3.");
+            var sT2 = st2.DiplomacyStatus();
+            Require(sT2.CohesionStates.Length == DiplomacyBook.MaxCohesionStates &&
+                    sT2.FoldedCohesionStates == 2 &&
+                    !sT2.CohesionStates.Any(c => c.ScopeId == "t2-oldest"),
+                "Expected oldest Tier 2 scope to evict when Tier 0 and Tier 1 are exhausted.");
+        }
+
+        // M2: Recovered baseline actor row must count as no row and match evicted veteran behavior
+        string m2Slot = Path.Combine(root, "dip-m2-baseline.sim");
+        var mfM2 = Manifest("w-dip-m2", ["command"], [], encoding: null);
+        using (var sm2 = EngineSession.Connect(mfM2, m2Slot))
+        {
+            sm2.BindActor(new("hk-rec", "recruit", "trooper", Affiliations: ["red"]));
+            sm2.BindActor(new("hk-vet", "vet", "trooper", Affiliations: ["red"]));
+            sm2.BindActor(new("hk-redl", "red-lead", "officer", Affiliations: ["red"]));
+            sm2.BindActor(new("hk-aux", "aux-1", "trooper", Affiliations: ["aux"]));
+            sm2.DefineCommandGroup(new("cg-m2", 0, "grp-red", "red-lead", AffiliationId: "red",
+                Members: [new("recruit", "trooper"), new("vet", "trooper")]));
+            sm2.DefinePostureRule(new("pr-m2", 0, "rule-red", "affiliation", "red",
+                DefaultPosture: "hold", DisengagePosture: "withdraw", MinCohesion: 50));
+            sm2.SetCohesionState(new("cs-m2-grp", 0, "group", "grp-red", CohesionSet: 10, RecoveryRatePerTick: 0));
+            sm2.RecordEncounter(new("en-m2-vet", 1, "enc-m2-vet", "skirmish", "hold",
+                [new("vet-corps", "hold", AttritionBps: 100, CohesionDelta: -20, ParticipantActorIds: ["vet"]), new("aux", "repelled", ParticipantActorIds: ["aux-1"])],
+                AutoDetectBreaches: false));
+
+            // While still injured (tick 1: vet cohesion 80 >= 50), actor row takes precedence -> hold; recruit has no row -> group 10 -> withdraw
+            Require(sm2.EvaluatePosture(new(ActorId: "recruit")).RecommendedPosture == "withdraw",
+                "Recruit without row must inherit low group cohesion -> withdraw.");
+            Require(sm2.EvaluatePosture(new(ActorId: "vet")).RecommendedPosture == "hold" &&
+                    sm2.EvaluatePosture(new(ActorId: "vet")).EffectiveCohesion == 80,
+                "Active injured actor row must temporarily override group cohesion.");
+
+            // Projected at AsOfTick = 21 (fully recovered 100/0/0, LastAttritionBps = 100): must fall through to group cohesion 10 -> withdraw
+            var projVet = sm2.EvaluatePosture(new(ActorId: "vet", AsOfTick: 21));
+            Require(projVet.RecommendedPosture == "withdraw" && projVet.EffectiveCohesion == 10,
+                "M2: Projected recovered actor row must count as no row and fall through to group cohesion 10.");
+
+            // Advance past recovery to tick 25: live row is 100/0/0, LastAttritionBps 100, !TriagePending -> still withdraw
+            sm2.AdvanceDiplomacy(new("adv-m2-25", 25));
+            var liveVet = sm2.EvaluatePosture(new(ActorId: "vet"));
+            Require(liveVet.RecommendedPosture == "withdraw" && liveVet.EffectiveCohesion == 10,
+                "M2: Recovered veteran row must count as no row (matching recruit & evicted veteran).");
+        }
+
+        // M3: Multi-affiliation EvaluatePosture evaluates ALL actor affiliations (rules, treaties, worst cohesion, live hostile contacts)
+        string m3Slot = Path.Combine(root, "dip-m3-multiaff.sim");
+        var mfM3 = Manifest("w-dip-m3", ["behavior", "sensors"], ["opportunities", "actionOutcomes"], encoding: null);
+        using (var sm3 = EngineSession.Connect(mfM3, m3Slot))
+        {
+            sm3.DefineNeed(new("rest", 100, 1, 2));
+            sm3.SetupAutonomy(new([new("watchtower", [], [])], Execution: "host"));
+            sm3.BindActor(new("hk-sam", "sam", "envoy", Affiliations: ["guild", "kingdom"]));
+            sm3.BindActor(new("hk-foe", "foe-bandit", "raider", Affiliations: ["bandits"]));
+            sm3.AddNeed(new("sam", "rest", 90));
+            sm3.EnrollActor(new("sam", "watchtower"));
+
+            sm3.DefinePostureRule(new("pr-g", 0, "rule-guild", "affiliation", "guild", Priority: 10, DefaultPosture: "hold", DisengagePosture: "evade", MinCohesion: 40));
+            sm3.DefinePostureRule(new("pr-k", 0, "rule-kingdom", "affiliation", "kingdom", Priority: 50, DefaultPosture: "patrol", DisengagePosture: "withdraw", MinCohesion: 60, HostileContactTrigger: true));
+            sm3.DefineDiplomaticTreaty(new("tr-wk", 0, "war-kingdom", "establish", "hostile", ["kingdom", "bandits"]));
+            sm3.SetCohesionState(new("cs-g", 0, "affiliation", "guild", CohesionSet: 90, RecoveryRatePerTick: 0));
+            sm3.SetCohesionState(new("cs-k", 0, "affiliation", "kingdom", CohesionSet: 35, RecoveryRatePerTick: 0));
+            sm3.ReportSensorDetection(new("sd-k", 0, "trk-k", "guild", "identified", 90, SiteId: "watchtower", SubjectId: "foe-bandit", Category: "contact"));
+
+            var evalSam = sm3.EvaluatePosture(new(ActorId: "sam"));
+            Require(evalSam.WinningRuleId == "rule-kingdom" &&
+                    evalSam.RecommendedPosture == "withdraw" &&
+                    evalSam.EffectiveCohesion == 35 &&
+                    evalSam.ActiveTreatyIds.Contains("war-kingdom") &&
+                    evalSam.TriggeredReasons.Contains("lowCohesion") &&
+                    evalSam.TriggeredReasons.Contains("hostileContact"),
+                $"M3 failed to evaluate secondary affiliation 'kingdom': rule={evalSam.WinningRuleId}, coh={evalSam.EffectiveCohesion}, posture={evalSam.RecommendedPosture}, reasons={string.Join(',', evalSam.TriggeredReasons)}");
+
+            // Explicit AffiliationId query still scopes strictly to requested affiliation
+            var evalGuildOnly = sm3.EvaluatePosture(new(ActorId: "sam", AffiliationId: "guild"));
+            Require(evalGuildOnly.WinningRuleId == "rule-guild" && evalGuildOnly.RecommendedPosture == "hold" && evalGuildOnly.ActiveTreatyIds.Length == 0,
+                "Explicit AffiliationId filter must narrow evaluation to that affiliation.");
+        }
+
+        // M4: Decision event count parity over 30 ticks with recovering cohesion vs steady cohesion (and 1-tick vs 30-tick jump)
+        static int CountActionEvents(string slotPath, string worldName, int recoveryRate, bool jump)
+        {
+            var mfM4 = Manifest(worldName, ["behavior", "command"], ["opportunities", "actionOutcomes"], encoding: null);
+            using var s = EngineSession.Connect(mfM4, slotPath);
+            s.DefineNeed(new("rest", 100, 1, 1));
+            s.DefineResource(new("bunk", 100));
+            s.DefineAction(new("sleep", 1, "bunk", 1, 2, [new("rest", 40)]));
+            s.SupplyTarget(new("cot-m4", "bunk", 100, 1));
+            s.SetupAutonomy(new([new("camp", [], ["cot-m4"])], Execution: "host"));
+            for (int i = 0; i < 10; i++)
+            {
+                string aid = $"m4-u-{i}";
+                s.BindActor(new($"hkm4-{i}", aid, "guard", Affiliations: ["guard-aff"]));
+                s.AddNeed(new(aid, "rest", 95));
+                s.EnrollActor(new(aid, "camp", Threshold: 50));
+            }
+            s.DefineCommandGroup(new("cg-m4", 0, "grp-m4", "m4-u-0", AffiliationId: "guard-aff",
+                Members: Enumerable.Range(1, 9).Select(i => new CommandMemberSpec($"m4-u-{i}", "guard")).ToArray()));
+            s.SetCohesionState(new("cs-m4-0", 0, "group", "grp-m4", CohesionSet: 50, RecoveryRatePerTick: recoveryRate));
+            long b = 0;
+            AdvanceUntilActorDone(s, 0, ref b);
+
+            int events = 0;
+            if (jump)
+            {
+                s.AdvanceDiplomacy(new("adv-m4-jump", 30));
+                events += s.AdvanceAutonomy(new(30, 1024, ++b)).Events.Length;
+            }
+            else
+            {
+                for (long t = 1; t <= 30; t++)
+                {
+                    s.AdvanceDiplomacy(new($"adv-m4-{t}", t));
+                    events += s.AdvanceAutonomy(new(t, 1024, ++b)).Events.Length;
+                }
+            }
+            return events;
+        }
+        int evSteady = CountActionEvents(Path.Combine(root, "dip-m4-steady.sim"), "w-dip-m4-s", recoveryRate: 0, jump: false);
+        int evRecover = CountActionEvents(Path.Combine(root, "dip-m4-recov.sim"), "w-dip-m4-r", recoveryRate: 1, jump: false);
+        int evJump = CountActionEvents(Path.Combine(root, "dip-m4-jump.sim"), "w-dip-m4-j", recoveryRate: 1, jump: true);
+        Require(evRecover == evSteady && evRecover == evJump,
+            $"M4: Passive cohesion recovery altered autonomy event count (steady={evSteady}, recover={evRecover}, jump={evJump}).");
+
+        // M5: Optional SideLabel prevents co-attacking allies from tripping autoDetectBreaches & persists through save/tamper
+        string m5Slot = Path.Combine(root, "dip-m5-sidelabel.sim");
+        var mfM5 = Manifest("w-dip-m5", encoding: "br2");
+        using (var sm5 = EngineSession.Connect(mfM5, m5Slot))
+        {
+            sm5.BindActor(new("hk-m5a", "unit-m5a", "troop", Affiliations: ["al-a"]));
+            sm5.BindActor(new("hk-m5b", "unit-m5b", "troop", Affiliations: ["al-b"]));
+            sm5.BindActor(new("hk-m5c", "unit-m5c", "troop", Affiliations: ["en-c"]));
+            sm5.BindActor(new("hk-m5d", "unit-m5d", "troop", Affiliations: ["en-d"]));
+
+            sm5.DefineDiplomaticTreaty(new("tr-m5-ab", 0, "tr-allied-ab", "establish", "allied", ["al-a", "al-b"], BreachPolicy: "terminateToHostile"));
+            sm5.DefineDiplomaticTreaty(new("tr-m5-ac", 0, "tr-pact-ac", "establish", "pact", ["al-a", "en-c"], BreachPolicy: "terminateToHostile"));
+
+            Require(sm5.RecordEncounter(new("enc-m5-1", 1, "enc-coalition", "offensive", "victory",
+                [
+                    new("al-a", "win", Initiator: true, ParticipantActorIds: ["unit-m5a"], SideLabel: "coalition"),
+                    new("al-b", "win", Initiator: false, ParticipantActorIds: ["unit-m5b"], SideLabel: "coalition"),
+                    new("en-c", "loss", Initiator: false, ParticipantActorIds: ["unit-m5c"], SideLabel: "defenders")
+                ],
+                AutoDetectBreaches: true)),
+                "M5: Co-fighting ally encounter failed.");
+
+            var stM5 = sm5.DiplomacyStatus(new(IncludeInactive: true));
+            Require(stM5.Treaties.Single(t => t.TreatyId == "tr-allied-ab").Status == "active" &&
+                    sm5.EvaluateDiplomacyAccess(new("al-a", "al-b", "mutualDefense")).EffectiveRelation == "allied",
+                "M5: Same SideLabel ally was falsely marked as betrayed.");
+            Require(stM5.Treaties.Single(t => t.TreatyId == "tr-pact-ac").Status == "broken" &&
+                    !sm5.EvaluateDiplomacyAccess(new("al-a", "en-c", "transit")).Allowed,
+                "M5: Enemy pact should still breach when SideLabel differs.");
+
+            // Explicit distinct labels still detect betrayal even when both sides initiated
+            sm5.DefineDiplomaticTreaty(new("tr-m5-cd", 1, "tr-pact-cd", "establish", "pact", ["en-c", "en-d"], BreachPolicy: "terminateToHostile"));
+            sm5.RecordEncounter(new("enc-m5-2", 2, "enc-clash-both", "clash", "draw",
+                [
+                    new("en-c", "draw", Initiator: true, SideLabel: "west"),
+                    new("en-d", "draw", Initiator: true, SideLabel: "east")
+                ],
+                AutoDetectBreaches: true));
+            Require(sm5.DiplomacyStatus(new(IncludeInactive: true)).Treaties.Single(t => t.TreatyId == "tr-pact-cd").Status == "broken",
+                "M5: Distinct explicit SideLabels with mutual Initiator should trigger breach detection.");
+            sm5.Save();
+        }
+        using (var sm5Reload = EngineSession.Connect(mfM5, m5Slot))
+        {
+            var encLoaded = sm5Reload.DiplomacyStatus().Encounters.Single(e => e.EncounterId == "enc-coalition");
+            Require(encLoaded.Sides.Single(s => s.AffiliationId == "al-a").SideLabel == "coalition" &&
+                    encLoaded.Sides.Single(s => s.AffiliationId == "al-b").SideLabel == "coalition" &&
+                    encLoaded.Sides.Single(s => s.AffiliationId == "en-c").SideLabel == "defenders",
+                "M5: Reloaded encounter lost SideLabel values.");
+        }
+        WriteTamperAndExpectReject(mfM5, m5Slot, root =>
+        {
+            root["diplomacy"]!["encounters"]![0]!["sides"]![0]!["sideLabel"] = "   ";
+        }, recomputeInnerDigest: true, "Invalid encounter side");
+
+        // L1 (DeltaFeed OtherActorId hygiene) + L2 (Encounter.DetectedBreachIds redaction on observer POV)
+        string l12Slot = Path.Combine(root, "dip-l1-l2.sim");
+        var mfL12 = Manifest("w-dip-l12", encoding: null);
+        using (var sl = EngineSession.Connect(mfL12, l12Slot))
+        {
+            sl.BeginDeltaFeed(new DeltaFeedOptions(256, Categories: ["diplomacy"]));
+            foreach (string aid in new[] { "raid", "truce", "actor", "affiliation", "a", "b", "c", "wit-c" })
+            {
+                string aff = aid is "a" or "b" or "c" ? aid : (aid == "wit-c" ? "c" : "misc-aff");
+                sl.BindActor(new($"hkl-{aid}", aid, "agent", Affiliations: [aff]));
+            }
+
+            sl.DefineDiplomaticTreaty(new("l-tr-ab", 1, "secret-pact-ab", "establish", "truce", ["a", "b"], BreachPolicy: "terminateToHostile", InitiatorId: "a"));
+            sl.DefinePostureRule(new("l-pr-aff", 1, "pr-aff-x", "affiliation", "a"));
+            sl.SetCohesionState(new("l-cs-aff", 1, "affiliation", "a", CohesionDelta: -5));
+            sl.SetCohesionState(new("l-cs-act", 1, "actor", "actor", CohesionDelta: -5));
+            sl.RecordEncounter(new("l-enc-3way", 2, "enc-3way", "raid", "repelled",
+                [
+                    new("a", "repelled", Initiator: true),
+                    new("b", "hold"),
+                    new("c", "hold")
+                ],
+                WitnessActorIds: ["wit-c"], AutoDetectBreaches: true));
+
+            // L1 assertions: relation/category/scope names/affiliations must never leak into actorId/otherActorId filter
+            Require(sl.PollDeltas(new(ActorId: "raid")).Entries.Length == 0 &&
+                    sl.PollDeltas(new(ActorId: "truce")).Entries.Length == 0 &&
+                    sl.PollDeltas(new(ActorId: "affiliation")).Entries.Length == 0 &&
+                    sl.PollDeltas(new(ActorId: "a")).Entries.Length == 0,
+                "L1: Non-actor diplomacy labels leaked into DeltaFeed ActorId/OtherActorId.");
+            var actEntries = sl.PollDeltas(new(ActorId: "actor")).Entries;
+            Require(actEntries.Length > 0 && actEntries.All(e => e.ActorId == "actor" && e.OtherActorId == null && e.ReferenceId is "actor"),
+                "L1: ActorId='actor' query returned unrelated affiliation/rule rows.");
+
+            // L2 assertions: 3rd side 'c' and witness 'wit-c' see enc-3way with DetectedBreachIds redacted to empty!
+            var stWorld = sl.DiplomacyStatus();
+            var stA = sl.DiplomacyStatus(new(ObserverAffiliationId: "a"));
+            var stC = sl.DiplomacyStatus(new(ObserverAffiliationId: "c"));
+            var stWitC = sl.DiplomacyStatus(new(ObserverActorId: "wit-c"));
+            Require(stWorld.Encounters.Single(e => e.EncounterId == "enc-3way").DetectedBreachIds.Length == 1 &&
+                    stA.Encounters.Single(e => e.EncounterId == "enc-3way").DetectedBreachIds.Length == 1,
+                "L2: World and party observer 'a' should see DetectedBreachIds.");
+            Require(stC.Encounters.Single(e => e.EncounterId == "enc-3way").DetectedBreachIds.Length == 0 &&
+                    stWitC.Encounters.Single(e => e.EncounterId == "enc-3way").DetectedBreachIds.Length == 0 &&
+                    stC.Breaches.Length == 0 &&
+                    stWitC.Breaches.Length == 0,
+                "L2: Third-party observer/witness leaked DetectedBreachIds referencing unrelated secret-pact-ab.");
         }
     }
 }

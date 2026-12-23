@@ -2845,7 +2845,7 @@ public sealed partial class EngineSession : IDisposable
             var tr = transitions[i];
             EmitDelta(tr.Tick, "diplomacy", tr.Kind,
                 actorId: tr.Kind == "cohesionUpdated" && tr.SecondaryId == "actor" ? tr.EntityId : null,
-                otherActorId: tr.SecondaryId,
+                otherActorId: null,
                 siteId: tr.SiteId,
                 subjectId: tr.Kind == "cohesionUpdated" ? tr.EntityId : tr.Detail,
                 referenceId: tr.EntityId,
@@ -2892,7 +2892,7 @@ public sealed partial class EngineSession : IDisposable
         if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
         bool applied = book.DefineTreaty(request, behavior != null, out var transitions, out var wake);
         bool recorded = RecordApplied(applied, request.Tick, "diplomacy", "defineDiplomaticTreaty",
-            eventId: request.EventId, actorId: request.InitiatorId,
+            eventId: request.EventId, actorId: null,
             subjectId: request.Relation, referenceId: request.TreatyId);
         if (applied) EmitDiplomacyTransitionsAndWake(transitions, wake, request.Tick);
         return recorded;
@@ -2906,7 +2906,7 @@ public sealed partial class EngineSession : IDisposable
         if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
         bool applied = book.ReportBreach(request, behavior != null, out var transitions, out var wake);
         bool recorded = RecordApplied(applied, request.Tick, "diplomacy", "reportTreatyBreach",
-            eventId: request.EventId, actorId: request.OffenderId, otherActorId: request.VictimId,
+            eventId: request.EventId, actorId: null, otherActorId: null,
             subjectId: request.TreatyId, referenceId: request.BreachId, amount: request.Severity);
         if (applied) EmitDiplomacyTransitionsAndWake(transitions, wake, request.Tick);
         return recorded;
@@ -2922,7 +2922,7 @@ public sealed partial class EngineSession : IDisposable
         bool recorded = RecordApplied(applied, request.Tick, "diplomacy", "definePostureRule",
             eventId: request.EventId,
             actorId: request.Scope == "actor" ? request.ScopeId : null,
-            otherActorId: request.Scope == "affiliation" ? request.ScopeId : null,
+            otherActorId: null,
             siteId: request.Scope == "site" ? request.ScopeId : request.FallbackSiteId,
             subjectId: request.DefaultPosture, referenceId: request.RuleId);
         if (applied) EmitDiplomacyTransitionsAndWake(transitions, wake, request.Tick);
@@ -2953,7 +2953,7 @@ public sealed partial class EngineSession : IDisposable
         bool recorded = RecordApplied(applied, request.Tick, "diplomacy", "setCohesionState",
             eventId: request.EventId,
             actorId: request.Scope == "actor" ? request.ScopeId : null,
-            otherActorId: request.Scope == "affiliation" ? request.ScopeId : null,
+            otherActorId: null,
             siteId: request.Scope == "site" ? request.ScopeId : null,
             subjectId: request.Scope, referenceId: request.ScopeId);
         if (applied) EmitDiplomacyTransitionsAndWake(transitions, wake, request.Tick);
@@ -2993,14 +2993,14 @@ public sealed partial class EngineSession : IDisposable
             throw new ArgumentException("Invalid evaluation tick.");
 
         string? resolvedGroup = null;
-        string? resolvedAff = null;
+        string[] resolvedAffs = [];
         string? resolvedSite = null;
         if (command != null && q.GroupId != null)
         {
             var grp = command.Status(new(GroupId: q.GroupId, IncludeDissolved: true)).Groups.FirstOrDefault();
             if (grp != null)
             {
-                if (q.AffiliationId == null) resolvedAff = grp.AffiliationId;
+                if (q.AffiliationId == null && grp.AffiliationId != null) resolvedAffs = [grp.AffiliationId];
                 if (q.SiteId == null) resolvedSite = grp.SiteId;
             }
         }
@@ -3014,34 +3014,31 @@ public sealed partial class EngineSession : IDisposable
             if (q.AffiliationId == null)
             {
                 var actorAffs = identities?.AffiliationsUnsafe(q.ActorId);
-                resolvedAff = actorAffs is { Length: > 0 }
-                    ? (grp?.AffiliationId != null &&
-                       Array.BinarySearch(actorAffs, grp.AffiliationId, StringComparer.Ordinal) >= 0
-                        ? grp.AffiliationId
-                        : actorAffs[0])
-                    : grp?.AffiliationId;
+                resolvedAffs = actorAffs is { Length: > 0 }
+                    ? actorAffs
+                    : (grp?.AffiliationId != null ? [grp.AffiliationId] : []);
             }
             if (q.SiteId == null)
                 resolvedSite = behavior?.SiteOfActor(q.ActorId) ?? grp?.SiteId;
         }
-        if (q.AffiliationId == null && resolvedAff == null && q.ActorId != null &&
+        if (q.AffiliationId == null && resolvedAffs.Length == 0 && q.ActorId != null &&
             identities!.AffiliationsUnsafe(q.ActorId) is { Length: > 0 } fallbackAffs)
-            resolvedAff = fallbackAffs[0];
+            resolvedAffs = fallbackAffs;
         if (q.SiteId == null && resolvedSite == null && q.ActorId != null)
             resolvedSite = behavior?.SiteOfActor(q.ActorId);
 
         string? effGroup = q.GroupId ?? resolvedGroup;
-        string? effAff = q.AffiliationId ?? resolvedAff;
+        string[] effAffs = q.AffiliationId != null ? [q.AffiliationId] : resolvedAffs;
         string? effSite = q.SiteId ?? resolvedSite;
         string? resolvedRegion = q.RegionId == null && effSite != null && regions != null
             ? regions.RegionOfSite(effSite)
             : null;
 
         int? liveHostiles = null;
-        if (q.HostileContactCount == null && sensors != null && (q.ActorId != null || effAff != null))
+        if (q.HostileContactCount == null && sensors != null && (q.ActorId != null || effAffs.Length > 0))
         {
             string? sensorActor = q.AffiliationId == null ? q.ActorId : null;
-            string? sensorAff = sensorActor == null ? (q.AffiliationId ?? effAff) : null;
+            string? sensorAff = sensorActor == null ? (q.AffiliationId ?? (effAffs.Length > 0 ? effAffs[0] : null)) : null;
             liveHostiles = sensors.CountMatchingLiveContacts(
                 actorId: sensorActor,
                 affiliationId: sensorAff,
@@ -3055,30 +3052,47 @@ public sealed partial class EngineSession : IDisposable
                     bool hostileTag = string.Equals(category, "hostile", StringComparison.Ordinal) ||
                         properties.Any(p => string.Equals(p.Key, "hostile", StringComparison.Ordinal) &&
                                             string.Equals(p.Value, "true", StringComparison.OrdinalIgnoreCase));
-                    string? obsAff = q.AffiliationId ?? trackAff ?? effAff;
-                    bool hostileParty = subjectId != null && obsAff != null &&
-                        book.IsHostilePairAt(obsAff, subjectId, asOf, identities!);
+                    bool hostileParty = false;
+                    if (subjectId != null)
+                    {
+                        if (q.AffiliationId != null)
+                            hostileParty = book.IsHostilePairAt(q.AffiliationId, subjectId, asOf, identities!);
+                        else if (trackAff != null && book.IsHostilePairAt(trackAff, subjectId, asOf, identities!))
+                            hostileParty = true;
+                        else
+                        {
+                            foreach (string aff in effAffs)
+                            {
+                                if (book.IsHostilePairAt(aff, subjectId, asOf, identities!))
+                                {
+                                    hostileParty = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     return hostileTag || hostileParty;
                 });
         }
 
         int? liveSupplyBps = null;
         if (q.SupplyRatioBps == null && supply != null &&
-            (q.ActorId != null || effGroup != null || effSite != null || effAff != null))
+            (q.ActorId != null || effGroup != null || effSite != null || effAffs.Length > 0))
         {
             var consumers = supply.Status(new(IncludeInactive: false)).Consumers;
             int minRatio = int.MaxValue;
             int bestRank = 0;
             foreach (var c in consumers)
             {
-                if (effAff != null && c.AffiliationId != null && c.AffiliationId != effAff) continue;
+                if (effAffs.Length > 0 && c.AffiliationId != null &&
+                    Array.BinarySearch(effAffs, c.AffiliationId, StringComparer.Ordinal) < 0) continue;
                 if (c.ActorId != null && c.ActorId != q.ActorId) continue;
                 if (c.GroupId != null && c.GroupId != effGroup) continue;
                 int rank =
                     q.ActorId != null && c.ActorId == q.ActorId ? 4 :
                     effGroup != null && c.GroupId == effGroup ? 3 :
                     effSite != null && c.SiteId == effSite ? 2 :
-                    effAff != null && c.AffiliationId == effAff ? 1 : 0;
+                    effAffs.Length > 0 && c.AffiliationId != null && Array.BinarySearch(effAffs, c.AffiliationId, StringComparer.Ordinal) >= 0 ? 1 : 0;
                 if (rank == 0 || rank < bestRank) continue;
                 int ratio = c.EffectiveTargetBuffer > 0
                     ? (int)Math.Clamp(((long)c.CurrentBuffer * 10_000L) / c.EffectiveTargetBuffer, 0L, 10_000L)
@@ -3096,7 +3110,7 @@ public sealed partial class EngineSession : IDisposable
             if (bestRank > 0) liveSupplyBps = minRatio;
         }
 
-        return book.EvaluatePosture(q, identities!, liveHostiles, liveSupplyBps, resolvedAff, resolvedGroup, resolvedSite, resolvedRegion);
+        return book.EvaluatePosture(q, identities!, liveHostiles, liveSupplyBps, effAffs, resolvedGroup, resolvedSite, resolvedRegion);
     }
 
     public DiplomacyAccessView EvaluateDiplomacyAccess(DiplomacyAccessQuery query)

@@ -224,10 +224,38 @@ def run_domain_scenario(
         pov_a = gs.call("diplomacyStatus", observerAffiliationId=vocab["aff_a"], includeInactive=True, includeHistory=True)
         assert all(r["ruleId"] != "rule-secret-b" for r in pov_a["postureRules"])
 
-        # DeltaFeed check
+        # DeltaFeed check (L1: non-actor terms never match actorId filter)
         deltas = gs.call("pollDeltas", sinceCursor=0, categories=["diplomacy"])
         assert any(e["kind"] == "treatyBroken" and e["referenceId"] == "pact-tripartite" for e in deltas["entries"])
         assert any(e["kind"] == "treatyExpired" and e["referenceId"] == "accord-ac" for e in deltas["entries"])
+        assert len(gs.call("pollDeltas", sinceCursor=0, categories=["diplomacy"], actorId="interdiction")["entries"]) == 0
+        assert len(gs.call("pollDeltas", sinceCursor=0, categories=["diplomacy"], actorId="hostile")["entries"]) == 0
+
+        # M5 sideLabel ally protection + L2 3rd-party detectedBreachIds redaction across sparse/dense parity
+        for g in (gs, gd):
+            g.call("defineDiplomaticTreaty", eventId="tr-ally-ac", tick=16, treatyId="allied-ac",
+                   action="establish", relation="allied",
+                   memberAffiliations=[vocab["aff_a"], vocab["aff_c"]], breachPolicy="terminateToHostile")
+            g.call("defineDiplomaticTreaty", eventId="tr-sec-bc", tick=16, treatyId="secret-pact-bc",
+                   action="establish", relation="pact",
+                   memberAffiliations=[vocab["aff_b"], vocab["aff_c"]], breachPolicy="terminateToHostile")
+            g.call("recordEncounter", eventId="enc-2", tick=17, encounterId="coalition-sortie",
+                   category="offensive", outcome="victory", autoDetectBreaches=True,
+                   sides=[
+                       {"affiliationId": vocab["aff_a"], "result": "win", "initiator": True, "sideLabel": "coalition"},
+                       {"affiliationId": vocab["aff_c"], "result": "win", "initiator": False, "sideLabel": "coalition"},
+                       {"affiliationId": vocab["aff_b"], "result": "loss", "initiator": True, "sideLabel": "enemy"},
+                   ])
+        assert gs.call("evaluateDiplomacyAccess", fromId=vocab["aff_a"], toId=vocab["aff_c"], actionKind="mutualDefense")["allowed"] is True
+        st_world_17 = gs.call("diplomacyStatus", includeInactive=True, includeHistory=True)
+        assert st_world_17 == gd.call("diplomacyStatus", includeInactive=True, includeHistory=True)
+        assert any(t["treatyId"] == "allied-ac" and t["status"] == "active" for t in st_world_17["treaties"])
+        assert any(t["treatyId"] == "secret-pact-bc" and t["status"] == "broken" for t in st_world_17["treaties"])
+        enc2_world = next(e for e in st_world_17["encounters"] if e["encounterId"] == "coalition-sortie")
+        assert len(enc2_world["detectedBreachIds"]) == 1
+        pov_a_17 = gs.call("diplomacyStatus", observerAffiliationId=vocab["aff_a"], includeInactive=True)
+        enc2_pov_a = next(e for e in pov_a_17["encounters"] if e["encounterId"] == "coalition-sortie")
+        assert enc2_pov_a["detectedBreachIds"] == [], f"Third party aff_a leaked breach IDs: {enc2_pov_a['detectedBreachIds']}"
 
         # Fork isolation check
         fk = gs.call("forkSession", maxOperations=4, maxTickAdvance=20, readOnly=False)
