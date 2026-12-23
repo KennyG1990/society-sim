@@ -17,7 +17,7 @@ internal sealed partial class Social
         if (source==null || source.Private || source.Hops>=4)
             throw new ArgumentException("The instructor needs current, transferable evidence.");
         return source with { Parent=source.Receipt, Receipt=e.EventId, Speaker=teacher, Channel="instruction",
-            Hops=source.Hops+1, Received=e.Tick, Confidence=Math.Max(1,source.Confidence*9/10) };
+            Hops=source.Hops+1, Received=e.Tick, Confidence=Math.Max(1,source.Confidence*9/10), AlreadyObserved=null };
     }
 
     internal void CommitInstruction(SocialEvent e,SocialReport report)

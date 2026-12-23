@@ -81,7 +81,7 @@ def check(dotnet, archive):
         added = {
             "chronicle": ("chronicleVersion", {"recordChronicle", "explainChronicle", "chronicleStatus"}, set()),
             "affect": ("affectVersion", {"recordAffect", "supportAffect", "affectStatus"}, {"identity"}),
-            "skills": ("skillMasteryVersion", {"recordSkillGain", "skillStatus", "startApprenticeship", "completeApprenticeshipShift", "manageApprenticeship", "apprenticeshipStatus", "createCrewProject", "assignCrewMember", "commitCrewPool", "completeCrewStage", "manageCrewProject", "crewProjectStatus"}, {"identity"}),
+            "skills": ("skillMasteryVersion", {"recordSkillGain", "skillStatus", "setSkillRustPolicy", "setSkillTalent", "setStartingSkill", "startApprenticeship", "completeApprenticeshipShift", "manageApprenticeship", "apprenticeshipStatus", "createCrewProject", "assignCrewMember", "commitCrewPool", "completeCrewStage", "manageCrewProject", "crewProjectStatus"}, {"identity"}),
             "network": ("settlementNetworkVersion", {"defineSettlement", "defineRoute", "setSettlementRelation", "dispatchCaravan", "reportCaravanEvent", "arriveCaravan", "sendDelayedMessage", "deliverDelayedMessages", "networkStatus", "settlementSignals"}, {"identity"}),
             "command": ("commandVersion", {"defineCommandGroup", "manageCommandGroup", "setCommandDelegation", "setStandingDirective", "issueCommandOrder", "deliverCommandOrders", "respondCommandOrder", "reportCommandLink", "evaluateCommand", "commandStatus"}, {"identity"}),
             "regions": ("regionsVersion", {"defineRegion", "defineRegionEdge", "updateRegionEdge", "setRegionPolicy", "bindRegionSite", "reportRegionPresence", "advanceRegions", "evaluateRegionAccess", "regionRoute", "regionStatus"}, {"identity"}),
@@ -99,14 +99,14 @@ def check(dotnet, archive):
         }
         by_id = {m["id"]: m for m in catalog["modules"]}
         for name, capability in [("commerce","supplierVersion"),("commerce","settlementVersion"),("commerce","procurementVersion"),("commerce","workshopVersion"),("commerce","businessVersion"),("commerce","leaseVersion"),("commerce","consumeVersion"),
-                                 ("social","rivalryVersion"),("social","mandateVersion"),("social","deceptionVersion"),("social","contestVersion"),("social","gossipDialogueVersion"),("social","tellableVersion"),
+                                 ("social","rivalryVersion"),("social","mandateVersion"),("social","deceptionVersion"),("social","contestVersion"),("social","gossipDialogueVersion"),("social","tellableVersion"),("social","socialTextVersion"),
                                  ("coalitions","normVersion"),
                                  ("commerce","processVersion"),("deliberation","comparisonVersion"),("deliberation","projectVersion"),("deliberation","decisionPacketVersion"),
                                  ("institutions","successionVersion"),("institutions","multiHeirEstateVersion"),("institutions","fundedDispatchVersion"),("institutions","secretBallotVersion"),
                                  ("institutions","utilityVersion"),("institutions","facilityVersion"),("institutions","marketZoneVersion"),
                                  ("markets","taxationVersion"),("markets","covertMarketVersion"),
-                                 ("law","adjudicationVersion"),("identity","lifecycleVersion"),("identity","householdVersion"),
-                                 ("skills","apprenticeshipVersion"),("skills","crewProjectVersion"),("network","caravanSponsorshipVersion")]:
+                                 ("law","adjudicationVersion"),("identity","lifecycleVersion"),("identity","householdVersion"),("identity","displayNameVersion"),
+                                 ("skills","skillProfileVersion"),("skills","apprenticeshipVersion"),("skills","crewProjectVersion"),("network","caravanSponsorshipVersion")]:
             if by_id[name].get(capability)!=1:
                 raise ValueError(f"Missing {capability} on {name}")
         if not {"bindActor", "resolveActor", "recordLifecycle", "lifecycleStatus", "recordHousehold", "householdStatus"} <= set(by_id["identity"]["operations"]):

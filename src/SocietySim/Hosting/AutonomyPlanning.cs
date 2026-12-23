@@ -16,8 +16,8 @@ internal sealed partial class Behavior
     private Mind Look(Mind mind)
     {
         var site = sites[mind.Place];
-        var exits = site.Neighbors.Where(n => OpenFor(mind.Profile.ActorId, site.SiteId, n)).ToArray();
-        var seen = site.Targets.Where(id=>targets.ContainsKey(id) && !detached.Contains(id)).Select(id =>
+        var exits = Map.Exits(site.SiteId).Where(n => OpenFor(mind.Profile.ActorId, site.SiteId, n)).ToArray();
+        var seen = Map.Targets(site.SiteId).Where(id=>targets.ContainsKey(id) && !detached.Contains(id)).Select(id =>
         {
             var supply = targets[id];
             return new SeenTarget(id, supply.Last.ResourceId, EffectiveTargetUnits(id, supply, tick) - supply.Reserved);
@@ -27,9 +27,9 @@ internal sealed partial class Behavior
             Sheltered = site.Sheltered == true ? true : null,
             Tags = site.Tags?.ToArray()
         };
-        if (CurrentMapRevision > 0 || passages.Count > 0)
-            current=ObserveMap(current,site,mind.Sightings.FirstOrDefault(s=>s.SiteId==mind.Place && tick-s.Tick<World.Retention));
         var retained = mind.Sightings.Where(s => s.SiteId != mind.Place && tick - s.Tick < World.Retention);
+        if (CurrentMapRevision > 0 || passages.Count > 0)
+            current=ObserveMap(current,site,mind.Sightings.FirstOrDefault(s=>s.SiteId==mind.Place && tick-s.Tick<World.Retention),retained);
         var updated = CheckDirections(mind with { Sightings = [.. retained, current] },current);
         if (discretionaryActors.Count > 0) updated = UpdateSeenPeers(updated);
         return updated;
@@ -96,7 +96,8 @@ internal sealed partial class Behavior
         }
     }
 
-    // Project levels at the end of both steps against waiting the same number of ticks.
+    // Both actions have to be possible with the levels at that time. Their worth is what they give back of what is
+    // missing now, as for a single action.
     // No projected state, reward or observation enters the live world.
     private long Project(Participant actor, Option first, Option second, int distance)
     {
@@ -116,8 +117,8 @@ internal sealed partial class Behavior
             if (stage < 0) return 0;
             long final = Math.Max(0, stage - (end - middle) * rule.Decay) + (b?.Delta ?? 0);
             if (final < 0) return 0;
-            long before = rule.Capacity - Level(level, end);
-            long after = Math.Max(0, rule.Capacity - final);
+            long before = rule.Capacity - Level(level, tick);
+            long after = Math.Max(0, Math.Max(0, before - (a?.Delta ?? 0)) - (b?.Delta ?? 0));
             value += rule.Weight * (before * before - after * after);
         }
         return value;
@@ -140,7 +141,14 @@ internal sealed partial class Behavior
         Func<List<Appointment>>? later, bool hazardActive, long hereHazardScore)
     {
         Plan? best = null;
-        var found = later == null ? null : new List<(Option First, Option? Second, long Arrival, long Gain)>();
+        var found = later == null ? null : new List<(Option First, Option? Second, long Arrival, long Gain, int Walk)>();
+        int walk = 0;
+        // Of plans worth the same, the one with less to walk wins. A dislike can press several of them down to the lowest value.
+        void Consider(Option first, long gain, int distance, string? followUp = null)
+        {
+            if (gain <= 0 || gain < best?.Value || gain == best?.Value && distance >= walk) return;
+            (best, walk) = (new(first, gain, followUp), distance);
+        }
         // Direct scoring visits every known candidate. Bound only the more expensive pair expansion.
         var beam = new List<Option>(32);
         foreach (var option in options)
@@ -150,8 +158,8 @@ internal sealed partial class Behavior
             if (beam.Count < 32) beam.Add(option);
             long gain = Expected(mind, option, Score(actor, option.Rule, arrival, option.Route.Distance, option.FamilyOverride));
             if (hazardActive && !HazardAllows(option.Route.Place, gain, known, hereHazardScore)) continue;
-            if (gain > 0) found?.Add((option, null, arrival, gain));
-            if (gain > (best?.Value ?? 0)) best = new(option, gain);
+            if (gain > 0) found?.Add((option, null, arrival, gain, option.Route.Distance));
+            Consider(option, gain, option.Route.Distance);
         }
         // Consider enabling actions even when the first step alone has negative utility.
         foreach (var first in beam)
@@ -172,27 +180,27 @@ internal sealed partial class Behavior
                 {
                     if ((first.FamilyOverride ?? first.Rule.Family) is string f1)
                     {
-                        int bps1 = FamilyPreferenceBps(mind.Profile.ActorId, f1, tick + first.Route.Distance);
+                        int bps1 = FamilyPreferenceBps(mind.Profile.ActorId, f1, tick);
                         if (bps1 != 10_000) joint = Math.Max(1L, (long)((System.Numerics.BigInteger)joint * bps1 / 10_000));
                     }
                     if ((second.FamilyOverride ?? second.Rule.Family) is string f2)
                     {
-                        int bps2 = FamilyPreferenceBps(mind.Profile.ActorId, f2, tick + first.Route.Distance + first.Rule.Duration + distance);
+                        int bps2 = FamilyPreferenceBps(mind.Profile.ActorId, f2, tick);
                         if (bps2 != 10_000) joint = Math.Max(1L, (long)((System.Numerics.BigInteger)joint * bps2 / 10_000));
                     }
                 }
                 long gain = Expected(mind, first, Expected(mind, second, joint));
                 if (hazardActive && (!HazardAllows(first.Route.Place, gain, known, hereHazardScore) ||
                     !HazardAllows(second.Route.Place, gain, known, hereHazardScore))) continue;
-                if (gain > 0) found?.Add((first, second, due - second.Rule.Duration, gain));
-                if (gain > (best?.Value ?? 0)) best = new(first, gain, second.Rule.ActionId);
+                if (gain > 0) found?.Add((first, second, due - second.Rule.Duration, gain, first.Route.Distance + distance));
+                Consider(first, gain, first.Route.Distance + distance, second.Rule.ActionId);
             }
         }
         if (best == null || found == null) return (best, best);
         var ahead = later!();
         if (ahead.All(a => a.Value <= best.Value)) return (best, best);
-        // The most valuable first, and the earliest found of those worth the same. So the first one that may start is the best.
-        foreach (var (first, second, arrival, gain) in found.OrderByDescending(f => f.Gain))
+        // The most valuable first, and the one with less to walk of those worth the same. So the first one that may start is the best.
+        foreach (var (first, second, arrival, gain, _) in found.OrderByDescending(f => f.Gain).ThenBy(f => f.Walk))
         {
             var last = second ?? first;
             if (!MayStart(ahead, gain, last.Route.Place, arrival, last.Rule.Duration, second == null ? first.Rule.Effects : [.. first.Rule.Effects, .. second.Rule.Effects], known, actor)) continue;
