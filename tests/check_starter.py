@@ -99,13 +99,13 @@ def check(dotnet, archive):
         }
         by_id = {m["id"]: m for m in catalog["modules"]}
         for name, capability in [("commerce","supplierVersion"),("commerce","settlementVersion"),("commerce","procurementVersion"),("commerce","workshopVersion"),("commerce","businessVersion"),("commerce","leaseVersion"),("commerce","consumeVersion"),
-                                 ("social","rivalryVersion"),("social","mandateVersion"),("social","deceptionVersion"),("social","contestVersion"),("social","gossipDialogueVersion"),("social","tellableVersion"),
+                                 ("social","rivalryVersion"),("social","mandateVersion"),("social","deceptionVersion"),("social","contestVersion"),("social","gossipDialogueVersion"),("social","tellableVersion"),("social","socialTextVersion"),
                                  ("coalitions","normVersion"),
                                  ("commerce","processVersion"),("deliberation","comparisonVersion"),("deliberation","projectVersion"),("deliberation","decisionPacketVersion"),
                                  ("institutions","successionVersion"),("institutions","multiHeirEstateVersion"),("institutions","fundedDispatchVersion"),("institutions","secretBallotVersion"),
                                  ("institutions","utilityVersion"),("institutions","facilityVersion"),("institutions","marketZoneVersion"),
                                  ("markets","taxationVersion"),("markets","covertMarketVersion"),
-                                 ("law","adjudicationVersion"),("identity","lifecycleVersion"),("identity","householdVersion"),
+                                 ("law","adjudicationVersion"),("identity","lifecycleVersion"),("identity","householdVersion"),("identity","displayNameVersion"),
                                  ("skills","skillProfileVersion"),("skills","apprenticeshipVersion"),("skills","crewProjectVersion"),("network","caravanSponsorshipVersion")]:
             if by_id[name].get(capability)!=1:
                 raise ValueError(f"Missing {capability} on {name}")
