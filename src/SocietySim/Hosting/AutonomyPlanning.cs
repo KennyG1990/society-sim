@@ -524,14 +524,27 @@ internal sealed partial class Behavior
         long topCompetitor = Math.Max(plan?.Value ?? 0, Math.Max(assetValue, orderActionable ? orderScore : 0));
         if (bestSus != null && bestSus.Score <= topCompetitor)
             bestSus = null;
+        bool thinking = Planner?.Goal(id)?.Rivals != null && mind.Search?.Cursor != null;
+        long rival = Math.Max(Math.Max(plan?.Value??0, assetValue), bestSus?.Score ?? 0);
+        var search = assigned || thinking ? null
+            : FindPlaceSearch(mind,actor,identity,known,routes,rival,hazardActive,hereHazardScore);
+        string? searchGoalId = null;
         if (!assigned && carryingRoute==null && mind.Directions!=null &&
-            Investigate(ref mind,identity,actor,known,routes,Math.Max(Math.Max(plan?.Value??0, assetValue), bestSus?.Score ?? 0),ref depart,assetOffer?.Path ?? bestSus?.Route,hazardActive,hereHazardScore) is {} trip)
+            Investigate(ref mind,identity,actor,known,routes,search?.Value ?? rival,ref depart,search?.Route ?? assetOffer?.Path ?? bestSus?.Route,hazardActive,hereHazardScore) is {} trip)
         {
             carryingRoute=trip;
             plan=null;
             bestSus=null;
         }
-        bool thinking = Planner?.Goal(id)?.Rivals != null && mind.Search?.Cursor != null;
+        // Someone who has to leave for another commitment later must be able to get back in time.
+        else if (search!=null && (depart==MaxTick || tick+2L*search.Route.Distance<=depart))
+        {
+            mind=mind with { Goals=search.Goals, Choice=search.Reason };
+            searchGoalId=search.Reason.GoalId;
+            carryingRoute=search.Route;
+            plan=null;
+            bestSus=null;
+        }
         Route? exploreOverrideRoute = null;
         string? exploreNeedId = null;
         bool commitmentProtected = (mind.Choice?.Tick == tick && mind.Choice.Reason is "commitment" or "right")
@@ -637,14 +650,34 @@ internal sealed partial class Behavior
         {
             mind = ClearDiscretionaryForPreemption(mind, !IsDiscretionaryEnabled(mind) ? "policy" : "priority");
         }
-        if (route == null && plan == null && mind.Place != mind.Profile.Home && !thinking && !blockedForShelter &&
+        if (route == null && plan == null && !thinking && !blockedForShelter &&
             (!hazardActive || PerceivedHazardSeverity(mind.Profile.Home, known, out _) == 0))
-            route = routes.FirstOrDefault(r => r.Place == mind.Profile.Home);
+        {
+            if (mind.Place != mind.Profile.Home) route = routes.FirstOrDefault(r => r.Place == mind.Profile.Home);
+            // A search can end far from home, or close to where they have to be next. Going home first could make them late.
+            if (!assigned && !hazardActive && mind.Goals?.Any(g => g.SearchedAt != null) == true &&
+                NextAppointment(mind, actor, identity, known, routes, 0) is { } later &&
+                !(Math.Max(later.Start, tick + (route?.Distance ?? 0)) + (route == null ? routes : WeightedRoutes(route.Place, known, null, id))
+                    .FirstOrDefault(r => r.Place == later.Route.Place)?.Distance <= later.Latest))
+            {
+                if (tick + later.Route.Distance < later.Start)
+                {
+                    depart = Math.Min(depart, later.Start - later.Route.Distance);
+                    route = null;
+                }
+                else
+                {
+                    carryingRoute = route = later.Route;
+                    mind = mind with { Choice = new(tick, "investigate", later.Rule.GoalId, later.Latest + actions[later.Rule.ActionId].Duration, later.Value) };
+                }
+            }
+        }
         if (route is { Distance: > 0 } && tick <= MaxTick-Travel(known[mind.Place],route.First))
         {
             if (mind.Shelter != null)
                 mind = mind with { Shelter = null };
             string purpose = discretionaryWalk ? "discretionary"
+                : searchGoalId != null ? "explore"
                 : plan != null || carryingRoute != null ? "seek"
                 : exploreNeedId != null ? "explore"
                 : route.Place == mind.Profile.Home ? "return"
@@ -657,7 +690,7 @@ internal sealed partial class Behavior
                         mind.Choice?.Reason=="order" && mind.Choice.Tick==tick ? key : null,
                         mind.Choice?.Reason=="returnAsset" && mind.Choice.Tick==tick ? assetOffer : null,
                         mind.Choice?.Reason=="sustainedSeek" && mind.Choice.Tick==tick ? bestSus : null,
-                        plan,RelevantWalkHazard(hereHazard,hereSeverity,route.Place,known),memory,identity,exploreNeedId) };
+                        plan,RelevantWalkHazard(hereHazard,hereSeverity,route.Place,known),memory,identity,exploreNeedId,searchGoalId) };
             walk = walk with { Token = TripToken(mind, walk) };
             return mind with { Step = walk, Due = walk.DueTick, Priority = 0 };
         }

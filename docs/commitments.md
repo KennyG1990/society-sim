@@ -29,6 +29,24 @@ Late calls:
 
 `autonomyStatus.actor.goals` shows `revokedAt`, the tick in which a commitment was revoked. It's also in the save, so older engines can't open a save with a commitment that was revoked on this version. Saves from older versions open. Their revoked commitments have no such tick and are dropped first.
 
+## Nobody told them where
+
+An actor with an open commitment who doesn't know a place for it goes looking. You don't have to switch this on.
+
+- **A known place** is one the actor remembers with the right target, or with any target of the action's resource if the commitment names none. It counts even if it's empty or closed right now. A [direction](#give-one-actor-directions) counts too, if the actor knows a way there and hasn't been there yet.
+- **Where they look:** the nearest place they don't remember. If several are equally near, the order depends on the actor and the search. Places they heard are empty come last. In danger the usual rules apply.
+- **What comes first:** the search is worth as much as the work itself would be, counted from the place they're going to look at. A stronger need, asset return or long activity comes first. So does a lead that is worth more. Actors with a work order finish it first.
+- **Other commitments:** they go no farther than they can come back from in time for a commitment that is worth more and has a place they remember. Someone who has searched goes home only if they can still be on time from there. Otherwise they wait where they are and leave early enough.
+- **When it ends:** when they know a place, when the window closes, or after `retention` ticks, because by then they forget what they saw first. There's one search per window. A new revision allows another one.
+- **Too late for this window:** they still look if the commitment recurs and they'll remember the place when the next window opens. Otherwise they don't.
+- **No search** for work they can't do: a missing tag, a need they don't have, or too little of a need that the action uses up.
+
+One walk looks for all open commitments. `autonomyStatus.actor.choice.reason` is `search`, with the most valuable of them as `goalId`. The step has the purpose `explore`. With `attributeCauses`, its second cause is `{"kind":"goal","referenceId":"job","subjectId":"search"}`.
+
+In `autonomyStatus.actor.goals`, `searchedAt` is the tick in which the search began. It goes when the commitment is fulfilled or revised. It's in the save too, so older engines can't open a save with it. Saves from older versions open.
+
+A search can fail. The nearest places come first, so a far place can stay unfound if there are more places on the way than an actor sees within `retention`. An actor whose needs are always stronger doesn't look either. Give directions, or raise the `importance`. A search that is worth more than another commitment can also make the actor miss that one, just as the work itself would.
+
 ## Give one actor directions
 
 A feasible lead competes with immediate needs and available order work. A strict win starts travel while preserving the order and any cargo. Ties keep the current choice. Recheck the site after arrival. A current facility denial blocks directed use until corrected or expired under habitat retention. `accepting` controls incoming deliveries only. A full receiving dock can still have accessible resources. Physical authorization remains with the host.
