@@ -446,8 +446,12 @@ internal sealed partial class Behavior
 
     private sealed record Appointment(Commitment Rule,Route Route,long Start,long Latest,long Value);
 
+    // They have every need the action changes, and enough left at the end for what it costs.
+    private bool HasStrengthFor(Participant actor,ActionRule rule,long finish) => rule.Effects.All(e=>
+        actor.Levels.FirstOrDefault(l=>l.NeedId==e.NeedId) is {} level && (e.Delta>=0 || Level(level,finish)+e.Delta>=0));
+
     // The next commitment that opens later, is worth more than something else and has a place the actor remembers.
-    // They can start it at Latest at the latest.
+    // They can start it at Latest at the latest, and could do it as things are now.
     private Appointment? NextAppointment(Mind m,Participant actor,ActorIdentity identity,Dictionary<string,Sighting> known,
         List<Route> routes,long above)
     {
@@ -466,7 +470,7 @@ internal sealed partial class Behavior
             var route=routes.Where(r=>known.TryGetValue(r.Place,out var seen) && Serves(m,c,seen,rule.Units)).MinBy(r=>r.Distance);
             if (route==null) continue;
             long latest=Math.Min(start+(c.End-c.Start),GoalHorizonEnd(c))-rule.Duration, arrival=Math.Max(start,tick+route.Distance);
-            if (arrival>latest) continue;
+            if (arrival>latest || !HasStrengthFor(actor,rule,arrival+rule.Duration)) continue;
             long value=Score(actor,rule,arrival,route.Distance,c.Family)+c.Importance*100L+c.Urgency*100L/(1+latest-arrival)-c.EstimatedCost;
             if (value>above && (next==null || latest-route.Distance<next.Latest-next.Route.Distance)) next=new(c,route,start,latest,value);
         }
@@ -508,8 +512,7 @@ internal sealed partial class Behavior
                 rule.Effects.Any(e=>!actor.Levels.Any(l=>l.NeedId==e.NeedId))) return 0;
             long finish=arrival+rule.Duration, window=Window(c,tick), urgent=0;
             bool today=false;
-            if (finish<=MaxTick && Fits(g,tick,finish,identity) && rule.Effects.All(e=>
-                e.Delta>=0 || Level(actor.Levels.First(l=>l.NeedId==e.NeedId),finish)+e.Delta>=0))
+            if (finish<=MaxTick && Fits(g,tick,finish,identity) && HasStrengthFor(actor,rule,finish))
             {
                 today=true;
                 urgent=c.Urgency*100L/(1+Math.Min(window+(c.End-c.Start),GoalHorizonEnd(c))-finish);
@@ -524,17 +527,19 @@ internal sealed partial class Behavior
             .OrderByDescending(x=>x.Value).ThenBy(x=>x.Goal.Rule.GoalId,StringComparer.Ordinal).ToArray();
         if (worth.Length==0 || worth[0].Value<=best ||
             hazardActive && !HazardAllows(route.Place,worth[0].Value,known,hereHazardScore)) return null;
-        // Go no farther than they can come back from in time for something that is worth more.
-        if (NextAppointment(m,actor,identity,known,routes,worth[0].Value) is {} later &&
-            tick+2L*Travel(known[m.Place],route.First)+later.Route.Distance>later.Latest) return null;
+        var later=NextAppointment(m,actor,identity,known,routes,worth[0].Value);
         var first=worth[0].Goal;
         // Several places can be equally near. Each search takes them in another order. Otherwise someone who
         // forgets before the next search sees the same few places every time.
         long began=Searched(first) ? first.SearchedAt!.Value : tick;
         bool shunned=society?.Avoid(id,route.Place,tick)==true;
+        // They also go no farther than they can come back from in time for something that is worth more. Equally near
+        // places can start with a short or a long road, so each one is checked.
         route=routes.Where(r=>r.Distance==route.Distance && r.Preference==route.Preference && !known.ContainsKey(r.Place) &&
-                (society?.Avoid(id,r.Place,tick)==true)==shunned && (!hazardActive || SafeToExplore(r.Place,known)))
-            .MinBy(r=>SearchOrder(id,r.Place,began))!;
+                (society?.Avoid(id,r.Place,tick)==true)==shunned && (!hazardActive || SafeToExplore(r.Place,known)) &&
+                (later==null || tick+2L*Travel(known[m.Place],r.First)+later.Route.Distance<=later.Latest))
+            .MinBy(r=>SearchOrder(id,r.Place,began));
+        if (route==null) return null;
         // One walk looks for all of them.
         return new(route,m.Goals.Select(g=>!Searched(g) && worth.Any(x=>x.Goal==g) ? g with { SearchedAt=tick } : g).ToArray(),
             new(tick,"search",first.Rule.GoalId,

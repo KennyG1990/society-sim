@@ -30,7 +30,7 @@ internal static class SearchForWorkContract
     /// Nobody needs anything, except for food if asked. A job at null is at no place at all.
     /// </summary>
     private static EngineSession Town(string slot, int places, string? job, int retention = 100, string? encoding = null, int people = 1,
-        int food = 0, int stock = 90_000, bool behind = false, string? tag = null, bool social = false, string execution = "sim")
+        int food = 0, int stock = 90_000, bool behind = false, string? tag = null, bool social = false, string execution = "sim", int threshold = 75)
     {
         var game = EngineSession.Connect(Manifest(encoding, social), slot);
         game.DefineNeed(new("pay", 100, 0));
@@ -56,7 +56,7 @@ internal static class SearchForWorkContract
             game.BindActor(new(who, who, "person", Capabilities: ["witness"]));
             game.AddNeed(new(who, "pay", 80));
             game.AddNeed(new(who, "food", 100 - food));
-            game.EnrollActor(new(who, "home"));
+            game.EnrollActor(new(who, "home", Threshold: threshold));
         }
         return game;
     }
@@ -100,7 +100,8 @@ internal static class SearchForWorkContract
     [
         ("finds the job", FindsTheJob), ("too late today", TooLateToday), ("no such place", NoSuchPlace), ("many places", ManyPlaces),
         ("stronger need", StrongerNeed), ("knows a place", KnowsAPlace), ("can't do it", CannotDoIt), ("told the way", ToldTheWay),
-        ("back in time", BackInTime), ("on time elsewhere", OnTimeElsewhere), ("two jobs", TwoJobs), ("hazards", Hazards), ("rumour", Rumour), ("work order", HoldsAnOrder),
+        ("back in time", BackInTime), ("on time elsewhere", OnTimeElsewhere), ("two ways", TwoWays), ("impossible appointment", ImpossibleAppointment),
+        ("two jobs", TwoJobs), ("hazards", Hazards), ("rumour", Rumour), ("work order", HoldsAnOrder),
         ("same at any pace", SameAtAnyPace), ("saves", Saves)
     ];
 
@@ -399,6 +400,103 @@ internal static class SearchForWorkContract
             game.SetCommitment(Job(now, now + 90, period: 0, id: "ghost", target: "ghost", importance: 60));
             var log = To(game, now + 18);
             Require(log.Count(Looks) >= 17, $"From {now}: {string.Join(" ", log.Select(e => $"{e.Tick}:{e.Kind}@{e.SiteId}"))}");
+        }
+    }
+
+    /// <summary>
+    /// Two unseen places are six ticks away. One way starts with a short road, the other with a long one, so only one of
+    /// them lets the person turn back in time for the bench next door.
+    /// </summary>
+    private static void TwoWays(string root)
+    {
+        int looked = 0;
+        foreach (bool swap in new[] { false, true })
+            for (int late = 2; late <= 16; late++)
+                foreach (int wait in new[] { 0, 1, 2 })
+                {
+                    string at = $"swap {swap}, start by {late}, wait {wait}", quick = swap ? "right" : "left", slow = swap ? "left" : "right";
+                    using var game = EngineSession.Connect(Manifest(), Path.Combine(root, $"ways-{swap}-{late}-{wait}.sim"));
+                    game.DefineNeed(new("pay", 100, 0));
+                    game.DefineResource(new("shift", 100_000));
+                    game.DefineAction(new("work", 1, "shift", 1, 1, [new("pay", 1)]));
+                    foreach (string target in new[] { "bench", "desk-left", "desk-right" }) game.SupplyTarget(new(target, "shift", 90_000, 1));
+                    game.SetupAutonomy(new([new("home", ["left", "right", "yard"], []), new("yard", ["home"], ["bench"]),
+                        new("left", ["home", "far-left"], ["desk-left"]), new("right", ["home", "far-right"], ["desk-right"]),
+                        new("far-left", ["left"], []), new("far-right", ["right"], [])], Retention: 1_000));
+                    int revision = 0;
+                    foreach (var (a, b) in new[] { ("home", slow), (quick, "far-" + quick) })
+                        Require(game.ReviseHabitat(new(++revision, "connect", a, b, 5)) && game.ReviseHabitat(new(++revision, "connect", b, a, 5)), "Setup: long roads.");
+                    game.BindActor(new("w0", "w0", "person"));
+                    game.AddNeed(new("w0", "pay", 80));
+                    game.EnrollActor(new("w0", "home"));
+                    // They work once at each place next door, so they know them and the roads that leave from there.
+                    foreach (var (site, target) in new[] { ("yard", "bench"), ("left", "desk-left"), ("right", "desk-right") })
+                    {
+                        long day = Now(game);
+                        game.SetCommitment(Job(day, day + 40, period: 0, id: "see-" + site, target: target));
+                        Require(game.ReportDirection(new("w0", "see-" + site, 1, 1, day, day + 40, site, target, "guild", "observed")), "Setup: directions.");
+                        To(game, day + 20);
+                        Require(Goal(game, id: "see-" + site).Fulfilled == day, "Setup: they went there.");
+                    }
+                    long now = Now(game) + wait;
+                    To(game, now);
+                    var mind = game.ReadAutonomy(new("w0")).Actor!;
+                    Require(mind.Place == "home" && mind.Step == null && mind.Sightings.Length == 4, $"Setup: at home, knows {mind.Sightings.Length} places.");
+                    game.SetCommitment(Job(now + late - 1, now + late + 1, period: 0, id: "bench", target: "bench", importance: 90));
+                    game.SetCommitment(Job(now, now + 60, period: 0, id: "ghost", target: "ghost", importance: 60));
+                    var log = To(game, now + 40);
+                    string all = string.Join(" ", log.Select(e => $"{e.Tick - now}:{e.Kind}@{e.SiteId}>{e.Step?.Destination}"));
+                    Require(Goal(game, id: "bench").Fulfilled == now + late - 1, $"They are at the bench in time ({at}): {all}");
+                    var before = log.Where(e => Looks(e) && e.Tick < now + late).ToArray();
+                    // Out and back on the short road takes two ticks and the way to the bench one.
+                    Require(before.Any() == late >= 3, $"They use the time if there is a way back ({at}): {all}");
+                    looked += before.Length;
+                }
+        Require(looked > 30, $"Setup: only {looked} looks.");
+    }
+
+    private static void ImpossibleAppointment(string root)
+    {
+        // The bench opens later and they know where it is. What they do from 14 to 90, and when they worked at the bench.
+        (string Log, long? Done) Run(int places, string? action, int energy = 0)
+        {
+            using var game = Town(Path.Combine(root, $"no-{places}-{action}-{energy}.sim"), places, null, retention: 1_000, threshold: energy > 0 ? 1 : 75);
+            if (energy > 0)
+            {
+                game.DefineNeed(new("energy", 100, 1));
+                game.DefineAction(new("dig", 1, "shift", 1, 3, [new("pay", 1), new("energy", -30)]));
+                game.AddNeed(new("w0", "energy", energy));
+            }
+            game.SetCommitment(Job(0, 12, target: "bench", id: "first", period: 0) with { Importance = 100 });
+            game.ReportDirection(new("w0", "first", 1, 1, 0, 400, "yard", "bench", "guild", "observed"));
+            To(game, 14);
+            Require(Goal(game, id: "first").Fulfilled == 0, "Setup: they know the bench now.");
+            // Whatever it is, they would have to start by 41, or by 40 to dig.
+            if (action != null) game.SetCommitment(Job(40, action == "work" ? 51 : 43, period: 0, id: "bench", target: "bench", importance: 90, action: action));
+            // Digging is worth less than its importance, because of the energy it takes.
+            game.SetCommitment(Job(14, 90, importance: energy > 0 ? 10 : 60));
+            string log = string.Join(" ", To(game, 90).Where(e => e.Kind != "idle").Select(e => $"{e.Tick}:{e.Kind}@{e.SiteId}>{e.Step?.Destination}"));
+            return (log, action == null ? null : Goal(game, id: "bench").Fulfilled);
+        }
+        // They have no strength for the work there, or it affects a need they don't have. So they look for the other job as if
+        // there were no bench, and don't wait for it afterwards.
+        foreach (int places in new[] { 6, 30 })
+        {
+            string without = Run(places, null).Log;
+            foreach (string action in new[] { "haul", "sing", "work" })
+            {
+                var (log, done) = Run(places, action);
+                Require((log == without) == (action != "work"), $"Bench for {action}, {places} places:\n{log}\n{without}");
+                Require(done == (action == "work" ? 40 : null), $"Bench for {action}: {log}");
+            }
+        }
+        // They get weaker every tick, but not so weak that they would look around for something to help. What counts is what they have left when the work is done, at 43.
+        foreach (int energy in new[] { 50, 65, 71, 72, 73, 74, 90 })
+        {
+            string without = Run(30, null, energy).Log;
+            var (log, done) = Run(30, "dig", energy);
+            Require((log == without) == energy < 73, $"Energy {energy}:\n{log}\n{without}");
+            Require(done == (energy < 73 ? null : 40), $"Energy {energy}: {log}");
         }
     }
 
