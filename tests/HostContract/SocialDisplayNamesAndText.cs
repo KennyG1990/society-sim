@@ -317,11 +317,69 @@ internal static class SocialDisplayNamesAndTextContract
                         afterRenameMidReview.Text.StartsWith("My source was actor-ada:", StringComparison.Ordinal),
                     $"Renamed speaker between ResolveReply and ConfirmReply must fall back to 'actor-ada': {afterRenameMidReview.Text}");
 
-                // ActorId always works even after rename
+                // ActorId always works even after rename (both explicit "actor-ada" standalone and when SourceName "Ada" was a substring of ActorId!)
                 var renameUsesIdSpoken = s.PrepareReply(new(new("listener", "mill wheel", 1, ListenerId: "visitor"), Presentation: "spoken"));
                 s.ResolveReply(new(renameUsesIdSpoken.Turn, """{"choice":1,"line":"Clara (actor-ada) told me wheel turns."}"""));
                 var okWithId = s.ConfirmReply(new(renameUsesIdSpoken.Turn, """{"supported":true,"quote":"The mill wheel turns cleanly."}"""));
                 Require(okWithId.Text == "Clara (actor-ada) told me wheel turns.", "Authoritative actorId must always pass attribution.");
+
+                // Hyphen lookalike "actor-ada-2" must NOT satisfy "actor-ada" attribution check (both when canUseName=true and canUseName=false)
+                s.BindActor(new("h-ada2", "actor-ada-2", "person", Capabilities: ["witness"]) { DisplayName = "Ada Two" });
+                var lookalikePreRename = s.PrepareReply(new(new("listener", "mill wheel", 1, ListenerId: "visitor"), Presentation: "spoken"));
+                s.BindActor(new("h-ada", "actor-ada", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "Clara Two" });
+                s.ResolveReply(new(lookalikePreRename.Turn, """{"choice":1,"line":"actor-ada-2 told me the wheel turns."}"""));
+                var lookalikeFalseConf = s.ConfirmReply(new(lookalikePreRename.Turn, """{"supported":true,"quote":"The mill wheel turns cleanly."}"""));
+                Require(lookalikeFalseConf.Reason == "selected-account" &&
+                        lookalikeFalseConf.Text == "My source was actor-ada: Clara told me The mill wheel turns cleanly.",
+                    $"Lookalike 'actor-ada-2' must not bypass canUseName=false fallback: {lookalikeFalseConf.Text}");
+
+                var lookalikeTurn = s.PrepareReply(new(new("listener", "mill wheel", 1, ListenerId: "visitor"), Presentation: "spoken"));
+                s.ResolveReply(new(lookalikeTurn.Turn, """{"choice":1,"line":"actor-ada-2 told me the wheel turns."}"""));
+                var lookalikeConf = s.ConfirmReply(new(lookalikeTurn.Turn, """{"supported":true,"quote":"The mill wheel turns cleanly."}"""));
+                Require(lookalikeConf.Reason == "selected-account" && lookalikeConf.Text == "Clara Two told me The mill wheel turns cleanly.",
+                    $"Lookalike hyphenated ID 'actor-ada-2' must not pass as 'actor-ada': {lookalikeConf.Text}");
+                s.BindActor(new("h-ada", "actor-ada", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "Clara" });
+
+                // Word-splitting "Goldsmith" must NOT match "smith" when SourceName="Gold" and canUseName=false
+                s.BindActor(new("h-smith", "smith", "person", Capabilities: ["witness"]) { DisplayName = "Gold" });
+                s.RecordSocial(new("s-smith", 1, "smith", "see", Subject: "anvil", Predicate: "crack", Value: "welded", Until: 30)
+                { Text = "The forge anvil is welded." });
+                s.RecordSocial(new("t-smith", 1, "smith", "tell", Other: "listener", Reference: "s-smith"));
+                var smithSplitTurn = s.PrepareReply(new(new("listener", "forge anvil welded", 1, ListenerId: "visitor"), Presentation: "spoken"));
+                s.BindActor(new("h-smith", "smith", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "Silver" });
+                s.ResolveReply(new(smithSplitTurn.Turn, """{"choice":1,"line":"Goldsmith told me forge anvil is welded."}"""));
+                var smithWordSplitConf = s.ConfirmReply(new(smithSplitTurn.Turn, """{"supported":true,"quote":"The forge anvil is welded."}"""));
+                Require(smithWordSplitConf.Reason == "selected-account" &&
+                        smithWordSplitConf.Text == "My source was smith: Gold told me The forge anvil is welded.",
+                    $"Word-split 'Goldsmith' must not pass as 'smith': {smithWordSplitConf.Text}");
+
+                s.BindActor(new("h-sub", "sub-subname", "person", Capabilities: ["witness"]) { DisplayName = "subname" });
+                s.RecordSocial(new("s-sub", 1, "sub-subname", "see", Subject: "lathe", Predicate: "belt", Value: "tight", Until: 30)
+                { Text = "The lathe belt is tight." });
+                s.RecordSocial(new("t-sub", 1, "sub-subname", "tell", Other: "listener", Reference: "s-sub"));
+                var subPrepared = s.PrepareReply(new(new("listener", "lathe belt tight", 1, ListenerId: "visitor"), Presentation: "spoken"));
+                s.BindActor(new("h-sub", "sub-subname", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "UpdatedSub" });
+                s.ResolveReply(new(subPrepared.Turn, """{"choice":1,"line":"sub-subname told me lathe belt holds tight."}"""));
+                var subOk = s.ConfirmReply(new(subPrepared.Turn, """{"supported":true,"quote":"The lathe belt is tight."}"""));
+                Require(subOk.Reason == "model-wording-reviewed" && subOk.Text == "sub-subname told me lathe belt holds tight.",
+                    $"Standalone ActorId containing refused DisplayName must pass: {subOk.Text}");
+
+                // Sibling actor renamed to duplicate DisplayName AFTER PrepareReply triggers fallback on ResolveReply/ConfirmReply
+                s.BindActor(new("h-sib1", "sib1", "person", Capabilities: ["witness"]) { DisplayName = "Warden" });
+                s.BindActor(new("h-sib2", "sib2", "person", Capabilities: ["witness"]) { DisplayName = "Scout" });
+                s.RecordSocial(new("s-sib1", 1, "sib1", "see", Subject: "weir", Predicate: "sluice", Value: "shut", Until: 30)
+                { Text = "Upper weir sluice is shut." });
+                s.RecordSocial(new("t-sib1", 1, "sib1", "tell", Other: "listener", Reference: "s-sib1"));
+                s.RecordSocial(new("s-sib2", 1, "sib2", "see", Subject: "weir", Predicate: "sluice", Value: "open", Until: 30)
+                { Text = "Lower weir sluice stands open." });
+                s.RecordSocial(new("t-sib2", 1, "sib2", "tell", Other: "listener", Reference: "s-sib2"));
+                var sibTurn = s.PrepareReply(new(new("listener", "weir sluice", 1, ListenerId: "visitor"), Presentation: "sourced"));
+                Require(sibTurn.Options.Length == 2, "Expected both weir sluice accounts in sibling packet.");
+                s.BindActor(new("h-sib2", "sib2", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "Warden" });
+                int sib1Choice = Array.FindIndex(sibTurn.Options, o => o.Account.Source == "sib1") + 1;
+                var sibRes = s.ResolveReply(new(sibTurn.Turn, $"{{\"outcome\":\"accounts\",\"choices\":[{sib1Choice}]}}"));
+                Require(sibRes.Text == "My source was sib1: Warden told me Upper weir sluice is shut.",
+                    $"Sibling renamed to duplicate 'Warden' mid-turn must force ActorId fallback: {sibRes.Text}");
 
                 s.Save();
             }
@@ -383,6 +441,26 @@ internal static class SocialDisplayNamesAndTextContract
             var cCtx = s.SearchContext(new("c", "bridge washed out", 1, Domain: "intelligence"));
             Require(cCtx.Hits.Any(h => h.Evidence.Text == "Bryn told me (via 2 hops from Ari) The west bridge washed out at dawn."),
                 "2-hop text + DisplayName formatting mismatch.");
+
+            // Multi-hop observer DisplayName colliding with another actor's ID or sharing duplicate DisplayName falls back to Observer ActorId
+            s.BindActor(new("h-obs-col", "obs-col", "person", Capabilities: ["witness"]) { DisplayName = "c" });
+            s.BindActor(new("h-obs-dup1", "obs-dup1", "person", Capabilities: ["witness"]) { DisplayName = "EchoName" });
+            s.BindActor(new("h-obs-dup2", "obs-dup2", "person", Capabilities: ["witness"]) { DisplayName = "EchoName" });
+            s.RecordSocial(new("see-obs-col", 1, "obs-col", "see", Subject: "canal", Predicate: "lock", Value: "clear", Until: 30)
+            { Text = "Canal lock is clear." });
+            s.RecordSocial(new("tell-obs-col-1", 1, "obs-col", "tell", Other: "b", Reference: "see-obs-col"));
+            s.RecordSocial(new("tell-obs-col-2", 1, "b", "tell", Other: "c", Reference: "see-obs-col"));
+            var obsColCtx = s.SearchContext(new("c", "canal lock", 1, Domain: "intelligence"));
+            Require(obsColCtx.Hits.Any(h => h.Evidence.Text == "Bryn told me (via 2 hops from obs-col) Canal lock is clear."),
+                "2-hop colliding observer DisplayName must fall back to observer ActorId.");
+
+            s.RecordSocial(new("see-obs-dup", 1, "obs-dup1", "see", Subject: "cistern", Predicate: "depth", Value: "full", Until: 30)
+            { Text = "South cistern is full." });
+            s.RecordSocial(new("tell-obs-dup-1", 1, "obs-dup1", "tell", Other: "b", Reference: "see-obs-dup"));
+            s.RecordSocial(new("tell-obs-dup-2", 1, "b", "tell", Other: "c", Reference: "see-obs-dup"));
+            var obsDupCtx = s.SearchContext(new("c", "cistern", 1, Domain: "intelligence"));
+            Require(obsDupCtx.Hits.Any(h => h.Evidence.Text == "Bryn told me (via 2 hops from obs-dup1) South cistern is full."),
+                "2-hop duplicate observer DisplayName must fall back to observer ActorId.");
 
             // Custom Text on explicit lie (and null on spontaneous lie)
             s.RecordSocial(new("pers-liar", 1, "liar", "personality")

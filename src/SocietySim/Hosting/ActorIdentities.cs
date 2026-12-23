@@ -17,12 +17,20 @@ internal sealed class ActorIdentities
     private readonly Dictionary<string, ActorIdentity> actors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> hostKeys = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<string>> idsIgnoreCase = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> displayNamesIgnoreCase = new(StringComparer.OrdinalIgnoreCase);
     private long displayNameVersion;
     internal IEnumerable<string> ActorIds => actors.Keys;
     internal int Count => actors.Count;
     internal long DisplayNameVersion => displayNameVersion;
     internal bool Known(string actor) => actors.ContainsKey(actor);
     internal string? DisplayNameOf(string actorId) => actors.TryGetValue(actorId, out var value) ? value.DisplayName : null;
+    internal string? SafeUniqueDisplayNameOf(string actorId)
+    {
+        string? name = DisplayNameOf(actorId);
+        if (name == null || displayNamesIgnoreCase.GetValueOrDefault(name) != 1 || KnownIgnoreCase(name, exceptActorId: actorId))
+            return null;
+        return name;
+    }
     internal bool KnownIgnoreCase(string candidate, string? exceptActorId = null) =>
         idsIgnoreCase.TryGetValue(candidate, out var matches) &&
         matches.Any(id => exceptActorId == null || !string.Equals(id, exceptActorId, StringComparison.Ordinal));
@@ -59,6 +67,18 @@ internal sealed class ActorIdentities
             idsIgnoreCase[actorId] = list = [];
         if (!list.Contains(actorId, StringComparer.Ordinal))
             list.Add(actorId);
+    }
+
+    private void TrackDisplayName(string? oldName, string? newName)
+    {
+        if (string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase)) return;
+        if (oldName != null && displayNamesIgnoreCase.TryGetValue(oldName, out int oldCount))
+        {
+            if (oldCount <= 1) displayNamesIgnoreCase.Remove(oldName);
+            else displayNamesIgnoreCase[oldName] = oldCount - 1;
+        }
+        if (newName != null)
+            displayNamesIgnoreCase[newName] = displayNamesIgnoreCase.GetValueOrDefault(newName) + 1;
     }
 
     internal void ValidateBind(
@@ -120,6 +140,7 @@ internal sealed class ActorIdentities
         actors[next.ActorId] = next;
         hostKeys[next.HostKey] = next.ActorId;
         IndexActorId(next.ActorId);
+        TrackDisplayName(prior?.DisplayName, next.DisplayName);
         if (nameChanged) displayNameVersion++;
         return true;
     }
@@ -161,6 +182,7 @@ internal sealed class ActorIdentities
                 if (a.Revision < 1 || !result.actors.TryAdd(a.ActorId, row) || !result.hostKeys.TryAdd(a.HostKey, a.ActorId))
                     throw new InvalidDataException("Duplicate or invalid saved actor identity.");
                 result.IndexActorId(a.ActorId);
+                result.TrackDisplayName(null, row.DisplayName);
             }
         }
         catch (ArgumentException ex)

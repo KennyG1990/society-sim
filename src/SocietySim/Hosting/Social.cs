@@ -790,7 +790,7 @@ internal sealed partial class Social
             string speaker = r.Speaker ?? r.Observer;
             string? speakerName = identities?.DisplayNameOf(speaker);
             string speakerLabel = speakerName ?? speaker;
-            string observerLabel = identities?.DisplayNameOf(r.Observer) ?? r.Observer;
+            string observerLabel = identities?.SafeUniqueDisplayNameOf(r.Observer) ?? r.Observer;
             string body = r.Text ?? $"{r.Subject} {r.Predicate} {r.Value} (confidence {r.Confidence}%)";
             string text = r.Hops switch
             {

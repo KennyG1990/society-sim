@@ -126,6 +126,7 @@ internal sealed class FactualReplies
         {
             if (string.Equals(o.Account.Source, account.Source, StringComparison.Ordinal)) continue;
             if (string.Equals(o.Account.SourceName, name, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(identities?.DisplayNameOf(o.Account.Source), name, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(o.Account.Source, name, StringComparison.OrdinalIgnoreCase))
                 return false;
         }
@@ -306,14 +307,38 @@ internal sealed class FactualReplies
               (e.Text.StartsWith(sourceLabel + " told me ", StringComparison.OrdinalIgnoreCase) ||
                e.Text.StartsWith(sourceLabel + " said ", StringComparison.OrdinalIgnoreCase)));
 
-    private static bool ContainsStandaloneOrdinal(string text, string id)
+    private static bool IsIdChar(char c) => char.IsLetterOrDigit(c) || c is '_' or '-';
+
+    private static bool IsStandalone(string text, int idx, int length)
     {
-        for (int idx = 0; (idx = text.IndexOf(id, idx, StringComparison.Ordinal)) >= 0; idx += id.Length)
+        bool leftOk = idx == 0 || !IsIdChar(text[idx - 1]);
+        int end = idx + length;
+        bool rightOk = end == text.Length || !IsIdChar(text[end]);
+        return leftOk && rightOk;
+    }
+
+    private static bool CoveredBySpan(string prose, int start, int end, string pattern, StringComparison comparison)
+    {
+        if (pattern.Length == 0) return false;
+        for (int pIdx = 0; (pIdx = prose.IndexOf(pattern, pIdx, comparison)) >= 0; pIdx++)
         {
-            bool leftOk = idx == 0 || !char.IsLetterOrDigit(text[idx - 1]);
-            int end = idx + id.Length;
-            bool rightOk = end == text.Length || !char.IsLetterOrDigit(text[end]);
-            if (leftOk && rightOk) return true;
+            if (pIdx <= start && end <= pIdx + pattern.Length)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool ContainsStandalone(string prose, string token, StringComparison comparison,
+        string? excludeContaining = null, StringComparison excludeComparison = StringComparison.Ordinal)
+    {
+        if (token.Length == 0) return false;
+        for (int idx = 0; (idx = prose.IndexOf(token, idx, comparison)) >= 0; idx++)
+        {
+            int end = idx + token.Length;
+            if (!IsStandalone(prose, idx, token.Length)) continue;
+            if (excludeContaining != null && CoveredBySpan(prose, idx, end, excludeContaining, excludeComparison))
+                continue;
+            return true;
         }
         return false;
     }
@@ -323,18 +348,16 @@ internal sealed class FactualReplies
         if (account.Basis != "reported") return true;
         if (account.SourceName == null)
             return prose.Contains(account.Source, StringComparison.OrdinalIgnoreCase);
-        if (canUseName && prose.Contains(account.SourceName, StringComparison.OrdinalIgnoreCase))
+        if (canUseName && ContainsStandalone(prose, account.SourceName, StringComparison.OrdinalIgnoreCase))
             return true;
         if (!canUseName && string.Equals(account.Source, account.SourceName, StringComparison.Ordinal))
             return false;
-        // When DisplayName was rejected (or unused), accept only standalone exact ActorId outside SourceName text.
-        string searchable = !canUseName
-            ? prose.Replace(account.SourceName, "\u001f",
-                string.Equals(account.Source, account.SourceName, StringComparison.OrdinalIgnoreCase)
-                    ? StringComparison.Ordinal
-                    : StringComparison.OrdinalIgnoreCase)
-            : prose;
-        return ContainsStandaloneOrdinal(searchable, account.Source);
+        // When DisplayName was rejected (or omitted), require standalone exact ActorId not contained in a SourceName occurrence.
+        string? excluded = canUseName ? null : account.SourceName;
+        var excludeCmp = string.Equals(account.Source, account.SourceName, StringComparison.OrdinalIgnoreCase)
+            ? StringComparison.Ordinal
+            : StringComparison.OrdinalIgnoreCase;
+        return ContainsStandalone(prose, account.Source, StringComparison.Ordinal, excluded, excludeCmp);
     }
 
     private static string AccountLine(Evidence account, bool spoken, bool canUseName = false)
