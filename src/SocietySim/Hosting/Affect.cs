@@ -147,6 +147,7 @@ internal sealed partial class AffectBook
         contextSocial = soc;
         contextActiveDepSeq = activeDepSeq;
         contextEmitDailyDelta = emitDailyDelta;
+        daily?.InvalidateQuickCache();
     }
 
     internal bool SetMoodPolicy(

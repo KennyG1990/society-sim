@@ -1936,6 +1936,53 @@ internal static class AffectDailyLifeContract
                     chA5.Intent!.Score == chC5.Intent!.Score,
                 $"Warmed cache disagreed with cold twin at tick 5: a=({pktA5.Affect!.Morale},{pktA5.LegalMoves![0].DeterministicScore},{chA5.Intent!.Score}) vs c=({pktC5.Affect!.Morale},{pktC5.LegalMoves![0].DeterministicScore},{chC5.Intent!.Score}).");
         }
+
+        // 10. Round 1 Challenger regressions:
+        //     (a) Configure disabling behavior invalidates quickCache so EvaluateCommand sees neutral morale (not stale need penalty).
+        //     (b) Implicit AdvanceMood with > 4096 actors and EventId saves and reopens without hitting MaxActorsPerAdvance.
+        {
+            string slot = Path.Combine(root, "r4-chal-cfg-cache.sim");
+            var mfFull = Manifest("r4-cfg", ["behavior", "command"], ["opportunities", "actionOutcomes"]);
+            var mfNoBeh = Manifest("r4-cfg", ["command"]);
+            using var s = EngineSession.Connect(mfFull, slot);
+            s.BindActor(new("a", "a", "person", Affiliations: ["red"]));
+            s.DefineNeed(new("rest", 100, 1));
+            s.AddNeed(new("a", "rest", 80));
+            s.DefineCommandGroup(new("ev-g1", 0, "g1", "a", AffiliationId: "red", Members: [new("a", "chief")]));
+            s.SetStandingDirective(new("ev-sd1", 0, "dir1", "g1", "a", 1, "hold", Priority: 100,
+                Triggers: [new("moraleBelow", 40, "regroup", Priority: 500)]));
+            s.SetMoodPolicy(new(0, BaselineMorale: 50, RisePerWindow: 2, FallPerWindow: 2, SpeedWindowTicks: 1,
+                NeedRules: [new("rest", 0, 50, -30)]));
+
+            var evWithBeh = s.EvaluateCommand(new("a", 40, "g1"));
+            Require(evWithBeh.RecommendedAction == "regroup" && evWithBeh.ObservedValue == 30,
+                $"Expected regroup at morale 30 with behavior enabled, got {evWithBeh}.");
+
+            s.Configure(mfNoBeh);
+            var evNoBeh = s.EvaluateCommand(new("a", 40, "g1"));
+            Require(evNoBeh.RecommendedAction == "hold" && evNoBeh.TriggerMetric == null,
+                $"Stale quickCache leaked behavior penalty after Configure disabled behavior: {evNoBeh}.");
+        }
+        {
+            string slot = Path.Combine(root, "r4-chal-4097.sim");
+            var mf = Manifest("r4-4097", encoding: "br2");
+            using (var s = EngineSession.Connect(mf, slot))
+            {
+                for (int i = 0; i < 4097; i++)
+                {
+                    string id = $"p{i:D4}";
+                    s.BindActor(new(id, id, "person"));
+                }
+                s.SetMoodPolicy(new(0));
+                var adv = s.AdvanceMood(new(1, EventId: "adv-big"));
+                Require(adv.Applied && adv.ActorsEvaluated == 4097, $"Expected 4097 actors evaluated, got {adv.ActorsEvaluated}.");
+                s.Save();
+            }
+            using var r = EngineSession.OpenVerified(mf, slot, CheckpointDigestHex(slot));
+            var rep = r.AdvanceMood(new(1, EventId: "adv-big"));
+            Require(!rep.Applied && rep.ActorsEvaluated == 4097 && rep.Actors.Length == 0,
+                $"Expected 4097 compact replay after reopen, got applied={rep.Applied}, eval={rep.ActorsEvaluated}, actors={rep.Actors.Length}.");
+        }
     }
 
     public static void Check(string directory)

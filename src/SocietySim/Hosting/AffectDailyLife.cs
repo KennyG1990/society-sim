@@ -368,7 +368,7 @@ internal sealed class AffectDailyBook
         }
     }
 
-    private void InvalidateQuickCache(string? actorId = null)
+    internal void InvalidateQuickCache(string? actorId = null)
     {
         if (actorId == null) quickCache.Clear();
         else quickCache.Remove(actorId);
@@ -2270,7 +2270,7 @@ internal sealed class AffectDailyBook
                     if (book.advanceCache.ContainsKey(ra.EventId))
                         throw new InvalidDataException($"Duplicate recent daily mood advance '{ra.EventId}' in checkpoint.");
                     if (ra.Tick is < 0 || ra.Tick > image.Tick ||
-                        ra.ActorsEvaluated < 0 || ra.ActorsEvaluated > MaxActorsPerAdvance ||
+                        ra.ActorsEvaluated < 0 ||
                         ra.WarningsTriggered < 0 || ra.StagesEntered < 0 || ra.StagesExited < 0)
                         throw new InvalidDataException($"Invalid cached mood advance view '{ra.EventId}' in checkpoint.");
                     book.advanceQueue.Enqueue(ra.EventId);
