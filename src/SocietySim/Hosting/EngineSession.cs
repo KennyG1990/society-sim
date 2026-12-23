@@ -47,6 +47,7 @@ public sealed partial class EngineSession : IDisposable
         public SensorsImage? Sensors { get; init; }
         public SupplyImage? Supply { get; init; }
         public QueuesImage? Queues { get; init; }
+        public DiplomacyImage? Diplomacy { get; init; }
     }
     private Cooperation? cooperation;
     private Institution? institution;
@@ -74,6 +75,7 @@ public sealed partial class EngineSession : IDisposable
     private SensorsBook? sensors;
     private SupplyBook? supply;
     private QueuesBook? queues;
+    private DiplomacyBook? diplomacy;
     private readonly DecisionPacketBook decisionPackets = new();
     private HashSet<string>? parkedOwners;
     private Social? social;
@@ -194,6 +196,12 @@ public sealed partial class EngineSession : IDisposable
             if (loaded.Identities == null)
                 throw new InvalidDataException("Missing identity state for stored queues history.");
             QueuesBook.Restore(loaded.Queues, ActorIdentities.Restore(loaded.Identities));
+        }
+        if (loaded.Diplomacy != null)
+        {
+            if (loaded.Identities == null)
+                throw new InvalidDataException("Missing identity state for stored diplomacy history.");
+            DiplomacyBook.Restore(loaded.Diplomacy, ActorIdentities.Restore(loaded.Identities));
         }
         if (loaded.Workday != null)
         {
@@ -448,6 +456,9 @@ public sealed partial class EngineSession : IDisposable
         QueuesBook? nextQueues = null;
         if (selected.Contains("queues"))
             nextQueues = queues ?? (image.Queues == null ? new QueuesBook() : QueuesBook.Restore(image.Queues, nextIds!));
+        DiplomacyBook? nextDiplomacy = null;
+        if (selected.Contains("diplomacy"))
+            nextDiplomacy = diplomacy ?? (image.Diplomacy == null ? new DiplomacyBook() : DiplomacyBook.Restore(image.Diplomacy, nextIds!));
         image = new(world, nextMemory == null ? memory?.Capture() ?? image.Memory : null,
             nextEconomy == null ? economy?.Capture() ?? image.Economy : null,
             nextCivic == null ? civic?.Capture() ?? image.Civic : null,
@@ -473,7 +484,8 @@ public sealed partial class EngineSession : IDisposable
             Regions = nextRegions == null ? regions?.Capture() ?? image.Regions : null,
             Sensors = nextSensors == null ? sensors?.Capture() ?? image.Sensors : null,
             Supply = nextSupply == null ? supply?.Capture() ?? image.Supply : null,
-            Queues = nextQueues == null ? queues?.Capture() ?? image.Queues : null
+            Queues = nextQueues == null ? queues?.Capture() ?? image.Queues : null,
+            Diplomacy = nextDiplomacy == null ? diplomacy?.Capture() ?? image.Diplomacy : null
         };
         cooperation = nextCooperation;
         institution = nextInstitution;
@@ -493,6 +505,7 @@ public sealed partial class EngineSession : IDisposable
         sensors = nextSensors;
         supply = nextSupply;
         queues = nextQueues;
+        diplomacy = nextDiplomacy;
         parkedSkillsBusy = nextParkedSkillsBusy;
         parkedSkillsActors = nextParkedSkillsActors;
         parkedSkillsReceipts = nextParkedSkillsReceipts;
@@ -640,7 +653,8 @@ public sealed partial class EngineSession : IDisposable
         Regions = regions?.Capture() ?? image.Regions,
         Sensors = sensors?.Capture() ?? image.Sensors,
         Supply = supply?.Capture() ?? image.Supply,
-        Queues = queues?.Capture() ?? image.Queues
+        Queues = queues?.Capture() ?? image.Queues,
+        Diplomacy = diplomacy?.Capture() ?? image.Diplomacy
     };
 
     private Image CaptureCompacted()
@@ -701,6 +715,7 @@ public sealed partial class EngineSession : IDisposable
             Sensors = sensors?.Capture() ?? image.Sensors,
             Supply = supply?.Capture() ?? image.Supply,
             Queues = queues?.Capture() ?? image.Queues,
+            Diplomacy = diplomacy?.Capture() ?? image.Diplomacy,
             Epoch = new(1, nextSeq, foldedObs, foldedXfer, foldedUses)
             {
                 FoldedHabitatChanges = foldedHab > 0 ? foldedHab : null,
@@ -869,6 +884,7 @@ public sealed partial class EngineSession : IDisposable
         t = Math.Max(t, sensors?.Tick ?? (image.Sensors?.Tick ?? 0));
         t = Math.Max(t, supply?.Tick ?? (image.Supply?.Tick ?? 0));
         t = Math.Max(t, queues?.Tick ?? (image.Queues?.Tick ?? 0));
+        t = Math.Max(t, diplomacy?.Tick ?? (image.Diplomacy?.Tick ?? 0));
         return t;
     }
 
@@ -2818,6 +2834,309 @@ public sealed partial class EngineSession : IDisposable
 
     public QueueStatusView QueueStatus(QueueStatusQuery? query = null) =>
         Enabled(queues, "queues").Status(query, identities!);
+
+    private void EmitDiplomacyTransitionsAndWake(
+        List<DiplomacyTransition> transitions,
+        DiplomacyWakeTargets wake,
+        long wakeTick)
+    {
+        for (int i = 0; i < transitions.Count; i++)
+        {
+            var tr = transitions[i];
+            EmitDelta(tr.Tick, "diplomacy", tr.Kind,
+                actorId: tr.Kind == "cohesionUpdated" && tr.SecondaryId == "actor" ? tr.EntityId : null,
+                otherActorId: null,
+                siteId: tr.SiteId,
+                subjectId: tr.Kind == "cohesionUpdated" ? tr.EntityId : tr.Detail,
+                referenceId: tr.EntityId,
+                amount: tr.Sequence);
+        }
+        if (behavior == null || !wake.Any) return;
+        void AddWakeActor(string? actorId, bool onlyAffiliationless)
+        {
+            if (actorId == null) return;
+            if (onlyAffiliationless && (identities?.AffiliationsUnsafe(actorId)?.Length ?? 0) != 0) return;
+            wake.Actors.Add(actorId);
+        }
+        void AddGroupActors(string? groupId, string? affiliationId, bool onlyAffiliationless)
+        {
+            if (command == null) return;
+            foreach (var grp in command.Status(new(GroupId: groupId, AffiliationId: affiliationId, IncludeDissolved: false)).Groups)
+            {
+                AddWakeActor(grp.LeaderId, onlyAffiliationless);
+                foreach (var gm in grp.Members)
+                    AddWakeActor(gm.ActorId, onlyAffiliationless);
+            }
+        }
+        if (wake.Groups.Count > 0)
+            foreach (string gid in wake.Groups) AddGroupActors(gid, null, onlyAffiliationless: false);
+        if (wake.Affiliations.Count > 0)
+            foreach (string aff in wake.Affiliations) AddGroupActors(null, aff, onlyAffiliationless: true);
+        if (wake.Regions.Count > 0 && regions != null)
+        {
+            foreach (string rid in wake.Regions)
+            {
+                foreach (string siteId in regions.SitesInRegion(rid))
+                    wake.Sites.Add(siteId);
+            }
+        }
+        if (wake.WakeAll || wake.Actors.Count > 0 || wake.Sites.Count > 0 || wake.Affiliations.Count > 0)
+            behavior.WakeForDiplomacy(wake.Actors, wake.Sites, wake.Affiliations, wakeTick, identities, wakeAll: wake.WakeAll);
+    }
+
+    public bool DefineDiplomaticTreaty(DiplomaticTreatyRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(diplomacy, "diplomacy");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.DefineTreaty(request, behavior != null, out var transitions, out var wake);
+        bool recorded = RecordApplied(applied, request.Tick, "diplomacy", "defineDiplomaticTreaty",
+            eventId: request.EventId, actorId: null,
+            subjectId: request.Relation, referenceId: request.TreatyId);
+        if (applied) EmitDiplomacyTransitionsAndWake(transitions, wake, request.Tick);
+        return recorded;
+    }
+
+    public bool ReportTreatyBreach(TreatyBreachRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(diplomacy, "diplomacy");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.ReportBreach(request, behavior != null, out var transitions, out var wake);
+        bool recorded = RecordApplied(applied, request.Tick, "diplomacy", "reportTreatyBreach",
+            eventId: request.EventId, actorId: null, otherActorId: null,
+            subjectId: request.TreatyId, referenceId: request.BreachId, amount: request.Severity);
+        if (applied) EmitDiplomacyTransitionsAndWake(transitions, wake, request.Tick);
+        return recorded;
+    }
+
+    public bool DefinePostureRule(PostureRuleRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(diplomacy, "diplomacy");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.DefinePostureRule(request, identities!, behavior != null, out var transitions, out var wake);
+        bool recorded = RecordApplied(applied, request.Tick, "diplomacy", "definePostureRule",
+            eventId: request.EventId,
+            actorId: request.Scope == "actor" ? request.ScopeId : null,
+            otherActorId: null,
+            siteId: request.Scope == "site" ? request.ScopeId : request.FallbackSiteId,
+            subjectId: request.DefaultPosture, referenceId: request.RuleId);
+        if (applied) EmitDiplomacyTransitionsAndWake(transitions, wake, request.Tick);
+        return recorded;
+    }
+
+    public bool RecordEncounter(EncounterRecordRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(diplomacy, "diplomacy");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.RecordEncounter(request, identities!, behavior != null, out var transitions, out var wake);
+        bool recorded = RecordApplied(applied, request.Tick, "diplomacy", "recordEncounter",
+            eventId: request.EventId, siteId: request.SiteId,
+            subjectId: request.Category, referenceId: request.EncounterId);
+        if (applied) EmitDiplomacyTransitionsAndWake(transitions, wake, request.Tick);
+        return recorded;
+    }
+
+    public bool SetCohesionState(CohesionAdjustRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(diplomacy, "diplomacy");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        bool applied = book.SetCohesionState(request, identities!, behavior != null, out var transitions, out var wake);
+        bool recorded = RecordApplied(applied, request.Tick, "diplomacy", "setCohesionState",
+            eventId: request.EventId,
+            actorId: request.Scope == "actor" ? request.ScopeId : null,
+            otherActorId: null,
+            siteId: request.Scope == "site" ? request.ScopeId : null,
+            subjectId: request.Scope, referenceId: request.ScopeId);
+        if (applied) EmitDiplomacyTransitionsAndWake(transitions, wake, request.Tick);
+        return recorded;
+    }
+
+    public DiplomacyAdvanceResult AdvanceDiplomacy(DiplomacyAdvanceRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        CheckForkMutation(request.Tick);
+        var book = Enabled(diplomacy, "diplomacy");
+        if (!book.HasEvent(request.EventId)) CheckParkedClock(request.Tick);
+        var res = book.Advance(request, behavior != null, out var transitions, out var wake);
+        if (!res.Applied) return res;
+        var recorded = RecordMutation(res, request.Tick, "diplomacy", "advanceDiplomacy",
+            eventId: request.EventId, amount: res.TransitionsCount);
+        EmitDiplomacyTransitionsAndWake(transitions, wake, request.Tick);
+        return recorded;
+    }
+
+    public PostureEvaluation EvaluatePosture(PostureEvalQuery? query = null)
+    {
+        var q = query ?? new PostureEvalQuery();
+        var book = Enabled(diplomacy, "diplomacy");
+        if (q.ActorId != null)
+        {
+            ModuleCatalog.CheckId(q.ActorId, "actorId");
+            if (!identities!.Known(q.ActorId))
+                throw new ArgumentException($"Unknown actor '{q.ActorId}'.");
+        }
+        if (q.AffiliationId != null) ModuleCatalog.CheckId(q.AffiliationId, "affiliationId");
+        if (q.GroupId != null) ModuleCatalog.CheckId(q.GroupId, "groupId");
+        if (q.SiteId != null) ModuleCatalog.CheckId(q.SiteId, "siteId");
+        if (q.RegionId != null) ModuleCatalog.CheckId(q.RegionId, "regionId");
+        long asOf = q.AsOfTick ?? book.Tick;
+        if (asOf < book.Tick || asOf > DiplomacyBook.MaxTick)
+            throw new ArgumentException("Invalid evaluation tick.");
+
+        string? resolvedGroup = null;
+        string[] resolvedAffs = [];
+        bool resolvedFromGroup = false;
+        string? resolvedSite = null;
+        if (command != null && q.GroupId != null)
+        {
+            var grp = command.Status(new(GroupId: q.GroupId, IncludeDissolved: true)).Groups.FirstOrDefault();
+            if (grp != null)
+            {
+                if (q.AffiliationId == null && grp.AffiliationId != null)
+                {
+                    resolvedAffs = [grp.AffiliationId];
+                    resolvedFromGroup = true;
+                }
+                if (q.SiteId == null) resolvedSite = grp.SiteId;
+            }
+        }
+        else if (q.ActorId != null)
+        {
+            var grp = command?.Status(new(ActorId: q.ActorId)).Groups
+                .OrderByDescending(g => g.Depth)
+                .ThenBy(g => g.GroupId, StringComparer.Ordinal)
+                .FirstOrDefault();
+            if (grp != null) resolvedGroup = grp.GroupId;
+            if (q.AffiliationId == null)
+            {
+                var actorAffs = identities?.AffiliationsUnsafe(q.ActorId);
+                if (actorAffs is { Length: > 0 })
+                {
+                    resolvedAffs = actorAffs;
+                }
+                else if (grp?.AffiliationId != null)
+                {
+                    resolvedAffs = [grp.AffiliationId];
+                    resolvedFromGroup = true;
+                }
+            }
+            if (q.SiteId == null)
+                resolvedSite = behavior?.SiteOfActor(q.ActorId) ?? grp?.SiteId;
+        }
+        if (q.AffiliationId == null && resolvedAffs.Length == 0 && q.ActorId != null &&
+            identities!.AffiliationsUnsafe(q.ActorId) is { Length: > 0 } fallbackAffs)
+            resolvedAffs = fallbackAffs;
+        if (q.SiteId == null && resolvedSite == null && q.ActorId != null)
+            resolvedSite = behavior?.SiteOfActor(q.ActorId);
+
+        string? effGroup = q.GroupId ?? resolvedGroup;
+        string[] effAffs = q.AffiliationId != null ? [q.AffiliationId] : resolvedAffs;
+        string? effSite = q.SiteId ?? resolvedSite;
+        string? resolvedRegion = q.RegionId == null && effSite != null && regions != null
+            ? regions.RegionOfSite(effSite)
+            : null;
+
+        int? liveHostiles = null;
+        if (q.HostileContactCount == null && sensors != null)
+        {
+            bool useActorSensorScope = q.AffiliationId == null && q.ActorId != null && !resolvedFromGroup &&
+                (identities?.AffiliationsUnsafe(q.ActorId)?.Length ?? 0) > 0;
+            string? sensorActor = useActorSensorScope ? q.ActorId : null;
+            string? sensorAff = sensorActor == null ? (effAffs.Length > 0 ? effAffs[0] : null) : null;
+            if (sensorActor != null || sensorAff != null)
+            {
+                liveHostiles = sensors.CountMatchingLiveContacts(
+                    actorId: sensorActor,
+                    affiliationId: sensorAff,
+                    asOfTick: asOf,
+                    siteId: q.SiteId ?? (q.RegionId == null ? effSite : null),
+                    regionId: q.RegionId,
+                    ids: identities!,
+                    siteToRegion: regions == null ? null : regions.RegionOfSite,
+                    predicate: (trackAff, category, properties, subjectId) =>
+                    {
+                        bool hostileTag = string.Equals(category, "hostile", StringComparison.Ordinal) ||
+                            properties.Any(p => string.Equals(p.Key, "hostile", StringComparison.Ordinal) &&
+                                                string.Equals(p.Value, "true", StringComparison.OrdinalIgnoreCase));
+                        bool hostileParty = false;
+                        if (subjectId != null)
+                        {
+                            if (q.AffiliationId != null)
+                                hostileParty = book.IsHostilePairAt(q.AffiliationId, subjectId, asOf, identities!);
+                            else if (trackAff != null && book.IsHostilePairAt(trackAff, subjectId, asOf, identities!))
+                                hostileParty = true;
+                            else
+                            {
+                                foreach (string aff in effAffs)
+                                {
+                                    if (book.IsHostilePairAt(aff, subjectId, asOf, identities!))
+                                    {
+                                        hostileParty = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        return hostileTag || hostileParty;
+                    });
+            }
+        }
+
+        int? liveSupplyBps = null;
+        if (q.SupplyRatioBps == null && supply != null &&
+            (q.ActorId != null || effGroup != null || effSite != null || effAffs.Length > 0))
+        {
+            var consumers = supply.Status(new(IncludeInactive: false)).Consumers;
+            int minRatio = int.MaxValue;
+            int bestRank = 0;
+            foreach (var c in consumers)
+            {
+                if (effAffs.Length > 0 && c.AffiliationId != null &&
+                    Array.BinarySearch(effAffs, c.AffiliationId, StringComparer.Ordinal) < 0) continue;
+                if (c.ActorId != null && c.ActorId != q.ActorId) continue;
+                if (c.GroupId != null && c.GroupId != effGroup) continue;
+                int rank =
+                    q.ActorId != null && c.ActorId == q.ActorId ? 4 :
+                    effGroup != null && c.GroupId == effGroup ? 3 :
+                    effSite != null && c.SiteId == effSite ? 2 :
+                    effAffs.Length > 0 && c.AffiliationId != null && Array.BinarySearch(effAffs, c.AffiliationId, StringComparer.Ordinal) >= 0 ? 1 : 0;
+                if (rank == 0 || rank < bestRank) continue;
+                int ratio = c.EffectiveTargetBuffer > 0
+                    ? (int)Math.Clamp(((long)c.CurrentBuffer * 10_000L) / c.EffectiveTargetBuffer, 0L, 10_000L)
+                    : (c.Status == "cutOff" ? 0 : 10_000);
+                if (rank > bestRank)
+                {
+                    bestRank = rank;
+                    minRatio = ratio;
+                }
+                else if (ratio < minRatio)
+                {
+                    minRatio = ratio;
+                }
+            }
+            if (bestRank > 0) liveSupplyBps = minRatio;
+        }
+
+        return book.EvaluatePosture(q, identities!, liveHostiles, liveSupplyBps, effAffs, resolvedGroup, resolvedSite, resolvedRegion);
+    }
+
+    public DiplomacyAccessView EvaluateDiplomacyAccess(DiplomacyAccessQuery query)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        return Enabled(diplomacy, "diplomacy").EvaluateAccess(query, identities!);
+    }
+
+    public DiplomacyStatusView DiplomacyStatus(DiplomacyStatusQuery? query = null) =>
+        Enabled(diplomacy, "diplomacy").Status(query, identities!);
 
     public bool RecordSkillGain(SkillGainRequest request)
     {

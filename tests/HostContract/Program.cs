@@ -164,6 +164,7 @@ try
     SensorContactsContract.Check(directory.FullName);
     SupplyLinesContract.Check(directory.FullName);
     FacilityQueuesContract.Check(directory.FullName);
+    DiplomacyContract.Check(directory.FullName);
     SaveCompressionContract.Check(directory.FullName);
     RuntimeLongevityContract.Check(directory.FullName);
     StepControlAndSponsorship.Check(directory.FullName);
