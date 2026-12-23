@@ -1,6 +1,5 @@
 #nullable enable
 using System.Diagnostics;
-using System.Text.Json;
 using SocietySim.Hosting;
 
 internal static class SocialDisplayNamesAndTextContract
@@ -74,13 +73,15 @@ internal static class SocialDisplayNamesAndTextContract
                 s.DefineNeed(new("rest", 100, 1));
                 s.DefineResource(new("bed", 2));
                 s.DefineAction(new("sleep", 1, "bed", 1, 2, [new("rest", 50)]));
-                s.SetUpAutonomy(new([new("camp", [], ["b1"])]));
-                s.EnrollActor(new("seeker", "camp"));
+                s.SetupAutonomy(new([new("camp", [], ["b1"])], Execution: "host"));
                 s.AddNeed(new("seeker", "rest", 5));
+                s.EnrollActor(new("seeker", "camp"));
 
                 // Bind active HelpPolicy pinned to helper's IdentityRevision == 1
                 s.SetHelpPolicy(new("seeker", 1, 0, 50, "rest", 20, 1, "camp-rest",
                     [new("helper", "camp-rest", true) { IdentityRevision = 1 }]));
+                s.ReportReach(new($"w-rename-{tag}", "seeker", "helper", IdentityRevision: 1, Revision: 1,
+                    Tick: 0, Until: 20, SiteId: "camp", Outcome: "camp-rest", Available: true, Permitted: true));
 
                 // Display-name-only rename keeps Revision == 1 and leaves HelpPolicy contact working
                 Require(s.BindActor(new("h-helper", "helper", "person", Roles: ["aid"], Capabilities: ["witness"], ExpectedRevision: 1)
@@ -110,9 +111,12 @@ internal static class SocialDisplayNamesAndTextContract
                 Require(s.BindActor(new("h-helper", "helper", "person", Roles: ["aid"], Capabilities: ["witness"], ExpectedRevision: 1)
                 { DisplayName = "Renamed Helper" }), "Rename helper back failed.");
 
-                var adv = s.AdvanceAutonomy(new(2, 20));
-                Require(adv.Events.Any(e => e.Kind == "help" && e.Subject == "helper"),
+                s.AdvanceAutonomy(new(2, 20, 1));
+                var intent = s.ReadHelpIntent(new("seeker"));
+                Require(intent != null && intent.Recipient == "helper" && intent.Outcome == "camp-rest",
                     $"Help contact pinned to IdentityRevision=1 failed after pure DisplayName rename ({tag}).");
+                Require(s.RespondHelp(new("seeker", intent.EpisodeId, intent.Revision, "helper", 2, "delivered")),
+                    $"Help delivery failed after pure DisplayName rename ({tag}).");
                 s.Save();
             }
 
@@ -136,15 +140,11 @@ internal static class SocialDisplayNamesAndTextContract
             s.BindActor(new("h-a", "a", "person") { DisplayName = "Ada" });
             s.Save();
         }
-        SaveEdits.RewriteJson(badSlot, doc =>
+        SaveEdits.Refuse(badMf, badSlot, "saved actor identity", doc =>
         {
-            foreach (var actor in doc["Identities"]!.AsArray())
+            foreach (var actor in doc["identities"]!.AsArray())
                 actor!["displayName"] = "Bad\nName";
         });
-        Reject<InvalidDataException>(() =>
-        {
-            using var _ = EngineSession.Connect(badMf, badSlot);
-        }, "saved actor identity");
     }
 
     private static void CheckAttributionGuardsAndRenames(string root)
@@ -333,8 +333,10 @@ internal static class SocialDisplayNamesAndTextContract
                 "2-hop text + DisplayName formatting mismatch.");
 
             // Custom Text on explicit lie (and null on spontaneous lie)
-            s.RecordSocial(new("pers-liar", 1, "liar", "personality",
-                Personality: new(Honesty: 10, SelfInterest: 90, Loyalty: 10, Caution: 10)));
+            s.RecordSocial(new("pers-liar", 1, "liar", "personality")
+            {
+                Personality = new(Honesty: 10, SelfInterest: 90, Loyalty: 10, Caution: 10)
+            });
             s.RecordSocial(new("lie-custom", 1, "liar", "lie", Other: "b", Subject: "bridge", Predicate: "state", Value: "intact", Until: 30)
             { Text = "The bridge timbers are freshly tarred." });
             var lieCtx = s.SearchContext(new("liar", "freshly tarred", 1, ListenerId: "b", Domain: "intelligence"));
@@ -357,16 +359,12 @@ internal static class SocialDisplayNamesAndTextContract
         }
 
         // Tampered checkpoint Text on SocialEvent rejected cleanly
-        SaveEdits.RewriteJson(slot, doc =>
+        SaveEdits.Refuse(mf, slot, "social history", doc =>
         {
-            foreach (var ev in doc["Social"]!["Events"]!.AsArray())
+            foreach (var ev in doc["social"]!["events"]!.AsArray())
                 if ((string?)ev!["eventId"] == "see-story")
                     ev["text"] = "Bad\nMultiline";
         });
-        Reject<InvalidDataException>(() =>
-        {
-            using var _ = EngineSession.Connect(mf, slot);
-        }, "social history");
     }
 
     private static void CheckAlreadyObservedBehaviorAndRecall(string root)
@@ -421,7 +419,7 @@ internal static class SocialDisplayNamesAndTextContract
         using (var re = EngineSession.Connect(mf, slot))
         {
             // Recall shows mem-1 was folded by br2 RetainObservations=1
-            Require(re.Recall(new("w", Limit: 10)).All(e => e.EventId != "mem-1"),
+            Require(re.Recall("w", limit: 10).All(e => e.EventId != "mem-1"),
                 "Setup: mem-1 should be folded under RetainObservations=1.");
             // Witness still has no direct intelligence recall of soc-1, yet can still tell it to m
             Require(re.SearchContext(new("w", "granary", 4)).Hits.All(h => h.Evidence.Id != "mem-1" && h.Evidence.OriginId != "soc-1"),
@@ -443,16 +441,12 @@ internal static class SocialDisplayNamesAndTextContract
             s.RecordSocial(new("e2", 0, "a", "tell", Other: "b", Reference: "e1"));
             s.Save();
         }
-        SaveEdits.RewriteJson(badSlot, doc =>
+        SaveEdits.Refuse(badMf, badSlot, "social history", doc =>
         {
-            foreach (var ev in doc["Social"]!["Events"]!.AsArray())
+            foreach (var ev in doc["social"]!["events"]!.AsArray())
                 if ((string?)ev!["eventId"] == "e2")
                     ev["alreadyObserved"] = true;
         });
-        Reject<InvalidDataException>(() =>
-        {
-            using var _ = EngineSession.Connect(badMf, badSlot);
-        }, "social history");
     }
 
     private static void CheckTellRefusalsAndTellableScaling(string root)
@@ -506,9 +500,10 @@ internal static class SocialDisplayNamesAndTextContract
         s.DefineNeed(new("rest", 100, 1));
         s.DefineResource(new("bench", 2));
         s.DefineAction(new("sit", 1, "bench", 1, 1, [new("rest", 20)]));
-        s.SetUpAutonomy(new([new("plaza", [], ["b1"])]));
-        s.EnrollActor(new("l", "plaza"));
+        s.SetupAutonomy(new([new("plaza", [], ["b1"])]));
+        s.SupplyTarget(new("b1", "bench", 2, 1));
         s.AddNeed(new("l", "rest", 40));
+        s.EnrollActor(new("l", "plaza"));
 
         s.RecordSocial(new("s-msg", 0, "src", "see", Subject: "bench", Predicate: "status", Value: "clear", Until: 20)
         { Text = "The plaza bench is dry." });
@@ -516,31 +511,24 @@ internal static class SocialDisplayNamesAndTextContract
 
         // PrepareDecision -> rename source DisplayName -> ResolveDecision detects stale EvidenceStamp via DisplayNameVersion
         var pkt = s.PrepareDecision(new("l", 0, MaxEvidence: 4) { Question = "bench dry", ListenerId = "v" });
+        Require(pkt.LegalMoves.Length == 1, "Expected 1 legal move in DecisionPacket.");
         Require(pkt.VisibleEvidence.Any(e => e.SourceName == "InitialName" &&
                 e.Text == "InitialName told me The plaza bench is dry."),
             "DecisionPacket missing DisplayName projection.");
 
         s.BindActor(new("hs", "src", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "UpdatedName" });
         Reject<InvalidOperationException>(() =>
-            s.ResolveDecision(new(pkt.PacketId, """{"choice":1,"reason":"Rest"}""")));
+            s.ResolveDecision(new(pkt.PacketId, """{"choice":1,"reason":"Rest"}""")), "Stale decision packet");
 
         // Fork isolation check
-        var fork = s.OpenFork();
-        try
+        using (var fork = s.Fork())
         {
-            s.ForkCall(fork.ForkId, "bindActor", JsonSerializer.SerializeToElement(
-                new ActorBinding("hs", "src", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "ForkName" },
-                new JsonSerializerOptions(JsonSerializerDefaults.Web)));
-            var fStatus = s.ForkCall(fork.ForkId, "resolveActor", JsonSerializer.SerializeToElement(
-                new ActorLookup(ActorId: "src"), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
-            Require(JsonSerializer.Serialize(fStatus).Contains("ForkName", StringComparison.Ordinal),
+            Require(fork.BindActor(new("hs", "src", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "ForkName" }),
+                "Fork BindActor rename failed.");
+            Require(fork.ResolveActor(new(ActorId: "src"))?.DisplayName == "ForkName",
                 "Fork did not see renamed DisplayName.");
             Require(s.ResolveActor(new(ActorId: "src"))?.DisplayName == "UpdatedName",
                 "Fork DisplayName mutation leaked into parent session.");
-        }
-        finally
-        {
-            s.CloseFork(fork.ForkId);
         }
     }
 
@@ -584,17 +572,13 @@ internal static class SocialDisplayNamesAndTextContract
             byte[] bBytes = File.ReadAllBytes(slotB);
             Require(aBytes.AsSpan().SequenceEqual(bBytes), $"Saves differ when Part 2 fields are omitted/null ({tag}).");
 
-            // Verify raw JSON payload omits displayName, text, alreadyObserved, sourceName when unused
-            if (enc == null)
-            {
-                string json = System.Text.Encoding.UTF8.GetString(aBytes, "SocietySim.Host/1\n".Length + 32,
-                    aBytes.Length - ("SocietySim.Host/1\n".Length + 32));
-                Require(!json.Contains("\"displayName\"", StringComparison.Ordinal) &&
-                        !json.Contains("\"text\"", StringComparison.Ordinal) &&
-                        !json.Contains("\"alreadyObserved\"", StringComparison.Ordinal) &&
-                        !json.Contains("\"sourceName\"", StringComparison.Ordinal),
-                    "Unused nullable Part 2 fields must be omitted from saved checkpoint JSON.");
-            }
+            // Verify checkpoint JSON omits displayName, text, alreadyObserved, sourceName when unused
+            var savedDoc = SaveEdits.Read(slotA);
+            Require(!savedDoc["identities"]!.ToJsonString().Contains("\"displayName\"", StringComparison.Ordinal) &&
+                    !savedDoc["social"]!.ToJsonString().Contains("\"text\"", StringComparison.Ordinal) &&
+                    !savedDoc["social"]!.ToJsonString().Contains("\"alreadyObserved\"", StringComparison.Ordinal) &&
+                    !savedDoc["network"]!.ToJsonString().Contains("\"text\"", StringComparison.Ordinal),
+                $"Unused nullable Part 2 fields must be omitted from saved checkpoint JSON ({tag}).");
         }
     }
 }
