@@ -134,59 +134,9 @@ try
             "Old dispatch replayed after supplier failure.");
     }
     Console.WriteLine("PASS: C# buyer mandate, one-shot bid, source isolation, refund and receipt replay.");
-    SourcedContract.Check();
-    BackgroundCheckpoint.Check(directory.FullName);
-    Console.WriteLine("PASS: one background writer, frozen capture, live reads/writes and byte-identical snapshot.");
-    ModularLoad.Check(directory.FullName);
     Console.WriteLine("PASS: partial tick isolation, save protection, resident identity, deterministic slices, reload, corruption rejection and town-to-memory handover.");
-    HostErgonomics.Check(directory.FullName);
-    TargetReconciliationContract.Check(directory.FullName);
-    NeedDeltasContract.Check(directory.FullName);
-    BomShortageDispatchContract.Check(directory.FullName);
-    TransientHazardsContract.Check(directory.FullName);
-    DiscretionaryContract.Check(directory.FullName);
-    HelpArbitrationContract.Check(directory.FullName);
-    ReusableCapacityContract.Check(directory.FullName);
-    SkillsOrderCleanupContract.Check(directory.FullName);
-    PassiveChangesContract.Check(directory.FullName);
-    ActionMemoryContract.Check(directory.FullName);
-    NewsKeepsMovingContract.Check(directory.FullName);
-    InclinationsContract.Check(directory.FullName);
-    LinkedAgreementsContract.Check(directory.FullName);
-    DeliveryEndpointsContract.Check(directory.FullName);
-    ProcedureProgressContract.Check(directory.FullName);
-    BorrowedAssetsContract.Check(directory.FullName);
-    BorrowedAssetLimitsContract.Check(directory.FullName);
-    WindowReleaseContract.Check(directory.FullName);
-    SustainedActivitiesContract.Check(directory.FullName);
-    CommandChainsContract.Check(directory.FullName);
-    SpatialRegionsContract.Check(directory.FullName);
-    SensorContactsContract.Check(directory.FullName);
-    SupplyLinesContract.Check(directory.FullName);
-    FacilityQueuesContract.Check(directory.FullName);
-    DiplomacyContract.Check(directory.FullName);
-    SaveCompressionContract.Check(directory.FullName);
-    RuntimeLongevityContract.Check(directory.FullName);
-    StepControlAndSponsorship.Check(directory.FullName);
-    HostThroughputAndBatching.Check(directory.FullName);
-    PersistentWorldResilience.Check(directory.FullName);
-    WorkdayCatchUpContract.Check(directory.FullName);
-    DelayedOutcomesContract.Check(directory.FullName);
-    MarketPricingContract.Check(directory.FullName);
-    MarketHistoryContract.Check(directory.FullName);
-    JourneyStopRolloverContract.Check(directory.FullName);
-    HistoryRolloverContract.Check(directory.FullName);
-    HabitatRolloverContract.Check(directory.FullName);
-    NeedChangeRolloverContract.Check(directory.FullName);
-    AgreementRolloverContract.Check(directory.FullName);
-    PermissionRolloverContract.Check(directory.FullName);
-    CommitmentRolloverContract.Check(directory.FullName);
-    EndedCommandRecordsContract.Check(directory.FullName);
-    RetrievalOrderAndRecallFiltersContract.Check(directory.FullName);
-    LeftVisitsContract.Check(directory.FullName);
-    ClockKeepsMovingContract.Check(directory.FullName);
-    ActorRoundsContract.Check(directory.FullName);
-    SocialTellableContract.Check(directory.FullName);
+    // Every class with a static Check(string directory) runs here. A new test needs no line in this file.
+    ContractRunner.Run(directory.FullName);
 }
 finally
 {
