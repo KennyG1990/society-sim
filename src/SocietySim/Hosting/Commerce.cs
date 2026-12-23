@@ -388,6 +388,17 @@ internal sealed partial class Commerce(string world)
                 Check(a != b && b.Length > 0 && n > 0 && n <= gift.Units);
                 Remove(gift,n);
                 lots.Add(id, gift with { Id=id, Owner=b, Holder=b, Units=n }); break;
+            case "consume":
+                // Free would refuse worn-out goods. They can be thrown away, or they would stay for good.
+                if (!lots.TryGetValue(source, out var used)) throw new ArgumentException("There is no such lot.");
+                if (used.Owner != a || used.Holder != a)
+                    throw new ArgumentException("Only an owner who holds the lot can use it up.");
+                if (Listed(source)) throw new ArgumentException("This lot is on offer.");
+                if (n < 1 || n > used.Units) throw new ArgumentException($"Use up 1 to {used.Units} units of this lot.");
+                if (t != new Trade(id, "consume", a, t.Tick, source, Site: t.Site, Good: t.Good, Units: n) ||
+                    (t.Site ?? used.Site) != used.Site || (t.Good ?? used.Good) != used.Good)
+                    throw new ArgumentException("Consume takes a reference and units. A site or good has to match the lot.");
+                Remove(used, n); break;
             case "produce":
                 var input = Free(source, a);
                 var tool = t.Tool == null ? null : Free(t.Tool, a);
