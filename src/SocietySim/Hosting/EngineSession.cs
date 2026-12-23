@@ -1112,6 +1112,25 @@ public sealed partial class EngineSession : IDisposable
     }
     public VeracityReport ReadVeracity(VeracityQuery query) => Enabled(social, "social").Veracity(query);
 
+    public SocialTellableView ReadTellable(SocialTellableQuery q)
+    {
+        var network = Enabled(social, "social");
+        ArgumentNullException.ThrowIfNull(q);
+        ModuleCatalog.CheckId(q.SpeakerId, "speakerId");
+        ModuleCatalog.CheckId(q.ListenerId, "listenerId");
+        if (q.SpeakerId == q.ListenerId) throw new ArgumentException("Speaker and listener must be distinct actors.");
+        if (q.Subject != null) ModuleCatalog.CheckId(q.Subject, "subject");
+        if (q.Predicate != null) ModuleCatalog.CheckId(q.Predicate, "predicate");
+        if (q.Limit is < 1 or > 256) throw new ArgumentException("Supply a limit between 1 and 256.");
+        if (q.AsOfTick is < 0 or > 1_000_000_000_000) throw new ArgumentException("Supply a valid asOfTick.");
+        if (identities!.Resolve(new(ActorId: q.SpeakerId)) == null || identities.Resolve(new(ActorId: q.ListenerId)) == null)
+            throw new ArgumentException("Unknown actor.");
+        long at = q.AsOfTick ?? SocialNow;
+        bool speakerInactive = terminalActors.Contains(q.SpeakerId) || lifecycle?.IsInactive(q.SpeakerId) == true;
+        bool listenerInactive = terminalActors.Contains(q.ListenerId) || lifecycle?.IsInactive(q.ListenerId) == true;
+        return network.Tellable(q, at, speakerInactive, listenerInactive);
+    }
+
     public SessionStats ReadStats()
     {
         ObjectDisposedException.ThrowIf(disposed, this);
