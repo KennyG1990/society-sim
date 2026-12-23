@@ -159,8 +159,10 @@ public sealed partial class EngineSession : IDisposable
 
     private void ValidateLoadedImage(Image loaded, HostPlan plan)
     {
-        // Apply restores the memory it switches on. One that stays switched off is written back as it is, so it is checked here.
-        if (loaded.Memory != null && !plan.Enabled.Contains("memory")) PersonalMemory.Restore(loaded.Memory);
+        // Memory is checked before anything reads it, also when it stays switched off, because then it's written back as it is.
+        // Apply takes this one over, so nothing is restored twice.
+        var checkedMemory = loaded.Memory == null ? null : PersonalMemory.Restore(loaded.Memory);
+        if (plan.Enabled.Contains("memory")) memory = checkedMemory;
         ValidateEstates(loaded);
         LoadTerminalActors(loaded);
         ValidateInstructions(loaded);

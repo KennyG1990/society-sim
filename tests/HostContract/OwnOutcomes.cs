@@ -312,6 +312,26 @@ internal static class OwnOutcomesContract
     // A save says the same whether or not the game that opens it uses memory: nothing damaged may be written back.
     private static HostManifest[] Ways() => [Manifest(), Manifest() with { Enable = ["identity", "behavior"] }];
 
+    /// <summary>Sensors read the memory while a save opens, whether or not either of them is switched on. It has to be checked before that.</summary>
+    private static void NextToSensors(string root)
+    {
+        string slot = Path.Combine(root, "sensors.sim");
+        static HostManifest With(params string[] modules) => Manifest() with { Enable = ["identity", "behavior", .. modules] };
+        using (var game = Town(slot, 2))
+        {
+            Live(game, 2, 1, 5);
+            game.Configure(With("memory", "sensors"));
+            Require(game.SetSensorPolicy(new("watch", 0, StaleAfterTicks: 6)), "Setup: sensors.");
+            game.Save();
+        }
+        Require(SaveEdits.Read(slot)["sensors"] != null && Own(slot).Length == 8, "Setup: a save with both.");
+        foreach (var how in new[] { With("memory", "sensors"), With("memory"), With("sensors"), With() })
+        {
+            SaveEdits.Open(how, slot, x => x["memory"]!["cards"] = new JsonArray(Card(1)));
+            Damaged(how, slot);
+        }
+    }
+
     private static void Damaged(HostManifest how, string slot)
     {
         foreach (Action<JsonObject> damage in new Action<JsonObject>[]
@@ -325,7 +345,7 @@ internal static class OwnOutcomesContract
     }
 
     private static JsonNode Card(long tick, string about = "p0") =>
-        System.Text.Json.JsonSerializer.SerializeToNode(new KnowledgeCard("mill", "lore", "recorded", "p0", tick, "Mills grind.", [about]), EngineSession.Json)!;
+        System.Text.Json.JsonSerializer.SerializeToNode(new KnowledgeCard("mill", "lore", "reported", "p0", tick, "Mills grind.", [about]), EngineSession.Json)!;
 
     private static void Count(JsonObject save, int count)
     {
@@ -345,6 +365,7 @@ internal static class OwnOutcomesContract
         Cited(root);
         Reopened(root);
         Forged(root);
+        NextToSensors(root);
         Require(ModuleCatalog.Describe().Single(m => m.Id == "memory").MemoryFoldingVersion == 2, "Hosts must be able to see it.");
         Console.WriteLine("PASS: OwnOutcomes (#404)");
     }
