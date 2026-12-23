@@ -185,6 +185,7 @@ try
     ClockKeepsMovingContract.Check(directory.FullName);
     ActorRoundsContract.Check(directory.FullName);
     NearerFirstContract.Check(directory.FullName);
+    SocialTellableContract.Check(directory.FullName);
 }
 finally
 {
