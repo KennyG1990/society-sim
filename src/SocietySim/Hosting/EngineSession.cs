@@ -132,7 +132,7 @@ public sealed partial class EngineSession : IDisposable
                 slot = Path.GetFullPath(checkpoint);
                 lease = new FileStream(slot + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                 if (expectedHash != null || File.Exists(slot)) image = Read(slot, expectedHash);
-                ValidateLoadedImage(image);
+                ValidateLoadedImage(image, plan);
             }
             Apply(plan, manifest.RetrievalDomains);
         }
@@ -153,12 +153,16 @@ public sealed partial class EngineSession : IDisposable
         checkpointEncoding = manifest.CheckpointEncoding ?? "plain";
         compactionPolicy = manifest.Compaction ?? new CompactionPolicy();
         image = ReadFromStream(checkpointStream, expectedHash);
-        ValidateLoadedImage(image);
+        ValidateLoadedImage(image, plan);
         Apply(plan, manifest.RetrievalDomains);
     }
 
-    private void ValidateLoadedImage(Image loaded)
+    private void ValidateLoadedImage(Image loaded, HostPlan plan)
     {
+        // Memory is checked before anything reads it, also when it stays switched off, because then it's written back as it is.
+        // Apply takes this one over, so nothing is restored twice.
+        var checkedMemory = loaded.Memory == null ? null : PersonalMemory.Restore(loaded.Memory);
+        if (plan.Enabled.Contains("memory")) memory = checkedMemory;
         ValidateEstates(loaded);
         LoadTerminalActors(loaded);
         ValidateInstructions(loaded);
@@ -725,7 +729,13 @@ public sealed partial class EngineSession : IDisposable
         };
     }
 
-    private Image CaptureForEncoding() => checkpointEncoding == "br2" ? CaptureCompacted() : Capture();
+    private Image CaptureForEncoding()
+    {
+        if (checkpointEncoding == "br2") return CaptureCompacted();
+        // Other formats drop nothing, so they needn't say whose outcomes these are.
+        var full = Capture();
+        return full.Memory?.OwnOutcomes == null ? full : full with { Memory = full.Memory with { OwnOutcomes = null } };
+    }
 
     private static IEnumerable<string> WorkAccounts(WorkdaySetup roster) =>
         roster.Residents.Select(x=>x.Account).Concat(roster.Routes.Select(x=>x.Employer))
@@ -4055,7 +4065,7 @@ public sealed partial class EngineSession : IDisposable
                     throw new InvalidDataException("Invalid br2 epoch metadata.");
                 PublishEpochIfBr2(true, restored);
             }
-            else if (restored.Epoch != null || restored.Memory?.Compacted != null ||
+            else if (restored.Epoch != null || restored.Memory?.Compacted != null || restored.Memory?.OwnOutcomes != null ||
                      restored.Economy?.Compacted != null || restored.Workday?.Compacted != null ||
                      restored.Behavior?.Autonomy?.FoldedMap != null || restored.Markets?.Folded != null ||
                      restored.Behavior?.CompactedNeedDeltas != null ||
