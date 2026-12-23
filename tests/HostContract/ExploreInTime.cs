@@ -28,12 +28,12 @@ internal static class ExploreInTimeContract
     {
         var game = EngineSession.Connect(Manifest(encoding), slot);
         foreach (string need in new[] { "pay", "food", "fun", "joy" }) game.DefineNeed(new(need, 100, 0));
-        foreach (string resource in new[] { "shift", "bread", "toy" }) game.DefineResource(new(resource, 100_000));
+        foreach (string resource in new[] { "shift", "bread", "toy", "board" }) game.DefineResource(new(resource, 100_000));
         game.DefineAction(new("work", 1, "shift", 1, 4, [new("pay", 1)]));
         game.DefineAction(new("haul", 1, "shift", 1, 4, [new("pay", -90), new("joy", 1)]));
         game.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 60)]));
         if (food) game.DefineAction(new("eat", 1, "bread", 1, 2, [new("food", 60)]));
-        foreach (string target in sites.SelectMany(s => s.Targets).Distinct()) game.SupplyTarget(new(target, target == "ball" ? "toy" : "shift", 90_000, 1));
+        foreach (string target in sites.SelectMany(s => s.Targets).Distinct()) game.SupplyTarget(new(target, target switch { "ball" => "toy", "chess" => "board", _ => "shift" }, 90_000, 1));
         game.SetupAutonomy(new(sites, Retention: 1_000));
         int revision = 0;
         foreach (var (a, b, ticks) in roads ?? [])
@@ -163,22 +163,26 @@ internal static class ExploreInTimeContract
 
     private static void FartherCounts(string root)
     {
-        // The nearest unseen place is five ticks away, but only the one at six leaves time for work. So looking there is worth 3,594. Playing is worth 3,600 minus the way.
-        foreach (int way in new[] { 5, 6, 7, 12 })
+        // The nearest unseen place is five ticks away, but only the one at six leaves time for work. So looking there is worth 3,594.
+        // Playing in the hut next door is worth 3,599 minus what it costs.
+        foreach (int cost in new[] { 4, 5, 6, 10 })
         {
-            using var game = World(Path.Combine(root, $"way-{way}.sim"), [new("home", ["yard", "lane", "shed"], []), new("yard", ["home", "behind"], ["bench"]), new("lane", ["home", "far"], ["stall"]),
-                new("behind", ["yard"], []), new("far", ["lane"], []), new("shed", ["home"], ["ball", "saw"])], [("home", "yard", 3), ("yard", "behind", 3), ("lane", "far", 4), ("home", "shed", way)]);
-            foreach (var (site, target) in new[] { ("yard", "bench"), ("lane", "stall"), ("shed", "saw") })
-            {
-                Learn(game, site, target);
-                To(game, Now(game) + 40);
-            }
-            Require(Who(game) is { Place: "home", Step: null, Sightings.Length: 4 }, "Setup: they know all three places.");
+            using var game = World(Path.Combine(root, $"cost-{cost}.sim"), [new("home", ["yard", "lane", "hut"], []), new("yard", ["home", "behind"], ["bench"]), new("lane", ["home", "far"], ["stall"]),
+                new("behind", ["yard"], []), new("far", ["lane"], []), new("hut", ["home"], ["chess", "mat"])], [("home", "yard", 3), ("yard", "behind", 3), ("lane", "far", 4)]);
+            game.DefineAction(new("match", 1, "board", 1, 1, [new("fun", 60)]) { Cost = cost });
+            Learn(game, "yard", "bench");
+            To(game, 40);
+            Learn(game, "lane", "stall");
+            To(game, 80);
+            Learn(game, "hut", "mat");
+            To(game, 120);
+            Require(Who(game) is { Place: "home", Step: null, Sightings.Length: 4 }, "Setup: they know both sides and the hut.");
             game.AddNeed(new("w0", "food", 40));
             game.AddNeed(new("w0", "fun", 40));
             game.SetCommitment(Job(129, 100));
-            string? first = To(game, 121).First(e => e.Kind != "idle").Step?.Destination;
-            Require(first == (way <= 6 ? "shed" : "yard"), $"{way} ticks to the shed, first to {first}.");
+            var log = To(game, 135);
+            Require(log.First(e => e.Kind != "idle").Step!.Destination == (cost <= 5 ? "hut" : "yard"), $"Playing costs {cost}: {Text(log)}");
+            Require(Done(game) == 129, $"On time, playing costs {cost}: {Text(log)}");
         }
     }
 
