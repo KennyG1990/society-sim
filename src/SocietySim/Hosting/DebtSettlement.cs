@@ -144,8 +144,10 @@ internal sealed partial class AccountLedger
         var keys=new HashSet<string>(StringComparer.Ordinal);
         foreach (string id in trades)
         {
-            keys.Add(TransferKey(id));
-            escrow.Remove(id);
+            string key=TransferKey(id);
+            keys.Add(key);
+            // Only an order holds coins under its own name. A caravan can hold some under the name of any other trade.
+            if (transfers.TryGetValue((false,key,"trade"),out var paid) && paid.Order==id) escrow.Remove(id);
         }
         int before=ordered.Count;
         ordered.RemoveAll(p=>p.Port is "trade" or "settlement" &&

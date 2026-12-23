@@ -69,6 +69,24 @@ internal static partial class SavedTradeStateContract
         Require(s.Town.Bank.Balance("p1").Amount == had - 7, "A name that is free again must pay again.");
         s.Town.Open(s.Town.Save());
 
+        // Caravans hold their coins under names that a trade can have too.
+        s = new Stall();
+        long rich = s.Town.Bank.Balance("p1").Amount;
+        s.Town.Bank.Settle("caravan", "sent", "p1", "p1", 20, order: "caravan/c1", reserve: true);
+        s.Do(new("caravan/c1", "stock", "p2", 0, Site: "s0", Good: "ale", Units: 5), new("sale", "offer", "p2", 0, "caravan/c1", Units: 5, Price: 1),
+            new("order", "buy", "p3", 0, "sale", "p4", "s0", "ale", 5, 1, 1, 999), new("up", "pickup", "p4", 0, "order", Site: "s0"));
+        s.At++;
+        s.Do(new Trade("there", "deliver", "p4", 0, "order", Units: 5));
+        s.Gone("sale", "order", "up", "there");
+        Require(s.Town.Bank.HeldOrZero("caravan/c1") == 20 && s.Town.Bank.CaravanEscrows.Count() == 1, "What a caravan holds isn't the trade's to drop.");
+        s.At++;
+        s.Do(new Trade("caravan/c2", "wage", "p5", 0, Other: "p6", Price: 1));
+        s.Town.Bank.Settle("caravan", "sent2", "p1", "p1", 5, order: "caravan/c2", reserve: true);
+        s.Gone("caravan/c2");
+        s.Town.Bank.Settle("caravan", "back", "p1", "p1", 20, order: "caravan/c1");
+        s.Town.Bank.Settle("caravan", "back2", "p1", "p1", 5, order: "caravan/c2");
+        Require(s.Town.Bank.Balance("p1").Amount == rich, "Both caravans must get their coins back.");
+
         // A mandate that was stopped is over.
         s.Do(new Trade("plan", "procure", "p4", 0, Site: "s1", Good: "salt", Units: 2, Price: 5, Wage: 2, Due: 9_999));
         s.Kept("It's still wanted", "plan");
