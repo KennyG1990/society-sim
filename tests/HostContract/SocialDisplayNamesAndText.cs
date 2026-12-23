@@ -109,10 +109,10 @@ internal static class SocialDisplayNamesAndTextContract
                 { DisplayName = new string('n', 256) }), "256-char display name should be accepted.");
                 // Rename back cleanly to "Renamed Helper" before saving; also verify case-only rename + ApplyHostFrame atomic rollback/commit
                 Require(s.BindActor(new("h-helper", "helper", "person", Roles: ["aid"], Capabilities: ["witness"], ExpectedRevision: 1)
-                { DisplayName = "RENAMED HELPER" }), "Case-only display name rename failed.");
-                Require(s.ResolveActor(new(ActorId: "helper"))?.Revision == 1, "Case-only rename must keep Revision == 1.");
+                { DisplayName = "RENAMED HELPER" }), "Display name rename to RENAMED HELPER failed.");
+                Require(s.ResolveActor(new(ActorId: "helper"))?.Revision == 1, "Pure display name rename must keep Revision == 1.");
                 Require(!s.BindActor(new("h-helper", "helper", "person", Roles: ["aid"], Capabilities: ["witness"], ExpectedRevision: 1)
-                { DisplayName = "RENAMED HELPER" }), "Case-only replay must return false.");
+                { DisplayName = "RENAMED HELPER" }), "Identical DisplayName replay must return false.");
                 Reject<InvalidOperationException>(() => s.ApplyHostFrame(new(0, BindActors:
                 [
                     new("h-helper", "helper", "person", Roles: ["aid"], Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "Frame Rolled Back" },
@@ -548,11 +548,16 @@ internal static class SocialDisplayNamesAndTextContract
             Require(obsRenAcctRes.Text == "Bryn told me (via 2 hops from a) The west bridge washed out at dawn.",
                 $"Mid-turn renamed observer in account mode must fall back to observer ID 'a': {obsRenAcctRes.Text}");
 
-            s.ResolveReply(new(obsRenSpkBefore.Turn, """{"choice":1,"line":"Bryn told me via Ari that the west bridge washed out."}"""));
+            var obsRenSpkBeforeRes = s.ResolveReply(new(obsRenSpkBefore.Turn, """{"choice":1,"line":"Bryn told me via Ari that the west bridge washed out."}"""));
+            Require(obsRenSpkBeforeRes.Status == "needs-review" && obsRenSpkBeforeRes.ReviewMessages is { Length: 2 } &&
+                    obsRenSpkBeforeRes.ReviewMessages![1].Content.Contains("\"relayObserver\":\"a\"", StringComparison.Ordinal) &&
+                    obsRenSpkBeforeRes.ReviewMessages![1].Content.Contains("\"relayObserverName\":\"Ari\"", StringComparison.Ordinal) &&
+                    obsRenSpkBeforeRes.ReviewMessages![1].Content.Contains("\"proposed\":\"Bryn told me (via 2 hops from a) The west bridge washed out at dawn.\"", StringComparison.Ordinal),
+                $"Spoken review input must preserve relayObserver/relayObserverName metadata on mid-turn fallback: {obsRenSpkBeforeRes.ReviewMessages?.LastOrDefault()?.Content}");
             var obsRenSpkBeforeConf = s.ConfirmReply(new(obsRenSpkBefore.Turn, """{"supported":true,"quote":"The west bridge washed out at dawn."}"""));
             Require(obsRenSpkBeforeConf.Reason == "selected-account" &&
                     obsRenSpkBeforeConf.Text == "Bryn told me (via 2 hops from a) The west bridge washed out at dawn.",
-                $"Mid-turn renamed observer prose in spoken Resolve must fall back: {obsRenSpkBeforeConf.Text}");
+                $"Mid-turn renamed observer in spoken Resolve must fall back to observer ID 'a' via AccountLine: {obsRenSpkBeforeConf.Text}");
 
             var obsRenSpkMidConf = s.ConfirmReply(new(obsRenSpkMid.Turn, """{"supported":true,"quote":"The west bridge washed out at dawn."}"""));
             Require(obsRenSpkMidConf.Reason == "selected-account" &&

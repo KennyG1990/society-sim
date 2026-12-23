@@ -222,7 +222,8 @@ internal sealed class FactualReplies
                 var q = turn.Query;
                 string data = JsonSerializer.Serialize(new { speaker = q.ActorId, question = q.Question,
                     proposed = candidate.Text, basis = account.Basis, source = account.Source,
-                    sourceName = account.SourceName, account = account.Text }, EngineSession.Json);
+                    sourceName = account.SourceName, relayObserver = account.RelayObserver,
+                    relayObserverName = account.RelayObserverName, account = account.Text }, EngineSession.Json);
                 if (Encoding.UTF8.GetByteCount(ReviewInstruction) + Encoding.UTF8.GetByteCount(data) > q.MaxBytes)
                     result = new(request.Turn, "unknown", "review-budget", "I don't know.");
                 else
