@@ -246,7 +246,7 @@ public sealed partial class EngineSession : IDisposable
         var nextMemory = selected.Contains("memory")
             ? memory ?? (image.Memory == null ? new PersonalMemory() : PersonalMemory.Restore(image.Memory)) : null;
         var nextEconomy = selected.Contains("economy")
-            ? economy ?? (image.Economy == null ? new AccountLedger() : AccountLedger.Restore(image.Economy)) : null;
+            ? economy ?? (image.Economy == null ? new AccountLedger() : AccountLedger.Restore(image.Economy, image.Network)) : null;
         var nextCivic = selected.Contains("law") || selected.Contains("witnessReports") || selected.Any(CivicServices.IsService)
             ? civic ?? (image.Civic == null ? new CivicServices() : CivicServices.Restore(image.Civic)) : null;
         var nextWorkday = selected.Contains("workday")
@@ -263,7 +263,7 @@ public sealed partial class EngineSession : IDisposable
         if (commerce?.Funded == true && (!selected.Contains("commerce") || nextEconomy == null))
             throw new InvalidOperationException("Drain funded orders and agreements first.");
         var parkedBook = selected.Contains("commerce") ? null : commerce ?? (image.Commerce == null ? null :
-            Commerce.Restore(image.Commerce,nextEconomy ?? economy ?? (image.Economy == null ? null : AccountLedger.Restore(image.Economy)),world));
+            Commerce.Restore(image.Commerce,nextEconomy ?? economy ?? (image.Economy == null ? null : AccountLedger.Restore(image.Economy, image.Network)),world));
         if (parkedBook?.Funded == true)
             throw new InvalidDataException("A funded market requires commerce and economy.");
         if (commerce?.UsesAccounts == true && selected.Contains("commerce") && nextEconomy == null)
@@ -1351,7 +1351,7 @@ public sealed partial class EngineSession : IDisposable
             snapshot.Social == null || snapshot.Identities == null)
             throw new InvalidDataException("Missing module state for stored markets history.");
         var ids = ActorIdentities.Restore(snapshot.Identities);
-        var bank = AccountLedger.Restore(snapshot.Economy);
+        var bank = AccountLedger.Restore(snapshot.Economy, snapshot.Network);
         var market = Commerce.Restore(snapshot.Commerce, bank, worldName);
         var soc = Social.Restore(snapshot.Social, ids);
         var inst = Institution.Restore(snapshot.Institution, soc, bank, ids);
@@ -1772,7 +1772,7 @@ public sealed partial class EngineSession : IDisposable
     {
         var effSoc = soc ?? (snapshot.Social == null ? null : Social.Restore(snapshot.Social, ids));
         var effLife = life ?? (snapshot.Lifecycle == null ? null : LifecycleBook.Restore(snapshot.Lifecycle, ids));
-        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy));
+        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy, snapshot.Network));
         var effComm = comm ?? (snapshot.Commerce == null ? null : Commerce.Restore(snapshot.Commerce, effEcon, snapshot.World));
         if (snapshot.Workday != null && effEcon == null)
             throw new InvalidDataException("Missing economy state for stored workday history.");
@@ -1894,7 +1894,7 @@ public sealed partial class EngineSession : IDisposable
     {
         var effSoc = soc ?? (snapshot.Social == null ? null : Social.Restore(snapshot.Social, ids));
         var effLife = life ?? (snapshot.Lifecycle == null ? null : LifecycleBook.Restore(snapshot.Lifecycle, ids));
-        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy));
+        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy, snapshot.Network));
         var effComm = comm ?? (snapshot.Commerce == null ? null : Commerce.Restore(snapshot.Commerce, effEcon, snapshot.World));
         var effChron = chron ?? (snapshot.Chronicle == null ? null : ChronicleBook.Restore(snapshot.Chronicle));
         var effBeh = beh ?? (snapshot.Behavior == null ? null : Behavior.Restore(snapshot.World, snapshot.Behavior, ids));

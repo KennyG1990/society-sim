@@ -24,7 +24,7 @@ internal sealed record EpochLedger(EpochAccountBalance[] AnchoredBalances, int F
 }
 internal sealed record HeldFunds(string Order, string Buyer, long Funds)
 {
-    /// <summary>True for an order that is named like a caravan. Everything else with such a name belongs to a caravan.</summary>
+    /// <summary>True for an order that is named like a caravan. Without it, the coins belong to the caravan of that name if there is one.</summary>
     public bool? Trade { get; init; }
 }
 internal sealed record LedgerImage(OpeningBalance[] Accounts, LedgerPayment[] Transfers)
@@ -344,7 +344,7 @@ internal sealed partial class AccountLedger
 
             try
             {
-                var probe = Restore(candidate);
+                var probe = Restore(candidate, null);
                 if (probe.balances.Count == balances.Count &&
                     balances.All(kv => probe.balances.TryGetValue(kv.Key, out long v) && v == kv.Value) &&
                     probe.escrow.Count == escrow.Count &&
@@ -368,7 +368,7 @@ internal sealed partial class AccountLedger
         return Capture();
     }
 
-    public static AccountLedger Restore(LedgerImage image)
+    public static AccountLedger Restore(LedgerImage image, NetworkImage? network)
     {
         var ledger = new AccountLedger();
         foreach (var opening in image.Accounts) if (!ledger.Open(opening)) throw new InvalidDataException("Duplicate account in checkpoint.");
@@ -392,10 +392,14 @@ internal sealed partial class AccountLedger
                 anchoredSums[def.Currency] = anchoredSums.GetValueOrDefault(def.Currency, BigInteger.Zero) + row.Amount;
             }
             ledger.balancesOnly = epoch.Held != null;
+            HashSet<string>? caravans = null;
+            // The first saves with this list didn't mark orders. Only a caravan that exists can hold coins.
+            bool ForCaravan(HeldFunds held) => held.Trade == null && NamedLikeCaravan(held.Order) &&
+                (caravans ??= (network?.Events ?? []).Where(e => e?.DispatchCaravan != null).Select(e => CaravanName + e.DispatchCaravan!.CaravanId).ToHashSet(StringComparer.Ordinal)).Contains(held.Order);
             foreach (var held in epoch.Held ?? [])
             {
                 if (held == null || held.Funds < 0 || !ledger.accounts.TryGetValue(held.Buyer, out var def) || held.Trade != null && (held.Trade == false || !NamedLikeCaravan(held.Order)) ||
-                    !ledger.escrow.TryAdd((held.Trade == null && NamedLikeCaravan(held.Order), held.Order), (held.Buyer, held.Funds)))
+                    !ledger.escrow.TryAdd((ForCaravan(held), held.Order), (held.Buyer, held.Funds)))
                     throw new InvalidDataException("Invalid held funds.");
                 anchoredSums[def.Currency] = anchoredSums.GetValueOrDefault(def.Currency, BigInteger.Zero) + held.Funds;
             }

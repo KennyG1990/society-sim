@@ -129,7 +129,9 @@ internal static partial class SavedTradeStateContract
 
         internal void Open(string save, string? bank = null)
         {
-            Bank = AccountLedger.Restore(JsonSerializer.Deserialize<LedgerImage>(bank ?? SaveBank(), EngineSession.Json)!);
+            // A save names every caravan that left.
+            var caravans = Bank.CaravanEscrows.Select(c => new NetworkJournalEntry(DispatchCaravan: new("go", 0, c.Order["caravan/".Length..], "road", "hub", "mill", "leader"))).ToArray();
+            Bank = AccountLedger.Restore(JsonSerializer.Deserialize<LedgerImage>(bank ?? SaveBank(), EngineSession.Json)!, new(caravans, null!));
             Book = Commerce.Restore(JsonSerializer.Deserialize<CommerceImage>(save, EngineSession.Json)!, Bank, world);
         }
     }

@@ -21,7 +21,7 @@ internal static class CaravanCoinsContract
     private static readonly string[] People = ["seller", "buyer", "carrier"];
 
     /// <summary>Someone orders ale and also sends a caravan with coins. The game is saved and opened after every step.</summary>
-    private static string Story(string directory, HostManifest manifest, string order, bool caravanFirst, bool lost, Action<HostManifest, string>? halfway = null)
+    private static string Story(string directory, HostManifest manifest, string order, bool caravanFirst, bool lost, Action<HostManifest, string>? halfway = null, string caravan = "c1")
     {
         string slot = Path.Combine(directory, $"coins-{Guid.NewGuid():N}.sim");
         var game = EngineSession.Connect(manifest, slot);
@@ -56,7 +56,7 @@ internal static class CaravanCoinsContract
             game.Trade(new("ale", "stock", "seller", 0, Site: "hub", Good: "ale", Units: 5));
             game.Trade(new("sale", "offer", "seller", 0, "ale", Units: 5, Price: 2));
             void Order() => Require(game.Trade(new(order, "buy", "buyer", 1, "sale", "carrier", "hub", "ale", 2, 2, 1, 99)), "Setup: the order must be new.");
-            void Send() => Require(game.DispatchCaravan(new("go", 1, "c1", "road", "hub", "mill", "leader", CoinEscrow: 10, CoinAccount: "buyer")), "Setup: the caravan must be new.");
+            void Send() => Require(game.DispatchCaravan(new("go", 1, caravan, "road", "hub", "mill", "leader", CoinEscrow: 10, CoinAccount: "buyer")), "Setup: the caravan must be new.");
             if (network && caravanFirst) { Send(); Then("sent"); }
             Order();
             Then("ordered");
@@ -65,7 +65,7 @@ internal static class CaravanCoinsContract
             halfway?.Invoke(manifest, slot);
             if (network && lost)
             {
-                game.ReportCaravanEvent(new("robbed", 2, "c1", "loss", CoinLost: 4, CoinLossAccount: "carrier"));
+                game.ReportCaravanEvent(new("robbed", 2, caravan, "loss", CoinLost: 4, CoinLossAccount: "carrier"));
                 Then("robbed");
             }
             game.Trade(new("pick", "pickup", "carrier", 2, order, Site: "hub"));
@@ -74,7 +74,7 @@ internal static class CaravanCoinsContract
             Then("delivered");
             if (network)
             {
-                game.ArriveCaravan(new("there", 9, "c1", "buyer"));
+                game.ArriveCaravan(new("there", 9, caravan, "buyer"));
                 Then("arrived");
             }
             Require(People.Sum(Coins) == 300, "No coin may be lost.");
@@ -111,6 +111,25 @@ internal static class CaravanCoinsContract
         }
         foreach (bool first in new[] { false, true }) Story(directory, Manifest("br2", 0), "caravan/c1", first, false, Damage);
         Require(found == 2, "Setup: both saves must say what is held.");
+
+        // The first engines that dropped old trades wrote the same list without the mark.
+        int old = 0;
+        void Unmarked(HostManifest manifest, string slot)
+        {
+            void Unmark(JsonObject save) => Require(save["economy"]!["compacted"]!["held"]!.AsArray().Single(r => (string?)r!["order"] == "caravan/c1")!.AsObject().Remove("trade"), "Setup: the order is marked.");
+            SaveEdits.Open(manifest, slot, Unmark, game =>
+            {
+                game.Trade(new("pick", "pickup", "carrier", 2, "caravan/c1", Site: "hub"));
+                game.Trade(new("bring", "deliver", "carrier", 3, "caravan/c1", Units: 2));
+                Require(game.Balance("seller").Amount == 103 && game.Balance("carrier").Amount == 102, "The order must pay what it held.");
+                old++;
+            });
+        }
+        Story(directory, Manifest("br2", 0, false), "caravan/c1", false, false, Unmarked);
+        foreach (bool first in new[] { false, true })
+            foreach (string caravan in new[] { "c2", "caravan/c1", "c" })
+                Story(directory, Manifest("br2", 0), "caravan/c1", first, false, Unmarked, caravan);
+        Require(old == 7, "Setup: every one of these saves must open.");
         Console.WriteLine("PASS: #456 orders and caravans keep their coins apart");
     }
 }
