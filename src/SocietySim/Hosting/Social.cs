@@ -60,6 +60,7 @@ internal sealed partial class Social
 {
     private readonly Dictionary<string, SocialEvent> events = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Dictionary<string, SocialReport>> inbox = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, LiveNews> live = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TellableNews> tellable = new(StringComparer.Ordinal);
     private readonly HashSet<(string Recipient,string Origin)> retracted = [];
     private readonly Dictionary<string, Dictionary<string, Relationship>> edges = new(StringComparer.Ordinal);
@@ -295,10 +296,18 @@ internal sealed partial class Social
 
     private IEnumerable<SocialReport> Mail(string who) =>
         inbox.TryGetValue(who, out var rows) ? rows.Values : [];
-    private IEnumerable<SocialReport> Active(string who, long at)
+    private IEnumerable<SocialReport> Active(string who, long at, string? subject = null)
     {
-        var current = Mail(who).Where(r => r.Received <= at);
-        var withdrawn = current.Where(r => r.Retracts != null).Select(r => r.Retracts).ToHashSet();
+        if (subject != null)
+        {
+            if (!live.TryGetValue(who, out var news)) return [];
+            if (news.TryRead(subject, at, out var rows))
+                return rows.Where(r => r.Hops == 0 || !firsthand.TryGetValue((who,r.Subject,r.Predicate,contests.ContainsKey(r.Origin)),out var own) ||
+                    r.Observed > own.Observed);
+        }
+        // A withdrawal may name another subject than what it takes back.
+        var withdrawn = Mail(who).Where(r => r.Received <= at && r.Retracts != null).Select(r => r.Retracts).ToHashSet();
+        var current = Mail(who).Where(r => r.Received <= at && (subject == null || r.Subject == subject));
         var direct = current.Where(r => r.Hops == 0 && r.Retracts == null)
             .GroupBy(r => (r.Subject,r.Predicate,contests.ContainsKey(r.Origin))).ToDictionary(g=>g.Key,g=>g.Max(r=>r.Observed));
         return current.Where(r => r.Retracts == null && !withdrawn.Contains(r.Origin) && at < r.Until &&
@@ -329,7 +338,7 @@ internal sealed partial class Social
         int ostracized = NormImpact?.Invoke(who, other).Ostracized == true ? 25 : 0;
         return r.Trust + r.Affinity / 4 - Math.Min(r.Promises, 5) - (r.Rivalry==null ? 0 : 12) - ostracized;
     }
-    private Belief[] Beliefs(string who, long at, bool effective = true) => Active(who, at)
+    private Belief[] Beliefs(string who, long at, bool effective = true, string? subject = null) => Active(who, at, subject)
         .Where(r=>!contests.ContainsKey(r.Origin))
         .GroupBy(r => (r.Subject, r.Predicate))
         .Select(g =>
@@ -346,18 +355,18 @@ internal sealed partial class Social
 
     internal int Recruit(string owner,string worker,long tick)
     {
-        var report=Beliefs(owner,tick).FirstOrDefault(b=>b.Subject==worker && b.Predicate=="work");
+        var report=Beliefs(owner,tick,subject:worker).FirstOrDefault(b=>b.Predicate=="work");
         int weight=(report?.Confidence??0)/5;
         return Preference(owner,worker)+(report?.Value switch { "recommend"=>weight,"avoid"=>-weight,_=>0 });
     }
 
     internal SocialReport? TaughtMethod(string worker,string study,Finding result,long tick) =>
-        Active(worker,tick).FirstOrDefault(r=>r.Subject==study && r.Predicate=="method" && r.Value=="waste" &&
+        Active(worker,tick,study).FirstOrDefault(r=>r.Predicate=="method" && r.Value=="waste" &&
             r.Channel=="instruction" && r.Received<tick &&
             (r.Observer==result.Author || r.Observer==result.Replicator));
 
-    public bool Avoid(string who, string site, long at) => inbox.ContainsKey(who) &&
-        Beliefs(who, at).Any(b => b.Subject == site && b.Predicate == "availability" && b.Value == "empty" && b.Confidence >= 30);
+    public bool Avoid(string who, string site, long at) =>
+        Beliefs(who, at, subject: site).Any(b => b.Predicate == "availability" && b.Value == "empty" && b.Confidence >= 30);
 
     internal (int Trust, int Affinity, bool Rivalry, bool Ostracized, int CaughtLies) RelationshipSignals(string who, string other)
     {
@@ -373,13 +382,17 @@ internal sealed partial class Social
         return peers.Distinct(StringComparer.Ordinal);
     }
 
-    internal bool HasEmbargoBelief(string who, string site, long at) => inbox.ContainsKey(who) &&
-        Beliefs(who, at).Any(b => b.Subject == site && b.Predicate == "access" &&
+    internal bool HasEmbargoBelief(string who, string site, long at) =>
+        Beliefs(who, at, subject: site).Any(b => b.Predicate == "access" &&
             b.Value is "embargo" or "closed" or "avoid" && b.Confidence >= 30);
 
     private void Receive(string who, SocialReport row)
     {
-        (inbox.TryGetValue(who, out var store) ? store : inbox[who] = new(StringComparer.Ordinal)).Add(row.Origin, row);
+        if (!inbox.TryGetValue(who, out var store)) inbox.Add(who, store = new(StringComparer.Ordinal));
+        store.Add(row.Origin, row);
+        if (!live.TryGetValue(who,out var current)) live.Add(who,current=new());
+        current.Receive(row,withdrawn:retracted.Contains((who,row.Origin)),
+            takesBack:row.Retracts==null ? null : store.GetValueOrDefault(row.Retracts));
         if (!tellable.TryGetValue(who,out var news)) tellable.Add(who,news=new());
         if (row.Retracts != null) news.Withdraw(row.Retracts);
         // A courier can bring the withdrawal before anybody tells the news itself.
@@ -491,7 +504,7 @@ internal sealed partial class Social
                     break;
                 }
                 Check(key.Length > 0 && e.Predicate != null && e.Value != null && e.Reference == null);
-                foreach (var report in Active(a, e.Tick).Where(r => r.Speaker != null && r.Subject == key &&
+                foreach (var report in Active(a, e.Tick, key).Where(r => r.Speaker != null &&
                              r.Predicate == e.Predicate && !contests.ContainsKey(r.Origin)).GroupBy(r => r.Speaker).Select(x => x.Last()))
                     if (corrected.Add((a, report.Origin)))
                     {
@@ -507,7 +520,7 @@ internal sealed partial class Social
                 if (reference.Length == 0 || !inbox.TryGetValue(a, out var aBox) || !aBox.TryGetValue(reference, out var r))
                     throw new ArgumentException("Speaker does not hold the referenced social report.");
                 if (r.Private) throw new ArgumentException("Private social report cannot be told.");
-                if (r.Retracts == null && retracted.Contains((a, reference)))
+                if (r.Retracts == null && Withdrawn(a, reference))
                     throw new ArgumentException("Social report has been withdrawn.");
                 if (e.Tick >= r.Until) throw new ArgumentException("Social report has expired.");
                 if (r.Hops >= 4) throw new ArgumentException("Social report has reached the maximum relay depth of 4 hops.");
@@ -692,7 +705,7 @@ internal sealed partial class Social
     public void CheckAvailability(string actor, string site, bool available, long tick, ActorIdentities ids)
     {
         if (!inbox.ContainsKey(actor) || !Present(actor)) return;
-        var last = Active(actor, tick).LastOrDefault(r => r.Predicate == "availability" && r.Subject == site);
+        var last = Active(actor, tick, site).LastOrDefault(r => r.Predicate == "availability");
         if (last == null || last.Speaker == null) return;
         string id = Fingerprint(actor, "verified/" + last.Receipt);
         if (!events.ContainsKey(id))
@@ -711,8 +724,7 @@ internal sealed partial class Social
         if (NormTargets != null) relPeers = relPeers.Concat(NormTargets(a)).Distinct(StringComparer.Ordinal);
         return new(now, Mail(a).Where(r => (q.Subject == null || r.Subject == q.Subject) &&
             (q.Predicate == null || r.Predicate == q.Predicate)).ToArray(),
-            Beliefs(a, now).Where(b => (q.Subject == null || b.Subject == q.Subject) &&
-            (q.Predicate == null || b.Predicate == q.Predicate)).ToArray(),
+            Beliefs(a, now, subject: q.Subject).Where(b => q.Predicate == null || b.Predicate == q.Predicate).ToArray(),
             relPeers.Order(StringComparer.Ordinal).Select(other => EffectiveEdge(a, other)).ToArray(),
             members.Where(m => m.Value.ContainsKey(a)).Select(m => new Circle(m.Key, parents[m.Key], Leader(m.Key,now),
                 m.Value.Keys.Order(StringComparer.Ordinal).ToArray()) { Mandate=Procedure(m.Key) }).ToArray())

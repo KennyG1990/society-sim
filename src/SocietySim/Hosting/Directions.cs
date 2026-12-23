@@ -151,7 +151,7 @@ internal sealed partial class Behavior
         long value=Score(actor,rule,arrival,route.Distance,c.Family)+c.Importance*100L+
             c.Urgency*100L/(1+end-finish)-c.EstimatedCost;
         if (d.Basis=="reported" && row.CheckedAt==null) value=value*2/3;
-        return new(c,route,start,end-rule.Duration,value,true);
+        return new(c,route,start,Math.Min(end-rule.Duration,d.Until-1),value,true);
     }
 
     private Route? Investigate(ref Mind m,ActorIdentity identity,Participant actor,

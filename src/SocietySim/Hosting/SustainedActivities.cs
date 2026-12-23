@@ -439,7 +439,8 @@ internal sealed partial class Behavior
         Dictionary<string, Sighting> known,
         List<Route> routes,
         bool hazardActive,
-        long hereHazardScore)
+        long hereHazardScore,
+        Func<long> waiting)
     {
         if (!carrying.TryGetValue(m.Profile.ActorId, out var oid) || !batches.TryGetValue(oid, out var batch))
             return false;
@@ -449,7 +450,7 @@ internal sealed partial class Behavior
         long orderScore = batch.ShortageTicketId is string tid && shortages.TryGetValue(tid, out var shortageState)
             ? ShortageOrderScore(m, identity, shortageState, batch.Order.Importance * 100L)
             : batch.Order.Importance * 100L;
-        return !hazardActive || HazardAllows(offer.Path.Place, orderScore, known, hereHazardScore);
+        return (!hazardActive || HazardAllows(offer.Path.Place, orderScore, known, hereHazardScore)) && orderScore > waiting();
     }
 
     private string? FindDueSustainedObligation(Mind m, int ruleImportance, ActorIdentity? identity)
@@ -527,8 +528,7 @@ internal sealed partial class Behavior
                     .Where(o => o.Rule.Effects.Any(e => e.Delta > 0 && required.Contains(e.NeedId))), known, hazardActive, hereHazardScore);
             }
         }
-        if (wants && plan == null && !waits &&
-            routes.Any(r => !known.ContainsKey(r.Place) && (!hazardActive || SafeToExplore(r.Place, known))))
+        if (wants && plan == null && !waits && WouldExplore(probe, actor, identity, known, routes, Later, hazardActive, hereHazardScore))
         {
             return dueGoal;
         }
@@ -556,12 +556,13 @@ internal sealed partial class Behavior
         List<Route> routes,
         int ruleImportance,
         bool hazardActive,
-        long hereHazardScore)
+        long hereHazardScore,
+        Func<long> waiting)
     {
         if (ids == null || !HasBorrowedAsset(m.Profile.ActorId)) return null;
         var offer = PlanDueAssetReturn(m, ids, known, routes, hazardActive, hereHazardScore).Offer;
         return offer != null && offer.Asset.ActiveLoan is { } loan &&
-            (loan.Importance >= ruleImportance || loan.DueTick <= tick)
+            (loan.Importance >= ruleImportance || loan.DueTick <= tick) && offer.Score > waiting()
             ? offer.AssetId
             : null;
     }
@@ -692,12 +693,14 @@ internal sealed partial class Behavior
         if (FindHardSustainedOverride(occ, rule, m, identity, known, elapsed, needDepleted) is string hardReason)
             return ("endEarly", hardReason, null);
 
+        long? waits = null;
+        long Waiting() => waits ??= WaitingNeed(m, actor, identity, known, routes, hazardActive, hereHazardScore);
         string? softReason = null;
         if (FindActionableSustainedObligation(m, actor, identity, known, routes, rule.Importance, hazardActive, hereHazardScore) != null)
             softReason = "obligation";
-        else if (FindActionableSustainedAsset(m, ids, known, routes, rule.Importance, hazardActive, hereHazardScore) != null)
+        else if (FindActionableSustainedAsset(m, ids, known, routes, rule.Importance, hazardActive, hereHazardScore, Waiting) != null)
             softReason = "borrowedAsset";
-        else if (HasActionableSustainedOrder(m, rule.Importance, identity, known, routes, hazardActive, hereHazardScore))
+        else if (HasActionableSustainedOrder(m, rule.Importance, identity, known, routes, hazardActive, hereHazardScore, Waiting))
             softReason = "order";
         else if (elapsed >= rule.MinDuration && IsSustainedRecovered(rule, actor, tick))
             softReason = "recovered";

@@ -362,7 +362,7 @@ internal static class WorkBeforeMealContract
     }
 
     /// <summary>At home with a kit, an order, a goal or a tired body. The thing to do for it is at the mill, 12 ticks away, or lasts 30 ticks at home.</summary>
-    private static EngineSession Office(string slot, string pull, int food, int yard = 1, int inn = 12, int tired = 50, bool shortcut = false, int decay = 0)
+    private static EngineSession Office(string slot, string pull, int food, int yard = 1, int inn = 12, int tired = 50, bool shortcut = false, int decay = 0, bool nap = false)
     {
         var game = EngineSession.Connect(Manifest() with { Enable = ["identity", "behavior", "deliberation"] }, slot);
         foreach (string need in new[] { "pay", "food", "joy", "rest" }) game.DefineNeed(new(need, 100, need == "food" ? decay : 0));
@@ -373,7 +373,7 @@ internal static class WorkBeforeMealContract
         foreach (var (target, resource) in new[] { ("bench", "shift"), ("broom", "shift"), ("loom", "shift"), ("table", "bread"), ("log", "wood") })
             game.SupplyTarget(new(target, resource, 900, 1));
         game.SetupAutonomy(new([new("home", ["yard", "inn", "mill"], []), new("yard", ["home"], ["bench"]), new("inn", ["home"], ["table", "broom"]), new("mill", ["home"], ["loom", "log"])], Execution: "mixed", Retention: 1_000));
-        if (pull == "nap") game.DefineSustainedActivity(new("nap", 1, "home", 1, 30, 40, [new("rest", 1)], Importance: 40));
+        if (pull == "nap" || nap) game.DefineSustainedActivity(new("nap", 1, "home", 1, nap ? 1 : 30, 40, [new("rest", 1)], Importance: 40));
         string session = game.ReadExecution(new()).SessionId;
         int revision = 0;
         foreach (var (far, ticks) in new[] { ("inn", inn), ("mill", 12), ("yard", yard) })
@@ -394,19 +394,26 @@ internal static class WorkBeforeMealContract
         }
         Require(Who(game) is { Place: "home", Step: null } mind && mind.Sightings.Length == 4, "Setup: at home, and they know every place.");
         game.AddNeed(new("w0", "food", food));
+        if (nap || pull is "order" or "ticket" or "kit")
+            Require(game.SetExecutor(new(session, "w0", "host", 1, game.ReadAutonomy(new()).Batch, Who(game).Turns)), "Setup: the host runs them.");
+        Give(game, pull);
+        if (pull == "nap" || nap) game.ReportNeedDelta(new("explore", "tired", "w0", "rest", -tired, Now(game), "host", "tired"));
+        return game;
+    }
+
+    private static void Give(EngineSession game, string pull, int importance = 60)
+    {
+        string session = game.ReadExecution(new()).SessionId;
         long now = Now(game);
         if (pull is "order" or "ticket" or "kit")
         {
-            Require(game.SetExecutor(new(session, "w0", "host", 1, game.ReadAutonomy(new()).Batch, Who(game).Turns)), "Setup: the host runs them.");
             game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 2)]));
             game.ReportFacility(new("w0", "mill", "guild", 1, now, true, true, []));
         }
         if (pull == "order") game.OpenOrder(new("coat-order", "w0", "coat", 1, "torn", "mending", 1, "whole", "mill", "guild", now + 200, Importance: 60));
         if (pull == "ticket") Require(game.PostShortageOrder(new("ticket", "coat-order", "coat", 1, "torn", "mending", 1, "whole", "mill", "guild", now + 200, Importance: 60)), "Setup: a ticket.");
-        if (pull == "kit") Require(game.BorrowAsset(new("kit", "tool", "house", "house", "w0", "guild", "lent", now, "home", "good", now + 1, [new("mill")], ["house"], Importance: 60, SessionId: session, Revision: 1)), "Setup: a kit.");
+        if (pull == "kit") Require(game.BorrowAsset(new("kit", "tool", "house", "house", "w0", "guild", "lent", now, "home", "good", now + 1, [new("mill")], ["house"], Importance: importance, SessionId: session, Revision: 1)), "Setup: a kit.");
         if (pull == "goal") Require(game.SetAmbition(new("w0", "joy", 1, now + 100, Depth: 3) { Rivals = [new("rest", now + 100)] }), "Setup: a goal.");
-        if (pull == "nap") game.ReportNeedDelta(new("explore", "tired", "w0", "rest", -tired, now, "host", "tired"));
-        return game;
     }
 
     private static void Run(EngineSession game, string session, long tick)
@@ -431,6 +438,190 @@ internal static class WorkBeforeMealContract
                 if (starts) continue;
                 Run(game, game.ReadExecution(new()).SessionId, now + 6);
                 Require(Who(game) is { Place: "yard" } or { Step.Destination: "yard" }, $"{pull}, hungry {hungry}: they go to work when it opens.");
+            }
+    }
+
+    // An order or a return is worth less than eating, and eating has to wait. So neither keeps them from lying down, nor gets them up.
+    private static void NapAnyway(string root)
+    {
+        foreach (string pull in new[] { "order", "kit" })
+        {
+            foreach (bool hungry in new[] { true, false })
+            {
+                string all = $"{pull}, hungry {hungry}";
+                using (var game = Office(Path.Combine(root, $"down-{pull}-{hungry}.sim"), pull, hungry ? 5 : 100, tired: pull == "kit" ? 1 : 100, nap: true))
+                {
+                    string session = game.ReadExecution(new()).SessionId;
+                    long now = Now(game);
+                    game.SetCommitment(Job(now + 6, 100));
+                    Run(game, session, now + 1);
+                    // The kit is only due now.
+                    if (pull == "kit") game.ReportNeedDelta(new("explore", "weak", "w0", "rest", -99, now + 1, "host", "weak"));
+                    Run(game, session, now + 3);
+                    var mind = Who(game);
+                    Require(mind.Choice?.Reason == "sustainedStart" == hungry && mind.Step != null == !hungry, $"No strength left, {all}: {mind.Choice?.Reason} {mind.Step?.Destination}");
+                }
+            }
+            // Without the job eating doesn't wait. Someone who isn't really hungry or tired wouldn't go to eat, so then nothing waits either.
+            foreach (var (food, job, importance) in new[] { (5, true, 60), (100, true, 60), (5, false, 60), (80, true, 3) })
+            {
+                if (pull == "order" && importance < 60) continue;
+                string all = $"{pull}, food {food}, job {job}, importance {importance}";
+                using (var game = Office(Path.Combine(root, $"up-{pull}-{food}-{job}.sim"), "", 100, tired: 60, nap: true))
+                {
+                    string session = game.ReadExecution(new()).SessionId;
+                    while (game.SustainedActivityStatus(new("w0")).Active.Length == 0 && Now(game) < 300) Run(game, session, Now(game) + 1);
+                    long now = Now(game) - 1;
+                    var nap = game.SustainedActivityStatus(new("w0")).Active.Single();
+                    game.ReportSustainedActivity(new("explore", "in", "w0", nap.OccurrenceId, "nap", "entered", now + 1) { SessionId = session, Revision = 1 });
+                    if (food == 80) game.ReportNeedDelta(new("explore", "rested", "w0", "rest", 45, now + 1, "host", "rested"));
+                    if (food < 100) game.ReportNeedDelta(new("explore", "hungry", "w0", "food", food - 100, now + 1, "host", "hungry"));
+                    Give(game, pull, importance);
+                    if (job) game.SetCommitment(Job(now + 8, 100));
+                    Run(game, session, now + 3);
+                    var report = game.ReportSustainedActivity(new("explore", "on", "w0", nap.OccurrenceId, "nap", "occupied", now + 3, Elapsed: 2) { SessionId = session, Revision = 1 });
+                    Require((report.Decision, report.Reason) == (food == 5 && job ? ("continue", "continuing") : ("endEarly", pull == "kit" ? "borrowedAsset" : "order")), $"Asleep, {all}: {report.Decision} {report.Reason}");
+                }
+            }
+        }
+    }
+
+    // They have an order for the yard and directions to a better job at the barn, five ticks away.
+    // If they couldn't be back for the best job, they do the order.
+    private static void LeadWithOrder(string root)
+    {
+        foreach (int late in new[] { 6, 13, 14, 30 })
+        {
+            using var game = EngineSession.Connect(Manifest(), Path.Combine(root, $"lead-{late}.sim"));
+            foreach (string need in new[] { "pay", "joy" }) game.DefineNeed(new(need, 100, 0));
+            game.DefineResource(new("shift", 1_000));
+            game.DefineAction(new("work", 1, "shift", 1, 4, [new("pay", 1)]));
+            foreach (string target in new[] { "bench", "loom" }) game.SupplyTarget(new(target, "shift", 900, 1));
+            game.SetupAutonomy(new([new("home", ["yard", "barn"], []), new("yard", ["home"], ["bench"]), new("barn", ["home"], ["loom"])], Execution: "mixed", Retention: 1_000));
+            string session = game.ReadExecution(new()).SessionId;
+            Road(game, 1, "home", "barn", 5);
+            Road(game, 2, "barn", "home", 5);
+            game.BindActor(new("w0", "w0", "person", Tags: ["craft"]));
+            foreach (string need in new[] { "pay", "joy" }) game.AddNeed(new("w0", need, 100));
+            game.EnrollActor(new("w0", "home"));
+            Learn(game, "yard", "bench");
+            Run(game, session, 20);
+            Require(Who(game) is { Place: "home", Step: null, Sightings.Length: 2 }, "Setup: at home, and they know the yard.");
+            long now = Now(game);
+            Require(game.SetExecutor(new(session, "w0", "host", 1, game.ReadAutonomy(new()).Batch, Who(game).Turns)), "Setup: the host runs them.");
+            game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 2)]));
+            game.ReportFacility(new("w0", "yard", "guild", 1, now, true, true, []));
+            game.OpenOrder(new("coat-order", "w0", "coat", 1, "torn", "mending", 1, "whole", "yard", "guild", now + 200, Importance: 40));
+            game.SetCommitment(Job(now, 60, "loom", "better") with { End = now + 60 });
+            Require(game.ReportDirection(new("w0", "better", 1, 1, now, now + 60, "barn", "loom", "guild", "observed")), "Setup: directions.");
+            game.SetCommitment(Job(now + late, 100, "bench", "best"));
+            Run(game, session, now + 1);
+            // Five ticks to the barn, four of work and six back to the yard. They can start there one tick after it opens.
+            Require(Who(game).Step?.Destination == (late < 14 ? "yard" : "barn"), $"The best job opens in {late}: {Who(game).Choice?.Reason} {Who(game).Step?.Destination}");
+        }
+    }
+
+    // They are bored and don't know what helps. A job is open, but they don't know where. The only place they haven't seen is the attic.
+    // Whether that gets them up from a nap, or keeps them up, depends on whether they'd really go there. A known job opens later.
+    private static void AtticInTime(string root)
+    {
+        foreach (var (attic, need, left, open, late, extra, goes) in new[]
+        {
+            (1, "fun", 5, 50, 100, "", true), (5, "fun", 5, 50, 100, "", false), (5, "fun", 0, 50, 100, "", true), (5, "fun", 5, 50, 60, "", true),
+            // Nothing helps faith, so they'd only go for the job. The hall is worth so little that the way counts for more, but a need at 0 doesn't wait.
+            (5, "faith", 5, 90, 80, "", true), (5, "faith", 5, 70, 80, "", false), (5, "faith", 0, 50, 100, "", false), (5, "whim", 0, 50, 100, "", true), (5, "whim", 1, 50, 100, "", false),
+            // They can't afford the open job, so they don't look for it. If there's time, they look around anyway.
+            (1, "faith", 5, 50, 100, "poor", true), (5, "faith", 5, 90, 80, "poor", false)
+        })
+            foreach (bool asleep in new[] { true, false })
+            {
+                string all = $"attic {attic}, {need} {left}, open job {open}, later job {late}, {extra} asleep {asleep}";
+                using var game = Hungry(Path.Combine(root, $"attic-{attic}-{need}-{left}-{open}-{late}-{extra}-{asleep}.sim"), 12, food: 100, setup: g =>
+                {
+                    Require(g.ReviseHabitat(new(3, "add", "attic")), "Setup: an attic.");
+                    Road(g, 4, "home", "attic", attic);
+                    Road(g, 5, "attic", "home", attic);
+                    if (extra != "poor") g.ReportNeedDelta(new("explore", "rich", "w0", "pay", 20, 0, "host", "rich"));
+                    g.SupplyTarget(new("loom", "shift", 100, 1));
+                    g.DefineNeed(new("rest", 100, 0));
+                    g.DefineNeed(new("faith", 100, 0));
+                    g.DefineNeed(new("whim", 2, 0));
+                    g.DefineAction(new("dance", 1, "toy", 1, 1, [new("whim", 1)]));
+                    g.DefineSustainedActivity(new("nap", 1, "home", 1, 1, 60, [new("rest", 1)], Importance: 50));
+                });
+                int full = need == "whim" ? 2 : 100;
+                game.AddNeed(new("w0", need, asleep ? full : left));
+                void Jobs(long at)
+                {
+                    game.SetCommitment(Job(at, open, "loom", action: extra == "poor" ? "haul" : "work") with { End = at + 30 });
+                    game.SetCommitment(Job(at + 3, late, "desk", "later"));
+                }
+                if (!asleep)
+                {
+                    game.AddNeed(new("w0", "rest", 1));
+                    Jobs(Now(game));
+                    var log = To(game, Now(game) + 1);
+                    Require(log.Any(e => e.Step?.Destination == "attic") == goes && Who(game).Choice?.Reason == "sustainedStart" == !goes, $"{all}: {Who(game).Choice?.Reason} {Text(log)}");
+                    continue;
+                }
+                game.AddNeed(new("w0", "rest", 0));
+                while (game.SustainedActivityStatus(new("w0")).Active.Length == 0 && Now(game) < 200) To(game, Now(game) + 1);
+                long now = Now(game) - 1;
+                var nap = game.SustainedActivityStatus(new("w0")).Active.Single();
+                Require(Who(game).Sightings.Length == 3, "Setup: they haven't seen the attic.");
+                game.ReportSustainedActivity(new("explore", "in", "w0", nap.OccurrenceId, "nap", "entered", now + 1));
+                game.ReportNeedDelta(new("explore", "bored", "w0", need, left - full, now + 1, "host", "bored"));
+                Jobs(now + 2);
+                To(game, now + 3);
+                var report = game.ReportSustainedActivity(new("explore", "on", "w0", nap.OccurrenceId, "nap", "occupied", now + 3, Elapsed: 2));
+                Require((report.Decision, report.Reason) == (goes ? ("endEarly", "obligation") : ("continue", "continuing")), $"{all}: {report.Decision} {report.Reason}");
+            }
+    }
+
+    // A job is open, but they don't know where, and nothing helps their faith. Without an order they get up to look in the attic, or don't
+    // lie down. An order that can't go on keeps them here, so they lie down. Once they've handed it in, or while it's
+    // dangerous somewhere, they don't stand and wait for it. But nobody with an order looks for a place to work, so then the attic must leave time for the later job.
+    private static void OrderStuck(string root)
+    {
+        foreach (var (order, attic, goes) in new[] { ("", 1, true), ("stuck", 1, false), ("stuck, danger", 1, true), ("handed in", 1, true), ("", 5, true), ("handed in", 5, false) })
+            foreach (bool asleep in new[] { true, false })
+            {
+                string all = $"order {order}, attic {attic}, asleep {asleep}";
+                using var game = Office(Path.Combine(root, $"stuck-{order}-{attic}-{asleep}.sim"), "", 100, tired: 60, nap: true);
+                string session = game.ReadExecution(new()).SessionId;
+                game.ReportNeedDelta(new("explore", "glad", "w0", "joy", 20, Now(game), "host", "glad"));
+                game.DefineNeed(new("faith", 100, 0));
+                game.SupplyTarget(new("wheel", "shift", 900, 1));
+                Require(game.ReviseHabitat(new(5, "add", "attic")), "Setup: an attic.");
+                Road(game, 6, "home", "attic", attic);
+                Road(game, 7, "attic", "home", attic);
+                game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 2)]));
+                void Start(long at)
+                {
+                    game.AddNeed(new("w0", "faith", 5));
+                    game.SetCommitment(Job(at, 90, "wheel") with { End = at + 60 });
+                    if (attic > 1) game.SetCommitment(Job(at + 6, 60, "bench", "later"));
+                    if (order != "") game.OpenOrder(new("coat-order", "w0", "coat", 1, "torn", "mending", 1, "whole", "mill", "guild", at + 200, Importance: 10));
+                    if (order == "stuck, danger") Require(game.ReportHazard(new("fire", "site", 1, "fire", at, at + 60, 1, "watch", ["mill"])), "Setup: fire.");
+                    if (order != "handed in") return;
+                    game.ReportFacility(new("w0", "home", "guild", 1, at, true, true, []));
+                    game.DepositOrder(new("coat-order", "w0", "coat", 1, "torn", "home", "guild", 0, 1, at, at + 90, 1));
+                }
+                if (!asleep)
+                {
+                    Start(Now(game));
+                    Run(game, session, Now(game) + 1);
+                    Require(Who(game).Choice?.Reason == "sustainedStart" == !goes && Who(game).Step?.Destination == (goes ? "attic" : null), $"{all}: {Who(game).Choice?.Reason} {Who(game).Step?.Destination}");
+                    continue;
+                }
+                while (game.SustainedActivityStatus(new("w0")).Active.Length == 0 && Now(game) < 300) Run(game, session, Now(game) + 1);
+                long now = Now(game) - 1;
+                var nap = game.SustainedActivityStatus(new("w0")).Active.Single();
+                game.ReportSustainedActivity(new("explore", "in", "w0", nap.OccurrenceId, "nap", "entered", now + 1) { SessionId = session, Revision = 1 });
+                Start(now + 1);
+                Run(game, session, now + 3);
+                var report = game.ReportSustainedActivity(new("explore", "on", "w0", nap.OccurrenceId, "nap", "occupied", now + 3, Elapsed: 2) { SessionId = session, Revision = 1 });
+                Require((report.Decision, report.Reason) == (goes ? ("endEarly", "obligation") : ("continue", "continuing")), $"{all}: {report.Decision} {report.Reason}");
             }
     }
 
@@ -587,7 +778,7 @@ internal static class WorkBeforeMealContract
 
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
-        ("on time", OnTime), ("next best", NextBest), ("same worth", SameWorth), ("need first", NeedFirst), ("food first", FoodFirst), ("never stuck", NeverStuck), ("ends nap", EndsNap), ("stays in bed", StaysInBed), ("one way", OneWayRoads), ("two jobs", TwoJobs), ("open job", OpenJob), ("waits", Waits), ("other things", OtherThings), ("no strength left", NoStrengthLeft), ("leaves with order", LeavesWithOrder), ("snack or rest", SnackOrRest), ("goal in time", GoalInTime), ("two steps", TwoSteps), ("broke", Broke), ("same at any pace", SamePace)
+        ("on time", OnTime), ("next best", NextBest), ("same worth", SameWorth), ("need first", NeedFirst), ("food first", FoodFirst), ("never stuck", NeverStuck), ("ends nap", EndsNap), ("stays in bed", StaysInBed), ("nap anyway", NapAnyway), ("lead with order", LeadWithOrder), ("attic in time", AtticInTime), ("order stuck", OrderStuck), ("one way", OneWayRoads), ("two jobs", TwoJobs), ("open job", OpenJob), ("waits", Waits), ("other things", OtherThings), ("no strength left", NoStrengthLeft), ("leaves with order", LeavesWithOrder), ("snack or rest", SnackOrRest), ("goal in time", GoalInTime), ("two steps", TwoSteps), ("broke", Broke), ("same at any pace", SamePace)
     ];
 
     public static void Check(string directory)
