@@ -462,7 +462,13 @@ internal sealed class ContextRetrieval
         }
         string Serialize() => JsonSerializer.Serialize(new { world, speaker = Query.ActorId, listener = Query.ListenerId,
             asOfTick = Query.AsOfTick, precedingTopic = Query.Topic, lastQuestion = Query.PreviousQuestion,
-            question = Query.Question, evidence = kept, links = IncludedLinks() }, EngineSession.Json);
+            question = Query.Question,
+            evidence = kept.Select(e => new { e.Id, e.Domain, e.Basis, e.Source, e.Tick, e.Text,
+                e.Site, e.Kind, e.Subject, e.OriginId, e.LessonDepth, e.Practice, e.ChronicleId,
+                e.CauseOf, e.SnapshotRevision, e.SourceName,
+                relayObserver = e.Basis == "witnessed" ? null : e.RelayObserver,
+                relayObserverName = e.Basis == "witnessed" ? null : e.RelayObserverName }),
+            links = IncludedLinks() }, EngineSession.Json);
         string content = Serialize();
         int Size(string json) => Encoding.UTF8.GetByteCount(Instruction) + Encoding.UTF8.GetByteCount(json);
         if (Size(content) > Query.MaxBytes) throw new ArgumentException("Budget too small for the question and fixed messages.");

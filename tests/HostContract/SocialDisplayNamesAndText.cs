@@ -536,7 +536,12 @@ internal static class SocialDisplayNamesAndTextContract
             var obsSourcedMid = s.PrepareReply(new(new("c", "bridge canal", 1), Presentation: "sourced"));
             s.ResolveReply(new(obsRenSpkMid.Turn, """{"choice":1,"line":"Bryn told me via Ari the west bridge washed out."}"""));
             var obsSourcedMidPending = s.ResolveReply(new(obsSourcedMid.Turn, """{"outcome":"accounts","choices":[1,2]}"""));
-            Require(obsSourcedMidPending.Status == "needs-review", "Multi-clause 2-hop sourced reply should reach review.");
+            Require(obsSourcedMidPending.Status == "needs-review" && obsSourcedMidPending.ReviewMessages is { Length: 2 } &&
+                    obsSourcedMidPending.ReviewMessages![1].Content.Contains("\"relayObserver\":\"a\"", StringComparison.Ordinal) &&
+                    obsSourcedMidPending.ReviewMessages![1].Content.Contains("\"relayObserverName\":\"Ari\"", StringComparison.Ordinal) &&
+                    obsSourcedMidPending.ReviewMessages![1].Content.Contains("\"relayObserver\":\"obs-col\"", StringComparison.Ordinal) &&
+                    !obsSourcedMidPending.ReviewMessages![1].Content.Contains("\"relayObserverName\":\"c\"", StringComparison.Ordinal),
+                $"Multi-clause 2-hop sourced reply should reach review with safe relayObserver metadata: {obsSourcedMidPending.ReviewMessages?.LastOrDefault()?.Content}");
 
             Require(s.BindActor(new("h-a", "a", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "Ari Two" }),
                 "Observer rename Ari->Ari Two failed.");
@@ -621,6 +626,21 @@ internal static class SocialDisplayNamesAndTextContract
             Require(f41Relay.Hits.Any(h => h.Evidence.OriginId == "see-f41-2" &&
                     h.Evidence.Text == "Bryn told me (via 2 hops from North Scout) The upper sluice is shut."),
                 "Exact-identifier query for masked 2-hop RelayObserver 'field-41' must match.");
+            var f41Prep = s.PrepareReply(new(new("c", "What did field-41 report about sluice?", 3, Domain: "intelligence"), Presentation: "sourced"));
+            Require(f41Prep.NeedsModel && f41Prep.Messages is { Length: 2 } &&
+                    f41Prep.Messages[1].Content.Contains("\"relayObserver\":\"field-41\"", StringComparison.Ordinal) &&
+                    f41Prep.Messages[1].Content.Contains("\"relayObserverName\":\"North Scout\"", StringComparison.Ordinal),
+                $"PrepareReply must expose relayObserver/relayObserverName for masked 2-hop query: {f41Prep.Messages.LastOrDefault()?.Content}");
+            var f41Compiled = s.CompileContext(new("c", "What did field-41 report about sluice?", 3, Domain: "intelligence"));
+            Require(f41Compiled.Messages is { Length: 2 } &&
+                    f41Compiled.Messages[1].Content.Contains("\"relayObserver\":\"field-41\"", StringComparison.Ordinal) &&
+                    f41Compiled.Messages[1].Content.Contains("\"relayObserverName\":\"North Scout\"", StringComparison.Ordinal),
+                $"CompileContext must expose relayObserver/relayObserverName for masked 2-hop query: {f41Compiled.Messages.LastOrDefault()?.Content}");
+            var obsColCompiled = s.CompileContext(new("c", "canal lock", 3, Domain: "intelligence"));
+            Require(obsColCompiled.Messages is { Length: 2 } &&
+                    obsColCompiled.Messages[1].Content.Contains("\"relayObserver\":\"obs-col\"", StringComparison.Ordinal) &&
+                    !obsColCompiled.Messages[1].Content.Contains("\"relayObserverName\"", StringComparison.Ordinal),
+                $"CompileContext must expose safe relayObserver while omitting colliding relayObserverName: {obsColCompiled.Messages.LastOrDefault()?.Content}");
 
             s.RecordSocial(new("pers-liar42", 3, "liar-42", "personality")
             {

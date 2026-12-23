@@ -85,6 +85,8 @@ internal sealed class FactualReplies
             accounts = kept.Select(o => new { n = o.Choice, basis = o.Account.Basis,
                 source = o.Account.Basis == "witnessed" ? q.ActorId : o.Account.Source,
                 sourceName = o.Account.Basis == "witnessed" ? null : o.Account.SourceName,
+                relayObserver = o.Account.Basis == "witnessed" ? null : o.Account.RelayObserver,
+                relayObserverName = o.Account.Basis == "witnessed" ? null : o.Account.RelayObserverName,
                 o.Account.OriginId, o.Account.LessonDepth, o.Account.ChronicleId, o.Account.CauseOf,
                 tick = o.Account.Tick, text = o.Account.Text, linkedFrom = ParentOption(o.Account),
                 inPreviousAnswer = q.PreviousEvidence.Contains(new(o.Account.Domain, o.Account.Id)) ? (bool?)true : null }),
