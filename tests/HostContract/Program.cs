@@ -150,6 +150,7 @@ try
     SkillsOrderCleanupContract.Check(directory.FullName);
     PassiveChangesContract.Check(directory.FullName);
     ActionMemoryContract.Check(directory.FullName);
+    NewsKeepsMovingContract.Check(directory.FullName);
     InclinationsContract.Check(directory.FullName);
     LinkedAgreementsContract.Check(directory.FullName);
     DeliveryEndpointsContract.Check(directory.FullName);
