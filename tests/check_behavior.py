@@ -133,6 +133,60 @@ def memory_setting(args, turn):
             assert len(g.call("recall", actorId="a")) == before + kept, mode
 
 
+def finding_out(folder, dotnet):
+    """setInquiry over JSON lines: a shelf that only fills up when somebody carries a crate. Nobody tells them."""
+    from client import GameConnection
+    path, slot = folder / "inquiry.json", folder / "inquiry.sim"
+    path.write_text(json.dumps(dict(version=1, world="inquiry", enable=["identity", "behavior"],
+                                    provides=["actorIds", "opportunities", "actionOutcomes"])))
+    def mind(g):
+        return g.call("autonomyStatus", actorId="a")["actor"]
+    work = dict(actionId="carry", version=1, resourceId="crate", units=1, duration=1, effects=[dict(needId="rest", delta=-1)])
+    with GameConnection(path, slot, dotnet) as g:
+        for name in ("food", "rest"):
+            g.call("defineNeed", needId=name, capacity=100, decay=1 if name == "food" else 0)
+        for name in ("meal", "crate"):
+            g.call("defineResource", resourceId=name, capacity=1000)
+        reject(g, "defineAction", "positive", **work)
+        for wrong in [dict(revision=2), dict(maxFindings=0), dict(maxFindings=65), dict(withinTicks=0), dict(answer="carry")]:
+            reject(g, "setInquiry", **(dict(revision=1, maxFindings=8, withinTicks=5) | wrong))
+        assert "inquiry" not in g.call("behaviorStatus")
+        setting = dict(revision=1, maxFindings=8, withinTicks=5)
+        assert g.call("setInquiry", **setting)["applied"] and not g.call("setInquiry", **setting)["applied"]
+        assert g.call("behaviorStatus")["inquiry"] == setting
+        g.call("defineAction", **work)
+        g.call("defineAction", actionId="eat", version=1, resourceId="meal", units=1, duration=1, effects=[dict(needId="food", delta=40)])
+        g.call("supplyTarget", targetId="shelf", resourceId="meal", units=1, revision=1)
+        g.call("supplyTarget", targetId="back", resourceId="crate", units=1000, revision=1)
+        g.call("setupAutonomy", sites=[dict(siteId="shop", neighbors=[], targets=["shelf", "back"])])
+        bind(g, "a", (), False)
+        for name in ("food", "rest"):
+            g.call("addNeed", actorId="a", needId=name, level=50)
+        g.call("enrollActor", actorId="a", home="shop")
+        reasons, meals, stocked = set(), 0, 1
+        for tick in range(1, 200):
+            reply = g.call("advanceAutonomy", until=tick, budget=64, batch=tick)
+            for event in reply["events"]:
+                if event["kind"] != "completed":
+                    continue
+                meals += event["step"]["actionId"] == "eat"
+                if event["step"]["actionId"] == "carry":
+                    stocked += 1
+                    g.call("supplyTarget", targetId="shelf", resourceId="meal", units=2, revision=stocked)
+            choice = mind(g).get("choice")
+            if choice and choice["tick"] == tick:
+                reasons.add((choice["reason"], choice.get("goalId")))
+        assert {("trial", "short:meal"), ("remedy", "short:meal")} <= reasons, reasons
+        assert meals > 3 and levels(g.call("behaviorStatus", actorId="a"))["food"] > 0, meals
+        known = mind(g)["inquiry"]
+        carried = next(r for r in known["remedies"] if r.get("actionId") == "carry")
+        assert carried["better"] > 1 and known["last"]["better"], known
+        g.call("save")
+    with GameConnection(path, slot, dotnet) as g:
+        assert mind(g)["inquiry"] == known and g.call("behaviorStatus")["inquiry"] == setting
+    print("PASS an actor finds out what fills the shelf and still knows after a restart")
+
+
 def lifecycle(folder, dotnet):
     from client import GameConnection
     from behavior import ACTIVE, EMPTY
@@ -460,6 +514,7 @@ if __name__ == "__main__":
         assert sample["stocks"] == dict(east=1, west=0, moss=0)
         assert [len(m) for m in sample["memories"].values()] == [2, 1]
         print("PASS two species, unmodified opportunities, different choice after decline")
+        finding_out(root, args.dotnet)
         lifecycle(root, args.dotnet)
         forks(root, args.dotnet)
         tradeoff(root, args.dotnet)

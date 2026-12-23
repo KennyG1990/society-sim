@@ -191,7 +191,7 @@ internal sealed partial class Behavior
             }
             else
             {
-                primaryCause = DominantNeedCause(actor, plan.First.Rule, tick + route.Distance + plan.First.Rule.Duration, route.Place);
+                primaryCause = DominantNeedCause(actor, (plan.For ?? plan.First).Rule, tick + route.Distance + plan.First.Rule.Duration, route.Place);
                 primaryKind = "need";
                 primaryId = primaryCause.ReferenceId;
             }

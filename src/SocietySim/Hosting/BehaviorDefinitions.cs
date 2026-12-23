@@ -52,6 +52,7 @@ public sealed record BehaviorView(long Tick, int Actors, int Targets, int Pendin
     Decision? LastDecision, TargetStock? Stock)
 {
     public ActionMemoryRule? ActionMemory { get; init; }
+    public InquiryRule? Inquiry { get; init; }
 }
 
 internal sealed partial class Behavior
@@ -117,7 +118,8 @@ internal sealed partial class Behavior
             ModuleCatalog.CheckId(effect.NeedId, "needId");
             Require(seen.Add(effect.NeedId) && effect.Delta is >= -MaxLevel and <= MaxLevel and not 0, "Invalid or duplicate effect.");
         }
-        Require(rule.Effects.Any(e => e.Delta > 0), "An action needs a positive effect.");
+        // Someone who looks for reasons can do something only for what comes of it.
+        Require(inquiry != null || rule.Effects.Any(e => e.Delta > 0), "An action needs a positive effect.");
         Require(rule.Divisible!=true || rule.Duration>1 && rule.Units%rule.Duration==0 &&
             rule.Effects.All(e=>e.Delta%rule.Duration==0),"Divisible work needs whole units and effects per tick.");
         rule = rule with

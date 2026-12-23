@@ -121,6 +121,7 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
     public DiscretionaryState? Discretionary { get; init; }
     public ActionSuppression[]? Suppressions { get; init; }
     public DelayedOutcomes? Delayed { get; init; }
+    public InquiryState? Inquiry { get; init; }
 }
 public sealed record AutonomyView(long Tick, long Batch, int Population, int Waiting, long? NextTick, Mind? Actor = null);
 

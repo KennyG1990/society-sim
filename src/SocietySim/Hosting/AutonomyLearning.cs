@@ -201,6 +201,8 @@ internal sealed partial class Behavior
                         success = false;
                 }
             }
+            // What they feel now can change with the outcome.
+            var noticed = Noticed(mind);
             int result = success && step.Setting is int setting ? Measure(rule.ResourceId, setting) : 0;
             string? miss = result == 0 ? null :
                 $"I tested {rule.ResourceId} at setting {step.Setting}. The result was too {(result < 0 ? "low" : "high")}.";
@@ -240,9 +242,10 @@ internal sealed partial class Behavior
                 else mind = Credit(mind, intent, actor.Last.Tick, identity);
             }
             if (deferred)
-                mind = Defer(mind, new(step.Token, intent.ActionId, intent.Version, intent.TargetId, tick, matchedGoalFam ?? rule.Family));
+                mind = Defer(mind, new(step.Token, intent.ActionId, intent.Version, intent.TargetId, tick, matchedGoalFam ?? rule.Family) { Noticed = noticed });
             else if (!transientRejection)
-                mind = Remember(mind, intent.ActionId, intent.Version, intent.TargetId, success && result == 0);
+                mind = NoteOutcome(Remember(mind, intent.ActionId, intent.Version, intent.TargetId, success && result == 0), intent.ActionId, success && result == 0, noticed);
+            mind = NoteTrial(mind, intent.ActionId, intent.TargetId, success && result == 0);
             if (!success && receipt?.Disposition != null)
                 mind = RecordActionSuppression(mind, intent.ActionId, intent.Version, intent.TargetId,
                     receipt.Disposition, receipt.RetryAfterTicks, receipt.ReasonCode);

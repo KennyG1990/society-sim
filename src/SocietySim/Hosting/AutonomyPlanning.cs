@@ -7,7 +7,12 @@ internal sealed partial class Behavior
     internal Func<string,bool>? NetworkTransit { get; set; }
     private sealed record Route(string Place, string First, int Distance, long Preference=0);
     private sealed record Option(Route Route, SeenTarget Target, ActionRule Rule, string? FamilyOverride = null);
-    private sealed record Plan(Option First, long Value, string? FollowUp = null);
+    private sealed record Plan(Option First, long Value, string? FollowUp = null)
+    {
+        // For something that only helps to get what they want: what that is, and "trial", "remedy" or "check".
+        public Option? For { get; init; }
+        public string? Why { get; init; }
+    }
 
     private string TripToken(Mind mind, PendingStep trip) =>
         Hash(new { world, mind.Profile.ActorId, mind.Turns, mind.Place, trip = trip with { Token = "" } });
@@ -32,6 +37,8 @@ internal sealed partial class Behavior
         var retained = mind.Sightings.Where(s => s.SiteId != mind.Place && tick - s.Tick < World.Retention);
         var updated = CheckDirections(mind with { Sightings = [.. retained, current] },current);
         if (discretionaryActors.Count > 0) updated = UpdateSeenPeers(updated);
+        if (mind.Inquiry != null)
+            updated = SeeChanges(updated, current, !mind.Sightings.Any(s => s.SiteId == mind.Place && tick - s.Tick < World.Retention));
         return updated;
     }
 
@@ -53,7 +60,7 @@ internal sealed partial class Behavior
         return paths;
     }
 
-    private IEnumerable<Option> Options(Mind mind, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes, bool includeGoals=false, bool includeRights=false)
+    private IEnumerable<Option> Options(Mind mind, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes, bool includeGoals=false, bool includeRights=false, List<Option>? blocked=null)
     {
         var actor = actors[identity.ActorId];
         foreach (var route in routes)
@@ -85,11 +92,17 @@ internal sealed partial class Behavior
                         rule=Remaining(rule,p.Completed);
                     }
                     if (!includeGoals && liveRight==null && mind.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target.TargetId))==true) continue;
-                    if (target.Available < rule.Units || (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag))) continue;
+                    bool missing = target.Available < rule.Units || (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag));
+                    if (missing && blocked == null) continue;
                     if (actor.Avoid is { } avoid && avoid.Until > tick && avoid.TargetId == target.TargetId &&
                         avoid.ActionId == rule.ActionId && avoid.Version == rule.Version) continue;
                     if (IsSuppressed(mind, rule.ActionId, rule.Version, target.TargetId)) continue;
                     if (!rule.Effects.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) continue;
+                    if (missing)
+                    {
+                        blocked!.Add(new(route, target, rule));
+                        continue;
+                    }
                     yield return new(route, target, rule, liveRight?.Family);
                 }
             }
@@ -123,9 +136,10 @@ internal sealed partial class Behavior
         return value;
     }
 
-    private static long Expected(Mind mind, Option option, long utility)
+    private long Expected(Mind mind, Option option, long utility)
     {
         if (utility <= 0) return 0;
+        if (mind.Inquiry is { Failures.Length: > 0 } && WorksHere(mind, option) is { } odds) return utility * 2 * odds / Certain;
         var record = mind.Experience.FirstOrDefault(e => e.TargetId == option.Target.TargetId &&
             e.ActionId == option.Rule.ActionId && e.Version == option.Rule.Version);
         return record == null ? utility : utility * 2 * (record.Wins + 1) / (record.Wins + record.Losses + 2);
@@ -257,8 +271,8 @@ internal sealed partial class Behavior
         effects.Any(e => e.Delta > 0 && actor.Levels.Any(l => l.NeedId == e.NeedId && Level(l, tick) == 0));
 
     private (Plan? Best, Plan? Now) PlanForNeeds(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known,
-        List<Route> routes, Func<List<Appointment>> later, bool hazardActive, long hereHazardScore) =>
-        Search(mind, actor, Options(mind, identity, known, routes, includeRights: agreements.Count > 0), known, mind.Goals == null ? null : later, hazardActive, hereHazardScore);
+        List<Route> routes, Func<List<Appointment>> later, bool hazardActive, long hereHazardScore, List<Option>? blocked = null) =>
+        Search(mind, actor, Options(mind, identity, known, routes, includeRights: agreements.Count > 0, blocked: blocked), known, mind.Goals == null ? null : later, hazardActive, hereHazardScore);
 
     // What the best thing for a need is worth while it waits for a later commitment, otherwise 0. An order or a return worth
     // less waits as well, so it's no reason to get up either.
@@ -323,7 +337,7 @@ internal sealed partial class Behavior
         }
         if (plan != null)
         {
-            foreach (var e in plan.First.Rule.Effects)
+            foreach (var e in plan.For == null ? plan.First.Rule.Effects : plan.First.Rule.Effects.Concat(plan.For.Rule.Effects))
                 if (e.Delta > 0)
                     coveredNeeds.Add(e.NeedId);
             if (plan.FollowUp != null && actions.TryGetValue(plan.FollowUp, out var followRule))
@@ -443,7 +457,9 @@ internal sealed partial class Behavior
             || HasActiveNeedWatchBelow(mind, actor, tick);
         List<Appointment>? later = null;
         List<Appointment> Later() => later ??= Ahead(mind, actor, identity, known, routes, hazardActive, hereHazardScore);
-        var (bestForNeeds, plan) = wants ? PlanForNeeds(mind, actor, identity, known, routes, Later, hazardActive, hereHazardScore) : default;
+        if (mind.Inquiry != null) mind = CheckLacking(mind, identity);
+        var outOfReach = inquiry != null && wants ? new List<Option>() : null;
+        var (bestForNeeds, plan) = wants ? PlanForNeeds(mind, actor, identity, known, routes, Later, hazardActive, hereHazardScore, outOfReach) : default;
         // The best thing for a need can wait for a commitment. Whatever doesn't leave time for that itself still has to be worth more than what waits.
         long waiting = ReferenceEquals(bestForNeeds, plan) ? 0 : bestForNeeds!.Value;
         if (Planner!=null)
@@ -456,6 +472,8 @@ internal sealed partial class Behavior
                 plan = null;
             wants|=active;
         }
+        if (outOfReach != null && (outOfReach.Count > 0 || mind.Inquiry is { Failures.Length: > 0 }))
+            plan = FindRemedy(ref mind, actor, identity, known, routes, outOfReach, plan, Math.Max(plan?.Value ?? 0, waiting), Later, hazardActive, hereHazardScore);
         if (mind.Goals!=null)
         {
             var options=Options(mind,identity,known,routes,true);
@@ -739,7 +757,9 @@ internal sealed partial class Behavior
         }
         if (route == null && plan == null && !thinking && !blockedForShelter)
         {
-            if (mind.Place != mind.Profile.Home && !staysPut && (!hazardActive || PerceivedHazardSeverity(mind.Profile.Home, known, out _) == 0))
+            // If something they did should show here, they wait for it as long as they want something.
+            bool waitsHere = wants && mind.Inquiry?.Questions.Any(q => q.SiteId == mind.Place && q.Trial is { DoneAt: not null, Aside: null }) == true;
+            if (mind.Place != mind.Profile.Home && !staysPut && !waitsHere && (!hazardActive || PerceivedHazardSeverity(mind.Profile.Home, known, out _) == 0))
                 route = routes.FirstOrDefault(r => r.Place == mind.Profile.Home);
             // They can be far from home, or close to where they have to be next. Going home first could make them late.
             if (!assigned || staysPut)
@@ -764,6 +784,8 @@ internal sealed partial class Behavior
                     }
             }
         }
+        if (plan is { Why: { } why })
+            mind = mind with { Choice = new(tick, why, mind.Inquiry!.Questions[0].Condition, Value: plan.Value) };
         if (route is { Distance: > 0 } && tick <= MaxTick-Travel(known[mind.Place],route.First))
         {
             if (mind.Shelter != null)
@@ -835,7 +857,7 @@ internal sealed partial class Behavior
                 MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,
                 RightProposalId=rightProposalId,
                 RightId=rightId,
-                Attribution=BuildPlanAttribution(mind,actor,rule,target,rightProposalId,rightId,hereHazard,memory)
+                Attribution=BuildPlanAttribution(mind,actor,plan.For?.Rule ?? rule,target,rightProposalId,rightId,hereHazard,memory)
             };
             return mind with { Step = step, Due = due, Priority = 0 };
         }

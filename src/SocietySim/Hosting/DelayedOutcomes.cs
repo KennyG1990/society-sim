@@ -1,7 +1,11 @@
 namespace SocietySim.Hosting;
 
 // A finished action whose real result the host will report later. Family is the one an immediate result would credit.
-public sealed record PendingOutcome(string Token, string ActionId, int Version, string TargetId, long Tick, string? Family = null);
+public sealed record PendingOutcome(string Token, string ActionId, int Version, string TargetId, long Tick, string? Family = null)
+{
+    // What they noticed when they did it. Only for actors who look for reasons.
+    public string[]? Noticed { get; init; }
+}
 // Tick is when the result was reported.
 public sealed record SettledOutcome(string Token, long Tick, bool Success);
 public sealed record DelayedOutcomes(PendingOutcome[] Pending, SettledOutcome[] Settled, long? Dropped = null);
@@ -69,7 +73,7 @@ internal sealed partial class Behavior
         Require(NetworkTransit?.Invoke(report.ActorId) != true, "Actor is in transit. Report the outcome after arrival.");
         Require(report.Tick == tick, "Action outcome tick must match behavior clock.");
         var pending = known!.Pending[at];
-        mind = Remember(mind, pending.ActionId, pending.Version, pending.TargetId, report.Success);
+        mind = NoteOutcome(Remember(mind, pending.ActionId, pending.Version, pending.TargetId, report.Success), pending.ActionId, report.Success, pending.Noticed);
         minds[report.ActorId] = mind with
         {
             Delayed = known with
@@ -105,7 +109,7 @@ internal sealed partial class Behavior
                 p.Token != mind.Step?.Token && p.Tick >= last && p.Tick <= tick &&
                 p.ActionId != null && actions.TryGetValue(p.ActionId, out var rule) &&
                 p.Version > 0 && p.Version <= rule.Version && p.TargetId != null && CanDefer(rule, p.Version, p.TargetId) &&
-                (p.Family == null || ModuleCatalog.ValidId(p.Family)), "Invalid saved pending outcome.");
+                (p.Family == null || ModuleCatalog.ValidId(p.Family)) && (p.Noticed == null || ValidNotice(p.Noticed)), "Invalid saved pending outcome.");
             last = p!.Tick;
         }
         last = 1;

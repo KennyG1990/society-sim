@@ -1,0 +1,423 @@
+namespace SocietySim.Hosting;
+
+/// <summary>
+/// Lets actors find out for themselves why something they want keeps failing, and what to do about it (#443).
+/// MaxFindings is how many findings of each kind an actor keeps. WithinTicks is how long an effect may take to show.
+/// The engine never tells them what helps. They count what they did and what they saw, and they can be wrong.
+/// </summary>
+public sealed record InquiryRule(long Revision, int MaxFindings, int WithinTicks);
+
+/// <summary>Something that keeps an actor from what they want. Seen is how much there was when they last looked.</summary>
+public sealed record Question(string Condition, int Needed, int Seen, long SeenAt, long Since)
+{
+    public string? SiteId { get; init; }
+    public string? TargetId { get; init; }
+    public Trial? Trial { get; init; }
+}
+/// <summary>What they do about it, and how likely they think it is to help. They note that before they start.</summary>
+public sealed record Trial(string ActionId, string TargetId, int ExpectedBps, long ChosenAt)
+{
+    public bool? Elsewhere { get; init; }
+    public long? DoneAt { get; init; }
+    /// <summary>True for something they did for another reason. If things get better after it, they connect the two.</summary>
+    public bool? Aside { get; init; }
+}
+public sealed record TrialResult(string ActionId, string TargetId, string Condition, int ExpectedBps, bool Better, long Tick);
+
+/// <summary>How often an action failed and worked, with a condition present and without it.</summary>
+public sealed record FailureFinding(string ActionId, string Condition, int FailedWith, int WorkedWith, int FailedWithout, int WorkedWithout, long Tick);
+/// <summary>How often a condition got better after an action, and how often not. Without an action: after they looked at a new place.</summary>
+public sealed record RemedyFinding(string Condition, int Better, int Same, long Tick)
+{
+    public string? ActionId { get; init; }
+    public bool? Elsewhere { get; init; }
+}
+/// <summary>How often a condition got better while they did nothing about it, and for how long they watched it.</summary>
+public sealed record WaitFinding(string Condition, int Better, long Ticks, long Tick);
+public sealed record InquiryState(Question[] Questions, FailureFinding[] Failures, RemedyFinding[] Remedies, WaitFinding[] Waits)
+{
+    public TrialResult? Last { get; init; }
+}
+
+public sealed partial class EngineSession
+{
+    public bool SetInquiry(InquiryRule rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        CheckForkMutation();
+        return RecordApplied(Decisions.SetInquiry(rule), CurrentMaxTick(), "behavior", "inquiry", referenceId: $"r{rule.Revision}");
+    }
+}
+
+internal sealed partial class Behavior
+{
+    private const int MaxQuestions = 8, MaxWishes = 8, MaxWishDepth = 3, MaxCount = 64, Certain = 10_000;
+    private const string ShortOf = "short:", Tagged = "tag:", Lacking = "without:", Low = "low:";
+    // Null until the host sets it, so other worlds keep their saves unchanged.
+    private InquiryRule? inquiry;
+
+    // What an actor would do if one condition didn't keep them from it.
+    private sealed record Wish(string Condition, string? Site, string? Target, int Needed, int Seen, long SeenAt, long Worth, Option For, Option Root, int Depth);
+
+    internal bool SetInquiry(InquiryRule rule)
+    {
+        if (rule == inquiry) return false;
+        CheckInquiry(rule);
+        Require(rule.Revision - 1 == (inquiry?.Revision ?? 0), "Expected next inquiry revision.");
+        inquiry = rule;
+        foreach (var mind in minds.Values.Where(m => m.Inquiry != null).ToArray())
+            minds[mind.Profile.ActorId] = mind with { Inquiry = Trimmed(mind.Inquiry!) };
+        return true;
+    }
+
+    private static void CheckInquiry(InquiryRule rule) =>
+        Require(rule.Revision > 0 && rule.MaxFindings is > 0 and <= 64 && rule.WithinTicks is > 0 and <= MaxCost, "Invalid inquiry revision or limits.");
+
+    private InquiryState Trimmed(InquiryState s) => s with
+    {
+        Failures = Kept(s.Failures, inquiry!.MaxFindings, Evidence),
+        Remedies = Kept(s.Remedies, inquiry.MaxFindings, r => r.Better + r.Same),
+        Waits = Kept(s.Waits, inquiry.MaxFindings, w => w.Ticks)
+    };
+
+    // The one with the least evidence goes first, the oldest of those before the others.
+    private static T[] Kept<T>(T[] findings, int max, Func<T, long> evidence) where T : class
+    {
+        if (findings.Length <= max) return findings;
+        var kept = findings.ToList();
+        while (kept.Count > max) kept.Remove(kept.MinBy(evidence)!);
+        return [.. kept];
+    }
+
+    private static long Evidence(FailureFinding f) => f.FailedWith + f.WorkedWith + f.FailedWithout + f.WorkedWithout;
+    // Never tried means even odds.
+    private static int Odds(int yes, int no) => Certain * (yes + 1) / (yes + no + 2);
+
+    // Puts a finding back at the end, so the oldest stay in front. The new one never has to go.
+    private T[] Put<T>(T[] findings, T? prior, T next, Func<T, long> evidence) where T : class =>
+        [.. Kept([.. findings.Where(f => !ReferenceEquals(f, prior))], inquiry!.MaxFindings - 1, evidence), next];
+
+    private RemedyFinding[] Counted(RemedyFinding[] remedies, string? action, string condition, bool? elsewhere, bool better)
+    {
+        var prior = remedies.FirstOrDefault(r => r.ActionId == action && r.Condition == condition && r.Elsewhere == elsewhere);
+        int yes = prior?.Better ?? 0, no = prior?.Same ?? 0;
+        if (yes + no >= MaxCount) { yes /= 2; no /= 2; }
+        return Put(remedies, prior, new(condition, yes + (better ? 1 : 0), no + (better ? 0 : 1), tick) { ActionId = action, Elsewhere = elsewhere }, r => r.Better + r.Same);
+    }
+
+    private WaitFinding[] Waited(WaitFinding[] waits, string condition, bool better, long ticks)
+    {
+        if (ticks == 0 && !better) return waits;
+        var prior = waits.FirstOrDefault(w => w.Condition == condition);
+        int yes = (prior?.Better ?? 0) + (better ? 1 : 0);
+        long seen = (prior?.Ticks ?? 0) + ticks;
+        while (yes > MaxCount || seen > 16L * inquiry!.WithinTicks) { yes /= 2; seen /= 2; }
+        return Put(waits, prior, new(condition, yes, seen, tick), w => w.Ticks);
+    }
+
+    // How likely a condition gets better by itself in the time an action may take to help.
+    private int ByItself(InquiryState? book, string condition) =>
+        book?.Waits.FirstOrDefault(w => w.Condition == condition) is { } w
+            ? (int)Math.Min(Certain, Certain * (long)w.Better * inquiry!.WithinTicks / (w.Ticks + inquiry.WithinTicks)) : 0;
+
+    // What they see here answers what they wanted to know about this place.
+    private Mind SeeChanges(Mind mind, Sighting here, bool newPlace)
+    {
+        var book = mind.Inquiry!;
+        if (book.Questions.Length == 0) return mind;
+        var open = new List<Question>(book.Questions.Length);
+        if (newPlace)
+            foreach (var group in book.Questions.Where(q => q.Condition.StartsWith(ShortOf, StringComparison.Ordinal) && q.SiteId != here.SiteId).GroupBy(q => q.Condition))
+                book = book with { Remedies = Counted(book.Remedies, null, group.Key, null,
+                    here.Targets.Any(t => ShortOf + t.ResourceId == group.Key && t.Available >= group.Min(q => q.Needed))) };
+        foreach (var q in book.Questions)
+        {
+            if (q.SiteId != here.SiteId)
+            {
+                // Once they have forgotten a place they can't compare any more.
+                if (q.SiteId == null || mind.Sightings.Any(s => s.SiteId == q.SiteId)) open.Add(q);
+                continue;
+            }
+            int? seen = q.TargetId == null ? here.Tags?.Contains(q.Condition[Tagged.Length..], StringComparer.Ordinal) == true ? 0 : 1
+                : here.Targets.FirstOrDefault(t => t.TargetId == q.TargetId)?.Available;
+            if (seen is { } amount) book = Answer(book, q, amount, open);
+        }
+        return mind with { Inquiry = book with { Questions = [.. open] } };
+    }
+
+    private InquiryState Answer(InquiryState book, Question q, int seen, List<Question> open)
+    {
+        bool better = seen > q.Seen;
+        if (q.Trial is { DoneAt: { } done } trial)
+        {
+            if (better || tick - done >= inquiry!.WithinTicks)
+            {
+                book = book with
+                {
+                    Remedies = Counted(book.Remedies, trial.ActionId, q.Condition, trial.Elsewhere, better),
+                    Last = trial.Aside == true ? book.Last : new(trial.ActionId, trial.TargetId, q.Condition, trial.ExpectedBps, better, tick)
+                };
+                q = q with { Trial = null };
+            }
+        }
+        else book = book with { Waits = Waited(book.Waits, q.Condition, better, tick - q.SeenAt) };
+        if (!better) open.Add(q with { Seen = seen, SeenAt = tick });
+        return book;
+    }
+
+    // Whether they have what they lacked doesn't depend on a place.
+    private Mind CheckLacking(Mind mind, ActorIdentity identity)
+    {
+        if (mind.Inquiry is not { } book || !book.Questions.Any(q => q.SiteId == null)) return mind;
+        var open = new List<Question>(book.Questions.Length);
+        foreach (var q in book.Questions)
+            if (q.SiteId != null) open.Add(q);
+            else book = Answer(book, q, identity.Tags.Contains(q.Condition[Lacking.Length..], StringComparer.Ordinal) ? 1 : 0, open);
+        return mind with { Inquiry = book with { Questions = [.. open] } };
+    }
+
+    // What they notice about themselves and the place while they do something.
+    private string[]? Noticed(Mind mind)
+    {
+        if (inquiry == null) return null;
+        var tags = mind.Sightings.FirstOrDefault(s => s.SiteId == mind.Place)?.Tags ?? [];
+        return [.. tags.Select(t => Tagged + t), .. actors[mind.Profile.ActorId].Levels.Where(l => IsLow(mind, l)).Select(l => Low + l.NeedId)];
+    }
+
+    private bool IsLow(Mind mind, LevelState level) => Level(level, tick) * 100 < needs[level.NeedId].Capacity * mind.Profile.Threshold;
+
+    // A condition is only worth counting once it was there when something went wrong.
+    private Mind NoteOutcome(Mind mind, string action, bool worked, string[]? noticed)
+    {
+        if (inquiry == null || noticed == null) return mind;
+        var book = mind.Inquiry ?? new([], [], [], []);
+        var failures = book.Failures;
+        foreach (var f in book.Failures.Where(f => f.ActionId == action))
+        {
+            var halved = Evidence(f) < MaxCount ? f : f with { FailedWith = f.FailedWith / 2, WorkedWith = f.WorkedWith / 2, FailedWithout = f.FailedWithout / 2, WorkedWithout = f.WorkedWithout / 2 };
+            failures = Put(failures, f, (noticed.Contains(f.Condition, StringComparer.Ordinal), worked) switch
+            {
+                (true, true) => halved with { WorkedWith = halved.WorkedWith + 1, Tick = tick },
+                (true, false) => halved with { FailedWith = halved.FailedWith + 1, Tick = tick },
+                (false, true) => halved with { WorkedWithout = halved.WorkedWithout + 1, Tick = tick },
+                _ => halved with { FailedWithout = halved.FailedWithout + 1, Tick = tick }
+            }, Evidence);
+        }
+        if (!worked)
+            foreach (string condition in noticed)
+                if (!failures.Any(f => f.ActionId == action && f.Condition == condition))
+                    failures = Put(failures, null, new(action, condition, 1, 0, 0, 0, tick), Evidence);
+        return ReferenceEquals(failures, book.Failures) ? mind : mind with { Inquiry = book with { Failures = failures } };
+    }
+
+    // Whatever they do can matter for everything they wonder about, also if they did it for another reason.
+    private Mind NoteTrial(Mind mind, string action, string target, bool worked)
+    {
+        if (mind.Inquiry is not { Questions.Length: > 0 } book) return mind;
+        return mind with { Inquiry = book with { Questions = [.. book.Questions.Select(q =>
+        {
+            if (q.Trial is { DoneAt: null } mine && mine.ActionId == action && mine.TargetId == target) return q with { Trial = worked ? mine with { DoneAt = tick } : null };
+            if (!worked || q.TargetId == target || q.Trial is { DoneAt: not null, Aside: null }) return q;
+            bool? elsewhere = Elsewhere(q.SiteId, mind.Place);
+            return q with { Trial = new(action, target, Odds(book, action, q.Condition, elsewhere), tick) { Elsewhere = elsewhere, DoneAt = tick, Aside = true } };
+        })] } };
+    }
+
+    private static bool? Elsewhere(string? site, string place) => site == null || site == place ? null : true;
+
+    private static int Odds(InquiryState book, string action, string condition, bool? elsewhere) =>
+        book.Remedies.FirstOrDefault(r => r.ActionId == action && r.Condition == condition && r.Elsewhere == elsewhere) is { } r ? Odds(r.Better, r.Same) : Odds(0, 0);
+
+    // The conditions that make a clear difference for an action.
+    private static IEnumerable<FailureFinding> Telling(Mind mind, string action) =>
+        mind.Inquiry?.Failures.Where(f => f.ActionId == action && Gap(f) >= Certain / 4) ?? [];
+
+    private static int Gap(FailureFinding f) => Math.Abs(Odds(f.WorkedWith, f.FailedWith) - Odds(f.WorkedWithout, f.FailedWithout));
+
+    private bool Holds(Mind mind, string condition, string place) => condition.StartsWith(Tagged, StringComparison.Ordinal)
+        ? mind.Sightings.FirstOrDefault(s => s.SiteId == place)?.Tags?.Contains(condition[Tagged.Length..], StringComparer.Ordinal) == true
+        : actors[mind.Profile.ActorId].Levels.Any(l => l.NeedId == condition[Low.Length..] && IsLow(mind, l));
+
+    // How likely an action works in the situation they'd find. Null if they don't see what it depends on.
+    // As long as it could be one thing or another, they give it a try when one of them isn't there. That tells them more.
+    private int? WorksHere(Mind mind, Option option)
+    {
+        int? best = null;
+        foreach (var f in Telling(mind, option.Rule.ActionId))
+        {
+            int odds = Holds(mind, f.Condition, option.Route.Place) ? Odds(f.WorkedWith, f.FailedWith) : Odds(f.WorkedWithout, f.FailedWithout);
+            if (best == null || odds > best) best = odds;
+        }
+        return best;
+    }
+
+    // If something keeps them from what they want, doing something about it is worth part of that. How much depends on how often
+    // it helped before, less how often things got better by themselves. Whatever they never tried has even odds, and so has looking
+    // for another place. If the remedy is out of reach too, the same question comes up again.
+    private Plan? FindRemedy(ref Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes,
+        List<Option> blocked, Plan? plan, long floor, Func<List<Appointment>> later, bool hazardActive, long hereHazardScore)
+    {
+        string id = mind.Profile.ActorId;
+        var self = mind;
+        var book = mind.Inquiry ?? new([], [], [], []);
+        var able = Options(mind, identity, known, routes).ToArray();
+        var wishes = new List<Wish>();
+
+        void Want(Wish wish)
+        {
+            if (wish.Worth <= floor) return;
+            int at = wishes.FindIndex(w => w.Condition == wish.Condition && w.Site == wish.Site && w.Target == wish.Target);
+            if (at < 0) wishes.Add(wish);
+            else if (wishes[at].Worth < wish.Worth) wishes[at] = wish;
+        }
+        Wish About(Option o, long worth, Option root, int depth) => o.Rule.RequiredTag is { } tag && !identity.Tags.Contains(tag)
+            ? new(Lacking + tag, null, null, 1, 0, tick, worth, o, root, depth)
+            : new(ShortOf + o.Target.ResourceId, o.Route.Place, o.Target.TargetId, o.Rule.Units, o.Target.Available, known[o.Route.Place].Tick, worth, o, root, depth);
+        long Direct(Option o) => Expected(self, o, Score(actor, o.Rule, tick + o.Route.Distance, o.Route.Distance, o.FamilyOverride));
+
+        foreach (var o in blocked) Want(About(o, Direct(o), o, 0));
+        if (book.Failures.Length > 0)
+            foreach (var o in able)
+                foreach (var f in Telling(mind, o.Rule.ActionId))
+                    if (f.Condition.StartsWith(Tagged, StringComparison.Ordinal) && Holds(mind, f.Condition, o.Route.Place) && Odds(f.WorkedWithout, f.FailedWithout) > Odds(f.WorkedWith, f.FailedWith))
+                        Want(new(f.Condition, o.Route.Place, null, 1, 0, known[o.Route.Place].Tick, Score(actor, o.Rule, tick + o.Route.Distance, o.Route.Distance, o.FamilyOverride) * 2 * Gap(f) / Certain, o, o, 0));
+        if (wishes.Count == 0) return plan;
+
+        long best = floor;
+        Plan? choice = null;
+        Wish? chosen = null;
+        uint order = 0;
+        void Consider(Option option, long value, Wish wish, string why, bool proven)
+        {
+            if (value < best || value == best && (choice == null || SearchOrder(id, option.Rule.ActionId + "/" + option.Target.TargetId, 0) >= order)) return;
+            if (hazardActive && !HazardAllows(option.Route.Place, value, known, hereHazardScore)) return;
+            // Only what has helped before is as urgent as the need itself. A guess has to leave time for a commitment worth more.
+            if (self.Goals != null && !MayStart(later(), value, option.Route.Place, tick + option.Route.Distance, why == "check" ? 0 : option.Rule.Duration,
+                    proven ? wish.Root.Rule.Effects : [], known, actor)) return;
+            (best, choice, chosen, order) = (value, new Plan(option, value) { For = wish.Root, Why = why }, wish, SearchOrder(id, option.Rule.ActionId + "/" + option.Target.TargetId, 0));
+        }
+        var looked = new List<Wish>();
+        while (looked.Count < MaxWishes && wishes.Where(w => !looked.Contains(w)).OrderByDescending(w => w.Worth).FirstOrDefault() is { } wish)
+        {
+            looked.Add(wish);
+            var open = book.Questions.FirstOrDefault(q => q.Condition == wish.Condition && q.SiteId == wish.Site && q.TargetId == wish.Target);
+            if (open?.Trial is { DoneAt: { } done, Aside: null } trial)
+            {
+                // One change at a time. They go and see whether it helped, and once more when it should have.
+                if (wish.Site != null && wish.Site != mind.Place && (open.SeenAt < done || tick - done >= inquiry!.WithinTicks))
+                    Consider(wish.For, wish.Worth * trial.ExpectedBps / Certain - wish.For.Route.Distance, wish, "check", trial.ExpectedBps > Certain / 2);
+                continue;
+            }
+            int byItself = ByItself(book, wish.Condition);
+            long Worth(Option o, out bool proven)
+            {
+                bool? elsewhere = Elsewhere(wish.Site, o.Route.Place);
+                var record = book.Remedies.FirstOrDefault(r => r.ActionId == o.Rule.ActionId && r.Condition == wish.Condition && r.Elsewhere == elsewhere);
+                int odds = Odds(record?.Better ?? 0, record?.Same ?? 0) - byItself;
+                proven = record?.Better > 0 && odds > 0;
+                // Taking from a target doesn't fill it. And they do need the strength for it.
+                if (odds <= 0 || o.Target.TargetId == wish.Target || !HasStrengthFor(actor, o.Rule, tick + o.Route.Distance + o.Rule.Duration)) return 0;
+                // What it costs them counts, but not what it's good for by itself. Otherwise two shortages would make each other worth more.
+                return wish.Worth * odds / Certain + Math.Min(0, Score(actor, o.Rule, tick + o.Route.Distance, o.Route.Distance, o.FamilyOverride));
+            }
+            foreach (var o in able)
+                if (Worth(o, out bool proven) is > 0 and var value && WorksHere(self, o) is var works)
+                    Consider(o, works is { } w ? value * 2 * w / Certain : value, wish, proven ? "remedy" : "trial", proven);
+            if (wish.Depth + 1 < MaxWishDepth)
+                foreach (var o in blocked)
+                    if (Worth(o, out _) is > 0 and var value) Want(About(o, value, wish.Root, wish.Depth + 1));
+        }
+
+        // Looking somewhere new has even odds as well, until it has let them down.
+        var top = looked[0];
+        if (top.Condition.StartsWith(ShortOf, StringComparison.Ordinal))
+        {
+            var search = book.Remedies.FirstOrDefault(r => r.ActionId == null && r.Condition == top.Condition);
+            long somewhere = top.Worth * Odds(search?.Better ?? 0, search?.Same ?? 0) / Certain;
+            if (ExploreInTime(mind, known, routes, mind.Goals == null ? [] : later(), somewhere, hazardActive) is { } unseen && somewhere - unseen.Distance >= best)
+                (choice, chosen) = (null, null);
+        }
+
+        // They remember what they wondered about, and what they expect from what they do now.
+        var questions = new List<Question>();
+        void Ask(Wish wish, Trial? now)
+        {
+            if (questions.Count >= MaxQuestions || questions.Any(q => q.Condition == wish.Condition && q.SiteId == wish.Site && q.TargetId == wish.Target)) return;
+            var q = book.Questions.FirstOrDefault(q => q.Condition == wish.Condition && q.SiteId == wish.Site && q.TargetId == wish.Target)
+                ?? new(wish.Condition, wish.Needed, wish.Seen, wish.SeenAt, tick) { SiteId = wish.Site, TargetId = wish.Target };
+            questions.Add(q with { Needed = wish.Needed, Trial = q.Trial is { DoneAt: not null } done && (done.Aside == null || now == null) ? done
+                : now == null ? null : q.Trial is { DoneAt: null } t && t.ActionId == now.ActionId && t.TargetId == now.TargetId ? t : now });
+        }
+        if (chosen != null)
+        {
+            bool? elsewhere = Elsewhere(chosen.Site, choice!.First.Route.Place);
+            string action = choice.First.Rule.ActionId;
+            Ask(chosen, choice.Why == "check" ? null : new(action, choice.First.Target.TargetId, Odds(book, action, chosen.Condition, elsewhere), tick) { Elsewhere = elsewhere });
+        }
+        void Keep(IEnumerable<Question> others)
+        {
+            foreach (var q in others)
+                if (questions.Count < MaxQuestions && !questions.Any(x => x.Condition == q.Condition && x.SiteId == q.SiteId && x.TargetId == q.TargetId))
+                    questions.Add(q.Trial is { DoneAt: null } ? q with { Trial = null } : q);
+        }
+        // Whatever they already did something about stays, so they learn whether it helped.
+        Keep(book.Questions.Where(q => q.Trial?.DoneAt != null));
+        foreach (var w in looked) Ask(w, null);
+        Keep(book.Questions.OrderByDescending(q => q.SeenAt));
+        mind = mind with { Inquiry = book with { Questions = [.. questions] } };
+        return choice ?? plan;
+    }
+
+    private bool ValidNotice(string[] noticed) => inquiry != null && noticed.Length <= MaxSiteTags + needs.Count && noticed.All(c => c != null &&
+        (c.StartsWith(Tagged, StringComparison.Ordinal) && ModuleCatalog.ValidId(c[Tagged.Length..]) || c.StartsWith(Low, StringComparison.Ordinal) && needs.ContainsKey(c[Low.Length..]))) &&
+        noticed.Distinct(StringComparer.Ordinal).Count() == noticed.Length;
+
+    private void RestoreInquiry(InquiryRule? saved)
+    {
+        if (saved != null) CheckInquiry(saved);
+        inquiry = saved;
+    }
+
+    private void ValidateInquiry(Mind mind)
+    {
+        if (mind.Inquiry is not { } book) return;
+        ArgumentNullException.ThrowIfNull(book.Questions);
+        ArgumentNullException.ThrowIfNull(book.Failures);
+        ArgumentNullException.ThrowIfNull(book.Remedies);
+        ArgumentNullException.ThrowIfNull(book.Waits);
+        Require(inquiry != null && mind.RetiredAt == null && book.Questions.Length <= MaxQuestions && book.Failures.Length <= inquiry.MaxFindings && book.Remedies.Length <= inquiry.MaxFindings &&
+            book.Waits.Length <= inquiry.MaxFindings, "Invalid saved inquiry limits.");
+        bool Past(long at) => at >= 0 && at <= tick;
+        bool Count(params int[] counts) => counts.All(n => n >= 0) && counts.Sum(n => (long)n) is > 0 and <= MaxCount;
+        bool Named(string? condition, string kind) => condition != null && condition.StartsWith(kind, StringComparison.Ordinal) && ModuleCatalog.ValidId(condition[kind.Length..]);
+        bool Resource(string? condition) => Named(condition, ShortOf) && resources.ContainsKey(condition![ShortOf.Length..]);
+        bool Any(string? condition) => Resource(condition) || Named(condition, Tagged) || Named(condition, Lacking);
+        var seen = new HashSet<(string, string?, string?)>();
+        foreach (var q in book.Questions)
+        {
+            ArgumentNullException.ThrowIfNull(q);
+            Require(seen.Add((q.Condition, q.SiteId, q.TargetId)) && Past(q.SeenAt) && Past(q.Since) && q.Needed is > 0 and <= 1_000_000, "Invalid saved question.");
+            // They only wonder about places they remember, and about what they saw there.
+            var sight = mind.Sightings.FirstOrDefault(s => s.SiteId == q.SiteId);
+            Require(q.TargetId != null ? Resource(q.Condition) && sight?.Tick == q.SeenAt &&
+                    sight.Targets.Any(t => t.TargetId == q.TargetId && ShortOf + t.ResourceId == q.Condition && t.Available == q.Seen)
+                : q.Seen == 0 && (q.SiteId == null ? Named(q.Condition, Lacking)
+                    : Named(q.Condition, Tagged) && sight?.Tick == q.SeenAt && sight.Tags?.Contains(q.Condition[Tagged.Length..], StringComparer.Ordinal) == true),
+                "Invalid saved question.");
+            if (q.Trial is { } t)
+                Require(t.ActionId != null && t.TargetId != null && actions.ContainsKey(t.ActionId) && targets.ContainsKey(t.TargetId) && t.ExpectedBps is > 0 and < Certain && Past(t.ChosenAt) &&
+                    t.Elsewhere != false && (t.DoneAt == null ? t.Aside == null : t.Aside != false && Past(t.DoneAt.Value) && t.DoneAt >= t.ChosenAt), "Invalid saved trial.");
+        }
+        Require(book.Failures.All(f => f != null && f.ActionId != null && actions.ContainsKey(f.ActionId) && (Named(f.Condition, Tagged) || Named(f.Condition, Low) && needs.ContainsKey(f.Condition[Low.Length..])) &&
+                Count(f.FailedWith, f.WorkedWith, f.FailedWithout, f.WorkedWithout) && Past(f.Tick)) &&
+            book.Failures.Select(f => (f.ActionId, f.Condition)).Distinct().Count() == book.Failures.Length, "Invalid saved failure finding.");
+        Require(book.Remedies.All(r => r != null && (r.ActionId == null ? r.Elsewhere == null && Resource(r.Condition) : actions.ContainsKey(r.ActionId) && Any(r.Condition)) &&
+                r.Elsewhere != false && Count(r.Better, r.Same) && Past(r.Tick)) &&
+            book.Remedies.Select(r => (r.ActionId, r.Condition, r.Elsewhere)).Distinct().Count() == book.Remedies.Length, "Invalid saved remedy finding.");
+        Require(book.Waits.All(w => w != null && Any(w.Condition) && w.Better is >= 0 and <= MaxCount && w.Ticks >= 0 && w.Ticks <= 16L * MaxCost && Past(w.Tick)) &&
+            book.Waits.Select(w => w.Condition).Distinct(StringComparer.Ordinal).Count() == book.Waits.Length, "Invalid saved wait finding.");
+        if (book.Last is { } last)
+            Require(last.ActionId != null && last.TargetId != null && actions.ContainsKey(last.ActionId) && targets.ContainsKey(last.TargetId) && Any(last.Condition) &&
+                last.ExpectedBps is > 0 and < Certain && Past(last.Tick), "Invalid saved trial result.");
+    }
+}
