@@ -172,6 +172,7 @@ try
     DelayedOutcomesContract.Check(directory.FullName);
     MarketPricingContract.Check(directory.FullName);
     MarketHistoryContract.Check(directory.FullName);
+    JourneyStopRolloverContract.Check(directory.FullName);
     HistoryRolloverContract.Check(directory.FullName);
     HabitatRolloverContract.Check(directory.FullName);
     NeedChangeRolloverContract.Check(directory.FullName);
@@ -180,6 +181,7 @@ try
     CommitmentRolloverContract.Check(directory.FullName);
     EndedCommandRecordsContract.Check(directory.FullName);
     RetrievalOrderAndRecallFiltersContract.Check(directory.FullName);
+    LeftVisitsContract.Check(directory.FullName);
 }
 finally
 {
