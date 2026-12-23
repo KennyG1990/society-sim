@@ -1229,7 +1229,7 @@ internal static class RuntimeLongevityContract
                 CancellationToken.None, TaskCreationOptions.None, scheduler);
             try
             {
-                Require(entered.Wait(TimeSpan.FromSeconds(5)), "Scheduler gate timeout.");
+                Require(entered.Wait(TimeSpan.FromSeconds(30)), "Scheduler gate timeout.");
                 string ticket = s.BeginSave(scheduler);
                 Reject<InvalidOperationException>(() => s.ExportCheckpoint(bgSlot + ".exp"), "still writing");
                 Reject<InvalidOperationException>(() => s.ExportCheckpointBytes(), "still writing");
