@@ -166,23 +166,25 @@ internal static class ExploreInTimeContract
     private static void FartherCounts(string root)
     {
         // The nearest unseen place is five ticks away, but only the one at six leaves time for work. So looking there is worth 3,594.
-        // Playing in the yard is worth 3,597 minus what it costs.
-        foreach (int cost in new[] { 2, 3, 4, 8 })
+        // Playing in the hut next door is worth 3,599 minus what it costs.
+        foreach (int cost in new[] { 4, 5, 6, 10 })
         {
-            using var game = World(Path.Combine(root, $"cost-{cost}.sim"), [new("home", ["yard", "lane"], []), new("yard", ["home", "behind"], ["bench", "chess"]), new("lane", ["home", "far"], ["stall"]),
-                new("behind", ["yard"], []), new("far", ["lane"], [])], [("home", "yard", 3), ("yard", "behind", 3), ("lane", "far", 4)]);
+            using var game = World(Path.Combine(root, $"cost-{cost}.sim"), [new("home", ["yard", "lane", "hut"], []), new("yard", ["home", "behind"], ["bench"]), new("lane", ["home", "far"], ["stall"]),
+                new("behind", ["yard"], []), new("far", ["lane"], []), new("hut", ["home"], ["chess", "mat"])], [("home", "yard", 3), ("yard", "behind", 3), ("lane", "far", 4)]);
             game.DefineAction(new("match", 1, "board", 1, 1, [new("fun", 60)]) { Cost = cost });
             Learn(game, "yard", "bench");
             To(game, 40);
             Learn(game, "lane", "stall");
             To(game, 80);
-            Require(Who(game) is { Place: "home", Step: null, Sightings.Length: 3 }, "Setup: they know both sides.");
+            Learn(game, "hut", "mat");
+            To(game, 120);
+            Require(Who(game) is { Place: "home", Step: null, Sightings.Length: 4 }, "Setup: they know both sides and the hut.");
             game.AddNeed(new("w0", "food", 40));
             game.AddNeed(new("w0", "fun", 40));
-            game.SetCommitment(Job(89, 100));
-            var log = To(game, 95);
-            Require(log.First(e => e.SiteId == "yard" && e.Kind != "arrived").Kind == (cost <= 3 ? "act" : "explore"), $"Playing costs {cost}: {Text(log)}");
-            Require(Done(game) == 89, $"On time, playing costs {cost}: {Text(log)}");
+            game.SetCommitment(Job(129, 100));
+            var log = To(game, 135);
+            Require(log.First(e => e.Kind != "idle").Step!.Destination == (cost <= 5 ? "hut" : "yard"), $"Playing costs {cost}: {Text(log)}");
+            Require(Done(game) == 129, $"On time, playing costs {cost}: {Text(log)}");
         }
     }
 
