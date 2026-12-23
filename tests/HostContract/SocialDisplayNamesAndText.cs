@@ -522,10 +522,10 @@ internal static class SocialDisplayNamesAndTextContract
             si.OpenAccount(new("treasury", "coin", 0));
 
             si.RecordSocial(new("g-f", 0, "teacher", "found", Subject: "acad"));
-            si.RecordSocial(new("g-sup", 0, "teacher", "support", Other: "teacher", Subject: "acad"));
             si.RecordSocial(new("g-j1", 0, "pupil", "join", Subject: "acad"));
             si.RecordSocial(new("g-j2", 0, "student2", "join", Subject: "acad"));
-            si.RecordSocial(new("g-sup2", 0, "pupil", "support", Other: "teacher", Subject: "acad"));
+            si.RecordSocial(new("g-sup1", 0, "pupil", "support", Other: "teacher", Subject: "acad"));
+            si.RecordSocial(new("g-sup2", 0, "student2", "support", Other: "teacher", Subject: "acad"));
             si.Govern(new("c-ch", 0, "acad", "teacher", "charter", Site: "hall", Account: "treasury"));
             si.Govern(new("c-vol", 0, "acad", "teacher", "volunteer"));
             si.Govern(new("c-pay", 0, "acad", "pupil", "contribute", Amount: 20));
