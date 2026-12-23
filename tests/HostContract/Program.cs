@@ -149,6 +149,7 @@ try
     ReusableCapacityContract.Check(directory.FullName);
     SkillsOrderCleanupContract.Check(directory.FullName);
     PassiveChangesContract.Check(directory.FullName);
+    ActionMemoryContract.Check(directory.FullName);
     InclinationsContract.Check(directory.FullName);
     LinkedAgreementsContract.Check(directory.FullName);
     DeliveryEndpointsContract.Check(directory.FullName);
@@ -183,7 +184,6 @@ try
     LeftVisitsContract.Check(directory.FullName);
     ClockKeepsMovingContract.Check(directory.FullName);
     ActorRoundsContract.Check(directory.FullName);
-    ActionMemoryContract.Check(directory.FullName);
 }
 finally
 {
