@@ -94,7 +94,7 @@ internal static class ExploreInTimeContract
         return Now(game);
     }
 
-    private static void OnTime(string root) => Explores(root, "time", true, [37, 100]);
+    private static void OnTime(string root) => Explores(root, "time", true, [28, 100]);
 
     // There is no food in this world at all, so exploring isn't for anything they know of. Then every job comes first.
     private static void NothingHelps(string root) => Explores(root, "nothing", false, [1]);
@@ -126,11 +126,12 @@ internal static class ExploreInTimeContract
             foreach (int late in new[] { 6, 17, 30 })
             {
                 string? without = null;
-                foreach (var (importance, action) in new[] { (1, ""), (35, "work"), (100, "haul") })
+                foreach (var (importance, action) in new[] { (1, ""), (26, "work"), (100, "haul") })
                 {
                     using var game = Town(Path.Combine(root, $"need-{road}-{late}-{action}.sim"), 25, road);
                     long now = Hungry(game);
-                    Require(35 * 100 < Hunger && 37 * 100 > Hunger, "Setup: 35 is less than the hunger, 37 is more.");
+                    // They worked at the bench once before, and it went well. So it counts for a third more.
+                    Require(26 * 100 * 4 / 3 < Hunger && 28 * 100 * 4 / 3 > Hunger, "Setup: 26 is a little less than the hunger, 28 a little more.");
                     game.SetCommitment(action == "" ? Job(now + 10_000, 1) : Job(now + late - 1, importance, action: action));
                     string log = Text(To(game, now + late - 2));
                     without ??= log;
