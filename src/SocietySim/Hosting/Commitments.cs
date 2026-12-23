@@ -481,7 +481,7 @@ internal sealed partial class Behavior
                 Serves(m,c,seen,rule.Units,Math.Max(start,tick+r.Distance)) && MayWorkAt(m,c,r)).MinBy(r=>r.Distance);
             var route=Nearest(routes);
             // The road they like best can be too slow.
-            if (route!=null && tick+route.Distance>latest && Journey(c.ActorId)!=null)
+            if (route!=null && tick+route.Distance>latest && CanHurry(c.ActorId))
                 route=Nearest(WeightedRoutes(m.Place,known,null,c.ActorId));
             if (route==null) continue;
             long arrival=Math.Max(start,tick+route.Distance);
@@ -489,14 +489,14 @@ internal sealed partial class Behavior
             long value=Score(actor,rule,arrival,route.Distance,c.Family)+c.Importance*100L+c.Urgency*100L/(1+latest-arrival)-c.EstimatedCost;
             // How often it worked before counts just as it will when they decide to do it.
             value=Serving(m,c,known[route.Place],rule.Units,arrival).Max(t=>Expected(m,new Option(route,t,rule),value));
-            if (value>0 && (!hazardActive || HazardAllows(route.Place,value,known,hereHazardScore)))
+            if (value>0 && (!hazardActive || HazardAllows(route,value,hereHazardScore)))
                 all.Add(new(c,route,start,latest,value,false));
         }
         // A lead still counts as one after they've been there and seen the target: they go back to be there when it opens.
         var leads=new List<Appointment>();
         foreach (var row in m.Directions??[])
             if (ReadLead(m,row,identity,actor,known,routes,out _,out _,evenHere:true) is {} lead && lead.Start>tick && lead.Value>0 &&
-                (!hazardActive || HazardAllows(lead.Route.Place,lead.Value,known,hereHazardScore))) leads.Add(lead);
+                (!hazardActive || HazardAllows(lead.Route,lead.Value,hereHazardScore))) leads.Add(lead);
         // They won't follow a lead that makes them miss something worth more, so it doesn't keep them from anything either.
         foreach (var lead in leads.OrderByDescending(l=>l.Value))
         {
@@ -561,7 +561,7 @@ internal sealed partial class Behavior
     {
         if (Between(home.Place,later,known) is not int back) return false;
         // From home they take the road they like best. It can be longer than the shortest one.
-        if (Journey(later.Rule.ActorId)!=null && Routes(home.Place,known,later.Rule.ActorId).FirstOrDefault(r=>r.Place==later.Route.Place) is {} way)
+        if (CanHurry(later.Rule.ActorId) && Routes(home.Place,known,later.Rule.ActorId).FirstOrDefault(r=>r.Place==later.Route.Place) is {} way)
             back=way.Distance;
         return tick+home.Distance<=LeaveAt(later,home.Place,back,home.Place);
     }
@@ -621,7 +621,7 @@ internal sealed partial class Behavior
             long began=Searched(first) ? first.SearchedAt!.Value : tick;
             // They also go no farther than they can come back from in time for something that is worth more. Equally near
             // places can be on the way there or in the other direction, so each one is checked.
-            var route=near.Where(r=>(!hazardActive || HazardAllows(r.Place,value,known,hereHazardScore)) &&
+            var route=near.Where(r=>(!hazardActive || HazardAllows(r,value,hereHazardScore)) &&
                     ahead().All(a=>a.Value<=value || LeavesTimeFor(a,r,known)))
                 .MinBy(r=>SearchOrder(id,r.Place,began));
             if (route==null) continue;
@@ -652,7 +652,7 @@ internal sealed partial class Behavior
                 if (m.Directions?.Any(d=>d.Report.GoalId==c.GoalId && d.Report.Active &&
                     d.Report.SiteId==route.Place && AccessDenied(d.Report))==true) continue;
                 long finish=tick+route.Distance+rule.Duration;
-                if (!Fits(g,tick,finish,identity) && Journey(m.Profile.ActorId)!=null)
+                if (!Fits(g,tick,finish,identity) && CanHurry(m.Profile.ActorId))
                 {
                     fastest??=WeightedRoutes(m.Place,known,null,m.Profile.ActorId);
                     route=fastest.First(r=>r.Place==option.Route.Place);
@@ -664,7 +664,7 @@ internal sealed partial class Behavior
                 long end=Math.Min(Window(c,tick)+(c.End-c.Start),GoalHorizonEnd(c));
                 long bonus=c.Importance*100L+c.Urgency*100L/(1+end-finish);
                 long value=Expected(m,option,Score(actor,rule,arrival,route.Distance,c.Family)+bonus-c.EstimatedCost);
-                if (hazardActive && !HazardAllows(route.Place,value,known,hereHazardScore)) continue;
+                if (hazardActive && !HazardAllows(route,value,hereHazardScore)) continue;
                 if (value<=(best?.Value??0)) continue;
                 // An open one leaves time for a later one that is worth more, too.
                 if (!MayStart(later?.Invoke(),value,route.Place,arrival,rule.Duration,rule.Effects,known,actor)) continue;

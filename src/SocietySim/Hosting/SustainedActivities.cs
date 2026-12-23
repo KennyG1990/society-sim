@@ -450,7 +450,7 @@ internal sealed partial class Behavior
         long orderScore = batch.ShortageTicketId is string tid && shortages.TryGetValue(tid, out var shortageState)
             ? ShortageOrderScore(m, identity, shortageState, batch.Order.Importance * 100L)
             : batch.Order.Importance * 100L;
-        return (!hazardActive || HazardAllows(offer.Path.Place, orderScore, known, hereHazardScore)) && orderScore > waiting();
+        return (!hazardActive || HazardAllows(offer.Path, orderScore, hereHazardScore)) && orderScore > waiting();
     }
 
     private string? FindDueSustainedObligation(Mind m, int ruleImportance, ActorIdentity? identity)
@@ -506,7 +506,7 @@ internal sealed partial class Behavior
             bool active = Outstanding(actor, project);
             if (wants || active || project?.Rivals != null)
                 plan = Extend(ref probe, actor, identity, known, routes, plan, Later);
-            if (hazardActive && plan != null && !HazardAllows(plan.First.Route.Place, plan.Value, known, hereHazardScore))
+            if (hazardActive && plan != null && !HazardAllows(plan.First.Route, plan.Value, hereHazardScore))
                 plan = null;
             wants |= active;
         }
@@ -1286,7 +1286,7 @@ internal sealed partial class Behavior
                     score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * bps / 10_000));
             }
             if (hazardActive && (HazardBlocksSustained(mind.Profile.ActorId, r.SiteId, known) ||
-                !HazardAllows(r.SiteId, score, known, hereHazardScore)))
+                !HazardAllows(route, score, hereHazardScore)))
                 continue;
             yield return new(r, route, score, winEnd);
         }

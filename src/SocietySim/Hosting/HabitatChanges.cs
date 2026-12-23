@@ -232,8 +232,11 @@ internal sealed partial class Behavior
 
     private static int Travel(Sighting s,string to) => s.Costs?.FirstOrDefault(c=>c.To==to)?.Ticks??1;
 
-    private List<Route> WeightedRoutes(string origin,Dictionary<string,Sighting> known,RouteBook? book,string? actorId=null)
+    // Without careful they take the fastest way. Otherwise the danger at every place they pass counts like its ticks do. The costs add up,
+    // so whoever takes one step of a way still finds the rest of it best.
+    private List<Route> WeightedRoutes(string origin,Dictionary<string,Sighting> known,RouteBook? book,string? actorId=null,bool careful=false)
     {
+        var dangers=hazards.Count>0 && AnyActiveHazards() ? new Dictionary<string,long>(StringComparer.Ordinal) : null;
         var order=new PriorityQueue<Route,(long,int)>();
         var result=new List<Route>();
         var visited=new HashSet<string>();
@@ -250,8 +253,11 @@ internal sealed partial class Behavior
                 if (visited.Contains(next) || removed.Contains(next)) continue;
                 if (actorId != null && RegionTransitBlocked?.Invoke(actorId, here.Place, next) == true) continue;
                 int cost=Travel(map,next);
-                long rank=here.Preference+Rank(book,here.Place,next,cost);
-                order.Enqueue(new(next,here.Distance==0?next:here.First,here.Distance+cost,rank),(rank,++sequence));
+                long rank=here.Preference+Rank(book,here.Place,next,cost), danger=0;
+                if (dangers!=null && !dangers.TryGetValue(next,out danger))
+                    dangers[next]=danger=HazardScore(PerceivedHazardSeverity(next,known,out _));
+                if (careful) rank+=100L*danger;
+                order.Enqueue(new(next,here.Distance==0?next:here.First,here.Distance+cost,rank,Math.Max(here.Danger,danger)),(rank,++sequence));
             }
         }
         return result;

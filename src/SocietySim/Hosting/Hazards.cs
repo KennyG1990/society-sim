@@ -267,12 +267,20 @@ internal sealed partial class Behavior
         return MaxHazardSeverityAt(siteId, perceivedSheltered, out dominant);
     }
 
-    private bool HazardAllows(string dest, long candidateValue, Dictionary<string, Sighting> known, long hereHazardScore)
+    // The way counts like the destination. Otherwise they would set off, find it isn't worth the danger and turn back, again and again (#458).
+    private static bool HazardAllows(Route route, long candidateValue, long hereHazardScore)
     {
-        long destScore = HazardScore(PerceivedHazardSeverity(dest, known, out _));
-        long required = Math.Max(hereHazardScore, destScore);
+        long required = Math.Max(hereHazardScore, route.Danger);
         return required <= 0 || candidateValue > required;
     }
+
+    // For a place that may not be on any way they know.
+    private bool HazardAllows(string dest, long candidateValue, Dictionary<string, Sighting> known, long hereHazardScore, List<Route> routes) =>
+        HazardAllows(routes.FirstOrDefault(r => r.Place == dest) ??
+            new(dest, dest, 0, Danger: HazardScore(PerceivedHazardSeverity(dest, known, out _))), candidateValue, hereHazardScore);
+
+    // The way they prefer can be longer than the fastest one, because of what they remember about roads or because of danger.
+    private bool CanHurry(string actor) => Journey(actor) != null || hazards.Count > 0 && AnyActiveHazards();
 
     private bool SafeToExplore(string dest, Dictionary<string, Sighting> known)
     {

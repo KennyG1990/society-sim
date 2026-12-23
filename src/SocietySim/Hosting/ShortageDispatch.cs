@@ -707,7 +707,7 @@ internal sealed partial class Behavior
     }
 
     private void TryClaimAutonomousShortage(Mind mind, ActorIdentity identity, long minScore,
-        Dictionary<string, Sighting>? known = null, bool hazardActive = false, long hereHazardScore = 0)
+        Dictionary<string, Sighting>? known = null, bool hazardActive = false, long hereHazardScore = 0, List<Route>? routes = null)
     {
         if (shortages.Count == 0 || !HostExecutes(mind)) return;
         string actorId = mind.Profile.ActorId;
@@ -730,17 +730,17 @@ internal sealed partial class Behavior
             if (tick >= EffectiveShortageDeadline(st) || AllEndpointsRetired(activeEndpoints)) continue;
             long ticketScore = st.Order.Importance * 100L;
             if (!hasPref && ticketScore <= minScore) continue;
-            if (hazardActive && known != null)
+            if (hazardActive && known != null && routes != null)
             {
                 string? pickupDest = batches.TryGetValue(st.Order.OrderId, out var sb)
                     ? (sb.Deposit?.SiteId ?? sb.PickupSiteId)
                     : null;
-                if (pickupDest != null && !HazardAllows(pickupDest, ticketScore, known, hereHazardScore))
+                if (pickupDest != null && !HazardAllows(pickupDest, ticketScore, known, hereHazardScore, routes))
                     continue;
                 bool anyEndpointSafe = false;
                 foreach (var ep in activeEndpoints)
                 {
-                    if (!retiredSites.Contains(ep.SiteId) && HazardAllows(ep.SiteId, ticketScore, known, hereHazardScore))
+                    if (!retiredSites.Contains(ep.SiteId) && HazardAllows(ep.SiteId, ticketScore, known, hereHazardScore, routes))
                     { anyEndpointSafe = true; break; }
                 }
                 if (!anyEndpointSafe) continue;

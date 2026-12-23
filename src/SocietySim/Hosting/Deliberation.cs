@@ -244,7 +244,7 @@ internal sealed partial class Behavior
         {
             if (depth>=goal.Depth || expanded>=goal.Budget) return;
             if (!distances.TryGetValue(place,out var paths))
-                distances[place]=paths=(Journey(identity.ActorId)==null ? Routes(place,known,identity.ActorId) :
+                distances[place]=paths=(Journey(identity.ActorId)==null || hazards.Count>0 && AnyActiveHazards() ? Routes(place,known,identity.ActorId) :
                     WeightedRoutes(place,known,null,identity.ActorId)).ToDictionary(x=>x.Place,x=>x.Distance);
             int start=cursor;
             for (int index=0;index<options.Length;index++)

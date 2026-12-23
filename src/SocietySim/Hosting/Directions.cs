@@ -133,7 +133,7 @@ internal sealed partial class Behavior
             return null;
         }
         if (route.Distance==0 && !evenHere || row.CheckedAt!=null && tick>=start) return null;
-        if (Journey(d.ActorId)!=null && (tick+route.Distance+rule.Duration>end || tick+route.Distance>=d.Until))
+        if (CanHurry(d.ActorId) && (tick+route.Distance+rule.Duration>end || tick+route.Distance>=d.Until))
             route=WeightedRoutes(m.Place,known,null,d.ActorId).First(r=>r.Place==d.SiteId);
         long arrival=Math.Max(start,tick+route.Distance);
         long finish=arrival+rule.Duration;
@@ -168,7 +168,7 @@ internal sealed partial class Behavior
                 continue;
             }
             var (_,route,start,_,value,_)=lead;
-            if (hazardActive && !HazardAllows(route.Place,value,known,hereHazardScore)) continue;
+            if (hazardActive && !HazardAllows(route,value,hereHazardScore)) continue;
             if (value<=best) continue;
             if (tick+route.Distance<start)
             {

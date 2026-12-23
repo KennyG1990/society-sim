@@ -1289,7 +1289,7 @@ internal sealed partial class Behavior
                 firstBlocker ??= "route";
                 continue;
             }
-            if (hazardActive && !HazardAllows(siteId, score, known, hereHazardScore))
+            if (hazardActive && !HazardAllows(cand.Route, score, hereHazardScore))
             {
                 firstBlocker ??= "hazard";
                 continue;

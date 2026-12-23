@@ -222,7 +222,7 @@ internal sealed partial class Behavior
         long minFirstStep=MinFirstStep(false);
         bool deadlineFail=collectEnd>effDeadline;
         bool expiryFail=b.ConditionExpiresAt is long exp && (collectEnd>=exp || collectEnd+minFirstStep>=exp);
-        if ((deadlineFail || expiryFail) && Journey(b.Holder)!=null)
+        if ((deadlineFail || expiryFail) && CanHurry(b.Holder))
         {
             route=WeightedRoutes(m.Place,known,null,b.Holder).First(r=>r.Place==site);
             collectEnd=tick+route.Distance+1;

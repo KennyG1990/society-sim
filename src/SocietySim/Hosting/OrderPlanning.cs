@@ -104,7 +104,7 @@ internal sealed partial class Behavior
                     { depMiss??="capacity"; continue; }
                     var last=exits.FirstOrDefault(r=>r.Place==ep.SiteId);
                     if (last==null) { depMiss??="route"; continue; }
-                    if (node.At+last.Distance+1>effDeadline && Journey(who)!=null)
+                    if (node.At+last.Distance+1>effDeadline && CanHurry(who))
                         last=WeightedRoutes(node.Place,known,null,who).First(r=>r.Place==ep.SiteId);
                     long epEnd=node.At+last.Distance+1;
                     if (epEnd>effDeadline) { depMiss="deadline"; continue; }
@@ -255,7 +255,7 @@ internal sealed partial class Behavior
                     long maxFinish=node.First==null && state.ConditionExpiresAt is long condExp
                         ? Math.Min(until,condExp-1)
                         : until;
-                    if (node.At+route.Distance+duration>maxFinish && Journey(who)!=null)
+                    if (node.At+route.Distance+duration>maxFinish && CanHurry(who))
                         route=WeightedRoutes(node.Place,known,null,who).First(r=>r.Place==site);
                     long start=node.At+route.Distance;
                     if (start<(op?.Start??0)) { Missing("window",depth); continue; }
@@ -354,7 +354,7 @@ internal sealed partial class Behavior
         }
         // A preferred first leg can fit its own window but leave no time for the last mile.
         // Retry the whole chain before selecting partial work for a different specialist.
-        if (answer==null && !fastest && Journey(who)!=null && (prefix!=null || missedDeadline))
+        if (answer==null && !fastest && CanHurry(who) && (prefix!=null || missedDeadline))
             return FindWork(m,state,actor,known,WeightedRoutes(m.Place,known,null,who),out blocker,true,shortages);
         if (failure=="noCapacity") failure="capacity";
         blocker=answer==null && prefix==null?failure:"";

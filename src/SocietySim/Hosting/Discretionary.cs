@@ -528,10 +528,12 @@ internal sealed partial class Behavior
         bool hazardActive = hazards.Count > 0 && AnyActiveHazards();
         long hereHazardScore = 0;
         Dictionary<string, Sighting>? sightMap = known;
+        List<Route>? routes = null;
         if (hazardActive)
         {
             sightMap ??= mind.Sightings.ToDictionary(s => s.SiteId, StringComparer.Ordinal);
             hereHazardScore = HazardScore(PerceivedHazardSeverity(mind.Place, sightMap, out _));
+            routes = Routes(mind.Place, sightMap, actorId);
         }
 
         foreach (var st in shortages.Values)
@@ -540,17 +542,17 @@ internal sealed partial class Behavior
             var activeEndpoints = ActiveShortageEndpoints(st);
             if (tick >= EffectiveShortageDeadline(st) || AllEndpointsRetired(activeEndpoints)) continue;
             long ticketScore = st.Order.Importance * 100L;
-            if (hazardActive && sightMap != null)
+            if (sightMap != null && routes != null)
             {
                 string? pickupDest = batches.TryGetValue(st.Order.OrderId, out var sb)
                     ? (sb.Deposit?.SiteId ?? sb.PickupSiteId)
                     : null;
-                if (pickupDest != null && !HazardAllows(pickupDest, ticketScore, sightMap, hereHazardScore))
+                if (pickupDest != null && !HazardAllows(pickupDest, ticketScore, sightMap, hereHazardScore, routes))
                     continue;
                 bool anyEndpointSafe = false;
                 foreach (var ep in activeEndpoints)
                 {
-                    if (!retiredSites.Contains(ep.SiteId) && HazardAllows(ep.SiteId, ticketScore, sightMap, hereHazardScore))
+                    if (!retiredSites.Contains(ep.SiteId) && HazardAllows(ep.SiteId, ticketScore, sightMap, hereHazardScore, routes))
                     { anyEndpointSafe = true; break; }
                 }
                 if (!anyEndpointSafe) continue;
