@@ -482,11 +482,6 @@ internal sealed partial class Behavior
     private bool LeavesTimeFor(Appointment next,Route place,List<Route> fromNext) =>
         fromNext.FirstOrDefault(r=>r.Place==place.Place) is {} back && tick+(long)place.Distance+back.Distance<=next.Latest;
 
-    // The way there and back fits between two windows, however late they start work. If it doesn't, waiting is pointless:
-    // it would never fit, and a need that only this place can help would stay low for good.
-    private bool FitsBetween(Appointment next,Route place,List<Route> fromNext) => next.Rule.Period==0 ||
-        fromNext.FirstOrDefault(r=>r.Place==place.Place) is {} way && 2L*way.Distance+actions[next.Rule.ActionId].Duration<=next.Rule.Period;
-
     private sealed record PlaceSearch(Route Route,GoalState[] Goals,ChoiceReason Reason,long Value);
 
     private static uint SearchOrder(string actor,string place,long began)

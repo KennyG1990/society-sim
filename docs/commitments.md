@@ -38,7 +38,7 @@ Until then they can do other things. Two of them give way to a commitment that o
 - **Exploring because of a need:** if the commitment is worth more than the need, they go no farther than they can come back from in time. If the nearest unseen place is too far, they take the nearest one that isn't. If they know of nothing that would help, every commitment is worth more.
 - **Going home:** only if they can still be on time from there. Otherwise they wait where they are.
 
-They only wait if it helps. If a recurring commitment never leaves enough time to look at any unseen place, that is if the way there and back plus the work takes longer than its `period`, they go anyway and miss a window. Otherwise a need could stay at 0 for good.
+A need at 0 doesn't wait. Someone starving explores at once, even if they miss the commitment. Otherwise the need could stay at 0 for good when commitments come up so often that the way never fits in between. A commitment whose window is open still comes first if it's worth more.
 
 Other things don't give way yet. Someone can go to eat at a place they know and miss a commitment that is worth more ([#427](https://github.com/KennyG1990/society-sim/issues/427)).
 

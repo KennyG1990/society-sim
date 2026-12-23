@@ -225,14 +225,13 @@ internal sealed partial class Behavior
     }
 
     // Where someone looks around for the sake of a need. If a commitment that is worth more opens later, they only go
-    // where they can come back from in time (#425). If no unseen place ever fits between two windows, they go anyway.
+    // where they can come back from in time (#425).
     private Route? ExploreInTime(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known,
         List<Route> routes, Route? nearest, long worth, bool hazardActive)
     {
         if (nearest == null || mind.Goals == null || NextAppointment(mind, actor, identity, known, routes, worth) is not { } later) return nearest;
         var fromLater = WeightedRoutes(later.Route.Place, known, null, mind.Profile.ActorId);
-        Route? Next(Func<Route, bool> fits) => NextExplorableRoute(mind.Profile.ActorId, routes, known, hazardActive, fits);
-        return Next(r => LeavesTimeFor(later, r, fromLater)) ?? (Next(r => FitsBetween(later, r, fromLater)) == null ? nearest : null);
+        return NextExplorableRoute(mind.Profile.ActorId, routes, known, hazardActive, r => LeavesTimeFor(later, r, fromLater));
     }
 
     private bool FindUncoveredNeedExploration(
@@ -300,7 +299,9 @@ internal sealed partial class Behavior
         }
         if (bestNeed == null) return false;
         int nearest = exploreRoute.Distance;
-        exploreRoute = ExploreInTime(mind, actor, identity, known, routes, exploreRoute, bestScore, hazardActive);
+        // A need at 0 doesn't wait. If commitments come up so often that the way never fits in between, it would stay at 0 for good.
+        if (Level(actor.Levels.First(l => l.NeedId == bestNeed), tick) > 0)
+            exploreRoute = ExploreInTime(mind, actor, identity, known, routes, exploreRoute, bestScore, hazardActive);
         if (exploreRoute == null) return false;
         bestScore -= exploreRoute.Distance - nearest;
         if (bestScore <= 0) return false;
