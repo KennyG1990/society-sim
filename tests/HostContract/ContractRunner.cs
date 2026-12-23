@@ -14,7 +14,7 @@ internal sealed class RunsAloneAttribute : Attribute;
 internal static class ContractRunner
 {
     // How many tests there were when this was written. Fewer means that some got lost.
-    private const int Least = 48;
+    private const int Least = 49;
     private const int AtOnce = 4;
 
     internal sealed record Test(string Name, Action<string> Check, bool Alone);
