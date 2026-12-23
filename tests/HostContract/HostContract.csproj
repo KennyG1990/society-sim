@@ -6,7 +6,7 @@
     <ServerGarbageCollection>true</ServerGarbageCollection>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>
-  <!-- ContractRunner runs four tests at once. With one shared heap they mostly wait for each other, and so they do when .NET picks the number of heaps. -->
+  <!-- ContractRunner runs four tests at once. With a heap for each, most runs were somewhat faster than with one shared heap (#403). -->
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.GC.HeapCount" Value="4" />
   </ItemGroup>
