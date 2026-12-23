@@ -459,9 +459,7 @@ internal sealed partial class Behavior
             var project=Planner.Goal(id);
             bool active=Outstanding(actor,project);
             if (wants || active || project?.Rivals!=null)
-                plan=Extend(ref mind,actor,identity,known,routes,plan,Later);
-            if (hazardActive && plan != null && !HazardAllows(plan.First.Route, plan.Value, hereHazardScore))
-                plan = null;
+                plan=Extend(ref mind,actor,identity,known,routes,plan,Later,hazardActive,hereHazardScore);
             wants|=active;
         }
         if (mind.Goals!=null)
@@ -646,7 +644,7 @@ internal sealed partial class Behavior
         bool canConsiderUncoveredExplore = wants && carryingRoute == null && assetOffer == null && !orderActionable &&
             !thinking && !commitmentProtected;
         // In danger they decide this before they look for shelter. If it was worth going in, it's worth going on.
-        if (canConsiderUncoveredExplore && (bestSus != null || plan != null || hereSeverity > 0 && !(assigned && waiting > 0)) &&
+        if (canConsiderUncoveredExplore && (bestSus != null || plan != null || hereSeverity > 0) &&
             FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
                 hazardActive, hereHazardScore, hereSeverity,
                 out var uncRoute, out long uncScore, out string? uncNeed, out _) &&
@@ -682,6 +680,26 @@ internal sealed partial class Behavior
         }
         bool blockedForShelter = false;
         Route? route = carryingRoute ?? plan?.First.Route ?? exploreOverrideRoute;
+        // The way to a later commitment, when it's time to leave for it.
+        Route? LeaveForLater()
+        {
+            foreach (var a in Later().OrderByDescending(a => a.Value))
+            {
+                long leave = LeaveAt(a, mind.Place, a.Route.Distance, mind.Profile.Home);
+                if (leave > tick)
+                {
+                    if (leave < a.Start) depart = Math.Min(depart, leave);
+                    continue;
+                }
+                // One that starts sooner must not make them miss one worth more.
+                if (Later().Any(b => b.Value > a.Value && !LeavesTimeFor(b, a.Route, known, actions[a.Rule.ActionId].Duration))) continue;
+                mind = mind with { Choice = new(tick, "investigate", a.Rule.GoalId, Math.Min(a.Start + a.Rule.End - a.Rule.Start, GoalHorizonEnd(a.Rule)), a.Value) };
+                return carryingRoute = a.Route;
+            }
+            return null;
+        }
+        // Whoever goes through danger to be on time goes on instead of looking for shelter, even with something left to think about.
+        if (hereSeverity > 0 && route == null && (!assigned || waiting > 0)) route = LeaveForLater();
         if (hazardActive && route == null)
         {
             if (hereSeverity > 0)
@@ -751,23 +769,7 @@ internal sealed partial class Behavior
             if (!assigned || staysPut)
             {
                 if (route != null && Later().Any(a => !CanGoHome(a, route, known))) route = null;
-                if (route == null)
-                    foreach (var a in Later().OrderByDescending(a => a.Value))
-                    {
-                        long leave = LeaveAt(a, mind.Place, a.Route.Distance, mind.Profile.Home);
-                        if (leave > tick)
-                        {
-                            if (leave < a.Start) depart = Math.Min(depart, leave);
-                            continue;
-                        }
-                        // At a dangerous place on the way they would look for shelter again. So they only go through there when it's time to work.
-                        if (hazardActive && a.Route.First != a.Route.Place && PerceivedHazardSeverity(a.Route.First, known, out _) > 0) continue;
-                        // One that starts sooner must not make them miss one worth more.
-                        if (Later().Any(b => b.Value > a.Value && !LeavesTimeFor(b, a.Route, known, actions[a.Rule.ActionId].Duration))) continue;
-                        carryingRoute = route = a.Route;
-                        mind = mind with { Choice = new(tick, "investigate", a.Rule.GoalId, Math.Min(a.Start + a.Rule.End - a.Rule.Start, GoalHorizonEnd(a.Rule)), a.Value) };
-                        break;
-                    }
+                if (route == null) route = LeaveForLater();
             }
         }
         if (route is { Distance: > 0 } && tick <= MaxTick-Travel(known[mind.Place],route.First))

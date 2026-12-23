@@ -505,9 +505,7 @@ internal sealed partial class Behavior
             var project = Planner.Goal(id);
             bool active = Outstanding(actor, project);
             if (wants || active || project?.Rivals != null)
-                plan = Extend(ref probe, actor, identity, known, routes, plan, Later);
-            if (hazardActive && plan != null && !HazardAllows(plan.First.Route, plan.Value, hereHazardScore))
-                plan = null;
+                plan = Extend(ref probe, actor, identity, known, routes, plan, Later, hazardActive, hereHazardScore);
             wants |= active;
         }
         plan = Arbitrate(ref probe, actor, Options(probe, identity, known, routes, true), plan, known, hazardActive, hereHazardScore, identity, Later);

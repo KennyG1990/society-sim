@@ -189,7 +189,7 @@ internal sealed partial class Behavior
         (goal.Suggestion==null || actions.ContainsKey(goal.Suggestion));
 
     private Plan? Extend(ref Mind mind, Participant actor, ActorIdentity identity, Dictionary<string,Sighting> known,
-        List<Route> routes, Plan? fallback, Func<List<Appointment>> later)
+        List<Route> routes, Plan? fallback, Func<List<Appointment>> later, bool hazardActive, long hereHazardScore)
     {
         var goal = Planner?.Goal(identity.ActorId);
         if (goal == null) return fallback;
@@ -225,13 +225,14 @@ internal sealed partial class Behavior
         var ahead=later();
         // Whoever has to be somewhere later starts the search again when that changes. Something they had no time for can fit then.
         string? frontier=projects ? Hash(new { goal.Revision,mind.Place,hint=ahead.Count==0 ? (object?)hint : new { hint,ahead=ahead.Select(a=>new { a.Rule.GoalId,a.Start }) },
+            dangers=hazardActive ? options.Select(o=>o.Route.Danger).Append(hereHazardScore) : null,
             options=options.Select(o=>new { o.Target.TargetId,o.Rule.ActionId,o.Rule.Version,o.Target.Available,o.Route.Distance }) }) : null;
         int nodes=spans[0]*options.Length;
         int resume=projects && mind.Search?.Frontier==frontier && mind.Search?.Cursor is int pos && pos>0 && pos<nodes ? pos : 0;
         int cursor=0,rechecked=0;
         string? selected=null;
         var used=new Dictionary<string,int>(StringComparer.Ordinal);
-        var distances=new Dictionary<string,Dictionary<string,int>>(StringComparer.Ordinal);
+        var ways=new Dictionary<string,Dictionary<string,Route>>(StringComparer.Ordinal);
         var history=mind;
         int expanded=0, length=0;
         Plan? best=null;
@@ -240,12 +241,12 @@ internal sealed partial class Behavior
         // Compare fractions exactly, including positive gains smaller than one unit per tick.
         long bestGain = fallback?.Value ?? 0;
         long bestTime = fallback == null ? 1 : fallback.First.Route.Distance + fallback.First.Rule.Duration;
-        void Explore(LevelState[] levels, long at, string place, int depth, long cost, Option? first, string? follow, long prefBps = 10_000)
+        void Explore(LevelState[] levels, long at, string place, int depth, long cost, Option? first, string? follow, long prefBps = 10_000, long danger = 0)
         {
             if (depth>=goal.Depth || expanded>=goal.Budget) return;
-            if (!distances.TryGetValue(place,out var paths))
-                distances[place]=paths=(Journey(identity.ActorId)==null || hazards.Count>0 && AnyActiveHazards() ? Routes(place,known,identity.ActorId) :
-                    WeightedRoutes(place,known,null,identity.ActorId)).ToDictionary(x=>x.Place,x=>x.Distance);
+            if (!ways.TryGetValue(place,out var paths))
+                ways[place]=paths=(Journey(identity.ActorId)==null || hazardActive ? Routes(place,known,identity.ActorId) :
+                    WeightedRoutes(place,known,null,identity.ActorId)).ToDictionary(x=>x.Place);
             int start=cursor;
             for (int index=0;index<options.Length;index++)
             {
@@ -256,7 +257,9 @@ internal sealed partial class Behavior
                 if (atNode<resume) rechecked++;
                 else expanded++;
                 cursor=atNode+spans[depth];
-                if (!paths.TryGetValue(o.Route.Place,out int distance)) continue;
+                if (!paths.TryGetValue(o.Route.Place,out var way)) continue;
+                int distance=way.Distance;
+                long worst=Math.Max(danger,way.Danger);
                 long end=at+distance+o.Rule.Duration;
                 string id=o.Target.TargetId;
                 int prior=used.GetValueOrDefault(id);
@@ -309,7 +312,7 @@ internal sealed partial class Behavior
                 // more than the full utility of all its unexecuted successors.
                 long value=Math.Min(score,Expected(history,head,score));
                 long duration=end-tick;
-                if ((Int128)value * bestTime > (Int128)bestGain * duration && MayStart(ahead, value, o.Route.Place, end - o.Rule.Duration, o.Rule.Duration,
+                if ((Int128)value * bestTime > (Int128)bestGain * duration && (!hazardActive || HazardAllows(way with { Danger=worst },value,hereHazardScore)) && MayStart(ahead, value, o.Route.Place, end - o.Rule.Duration, o.Rule.Duration,
                         [.. next.Select((l,i)=>new NeedEffect(l.NeedId,Level(l,end)-Level(actor.Levels[i],end)))], known, actor))
                 {
                     bestGain=value;
@@ -320,7 +323,7 @@ internal sealed partial class Behavior
                 }
                 used[id]=prior+o.Rule.Units;
                 cursor=atNode+1;
-                Explore(next,end,o.Route.Place,depth+1,expense,head,second,nextPrefBps);
+                Explore(next,end,o.Route.Place,depth+1,expense,head,second,nextPrefBps,worst);
                 used[id]=prior;
                 if (expanded>=goal.Budget) return;
             }
@@ -335,7 +338,7 @@ internal sealed partial class Behavior
             if (threatened.Count>0)
             {
                 var urgent=Search(mind,actor,available.Where(o=>o.Route.Distance+o.Rule.Duration<=end-tick &&
-                    o.Rule.Effects.Any(e=>e.Delta>0 && threatened.Contains(e.NeedId))),known,() => ahead,false,0).Now;
+                    o.Rule.Effects.Any(e=>e.Delta>0 && threatened.Contains(e.NeedId))),known,() => ahead,hazardActive,hereHazardScore).Now;
                 if (urgent!=null)
                 {
                     mind=mind with { Search=new(expanded,0,"urgent",urgent.Value) { Rechecked=rechecked } };
