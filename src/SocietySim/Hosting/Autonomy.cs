@@ -133,7 +133,7 @@ internal sealed partial class Behavior
         ArgumentNullException.ThrowIfNull(change);
         ModuleCatalog.CheckId(change.From, "from");
         ModuleCatalog.CheckId(change.To, "to");
-        Require(sites.TryGetValue(change.From, out var site) && site.Neighbors.Contains(change.To), "Unknown passage.");
+        Require(sites.TryGetValue(change.From, out var site) && Lists(site.Neighbors, change.To), "Unknown passage.");
         var key = (change.From, change.To);
         var prior = passages.GetValueOrDefault(key);
         if (prior == change) return false;
@@ -209,7 +209,7 @@ internal sealed partial class Behavior
             (siteId == null || mind.Place == siteId) &&
             (regionId == null || siteToRegion?.Invoke(mind.Place) == regionId) &&
             (targetId == null || (sites.TryGetValue(mind.Place, out var here) &&
-                                  !detached.Contains(targetId) && here.Targets.Contains(targetId))))
+                                  !detached.Contains(targetId) && Lists(here.Targets, targetId))))
         {
             yield return (tick, mind.Place);
         }

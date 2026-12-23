@@ -1,8 +1,11 @@
 #nullable enable
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -13,7 +16,7 @@ using SocietySim.Hosting;
 /// <summary>The limits for sites, exits and targets count what is in use, so a world can keep making places for years (#415).</summary>
 internal static class PlacesInUseContract
 {
-    private const int Sites = 2_048, Exits = 64, Targets = 256;
+    private const int Sites = 2_048, Exits = 64, Targets = 256, Lost = 60_000;
     private const string TooManySites = "Duplicate or excess site.", TooManyExits = "Exit limit.", TooManyTargets = "Target limit.",
         Retired = "A retired site ID can't be used again.", TooMuch = "more in use than the limits allow",
         TooManyChanges = "holds more than its changes could have made", TooMuchSeen = "holds more than a site can have in use";
@@ -31,21 +34,21 @@ internal static class PlacesInUseContract
         private int revision, supplied;
         internal EngineSession Game { get; private set; }
 
-        internal World(string root, string name, string? encoding = "br2", int people = 0)
+        internal World(string root, string name, string? encoding = "br2", int people = 0, bool host = false, int retain = 0)
         {
             bool folding = encoding == "br2";
             slot = Path.Combine(root, $"places-{name}-{encoding ?? "plain"}.sim");
             manifest = new(1, "places", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])
             {
                 CheckpointEncoding = encoding,
-                Compaction = folding ? new CompactionPolicy(8, 8, 8) { RetainHabitatChanges = 0 } : null
+                Compaction = folding ? new CompactionPolicy(8, 8, 8) { RetainHabitatChanges = retain } : null
             };
             Game = EngineSession.Connect(manifest, slot);
             Game.DefineNeed(new("food", 100, 0));
             Game.DefineResource(new("bread", 1_000));
             Game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 60)]));
             Game.SupplyTarget(new("oven", "bread", 1_000, 1));
-            Game.SetupAutonomy(new([new("hub", ["kitchen"], []), new("kitchen", ["hub"], ["oven"])], Execution: "sim", Retention: 100_000));
+            Game.SetupAutonomy(new([new("hub", ["kitchen"], []), new("kitchen", ["hub"], ["oven"])], Execution: host ? "host" : "sim", Retention: 100_000));
             for (int i = 0; i < people; i++)
             {
                 Game.BindActor(new($"p{i}", $"p{i}", "worker"));
@@ -54,11 +57,46 @@ internal static class PlacesInUseContract
             }
         }
 
-        internal void Change(string kind, string site, string? other = null)
+        internal void Change(string kind, string site, string? other = null, int cost = 1)
         {
-            Require(Game.ReviseHabitat(new(revision + 1, kind, site, other)), $"{kind} {site} {other} was not applied.");
+            Require(Game.ReviseHabitat(new(revision + 1, kind, site, other, cost)), $"{kind} {site} {other} was not applied.");
             revision++;
         }
+
+        /// <summary>Makes a change if it's allowed, and returns why not otherwise.</summary>
+        internal string Try(string kind, string site, string? other, int cost)
+        {
+            try { Change(kind, site, other, cost); }
+            catch (ArgumentException ex) { return ex.Message; }
+            return "";
+        }
+
+        /// <summary>Everything the engine knows about the map, in a fixed order.</summary>
+        internal string Map()
+        {
+            object behavior = Field(Game, "behavior");
+            var text = new StringBuilder();
+            foreach (var site in ((Dictionary<string, Site>)Field(behavior, "sites")).Values.OrderBy(s => s.SiteId, StringComparer.Ordinal))
+                text.AppendLine(JsonSerializer.Serialize(site));
+            foreach (string name in new[] { "retiredSites", "disconnected", "travel", "brokenAt", "detached", "detachedAt" })
+                text.Append(name).Append(": ").AppendJoin(' ', ((IEnumerable)Field(behavior, name)).Cast<object>().Select(x => x.ToString()).Order(StringComparer.Ordinal)).AppendLine();
+            return text.ToString();
+        }
+
+        /// <summary>What the engine looks up when it checks a stop: was there a road, how long was it, and was the place gone?</summary>
+        internal (bool Open, int Ticks, bool Retired) Past(string from, string to, int at)
+        {
+            object behavior = Field(Game, "behavior"), past = Call(behavior, "PastMap")!;
+            return ((bool)Call(past, "Connected", from, to, at)!, (int)Call(past, "Ticks", from, to, at)!, (bool)Call(past, "Retired", to, at)!);
+
+            static object? Call(object of, string name, params object[] with) =>
+                of.GetType().GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(of, with);
+        }
+
+        internal int Revision => revision;
+        internal int Folded => (int)Field(Field(Game, "behavior"), "foldedThrough");
+
+        private static object Field(object of, string name) => of.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(of)!;
 
         internal void Refused(string expected, string kind, string site, string? other = null)
         {
@@ -92,6 +130,20 @@ internal static class PlacesInUseContract
             Require(Game.AdvanceAutonomy(new(now.Tick + ticks, 512, now.Batch + 1)).CaughtUp, "Setup: the clock fell behind.");
         }
 
+        /// <summary>Everyone sets out for the kitchen and stops at the porch.</summary>
+        internal void EveryoneStops(int people)
+        {
+            var now = Game.ReadAutonomy(new());
+            for (long batch = now.Batch + 1; ; batch++)
+                if (Game.AdvanceAutonomy(new(now.Tick + 1, 512, batch)).CaughtUp) break;
+            for (int i = 0; i < people; i++)
+            {
+                var step = Mind($"p{i}").Step ?? throw new Exception($"Setup: p{i} stays at home.");
+                Require(step.Destination == "kitchen" && Game.StopJourney(new("places", $"stop{i}", $"p{i}", 0, step.Token, "hub", "kitchen", "porch",
+                    Game.ReadAutonomy(new()).Tick, step.MapRevision!.Value, "chat")), $"Setup: p{i} did not stop.");
+            }
+        }
+
         /// <summary>Makes a person look around where they are.</summary>
         internal void LookAround(string actor)
         {
@@ -119,9 +171,20 @@ internal static class PlacesInUseContract
         /// <summary>Expects an edited save to be refused, even though its checksum is right.</summary>
         internal void Forged(string expected, Action<JsonObject> change) => Forged(expected, "foldedMap", change);
 
+        internal void ForgedChanges(string expected, Action<JsonArray> change) => Forged(expected, null, autonomy => change(autonomy["changes"]!.AsArray()));
+
         internal void ForgedSight(string expected, string actor, Action<JsonObject> change) => Forged(expected, null, autonomy =>
             change(autonomy["minds"]!.AsArray().Single(m => m!["profile"]!["actorId"]!.GetValue<string>() == actor)!["sightings"]!.AsArray()
                 .Single(x => x!["siteId"]!.GetValue<string>() == "hub")!.AsObject()));
+
+        /// <summary>Goes on with an edited save.</summary>
+        internal void Replace(Action<JsonObject> change)
+        {
+            string copy = Edited("foldedMap", change);
+            Game.Dispose();
+            File.Move(copy, slot, overwrite: true);
+            Game = EngineSession.Connect(manifest, slot);
+        }
 
         /// <summary>Opens an edited save and measures how long that takes.</summary>
         internal double Opens(Action<JsonObject> change)
@@ -172,6 +235,9 @@ internal static class PlacesInUseContract
         }
         CheckEditedSaves(root);
         CheckOpeningTime(root);
+        CheckStops(root);
+        CheckEditedChanges(root);
+        CheckRandomChanges(root);
         CheckNotes(root);
         CheckYears(root);
         Console.WriteLine("PASS: PlacesInUse (#415) retired sites, their exits and detached targets make room again, and people don't note lost places forever.");
@@ -296,20 +362,71 @@ internal static class PlacesInUseContract
         world.ForgedSight(TooMuchSeen, "p0", sight => sight["targets"] = Chests(Targets + 1));
         world.ForgedSight("Invalid observation.", "p0", sight => { var all = Chests(3); all[1]!["targetId"] = "oven"; sight["targets"] = all; });
         world.ForgedSight("Invalid remembered map.", "p0", sight => sight["exits"]!.AsArray().Add("nowhere"));
+        foreach (string list in new[] { "exits", "targets" })
+        {
+            world.ForgedSight($"'{list}'", "p0", sight => sight.Remove(list));
+            world.ForgedSight(list == "exits" ? "'Exits'" : "'Targets'", "p0", sight => sight[list] = null);
+        }
+
+        // Whatever the order in the save, the next one lists everything in the same order again.
+        string before = world.Saved()["behavior"]!["autonomy"]!["foldedMap"]!.ToJsonString();
+        world.Replace(map =>
+        {
+            foreach (string list in new[] { "sites", "retiredSites", "disconnected", "travelCosts", "brokenAt", "detached", "detachedAt" }) Turn(map[list]!.AsArray());
+            foreach (var site in map["sites"]!.AsArray()) { Turn(site!["neighbors"]!.AsArray()); Turn(site["targets"]!.AsArray()); }
+        });
+        Require(world.Saved()["behavior"]!["autonomy"]!["foldedMap"]!.ToJsonString() == before, "The order in an edited save must not last.");
+    }
+
+    private static void Turn(JsonArray list)
+    {
+        var all = list.Reverse().ToArray();
+        list.Clear();
+        foreach (var item in all) list.Add(item);
     }
 
     /// <summary>A busy place collects lost neighbors for years. Opening the save must not take the square of their number.</summary>
     private static void CheckOpeningTime(string root)
     {
-        const int lost = 60_000, spread = 300;
+        const int spread = 300;
         using var world = new World(root, "opening");
         for (int i = 0; i < spread; i++) world.Place($"road{i:000}", i == 0 ? "hub" : $"road{i - 1:000}");
         world.Saved();
-        double Opens(bool atHub) => world.Opens(map =>
+        double Opens(bool atHub) => world.Opens(map => Lose(map, atHub));
+        Opens(false);
+        double apart = Opens(false), together = Opens(true);
+        Require(together < 4 * apart + 1, $"Opening takes {together:F1} s with {Lost} lost neighbors at one place, and {apart:F1} s when they are spread out.");
+
+        // The same with many changes that are not folded yet. A door opens and closes, and stalls come and go.
+        double Replays(bool atHub) => world.Opens(map =>
+        {
+            Lose(map, atHub);
+            int revision = map["foldedThroughRevision"]!.GetValue<int>();
+            var changes = new JsonArray();
+            void Change(string kind, string site, string? other = null)
+            {
+                var change = new JsonObject { ["revision"] = ++revision, ["kind"] = kind, ["siteId"] = site };
+                if (other != null) change["other"] = other;
+                changes.Add(change);
+            }
+            for (int i = 0; i < 20_000; i++) Change(i % 2 == 0 ? "disconnect" : "connect", "hub", "kitchen");
+            for (int i = 0; i < 6_000; i++)
+            {
+                Change("add", $"tent{i}");
+                Change("connect", "hub", $"tent{i}");
+                Change("retire", $"tent{i}");
+            }
+            map.Parent!.AsObject()["changes"] = changes;
+        });
+        apart = Replays(false);
+        together = Replays(true);
+        Require(together < 4 * apart + 1, $"Repeating the changes takes {together:F1} s with {Lost} lost neighbors at one place, and {apart:F1} s when they are spread out.");
+
+        void Lose(JsonObject map, bool atHub)
         {
             var sites = map["sites"]!.AsArray();
             var exits = sites.ToDictionary(s => s!["siteId"]!.GetValue<string>(), s => s!["neighbors"]!.AsArray());
-            for (int i = 0; i < lost; i++)
+            for (int i = 0; i < Lost; i++)
             {
                 string id = $"stall{i:00000}", from = atHub ? "hub" : $"road{i % spread:000}";
                 sites.Add(new JsonObject { ["siteId"] = id, ["neighbors"] = new JsonArray(), ["targets"] = new JsonArray() });
@@ -319,11 +436,163 @@ internal static class PlacesInUseContract
                 map["disconnected"]!.AsArray().Add(new JsonObject { ["from"] = from, ["to"] = id });
                 map["brokenAt"]!.AsArray().Add(new JsonObject { ["from"] = from, ["to"] = id, ["revision"] = 1 });
             }
-            map["foldedThroughRevision"] = map["foldedThroughRevision"]!.GetValue<int>() + 4 * lost;
+            map["foldedThroughRevision"] = map["foldedThroughRevision"]!.GetValue<int>() + 4 * Lost;
+        }
+    }
+
+    /// <summary>In a world with many lost places, everyone has made a stop on the way. Opening it must not search the lost places for each stop.</summary>
+    private static void CheckStops(string root)
+    {
+        const int people = 4_000;
+        using var world = new World(root, "stops", people: people, host: true);
+        world.Place("porch");
+        world.Change("connect", "porch", "kitchen");
+        world.Saved();
+        world.Replace(map =>
+        {
+            var hub = map["sites"]!.AsArray().Single(s => s!["siteId"]!.GetValue<string>() == "hub")!["neighbors"]!.AsArray();
+            for (int i = 0; i < Lost; i++)
+            {
+                string id = $"a{i:00000}";
+                map["sites"]!.AsArray().Add(new JsonObject { ["siteId"] = id, ["neighbors"] = new JsonArray(), ["targets"] = new JsonArray() });
+                hub.Add(id);
+                map["retiredSites"]!.AsArray().Add(id);
+                map["travelCosts"]!.AsArray().Add(new JsonObject { ["from"] = "hub", ["to"] = id, ["ticks"] = 2 });
+                map["disconnected"]!.AsArray().Add(new JsonObject { ["from"] = "hub", ["to"] = id });
+                map["brokenAt"]!.AsArray().Add(new JsonObject { ["from"] = "hub", ["to"] = id, ["revision"] = 1 });
+            }
+            map["foldedThroughRevision"] = map["foldedThroughRevision"]!.GetValue<int>() + 4 * Lost;
         });
-        Opens(false);
-        double apart = Opens(false), together = Opens(true);
-        Require(together < 4 * apart + 1, $"Opening takes {together:F1} s with {lost} lost neighbors at one place, and {apart:F1} s when they are spread out.");
+        world.Reopen();
+        double before = world.Opens(_ => { });
+        world.EveryoneStops(people);
+        double after = world.Opens(_ => { });
+        Require(after < 2 * before + 1, $"Opening takes {after:F1} s with {people} stops and {before:F1} s without.");
+        world.Reopen();
+        Require(Enumerable.Range(0, people).All(i => world.Mind($"p{i}") is { Place: "porch", LastStop: not null }), "Everyone must still be where they stopped.");
+    }
+
+    /// <summary>The changes that a save still lists are made again when it's opened. They can't go over the limits either.</summary>
+    private static void CheckEditedChanges(string root)
+    {
+        using var world = new World(root, "changes", retain: 12);
+        world.Change("add", "spare");
+        for (int i = 1; i < Exits; i++) world.Place($"s{i}");
+        for (int i = 0; i < Targets; i++) world.Change("attach", "hub", world.Supply());
+        string chest = world.Supply(), more = world.Supply();
+        // The save lists these. The hub is full before and after them.
+        world.Change("retire", "s1");
+        world.Place("late");
+        world.Change("detach", "hub", "chest1");
+        world.Change("attach", "hub", "chest1");
+        world.Change("detach", "hub", "chest2");
+        world.Change("attach", "hub", chest);
+        world.Refused(TooManyExits, "connect", "hub", "spare");
+        world.Refused(TooManyTargets, "attach", "hub", more);
+        world.Reopen();
+        world.Refused(TooManyExits, "connect", "hub", "spare");
+        world.Refused(TooManyTargets, "attach", "hub", more);
+        Require(world.Revision - world.Folded == 12, $"Setup: the save lists {world.Revision - world.Folded} changes.");
+        foreach (var (kind, other, expected) in new[] { ("connect", "spare", TooManyExits), ("attach", more, TooManyTargets) })
+            world.ForgedChanges(expected, changes =>
+            {
+                var change = changes[^1]!.DeepClone().AsObject();
+                (change["revision"], change["kind"], change["siteId"], change["other"]) = (world.Revision + 1, kind, "hub", other);
+                changes.Add(change);
+            });
+    }
+
+    /// <summary>
+    /// Reopening repeats the map changes in one go, and folding them does too. Both must give the map that the running world made one change at a time.
+    /// And whoever asks about an earlier map must get the answer that was right then.
+    /// </summary>
+    private static void CheckRandomChanges(string root)
+    {
+        int accepted = 0, refused = 0, foldedWhileRunning = 0;
+        for (int seed = 1; seed <= 20; seed++)
+        {
+            var random = new Random(seed);
+            using var running = new World(root, $"random{seed}", null);
+            using var reopened = new World(root, $"random{seed}-again", null);
+            using var folded = new World(root, $"random{seed}", "br2");
+            using var kept = new World(root, $"random{seed}-kept", "br2", retain: 30);
+            World[] all = [running, reopened, folded, kept];
+            var roads = new Dictionary<(string, string), List<(int Revision, bool Open, int Ticks)>>();
+            var gone = new Dictionary<string, int>();
+            var places = new List<string> { "hub", "kitchen" };
+            var chests = new List<string> { "oven" };
+            // Close to the limits of the hub, so that they decide something.
+            for (int i = 0; i < Exits - 6; i++)
+            {
+                foreach (var world in all) world.Place($"s{i:00}");
+                places.Add($"s{i:00}");
+                roads[("hub", $"s{i:00}")] = [(running.Revision, true, 1)];
+            }
+            for (int i = 0; i < Targets - 6; i++)
+            {
+                foreach (var world in all) world.Change("attach", "hub", world.Supply());
+                chests.Add($"chest{i}");
+            }
+            int made = places.Count, foldedAtFirst = kept.Folded;
+            for (int step = 0; step < 500; step++)
+            {
+                if (step is 200 or 400)
+                {
+                    reopened.Reopen();
+                    folded.Reopen();
+                    // This one folds its changes while it runs, and is asked about earlier maps before and after that.
+                    if (step == 400 && seed % 2 == 0) kept.Reopen();
+                    string map = running.Map();
+                    Require(reopened.Map() == map, $"Seed {seed}, change {step}: reopening gives another map.");
+                    Require(folded.Map() == map && kept.Map() == map, $"Seed {seed}, change {step}: folding gives another map.");
+                }
+                if (random.Next(20) == 0)
+                    foreach (var world in all)
+                        for (int look = 0; look < 200; look++)
+                        {
+                            var road = random.Next(3) > 0 ? roads.Keys.ElementAt(random.Next(roads.Count)) : (places[random.Next(places.Count)], places[random.Next(places.Count)]);
+                            int at = random.Next(8) switch { 0 => 0, 1 => Math.Max(1, world.Folded), 2 => world.Revision, _ => random.Next(Math.Max(1, world.Folded), world.Revision + 1) };
+                            var known = roads.GetValueOrDefault(road, []).Where(r => r.Revision <= at).ToArray();
+                            bool open = known.Length > 0 ? known[^1].Open : road is ("hub", "kitchen") or ("kitchen", "hub");
+                            var past = world.Past(road.Item1, road.Item2, at);
+                            Require(past.Open == open && past.Retired == (gone.TryGetValue(road.Item2, out int since) && since <= at),
+                                $"Seed {seed}, change {step}, {road} at {at} of {world.Revision}, folded {world.Folded}: {past}, but open {open}.");
+                            // The map before the first change says nothing about the time a road takes.
+                            int ticks = known.Where(r => r.Open).Select(r => r.Ticks).LastOrDefault(1);
+                            Require(at == 0 || past.Ticks == ticks, $"Seed {seed}, change {step}, {road} at {at} of {world.Revision}, folded {world.Folded}: {past}, but {ticks} ticks.");
+                        }
+                string from = random.Next(3) == 0 ? places[random.Next(places.Count)] : "hub", place = places[random.Next(places.Count)];
+                (string kind, string site, string? other) = random.Next(10) switch
+                {
+                    0 => ("add", $"s{made++}", null),
+                    1 => ("retire", place, null),
+                    2 or 3 or 4 => ("connect", from, place),
+                    5 or 6 => ("disconnect", from, place),
+                    7 => ("detach", from, chests[random.Next(chests.Count)]),
+                    8 => ("attach", from, chests[random.Next(chests.Count)]),
+                    _ => ("attach", from, "new")
+                };
+                if (kind == "add") places.Add(site);
+                if (other == "new")
+                {
+                    foreach (var world in all) other = world.Supply();
+                    chests.Add(other);
+                }
+                int cost = kind == "connect" ? random.Next(1, 5) : 1;
+                string answer = running.Try(kind, site, other, cost);
+                if (answer == "" && kind == "retire") gone.Add(site, running.Revision);
+                if (answer == "" && (kind is "connect" or "disconnect"))
+                {
+                    if (!roads.TryGetValue((site, other!), out var changes)) roads.Add((site, other!), changes = []);
+                    changes.Add((running.Revision, kind == "connect", cost));
+                }
+                foreach (var world in all.Skip(1))
+                    Require(world.Try(kind, site, other, cost) == answer, $"Seed {seed}, change {step}: {kind} {site} {other} gets different answers.");
+                if (answer == "") accepted++; else refused++;
+            }
+            if (kept.Folded > foldedAtFirst) foldedWhileRunning++;
+        }
+        Require(accepted > 3_000 && refused > 1_000 && foldedWhileRunning > 5, $"Setup: {accepted} changes accepted, {refused} refused, folded in {foldedWhileRunning} worlds.");
     }
 
     private static void CheckNotes(string root)

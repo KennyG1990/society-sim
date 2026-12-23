@@ -93,15 +93,21 @@ internal sealed partial class Behavior
             foreach (var tid in kv.Value.Targets)
                 sTargetSites[tid] = kv.Key;
         int foldCountFromLive = targetFold - foldedThrough;
+        var work = new MapWork(sSites, sRetired, sDetached);
         for (int i = 0; i < foldCountFromLive; i++)
         {
             var c = changes[i];
             ApplyHabitatChange(c, sSites, sRetired, sDisconnected, sTravel, sBrokenAt, sDetached, sDetachedAt,
-                checkRetireGuards: false, targetExists: null, targetSiteMap: c.Kind == "attach" ? sTargetSites : null);
+                checkRetireGuards: false, targetExists: null, targetSiteMap: c.Kind == "attach" ? sTargetSites : null, work: work);
         }
+        work.Finish();
+        return Folded(targetFold, sSites, sRetired, sDisconnected, sTravel, sBrokenAt, sDetached, sDetachedAt);
+    }
 
-        return new FoldedHabitat(
-            targetFold,
+    // Always in the same order, so the same map is always saved the same.
+    private static FoldedHabitat Folded(int through, Dictionary<string, Site> sSites, HashSet<string> sRetired, HashSet<(string, string)> sDisconnected,
+        Dictionary<(string, string), int> sTravel, Dictionary<(string, string), int> sBrokenAt, HashSet<string> sDetached, Dictionary<string, int> sDetachedAt) =>
+        new(through,
             sSites.Values.OrderBy(s => s.SiteId, StringComparer.Ordinal).ToArray(),
             sRetired.Order(StringComparer.Ordinal).ToArray(),
             sDisconnected.OrderBy(x => x.Item1, StringComparer.Ordinal).ThenBy(x => x.Item2, StringComparer.Ordinal)
@@ -113,10 +119,6 @@ internal sealed partial class Behavior
             sDetached.Order(StringComparer.Ordinal).ToArray(),
             sDetachedAt.OrderBy(kv => kv.Key, StringComparer.Ordinal)
                 .Select(kv => new FoldedRevisionEntry(kv.Key, kv.Value)).ToArray());
-    }
-
-    // A site's lists are sorted and only grow. After years a busy place holds many thousands, so a save must not search them one by one.
-    private static bool Lists(string[] sorted, string id) => Array.BinarySearch(sorted, id, StringComparer.Ordinal) >= 0;
 
     private void ApplyFoldedMap(FoldedHabitat fm, Habitat setup)
     {
@@ -220,7 +222,7 @@ internal sealed partial class Behavior
         Require(added + retiredSites.Count + Math.Max(exits, travel.Count) + brokenAt.Count +
             (placedTargets.Count - setupTargets.Count) + detachedAt.Count <= fm.FoldedThroughRevision,
             "The folded map holds more than its changes could have made.");
-        foldedMap = fm with { FoldedHashes = null };
+        foldedMap = Folded(fm.FoldedThroughRevision, sites, retiredSites, disconnected, travel, brokenAt, detached, detachedAt);
         foldedThrough = fm.FoldedThroughRevision;
         cachedTargetHabitat = null;
         targetSiteCache = null;
@@ -230,7 +232,10 @@ internal sealed partial class Behavior
     {
         Install(image.Setup, true);
         if (image.FoldedMap is { } fm) ApplyFoldedMap(fm, image.Setup);
+        replaying = new(sites, retiredSites, detached);
         foreach (var change in image.Changes??[]) Require(Revise(change, restoring: true),"Duplicate habitat edit.");
+        replaying.Finish();
+        replaying = null;
         RestoreHazards(image.Hazards);
         Require(image.Minds.Length <= 100000, "Invalid saved population.");
         foreach (var p in image.Passages)
