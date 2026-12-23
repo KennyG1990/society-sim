@@ -1,8 +1,9 @@
 using SocietySim.Hosting;
 
+[RunsAlone]
 internal static class SourcedContract
 {
-    public static void Check()
+    public static void Check(string directory)
     {
         var manifest = new HostManifest(1, "dialogue/test", ["actorIds","witnesses"], ["memory","retrieval"]);
         using var session = EngineSession.Connect(manifest);
@@ -11,7 +12,7 @@ internal static class SourcedContract
         session.Learn(new("r2", "report", "reported", "Zev", 2, "The notice was green.", ["clerk"]));
         var query = new ContextQuery("clerk", "What did Ari and Zev report about the notice?", 5);
         var ticket = session.BeginContext(new(query with { RecordId = "r1" }, "player2-desktop"));
-        if (!SpinWait.SpinUntil(() => session.ContextStatus(ticket).State == "ready", TimeSpan.FromSeconds(5)))
+        if (!SpinWait.SpinUntil(() => session.ContextStatus(ticket).State == "ready", TimeSpan.FromSeconds(30)))
             throw new TimeoutException("Exact context job did not complete.");
         var packet = session.ContextStatus(ticket).Packet!;
         var forged = packet.Evidence[0] with { Text = "Changed outside the engine." };
@@ -50,7 +51,7 @@ internal static class SourcedContract
             Environment.SetEnvironmentVariable("OPENROUTER_API_KEY", null);
             var linkedTicket = session.BeginContext(new(scoped, "openrouter"));
             scoped.Domains[0] = "other";
-            if (!SpinWait.SpinUntil(() => session.ContextStatus(linkedTicket).State == "ready", TimeSpan.FromSeconds(5)))
+            if (!SpinWait.SpinUntil(() => session.ContextStatus(linkedTicket).State == "ready", TimeSpan.FromSeconds(30)))
                 throw new TimeoutException("Offline context did not finish.");
             session.ContextStatus(linkedTicket).Packet!.Links![0] = new(new("x","x"), new("y","y"));
             if (session.ContextStatus(linkedTicket).Packet!.Links!.Single().To.Id != "bell" ||

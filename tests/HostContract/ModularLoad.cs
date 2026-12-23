@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using SocietySim.Hosting;
 
+[RunsAlone]
 internal static class ModularLoad
 {
     public static void Check(string directory)
