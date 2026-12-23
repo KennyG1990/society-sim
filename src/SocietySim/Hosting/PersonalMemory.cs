@@ -302,7 +302,8 @@ internal sealed class PersonalMemory
     public MemoryImage Capture() =>
         new(actors.Keys.Order(StringComparer.Ordinal).ToArray(), ordered.ToArray(), knowledge.Capture())
         {
-            Compacted = foldedCount > 0 ? new(foldedCount, foldedThroughTick, new(foldedHashes, StringComparer.Ordinal)) : null
+            Compacted = foldedCount > 0 ? new(foldedCount, foldedThroughTick, new(foldedHashes, StringComparer.Ordinal)) : null,
+            OwnOutcomes = ownOutcomes.Count > 0 ? [.. ordered.Select(o => o.EventId).Where(ownOutcomes.Contains)] : null
         };
 
     public MemoryImage CaptureCompacted(CompactionPolicy policy, HashSet<string>? protectedIds)

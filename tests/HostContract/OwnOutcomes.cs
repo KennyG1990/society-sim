@@ -89,6 +89,35 @@ internal static class OwnOutcomesContract
         Require(sizes[^1] < sizes[0] * 1.05, $"Eight times as many outcomes, and the save grows: {string.Join(", ", sizes)} bytes.");
     }
 
+    // While memory is switched off its entries wait in the save. They must still be known as the engine's afterwards.
+    private static void SwitchedOff(string root)
+    {
+        foreach (string? encoding in new[] { "br2", null, "br1" })
+        {
+            string slot = Path.Combine(root, $"off-{encoding ?? "plain"}.sim");
+            var on = Manifest(encoding);
+            var off = on with { Enable = [.. on.Enable.Where(m => m != "memory")] };
+            var game = Town(slot, 2, encoding);
+            Live(game, 2, 1, 21);
+            game.Configure(off);
+            game.Configure(on);
+            Live(game, 2, 21, 41);
+            game.Configure(off);
+            game.Save();
+            Require(Events(slot).Length == 80 && Own(slot).SequenceEqual(encoding == "br2" ? Events(slot) : []), $"{encoding ?? "plain"}: {Own(slot).Length} of 80 are known as the engine's while memory is off.");
+            game.Dispose();
+            game = EngineSession.Connect(off, slot);
+            game.Configure(on);
+            Live(game, 2, 41, 61);
+            game.Save();
+            game.Dispose();
+            if (encoding == "br2")
+                Require(Folded(slot) == 120 - 2 * Kept && Fingerprints(slot).Count == 0 && Own(slot).SequenceEqual(Events(slot)), $"{Fingerprints(slot).Count} fingerprints after memory was off.");
+            else Require(Events(slot).Length == 120 && Memory(slot)["ownOutcomes"] == null, "Other formats keep everything and say nothing.");
+            using (EngineSession.Connect(on, slot)) { }
+        }
+    }
+
     private static void Reports(string root)
     {
         string slot = Path.Combine(root, "reports.sim");
@@ -283,6 +312,7 @@ internal static class OwnOutcomesContract
         string root = Path.Combine(directory, "own-outcomes");
         Directory.CreateDirectory(root);
         StopsGrowing(root);
+        SwitchedOff(root);
         Reports(root);
         Discoveries(root);
         OlderSaves(root);

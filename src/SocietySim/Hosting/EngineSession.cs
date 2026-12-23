@@ -725,7 +725,13 @@ public sealed partial class EngineSession : IDisposable
         };
     }
 
-    private Image CaptureForEncoding() => checkpointEncoding == "br2" ? CaptureCompacted() : Capture();
+    private Image CaptureForEncoding()
+    {
+        if (checkpointEncoding == "br2") return CaptureCompacted();
+        // Other formats drop nothing, so they needn't say whose outcomes these are.
+        var full = Capture();
+        return full.Memory?.OwnOutcomes == null ? full : full with { Memory = full.Memory with { OwnOutcomes = null } };
+    }
 
     private static IEnumerable<string> WorkAccounts(WorkdaySetup roster) =>
         roster.Residents.Select(x=>x.Account).Concat(roster.Routes.Select(x=>x.Employer))
