@@ -564,7 +564,7 @@ internal sealed partial class Behavior(string world)
         if (memory != null && (miss != null || Remembers(outcome.Success)) && directory.Allows(actor.ActorId, "witness"))
             memory.ObservePersonalOutcome($"behavior/{intent.IntentId}", outcome.Tick,
                 miss ?? $"Action {intent.ActionId} at {intent.TargetId} was {result.State}.", actor.ActorId,
-                intent.TargetId, intent.ActionId, "behavior");
+                intent.TargetId, intent.ActionId, "behavior", once: true);
         var target = targets[intent.TargetId];
         targets[intent.TargetId] = target with { Reserved = target.Reserved - intent.Units,
             Units = target.Units - (outcome.Success ? intent.Units : 0) };
