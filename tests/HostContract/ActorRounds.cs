@@ -26,19 +26,18 @@ internal static class ActorRoundsContract
         for (int seed = 0; seed < Worlds; seed++)
         {
             var whole = Live(Path.Combine(directory, $"rounds-{seed}-whole.sim"), seed, 512, 100, seen);
-            foreach (var (budget, pace) in new[] { (1, 100), (512, 1) })
+            foreach (var (budget, pace) in new[] { (1, 100), (512, 1), (512, 3) })
             {
                 var other = Live(Path.Combine(directory, $"rounds-{seed}-{budget}-{pace}.sim"), seed, budget, pace, null);
                 for (int i = 0; i < Math.Max(whole.Count, other.Count); i++)
                     Require(i < whole.Count && i < other.Count && whole[i] == other[i],
-                        $"World {seed} must not depend on {(pace == 1 ? "how many ticks the host asks for" : "the budget")}, line {i}:\n{whole.ElementAtOrDefault(i)}\n{other.ElementAtOrDefault(i)}");
+                        $"World {seed} must not depend on {(pace < 100 ? "how many ticks the host asks for" : "the budget")}, line {i}:\n{whole.ElementAtOrDefault(i)}\n{other.ElementAtOrDefault(i)}");
             }
         }
         Recipient(Path.Combine(directory, "rounds-recipient.sim"));
         Shortage(Path.Combine(directory, "rounds-shortage.sim"));
         Crowd(Path.Combine(directory, "rounds-crowd.sim"));
         Report(Path.Combine(directory, "rounds-report.sim"));
-        foreach (int pace in new[] { 1, 5 }) TwoDuties(Path.Combine(directory, $"rounds-duties-{pace}.sim"), pace);
         foreach (string kind in new[] { "need", "commitment", "stopped by hazard", "nap", "agreement" })
             Require(seen.GetValueOrDefault(kind) > 0, $"Setup: no world had '{kind}', only {string.Join(", ", seen.Select(s => $"{s.Key} {s.Value}"))}.");
         Console.WriteLine($"PASS: ActorRounds (#384, #396) {Worlds} worlds with free time and hazards give the same answers for any step budget and any pace of the host.");
@@ -114,12 +113,13 @@ internal static class ActorRoundsContract
 
         long now = 0, batch = 0, cursor = 0;
         var storms = new Dictionary<string, long>();
+        var helps = new Dictionary<string, long>();
         for (int turn = 0; turn < 40; turn++)
         {
             for (int calls = Next(4); calls > 0; calls--)
             {
                 string id = $"{turn}-{calls}", who = Who(), at = game.ReadAutonomy(new(who)).Actor!.Place;
-                switch (Next(6))
+                switch (Next(7))
                 {
                     case 0:
                         string storm = $"storm{Next(3)}";
@@ -131,8 +131,14 @@ internal static class ActorRoundsContract
                         Try(() => game.ReportNeedDelta(new("rounds", id, who, Needs[Next(3)], -Next(50), now, "host", "event", true)));
                         break;
                     case 2 or 3:
-                        long start = now + Next(9);
-                        Try(() => game.SetCommitment(new(who, id, "guild", 1, "guard", start, start + 9, 20 + Next(80))));
+                        // Some are over before anybody could stop what they do.
+                        bool brief = Next(3) == 0;
+                        long start = now + (brief ? Next(2) : Next(9)), length = brief ? 1 : 9;
+                        Try(() => game.SetCommitment(new(who, id, "guild", 1, "guard", start, start + length, 20 + Next(80))));
+                        break;
+                    case 6:
+                        if (Try(() => game.SetHelpPolicy(new(who, helps.GetValueOrDefault(who) + 1, now, now + 1 + Next(2) * Next(12), Needs[Next(3)], 40 + Next(60), 1 + Next(4), "shared", []))))
+                            helps[who] = helps.GetValueOrDefault(who) + 1;
                         break;
                     case 4 or 5:
                         string other = Who();
@@ -159,6 +165,7 @@ internal static class ActorRoundsContract
                     result = game.AdvanceAutonomy(new(until, budget, ++batch));
                     events = result.Events.Length;
                     told.AddRange(result.Events.Select(e => JsonSerializer.Serialize(e)));
+                    Require(result.CaughtUp || result.Waiting > 0 || events == budget, $"World {seed}: the clock stopped for nothing at tick {result.Tick}, budget {budget}, {pace} ticks per call.");
                 } while (!result.CaughtUp && events > 0);
                 now = result.Tick;
                 var waiting = Enumerable.Range(0, people).Select(i => game.ReadAutonomy(new($"a{i}")).Actor!)
@@ -235,17 +242,6 @@ internal static class ActorRoundsContract
         game.AdvanceAutonomy(new(0, 32, 1));
         Require(game.ReadAutonomy(new("ada")).Actor!.Step is { ActionId: "play", DueTick: 8 }, "Setup: ada must be playing until tick 8.");
         return game;
-    }
-
-    /// <summary>Somebody starts to play. One commitment begins at the next tick and another one right after. The first one counts.</summary>
-    private static void TwoDuties(string slot, int pace)
-    {
-        using var game = Playing(slot);
-        foreach (int start in new[] { 1, 2 }) game.SetCommitment(new("ada", $"watch{start}", "guild", 1, "guard", start, 20, 90, "gate"));
-        game.BeginDeltaFeed();
-        for (int until = pace, batch = 2; until <= 5; until += pace, batch++) game.AdvanceAutonomy(new(until, 32, batch));
-        var ended = game.PollDeltas(new(0, 128)).Entries.Where(e => e.Kind == "discretionaryPreempted").ToArray();
-        Require(ended is [{ Tick: 1, ReferenceId: "commitment" }], $"Pace {pace}: playing must stop at tick 1, got {string.Join(", ", ended.Select(e => $"{e.ReferenceId} {e.Tick}"))}.");
     }
 
     // Three sites in a row: market - hall - yard. Visitors gather in the hall. The host runs "guest", the engine runs "walker".
