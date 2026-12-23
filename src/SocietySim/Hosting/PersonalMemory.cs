@@ -375,6 +375,16 @@ internal sealed class PersonalMemory
 
     public static PersonalMemory Restore(MemoryImage image)
     {
+        if (image.Events.Contains(null!)) throw new InvalidDataException("Invalid memory in checkpoint.");
+        try { return Read(image); }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+        {
+            throw new InvalidDataException("Invalid memory in checkpoint.", e);
+        }
+    }
+
+    private static PersonalMemory Read(MemoryImage image)
+    {
         var book = new PersonalMemory();
         if (image.Compacted is { } compacted)
         {

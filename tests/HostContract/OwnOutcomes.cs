@@ -279,15 +279,23 @@ internal static class OwnOutcomesContract
             Live(game, 2, 1, 5);
             game.Save();
             Require(!Memory(slot).ContainsKey("compacted") && Own(slot).Length == 8, "Setup: nothing folded yet.");
-            foreach (string id in new[] { "fire", "feast", "nobody", Own(slot)[0] })
-                SaveEdits.Refuse(Manifest(), slot, "Invalid list of action outcomes", x => x["memory"]!["ownOutcomes"]!.AsArray().Add(id));
-            SaveEdits.Refuse(Manifest(), slot, "Invalid list of action outcomes", x => x["memory"]!["ownOutcomes"] = new JsonArray());
-            SaveEdits.Refuse(Manifest(), slot, "Invalid list of action outcomes", x => x["memory"]!["ownOutcomes"]!.AsArray().Add((JsonNode?)null));
+            foreach (var how in Ways())
+            {
+                foreach (string id in new[] { "fire", "feast", "nobody", Own(slot)[0] })
+                    SaveEdits.Refuse(how, slot, "Invalid list of action outcomes", x => x["memory"]!["ownOutcomes"]!.AsArray().Add(id));
+                SaveEdits.Refuse(how, slot, "Invalid list of action outcomes", x => x["memory"]!["ownOutcomes"] = new JsonArray());
+                SaveEdits.Refuse(how, slot, "Invalid list of action outcomes", x => x["memory"]!["ownOutcomes"]!.AsArray().Add((JsonNode?)null));
+                Damaged(how, slot);
+            }
             Live(game, 2, 5, 40);
             game.Save();
         }
         Require(Fingerprints(slot).Count == 2, "Setup: two reports are folded.");
-        SaveEdits.Refuse(Manifest(), slot, "Invalid memory epoch compaction metadata", x => Count(x, 1));
+        foreach (var how in Ways())
+        {
+            SaveEdits.Refuse(how, slot, "Invalid memory epoch compaction metadata", x => Count(x, 1));
+            SaveEdits.Refuse(how, slot, "Invalid folded observation fingerprint", x => x["memory"]!["compacted"]!["foldedHashes"]!["fire"] = "no fingerprint");
+        }
         SaveEdits.Refuse(Manifest(), slot, "Invalid br2 epoch metadata", x => x["memory"]!["compacted"]!["foldedCount"] = 2);
         SaveEdits.Open(Manifest(), slot, x => Count(x, 2));
 
@@ -300,6 +308,24 @@ internal static class OwnOutcomesContract
             Require(Folded(later) == int.MaxValue && opened.ReadStats().Epoch!.FoldedObservations == int.MaxValue, $"The count stops at its highest value: {Folded(later)}.");
         });
     }
+
+    // A save says the same whether or not the game that opens it uses memory: nothing damaged may be written back.
+    private static HostManifest[] Ways() => [Manifest(), Manifest() with { Enable = ["identity", "behavior"] }];
+
+    private static void Damaged(HostManifest how, string slot)
+    {
+        foreach (Action<JsonObject> damage in new Action<JsonObject>[]
+        {
+            m => m["actors"]!.AsArray().Add((JsonNode?)null), m => m["events"]!.AsArray().Add((JsonNode?)null), m => m["cards"] = new JsonArray((JsonNode?)null),
+            m => m["actors"]!.AsArray().Add(" "), m => m["events"]![0]!["witnesses"] = new JsonArray("stranger"),
+            m => { var twin = m["events"]![0]!.DeepClone(); twin["text"] = "Something else happened."; m["events"]!.AsArray().Add(twin); },
+            m => m["events"]![0]!["tick"] = -1, m => m["cards"] = new JsonArray(Card(-1)), m => m["cards"] = new JsonArray(Card(1, "stranger"))
+        })
+            SaveEdits.Refuse(how, slot, "Invalid memory in checkpoint", x => damage(x["memory"]!.AsObject()));
+    }
+
+    private static JsonNode Card(long tick, string about = "p0") =>
+        System.Text.Json.JsonSerializer.SerializeToNode(new KnowledgeCard("mill", "lore", "recorded", "p0", tick, "Mills grind.", [about]), EngineSession.Json)!;
 
     private static void Count(JsonObject save, int count)
     {

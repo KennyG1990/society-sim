@@ -132,7 +132,7 @@ public sealed partial class EngineSession : IDisposable
                 slot = Path.GetFullPath(checkpoint);
                 lease = new FileStream(slot + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                 if (expectedHash != null || File.Exists(slot)) image = Read(slot, expectedHash);
-                ValidateLoadedImage(image);
+                ValidateLoadedImage(image, plan);
             }
             Apply(plan, manifest.RetrievalDomains);
         }
@@ -153,12 +153,14 @@ public sealed partial class EngineSession : IDisposable
         checkpointEncoding = manifest.CheckpointEncoding ?? "plain";
         compactionPolicy = manifest.Compaction ?? new CompactionPolicy();
         image = ReadFromStream(checkpointStream, expectedHash);
-        ValidateLoadedImage(image);
+        ValidateLoadedImage(image, plan);
         Apply(plan, manifest.RetrievalDomains);
     }
 
-    private void ValidateLoadedImage(Image loaded)
+    private void ValidateLoadedImage(Image loaded, HostPlan plan)
     {
+        // Apply restores the memory it switches on. One that stays switched off is written back as it is, so it is checked here.
+        if (loaded.Memory != null && !plan.Enabled.Contains("memory")) PersonalMemory.Restore(loaded.Memory);
         ValidateEstates(loaded);
         LoadTerminalActors(loaded);
         ValidateInstructions(loaded);
