@@ -335,7 +335,7 @@ internal sealed partial class Behavior
             if (threatened.Count>0)
             {
                 var urgent=Search(mind,actor,available.Where(o=>o.Route.Distance+o.Rule.Duration<=end-tick &&
-                    o.Rule.Effects.Any(e=>e.Delta>0 && threatened.Contains(e.NeedId))),known,later:ahead);
+                    o.Rule.Effects.Any(e=>e.Delta>0 && threatened.Contains(e.NeedId))),known,() => ahead,false,0).Now;
                 if (urgent!=null)
                 {
                     mind=mind with { Search=new(expanded,0,"urgent",urgent.Value) { Rechecked=rechecked } };

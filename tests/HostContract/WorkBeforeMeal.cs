@@ -82,6 +82,28 @@ internal static class WorkBeforeMealContract
         }
     }
 
+    private static void SameWorth(string root)
+    {
+        // Two places to eat, both 6 ticks away and worth the same. From one of them it's one tick to the yard, from the other one 7.
+        foreach (string near in new[] { "cafe", "tavern" })
+        {
+            string[] both = ["cafe", "tavern"];
+            using var game = World(Path.Combine(root, $"same-{near}.sim"), [new("home", ["yard", .. both], []), new("yard", ["home"], ["bench"]), new("cafe", near == "cafe" ? ["home", "yard"] : ["home"], ["table", "broom"]), new("tavern", near == "tavern" ? ["home", "yard"] : ["home"], ["buffet", "mop"])],
+                [("home", "cafe", 6), ("home", "tavern", 6)]);
+            foreach (var (site, target) in new[] { ("yard", "bench"), ("cafe", "broom"), ("tavern", "mop") })
+            {
+                Learn(game, site, target);
+                To(game, Now(game) + 40);
+            }
+            Require(Who(game) is { Place: "home", Step: null, Sightings.Length: 4 }, "Setup: at home, and they know every place.");
+            game.AddNeed(new("w0", "food", 40));
+            long now = Now(game);
+            game.SetCommitment(Job(now + 10, 100));
+            var log = To(game, now + 15);
+            Require(log.First(e => e.Kind == "act").SiteId == near && Done(game) == now + 10, $"They eat in the {near} and are on time: {Text(log)}");
+        }
+    }
+
     private static void NeedFirst(string root)
     {
         // Worth less than the hunger, or not possible: they eat as if there were no job.
@@ -565,7 +587,7 @@ internal static class WorkBeforeMealContract
 
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
-        ("on time", OnTime), ("next best", NextBest), ("need first", NeedFirst), ("food first", FoodFirst), ("never stuck", NeverStuck), ("ends nap", EndsNap), ("stays in bed", StaysInBed), ("one way", OneWayRoads), ("two jobs", TwoJobs), ("open job", OpenJob), ("waits", Waits), ("other things", OtherThings), ("no strength left", NoStrengthLeft), ("leaves with order", LeavesWithOrder), ("snack or rest", SnackOrRest), ("goal in time", GoalInTime), ("two steps", TwoSteps), ("broke", Broke), ("same at any pace", SamePace)
+        ("on time", OnTime), ("next best", NextBest), ("same worth", SameWorth), ("need first", NeedFirst), ("food first", FoodFirst), ("never stuck", NeverStuck), ("ends nap", EndsNap), ("stays in bed", StaysInBed), ("one way", OneWayRoads), ("two jobs", TwoJobs), ("open job", OpenJob), ("waits", Waits), ("other things", OtherThings), ("no strength left", NoStrengthLeft), ("leaves with order", LeavesWithOrder), ("snack or rest", SnackOrRest), ("goal in time", GoalInTime), ("two steps", TwoSteps), ("broke", Broke), ("same at any pace", SamePace)
     ];
 
     public static void Check(string directory)

@@ -134,9 +134,15 @@ internal sealed partial class Behavior
     }
 
     private Plan? Search(Mind mind, Participant actor, IEnumerable<Option> options, Dictionary<string, Sighting> known,
-        bool hazardActive = false, long hereHazardScore = 0, List<Appointment>? later = null)
+        bool hazardActive = false, long hereHazardScore = 0) =>
+        Search(mind, actor, options, known, null, hazardActive, hereHazardScore).Best;
+
+    // The best plan, and the best one they may start now. If those differ, the best one waits for a later commitment.
+    private (Plan? Best, Plan? Now) Search(Mind mind, Participant actor, IEnumerable<Option> options, Dictionary<string, Sighting> known,
+        Func<List<Appointment>>? later, bool hazardActive, long hereHazardScore)
     {
         Plan? best = null;
+        var found = later == null ? null : new List<(Option First, Option? Second, long Arrival, long Gain)>();
         // Direct scoring visits every known candidate. Bound only the more expensive pair expansion.
         var beam = new List<Option>(32);
         foreach (var option in options)
@@ -146,8 +152,8 @@ internal sealed partial class Behavior
             if (beam.Count < 32) beam.Add(option);
             long gain = Expected(mind, option, Score(actor, option.Rule, arrival, option.Route.Distance, option.FamilyOverride));
             if (hazardActive && !HazardAllows(option.Route.Place, gain, known, hereHazardScore)) continue;
-            if (gain > (best?.Value ?? 0) && MayStart(later, gain, option.Route.Place, arrival, option.Rule.Duration, option.Rule.Effects, known, actor))
-                best = new(option, gain);
+            if (gain > 0) found?.Add((option, null, arrival, gain));
+            if (gain > (best?.Value ?? 0)) best = new(option, gain);
         }
         // Consider enabling actions even when the first step alone has negative utility.
         foreach (var first in beam)
@@ -180,12 +186,22 @@ internal sealed partial class Behavior
                 long gain = Expected(mind, first, Expected(mind, second, joint));
                 if (hazardActive && (!HazardAllows(first.Route.Place, gain, known, hereHazardScore) ||
                     !HazardAllows(second.Route.Place, gain, known, hereHazardScore))) continue;
-                if (gain > (best?.Value ?? 0) &&
-                    MayStart(later, gain, second.Route.Place, due - second.Rule.Duration, second.Rule.Duration, [.. first.Rule.Effects, .. second.Rule.Effects], known, actor))
-                    best = new(first, gain, second.Rule.ActionId);
+                if (gain > 0) found?.Add((first, second, due - second.Rule.Duration, gain));
+                if (gain > (best?.Value ?? 0)) best = new(first, gain, second.Rule.ActionId);
             }
         }
-        return best;
+        if (best == null || found == null) return (best, best);
+        var ahead = later!();
+        if (ahead.All(a => a.Value <= best.Value)) return (best, best);
+        // The most valuable first, and the earliest found of those worth the same. So the first one that may start is the best.
+        foreach (var (first, second, arrival, gain) in found.OrderByDescending(f => f.Gain))
+        {
+            var last = second ?? first;
+            if (!MayStart(ahead, gain, last.Route.Place, arrival, last.Rule.Duration, second == null ? first.Rule.Effects : [.. first.Rule.Effects, .. second.Rule.Effects], known, actor)) continue;
+            var now = new Plan(first, gain, second?.Rule.ActionId);
+            return gain == best.Value ? (now, now) : (best, now);
+        }
+        return (best, null);
     }
 
     private Dictionary<string, Sighting> BuildPlanningKnown(Mind mind)
@@ -242,15 +258,9 @@ internal sealed partial class Behavior
     private bool HelpsAtZero(Participant actor, NeedEffect[] effects) =>
         effects.Any(e => e.Delta > 0 && actor.Levels.Any(l => l.NeedId == e.NeedId && Level(l, tick) == 0));
 
-    // The best thing they know of for their needs, and the best one they may start now. If those differ, the best one waits.
     private (Plan? Best, Plan? Now) PlanForNeeds(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known,
-        List<Route> routes, Func<List<Appointment>> later, bool hazardActive, long hereHazardScore)
-    {
-        var best = Search(mind, actor, Options(mind, identity, known, routes, includeRights: agreements.Count > 0), known, hazardActive, hereHazardScore);
-        if (best == null || mind.Goals == null || later().All(a => a.Value <= best.Value)) return (best, best);
-        var now = Search(mind, actor, Options(mind, identity, known, routes, includeRights: agreements.Count > 0), known, hazardActive, hereHazardScore, later());
-        return now != null && now.Value == best.Value ? (now, now) : (best, now);
-    }
+        List<Route> routes, Func<List<Appointment>> later, bool hazardActive, long hereHazardScore) =>
+        Search(mind, actor, Options(mind, identity, known, routes, includeRights: agreements.Count > 0), known, mind.Goals == null ? null : later, hazardActive, hereHazardScore);
 
     private bool FindUncoveredNeedExploration(
         Mind mind,
