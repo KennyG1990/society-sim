@@ -255,8 +255,7 @@ internal static class InTimeForLaterContract
         Require(land.Done("small") == now && land.Done("big") == now + 12 && land.Visited("hut"), $"They do all three: {land}");
         Require(land.Log.First(e => e.Step != null).Step!.Destination == "shop", $"The small job comes first: {land}");
         // Without the big job there's time for everything, so the search comes first. It's worth more.
-        using var free = new Land(Path.Combine(root, "free.sim"), "home-shop:1 home-hut:9");
-        free.Learn("shop");
+        using var free = new Land(Path.Combine(root, "free.sim"), "home-shop:3 home-hut:1");
         free.Commit("ghost", free.Now, free.Now + 90, 60, null);
         free.Commit("small", free.Now, free.Now + 60, 40, "shop", lead: true);
         free.To(free.Now + 80);
