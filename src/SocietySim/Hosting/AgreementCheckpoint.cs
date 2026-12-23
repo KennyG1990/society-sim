@@ -61,7 +61,7 @@ internal sealed partial class Behavior
                     ModuleCatalog.CheckId(e.TargetId, "targetId");
                     Require(targets.ContainsKey(e.TargetId), "Unknown saved entitlement target.");
                     if (e.SiteId != null)
-                        Require(sites[e.SiteId].Targets.Contains(e.TargetId), "Saved entitlement target site mismatch.");
+                        Require(Map.HasTarget(e.SiteId, e.TargetId), "Saved entitlement target site mismatch.");
                 }
                 if (e.RequiredTag != null) ModuleCatalog.CheckId(e.RequiredTag, "requiredTag");
                 if (e.Reason != null)

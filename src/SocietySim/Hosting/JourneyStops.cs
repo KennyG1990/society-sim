@@ -48,17 +48,11 @@ internal sealed partial class Behavior
     private StopRecord[]? CaptureStops() =>
         stops.Count==0 ? null : stops.Values.OrderBy(s=>s.Order).Select(s=>s.Row).ToArray();
 
-    private bool Segment(string from,string to,int revision)
+    private MapPast PastMap()
     {
-        if (revision == 0)
-            return World.Sites.Any(s=>s.SiteId==from && s.Neighbors.Contains(to));
-        var edge=changes.Take(revision - foldedThrough).LastOrDefault(c=>c.SiteId==from && c.Other==to &&
-            c.Kind is "connect" or "disconnect");
-        if (edge != null) return edge.Kind == "connect";
-        if (foldedMap is { } fm)
-            return fm.Sites.FirstOrDefault(s => s.SiteId == from)?.Neighbors.Contains(to) == true &&
-                !fm.Disconnected.Contains(new(from, to));
-        return World.Sites.Any(s=>s.SiteId==from && s.Neighbors.Contains(to));
+        pastMap ??= new(World);
+        pastMap.Read(foldedMap, changes);
+        return pastMap;
     }
 
     private void ValidateStop(JourneyStop r, Mind m, PendingStep trip, long turns)
@@ -67,17 +61,15 @@ internal sealed partial class Behavior
         ModuleCatalog.CheckId(r.Reason,"reason");
         // A stop from before the folded changes was checked when it happened. Its map is gone, so only its own facts are checked again.
         bool mapGone = r.MapRevision > 0 && r.MapRevision < foldedThrough;
-        bool retiredAtStop = r.MapRevision > 0 && !mapGone &&
-            (foldedMap?.RetiredSites.Contains(r.SiteId, StringComparer.Ordinal) == true ||
-             changes.Take(Math.Max(0, r.MapRevision - foldedThrough)).Any(c => c.SiteId == r.SiteId && c.Kind == "retire"));
+        var past = PastMap();
         Require(r.World==world && r.SessionId==null && r.ActorId==m.Profile.ActorId &&
             r.Revision>=0 && r.Revision<=(m.Owner?.Revision??0) && World.Execution!="sim" &&
             trip.ActionId==null && trip.Work==null && trip.Asset==null && trip.Token==r.Token &&
             trip.Destination==r.Destination && r.Origin!=r.SiteId && r.SiteId!=r.Destination &&
             (trip.MapRevision??0)>=0 && r.MapRevision>=(trip.MapRevision??0) && r.MapRevision<=CurrentMapRevision &&
             sites.ContainsKey(r.SiteId) && sites.ContainsKey(r.Origin) && sites.ContainsKey(r.Destination) &&
-            !retiredAtStop &&
-            (mapGone || Segment(r.Origin,r.SiteId,r.MapRevision) && Segment(r.SiteId,r.Destination,r.MapRevision)) &&
+            !past.Retired(r.SiteId,r.MapRevision) &&
+            (mapGone || past.Connected(r.Origin,r.SiteId,r.MapRevision) && past.Connected(r.SiteId,r.Destination,r.MapRevision)) &&
             turns>0 && turns<=m.Turns && TripToken(m with { Place=r.Origin,Turns=turns },trip)==r.Token,
             "Expected a confirmed intermediate site on the original journey.");
         // Repricing a passage during transit cannot change when this trip started.
@@ -86,13 +78,7 @@ internal sealed partial class Behavior
         if (trip.TravelTicks is int tt) cost = tt;
         else if (tripRev == 0) cost = 1;
         else if (tripRev < foldedThrough) cost = (int)Math.Clamp(trip.DueTick, 1, 10000);
-        else
-        {
-            cost = changes.Take(tripRev - foldedThrough)
-                .LastOrDefault(c => c.Kind == "connect" && c.SiteId == r.Origin && c.Other == r.Destination)?.Cost
-                ?? foldedMap?.TravelCosts.FirstOrDefault(tc => tc.From == r.Origin && tc.To == r.Destination)?.Ticks
-                ?? 1;
-        }
+        else cost = past.Ticks(r.Origin, r.Destination, tripRev);
         long start=trip.DueTick-cost;
         Require(start>=0 && r.Tick>=start && r.Tick<=tick &&
             (r.Elapsed==null || r.Elapsed is >0 and <=10000 && r.Elapsed<=r.Tick-start),

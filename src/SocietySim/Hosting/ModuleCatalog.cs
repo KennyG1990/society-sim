@@ -129,6 +129,8 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? TargetReplenishmentVersion { get; init; }
     public int? DiplomacyVersion { get; init; }
     public int? TellableVersion { get; init; }
+    public int? DisplayNameVersion { get; init; }
+    public int? SocialTextVersion { get; init; }
     public string[]? Domains { get; init; }
 }
 public sealed record SetupProblem(string Module, string Code, string Detail);
@@ -144,14 +146,14 @@ public static class ModuleCatalog
 
     public static ModuleSpec[] Describe() =>
     [
-        new("identity", ["actorIds"], ["actorIdentity"], ["bindActor", "resolveActor", "recordLifecycle", "lifecycleStatus", "recordHousehold", "householdStatus"]) { IdentityVersion = 1, LifecycleVersion = 1, HouseholdVersion = 1 },
+        new("identity", ["actorIds"], ["actorIdentity"], ["bindActor", "resolveActor", "recordLifecycle", "lifecycleStatus", "recordHousehold", "householdStatus"]) { IdentityVersion = 1, DisplayNameVersion = 1, LifecycleVersion = 1, HouseholdVersion = 1 },
         new("chronicle", [], ["causalChronicle"], ["recordChronicle", "explainChronicle", "chronicleStatus"]) { ChronicleVersion = 1 },
         new("institutions", [], ["collectiveMandates"], ["govern", "institutionStatus"], ["identity", "social", "economy"]) { InstitutionVersion = 1, SuccessionVersion = 1, InstructionVersion = 1, MultiHeirEstateVersion = 1, FundedDispatchVersion = 1, SecretBallotVersion = 1, UtilityVersion = 1, FacilityVersion = 1, MarketZoneVersion = 1 },
         new("cooperation", [], ["mutualAid"], ["setCooperation", "cooperationStatus"], ["institutions", "behavior"]) { CooperationVersion = 1 },
         new("deliberation", [], ["ambitions", "experiments"], ["setAmbition", "suggestAction", "measure", "studyStatus", "prepareDecision", "resolveDecision"], ["identity", "behavior"]) { DeliberationVersion = 1, ComparisonVersion = 1, ProjectVersion = 1, DecisionPacketVersion = 1, DecisionRetrievalVersion = 1 },
         new("commerce", [], ["tradeLots", "tradeOrders"], ["trade", "tradeStatus", "previewSettlement", "planWorkshop", "planBusiness", "planProcess"]) { CommerceVersion = 1, SupplierVersion = 1, SettlementVersion = 1, ProcurementVersion = 1, WorkshopVersion = 1, BusinessVersion = 1, ProcessVersion = 1, LeaseVersion = 1, ConsumeVersion = 1 },
         new("markets", [], ["marketDynamics", "civicTaxation", "covertMarkets"], ["configureMarket", "setTaxPolicy", "marketTrade", "recordMarketSignal", "seizeCovert", "marketStatus"], ["economy", "commerce", "institutions"]) { MarketDynamicsVersion = 1, MarketPricingVersion = 1, MarketHistoryVersion = 1, TaxationVersion = 1, CovertMarketVersion = 1 },
-        new("social", [], ["socialBeliefs"], ["recordSocial", "socialStatus", "socialVeracity", "socialTellable", "recordContest", "contestStatus"], ["identity"]) { SocialVersion = 1, SocialExchangeVersion = 1, RivalryVersion = 1, MandateVersion = 1, DeceptionVersion = 1, ContestVersion = 1, GossipDialogueVersion = 1, TellableVersion = 1 },
+        new("social", [], ["socialBeliefs"], ["recordSocial", "socialStatus", "socialVeracity", "socialTellable", "recordContest", "contestStatus"], ["identity"]) { SocialVersion = 1, SocialExchangeVersion = 1, RivalryVersion = 1, MandateVersion = 1, DeceptionVersion = 1, ContestVersion = 1, GossipDialogueVersion = 1, TellableVersion = 1, SocialTextVersion = 1 },
         new("coalitions", [], ["informalCoalitions", "socialNorms"], ["formCoalition", "pledgeCoalition", "declareAction", "defineNorm", "reportNormBreach", "coalitionStatus"], ["social"]) { CoalitionVersion = 1, NormVersion = 1 },
         new("affect", [], ["affectState"], ["recordAffect", "supportAffect", "affectStatus"], ["identity"]) { AffectVersion = 1 },
         new("skills", [], ["skillMastery", "apprenticeships", "crewProjects"],
@@ -567,5 +569,16 @@ public static class ModuleCatalog
     internal static void CheckId(string? value, string name)
     {
         if (!ValidId(value)) throw new ArgumentException("Supply a nonblank ID of up to 256 characters.", name);
+    }
+
+    internal static bool ValidSingleLineText(string? value, int maxLength) =>
+        !string.IsNullOrWhiteSpace(value) &&
+        value.Length <= maxLength &&
+        !value.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029');
+
+    internal static void CheckSingleLineText(string? value, string name, int maxLength)
+    {
+        if (!ValidSingleLineText(value, maxLength))
+            throw new ArgumentException($"Supply nonblank single-line text without control characters of up to {maxLength} characters.", name);
     }
 }

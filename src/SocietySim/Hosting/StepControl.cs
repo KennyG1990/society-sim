@@ -128,7 +128,7 @@ internal sealed partial class Behavior
     private StepAttribution? BuildWalkAttribution(Mind mind, Participant actor, string purpose, Route route,
         bool discretionaryWalk, string? heldOrderKey, AssetReturnOffer? assetOffer, SustainedCandidate? bestSus,
         Plan? plan, HazardRecord? activeHazard, PersonalMemory? memory, ActorIdentity? identity = null,
-        string? exploreNeedId = null)
+        string? exploreNeedId = null, string? searchGoalId = null)
     {
         if (World.AttributeCauses != true) return null;
         string primaryKind;
@@ -204,6 +204,8 @@ internal sealed partial class Behavior
             primaryCause = new(primaryKind, route.Place, SiteId: route.First, Tick: tick);
             if (purpose == "explore" && exploreNeedId != null)
                 secondaryCause = new("need", exploreNeedId, Tick: tick);
+            else if (searchGoalId != null)
+                secondaryCause = new("goal", searchGoalId, SubjectId: "search", Tick: tick);
         }
         return BuildAttribution(mind.Profile.ActorId, primaryKind, primaryId, primaryCause, activeHazard, memory, secondaryCause);
     }

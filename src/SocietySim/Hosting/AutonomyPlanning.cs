@@ -16,8 +16,8 @@ internal sealed partial class Behavior
     private Mind Look(Mind mind)
     {
         var site = sites[mind.Place];
-        var exits = site.Neighbors.Where(n => OpenFor(mind.Profile.ActorId, site.SiteId, n)).ToArray();
-        var seen = site.Targets.Where(id=>targets.ContainsKey(id) && !detached.Contains(id)).Select(id =>
+        var exits = Map.Exits(site.SiteId).Where(n => OpenFor(mind.Profile.ActorId, site.SiteId, n)).ToArray();
+        var seen = Map.Targets(site.SiteId).Where(id=>targets.ContainsKey(id) && !detached.Contains(id)).Select(id =>
         {
             var supply = targets[id];
             return new SeenTarget(id, supply.Last.ResourceId, EffectiveTargetUnits(id, supply, tick) - supply.Reserved);
@@ -27,9 +27,9 @@ internal sealed partial class Behavior
             Sheltered = site.Sheltered == true ? true : null,
             Tags = site.Tags?.ToArray()
         };
-        if (CurrentMapRevision > 0 || passages.Count > 0)
-            current=ObserveMap(current,site,mind.Sightings.FirstOrDefault(s=>s.SiteId==mind.Place && tick-s.Tick<World.Retention));
         var retained = mind.Sightings.Where(s => s.SiteId != mind.Place && tick - s.Tick < World.Retention);
+        if (CurrentMapRevision > 0 || passages.Count > 0)
+            current=ObserveMap(current,site,mind.Sightings.FirstOrDefault(s=>s.SiteId==mind.Place && tick-s.Tick<World.Retention),retained);
         var updated = CheckDirections(mind with { Sightings = [.. retained, current] },current);
         if (discretionaryActors.Count > 0) updated = UpdateSeenPeers(updated);
         return updated;
@@ -532,19 +532,40 @@ internal sealed partial class Behavior
         long topCompetitor = Math.Max(plan?.Value ?? 0, Math.Max(assetValue, orderActionable ? orderScore : 0));
         if (bestSus != null && bestSus.Score <= topCompetitor)
             bestSus = null;
-        if (!assigned && carryingRoute==null && mind.Directions!=null &&
-            Investigate(ref mind,identity,actor,known,routes,Math.Max(Math.Max(plan?.Value??0, assetValue), bestSus?.Score ?? 0),ref depart,assetOffer?.Path ?? bestSus?.Route,hazardActive,hereHazardScore) is {} trip)
+        bool thinking = Planner?.Goal(id)?.Rivals != null && mind.Search?.Cursor != null;
+        long rival = Math.Max(Math.Max(plan?.Value??0, assetValue), bestSus?.Score ?? 0);
+        List<Appointment>? later = null;
+        List<Appointment> Later() => later ??= Ahead(mind, actor, identity, known, routes, hazardActive, hereHazardScore);
+        var search = assigned || thinking ? null
+            : FindPlaceSearch(mind,actor,identity,known,routes,rival,Later,hazardActive,hereHazardScore);
+        bool commitmentProtected = (mind.Choice?.Tick == tick && mind.Choice.Reason is "commitment" or "right")
+            || plan?.First.Rule.AgreementOnly == true
+            || (Planner != null && plan != null && Outstanding(actor, Planner.Goal(id)));
+        // If nothing they know of helps a need, they would explore for it. That can be worth more than the search.
+        if (search != null && wants && carryingRoute == null && assetOffer == null && !orderActionable && !commitmentProtected &&
+            FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan,
+                hazardActive, hereHazardScore, hereSeverity, out _, out long uncovered, out _) && uncovered >= search.Value)
+            search = null;
+        string? searchGoalId = null;
+        // A search can end anywhere. So whoever looked for a place also makes sure to be on time for what is worth more.
+        bool hasSearched = mind.Goals?.Any(g => g.SearchedAt != null) == true;
+        Route? trip = assigned || carryingRoute!=null || mind.Directions==null ? null
+            : Investigate(ref mind,identity,actor,known,routes,search?.Value ?? rival,ref depart,assetOffer?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,hasSearched ? Later : null);
+        // The search already leaves time for everything later that is worth more. Only a lead worth more that they can follow now comes first.
+        if (search!=null && trip==null)
+        {
+            mind=mind with { Goals=search.Goals, Choice=search.Reason };
+            searchGoalId=search.Reason.GoalId;
+            trip=search.Route;
+        }
+        if (trip!=null)
         {
             carryingRoute=trip;
             plan=null;
             bestSus=null;
         }
-        bool thinking = Planner?.Goal(id)?.Rivals != null && mind.Search?.Cursor != null;
         Route? exploreOverrideRoute = null;
         string? exploreNeedId = null;
-        bool commitmentProtected = (mind.Choice?.Tick == tick && mind.Choice.Reason is "commitment" or "right")
-            || plan?.First.Rule.AgreementOnly == true
-            || (Planner != null && plan != null && Outstanding(actor, Planner.Goal(id)));
         bool canConsiderUncoveredExplore = wants && carryingRoute == null && assetOffer == null && !orderActionable &&
             !thinking && !commitmentProtected;
         if (canConsiderUncoveredExplore && (bestSus != null || plan != null) &&
@@ -645,14 +666,39 @@ internal sealed partial class Behavior
         {
             mind = ClearDiscretionaryForPreemption(mind, !IsDiscretionaryEnabled(mind) ? "policy" : "priority");
         }
-        if (route == null && plan == null && mind.Place != mind.Profile.Home && !thinking && !blockedForShelter &&
-            (!hazardActive || PerceivedHazardSeverity(mind.Profile.Home, known, out _) == 0))
-            route = routes.FirstOrDefault(r => r.Place == mind.Profile.Home);
+        if (route == null && plan == null && !thinking && !blockedForShelter)
+        {
+            if (mind.Place != mind.Profile.Home && (!hazardActive || PerceivedHazardSeverity(mind.Profile.Home, known, out _) == 0))
+                route = routes.FirstOrDefault(r => r.Place == mind.Profile.Home);
+            // A search can end far from home, or close to where they have to be next. Going home first could make them late.
+            if (!assigned && hasSearched)
+            {
+                if (route != null && Later().Any(a => !CanGoHome(a, route, known))) route = null;
+                if (route == null)
+                    foreach (var a in Later().OrderByDescending(a => a.Value))
+                    {
+                        long leave = LeaveAt(a, mind.Place, a.Route.Distance, mind.Profile.Home);
+                        if (leave > tick)
+                        {
+                            if (leave < a.Start) depart = Math.Min(depart, leave);
+                            continue;
+                        }
+                        // At a dangerous place on the way they would look for shelter again. So they only go through there when it's time to work.
+                        if (hazardActive && a.Route.First != a.Route.Place && PerceivedHazardSeverity(a.Route.First, known, out _) > 0) continue;
+                        // One that starts sooner must not make them miss one worth more.
+                        if (Later().Any(b => b.Value > a.Value && !LeavesTimeFor(b, a.Route, known, actions[a.Rule.ActionId].Duration))) continue;
+                        carryingRoute = route = a.Route;
+                        mind = mind with { Choice = new(tick, "investigate", a.Rule.GoalId, Math.Min(a.Start + a.Rule.End - a.Rule.Start, GoalHorizonEnd(a.Rule)), a.Value) };
+                        break;
+                    }
+            }
+        }
         if (route is { Distance: > 0 } && tick <= MaxTick-Travel(known[mind.Place],route.First))
         {
             if (mind.Shelter != null)
                 mind = mind with { Shelter = null };
             string purpose = discretionaryWalk ? "discretionary"
+                : searchGoalId != null ? "explore"
                 : plan != null || carryingRoute != null ? "seek"
                 : exploreNeedId != null ? "explore"
                 : route.Place == mind.Profile.Home ? "return"
@@ -665,7 +711,7 @@ internal sealed partial class Behavior
                         mind.Choice?.Reason=="order" && mind.Choice.Tick==tick ? key : null,
                         mind.Choice?.Reason=="returnAsset" && mind.Choice.Tick==tick ? assetOffer : null,
                         mind.Choice?.Reason=="sustainedSeek" && mind.Choice.Tick==tick ? bestSus : null,
-                        plan,RelevantWalkHazard(hereHazard,hereSeverity,route.Place,known),memory,identity,exploreNeedId) };
+                        plan,RelevantWalkHazard(hereHazard,hereSeverity,route.Place,known),memory,identity,exploreNeedId,searchGoalId) };
             walk = walk with { Token = TripToken(mind, walk) };
             return mind with { Step = walk, Due = walk.DueTick, Priority = 0 };
         }
