@@ -330,7 +330,7 @@ internal sealed partial class Commerce
             rows += paid;
             if (!order) continue;
             long needed = deliveries.TryGetValue(id, out var d) ? checked(d.Units * (d.Price + d.Wage)) : 0;
-            if (bank!.HeldOrZero(id) != needed) throw new InvalidDataException("Escrow mismatch.");
+            if (bank!.HeldForOrder(id) != needed) throw new InvalidDataException("Escrow mismatch.");
         }
         if (rows != (bank?.TradePaymentCount ?? 0)) throw new InvalidDataException("Unmatched market payment.");
     }

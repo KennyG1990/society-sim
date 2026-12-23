@@ -78,7 +78,7 @@ internal static partial class SavedTradeStateContract
         s.At++;
         s.Do(new Trade("there", "deliver", "p4", 0, "order", Units: 5));
         s.Gone("sale", "order", "up", "there");
-        Require(s.Town.Bank.HeldOrZero("caravan/c1") == 20 && s.Town.Bank.CaravanEscrows.Count() == 1, "What a caravan holds isn't the trade's to drop.");
+        Require(s.Town.Bank.HeldForCaravan("c1") == 20 && s.Town.Bank.CaravanEscrows.Count() == 1, "What a caravan holds isn't the trade's to drop.");
         s.At++;
         s.Do(new Trade("caravan/c2", "wage", "p5", 0, Other: "p6", Price: 1));
         s.Town.Bank.Settle("caravan", "sent2", "p1", "p1", 5, order: "caravan/c2", reserve: true);
