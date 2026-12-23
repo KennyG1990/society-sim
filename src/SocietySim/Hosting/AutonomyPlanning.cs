@@ -225,13 +225,14 @@ internal sealed partial class Behavior
     }
 
     // Where someone looks around for the sake of a need. If a commitment that is worth more opens later, they only go
-    // where they can come back from in time (#425).
+    // where they can come back from in time (#425). If no unseen place ever fits between two windows, they go anyway.
     private Route? ExploreInTime(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known,
         List<Route> routes, Route? nearest, long worth, bool hazardActive)
     {
         if (nearest == null || mind.Goals == null || NextAppointment(mind, actor, identity, known, routes, worth) is not { } later) return nearest;
         var fromLater = WeightedRoutes(later.Route.Place, known, null, mind.Profile.ActorId);
-        return NextExplorableRoute(mind.Profile.ActorId, routes, known, hazardActive, r => LeavesTimeFor(later, r, fromLater));
+        Route? Next(Func<Route, bool> fits) => NextExplorableRoute(mind.Profile.ActorId, routes, known, hazardActive, fits);
+        return Next(r => LeavesTimeFor(later, r, fromLater)) ?? (Next(r => FitsBetween(later, r, fromLater)) == null ? nearest : null);
     }
 
     private bool FindUncoveredNeedExploration(

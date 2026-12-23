@@ -186,6 +186,38 @@ internal static class ExploreInTimeContract
         }
     }
 
+    private static void NeverStuck(string root)
+    {
+        // The only place nobody has seen is a farm. Work is next door every 20 or 21 ticks, takes four and is worth more than any hunger.
+        // So the farm and back, from work, must fit into 16 or 17. That's a farm seven ticks from home.
+        foreach (var (period, window) in new[] { (20, 5), (21, 4) })
+            foreach (int way in new[] { 3, 7, 8, 9, 30 })
+                foreach (int hunger in new[] { 0, 40 })
+                {
+                    using var game = World(Path.Combine(root, $"farm-{period}-{way}-{hunger}.sim"), [new("home", ["yard", "farm"], []), new("yard", ["home"], ["bench"]), new("farm", ["home"], [])], [("home", "farm", way)]);
+                    Learn(game, "yard", "bench");
+                    To(game, 10);
+                    game.AddNeed(new("w0", "food", hunger));
+                    game.SetCommitment(Job(12, 100) with { End = 12 + window, Period = period });
+                    int shifts = 0;
+                    for (int day = 0; day < 10; day++)
+                    {
+                        To(game, 11 + period * (day + 1));
+                        if (Done(game) == 12 + period * day) shifts++;
+                    }
+                    Require(Who(game).Sightings.Any(s => s.SiteId == "farm"), $"They find the farm, {way} away, period {period}, hunger {hunger}, {shifts} shifts.");
+                    Require(way > 7 ? shifts is > 5 and < 10 : shifts == 10, $"They only miss work if it never fits, {way} to the farm, period {period}, hunger {hunger}, {shifts} shifts.");
+                }
+        // They live ten ticks from work and set out when it opens, so they start ten ticks late. A place that fits only after an early start would never fit.
+        using var late = World(Path.Combine(root, "late.sim"), [new("home", ["yard", "farm"], []), new("yard", ["home"], ["bench"]), new("farm", ["home"], [])], [("home", "yard", 10), ("home", "farm", 22)]);
+        Learn(late, "yard", "bench");
+        To(late, 40);
+        late.AddNeed(new("w0", "food", 0));
+        late.SetCommitment(Job(45, 100) with { End = 61, Period = 60 });
+        To(late, 400);
+        Require(Who(late).Sightings.Any(s => s.SiteId == "farm"), "They find the farm although they always start late.");
+    }
+
     private static void SmallerNeed(string root)
     {
         // They could play at home. Looking for food is worth more, but there's no time for it before work.
@@ -261,7 +293,7 @@ internal static class ExploreInTimeContract
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
         ("on time", OnTime), ("nothing helps", NothingHelps), ("need first", NeedFirst), ("other side", OtherSide),
-        ("farther counts", FartherCounts), ("smaller need", SmallerNeed), ("going home", GoingHome), ("same at any pace", SameAtAnyPace)
+        ("farther counts", FartherCounts), ("never stuck", NeverStuck), ("smaller need", SmallerNeed), ("going home", GoingHome), ("same at any pace", SameAtAnyPace)
     ];
 
     public static void Check(string directory)
