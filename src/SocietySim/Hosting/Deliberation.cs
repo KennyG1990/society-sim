@@ -188,10 +188,9 @@ internal sealed partial class Behavior
         actors[goal.ActorId].Levels.Any(l=>l.NeedId==goal.NeedId) &&
         (goal.Suggestion==null || actions.ContainsKey(goal.Suggestion));
 
-    // What someone who has just arrived set off for, unless that was a commitment.
+    // What someone last set off for, and what it was worth to them then.
     private static Plan? UnderWay(Mind mind, IEnumerable<Option> options) =>
-        mind.LastResult is { Kind: "arrived", Step: { NextAction: not null } step } && mind.Search is { } search &&
-        (mind.Goals == null || mind.Choice?.Reason == "need") &&
+        mind.LastResult is { Step: { NextAction: not null } step } && mind.Search is { } search &&
         options.FirstOrDefault(o => o.Target.TargetId == step.TargetId && o.Rule.ActionId == step.NextAction) is { } option ? new(option, search.Value) : null;
 
     private Plan? Extend(ref Mind mind, Participant actor, ActorIdentity identity, Dictionary<string,Sighting> known,

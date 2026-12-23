@@ -88,6 +88,9 @@ internal static class DangerOnTheWayContract
         internal string Ticket => Game.ShortageStatus(new(Status: null)).Tickets.SingleOrDefault()?.Status ?? "gone";
         internal long? Done(string id) => Mind.Goals!.Single(g => g.Rule.GoalId == id).Fulfilled;
 
+        /// <summary>The game doesn't let them walk straight to this place from the dangerous one.</summary>
+        internal string? Refuse;
+
         internal void To(long tick, bool reopen = false, bool jump = false)
         {
             while (Now < tick)
@@ -99,6 +102,7 @@ internal static class DangerOnTheWayContract
                     Log.AddRange(now.Events);
                     caughtUp = now.CaughtUp;
                     if (!host || Mind is not { Waiting: true, Step: { } step } m) continue;
+                    if (m.Place == Danger && step.Destination == Refuse) { Game.RespondAutonomy(new(Me, step.Token, false)); Change("disconnect", Danger, Refuse); continue; }
                     Game.RespondAutonomy(new(Me, step.Token, true) { Work = step.Work is not { } work ? null : new(work.OrderId, work.SubjectId, work.Quantity, work.Output, m.Place, "guild"),
                         Asset = step.Asset == null ? null : new("kit", Me, "keeper", "attic", "good", "guild", 1, PossessionConfirmed: true) });
                     if (step.Destination != m.Place) Log.Add(new(Me, Now, "arrived", step.Destination));
@@ -492,6 +496,27 @@ internal static class DangerOnTheWayContract
             land.To(land.Until - 1);
             Require(land.Done("job") != null == (severity == 1) && land.Entered == (severity == 1 ? land.Log.Count(e => e.Kind == "arrived" && e.SiteId == "hall") : 0), $"Told, severity {severity}: {land}");
         }
+        // The rest of the way gets shorter while they walk. In danger they go on and wait there. Without danger they wait where they are, because
+        // there's no quick way back home.
+        // If it's called off, a later job is no reason to go on now.
+        foreach (string what in new[] { "shortcut", "shortcut, safe", "called off" })
+        {
+            using var land = new Land(Path.Combine(root, $"later-{what.Replace(' ', '-')}.sim"), what == "shortcut, safe" ? "home>hall:3 hall-attic:20 attic>home:12" : "home-hall:3 hall-attic:20");
+            land.Learn("hall", "attic");
+            if (what != "shortcut, safe") land.Report(5, 200);
+            long opens = land.Now + 30;
+            land.Commit("job", 50, "attic", ticks: 2, wait: 30);
+            if (what == "called off") land.Commit("other", 50, "attic", ticks: 2, wait: 100);
+            for (int i = 0; i < 40 && land.Mind.Step is not { Destination: "hall" }; i++) land.To(land.Now + 1);
+            Require(land.Mind.Step is { Destination: "hall" }, $"Setup: on the way to the job, {what}. {land}");
+            if (what == "called off") Require(land.Game.SetCommitment(land.Mind.Goals!.Single(g => g.Rule.GoalId == "job").Rule with { Revision = 2, Active = false }), "Setup: called off.");
+            else land.Change("connect", "hall", "attic", 4);
+            for (int i = 0; i < 30 && land.Log.Count(e => e.Kind == "arrived") < 2; i++) land.To(land.Now + 1);
+            Require(land.Log.Where(e => e.Kind == "arrived").Select(e => e.SiteId).SequenceEqual(["hall", what == "called off" ? "home" : "attic"]) &&
+                (what == "called off" || land.Log.Last(e => e.Kind == "arrived").Tick < opens == (what == "shortcut")), $"A job, {what}, opens at {opens}: {land}");
+            land.To(land.Now + 110);
+            Require(land.Done(what == "called off" ? "other" : "job") != null, $"A job, {what}, in the end: {land}");
+        }
     }
 
     private static void Goals(string root)
@@ -647,6 +672,41 @@ internal static class DangerOnTheWayContract
                 land.To(land.Until - 1);
                 Require((what == "meal" ? land.Did("act", "attic") : land.Done("job") != null) && land.TurnedBack("home") == null, $"Slowly, looking for a {what}, budget {budget}: {land}");
             }
+        // The road ahead is closed when they get there, but there's another one.
+        using (var land = new Land(Path.Combine(root, "slow-closed.sim"), "home-hall:1 hall-lane:4 hall-attic:3 lane-attic:4", execution: "host", more: "toy-attic"))
+        {
+            land.Learn("hall", "lane", "attic");
+            land.Report(1, 100);
+            land.Game.AddNeed(new(Me, "joy", 80));
+            Think(land, 1);
+            land.Refuse = "attic";
+            land.To(land.Until - 1);
+            Require(land.Did("arrived", "lane") && land.Did("act", "attic") && land.TurnedBack("home") == null, $"Slowly, and the road is closed: {land}");
+        }
+        // They set off for the toy in the attic, and when they get to the hall there's one right there.
+        using (var land = new Land(Path.Combine(root, "slow-luck.sim"), "home-hall:3 hall-attic:4", "", more: "toy-attic toy-hall"))
+        {
+            land.Game.ReconcileTarget(new("danger", "toy-hall", 0, 1, land.Now, "host", "none left"));
+            land.Learn("hall", "attic");
+            land.Report(3, 100);
+            land.Game.AddNeed(new(Me, "joy", 80));
+            land.Lose("food", 60);
+            Think(land, 6, rivals: false, importance: 5);
+            for (int i = 0; i < 40 && land.Mind.Step is not { Destination: "hall" }; i++) land.To(land.Now + 1);
+            Require(land.Mind.Step is { Destination: "hall" }, $"Setup: on the way to the toy. {land}");
+            land.Game.ReconcileTarget(new("danger", "toy-hall", 50, 2, land.Now, "host", "a new one"));
+            land.To(land.Until - 1);
+            Require(land.Did("act", "hall") && !land.Did("arrived", "attic"), $"Slowly, and a nearer toy turns up: {land}");
+        }
+        // Without danger they still stop at every place to think it over.
+        using (var land = new Land(Path.Combine(root, "slow-safe.sim"), Row, more: "toy-attic"))
+        {
+            land.Learn("hall", "attic");
+            land.Game.AddNeed(new(Me, "joy", 80));
+            Think(land, 1);
+            for (int i = 0; i < 60 && !land.Did("act", "attic"); i++) land.To(land.Now + 1);
+            Require(land.Did("act", "attic") && land.Log.First(e => e.Kind == "arrived" && e.SiteId == "attic").Tick > land.Log.First(e => e.Kind == "arrived" && e.SiteId == "hall").Tick + 1, $"Slowly without danger: {land}");
+        }
         // It gets worse while they are on the way there. Then it isn't worth it any more, even if they haven't thought it over.
         using (var land = new Land(Path.Combine(root, "slow-worse.sim"), "home-hall:3 hall-attic:6", more: "toy-attic"))
         {
