@@ -31,7 +31,7 @@ internal static class ExploreInTimeContract
         foreach (string resource in new[] { "shift", "bread", "toy" }) game.DefineResource(new(resource, 100_000));
         game.DefineAction(new("work", 1, "shift", 1, 4, [new("pay", 1)]));
         game.DefineAction(new("haul", 1, "shift", 1, 4, [new("pay", -90), new("joy", 1)]));
-        game.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 40)]));
+        game.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 60)]));
         if (food) game.DefineAction(new("eat", 1, "bread", 1, 2, [new("food", 60)]));
         foreach (string target in sites.SelectMany(s => s.Targets).Distinct()) game.SupplyTarget(new(target, target == "ball" ? "toy" : "shift", 90_000, 1));
         game.SetupAutonomy(new(sites, Retention: 1_000));
@@ -161,6 +161,27 @@ internal static class ExploreInTimeContract
         }
     }
 
+    private static void FartherCounts(string root)
+    {
+        // The nearest unseen place is five ticks away, but only the one at six leaves time for work. So looking there is worth 3,594. Playing is worth 3,600 minus the way.
+        foreach (int way in new[] { 5, 6, 7, 12 })
+        {
+            using var game = World(Path.Combine(root, $"way-{way}.sim"), [new("home", ["yard", "lane", "shed"], []), new("yard", ["home", "behind"], ["bench"]), new("lane", ["home", "far"], ["stall"]),
+                new("behind", ["yard"], []), new("far", ["lane"], []), new("shed", ["home"], ["ball", "saw"])], [("home", "yard", 3), ("yard", "behind", 3), ("lane", "far", 4), ("home", "shed", way)]);
+            foreach (var (site, target) in new[] { ("yard", "bench"), ("lane", "stall"), ("shed", "saw") })
+            {
+                Learn(game, site, target);
+                To(game, Now(game) + 40);
+            }
+            Require(Who(game) is { Place: "home", Step: null, Sightings.Length: 4 }, "Setup: they know all three places.");
+            game.AddNeed(new("w0", "food", 40));
+            game.AddNeed(new("w0", "fun", 40));
+            game.SetCommitment(Job(129, 100));
+            string? first = To(game, 121).First(e => e.Kind != "idle").Step?.Destination;
+            Require(first == (way <= 6 ? "shed" : "yard"), $"{way} ticks to the shed, first to {first}.");
+        }
+    }
+
     private static void SmallerNeed(string root)
     {
         // They could play at home. Looking for food is worth more, but there's no time for it before work.
@@ -179,7 +200,7 @@ internal static class ExploreInTimeContract
     private static void GoingHome(string root)
     {
         // They finish at the mill, six ticks from home. The next job is at the gate, one tick from the mill and seven from home.
-        // Going home and back takes 13. If their time to start is short, they leave home before the window opens.
+        // Going home and back takes 13. If they can start at most one tick late, they leave home seven ticks before the window opens.
         foreach (int slack in new[] { 1, 8 })
             for (int late = 9; late <= 40; late += late < 16 ? 1 : 8)
                 {
@@ -195,6 +216,7 @@ internal static class ExploreInTimeContract
                     Require(log.Any(e => e.Tick == 60 && e.SiteId == "mill") && Done(game, "first") == 50, $"Setup: done at the mill at 60: {Text(log)}");
                     Require(Done(game) == 60 + late - slack, $"On time, slack {slack}, start by {late}: {Text(log)}");
                     Require(log.Any(e => e.Kind == "arrived" && e.SiteId == "home" && e.Tick is > 60 && e.Tick < 60 + late) == late >= 13, $"Home only if there is time, slack {slack}, start by {late}: {Text(log)}");
+                    Require(late < 13 || log.Last(e => e.Kind == "seek" && e.SiteId == "home").Tick == Math.Max(66, 60 + late - slack - (slack < 7 ? 7 : 0)), $"They leave home when they have to, slack {slack}, start by {late}: {Text(log)}");
                 }
     }
 
@@ -235,7 +257,7 @@ internal static class ExploreInTimeContract
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
         ("on time", OnTime), ("nothing helps", NothingHelps), ("need first", NeedFirst), ("other side", OtherSide),
-        ("smaller need", SmallerNeed), ("going home", GoingHome), ("same at any pace", SameAtAnyPace)
+        ("farther counts", FartherCounts), ("smaller need", SmallerNeed), ("going home", GoingHome), ("same at any pace", SameAtAnyPace)
     ];
 
     public static void Check(string directory)
