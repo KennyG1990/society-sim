@@ -7,8 +7,12 @@ namespace SocietySim.Hosting;
 /// What the trade book knows after its last trade (#413). With it a save opens without replaying every trade.
 /// Rows are sorted by ID, and what is empty is left out.
 /// </summary>
-internal sealed record TradeState(int Version, string Digest, int Trades, long Tick, bool UsesAccounts)
+internal sealed record TradeState(int Version, string Digest, long Trades, long Tick, bool UsesAccounts)
 {
+    // Trades counts those that are gone, too.
+    public int? Retain { get; init; }
+    public int? NextDrop { get; init; }
+    public string[]? Carriers { get; init; }
     public Lot[]? Lots { get; init; }
     public Offer[]? Offers { get; init; }
     public Cargo[]? Deliveries { get; init; }
@@ -70,9 +74,7 @@ internal sealed record LeaseRow(string LeaseId, string Landlord, string Tenant, 
 internal sealed partial class Commerce
 {
     private const int StateVersion = 1;
-    // Once a book has a saved state it keeps one, also when a host later leaves out the setting.
     private bool compact;
-    internal void KeepState() => compact = true;
 
     internal static string StateDigest(string world, Exchange[] events, TradeState state) => Convert.ToHexStringLower(SHA256.HashData(
         JsonSerializer.SerializeToUtf8Bytes(new { world, events, state = state with { Digest = "" } }, EngineSession.Json)));
@@ -97,8 +99,11 @@ internal sealed partial class Commerce
 
     private TradeState CaptureState()
     {
-        return new(StateVersion, "", log.Count, Tick, UsesAccounts)
+        return new(StateVersion, "", dropped + log.Count, Tick, UsesAccounts)
         {
+            Retain = retain,
+            NextDrop = nextDrop == 0 ? null : nextDrop,
+            Carriers = Saved(carriers),
             Lots = Saved(lots),
             Offers = Saved(offers),
             Deliveries = Saved(deliveries),
@@ -189,7 +194,11 @@ internal sealed partial class Commerce
         }
         Tick = state.Tick;
         UsesAccounts = state.UsesAccounts;
-        Check(state.Trades == log.Count && Tick == last && (bank != null || !UsesAccounts));
+        retain = state.Retain;
+        nextDrop = state.NextDrop ?? 0;
+        dropped = state.Trades - log.Count;
+        Load(state.Carriers, carriers);
+        Check(dropped >= 0 && retain is null or >= 0 && nextDrop >= 0 && nextDrop <= NextDrop(log.Count) && Tick == last && (bank != null || !UsesAccounts));
         Load(state.Lots, lots, l => l.Id);
         Load(state.Offers, offers, o => o.Id);
         Load(state.Deliveries, deliveries, d => d.Id);
@@ -274,8 +283,11 @@ internal sealed partial class Commerce
         Check(offers.Values.All(o => o is { Units: > 0, Price: > 0 } && lots.TryGetValue(o.LotId, out var lot) &&
             lot.Owner == o.Seller && lot.Holder == o.Seller && lot.Units >= o.Units));
         Check(offers.Values.Select(o => o.LotId).Distinct(StringComparer.Ordinal).Count() == offers.Count);
-        Check(deliveries.Values.All(d => d is { Units: > 0, Price: > 0, Wage: >= 0 } && log.ContainsKey(d.Id)));
-        Check(loans.Values.All(l => l.Balance >= 0 && log.ContainsKey(l.Id)));
+        Check(deliveries.Values.All(d => d is { Units: > 0, Price: > 0, Wage: >= 0 } && log.TryGetValue(d.Id, out var order) &&
+            order.Selected != null && log.ContainsKey(order.Selected)));
+        Check(loans.Values.All(l => l.Balance >= 0));
+        // These never outlast the trade that started them.
+        Check(offers.Keys.Concat(policies.Keys).Concat(applications.Keys).Concat(bids.Keys).Concat(loans.Keys).Concat(plans.Keys).Concat(shops.Keys).Concat(leaseRecords.Keys).All(log.ContainsKey));
         Check(crewPool.Values.All(c => c.Units > 0) && caravanCargo.Values.All(c => c.RemainingUnits > 0));
         Check(apprenticeTools.All(t => lots.TryGetValue(t.Key, out var lot) && lot.Holder == t.Value.Apprentice));
         Check(policies.Values.All(p => p is { Kind: "supplyPolicy", Units: > 0, UnitCost: not null, Reference: not null } && lots.ContainsKey(p.Reference)));

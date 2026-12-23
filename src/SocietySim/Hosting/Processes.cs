@@ -109,7 +109,7 @@ internal sealed partial class Commerce
     }
 
     private string ConversionProof(Trade t)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-        System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { world,sequence=log.Count,terms=t with { Proof=null } },
+        System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { world,sequence=dropped+log.Count,terms=t with { Proof=null } },
             EngineSession.Json)));
 
     private Lot? ValidateConversion(Trade t,Lot input,Lot? tool)

@@ -116,7 +116,7 @@ internal sealed partial class Commerce(string world)
     internal bool HasScheduleHistory(string actor) =>
         lastWork.GetValueOrDefault(actor, -1) >= 0 || Hired(actor) ||
         deliveries.Values.Any(d => d.Carrier == actor) ||
-        log.Values.Any(e => e.Input.Kind is "buy" or "handover" && e.Input.Other == actor);
+        carriers.Contains(actor) || log.Values.Any(e => e.Input.Kind is "buy" or "handover" && e.Input.Other == actor);
     internal HashSet<string> Commitments() => lots.Values.SelectMany(l=>new[]{l.Owner,l.Holder})
         .Concat(firmRecords.Values.Where(f=>!f.Defaulted).Select(f=>f.Owner))
         .Concat(leaseRecords.Values.Where(l=>l.Active).SelectMany(l=>new[]{l.Landlord,l.Tenant}))
@@ -192,6 +192,7 @@ internal sealed partial class Commerce(string world)
         ModuleCatalog.CheckId(t.ActorId,"actorId");
         ModuleCatalog.CheckId(t.EventId,"eventId");
         if (log.TryGetValue(t.EventId, out var prior)) { Check(SameTrade(t, prior.Input)); return false; }
+        if (dropped > 0 && Named(t.EventId)) throw new ArgumentException("Something from an earlier trade still has this ID.");
         foreach (var field in new[] { t.EventId, t.ActorId, t.Other, t.Reference, t.Site, t.Good, t.Tool })
             if (field != null) ModuleCatalog.CheckId(field, "trade");
         string id = t.EventId, a = t.ActorId, b = t.Other ?? "", source = t.Reference ?? "";
@@ -243,6 +244,8 @@ internal sealed partial class Commerce(string world)
         if (t.Kind=="buy" || t.Kind=="handover" && managed==null) Check(!Hired(b));
         if (managed!=null && t.Kind is "pickup" or "move" or "handover" or "deliver" or "cancel")
             CheckShipment(t,managed,deliveries[source]);
+        // An estate is settled on a copy of this book first, and the ledger isn't a copy.
+        var old=t.Tick>Tick && t.Kind!="inherit" ? OldTrades(ledger) : null;
         AccountLedger Bank() => ledger ?? throw new InvalidOperationException("Enable economy for cash transactions.");
         void Pay(string from, string to, long amount, string? order = null, bool hold = false, string? worker = null, long wage = 0)
         {
@@ -603,6 +606,7 @@ internal sealed partial class Commerce(string world)
             if (t.Kind=="handover") freightTicks[t.Other!]=t.Tick;
         }
         Tick=t.Tick;
+        if (old!=null) Drop(old,ledger);
         return true;
     }
 

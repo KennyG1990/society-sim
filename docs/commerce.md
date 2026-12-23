@@ -4,7 +4,7 @@ For voluntary production, recruitment and expansion from delivered sales see [wo
 
 Enable `commerce` alone for barter. For money include `economy`, accountIds and openingBalances. Use actor IDs as account names for monetary actions. All sums are integer units in one currency per transaction. Submit `trade` with eventId, kind, actorId and a nondecreasing tick. Use the current behavior tick when connected. Replay identical events safely. Inspect `tradeStatus` for lots, offers, orders, agreements, held funds and open firms.
 
-A `br2` save can hold the state of the trade book, so that it opens without replaying every trade. See `retainTrades` in [saving a larger world](checkpoint-encoding.md#epoch-compaction-rules-br2).
+In a long-running world old trades can go once they are over, so that saves stay small. See `retainTrades` in [saving a larger world](checkpoint-encoding.md#epoch-compaction-rules-br2).
 
 | Kind | Fields and effect |
 | --- | --- |

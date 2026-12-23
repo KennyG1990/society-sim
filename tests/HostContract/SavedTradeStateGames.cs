@@ -48,7 +48,14 @@ internal static partial class SavedTradeStateContract
         (string Name, string Reason, Func<JsonObject, bool> Edit)[] edits =
         [
             ("another version", Seal, Head("version", 2)),
-            ("a trade too many", Terms, s => { s["trades"] = (int)s["trades"]! + 1; return true; }),
+            ("a trade too few", Terms, s => { s["trades"] = (int)s["trades"]! - 1; return true; }),
+            ("a next round that never comes", Terms, Head("nextDrop", int.MaxValue)),
+            ("a next round in the past", Terms, Head("nextDrop", -1)),
+            ("fewer than no trades to keep", Terms, Head("retain", -1)),
+            ("somebody booked twice", Terms, Head("carriers", new JsonArray("cato", "cato"))),
+            ("nobody booked", Terms, Head("carriers", new JsonArray((JsonNode?)null))),
+            ("bookings in another order", "isn't in order", Head("carriers", new JsonArray("zita", "cato"))),
+            ("an empty list of bookings", "isn't in order", Head("carriers", new JsonArray())),
             ("a later clock", Terms, s => { s["tick"] = (long)s["tick"]! + 1; return true; }),
             ("an empty lot", Terms, Set("lots", "units", 0)),
             ("a lot better than new", Terms, Set("lots", "condition", 101)),
@@ -284,9 +291,11 @@ internal static partial class SavedTradeStateContract
         new(1, "trade-state", ["actorIds", "accountIds", "openingBalances", "witnesses"], ["identity", "social", "economy", "commerce", "institutions"])
         { CheckpointEncoding = encoding, Compaction = keep is int n ? new CompactionPolicy { RetainTrades = n } : null };
 
-    private static EngineSession Village(int? keep, string slot, string? encoding = "br2")
+    private static EngineSession Village(int? keep, string slot, string? encoding = "br2") => VillageOf(Manifest(keep, encoding), slot);
+
+    private static EngineSession VillageOf(HostManifest manifest, string slot)
     {
-        var game = EngineSession.Connect(Manifest(keep, encoding), slot);
+        var game = EngineSession.Connect(manifest, slot);
         foreach (string who in new[] { "olga", "hein", "mara", "cato" })
         {
             game.BindActor(new(who, who, "person", Capabilities: ["paidWork", "witness"]));
@@ -323,9 +332,9 @@ internal static partial class SavedTradeStateContract
 
     private static void Options(string root)
     {
-        Require(ModuleCatalog.Describe().Single(m => m.Id == "commerce").TradeStateVersion == 1, "Missing tradeStateVersion.");
-        Require(ModuleCatalog.Check(Manifest(0) with { RequiresCapabilities = new() { ["tradeState"] = 1 } }).Ready, "A host can't ask for tradeState 1.");
-        Require(!ModuleCatalog.Check(Manifest(0) with { RequiresCapabilities = new() { ["tradeState"] = 2 } }).Ready, "tradeState 2 doesn't exist.");
+        Require(ModuleCatalog.Describe().Single(m => m.Id == "commerce").TradeStateVersion == 2, "Hosts must be able to see that old trades go.");
+        Require(ModuleCatalog.Check(Manifest(0) with { RequiresCapabilities = new() { ["tradeState"] = 2 } }).Ready, "A host can't ask for tradeState 2.");
+        Require(!ModuleCatalog.Check(Manifest(0) with { RequiresCapabilities = new() { ["tradeState"] = 3 } }).Ready, "tradeState 3 doesn't exist.");
         foreach (int keep in new[] { -1, 100_001 })
             Require(ModuleCatalog.Check(Manifest(keep)).Problems.Any(p => p.Code == "invalidCompaction" && p.Detail.Contains("retainTrades", StringComparison.Ordinal)), $"retainTrades {keep} was accepted.");
         foreach (int keep in new[] { 0, 100_000 }) Require(ModuleCatalog.Check(Manifest(keep)).Ready, $"retainTrades {keep} was refused.");

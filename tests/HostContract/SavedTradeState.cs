@@ -25,6 +25,23 @@ internal static partial class SavedTradeStateContract
         DamagedStates(RandomBooks());
         Options(root);
         Estate(root);
+        DropsNothingNeeded();
+        WhatStays();
+        Workshops();
+        Repeats();
+        Moments();
+        WorkshopMoments();
+        OutlastedTrades();
+        StopsGrowing();
+        OldTradesInAGame(root);
+        DamagedLedgers(root);
+        DamagedSettlement(root);
+        SettingTurnedOff(root);
+        FailedEstate(root);
+        WhoWorked(root);
+        LateShifts(root);
+        OldBridges(root);
+        EveryBridgeHasItsTrade(root);
         Console.WriteLine("PASS: #413 a saved trade state is the same as replaying every trade");
     }
 
@@ -34,7 +51,7 @@ internal static partial class SavedTradeStateContract
         var known = new Dictionary<Type, string>
         {
             [typeof(Commerce)] = "world log lots offers deliveries loans crewPool caravanCargo apprenticeTools shortages firms policies tick usesAccounts bases selling recognized restocks shiftsLeft plans freightTicks bids shops batchTicks usedTools batchTools applications production shipments served firmRecords leaseRecords authorizations lastWork "
-                + "suppliers managedOrders activeSiteLeases compact verifiedPayments",
+                + "retain dropped nextDrop carriers suppliers managedOrders activeSiteLeases compact verifiedPayments",
             [Inner("Shop")] = "permit company produced expenses revenue closed",
             [Inner("Business")] = "input equipment tool costs spent losses reason supply",
             [Inner("Sale")] = "units cost",
@@ -82,7 +99,7 @@ internal static partial class SavedTradeStateContract
             Require(x.SequenceEqual(y), $"{path}: {string.Join(", ", x)} or {string.Join(", ", y)}?");
         }
         else
-            foreach (var field in a.GetType().GetFields(Hidden).Where(f => Name(f) is not ("compact" or "verifiedPayments" or "log")))
+            foreach (var field in a.GetType().GetFields(Hidden).Where(f => Name(f) is not ("compact" or "verifiedPayments" or "log" or "retain" or "nextDrop")))
                 Same(field.GetValue(a), field.GetValue(b), $"{path}.{Name(field)}");
     }
 
@@ -128,7 +145,7 @@ internal static partial class SavedTradeStateContract
         {
             string world = $"town{seed}";
             Town running = new(world), opened = new(world);
-            opened.Book.KeepState();
+            opened.Book.KeepState(100_000);
             foreach (var town in new[] { running, opened }) Settle(town.Bank);
             var trader = new Trader(seed);
             for (int step = 0; step < 900; step++)
@@ -156,7 +173,8 @@ internal static partial class SavedTradeStateContract
                 Same(replayed.Book, opened.Book, world);
             }
         }
-        string[] all = [.. Properties(typeof(TradeState), "")];
+        // These two come with trades that go. See DropsNothingNeeded and Repeats.
+        string[] all = [.. Properties(typeof(TradeState), "").Except(["nextDrop", "carriers"])];
         Require(all.Length > 60, "Setup: the list of what a state can hold is too short.");
         Require(!all.Except(seen).Any(), $"These random books never had: {string.Join(", ", all.Except(seen))}");
         return samples;

@@ -137,6 +137,25 @@ internal sealed partial class AccountLedger
         string key=TransferKey(id);
         return (transfers.ContainsKey((false,key,"trade"))?1:0)+(transfers.ContainsKey((false,key+"/pay","trade"))?1:0);
     }
+
+    // Drops the payments of trades that are gone. What they moved stays in the balances, which a save then holds as they are.
+    internal void Forget(IEnumerable<string> trades)
+    {
+        var keys=new HashSet<string>(StringComparer.Ordinal);
+        foreach (string id in trades)
+        {
+            keys.Add(TransferKey(id));
+            escrow.Remove(id);
+        }
+        int before=ordered.Count;
+        ordered.RemoveAll(p=>p.Port is "trade" or "settlement" &&
+            keys.Contains(p.EventId.EndsWith("/pay",StringComparison.Ordinal) ? p.EventId[..^4] : p.EventId) &&
+            transfers.Remove((false,p.EventId,p.Port)));
+        if (ordered.Count==before) return;
+        foldedTransfers=More(foldedTransfers,before-ordered.Count);
+        balancesOnly=true;
+    }
+
     internal static string TransferKey(string id) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(id)));
 
     internal DebtPlan Settlement(string id) =>
