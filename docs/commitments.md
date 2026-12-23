@@ -31,7 +31,7 @@ Late calls:
 
 ## Being on time
 
-An actor with nothing to do starts for a commitment when its window opens. If the way is too long for that, they start earlier.
+An actor with nothing to do starts for a commitment when its window opens. If the way is too long for that, they start earlier, unless it leads through a dangerous place.
 
 Until then they can do other things. These give way to every later commitment that is worth more:
 
@@ -41,13 +41,15 @@ Until then they can do other things. These give way to every later commitment th
 
 What counts as a later commitment, and how the way is measured:
 
-- They remember a place for it or have directions, could work there, and have the strength for it as things are now.
+- They remember a place for it or have directions, could work there, and have the strength for it as things are now. How often it worked before changes what it's worth, as usual.
+- A lead doesn't count if following it would make them miss a commitment that is worth more. They won't follow it anyway.
+- Directions only help until they expire. With them, an actor has to be there before that.
 - The whole way counts, there and from there to the commitment. A road back can be longer than the road there, or closed. From a place they have never seen, they expect to go back the way they came. If that turns out longer, they can be late.
 - They reach the place before the commitment opens. With directions, they are also at the commitment by then. So they don't set off just to turn back.
 
-A need at 0 doesn't wait. Someone starving explores at once, even if they miss the commitment. Otherwise the need could stay at 0 for good when commitments come up so often that the way never fits in between. A commitment whose window is open still comes first if it's worth more.
+A need at 0 doesn't wait. They explore for it at once, even if they miss the commitment. Otherwise the need could stay at 0 for good when commitments come up so often that the way never fits in between. A commitment whose window is open still comes first if it's worth more.
 
-Other things don't give way yet. Someone can go to eat at a place they know, or take a smaller job that is already open, and miss a commitment that is worth more ([#427](https://github.com/KennyG1990/society-sim/issues/427)).
+Other things don't give way yet. Someone can meet a need at a place they know, or take a smaller job that is already open, and miss a commitment that is worth more ([#427](https://github.com/KennyG1990/society-sim/issues/427)).
 
 ## Nobody told them where
 
@@ -55,10 +57,10 @@ An actor with an open commitment who doesn't know a place for it goes looking. Y
 
 - **A known place** is one the actor remembers with the right target, or with any target of the action's resource if the commitment names none. It counts even if it's empty or closed right now. A [direction](#give-one-actor-directions) counts too, if the actor knows a way there and hasn't been there yet.
 - **Where they look:** the nearest place they don't remember. If several are equally near, the order depends on the actor and the search. Places they heard are empty come last. In danger the usual rules apply.
-- **What comes first:** the search is worth as much as the work itself would be, counted from the place they're going to look at. A stronger need, asset return or long activity comes first. So does a lead that is worth more. Actors with a work order finish it first.
+- **What comes first:** the search is worth as much as the work itself would be, counted from the place they're going to look at. A stronger need, asset return or long activity comes first, also a need for which they'd have to look for a place themselves. So does a lead that is worth more. Actors with a work order finish it first.
 - **Other commitments:** a search leaves time for every later commitment that is worth more, as described in [Being on time](#being-on-time). If the nearest place is too far for that, they try the next one.
 - **When it ends:** when they know a place, when the window closes, or after `retention` ticks, because by then they forget what they saw first. There's one search per window. A new revision allows another one.
-- **Too late for this window:** they still look if the commitment recurs, they'll remember the place when the next window opens, and they have nothing else to do. Otherwise they don't.
+- **Too late for this window:** they still look if the commitment recurs, they'd get there in time to do the work in the next window, they'll remember the place when it opens, and they have nothing else to do. Otherwise they don't.
 - **No search** for work they can't do: a missing tag, a need they don't have, or too little of a need that the action uses up.
 
 One walk looks for all open commitments. `autonomyStatus.actor.choice.reason` is `search`, with the most valuable of them as `goalId`. The step has the purpose `explore`. With `attributeCauses`, its second cause is `{"kind":"goal","referenceId":"job","subjectId":"search"}`.

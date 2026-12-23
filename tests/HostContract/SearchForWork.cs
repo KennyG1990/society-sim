@@ -99,7 +99,7 @@ internal static class SearchForWorkContract
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
         ("finds the job", FindsTheJob), ("too late today", TooLateToday), ("no such place", NoSuchPlace), ("many places", ManyPlaces),
-        ("stronger need", StrongerNeed), ("knows a place", KnowsAPlace), ("can't do it", CannotDoIt), ("told the way", ToldTheWay),
+        ("stronger need", StrongerNeed), ("need without a place", NeedWithoutAPlace), ("tomorrow in time", TomorrowInTime), ("knows a place", KnowsAPlace), ("can't do it", CannotDoIt), ("told the way", ToldTheWay),
         ("back in time", BackInTime), ("on time elsewhere", OnTimeElsewhere), ("two ways", TwoWays), ("sets off once", SetsOffOnce), ("impossible appointment", ImpossibleAppointment),
         ("two jobs", TwoJobs), ("hazards", Hazards), ("rumour", Rumour), ("work order", HoldsAnOrder),
         ("same at any pace", SameAtAnyPace), ("saves", Saves)
@@ -255,6 +255,99 @@ internal static class SearchForWorkContract
         {
             game.SetCommitment(Job(0, 60, importance: 10) with { EstimatedCost = 5_000 });
             Require(!To(game, 60).Any(Looks), "Nobody looks for work that costs more than it's worth.");
+        }
+    }
+
+    /// <summary>Food, drink and work are at places nobody knows. Home and four places are next to the square, and every place has one thing.</summary>
+    private static EngineSession Hungry(string slot, int food, int drink, bool knowsDrink)
+    {
+        var game = EngineSession.Connect(Manifest(), slot);
+        foreach (string need in new[] { "pay", "food", "drink" }) game.DefineNeed(new(need, 100, 0));
+        foreach (string thing in new[] { "shift", "bread", "water" }) game.DefineResource(new(thing, 100_000));
+        game.DefineAction(new("work", 1, "shift", 1, 10, [new("pay", 1)]));
+        game.DefineAction(new("eat", 1, "bread", 1, 2, [new("food", 100)]));
+        game.DefineAction(new("drink", 1, "water", 1, 2, [new("drink", 30)]));
+        foreach (var (target, thing) in new[] { ("desk", "shift"), ("loaf", "bread"), ("well", "water") }) game.SupplyTarget(new(target, thing, 90_000, 1));
+        game.SetupAutonomy(new([new("home", ["square"], knowsDrink ? ["well"] : []), new("square", ["home", "p00", "p01", "p02", "p03"], []),
+            new("p00", ["square"], []), new("p01", ["square"], ["loaf"]), new("p02", ["square"], knowsDrink ? [] : ["well"]), new("p03", ["square"], ["desk"])], Retention: 500) { AttributeCauses = true });
+        game.BindActor(new("w0", "w0", "person"));
+        foreach (var (need, level) in new[] { ("pay", 80), ("food", food), ("drink", drink) }) game.AddNeed(new("w0", need, level));
+        game.EnrollActor(new("w0", "home", Threshold: 75));
+        return game;
+    }
+
+    private static void NeedWithoutAPlace(string root)
+    {
+        // Nobody knows where there is food. Missing all of it counts 10,000 minus the way, the job 100 per point of importance and 38 for the pay.
+        foreach (bool knowsDrink in new[] { false, true })
+            foreach (var (food, importance, cost, jobFirst) in new[] { (0, 99, 0, false), (0, 100, 0, true), (0, 100, 38, true), (0, 100, 39, false), (29, 50, 0, false), (30, 50, 0, true), (80, 1, 0, true) })
+            {
+                if (food == 80 && knowsDrink) continue; // They'd drink first.
+                using var game = Hungry(Path.Combine(root, $"open-{knowsDrink}-{food}-{importance}-{cost}.sim"), food, knowsDrink ? 70 : 100, knowsDrink);
+                game.SetCommitment(Job(0, 90, importance: importance, target: "ghost") with { EstimatedCost = cost });
+                var step = To(game, 1).First(e => e.Step != null).Step!;
+                string why = $"Food {food}, importance {importance}, knows a well {knowsDrink}: {JsonSerializer.Serialize(step)}";
+                Require(step.Purpose == "explore" && Goal(game).SearchedAt == (jobFirst ? 0 : null), why);
+                Require(step.Attribution!.PrimaryKind == (jobFirst ? "explore" : "need") || step.Attribution.Causes.Any(c => c.Kind == (jobFirst ? "goal" : "need") && c.ReferenceId == (jobFirst ? "job" : "food")), why);
+                // Once they have eaten, they look for the job.
+                To(game, 60);
+                Require(Goal(game).SearchedAt != null && game.ReadBehavior(new(ActorId: "w0")).Levels!.First(l => l.NeedId == "food").Level >= (food < 75 ? 100 : 0), $"Later they do both. {why}");
+            }
+        // They know where to drink. One drink helps from 30 to 60, which counts 3,300. All that is missing would count 4,900, but that's not what it's about.
+        foreach (int importance in new[] { 32, 40 })
+        {
+            using var game = Hungry(Path.Combine(root, $"known-{importance}.sim"), 100, 30, true);
+            game.SetCommitment(Job(0, 90, importance: importance, target: "ghost"));
+            var step = To(game, 1).First(e => e.Step != null).Step!;
+            Require(step.Purpose == (importance == 40 ? "explore" : "act"), $"Importance {importance}: {JsonSerializer.Serialize(step)}");
+        }
+        // It's too late for today's job. Looking for tomorrow's can wait until they have eaten.
+        using (var game = Hungry(Path.Combine(root, "late.sim"), 0, 100, false))
+        {
+            game.SetCommitment(Job(0, 13, target: "ghost"));
+            To(game, 5);
+            while (game.ReadBehavior(new(ActorId: "w0")).Levels!.First(l => l.NeedId == "food").Level == 0)
+            {
+                Require(Goal(game).SearchedAt == null && Now(game) < 40, $"Tick {Now(game)}: they look for tomorrow's job on an empty stomach.");
+                To(game, Now(game) + 1);
+            }
+        }
+    }
+
+    private static void TomorrowInTime(string root)
+    {
+        // The window is open for 13 of every 20 ticks and the work takes 10. They only set off if they can still work in the next window.
+        int went = 0;
+        foreach (int road in new[] { 2, 9, 15, 17, 18, 19, 20, 23 })
+            for (int late = 4; late <= 7; late++)
+            {
+                using var game = Town(Path.Combine(root, $"road-{road}-{late}.sim"), 1, null, retention: 1_000);
+                Require(game.ReviseHabitat(new(1, "connect", "square", Place(0), road)), "Setup: a long road.");
+                To(game, late);
+                Require(game.SetCommitment(Job(0, 13, period: 20)), "Setup: job.");
+                var log = To(game, 100);
+                foreach (var e in log.Where(e => Looks(e) && e.Step!.Destination == Place(0)))
+                {
+                    long window = e.Tick / 20 * 20, arrival = e.Tick + road;
+                    Require(arrival + 10 <= window + 13 || Math.Max(window + 20, arrival) + 10 <= window + 33, $"Road {road}: they set off at {e.Tick} and are there at {arrival}.");
+                    went++;
+                }
+                Require(road >= 18 || log.Any(e => e.Kind == "arrived" && e.SiteId == Place(0)), $"Road {road}, from {late}: they never look there.");
+            }
+        Require(went > 0, "Setup: nobody went.");
+        // Time itself ends. Nobody sets off for work that would end after that.
+        const long end = 1_000_000_000_000;
+        foreach (long left in new long[] { 24, 32, 33, 40 })
+        {
+            using var game = Town(Path.Combine(root, $"end-{left}.sim"), 1, null, retention: 100_000, people: 0);
+            Require(game.ReviseHabitat(new(1, "connect", "square", Place(0), 20)), "Setup: a long road.");
+            To(game, end - left);
+            game.BindActor(new("w0", "w0", "person"));
+            game.AddNeed(new("w0", "pay", 80));
+            game.EnrollActor(new("w0", "home"));
+            Require(game.SetCommitment(Job(end - left - 5, end - left + 8, period: 20)), "Setup: job.");
+            var log = To(game, end);
+            Require(log.Where(Looks).All(e => e.Step!.Destination != Place(0) || e.Tick + 20 + 10 <= end), $"{left} ticks before the end: {string.Join(" ", log.Where(Looks).Select(e => $"{end - e.Tick}>{e.Step!.Destination}"))}");
         }
     }
 

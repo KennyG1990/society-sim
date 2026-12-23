@@ -88,6 +88,7 @@ def check(dotnet, archive):
             "sensors": ("sensorsVersion", {"setSensorPolicy", "reportSensorDetection", "reportAreaSweep", "shareSensorTrack", "advanceSensors", "querySensorContacts", "evaluateSensorVisibility", "sensorStatus"}, {"identity"}),
             "supply": ("supplyVersion", {"defineSupplyNode", "defineSupplyEdge", "updateSupplyEdge", "registerSupplyConsumer", "setSupplyRegime", "replenishSupplyBuffer", "advanceSupply", "querySupplyFlow", "supplyStatus"}, {"identity"}),
             "queues": ("queuesVersion", {"defineCapability", "setCapabilityGrant", "defineFacility", "setFacilityRate", "defineQueueRecipe", "enqueueFacilityItem", "manageQueueItem", "advanceQueues", "evaluateCapabilities", "queueStatus"}, {"identity"}),
+            "diplomacy": ("diplomacyVersion", {"defineDiplomaticTreaty", "reportTreatyBreach", "definePostureRule", "recordEncounter", "setCohesionState", "advanceDiplomacy", "evaluatePosture", "evaluateDiplomacyAccess", "diplomacyStatus"}, {"identity"}),
             "coalitions": ("coalitionVersion", {"formCoalition", "pledgeCoalition", "declareAction", "defineNorm", "reportNormBreach", "coalitionStatus"}, {"social"}),
             "markets": ("marketDynamicsVersion", {"configureMarket", "setTaxPolicy", "marketTrade", "recordMarketSignal", "seizeCovert", "marketStatus"}, {"economy", "commerce", "institutions"}),
             "social": ("socialVersion", {"recordSocial", "socialStatus", "socialVeracity", "socialTellable", "recordContest", "contestStatus"}, {"identity"}),
@@ -97,7 +98,7 @@ def check(dotnet, archive):
             "cooperation": ("cooperationVersion", {"setCooperation", "cooperationStatus"}, {"institutions", "behavior"}),
         }
         by_id = {m["id"]: m for m in catalog["modules"]}
-        for name, capability in [("commerce","supplierVersion"),("commerce","settlementVersion"),("commerce","procurementVersion"),("commerce","workshopVersion"),("commerce","businessVersion"),("commerce","leaseVersion"),
+        for name, capability in [("commerce","supplierVersion"),("commerce","settlementVersion"),("commerce","procurementVersion"),("commerce","workshopVersion"),("commerce","businessVersion"),("commerce","leaseVersion"),("commerce","consumeVersion"),
                                  ("social","rivalryVersion"),("social","mandateVersion"),("social","deceptionVersion"),("social","contestVersion"),("social","gossipDialogueVersion"),("social","tellableVersion"),
                                  ("coalitions","normVersion"),
                                  ("commerce","processVersion"),("deliberation","comparisonVersion"),("deliberation","projectVersion"),("deliberation","decisionPacketVersion"),

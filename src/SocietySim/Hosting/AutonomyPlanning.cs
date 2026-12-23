@@ -548,6 +548,14 @@ internal sealed partial class Behavior
         List<Appointment> Later() => later ??= Ahead(mind, actor, identity, known, routes, hazardActive, hereHazardScore);
         var search = assigned || thinking ? null
             : FindPlaceSearch(mind,actor,identity,known,routes,rival,Later,hazardActive,hereHazardScore);
+        bool commitmentProtected = (mind.Choice?.Tick == tick && mind.Choice.Reason is "commitment" or "right")
+            || plan?.First.Rule.AgreementOnly == true
+            || (Planner != null && plan != null && Outstanding(actor, Planner.Goal(id)));
+        // If nothing they know of helps a need, they would explore for it. That can be worth more than the search.
+        if (search != null && wants && carryingRoute == null && assetOffer == null && !orderActionable && !commitmentProtected &&
+            FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
+                hazardActive, hereHazardScore, hereSeverity, out _, out long uncovered, out _, out _) && uncovered >= search.Value)
+            search = null;
         string? searchGoalId = null;
         Route? trip = assigned || carryingRoute!=null || mind.Directions==null ? null
             : Investigate(ref mind,identity,actor,known,routes,search?.Value ?? rival,ref depart,assetOffer?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later);
@@ -566,9 +574,6 @@ internal sealed partial class Behavior
         }
         Route? exploreOverrideRoute = null;
         string? exploreNeedId = null;
-        bool commitmentProtected = (mind.Choice?.Tick == tick && mind.Choice.Reason is "commitment" or "right")
-            || plan?.First.Rule.AgreementOnly == true
-            || (Planner != null && plan != null && Outstanding(actor, Planner.Goal(id)));
         bool canConsiderUncoveredExplore = wants && carryingRoute == null && assetOffer == null && !orderActionable &&
             !thinking && !commitmentProtected;
         if (canConsiderUncoveredExplore && (bestSus != null || plan != null) &&
@@ -669,12 +674,12 @@ internal sealed partial class Behavior
         {
             mind = ClearDiscretionaryForPreemption(mind, !IsDiscretionaryEnabled(mind) ? "policy" : "priority");
         }
-        if (route == null && plan == null && !thinking && !blockedForShelter &&
-            (!hazardActive || PerceivedHazardSeverity(mind.Profile.Home, known, out _) == 0))
+        if (route == null && plan == null && !thinking && !blockedForShelter)
         {
-            if (mind.Place != mind.Profile.Home) route = routes.FirstOrDefault(r => r.Place == mind.Profile.Home);
+            if (mind.Place != mind.Profile.Home && (!hazardActive || PerceivedHazardSeverity(mind.Profile.Home, known, out _) == 0))
+                route = routes.FirstOrDefault(r => r.Place == mind.Profile.Home);
             // They can be far from home, or close to where they have to be next. Going home first could make them late.
-            if (!assigned && !hazardActive)
+            if (!assigned)
             {
                 if (route != null && Later().Any(a => !CanGoHome(a, route, known))) route = null;
                 if (route == null)
@@ -686,10 +691,12 @@ internal sealed partial class Behavior
                             if (leave < a.Start) depart = Math.Min(depart, leave);
                             continue;
                         }
+                        // At a dangerous place on the way they would look for shelter again. So they only go through there when it's time to work.
+                        if (hazardActive && a.Route.First != a.Route.Place && PerceivedHazardSeverity(a.Route.First, known, out _) > 0) continue;
                         // One that starts sooner must not make them miss one worth more.
                         if (Later().Any(b => b.Value > a.Value && !LeavesTimeFor(b, a.Route, known, actions[a.Rule.ActionId].Duration))) continue;
                         carryingRoute = route = a.Route;
-                        mind = mind with { Choice = new(tick, "investigate", a.Rule.GoalId, a.Latest + actions[a.Rule.ActionId].Duration, a.Value) };
+                        mind = mind with { Choice = new(tick, "investigate", a.Rule.GoalId, Math.Min(a.Start + a.Rule.End - a.Rule.Start, GoalHorizonEnd(a.Rule)), a.Value) };
                         break;
                     }
             }

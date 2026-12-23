@@ -438,10 +438,12 @@ internal sealed partial class Behavior
     }
 
     // With a tick, only targets count that they would use at that time.
-    private bool Serves(Mind m,Commitment c,Sighting s,int available,long? at)
+    private bool Serves(Mind m,Commitment c,Sighting s,int available,long? at) => Serving(m,c,s,available,at).Any();
+
+    private IEnumerable<SeenTarget> Serving(Mind m,Commitment c,Sighting s,int available,long? at)
     {
         var rule=actions[c.ActionId];
-        return s.Targets.Any(t=>t.ResourceId==rule.ResourceId && (c.TargetId==null || c.TargetId==t.TargetId) && t.Available>=available &&
+        return s.Targets.Where(t=>t.ResourceId==rule.ResourceId && (c.TargetId==null || c.TargetId==t.TargetId) && t.Available>=available &&
             (at==null || !IsSuppressed(m,rule.ActionId,rule.Version,t.TargetId) && !(actors[c.ActorId].Avoid is {} avoid && avoid.Until>at &&
                 avoid.TargetId==t.TargetId && avoid.ActionId==rule.ActionId && avoid.Version==rule.Version)) &&
             (s.SiteId==m.Place || SensorSightingDisproven?.Invoke(c.ActorId,t.TargetId,s.SiteId,s.Tick,tick)!=true));
@@ -485,12 +487,23 @@ internal sealed partial class Behavior
             long arrival=Math.Max(start,tick+route.Distance);
             if (arrival>latest || !HasStrengthFor(actor,rule,arrival+rule.Duration)) continue;
             long value=Score(actor,rule,arrival,route.Distance,c.Family)+c.Importance*100L+c.Urgency*100L/(1+latest-arrival)-c.EstimatedCost;
+            // How often it worked before counts just as it will when they decide to do it.
+            value=Serving(m,c,known[route.Place],rule.Units,arrival).Max(t=>Expected(m,new Option(route,t,rule),value));
             if (value>0 && (!hazardActive || HazardAllows(route.Place,value,known,hereHazardScore)))
                 all.Add(new(c,route,start,latest,value,false));
         }
+        // A lead still counts as one after they've been there and seen the target: they go back to be there when it opens.
+        var leads=new List<Appointment>();
         foreach (var row in m.Directions??[])
             if (ReadLead(m,row,identity,actor,known,routes,out _,out _,evenHere:true) is {} lead && lead.Start>tick && lead.Value>0 &&
-                (!hazardActive || HazardAllows(lead.Route.Place,lead.Value,known,hereHazardScore))) all.Add(lead);
+                (!hazardActive || HazardAllows(lead.Route.Place,lead.Value,known,hereHazardScore))) leads.Add(lead);
+        // They won't follow a lead that makes them miss something worth more, so it doesn't keep them from anything either.
+        foreach (var lead in leads.OrderByDescending(l=>l.Value))
+        {
+            long arrival=Math.Max(lead.Start,tick+lead.Route.Distance);
+            if (all.All(a=>a.Value<=lead.Value || a.Rule.GoalId==lead.Rule.GoalId ||
+                LeavesTimeFor(a,lead.Route.Place,arrival,known,actions[lead.Rule.ActionId].Duration))) all.Add(lead);
+        }
         return all;
     }
 
@@ -533,16 +546,25 @@ internal sealed partial class Behavior
     // They can go to the place, do something there and still be on time for the other one. This counts the whole way, not
     // just the first road, and they get there before the other one opens. Otherwise they would turn back halfway.
     private bool LeavesTimeFor(Appointment later,Route place,Dictionary<string,Sighting> known,int stay=0) =>
-        Between(place.Place,later,known) is int back && tick+(long)place.Distance+stay+back<=later.Latest &&
-        tick+(long)place.Distance+(later.Lead ? back : 0)+Math.Min(stay,1)<=later.Start;
+        LeavesTimeFor(later,place.Place,tick+place.Distance,known,stay);
+
+    private bool LeavesTimeFor(Appointment later,string place,long arrival,Dictionary<string,Sighting> known,int stay) =>
+        Between(place,later,known) is int back && arrival+stay+back<=later.Latest &&
+        arrival+(later.Lead ? back : 0)+Math.Min(stay,1)<=later.Start;
 
     // At home they wait until it opens if that's early enough. Everywhere else they leave so that they arrive when it opens.
     private long LeaveAt(Appointment later,string place,int distance,string home) =>
         place==home && !later.Lead && later.Start+distance<=later.Latest ? later.Start : later.Start-distance;
 
     // They only go home if they get there before they would have to leave again.
-    private bool CanGoHome(Appointment later,Route home,Dictionary<string,Sighting> known) =>
-        Between(home.Place,later,known) is int back && tick+home.Distance<=LeaveAt(later,home.Place,back,home.Place);
+    private bool CanGoHome(Appointment later,Route home,Dictionary<string,Sighting> known)
+    {
+        if (Between(home.Place,later,known) is not int back) return false;
+        // From home they take the road they like best. It can be longer than the shortest one.
+        if (Journey(later.Rule.ActorId)!=null && Routes(home.Place,known,later.Rule.ActorId).FirstOrDefault(r=>r.Place==later.Route.Place) is {} way)
+            back=way.Distance;
+        return tick+home.Distance<=LeaveAt(later,home.Place,back,home.Place);
+    }
 
     private sealed record PlaceSearch(Route Route,GoalState[] Goals,ChoiceReason Reason,long Value);
 
@@ -578,7 +600,11 @@ internal sealed partial class Behavior
             if (today) urgent=c.Urgency*100L/(1+Math.Min(window+(c.End-c.Start),GoalHorizonEnd(c))-finish);
             // Too late for this window. It still helps if they remember the place when the next one opens. But
             // it can wait, so they only do it if there's nothing else to do.
-            else if (c.Period==0 || !Fits(g,next,next+rule.Duration,identity) || next-arrival>=World.Retention) return 0;
+            else
+            {
+                long start=Math.Max(next,arrival);
+                if (c.Period==0 || !Fits(g,start,start+rule.Duration,identity) || next-arrival>=World.Retention) return 0;
+            }
             long value=Score(actor,rule,arrival,distance,c.Family)+c.Importance*100L+urgent-c.EstimatedCost;
             return today ? value : Math.Min(value,1);
         }
