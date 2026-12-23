@@ -1255,7 +1255,7 @@ internal sealed partial class Behavior
                 {
                     var st = actor.Levels.First(l => l.NeedId == e.NeedId);
                     var nr = needs[e.NeedId];
-                    int cur = Level(st, arrival);
+                    int cur = Level(st, tick);
                     int next = Math.Clamp(cur + e.Delta, 0, nr.Capacity);
                     if (e.Delta > 0) needRelief += Math.Max(0, next - cur) * nr.Weight / Math.Max(1, nr.Capacity / 25);
                 }

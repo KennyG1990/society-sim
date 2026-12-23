@@ -166,12 +166,12 @@ internal sealed partial class Behavior
                 {
                     if ((first.FamilyOverride ?? first.Rule.Family) is string f1)
                     {
-                        int bps1 = FamilyPreferenceBps(mind.Profile.ActorId, f1, tick + first.Route.Distance);
+                        int bps1 = FamilyPreferenceBps(mind.Profile.ActorId, f1, tick);
                         if (bps1 != 10_000) joint = Math.Max(1L, (long)((System.Numerics.BigInteger)joint * bps1 / 10_000));
                     }
                     if ((second.FamilyOverride ?? second.Rule.Family) is string f2)
                     {
-                        int bps2 = FamilyPreferenceBps(mind.Profile.ActorId, f2, tick + first.Route.Distance + first.Rule.Duration + distance);
+                        int bps2 = FamilyPreferenceBps(mind.Profile.ActorId, f2, tick);
                         if (bps2 != 10_000) joint = Math.Max(1L, (long)((System.Numerics.BigInteger)joint * bps2 / 10_000));
                     }
                 }

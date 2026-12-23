@@ -26,6 +26,13 @@ internal static class NearerFirstContract
         FarButBetter(root);
         PairOfActions(root);
         LongActivity(root);
+        ChangesOnTheWay(root);
+        QuickFirst(root);
+        GoalInTwoSteps(root);
+        OnlyWhatItHelps(root);
+        NotTiredEnough(root);
+        HardlyWorthIt(root);
+        FreeTime(root);
         PossibleOnArrival(root);
         Packets(root);
         ReasonForStep(root);
@@ -34,8 +41,9 @@ internal static class NearerFirstContract
         Console.WriteLine($"PASS: NearerFirst (#422) of equal options the nearer one wins in {cases} worlds for actions, pairs and long activities, a better one far away still wins, and nobody walks up and down.");
     }
 
-    private static EngineSession Open(string root, string name) =>
-        EngineSession.Connect(new(1, "near", ["actorIds", "opportunities", "actionOutcomes", "witnesses"], ["identity", "memory", "retrieval", "behavior", "deliberation"]),
+    private static EngineSession Open(string root, string name, bool mood = false) =>
+        EngineSession.Connect(new(1, "near", ["actorIds", "opportunities", "actionOutcomes", "witnesses"],
+                ["identity", "memory", "retrieval", "behavior", "deliberation", .. mood ? new[] { "affect" } : []]),
             Path.Combine(root, $"near-{name}-{Guid.NewGuid():N}.sim"));
 
     /// <summary>
@@ -60,7 +68,7 @@ internal static class NearerFirstContract
 
     private static void Person(EngineSession game, params (string Need, int Level)[] needs)
     {
-        game.BindActor(new("p", "p", "person"));
+        game.BindActor(new("p", "p", "person", Capabilities: ["witness"]));
         game.AddNeed(new("p", "look", 0));
         foreach (var (need, level) in needs) game.AddNeed(new("p", need, level));
         game.EnrollActor(new("p", "home"));
@@ -86,7 +94,7 @@ internal static class NearerFirstContract
     /// <summary>Runs until the person has seen every place and is home again.</summary>
     private static long Seen(EngineSession game, int places, ref long batch)
     {
-        for (long t = 1; t <= 200; t++)
+        for (long t = 1; t <= 400; t++)
         {
             To(game, t, ref batch);
             var mind = Mind(game);
@@ -237,6 +245,203 @@ internal static class NearerFirstContract
             $"With {missing} missing, ten units of rest five ticks away are worth what they give back of that, not {Mind(one).Choice}.");
     }
 
+    private static void ChangesOnTheWay(string root)
+    {
+        // The same thing to do at home and next door. On the way there, stress wears off, a dislike ends or the deadline of a goal
+        // comes closer. None of that makes the other place any better.
+        foreach (string what in new[] { "stress", "dislike", "goal", "goal and dislike", "long and dislike", "pair and dislike" })
+            foreach (int road in new[] { 1, 3 })
+                foreach (int decay in new[] { 1, 4 })
+                {
+                    using var game = Open(root, what.Replace(' ', '-'), mood: what == "stress");
+                    bool dislike = what.EndsWith("dislike"), pair = what.StartsWith("pair"), lies = what.StartsWith("long");
+                    game.DefineNeed(new("rest", 100, decay, 3));
+                    game.DefineNeed(new("coin", 40, 0, 1));
+                    game.DefineResource(new("bed", 100_000));
+                    game.DefineResource(new("till", 100_000));
+                    game.DefineAction(new("sleep", 1, "bed", 1, 8, pair ? [new("rest", 90), new("coin", -40)] : [new("rest", 90)]) { Family = "comfort" });
+                    if (pair) game.DefineAction(new("earn", 1, "till", 1, 1, [new("coin", 40)]) { Family = "comfort", Cost = 2_000 });
+                    foreach (string at in new[] { "home", "there" })
+                    {
+                        game.SupplyTarget(new($"bed-{at}", "bed", 90_000, 1));
+                        game.SupplyTarget(new($"till-{at}", "till", 90_000, 1));
+                    }
+                    Map(game, lies ? [] : ["bed-home", "till-home"], ("there", road, lies ? [] : ["bed-there", "till-there"]));
+                    if (lies)
+                        foreach (var (name, at) in new[] { ("a-lie", "there"), ("b-lie", "home") })
+                            game.DefineSustainedActivity(new(name, 1, at, 1, 1, 8, [new("rest", 9)], StopThreshold: 95) { Family = "comfort" });
+                    Person(game);
+                    long batch = 0, from = Seen(game, 1, ref batch);
+                    game.AddNeed(new("p", "rest", 90));
+                    if (pair) game.AddNeed(new("p", "coin", 0));
+                    if (what.StartsWith("goal")) Require(game.SetAmbition(new("p", "rest", 1, from + 10_000)), "Setup: a goal.");
+                    int slept = 0, times = 0;
+                    for (long t = from; t <= from + 150; t++)
+                    {
+                        if (what == "stress" && t % 10 == 0)
+                        {
+                            game.Observe(new($"bad-{t}", t, "The roof leaks.", ["p"]));
+                            game.RecordAffect(new($"stress-{t}", t, "p", "hardship", $"bad-{t}", Intensity: 3));
+                        }
+                        if (dislike)
+                            Require(game.SetInclination(new("p", "comfort", -60, ++times, t, "profile", Until: t + 3)), "Setup: a dislike.");
+                        foreach (var e in To(game, t + 1, ref batch))
+                        {
+                            Require(e.Kind != "arrived", $"With a bed at home nobody has to walk to the same bed ({what}, road {road}, decay {decay}), tick {e.Tick - from}.");
+                            if (e.Kind is "act" or "sustainedStart") slept++;
+                        }
+                    }
+                    // The game would have to say when a person has lain down, so they do that only once here.
+                    Require(slept >= (lies ? 1 : 2), $"Setup: slept only {slept} times ({what}, road {road}, decay {decay}).");
+                    cases++;
+                }
+    }
+
+    private static void QuickFirst(string root)
+    {
+        // Both jobs pay for a night's sleep, and the quick one costs a little less. They dislike sleeping for two more ticks,
+        // so only after the slow job would that be over.
+        using var game = Open(root, "quick");
+        game.DefineNeed(new("rest", 100, 1, 3));
+        game.DefineNeed(new("coin", 40, 0, 1));
+        foreach (string thing in new[] { "field", "till", "bed" })
+        {
+            game.DefineResource(new(thing, 100_000));
+            game.SupplyTarget(new(thing + "-home", thing, 90_000, 1));
+        }
+        game.DefineAction(new("dig", 1, "field", 1, 4, [new("coin", 40)]) { Cost = 1_001 });
+        game.DefineAction(new("sell", 1, "till", 1, 1, [new("coin", 40)]) { Cost = 1_000 });
+        game.DefineAction(new("sleep", 1, "bed", 1, 8, [new("rest", 90), new("coin", -40)]) { Family = "comfort" });
+        Map(game, ["field-home", "till-home", "bed-home"], ("there", 1, []));
+        Person(game);
+        long batch = 0, tick = Seen(game, 1, ref batch), end = tick + 60;
+        game.AddNeed(new("p", "rest", 90));
+        game.AddNeed(new("p", "coin", 0));
+        for (int times = 0; Mind(game).Step == null && tick < end;)
+        {
+            game.SetInclination(new("p", "comfort", -60, ++times, tick, "profile", Until: tick + 3));
+            To(game, ++tick, ref batch);
+        }
+        Require(Mind(game).Step?.ActionId == "sell", $"Of two jobs the cheaper one wins, also when the slow one would outlast a dislike: {Mind(game).Step}.");
+        cases++;
+    }
+
+    private static void GoalInTwoSteps(string root)
+    {
+        // Washing gives a little rest and what it takes to sleep well. Together they give back 70.
+        using var game = Open(root, "steps");
+        game.DefineNeed(new("rest", 200, 1, 3));
+        game.DefineNeed(new("clean", 40, 0, 1));
+        foreach (string thing in new[] { "tub", "bed" })
+        {
+            game.DefineResource(new(thing, 100_000));
+            game.SupplyTarget(new(thing + "-home", thing, 90_000, 1));
+        }
+        game.DefineAction(new("wash", 1, "tub", 1, 5, [new("rest", 10), new("clean", 40)]));
+        game.DefineAction(new("sleep", 1, "bed", 1, 2, [new("rest", 60), new("clean", -40)]));
+        Map(game, ["tub-home", "bed-home"], ("there", 1, []));
+        Person(game);
+        long batch = 0, from = Seen(game, 1, ref batch);
+        game.AddNeed(new("p", "rest", 100));
+        game.AddNeed(new("p", "clean", 0));
+        Require(game.SetAmbition(new("p", "rest", 1, from + 10_000)), "Setup: a goal.");
+        long tick = from;
+        while (Mind(game).Step == null && tick < from + 60) To(game, ++tick, ref batch);
+        long missing = 200 - Level(game, "rest");
+        Require(Mind(game).Step?.ActionId == "wash" && Mind(game).Search!.Value == 2 * 3 * (missing * missing - (missing - 70) * (missing - 70)),
+            $"With {missing} missing, washing and sleeping are worth what both give back of that, not {Mind(game).Search}, {Mind(game).Step}.");
+        cases++;
+    }
+
+    private static void OnlyWhatItHelps(string root)
+    {
+        // The bench gives back rest and joy, but nobody starts there for joy once they have 60. On the way joy would drop below that.
+        // They miss joy most, so while the bench doesn't help with it they look at the cave they haven't seen.
+        int cave = 0, bench = 0;
+        for (int start = 66; start <= 98; start += 2)
+        {
+            using var game = Open(root, "helps");
+            game.DefineNeed(new("rest", 100, 0, 1));
+            game.DefineNeed(new("joy", 100, 1, 50));
+            Map(game, [], ("there", 9, []));
+            game.DefineSustainedActivity(new("sit", 1, "there", 1, 1, 1, [new("rest", 1), new("joy", 1)], StopThreshold: 60));
+            Person(game);
+            long batch = 0, tick = Seen(game, 1, ref batch), end = tick + 40;
+            // The road to the bench took two changes.
+            Require(game.ReviseHabitat(new(3, "add", "cave")) && game.ReviseHabitat(new(4, "connect", "home", "cave")) && game.ReviseHabitat(new(5, "connect", "cave", "home")), "Setup: a cave.");
+            game.AddNeed(new("p", "rest", 50));
+            game.AddNeed(new("p", "joy", start));
+            while (Mind(game).Step == null && tick < end) To(game, ++tick, ref batch);
+            int joy = Level(game, "joy");
+            bool looks = joy is >= 60 and < 75;
+            Require(Mind(game).Step?.Destination == (looks ? "cave" : "there"), $"With {joy} joy they {(looks ? "don't count on the bench for it" : "go to the bench")}: {Mind(game).Step}.");
+            if (looks) cave++; else bench++;
+            cases++;
+        }
+        Require(cave >= 3 && bench >= 3, $"Setup: {cave} times to the cave and {bench} times to the bench.");
+    }
+
+    private static void NotTiredEnough(string root)
+    {
+        // People here want rest below 75, but a place to lie down only takes them below 60. Someone who isn't tired enough
+        // for the place at home doesn't set off for the same place far away, although they'd be tired enough on arrival.
+        foreach (int road in new[] { 1, 5, 9 })
+        {
+            using var game = Open(root, "tired");
+            game.DefineNeed(new("rest", 100, 1, 3));
+            Map(game, [], ("there", road, []));
+            game.DefineSustainedActivity(new("a-lie", 1, "there", 1, 1, 30, [new("rest", 5)], StopThreshold: 60));
+            game.DefineSustainedActivity(new("b-lie", 1, "home", 1, 1, 30, [new("rest", 5)], StopThreshold: 60));
+            Person(game);
+            long batch = 0, from = Seen(game, 1, ref batch);
+            game.AddNeed(new("p", "rest", 80));
+            var events = To(game, from + 60, ref batch);
+            var start = events.FirstOrDefault(e => e.Kind == "sustainedStart") ?? throw new Exception("Setup: the person never lies down.");
+            Require(start.SiteId == "home" && events.All(e => e.Kind != "arrived"), $"Nobody walks {road} ticks for a place they have at home: {string.Join(", ", events.Select(e => $"{e.Tick - from} {e.Kind} {e.SiteId}"))}.");
+            cases++;
+        }
+    }
+
+    private static void HardlyWorthIt(string root)
+    {
+        // Thirty are missing and lying down gives back one, so that's worth 59. Both roads cost more. The nearer place still comes first.
+        using var game = Open(root, "hardly");
+        game.DefineNeed(new("rest", 100, 0, 1));
+        Map(game, [], ("a-far", 70, []), ("b-near", 60, []));
+        foreach (string place in new[] { "a-far", "b-near" })
+            game.DefineSustainedActivity(new("lie-" + place, 1, place, 1, 1, 1, [new("rest", 1)], StopThreshold: 95));
+        Person(game);
+        long batch = 0, from = Seen(game, 2, ref batch);
+        game.AddNeed(new("p", "rest", 70));
+        var first = To(game, from + 90, ref batch).First(e => e.Step != null);
+        Require(first.Step!.Destination == "b-near", $"Of two places that are hardly worth the way the nearer one wins, not {first.Step.Destination}.");
+        cases++;
+    }
+
+    private static void FreeTime(string root)
+    {
+        // The same bench at home and next door. What it gives back grows by more on the way than the way costs.
+        foreach (int road in new[] { 1, 2 })
+        {
+            using var game = Open(root, "free");
+            game.DefineNeed(new("rest", 1000, 10, 100));
+            game.DefineResource(new("bench", 100_000));
+            game.DefineAction(new("sit", 1, "bench", 1, 1, [new("rest", 200)]) { Discretionary = true });
+            game.SupplyTarget(new("bench-home", "bench", 90_000, 1));
+            game.SupplyTarget(new("bench-there", "bench", 90_000, 1));
+            Map(game, ["bench-home"], ("there", road, ["bench-there"]));
+            game.BindActor(new("p", "p", "person"));
+            game.AddNeed(new("p", "look", 0));
+            game.EnrollActor(new("p", "home") { Discretionary = new(true, Cooldown: 1, SocialWeight: 0, GatheringWeight: 0, SelfMaintenanceWeight: 1) });
+            long batch = 0, from = Seen(game, 1, ref batch);
+            game.AddNeed(new("p", "rest", 1000));
+            var events = To(game, from + 20, ref batch);
+            Require(events.Count(e => e.Kind == "act") >= 2 && events.All(e => e.Kind != "arrived"),
+                $"In their free time nobody walks {road} ticks to the same bench: {string.Join(", ", events.Select(e => $"{e.Tick - from} {e.Kind} {e.SiteId}"))}.");
+            cases++;
+        }
+    }
+
     /// <summary>Running takes 341 energy, which falls by one per tick and never comes back.</summary>
     private static EngineSession Track(string root, int road, out long batch, out long from)
     {
@@ -287,7 +492,7 @@ internal static class NearerFirstContract
             Require(missing is > 0 and < 90, "Setup: one night has to be enough.");
             Require(offered.Length == 2 && offered[0].TargetId == "bed-2" && offered[1].TargetId == "bed-1", "The packet lists the nearer bed first.");
             Require(offered[0].DeterministicScore - offered[1].DeterministicScore == 5, "Five ticks of road cost five points, nothing else differs.");
-            Require(worth - offered[0].DeterministicScore is >= 0 and <= 1, $"A bed is worth what is missing now, {worth}, not {offered[0].DeterministicScore}.");
+            Require(worth == offered[0].DeterministicScore, $"A bed is worth what is missing now, {worth}, not {offered[0].DeterministicScore}.");
         }
         foreach (var (road, possible) in new[] { (6, true), (8, false), (12, false) })
         {

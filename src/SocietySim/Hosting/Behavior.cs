@@ -399,12 +399,12 @@ internal sealed partial class Behavior(string world)
     }
 
     // Weighted reduction in squared deficits, less the two explicit costs. Only offered targets are visible.
-    // The deficit is the one at departure. A need grows on the way, so counting it at arrival made the same bed
-    // look better the farther away it was, and people walked back and forth between two of them (#422).
+    // Deficits, mood and preferences count as they are at departure. They change on the way, so counting them at arrival
+    // made the same bed look better the farther away it was, and people walked back and forth between two of them (#422).
     // Whether the action is possible still depends on the levels at arrival.
     private long Score(Participant actor, ActionRule action, long at, int travel, string? familyOverride = null, bool walks = true)
     {
-        long score = -action.Cost - travel;
+        long score = -action.Cost - travel, departure = walks ? at - travel : at;
         foreach (var effect in action.Effects)
         {
             var state = actor.Levels.FirstOrDefault(s => s.NeedId == effect.NeedId);
@@ -413,15 +413,15 @@ internal sealed partial class Behavior(string world)
             int level = Level(state, at);
             if (level + effect.Delta < 0 || (effect.Delta < 0 && Level(state, at + action.Duration) + effect.Delta < 0))
                 return 0;
-            long before = rule.Capacity - (walks ? Level(state, at - travel) : level);
+            long before = rule.Capacity - Level(state, departure);
             long after = Math.Max(0, before - effect.Delta);
             score += rule.Weight * (before * before - after * after);
         }
         if (score > 0 && AffectBias != null)
-            score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * AffectBias(actor.ActorId, action, at) / 10_000));
+            score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * AffectBias(actor.ActorId, action, departure) / 10_000));
         if (score > 0 && (familyOverride ?? action.Family) is string fam)
         {
-            int famBps = FamilyPreferenceBps(actor.ActorId, fam, at);
+            int famBps = FamilyPreferenceBps(actor.ActorId, fam, departure);
             if (famBps != 10_000)
                 score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * famBps / 10_000));
         }
