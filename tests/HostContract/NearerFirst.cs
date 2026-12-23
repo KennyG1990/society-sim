@@ -36,6 +36,8 @@ internal static class NearerFirstContract
         PossibleOnArrival(root);
         Packets(root);
         ReasonForStep(root);
+        NearerWorkshop(root);
+        LessToWalk(root);
         OfferedByHost(root);
         Town(root);
         Console.WriteLine($"PASS: NearerFirst (#422) of equal options the nearer one wins in {cases} worlds for actions, pairs and long activities, a better one far away still wins, and nobody walks up and down.");
@@ -50,14 +52,17 @@ internal static class NearerFirstContract
     /// Home and the places around it, each with one road of the given length. Every place has something to look at once,
     /// so the person has seen them all before the needs start to count.
     /// </summary>
-    private static void Map(EngineSession game, string[] atHome, params (string Site, int Road, string[] Targets)[] places)
+    private static void Map(EngineSession game, string[] atHome, params (string Site, int Road, string[] Targets)[] places) =>
+        Map(game, atHome, "sim", places);
+
+    private static void Map(EngineSession game, string[] atHome, string execution, params (string Site, int Road, string[] Targets)[] places)
     {
         game.DefineNeed(new("look", 100, 0, 4));
         game.DefineResource(new("view", 100));
         game.DefineAction(new("watch", 1, "view", 1, 1, [new("look", (99 + places.Length) / places.Length)]));
         foreach (var p in places) game.SupplyTarget(new($"view-{p.Site}", "view", 1, 1));
         game.SetupAutonomy(new([new("home", [.. places.Select(p => p.Site)], atHome),
-            .. places.Select(p => new Site(p.Site, ["home"], [$"view-{p.Site}", .. p.Targets]))], Retention: 100_000) { AttributeCauses = true });
+            .. places.Select(p => new Site(p.Site, ["home"], [$"view-{p.Site}", .. p.Targets]))], Retention: 100_000, Execution: execution) { AttributeCauses = true });
         int revision = 0;
         foreach (var p in places.Where(p => p.Road > 1))
         {
@@ -87,6 +92,12 @@ internal static class NearerFirstContract
         {
             step = game.AdvanceAutonomy(new(tick, 64, ++batch));
             all.AddRange(step.Events);
+            // Orders need a host that carries out every step. This one does all of them as planned.
+            foreach (var mind in step.Waiting == 0 ? [] : step.Events.Select(e => e.ActorId).Append("p").Distinct().Select(who => game.ReadAutonomy(new(who)).Actor!).Where(m => m.Waiting))
+                game.RespondAutonomy(new(mind.Profile.ActorId, mind.Step!.Token, true)
+                {
+                    Work = mind.Step.Work is { } work ? new(work.OrderId, work.SubjectId, work.Quantity, work.Output, mind.Place, "guild", null) : null
+                });
         } while (!step.CaughtUp);
         return all;
     }
@@ -379,6 +390,72 @@ internal static class NearerFirstContract
             cases++;
         }
         Require(cave >= 3 && bench >= 3, $"Setup: {cave} times to the cave and {bench} times to the bench.");
+    }
+
+    private static void NearerWorkshop(string root)
+    {
+        // Two workshops for the same order. The worker dislikes the work until about when they could be at the farther one.
+        foreach (int road in new[] { 1, 2, 5 })
+            foreach (int longer in new[] { 0, 1, 2, 3 })
+            {
+                using var game = Open(root, "order");
+                Map(game, [], "host", ("a-far", road + 1, []), ("b-near", road, []));
+                game.DefineProcedure(new("make", 1, [new("form", "raw", "done", 2, Tool: "kiln") { Family = "craft" }]));
+                Person(game);
+                long batch = 0, from = Seen(game, 2, ref batch);
+                foreach (string site in new[] { "home", "a-far", "b-near" })
+                    Require(game.ReportFacility(new("p", site, "guild", 1, from, true, true, site == "home" ? [] : ["kiln"])), "Setup: a workshop.");
+                Require(game.OpenOrder(new("o", "p", "pot", 1, "raw", "make", 1, "done", "home", "guild", from + 60)), "Setup: an order.");
+                var places = new List<string> { "home" };
+                for (long t = from; t < from + 60 && game.OrderStatus(new("o")).Status != "delivered"; t++)
+                {
+                    Require(game.SetInclination(new("p", "craft", -100, (int)(t - from) + 1, t, "profile", Until: t + road + longer)), "Setup: a dislike.");
+                    To(game, t + 1, ref batch);
+                    if (Mind(game).Place != places[^1]) places.Add(Mind(game).Place);
+                }
+                Require(places.SequenceEqual(["home", "b-near", "home"]) && game.OrderStatus(new("o")).Status == "delivered",
+                    $"The order is made in the nearer workshop and brought home (road {road}, disliked for {road + longer}): {string.Join(", ", places)}, {game.OrderStatus(new("o")).Status}.");
+                cases++;
+            }
+    }
+
+    private static void LessToWalk(string root)
+    {
+        // Somebody has to earn a meal first. If they dislike the meal, that presses all plans for it down to the lowest value there is.
+        // The job next door is reached first, and from there it's three ticks to the meal.
+        foreach (var (what, price, there, far, goes, value, disliked) in new[]
+        {
+            // The same job where the meal is: two ticks to walk instead of four.
+            ("both", 795, new[] { "till-there", "meal-there" }, Array.Empty<string>(), "there", 3, 1),
+            // Job and meal in one place, but five ticks away. The value is that of the second decision, next door.
+            ("far", 793, ["meal-there"], ["till-far", "meal-far"], "near", 4, 2),
+            // A worse job where the meal is. Less to walk doesn't make up for it.
+            ("worse", 700, ["hand-there", "meal-there"], [], "near", 97, 0)
+        })
+            foreach (int dislike in what == "worse" ? new[] { 0 } : [0, -100])
+            {
+                using var game = Open(root, "walk");
+                game.DefineNeed(new("food", 100, 0, 1));
+                game.DefineNeed(new("coin", 40, 0, 1));
+                foreach (string thing in new[] { "till", "meal", "hand" }) game.DefineResource(new(thing, 200_000));
+                foreach (string thing in (string[])["till-near", .. there, .. far]) game.SupplyTarget(new(thing, thing[..4], 90_000, 1));
+                game.DefineAction(new("earn", 1, "till", 1, 1, [new("coin", 40)]) { Cost = 1700 });
+                game.DefineAction(new("beg", 1, "hand", 1, 1, [new("coin", 40)]) { Cost = 1750 });
+                game.DefineAction(new("eat", 1, "meal", 1, 1, [new("food", 50), new("coin", -40)]) { Family = "meal", Cost = price });
+                Map(game, [], ("near", 1, ["till-near"]), ("there", 2, there), ("far", 5, far));
+                Person(game);
+                long batch = 0, tick = Seen(game, 3, ref batch), end = tick + 20;
+                game.AddNeed(new("p", "food", 50));
+                game.AddNeed(new("p", "coin", 0));
+                // Decisions are written down for people with a commitment. This one is a long time off.
+                game.SetCommitment(new("p", "later", "guild", 1, "watch", 5000, 5010, 1));
+                if (dislike != 0) game.SetInclination(new("p", "meal", dislike, 1, tick, "profile"));
+                while (Mind(game).Step == null && tick < end) To(game, ++tick, ref batch);
+                var mind = Mind(game);
+                Require(mind.Step?.Destination == goes && mind.Choice!.Value == (dislike == 0 ? value : disliked),
+                    $"Of plans worth the same the one with less to walk wins ({what}, dislike {dislike}): {mind.Step}, {mind.Choice}.");
+                cases++;
+            }
     }
 
     private static void NotTiredEnough(string root)

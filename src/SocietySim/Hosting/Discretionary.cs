@@ -1242,7 +1242,6 @@ internal sealed partial class Behavior
                     continue;
                 int firstCost = option.Route.Distance == 0 ? option.Rule.Duration : Travel(known[mind.Place], option.Route.First);
                 if (tick + firstCost > departCap) continue;
-                long arrival = tick + option.Route.Distance;
                 long needRelief = 0;
                 foreach (var e in option.Rule.Effects)
                 {

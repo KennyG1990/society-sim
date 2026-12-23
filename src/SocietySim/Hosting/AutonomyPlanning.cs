@@ -136,6 +136,13 @@ internal sealed partial class Behavior
         bool hazardActive = false, long hereHazardScore = 0)
     {
         Plan? best = null;
+        int walk = 0;
+        // Of plans worth the same, the one with less to walk wins. A dislike can press several of them down to the lowest value.
+        void Consider(Option first, long gain, int distance, string? followUp = null)
+        {
+            if (gain <= 0 || gain < best?.Value || gain == best?.Value && distance >= walk) return;
+            (best, walk) = (new(first, gain, followUp), distance);
+        }
         // Direct scoring visits every known candidate. Bound only the more expensive pair expansion.
         var beam = new List<Option>(32);
         foreach (var option in options)
@@ -145,7 +152,7 @@ internal sealed partial class Behavior
             if (beam.Count < 32) beam.Add(option);
             long gain = Expected(mind, option, Score(actor, option.Rule, arrival, option.Route.Distance, option.FamilyOverride));
             if (hazardActive && !HazardAllows(option.Route.Place, gain, known, hereHazardScore)) continue;
-            if (gain > (best?.Value ?? 0)) best = new(option, gain);
+            Consider(option, gain, option.Route.Distance);
         }
         // Consider enabling actions even when the first step alone has negative utility.
         foreach (var first in beam)
@@ -178,7 +185,7 @@ internal sealed partial class Behavior
                 long gain = Expected(mind, first, Expected(mind, second, joint));
                 if (hazardActive && (!HazardAllows(first.Route.Place, gain, known, hereHazardScore) ||
                     !HazardAllows(second.Route.Place, gain, known, hereHazardScore))) continue;
-                if (gain > (best?.Value ?? 0)) best = new(first, gain, second.Rule.ActionId);
+                Consider(first, gain, first.Route.Distance + distance, second.Rule.ActionId);
             }
         }
         return best;

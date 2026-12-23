@@ -400,7 +400,7 @@ internal sealed partial class Behavior(string world)
 
     // Weighted reduction in squared deficits, less the two explicit costs. Only offered targets are visible.
     // Deficits, mood and preferences count as they are at departure. They change on the way, so counting them at arrival
-    // made the same bed look better the farther away it was, and people walked back and forth between two of them (#422).
+    // made the same target look better the farther away it was, and actors walked back and forth between two of them (#422).
     // Whether the action is possible still depends on the levels at arrival.
     private long Score(Participant actor, ActionRule action, long at, int travel, string? familyOverride = null, bool walks = true)
     {
