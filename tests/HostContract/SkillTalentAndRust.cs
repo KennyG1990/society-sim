@@ -5,7 +5,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using SocietySim.Hosting;
 
-internal static class SkillTalentAndRustContract
+[RunsAlone]
+internal static partial class SkillTalentAndRustContract
 {
     private static void Require(bool condition, string message)
     {
@@ -37,6 +38,7 @@ internal static class SkillTalentAndRustContract
         CheckStartingLevelStatedOnceAndAntiMinting(root);
         CheckConfigurableRustFloorsAndPiecewiseTransitions(root);
         CheckValidationParkedSkillsSaveTamperAndBaseline(root);
+        CheckEdgeCasesCapsAndScaling(root);
         Console.WriteLine("PASS: #437 Part 1 skill talent, starting mastery w/ source, configurable rust/floors, parked skills, plain/br2 & tamper checks.");
     }
 

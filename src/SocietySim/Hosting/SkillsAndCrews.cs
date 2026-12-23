@@ -506,17 +506,21 @@ internal sealed class SkillsBook
         return null;
     }
 
-    private static RustPolicyEntry? LatestAt(List<RustPolicyEntry>? list, long tick)
+    private static int LatestIndexAt(List<RustPolicyEntry>? list, long tick)
     {
-        if (list == null || list.Count == 0) return null;
-        RustPolicyEntry? match = null;
-        foreach (var entry in list)
+        if (list == null || list.Count == 0) return -1;
+        int lo = 0, hi = list.Count - 1, ans = -1;
+        while (lo <= hi)
         {
-            if (entry.Tick <= tick) match = entry;
-            else break;
+            int mid = lo + ((hi - lo) >> 1);
+            if (list[mid].Tick <= tick) { ans = mid; lo = mid + 1; }
+            else hi = mid - 1;
         }
-        return match;
+        return ans;
     }
+
+    private static RustPolicyEntry? LatestAt(List<RustPolicyEntry>? list, long tick) =>
+        LatestIndexAt(list, tick) is int idx && idx >= 0 ? list![idx] : null;
 
     private RustPolicyEntry EffectivePolicyAt(string domain, long tick)
     {
@@ -559,34 +563,39 @@ internal sealed class SkillsBook
         if (rustPolicyEventCount == 0)
             return RustDecay(level, fromTick, toTick);
 
-        List<long>? transitions = null;
-        foreach (var p in defaultPolicies)
-        {
-            if (p.Tick > fromTick && p.Tick < toTick)
-                (transitions ??= []).Add(p.Tick);
-        }
-        if (domainPolicies.TryGetValue(domain, out var domList))
-        {
-            foreach (var p in domList)
-            {
-                if (p.Tick > fromTick && p.Tick < toTick)
-                    (transitions ??= []).Add(p.Tick);
-            }
-        }
+        domainPolicies.TryGetValue(domain, out var domList);
+        int gIdx = LatestIndexAt(defaultPolicies, fromTick);
+        int dIdx = LatestIndexAt(domList, fromTick);
+        int gNext = gIdx + 1;
+        int dNext = dIdx + 1;
+        int gCount = defaultPolicies.Count;
+        int dCount = domList?.Count ?? 0;
 
-        if (transitions == null)
-            return DecaySegment(level, peakLevel, fromTick, fromTick, toTick, EffectivePolicyAt(domain, fromTick));
-
-        transitions.Sort();
         int cur = level;
         long segStart = fromTick;
-        foreach (long tk in transitions)
+        while (true)
         {
-            if (tk <= segStart) continue;
-            cur = DecaySegment(cur, peakLevel, fromTick, segStart, tk, EffectivePolicyAt(domain, segStart));
-            segStart = tk;
+            // Once any domain policy is active (dIdx >= 0), it overrides global policies forever; skip global transitions.
+            long gTick = (dIdx < 0 && gNext < gCount) ? defaultPolicies[gNext].Tick : long.MaxValue;
+            long dTick = dNext < dCount ? domList![dNext].Tick : long.MaxValue;
+            long nextTick = Math.Min(gTick, dTick);
+            if (nextTick >= toTick)
+                break;
+
+            var active = dIdx >= 0 ? domList![dIdx] : (gIdx >= 0 ? defaultPolicies[gIdx] : DefaultPolicy);
+            cur = DecaySegment(cur, peakLevel, fromTick, segStart, nextTick, active);
+            if (cur <= 0) return 0;
+
+            if (dIdx < 0)
+            {
+                while (gNext < gCount && defaultPolicies[gNext].Tick == nextTick) { gIdx = gNext; gNext++; }
+            }
+            while (dNext < dCount && domList![dNext].Tick == nextTick) { dIdx = dNext; dNext++; }
+            segStart = nextTick;
         }
-        return DecaySegment(cur, peakLevel, fromTick, segStart, toTick, EffectivePolicyAt(domain, segStart));
+
+        var finalPolicy = dIdx >= 0 ? domList![dIdx] : (gIdx >= 0 ? defaultPolicies[gIdx] : DefaultPolicy);
+        return DecaySegment(cur, peakLevel, fromTick, segStart, toTick, finalPolicy);
     }
 
     private static int DecaySegment(
