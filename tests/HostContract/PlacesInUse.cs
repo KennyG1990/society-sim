@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Diagnostics;
 using SocietySim.Hosting;
 
 /// <summary>The limits for sites, exits and targets count what is in use, so a world can keep making places for years (#415).</summary>
@@ -14,7 +15,8 @@ internal static class PlacesInUseContract
 {
     private const int Sites = 2_048, Exits = 64, Targets = 256;
     private const string TooManySites = "Duplicate or excess site.", TooManyExits = "Exit limit.", TooManyTargets = "Target limit.",
-        Retired = "A retired site ID can't be used again.", TooMuch = "more in use than the limits allow";
+        Retired = "A retired site ID can't be used again.", TooMuch = "more in use than the limits allow",
+        TooManyChanges = "holds more than its changes could have made", TooMuchSeen = "holds more than a site can have in use";
 
     private static void Require(bool ok, string message)
     {
@@ -29,12 +31,13 @@ internal static class PlacesInUseContract
         private int revision, supplied;
         internal EngineSession Game { get; private set; }
 
-        internal World(string root, string name, bool folding = true, int people = 0)
+        internal World(string root, string name, string? encoding = "br2", int people = 0)
         {
-            slot = Path.Combine(root, $"places-{name}-{folding}.sim");
+            bool folding = encoding == "br2";
+            slot = Path.Combine(root, $"places-{name}-{encoding ?? "plain"}.sim");
             manifest = new(1, "places", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"])
             {
-                CheckpointEncoding = folding ? "br2" : null,
+                CheckpointEncoding = encoding,
                 Compaction = folding ? new CompactionPolicy(8, 8, 8) { RetainHabitatChanges = 0 } : null
             };
             Game = EngineSession.Connect(manifest, slot);
@@ -114,19 +117,43 @@ internal static class PlacesInUseContract
         }
 
         /// <summary>Expects an edited save to be refused, even though its checksum is right.</summary>
-        internal void Forged(string expected, Action<JsonObject> change)
+        internal void Forged(string expected, Action<JsonObject> change) => Forged(expected, "foldedMap", change);
+
+        internal void ForgedSight(string expected, string actor, Action<JsonObject> change) => Forged(expected, null, autonomy =>
+            change(autonomy["minds"]!.AsArray().Single(m => m!["profile"]!["actorId"]!.GetValue<string>() == actor)!["sightings"]!.AsArray()
+                .Single(x => x!["siteId"]!.GetValue<string>() == "hub")!.AsObject()));
+
+        /// <summary>Opens an edited save and measures how long that takes.</summary>
+        internal double Opens(Action<JsonObject> change)
+        {
+            string copy = Edited("foldedMap", change);
+            var watch = Stopwatch.StartNew();
+            EngineSession.Connect(manifest, copy).Dispose();
+            return watch.Elapsed.TotalSeconds;
+        }
+
+        private void Forged(string expected, string? part, Action<JsonObject> change)
+        {
+            string copy = Edited(part, change), answer = "opened";
+            try { EngineSession.Connect(manifest, copy).Dispose(); }
+            catch (InvalidDataException ex) { answer = ex.InnerException?.Message ?? ex.Message; }
+            Require(answer.Contains(expected, StringComparison.Ordinal), $"Expected '{expected}', got '{answer}'.");
+        }
+
+        private string Edited(string? part, Action<JsonObject> change)
         {
             var save = Saved();
-            change(save["behavior"]!["autonomy"]!["foldedMap"]!.AsObject());
+            var autonomy = save["behavior"]!["autonomy"]!.AsObject();
+            change(part == null ? autonomy : autonomy[part]!.AsObject());
+            // The number of folded changes is in the save twice.
+            save["epoch"]!["foldedHabitatChanges"] = autonomy["foldedMap"]!["foldedThroughRevision"]!.GetValue<int>();
             using var packed = new MemoryStream();
             using (var brotli = new BrotliStream(packed, CompressionLevel.Fastest, leaveOpen: true))
                 brotli.Write(Encoding.UTF8.GetBytes(save.ToJsonString()));
             byte[] body = packed.ToArray();
-            string copy = slot + ".forged", answer = "opened";
+            string copy = slot + ".forged";
             File.WriteAllBytes(copy, [.. "SocietySim.Host/E\n"u8, .. SHA256.HashData(body), .. body]);
-            try { EngineSession.Connect(manifest, copy).Dispose(); }
-            catch (InvalidDataException ex) { answer = ex.InnerException?.Message ?? ex.Message; }
-            Require(answer.Contains(expected, StringComparison.Ordinal), $"Expected '{expected}', got '{answer}'.");
+            return copy;
         }
 
         public void Dispose() => Game.Dispose();
@@ -137,20 +164,22 @@ internal static class PlacesInUseContract
     public static void Check(string root)
     {
         Directory.CreateDirectory(root);
-        foreach (bool folding in new[] { true, false })
+        foreach (string? encoding in new[] { "br2", "br1", null })
         {
-            CheckSites(root, folding);
-            CheckExits(root, folding);
-            CheckTargets(root, folding);
+            CheckSites(root, encoding);
+            CheckExits(root, encoding);
+            CheckTargets(root, encoding);
         }
+        CheckEditedSaves(root);
+        CheckOpeningTime(root);
         CheckNotes(root);
         CheckYears(root);
         Console.WriteLine("PASS: PlacesInUse (#415) retired sites, their exits and detached targets make room again, and people don't note lost places forever.");
     }
 
-    private static void CheckSites(string root, bool folding)
+    private static void CheckSites(string root, string? encoding)
     {
-        using var world = new World(root, "sites", folding);
+        using var world = new World(root, "sites", encoding);
         for (int i = 2; i < Sites; i++) world.Change("add", $"s{i}");
         world.Refused(TooManySites, "add", "new0");
         for (int i = 2; i < 5; i++) world.Change("retire", $"s{i}");
@@ -165,15 +194,15 @@ internal static class PlacesInUseContract
         Full();
         world.Reopen();
         Full();
-        if (folding) world.Forged(TooMuch, map => Drop(map["retiredSites"]!.AsArray(), "s3"));
+        if (encoding == "br2") world.Forged(TooMuch, map => Drop(map["retiredSites"]!.AsArray(), "s3"));
         world.Change("retire", "new1");
         world.Change("add", "new3");
         world.Refused(TooManySites, "add", "new4");
     }
 
-    private static void CheckExits(string root, bool folding)
+    private static void CheckExits(string root, string? encoding)
     {
-        using var world = new World(root, "exits", folding);
+        using var world = new World(root, "exits", encoding);
         for (int i = 1; i < Exits; i++) world.Place($"s{i}");
         world.Change("add", "next");
         world.Refused(TooManyExits, "connect", "hub", "next");
@@ -191,12 +220,12 @@ internal static class PlacesInUseContract
         world.Refused(TooManyExits, "connect", "hub", "over");
         world.Reopen();
         world.Refused(TooManyExits, "connect", "hub", "over");
-        if (folding) world.Forged(TooMuch, map => Drop(map["retiredSites"]!.AsArray(), "s2"));
+        if (encoding == "br2") world.Forged(TooMuch, map => Drop(map["retiredSites"]!.AsArray(), "s2"));
     }
 
-    private static void CheckTargets(string root, bool folding)
+    private static void CheckTargets(string root, string? encoding)
     {
-        using var world = new World(root, "targets", folding);
+        using var world = new World(root, "targets", encoding);
         var chests = Enumerable.Range(0, Targets + 3).Select(_ => world.Supply()).ToArray();
         foreach (string chest in chests[..Targets]) world.Change("attach", "hub", chest);
         world.Refused(TooManyTargets, "attach", "hub", chests[Targets]);
@@ -214,11 +243,87 @@ internal static class PlacesInUseContract
         Full();
         world.Reopen();
         Full();
-        if (folding) world.Forged(TooMuch, map => Drop(map["detached"]!.AsArray(), chests[1]));
+        if (encoding == "br2") world.Forged(TooMuch, map => Drop(map["detached"]!.AsArray(), chests[1]));
         world.Refused("Occupied or duplicate target.", "attach", "kitchen", chests[1]);
         world.Change("detach", "hub", chests[5]);
         world.Change("attach", "hub", chests[1]);
         world.Refused(TooManyTargets, "attach", "hub", chests[5]);
+    }
+
+    private static void CheckEditedSaves(string root)
+    {
+        // 70 exits and 260 targets at the hub, more than may be in use at once.
+        using var world = new World(root, "edited", people: 1);
+        world.Advance(20);
+        for (int i = 0; i < 70; i++)
+        {
+            world.Place($"s{i:00}");
+            if (i >= 10) world.Change("retire", $"s{i - 10:00}");
+        }
+        world.Change("disconnect", "hub", "s69");
+        for (int i = 0; i < 260; i++)
+        {
+            if (i >= 10) world.Change("detach", "hub", $"chest{i - 10}");
+            world.Change("attach", "hub", world.Supply());
+        }
+        world.LookAround("p0");
+        world.Saved();
+        world.Reopen();
+
+        // Every addition, retirement, exit, closing, target and detachment took a change of its own.
+        var setup = new { Sites = 2, Exits = 2, Targets = 1 };
+        int took = 0;
+        world.Forged("", map =>
+        {
+            int Count(string name) => map[name]!.AsArray().Count;
+            int Listed(string name) => map["sites"]!.AsArray().Sum(s => s![name]!.AsArray().Count);
+            took = Count("sites") - setup.Sites + Count("retiredSites") + Listed("neighbors") - setup.Exits + Count("brokenAt") +
+                Listed("targets") - setup.Targets + Count("detachedAt");
+            Require(took == map["foldedThroughRevision"]!.GetValue<int>(), $"Setup: {took} entries from {map["foldedThroughRevision"]} changes.");
+        });
+        world.Forged(TooManyChanges, map => map["foldedThroughRevision"] = took - 1);
+        world.Forged(TooManyChanges, map => { map["travelCosts"] = new JsonArray(); map["foldedThroughRevision"] = took - 1; });
+        world.Forged(TooManyChanges, map => map["sites"]!.AsArray().Add(new JsonObject { ["siteId"] = "zz", ["neighbors"] = new JsonArray(), ["targets"] = new JsonArray() }));
+        world.Forged(TooManyChanges, map => map["retiredSites"]!.AsArray().Add("s65"));
+
+        JsonArray Exits(int from, int count) => [.. Enumerable.Range(from, count).Select(i => (JsonNode)$"s{i:00}")];
+        world.ForgedSight("opened", "p0", _ => { });
+        world.ForgedSight("opened", "p0", sight => { sight["exits"] = Exits(0, 60); sight["closed"] = Exits(60, 4); });
+        world.ForgedSight(TooMuchSeen, "p0", sight => { sight["exits"] = Exits(0, 60); sight["closed"] = Exits(60, 5); });
+        world.ForgedSight(TooMuchSeen, "p0", sight => { sight["exits"] = Exits(0, 65); sight.Remove("closed"); });
+        JsonArray Chests(int count) => [.. Enumerable.Range(0, count).Select(i => new JsonObject { ["targetId"] = $"chest{i}", ["resourceId"] = "bread", ["available"] = 1 })];
+        world.ForgedSight("opened", "p0", sight => sight["targets"] = Chests(Targets));
+        world.ForgedSight(TooMuchSeen, "p0", sight => sight["targets"] = Chests(Targets + 1));
+        world.ForgedSight("Invalid observation.", "p0", sight => { var all = Chests(3); all[1]!["targetId"] = "oven"; sight["targets"] = all; });
+        world.ForgedSight("Invalid remembered map.", "p0", sight => sight["exits"]!.AsArray().Add("nowhere"));
+    }
+
+    /// <summary>A busy place collects lost neighbors for years. Opening the save must not take the square of their number.</summary>
+    private static void CheckOpeningTime(string root)
+    {
+        const int lost = 60_000, spread = 300;
+        using var world = new World(root, "opening");
+        for (int i = 0; i < spread; i++) world.Place($"road{i:000}", i == 0 ? "hub" : $"road{i - 1:000}");
+        world.Saved();
+        double Opens(bool atHub) => world.Opens(map =>
+        {
+            var sites = map["sites"]!.AsArray();
+            var exits = sites.ToDictionary(s => s!["siteId"]!.GetValue<string>(), s => s!["neighbors"]!.AsArray());
+            for (int i = 0; i < lost; i++)
+            {
+                string id = $"stall{i:00000}", from = atHub ? "hub" : $"road{i % spread:000}";
+                sites.Add(new JsonObject { ["siteId"] = id, ["neighbors"] = new JsonArray(), ["targets"] = new JsonArray() });
+                exits[from].Add(id);
+                map["retiredSites"]!.AsArray().Add(id);
+                map["travelCosts"]!.AsArray().Add(new JsonObject { ["from"] = from, ["to"] = id, ["ticks"] = 2 });
+                map["disconnected"]!.AsArray().Add(new JsonObject { ["from"] = from, ["to"] = id });
+                map["brokenAt"]!.AsArray().Add(new JsonObject { ["from"] = from, ["to"] = id, ["revision"] = 1 });
+            }
+            map["foldedThroughRevision"] = map["foldedThroughRevision"]!.GetValue<int>() + 4 * lost;
+        });
+        Opens(false);
+        double apart = Opens(false), together = Opens(true);
+        Require(together < 4 * apart + 1, $"Opening takes {together:F1} s with {lost} lost neighbors at one place, and {apart:F1} s when they are spread out.");
     }
 
     private static void CheckNotes(string root)

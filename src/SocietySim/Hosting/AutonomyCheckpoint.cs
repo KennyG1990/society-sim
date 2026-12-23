@@ -115,6 +115,9 @@ internal sealed partial class Behavior
                 .Select(kv => new FoldedRevisionEntry(kv.Key, kv.Value)).ToArray());
     }
 
+    // A site's lists are sorted and only grow. After years a busy place holds many thousands, so a save must not search them one by one.
+    private static bool Lists(string[] sorted, string id) => Array.BinarySearch(sorted, id, StringComparer.Ordinal) >= 0;
+
     private void ApplyFoldedMap(FoldedHabitat fm, Habitat setup)
     {
         ArgumentNullException.ThrowIfNull(fm);
@@ -178,20 +181,20 @@ internal sealed partial class Behavior
         foreach (var d in fm.Disconnected ?? throw new InvalidDataException("Missing folded disconnected edges."))
         {
             ArgumentNullException.ThrowIfNull(d);
-            Require(sites.TryGetValue(d.From, out var fs) && fs.Neighbors.Contains(d.To) && disconnected.Add((d.From, d.To)),
+            Require(foldedSets.TryGetValue(d.From, out var fs) && fs.Neighbors.Contains(d.To) && disconnected.Add((d.From, d.To)),
                 "Invalid folded disconnected edge.");
         }
         foreach (var tc in fm.TravelCosts ?? throw new InvalidDataException("Missing folded travel costs."))
         {
             ArgumentNullException.ThrowIfNull(tc);
-            Require(sites.TryGetValue(tc.From, out var fs) && fs.Neighbors.Contains(tc.To) &&
+            Require(foldedSets.TryGetValue(tc.From, out var fs) && fs.Neighbors.Contains(tc.To) &&
                 tc.Ticks is >= 1 and <= 10000 && travel.TryAdd((tc.From, tc.To), tc.Ticks),
                 "Invalid folded travel cost.");
         }
         foreach (var ba in fm.BrokenAt ?? throw new InvalidDataException("Missing folded break revisions."))
         {
             ArgumentNullException.ThrowIfNull(ba);
-            Require(sites.TryGetValue(ba.From, out var fs) && fs.Neighbors.Contains(ba.To) &&
+            Require(foldedSets.TryGetValue(ba.From, out var fs) && fs.Neighbors.Contains(ba.To) &&
                 ba.Revision >= 1 && ba.Revision <= fm.FoldedThroughRevision &&
                 brokenAt.TryAdd((ba.From, ba.To), ba.Revision),
                 "Invalid folded break revision.");
@@ -212,6 +215,11 @@ internal sealed partial class Behavior
             "The folded map has more in use than the limits allow.");
         Require(disconnected.All(brokenAt.ContainsKey), "Missing folded break revision for disconnected edge.");
         Require(detached.All(detachedAt.ContainsKey), "Missing folded detach revision for detached target.");
+        // Each of these took a change of its own, so the map can't hold more than there were changes.
+        long added = sites.Count - setup.Sites.Length, exits = sites.Values.Sum(s => (long)s.Neighbors.Length) - setup.Sites.Sum(s => s.Neighbors.Length);
+        Require(added + retiredSites.Count + Math.Max(exits, travel.Count) + brokenAt.Count +
+            (placedTargets.Count - setupTargets.Count) + detachedAt.Count <= fm.FoldedThroughRevision,
+            "The folded map holds more than its changes could have made.");
         foldedMap = fm with { FoldedHashes = null };
         foldedThrough = fm.FoldedThroughRevision;
         cachedTargetHabitat = null;
@@ -228,7 +236,7 @@ internal sealed partial class Behavior
         foreach (var p in image.Passages)
         {
             ArgumentNullException.ThrowIfNull(p);
-            Require(p.Revision > 0 && sites[p.From].Neighbors.Contains(p.To) && passages.TryAdd((p.From, p.To), p),
+            Require(p.Revision > 0 && Lists(sites[p.From].Neighbors, p.To) && passages.TryAdd((p.From, p.To), p),
                 "Invalid saved passage.");
         }
         int reservations = 0;
@@ -272,7 +280,7 @@ internal sealed partial class Behavior
                 {
                     Require(step.RightProposalId == null && step.RightId == null &&
                         step.Purpose is "seek" or "return" or "explore" or "shelter" or "discretionary" &&
-                        sites[mind.Place].Neighbors.Contains(step.Destination) && TripToken(mind, step) == step.Token,
+                        Lists(sites[mind.Place].Neighbors, step.Destination) && TripToken(mind, step) == step.Token,
                         "Invalid saved trip.");
                     if (step.Purpose == "discretionary")
                         Require(mind.Discretionary?.Active != null && mind.Discretionary.Active.DwellUntil == null,
@@ -283,7 +291,7 @@ internal sealed partial class Behavior
                     Require((step.RightProposalId == null) == (step.RightId == null) &&
                         (step.RightProposalId == null || actions[step.ActionId].AgreementOnly == true) &&
                         action?.State == "pending" && action.Intent is { } intent &&
-                        step.Destination == mind.Place && sites[mind.Place].Targets.Contains(step.TargetId) &&
+                        step.Destination == mind.Place && step.TargetId != null && Lists(sites[mind.Place].Targets, step.TargetId) &&
                         intent.TargetId == step.TargetId && intent.ActionId == step.ActionId && step.MapRevision==intent.MapRevision &&
                         intent.IntentId == step.Token && intent.DueTick == mind.Due &&
                         step.Setting == TrialSetting(mind, actions[step.ActionId].ResourceId) &&
@@ -392,19 +400,20 @@ internal sealed partial class Behavior
             Require(sight.Sheltered != false, "Invalid saved sighting shelter flag.");
             NormalizeSiteTags(sight.Tags, restoring: true);
             var site = sites[sight.SiteId];
+            Require(sight.Exits.Length + (sight.Closed?.Length ?? 0) <= MaxNeighborsPerSite && sight.Targets.Length <= MaxTargetsPerSite,
+                "A saved sighting holds more than a site can have in use.");
             var exits=sight.Exits.Concat(sight.Closed??[]).Concat(sight.Removed??[]).ToArray();
-            Require(exits.All(site.Neighbors.Contains) && exits.Distinct().Count()==exits.Length &&
+            Require(exits.All(x=>Lists(site.Neighbors,x)) && exits.Distinct().Count()==exits.Length &&
                 (sight.Removed??[]).All(retiredSites.Contains) &&
                 (sight.Costs??[]).All(c=>sight.Exits.Contains(c.To) && c.Ticks is >1 and <=10000) &&
                 (sight.Costs??[]).Select(c=>c.To).Distinct().Count()==(sight.Costs?.Length??0),"Invalid remembered map.");
-            Require(visited.Add(site.SiteId) && sight.Tick >= 0 && sight.Tick <= tick &&
-                sight.Exits.All(site.Neighbors.Contains) && sight.Exits.Distinct().Count() == sight.Exits.Length,
+            Require(visited.Add(site.SiteId) && sight.Tick >= 0 && sight.Tick <= tick,
                 "Invalid saved sighting.");
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var t in sight.Targets)
             {
                 ArgumentNullException.ThrowIfNull(t);
-                Require(seen.Add(t.TargetId) && site.Targets.Contains(t.TargetId) &&
+                Require(seen.Add(t.TargetId) && Lists(site.Targets, t.TargetId) &&
                     targets[t.TargetId].Last.ResourceId == t.ResourceId &&
                     t.Available >= 0 && t.Available <= resources[t.ResourceId].Capacity, "Invalid observation.");
             }
