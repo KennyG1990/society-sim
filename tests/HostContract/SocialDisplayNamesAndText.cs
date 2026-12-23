@@ -533,8 +533,10 @@ internal static class SocialDisplayNamesAndTextContract
             var obsRenAcct = s.PrepareReply(new(new("c", "bridge washed out", 1), Presentation: "account"));
             var obsRenSpkBefore = s.PrepareReply(new(new("c", "bridge washed out", 1), Presentation: "spoken"));
             var obsRenSpkMid = s.PrepareReply(new(new("c", "bridge washed out", 1), Presentation: "spoken"));
-            var obsIdPass = s.PrepareReply(new(new("c", "bridge washed out", 1), Presentation: "spoken"));
+            var obsSourcedMid = s.PrepareReply(new(new("c", "bridge canal", 1), Presentation: "sourced"));
             s.ResolveReply(new(obsRenSpkMid.Turn, """{"choice":1,"line":"Bryn told me via Ari the west bridge washed out."}"""));
+            var obsSourcedMidPending = s.ResolveReply(new(obsSourcedMid.Turn, """{"outcome":"accounts","choices":[1,2]}"""));
+            Require(obsSourcedMidPending.Status == "needs-review", "Multi-clause 2-hop sourced reply should reach review.");
 
             Require(s.BindActor(new("h-a", "a", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "Ari Two" }),
                 "Observer rename Ari->Ari Two failed.");
@@ -553,15 +555,15 @@ internal static class SocialDisplayNamesAndTextContract
                 $"Mid-turn renamed observer prose in spoken Resolve must fall back: {obsRenSpkBeforeConf.Text}");
 
             var obsRenSpkMidConf = s.ConfirmReply(new(obsRenSpkMid.Turn, """{"supported":true,"quote":"The west bridge washed out at dawn."}"""));
-            Require(obsRenSpkMidConf.Reason == "review-selected-account" &&
+            Require(obsRenSpkMidConf.Reason == "selected-account" &&
                     obsRenSpkMidConf.Text == "Bryn told me (via 2 hops from a) The west bridge washed out at dawn.",
-                $"Mid-review renamed observer in spoken Confirm must fall back: {obsRenSpkMidConf.Text}");
+                $"Mid-review renamed observer in spoken Confirm must fall back via recomputed AccountLine: {obsRenSpkMidConf.Text}");
 
-            s.ResolveReply(new(obsIdPass.Turn, """{"choice":1,"line":"Bryn told me via Ari (a) that the west bridge washed out."}"""));
-            var obsIdPassConf = s.ConfirmReply(new(obsIdPass.Turn, """{"supported":true,"quote":"The west bridge washed out at dawn."}"""));
-            Require(obsIdPassConf.Reason == "model-wording-reviewed" &&
-                    obsIdPassConf.Text == "Bryn told me via Ari (a) that the west bridge washed out.",
-                $"Authoritative observer ID alongside old observer DisplayName should pass: {obsIdPassConf.Text}");
+            var obsSourcedMidConf = s.ConfirmReply(new(obsSourcedMid.Turn, """{"choices":[1,2],"disagree":false,"direct":false}"""));
+            Require(obsSourcedMidConf.Reason == "source-selection-reviewed" &&
+                    obsSourcedMidConf.Text.Contains("(via 2 hops from a)", StringComparison.Ordinal) &&
+                    !obsSourcedMidConf.Text.Contains("Ari", StringComparison.Ordinal),
+                $"Mid-review renamed observer in sourced Confirm must fall back to observer ID 'a': {obsSourcedMidConf.Text}");
 
             // Clear observer DisplayName to null mid-turn
             Require(s.BindActor(new("h-a", "a", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "Ari" }),

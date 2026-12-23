@@ -212,8 +212,7 @@ internal sealed class FactualReplies
             // Preserve the recorded units and precision in digit-bearing accounts. Spelled-out claims still need review.
             bool useProse = proposedLine != null && account.Basis != "belief" && account.SnapshotRevision==null &&
                 !account.Text.Any(char.IsDigit) && !proposedLine.Any(char.IsDigit) &&
-                HasAcceptedAttribution(proposedLine, account, canUseName) &&
-                HasAcceptedObserver(proposedLine, account, canUseObs);
+                canUseObs && HasAcceptedAttribution(proposedLine, account, canUseName);
             var candidate = new FactualReply(request.Turn, "account", useProse ? "model-wording-reviewed" : "selected-account",
                 useProse ? proposedLine! : line, account) { Veracity = VeracityOf(account) };
             candidate = RequireCoverage(turn, candidate);
@@ -282,8 +281,7 @@ internal sealed class FactualReplies
                 if (turn.Proposed.Reason == "selected-account")
                     return turn.Proposed with { Text = AccountLine(account, true, canUseName, canUseObs) };
                 if (turn.Proposed.Reason == "model-wording-reviewed" &&
-                    (!HasAcceptedAttribution(turn.Proposed.Text, account, canUseName) ||
-                     !HasAcceptedObserver(turn.Proposed.Text, account, canUseObs)))
+                    (!canUseObs || !HasAcceptedAttribution(turn.Proposed.Text, account, canUseName)))
                 {
                     return new(request.Turn, "account", "review-selected-account", AccountLine(account, true, canUseName, canUseObs), account)
                     {
@@ -385,20 +383,6 @@ internal sealed class FactualReplies
             ? StringComparison.Ordinal
             : StringComparison.OrdinalIgnoreCase;
         return ContainsStandalone(prose, account.Source, StringComparison.Ordinal, excluded, excludeCmp);
-    }
-
-    private static bool HasAcceptedObserver(string prose, Evidence account, bool canUseObs)
-    {
-        if (canUseObs || account.RelayObserverName is not { Length: > 0 } obsName || account.RelayObserver == null)
-            return true;
-        if (!ContainsStandalone(prose, obsName, StringComparison.OrdinalIgnoreCase))
-            return true;
-        if (string.Equals(account.RelayObserver, obsName, StringComparison.Ordinal))
-            return false;
-        var excludeCmp = string.Equals(account.RelayObserver, obsName, StringComparison.OrdinalIgnoreCase)
-            ? StringComparison.Ordinal
-            : StringComparison.OrdinalIgnoreCase;
-        return ContainsStandalone(prose, account.RelayObserver, StringComparison.Ordinal, obsName, excludeCmp);
     }
 
     private static string AccountLine(Evidence account, bool spoken, bool canUseName = false, bool canUseObs = true)
