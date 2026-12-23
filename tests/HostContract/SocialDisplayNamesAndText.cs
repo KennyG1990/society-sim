@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using SocietySim.Hosting;
 
+[RunsAlone]
 internal static class SocialDisplayNamesAndTextContract
 {
     private static void Require(bool condition, string message)
@@ -37,6 +38,7 @@ internal static class SocialDisplayNamesAndTextContract
         CheckAlreadyObservedBehaviorAndRecall(root);
         CheckTellRefusalsAndTellableScaling(root);
         CheckDecisionPacketAndForkIsolation(root);
+        CheckNoDisplayNameBaselineParity(root);
         CheckByteIdenticalSavesWhenUnused(root);
         Console.WriteLine("PASS: #372 Part 2 display names, social text, alreadyObserved, attribution guards, tellable O(N), and byte-identical saves.");
     }
@@ -539,9 +541,10 @@ internal static class SocialDisplayNamesAndTextContract
             Require(obsSourcedMidPending.Status == "needs-review" && obsSourcedMidPending.ReviewMessages is { Length: 2 } &&
                     obsSourcedMidPending.ReviewMessages![1].Content.Contains("\"relayObserver\":\"a\"", StringComparison.Ordinal) &&
                     obsSourcedMidPending.ReviewMessages![1].Content.Contains("\"relayObserverName\":\"Ari\"", StringComparison.Ordinal) &&
-                    obsSourcedMidPending.ReviewMessages![1].Content.Contains("\"relayObserver\":\"obs-col\"", StringComparison.Ordinal) &&
+                    obsSourcedMidPending.ReviewMessages![1].Content.Contains("(via 2 hops from obs-col)", StringComparison.Ordinal) &&
+                    !obsSourcedMidPending.ReviewMessages![1].Content.Contains("\"relayObserver\":\"obs-col\"", StringComparison.Ordinal) &&
                     !obsSourcedMidPending.ReviewMessages![1].Content.Contains("\"relayObserverName\":\"c\"", StringComparison.Ordinal),
-                $"Multi-clause 2-hop sourced reply should reach review with safe relayObserver metadata: {obsSourcedMidPending.ReviewMessages?.LastOrDefault()?.Content}");
+                $"Multi-clause 2-hop sourced reply should reach review with masked relayObserver metadata only: {obsSourcedMidPending.ReviewMessages?.LastOrDefault()?.Content}");
 
             Require(s.BindActor(new("h-a", "a", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "Ari Two" }),
                 "Observer rename Ari->Ari Two failed.");
@@ -638,9 +641,10 @@ internal static class SocialDisplayNamesAndTextContract
                 $"CompileContext must expose relayObserver/relayObserverName for masked 2-hop query: {f41Compiled.Messages.LastOrDefault()?.Content}");
             var obsColCompiled = s.CompileContext(new("c", "canal lock", 3, Domain: "intelligence"));
             Require(obsColCompiled.Messages is { Length: 2 } &&
-                    obsColCompiled.Messages[1].Content.Contains("\"relayObserver\":\"obs-col\"", StringComparison.Ordinal) &&
+                    obsColCompiled.Messages[1].Content.Contains("(via 2 hops from obs-col)", StringComparison.Ordinal) &&
+                    !obsColCompiled.Messages[1].Content.Contains("\"relayObserver\"", StringComparison.Ordinal) &&
                     !obsColCompiled.Messages[1].Content.Contains("\"relayObserverName\"", StringComparison.Ordinal),
-                $"CompileContext must expose safe relayObserver while omitting colliding relayObserverName: {obsColCompiled.Messages.LastOrDefault()?.Content}");
+                $"CompileContext must display unmasked obs-col in text without redundant relayObserver metadata: {obsColCompiled.Messages.LastOrDefault()?.Content}");
 
             s.RecordSocial(new("pers-liar42", 3, "liar-42", "personality")
             {
@@ -942,11 +946,78 @@ internal static class SocialDisplayNamesAndTextContract
 
             // Verify checkpoint JSON omits displayName, text, alreadyObserved, sourceName when unused
             var savedDoc = SaveEdits.Read(slotA);
-            Require(!savedDoc["identities"]!.ToJsonString().Contains("\"displayName\"", StringComparison.Ordinal) &&
+            Require(savedDoc["identities"]!.ToJsonString().Contains("\"displayName\"") == false &&
                     !savedDoc["social"]!.ToJsonString().Contains("\"text\"", StringComparison.Ordinal) &&
                     !savedDoc["social"]!.ToJsonString().Contains("\"alreadyObserved\"", StringComparison.Ordinal) &&
                     !savedDoc["network"]!.ToJsonString().Contains("\"text\"", StringComparison.Ordinal),
                 $"Unused nullable Part 2 fields must be omitted from saved checkpoint JSON ({tag}).");
         }
+    }
+
+    private static void CheckNoDisplayNameBaselineParity(string root)
+    {
+        string slot = Path.Combine(root, "baseline-no-names.sim");
+        var mf = new HostManifest(1, "w-baseline-no-names", ["actorIds", "witnesses"],
+            ["identity", "memory", "retrieval", "social"]);
+        using var s = EngineSession.Connect(mf, slot);
+        s.BindActor(new("hb-annab", "annab", "person", Capabilities: ["witness"]));
+        s.BindActor(new("hb-u2", "unit-2", "person", Capabilities: ["witness"]));
+        s.BindActor(new("hb-l", "listener", "person", Capabilities: ["witness"]));
+
+        // Distractor memories so idf("annab") is positive and nontrivial in baseline lexical scoring.
+        s.Observe(new("mem-rain", 0, "rain fell on east field", ["listener"], Site: "east-field", Kind: "weather"));
+        s.Observe(new("mem-cart", 0, "cart arrived at south yard", ["listener"], Site: "south-yard", Kind: "delivery"));
+
+        // Firsthand memory vs 2-hop report in a world without DisplayNames: RelayObserver is not double-scored,
+        // and no redundant relayObserver/relayObserverName metadata enters CompileContext or PrepareReply prompts.
+        s.Observe(new("mem-gate", 0, "annab inspected the east rampart near gate-1 and found it broken", ["listener"], Site: "gate-1", Kind: "inspect", Subject: "gate-1"));
+        s.RecordSocial(new("see-gate", 0, "annab", "see", Subject: "gate-1", Predicate: "state", Value: "broken", Until: 30));
+        s.RecordSocial(new("tell-g1", 0, "annab", "tell", Other: "unit-2", Reference: "see-gate"));
+        s.RecordSocial(new("tell-g2", 0, "unit-2", "tell", Other: "listener", Reference: "see-gate"));
+
+        var sr = s.SearchContext(new("listener", "annab gate-1 broken", 1));
+        string hitDump = string.Join(" | ", sr.Hits.Select((h, i) => $"[{i}] {h.Evidence.Basis}/{h.Lexical:F3}: {h.Evidence.Text}"));
+        Require(sr.Hits.Length >= 2 &&
+                sr.Hits[0].Evidence.Basis == "witnessed" &&
+                sr.Hits[1].Evidence.Basis == "reported" &&
+                sr.Hits[1].Evidence.Text == "unit-2 told me (via 2 hops from annab) gate-1 state broken (confidence 64%)",
+            $"Without DisplayNames, firsthand observation must outrank 2-hop hearsay under 'annab gate-1 broken': {hitDump}");
+
+        var compiled = s.CompileContext(new("listener", "annab gate-1 broken", 1));
+        Require(compiled.Evidence.Length >= 2 &&
+                compiled.Evidence[0].Basis == "witnessed" &&
+                compiled.Evidence[1].Basis == "reported" &&
+                compiled.Evidence[1].Text == "unit-2 told me (via 2 hops from annab) gate-1 state broken (confidence 64%)" &&
+                compiled.Messages is { Length: 2 } &&
+                !compiled.Messages[1].Content.Contains("\"relayObserver\"", StringComparison.Ordinal) &&
+                !compiled.Messages[1].Content.Contains("\"relayObserverName\"", StringComparison.Ordinal),
+            $"CompileContext without DisplayNames must preserve rank and omit relayObserver metadata: {compiled.Messages.LastOrDefault()?.Content}");
+
+        var prepAcct = s.PrepareReply(new(new("listener", "annab gate-1 broken", 1), Presentation: "account"));
+        Require(prepAcct.NeedsModel && prepAcct.Options.Length >= 2 &&
+                prepAcct.Options[0].Account.Basis == "witnessed" &&
+                prepAcct.Options[1].Account.Basis == "reported" &&
+                prepAcct.Options[1].Account.Text == "unit-2 told me (via 2 hops from annab) gate-1 state broken (confidence 64%)" &&
+                !prepAcct.Messages[1].Content.Contains("\"relayObserver\"", StringComparison.Ordinal) &&
+                !prepAcct.Messages[1].Content.Contains("\"relayObserverName\"", StringComparison.Ordinal),
+            $"PrepareReply without DisplayNames must preserve option order and omit relayObserver metadata: {prepAcct.Messages.LastOrDefault()?.Content}");
+
+        // Unnamed 1-hop / 2-hop account reply avoids duplicating "My source was <source>: "
+        int twoHopChoice = prepAcct.Options[1].Choice;
+        var resolvedReported = s.ResolveReply(new(prepAcct.Turn, $$"""{"choice":{{twoHopChoice}}}"""));
+        Require(resolvedReported.Text == "unit-2 told me (via 2 hops from annab) gate-1 state broken (confidence 64%)",
+            $"Unnamed reported account reply should use shorter attribution: {resolvedReported.Text}");
+
+        // Canon/notes without SourceName do not gain Source into exact identifier matching
+        s.Learn(new("lore-well7", "lore", "canon", "manual-7", 0, "The well-7 basin holds rain water.", ["listener"]));
+        var canonSearch = s.SearchContext(new("listener", "What does manual-7 say about well-7?", 1));
+        Require(canonSearch.Hits.Length == 0,
+            "Unnamed canon note without 'manual-7' in Text must not match exact-ID query for 'manual-7'.");
+        var canonPrep = s.PrepareReply(new(new("listener", "What does manual-7 say about well-7?", 1), Presentation: "account"));
+        Require(!canonPrep.NeedsModel && canonPrep.Options.Length == 0,
+            "Unnamed canon PrepareReply for 'manual-7' must not treat unmentioned Source ID as matched.");
+        var canonRes = s.ResolveReply(new(canonPrep.Turn, """{"choice":0}"""));
+        Require(canonRes.Status == "unknown" && canonRes.Reason == "no-account" && canonRes.Text == "I don't know.",
+            $"Unnamed canon ResolveReply must remain unknown: {canonRes.Reason}/{canonRes.Text}");
     }
 }

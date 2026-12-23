@@ -804,10 +804,10 @@ internal sealed partial class Social
                 text, Subject: r.Subject, OriginId: r.Origin)
             {
                 SourceName = r.Hops == 0 ? null : speakerName,
-                RelayHops = r.Hops >= 2 ? r.Hops : null,
-                RelayObserver = r.Hops >= 2 ? r.Observer : null,
+                RelayHops = observerName != null ? r.Hops : null,
+                RelayObserver = observerName != null ? r.Observer : null,
                 RelayObserverName = observerName,
-                RelayBody = r.Hops >= 2 ? body : null
+                RelayBody = observerName != null ? body : null
             };
         }
         foreach (var lie in VisibleDeceptions(q, identities)) yield return lie;
