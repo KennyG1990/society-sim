@@ -64,6 +64,19 @@ Energy is now 52. The actor started at 25, spent three ticks losing one per tick
 
 For each affected need, compute missing capacity now and after the proposed change, clamping gains at capacity. Add `weight × (missing² − projectedMissing²)` across the effects. Subtract action and access costs. A positive score wins over waiting. Equal scores prefer shorter duration, then ordinal action ID and target ID. This is a one-step decision. Travel, discovery, physical reachability and future multi-step plans remain host concerns.
 
+**Give all needs the same capacity, or make up for it with `weight`.** The score counts missing units, not the missing share. A need with capacity 100 can never count for more than 100² × `weight`. One with capacity 1,000 already counts that much when it's at 90%. So people look after the large need and can leave the small one at 0 for good, even next to something that would help.
+
+If the capacities differ, multiply each `weight` by (largest capacity ÷ this capacity)². Then the same missing share counts the same:
+
+| Capacity | `weight` next to a need with capacity 1,000 and `weight` 1 |
+| ---: | ---: |
+| 1,000 | 1 |
+| 500 | 4 |
+| 200 | 25 |
+| 100 | 100 |
+
+`weight` goes up to 100, so this works for capacities up to 10 times apart. You can't change a need once it's defined, so decide before the world starts. The size also decides how needs compare with commitments. See [which one wins](commitments.md).
+
 A pending intent holds units. It grants no energy and creates no witnessed outcome. Execute the host operation once using `intentId` as its idempotency key. Report the actor, exact token, current tick and success. A refusal may arrive before the due tick. A revoked tag prevents success and still permits cancellation. No timeout fabricates a receipt. Reconnect and inspect `lastDecision` to recover outstanding work.
 
 A refusal releases stock. Optional `retryDelay` (0–1,000,000 ticks) stores one private setback per actor. It suppresses that exact action version at that target until the refusal tick plus the delay. Another delayed refusal replaces it. With memory enabled and the actor granted `witness`, one private outcome is recorded. Nothing infers pollination or physical movement from a visit.

@@ -150,6 +150,7 @@ try
     SkillsOrderCleanupContract.Check(directory.FullName);
     PassiveChangesContract.Check(directory.FullName);
     ActionMemoryContract.Check(directory.FullName);
+    NewsKeepsMovingContract.Check(directory.FullName);
     InclinationsContract.Check(directory.FullName);
     LinkedAgreementsContract.Check(directory.FullName);
     DeliveryEndpointsContract.Check(directory.FullName);
@@ -163,6 +164,7 @@ try
     SensorContactsContract.Check(directory.FullName);
     SupplyLinesContract.Check(directory.FullName);
     FacilityQueuesContract.Check(directory.FullName);
+    DiplomacyContract.Check(directory.FullName);
     SaveCompressionContract.Check(directory.FullName);
     RuntimeLongevityContract.Check(directory.FullName);
     StepControlAndSponsorship.Check(directory.FullName);
