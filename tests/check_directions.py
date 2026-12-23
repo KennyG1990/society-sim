@@ -40,7 +40,7 @@ lead=dict(actorId="a",goalId="energy",goalRevision=1,revision=1,tick=0,until=30,
           siteId="B",targetId="energy",source="group",basis="reported")
 
 
-def run(root,client,path,mode):
+def run(root,client,path,mode,old=False):
     slot=root/(mode+".sim")
     with client(path,slot) as g:
         setup(g,local=mode=="local",shift=4 if mode=="shift" else 0)
@@ -71,8 +71,10 @@ def run(root,client,path,mode):
             g.call("save")
     print(mode,done,visits,flush=True)
     times={"local":[2,8,14,20,26],"shift":[6,13,18,25,30],"lead":[2,8,14,20,26]}.get(mode,[2,14,21,26])
+    # Without a lead they look for the place themselves in the first window (#382). Older engines only stumble on it.
+    if mode=="facility" and not old: times=[2,9,14,21,26]
     assert [t for _,t in done]==times
-    if mode in ("blind","facility"): assert visits[0]==("B",15)
+    if mode in ("blind","facility"): assert visits[0]==("B",15 if old else 7)
     if mode=="lead": assert visits[0]==("B",6)
 
 
@@ -154,7 +156,8 @@ def connected(root,client,path):
                 g.call("bindActor",actorId=who,hostKey=who,kind="peer")
                 g.call("addNeed",actorId=who,needId="energy",level=100)
                 g.call("enrollActor",actorId=who,home="A")
-            g.call("setCommitment",**(actor(g)["goals"][0]["rule"]|dict(actorId="c")))
+            # The peer has the same duty, but only later. In the first window they would look for the place themselves (#382).
+            g.call("setCommitment",**(actor(g)["goals"][0]["rule"]|dict(actorId="c",start=30,end=32)))
             g.call("setHelpPolicy",actorId="a",revision=1,tick=0,until=25,needId="energy",
                    below=70,delay=8,outcome="rest",goalId="energy",
                    contacts=[dict(actorId="b",outcome="rest",permitted=True)])
@@ -222,7 +225,9 @@ def barriers(root,client,path):
                 assert a["step"]["actionId"]=="hide",a
             else:
                 step(g,8)
-                assert actor(g)["place"]=="A"
+                # Nobody follows an expired lead, but without one they look for the place themselves (#382).
+                assert actor(g)["place"]==("B" if mode=="expire" else "A")
+                if mode=="expire": assert "checkedAt" not in actor(g)["directions"][0]
                 if mode=="blocked": assert actor(g)["choice"]["reason"]=="leadUnreachable"
     assert values[0]>values[1]>0
     print("PASS direction revision, expiry, costs, denied access, blocked, wrong, urgent, corruption")
@@ -239,7 +244,7 @@ if __name__=="__main__":
         path.write_text(json.dumps(base))
         old="--baseline" in sys.argv
         for mode in (["facility","blind","local","shift"] if old else ["facility","lead"]):
-            run(root,GameConnection,path,mode)
+            run(root,GameConnection,path,mode,old)
         if not old:
             revisit(root,GameConnection,path)
             deadline(root,GameConnection,path)
