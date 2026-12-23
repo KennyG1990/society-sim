@@ -115,7 +115,7 @@ internal static class SocialDisplayNamesAndTextContract
                 var intent = s.ReadHelpIntent(new("seeker"));
                 Require(intent != null && intent.Recipient == "helper" && intent.Outcome == "camp-rest",
                     $"Help contact pinned to IdentityRevision=1 failed after pure DisplayName rename ({tag}).");
-                Require(s.RespondHelp(new("seeker", intent.EpisodeId, intent.Revision, "helper", 2, "delivered")),
+                Require(s.RespondHelp(new("seeker", intent!.EpisodeId, intent.Revision, "helper", 2, "delivered")),
                     $"Help delivery failed after pure DisplayName rename ({tag}).");
                 s.Save();
             }
