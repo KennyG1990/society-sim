@@ -28,6 +28,10 @@ public sealed record MandateRule(int Numerator,int Denominator,int MinSupport=1)
     }
 }
 public sealed record SocialQuery(string ActorId, string? Subject = null, string? Predicate = null);
+public sealed record SocialTellableQuery(string SpeakerId, string ListenerId, long? AsOfTick = null,
+    string? Subject = null, string? Predicate = null, int Limit = 32);
+public sealed record SocialTellableView(long Tick, string SpeakerId, string ListenerId,
+    SocialReport[] Reports, int TotalEligible);
 public sealed record SocialReport(string Origin, string Observer, string Subject, string Predicate, string Value,
     long Observed, long Received, string Channel, string Receipt, string? Parent, string? Speaker, int Hops,
     int Confidence, bool Private, long Until, string? Retracts);
@@ -56,7 +60,7 @@ internal sealed partial class Social
 {
     private readonly Dictionary<string, SocialEvent> events = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Dictionary<string, SocialReport>> inbox = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, List<SocialReport>> messages = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TellableNews> tellable = new(StringComparer.Ordinal);
     private readonly HashSet<(string Recipient,string Origin)> retracted = [];
     private readonly Dictionary<string, Dictionary<string, Relationship>> edges = new(StringComparer.Ordinal);
     private readonly HashSet<string> resolved = new(StringComparer.Ordinal);
@@ -376,8 +380,10 @@ internal sealed partial class Social
     private void Receive(string who, SocialReport row)
     {
         (inbox.TryGetValue(who, out var store) ? store : inbox[who] = new(StringComparer.Ordinal)).Add(row.Origin, row);
-        if (!messages.TryGetValue(who,out var list)) messages.Add(who,list=[]);
-        list.Add(row);
+        if (!tellable.TryGetValue(who,out var news)) tellable.Add(who,news=new());
+        if (row.Retracts != null) news.Withdraw(row.Retracts);
+        // A courier can bring the withdrawal before anybody tells the news itself.
+        if (!row.Private && row.Hops < 4 && !retracted.Contains((who,row.Origin))) news.Add(row);
         if (row.Hops==0 && row.Retracts==null) firsthand[(who,row.Subject,row.Predicate,contests.ContainsKey(row.Origin))]=row;
         if (row.Retracts != null) retracted.Add((who,row.Retracts));
     }
@@ -496,17 +502,24 @@ internal sealed partial class Social
                     e.EventId, null, null, 0, e.Confidence, e.Private, e.Until ?? long.MaxValue, null));
                 break;
             case "tell":
-                Check(b.Length > 0 && inbox.ContainsKey(a) && inbox[a].ContainsKey(reference));
-                var r = inbox[a][reference];
-                Check(!r.Private && r.Hops < 4 && e.Tick < r.Until &&
-                    (r.Retracts == null ? !Mail(a).Any(x => x.Retracts == reference) :
-                        inbox.TryGetValue(b, out var box) && box.ContainsKey(r.Retracts)));
+            {
+                if (b.Length == 0) throw new ArgumentException("Tell requires a recipient in other.");
+                if (reference.Length == 0 || !inbox.TryGetValue(a, out var aBox) || !aBox.TryGetValue(reference, out var r))
+                    throw new ArgumentException("Speaker does not hold the referenced social report.");
+                if (r.Private) throw new ArgumentException("Private social report cannot be told.");
+                if (r.Retracts == null && retracted.Contains((a, reference)))
+                    throw new ArgumentException("Social report has been withdrawn.");
+                if (e.Tick >= r.Until) throw new ArgumentException("Social report has expired.");
+                if (r.Hops >= 4) throw new ArgumentException("Social report has reached the maximum relay depth of 4 hops.");
+                if (r.Retracts != null && (!inbox.TryGetValue(b, out var targetBox) || !targetBox.ContainsKey(r.Retracts)))
+                    throw new ArgumentException("Recipient has not heard the report being retracted.");
                 if (inbox.TryGetValue(b, out var known) && known.ContainsKey(reference)) return false;
                 Receive(b, r with { Parent = r.Receipt, Receipt = e.EventId, Speaker = a, Channel = "reported",
                     Hops = r.Hops + 1, Received = e.Tick, Confidence = Math.Max(1, r.Confidence * 9 / 10) });
                 Change(b, a, 0, 1);
                 recordedHonesty[e.EventId] = PersonalityOf(a).Honesty;
                 break;
+            }
             case "rival":
                 Check(b.Length>0 && e.Until==null && Member(key,a) && Member(key,b) &&
                     contests.TryGetValue(reference,out var joined) && joined==(Admission(key,a),Admission(key,b)) &&
@@ -620,15 +633,13 @@ internal sealed partial class Social
                 if (captureExchange) exchange = new(speaker, recipient, "share", lieSubject, false);
                 return true;
             }
-            if (!messages.TryGetValue(speaker, out var rows)) continue;
-            for (int i=0; i<Math.Min(rows.Count,16); i++)
+            if (!tellable.TryGetValue(speaker, out var news)) continue;
+            foreach (var r in news.Candidates(turn, tick))
             {
-                var r=rows[(int)(((turn-1)%rows.Count+i)%rows.Count)];
                 // A newer direct check retires older suggestions for spontaneous speech, even if private.
                 if (r.Retracts==null && firsthand.TryGetValue((speaker,r.Subject,r.Predicate,contests.ContainsKey(r.Origin)),out var local) &&
                     local.Value!=r.Value && local.Observed>=r.Observed) continue;
-                if (r.Private || r.Hops >= 4 || tick >= r.Until || (r.Hops > 0 && r.Received == tick) ||
-                    retracted.Contains((speaker,r.Origin)) ||
+                if ((r.Hops > 0 && r.Received == tick) ||
                     (r.Retracts == null && HasActiveLie(speaker, recipient, r.Subject, r.Predicate, tick)) ||
                     (inbox.TryGetValue(recipient, out var current) && current.ContainsKey(r.Origin)) ||
                     (r.Retracts != null && (current == null || !current.ContainsKey(r.Retracts)))) continue;
@@ -709,6 +720,27 @@ internal sealed partial class Social
             Personality = personalities.GetValueOrDefault(a),
             Deceptions = liesBySpeaker.TryGetValue(a, out var ids) && ids.Count > 0 ? ids.Select(id => deceptions[id]).ToArray() : null
         };
+    }
+
+    public SocialTellableView Tellable(SocialTellableQuery q, long atTick, bool speakerInactive, bool listenerInactive)
+    {
+        if (speakerInactive || listenerInactive || !Present(q.SpeakerId) || !Present(q.ListenerId) ||
+            !inbox.TryGetValue(q.SpeakerId, out var sBox))
+            return new(atTick, q.SpeakerId, q.ListenerId, [], 0);
+        inbox.TryGetValue(q.ListenerId, out var lBox);
+        var eligible = sBox.Values
+            .Where(r => r.Received <= atTick && !r.Private && r.Hops < 4 && atTick < r.Until &&
+                (q.Subject == null || r.Subject == q.Subject) &&
+                (q.Predicate == null || r.Predicate == q.Predicate) &&
+                !(lBox != null && lBox.TryGetValue(r.Origin, out var already) && already.Received <= atTick) &&
+                (r.Retracts == null
+                    ? !IsWithdrawnAt(q.SpeakerId, r.Origin, atTick)
+                    : lBox != null && lBox.TryGetValue(r.Retracts, out var orig) && orig.Received <= atTick))
+            .OrderByDescending(r => r.Received)
+            .ThenByDescending(r => r.Observed)
+            .ThenBy(r => r.Origin, StringComparer.Ordinal)
+            .ToArray();
+        return new(atTick, q.SpeakerId, q.ListenerId, eligible.Take(q.Limit).ToArray(), eligible.Length);
     }
 
     public IEnumerable<Evidence> Visible(ContextQuery q)

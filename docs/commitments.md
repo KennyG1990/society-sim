@@ -75,4 +75,6 @@ Inspect autonomyStatus.actor.choice and goals. A feasible commitment adds 100 ti
 
 The table doesn't depend on `capacity`, but the threshold does. With a capacity of 200, the strongest commitment wins until half is missing. With a capacity of 10,000 and no other need below its threshold, it wins until more than a quarter is missing. As soon as any need is below, it loses from 100 missing units on, which is only 1%. An action that restores only part of the need wins later: at importance 100, one that restores 20 units wins from 260 missing. For a need that should give way to a character's own decision, use a capacity of about 100 to 250.
 
+A higher `weight` makes a need win earlier: divide the missing units in the table by the square root of `weight`. With `weight` 25, a need wins against importance 100 from 20 missing units on. Needs with different capacities also compete with each other by missing units, so a small one can stay at 0 for good. [How to make up for that](runtime-behavior.md#how-the-engine-decides).
+
 Authorized one-shot agreements can additionally opt into `windowPolicy: "releaseOnFulfillment"` (see [agreements](agreements.md)) and reservation conflict inspection via `checkCommitmentConflict`.
