@@ -10,7 +10,7 @@ internal sealed partial class Behavior
     private readonly Dictionary<string, Site> sites = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TrialLaw> laws = new(StringComparer.Ordinal);
     private readonly Dictionary<(string, string), Passage> passages = new();
-    private readonly Dictionary<string, Mind> minds = new(StringComparer.Ordinal);
+    private readonly ActorTable<Mind> minds = new();
     private readonly SortedSet<Wake> queue = [];
     private AdvanceRequest? lastRequest;
     private AdvanceResult? lastBatch;
@@ -351,6 +351,13 @@ internal sealed partial class Behavior
 
     internal AdvanceResult Advance(AdvanceRequest request, string session, ActorIdentities directory, PersonalMemory? memory, out bool replayed)
     {
+        BeginRounds();
+        try { return AdvanceEvents(request, session, directory, memory, out replayed); }
+        finally { EndRounds(); }
+    }
+
+    private AdvanceResult AdvanceEvents(AdvanceRequest request, string session, ActorIdentities directory, PersonalMemory? memory, out bool replayed)
+    {
         replayed = false;
         ArgumentNullException.ThrowIfNull(request);
         if (World.Execution == "mixed")
@@ -386,6 +393,7 @@ internal sealed partial class Behavior
             long nextQueue = queue.Count > 0 ? queue.Min.Due : long.MaxValue;
             if (!awaiting && nextEvent <= request.Until && nextEvent < nextQueue)
             {
+                bool moved = nextEvent > tick;
                 tick = nextEvent;
                 bool refreshed = RefreshHazards();
                 if (replenishingTargets.Count > 0) refreshed |= RefreshTargetReplenishments();
@@ -397,7 +405,8 @@ internal sealed partial class Behavior
                     refreshed |= RefreshShortagePool(directory);
                 }
                 if (queue.Count > 0 && queue.Min.Due <= request.Until) continue;
-                if (nextEvent == request.Until || !refreshed) break;
+                // A stop that changed nothing is no reason to give up while the clock still moves.
+                if (nextEvent == request.Until || (!refreshed && !moved)) break;
                 continue;
             }
             if (queue.Count == 0 || queue.Min.Due > request.Until)
