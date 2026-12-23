@@ -40,6 +40,7 @@
     "py:check_deliberation",
     "py:check_delivery_endpoints",
     "py:check_dense_history",
+    "py:check_diplomacy",
     "py:check_directions",
     "py:check_discovery",
     "py:check_discretionary",

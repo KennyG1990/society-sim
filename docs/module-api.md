@@ -18,6 +18,7 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 | sensors | [Affiliation-scoped epistemic visibility and sensor contact tracks](sensors.md) | setSensorPolicy, reportSensorDetection, reportAreaSweep, shareSensorTrack, advanceSensors, querySensorContacts, evaluateSensorVisibility, sensorStatus |
 | supply | [Graph supply lines, throughput bottlenecks, regimes and upkeep attrition](supply.md) | defineSupplyNode, defineSupplyEdge, updateSupplyEdge, registerSupplyConsumer, setSupplyRegime, replenishSupplyBuffer, advanceSupply, querySupplyFlow, supplyStatus |
 | queues | [Concurrent facility queues and prerequisite capability trees](queues.md) | defineCapability, setCapabilityGrant, defineFacility, setFacilityRate, defineQueueRecipe, enqueueFacilityItem, manageQueueItem, advanceQueues, evaluateCapabilities, queueStatus |
+| diplomacy | [Encounters, posture rules, and multi-party diplomacy](diplomacy.md) | defineDiplomaticTreaty, reportTreatyBreach, definePostureRule, recordEncounter, setCohesionState, advanceDiplomacy, evaluatePosture, evaluateDiplomacyAccess, diplomacyStatus |
 | commerce | [Ownership, firms, leases and settlement](commerce.md) | trade, tradeStatus, [previewSettlement](commerce.md#settling-overdue-debts), [planWorkshop](workshops.md), [planBusiness](business.md) |
 | markets | [Dynamic prices, civic taxation and covert markets](markets.md) | configureMarket, recordMarketSignal, setTaxPolicy, marketTrade, seizeCovert, marketStatus |
 | commerce | [Automatic sourcing and freight hiring](procurement.md) | trade with procure, freightBid, source, supplierFailed, carrierFailed, withdrawBid or stopProcurement |
@@ -103,6 +104,7 @@ The adapter chooses the stable world ID, declares what its game can actually sup
 | `sensors` | Enabled `identity` (optional `regions`, `behavior`, `deliberation`, `memory`, `retrieval`) | [Affiliation-scoped epistemic visibility, deterministic contact decay, clean-sweep disproof, and zero-leak POV isolation](sensors.md) |
 | `supply` | Enabled `identity` (optional `behavior`) | [Multi-commodity directed supply graphs, two-pass flow allocation, seasonal/global regimes, upkeep attrition, and planner wakeups](supply.md) |
 | `queues` | Enabled `identity` (optional `behavior`) | [Concurrent facility queues, acyclic prerequisite capability DAGs, conserved escrow accounting, and variable rate scaling](queues.md) |
+| `diplomacy` | Enabled `identity` (optional `behavior`, `command`, `sensors`, `supply`, `regions`) | [Host-attested encounter accounting, cohesion projection, disengagement posture rules, and multi-party treaty evaluation](diplomacy.md) |
 | `coalitions` | Enabled `social` (`identity`) | Informal coalitions, boycotts, labor strikes, voting-bloc endorsements, and evidence-grounded norm penalties/ostracism |
 | `commerce` | No provider for barter. Enable economy for monetary transactions. | Lots, custody, opt-in shortage quotes, commitments, escrow settlement and funded agreements |
 | `markets` | Enabled `economy`, `commerce` and `institutions` | Bounded price discovery, mandate taxation/prohibitions, and covert trading with due-process seizure |
