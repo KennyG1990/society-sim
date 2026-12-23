@@ -54,7 +54,7 @@ A need at 0 doesn't wait. They meet it or explore for it at once, even if they m
 
 Work orders, borrowed things that are due and long activities don't give way to a later commitment. For long activities that is planned ([#429](https://github.com/KennyG1990/society-sim/issues/429)).
 
-A long activity only ends early for something the actor would really do then. A work order or a due return that is worth less than what waits doesn't end it. Neither does an unseen place they wouldn't go to now.
+A long activity only ends early for something the actor would really do then. A work order or a due return that is worth less than what waits doesn't end it. Neither does an unseen place they wouldn't go to now. If they don't know where an open commitment is and have a work order in hand, they get up only if they can start on the order.
 
 ## Nobody told them where
 

@@ -579,11 +579,11 @@ internal static class WorkBeforeMealContract
     }
 
     // A job is open, but they don't know where, and nothing helps their faith. Without an order they get up to look in the attic, or don't
-    // lie down. An order that can't go on keeps them here, so they lie down. Once they've handed it in, or while it's
+    // lie down. The same if they can start on their order. An order that can't go on keeps them here, so they lie down. Once they've handed it in, or while it's
     // dangerous somewhere, they don't stand and wait for it. But nobody with an order looks for a place to work, so then the attic must leave time for the later job.
     private static void OrderStuck(string root)
     {
-        foreach (var (order, attic, goes) in new[] { ("", 1, true), ("stuck", 1, false), ("stuck, danger", 1, true), ("handed in", 1, true), ("", 5, true), ("handed in", 5, false) })
+        foreach (var (order, attic, goes) in new[] { ("", 1, true), ("stuck", 1, false), ("stuck, danger", 1, true), ("can start", 1, true), ("handed in", 1, true), ("", 5, true), ("handed in", 5, false) })
             foreach (bool asleep in new[] { true, false })
             {
                 string all = $"order {order}, attic {attic}, asleep {asleep}";
@@ -603,15 +603,15 @@ internal static class WorkBeforeMealContract
                     if (attic > 1) game.SetCommitment(Job(at + 6, 60, "bench", "later"));
                     if (order != "") game.OpenOrder(new("coat-order", "w0", "coat", 1, "torn", "mending", 1, "whole", "mill", "guild", at + 200, Importance: 10));
                     if (order == "stuck, danger") Require(game.ReportHazard(new("fire", "site", 1, "fire", at, at + 60, 1, "watch", ["mill"])), "Setup: fire.");
-                    if (order != "handed in") return;
+                    if (order is not ("can start" or "handed in")) return;
                     game.ReportFacility(new("w0", "home", "guild", 1, at, true, true, []));
-                    game.DepositOrder(new("coat-order", "w0", "coat", 1, "torn", "home", "guild", 0, 1, at, at + 90, 1));
+                    if (order == "handed in") game.DepositOrder(new("coat-order", "w0", "coat", 1, "torn", "home", "guild", 0, 1, at, at + 90, 1));
                 }
                 if (!asleep)
                 {
                     Start(Now(game));
                     Run(game, session, Now(game) + 1);
-                    Require(Who(game).Choice?.Reason == "sustainedStart" == !goes && Who(game).Step?.Destination == (goes ? "attic" : null), $"{all}: {Who(game).Choice?.Reason} {Who(game).Step?.Destination}");
+                    Require(Who(game).Choice?.Reason == "sustainedStart" == !goes && Who(game).Step?.Destination == (order == "can start" ? "home" : goes ? "attic" : null), $"{all}: {Who(game).Choice?.Reason} {Who(game).Step?.Destination}");
                     continue;
                 }
                 while (game.SustainedActivityStatus(new("w0")).Active.Length == 0 && Now(game) < 300) Run(game, session, Now(game) + 1);

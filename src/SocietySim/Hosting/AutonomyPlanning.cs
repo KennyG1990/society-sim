@@ -274,13 +274,14 @@ internal sealed partial class Behavior
 
     // Whether there is an unseen place they'd go to now, for a need or for an open commitment they know no place for.
     // A later commitment worth more can rule out all of them. Then it's no reason to get up, or to stay up. Someone with an
-    // order in hand waits for that instead, unless they've handed it in.
+    // order in hand works on that instead, and waits if they can't, unless they've handed it in.
     private bool WouldExplore(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known,
         List<Route> routes, Func<List<Appointment>> later, bool hazardActive, long hereHazardScore)
     {
         string id = mind.Profile.ActorId;
         bool assigned = carrying.TryGetValue(id, out var key);
-        if (NextExplorableRoute(id, routes, known, hazardActive) == null || !hazardActive && assigned && batches[key!].Deposit == null) return false;
+        if (NextExplorableRoute(id, routes, known, hazardActive) == null) return false;
+        if (!hazardActive && assigned && batches[key!].Deposit == null) return FindWork(mind, batches[key!], identity, known, routes, out _) != null;
         return FindUncoveredNeedExploration(mind, actor, identity, known, routes, null, later, hazardActive, hereHazardScore, 0,
                 out _, out _, out _, out bool nothingLeft) ||
             nothingLeft || ExploreInTime(mind, known, routes, later(), 0, hazardActive) != null ||
