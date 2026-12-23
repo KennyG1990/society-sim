@@ -69,10 +69,11 @@ internal sealed partial class Behavior
         bool needsOther=c.Kind is "connect" or "disconnect" or "attach" or "detach" or "tag" or "untag";
         if (needsOther) ModuleCatalog.CheckId(c.Other,"other");
         string b=c.Other??"";
+        Require(!retiredSites.Contains(id), "This site is retired. A retired site ID can't be used again.");
         Require((changes.Count < MaxHabitatChanges || retain is int most && FoldableThrough(most) > foldedThrough) &&
             CurrentMapRevision < int.MaxValue && c.Revision == CurrentMapRevision + 1 && needsOther == (c.Other != null) &&
             c.Cost is >=1 and <=10000 && (c.Kind=="connect" || c.Cost==1) &&
-            (sites.ContainsKey(id) || c.Kind=="add") && !retiredSites.Contains(id),"Invalid habitat revision.");
+            (sites.ContainsKey(id) || c.Kind=="add"),"Invalid habitat revision.");
         if (!restoring)
         {
             if (c.Kind == "detach" && replenishingTargets.Contains(b))
@@ -106,6 +107,10 @@ internal sealed partial class Behavior
         return true;
     }
 
+    // The limits count what is in use. A world that runs for years leaves any number of places and targets behind.
+    private static int ExitsInUse(Site site, HashSet<string> retired) => site.Neighbors.Count(n => !retired.Contains(n));
+    private static int TargetsInUse(Site site, HashSet<string> detached) => site.Targets.Count(t => !detached.Contains(t));
+
     private static void ApplyHabitatChange(
         HabitatChange c,
         Dictionary<string, Site> sitesMap,
@@ -126,7 +131,7 @@ internal sealed partial class Behavior
         switch (c.Kind)
         {
             case "add":
-                Require(sitesMap.Count < MaxSites && !sitesMap.ContainsKey(id), "Duplicate or excess site.");
+                Require(sitesMap.Count - retiredMap.Count < MaxSites && !sitesMap.ContainsKey(id), "Duplicate or excess site.");
                 sitesMap.Add(id, new(id, [], []));
                 break;
             case "retire":
@@ -149,7 +154,7 @@ internal sealed partial class Behavior
                 }
                 if (!s.Neighbors.Contains(b))
                 {
-                    Require(s.Neighbors.Length < MaxNeighborsPerSite, "Exit limit.");
+                    Require(ExitsInUse(s, retiredMap) < MaxNeighborsPerSite, "Exit limit.");
                     sitesMap[id] = s with { Neighbors = s.Neighbors.Append(b).Order(StringComparer.Ordinal).ToArray() };
                 }
                 disconnectedMap.Remove((id, b));
@@ -165,11 +170,13 @@ internal sealed partial class Behavior
                     break;
                 }
                 if (targetExists != null) Require(targetExists(b), "Supply this target first.");
-                if (place.Targets.Contains(b)) Require(detachedMap.Remove(b), "Target already attached.");
+                bool back = place.Targets.Contains(b);
+                Require(!back || detachedMap.Contains(b), "Target already attached.");
+                Require(TargetsInUse(place, detachedMap) < MaxTargetsPerSite, "Target limit.");
+                if (back) detachedMap.Remove(b);
                 else
                 {
-                    Require(place.Targets.Length < MaxTargetsPerSite &&
-                        (targetSiteMap != null ? !targetSiteMap.ContainsKey(b) : !sitesMap.Values.Any(x => x.Targets.Contains(b))),
+                    Require(targetSiteMap != null ? !targetSiteMap.ContainsKey(b) : !sitesMap.Values.Any(x => x.Targets.Contains(b)),
                         "Occupied or duplicate target.");
                     sitesMap[id] = place with { Targets = place.Targets.Append(b).Order(StringComparer.Ordinal).ToArray() };
                     if (targetSiteMap != null) targetSiteMap[b] = id;
@@ -219,7 +226,7 @@ internal sealed partial class Behavior
             ? new("unreachable",null,visit) : new("unknown");
     }
 
-    private Sighting ObserveMap(Sighting now,Site site,Sighting? old)
+    private Sighting ObserveMap(Sighting now,Site site,Sighting? old,IEnumerable<Sighting> elsewhere)
     {
         var costs=now.Exits.Where(x=>travel.GetValueOrDefault((site.SiteId,x),1)>1)
             .Select(x=>new RouteCost(x,travel[(site.SiteId,x)])).ToArray();
@@ -227,6 +234,13 @@ internal sealed partial class Behavior
         var missing=site.Neighbors.Where(x=>prior.Contains(x) && !now.Exits.Contains(x)).ToArray();
         var closed=missing.Where(x=>!retiredSites.Contains(x)).ToArray();
         var removed=missing.Where(retiredSites.Contains).ToArray();
+        if (removed.Length>MaxNeighborsPerSite)
+        {
+            // Over the years a busy place loses any number of neighbors. Keep what is new and what another memory still leads to.
+            var matters=(old?.Exits??[]).Concat(old?.Closed??[])
+                .Concat(elsewhere.SelectMany(s=>s.Exits.Concat(s.Closed??[]).Append(s.SiteId))).ToHashSet(StringComparer.Ordinal);
+            removed=removed.Where(matters.Contains).ToArray();
+        }
         return now with { Costs=costs.Length>0?costs:null,Closed=closed.Length>0?closed:null,Removed=removed.Length>0?removed:null };
     }
 

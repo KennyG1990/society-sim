@@ -128,7 +128,7 @@ internal sealed partial class Behavior
                     "Invalid folded habitat fingerprint.");
         }
 
-        Require(fm.Sites is { Length: > 0 and <= MaxSites }, "Invalid folded habitat sites.");
+        Require(fm.Sites is { Length: > 0 }, "Invalid folded habitat sites.");
         sites.Clear();
         var setupTargets = new HashSet<string>(setup.Sites.SelectMany(s => s.Targets), StringComparer.Ordinal);
         var placedTargets = new HashSet<string>(StringComparer.Ordinal);
@@ -138,8 +138,8 @@ internal sealed partial class Behavior
             ArgumentNullException.ThrowIfNull(raw);
             ModuleCatalog.CheckId(raw.SiteId, "siteId");
             Require(raw.Sheltered != false, "Invalid folded shelter flag.");
-            Require(!sites.ContainsKey(raw.SiteId) && raw.Neighbors is { Length: <= MaxNeighborsPerSite } &&
-                raw.Targets is { Length: <= MaxTargetsPerSite }, "Duplicate or oversized folded site.");
+            Require(!sites.ContainsKey(raw.SiteId) && raw.Neighbors is { Length: >= 0 } && raw.Targets is { Length: >= 0 },
+                "Duplicate or incomplete folded site.");
             var nSet = new HashSet<string>(StringComparer.Ordinal);
             foreach (var n in raw.Neighbors)
             {
@@ -207,6 +207,9 @@ internal sealed partial class Behavior
                 detachedAt.TryAdd(da.Key, da.Revision),
                 "Invalid folded detach revision.");
         }
+        Require(sites.Count - retiredSites.Count <= MaxSites && sites.Values.All(s =>
+            ExitsInUse(s, retiredSites) <= MaxNeighborsPerSite && TargetsInUse(s, detached) <= MaxTargetsPerSite),
+            "The folded map has more in use than the limits allow.");
         Require(disconnected.All(brokenAt.ContainsKey), "Missing folded break revision for disconnected edge.");
         Require(detached.All(detachedAt.ContainsKey), "Missing folded detach revision for detached target.");
         foldedMap = fm with { FoldedHashes = null };
