@@ -647,7 +647,7 @@ internal sealed partial class Behavior
                 if (hazardActive && !HazardAllows(route.Place,value,known,hereHazardScore)) continue;
                 if (value<=(best?.Value??0)) continue;
                 // An open one leaves time for a later one that is worth more, too.
-                if (!MayStart(later?.Invoke().Where(a=>a.Rule.GoalId!=c.GoalId).ToList(),value,route.Place,arrival,rule.Duration,rule.Effects,known,actor)) continue;
+                if (!MayStart(later?.Invoke(),value,route.Place,arrival,rule.Duration,rule.Effects,known,actor)) continue;
                 best=new(option with { Route=route },value);
                 report=new(tick,"commitment",c.GoalId,end,value);
             }

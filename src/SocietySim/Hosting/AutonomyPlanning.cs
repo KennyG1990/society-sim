@@ -235,13 +235,12 @@ internal sealed partial class Behavior
         NextExplorableRoute(mind.Profile.ActorId, routes, known, hazardActive, r => later.All(a => a.Value <= need - r.Distance || LeavesTimeFor(a, r, known)));
 
     // Everything they start leaves time for every later commitment that is worth more (#427). With two steps, that's the end
-    // of the second. What helps a need at 0 doesn't wait, for the same reason as exploring, unless the commitment helps it too.
+    // of the second. What helps a need at 0 doesn't wait, for the same reason as exploring.
     private bool MayStart(List<Appointment>? later, long value, string place, long arrival, int duration, NeedEffect[] effects, Dictionary<string, Sighting> known, Participant actor) =>
-        later == null || later.All(a => a.Value <= value || LeavesTimeFor(a, place, arrival, known, duration) || HelpsAtZero(actor, effects, actions[a.Rule.ActionId].Effects));
+        later == null || later.All(a => a.Value <= value || LeavesTimeFor(a, place, arrival, known, duration)) || HelpsAtZero(actor, effects);
 
-    private bool HelpsAtZero(Participant actor, NeedEffect[] effects, NeedEffect[]? instead = null) =>
-        effects.Any(e => e.Delta > 0 && actor.Levels.Any(l => l.NeedId == e.NeedId && Level(l, tick) == 0) &&
-            instead?.Any(i => i.NeedId == e.NeedId && i.Delta > 0) != true);
+    private bool HelpsAtZero(Participant actor, NeedEffect[] effects) =>
+        effects.Any(e => e.Delta > 0 && actor.Levels.Any(l => l.NeedId == e.NeedId && Level(l, tick) == 0));
 
     // The best thing they know of for their needs, and the best one they may start now. If those differ, the best one waits.
     private (Plan? Best, Plan? Now) PlanForNeeds(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known,

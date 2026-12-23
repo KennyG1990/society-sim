@@ -48,7 +48,7 @@ What counts as a later commitment, and how the way is measured:
 - The whole way counts, there and from there to the commitment. A road back can be longer than the road there, or closed. From a place they have never seen, they expect to go back the way they came. If that turns out longer, they can be late.
 - They reach the place before the commitment opens. With directions, they are also at the commitment by then. So they don't set off just to turn back.
 
-A need at 0 doesn't wait, unless the commitment helps it too. Someone starving goes to eat or explores at once, even if they miss the commitment. Otherwise the need could stay at 0 for good when commitments come up so often that the way never fits in between. A commitment whose window is open still comes first if it's worth more.
+A need at 0 doesn't wait. Someone starving goes to eat or explores at once, even if they miss the commitment. Otherwise the need could stay at 0 for good when commitments come up so often that the way never fits in between. A commitment whose window is open still comes first if it's worth more.
 
 Work orders, borrowed things that are due and long activities don't give way to a later commitment. For long activities that is planned ([#429](https://github.com/KennyG1990/society-sim/issues/429)).
 
