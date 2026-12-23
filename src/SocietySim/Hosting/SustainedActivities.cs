@@ -494,7 +494,7 @@ internal sealed partial class Behavior
         var probe = m;
         bool wants = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * probe.Profile.Threshold)
             || HasActiveNeedWatchBelow(probe, actor, tick);
-        Plan? plan = wants ? Search(probe, actor, Options(probe, identity, known, routes, includeRights: agreements.Count > 0), known, hazardActive, hereHazardScore) : null;
+        Plan? plan = wants ? PlanForNeeds(probe, actor, identity, known, routes, hazardActive, hereHazardScore) : null;
         if (Planner != null)
         {
             var project = Planner.Goal(id);

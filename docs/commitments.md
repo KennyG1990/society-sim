@@ -33,12 +33,15 @@ Late calls:
 
 An actor with nothing to do starts for a commitment when its window opens. If the way is too long for that, they start earlier.
 
-Until then they can do other things. Two of them give way to a commitment that opens later, if the actor remembers a place for it and has the strength for it as things are now:
+Until then they can do other things. Some of them give way to a commitment that opens later, if the actor remembers a place for it and has the strength for it as things are now:
 
+- **Something for a need**, such as eating: if the commitment is worth more than the need, the action must leave time for it. That's the way there, the action, and the way from there to the commitment. If the best option takes too long, they take the best one that doesn't. If there is none, they wait.
 - **Exploring because of a need:** if the commitment is worth more than the need, they go no farther than they can come back from in time. If the nearest unseen place is too far, they take the nearest one that isn't. If they know of nothing that would help, every commitment is worth more.
 - **Going home:** only if they can still be on time from there. Otherwise they wait where they are.
 
-Other things don't give way yet. Someone can go to eat at a place they know and miss a commitment that is worth more ([#427](https://github.com/KennyG1990/society-sim/issues/427)).
+So a commitment with a high `importance` can hold back a meal even if the actor is starving. They eat afterwards. To let hunger win, give the commitment less importance or the need more weight.
+
+Work orders, borrowed things that are due, long activities and the planner's projects don't give way to a commitment that opens later.
 
 ## Nobody told them where
 

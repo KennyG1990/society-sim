@@ -477,10 +477,10 @@ internal sealed partial class Behavior
         return next;
     }
 
-    // They can walk to the place and still be on time from there. This counts the whole way, not just the first road.
+    // They can walk to the place, stay a while and still be on time from there. This counts the whole way, not just the first road.
     // Otherwise they would set off, see halfway that it's too far, turn back and set off again.
-    private bool LeavesTimeFor(Appointment next,Route place,List<Route> fromNext) =>
-        fromNext.FirstOrDefault(r=>r.Place==place.Place) is {} back && tick+(long)place.Distance+back.Distance<=next.Latest;
+    private bool LeavesTimeFor(Appointment next,Route place,List<Route> fromNext,int stay=0) =>
+        fromNext.FirstOrDefault(r=>r.Place==place.Place) is {} back && tick+(long)place.Distance+stay+back.Distance<=next.Latest;
 
     private sealed record PlaceSearch(Route Route,GoalState[] Goals,ChoiceReason Reason,long Value);
 

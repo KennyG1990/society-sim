@@ -234,6 +234,19 @@ internal sealed partial class Behavior
         return NextExplorableRoute(mind.Profile.ActorId, routes, known, hazardActive, r => LeavesTimeFor(later, r, fromLater));
     }
 
+    // The best thing they know of for their needs. If a commitment that is worth more opens later, it's the best one
+    // that leaves time for it (#427).
+    private Plan? PlanForNeeds(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known,
+        List<Route> routes, bool hazardActive, long hereHazardScore)
+    {
+        IEnumerable<Option> Known() => Options(mind, identity, known, routes, includeRights: agreements.Count > 0);
+        var best = Search(mind, actor, Known(), known, hazardActive, hereHazardScore);
+        if (best == null || mind.Goals == null || NextAppointment(mind, actor, identity, known, routes, best.Value) is not { } later) return best;
+        var fromLater = WeightedRoutes(later.Route.Place, known, null, mind.Profile.ActorId);
+        bool InTime(Option o) => LeavesTimeFor(later, o.Route, fromLater, o.Rule.Duration);
+        return InTime(best.First) ? best : Search(mind, actor, Known().Where(InTime), known, hazardActive, hereHazardScore);
+    }
+
     private bool FindUncoveredNeedExploration(
         Mind mind,
         Participant actor,
@@ -381,7 +394,7 @@ internal sealed partial class Behavior
         }
         bool wants = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold)
             || HasActiveNeedWatchBelow(mind, actor, tick);
-        Plan? plan = wants ? Search(mind, actor, Options(mind, identity, known, routes, includeRights: agreements.Count > 0), known, hazardActive, hereHazardScore) : null;
+        Plan? plan = wants ? PlanForNeeds(mind, actor, identity, known, routes, hazardActive, hereHazardScore) : null;
         if (Planner!=null)
         {
             var project=Planner.Goal(id);
