@@ -386,6 +386,7 @@ internal sealed partial class Behavior
             long nextQueue = queue.Count > 0 ? queue.Min.Due : long.MaxValue;
             if (!awaiting && nextEvent <= request.Until && nextEvent < nextQueue)
             {
+                bool moved = nextEvent > tick;
                 tick = nextEvent;
                 bool refreshed = RefreshHazards();
                 if (replenishingTargets.Count > 0) refreshed |= RefreshTargetReplenishments();
@@ -397,7 +398,8 @@ internal sealed partial class Behavior
                     refreshed |= RefreshShortagePool(directory);
                 }
                 if (queue.Count > 0 && queue.Min.Due <= request.Until) continue;
-                if (nextEvent == request.Until || !refreshed) break;
+                // A stop that changed nothing is no reason to give up while the clock still moves.
+                if (nextEvent == request.Until || (!refreshed && !moved)) break;
                 continue;
             }
             if (queue.Count == 0 || queue.Min.Due > request.Until)

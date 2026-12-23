@@ -240,14 +240,16 @@ internal static class LeftVisitsContract
     }
 
     /// <summary>Advances until the engine has caught up. Returns how often anybody decided within one tick.</summary>
-    internal static int Advance(EngineSession game, long until, int budget, ref long batch, string where)
+    internal static int Advance(EngineSession game, long until, int budget, ref long batch, string where, string? session = null)
     {
         var decided = new Dictionary<(string, long), int>();
         for (int calls = 1; calls <= MaxCalls; calls++)
         {
-            var result = game.AdvanceAutonomy(new(until, budget, ++batch));
+            var result = game.AdvanceAutonomy(new(until, budget, ++batch) { SessionId = session });
             foreach (var e in result.Events.Where(e => e.Step == null))
                 decided[(e.ActorId, e.Tick)] = decided.GetValueOrDefault((e.ActorId, e.Tick)) + 1;
+            // Hosts take a short answer as "nothing left to do".
+            Require(result.CaughtUp || result.Waiting > 0 || result.Events.Length == budget, $"{where}: the clock stopped for nothing at tick {result.Tick}.");
             if (!result.CaughtUp) continue;
             Require(result.Tick == until, $"{where}: caught up at tick {result.Tick} instead of {until}.");
             return decided.Count == 0 ? 0 : decided.Values.Max();
