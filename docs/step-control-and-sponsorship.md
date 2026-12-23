@@ -16,7 +16,7 @@ Set `AttributeCauses = true` on `Habitat` (`setupAutonomy`) to attach structured
 - `PendingStep.Attribution` carries `StepAttribution(PrimaryKind, Causes, PrimaryId?)`:
   - `PrimaryKind`: `"need"`, `"goal"`, `"right"`, `"hazard"`, `"order"`, `"shortage"`, `"asset"`, `"sustained"`, `"discretionary"`, `"explore"`, or `"return"` (`Directions.Investigate` detours attribute `"goal"`).
   - `Causes`: up to `8` deduplicated `(Kind, ReferenceId)` `StepCause(Kind, ReferenceId, SubjectId?, SiteId?, Tick?, Weight?)` entries (`1..8`), ordered deterministically:
-    1. Primary cause (`DominantNeedCause`, committed goal, linked right, active shelter hazard, order/shortage, asset loan, sustained activity, discretionary intent, explore/return destination).
+    1. Primary cause (the need that counts most by what is missing now, with that value as `Weight`; committed goal, linked right, active shelter hazard, order/shortage, asset loan, sustained activity, discretionary intent, explore/return destination).
        An exploring step can have a second cause: the need it's for, or the commitment (`Kind = "goal"`, `SubjectId = "search"`) the actor [is looking for a place for](commitments.md#nobody-told-them-where).
     2. Up to `4` highest-magnitude active non-baseline `affect` entries (`Kind = "affect"`).
     3. Applicable active `hazard` record if not already present as primary (`hereHazard` for stationary steps; highest perceived origin/destination hazard for walks; `Kind = "hazard"`).

@@ -67,7 +67,8 @@ internal sealed partial class Behavior
         return hereHazard;
     }
 
-    private StepCause DominantNeedCause(Participant actor, ActionRule rule, long atTick, string? siteId)
+    // The need that counts most in Score, so with what is missing now.
+    private StepCause DominantNeedCause(Participant actor, ActionRule rule, string? siteId)
     {
         string bestNeed = rule.Effects[0].NeedId;
         long bestGain = -1;
@@ -76,7 +77,7 @@ internal sealed partial class Behavior
             if (e.Delta <= 0) continue;
             var levelState = actor.Levels.FirstOrDefault(l => l.NeedId == e.NeedId);
             if (levelState == null || !needs.TryGetValue(e.NeedId, out var needRule)) continue;
-            int level = Level(levelState, atTick);
+            int level = Level(levelState, tick);
             long before = Math.Max(0, needRule.Capacity - level);
             long after = Math.Max(0, before - e.Delta);
             long gain = needRule.Weight * (before * before - after * after);
@@ -117,7 +118,7 @@ internal sealed partial class Behavior
         }
         else
         {
-            primaryCause = DominantNeedCause(actor, rule, tick + rule.Duration, target);
+            primaryCause = DominantNeedCause(actor, rule, target);
             primaryKind = "need";
             primaryId = primaryCause.ReferenceId;
         }
@@ -191,7 +192,7 @@ internal sealed partial class Behavior
             }
             else
             {
-                primaryCause = DominantNeedCause(actor, (plan.For ?? plan.First).Rule, tick + route.Distance + plan.First.Rule.Duration, route.Place);
+                primaryCause = DominantNeedCause(actor, (plan.For ?? plan.First).Rule, route.Place);
                 primaryKind = "need";
                 primaryId = primaryCause.ReferenceId;
             }

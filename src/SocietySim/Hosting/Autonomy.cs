@@ -133,7 +133,7 @@ internal sealed partial class Behavior
         ArgumentNullException.ThrowIfNull(change);
         ModuleCatalog.CheckId(change.From, "from");
         ModuleCatalog.CheckId(change.To, "to");
-        Require(sites.TryGetValue(change.From, out var site) && site.Neighbors.Contains(change.To), "Unknown passage.");
+        Require(sites.ContainsKey(change.From) && Map.HasExit(change.From, change.To), "Unknown passage.");
         var key = (change.From, change.To);
         var prior = passages.GetValueOrDefault(key);
         if (prior == change) return false;
@@ -158,6 +158,14 @@ internal sealed partial class Behavior
     {
         if (affectedSites.Count == 0 || habitat == null || minds.Count == 0) return;
         long wakeAt = Math.Max(tick, wakeTick);
+        // Many can be at the same place or remember it, so its answer is kept.
+        var leading = new Dictionary<string, bool>(StringComparer.Ordinal);
+        bool LeadsToOne(string siteId)
+        {
+            if (!leading.TryGetValue(siteId, out bool leads))
+                leading.Add(siteId, leads = sites.ContainsKey(siteId) && affectedSites.Any(to => Map.HasExit(siteId, to)));
+            return leads;
+        }
         foreach (string siteId in affectedSites)
             WakeSustainedAtSite(siteId, wakeAt);
         foreach (string id in minds.Keys.Order(StringComparer.Ordinal).ToArray())
@@ -172,9 +180,8 @@ internal sealed partial class Behavior
                 HasBorrowedAsset(id) ||
                 m.Goals != null ||
                 m.Directions != null ||
-                (sites.TryGetValue(m.Place, out var hereSite) && hereSite.Neighbors.Any(affectedSites.Contains)) ||
-                m.Sightings.Any(s => affectedSites.Contains(s.SiteId) ||
-                    (sites.TryGetValue(s.SiteId, out var seenSite) && seenSite.Neighbors.Any(affectedSites.Contains)));
+                LeadsToOne(m.Place) ||
+                m.Sightings.Any(s => affectedSites.Contains(s.SiteId) || LeadsToOne(s.SiteId));
             if (!relevant) continue;
 
             if (!HostExecutes(m) && IsRunningDiscretionaryAction(m) &&
@@ -208,8 +215,8 @@ internal sealed partial class Behavior
         if (tick <= asOfTick &&
             (siteId == null || mind.Place == siteId) &&
             (regionId == null || siteToRegion?.Invoke(mind.Place) == regionId) &&
-            (targetId == null || (sites.TryGetValue(mind.Place, out var here) &&
-                                  !detached.Contains(targetId) && here.Targets.Contains(targetId))))
+            (targetId == null || (sites.ContainsKey(mind.Place) &&
+                                  !detached.Contains(targetId) && Map.HasTarget(mind.Place, targetId))))
         {
             yield return (tick, mind.Place);
         }
