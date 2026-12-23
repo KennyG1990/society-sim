@@ -23,6 +23,7 @@ internal sealed record BehaviorImage(int Version, long Tick, BehaviorDefinitions
     public NeedDelta[]? NeedDeltas { get; init; }
     public NeedDeltaCompaction? CompactedNeedDeltas { get; init; }
     public InclinationImage? Inclinations { get; init; }
+    public ActionMemoryRule? ActionMemory { get; init; }
 }
 
 /// <summary>Single session owner. Replace immutable rows on mutation so background saves retain their generation.</summary>
@@ -391,7 +392,10 @@ internal sealed partial class Behavior(string world)
             {
                 Replenishment = ToReplenishmentRule(store.Replenishment),
                 ReplenishmentRevision = store.LastReplenishmentChange?.Revision
-            });
+            })
+        {
+            ActionMemory = actionMemory
+        };
     }
 
     // Weighted reduction in squared deficits, less the two explicit costs. Only offered targets are visible.
@@ -556,7 +560,8 @@ internal sealed partial class Behavior(string world)
         if (replenishingTargets.Count > 0)
             RefreshTargetReplenishments(outcome.Tick);
         Decision result = actor.Last with { Outcome = outcome, State = outcome.Success ? "completed" : "declined" };
-        if (memory != null && directory.Allows(actor.ActorId, "witness"))
+        // A test that missed its setting tells something new, so it is never routine.
+        if (memory != null && (miss != null || Remembers(outcome.Success)) && directory.Allows(actor.ActorId, "witness"))
             memory.ObservePersonalOutcome($"behavior/{intent.IntentId}", outcome.Tick,
                 miss ?? $"Action {intent.ActionId} at {intent.TargetId} was {result.State}.", actor.ActorId,
                 intent.TargetId, intent.ActionId, "behavior");
