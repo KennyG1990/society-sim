@@ -1,8 +1,9 @@
 using SocietySim.Hosting;
 
+[RunsAlone]
 internal static class SourcedContract
 {
-    public static void Check()
+    public static void Check(string directory)
     {
         var manifest = new HostManifest(1, "dialogue/test", ["actorIds","witnesses"], ["memory","retrieval"]);
         using var session = EngineSession.Connect(manifest);

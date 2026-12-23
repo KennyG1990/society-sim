@@ -93,5 +93,6 @@ internal static class BackgroundCheckpoint
         using var restored = EngineSession.Connect(manifest, slot);
         if (restored.Recall("witness").Single().EventId != "first" || restored.Balance("shop").Amount != 0)
             throw new Exception("Later transactions leaked into the old checkpoint.");
+        Console.WriteLine("PASS: one background writer, frozen capture, live reads/writes and byte-identical snapshot.");
     }
 }

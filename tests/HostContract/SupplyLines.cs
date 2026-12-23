@@ -11,6 +11,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using SocietySim.Hosting;
 
+[RunsAlone]
 internal static class SupplyLinesContract
 {
     private static void Require(bool ok, string message)
