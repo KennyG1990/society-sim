@@ -299,6 +299,19 @@ internal sealed record DiplomacyImage(
     DiplomacyEventRecord[] Events,
     string StateDigest);
 
+internal sealed class DiplomacyWakeTargets
+{
+    public bool WakeAll { get; set; }
+    public HashSet<string> Actors { get; } = new(StringComparer.Ordinal);
+    public HashSet<string> Sites { get; } = new(StringComparer.Ordinal);
+    public HashSet<string> Affiliations { get; } = new(StringComparer.Ordinal);
+    public HashSet<string> Groups { get; } = new(StringComparer.Ordinal);
+    public HashSet<string> Regions { get; } = new(StringComparer.Ordinal);
+    public bool Any =>
+        WakeAll || Actors.Count > 0 || Sites.Count > 0 || Affiliations.Count > 0 ||
+        Groups.Count > 0 || Regions.Count > 0;
+}
+
 /// <summary>Deterministic host-attested encounter accounting, posture rules, and multi-party diplomacy.</summary>
 internal sealed class DiplomacyBook
 {
@@ -938,20 +951,22 @@ internal sealed class DiplomacyBook
     private static bool IsIdleBaseline(CohesionStateView s) =>
         s.Cohesion == 100 && s.Morale == 0 && s.Strain == 0 && !s.TriagePending && s.LastAttritionBps == 0;
 
-    private static void AddAllAffiliations(IEnumerable<string> affs, HashSet<string> wakeAffiliations)
+    private static void AddAllAffiliations(IEnumerable<string> affs, DiplomacyWakeTargets wake)
     {
         foreach (string aff in affs)
-            wakeAffiliations.Add(aff);
+            wake.Affiliations.Add(aff);
     }
 
-    private static void AddScopeWake(string scope, string? scopeId, HashSet<string> wakeActors, HashSet<string> wakeSites, HashSet<string> wakeAffiliations)
+    private static void AddScopeWake(string scope, string? scopeId, DiplomacyWakeTargets wake)
     {
-        if (scopeId == null) return;
         switch (scope)
         {
-            case "actor": wakeActors.Add(scopeId); break;
-            case "site": wakeSites.Add(scopeId); break;
-            case "affiliation": wakeAffiliations.Add(scopeId); break;
+            case "global": wake.WakeAll = true; break;
+            case "actor": if (scopeId != null) wake.Actors.Add(scopeId); break;
+            case "site": if (scopeId != null) wake.Sites.Add(scopeId); break;
+            case "affiliation": if (scopeId != null) wake.Affiliations.Add(scopeId); break;
+            case "group": if (scopeId != null) wake.Groups.Add(scopeId); break;
+            case "region": if (scopeId != null) wake.Regions.Add(scopeId); break;
         }
     }
 
@@ -1051,9 +1066,7 @@ internal sealed class DiplomacyBook
     private List<DiplomacyTransition> AdvanceTo(
         long targetTick,
         bool computeWakeups,
-        HashSet<string> wakeActors,
-        HashSet<string> wakeSites,
-        HashSet<string> wakeAffiliations,
+        DiplomacyWakeTargets wake,
         UndoLog undo)
     {
         var emitted = new List<DiplomacyTransition>();
@@ -1098,7 +1111,7 @@ internal sealed class DiplomacyBook
                         EndedTick = stepTick
                     }, undo);
                     RecordTransition(stepTick, trKind, tid, t.Relation, null, nextStatus, emitted, undo);
-                    if (computeWakeups) AddAllAffiliations(t.MemberAffiliations, wakeAffiliations);
+                    if (computeWakeups) AddAllAffiliations(t.MemberAffiliations, wake);
                 }
             }
 
@@ -1110,7 +1123,7 @@ internal sealed class DiplomacyBook
                     if (!r.Active || r.UntilTick is not long rut || stepTick < rut) continue;
                     SetRule(r with { Active = false, UpdatedTick = stepTick, EndedTick = stepTick }, undo);
                     RecordTransition(stepTick, "postureRuleExpired", rid, r.ScopeId, r.Scope == "site" ? r.ScopeId : null, r.DefaultPosture, emitted, undo);
-                    if (computeWakeups) AddScopeWake(r.Scope, r.ScopeId, wakeActors, wakeSites, wakeAffiliations);
+                    if (computeWakeups) AddScopeWake(r.Scope, r.ScopeId, wake);
                 }
             }
         }
@@ -1126,7 +1139,7 @@ internal sealed class DiplomacyBook
                 var (nextView, changed) = ProjectCohesionViewAt(cohesion[k], targetTick);
                 if (!changed) continue;
                 SetCohesion(nextView, undo);
-                if (computeWakeups) AddScopeWake(k.Scope, k.ScopeId == "" ? null : k.ScopeId, wakeActors, wakeSites, wakeAffiliations);
+                if (computeWakeups) AddScopeWake(k.Scope, k.ScopeId == "" ? null : k.ScopeId, wake);
             }
         }
 
@@ -1170,12 +1183,12 @@ internal sealed class DiplomacyBook
         DiplomaticTreatyView treaty,
         bool computeWakeups,
         List<DiplomacyTransition> transitions,
-        HashSet<string> wakeAffiliations,
+        DiplomacyWakeTargets wake,
         UndoLog undo)
     {
         SetBreach(breach, undo);
         RecordTransition(tick, "treatyBreached", treaty.TreatyId, breach.OffenderId, null, breach.BreachId, transitions, undo);
-        if (computeWakeups) AddAllAffiliations(treaty.MemberAffiliations, wakeAffiliations);
+        if (computeWakeups) AddAllAffiliations(treaty.MemberAffiliations, wake);
 
         if (treaty.BreachPolicy == "suspend" && treaty.Status is "active" or "notice")
         {
@@ -1184,8 +1197,11 @@ internal sealed class DiplomacyBook
         }
         else if (treaty.BreachPolicy == "terminateToHostile")
         {
-            SetTreaty(treaty with { Status = "broken", UpdatedTick = tick, NoticeEndsTick = null, EndedTick = tick }, undo);
-            RecordTransition(tick, "treatyBroken", treaty.TreatyId, breach.OffenderId, null, breach.BreachId, transitions, undo);
+            if (!IsTreatyEnded(treaty))
+            {
+                SetTreaty(treaty with { Status = "broken", UpdatedTick = tick, NoticeEndsTick = null, EndedTick = tick }, undo);
+                RecordTransition(tick, "treatyBroken", treaty.TreatyId, breach.OffenderId, null, breach.BreachId, transitions, undo);
+            }
 
             string[] victims = breach.VictimId != null
                 ? [breach.VictimId]
@@ -1212,9 +1228,7 @@ internal sealed class DiplomacyBook
         DiplomaticTreatyRequest req,
         bool computeWakeups,
         out List<DiplomacyTransition> transitions,
-        out HashSet<string> wakeActors,
-        out HashSet<string> wakeSites,
-        out HashSet<string> wakeAffiliations)
+        out DiplomacyWakeTargets wake)
     {
         ArgumentNullException.ThrowIfNull(req);
         ModuleCatalog.CheckId(req.EventId, "eventId");
@@ -1232,9 +1246,7 @@ internal sealed class DiplomacyBook
         string[]? tags = req.Tags == null ? null : NormalizeDistinctIds(req.Tags, MaxTags, "tags");
 
         transitions = [];
-        wakeActors = new HashSet<string>(StringComparer.Ordinal);
-        wakeSites = new HashSet<string>(StringComparer.Ordinal);
-        wakeAffiliations = new HashSet<string>(StringComparer.Ordinal);
+        wake = new DiplomacyWakeTargets();
 
         string hash = RequestHash(new
         {
@@ -1256,7 +1268,7 @@ internal sealed class DiplomacyBook
         try
         {
             EnsureEventCapacity(req.Tick, undo);
-            transitions = AdvanceTo(req.Tick, computeWakeups, wakeActors, wakeSites, wakeAffiliations, undo);
+            transitions = AdvanceTo(req.Tick, computeWakeups, wake, undo);
 
             treaties.TryGetValue(req.TreatyId, out var prev);
             DiplomaticTreatyView next;
@@ -1354,8 +1366,8 @@ internal sealed class DiplomacyBook
             RecordTransition(req.Tick, transKind, next.TreatyId, next.Relation, null, next.Status, transitions, undo);
             if (computeWakeups)
             {
-                AddAllAffiliations(next.MemberAffiliations, wakeAffiliations);
-                if (prev != null) AddAllAffiliations(prev.MemberAffiliations, wakeAffiliations);
+                AddAllAffiliations(next.MemberAffiliations, wake);
+                if (prev != null) AddAllAffiliations(prev.MemberAffiliations, wake);
             }
             RecordEvent(req.EventId, req.Tick, "defineTreaty", hash, undo);
             return true;
@@ -1371,9 +1383,7 @@ internal sealed class DiplomacyBook
         TreatyBreachRequest req,
         bool computeWakeups,
         out List<DiplomacyTransition> transitions,
-        out HashSet<string> wakeActors,
-        out HashSet<string> wakeSites,
-        out HashSet<string> wakeAffiliations)
+        out DiplomacyWakeTargets wake)
     {
         ArgumentNullException.ThrowIfNull(req);
         ModuleCatalog.CheckId(req.EventId, "eventId");
@@ -1391,9 +1401,7 @@ internal sealed class DiplomacyBook
         string? reason = ValidateOptionalSingleLine(req.Reason, "reason");
 
         transitions = [];
-        wakeActors = new HashSet<string>(StringComparer.Ordinal);
-        wakeSites = new HashSet<string>(StringComparer.Ordinal);
-        wakeAffiliations = new HashSet<string>(StringComparer.Ordinal);
+        wake = new DiplomacyWakeTargets();
 
         string hash = RequestHash(new
         {
@@ -1408,7 +1416,7 @@ internal sealed class DiplomacyBook
         try
         {
             EnsureEventCapacity(req.Tick, undo);
-            transitions = AdvanceTo(req.Tick, computeWakeups, wakeActors, wakeSites, wakeAffiliations, undo);
+            transitions = AdvanceTo(req.Tick, computeWakeups, wake, undo);
 
             Require(!breaches.ContainsKey(req.BreachId), $"Breach '{req.BreachId}' already exists.");
             Require(treaties.TryGetValue(req.TreatyId, out var treaty) && !IsTreatyEnded(treaty!),
@@ -1423,7 +1431,7 @@ internal sealed class DiplomacyBook
             var breach = new TreatyBreachView(
                 req.BreachId, req.TreatyId, req.OffenderId, req.Severity, req.Tick,
                 treaty.BreachPolicy, req.VictimId, req.EncounterId, req.EvidenceId, reason);
-            ApplyBreachConsequences(req.Tick, breach, treaty, computeWakeups, transitions, wakeAffiliations, undo);
+            ApplyBreachConsequences(req.Tick, breach, treaty, computeWakeups, transitions, wake, undo);
             RecordEvent(req.EventId, req.Tick, "reportBreach", hash, undo);
             return true;
         }
@@ -1439,9 +1447,7 @@ internal sealed class DiplomacyBook
         ActorIdentities ids,
         bool computeWakeups,
         out List<DiplomacyTransition> transitions,
-        out HashSet<string> wakeActors,
-        out HashSet<string> wakeSites,
-        out HashSet<string> wakeAffiliations)
+        out DiplomacyWakeTargets wake)
     {
         ArgumentNullException.ThrowIfNull(req);
         ArgumentNullException.ThrowIfNull(ids);
@@ -1461,9 +1467,7 @@ internal sealed class DiplomacyBook
         string? reason = ValidateOptionalSingleLine(req.Reason, "reason");
 
         transitions = [];
-        wakeActors = new HashSet<string>(StringComparer.Ordinal);
-        wakeSites = new HashSet<string>(StringComparer.Ordinal);
-        wakeAffiliations = new HashSet<string>(StringComparer.Ordinal);
+        wake = new DiplomacyWakeTargets();
 
         string hash = RequestHash(new
         {
@@ -1480,7 +1484,7 @@ internal sealed class DiplomacyBook
         try
         {
             EnsureEventCapacity(req.Tick, undo);
-            transitions = AdvanceTo(req.Tick, computeWakeups, wakeActors, wakeSites, wakeAffiliations, undo);
+            transitions = AdvanceTo(req.Tick, computeWakeups, wake, undo);
 
             bool hadPrev = postureRules.TryGetValue(req.RuleId, out var prev);
             string? normScopeId = req.Scope == "global" ? null : req.ScopeId;
@@ -1505,8 +1509,8 @@ internal sealed class DiplomacyBook
             RecordTransition(req.Tick, "postureRuleUpdated", req.RuleId, next.ScopeId, next.Scope == "site" ? next.ScopeId : null, next.Active ? next.DefaultPosture : "inactive", transitions, undo);
             if (computeWakeups)
             {
-                AddScopeWake(next.Scope, next.ScopeId, wakeActors, wakeSites, wakeAffiliations);
-                if (prev != null) AddScopeWake(prev.Scope, prev.ScopeId, wakeActors, wakeSites, wakeAffiliations);
+                AddScopeWake(next.Scope, next.ScopeId, wake);
+                if (prev != null) AddScopeWake(prev.Scope, prev.ScopeId, wake);
             }
             RecordEvent(req.EventId, req.Tick, "definePostureRule", hash, undo);
             return true;
@@ -1523,9 +1527,7 @@ internal sealed class DiplomacyBook
         ActorIdentities ids,
         bool computeWakeups,
         out List<DiplomacyTransition> transitions,
-        out HashSet<string> wakeActors,
-        out HashSet<string> wakeSites,
-        out HashSet<string> wakeAffiliations)
+        out DiplomacyWakeTargets wake)
     {
         ArgumentNullException.ThrowIfNull(req);
         ArgumentNullException.ThrowIfNull(ids);
@@ -1546,9 +1548,7 @@ internal sealed class DiplomacyBook
         string? reason = ValidateOptionalSingleLine(req.Reason, "reason");
 
         transitions = [];
-        wakeActors = new HashSet<string>(StringComparer.Ordinal);
-        wakeSites = new HashSet<string>(StringComparer.Ordinal);
-        wakeAffiliations = new HashSet<string>(StringComparer.Ordinal);
+        wake = new DiplomacyWakeTargets();
 
         string hash = RequestHash(new
         {
@@ -1565,7 +1565,7 @@ internal sealed class DiplomacyBook
         try
         {
             EnsureEventCapacity(req.Tick, undo);
-            transitions = AdvanceTo(req.Tick, computeWakeups, wakeActors, wakeSites, wakeAffiliations, undo);
+            transitions = AdvanceTo(req.Tick, computeWakeups, wake, undo);
 
             if (!cohesion.TryGetValue(key, out var cur))
             {
@@ -1591,7 +1591,7 @@ internal sealed class DiplomacyBook
                 LastUpdatedTick = req.Tick
             }, undo);
             RecordTransition(req.Tick, "cohesionUpdated", req.ScopeId, req.Scope, req.Scope == "site" ? req.ScopeId : null, $"{nextCoh}/{nextMor}/{nextStr}", transitions, undo);
-            if (computeWakeups) AddScopeWake(req.Scope, req.ScopeId, wakeActors, wakeSites, wakeAffiliations);
+            if (computeWakeups) AddScopeWake(req.Scope, req.ScopeId, wake);
             RecordEvent(req.EventId, req.Tick, "setCohesion", hash, undo);
             return true;
         }
@@ -1607,9 +1607,7 @@ internal sealed class DiplomacyBook
         ActorIdentities ids,
         bool computeWakeups,
         out List<DiplomacyTransition> transitions,
-        out HashSet<string> wakeActors,
-        out HashSet<string> wakeSites,
-        out HashSet<string> wakeAffiliations)
+        out DiplomacyWakeTargets wake)
     {
         ArgumentNullException.ThrowIfNull(req);
         ArgumentNullException.ThrowIfNull(ids);
@@ -1652,9 +1650,7 @@ internal sealed class DiplomacyBook
         normalizedSides.Sort((a, b) => string.CompareOrdinal(a.AffiliationId, b.AffiliationId));
 
         transitions = [];
-        wakeActors = new HashSet<string>(StringComparer.Ordinal);
-        wakeSites = new HashSet<string>(StringComparer.Ordinal);
-        wakeAffiliations = new HashSet<string>(StringComparer.Ordinal);
+        wake = new DiplomacyWakeTargets();
 
         string hash = RequestHash(new
         {
@@ -1669,7 +1665,7 @@ internal sealed class DiplomacyBook
         try
         {
             EnsureEventCapacity(req.Tick, undo);
-            transitions = AdvanceTo(req.Tick, computeWakeups, wakeActors, wakeSites, wakeAffiliations, undo);
+            transitions = AdvanceTo(req.Tick, computeWakeups, wake, undo);
 
             Require(!encounters.ContainsKey(req.EncounterId), $"Encounter '{req.EncounterId}' already exists.");
             if (encounters.Count >= MaxEncounters) EvictOneEncounterBefore(req.Tick, undo);
@@ -1691,17 +1687,17 @@ internal sealed class DiplomacyBook
             foreach (var s in normalizedSides)
             {
                 ApplyEncounterScopeDelta(("affiliation", s.AffiliationId), s, req.Tick);
-                if (computeWakeups) wakeAffiliations.Add(s.AffiliationId);
+                if (computeWakeups) wake.Affiliations.Add(s.AffiliationId);
                 foreach (string p in s.ParticipantActorIds)
                 {
                     ApplyEncounterScopeDelta(("actor", p), s, req.Tick);
-                    if (computeWakeups) wakeActors.Add(p);
+                    if (computeWakeups) wake.Actors.Add(p);
                 }
             }
             if (computeWakeups)
             {
-                if (req.SiteId != null) wakeSites.Add(req.SiteId);
-                foreach (string w in witnesses) wakeActors.Add(w);
+                if (req.SiteId != null) wake.Sites.Add(req.SiteId);
+                foreach (string w in witnesses) wake.Actors.Add(w);
             }
 
             var detectedBreaches = new List<string>();
@@ -1716,6 +1712,7 @@ internal sealed class DiplomacyBook
                         .ToArray();
                     foreach (var tr in activeProtected)
                     {
+                        if (IsTreatyEnded(treaties[tr.TreatyId])) continue;
                         var offending = initiators
                             .Where(s => Array.BinarySearch(tr.MemberAffiliations, s.AffiliationId, StringComparer.Ordinal) >= 0)
                             .Select(s => s.AffiliationId)
@@ -1733,14 +1730,13 @@ internal sealed class DiplomacyBook
                             foreach (string vic in victims)
                             {
                                 var liveTreaty = treaties[tr.TreatyId];
-                                if (IsTreatyEnded(liveTreaty)) break;
                                 if (breaches.Count >= MaxBreaches) EvictOneBreachBefore(req.Tick, undo);
                                 string breachId = ResolveSyntheticId("breach", [req.EncounterId, liveTreaty.TreatyId, off, vic], breaches.ContainsKey);
                                 int severity = liveTreaty.Relation == "allied" ? 90 : liveTreaty.Relation == "pact" ? 75 : 60;
                                 var bv = new TreatyBreachView(
                                     breachId, liveTreaty.TreatyId, off, severity, req.Tick,
                                     liveTreaty.BreachPolicy, vic, req.EncounterId, null, reason);
-                                ApplyBreachConsequences(req.Tick, bv, liveTreaty, computeWakeups, transitions, wakeAffiliations, undo);
+                                ApplyBreachConsequences(req.Tick, bv, liveTreaty, computeWakeups, transitions, wake, undo);
                                 detectedBreaches.Add(breachId);
                             }
                         }
@@ -1784,17 +1780,13 @@ internal sealed class DiplomacyBook
         DiplomacyAdvanceRequest req,
         bool computeWakeups,
         out List<DiplomacyTransition> emittedTransitions,
-        out HashSet<string> wakeActors,
-        out HashSet<string> wakeSites,
-        out HashSet<string> wakeAffiliations)
+        out DiplomacyWakeTargets wake)
     {
         ArgumentNullException.ThrowIfNull(req);
         ModuleCatalog.CheckId(req.EventId, "eventId");
         string hash = RequestHash(new { req.Tick });
         emittedTransitions = [];
-        wakeActors = new HashSet<string>(StringComparer.Ordinal);
-        wakeSites = new HashSet<string>(StringComparer.Ordinal);
-        wakeAffiliations = new HashSet<string>(StringComparer.Ordinal);
+        wake = new DiplomacyWakeTargets();
 
         if (CheckReplay(req.EventId, "advance", hash, out var prior))
             return prior!.AdvanceResult! with { Applied = false, Transitions = [.. prior.AdvanceResult.Transitions] };
@@ -1805,7 +1797,7 @@ internal sealed class DiplomacyBook
         try
         {
             EnsureEventCapacity(req.Tick, undo);
-            emittedTransitions = AdvanceTo(req.Tick, computeWakeups, wakeActors, wakeSites, wakeAffiliations, undo);
+            emittedTransitions = AdvanceTo(req.Tick, computeWakeups, wake, undo);
             bool pruned = emittedTransitions.Count > MaxTransitionHistory;
             DiplomacyTransition[] bounded = pruned
                 ? emittedTransitions.Skip(emittedTransitions.Count - MaxTransitionHistory).ToArray()

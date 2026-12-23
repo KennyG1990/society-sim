@@ -338,6 +338,40 @@ internal static class DiplomacyContract
 
         // Manual breach on terminated treaty must fail
         Reject<ArgumentException>(() => s.ReportTreatyBreach(new("b-dead", 3, "br-dead", "tr-bi", "red", "blue")), "ended");
+
+        // Codex P2 #1 regression: multi-victim terminateToHostile encounter must record breaches & hostile pairs for ALL victims
+        s.BindActor(new("hk-al", "unit-al", "field", Affiliations: ["alpha"]));
+        s.BindActor(new("hk-be", "unit-be", "field", Affiliations: ["beta"]));
+        s.BindActor(new("hk-ga", "unit-ga", "field", Affiliations: ["gamma"]));
+        s.DefineDiplomaticTreaty(new("t-tri", 3, "tr-tri", "establish", "allied", ["alpha", "beta", "gamma"], BreachPolicy: "terminateToHostile"));
+        Require(s.RecordEncounter(new("e-tri", 4, "enc-tri", "raid", "repelled",
+            [
+                new("alpha", "repelled", Initiator: true, ParticipantActorIds: ["unit-al"]),
+                new("beta", "hold", ParticipantActorIds: ["unit-be"]),
+                new("gamma", "hold", ParticipantActorIds: ["unit-ga"])
+            ],
+            SiteId: "border-pass", AutoDetectBreaches: true)),
+            "Multi-victim encounter e-tri failed.");
+        var stTri = s.DiplomacyStatus(new(IncludeInactive: true, IncludeHistory: true));
+        Require(stTri.Treaties.Single(t => t.TreatyId == "tr-tri").Status == "broken", "Expected tr-tri broken.");
+        Require(stTri.RecentTransitions.Count(t => t.Kind == "treatyBroken" && t.EntityId == "tr-tri") == 1,
+            "Expected exactly one treatyBroken transition for tr-tri.");
+        var encTri = stTri.Encounters.Single(e => e.EncounterId == "enc-tri");
+        Require(encTri.DetectedBreachIds.Length == 2,
+            $"Expected 2 detected breaches on 3-party encounter, got {encTri.DetectedBreachIds.Length}.");
+        var triBreaches = stTri.Breaches.Where(b => encTri.DetectedBreachIds.Contains(b.BreachId)).ToArray();
+        Require(triBreaches.Select(b => b.VictimId).Order(StringComparer.Ordinal).SequenceEqual(["beta", "gamma"]),
+            "Missing breach record for one of the initiated victims.");
+        var hostTri = stTri.Treaties.Where(t => t.Relation == "hostile" && t.MemberAffiliations.Contains("alpha")).ToArray();
+        Require(hostTri.Length == 2 &&
+                hostTri.Any(t => t.MemberAffiliations.SequenceEqual(["alpha", "beta"])) &&
+                hostTri.Any(t => t.MemberAffiliations.SequenceEqual(["alpha", "gamma"])),
+            "Multi-victim terminateToHostile failed to escalate every offending/victim pair.");
+        Require(!s.EvaluateDiplomacyAccess(new("alpha", "beta", "transit")).Allowed &&
+                s.EvaluateDiplomacyAccess(new("alpha", "beta", "transit")).EffectiveRelation == "hostile" &&
+                !s.EvaluateDiplomacyAccess(new("alpha", "gamma", "transit")).Allowed &&
+                s.EvaluateDiplomacyAccess(new("alpha", "gamma", "transit")).EffectiveRelation == "hostile",
+            "Hostile relation must block transit for both victim pairs.");
     }
 
     private static void CheckPostureRulesAndLiveSensorsSupplyCommand(string root)
@@ -446,6 +480,46 @@ internal static class DiplomacyContract
         var advFoeEval = s.EvaluatePosture(new(AffiliationId: "adversary", SiteId: "rear-base", SupplyRatioBps: 9000));
         Require(advFoeEval.DisengageTriggered && advFoeEval.TriggeredReasons.Contains("hostileContact"),
             "Expected hostileContact when adversary observed hostile coalition actor.");
+
+        // Codex P2 #3 regression: >256 high-confidence friendly contacts must NOT truncate a lower-ranked stale hostile contact!
+        string overflowSlot = Path.Combine(root, "dip-sensors-overflow.sim");
+        var mfOverflow = Manifest("w-dip-sens-overflow", ["sensors"]);
+        using (var so = EngineSession.Connect(mfOverflow, overflowSlot))
+        {
+            so.BindActor(new("hk-obs", "obs-lg", "scout", Affiliations: ["coalition-lg"]));
+            so.BindActor(new("hk-foe", "foe-lg", "raider", Affiliations: ["raiders-lg"]));
+            so.DefineDiplomaticTreaty(new("tr-ovf", 0, "tr-hostile-lg", "establish", "hostile", ["coalition-lg", "raiders-lg"]));
+            so.ReportSensorDetection(new("sd-hostile", 0, "trk-hostile-tail", "coalition-lg", "identified", 65,
+                SiteId: "sector-main", SubjectId: "foe-lg", Category: "contact"));
+            so.AdvanceSensors(new("sa-10", 10));
+            for (int i = 0; i < 265; i++)
+            {
+                so.BindActor(new($"hk-ally-{i}", $"ally-lg-{i:D3}", "patrol", Affiliations: ["coalition-lg"]));
+                so.ReportSensorDetection(new($"sd-ally-{i}", 10, $"trk-ally-{i:D3}", "coalition-lg", "identified", 95,
+                    SiteId: "sector-main", SubjectId: $"ally-lg-{i:D3}", Category: "contact"));
+            }
+            var truncatedView = so.QuerySensorContacts(new(AffiliationId: "coalition-lg", SiteId: "sector-main", IncludeLost: false, IncludeDisproven: false, Limit: 256));
+            Require(truncatedView.Contacts.Length == 256 && truncatedView.Contacts.All(c => c.TrackId != "trk-hostile-tail"),
+                "Test setup expected stale hostile track to sort beyond top 256 QuerySensors limit.");
+            so.DefinePostureRule(new("pr-ovf", 10, "rule-ovf", "affiliation", "coalition-lg",
+                DefaultPosture: "patrol", DisengagePosture: "withdraw", HostileContactTrigger: true));
+            var ovfEval = so.EvaluatePosture(new(AffiliationId: "coalition-lg", SiteId: "sector-main", SupplyRatioBps: 9000));
+            Require(ovfEval.DisengageTriggered && ovfEval.RecommendedPosture == "withdraw" && ovfEval.TriggeredReasons.Contains("hostileContact"),
+                "EvaluatePosture missed hostile contact hidden beyond top 256 sensor contacts.");
+
+            // Control: >256 friendly contacts with zero hostile contacts must NOT trigger hostileContact
+            so.BindActor(new("hk-cln", "clean-obs", "scout", Affiliations: ["clean-lg"]));
+            for (int i = 0; i < 265; i++)
+            {
+                so.ReportSensorDetection(new($"sd-cln-{i}", 10, $"trk-cln-{i:D3}", "clean-lg", "identified", 95,
+                    SiteId: "sector-main", SubjectId: $"ally-lg-{i:D3}", Category: "contact"));
+            }
+            so.DefinePostureRule(new("pr-cln", 10, "rule-cln", "affiliation", "clean-lg",
+                DefaultPosture: "patrol", DisengagePosture: "withdraw", HostileContactTrigger: true));
+            var clnEval = so.EvaluatePosture(new(AffiliationId: "clean-lg", SiteId: "sector-main", SupplyRatioBps: 9000));
+            Require(!clnEval.DisengageTriggered && clnEval.RecommendedPosture == "patrol",
+                "Control >256 friendly contacts falsely triggered hostileContact.");
+        }
     }
 
     private static void CheckPovIsolationSparseDenseAndReplay(string root)
@@ -781,6 +855,112 @@ internal static class DiplomacyContract
             var deltas = s.PollDeltas().Entries;
             Require(deltas.Any(d => d.Category == "diplomacy" && d.Kind == "treatyEstablished" && d.ReferenceId == "tr-blue"),
                 "Expected treatyEstablished in DeltaFeed.");
+
+            // Codex P2 #2 regression: global, group, and region posture rules (create & expire) and group/region cohesion wake sleeping actors
+            string scopeWakeSlot = Path.Combine(root, "dip-wake-scopes.sim");
+            var mfScope = Manifest("w-dip-wk-sc", ["behavior", "command", "regions"], ["opportunities", "actionOutcomes"], encoding: null);
+            using (var sw = EngineSession.Connect(mfScope, scopeWakeSlot))
+            {
+                sw.DefineNeed(new("focus", 100, 1, 2));
+                sw.DefineResource(new("desk", 100));
+                sw.DefineAction(new("plan", 1, "desk", 1, 2, [new("focus", 20)]));
+                sw.SupplyTarget(new("term-1", "desk", 10, 1));
+                sw.SetupAutonomy(new([new("hub-a", ["hub-b"], ["term-1"]), new("hub-b", ["hub-a"], [])], Execution: "host"));
+                sw.DefineRegion(new("reg-sc", 0, "region-a", SiteIds: ["hub-a"]));
+
+                sw.BindActor(new("hk-gl", "g-lead", "officer", Affiliations: ["blue"]));
+                sw.BindActor(new("hk-gm", "g-mem", "crew", Affiliations: ["green"]));
+                sw.BindActor(new("hk-ro", "reg-only", "scout", Affiliations: ["amber"]));
+                sw.BindActor(new("hk-by", "bystander", "civilian", Affiliations: ["green"]));
+                foreach (var (aid, site) in new[] { ("g-lead", "hub-a"), ("g-mem", "hub-b"), ("reg-only", "hub-a"), ("bystander", "hub-b") })
+                {
+                    sw.AddNeed(new(aid, "focus", 95));
+                    sw.EnrollActor(new(aid, site, Threshold: 50));
+                }
+                sw.DefineCommandGroup(new("cg-wk", 0, "grp-wk", "g-lead", AffiliationId: "blue",
+                    Members: [new("g-mem", "crew")], SiteId: "hub-a"));
+
+                long scBatch = 0;
+                AdvanceUntilActorDone(sw, 1, ref scBatch);
+                long[] allIdsDue = [
+                    sw.ReadAutonomy(new("g-lead")).Actor!.Due,
+                    sw.ReadAutonomy(new("g-mem")).Actor!.Due,
+                    sw.ReadAutonomy(new("reg-only")).Actor!.Due,
+                    sw.ReadAutonomy(new("bystander")).Actor!.Due
+                ];
+                Require(allIdsDue.All(d => d > 12), "Expected all four actors to sleep past tick 12.");
+
+                // 1) Group rule create (tick 2) & expiry (tick 4) + group cohesion update (tick 5)
+                long roDue = sw.ReadAutonomy(new("reg-only")).Actor!.Due;
+                long byDue = sw.ReadAutonomy(new("bystander")).Actor!.Due;
+                sw.DefinePostureRule(new("pr-sc-grp", 2, "rule-sc-grp", "group", "grp-wk", UntilTick: 4));
+                Require(sw.ReadAutonomy(new("g-lead")).Actor!.Due == 2 && sw.ReadAutonomy(new("g-mem")).Actor!.Due == 2,
+                    "Group posture rule creation failed to wake group leader/member.");
+                Require(sw.ReadAutonomy(new("reg-only")).Actor!.Due == roDue && sw.ReadAutonomy(new("bystander")).Actor!.Due == byDue,
+                    "Group posture rule creation spuriously woke non-members.");
+
+                AdvanceUntilActorDone(sw, 2, ref scBatch);
+                roDue = sw.ReadAutonomy(new("reg-only")).Actor!.Due;
+                byDue = sw.ReadAutonomy(new("bystander")).Actor!.Due;
+                Require(roDue > 12 && byDue > 12, "Non-members woke unexpectedly before tick 4.");
+                sw.AdvanceDiplomacy(new("adv-sc-4", 4));
+                Require(sw.ReadAutonomy(new("g-lead")).Actor!.Due == 4 && sw.ReadAutonomy(new("g-mem")).Actor!.Due == 4,
+                    "Group posture rule expiry failed to wake group leader/member.");
+                Require(sw.ReadAutonomy(new("reg-only")).Actor!.Due == roDue && sw.ReadAutonomy(new("bystander")).Actor!.Due == byDue,
+                    "Group posture rule expiry spuriously woke non-members.");
+
+                AdvanceUntilActorDone(sw, 4, ref scBatch);
+                roDue = sw.ReadAutonomy(new("reg-only")).Actor!.Due;
+                byDue = sw.ReadAutonomy(new("bystander")).Actor!.Due;
+                Require(roDue > 12 && byDue > 12, "Non-members woke unexpectedly before tick 5.");
+                sw.SetCohesionState(new("cs-sc-grp", 5, "group", "grp-wk", CohesionDelta: -10, RecoveryRatePerTick: 0));
+                Require(sw.ReadAutonomy(new("g-lead")).Actor!.Due == 5 && sw.ReadAutonomy(new("g-mem")).Actor!.Due == 5,
+                    "Group cohesion update failed to wake group leader/member.");
+                Require(sw.ReadAutonomy(new("reg-only")).Actor!.Due == roDue && sw.ReadAutonomy(new("bystander")).Actor!.Due == byDue,
+                    "Group cohesion update spuriously woke non-members.");
+
+                // 2) Region rule create (tick 6) & expiry (tick 8) + region cohesion update (tick 9)
+                AdvanceUntilActorDone(sw, 5, ref scBatch);
+                long gmDue = sw.ReadAutonomy(new("g-mem")).Actor!.Due;
+                byDue = sw.ReadAutonomy(new("bystander")).Actor!.Due;
+                Require(gmDue > 12 && byDue > 12, "Outside-region actors woke unexpectedly before tick 6.");
+                sw.DefinePostureRule(new("pr-sc-reg", 6, "rule-sc-reg", "region", "region-a", UntilTick: 8));
+                Require(sw.ReadAutonomy(new("g-lead")).Actor!.Due == 6 && sw.ReadAutonomy(new("reg-only")).Actor!.Due == 6,
+                    "Region posture rule creation failed to wake actors in region-a.");
+                Require(sw.ReadAutonomy(new("g-mem")).Actor!.Due == gmDue && sw.ReadAutonomy(new("bystander")).Actor!.Due == byDue,
+                    "Region posture rule creation spuriously woke actors outside region-a.");
+
+                AdvanceUntilActorDone(sw, 6, ref scBatch);
+                gmDue = sw.ReadAutonomy(new("g-mem")).Actor!.Due;
+                byDue = sw.ReadAutonomy(new("bystander")).Actor!.Due;
+                Require(gmDue > 12 && byDue > 12, "Outside-region actors woke unexpectedly before tick 8.");
+                sw.AdvanceDiplomacy(new("adv-sc-8", 8));
+                Require(sw.ReadAutonomy(new("g-lead")).Actor!.Due == 8 && sw.ReadAutonomy(new("reg-only")).Actor!.Due == 8,
+                    "Region posture rule expiry failed to wake actors in region-a.");
+                Require(sw.ReadAutonomy(new("g-mem")).Actor!.Due == gmDue && sw.ReadAutonomy(new("bystander")).Actor!.Due == byDue,
+                    "Region posture rule expiry spuriously woke actors outside region-a.");
+
+                AdvanceUntilActorDone(sw, 8, ref scBatch);
+                gmDue = sw.ReadAutonomy(new("g-mem")).Actor!.Due;
+                byDue = sw.ReadAutonomy(new("bystander")).Actor!.Due;
+                Require(gmDue > 12 && byDue > 12, "Outside-region actors woke unexpectedly before tick 9.");
+                sw.SetCohesionState(new("cs-sc-reg", 9, "region", "region-a", CohesionDelta: -10, RecoveryRatePerTick: 0));
+                Require(sw.ReadAutonomy(new("g-lead")).Actor!.Due == 9 && sw.ReadAutonomy(new("reg-only")).Actor!.Due == 9,
+                    "Region cohesion update failed to wake actors in region-a.");
+                Require(sw.ReadAutonomy(new("g-mem")).Actor!.Due == gmDue && sw.ReadAutonomy(new("bystander")).Actor!.Due == byDue,
+                    "Region cohesion update spuriously woke actors outside region-a.");
+
+                // 3) Global rule create (tick 10) & expiry (tick 12)
+                AdvanceUntilActorDone(sw, 9, ref scBatch);
+                sw.DefinePostureRule(new("pr-sc-glob", 10, "rule-sc-glob", "global", DefaultPosture: "evade", UntilTick: 12));
+                Require(new[] { "g-lead", "g-mem", "reg-only", "bystander" }.All(aid => sw.ReadAutonomy(new(aid)).Actor!.Due == 10),
+                    "Global posture rule creation failed to wake all sleeping actors.");
+
+                AdvanceUntilActorDone(sw, 10, ref scBatch);
+                sw.AdvanceDiplomacy(new("adv-sc-12", 12));
+                Require(new[] { "g-lead", "g-mem", "reg-only", "bystander" }.All(aid => sw.ReadAutonomy(new(aid)).Actor!.Due == 12),
+                    "Global posture rule expiry failed to wake all sleeping actors.");
+            }
 
             // Fork isolation
             long preTick = s.DiplomacyStatus().Tick;
