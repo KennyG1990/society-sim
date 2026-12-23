@@ -96,7 +96,8 @@ internal sealed partial class Behavior
         }
     }
 
-    // Project levels at the end of both steps against waiting the same number of ticks.
+    // Both actions have to be possible with the levels at that time. Their worth is what they give back of what is
+    // missing now, as for a single action.
     // No projected state, reward or observation enters the live world.
     private long Project(Participant actor, Option first, Option second, int distance)
     {
@@ -116,8 +117,8 @@ internal sealed partial class Behavior
             if (stage < 0) return 0;
             long final = Math.Max(0, stage - (end - middle) * rule.Decay) + (b?.Delta ?? 0);
             if (final < 0) return 0;
-            long before = rule.Capacity - Level(level, end);
-            long after = Math.Max(0, rule.Capacity - final);
+            long before = rule.Capacity - Level(level, tick);
+            long after = Math.Max(0, Math.Max(0, before - (a?.Delta ?? 0)) - (b?.Delta ?? 0));
             value += rule.Weight * (before * before - after * after);
         }
         return value;

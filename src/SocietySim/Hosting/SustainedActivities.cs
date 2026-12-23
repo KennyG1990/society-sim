@@ -1256,11 +1256,13 @@ internal sealed partial class Behavior
                 var ls = actor.Levels.First(l => l.NeedId == e.NeedId);
                 var nRule = needs[e.NeedId];
                 int cur = Level(ls, arrival);
+                // Wanted and worth by what is missing now, not on arrival, so that the nearer of two equal places wins.
+                int now = Level(ls, tick);
                 if (e.Delta > 0 && cur * 100L < (long)nRule.Capacity * r.StopThreshold &&
-                    (cur * 100L < (long)nRule.Capacity * mind.Profile.Threshold || requiredNeeds?.Contains(e.NeedId) == true))
+                    (now * 100L < (long)nRule.Capacity * mind.Profile.Threshold || requiredNeeds?.Contains(e.NeedId) == true))
                     motivates = true;
-                long before = Math.Max(0, nRule.Capacity - cur);
-                long after = Math.Max(0L, Math.Min(nRule.Capacity, (long)cur + (long)e.Delta * maxAvailIntervals));
+                long before = Math.Max(0, nRule.Capacity - now);
+                long after = Math.Max(0L, Math.Min(nRule.Capacity, (long)now + (long)e.Delta * maxAvailIntervals));
                 if (e.Delta < 0 && cur + e.Delta < 0)
                 {
                     gain = 0;

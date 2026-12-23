@@ -399,7 +399,10 @@ internal sealed partial class Behavior(string world)
     }
 
     // Weighted reduction in squared deficits, less the two explicit costs. Only offered targets are visible.
-    private long Score(Participant actor, ActionRule action, long at, int travel, string? familyOverride = null)
+    // The deficit is the one at departure. A need grows on the way, so counting it at arrival made the same bed
+    // look better the farther away it was, and people walked back and forth between two of them (#422).
+    // Whether the action is possible still depends on the levels at arrival.
+    private long Score(Participant actor, ActionRule action, long at, int travel, string? familyOverride = null, bool walks = true)
     {
         long score = -action.Cost - travel;
         foreach (var effect in action.Effects)
@@ -410,7 +413,7 @@ internal sealed partial class Behavior(string world)
             int level = Level(state, at);
             if (level + effect.Delta < 0 || (effect.Delta < 0 && Level(state, at + action.Duration) + effect.Delta < 0))
                 return 0;
-            long before = rule.Capacity - level;
+            long before = rule.Capacity - (walks ? Level(state, at - travel) : level);
             long after = Math.Max(0, before - effect.Delta);
             score += rule.Weight * (before * before - after * after);
         }
@@ -477,7 +480,7 @@ internal sealed partial class Behavior(string world)
                     (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag))) continue;
                 if (actor.Avoid is { } avoid && request.Tick < avoid.Until && avoid.TargetId == offer.TargetId &&
                     avoid.ActionId == rule.ActionId && avoid.Version == rule.Version) continue;
-                long score = Score(actor, rule, request.Tick, offer.Cost);
+                long score = Score(actor, rule, request.Tick, offer.Cost, walks: false);
                 if (score <= 0) continue;
                 var candidate = new Intent("", rule.ActionId, rule.Version, offer.TargetId, rule.Units,
                     request.Tick + rule.Duration, score);

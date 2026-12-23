@@ -184,6 +184,7 @@ try
     LeftVisitsContract.Check(directory.FullName);
     ClockKeepsMovingContract.Check(directory.FullName);
     ActorRoundsContract.Check(directory.FullName);
+    NearerFirstContract.Check(directory.FullName);
 }
 finally
 {
