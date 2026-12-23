@@ -409,9 +409,12 @@ internal sealed partial class Behavior(string world)
     }
 
     // Weighted reduction in squared deficits, less the two explicit costs. Only offered targets are visible.
-    private long Score(Participant actor, ActionRule action, long at, int travel, string? familyOverride = null)
+    // Deficits, mood and preferences count as they are at departure. They change on the way, so counting them at arrival
+    // made the same target look better the farther away it was, and actors walked back and forth between two of them (#422).
+    // Whether the action is possible still depends on the levels at arrival.
+    private long Score(Participant actor, ActionRule action, long at, int travel, string? familyOverride = null, bool walks = true)
     {
-        long score = -action.Cost - travel;
+        long score = -action.Cost - travel, departure = walks ? at - travel : at;
         foreach (var effect in action.Effects)
         {
             var state = actor.Levels.FirstOrDefault(s => s.NeedId == effect.NeedId);
@@ -420,15 +423,15 @@ internal sealed partial class Behavior(string world)
             int level = Level(state, at);
             if (level + effect.Delta < 0 || (effect.Delta < 0 && Level(state, at + action.Duration) + effect.Delta < 0))
                 return 0;
-            long before = rule.Capacity - level;
+            long before = rule.Capacity - Level(state, departure);
             long after = Math.Max(0, before - effect.Delta);
             score += rule.Weight * (before * before - after * after);
         }
         if (score > 0 && AffectBias != null)
-            score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * AffectBias(actor.ActorId, action, at) / 10_000));
+            score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * AffectBias(actor.ActorId, action, departure) / 10_000));
         if (score > 0 && (familyOverride ?? action.Family) is string fam)
         {
-            int famBps = FamilyPreferenceBps(actor.ActorId, fam, at);
+            int famBps = FamilyPreferenceBps(actor.ActorId, fam, departure);
             if (famBps != 10_000)
                 score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * famBps / 10_000));
         }
@@ -487,7 +490,7 @@ internal sealed partial class Behavior(string world)
                     (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag))) continue;
                 if (actor.Avoid is { } avoid && request.Tick < avoid.Until && avoid.TargetId == offer.TargetId &&
                     avoid.ActionId == rule.ActionId && avoid.Version == rule.Version) continue;
-                long score = Score(actor, rule, request.Tick, offer.Cost);
+                long score = Score(actor, rule, request.Tick, offer.Cost, walks: false);
                 if (score <= 0) continue;
                 var candidate = new Intent("", rule.ActionId, rule.Version, offer.TargetId, rule.Units,
                     request.Tick + rule.Duration, score);
@@ -574,7 +577,7 @@ internal sealed partial class Behavior(string world)
         if (memory != null && (miss != null || Remembers(outcome.Success)) && directory.Allows(actor.ActorId, "witness"))
             memory.ObservePersonalOutcome($"behavior/{intent.IntentId}", outcome.Tick,
                 miss ?? $"Action {intent.ActionId} at {intent.TargetId} was {result.State}.", actor.ActorId,
-                intent.TargetId, intent.ActionId, "behavior");
+                intent.TargetId, intent.ActionId, "behavior", once: true);
         var target = targets[intent.TargetId];
         targets[intent.TargetId] = target with { Reserved = target.Reserved - intent.Units,
             Units = target.Units - (outcome.Success ? intent.Units : 0) };
