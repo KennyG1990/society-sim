@@ -31,12 +31,21 @@ internal static class ClockKeepsMovingContract
                     foreach (int people in new[] { 1, 3 })
                         WayOut(Path.Combine(directory, $"clock-way-{execution}-{expires}-{people}.sim"), execution, expires, people);
             AnyPace(directory);
-            foreach (string reason in new[] { "need", "commitment", "hazard" })
-                foreach (int drop in new[] { 0, 45, 58 })
-                    Exhausted(Path.Combine(directory, $"clock-tired-{reason}-{drop}.sim"), reason, drop);
-            foreach (string reason in new[] { "later", "soon" })
-                foreach (int more in new[] { 0, 1 })
-                    ExhaustedAtTheNextStop(Path.Combine(directory, $"clock-tired-{reason}-{more}.sim"), reason == "soon", more == 0);
+            // One call for everything, or one per tick.
+            foreach (int pace in new[] { 20, 1 })
+            {
+                foreach (string reason in new[] { "need", "commitment", "hazard" })
+                    foreach (int drop in new[] { 0, 45, 58 })
+                        Exhausted(Path.Combine(directory, $"clock-tired-{reason}-{drop}-{pace}.sim"), reason, drop, pace);
+                foreach (string reason in new[] { "later", "soon" })
+                    foreach (int more in new[] { 0, 1 })
+                        ExhaustedAtTheNextStop(Path.Combine(directory, $"clock-tired-{reason}-{more}-{pace}.sim"), reason == "soon", more == 0, pace);
+                foreach (string reason in new[] { "need", "commitment", "hazard" })
+                    foreach (int over in new[] { 1, 2 })
+                        OverInTime(Path.Combine(directory, $"clock-over-{reason}-{over}-{pace}.sim"), reason, over, pace);
+                foreach (bool payable in new[] { true, false })
+                    TwoDuties(Path.Combine(directory, $"clock-duties-{payable}-{pace}.sim"), payable, pace);
+            }
         });
         Require(checks.Wait(TimeSpan.FromMinutes(2)), "A call never returned.");
         Console.WriteLine("PASS: ClockKeepsMoving (#391, #392) trapped and exhausted people never stop the clock.");
@@ -84,7 +93,7 @@ internal static class ClockKeepsMovingContract
         Require(Reason(game, "a0") == "shelterBlocked", $"Setup: a0 must be trapped, got {Reason(game, "a0")}.");
 
         game.SetPassage(new("field", "cellar", true, 2));
-        game.AdvanceAutonomy(new(3, 512, ++batch));
+        Advance(game, 3, 512, ref batch, "rescue");
         Require(Enumerable.Range(0, 3).All(i => game.ReadAutonomy(new($"a{i}")).Actor!.Step is { Purpose: "shelter", Destination: "cellar" }),
             "An opened way out must be used in the same tick.");
         if (execution == "host")
@@ -94,16 +103,16 @@ internal static class ClockKeepsMovingContract
         }
         Advance(game, 6, 512, ref batch, "rescue");
         game.ReportHazard(new("quake", "site", 60, "quake", 6, 50, 1, "ground", ["cellar"], true));
-        game.AdvanceAutonomy(new(6, 512, ++batch));
+        Advance(game, 6, 512, ref batch, "rescue");
         Require(Enumerable.Range(0, 3).All(i => game.ReadAutonomy(new($"a{i}")).Actor!.Choice is { Tick: 6, GoalId: "quake" }),
             "A new hazard must be noticed in the same tick.");
         game.ReportHazard(new("fire", "site", 99, "fire", 6, 50, 1, "smoke", ["cellar"], true));
-        game.AdvanceAutonomy(new(6, 512, ++batch));
+        Advance(game, 6, 512, ref batch, "rescue");
         Require(Enumerable.Range(0, 3).All(i => game.ReadAutonomy(new($"a{i}")).Actor!.Choice is { Tick: 6, GoalId: "fire" }),
             "A second hazard must be noticed even by people who already decided in this tick.");
         game.ReportHazard(new("fire", "site", 0, "fire", 6, 50, 2, "smoke", ["cellar"], false));
         game.ReportHazard(new("quake", "site", 0, "quake", 6, 50, 2, "ground", ["cellar"], false));
-        game.AdvanceAutonomy(new(6, 512, ++batch));
+        Advance(game, 6, 512, ref batch, "rescue");
         Require(Enumerable.Range(0, 3).All(i => Reason(game, $"a{i}") != "shelterBlocked"), "The end of a hazard must be noticed in the same tick.");
     }
 
@@ -129,7 +138,7 @@ internal static class ClockKeepsMovingContract
             Require(Enumerable.Range(0, people).All(i => game.ReadAutonomy(new($"a{i}")).Actor!.Choice is { Reason: "shelterBlocked", Tick: 3 }), $"{where}: everybody must have noticed the stronger storm.");
             game.ReportHazard(new("fire", "site", 0, "fire", 3, 50, 2, "smoke", ["cellar"], false));
         }
-        game.AdvanceAutonomy(new(3, 512, ++batch));
+        Advance(game, 3, 512, ref batch, where);
         var steps = Enumerable.Range(0, people).Select(i => game.ReadAutonomy(new($"a{i}")).Actor!.Step).ToArray();
         Require(steps.All(s => s is { Purpose: "shelter", Destination: "cellar", DueTick: 4 }), $"{where}: everybody must leave at tick 3, got {string.Join(", ", steps.Select(s => $"{s?.Purpose} {s?.DueTick}"))}.");
     }
@@ -189,9 +198,9 @@ internal static class ClockKeepsMovingContract
     /// <summary>
     /// Playing costs 3 rest per tick. After a drop of 58 the 4 ticks so far can't be paid any more.
     /// </summary>
-    private static void Exhausted(string slot, string reason, int drop)
+    private static void Exhausted(string slot, string reason, int drop, int pace)
     {
-        string where = $"{reason} after -{drop} rest";
+        string where = $"{reason} after -{drop} rest, {pace} ticks per call";
         using var game = EngineSession.Connect(Manifest(), slot);
         Playground(game, reason == "need" ? 40 : 1, 0);
         long batch = 0;
@@ -201,19 +210,19 @@ internal static class ClockKeepsMovingContract
         if (drop > 0) game.ReportNeedDelta(new("clock", "hit", "a0", "rest", -drop, 4, "host", "event", false));
         if (reason == "commitment") game.SetCommitment(new("a0", "watch", "guild", 1, "guard", 4, 20, 90, "gate"));
         if (reason == "hazard") game.ReportHazard(new("storm", "site", 90, "storm", 4, 9, 1, "sky", ["home"], true));
-        Advance(game, 7, 512, ref batch, where);
+        Go(game, 7, pace, ref batch, where);
         Stopped(game, drop < 58 && (reason != "need" || drop > 0) ? 4 : null, where);
-        Advance(game, 20, 512, ref batch, where);
+        Go(game, 20, pace, ref batch, where);
     }
 
     /// <summary>
     /// Rest also falls by itself here, so stopping gets more expensive every tick. The next stop is "soon" after the start (tick 1) or later (tick 5).
     /// What matters is whether it can be paid then, not now. The mist far away gives the clock another stop on the way.
     /// </summary>
-    private static void ExhaustedAtTheNextStop(string slot, bool soon, bool payable)
+    private static void ExhaustedAtTheNextStop(string slot, bool soon, bool payable, int pace)
     {
         long now = soon ? 0 : 4, stop = now + 1;
-        string where = $"a stop at tick {stop} that is {(payable ? "just" : "not")} payable";
+        string where = $"a stop at tick {stop} that is {(payable ? "just" : "not")} payable, {pace} ticks per call";
         using var game = EngineSession.Connect(Manifest(), slot);
         Playground(game, 1, 1);
         long batch = 0;
@@ -224,9 +233,55 @@ internal static class ClockKeepsMovingContract
         game.ReportNeedDelta(new("clock", "hit", "a0", "rest", -(payable ? left : left + 1), now, "host", "event", false));
         game.SetCommitment(new("a0", "watch", "guild", 1, "guard", soon ? 0 : stop, 20, 90, "gate"));
         game.ReportHazard(new("mist", "site", 10, "mist", now, 6, 1, "sky", ["moor"], true));
-        Advance(game, 7, 512, ref batch, where);
+        Go(game, 7, pace, ref batch, where);
         Stopped(game, payable ? stop : null, where);
-        Advance(game, 20, 512, ref batch, where);
+        Go(game, 20, pace, ref batch, where);
+    }
+
+    /// <summary>
+    /// Something calls right when playing starts, but playing can stop at tick 1 at the earliest. What is over by then doesn't count.
+    /// The mist far away gives the clock another stop on the way. A call that ends before it has not caught up.
+    /// </summary>
+    private static void OverInTime(string slot, string reason, int over, int pace)
+    {
+        string where = $"{reason} until tick {over}, {pace} ticks per call";
+        using var game = EngineSession.Connect(Manifest(), slot);
+        long batch = Playing(game, where);
+        if (reason == "need") game.SetHelpPolicy(new("a0", 1, 0, over, "rest", 90, 9, "shared", []));
+        if (reason == "commitment") game.SetCommitment(new("a0", "watch", "guild", 1, "guard", 0, over, 90, "gate"));
+        if (reason == "hazard") game.ReportHazard(new("storm", "site", 90, "storm", 0, over, 1, "sky", ["home"], true));
+        game.ReportHazard(new("mist", "site", 10, "mist", 0, 6, 1, "sky", ["moor"], true));
+        Go(game, 7, pace, ref batch, where);
+        Stopped(game, over > 1 ? 1 : null, where);
+        Go(game, 20, pace, ref batch, where);
+    }
+
+    /// <summary>One duty begins at the first tick at which playing can stop, another one later. The first one counts, and by the second one a stop can't be paid any more.</summary>
+    private static void TwoDuties(string slot, bool payable, int pace)
+    {
+        string where = $"two duties, the second one {(payable ? "" : "not ")}payable, {pace} ticks per call";
+        using var game = EngineSession.Connect(Manifest(), slot);
+        long batch = Playing(game, where);
+        if (!payable) game.ReportNeedDelta(new("clock", "hit", "a0", "rest", -56, 0, "host", "event", false));
+        foreach (int start in new[] { 1, 3 }) game.SetCommitment(new("a0", $"watch{start}", "guild", 1, "guard", start, 20, 90, "gate"));
+        Go(game, 7, pace, ref batch, where);
+        Stopped(game, 1, where);
+    }
+
+    // a0 starts to play at tick 0 and would be done at tick 8.
+    private static long Playing(EngineSession game, string where)
+    {
+        Playground(game, 1, 0);
+        long batch = 0;
+        Advance(game, 0, 512, ref batch, where);
+        Require(game.ReadAutonomy(new("a0")).Actor!.Step is { ActionId: "play", DueTick: 8 }, $"{where}: a0 must be playing until tick 8.");
+        return batch;
+    }
+
+    private static void Go(EngineSession game, long until, int pace, ref long batch, string where)
+    {
+        for (long now = game.ReadAutonomy(new()).Tick; now < until;)
+            Advance(game, now = Math.Min(until, now + pace), 512, ref batch, where);
     }
 
     private static void Stopped(EngineSession game, long? tick, string where)

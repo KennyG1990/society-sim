@@ -558,15 +558,18 @@ internal sealed partial class Behavior
         return false;
     }
 
-    private string? GetPreemptionReason(Mind m, ActorIdentities directory, Dictionary<string, Sighting>? known = null)
+    // Orders, shortages and loans only concern people the host runs. They are always checked for the current tick.
+    private string? GetPreemptionReason(Mind m, ActorIdentities directory, Dictionary<string, Sighting>? known = null, long? atTick = null)
     {
-        if (hazards.Count > 0 && AnyActiveHazards())
+        long at = atTick ?? tick;
+        if (hazards.Count > 0)
         {
-            int localSev = MaxHazardSeverityAt(m.Place, sites[m.Place].Sheltered == true, out _);
-            if (localSev > 0 || AnyGlobalHazardActive()) return "hazard";
-            if (m.Discretionary?.Active is { TargetSiteId: string targetSite } &&
-                IsSiteTargetedBySiteHazard(targetSite))
-                return "hazard";
+            if (MaxHazardSeverityAtTick(m.Place, sites[m.Place].Sheltered == true, at) > 0) return "hazard";
+            string? targetSite = m.Discretionary?.Active?.TargetSiteId;
+            foreach (var h in hazards.Values)
+                if (IsHazardEffectiveAt(h, at) &&
+                    (h.Scope == "global" || targetSite != null && h.Scope == "site" && h.SiteIds.Contains(targetSite, StringComparer.Ordinal)))
+                    return "hazard";
         }
         if ((IsRunningDiscretionaryAction(m) && RegionOperationBlocked?.Invoke(m.Profile.ActorId, m.Place) == true) ||
             (m.Discretionary?.Active is { TargetSiteId: string dSite } &&
@@ -576,8 +579,8 @@ internal sealed partial class Behavior
             return "policy";
         var actor = actors[m.Profile.ActorId];
         var identity = directory.Resolve(new(ActorId: m.Profile.ActorId));
-        if (HasUrgentNeedOrWatch(m, actor, tick)) return "need";
-        if (HasActiveCommitment(m, tick, identity)) return "commitment";
+        if (HasUrgentNeedOrWatch(m, actor, at)) return "need";
+        if (HasActiveCommitment(m, at, identity)) return "commitment";
         if (carrying.ContainsKey(m.Profile.ActorId)) return "order";
         if (HasClaimableOpenShortage(m, directory, known)) return "shortage";
         if (HasActionableDueBorrowedAsset(m, directory, known)) return "priority";
@@ -663,7 +666,8 @@ internal sealed partial class Behavior
             // later one, so waiting for it would never end (#392). The action runs to its end instead.
             bool CanStopAt(long at) => TryComputeInterruptedLevels(actor, rule, checked((int)(at - last.Tick)), at) != null;
 
-            if (GetPreemptionReason(m, directory) != null)
+            // What counts is the first tick at which the action can stop, not now. A reason can be over by then, or only begin then.
+            if (GetPreemptionReason(m, directory, atTick: minTick) != null)
             {
                 if (CanStopAt(minTick)) earliest = Math.Min(earliest, minTick);
                 continue;
@@ -680,9 +684,7 @@ internal sealed partial class Behavior
             if (m.Goals != null)
             {
                 var identity = directory.Resolve(new(ActorId: id));
-                long nextGoal = NextCommitmentStart(m, minTick, identity);
-                if (nextGoal <= maxTick) cand = Math.Min(cand, Math.Max(minTick, nextGoal));
-                else if (HasActiveCommitment(m, minTick, identity)) cand = Math.Min(cand, minTick);
+                cand = Math.Min(cand, NextCommitmentStart(m, minTick, identity));
             }
             if (cand <= maxTick && CanStopAt(cand)) earliest = Math.Min(earliest, cand);
         }
