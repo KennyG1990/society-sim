@@ -231,6 +231,21 @@ def run_domain_scenario(
         assert len(gs.call("pollDeltas", sinceCursor=0, categories=["diplomacy"], actorId="interdiction")["entries"]) == 0
         assert len(gs.call("pollDeltas", sinceCursor=0, categories=["diplomacy"], actorId="hostile")["entries"]) == 0
 
+        # Fork isolation check
+        fk = gs.call("forkSession", maxOperations=4, maxTickAdvance=20, readOnly=False)
+        gs.call("forkCall", forkId=fk["forkId"], op="defineDiplomaticTreaty", data={
+            "eventId": "fk-tr", "tick": 16, "treatyId": "fork-only-treaty",
+            "action": "establish", "relation": "allied",
+            "memberAffiliations": [vocab["aff_a"], vocab["aff_c"]],
+        })
+        fk_acc = gs.call("forkCall", forkId=fk["forkId"], op="evaluateDiplomacyAccess", data={
+            "fromId": vocab["aff_a"], "toId": vocab["aff_c"], "actionKind": "mutualDefense",
+        })
+        assert fk_acc["allowed"] is True
+        gs.call("closeFork", forkId=fk["forkId"])
+        assert all(t["treatyId"] != "fork-only-treaty"
+                   for t in gs.call("diplomacyStatus", includeInactive=True)["treaties"])
+
         # M5 sideLabel ally protection + L2 3rd-party detectedBreachIds redaction across sparse/dense parity
         for g in (gs, gd):
             g.call("defineDiplomaticTreaty", eventId="tr-ally-ac", tick=16, treatyId="allied-ac",
@@ -256,21 +271,6 @@ def run_domain_scenario(
         pov_a_17 = gs.call("diplomacyStatus", observerAffiliationId=vocab["aff_a"], includeInactive=True)
         enc2_pov_a = next(e for e in pov_a_17["encounters"] if e["encounterId"] == "coalition-sortie")
         assert enc2_pov_a["detectedBreachIds"] == [], f"Third party aff_a leaked breach IDs: {enc2_pov_a['detectedBreachIds']}"
-
-        # Fork isolation check
-        fk = gs.call("forkSession", maxOperations=4, maxTickAdvance=20, readOnly=False)
-        gs.call("forkCall", forkId=fk["forkId"], op="defineDiplomaticTreaty", data={
-            "eventId": "fk-tr", "tick": 16, "treatyId": "fork-only-treaty",
-            "action": "establish", "relation": "allied",
-            "memberAffiliations": [vocab["aff_a"], vocab["aff_c"]],
-        })
-        fk_acc = gs.call("forkCall", forkId=fk["forkId"], op="evaluateDiplomacyAccess", data={
-            "fromId": vocab["aff_a"], "toId": vocab["aff_c"], "actionKind": "mutualDefense",
-        })
-        assert fk_acc["allowed"] is True
-        gs.call("closeFork", forkId=fk["forkId"])
-        assert all(t["treatyId"] != "fork-only-treaty"
-                   for t in gs.call("diplomacyStatus", includeInactive=True)["treaties"])
 
         gs.call("save")
         gd.call("save")
