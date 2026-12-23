@@ -104,7 +104,7 @@ internal sealed partial class Social
             throw new ArgumentException(refusal);
         firsthand.TryGetValue((a, key, e.Predicate!, false), out var fh);
         var own = fh != null && fh.Observed <= e.Tick && fh.Until > e.Tick && !Withdrawn(a, fh.Origin) ? fh : null;
-        var bel = own == null ? Beliefs(a, e.Tick, effective: false).FirstOrDefault(x => x.Subject == key && x.Predicate == e.Predicate) : null;
+        var bel = own == null ? Beliefs(a, e.Tick, effective: false, subject: key).FirstOrDefault(x => x.Predicate == e.Predicate) : null;
         SocialReport? refRow = null;
         if (e.Reference != null)
         {
@@ -131,7 +131,7 @@ internal sealed partial class Social
             if (bel.Value == e.Value)
                 throw new ArgumentException("Claim matches speaker's current belief; use tell for sincere reports.");
             if (refRow != null) Check(refRow.Value == bel.Value);
-            var latestMatch = Active(a, e.Tick).Where(r => !contests.ContainsKey(r.Origin) && r.Subject == key &&
+            var latestMatch = Active(a, e.Tick, key).Where(r => !contests.ContainsKey(r.Origin) &&
                 r.Predicate == e.Predicate && r.Value == bel.Value)
                 .OrderByDescending(r => r.Observed).ThenBy(r => r.Origin, StringComparer.Ordinal).First();
             classification = "deliberateLie";

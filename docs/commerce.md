@@ -8,6 +8,7 @@ Enable `commerce` alone for barter. For money include `economy`, accountIds and 
 | --- | --- |
 | stock | site, good, units. The event ID is the new lot ID. Import opening stock once. |
 | barter, give | reference identifies owned lot. Barter swaps it for the other party's whole tool lot at the same site. Give transfers units to other. |
+| consume | Use up units of a lot in reference, such as bread that was eaten. The owner has to hold it, and it can't be on offer. The lot is gone when nothing is left. Worn-out goods (`condition` 0) can be thrown away this way too. A site or good is optional and has to match the lot. |
 | produce | Consume units from reference, record waste, create good under eventId, optionally wear a tool lot and pay wage to other. The host authorizes the transformation. |
 | shortage, venture | Report site and good. Two distinct reports enable a willing owner to post a venture like an offer when price exceeds wage. Close the offer with close and reference. |
 | supplyPolicy | Give a lot owner standing permission to quote. Set reference to the lot, units to the maximum total to commit, unitCost to the owner's cost estimate and price to the maximum unit price. Requires an account and economy. |
