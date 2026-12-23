@@ -38,7 +38,7 @@ An actor with an open commitment who doesn't know a place for it goes looking. Y
 - **What comes first:** the search is worth as much as the work itself would be, counted from the place they're going to look at. A stronger need, asset return or long activity comes first. So does a lead that is worth more. Actors with a work order finish it first.
 - **Other commitments:** they go no farther than they can come back from in time for a commitment that is worth more and has a place they remember. Someone who has searched goes home only if they can still be on time from there. Otherwise they wait where they are and leave early enough.
 - **When it ends:** when they know a place, when the window closes, or after `retention` ticks, because by then they forget what they saw first. There's one search per window. A new revision allows another one.
-- **Too late for this window:** they still look if the commitment recurs and they'll remember the place when the next window opens. Otherwise they don't.
+- **Too late for this window:** they still look if the commitment recurs, they'll remember the place when the next window opens, and they have nothing else to do. Otherwise they don't.
 - **No search** for work they can't do: a missing tag, a need they don't have, or too little of a need that the action uses up.
 
 One walk looks for all open commitments. `autonomyStatus.actor.choice.reason` is `search`, with the most valuable of them as `goalId`. The step has the purpose `explore`. With `attributeCauses`, its second cause is `{"kind":"goal","referenceId":"job","subjectId":"search"}`.

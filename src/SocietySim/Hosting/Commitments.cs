@@ -507,12 +507,18 @@ internal sealed partial class Behavior
             if (rule.RequiredTag!=null && !identity.Tags.Contains(rule.RequiredTag) ||
                 rule.Effects.Any(e=>!actor.Levels.Any(l=>l.NeedId==e.NeedId))) return 0;
             long finish=arrival+rule.Duration, window=Window(c,tick), urgent=0;
+            bool today=false;
             if (finish<=MaxTick && Fits(g,tick,finish,identity) && rule.Effects.All(e=>
                 e.Delta>=0 || Level(actor.Levels.First(l=>l.NeedId==e.NeedId),finish)+e.Delta>=0))
+            {
+                today=true;
                 urgent=c.Urgency*100L/(1+Math.Min(window+(c.End-c.Start),GoalHorizonEnd(c))-finish);
-            // Too late for this window. It still helps if they remember the place when the next one opens.
+            }
+            // Too late for this window. It still helps if they remember the place when the next one opens. But
+            // it can wait, so they only do it if there's nothing else to do.
             else if (c.Period==0 || window+c.Period>=GoalHorizonEnd(c) || window+c.Period-arrival>=World.Retention) return 0;
-            return Score(actor,rule,arrival,route.Distance,c.Family)+c.Importance*100L+urgent-c.EstimatedCost;
+            long value=Score(actor,rule,arrival,route.Distance,c.Family)+c.Importance*100L+urgent-c.EstimatedCost;
+            return today ? value : Math.Min(value,1);
         }
         var worth=open.Select(g=>(Goal:g,Value:Value(g))).Where(x=>x.Value>0)
             .OrderByDescending(x=>x.Value).ThenBy(x=>x.Goal.Rule.GoalId,StringComparer.Ordinal).ToArray();

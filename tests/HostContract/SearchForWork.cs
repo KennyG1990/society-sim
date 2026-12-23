@@ -152,6 +152,16 @@ internal static class SearchForWorkContract
             To(game, 4 * Day);
             Require(Goal(game).Fulfilled >= Day, "What they found too late on one day helps on the next.");
         }
+        // Looking for tomorrow can wait. Small things that can be done today come first.
+        using (var game = Town(Path.Combine(root, "waits.sim"), 30, null))
+        {
+            game.SetCommitment(Job(0, 13, target: "ghost", id: "ghost", importance: 90));
+            To(game, 5);
+            Require(game.ReadAutonomy(new("w0")).Actor!.Choice is { Reason: "search", Value: 1 }, "Setup: they look for tomorrow.");
+            Require(game.SetCommitment(Job(5, 40, target: "bench", id: "bench", period: 0) with { Importance = 1 }), "Setup: bench.");
+            Require(game.ReportDirection(new("w0", "bench", 1, 1, 5, 100, "yard", "bench", "guild", "observed")), "Setup: a lead.");
+            Require(!To(game, 25).Any(e => Looks(e) && e.Tick > 6) && Goal(game, id: "bench").Fulfilled == 5, "They break off a search that only helps tomorrow.");
+        }
         // They would have forgotten it by the next day.
         using (var game = Town(Path.Combine(root, "forgets.sim"), 8, Place(7), retention: 80))
         {
