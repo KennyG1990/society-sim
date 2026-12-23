@@ -126,11 +126,13 @@ internal static class HabitatRolloverContract
             return JsonNode.Parse(text)!.AsObject();
         }
 
-        internal void Reopen(int? newRetain = null)
+        internal void Reopen() => ReopenWith(retain);
+
+        internal void ReopenWith(int? newRetain)
         {
             Game.Save();
             Game.Dispose();
-            retain = newRetain ?? retain;
+            retain = newRetain;
             Game = EngineSession.Connect(Manifest(retain), slot);
         }
 
@@ -161,7 +163,8 @@ internal static class HabitatRolloverContract
     [
         ("one long session", LongSession), ("old stop", OldStop), ("forged stop", ForgedStop), ("slow road", SlowRoad), ("paused activity", PausedActivity),
         ("trip under way", TripUnderWay), ("refused change", RefusedChange), ("resealed stop", ResealedStop), ("same save", SameSave),
-        ("same answers", SameAnswers), ("fingerprints", Fingerprints), ("larger window", LargerWindow), ("no folding", NoFolding)
+        ("same answers", SameAnswers), ("fingerprints", Fingerprints), ("larger window", LargerWindow),
+        ("smaller window", SmallerWindow), ("folding turned off", FoldingTurnedOff), ("no folding", NoFolding)
     ];
 
     public static void Check(string root)
@@ -461,12 +464,47 @@ internal static class HabitatRolloverContract
     {
         using var world = new World(root, "larger", retain: 8);
         world.ChangeUpTo(300);
-        world.Reopen(64);
+        world.ReopenWith(64);
         foreach (int revision in new[] { 1, 236, 237, 292 })
             Refused(() => world.Game.ReviseHabitat(World.Door(revision)), TooOld, $"Change {revision} is forgotten.");
         world.ChangeUpTo(350);
         Refused(() => world.Game.ReviseHabitat(World.Door(292)), TooOld, "Change 292 is forgotten.");
         Require(!world.Game.ReviseHabitat(World.Door(293)), "Change 293 must still be known.");
+    }
+
+    // A smaller window counts as soon as the world is open again.
+    private static void SmallerWindow(string root)
+    {
+        using var world = new World(root, "smaller", retain: 64);
+        world.ChangeUpTo(300);
+        Require(!world.Game.ReviseHabitat(World.Door(237)), "Setup: change 237 must be known before.");
+        world.ReopenWith(8);
+        foreach (int revision in new[] { 1, 237, 292 })
+            Refused(() => world.Game.ReviseHabitat(World.Door(revision)), TooOld, $"Change {revision} is older than the new window.");
+        Require(!world.Game.ReviseHabitat(World.Door(293)), "Change 293 must still be known.");
+        world.ChangeUpTo(310);
+        world.Reopen();
+        Refused(() => world.Game.ReviseHabitat(World.Door(302)), TooOld, "The new window must stay after the next save.");
+        Require(!world.Game.ReviseHabitat(World.Door(303)), "Change 303 must still be known.");
+    }
+
+    // Without the setting a folded world opens as it is. What is forgotten stays forgotten, and nothing more is.
+    private static void FoldingTurnedOff(string root)
+    {
+        using var world = new World(root, "turned-off", retain: 8);
+        world.ChangeUpTo(300);
+        world.ReopenWith(null);
+        for (int open = 0; open < 3; open++, world.Reopen())
+        {
+            world.ChangeUpTo(300 + 400 * open);
+            Require(world.Folded == 292, $"Without the setting {world.Folded} changes are folded instead of 292.");
+            Refused(() => world.Game.ReviseHabitat(World.Door(292)), TooOld, "Change 292 is forgotten.");
+            foreach (int revision in new[] { 293, world.Changes })
+            {
+                Require(!world.Game.ReviseHabitat(World.Door(revision)), $"Repeating change {revision} must do nothing.");
+                Refused(() => world.Game.ReviseHabitat(World.Door(revision) with { SiteId = "hub" }), Conflict, $"A different change {revision} was accepted.");
+            }
+        }
     }
 
     // Without folding every change stays, and every repeat is still recognized.

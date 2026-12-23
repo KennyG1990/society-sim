@@ -492,20 +492,22 @@ internal sealed partial class Behavior
 
     private long NextCommitmentStart(Mind m, long atTick, ActorIdentity? identity = null)
     {
-        if (m.Goals == null) return MaxTick;
         long next = MaxTick;
-        foreach (var g in m.Goals)
-        {
-            var c = g.Rule;
-            long horizon = GoalHorizonEnd(c);
-            if (!c.Active || atTick >= horizon || !IsGoalLiveAt(c, atTick, identity)) continue;
-            long window = Window(c, atTick);
-            long winEnd = Math.Min(window + (c.End - c.Start), horizon);
-            if (atTick < window && window < horizon) next = Math.Min(next, window);
-            else if ((atTick >= winEnd || g.Fulfilled == window) && c.Period > 0 && window + c.Period < horizon)
-                next = Math.Min(next, window + c.Period);
-        }
+        foreach (var g in m.Goals ?? [])
+            if (NextCall(g, atTick, identity) is long call && call > atTick) next = Math.Min(next, call);
         return next;
+    }
+
+    /// <summary>The first tick from this one on at which the goal wants its action done: this tick, a later one or never (MaxTick).</summary>
+    private long NextCall(GoalState g, long atTick, ActorIdentity? identity)
+    {
+        var c = g.Rule;
+        long horizon = GoalHorizonEnd(c), live = GoalLiveFrom(c, atTick, identity);
+        if (live >= horizon) return MaxTick;
+        long window = Window(c, live);
+        if (live >= window && live < Math.Min(window + (c.End - c.Start), horizon) && g.Fulfilled != window) return live;
+        if (live >= window) window = c.Period > 0 ? window + c.Period : MaxTick;
+        return window < horizon ? window : MaxTick;
     }
 
     private bool HasUrgentNeedOrWatch(Mind m, Participant actor, long atTick) =>
@@ -716,17 +718,8 @@ internal sealed partial class Behavior
         long delay = depart > tick ? Math.Min(!blockedForShelter && wants ? 1 : 16, depart - tick) : 1;
         foreach (var g in mind.Goals ?? [])
         {
-            var c = g.Rule;
-            long horizon = GoalHorizonEnd(c);
-            if (!c.Active || tick >= horizon || !IsGoalLiveAt(c, tick, identity)) continue;
-            long window = Window(c, tick);
-            if (window < horizon)
-            {
-                long winEnd = Math.Min(window + (c.End - c.Start), horizon);
-                if (tick < window) delay = Math.Min(delay, window - tick);
-                else if (tick < winEnd && g.Fulfilled != window) delay = 1;
-                else if (c.Period > 0 && window + c.Period < horizon) delay = Math.Min(delay, window + c.Period - tick);
-            }
+            long call = NextCall(g, tick, identity);
+            delay = Math.Min(delay, Math.Max(1, call - tick));
         }
         if (!wants)
             foreach (var l in actor.Levels)

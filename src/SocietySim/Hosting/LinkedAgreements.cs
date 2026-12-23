@@ -270,6 +270,28 @@ internal sealed partial class Behavior
         return agreements.TryGetValue(c.ProposalId, out var a) && IsAgreementLive(a, atTick, identity, checkSiteAccess: true);
     }
 
+    /// <summary>
+    /// The first tick from this one on at which the goal counts, or MaxTick. A goal that counts keeps counting until its end. One that lost a right
+    /// counts again without anybody reporting anything when that right would have ended, or when the report that a place gives no access gets too old.
+    /// </summary>
+    private long GoalLiveFrom(Commitment c, long atTick, ActorIdentity? identity)
+    {
+        if (IsGoalLiveAt(c, atTick, identity)) return atTick;
+        long first = MaxTick;
+        if (!c.Active || c.ProposalId == null || !agreements.TryGetValue(c.ProposalId, out var a) || SelectedTerm(a)?.Rights is not { } rights) return first;
+        void Try(long at)
+        {
+            if (at > atTick && at < first && IsGoalLiveAt(c, at, identity)) first = at;
+        }
+        foreach (var r in rights)
+        {
+            Try(r.End);
+            if (SiteOfTarget(r.TargetId) is { } site && reports.TryGetValue((c.ActorId, site), out var report) && !report.Access)
+                Try(report.Tick + World.Retention);
+        }
+        return first;
+    }
+
     private bool IsGoalLiveForCap(Commitment c, long atTick)
     {
         if (c.ProposalId == null) return true;
