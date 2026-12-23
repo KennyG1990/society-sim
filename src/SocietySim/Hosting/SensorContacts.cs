@@ -1718,6 +1718,42 @@ internal sealed class SensorsBook
         return new(Tick, asOf, scopeKind, scopeId, affs, [.. matched]);
     }
 
+    internal int CountMatchingLiveContacts(
+        string? actorId,
+        string? affiliationId,
+        long asOfTick,
+        string? siteId,
+        string? regionId,
+        ActorIdentities ids,
+        Func<string, string?>? siteToRegion,
+        Func<string, string?, SensorProperty[], string?, bool> predicate)
+    {
+        var affs = ResolveSingleScope(actorId, affiliationId, ids, out _, out _);
+        Require(asOfTick is >= 0 and <= MaxTick, "asOfTick must be in valid range.");
+        if (siteId != null) ModuleCatalog.CheckId(siteId, "siteId");
+        if (regionId != null) ModuleCatalog.CheckId(regionId, "regionId");
+
+        int count = 0;
+        foreach (string aff in affs)
+        {
+            if (!tracksByAffiliation.TryGetValue(aff, out var pool)) continue;
+            foreach (var t in pool)
+            {
+                if (t.ReceivedTick > asOfTick) continue;
+                if (siteId != null && t.SiteId != siteId) continue;
+                if (regionId != null && t.RegionId != regionId &&
+                    (t.SiteId == null || siteToRegion?.Invoke(t.SiteId) != regionId))
+                    continue;
+
+                var (st, _, _) = EvaluateTrackAt(t, PolicyFor(t.AffiliationId), asOfTick);
+                if (st is "lost" or "disproven") continue;
+                if (predicate(t.AffiliationId, t.Category, t.Properties, t.SubjectId))
+                    count++;
+            }
+        }
+        return count;
+    }
+
     internal SensorVisibilityView EvaluateVisibility(
         SensorVisibilityQuery q,
         ActorIdentities ids,
