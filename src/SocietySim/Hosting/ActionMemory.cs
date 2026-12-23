@@ -25,7 +25,7 @@ internal sealed partial class Behavior
     {
         if (rule == actionMemory) return false;
         CheckActionMemory(rule);
-        Require(rule.Revision == (actionMemory?.Revision ?? 0) + 1, "Expected next action memory revision.");
+        Require(rule.Revision - 1 == (actionMemory?.Revision ?? 0), "Expected next action memory revision.");
         actionMemory = rule;
         return true;
     }
