@@ -282,6 +282,60 @@ internal sealed partial class Behavior
         }
     }
 
+    internal void WakeForDiplomacy(
+        HashSet<string> wakeActors,
+        HashSet<string> wakeSites,
+        HashSet<string> wakeAffiliations,
+        long wakeTick,
+        ActorIdentities? ids,
+        bool wakeAll = false)
+    {
+        if ((!wakeAll && wakeActors.Count == 0 && wakeSites.Count == 0 && wakeAffiliations.Count == 0) || habitat == null || minds.Count == 0) return;
+        long wakeAt = Math.Max(tick, wakeTick);
+        if (wakeAll)
+        {
+            foreach (string siteId in sites.Keys)
+                WakeSustainedAtSite(siteId, wakeAt);
+        }
+        else
+        {
+            foreach (string siteId in wakeSites)
+                WakeSustainedAtSite(siteId, wakeAt);
+        }
+        foreach (string id in minds.Keys.Order(StringComparer.Ordinal).ToArray())
+        {
+            var m = minds[id];
+            if (m.RetiredAt != null || NetworkTransit?.Invoke(id) == true) continue;
+            if (activeSustainedByActor.TryGetValue(id, out var susOcc) && susOcc.State == "releasing") continue;
+            bool affMatch = false;
+            if (!wakeAll && wakeAffiliations.Count > 0 && ids != null)
+            {
+                var affs = ids.AffiliationsUnsafe(id);
+                if (affs != null)
+                {
+                    foreach (string aff in affs)
+                    {
+                        if (wakeAffiliations.Contains(aff)) { affMatch = true; break; }
+                    }
+                }
+            }
+            bool relevant =
+                wakeAll ||
+                wakeActors.Contains(id) ||
+                affMatch ||
+                wakeSites.Contains(m.Place) ||
+                wakeSites.Contains(m.Profile.Home);
+            if (!relevant) continue;
+            if (m.Step == null && !m.Waiting && m.Due > wakeAt && queue.Contains(Key(m)))
+            {
+                queue.Remove(Key(m));
+                var woken = m with { Due = wakeAt, Priority = Urgency(m.Profile, wakeAt) };
+                minds[id] = woken;
+                queue.Add(Key(woken));
+            }
+        }
+    }
+
     internal void WakeForQueues(HashSet<string> wakeActors, HashSet<string> wakeSites, long wakeTick)
     {
         if ((wakeActors.Count == 0 && wakeSites.Count == 0) || habitat == null || minds.Count == 0) return;
