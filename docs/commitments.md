@@ -42,7 +42,7 @@ An actor with an open commitment who doesn't know a place for it goes looking. Y
   - Directions only help until they expire. With them, an actor has to be there before that.
   - The whole way counts, there and from there to the other commitment. A road back can be longer than the road there, or closed. From a place they have never seen, they expect to go back the way they came. If that turns out longer, they can be late.
   - They reach the place before the other commitment opens. With directions, they are also at the other commitment by then. So they don't set off just to turn back.
-- **After a search:** they go home if they get there before they'd have to leave again. Otherwise they wait where they are and leave early enough. A smaller commitment that starts sooner, or a smaller lead, must leave time for the better one too.
+- **After a search:** they go home if they get there before they'd have to leave again. Otherwise they wait where they are and leave early enough. If the way leads through a dangerous place, they only set off once the commitment is open. A smaller commitment that starts sooner, or a smaller lead, must leave time for the better one too.
 - **When it ends:** when they know a place, when the window closes, or after `retention` ticks, because by then they forget what they saw first. There's one search per window. A new revision allows another one.
 - **Too late for this window:** they still look if the commitment recurs, they'd get there in time to do the work in the next window, they'll remember the place when it opens, and they have nothing else to do. Otherwise they don't.
 - **No search** for work they can't do: a missing tag, a need they don't have, or too little of a need that the action uses up.

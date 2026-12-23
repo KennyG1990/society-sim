@@ -675,6 +675,8 @@ internal sealed partial class Behavior
                             if (leave < a.Start) depart = Math.Min(depart, leave);
                             continue;
                         }
+                        // At a dangerous place on the way they would look for shelter again. So they only go through there when it's time to work.
+                        if (hazardActive && a.Route.First != a.Route.Place && PerceivedHazardSeverity(a.Route.First, known, out _) > 0) continue;
                         // One that starts sooner must not make them miss one worth more.
                         if (Later().Any(b => b.Value > a.Value && !LeavesTimeFor(b, a.Route, known, actions[a.Rule.ActionId].Duration))) continue;
                         carryingRoute = route = a.Route;

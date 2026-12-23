@@ -145,7 +145,7 @@ internal static class InTimeForLaterContract
     [
         ("way back", WayBack), ("only told", OnlyTold), ("two sides", TwoSides), ("halfway", Halfway), ("farther place", FartherPlace), ("smaller lead", SmallerLead), ("sooner job", SoonerJob),
         ("no use", NoUse), ("learned roads", LearnedRoads), ("no strength", NoStrength), ("going home", GoingHome),
-        ("lead they won't follow", LeadTheyWontFollow), ("lead that ends", LeadThatEnds), ("tried before", TriedBefore), ("favorite road", FavoriteRoad), ("danger elsewhere", DangerElsewhere),
+        ("lead they won't follow", LeadTheyWontFollow), ("lead that ends", LeadThatEnds), ("tried before", TriedBefore), ("favorite road", FavoriteRoad), ("danger elsewhere", DangerElsewhere), ("danger on the way", DangerOnTheWay),
         ("random maps", RandomMaps)
     ];
 
@@ -524,12 +524,12 @@ internal static class InTimeForLaterContract
         {
             string Run(string? danger)
             {
-                using var land = new Land(Path.Combine(root, $"danger-{opens}-{danger}.sim"), "home-hut:4 hut-yard:3 home-yard:6 home-bog:1");
-                land.Learn("yard", "bog");
+                using var land = new Land(Path.Combine(root, $"danger-{opens}-{danger}.sim"), "home-hut:4 hut-yard:3 home-lane:2 lane-yard:4 home-bog:1");
+                land.Learn("lane", "yard", "bog");
                 long now = land.Now;
                 land.Commit("ghost", now, now + 6, 60, null);
                 land.Commit("job", now + opens, now + opens + 2, 50, "yard");
-                if (danger == "bog") Hazard(now);
+                if (danger is "bog" or "yard") Hazard(now);
                 land.To(now + 1);
                 if (danger == "home") Hazard(now + 1);
                 land.To(now + opens + 20);
@@ -540,6 +540,44 @@ internal static class InTimeForLaterContract
             string calm = Run(null);
             Require(Run("bog") == calm, $"Opens at {opens}: {Run("bog")}\n{calm}");
             Run("home");
+            // Work itself can be dangerous. If it's worth that, they still set off in time.
+            Run("yard");
+        }
+    }
+
+    private static void DangerOnTheWay(string root)
+    {
+        // Home is dangerous, so they shelter next door. The way to work leads through home. They go once, and don't turn around there to shelter again.
+        foreach (bool looks in new[] { true, false })
+            for (int opens = 9; opens <= 24; opens += 3)
+                foreach (int length in new[] { 2, 20 })
+                {
+                    using var land = new Land(Path.Combine(root, $"through-{opens}-{length}-{looks}.sim"), "home-hut:1 home-yard:6 home-bog:1");
+                    land.Learn("yard", "bog");
+                    long now = land.Now;
+                    if (looks) land.Commit("ghost", now, now + 4, 60, null);
+                    land.Commit("job", now + opens, now + opens + length, 50, "yard");
+                    land.To(now + 3);
+                    Require(land.Game.ReportHazard(new("mud", "site", 5, "mud", now + 3, now + 200, 1, "watch", ["home"])), "Setup: danger.");
+                    land.To(now + opens + 30);
+                    string at = $"Opens at {opens} for {length}, looks for the other one {looks}: {land}";
+                    Require(land.Visited("hut") == looks, $"Setup: {at}");
+                    Require(land.Log.Count(e => e.Kind == "shelter" && e.Tick < now + opens + 6) <= 1, $"They shelter once. {at}");
+                    Require(length == 2 || land.Done("job") == now + opens, $"They work. {at}");
+                }
+        // While they wait for that, they still set off in time for a smaller job that they reach without going through home.
+        for (int opens = 9; opens <= 24; opens += 3)
+        {
+            using var land = new Land(Path.Combine(root, $"around-{opens}.sim"), "home-hut:1 home-yard:6 home-bog:1 bog-cave:3");
+            land.Learn("yard", "bog", "cave");
+            long now = land.Now;
+            land.Commit("ghost", now, now + 4, 60, null);
+            land.Commit("job", now + opens, now + opens + 30, 50, "yard");
+            land.Commit("small", now + opens - 1, now + opens + 1, 40, "cave");
+            land.To(now + 3);
+            Require(land.Game.ReportHazard(new("mud", "site", 5, "mud", now + 3, now + 200, 1, "watch", ["home"])), "Setup: danger.");
+            land.To(now + opens + 40);
+            Require(land.Done("small") == now + opens - 1 && land.Done("job") == now + opens, $"Opens at {opens}, both: {land}");
         }
     }
 
