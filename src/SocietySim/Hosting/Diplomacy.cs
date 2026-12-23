@@ -256,7 +256,10 @@ public sealed record CohesionStateView(
     int RecoveryRatePerTick,
     int StrainDecayPerTick,
     int MoraleDecayPerTick,
-    long LastUpdatedTick);
+    long LastUpdatedTick)
+{
+    public long? LastReportedTick { get; init; }
+}
 
 public sealed record DiplomacyStatusView(
     long Tick,
@@ -353,10 +356,10 @@ internal sealed class DiplomacyBook
             int s = string.CompareOrdinal(a.Scope, b.Scope);
             return s != 0 ? s : string.CompareOrdinal(a.ScopeId, b.ScopeId);
         });
-    private static readonly IComparer<(long Updated, string Scope, string ScopeId)> CohesionEvictOrder =
-        Comparer<(long Updated, string Scope, string ScopeId)>.Create(static (a, b) =>
+    private static readonly IComparer<(long Reported, string Scope, string ScopeId)> CohesionEvictOrder =
+        Comparer<(long Reported, string Scope, string ScopeId)>.Create(static (a, b) =>
         {
-            int t = a.Updated.CompareTo(b.Updated);
+            int t = a.Reported.CompareTo(b.Reported);
             return t != 0 ? t : CohesionKeyOrder.Compare((a.Scope, a.ScopeId), (b.Scope, b.ScopeId));
         });
 
@@ -372,7 +375,7 @@ internal sealed class DiplomacyBook
     private readonly SortedSet<(long Tick, string Id)> breachesByTick = new(TickIdOrder);
     private readonly Dictionary<(string Scope, string ScopeId), CohesionStateView> cohesion = new();
     private readonly SortedSet<(string Scope, string ScopeId)> activeCohesion = new(CohesionKeyOrder);
-    private readonly SortedSet<(long Updated, string Scope, string ScopeId)>[] evictCohesion =
+    private readonly SortedSet<(long Reported, string Scope, string ScopeId)>[] evictCohesion =
     [
         new(CohesionEvictOrder),
         new(CohesionEvictOrder),
@@ -693,6 +696,8 @@ internal sealed class DiplomacyBook
         undo.Steps.Add(() => ApplyRuleDirect(old));
     }
 
+    private static long ReportedTickOf(CohesionStateView s) => s.LastReportedTick ?? s.LastUpdatedTick;
+
     private static int CohesionEvictTier(CohesionStateView s) =>
         s.Cohesion == 100 && s.Morale == 0 && s.Strain == 0 && !s.TriagePending
             ? (s.LastAttritionBps == 0 ? 0 : 1)
@@ -706,7 +711,7 @@ internal sealed class DiplomacyBook
             if (add) activeCohesion.Add(k);
             else activeCohesion.Remove(k);
         }
-        var ev = (c.LastUpdatedTick, c.Scope, c.ScopeId);
+        var ev = (ReportedTickOf(c), c.Scope, c.ScopeId);
         var bucket = evictCohesion[CohesionEvictTier(c)];
         if (add) bucket.Add(ev);
         else bucket.Remove(ev);
@@ -942,7 +947,15 @@ internal sealed class DiplomacyBook
         long lastChangeTick = s.LastUpdatedTick <= targetTick - maxDt
             ? s.LastUpdatedTick + maxDt
             : targetTick;
-        return (s with { Cohesion = c, Morale = m, Strain = st, LastUpdatedTick = lastChangeTick }, true);
+        long reported = ReportedTickOf(s);
+        return (s with
+        {
+            Cohesion = c,
+            Morale = m,
+            Strain = st,
+            LastUpdatedTick = lastChangeTick,
+            LastReportedTick = lastChangeTick > reported ? reported : null
+        }, true);
     }
 
     private static DiplomaticTreatyView CloneTreaty(DiplomaticTreatyView t) =>
@@ -1072,7 +1085,7 @@ internal sealed class DiplomacyBook
         {
             foreach (var cand in evictCohesion[tier])
             {
-                if (cand.Updated >= tick) break;
+                if (cand.Reported >= tick) break;
                 var k = (cand.Scope, cand.ScopeId);
                 if (protectedKeys != null && protectedKeys.Contains(k)) continue;
                 toEvict.Add(k);
@@ -1613,7 +1626,8 @@ internal sealed class DiplomacyBook
                 RecoveryRatePerTick = req.RecoveryRatePerTick ?? cur.RecoveryRatePerTick,
                 StrainDecayPerTick = req.StrainDecayPerTick ?? cur.StrainDecayPerTick,
                 MoraleDecayPerTick = req.MoraleDecayPerTick ?? cur.MoraleDecayPerTick,
-                LastUpdatedTick = req.Tick
+                LastUpdatedTick = req.Tick,
+                LastReportedTick = null
             }, undo);
             RecordTransition(req.Tick, "cohesionUpdated", req.ScopeId, req.Scope, req.Scope == "site" ? req.ScopeId : null, $"{nextCoh}/{nextMor}/{nextStr}", transitions, undo);
             if (computeWakeups) AddScopeWake(req.Scope, req.ScopeId, wake);
@@ -1799,7 +1813,8 @@ internal sealed class DiplomacyBook
                 Strain = Math.Clamp(cur.Strain + s.StrainDelta, 0, 100),
                 LastAttritionBps = s.AttritionBps,
                 TriagePending = cur.TriagePending || s.TriageNeeded || s.AttritionBps >= 2500,
-                LastUpdatedTick = atTick
+                LastUpdatedTick = atTick,
+                LastReportedTick = null
             }, undo);
         }
     }
@@ -2422,7 +2437,9 @@ internal sealed class DiplomacyBook
             if (c == null || c.Cohesion is < 0 or > 100 || c.Morale is < -100 or > 100 ||
                 c.Strain is < 0 or > 100 || c.LastAttritionBps is < 0 or > 10_000 ||
                 c.RecoveryRatePerTick is < 0 or > 100 || c.StrainDecayPerTick is < 0 or > 100 ||
-                c.MoraleDecayPerTick is < 0 or > 100 || c.LastUpdatedTick < 0 || c.LastUpdatedTick > image.Tick)
+                c.MoraleDecayPerTick is < 0 or > 100 || c.LastUpdatedTick < 0 || c.LastUpdatedTick > image.Tick ||
+                (c.LastReportedTick is long rep && (rep < 0 || rep >= c.LastUpdatedTick ||
+                    (c.RecoveryRatePerTick == 0 && c.StrainDecayPerTick == 0 && c.MoraleDecayPerTick == 0))))
                 throw new InvalidDataException("Invalid cohesion state in checkpoint.");
             try { ValidateScopeAndId(c.Scope, c.ScopeId, ids, allowGlobal: false); }
             catch (ArgumentException ex) { throw new InvalidDataException("Invalid cohesion state scope in checkpoint.", ex); }
