@@ -526,22 +526,25 @@ internal sealed partial class Behavior
             bestSus = null;
         bool thinking = Planner?.Goal(id)?.Rivals != null && mind.Search?.Cursor != null;
         long rival = Math.Max(Math.Max(plan?.Value??0, assetValue), bestSus?.Score ?? 0);
+        List<Appointment>? later = null;
+        List<Appointment> Later() => later ??= Ahead(mind, actor, identity, known, routes, hazardActive, hereHazardScore);
         var search = assigned || thinking ? null
-            : FindPlaceSearch(mind,actor,identity,known,routes,rival,hazardActive,hereHazardScore);
+            : FindPlaceSearch(mind,actor,identity,known,routes,rival,Later,hazardActive,hereHazardScore);
         string? searchGoalId = null;
-        if (!assigned && carryingRoute==null && mind.Directions!=null &&
-            Investigate(ref mind,identity,actor,known,routes,search?.Value ?? rival,ref depart,search?.Route ?? assetOffer?.Path ?? bestSus?.Route,hazardActive,hereHazardScore) is {} trip)
-        {
-            carryingRoute=trip;
-            plan=null;
-            bestSus=null;
-        }
-        // Someone who has to leave for another commitment later must be able to get back in time.
-        else if (search!=null && (depart==MaxTick || tick+2L*search.Route.Distance<=depart))
+        // A search can end anywhere. So whoever looked for a place also makes sure to be on time for what is worth more.
+        bool hasSearched = mind.Goals?.Any(g => g.SearchedAt != null) == true;
+        Route? trip = assigned || carryingRoute!=null || mind.Directions==null ? null
+            : Investigate(ref mind,identity,actor,known,routes,search?.Value ?? rival,ref depart,assetOffer?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,hasSearched ? Later : null);
+        // The search already leaves time for everything later that is worth more. Only a lead worth more that they can follow now comes first.
+        if (search!=null && trip==null)
         {
             mind=mind with { Goals=search.Goals, Choice=search.Reason };
             searchGoalId=search.Reason.GoalId;
-            carryingRoute=search.Route;
+            trip=search.Route;
+        }
+        if (trip!=null)
+        {
+            carryingRoute=trip;
             plan=null;
             bestSus=null;
         }
@@ -655,21 +658,24 @@ internal sealed partial class Behavior
         {
             if (mind.Place != mind.Profile.Home) route = routes.FirstOrDefault(r => r.Place == mind.Profile.Home);
             // A search can end far from home, or close to where they have to be next. Going home first could make them late.
-            if (!assigned && !hazardActive && mind.Goals?.Any(g => g.SearchedAt != null) == true &&
-                NextAppointment(mind, actor, identity, known, routes, 0) is { } later &&
-                !(Math.Max(later.Start, tick + (route?.Distance ?? 0)) + (route == null ? routes : WeightedRoutes(route.Place, known, null, id))
-                    .FirstOrDefault(r => r.Place == later.Route.Place)?.Distance <= later.Latest))
+            if (!assigned && !hazardActive && hasSearched)
             {
-                if (tick + later.Route.Distance < later.Start)
-                {
-                    depart = Math.Min(depart, later.Start - later.Route.Distance);
-                    route = null;
-                }
-                else
-                {
-                    carryingRoute = route = later.Route;
-                    mind = mind with { Choice = new(tick, "investigate", later.Rule.GoalId, later.Latest + actions[later.Rule.ActionId].Duration, later.Value) };
-                }
+                if (route != null && Later().Any(a => !CanGoHome(a, route, known))) route = null;
+                if (route == null)
+                    foreach (var a in Later().OrderByDescending(a => a.Value))
+                    {
+                        long leave = LeaveAt(a, mind.Place, a.Route.Distance, mind.Profile.Home);
+                        if (leave > tick)
+                        {
+                            if (leave < a.Start) depart = Math.Min(depart, leave);
+                            continue;
+                        }
+                        // One that starts sooner must not make them miss one worth more.
+                        if (Later().Any(b => b.Value > a.Value && !LeavesTimeFor(b, a.Route, known, actions[a.Rule.ActionId].Duration))) continue;
+                        carryingRoute = route = a.Route;
+                        mind = mind with { Choice = new(tick, "investigate", a.Rule.GoalId, a.Latest + actions[a.Rule.ActionId].Duration, a.Value) };
+                        break;
+                    }
             }
         }
         if (route is { Distance: > 0 } && tick <= MaxTick-Travel(known[mind.Place],route.First))

@@ -377,7 +377,7 @@ internal static class SearchForWorkContract
             Require(bench == 90 || log.All(e => e.Kind is "explore" or "arrived"), $"Something less important doesn't stop them: {all}");
             Require(Goal(game, id: "bench").Fulfilled == (bench == 90 ? 40 : null), $"Importance {bench}: {all}");
         }
-        // They come across a desk that opens later. From home it's too far to be on time.
+        // They come across a desk two ticks from home that opens later. If it's open for long, they wait at home until then.
         foreach (long end in new long[] { 41, 50 })
         {
             using var game = Town(Path.Combine(root, $"near-{end}.sim"), 6, Place(5));
@@ -386,9 +386,9 @@ internal static class SearchForWorkContract
             var log = To(game, 60);
             string all = string.Join(" ", log.Select(e => $"{e.Tick}:{e.Kind}@{e.SiteId}"));
             Require(log.Last(Looks).Tick < 20 && Goal(game).Fulfilled == 30, $"Until {end}: {all}");
-            Require(log.Any(e => e.Kind == "return" && e.Tick < 30) == (end == 50), $"They only go home if there's time for it: {all}");
-            Require(log.Single(e => e.Kind == "act").Tick == (end == 50 ? 32 : 30), $"They wait nearby: {all}");
-            Require(log.First(e => e.Kind == "seek").Tick is var leaves && leaves >= (end == 50 ? 30 : 27), $"They don't leave too early: {all}");
+            Require(log.Count(e => e.Kind == "return" && e.Tick < 30) > 0 && log.Count(e => e.Kind == "arrived" && e.SiteId == "home" && e.Tick is > 20 and < 30) == 0, $"They go home once: {all}");
+            Require(log.Single(e => e.Kind == "act").Tick == (end == 50 ? 32 : 30), $"They start at once: {all}");
+            Require(log.First(e => e.Kind == "seek").Tick == (end == 50 ? 30 : 28), $"They leave in time: {all}");
         }
         // They remember that the desk has nothing left. So there's nothing to be on time for.
         using (var game = Town(Path.Combine(root, "nothing-left.sim"), 30, Place(5), retention: 1_000, stock: 1))
@@ -667,6 +667,11 @@ internal static class SearchForWorkContract
             SaveEdits.Refuse(Manifest(format), slot, Refused, save => Saved(save)["searchedAt"] = 45);
             SaveEdits.Refuse(Manifest(format), slot, Refused, save => Saved(save)["searchedAt"] = Day + 11);
             SaveEdits.Refuse(Manifest(format), slot, Refused, save => Saved(save)["fulfilled"] = Day + 5);
+            SaveEdits.Refuse(Manifest(format), slot, Refused, save =>
+            {
+                Saved(save)["rule"]!["active"] = false;
+                Saved(save)["revokedAt"] = Day + 6;
+            });
             SaveEdits.Open(Manifest(format), slot, save => Saved(save)["searchedAt"] = 44);
             SaveEdits.Open(Manifest(format), slot, save => Saved(save)["fulfilled"] = 5);
             // A save from before this rule has no such tick. The search starts now.
