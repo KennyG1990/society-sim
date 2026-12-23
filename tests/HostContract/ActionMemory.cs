@@ -202,8 +202,7 @@ internal static class ActionMemoryContract
                 Live(s, 20);
                 s.Save();
             }
-            if (encoding == null)
-                Require(!File.ReadAllText(slot).Contains("actionMemory", StringComparison.Ordinal), "A world that never asked must save as before.");
+            Require(!SaveEdits.Read(slot)["behavior"]!.AsObject().ContainsKey("actionMemory"), "A world that never asked must save as before.");
             using (var s = EngineSession.Connect(Manifest("am-saves", encoding), slot))
             {
                 Require(s.ReadBehavior(new()).ActionMemory == null && s.SetActionMemory(new(1, "failed")), "An existing world must be able to start using it.");
@@ -222,6 +221,21 @@ internal static class ActionMemoryContract
             SaveEdits.Refuse(Manifest("am-saves", encoding), slot, "Invalid action memory", x => Rule(x)["revision"] = 0);
             SaveEdits.Open(Manifest("am-saves", encoding), slot, x => x["behavior"]!.AsObject().Remove("actionMemory"),
                 s => Require(s.ReadBehavior(new()).ActionMemory == null, "Without the entry it is a world that never asked."));
+
+            // Back on 'all' the entry stays in the save, so the next change still needs the next revision.
+            using (var s = EngineSession.Connect(Manifest("am-saves", encoding), slot))
+            {
+                Require(s.SetActionMemory(new(2, "all")), "Setup: back to 'all'.");
+                s.Save();
+            }
+            using (var s = EngineSession.Connect(Manifest("am-saves", encoding), slot))
+            {
+                Require(s.ReadBehavior(new()).ActionMemory == new ActionMemoryRule(2, "all"), $"{encoding ?? "plain"} lost the change back to 'all'.");
+                Refused(s, new(1, "none"), "Expected next action memory revision");
+                int before = s.Recall("ann", 256).Length;
+                Live(s, 40);
+                Require(s.Recall("ann", 256).Skip(before).Any(r => Routine(r) && !Failure(r)), "Back on 'all', successes are remembered after reopening.");
+            }
         }
     }
 
