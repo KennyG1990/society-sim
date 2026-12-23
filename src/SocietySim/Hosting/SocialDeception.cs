@@ -171,15 +171,15 @@ internal sealed partial class Social
         if (b.Length == 0 || reference.Length == 0 || e.Personality != null ||
             e.Predicate != null || e.Value != null || e.Until != null || e.Private ||
             !inbox.TryGetValue(a, out var aBox) || !aBox.TryGetValue(reference, out var received) ||
-            (received.Speaker != b && received.Observer != b) || received.Retracts != null ||
-            exposedLies.Contains((a, reference)))
+            received.AnnouncementSite != null || (received.Speaker != b && received.Observer != b) ||
+            received.Retracts != null || exposedLies.Contains((a, reference)))
             throw new ArgumentException("Invalid social event, provenance, time or audience.");
         bool ValidProof(SocialReport proof) =>
             !contests.ContainsKey(proof.Origin) &&
             !Withdrawn(a, proof.Origin) && e.Tick < proof.Until && proof.Received <= e.Tick &&
             proof.Retracts == null && proof.Subject == received.Subject &&
             proof.Predicate == received.Predicate && proof.Value != received.Value &&
-            (proof.Hops == 0 || (proof.Observer == b && proof.Observed <= received.Observed) ||
+            (proof.Hops == 0 || (proof.AnnouncementSite == null && proof.Observer == b && proof.Observed <= received.Observed) ||
              (proof.Speaker == b && proof.Origin != received.Origin));
         if (e.Subject != null)
         {
@@ -275,7 +275,7 @@ internal sealed partial class Social
             contradictedOrigin = lie.ContradictedOrigin;
             knownTruth = lie.KnownValue;
         }
-        if (resolved.Contains(origin)) isFalse = true;
+        if (resolved.Contains(origin) || retractionByTarget.ContainsKey(origin)) isFalse = true;
         long originTick = ev.OriginTick ?? rep?.Observed ?? origEv?.Tick ?? 0;
         var recent = firsthand.Where(kv => !kv.Key.Contest && kv.Key.Subject == subject && kv.Key.Predicate == predicate)
             .Select(kv => kv.Value)
@@ -308,7 +308,8 @@ internal sealed partial class Social
         liesBySpeaker.ContainsKey(actorId) ||
         departed.Contains(actorId) ||
         members.Values.Any(m => m.ContainsKey(actorId)) ||
-        events.Values.Any(e => e.ActorId == actorId || e.Other == actorId || e.Subject == actorId || e.Observer == actorId);
+        events.Values.Any(e => e.ActorId == actorId || e.Other == actorId || e.Subject == actorId ||
+            (e.Kind != "announceDelivery" && e.AnnouncementSite == null && e.Observer == actorId));
 
     internal DeceptionRecord[] AllDeceptionsForActor(string actorId, long asOfTick) =>
         deceptions

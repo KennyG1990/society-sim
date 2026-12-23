@@ -434,7 +434,9 @@ internal sealed class NetworkBook
         long? until,
         string? retractsOrigin,
         string? chronicleEntryId,
-        string? text = null)
+        string? text = null,
+        string? announcementSite = null,
+        string? occurrence = null)
     {
         public string MessageId { get; } = messageId;
         public long DispatchSeq { get; } = dispatchSeq;
@@ -463,6 +465,8 @@ internal sealed class NetworkBook
         public string? DeliverySocialEventId { get; set; }
         public string? ChronicleEntryId { get; } = chronicleEntryId;
         public string? Text { get; } = text;
+        public string? AnnouncementSite { get; } = announcementSite;
+        public string? Occurrence { get; } = occurrence;
 
         public DelayedMessageView ToView() =>
             new(MessageId, Channel, SenderId, RecipientId, FromSiteId, ToSiteId,
@@ -1604,6 +1608,8 @@ internal sealed class NetworkBook
         long? until = input.Until;
         string? retractsOrigin = null;
         string? msgText = null;
+        string? msgAnnouncementSite = null;
+        string? msgOccurrence = null;
 
         if (input.SourceEventId != null)
         {
@@ -1624,6 +1630,8 @@ internal sealed class NetworkBook
             msgOrigin = rep.Origin;
             observerId = rep.Observer;
             msgText = rep.Text;
+            msgAnnouncementSite = rep.AnnouncementSite;
+            msgOccurrence = rep.Occurrence;
             if (rep.Until != long.MaxValue)
                 until = until == null ? rep.Until : Math.Min(until.Value, rep.Until);
         }
@@ -1672,7 +1680,7 @@ internal sealed class NetworkBook
         var msg = new MessageState(input.EventId, messageSeq++, channel, input.SenderId, input.RecipientId,
             input.FromSiteId, input.ToSiteId, input.RouteId, input.CaravanId, subject, predicate, value,
             observedOriginTick, input.Tick, scheduledArrival, input.IsFalseClaim, msgOrigin, observerId,
-            input.Confidence, until, retractsOrigin, input.ChronicleEntryId, msgText);
+            input.Confidence, until, retractsOrigin, input.ChronicleEntryId, msgText, msgAnnouncementSite, msgOccurrence);
         messages.Add(input.EventId, msg);
 
         var entry = new NetworkJournalEntry(SendMessage: input, SocialCount: socialCount, LifecycleCount: lifecycleCount);
@@ -1784,7 +1792,9 @@ internal sealed class NetworkBook
                 Retracts = msg.RetractsOrigin,
                 Observer = msg.ObserverId,
                 FalseClaim = msg.IsFalseClaim ? true : null,
-                Text = msg.RetractsOrigin != null ? null : msg.Text
+                Text = msg.RetractsOrigin != null ? null : msg.Text,
+                Occurrence = msg.RetractsOrigin != null ? null : msg.Occurrence,
+                AnnouncementSite = msg.RetractsOrigin != null ? null : msg.AnnouncementSite
             };
 
             bool injected = social.Apply(courierEv, ids, null, restoring: restore, courier: true);
