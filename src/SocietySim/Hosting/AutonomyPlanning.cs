@@ -225,17 +225,18 @@ internal sealed partial class Behavior
     }
 
     // Where someone looks around for the sake of a need. If a commitment that is worth more opens later, they only go
-    // where they can come back from in time (#425).
+    // where they can come back from in time (#425). If no unseen place ever fits between two windows, they go anyway.
     private Route? ExploreInTime(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known,
         List<Route> routes, Route? nearest, long worth, bool hazardActive)
     {
         if (nearest == null || mind.Goals == null || NextAppointment(mind, actor, identity, known, routes, worth) is not { } later) return nearest;
         var fromLater = WeightedRoutes(later.Route.Place, known, null, mind.Profile.ActorId);
-        return NextExplorableRoute(mind.Profile.ActorId, routes, known, hazardActive, r => LeavesTimeFor(later, r, fromLater));
+        Route? Next(Func<Route, bool> fits) => NextExplorableRoute(mind.Profile.ActorId, routes, known, hazardActive, fits);
+        return Next(r => LeavesTimeFor(later, r, fromLater)) ?? (Next(r => FitsBetween(later, r, fromLater)) == null ? nearest : null);
     }
 
     // The best thing they know of for their needs. If a commitment that is worth more opens later, it's the best one
-    // that leaves time for it (#427).
+    // that leaves time for it (#427), or that never would.
     private Plan? PlanForNeeds(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known,
         List<Route> routes, bool hazardActive, long hereHazardScore)
     {
@@ -243,8 +244,8 @@ internal sealed partial class Behavior
         var best = Search(mind, actor, Known(), known, hazardActive, hereHazardScore);
         if (best == null || mind.Goals == null || NextAppointment(mind, actor, identity, known, routes, best.Value) is not { } later) return best;
         var fromLater = WeightedRoutes(later.Route.Place, known, null, mind.Profile.ActorId);
-        bool InTime(Option o) => LeavesTimeFor(later, o.Route, fromLater, o.Rule.Duration);
-        return InTime(best.First) ? best : Search(mind, actor, Known().Where(InTime), known, hazardActive, hereHazardScore);
+        bool Now(Option o) => LeavesTimeFor(later, o.Route, fromLater, o.Rule.Duration) || !FitsBetween(later, o.Route, fromLater, o.Rule.Duration);
+        return Now(best.First) ? best : Search(mind, actor, Known().Where(Now), known, hazardActive, hereHazardScore);
     }
 
     private bool FindUncoveredNeedExploration(

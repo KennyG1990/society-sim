@@ -39,7 +39,9 @@ Until then they can do other things. Some of them give way to a commitment that 
 - **Exploring because of a need:** if the commitment is worth more than the need, they go no farther than they can come back from in time. If the nearest unseen place is too far, they take the nearest one that isn't. If they know of nothing that would help, every commitment is worth more.
 - **Going home:** only if they can still be on time from there. Otherwise they wait where they are.
 
-So a commitment with a high `importance` can hold back a meal even if the actor is starving. They eat afterwards. To let hunger win, give the commitment less importance or the need more weight.
+They only wait if it helps. If a recurring commitment never leaves enough time, that is if the way there and back, the action and the work together take longer than its `period`, they go anyway and miss a window. Otherwise a need could stay at 0 for good. The same goes for exploring, if no unseen place ever fits.
+
+So a commitment with a high `importance` can delay a meal even if the actor is starving, but not forever. To let hunger win at once, give the commitment less importance or the need more weight.
 
 Work orders, borrowed things that are due, long activities and the planner's projects don't give way to a commitment that opens later.
 

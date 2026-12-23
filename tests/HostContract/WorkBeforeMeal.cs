@@ -113,6 +113,48 @@ internal static class WorkBeforeMealContract
         }
     }
 
+    private static void NeverStuck(string root)
+    {
+        // Work is next door every 20 or 21 ticks, takes four and is worth more than any hunger. The inn and back, from work, and the
+        // meal must fit into 16 or 17. That's an inn six ticks from home. One farther away costs them a shift, but they don't starve.
+        foreach (var (period, window) in new[] { (20, 5), (21, 4) })
+            foreach (int way in new[] { 3, 6, 7, 8, 20 })
+                foreach (int food in new[] { 0, 40 })
+                {
+                    using var game = Hungry(Path.Combine(root, $"inn-{period}-{way}-{food}.sim"), way, food);
+                    long start = Now(game) + 2;
+                    game.SetCommitment(Job(start, 100) with { End = start + window, Period = period });
+                    int shifts = 0;
+                    for (int day = 0; day < 10; day++)
+                    {
+                        To(game, start - 1 + period * (day + 1));
+                        if (Done(game) == start + period * day) shifts++;
+                    }
+                    int left = game.ReadBehavior(new(ActorId: "w0")).Levels!.Single(l => l.NeedId == "food").Level;
+                    Require(left == 100, $"They eat until they are full, {way} to the inn, period {period}, food {food}: {left}, {shifts} shifts.");
+                    Require(way > 6 ? shifts is > 5 and < 10 : shifts == 10, $"They only miss work if it never fits, {way} to the inn, period {period}, food {food}, {shifts} shifts.");
+                }
+        // There is always a sip of water at home that leaves time. It doesn't keep them from the inn.
+        using var thirsty = Hungry(Path.Combine(root, "thirsty.sim"), 20, 0, [new("well", ["home"], ["water", "mop"])], g =>
+        {
+            g.DefineNeed(new("drink", 100, 1));
+            g.DefineAction(new("sip", 1, "crumb", 1, 1, [new("drink", 30)]));
+        });
+        thirsty.AddNeed(new("w0", "drink", 60));
+        thirsty.SetCommitment(Job(Now(thirsty) + 2, 100) with { Period = 20 });
+        var log = To(thirsty, Now(thirsty) + 400);
+        Require(log.Any(e => e.Step?.ActionId == "sip") && log.Any(e => e.Kind == "act" && e.SiteId == "inn"), $"They drink and they eat: {Text(log)}");
+        // They live ten ticks from work and set out when it opens, so they start ten ticks late. A meal that fits only after an early start would never fit.
+        using var late = World(Path.Combine(root, "late.sim"), [new("home", ["yard", "inn"], []), new("yard", ["home"], ["bench"]), new("inn", ["home"], ["table", "broom"])], [("home", "yard", 10), ("home", "inn", 22)]);
+        Learn(late, "yard", "bench");
+        To(late, 40);
+        Learn(late, "inn", "broom");
+        To(late, 100);
+        late.AddNeed(new("w0", "food", 0));
+        late.SetCommitment(Job(105, 100) with { End = 121, Period = 60 });
+        Require(To(late, 500).Any(e => e.Kind == "act" && e.SiteId == "inn"), "They eat although they always start late.");
+    }
+
     private static void EndsNap(string root)
     {
         // They nap. Eating is worth more than the job that is open, but takes too long for the one that opens soon.
@@ -160,7 +202,7 @@ internal static class WorkBeforeMealContract
 
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
-        ("on time", OnTime), ("next best", NextBest), ("need first", NeedFirst), ("food first", FoodFirst), ("ends nap", EndsNap), ("same at any pace", SamePace)
+        ("on time", OnTime), ("next best", NextBest), ("need first", NeedFirst), ("food first", FoodFirst), ("never stuck", NeverStuck), ("ends nap", EndsNap), ("same at any pace", SamePace)
     ];
 
     public static void Check(string directory)
