@@ -27,9 +27,10 @@ internal sealed partial class Behavior
     private readonly Dictionary<(string,string),int> brokenAt=[];
     private readonly HashSet<string> detached=new(StringComparer.Ordinal);
     private readonly Dictionary<string,int> detachedAt=new(StringComparer.Ordinal);
-    private FoldedHabitat? foldedMap;
-    private int foldedThrough;
-    private MapWork? replaying;
+    private FoldedPast? foldedMap;
+    private MapLists? mapLists;
+    private MapLists Map => mapLists ??= new(sites, retiredSites, detached);
+    private int foldedThrough => foldedMap?.Through ?? 0;
     private MapPast? pastMap;
     private int nextHabitatFold;
     internal int? RuntimeRetainHabitatChanges { get; set; }
@@ -44,9 +45,9 @@ internal sealed partial class Behavior
         if (!ReferenceEquals(cachedTargetHabitat, habitat) || targetSiteCache == null)
         {
             var map = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var s in sites.Values)
-                foreach (var tid in s.Targets)
-                    map[tid] = s.SiteId;
+            foreach (string id in sites.Keys)
+                foreach (string tid in Map.AllTargets(id))
+                    map[tid] = id;
             targetSiteCache = map;
             cachedTargetHabitat = habitat;
         }
@@ -80,18 +81,17 @@ internal sealed partial class Behavior
         {
             if (c.Kind == "detach" && replenishingTargets.Contains(b))
                 MaterializeTargetAt(b, tick);
-            else if (c.Kind == "retire" && replenishingTargets.Count > 0 && sites.TryGetValue(id, out var retireSite))
+            else if (c.Kind == "retire" && replenishingTargets.Count > 0)
             {
-                foreach (string tid in retireSite.Targets)
-                    if (replenishingTargets.Contains(tid))
-                        MaterializeTargetAt(tid, tick);
+                foreach (string tid in Map.AllTargets(id).Where(replenishingTargets.Contains))
+                    MaterializeTargetAt(tid, tick);
             }
         }
-        ApplyHabitatChange(c, sites, retiredSites, disconnected, travel, brokenAt, detached, detachedAt,
+        ApplyHabitatChange(c, sites, retiredSites, disconnected, travel, brokenAt, detached, detachedAt, Map,
             checkRetireGuards: true, targetExists: targets.ContainsKey,
             activeCustodyAt: sId => batches.Values.Any(x => x.Deposit?.SiteId == sId || x.PickupSiteId == sId) || HasActiveCapacityAt(sId) || HasAvailableAssetAt(sId),
             activeOccupantAt: sId => minds.Values.Any(m => m.RetiredAt == null && m.Place == sId),
-            targetSiteMap: c.Kind == "attach" ? EnsureTargetSiteCache() : null, work: replaying);
+            targetSiteMap: c.Kind == "attach" ? EnsureTargetSiteCache() : null);
         if (retain is int keep) FoldHabitatChangesInMemory(keep);
         changes.Add(c);
         if (!restoring)
@@ -109,10 +109,6 @@ internal sealed partial class Behavior
         return true;
     }
 
-    // The limits count what is in use. A world that runs for years leaves any number of places and targets behind.
-    private static int ExitsInUse(Site site, HashSet<string> retired) => site.Neighbors.Count(n => !retired.Contains(n));
-    private static int TargetsInUse(Site site, HashSet<string> detached) => site.Targets.Count(t => !detached.Contains(t));
-
     private static void ApplyHabitatChange(
         HabitatChange c,
         Dictionary<string, Site> sitesMap,
@@ -122,12 +118,12 @@ internal sealed partial class Behavior
         Dictionary<(string, string), int> brokenAtMap,
         HashSet<string> detachedMap,
         Dictionary<string, int> detachedAtMap,
+        MapLists lists,
         bool checkRetireGuards,
         Func<string, bool>? targetExists,
         Func<string, bool>? activeCustodyAt = null,
         Func<string, bool>? activeOccupantAt = null,
-        Dictionary<string, string>? targetSiteMap = null,
-        MapWork? work = null)
+        Dictionary<string, string>? targetSiteMap = null)
     {
         string id = c.SiteId;
         string b = c.Other ?? "";
@@ -143,13 +139,12 @@ internal sealed partial class Behavior
                     if (activeCustodyAt != null) Require(!activeCustodyAt(id), "Resolve stationary custody first.");
                     if (activeOccupantAt != null) Require(!activeOccupantAt(id), "Move occupants before retirement.");
                 }
-                if (retiredMap.Add(id)) work?.Retired(id);
+                retiredMap.Add(id);
                 break;
             case "connect":
             case "disconnect":
-                var s = sitesMap[id];
                 Require(id != b && sitesMap.ContainsKey(b) && !retiredMap.Contains(b), "Missing endpoint.");
-                bool leadsThere = work?.HasExit(id, b) ?? Lists(s.Neighbors, b);
+                bool leadsThere = lists.HasExit(id, b);
                 if (c.Kind == "disconnect")
                 {
                     Require(leadsThere && disconnectedMap.Add((id, b)), "Not connected.");
@@ -158,40 +153,28 @@ internal sealed partial class Behavior
                 }
                 if (!leadsThere)
                 {
-                    Require((work?.OpenExits(id) ?? ExitsInUse(s, retiredMap)) < MaxNeighborsPerSite, "Exit limit.");
-                    if (work != null) work.AddExit(id, b);
-                    else sitesMap[id] = s with { Neighbors = Insert(s.Neighbors, b) };
+                    Require(lists.RoomForExit(id), "Exit limit.");
+                    lists.AddExit(id, b);
                 }
                 disconnectedMap.Remove((id, b));
                 travelMap[(id, b)] = c.Cost;
                 break;
             case "attach":
             case "detach":
-                var place = sitesMap[id];
-                bool here = work?.HasTarget(id, b) ?? Lists(place.Targets, b);
+                bool here = lists.HasTarget(id, b);
                 if (c.Kind == "detach")
                 {
                     Require(here && detachedMap.Add(b), "Missing active target.");
-                    work?.Detached(id);
+                    lists.RemoveTarget(id, b);
                     detachedAtMap[b] = c.Revision;
                     break;
                 }
                 if (targetExists != null) Require(targetExists(b), "Supply this target first.");
                 Require(!here || detachedMap.Contains(b), "Target already attached.");
-                Require((work?.OpenTargets(id) ?? TargetsInUse(place, detachedMap)) < MaxTargetsPerSite, "Target limit.");
-                if (here)
-                {
-                    detachedMap.Remove(b);
-                    work?.Reattached(id);
-                }
-                else
-                {
-                    Require(targetSiteMap != null ? !targetSiteMap.ContainsKey(b) : !sitesMap.Values.Any(x => Lists(x.Targets, b)),
-                        "Occupied or duplicate target.");
-                    if (work != null) work.AddTarget(id, b);
-                    else sitesMap[id] = place with { Targets = Insert(place.Targets, b) };
-                    if (targetSiteMap != null) targetSiteMap[b] = id;
-                }
+                Require(lists.RoomForTarget(id), "Target limit.");
+                if (!here) Require(targetSiteMap?.TryAdd(b, id) != false, "Occupied or duplicate target.");
+                detachedMap.Remove(b);
+                lists.AddTarget(id, b);
                 break;
             case "shelter":
                 Require(sitesMap[id].Sheltered != true, "Site is already sheltered.");
@@ -242,7 +225,7 @@ internal sealed partial class Behavior
         var costs=now.Exits.Where(x=>travel.GetValueOrDefault((site.SiteId,x),1)>1)
             .Select(x=>new RouteCost(x,travel[(site.SiteId,x)])).ToArray();
         var prior=(old?.Exits??[]).Concat(old?.Closed??[]).Concat(old?.Removed??[]).ToHashSet();
-        var missing=site.Neighbors.Where(x=>prior.Contains(x) && !now.Exits.Contains(x)).ToArray();
+        var missing=prior.Where(x=>!now.Exits.Contains(x)).Order(StringComparer.Ordinal).ToArray();
         var closed=missing.Where(x=>!retiredSites.Contains(x)).ToArray();
         var removed=missing.Where(retiredSites.Contains).ToArray();
         if (removed.Length>MaxNeighborsPerSite)

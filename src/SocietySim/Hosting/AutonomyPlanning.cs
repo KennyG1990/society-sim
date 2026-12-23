@@ -16,8 +16,8 @@ internal sealed partial class Behavior
     private Mind Look(Mind mind)
     {
         var site = sites[mind.Place];
-        var exits = site.Neighbors.Where(n => OpenFor(mind.Profile.ActorId, site.SiteId, n)).ToArray();
-        var seen = site.Targets.Where(id=>targets.ContainsKey(id) && !detached.Contains(id)).Select(id =>
+        var exits = Map.Exits(site.SiteId).Where(n => OpenFor(mind.Profile.ActorId, site.SiteId, n)).ToArray();
+        var seen = Map.Targets(site.SiteId).Where(id=>targets.ContainsKey(id) && !detached.Contains(id)).Select(id =>
         {
             var supply = targets[id];
             return new SeenTarget(id, supply.Last.ResourceId, EffectiveTargetUnits(id, supply, tick) - supply.Reserved);

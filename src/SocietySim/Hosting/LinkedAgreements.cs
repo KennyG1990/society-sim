@@ -789,7 +789,7 @@ internal sealed partial class Behavior
             ModuleCatalog.CheckId(input.TargetId, "targetId");
             Require(targets.ContainsKey(input.TargetId), "Unknown entitlement target.");
             if (input.SiteId != null)
-                Require(Lists(sites[input.SiteId].Targets, input.TargetId), "Entitlement target is not at the declared site.");
+                Require(Map.HasTarget(input.SiteId, input.TargetId), "Entitlement target is not at the declared site.");
             else if (!isUpdate && EnsureTargetSiteCache()?.TryGetValue(input.TargetId, out string? tSite) == true)
                 Require(!retiredSites.Contains(tSite), "Entitlement site is retired.");
         }

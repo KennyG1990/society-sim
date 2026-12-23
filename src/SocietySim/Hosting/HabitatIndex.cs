@@ -5,29 +5,19 @@ internal sealed partial class Behavior
     // A site's lists are sorted and only grow. After years a busy place holds many thousands, so nothing may search them one by one.
     private static bool Lists(string[] sorted, string id) => Array.BinarySearch(sorted, id, StringComparer.Ordinal) >= 0;
 
-    private static string[] Insert(string[] sorted, string id)
-    {
-        int at = ~Array.BinarySearch(sorted, id, StringComparer.Ordinal);
-        var longer = new string[sorted.Length + 1];
-        Array.Copy(sorted, longer, at);
-        longer[at] = id;
-        Array.Copy(sorted, at, longer, at + 1, sorted.Length - at);
-        return longer;
-    }
-
-    // Many changes in a row would copy and count the lists of a busy place every time. Until Finish, this holds them as
-    // sets and keeps count. The lists in the sites themselves are out of date until then.
-    private sealed class MapWork(Dictionary<string, Site> sites, HashSet<string> retired, HashSet<string> detached)
+    // What each place leads to and holds. A change must not copy the lists of a busy place, and nobody may read through all it ever
+    // had. So this keeps the whole lists as sets, and what is in use as short lists. The lists in the sites are out of date until Finish.
+    private sealed class MapLists(Dictionary<string, Site> sites, HashSet<string> retired, HashSet<string> detached)
     {
         private sealed class Place
         {
             internal required HashSet<string> Exits, Targets;
-            internal int OpenExits, OpenTargets;
+            // Sorted, like the lists of a site. A retired neighbor can stay here until its place is needed.
+            internal required List<string> OpenExits, OpenTargets;
             internal bool Grown;
         }
 
         private readonly Dictionary<string, Place> places = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, List<Place>> leadingTo = new(StringComparer.Ordinal);
 
         private Place At(string id)
         {
@@ -36,58 +26,128 @@ internal sealed partial class Behavior
             place = new()
             {
                 Exits = new(site.Neighbors, StringComparer.Ordinal), Targets = new(site.Targets, StringComparer.Ordinal),
-                OpenExits = ExitsInUse(site, retired), OpenTargets = TargetsInUse(site, detached)
+                OpenExits = [.. site.Neighbors.Where(n => !retired.Contains(n))], OpenTargets = [.. site.Targets.Where(t => !detached.Contains(t))]
             };
-            foreach (string exit in place.Exits) LeadsTo(exit, place);
             places.Add(id, place);
             return place;
         }
 
-        private void LeadsTo(string exit, Place from)
+        internal bool HasExit(string id, string exit) => places.TryGetValue(id, out var place) ? place.Exits.Contains(exit) : Lists(sites[id].Neighbors, exit);
+        internal bool HasTarget(string id, string target) => places.TryGetValue(id, out var place) ? place.Targets.Contains(target) : Lists(sites[id].Targets, target);
+        internal IEnumerable<string> AllTargets(string id) => places.TryGetValue(id, out var place) ? place.Targets : sites[id].Targets;
+
+        // All that are in use, in order, and a few that aren't. Never more than a site can have in use.
+        internal IReadOnlyList<string> Exits(string id) =>
+            !places.ContainsKey(id) && sites[id].Neighbors is { Length: <= MaxNeighborsPerSite } all ? all : At(id).OpenExits;
+        internal IReadOnlyList<string> Targets(string id) =>
+            !places.ContainsKey(id) && sites[id].Targets is { Length: <= MaxTargetsPerSite } all ? all : At(id).OpenTargets;
+
+        internal bool RoomForExit(string id)
         {
-            if (!leadingTo.TryGetValue(exit, out var all)) leadingTo.Add(exit, all = []);
-            all.Add(from);
+            var open = At(id).OpenExits;
+            if (open.Count >= MaxNeighborsPerSite) open.RemoveAll(retired.Contains);
+            return open.Count < MaxNeighborsPerSite;
         }
 
-        internal bool HasExit(string id, string exit) => At(id).Exits.Contains(exit);
-        internal bool HasTarget(string id, string target) => At(id).Targets.Contains(target);
-        internal int OpenExits(string id) => At(id).OpenExits;
-        internal int OpenTargets(string id) => At(id).OpenTargets;
+        internal bool RoomForTarget(string id) => At(id).OpenTargets.Count < MaxTargetsPerSite;
 
         internal void AddExit(string id, string exit)
         {
             var place = At(id);
             place.Exits.Add(exit);
-            place.OpenExits++;
+            Insert(place.OpenExits, exit);
             place.Grown = true;
-            LeadsTo(exit, place);
         }
 
         internal void AddTarget(string id, string target)
         {
             var place = At(id);
-            place.Targets.Add(target);
-            place.OpenTargets++;
-            place.Grown = true;
+            if (place.Targets.Add(target)) place.Grown = true;
+            Insert(place.OpenTargets, target);
         }
 
-        internal void Detached(string id) => At(id).OpenTargets--;
-        internal void Reattached(string id) => At(id).OpenTargets++;
+        internal void RemoveTarget(string id, string target) => At(id).OpenTargets.Remove(target);
 
-        internal void Retired(string id)
-        {
-            if (leadingTo.TryGetValue(id, out var all))
-                foreach (var place in all) place.OpenExits--;
-        }
+        private static void Insert(List<string> sorted, string id) => sorted.Insert(~sorted.BinarySearch(id, StringComparer.Ordinal), id);
 
         internal void Finish()
         {
             foreach (var (id, place) in places)
-                if (place.Grown)
-                    sites[id] = sites[id] with
-                    {
-                        Neighbors = [.. place.Exits.Order(StringComparer.Ordinal)], Targets = [.. place.Targets.Order(StringComparer.Ordinal)]
-                    };
+            {
+                if (!place.Grown) continue;
+                sites[id] = sites[id] with
+                {
+                    Neighbors = [.. place.Exits.Order(StringComparer.Ordinal)], Targets = [.. place.Targets.Order(StringComparer.Ordinal)]
+                };
+                place.Grown = false;
+            }
+        }
+    }
+
+    // The map before the changes that are still listed. A long game folds a few changes again and again, and that must not copy or
+    // sort the whole map. So the form for the save is only made when it's needed.
+    private sealed class FoldedPast
+    {
+        private readonly HashSet<string> detached;
+        private readonly Dictionary<(string, string), int> brokenAt;
+        private readonly Dictionary<string, int> detachedAt;
+        private FoldedHabitat? saved;
+
+        internal FoldedPast(int through, Dictionary<string, Site> sites, HashSet<string> retired, HashSet<(string, string)> disconnected,
+            Dictionary<(string, string), int> travel, Dictionary<(string, string), int> brokenAt, HashSet<string> detached, Dictionary<string, int> detachedAt)
+        {
+            Through = through;
+            Sites = new(sites, StringComparer.Ordinal);
+            Retired = new(retired, StringComparer.Ordinal);
+            Disconnected = [.. disconnected];
+            Travel = new(travel);
+            this.brokenAt = new(brokenAt);
+            this.detached = new(detached, StringComparer.Ordinal);
+            this.detachedAt = new(detachedAt, StringComparer.Ordinal);
+            Lists = new(Sites, Retired, this.detached);
+        }
+
+        internal int Through { get; private set; }
+        internal Dictionary<string, Site> Sites { get; }
+        internal HashSet<string> Retired { get; }
+        internal HashSet<(string, string)> Disconnected { get; }
+        internal Dictionary<(string, string), int> Travel { get; }
+        internal MapLists Lists { get; }
+
+        internal FoldedPast Copy()
+        {
+            Lists.Finish();
+            return new(Through, Sites, Retired, Disconnected, Travel, brokenAt, detached, detachedAt);
+        }
+
+        // The running world has checked and made these changes already.
+        internal void Fold(IEnumerable<HabitatChange> next)
+        {
+            foreach (var c in next)
+            {
+                ApplyHabitatChange(c, Sites, Retired, Disconnected, Travel, brokenAt, detached, detachedAt, Lists, checkRetireGuards: false, targetExists: null);
+                Through = c.Revision;
+            }
+            saved = null;
+        }
+
+        // Always in the same order, so the same map is always saved the same.
+        internal FoldedHabitat Saved()
+        {
+            if (saved != null) return saved;
+            Lists.Finish();
+            return saved = new(Through,
+                Sites.Values.OrderBy(s => s.SiteId, StringComparer.Ordinal).ToArray(),
+                Retired.Order(StringComparer.Ordinal).ToArray(),
+                Disconnected.OrderBy(x => x.Item1, StringComparer.Ordinal).ThenBy(x => x.Item2, StringComparer.Ordinal)
+                    .Select(x => new FoldedEdge(x.Item1, x.Item2)).ToArray(),
+                Travel.OrderBy(kv => kv.Key.Item1, StringComparer.Ordinal).ThenBy(kv => kv.Key.Item2, StringComparer.Ordinal)
+                    .Select(kv => new FoldedTravelCost(kv.Key.Item1, kv.Key.Item2, kv.Value)).ToArray(),
+                brokenAt.OrderBy(kv => kv.Key.Item1, StringComparer.Ordinal).ThenBy(kv => kv.Key.Item2, StringComparer.Ordinal)
+                    .Select(kv => new FoldedEdgeRevision(kv.Key.Item1, kv.Key.Item2, kv.Value)).ToArray(),
+                detached.Order(StringComparer.Ordinal).ToArray(),
+                detachedAt.OrderBy(kv => kv.Key, StringComparer.Ordinal)
+                    .Select(kv => new FoldedRevisionEntry(kv.Key, kv.Value)).ToArray());
         }
     }
 
@@ -96,29 +156,20 @@ internal sealed partial class Behavior
     private sealed class MapPast(Habitat setup)
     {
         private readonly Dictionary<string, Site> first = setup.Sites.ToDictionary(s => s.SiteId, StringComparer.Ordinal);
-        private readonly Dictionary<string, Site> folded = new(StringComparer.Ordinal);
-        private readonly HashSet<(string, string)> closed = [];
-        private readonly Dictionary<(string, string), int> ticks = [];
         private readonly Dictionary<(string, string), List<HabitatChange>> roads = [];
         private readonly Dictionary<string, int> retired = new(StringComparer.Ordinal);
-        private FoldedHabitat? map;
-        private int read;
+        private FoldedPast? map;
+        private int through, read;
 
-        internal void Read(FoldedHabitat? now, List<HabitatChange> changes)
+        internal void Read(FoldedPast? now, List<HabitatChange> changes)
         {
-            if (!ReferenceEquals(map, now))
+            if (!ReferenceEquals(map, now) || now != null && now.Through != through)
             {
                 map = now;
+                through = now?.Through ?? 0;
                 read = 0;
-                folded.Clear();
-                closed.Clear();
-                ticks.Clear();
                 roads.Clear();
                 retired.Clear();
-                foreach (var site in now?.Sites ?? []) folded.Add(site.SiteId, site);
-                foreach (var road in now?.Disconnected ?? []) closed.Add((road.From, road.To));
-                foreach (var road in now?.TravelCosts ?? []) ticks.Add((road.From, road.To), road.Ticks);
-                foreach (string site in now?.RetiredSites ?? []) retired.Add(site, now!.FoldedThroughRevision);
             }
             for (; read < changes.Count; read++)
             {
@@ -130,20 +181,21 @@ internal sealed partial class Behavior
             }
         }
 
-        internal bool Retired(string site, int revision) => retired.TryGetValue(site, out int at) && at <= revision;
+        internal bool Retired(string site, int revision) =>
+            map?.Retired.Contains(site) == true ? through <= revision : retired.TryGetValue(site, out int at) && at <= revision;
 
         internal bool Connected(string from, string to, int revision)
         {
             if (revision > 0)
             {
                 if (LastChange(from, to, revision, any: true) is { } change) return change.Kind == "connect";
-                if (map != null) return folded.TryGetValue(from, out var site) && Lists(site.Neighbors, to) && !closed.Contains((from, to));
+                if (map != null) return map.Sites.ContainsKey(from) && map.Lists.HasExit(from, to) && !map.Disconnected.Contains((from, to));
             }
             return first.TryGetValue(from, out var start) && Lists(start.Neighbors, to);
         }
 
         internal int Ticks(string from, string to, int revision) =>
-            LastChange(from, to, revision, any: false)?.Cost ?? (ticks.TryGetValue((from, to), out int cost) ? cost : 1);
+            LastChange(from, to, revision, any: false)?.Cost ?? map?.Travel.GetValueOrDefault((from, to), 1) ?? 1;
 
         // A road can't be closed twice in a row, so the last opening is at most one step before the last change.
         private HabitatChange? LastChange(string from, string to, int revision, bool any)

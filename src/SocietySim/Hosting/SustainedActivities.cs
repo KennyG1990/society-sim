@@ -367,7 +367,7 @@ internal sealed partial class Behavior
             Require(rule.Period == 0, "Periodic sustained activity requires explicit windowStart and windowEnd.");
         }
         if (rule.TargetId != null)
-            Require(targets.ContainsKey(rule.TargetId) && (restoring || (Lists(site.Targets, rule.TargetId) && !detached.Contains(rule.TargetId))),
+            Require(targets.ContainsKey(rule.TargetId) && (restoring || (Map.HasTarget(site.SiteId, rule.TargetId) && !detached.Contains(rule.TargetId))),
                 "Unknown or detached sustained activity target.");
 
         var seen = new HashSet<string>(StringComparer.Ordinal);

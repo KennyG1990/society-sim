@@ -4,7 +4,7 @@ internal sealed partial class Behavior
 {
     // Rows and their inner arrays are replaced, never mutated. Rebuild the queue and local teaching index.
     private AutonomyImage? CaptureAutonomy(int? retainSustainedEvents = null) => habitat == null ? null :
-        CaptureAutonomy(foldedMap, changes.Count == 0 ? null : changes.ToArray(), retainSustainedEvents);
+        CaptureAutonomy(foldedMap?.Saved(), changes.Count == 0 ? null : changes.ToArray(), retainSustainedEvents);
 
     private AutonomyImage CaptureAutonomy(FoldedHabitat? folded, HabitatChange[]? kept, int? retainSustainedEvents) =>
         new(habitat!, minds.Values.OrderBy(m => m.Profile.ActorId, StringComparer.Ordinal).ToArray(),
@@ -27,8 +27,11 @@ internal sealed partial class Behavior
         if (habitat == null || retainHabitatChanges == null) return CaptureAutonomy(retainSustainedEvents);
         int targetFold = FoldableThrough(retainHabitatChanges.Value);
         if (targetFold <= foldedThrough) return CaptureAutonomy(retainSustainedEvents);
-        var kept = changes.Skip(targetFold - foldedThrough).ToArray();
-        return CaptureAutonomy(FoldMap(targetFold), kept.Length == 0 ? null : kept, retainSustainedEvents);
+        int count = targetFold - foldedThrough;
+        var kept = changes.Skip(count).ToArray();
+        var next = foldedMap?.Copy() ?? Unchanged();
+        next.Fold(changes.Take(count));
+        return CaptureAutonomy(next.Saved(), kept.Length == 0 ? null : kept, retainSustainedEvents);
     }
 
     // Trips and actions in progress still need the map they started with. Stops and interrupted activities are over.
@@ -46,79 +49,18 @@ internal sealed partial class Behavior
     {
         int trigger = Math.Min(MaxHabitatChanges, Math.Max(retain * 2, retain + 256));
         if (changes.Count < trigger || changes.Count < nextHabitatFold && changes.Count < MaxHabitatChanges) return;
-        int targetFold = FoldableThrough(retain), count = targetFold - foldedThrough;
+        int count = FoldableThrough(retain) - foldedThrough;
         if (count > 0)
         {
-            foldedMap = FoldMap(targetFold);
+            foldedMap ??= Unchanged();
+            foldedMap.Fold(changes.Take(count));
             changes.RemoveRange(0, count);
-            foldedThrough = targetFold;
         }
         // Someone still under way holds the rest. Look again after as many changes as a full round adds.
         nextHabitatFold = changes.Count + trigger - retain;
     }
 
-    private FoldedHabitat FoldMap(int targetFold)
-    {
-        var sSites = new Dictionary<string, Site>(StringComparer.Ordinal);
-        var sRetired = new HashSet<string>(StringComparer.Ordinal);
-        var sDisconnected = new HashSet<(string, string)>();
-        var sTravel = new Dictionary<(string, string), int>();
-        var sBrokenAt = new Dictionary<(string, string), int>();
-        var sDetached = new HashSet<string>(StringComparer.Ordinal);
-        var sDetachedAt = new Dictionary<string, int>(StringComparer.Ordinal);
-
-        if (foldedMap is { } priorFold)
-        {
-            foreach (var s in priorFold.Sites)
-                sSites.Add(s.SiteId, s with { Neighbors = [.. s.Neighbors], Targets = [.. s.Targets], Tags = s.Tags?.ToArray() });
-            foreach (var r in priorFold.RetiredSites) sRetired.Add(r);
-            foreach (var d in priorFold.Disconnected) sDisconnected.Add((d.From, d.To));
-            foreach (var tc in priorFold.TravelCosts) sTravel[(tc.From, tc.To)] = tc.Ticks;
-            foreach (var ba in priorFold.BrokenAt) sBrokenAt[(ba.From, ba.To)] = ba.Revision;
-            foreach (var dt in priorFold.Detached) sDetached.Add(dt);
-            foreach (var da in priorFold.DetachedAt) sDetachedAt[da.Key] = da.Revision;
-        }
-        else
-        {
-            foreach (var s in habitat!.Sites)
-                sSites.Add(s.SiteId, new(s.SiteId, [.. s.Neighbors.Order(StringComparer.Ordinal)], [.. s.Targets.Order(StringComparer.Ordinal)])
-                {
-                    Sheltered = s.Sheltered == true ? true : null,
-                    Tags = s.Tags?.ToArray()
-                });
-        }
-
-        var sTargetSites = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var kv in sSites)
-            foreach (var tid in kv.Value.Targets)
-                sTargetSites[tid] = kv.Key;
-        int foldCountFromLive = targetFold - foldedThrough;
-        var work = new MapWork(sSites, sRetired, sDetached);
-        for (int i = 0; i < foldCountFromLive; i++)
-        {
-            var c = changes[i];
-            ApplyHabitatChange(c, sSites, sRetired, sDisconnected, sTravel, sBrokenAt, sDetached, sDetachedAt,
-                checkRetireGuards: false, targetExists: null, targetSiteMap: c.Kind == "attach" ? sTargetSites : null, work: work);
-        }
-        work.Finish();
-        return Folded(targetFold, sSites, sRetired, sDisconnected, sTravel, sBrokenAt, sDetached, sDetachedAt);
-    }
-
-    // Always in the same order, so the same map is always saved the same.
-    private static FoldedHabitat Folded(int through, Dictionary<string, Site> sSites, HashSet<string> sRetired, HashSet<(string, string)> sDisconnected,
-        Dictionary<(string, string), int> sTravel, Dictionary<(string, string), int> sBrokenAt, HashSet<string> sDetached, Dictionary<string, int> sDetachedAt) =>
-        new(through,
-            sSites.Values.OrderBy(s => s.SiteId, StringComparer.Ordinal).ToArray(),
-            sRetired.Order(StringComparer.Ordinal).ToArray(),
-            sDisconnected.OrderBy(x => x.Item1, StringComparer.Ordinal).ThenBy(x => x.Item2, StringComparer.Ordinal)
-                .Select(x => new FoldedEdge(x.Item1, x.Item2)).ToArray(),
-            sTravel.OrderBy(kv => kv.Key.Item1, StringComparer.Ordinal).ThenBy(kv => kv.Key.Item2, StringComparer.Ordinal)
-                .Select(kv => new FoldedTravelCost(kv.Key.Item1, kv.Key.Item2, kv.Value)).ToArray(),
-            sBrokenAt.OrderBy(kv => kv.Key.Item1, StringComparer.Ordinal).ThenBy(kv => kv.Key.Item2, StringComparer.Ordinal)
-                .Select(kv => new FoldedEdgeRevision(kv.Key.Item1, kv.Key.Item2, kv.Value)).ToArray(),
-            sDetached.Order(StringComparer.Ordinal).ToArray(),
-            sDetachedAt.OrderBy(kv => kv.Key, StringComparer.Ordinal)
-                .Select(kv => new FoldedRevisionEntry(kv.Key, kv.Value)).ToArray());
+    private FoldedPast Unchanged() => new(0, World.Sites.ToDictionary(s => s.SiteId, StringComparer.Ordinal), [], [], [], [], [], []);
 
     private void ApplyFoldedMap(FoldedHabitat fm, Habitat setup)
     {
@@ -213,7 +155,7 @@ internal sealed partial class Behavior
                 "Invalid folded detach revision.");
         }
         Require(sites.Count - retiredSites.Count <= MaxSites && sites.Values.All(s =>
-            ExitsInUse(s, retiredSites) <= MaxNeighborsPerSite && TargetsInUse(s, detached) <= MaxTargetsPerSite),
+            s.Neighbors.Count(n => !retiredSites.Contains(n)) <= MaxNeighborsPerSite && s.Targets.Count(t => !detached.Contains(t)) <= MaxTargetsPerSite),
             "The folded map has more in use than the limits allow.");
         Require(disconnected.All(brokenAt.ContainsKey), "Missing folded break revision for disconnected edge.");
         Require(detached.All(detachedAt.ContainsKey), "Missing folded detach revision for detached target.");
@@ -222,8 +164,8 @@ internal sealed partial class Behavior
         Require(added + retiredSites.Count + Math.Max(exits, travel.Count) + brokenAt.Count +
             (placedTargets.Count - setupTargets.Count) + detachedAt.Count <= fm.FoldedThroughRevision,
             "The folded map holds more than its changes could have made.");
-        foldedMap = Folded(fm.FoldedThroughRevision, sites, retiredSites, disconnected, travel, brokenAt, detached, detachedAt);
-        foldedThrough = fm.FoldedThroughRevision;
+        foldedMap = new(fm.FoldedThroughRevision, sites, retiredSites, disconnected, travel, brokenAt, detached, detachedAt);
+        mapLists = null;
         cachedTargetHabitat = null;
         targetSiteCache = null;
     }
@@ -232,16 +174,13 @@ internal sealed partial class Behavior
     {
         Install(image.Setup, true);
         if (image.FoldedMap is { } fm) ApplyFoldedMap(fm, image.Setup);
-        replaying = new(sites, retiredSites, detached);
         foreach (var change in image.Changes??[]) Require(Revise(change, restoring: true),"Duplicate habitat edit.");
-        replaying.Finish();
-        replaying = null;
         RestoreHazards(image.Hazards);
         Require(image.Minds.Length <= 100000, "Invalid saved population.");
         foreach (var p in image.Passages)
         {
             ArgumentNullException.ThrowIfNull(p);
-            Require(p.Revision > 0 && Lists(sites[p.From].Neighbors, p.To) && passages.TryAdd((p.From, p.To), p),
+            Require(p.Revision > 0 && Map.HasExit(p.From, p.To) && passages.TryAdd((p.From, p.To), p),
                 "Invalid saved passage.");
         }
         int reservations = 0;
@@ -285,7 +224,7 @@ internal sealed partial class Behavior
                 {
                     Require(step.RightProposalId == null && step.RightId == null &&
                         step.Purpose is "seek" or "return" or "explore" or "shelter" or "discretionary" &&
-                        Lists(sites[mind.Place].Neighbors, step.Destination) && TripToken(mind, step) == step.Token,
+                        Map.HasExit(mind.Place, step.Destination) && TripToken(mind, step) == step.Token,
                         "Invalid saved trip.");
                     if (step.Purpose == "discretionary")
                         Require(mind.Discretionary?.Active != null && mind.Discretionary.Active.DwellUntil == null,
@@ -296,7 +235,7 @@ internal sealed partial class Behavior
                     Require((step.RightProposalId == null) == (step.RightId == null) &&
                         (step.RightProposalId == null || actions[step.ActionId].AgreementOnly == true) &&
                         action?.State == "pending" && action.Intent is { } intent &&
-                        step.Destination == mind.Place && step.TargetId != null && Lists(sites[mind.Place].Targets, step.TargetId) &&
+                        step.Destination == mind.Place && step.TargetId != null && Map.HasTarget(mind.Place, step.TargetId) &&
                         intent.TargetId == step.TargetId && intent.ActionId == step.ActionId && step.MapRevision==intent.MapRevision &&
                         intent.IntentId == step.Token && intent.DueTick == mind.Due &&
                         step.Setting == TrialSetting(mind, actions[step.ActionId].ResourceId) &&
@@ -408,9 +347,9 @@ internal sealed partial class Behavior
             Require(sight.Exits.Length + (sight.Closed?.Length ?? 0) <= MaxNeighborsPerSite && sight.Targets.Length <= MaxTargetsPerSite,
                 "A saved sighting holds more than a site can have in use.");
             var exits=sight.Exits.Concat(sight.Closed??[]).Concat(sight.Removed??[]).ToArray();
-            Require(exits.All(x=>Lists(site.Neighbors,x)) && exits.Distinct().Count()==exits.Length &&
+            Require(exits.All(x=>Map.HasExit(site.SiteId,x)) && exits.Distinct().Count()==exits.Length &&
                 (sight.Removed??[]).All(retiredSites.Contains) &&
-                (sight.Costs??[]).All(c=>sight.Exits.Contains(c.To) && c.Ticks is >1 and <=10000) &&
+                (sight.Costs??[]).All(c=>c!=null && sight.Exits.Contains(c.To) && c.Ticks is >1 and <=10000) &&
                 (sight.Costs??[]).Select(c=>c.To).Distinct().Count()==(sight.Costs?.Length??0),"Invalid remembered map.");
             Require(visited.Add(site.SiteId) && sight.Tick >= 0 && sight.Tick <= tick,
                 "Invalid saved sighting.");
@@ -418,7 +357,7 @@ internal sealed partial class Behavior
             foreach (var t in sight.Targets)
             {
                 ArgumentNullException.ThrowIfNull(t);
-                Require(seen.Add(t.TargetId) && Lists(site.Targets, t.TargetId) &&
+                Require(seen.Add(t.TargetId) && Map.HasTarget(site.SiteId, t.TargetId) &&
                     targets[t.TargetId].Last.ResourceId == t.ResourceId &&
                     t.Available >= 0 && t.Available <= resources[t.ResourceId].Capacity, "Invalid observation.");
             }
