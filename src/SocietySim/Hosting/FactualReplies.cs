@@ -137,6 +137,26 @@ internal sealed class FactualReplies
         return true;
     }
 
+    internal static bool CanUseObserverName(Evidence account, IReadOnlyList<ReplyOption> options, ActorIdentities? identities)
+    {
+        if (account.RelayObserverName is not { Length: > 0 } obsName || account.RelayObserver == null) return true;
+        foreach (var o in options)
+        {
+            if (string.Equals(o.Account.Source, account.RelayObserver, StringComparison.Ordinal)) continue;
+            if (string.Equals(o.Account.SourceName, obsName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(identities?.DisplayNameOf(o.Account.Source), obsName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(o.Account.Source, obsName, StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+        return identities == null ||
+            string.Equals(identities.SafeUniqueDisplayNameOf(account.RelayObserver), obsName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static string AccountText(Evidence e, bool canUseObs) =>
+        !canUseObs && e.RelayHops is int hops && e.RelayObserver != null && e.RelayBody != null
+            ? $"{e.SourceName ?? e.Source} told me (via {hops} hops from {e.RelayObserver}) {e.RelayBody}"
+            : e.Text;
+
     public FactualReply Resolve(ResolveReplyRequest request, ActorIdentities? identities = null)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -186,12 +206,14 @@ internal sealed class FactualReplies
         {
             var account = turn.Options[choice - 1].Account;
             bool canUseName = CanUseSourceName(account, turn.Options, identities);
-            string line = AccountLine(account, turn.Spoken, canUseName);
+            bool canUseObs = CanUseObserverName(account, turn.Options, identities);
+            string line = AccountLine(account, turn.Spoken, canUseName, canUseObs);
             // Unknowns are rendered by the engine. For reports retain the source even if the model loses attribution.
             // Preserve the recorded units and precision in digit-bearing accounts. Spelled-out claims still need review.
             bool useProse = proposedLine != null && account.Basis != "belief" && account.SnapshotRevision==null &&
                 !account.Text.Any(char.IsDigit) && !proposedLine.Any(char.IsDigit) &&
-                HasAcceptedAttribution(proposedLine, account, canUseName);
+                HasAcceptedAttribution(proposedLine, account, canUseName) &&
+                HasAcceptedObserver(proposedLine, account, canUseObs);
             var candidate = new FactualReply(request.Turn, "account", useProse ? "model-wording-reviewed" : "selected-account",
                 useProse ? proposedLine! : line, account) { Veracity = VeracityOf(account) };
             candidate = RequireCoverage(turn, candidate);
@@ -251,17 +273,19 @@ internal sealed class FactualReplies
         }
         var account = turn.Proposed.Citation!;
         bool canUseName = CanUseSourceName(account, turn.Options, identities);
+        bool canUseObs = CanUseObserverName(account, turn.Options, identities);
         string decision = ReviewDecision(request.Response, account.Text);
         FactualReply SupportedReply()
         {
             if (account.Basis == "reported")
             {
                 if (turn.Proposed.Reason == "selected-account")
-                    return turn.Proposed with { Text = AccountLine(account, true, canUseName) };
+                    return turn.Proposed with { Text = AccountLine(account, true, canUseName, canUseObs) };
                 if (turn.Proposed.Reason == "model-wording-reviewed" &&
-                    !HasAcceptedAttribution(turn.Proposed.Text, account, canUseName))
+                    (!HasAcceptedAttribution(turn.Proposed.Text, account, canUseName) ||
+                     !HasAcceptedObserver(turn.Proposed.Text, account, canUseObs)))
                 {
-                    return new(request.Turn, "account", "review-selected-account", AccountLine(account, true, false), account)
+                    return new(request.Turn, "account", "review-selected-account", AccountLine(account, true, canUseName, canUseObs), account)
                     {
                         Veracity = VeracityOf(account)
                     };
@@ -272,7 +296,7 @@ internal sealed class FactualReplies
         turn.Final = decision switch
         {
             "supported" => SupportedReply(),
-            "account" => new(request.Turn, "account", "review-selected-account", AccountLine(account, true, canUseName), account) { Veracity = VeracityOf(account) },
+            "account" => new(request.Turn, "account", "review-selected-account", AccountLine(account, true, canUseName, canUseObs), account) { Veracity = VeracityOf(account) },
             "unsupported" => new(request.Turn, "unknown", "support-rejected", "I don't know.") { Veracity = "rejectedHallucination" },
             _ => new(request.Turn, "fallback", "invalid-review", "I don't know.")
         };
@@ -298,14 +322,17 @@ internal sealed class FactualReplies
         return "belief";
     }
 
-    internal static bool HasAlreadyAttributedPrefix(Evidence e, string sourceLabel, bool canUseName) =>
-        e.Basis == "reported" &&
-        (canUseName && e.SourceName != null
-            ? e.Text.StartsWith(e.SourceName + " told me ", StringComparison.OrdinalIgnoreCase) ||
-              e.Text.StartsWith(e.SourceName + " said ", StringComparison.OrdinalIgnoreCase)
+    internal static bool HasAlreadyAttributedPrefix(Evidence e, string sourceLabel, bool canUseName, string? textOverride = null)
+    {
+        if (e.Basis != "reported") return false;
+        string text = textOverride ?? e.Text;
+        return canUseName && e.SourceName != null
+            ? text.StartsWith(e.SourceName + " told me ", StringComparison.OrdinalIgnoreCase) ||
+              text.StartsWith(e.SourceName + " said ", StringComparison.OrdinalIgnoreCase)
             : e.SourceName == null &&
-              (e.Text.StartsWith(sourceLabel + " told me ", StringComparison.OrdinalIgnoreCase) ||
-               e.Text.StartsWith(sourceLabel + " said ", StringComparison.OrdinalIgnoreCase)));
+              (text.StartsWith(sourceLabel + " told me ", StringComparison.OrdinalIgnoreCase) ||
+               text.StartsWith(sourceLabel + " said ", StringComparison.OrdinalIgnoreCase));
+    }
 
     private static bool IsIdChar(char c) => char.IsLetterOrDigit(c) || c is '_' or '-';
 
@@ -360,18 +387,33 @@ internal sealed class FactualReplies
         return ContainsStandalone(prose, account.Source, StringComparison.Ordinal, excluded, excludeCmp);
     }
 
-    private static string AccountLine(Evidence account, bool spoken, bool canUseName = false)
+    private static bool HasAcceptedObserver(string prose, Evidence account, bool canUseObs)
+    {
+        if (canUseObs || account.RelayObserverName is not { Length: > 0 } obsName || account.RelayObserver == null)
+            return true;
+        if (!ContainsStandalone(prose, obsName, StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (string.Equals(account.RelayObserver, obsName, StringComparison.Ordinal))
+            return false;
+        var excludeCmp = string.Equals(account.RelayObserver, obsName, StringComparison.OrdinalIgnoreCase)
+            ? StringComparison.Ordinal
+            : StringComparison.OrdinalIgnoreCase;
+        return ContainsStandalone(prose, account.RelayObserver, StringComparison.Ordinal, obsName, excludeCmp);
+    }
+
+    private static string AccountLine(Evidence account, bool spoken, bool canUseName = false, bool canUseObs = true)
     {
         string sourceLabel = canUseName && account.SourceName != null ? account.SourceName : account.Source;
+        string text = AccountText(account, canUseObs);
         return account.Basis switch
         {
-            "witnessed" => spoken ? account.Text : "What I remember: " + account.Text,
-            "reported" when HasAlreadyAttributedPrefix(account, sourceLabel, canUseName) => account.Text,
-            "reported" => $"My source was {sourceLabel}: {account.Text}",
-            "belief" when spoken && account.Domain=="persona" && account.Kind=="selfPreference" => account.Text,
-            "belief" => "My belief: " + account.Text,
-            "deception" => account.Text,
-            "canon" => $"According to {account.Source}: {account.Text}",
+            "witnessed" => spoken ? text : "What I remember: " + text,
+            "reported" when HasAlreadyAttributedPrefix(account, sourceLabel, canUseName, text) => text,
+            "reported" => $"My source was {sourceLabel}: {text}",
+            "belief" when spoken && account.Domain=="persona" && account.Kind=="selfPreference" => text,
+            "belief" => "My belief: " + text,
+            "deception" => text,
+            "canon" => $"According to {account.Source}: {text}",
             _ => throw new InvalidOperationException("Unknown evidence basis.")
         };
     }

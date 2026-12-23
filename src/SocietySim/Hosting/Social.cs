@@ -790,7 +790,8 @@ internal sealed partial class Social
             string speaker = r.Speaker ?? r.Observer;
             string? speakerName = identities?.DisplayNameOf(speaker);
             string speakerLabel = speakerName ?? speaker;
-            string observerLabel = identities?.SafeUniqueDisplayNameOf(r.Observer) ?? r.Observer;
+            string? observerName = r.Hops >= 2 ? identities?.SafeUniqueDisplayNameOf(r.Observer) : null;
+            string observerLabel = observerName ?? r.Observer;
             string body = r.Text ?? $"{r.Subject} {r.Predicate} {r.Value} (confidence {r.Confidence}%)";
             string text = r.Hops switch
             {
@@ -802,7 +803,11 @@ internal sealed partial class Social
                 r.Hops == 0 ? "witnessed" : "reported", speaker, r.Received,
                 text, Subject: r.Subject, OriginId: r.Origin)
             {
-                SourceName = r.Hops == 0 ? null : speakerName
+                SourceName = r.Hops == 0 ? null : speakerName,
+                RelayHops = r.Hops >= 2 ? r.Hops : null,
+                RelayObserver = r.Hops >= 2 ? r.Observer : null,
+                RelayObserverName = observerName,
+                RelayBody = r.Hops >= 2 ? body : null
             };
         }
         foreach (var lie in VisibleDeceptions(q, identities)) yield return lie;

@@ -107,9 +107,25 @@ internal static class SocialDisplayNamesAndTextContract
                 // 256 chars accepted
                 Require(s.BindActor(new("h-helper", "helper", "person", Roles: ["aid"], Capabilities: ["witness"], ExpectedRevision: 1)
                 { DisplayName = new string('n', 256) }), "256-char display name should be accepted.");
-                // Rename back cleanly to "Renamed Helper" before saving
+                // Rename back cleanly to "Renamed Helper" before saving; also verify case-only rename + ApplyHostFrame atomic rollback/commit
                 Require(s.BindActor(new("h-helper", "helper", "person", Roles: ["aid"], Capabilities: ["witness"], ExpectedRevision: 1)
-                { DisplayName = "Renamed Helper" }), "Rename helper back failed.");
+                { DisplayName = "RENAMED HELPER" }), "Case-only display name rename failed.");
+                Require(s.ResolveActor(new(ActorId: "helper"))?.Revision == 1, "Case-only rename must keep Revision == 1.");
+                Require(!s.BindActor(new("h-helper", "helper", "person", Roles: ["aid"], Capabilities: ["witness"], ExpectedRevision: 1)
+                { DisplayName = "RENAMED HELPER" }), "Case-only replay must return false.");
+                Reject<InvalidOperationException>(() => s.ApplyHostFrame(new(0, BindActors:
+                [
+                    new("h-helper", "helper", "person", Roles: ["aid"], Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "Frame Rolled Back" },
+                    new("h-bad", "helper", "person", ExpectedRevision: 1) { DisplayName = "Mismatch HostKey" }
+                ])));
+                Require(s.ResolveActor(new(ActorId: "helper"))?.DisplayName == "RENAMED HELPER",
+                    "Failed ApplyHostFrame Phase 1 must roll back DisplayName cleanly.");
+                var frameRes = s.ApplyHostFrame(new(0, BindActors:
+                [
+                    new("h-helper", "helper", "person", Roles: ["aid"], Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "Renamed Helper" }
+                ]));
+                Require(frameRes.ActorsBound == 1 && s.ResolveActor(new(ActorId: "helper")) is { Revision: 1, DisplayName: "Renamed Helper" },
+                    "ApplyHostFrame DisplayName update failed or unexpectedly raised Revision.");
 
                 s.AdvanceAutonomy(new(2, 20, 1));
                 var intent = s.ReadHelpIntent(new("seeker"));
@@ -129,6 +145,12 @@ internal static class SocialDisplayNamesAndTextContract
                 Require(re.BindActor(new("h-helper", "helper", "person", Roles: ["leader"], Capabilities: ["witness"], ExpectedRevision: 1)
                 { DisplayName = "Renamed Helper" }), "Role change failed.");
                 Require(re.ResolveActor(new(ActorId: "helper"))?.Revision == 2, "Structural update must increment Revision.");
+                // Clearing DisplayName to null preserves Revision while updating directory state
+                Require(re.BindActor(new("h-helper", "helper", "person", Roles: ["leader"], Capabilities: ["witness"], ExpectedRevision: 2)
+                { DisplayName = null }), "Clearing DisplayName failed.");
+                var cleared = re.ResolveActor(new(ActorId: "helper"));
+                Require(cleared != null && cleared.Revision == 2 && cleared.DisplayName == null,
+                    "Clearing DisplayName should keep Revision == 2 and set DisplayName == null.");
             }
         }
 
@@ -381,6 +403,27 @@ internal static class SocialDisplayNamesAndTextContract
                 Require(sibRes.Text == "My source was sib1: Warden told me Upper weir sluice is shut.",
                     $"Sibling renamed to duplicate 'Warden' mid-turn must force ActorId fallback: {sibRes.Text}");
 
+                // Sibling renamed between ResolveReply and ConfirmReply (both spoken and sourced)
+                Require(s.BindActor(new("h-sib1", "sib1", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "Harbor" }),
+                    "Rename sib1 failed.");
+                Require(s.BindActor(new("h-sib2", "sib2", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "HarborTwo" }),
+                    "Rename sib2 failed.");
+                var sibSpokenMid = s.PrepareReply(new(new("listener", "weir sluice", 1, ListenerId: "visitor"), Presentation: "spoken"));
+                int sib2Choice = Array.FindIndex(sibSpokenMid.Options, o => o.Account.Source == "sib2") + 1;
+                s.ResolveReply(new(sibSpokenMid.Turn, $"{{\"choice\":{sib2Choice},\"line\":\"HarborTwo said the lower weir sluice stands open.\"}}"));
+                var sibSourcedMid = s.PrepareReply(new(new("listener", "weir sluice", 1, ListenerId: "visitor"), Presentation: "sourced"));
+                s.ResolveReply(new(sibSourcedMid.Turn, """{"outcome":"accounts","choices":[1,2]}"""));
+                Require(s.BindActor(new("h-sib2", "sib2", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "Harbor" }),
+                    "Rename sib2 to duplicate 'Harbor' mid-review failed.");
+                var sibSpokenMidConf = s.ConfirmReply(new(sibSpokenMid.Turn, """{"supported":true,"quote":"Lower weir sluice stands open."}"""));
+                Require(sibSpokenMidConf.Reason == "review-selected-account" &&
+                        sibSpokenMidConf.Text == "My source was sib2: HarborTwo told me Lower weir sluice stands open.",
+                    $"Mid-review sibling duplicate in spoken ConfirmReply must fall back: {sibSpokenMidConf.Text}");
+                var sibSourcedMidConf = s.ConfirmReply(new(sibSourcedMid.Turn, """{"choices":[1,2],"disagree":true,"direct":false}"""));
+                Require(sibSourcedMidConf.Text.Contains("My source was sib1:", StringComparison.Ordinal) &&
+                        sibSourcedMidConf.Text.Contains("My source was sib2:", StringComparison.Ordinal),
+                    $"Mid-review sibling duplicate in sourced ConfirmReply must fall back: {sibSourcedMidConf.Text}");
+
                 s.Save();
             }
 
@@ -484,6 +527,73 @@ internal static class SocialDisplayNamesAndTextContract
             var cCourier = s.SearchContext(new("c", "courieredge", 3, Domain: "intelligence"));
             Require(cCourier.Hits.Any(h => h.Evidence.Text == $"Ari told me {edgeText}"),
                 "Courier delivery failed to preserve 512-char custom Text.");
+
+            // Multi-hop observer mid-turn mutations (rename, clear, duplicate, ActorId collision) between PrepareReply and Resolve/Confirm
+            var obsRenSrc = s.PrepareReply(new(new("c", "bridge washed out", 1), Presentation: "sourced"));
+            var obsRenAcct = s.PrepareReply(new(new("c", "bridge washed out", 1), Presentation: "account"));
+            var obsRenSpkBefore = s.PrepareReply(new(new("c", "bridge washed out", 1), Presentation: "spoken"));
+            var obsRenSpkMid = s.PrepareReply(new(new("c", "bridge washed out", 1), Presentation: "spoken"));
+            var obsIdPass = s.PrepareReply(new(new("c", "bridge washed out", 1), Presentation: "spoken"));
+            s.ResolveReply(new(obsRenSpkMid.Turn, """{"choice":1,"line":"Bryn told me via Ari the west bridge washed out."}"""));
+
+            Require(s.BindActor(new("h-a", "a", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "Ari Two" }),
+                "Observer rename Ari->Ari Two failed.");
+
+            var obsRenSrcRes = s.ResolveReply(new(obsRenSrc.Turn, """{"outcome":"accounts","choices":[1]}"""));
+            Require(obsRenSrcRes.Text == "Bryn told me (via 2 hops from a) The west bridge washed out at dawn.",
+                $"Mid-turn renamed observer in sourced mode must fall back to observer ID 'a': {obsRenSrcRes.Text}");
+            var obsRenAcctRes = s.ResolveReply(new(obsRenAcct.Turn, """{"choice":1}"""));
+            Require(obsRenAcctRes.Text == "Bryn told me (via 2 hops from a) The west bridge washed out at dawn.",
+                $"Mid-turn renamed observer in account mode must fall back to observer ID 'a': {obsRenAcctRes.Text}");
+
+            s.ResolveReply(new(obsRenSpkBefore.Turn, """{"choice":1,"line":"Bryn told me via Ari that the west bridge washed out."}"""));
+            var obsRenSpkBeforeConf = s.ConfirmReply(new(obsRenSpkBefore.Turn, """{"supported":true,"quote":"The west bridge washed out at dawn."}"""));
+            Require(obsRenSpkBeforeConf.Reason == "selected-account" &&
+                    obsRenSpkBeforeConf.Text == "Bryn told me (via 2 hops from a) The west bridge washed out at dawn.",
+                $"Mid-turn renamed observer prose in spoken Resolve must fall back: {obsRenSpkBeforeConf.Text}");
+
+            var obsRenSpkMidConf = s.ConfirmReply(new(obsRenSpkMid.Turn, """{"supported":true,"quote":"The west bridge washed out at dawn."}"""));
+            Require(obsRenSpkMidConf.Reason == "review-selected-account" &&
+                    obsRenSpkMidConf.Text == "Bryn told me (via 2 hops from a) The west bridge washed out at dawn.",
+                $"Mid-review renamed observer in spoken Confirm must fall back: {obsRenSpkMidConf.Text}");
+
+            s.ResolveReply(new(obsIdPass.Turn, """{"choice":1,"line":"Bryn told me via Ari (a) that the west bridge washed out."}"""));
+            var obsIdPassConf = s.ConfirmReply(new(obsIdPass.Turn, """{"supported":true,"quote":"The west bridge washed out at dawn."}"""));
+            Require(obsIdPassConf.Reason == "model-wording-reviewed" &&
+                    obsIdPassConf.Text == "Bryn told me via Ari (a) that the west bridge washed out.",
+                $"Authoritative observer ID alongside old observer DisplayName should pass: {obsIdPassConf.Text}");
+
+            // Clear observer DisplayName to null mid-turn
+            Require(s.BindActor(new("h-a", "a", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "Ari" }),
+                "Restore Ari failed.");
+            var obsClearTurn = s.PrepareReply(new(new("c", "bridge washed out", 1), Presentation: "sourced"));
+            Require(s.BindActor(new("h-a", "a", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = null }),
+                "Clear Ari failed.");
+            var obsClearRes = s.ResolveReply(new(obsClearTurn.Turn, """{"outcome":"accounts","choices":[1]}"""));
+            Require(obsClearRes.Text == "Bryn told me (via 2 hops from a) The west bridge washed out at dawn.",
+                $"Cleared observer DisplayName mid-turn must fall back to observer ID: {obsClearRes.Text}");
+
+            // Duplicate observer DisplayName bound mid-turn & duplicate cleared on EchoName
+            Require(s.BindActor(new("h-a", "a", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "Ari" }),
+                "Restore Ari before dup test failed.");
+            var obsDupMidTurn = s.PrepareReply(new(new("c", "bridge washed out", 1), Presentation: "sourced"));
+            s.BindActor(new("h-ari-dup", "ari-dup", "person", Capabilities: ["witness"]) { DisplayName = "Ari" });
+            var obsDupMidRes = s.ResolveReply(new(obsDupMidTurn.Turn, """{"outcome":"accounts","choices":[1]}"""));
+            Require(obsDupMidRes.Text == "Bryn told me (via 2 hops from a) The west bridge washed out at dawn.",
+                $"Duplicate observer DisplayName bound mid-turn must fall back: {obsDupMidRes.Text}");
+
+            Require(s.BindActor(new("h-obs-dup2", "obs-dup2", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = null }),
+                "Clearing EchoName duplicate failed.");
+            var echoNowUnique = s.SearchContext(new("c", "cistern", 1, Domain: "intelligence"));
+            Require(echoNowUnique.Hits.Any(h => h.Evidence.Text == "Bryn told me (via 2 hops from EchoName) South cistern is full."),
+                "Clearing duplicate DisplayName on obs-dup2 must make obs-dup1 EchoName safe & unique.");
+
+            // New actor binding with ActorId colliding with observer DisplayName mid-turn
+            var obsColMidTurn = s.PrepareReply(new(new("c", "cistern", 1), Presentation: "sourced"));
+            s.BindActor(new("h-echo-col", "EchoName", "person", Capabilities: ["witness"]));
+            var obsColMidRes = s.ResolveReply(new(obsColMidTurn.Turn, """{"outcome":"accounts","choices":[1]}"""));
+            Require(obsColMidRes.Text == "Bryn told me (via 2 hops from obs-dup1) South cistern is full.",
+                $"Colliding ActorId bound mid-turn must force observer fallback: {obsColMidRes.Text}");
 
             s.Save();
         }
@@ -705,6 +815,17 @@ internal static class SocialDisplayNamesAndTextContract
             Require(s.ResolveActor(new(ActorId: "src"))?.DisplayName == "UpdatedName",
                 "Fork DisplayName mutation leaked into parent session.");
         }
+
+        // Case-only DisplayName change & clearing to null both invalidate DecisionPacket EvidenceStamp
+        var pktCase = s.PrepareDecision(new("l", 0, MaxEvidence: 4) { Question = "bench dry", ListenerId = "v" });
+        s.BindActor(new("hs", "src", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "UPDATEDNAME" });
+        Reject<InvalidOperationException>(() =>
+            s.ResolveDecision(new(pktCase.PacketId, """{"choice":1,"reason":"Rest"}""")), "Stale decision packet");
+
+        var pktClear = s.PrepareDecision(new("l", 0, MaxEvidence: 4) { Question = "bench dry", ListenerId = "v" });
+        s.BindActor(new("hs", "src", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = null });
+        Reject<InvalidOperationException>(() =>
+            s.ResolveDecision(new(pktClear.PacketId, """{"choice":1,"reason":"Rest"}""")), "Stale decision packet");
     }
 
     private static void CheckByteIdenticalSavesWhenUnused(string root)
