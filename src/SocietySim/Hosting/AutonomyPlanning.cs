@@ -218,9 +218,21 @@ internal sealed partial class Behavior
         return HasDefinedSustainedReliefForNeed(needId, actor, identity);
     }
 
-    private Route? NextExplorableRoute(string id, List<Route> routes, Dictionary<string, Sighting> known, bool hazardActive) =>
-        routes.FirstOrDefault(r => !known.ContainsKey(r.Place) && society?.Avoid(id, r.Place, tick) != true && (!hazardActive || SafeToExplore(r.Place, known)))
-        ?? routes.FirstOrDefault(r => !known.ContainsKey(r.Place) && (!hazardActive || SafeToExplore(r.Place, known)));
+    private Route? NextExplorableRoute(string id, List<Route> routes, Dictionary<string, Sighting> known, bool hazardActive, Func<Route, bool>? also = null)
+    {
+        bool Open(Route r) => !known.ContainsKey(r.Place) && (!hazardActive || SafeToExplore(r.Place, known)) && also?.Invoke(r) != false;
+        return routes.FirstOrDefault(r => Open(r) && society?.Avoid(id, r.Place, tick) != true) ?? routes.FirstOrDefault(Open);
+    }
+
+    // Where someone looks around for the sake of a need. If a commitment that is worth more opens later, they only go
+    // where they can come back from in time (#425).
+    private Route? ExploreInTime(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known,
+        List<Route> routes, Route? nearest, long worth, bool hazardActive)
+    {
+        if (nearest == null || mind.Goals == null || NextAppointment(mind, actor, identity, known, routes, worth) is not { } later) return nearest;
+        var fromLater = WeightedRoutes(later.Route.Place, known, null, mind.Profile.ActorId);
+        return NextExplorableRoute(mind.Profile.ActorId, routes, known, hazardActive, r => LeavesTimeFor(later, r, fromLater));
+    }
 
     private bool FindUncoveredNeedExploration(
         Mind mind,
@@ -286,6 +298,11 @@ internal sealed partial class Behavior
             }
         }
         if (bestNeed == null) return false;
+        int nearest = exploreRoute.Distance;
+        exploreRoute = ExploreInTime(mind, actor, identity, known, routes, exploreRoute, bestScore, hazardActive);
+        if (exploreRoute == null) return false;
+        bestScore -= exploreRoute.Distance - nearest;
+        if (bestScore <= 0) return false;
         if (hazardActive && hereSeverity > 0 && !HazardAllows(exploreRoute.Place, bestScore, known, hereHazardScore))
             return false;
 
@@ -622,7 +639,8 @@ internal sealed partial class Behavior
             }
             else
             {
-                route = NextExplorableRoute(id, routes, known, hazardActive);
+                // Nothing they know of would help, so any commitment is worth more.
+                route = ExploreInTime(mind, actor, identity, known, routes, NextExplorableRoute(id, routes, known, hazardActive), 0, hazardActive);
             }
         }
         bool higherPriorityActive = wants || assigned || plan != null || carryingRoute != null || blockedForShelter ||
@@ -654,11 +672,12 @@ internal sealed partial class Behavior
             (!hazardActive || PerceivedHazardSeverity(mind.Profile.Home, known, out _) == 0))
         {
             if (mind.Place != mind.Profile.Home) route = routes.FirstOrDefault(r => r.Place == mind.Profile.Home);
-            // A search can end far from home, or close to where they have to be next. Going home first could make them late.
-            if (!assigned && !hazardActive && mind.Goals?.Any(g => g.SearchedAt != null) == true &&
+            // They can be far from home, or close to where they have to be next. Going home first could make them late.
+            // Someone at home leaves when the window opens, or earlier if that would be too late.
+            if (!assigned && !hazardActive && mind.Goals != null &&
                 NextAppointment(mind, actor, identity, known, routes, 0) is { } later &&
-                !(Math.Max(later.Start, tick + (route?.Distance ?? 0)) + (route == null ? routes : WeightedRoutes(route.Place, known, null, id))
-                    .FirstOrDefault(r => r.Place == later.Route.Place)?.Distance <= later.Latest))
+                !(route == null ? Math.Max(later.Start, tick) + later.Route.Distance <= later.Latest
+                    : LeavesTimeFor(later, route, WeightedRoutes(later.Route.Place, known, null, id))))
             {
                 if (tick + later.Route.Distance < later.Start)
                 {

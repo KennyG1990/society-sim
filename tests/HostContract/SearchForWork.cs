@@ -377,7 +377,7 @@ internal static class SearchForWorkContract
             Require(bench == 90 || log.All(e => e.Kind is "explore" or "arrived"), $"Something less important doesn't stop them: {all}");
             Require(Goal(game, id: "bench").Fulfilled == (bench == 90 ? 40 : null), $"Importance {bench}: {all}");
         }
-        // They come across a desk that opens later. From home it's too far to be on time.
+        // They come across a desk that opens later, two steps from home. If they have only one tick to start, they leave home early.
         foreach (long end in new long[] { 41, 50 })
         {
             using var game = Town(Path.Combine(root, $"near-{end}.sim"), 6, Place(5));
@@ -386,9 +386,9 @@ internal static class SearchForWorkContract
             var log = To(game, 60);
             string all = string.Join(" ", log.Select(e => $"{e.Tick}:{e.Kind}@{e.SiteId}"));
             Require(log.Last(Looks).Tick < 20 && Goal(game).Fulfilled == 30, $"Until {end}: {all}");
-            Require(log.Any(e => e.Kind == "return" && e.Tick < 30) == (end == 50), $"They only go home if there's time for it: {all}");
-            Require(log.Single(e => e.Kind == "act").Tick == (end == 50 ? 32 : 30), $"They wait nearby: {all}");
-            Require(log.First(e => e.Kind == "seek").Tick is var leaves && leaves >= (end == 50 ? 30 : 27), $"They don't leave too early: {all}");
+            Require(log.Any(e => e.Kind == "return" && e.Tick < 30), $"There's time to go home first: {all}");
+            Require(log.Single(e => e.Kind == "act").Tick == (end == 50 ? 32 : 30), $"They are on time: {all}");
+            Require(log.First(e => e.Kind == "seek").Tick == (end == 50 ? 30 : 28), $"They don't leave too early: {all}");
         }
         // They remember that the desk has nothing left. So there's nothing to be on time for.
         using (var game = Town(Path.Combine(root, "nothing-left.sim"), 30, Place(5), retention: 1_000, stock: 1))

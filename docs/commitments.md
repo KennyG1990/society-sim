@@ -29,6 +29,17 @@ Late calls:
 
 `autonomyStatus.actor.goals` shows `revokedAt`, the tick in which a commitment was revoked. It's also in the save, so older engines can't open a save with a commitment that was revoked on this version. Saves from older versions open. Their revoked commitments have no such tick and are dropped first.
 
+## Being on time
+
+An actor with nothing to do starts for a commitment when its window opens. If the way is too long for that, they start earlier.
+
+Until then they can do other things. Two of them give way to a commitment that opens later, if the actor remembers a place for it and has the strength for it as things are now:
+
+- **Exploring because of a need:** if the commitment is worth more than the need, they go no farther than they can come back from in time. If the nearest unseen place is too far, they take the nearest one that isn't. If they know of nothing that would help, every commitment is worth more.
+- **Going home:** only if they can still be on time from there. Otherwise they wait where they are.
+
+Other things don't give way yet. Someone can go to eat at a place they know and miss a commitment that is worth more ([#427](https://github.com/KennyG1990/society-sim/issues/427)).
+
 ## Nobody told them where
 
 An actor with an open commitment who doesn't know a place for it goes looking. You don't have to switch this on.
@@ -36,7 +47,7 @@ An actor with an open commitment who doesn't know a place for it goes looking. Y
 - **A known place** is one the actor remembers with the right target, or with any target of the action's resource if the commitment names none. It counts even if it's empty or closed right now. A [direction](#give-one-actor-directions) counts too, if the actor knows a way there and hasn't been there yet.
 - **Where they look:** the nearest place they don't remember. If several are equally near, the order depends on the actor and the search. Places they heard are empty come last. In danger the usual rules apply.
 - **What comes first:** the search is worth as much as the work itself would be, counted from the place they're going to look at. A stronger need, asset return or long activity comes first. So does a lead that is worth more. Actors with a work order finish it first.
-- **Other commitments:** they go no farther than they can come back from in time for a commitment that is worth more, has a place they remember and is one they have the strength for as things are now. This counts the whole way, there and from there to the other commitment, so they don't set off just to turn back. Someone who has searched goes home only if they can still be on time from there. Otherwise they wait where they are and leave early enough.
+- **Other commitments:** they go no farther than they can come back from in time for a commitment that is worth more, has a place they remember and is one they have the strength for as things are now. This counts the whole way, there and from there to the other commitment, so they don't set off just to turn back.
 - **When it ends:** when they know a place, when the window closes, or after `retention` ticks, because by then they forget what they saw first. There's one search per window. A new revision allows another one.
 - **Too late for this window:** they still look if the commitment recurs, they'll remember the place when the next window opens, and they have nothing else to do. Otherwise they don't.
 - **No search** for work they can't do: a missing tag, a need they don't have, or too little of a need that the action uses up.

@@ -180,6 +180,7 @@ try
     PermissionRolloverContract.Check(directory.FullName);
     CommitmentRolloverContract.Check(directory.FullName);
     SearchForWorkContract.Check(directory.FullName);
+    ExploreInTimeContract.Check(directory.FullName);
     EndedCommandRecordsContract.Check(directory.FullName);
     RetrievalOrderAndRecallFiltersContract.Check(directory.FullName);
     LeftVisitsContract.Check(directory.FullName);
