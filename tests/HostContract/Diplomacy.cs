@@ -1364,7 +1364,7 @@ internal static class DiplomacyContract
             sm2.DefinePostureRule(new("pr-m2", 0, "rule-red", "affiliation", "red",
                 DefaultPosture: "hold", DisengagePosture: "withdraw", MinCohesion: 50));
             sm2.SetCohesionState(new("cs-m2-grp", 0, "group", "grp-red", CohesionSet: 10, RecoveryRatePerTick: 0));
-            sm2.RecordEncounter(new("en-m2-vet", 1, "enc-m2-vet", "skirmish", "hold",
+            sm2.RecordEncounter(new("en-m2-vet", 1, "enc-m2-vet", "skirmish", "stalemate",
                 [new("vet-corps", "hold", AttritionBps: 100, CohesionDelta: -20, ParticipantActorIds: ["vet"]), new("aux", "repelled", ParticipantActorIds: ["aux-1"])],
                 AutoDetectBreaches: false));
 
@@ -1436,7 +1436,7 @@ internal static class DiplomacyContract
                 string aid = $"m4-u-{i}";
                 s.BindActor(new($"hkm4-{i}", aid, "guard", Affiliations: ["guard-aff"]));
                 s.AddNeed(new(aid, "rest", 95));
-                s.EnrollActor(new(aid, "camp", Threshold: 50));
+                s.EnrollActor(new(aid, "camp", Threshold: 80));
             }
             s.DefineCommandGroup(new("cg-m4", 0, "grp-m4", "m4-u-0", AffiliationId: "guard-aff",
                 Members: Enumerable.Range(1, 9).Select(i => new CommandMemberSpec($"m4-u-{i}", "guard")).ToArray()));
@@ -1463,7 +1463,7 @@ internal static class DiplomacyContract
         int evSteady = CountActionEvents(Path.Combine(root, "dip-m4-steady.sim"), "w-dip-m4-s", recoveryRate: 0, jump: false);
         int evRecover = CountActionEvents(Path.Combine(root, "dip-m4-recov.sim"), "w-dip-m4-r", recoveryRate: 1, jump: false);
         int evJump = CountActionEvents(Path.Combine(root, "dip-m4-jump.sim"), "w-dip-m4-j", recoveryRate: 1, jump: true);
-        Require(evRecover == evSteady && evRecover == evJump,
+        Require(evSteady > 0 && evRecover == evSteady && evRecover == evJump,
             $"M4: Passive cohesion recovery altered autonomy event count (steady={evSteady}, recover={evRecover}, jump={evJump}).");
 
         // M5: Optional SideLabel prevents co-attacking allies from tripping autoDetectBreaches & persists through save/tamper
