@@ -207,6 +207,27 @@ internal static class ExploreInTimeContract
             }
     }
 
+    private static void SmallNeedAtZero(string root)
+    {
+        // They're hungry, and have nothing left of a second need that matters less. Nothing they know helps either of them.
+        // With a third one nothing in the world helps, so having nothing left of it makes no difference.
+        foreach (string need in new[] { "none", "tea", "gold" })
+        {
+            using var game = World(Path.Combine(root, $"small-{need}.sim"), [new("home", ["yard", "farm"], []), new("yard", ["home"], ["bench"]), new("farm", ["home"], [])], [("home", "farm", 9)]);
+            game.DefineNeed(new("tea", 50, 0));
+            game.DefineNeed(new("gold", 50, 0));
+            game.DefineAction(new("brew", 1, "bread", 1, 1, [new("tea", 20)]));
+            Learn(game, "yard", "bench");
+            To(game, 10);
+            game.AddNeed(new("w0", "food", 40));
+            if (need != "none") game.AddNeed(new("w0", need, 0));
+            game.SetCommitment(Job(12, 100) with { Period = 20 });
+            var log = To(game, 210);
+            long? gone = log.FirstOrDefault(e => e.Kind == "arrived" && e.SiteId == "farm")?.Tick;
+            Require(gone == (need == "tea" ? 19 : null), $"They only go at once for tea, {need}: {Text(log)}");
+        }
+    }
+
     private static void SmallerNeed(string root)
     {
         // They could play at home. Looking for food is worth more, but there's no time for it before work.
@@ -282,7 +303,7 @@ internal static class ExploreInTimeContract
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
         ("on time", OnTime), ("nothing helps", NothingHelps), ("need first", NeedFirst), ("other side", OtherSide),
-        ("farther counts", FartherCounts), ("never stuck", NeverStuck), ("smaller need", SmallerNeed), ("going home", GoingHome), ("same at any pace", SameAtAnyPace)
+        ("farther counts", FartherCounts), ("never stuck", NeverStuck), ("small need at zero", SmallNeedAtZero), ("smaller need", SmallerNeed), ("going home", GoingHome), ("same at any pace", SameAtAnyPace)
     ];
 
     public static void Check(string directory)

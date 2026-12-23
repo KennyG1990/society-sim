@@ -281,6 +281,7 @@ internal sealed partial class Behavior
 
         long bestScore = 0;
         string? bestNeed = null;
+        bool nothingLeft = false;
         foreach (var l in actor.Levels)
         {
             if (coveredNeeds.Contains(l.NeedId)) continue;
@@ -289,6 +290,7 @@ internal sealed partial class Behavior
             bool belowNeed = (long)level * 100L < (long)nRule.Capacity * mind.Profile.Threshold || level < WatchBelow(mind, l.NeedId, tick);
             if (!belowNeed) continue;
             if (!HasDefinedReliefForNeed(l.NeedId, actor, identity)) continue;
+            nothingLeft |= level == 0;
             long missing = Math.Max(0, nRule.Capacity - level);
             long score = (long)nRule.Weight * missing * missing - exploreRoute.Distance;
             if (score > 0 && (bestNeed == null || score > bestScore || (score == bestScore && string.CompareOrdinal(l.NeedId, bestNeed) < 0)))
@@ -300,7 +302,7 @@ internal sealed partial class Behavior
         if (bestNeed == null) return false;
         int nearest = exploreRoute.Distance;
         // A need at 0 doesn't wait. If commitments come up so often that the way never fits in between, it would stay at 0 for good.
-        if (Level(actor.Levels.First(l => l.NeedId == bestNeed), tick) > 0)
+        if (!nothingLeft)
             exploreRoute = ExploreInTime(mind, actor, identity, known, routes, exploreRoute, bestScore, hazardActive);
         if (exploreRoute == null) return false;
         bestScore -= exploreRoute.Distance - nearest;
