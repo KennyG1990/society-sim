@@ -137,11 +137,12 @@ internal sealed class ActorIdentities
         coreChanged = prior == null || next.Revision != prior.Revision;
         bool nameChanged = (prior?.DisplayName != null || next.DisplayName != null) &&
             !string.Equals(prior?.DisplayName, next.DisplayName, StringComparison.Ordinal);
+        bool collidesWithDisplayName = prior == null && displayNamesIgnoreCase.ContainsKey(next.ActorId);
         actors[next.ActorId] = next;
         hostKeys[next.HostKey] = next.ActorId;
         IndexActorId(next.ActorId);
         TrackDisplayName(prior?.DisplayName, next.DisplayName);
-        if (nameChanged) displayNameVersion++;
+        if (nameChanged || collidesWithDisplayName) displayNameVersion++;
         return true;
     }
 

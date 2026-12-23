@@ -597,6 +597,37 @@ internal static class SocialDisplayNamesAndTextContract
             Require(obsColMidRes.Text == "Bryn told me (via 2 hops from obs-dup1) South cistern is full.",
                 $"Colliding ActorId bound mid-turn must force observer fallback: {obsColMidRes.Text}");
 
+            // Exact identifier queries (e.g., field-41, Scout-2) still match masked Source, RelayObserver, and deception SourceName
+            s.BindActor(new("h-f41", "field-41", "person", Capabilities: ["witness"]) { DisplayName = "North Scout" });
+            s.BindActor(new("h-liar-id", "liar-42", "person", Capabilities: ["witness"]) { DisplayName = "Scout-2" });
+            s.RecordSocial(new("see-f41-1", 3, "field-41", "see", Subject: "millrace", Predicate: "flow", Value: "clear", Until: 30)
+            { Text = "The millrace flow is clear." });
+            s.RecordSocial(new("tell-f41-1", 3, "field-41", "tell", Other: "c", Reference: "see-f41-1"));
+            var f41Direct = s.SearchContext(new("c", "What did field-41 say?", 3, Domain: "intelligence"));
+            Require(f41Direct.Hits.Any(h => h.Evidence.Source == "field-41" && h.Evidence.SourceName == "North Scout" &&
+                    h.Evidence.Text == "North Scout told me The millrace flow is clear."),
+                "Exact-identifier query for masked Source 'field-41' must match.");
+
+            s.RecordSocial(new("see-f41-2", 3, "field-41", "see", Subject: "sluice", Predicate: "gate", Value: "shut", Until: 30)
+            { Text = "The upper sluice is shut." });
+            s.RecordSocial(new("tell-f41-2a", 3, "field-41", "tell", Other: "b", Reference: "see-f41-2"));
+            s.RecordSocial(new("tell-f41-2b", 3, "b", "tell", Other: "c", Reference: "see-f41-2"));
+            var f41Relay = s.SearchContext(new("c", "What did field-41 report about sluice?", 3, Domain: "intelligence"));
+            Require(f41Relay.Hits.Any(h => h.Evidence.OriginId == "see-f41-2" &&
+                    h.Evidence.Text == "Bryn told me (via 2 hops from North Scout) The upper sluice is shut."),
+                "Exact-identifier query for masked 2-hop RelayObserver 'field-41' must match.");
+
+            s.RecordSocial(new("pers-liar42", 3, "liar-42", "personality")
+            {
+                Personality = new(Honesty: 10, SelfInterest: 90, Loyalty: 10, Caution: 10)
+            });
+            s.RecordSocial(new("lie-s2", 3, "liar-42", "lie", Other: "b", Subject: "dam", Predicate: "wall", Value: "dry", Until: 30)
+            { Text = "The western wall holds dry." });
+            var scout2Lie = s.SearchContext(new("liar-42", "What did Scout-2 claim?", 3, ListenerId: "b", Domain: "intelligence"));
+            Require(scout2Lie.Hits.Any(h => h.Evidence.Basis == "deception" && h.Evidence.SourceName == "Scout-2" &&
+                    h.Evidence.Text == "The western wall holds dry."),
+                "Exact-identifier query for deception SourceName 'Scout-2' must match.");
+
             s.Save();
         }
 
@@ -828,6 +859,20 @@ internal static class SocialDisplayNamesAndTextContract
         s.BindActor(new("hs", "src", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = null });
         Reject<InvalidOperationException>(() =>
             s.ResolveDecision(new(pktClear.PacketId, """{"choice":1,"reason":"Rest"}""")), "Stale decision packet");
+
+        // Binding a brand-new actor with DisplayName=null whose ActorId collides with an active 2-hop observer's DisplayName invalidates DecisionPacket
+        s.BindActor(new("h-2obs", "obs-2hop", "person", Capabilities: ["witness"]) { DisplayName = "CisternEcho" });
+        s.BindActor(new("h-2rel", "rel-2hop", "person", Capabilities: ["witness"]) { DisplayName = "RelayOne" });
+        s.RecordSocial(new("s-2hop-pkt", 0, "obs-2hop", "see", Subject: "cistern", Predicate: "flow", Value: "steady", Until: 20)
+        { Text = "Cistern flow is steady." });
+        s.RecordSocial(new("t-2hop-1", 0, "obs-2hop", "tell", Other: "rel-2hop", Reference: "s-2hop-pkt"));
+        s.RecordSocial(new("t-2hop-2", 0, "rel-2hop", "tell", Other: "l", Reference: "s-2hop-pkt"));
+        var pktCol = s.PrepareDecision(new("l", 0, MaxEvidence: 4) { Question = "cistern flow steady", ListenerId = "v" });
+        Require(pktCol.VisibleEvidence.Any(e => e.Text.Contains("(via 2 hops from CisternEcho)", StringComparison.Ordinal)),
+            "Expected 2-hop observer DisplayName in prepared DecisionPacket.");
+        s.BindActor(new("h-c-col", "CisternEcho", "person"));
+        Reject<InvalidOperationException>(() =>
+            s.ResolveDecision(new(pktCol.PacketId, """{"choice":1,"reason":"Rest"}""")), "Stale decision packet");
     }
 
     private static void CheckByteIdenticalSavesWhenUnused(string root)

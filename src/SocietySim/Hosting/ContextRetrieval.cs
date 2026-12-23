@@ -66,7 +66,9 @@ internal sealed class ContextRetrieval
     private readonly Evidence[] anchors;
 
     private static HashSet<string> Identifiers(Evidence e) =>
-        Identifiers(string.Join(' ', e.Id, e.Subject, e.Site, e.Kind, e.Text));
+        e.Basis == "witnessed"
+            ? Identifiers(string.Join(' ', e.Id, e.Subject, e.Site, e.Kind, e.Text))
+            : Identifiers(string.Join(' ', e.Id, e.Subject, e.Site, e.Kind, e.Source, e.SourceName, e.RelayObserver, e.Text));
 
     internal static bool CoversQuestion(ContextQuery query, IEnumerable<Evidence> evidence)
     {
@@ -187,8 +189,11 @@ internal sealed class ContextRetrieval
             ScanField(e.Kind, ref length, posLookup, counts, frequencies, touched);
             ScanField(e.Subject, ref length, posLookup, counts, frequencies, touched);
             ScanField(attribution, ref length, posLookup, counts, frequencies, touched);
-            if (e.Basis != "witnessed" && e.SourceName != null)
-                ScanField(e.SourceName, ref length, posLookup, counts, frequencies, touched);
+            if (e.Basis != "witnessed")
+            {
+                if (e.SourceName != null) ScanField(e.SourceName, ref length, posLookup, counts, frequencies, touched);
+                if (e.RelayObserver != null) ScanField(e.RelayObserver, ref length, posLookup, counts, frequencies, touched);
+            }
             if (includeIds) ScanField(e.Id, ref length, posLookup, counts, frequencies, touched);
             totalLength += length;
             (int Key, int Frequency)[]? matches = null;
