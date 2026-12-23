@@ -239,10 +239,58 @@ internal static class SocialDisplayNamesAndTextContract
                 Require(idCollideConf.Reason == "selected-account" && idCollideConf.Text.StartsWith("My source was dan:", StringComparison.Ordinal),
                     $"Colliding DisplayName spoken prose must fall back to 'dan': {idCollideConf.Text}");
 
-                // Case C2: SelfName matching only its own ActorId works cleanly
+                // Case C2: SelfName matching only its own ActorId works cleanly; when renamed, case-fold to own ID must NOT bypass fallback!
                 var selfTurn = s.PrepareReply(new(new("listener", "pier deck", 1, ListenerId: "visitor"), Presentation: "sourced"));
                 var selfRes = s.ResolveReply(new(selfTurn.Turn, """{"outcome":"accounts","choices":[1]}"""));
                 Require(selfRes.Text == "SelfName told me Pier deck is dry.", $"Own-ID case-variant DisplayName should be accepted: {selfRes.Text}");
+                var selfRenameSourced = s.PrepareReply(new(new("listener", "pier deck", 1, ListenerId: "visitor"), Presentation: "sourced"));
+                var selfRenameSpoken = s.PrepareReply(new(new("listener", "pier deck", 1, ListenerId: "visitor"), Presentation: "spoken"));
+                var selfPendingWhileValid = s.ResolveReply(new(selfRenameSpoken.Turn, """{"choice":1,"line":"SelfName told me the pier deck is dry."}"""));
+                Require(selfPendingWhileValid.Status == "needs-review", "Expected review before selfname rename.");
+
+                // Substring DisplayName ("pref smith" vs ActorId "pref") + identical exact DisplayName/ActorId ("exact" / "exact") guards
+                s.BindActor(new("h-pref", "pref", "person", Capabilities: ["witness"]) { DisplayName = "Pref Smith" });
+                s.BindActor(new("h-exact", "exact", "person", Capabilities: ["witness"]) { DisplayName = "exact" });
+                s.BindActor(new("h-exact2", "exact2", "person", Capabilities: ["witness"]) { DisplayName = "exact" });
+                s.RecordSocial(new("s-pref", 1, "pref", "see", Subject: "quarry", Predicate: "slate", Value: "split", Until: 30)
+                { Text = "The quarry slate split cleanly." });
+                s.RecordSocial(new("t-pref", 1, "pref", "tell", Other: "listener", Reference: "s-pref"));
+                s.RecordSocial(new("s-exact", 1, "exact", "see", Subject: "tower", Predicate: "bell", Value: "cracked", Until: 30)
+                { Text = "Tower bell is cracked." });
+                s.RecordSocial(new("t-exact", 1, "exact", "tell", Other: "listener", Reference: "s-exact"));
+                s.RecordSocial(new("s-exact2", 1, "exact2", "see", Subject: "tower", Predicate: "bell", Value: "sound", Until: 30)
+                { Text = "Tower bell rings true." });
+                s.RecordSocial(new("t-exact2", 1, "exact2", "tell", Other: "listener", Reference: "s-exact2"));
+
+                var prefRenameSpoken = s.PrepareReply(new(new("listener", "quarry slate", 1, ListenerId: "visitor"), Presentation: "spoken"));
+                s.ResolveReply(new(prefRenameSpoken.Turn, """{"choice":1,"line":"pref smith said the quarry slate split."}"""));
+                Require(s.BindActor(new("h-pref", "pref", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "Renamed Pref" }),
+                    "Rename pref failed.");
+                Require(s.BindActor(new("h-self", "selfname", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "RenamedSelf" }),
+                    "Rename selfname failed.");
+
+                var selfAfterSourced = s.ResolveReply(new(selfRenameSourced.Turn, """{"outcome":"accounts","choices":[1]}"""));
+                Require(selfAfterSourced.Text == "My source was selfname: SelfName told me Pier deck is dry.",
+                    $"Case-folded DisplayName/ActorId must still fall back after rename in sourced mode: {selfAfterSourced.Text}");
+                var selfAfterSpoken = s.ConfirmReply(new(selfRenameSpoken.Turn, """{"supported":true,"quote":"Pier deck is dry."}"""));
+                Require(selfAfterSpoken.Reason == "review-selected-account" &&
+                        selfAfterSpoken.Text == "My source was selfname: SelfName told me Pier deck is dry.",
+                    $"Case-folded DisplayName/ActorId must still fall back after rename in spoken mode: {selfAfterSpoken.Text}");
+                var prefAfterSpoken = s.ConfirmReply(new(prefRenameSpoken.Turn, """{"supported":true,"quote":"The quarry slate split cleanly."}"""));
+                Require(prefAfterSpoken.Reason == "review-selected-account" &&
+                        prefAfterSpoken.Text == "My source was pref: Pref Smith told me The quarry slate split cleanly.",
+                    $"Substring DisplayName prose must fall back to 'My source was pref:', got: {prefAfterSpoken.Text}");
+
+                var exactDupSourced = s.PrepareReply(new(new("listener", "tower bell", 1, ListenerId: "visitor"), Presentation: "sourced"));
+                var exactDupRes = s.ResolveReply(new(exactDupSourced.Turn, """{"outcome":"accounts","choices":[1]}"""));
+                Require(exactDupRes.Text == "My source was exact: exact told me Tower bell is cracked.",
+                    $"Duplicate exact DisplayName==ActorId must fall back to 'My source was exact:', got: {exactDupRes.Text}");
+                var exactDupSpoken = s.PrepareReply(new(new("listener", "tower bell", 1, ListenerId: "visitor"), Presentation: "spoken"));
+                s.ResolveReply(new(exactDupSpoken.Turn, """{"choice":1,"line":"exact said the tower bell is cracked."}"""));
+                var exactDupConf = s.ConfirmReply(new(exactDupSpoken.Turn, """{"supported":true,"quote":"Tower bell is cracked."}"""));
+                Require(exactDupConf.Reason == "selected-account" &&
+                        exactDupConf.Text == "My source was exact: exact told me Tower bell is cracked.",
+                    $"Duplicate exact DisplayName==ActorId spoken prose must fall back safely: {exactDupConf.Text}");
 
                 // Case D (Failure test #2): Rename between PrepareReply and ResolveReply / ConfirmReply
                 var renameBeforeResolveSourced = s.PrepareReply(new(new("listener", "mill wheel", 1, ListenerId: "visitor"), Presentation: "sourced"));
@@ -386,7 +434,8 @@ internal static class SocialDisplayNamesAndTextContract
             s.BindActor(new("h-w", "w", "person", Capabilities: ["witness"]) { DisplayName = "Witness" });
             s.BindActor(new("h-l", "l", "person", Capabilities: ["witness"]) { DisplayName = "Listener" });
 
-            // AlreadyObserved allowed ONLY on see
+            // AlreadyObserved allowed ONLY on see with value true (null or true)
+            Reject<ArgumentException>(() => s.RecordSocial(new("bad-ao-false", 0, "w", "see", Subject: "granary", Predicate: "stock", Value: "full") { AlreadyObserved = false }));
             Reject<ArgumentException>(() => s.RecordSocial(new("bad-ao-talk", 0, "w", "talk", Value: "on") { AlreadyObserved = true }));
             s.RecordSocial(new("s-ref", 0, "w", "see", Subject: "granary", Predicate: "stock", Value: "full", Until: 30));
             Reject<ArgumentException>(() => s.RecordSocial(new("bad-ao-tell", 0, "w", "tell", Other: "l", Reference: "s-ref") { AlreadyObserved = true }));
@@ -448,9 +497,54 @@ internal static class SocialDisplayNamesAndTextContract
         SaveEdits.Refuse(badMf, badSlot, "social history", doc =>
         {
             foreach (var ev in doc["social"]!["events"]!.AsArray())
+                if ((string?)ev!["eventId"] == "e1")
+                    ev["alreadyObserved"] = false;
+        });
+        SaveEdits.Refuse(badMf, badSlot, "social history", doc =>
+        {
+            foreach (var ev in doc["social"]!["events"]!.AsArray())
                 if ((string?)ev!["eventId"] == "e2")
                     ev["alreadyObserved"] = true;
         });
+
+        // Instruction and archive study relays must clear AlreadyObserved on copied SocialReport rows
+        string instSlot = Path.Combine(root, "already-obs-inst.sim");
+        var instMf = new HostManifest(1, "w-ao-inst", ["actorIds", "accountIds", "openingBalances"],
+            ["identity", "social", "economy", "institutions"]);
+        using (var si = EngineSession.Connect(instMf, instSlot))
+        {
+            si.BindActor(new("ht", "teacher", "person", Capabilities: ["witness"]));
+            si.BindActor(new("hp", "pupil", "person", Capabilities: ["witness"]));
+            si.BindActor(new("hs2", "student2", "person", Capabilities: ["witness"]));
+            si.OpenAccount(new("teacher", "coin", 50));
+            si.OpenAccount(new("pupil", "coin", 50));
+            si.OpenAccount(new("student2", "coin", 50));
+            si.OpenAccount(new("treasury", "coin", 0));
+
+            si.RecordSocial(new("g-f", 0, "teacher", "found", Subject: "acad"));
+            si.RecordSocial(new("g-sup", 0, "teacher", "support", Other: "teacher", Subject: "acad"));
+            si.RecordSocial(new("g-j1", 0, "pupil", "join", Subject: "acad"));
+            si.RecordSocial(new("g-j2", 0, "student2", "join", Subject: "acad"));
+            si.RecordSocial(new("g-sup2", 0, "pupil", "support", Other: "teacher", Subject: "acad"));
+            si.Govern(new("c-ch", 0, "acad", "teacher", "charter", Site: "hall", Account: "treasury"));
+            si.Govern(new("c-vol", 0, "acad", "teacher", "volunteer"));
+            si.Govern(new("c-pay", 0, "acad", "pupil", "contribute", Amount: 20));
+
+            si.RecordSocial(new("see-lesson", 1, "teacher", "see", Subject: "kiln", Predicate: "heat", Value: "steady", Until: 50)
+            { Text = "Kiln heat is steady.", AlreadyObserved = true });
+            si.Govern(new("c-arch", 1, "acad", "teacher", "archive", Reference: "see-lesson"));
+            si.Govern(new("c-study", 1, "acad", "pupil", "study", Reference: "c-arch"));
+            si.Govern(new("c-inst", 2, "acad", "teacher", "instruct", Site: "hall", Other: "teacher",
+                Reference: "student2", Amount: 5, Service: "craft") { Origin = "see-lesson" });
+
+            var studySocial = si.ReadSocial(new("pupil")).Reports.Single(r => r.Origin == "see-lesson");
+            var studyLesson = si.ReadInstitution(new("acad", "pupil")).Lessons.Single(r => r.Origin == "see-lesson");
+            var instSocial = si.ReadSocial(new("student2")).Reports.Single(r => r.Origin == "see-lesson");
+            var instLesson = si.ReadInstitution(new("acad", "student2")).Lessons.Single(r => r.Origin == "see-lesson");
+            Require(studySocial.AlreadyObserved == null && studyLesson.AlreadyObserved == null &&
+                    instSocial.AlreadyObserved == null && instLesson.AlreadyObserved == null,
+                "Instruction and archive study must clear AlreadyObserved on derived SocialReport copies.");
+        }
     }
 
     private static void CheckTellRefusalsAndTellableScaling(string root)

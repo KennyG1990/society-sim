@@ -19,8 +19,7 @@ internal static class SourcedDialogue
         string text = e.Basis switch
         {
             "witnessed" => e.Text,
-            "reported" when e.Text.StartsWith(sourceLabel + " told me ", StringComparison.OrdinalIgnoreCase)
-                || e.Text.StartsWith(sourceLabel + " said ", StringComparison.OrdinalIgnoreCase) => e.Text,
+            "reported" when FactualReplies.HasAlreadyAttributedPrefix(e, sourceLabel, canUseName) => e.Text,
             "reported" => $"My source was {sourceLabel}: {e.Text}",
             "belief" => $"My belief: {e.Text}",
             "deception" => e.Text,

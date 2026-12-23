@@ -407,7 +407,7 @@ internal sealed partial class Social
         Check((e.OriginTick == null && e.Channel == null && e.Retracts == null && e.Observer == null && e.FalseClaim == null) || e.Kind == "courier");
         Check(e.Text == null || e.Kind is "see" or "lie" or "courier");
         if (e.Text != null) ModuleCatalog.CheckSingleLineText(e.Text, "text", 512);
-        Check(e.AlreadyObserved == null || e.Kind == "see");
+        Check(e.AlreadyObserved == null || (e.Kind == "see" && e.AlreadyObserved == true));
         foreach (var (field, name) in new[] { (e.Other, "other"), (e.Subject, "subject"), (e.Predicate, "predicate"), (e.Reference, "reference"),
             (e.Channel, "channel"), (e.Retracts, "retracts"), (e.Observer, "observer") })
             if (field != null) ModuleCatalog.CheckId(field, name);

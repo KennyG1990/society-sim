@@ -190,9 +190,7 @@ internal sealed class FactualReplies
             // Preserve the recorded units and precision in digit-bearing accounts. Spelled-out claims still need review.
             bool useProse = proposedLine != null && account.Basis != "belief" && account.SnapshotRevision==null &&
                 !account.Text.Any(char.IsDigit) && !proposedLine.Any(char.IsDigit) &&
-                (account.Basis != "reported" ||
-                 proposedLine.Contains(account.Source, StringComparison.OrdinalIgnoreCase) ||
-                 (canUseName && proposedLine.Contains(account.SourceName!, StringComparison.OrdinalIgnoreCase)));
+                HasAcceptedAttribution(proposedLine, account, canUseName);
             var candidate = new FactualReply(request.Turn, "account", useProse ? "model-wording-reviewed" : "selected-account",
                 useProse ? proposedLine! : line, account) { Veracity = VeracityOf(account) };
             candidate = RequireCoverage(turn, candidate);
@@ -260,8 +258,7 @@ internal sealed class FactualReplies
                 if (turn.Proposed.Reason == "selected-account")
                     return turn.Proposed with { Text = AccountLine(account, true, canUseName) };
                 if (turn.Proposed.Reason == "model-wording-reviewed" &&
-                    !turn.Proposed.Text.Contains(account.Source, StringComparison.OrdinalIgnoreCase) &&
-                    !canUseName)
+                    !HasAcceptedAttribution(turn.Proposed.Text, account, canUseName))
                 {
                     return new(request.Turn, "account", "review-selected-account", AccountLine(account, true, false), account)
                     {
@@ -300,14 +297,53 @@ internal sealed class FactualReplies
         return "belief";
     }
 
+    internal static bool HasAlreadyAttributedPrefix(Evidence e, string sourceLabel, bool canUseName) =>
+        e.Basis == "reported" &&
+        (canUseName && e.SourceName != null
+            ? e.Text.StartsWith(e.SourceName + " told me ", StringComparison.OrdinalIgnoreCase) ||
+              e.Text.StartsWith(e.SourceName + " said ", StringComparison.OrdinalIgnoreCase)
+            : e.SourceName == null &&
+              (e.Text.StartsWith(sourceLabel + " told me ", StringComparison.OrdinalIgnoreCase) ||
+               e.Text.StartsWith(sourceLabel + " said ", StringComparison.OrdinalIgnoreCase)));
+
+    private static bool ContainsStandaloneOrdinal(string text, string id)
+    {
+        for (int idx = 0; (idx = text.IndexOf(id, idx, StringComparison.Ordinal)) >= 0; idx += id.Length)
+        {
+            bool leftOk = idx == 0 || !char.IsLetterOrDigit(text[idx - 1]);
+            int end = idx + id.Length;
+            bool rightOk = end == text.Length || !char.IsLetterOrDigit(text[end]);
+            if (leftOk && rightOk) return true;
+        }
+        return false;
+    }
+
+    private static bool HasAcceptedAttribution(string prose, Evidence account, bool canUseName)
+    {
+        if (account.Basis != "reported") return true;
+        if (account.SourceName == null)
+            return prose.Contains(account.Source, StringComparison.OrdinalIgnoreCase);
+        if (canUseName && prose.Contains(account.SourceName, StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (!canUseName && string.Equals(account.Source, account.SourceName, StringComparison.Ordinal))
+            return false;
+        // When DisplayName was rejected (or unused), accept only standalone exact ActorId outside SourceName text.
+        string searchable = !canUseName
+            ? prose.Replace(account.SourceName, "\u001f",
+                string.Equals(account.Source, account.SourceName, StringComparison.OrdinalIgnoreCase)
+                    ? StringComparison.Ordinal
+                    : StringComparison.OrdinalIgnoreCase)
+            : prose;
+        return ContainsStandaloneOrdinal(searchable, account.Source);
+    }
+
     private static string AccountLine(Evidence account, bool spoken, bool canUseName = false)
     {
         string sourceLabel = canUseName && account.SourceName != null ? account.SourceName : account.Source;
         return account.Basis switch
         {
             "witnessed" => spoken ? account.Text : "What I remember: " + account.Text,
-            "reported" when account.Text.StartsWith(sourceLabel + " told me ", StringComparison.OrdinalIgnoreCase)
-                || account.Text.StartsWith(sourceLabel + " said ", StringComparison.OrdinalIgnoreCase) => account.Text,
+            "reported" when HasAlreadyAttributedPrefix(account, sourceLabel, canUseName) => account.Text,
             "reported" => $"My source was {sourceLabel}: {account.Text}",
             "belief" when spoken && account.Domain=="persona" && account.Kind=="selfPreference" => account.Text,
             "belief" => "My belief: " + account.Text,
