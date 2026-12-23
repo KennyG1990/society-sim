@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using SocietySim.Hosting;
 
+[RunsAlone]
 internal static class SpatialRegionsContract
 {
     private static void Require(bool ok, string message)
