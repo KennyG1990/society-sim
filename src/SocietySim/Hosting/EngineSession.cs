@@ -2833,18 +2833,26 @@ public sealed partial class EngineSession : IDisposable
                 amount: tr.Sequence);
         }
         if (behavior == null || !wake.Any) return;
-        if (wake.Groups.Count > 0 && command != null)
+        void AddWakeActor(string? actorId, bool onlyAffiliationless)
         {
-            foreach (string gid in wake.Groups)
+            if (actorId == null) return;
+            if (onlyAffiliationless && (identities?.AffiliationsUnsafe(actorId)?.Length ?? 0) != 0) return;
+            wake.Actors.Add(actorId);
+        }
+        void AddGroupActors(string? groupId, string? affiliationId, bool onlyAffiliationless)
+        {
+            if (command == null) return;
+            foreach (var grp in command.Status(new(GroupId: groupId, AffiliationId: affiliationId, IncludeDissolved: false)).Groups)
             {
-                foreach (var grp in command.Status(new(GroupId: gid, IncludeDissolved: false)).Groups)
-                {
-                    if (grp.LeaderId != null) wake.Actors.Add(grp.LeaderId);
-                    foreach (var gm in grp.Members)
-                        wake.Actors.Add(gm.ActorId);
-                }
+                AddWakeActor(grp.LeaderId, onlyAffiliationless);
+                foreach (var gm in grp.Members)
+                    AddWakeActor(gm.ActorId, onlyAffiliationless);
             }
         }
+        if (wake.Groups.Count > 0)
+            foreach (string gid in wake.Groups) AddGroupActors(gid, null, onlyAffiliationless: false);
+        if (wake.Affiliations.Count > 0)
+            foreach (string aff in wake.Affiliations) AddGroupActors(null, aff, onlyAffiliationless: true);
         if (wake.Regions.Count > 0 && regions != null)
         {
             foreach (string rid in wake.Regions)
@@ -2979,23 +2987,27 @@ public sealed partial class EngineSession : IDisposable
         }
         else if (q.ActorId != null)
         {
-            if (command != null)
+            var grp = command?.Status(new(ActorId: q.ActorId)).Groups
+                .OrderByDescending(g => g.Depth)
+                .ThenBy(g => g.GroupId, StringComparer.Ordinal)
+                .FirstOrDefault();
+            if (grp != null) resolvedGroup = grp.GroupId;
+            if (q.AffiliationId == null)
             {
-                var grp = command.Status(new(ActorId: q.ActorId)).Groups
-                    .OrderByDescending(g => g.Depth)
-                    .ThenBy(g => g.GroupId, StringComparer.Ordinal)
-                    .FirstOrDefault();
-                if (grp != null)
-                {
-                    if (q.GroupId == null) resolvedGroup = grp.GroupId;
-                    if (q.AffiliationId == null) resolvedAff = grp.AffiliationId;
-                    if (q.SiteId == null) resolvedSite = grp.SiteId;
-                }
+                var actorAffs = identities?.AffiliationsUnsafe(q.ActorId);
+                resolvedAff = actorAffs is { Length: > 0 }
+                    ? (grp?.AffiliationId != null &&
+                       Array.BinarySearch(actorAffs, grp.AffiliationId, StringComparer.Ordinal) >= 0
+                        ? grp.AffiliationId
+                        : actorAffs[0])
+                    : grp?.AffiliationId;
             }
+            if (q.SiteId == null)
+                resolvedSite = behavior?.SiteOfActor(q.ActorId) ?? grp?.SiteId;
         }
         if (q.AffiliationId == null && resolvedAff == null && q.ActorId != null &&
-            identities!.AffiliationsUnsafe(q.ActorId) is { Length: > 0 } actorAffs)
-            resolvedAff = actorAffs[0];
+            identities!.AffiliationsUnsafe(q.ActorId) is { Length: > 0 } fallbackAffs)
+            resolvedAff = fallbackAffs[0];
         if (q.SiteId == null && resolvedSite == null && q.ActorId != null)
             resolvedSite = behavior?.SiteOfActor(q.ActorId);
 

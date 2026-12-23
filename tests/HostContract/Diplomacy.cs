@@ -372,6 +372,73 @@ internal static class DiplomacyContract
                 !s.EvaluateDiplomacyAccess(new("alpha", "gamma", "transit")).Allowed &&
                 s.EvaluateDiplomacyAccess(new("alpha", "gamma", "transit")).EffectiveRelation == "hostile",
             "Hostile relation must block transit for both victim pairs.");
+
+        // 4-party multi-initiator terminateToHostile: 2 initiators x 2 victims => 4 breaches, 4 hostile pairs, 1 treatyBroken
+        s.BindActor(new("hk-p1", "unit-p1", "field", Affiliations: ["q-init1"]));
+        s.BindActor(new("hk-p2", "unit-p2", "field", Affiliations: ["q-init2"]));
+        s.BindActor(new("hk-p3", "unit-p3", "field", Affiliations: ["q-vic1"]));
+        s.BindActor(new("hk-p4", "unit-p4", "field", Affiliations: ["q-vic2"]));
+        s.DefineDiplomaticTreaty(new("t-quad", 4, "tr-quad", "establish", "allied",
+            ["q-init1", "q-init2", "q-vic1", "q-vic2"], BreachPolicy: "terminateToHostile"));
+        Require(s.RecordEncounter(new("e-quad", 5, "enc-quad", "raid", "repelled",
+            [
+                new("q-init1", "repelled", Initiator: true, ParticipantActorIds: ["unit-p1"]),
+                new("q-init2", "repelled", Initiator: true, ParticipantActorIds: ["unit-p2"]),
+                new("q-vic1", "hold", ParticipantActorIds: ["unit-p3"]),
+                new("q-vic2", "hold", ParticipantActorIds: ["unit-p4"])
+            ],
+            SiteId: "border-pass", AutoDetectBreaches: true)),
+            "4-party multi-initiator encounter e-quad failed.");
+        var stQuad = s.DiplomacyStatus(new(IncludeInactive: true, IncludeHistory: true));
+        Require(stQuad.Treaties.Single(t => t.TreatyId == "tr-quad").Status == "broken", "Expected tr-quad broken.");
+        Require(stQuad.RecentTransitions.Count(t => t.Kind == "treatyBroken" && t.EntityId == "tr-quad") == 1,
+            "Expected exactly one treatyBroken transition for tr-quad.");
+        var encQuad = stQuad.Encounters.Single(e => e.EncounterId == "enc-quad");
+        Require(encQuad.DetectedBreachIds.Length == 4,
+            $"Expected 4 detected breaches on 4-party encounter, got {encQuad.DetectedBreachIds.Length}.");
+        var quadBreaches = stQuad.Breaches.Where(b => encQuad.DetectedBreachIds.Contains(b.BreachId)).ToArray();
+        foreach (string init in new[] { "q-init1", "q-init2" })
+        {
+            foreach (string vic in new[] { "q-vic1", "q-vic2" })
+            {
+                Require(quadBreaches.Any(b => b.OffenderId == init && b.VictimId == vic),
+                    $"Missing breach record for ({init}, {vic}).");
+                Require(!s.EvaluateDiplomacyAccess(new(init, vic, "transit")).Allowed &&
+                        s.EvaluateDiplomacyAccess(new(init, vic, "transit")).EffectiveRelation == "hostile",
+                    $"Expected hostile transit block for ({init}, {vic}).");
+            }
+        }
+        Require(stQuad.Treaties.Count(t => t.Relation == "hostile" &&
+                (t.MemberAffiliations.Contains("q-init1") || t.MemberAffiliations.Contains("q-init2"))) == 4,
+            "Expected exactly 4 hostile pair treaties for 2x2 breach.");
+
+        // 3-party multi-victim suspend breach policy: 1 initiator x 2 victims => 2 breaches, 1 treatySuspended
+        s.BindActor(new("hk-s1", "unit-s1", "field", Affiliations: ["s-off"]));
+        s.BindActor(new("hk-s2", "unit-s2", "field", Affiliations: ["s-vic1"]));
+        s.BindActor(new("hk-s3", "unit-s3", "field", Affiliations: ["s-vic2"]));
+        s.DefineDiplomaticTreaty(new("t-sus", 5, "tr-sus", "establish", "allied",
+            ["s-off", "s-vic1", "s-vic2"], BreachPolicy: "suspend"));
+        Require(s.RecordEncounter(new("e-sus", 6, "enc-sus", "raid", "repelled",
+            [
+                new("s-off", "repelled", Initiator: true, ParticipantActorIds: ["unit-s1"]),
+                new("s-vic1", "hold", ParticipantActorIds: ["unit-s2"]),
+                new("s-vic2", "hold", ParticipantActorIds: ["unit-s3"])
+            ],
+            SiteId: "border-pass", AutoDetectBreaches: true)),
+            "3-party suspend encounter e-sus failed.");
+        var stSus = s.DiplomacyStatus(new(IncludeInactive: true, IncludeHistory: true));
+        Require(stSus.Treaties.Single(t => t.TreatyId == "tr-sus").Status == "suspended", "Expected tr-sus suspended.");
+        Require(stSus.RecentTransitions.Count(t => t.Kind == "treatySuspended" && t.EntityId == "tr-sus") == 1,
+            "Expected exactly one treatySuspended transition for tr-sus.");
+        var encSus = stSus.Encounters.Single(e => e.EncounterId == "enc-sus");
+        Require(encSus.DetectedBreachIds.Length == 2,
+            $"Expected 2 detected breaches on 3-party suspend encounter, got {encSus.DetectedBreachIds.Length}.");
+        var susBreaches = stSus.Breaches.Where(b => encSus.DetectedBreachIds.Contains(b.BreachId)).ToArray();
+        Require(susBreaches.Select(b => b.VictimId).Order(StringComparer.Ordinal).SequenceEqual(["s-vic1", "s-vic2"]),
+            "Missing suspend breach victim record.");
+        Require(!s.EvaluateDiplomacyAccess(new("s-off", "s-vic1", "support")).Allowed &&
+                s.EvaluateDiplomacyAccess(new("s-off", "s-vic1", "support")).EffectiveRelation == "neutral",
+            "Suspended allied treaty must drop support access back to neutral.");
     }
 
     private static void CheckPostureRulesAndLiveSensorsSupplyCommand(string root)
@@ -648,8 +715,34 @@ internal static class DiplomacyContract
                 [new("aff-1", "draw"), new("aff-2", "draw")], AutoDetectBreaches: false));
             Require(s.DiplomacyStatus().FoldedEncounters == 1, "Expected encounter rollover at 8192.");
 
-            for (int i = 0; i < DiplomacyBook.MaxBreaches; i++)
+            for (int i = 0; i < DiplomacyBook.MaxBreaches - 1; i++)
                 s.ReportTreatyBreach(new($"br-r-{i}", 5, $"b-{i}", "t-over", "aff-1", "aff-2"));
+
+            // Atomic UndoLog rollback mid-encounter when breach #2 hits same-tick MaxBreaches capacity
+            s.BindActor(new("hk-ca", "u-ca", "agent", Affiliations: ["cap-a"]));
+            s.BindActor(new("hk-cb", "u-cb", "agent", Affiliations: ["cap-b"]));
+            s.BindActor(new("hk-cc", "u-cc", "agent", Affiliations: ["cap-c"]));
+            s.DefineDiplomaticTreaty(new("t-cap", 5, "tr-cap", "establish", "allied",
+                ["cap-a", "cap-b", "cap-c"], BreachPolicy: "terminateToHostile"));
+            var stBeforeCap = s.DiplomacyStatus(new(IncludeInactive: true, IncludeHistory: true));
+            Reject<InvalidOperationException>(() => s.RecordEncounter(new("e-cap-fail", 5, "enc-cap-fail", "raid", "repelled",
+                [
+                    new("cap-a", "repelled", Initiator: true, ParticipantActorIds: ["u-ca"]),
+                    new("cap-b", "hold", ParticipantActorIds: ["u-cb"]),
+                    new("cap-c", "hold", ParticipantActorIds: ["u-cc"])
+                ],
+                AutoDetectBreaches: true)),
+                "capacity");
+            var stAfterCap = s.DiplomacyStatus(new(IncludeInactive: true, IncludeHistory: true));
+            Require(stAfterCap.Treaties.Single(t => t.TreatyId == "tr-cap").Status == "active",
+                "Rolled-back multi-victim encounter left tr-cap non-active.");
+            Require(stAfterCap.Breaches.Length == DiplomacyBook.MaxBreaches - 1 &&
+                    stAfterCap.TransitionSequence == stBeforeCap.TransitionSequence &&
+                    stAfterCap.Encounters.All(e => e.EncounterId != "enc-cap-fail") &&
+                    !stAfterCap.Treaties.Any(t => t.Relation == "hostile" && t.MemberAffiliations.Contains("cap-a")),
+                "Mid-encounter MaxBreaches capacity failure leaked partial breaches, transitions, or hostile treaties.");
+
+            s.ReportTreatyBreach(new($"br-r-{DiplomacyBook.MaxBreaches - 1}", 5, $"b-{DiplomacyBook.MaxBreaches - 1}", "t-over", "aff-1", "aff-2"));
             // Atomic rollback test: report same-tick duplicate breachId at capacity -> must preserve FoldedBreaches == 0
             Reject<ArgumentException>(() => s.ReportTreatyBreach(new("br-dup-check", 5, "b-0", "t-over", "aff-1", "aff-2")), "already exists");
             Require(s.DiplomacyStatus().FoldedBreaches == 0, "Failed same-tick breach must not evict prior breach.");
@@ -929,6 +1022,9 @@ internal static class DiplomacyContract
                     "Region posture rule creation failed to wake actors in region-a.");
                 Require(sw.ReadAutonomy(new("g-mem")).Actor!.Due == gmDue && sw.ReadAutonomy(new("bystander")).Actor!.Due == byDue,
                     "Region posture rule creation spuriously woke actors outside region-a.");
+                Require(sw.EvaluatePosture(new(ActorId: "g-mem")).WinningRuleId != "rule-sc-reg" &&
+                        sw.EvaluatePosture(new(ActorId: "reg-only")).WinningRuleId == "rule-sc-reg",
+                    "EvaluatePosture must follow physical actor site rather than group SiteId for region posture rules.");
 
                 AdvanceUntilActorDone(sw, 6, ref scBatch);
                 gmDue = sw.ReadAutonomy(new("g-mem")).Actor!.Due;
@@ -960,6 +1056,103 @@ internal static class DiplomacyContract
                 sw.AdvanceDiplomacy(new("adv-sc-12", 12));
                 Require(new[] { "g-lead", "g-mem", "reg-only", "bystander" }.All(aid => sw.ReadAutonomy(new(aid)).Actor!.Due == 12),
                     "Global posture rule expiry failed to wake all sleeping actors.");
+
+                // 4) activeCohesion (RecoveryRatePerTick: 1) projection wakeup for group (tick 14) and region (tick 16)
+                AdvanceUntilActorDone(sw, 12, ref scBatch);
+                sw.SetCohesionState(new("cs-sc-grp-rec", 13, "group", "grp-wk", CohesionSet: 99, RecoveryRatePerTick: 1));
+                AdvanceUntilActorDone(sw, 13, ref scBatch);
+                roDue = sw.ReadAutonomy(new("reg-only")).Actor!.Due;
+                byDue = sw.ReadAutonomy(new("bystander")).Actor!.Due;
+                Require(roDue > 16 && byDue > 16, "Non-members woke unexpectedly before tick 14.");
+                sw.AdvanceDiplomacy(new("adv-sc-coh-grp", 14));
+                Require(sw.ReadAutonomy(new("g-lead")).Actor!.Due == 14 && sw.ReadAutonomy(new("g-mem")).Actor!.Due == 14,
+                    "Active group cohesion recovery failed to wake group leader/member.");
+                Require(sw.ReadAutonomy(new("reg-only")).Actor!.Due == roDue && sw.ReadAutonomy(new("bystander")).Actor!.Due == byDue,
+                    "Active group cohesion recovery spuriously woke non-members.");
+
+                AdvanceUntilActorDone(sw, 14, ref scBatch);
+                sw.SetCohesionState(new("cs-sc-reg-rec", 15, "region", "region-a", CohesionSet: 99, RecoveryRatePerTick: 1));
+                AdvanceUntilActorDone(sw, 15, ref scBatch);
+                gmDue = sw.ReadAutonomy(new("g-mem")).Actor!.Due;
+                byDue = sw.ReadAutonomy(new("bystander")).Actor!.Due;
+                Require(gmDue > 18 && byDue > 18, "Outside-region actors woke unexpectedly before tick 16.");
+                sw.AdvanceDiplomacy(new("adv-sc-coh-reg", 16));
+                Require(sw.ReadAutonomy(new("g-lead")).Actor!.Due == 16 && sw.ReadAutonomy(new("reg-only")).Actor!.Due == 16,
+                    "Active region cohesion recovery failed to wake actors in region-a.");
+                Require(sw.ReadAutonomy(new("g-mem")).Actor!.Due == gmDue && sw.ReadAutonomy(new("bystander")).Actor!.Due == byDue,
+                    "Active region cohesion recovery spuriously woke actors outside region-a.");
+            }
+
+            // Sustained-activity group-member wakeup + Option A EvaluatePosture affiliation precedence & affiliationless fallback wakeups
+            string susWakeSlot = Path.Combine(root, "dip-wake-sus.sim");
+            var mfSus = Manifest("w-dip-wk-sus", ["behavior", "command", "regions"], ["opportunities", "actionOutcomes"], encoding: null);
+            using (var ws = EngineSession.Connect(mfSus, susWakeSlot))
+            {
+                ws.DefineNeed(new("focus", 100, 1, 2));
+                ws.SetupAutonomy(new([new("hub-a", ["hub-b"], []), new("hub-b", ["hub-a"], [])], Execution: "host"));
+                ws.DefineRegion(new("reg-s", 0, "region-a", SiteIds: ["hub-a"]));
+
+                ws.BindActor(new("hk-sl", "sus-lead", "officer", Affiliations: ["bronze"]));
+                ws.BindActor(new("hk-sm", "sus-mem", "crew"));
+                ws.BindActor(new("hk-al", "af-lead", "officer", Affiliations: ["indigo"]));
+                ws.BindActor(new("hk-af", "affless", "crew"));
+                ws.BindActor(new("hk-om", "ov-mem", "crew", Affiliations: ["silver"]));
+
+                ws.AddNeed(new("sus-lead", "focus", 95));
+                ws.EnrollActor(new("sus-lead", "hub-a", Threshold: 50));
+                ws.AddNeed(new("af-lead", "focus", 95));
+                ws.EnrollActor(new("af-lead", "hub-a", Threshold: 50));
+                ws.AddNeed(new("sus-mem", "focus", 30));
+                ws.EnrollActor(new("sus-mem", "hub-b", Threshold: 80));
+                ws.AddNeed(new("affless", "focus", 95));
+                ws.EnrollActor(new("affless", "hub-b", Threshold: 50));
+                ws.AddNeed(new("ov-mem", "focus", 95));
+                ws.EnrollActor(new("ov-mem", "hub-b", Threshold: 50));
+
+                ws.DefineSustainedActivity(new("watch", 1, "hub-b", IntervalTicks: 10, MinDuration: 10, MaxDuration: 40,
+                    [new("focus", 10)], WindowStart: 0, WindowEnd: 100, CheckInterval: 10, StopThreshold: 90));
+                ws.DefineCommandGroup(new("cg-s1", 0, "grp-sus-1", "sus-lead", AffiliationId: "bronze",
+                    Members: [new("sus-mem", "crew")], SiteId: "hub-a"));
+                ws.DefineCommandGroup(new("cg-s2", 0, "grp-sus-2", "af-lead", AffiliationId: "indigo",
+                    Members: [new("affless", "crew"), new("ov-mem", "crew")], SiteId: "hub-a"));
+
+                var ev0 = ws.AdvanceAutonomy(new(0, 16, 1)).Events;
+                Require(ev0.Any(e => e.ActorId == "sus-mem" && e.Kind == "sustainedStart"),
+                    "Expected sus-mem to start sustained watch at tick 0.");
+                string occId = ws.ReadAutonomy(new("sus-mem")).Actor!.Choice!.GoalId!;
+                Require(ws.ReportSustainedActivity(new("w-dip-wk-sus", "en-sm", "sus-mem", occId, "watch", "entered", 0)).State == "occupied",
+                    "Expected sus-mem to enter sustained watch.");
+
+                long afDue0 = ws.ReadAutonomy(new("affless")).Actor!.Due;
+                long omDue0 = ws.ReadAutonomy(new("ov-mem")).Actor!.Due;
+                Require(ws.ReadAutonomy(new("sus-mem")).Actor!.Due > 5 && afDue0 > 12 && omDue0 > 12,
+                    "Expected occupied sus-mem (>5) and sleeping hub-b actors (>12) before diplomacy triggers.");
+
+                // 1) Group rule wakes occupied sustained-activity member
+                ws.DefinePostureRule(new("pr-sus-grp", 1, "rule-sus-grp", "group", "grp-sus-1", DefaultPosture: "evade"));
+                Require(ws.ReadAutonomy(new("sus-mem")).Actor!.Due == 1,
+                    "Group posture rule failed to wake sustained-activity group member.");
+                Require(ws.ReadAutonomy(new("affless")).Actor!.Due == afDue0 && ws.ReadAutonomy(new("ov-mem")).Actor!.Due == omDue0,
+                    "grp-sus-1 posture rule spuriously woke non-members.");
+
+                // 2) Region rule does not wake actors physically at hub-b even when grp-sus-2.SiteId is hub-a
+                ws.DefinePostureRule(new("pr-sus-reg", 2, "rule-sus-reg", "region", "region-a", DefaultPosture: "evade"));
+                Require(ws.ReadAutonomy(new("affless")).Actor!.Due == afDue0 && ws.ReadAutonomy(new("ov-mem")).Actor!.Due == omDue0,
+                    "Region rule spuriously woke group members physically at hub-b.");
+                Require(ws.EvaluatePosture(new(ActorId: "affless")).WinningRuleId != "rule-sus-reg" &&
+                        ws.EvaluatePosture(new(ActorId: "ov-mem")).WinningRuleId != "rule-sus-reg",
+                    "EvaluatePosture must follow physical site hub-b rather than grp-sus-2 SiteId hub-a.");
+
+                // 3) Affiliation rule wakes affiliationless group member inheriting grp-sus-2 AffiliationId, not explicit silver member
+                ws.DefinePostureRule(new("pr-sus-aff", 3, "rule-sus-aff", "affiliation", "indigo", DefaultPosture: "evade"));
+                Require(ws.ReadAutonomy(new("affless")).Actor!.Due == 3,
+                    "Affiliation rule failed to wake affiliationless group member inheriting grp-sus-2 AffiliationId.");
+                Require(ws.ReadAutonomy(new("ov-mem")).Actor!.Due == omDue0,
+                    "Affiliation rule spuriously woke group member with explicit silver identity.");
+                Require(ws.EvaluatePosture(new(ActorId: "affless")).WinningRuleId == "rule-sus-aff",
+                    "Affiliationless group member must fall back to group AffiliationId in EvaluatePosture.");
+                Require(ws.EvaluatePosture(new(ActorId: "ov-mem")).WinningRuleId != "rule-sus-aff",
+                    "Explicit identity affiliation must override group AffiliationId in EvaluatePosture.");
             }
 
             // Fork isolation
