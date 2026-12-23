@@ -45,10 +45,14 @@ internal static class ClockKeepsMovingContract
                         OverInTime(Path.Combine(directory, $"clock-over-{reason}-{over}-{pace}.sim"), reason, over, pace);
                 foreach (bool payable in new[] { true, false })
                     TwoDuties(Path.Combine(directory, $"clock-duties-{payable}-{pace}.sim"), payable, pace);
+                foreach (bool idle in new[] { false, true })
+                    foreach (string gone in new[] { "right", "access", "both", "for good" })
+                        foreach (var (until, period) in new[] { (2, 0), (5, 0), (11, 0), (5, 10), (11, 10), (14, 10) })
+                            JobCountsAgain(Path.Combine(directory, $"clock-again-{gone}-{until}-{period}-{idle}-{pace}.sim"), gone, until, period, idle, pace);
             }
         });
         Require(checks.Wait(TimeSpan.FromMinutes(2)), "A call never returned.");
-        Console.WriteLine("PASS: ClockKeepsMoving (#391, #392) trapped and exhausted people never stop the clock.");
+        Console.WriteLine("PASS: ClockKeepsMoving (#391, #392, #400) trapped and exhausted people never stop the clock, and jobs that count again start on time.");
     }
 
     private static HostManifest Manifest(string? encoding = null) =>
@@ -268,6 +272,50 @@ internal static class ClockKeepsMovingContract
         Stopped(game, 1, where);
     }
 
+    /// <summary>
+    /// A job from tick 3 to 20, or from 3 to 6 and every 10 ticks, rests on a right. The host takes the right back or reports that the place gives
+    /// no access. The job counts again when the right would have ended or when the report is too old to trust. Nothing else happens then, so the
+    /// clock itself must stop there, and not earlier.
+    /// </summary>
+    private static void JobCountsAgain(string slot, string gone, int until, int period, bool idle, int pace)
+    {
+        string where = $"a job {(period > 0 ? $"every {period} ticks " : "")}without its right ({gone}) until tick {until}, {(idle ? "idle" : "with free time")}, {pace} ticks per call";
+        using var game = EngineSession.Connect(Manifest(), slot);
+        Playground(game, 1, 0, idle, retention: gone is "access" or "both" ? until : 100);
+        game.BindActor(new("bo", "bo", "person"));
+        game.AddNeed(new("bo", "rest", 100));
+        game.EnrollActor(new("bo", "moor"));
+        foreach (string id in new[] { "key", "pass" }) game.ReportEntitlement(new("clock", id, "guild", 1, 0, 30, true, TargetId: "gate"));
+        int rightEnds = gone switch { "access" => 18, "both" => 1, _ => until };
+        game.SubmitOffer(new("job", 1, "a0", "bo", "guild", 5, [new OfferTerm("watch")
+        {
+            ValidUntil = 30, Duties = [new LinkedDuty("guard", "serve", 1, "gate", 3, period > 0 ? 6 : 20, Importance: 90, Period: period)],
+            Rights = [new LinkedRight("enter", "key", 0, rightEnds, ActionId: "serve", Version: 1, TargetId: "gate"),
+                new LinkedRight("stay", "pass", 0, 19, ActionId: "serve", Version: 1, TargetId: "gate")],
+            Withdrawal = gone == "for good" ? new(TerminateOnEntitlementLoss: true) : null
+        }]));
+        var answer = game.ConsiderOffer(new("job", 1, "a0", "guild"));
+        Require(answer.Token != null && game.AuthorizeOffer(new("job", 1, "a0", "guild", answer.TermId!, answer.Token, true)), $"Setup: a0 must take the job, got {answer.Decision} {answer.Reason}.");
+        if (gone != "right" && gone != "for good") game.ReportFacility(new("a0", "home", "warden", 1, 0, false, true, []));
+        if (gone != "access") Require(game.ReportEntitlement(new("clock", "key", "guild", 2, 0, 30, false, TargetId: "gate")), "Setup: the right must be lost.");
+
+        var events = new List<LifeEvent>();
+        long batch = 0;
+        for (long now = 0; now <= 40; now += pace)
+        {
+            var result = game.AdvanceAutonomy(new(now, 512, ++batch));
+            Require(result.CaughtUp, $"{where}: the clock stopped at tick {result.Tick}.");
+            events.AddRange(result.Events.Where(e => e.ActorId == "a0"));
+        }
+        long? began = events.FirstOrDefault(e => e.Step?.ActionId == "serve")?.Tick;
+        long? expected = gone == "for good" ? null : period > 0 && until == 11 ? 13 : Math.Max(3, until);
+        Require(began == expected, $"{where}: the job must begin at tick {expected?.ToString() ?? "never"}, not {began?.ToString() ?? "never"}.");
+        if (idle)
+            Require(events.First(e => e.Tick > 0).Tick == (expected ?? 16), $"{where}: a0 must sleep until the job, not wake at tick {events.First(e => e.Tick > 0).Tick}.");
+        else if (expected is null or > 8)
+            Require(events[0] is { Tick: 0, Step.ActionId: "play" }, $"{where}: there is time to play first.");
+    }
+
     // a0 starts to play at tick 0 and would be done at tick 8.
     private static long Playing(EngineSession game, string where)
     {
@@ -293,20 +341,21 @@ internal static class ClockKeepsMovingContract
             Require(stopped.Length == 0 && game.ReadAutonomy(new("a0")).Actor!.Step is { ActionId: "play" }, $"{where}: playing must go on.");
     }
 
-    private static void Playground(EngineSession game, int threshold, int fatigue)
+    private static void Playground(EngineSession game, int threshold, int fatigue, bool idle = false, int retention = 100)
     {
         foreach (string need in new[] { "rest", "fun", "duty" }) game.DefineNeed(new(need, 100, need == "rest" ? fatigue : 0));
         foreach (string resource in new[] { "toy", "post" }) game.DefineResource(new(resource, 1000));
         game.DefineAction(new("play", 1, "toy", 8, 8, [new("fun", 16), new("rest", -24)]) { Discretionary = true, Divisible = true });
         game.DefineAction(new("guard", 1, "post", 1, 1, [new("duty", 1)]));
+        game.DefineAction(new("serve", 1, "post", 1, 1, [new("duty", 1)]) { AgreementOnly = true });
         game.SupplyTarget(new("toys", "toy", 800, 1));
         game.SupplyTarget(new("gate", "post", 800, 1));
-        game.SetupAutonomy(new([new("home", [], ["toys", "gate"]), new("moor", [], [])]));
+        game.SetupAutonomy(new([new("home", [], ["toys", "gate"]), new("moor", [], [])], Retention: retention));
         game.BindActor(new("ada", "a0", "person"));
         foreach (var (need, level) in new[] { ("rest", 60), ("fun", 50), ("duty", 50) }) game.AddNeed(new("a0", need, level));
         game.EnrollActor(new("a0", "home", Threshold: threshold)
         {
-            Discretionary = new(true, Cooldown: 2, SocialWeight: 0, GatheringWeight: 0, SelfMaintenanceWeight: 150)
+            Discretionary = idle ? null : new(true, Cooldown: 2, SocialWeight: 0, GatheringWeight: 0, SelfMaintenanceWeight: 150)
         });
         game.BeginDeltaFeed(new(Capacity: 1024));
     }
