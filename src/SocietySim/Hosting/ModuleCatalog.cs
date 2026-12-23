@@ -111,6 +111,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? AffectVersion { get; init; }
     public int? DailyMoodVersion { get; init; }
     public int? SkillMasteryVersion { get; init; }
+    public int? SkillProfileVersion { get; init; }
     public int? ApprenticeshipVersion { get; init; }
     public int? CrewProjectVersion { get; init; }
     public int? SettlementNetworkVersion { get; init; }
@@ -160,10 +161,11 @@ public static class ModuleCatalog
             ["recordAffect", "supportAffect", "affectStatus", "setMoodPolicy", "defineMoodCause", "recordMoodCause", "advanceMood"],
             ["identity"]) { AffectVersion = 1, DailyMoodVersion = 1 },
         new("skills", [], ["skillMastery", "apprenticeships", "crewProjects"],
-            ["recordSkillGain", "skillStatus", "startApprenticeship", "completeApprenticeshipShift",
+            ["recordSkillGain", "skillStatus", "setSkillRustPolicy", "setSkillTalent", "setStartingSkill",
+             "startApprenticeship", "completeApprenticeshipShift",
              "manageApprenticeship", "apprenticeshipStatus", "createCrewProject", "assignCrewMember",
              "commitCrewPool", "completeCrewStage", "manageCrewProject", "crewProjectStatus"],
-            ["identity"]) { SkillMasteryVersion = 1, ApprenticeshipVersion = 1, CrewProjectVersion = 1 },
+            ["identity"]) { SkillMasteryVersion = 1, SkillProfileVersion = 1, ApprenticeshipVersion = 1, CrewProjectVersion = 1 },
         new("network", [], ["settlementNetwork"],
             ["defineSettlement", "defineRoute", "setSettlementRelation", "dispatchCaravan",
              "reportCaravanEvent", "arriveCaravan", "sendDelayedMessage", "deliverDelayedMessages",

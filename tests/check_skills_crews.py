@@ -69,15 +69,15 @@ def test_catalog_and_disabled_parity(root: Path, dotnet: str, GameConnection) ->
     modules = _cli(root, dotnet, "modules")
     by_id = {m["id"]: m for m in modules["modules"]}
     sk = by_id["skills"]
-    assert sk["skillMasteryVersion"] == 1 and sk["apprenticeshipVersion"] == 1 and sk["crewProjectVersion"] == 1
+    assert sk["skillMasteryVersion"] == 1 and sk["skillProfileVersion"] == 1 and sk["apprenticeshipVersion"] == 1 and sk["crewProjectVersion"] == 1
     assert sk["requiresModules"] == ["identity"]
     assert set(sk["operations"]) == {
-        "recordSkillGain", "skillStatus",
+        "recordSkillGain", "skillStatus", "setSkillRustPolicy", "setSkillTalent", "setStartingSkill",
         "startApprenticeship", "completeApprenticeshipShift", "manageApprenticeship", "apprenticeshipStatus",
         "createCrewProject", "assignCrewMember", "commitCrewPool", "completeCrewStage", "manageCrewProject", "crewProjectStatus",
     }
     caps = modules["capabilities"]
-    assert caps["skillMastery"]["version"] == 1 and caps["apprenticeship"]["version"] == 1 and caps["crewProject"]["version"] == 1
+    assert caps["skillMastery"]["version"] == 1 and caps["skillProfile"]["version"] == 1 and caps["apprenticeship"]["version"] == 1 and caps["crewProject"]["version"] == 1
 
     # Disabled skills retains zero extra JSON footprint on WorkImage:
     cfg_off, slot_off = _cfg(
@@ -990,7 +990,73 @@ def main(argv: list[str] | None = None) -> None:
         test_crew_projects_dag_pooling_and_recovery(root, GameConnection)
         test_retire_without_social_and_tamper_vectors(root, args.dotnet, GameConnection)
         test_hardening_parked_overlap_refund_and_deliver(root, args.dotnet, GameConnection)
-    print("PASS skills: verified-work mastery/rust, apprenticeships, crew DAG pooling/recovery, br2, and tamper checks")
+        test_talent_starting_and_configurable_rust(root, args.dotnet, GameConnection)
+    print("PASS skills: verified-work mastery/rust, talent/starting/floors, apprenticeships, crew DAG pooling/recovery, br2, and tamper checks")
+
+
+def test_talent_starting_and_configurable_rust(root: Path, dotnet: str, GameConnection) -> None:
+    for enc in (None, "br2"):
+        tag = enc or "plain"
+        cfg, slot = _cfg(
+            root, f"skills-profile-{tag}",
+            ["identity", "economy", "commerce", "skills"],
+            ["actorIds", "accountIds", "openingBalances", "placeIds", "goodIds"],
+            encoding=enc,
+            compaction={"retainObservations": 8, "retainTransfers": 8, "retainUses": 8} if enc == "br2" else None,
+        )
+        with GameConnection(cfg, slot) as g:
+            for a in ("vet", "fast", "slow", "coord"):
+                g.call("bindActor", actorId=a, hostKey=a, kind="person")
+            # Starting level w/ source + talent scaling across apprenticeship shifts + piecewise rust floors:
+            assert g.call("setSkillRustPolicy", eventId="rp-1", tick=0, skillDomain="smithing",
+                          graceTicks=5, ticksPerDecay=2, floorMode="milestones", milestones=[100, 300, 700])["applied"]
+            assert g.call("setStartingSkill", eventId="ss-vet", tick=0, actorId="vet",
+                          skillDomain="smithing", level=750, source="guild-master")["applied"]
+            # Cannot claim starting skill twice:
+            denied(g, "setStartingSkill", eventId="ss-vet-2", tick=0, actorId="vet",
+                   skillDomain="smithing", level=800, source="second")
+
+            assert g.call("setSkillTalent", eventId="tl-fast", tick=0, actorId="fast",
+                          skillDomain="smithing", talentBps=20_000, source="prodigy")["applied"]
+            assert g.call("setSkillTalent", eventId="tl-slow", tick=0, actorId="slow",
+                          skillDomain="smithing", talentBps=5_000, source="cautious")["applied"]
+
+            assert g.call("startApprenticeship", eventId="ap-f", tick=0, contractId="c-f",
+                          masterId="vet", apprenticeId="fast", skillDomain="smithing", site="forge",
+                          targetShifts=4, minMasterLevel=700)["applied"]
+            assert g.call("startApprenticeship", eventId="ap-s", tick=0, contractId="c-s",
+                          masterId="vet", apprenticeId="slow", skillDomain="smithing", site="forge",
+                          targetShifts=4, minMasterLevel=700)["applied"]
+            assert g.call("completeApprenticeshipShift", eventId="sh-f1", tick=1, contractId="c-f",
+                          site="forge", baseGain=20)["applied"]
+            assert g.call("completeApprenticeshipShift", eventId="sh-s1", tick=2, contractId="c-s",
+                          site="forge", baseGain=20)["applied"]
+
+            st = g.call("skillStatus", skillDomain="smithing", asOfTick=200)
+            by_actor = {row["actorId"]: row for row in st["skills"]}
+            assert by_actor["vet"]["level"] == 700 and by_actor["vet"]["floorLevel"] == 700
+            assert by_actor["vet"]["startingLevel"] == 750 and by_actor["vet"]["startingSource"] == "guild-master"
+            # fast gained floor( (20 + (11500-10000)/40=37 => 57) * 2.0 ) = 100? 57*2=114 -> above 100 milestone -> floor 100!
+            assert by_actor["fast"]["level"] == 100 and by_actor["fast"]["floorLevel"] == 100 and by_actor["fast"]["talentBps"] == 20_000
+            assert by_actor["slow"]["level"] == 0 and by_actor["slow"]["talentBps"] == 5_000
+            assert st["rustPolicies"][0]["milestones"] == [100, 300, 700]
+            g.call("save")
+
+        if enc is None:
+            _, rest = slot.read_bytes().split(b"\n", 1)
+            bad = json.loads(rest[32:])
+            bad["skills"]["rustPolicies"][0]["floorMode"] = "fixed"
+            bad["skills"]["rustPolicies"][0]["floorLevel"] = 300
+            bad["skills"]["rustPolicies"][0].pop("milestones", None)
+            bad_raw, bad_sha = _seal_plain(bad)
+            bad_slot = root / "tamper-rust-policy.sim"
+            bad_slot.write_bytes(bad_raw)
+            _rejected_open(root, dotnet, cfg, bad_slot, bad_sha, "tampered-rust-policy")
+
+        with GameConnection(cfg, slot) as g2:
+            st2 = g2.call("skillStatus", skillDomain="smithing", asOfTick=200)
+            by2 = {row["actorId"]: row for row in st2["skills"]}
+            assert by2["vet"]["level"] == 700 and by2["fast"]["level"] == 100 and by2["vet"]["startingSource"] == "guild-master"
 
 
 if __name__ == "__main__":

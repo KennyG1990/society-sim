@@ -826,11 +826,7 @@ public sealed partial class EngineSession : IDisposable
         return Math.Max(t, img?.Daily?.Tick ?? 0L);
     }
     private static long SkillsImageTick(SkillsImage? img) =>
-        img?.Events is { Length: > 0 } ev
-            ? ev[^1].Gain?.Tick ?? ev[^1].StartApprentice?.Tick ?? ev[^1].ApprenticeShift?.Tick ??
-              ev[^1].ManageApprentice?.Tick ?? ev[^1].CreateProject?.Tick ?? ev[^1].AssignCrew?.Tick ??
-              ev[^1].CommitPool?.Tick ?? ev[^1].CompleteStage?.Tick ?? ev[^1].ManageProject!.Tick
-            : 0;
+        img?.Events is { Length: > 0 } ev ? SkillsBook.TryEntryTick(ev[^1]) ?? 0 : 0;
     private long SocialNow => Math.Max(Math.Max(behavior?.Now ?? image.Behavior?.Tick ?? 0, social?.Tick ?? 0),
         Math.Max(
             Math.Max(institution?.Tick ?? image.Institution?.Entries.LastOrDefault()?.Act.Tick ?? 0,
