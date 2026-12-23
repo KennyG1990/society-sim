@@ -107,6 +107,8 @@ internal sealed partial class AffectBook
         public int Grief { get; set; }
         public int Resentment { get; set; }
         public int Morale { get; set; } = 50;
+        public long PublicLastTick { get; set; }
+        public int PublicMorale { get; set; } = 50;
         public List<AppliedDelta> History { get; } = [];
     }
 
@@ -122,6 +124,7 @@ internal sealed partial class AffectBook
     private ActorIdentities? contextIdentities;
     private Social? contextSocial;
     private Func<string, int?>? contextActiveDepSeq;
+    private Action<AffectDailyBook.DailyDelta>? contextEmitDailyDelta;
 
     public long Tick => Math.Max(legacyTick, daily?.Tick ?? 0L);
     internal int EvidenceVersion => ordered.Count + (daily?.Version ?? 0);
@@ -136,12 +139,14 @@ internal sealed partial class AffectBook
         Behavior? beh,
         ActorIdentities? ids,
         Social? soc,
-        Func<string, int?>? activeDepSeq)
+        Func<string, int?>? activeDepSeq,
+        Action<AffectDailyBook.DailyDelta>? emitDailyDelta)
     {
         contextBehavior = beh;
         contextIdentities = ids;
         contextSocial = soc;
         contextActiveDepSeq = activeDepSeq;
+        contextEmitDailyDelta = emitDailyDelta;
     }
 
     internal bool SetMoodPolicy(
@@ -153,7 +158,7 @@ internal sealed partial class AffectBook
         Action<AffectDailyBook.DailyDelta> emitDelta)
     {
         var book = daily ?? new AffectDailyBook();
-        bool applied = book.SetPolicy(request, activeKnownActors, behavior, identities, social, emitDelta);
+        bool applied = book.SetPolicy(request, activeKnownActors, behavior, identities, social, this, emitDelta);
         if (daily == null) daily = book;
         return applied;
     }
@@ -180,7 +185,7 @@ internal sealed partial class AffectBook
     {
         var book = daily ?? new AffectDailyBook();
         bool applied = book.RecordCause(request, isKnownActor, activeDepSeq, activeKnownActors, kinAndHousehold,
-            behavior, identities, social, emitDelta, out effectivePrivate);
+            behavior, identities, social, this, emitDelta, out effectivePrivate);
         if (daily == null && applied) daily = book;
         return applied;
     }
@@ -207,7 +212,7 @@ internal sealed partial class AffectBook
         Social? social,
         Action<AffectDailyBook.DailyDelta> emitDelta) =>
         daily?.SpreadDeathLoss(tick, deceasedActorId, lifecycleEventId, site, activeKnownActors,
-            kinAndHousehold, behavior, identities, social, emitDelta) ?? false;
+            kinAndHousehold, behavior, identities, social, this, emitDelta) ?? false;
 
     internal MoodAdvanceView AdvanceDailyMood(
         AdvanceMoodRequest request,
@@ -221,7 +226,7 @@ internal sealed partial class AffectBook
     {
         if (daily == null)
             throw new InvalidOperationException("Set a daily mood policy via setMoodPolicy before advancing daily mood.");
-        return daily.Advance(request, activeKnownActors, isKnownActor, activeDepSeq, behavior, identities, social, emitDelta);
+        return daily.Advance(request, activeKnownActors, isKnownActor, activeDepSeq, behavior, identities, social, this, emitDelta);
     }
 
     internal void SyncActorBeforeNeedChange(
@@ -233,7 +238,7 @@ internal sealed partial class AffectBook
         Action<AffectDailyBook.DailyDelta> emitDelta)
     {
         if (identities != null)
-            daily?.SyncActorBeforeNeedChange(actorId, atTick, behavior, identities, social, emitDelta);
+            daily?.SyncActorBeforeNeedChange(actorId, atTick, behavior, identities, social, this, emitDelta);
     }
 
     internal void FreezeActorAt(
@@ -245,7 +250,7 @@ internal sealed partial class AffectBook
         Action<AffectDailyBook.DailyDelta> emitDelta)
     {
         if (identities != null)
-            daily?.FreezeActorAt(actorId, atTick, behavior, identities, social, emitDelta);
+            daily?.FreezeActorAt(actorId, atTick, behavior, identities, social, this, emitDelta);
     }
 
     internal void ReanchorActorAt(
@@ -257,7 +262,7 @@ internal sealed partial class AffectBook
         Action<AffectDailyBook.DailyDelta> emitDelta)
     {
         if (identities != null)
-            daily?.ReanchorActorAt(actorId, atTick, behavior, identities, social, emitDelta);
+            daily?.ReanchorActorAt(actorId, atTick, behavior, identities, social, this, emitDelta);
     }
     internal void MarkRetiredWithoutExit(string actorId) => retiredAfterCount[actorId] = ordered.Count;
     internal string[] ReferencedEvidenceIds() =>
@@ -321,6 +326,69 @@ internal sealed partial class AffectBook
             throw new ArgumentException($"Actor '{actorId}' has exited, migrated, or died.");
     }
 
+    private static int DecayMoraleOnly(int morale, long fromTick, long toTick)
+    {
+        if (toTick <= fromTick) return morale;
+        long dt = Math.Min(toTick - fromTick, 1_000L);
+        return morale > 50
+            ? Math.Clamp((int)Math.Max(50L, morale - dt), 0, 100)
+            : Math.Clamp((int)Math.Min(50L, morale + dt), 0, 100);
+    }
+
+    internal (int OwnDelta, int PubDelta) LegacyMoraleOffsetAt(string actorId, long atTick)
+    {
+        if (!states.TryGetValue(actorId, out var st) || st.History.Count == 0)
+            return (0, 0);
+        if (atTick >= st.LastTick)
+        {
+            if (st.Morale == 50 && st.PublicMorale == 50) return (0, 0);
+            int own = DecayMoraleOnly(st.Morale, st.LastTick, atTick) - 50;
+            int pub = DecayMoraleOnly(st.PublicMorale, st.PublicLastTick, atTick) - 50;
+            return (own, pub);
+        }
+        int cs = 50, cp = 50;
+        long prevOwn = 0, prevPub = 0;
+        foreach (var h in st.History)
+        {
+            if (h.Tick > atTick) break;
+            cs = Math.Clamp(DecayMoraleOnly(cs, prevOwn, h.Tick) + h.DMorale, 0, 100);
+            prevOwn = h.Tick;
+            if (!h.Private)
+            {
+                cp = Math.Clamp(DecayMoraleOnly(cp, prevPub, h.Tick) + h.DMorale, 0, 100);
+                prevPub = h.Tick;
+            }
+        }
+        cs = DecayMoraleOnly(cs, prevOwn, atTick);
+        cp = DecayMoraleOnly(cp, prevPub, atTick);
+        return (cs - 50, cp - 50);
+    }
+
+    internal void CollectLegacyMoraleKnots(string actorId, long cur, long toTick, SortedSet<long> knots)
+    {
+        if (toTick <= cur || !states.TryGetValue(actorId, out var st) || st.History.Count == 0)
+            return;
+        void AddDecayKnots(long anchor)
+        {
+            var (own, pub) = LegacyMoraleOffsetAt(actorId, anchor);
+            int span = Math.Max(Math.Abs(own), Math.Abs(pub));
+            for (int k = 1; k <= span; k++)
+            {
+                long t = anchor + k;
+                if (t >= toTick) break;
+                if (t > cur) knots.Add(t);
+            }
+        }
+        AddDecayKnots(cur);
+        foreach (var h in st.History)
+        {
+            if (h.Tick <= cur) continue;
+            if (h.Tick >= toTick) break;
+            knots.Add(h.Tick);
+            AddDecayKnots(h.Tick);
+        }
+    }
+
     private void CommitDelta(string actorId, long tick, int ds, int dg, int dr, int dm, AffectCauseView cause, bool isPrivate)
     {
         if (!states.TryGetValue(actorId, out var st))
@@ -331,6 +399,12 @@ internal sealed partial class AffectBook
         st.Resentment = Math.Clamp(r + dr, 0, 100);
         st.Morale = Math.Clamp(m + dm, 0, 100);
         st.LastTick = tick;
+        if (!isPrivate)
+        {
+            int pm = DecayMoraleOnly(st.PublicMorale, st.PublicLastTick, tick);
+            st.PublicMorale = Math.Clamp(pm + dm, 0, 100);
+            st.PublicLastTick = tick;
+        }
         st.History.Add(new(tick, ds, dg, dr, dm, cause, isPrivate));
     }
 
@@ -399,11 +473,16 @@ internal sealed partial class AffectBook
         }
 
         var cause = new AffectCauseView(input.EventId, input.Tick, input.Kind, input.EvidenceId, basis, input.OtherActorId, input.Site);
+        bool syncDaily = !restore && daily?.HasPolicy == true && contextIdentities != null;
+        if (syncDaily)
+            daily!.SyncActorBeforeAffectChange(input.ActorId, input.Tick, contextBehavior, contextIdentities!, contextSocial, this, contextEmitDailyDelta);
         CommitDelta(input.ActorId, input.Tick, bs, bg, br, bm, cause, input.Private);
 
         byEventId.Add(input.EventId, entry);
         ordered.Add(entry);
         legacyTick = input.Tick;
+        if (syncDaily)
+            daily!.RefreshActorAfterAffectChange(input.ActorId, input.Tick, contextBehavior, contextIdentities!, contextSocial, this, contextEmitDailyDelta);
         return true;
     }
 
@@ -469,12 +548,17 @@ internal sealed partial class AffectBook
         int s = input.Strength;
         var cause = new AffectCauseView(input.EventId, input.Tick, "support", input.EvidenceId ?? input.EventId,
             basis, input.SupporterId, input.Site);
+        bool syncDaily = !restore && daily?.HasPolicy == true && contextIdentities != null;
+        if (syncDaily)
+            daily!.SyncActorBeforeAffectChange(input.RecipientId, input.Tick, contextBehavior, contextIdentities!, contextSocial, this, contextEmitDailyDelta);
         CommitDelta(input.RecipientId, input.Tick, -6 * s, -5 * s, -4 * s, 6 * s, cause, isPrivate: false);
         lastSupportTick[pairKey] = input.Tick;
 
         byEventId.Add(input.EventId, entry);
         ordered.Add(entry);
         legacyTick = input.Tick;
+        if (syncDaily)
+            daily!.RefreshActorAfterAffectChange(input.RecipientId, input.Tick, contextBehavior, contextIdentities!, contextSocial, this, contextEmitDailyDelta);
         return true;
     }
 
@@ -550,7 +634,7 @@ internal sealed partial class AffectBook
         if (hasDaily)
         {
             bool active = contextActiveDepSeq?.Invoke(actorId) != null;
-            m = daily!.QuickMorale(actorId, atTick, active, contextBehavior, contextIdentities!, contextSocial);
+            m = daily!.QuickMorale(actorId, atTick, active, contextBehavior, contextIdentities!, contextSocial, this);
         }
         if (s == 0 && g == 0 && r == 0 && m == 50) return 10_000;
         int effort = action.Cost + action.Duration;
@@ -569,7 +653,7 @@ internal sealed partial class AffectBook
         if (hasDaily)
         {
             bool active = contextActiveDepSeq?.Invoke(actorId) != null;
-            m = daily!.QuickMorale(actorId, atTick, active, contextBehavior, contextIdentities!, contextSocial);
+            m = daily!.QuickMorale(actorId, atTick, active, contextBehavior, contextIdentities!, contextSocial, this);
         }
         return (s, g, r, m, MoodLabel(s, g, r, m));
     }
@@ -596,7 +680,7 @@ internal sealed partial class AffectBook
         if (daily?.HasPolicy == true && contextIdentities != null)
         {
             bool active = contextActiveDepSeq?.Invoke(actorId) != null;
-            cm = daily.QuickPublicMorale(actorId, atTick, active, contextBehavior, contextIdentities, contextSocial);
+            cm = daily.QuickPublicMorale(actorId, atTick, active, contextBehavior, contextIdentities, contextSocial, this);
         }
         return MoodLabel(cs, cg, cr, cm);
     }
@@ -664,7 +748,7 @@ internal sealed partial class AffectBook
             return new(s, g, r, m, MoodLabel(s, g, r, m), visible);
 
         bool active = contextActiveDepSeq?.Invoke(actorId) != null;
-        var dProj = daily!.ProjectForView(actorId, asOfTick, listenerId, defaultOwn, active, contextBehavior, contextIdentities!, contextSocial);
+        var dProj = daily!.ProjectForView(actorId, asOfTick, listenerId, defaultOwn, active, contextBehavior, contextIdentities!, contextSocial, this);
         return new(s, g, r, dProj.Morale, MoodLabel(s, g, r, dProj.Morale), visible)
         {
             BaselineMorale = dProj.BaselineMorale,
@@ -963,7 +1047,7 @@ internal sealed partial class AffectBook
         if (!rebuilt.SequenceEqual(image.States))
             throw new InvalidDataException("Tampered or mismatched affect state summary in checkpoint.");
         if (image.Daily != null)
-            book.daily = AffectDailyBook.Restore(image.Daily, ids);
+            book.daily = AffectDailyBook.Restore(image.Daily, ids, book);
         return book;
     }
 }

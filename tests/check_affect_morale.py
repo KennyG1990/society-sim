@@ -477,17 +477,18 @@ def test_daily_mood_and_stages(root: Path, GameConnection) -> None:
     cfg, slot = _cfg(
         root,
         "daily-mood-cli",
-        ["identity", "social", "behavior", "affect"],
-        ["actorIds", "opportunities", "actionOutcomes"],
+        ["identity", "memory", "social", "behavior", "affect"],
+        ["actorIds", "witnesses", "opportunities", "actionOutcomes"],
         encoding="br2",
     )
     with GameConnection(cfg, slot) as g:
         g.call("bindActor", actorId="v1", hostKey="v1", kind="person", tags=["rooted"])
-        g.call("bindActor", actorId="v2", hostKey="v2", kind="person", tags=["nomad"])
+        g.call("bindActor", actorId="v2", hostKey="v2", kind="person", tags=["nomad"], capabilities=["witness"])
         g.call("defineNeed", needId="rest", capacity=100, decay=0)
         g.call("addNeed", actorId="v1", needId="rest", level=20)
         g.call("addNeed", actorId="v2", needId="rest", level=90)
         g.call("defineMoodCause", code="slept_outside", strength=-20, durationTicks=48, repeatMode="replace")
+        g.call("defineMoodCause", code="secret_worry", strength=-30, durationTicks=48, repeatMode="replace", private=True)
         g.call("defineMoodCause", code="loss_grief", strength=-40, durationTicks=72, repeatMode="stack", maxStacks=2, maxTotalContribution=60)
         assert g.call(
             "setMoodPolicy",
@@ -497,21 +498,35 @@ def test_daily_mood_and_stages(root: Path, GameConnection) -> None:
             fallPerWindow=10,
             speedWindowTicks=24,
             needRules=[{"needId": "rest", "minPercent": 0, "maxPercent": 25, "contribution": -15, "code": "need_rest"}],
-            stages=[{
-                "stageId": "walkout_risk",
-                "thresholdMorale": 40,
-                "minDurationTicks": 24,
-                "warningAfterTicks": 0,
-                "exitMorale": 45,
-                "options": [
-                    {"optionId": "refuse_disliked_work", "preferredTags": ["rooted"]},
-                    {"optionId": "leave_settlement", "preferredTags": ["nomad"]},
-                ],
-            }],
+            stages=[
+                {
+                    "stageId": "walkout_risk",
+                    "thresholdMorale": 40,
+                    "minDurationTicks": 24,
+                    "warningAfterTicks": 0,
+                    "exitMorale": 45,
+                    "options": [
+                        {"optionId": "refuse_disliked_work", "preferredTags": ["rooted"]},
+                        {"optionId": "leave_settlement", "preferredTags": ["nomad"]},
+                    ],
+                },
+                {
+                    "stageId": "breakdown",
+                    "thresholdMorale": 35,
+                    "minDurationTicks": 0,
+                    "options": [{"optionId": "cry"}],
+                },
+            ],
             lossSpread={"causeCode": "loss_grief"},
         )["applied"]
         g.call("beginDeltaFeed", capacity=128, categories=["affect"])
         assert g.call("recordMoodCause", eventId="mc-1", tick=0, actorId="v1", code="slept_outside")["applied"]
+        assert g.call("recordMoodCause", eventId="mc-sec", tick=0, actorId="v2", code="secret_worry")["applied"]
+        g.call("observe", eventId="o-v2", tick=0, text="Bad news for v2.", witnesses=["v2"], kind="hardship")
+        assert g.call("recordAffect", eventId="af-v2", tick=0, actorId="v2", kind="hardship", evidenceId="o-v2", intensity=1)["applied"]
+        # Immediately at tick 0, legacy recordAffect (-6) adds to v2 own target (14) and public target (44):
+        assert g.call("affectStatus", actorId="v2", listenerId="v2")["actors"][0]["targetMorale"] == 14
+        assert g.call("affectStatus", actorId="v2", listenerId="v1")["actors"][0]["targetMorale"] == 44
 
         g.call("setupAutonomy", sites=[{"siteId": "camp", "neighbors": [], "targets": []}], execution="host")
         g.call("enrollActor", actorId="v1", home="camp")
@@ -528,6 +543,16 @@ def test_daily_mood_and_stages(root: Path, GameConnection) -> None:
             if t == 24:
                 st24 = g.call("affectStatus", actorId="v1")["actors"][0]
                 assert st24["morale"] == 40 and st24["targetMorale"] == 15 and st24["stages"][0]["state"] == "warning"
+                # v2 had private -30 cause + public recordAffect(-6 decayed by 24 => 0): listener sees baseline 50 & inactive breakdown!
+                st_v2_own = g.call("affectStatus", actorId="v2", listenerId="v2")["actors"][0]
+                st_v2_peer = g.call("affectStatus", actorId="v2", listenerId="v1")["actors"][0]
+                assert st_v2_own["morale"] == 40 and st_v2_own["targetMorale"] == 20
+                assert st_v2_peer["morale"] == 50 and st_v2_peer["targetMorale"] == 50
+            if t == 48:
+                st_v2_own = g.call("affectStatus", actorId="v2", listenerId="v2")["actors"][0]
+                st_v2_peer = g.call("affectStatus", actorId="v2", listenerId="v1")["actors"][0]
+                assert st_v2_own["morale"] == 30 and st_v2_own["stages"][1]["state"] == "active"
+                assert st_v2_peer["morale"] == 50 and st_v2_peer["stages"][1]["state"] == "inactive"
 
         st1 = g.call("affectStatus", actorId="v1")["actors"][0]
         assert st1["morale"] == 30 and st1["targetMorale"] == 35 and st1["stages"][0]["state"] == "active"

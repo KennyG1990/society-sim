@@ -163,11 +163,19 @@ internal sealed record DailyActorImage(
     bool Departed,
     DailyCauseBucketState[] ActiveCauses,
     MoodReasonView[] LastReasons,
-    MoodStageView[] StageStates);
+    MoodStageView[] StageStates,
+    MoodStageView[] PublicStageStates);
 
 internal sealed record DailyRecentEventImage(string EventId, string PayloadHash);
 
-internal sealed record DailyRecentAdvanceImage(string EventId, string PayloadHash, MoodAdvanceView View);
+internal sealed record DailyRecentAdvanceImage(
+    string EventId,
+    string PayloadHash,
+    long Tick,
+    int ActorsEvaluated,
+    int WarningsTriggered,
+    int StagesEntered,
+    int StagesExited);
 
 internal sealed record AffectDailyImage(
     long Tick,
@@ -255,6 +263,7 @@ internal sealed class AffectDailyBook
         public bool Departed { get; set; }
         public Dictionary<(string Code, string? OtherActorId, string? Site), CauseBucket> Causes { get; } = [];
         public Dictionary<string, StageState> Stages { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, StageState> PublicStages { get; } = new(StringComparer.Ordinal);
         public List<MoodReasonView> LastReasons { get; } = [];
 
         public ActorMoodState Clone()
@@ -272,7 +281,25 @@ internal sealed class AffectDailyBook
             };
             foreach (var (k, b) in Causes) copy.Causes[k] = b.Clone();
             foreach (var (k, s) in Stages) copy.Stages[k] = s.Clone();
+            foreach (var (k, s) in PublicStages) copy.PublicStages[k] = s.Clone();
             copy.LastReasons.AddRange(LastReasons);
+            return copy;
+        }
+
+        public ActorMoodState CloneForMoraleOnly()
+        {
+            var copy = new ActorMoodState(ActorId, CurrentMorale, LastMoodTick)
+            {
+                MoveAccumulator = MoveAccumulator,
+                MoveDirection = MoveDirection,
+                PublicMorale = PublicMorale,
+                PublicMoveAccumulator = PublicMoveAccumulator,
+                PublicMoveDirection = PublicMoveDirection,
+                LastTargetMorale = LastTargetMorale,
+                LastUncappedTargetMorale = LastUncappedTargetMorale,
+                Departed = Departed
+            };
+            foreach (var (k, b) in Causes) copy.Causes[k] = b.Clone();
             return copy;
         }
     }
@@ -289,7 +316,8 @@ internal sealed class AffectDailyBook
     private readonly Queue<string> recentQueue = [];
     private readonly Dictionary<string, string> recentHashes = new(StringComparer.Ordinal);
     private readonly Queue<string> advanceQueue = [];
-    private readonly Dictionary<string, (string PayloadHash, MoodAdvanceView View)> advanceCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DailyRecentAdvanceImage> advanceCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (long Tick, bool Active, int OwnMorale, int PubMorale)> quickCache = new(StringComparer.Ordinal);
 
     private MoodPolicyRequest? policy;
     private MoodNeedRule[] resolvedNeedRules = [];
@@ -340,6 +368,12 @@ internal sealed class AffectDailyBook
         }
     }
 
+    private void InvalidateQuickCache(string? actorId = null)
+    {
+        if (actorId == null) quickCache.Clear();
+        else quickCache.Remove(actorId);
+    }
+
     private void RecordRecentAdvance(string eventId, string payloadHash, MoodAdvanceView view)
     {
         RecordRecentHash(eventId, payloadHash);
@@ -350,17 +384,15 @@ internal sealed class AffectDailyBook
             advanceCache.Remove(oldest);
         }
         advanceQueue.Enqueue(eventId);
-        advanceCache[eventId] = (payloadHash, CloneAdvanceView(view));
+        advanceCache[eventId] = new DailyRecentAdvanceImage(
+            eventId,
+            payloadHash,
+            view.Tick,
+            view.ActorsEvaluated,
+            view.WarningsTriggered,
+            view.StagesEntered,
+            view.StagesExited);
     }
-
-    private static MoodAdvanceView CloneAdvanceView(MoodAdvanceView view) => view with
-    {
-        Actors = view.Actors.Select(a => a with
-        {
-            Reasons = [.. a.Reasons],
-            Stages = [.. a.Stages]
-        }).ToArray()
-    };
 
     private static string[] NormalizeOptionTags(string[]? tags, string label)
     {
@@ -591,6 +623,7 @@ internal sealed class AffectDailyBook
         Behavior? behavior,
         ActorIdentities identities,
         Social? social,
+        AffectBook? legacyAffect,
         Action<DailyDelta> emitDelta)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -605,6 +638,7 @@ internal sealed class AffectDailyBook
         if (request.Tick < Tick)
             throw new ArgumentException("Daily mood policy tick cannot move backward.");
 
+        InvalidateQuickCache();
         var oldPolicy = policy;
         if (oldPolicy != null)
         {
@@ -615,7 +649,7 @@ internal sealed class AffectDailyBook
             {
                 var st = GetOrCreateActor(actorId, oldPolicy.BaselineMorale, oldPolicy.Tick);
                 AdvanceActorTo(st, request.Tick, oldPolicy, resolvedNeedRules, resolvedNeedCodes, resolvedStages,
-                    behavior, identities, social, deltas, counters);
+                    behavior, identities, social, legacyAffect, deltas, counters);
             }
             foreach (var d in deltas) emitDelta(d);
         }
@@ -646,8 +680,8 @@ internal sealed class AffectDailyBook
             }
             RecomputeActorStageSet(st, normStages, postDeltas, postCounters, request.Tick);
             EvaluateSnapshotAt(st, request.Tick, policy, needRules, needCodes, normStages,
-                behavior, identities, social, postDeltas, postCounters);
-            NormalizeDirectionAccumulators(st, request.Tick, policy, needRules, needCodes, behavior);
+                behavior, identities, social, legacyAffect, postDeltas, postCounters);
+            NormalizeDirectionAccumulators(st, request.Tick, policy, needRules, needCodes, behavior, legacyAffect);
         }
         foreach (var st in actors.Values)
         {
@@ -660,7 +694,7 @@ internal sealed class AffectDailyBook
                 st.PublicMoveAccumulator = 0;
                 st.PublicMoveDirection = 0;
             }
-            var (depTarget, depUncapped, _) = ComputeTargets(st, st.LastMoodTick, policy, needRules, needCodes, behavior: null, out var depReasons);
+            var (depTarget, depUncapped, _) = ComputeTargets(st, st.LastMoodTick, policy, needRules, needCodes, behavior: null, legacyAffect, out var depReasons);
             st.LastTargetMorale = depTarget;
             st.LastUncappedTargetMorale = depUncapped;
             st.LastReasons.Clear();
@@ -685,6 +719,7 @@ internal sealed class AffectDailyBook
         Behavior? behavior,
         ActorIdentities identities,
         Social? social,
+        AffectBook? legacyAffect,
         Action<DailyDelta> emitDelta,
         out bool effectivePrivate,
         bool autoHook = false)
@@ -729,6 +764,7 @@ internal sealed class AffectDailyBook
                 throw new ArgumentException("SpreadByRelation loss cause targets a lost actor via actorId; omit otherActorId.");
             var spreadPolicy = policy.LossSpread
                 ?? throw new InvalidOperationException("Configure lossSpread on setMoodPolicy before spreading a loss.");
+            InvalidateQuickCache();
             ApplyLossSpreadCore(
                 request.Tick,
                 request.ActorId,
@@ -744,6 +780,7 @@ internal sealed class AffectDailyBook
                 behavior,
                 identities,
                 social,
+                legacyAffect,
                 emitDelta);
             RecordRecentHash(request.EventId, payloadHash);
             Tick = Math.Max(Tick, request.Tick);
@@ -755,18 +792,19 @@ internal sealed class AffectDailyBook
             throw new ArgumentException($"Actor '{request.ActorId}' has exited, migrated, or died.");
 
         EnsureCauseSlotAvailable(request.ActorId, def.Code, request.OtherActorId, request.Site, request.Tick);
+        InvalidateQuickCache(request.ActorId);
 
         var deltas = new List<DailyDelta>();
         var counters = new AdvanceCounters(0, 0, 0);
         var st = GetOrCreateActor(request.ActorId, policy.BaselineMorale, Math.Min(request.Tick, policy.Tick));
         AdvanceActorTo(st, request.Tick, policy, resolvedNeedRules, resolvedNeedCodes, resolvedStages,
-            behavior, identities, social, deltas, counters);
+            behavior, identities, social, legacyAffect, deltas, counters);
 
         long until = Math.Min(MaxTick, request.Tick + duration);
         ApplyBucketCause(st, def, "cause", baseStrength, request.Tick, until, request.OtherActorId, request.Site, effectivePrivate);
 
         EvaluateSnapshotAt(st, request.Tick, policy, resolvedNeedRules, resolvedNeedCodes, resolvedStages,
-            behavior, identities, social, deltas, counters);
+            behavior, identities, social, legacyAffect, deltas, counters);
         foreach (var d in deltas) emitDelta(d);
 
         RecordRecentHash(request.EventId, payloadHash);
@@ -813,6 +851,7 @@ internal sealed class AffectDailyBook
         Behavior? behavior,
         ActorIdentities identities,
         Social? social,
+        AffectBook? legacyAffect,
         Action<DailyDelta> emitDelta)
     {
         if (policy?.LossSpread is not { } spreadPolicy) return false;
@@ -826,6 +865,7 @@ internal sealed class AffectDailyBook
         if (!CheckIdempotentOp(evId, hash, commit: false, out _))
             return false;
 
+        InvalidateQuickCache();
         int baseStrength = spreadPolicy.BaseStrength ?? def.Strength;
         long duration = spreadPolicy.DurationTicks ?? def.DurationTicks;
         ApplyLossSpreadCore(
@@ -843,6 +883,7 @@ internal sealed class AffectDailyBook
             behavior,
             identities,
             social,
+            legacyAffect,
             emitDelta);
         RecordRecentHash(evId, hash);
         Tick = Math.Max(Tick, tick);
@@ -859,6 +900,7 @@ internal sealed class AffectDailyBook
         Behavior? behavior,
         ActorIdentities identities,
         Social? social,
+        AffectBook? legacyAffect,
         Action<DailyDelta> emitDelta)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -892,7 +934,7 @@ internal sealed class AffectDailyBook
             if (!CheckIdempotentOp(request.EventId, opHash, commit: false, out _))
             {
                 if (advanceCache.TryGetValue(request.EventId, out var cached))
-                    return CloneAdvanceView(cached.View) with { Applied = false };
+                    return new(cached.Tick, cached.ActorsEvaluated, cached.WarningsTriggered, cached.StagesEntered, cached.StagesExited, []) { Applied = false };
                 return new(request.Tick, 0, 0, 0, 0, []) { Applied = false };
             }
         }
@@ -913,10 +955,12 @@ internal sealed class AffectDailyBook
                     throw new ArgumentException($"Actor '{id}' has exited, migrated, or died.");
             }
             targets = normalizedReqIds;
+            foreach (string id in targets) InvalidateQuickCache(id);
         }
         else
         {
             targets = activeKnownActors.Where(id => activeDepSeq(id) != null).Order(StringComparer.Ordinal).ToArray();
+            InvalidateQuickCache();
         }
 
         var deltas = new List<DailyDelta>();
@@ -927,7 +971,7 @@ internal sealed class AffectDailyBook
             var st = GetOrCreateActor(actorId, policy.BaselineMorale, policy.Tick);
             int prevMorale = st.CurrentMorale;
             AdvanceActorTo(st, request.Tick, policy, resolvedNeedRules, resolvedNeedCodes, resolvedStages,
-                behavior, identities, social, deltas, counters);
+                behavior, identities, social, legacyAffect, deltas, counters);
             results.Add(new(
                 actorId,
                 prevMorale,
@@ -956,17 +1000,68 @@ internal sealed class AffectDailyBook
         Behavior? behavior,
         ActorIdentities identities,
         Social? social,
+        AffectBook? legacyAffect,
         Action<DailyDelta> emitDelta)
     {
+        InvalidateQuickCache(actorId);
         if (policy == null) return;
-        var st = GetOrCreateActor(actorId, policy.BaselineMorale, policy.Tick);
+        var st = GetOrCreateActor(actorId, policy.BaselineMorale, Math.Min(atTick, policy.Tick));
         if (st.Departed || atTick <= st.LastMoodTick) return;
         var deltas = new List<DailyDelta>();
         var counters = new AdvanceCounters(0, 0, 0);
         AdvanceActorTo(st, atTick, policy, resolvedNeedRules, resolvedNeedCodes, resolvedStages,
-            behavior, identities, social, deltas, counters);
+            behavior, identities, social, legacyAffect, deltas, counters);
         foreach (var d in deltas) emitDelta(d);
         Tick = Math.Max(Tick, atTick);
+        Version++;
+    }
+
+    /// <summary>Advances one actor right before legacy affect commits a morale delta at atTick.</summary>
+    internal void SyncActorBeforeAffectChange(
+        string actorId,
+        long atTick,
+        Behavior? behavior,
+        ActorIdentities identities,
+        Social? social,
+        AffectBook? legacyAffect,
+        Action<DailyDelta>? emitDelta)
+    {
+        InvalidateQuickCache(actorId);
+        if (policy == null) return;
+        var st = GetOrCreateActor(actorId, policy.BaselineMorale, Math.Min(atTick, policy.Tick));
+        if (st.Departed || atTick <= st.LastMoodTick) return;
+        var deltas = new List<DailyDelta>();
+        var counters = new AdvanceCounters(0, 0, 0);
+        AdvanceActorTo(st, atTick, policy, resolvedNeedRules, resolvedNeedCodes, resolvedStages,
+            behavior, identities, social, legacyAffect, deltas, counters);
+        if (emitDelta != null)
+            foreach (var d in deltas) emitDelta(d);
+        Tick = Math.Max(Tick, atTick);
+        Version++;
+    }
+
+    /// <summary>Refreshes an actor's target morale, reasons, and zero-duration stages immediately after legacy affect mutates.</summary>
+    internal void RefreshActorAfterAffectChange(
+        string actorId,
+        long atTick,
+        Behavior? behavior,
+        ActorIdentities identities,
+        Social? social,
+        AffectBook? legacyAffect,
+        Action<DailyDelta>? emitDelta)
+    {
+        InvalidateQuickCache(actorId);
+        if (policy == null) return;
+        var st = GetOrCreateActor(actorId, policy.BaselineMorale, Math.Min(atTick, policy.Tick));
+        if (st.Departed) return;
+        var deltas = new List<DailyDelta>();
+        var counters = new AdvanceCounters(0, 0, 0);
+        EvaluateSnapshotAt(st, st.LastMoodTick, policy, resolvedNeedRules, resolvedNeedCodes, resolvedStages,
+            behavior, identities, social, legacyAffect, deltas, counters);
+        if (emitDelta != null)
+            foreach (var d in deltas) emitDelta(d);
+        Tick = Math.Max(Tick, atTick);
+        Version++;
     }
 
     /// <summary>Advances and freezes a departing or dying actor so post-mortem ticks never accumulate passive penalties.</summary>
@@ -976,8 +1071,10 @@ internal sealed class AffectDailyBook
         Behavior? behavior,
         ActorIdentities identities,
         Social? social,
+        AffectBook? legacyAffect,
         Action<DailyDelta> emitDelta)
     {
+        InvalidateQuickCache(actorId);
         if (policy == null) return;
         var st = GetOrCreateActor(actorId, policy.BaselineMorale, Math.Min(atTick, policy.Tick));
         if (st.Departed) return;
@@ -986,11 +1083,11 @@ internal sealed class AffectDailyBook
             var deltas = new List<DailyDelta>();
             var counters = new AdvanceCounters(0, 0, 0);
             AdvanceActorTo(st, atTick, policy, resolvedNeedRules, resolvedNeedCodes, resolvedStages,
-                behavior, identities, social, deltas, counters);
+                behavior, identities, social, legacyAffect, deltas, counters);
             foreach (var d in deltas) emitDelta(d);
         }
         st.Departed = true;
-        var (frozenTarget, frozenUncapped, _) = ComputeTargets(st, st.LastMoodTick, policy, resolvedNeedRules, resolvedNeedCodes, behavior: null, out var frozenReasons);
+        var (frozenTarget, frozenUncapped, _) = ComputeTargets(st, st.LastMoodTick, policy, resolvedNeedRules, resolvedNeedCodes, behavior: null, legacyAffect, out var frozenReasons);
         st.LastTargetMorale = frozenTarget;
         st.LastUncappedTargetMorale = frozenUncapped;
         st.LastReasons.Clear();
@@ -1006,8 +1103,10 @@ internal sealed class AffectDailyBook
         Behavior? behavior,
         ActorIdentities identities,
         Social? social,
+        AffectBook? legacyAffect,
         Action<DailyDelta> emitDelta)
     {
+        InvalidateQuickCache(actorId);
         if (policy == null) return;
         if (!actors.TryGetValue(actorId, out var st))
         {
@@ -1022,8 +1121,8 @@ internal sealed class AffectDailyBook
         var deltas = new List<DailyDelta>();
         var counters = new AdvanceCounters(0, 0, 0);
         EvaluateSnapshotAt(st, st.LastMoodTick, policy, resolvedNeedRules, resolvedNeedCodes, resolvedStages,
-            behavior, identities, social, deltas, counters);
-        NormalizeDirectionAccumulators(st, st.LastMoodTick, policy, resolvedNeedRules, resolvedNeedCodes, behavior);
+            behavior, identities, social, legacyAffect, deltas, counters);
+        NormalizeDirectionAccumulators(st, st.LastMoodTick, policy, resolvedNeedRules, resolvedNeedCodes, behavior, legacyAffect);
         foreach (var d in deltas) emitDelta(d);
         Tick = Math.Max(Tick, atTick);
         Version++;
@@ -1035,7 +1134,8 @@ internal sealed class AffectDailyBook
         MoodPolicyRequest activePolicy,
         MoodNeedRule[] needRules,
         string[] needCodes,
-        Behavior? behavior)
+        Behavior? behavior,
+        AffectBook? legacyAffect)
     {
         int newDir = Math.Sign(st.LastTargetMorale - st.CurrentMorale);
         if (newDir == 0 || newDir != st.MoveDirection)
@@ -1043,7 +1143,7 @@ internal sealed class AffectDailyBook
             st.MoveAccumulator = 0;
             st.MoveDirection = 0;
         }
-        var (_, _, newPubTarget) = ComputeTargets(st, tick, activePolicy, needRules, needCodes, behavior, out _);
+        var (_, _, newPubTarget) = ComputeTargets(st, tick, activePolicy, needRules, needCodes, behavior, legacyAffect, out _);
         int newPubDir = Math.Sign(newPubTarget - st.PublicMorale);
         if (newPubDir == 0 || newPubDir != st.PublicMoveDirection)
         {
@@ -1064,14 +1164,15 @@ internal sealed class AffectDailyBook
             bool active,
             Behavior? behavior,
             ActorIdentities identities,
-            Social? social)
+            Social? social,
+            AffectBook? legacyAffect)
     {
         if (policy == null)
             return (50, 50, 50, 50, [], [], 50);
         if (asOfTick < Tick)
             throw new ArgumentException("Daily mood status cannot query before the latest daily mood tick.");
 
-        var st = GetActorReadOnly(actorId, asOfTick, active ? behavior : null, identities, social, active);
+        var st = GetActorReadOnly(actorId, asOfTick, active ? behavior : null, identities, social, legacyAffect, active);
         bool own = listenerId == null ? defaultOwn : listenerId == actorId;
         if (own)
         {
@@ -1085,10 +1186,10 @@ internal sealed class AffectDailyBook
                 st.PublicMorale);
         }
 
-        // Listener view omits private causes and recomputes target from visible reasons so secrets never leak by subtraction.
+        // Listener view omits private causes and recomputes target and stages from visible reasons and public morale.
         bool frozen = st.Departed || !active;
         long reasonTick = frozen ? st.LastMoodTick : asOfTick;
-        var pubReasons = ComputeReasons(st, reasonTick, includePrivate: false, policy, resolvedNeedRules, resolvedNeedCodes, frozen ? null : behavior);
+        var pubReasons = ComputeReasons(st, reasonTick, includePrivate: false, policy, resolvedNeedRules, resolvedNeedCodes, frozen ? null : behavior, legacyAffect);
         int pubUncapped = policy.BaselineMorale;
         foreach (var r in pubReasons) pubUncapped += r.Contribution;
         int pubTarget = Math.Clamp(pubUncapped, 0, 100);
@@ -1098,7 +1199,7 @@ internal sealed class AffectDailyBook
             pubTarget,
             pubUncapped,
             [.. pubReasons],
-            [.. resolvedStages.Select(s => st.Stages[s.StageId].ToView())],
+            [.. resolvedStages.Select(s => st.PublicStages[s.StageId].ToView())],
             st.PublicMorale);
     }
 
@@ -1108,12 +1209,13 @@ internal sealed class AffectDailyBook
         bool active,
         Behavior? behavior,
         ActorIdentities identities,
-        Social? social)
+        Social? social,
+        AffectBook? legacyAffect)
     {
         if (policy == null) return 50;
         if (asOfTick < Tick)
             return actors.TryGetValue(actorId, out var existing) ? existing.CurrentMorale : policy.BaselineMorale;
-        return GetActorReadOnly(actorId, asOfTick, active ? behavior : null, identities, social, active).CurrentMorale;
+        return GetMoraleOnlyReadOnly(actorId, asOfTick, active, active ? behavior : null, identities, social, legacyAffect).OwnMorale;
     }
 
     internal int QuickPublicMorale(
@@ -1122,12 +1224,13 @@ internal sealed class AffectDailyBook
         bool active,
         Behavior? behavior,
         ActorIdentities identities,
-        Social? social)
+        Social? social,
+        AffectBook? legacyAffect)
     {
         if (policy == null) return 50;
         if (asOfTick < Tick)
             return actors.TryGetValue(actorId, out var existing) ? existing.PublicMorale : policy.BaselineMorale;
-        return GetActorReadOnly(actorId, asOfTick, active ? behavior : null, identities, social, active).PublicMorale;
+        return GetMoraleOnlyReadOnly(actorId, asOfTick, active, active ? behavior : null, identities, social, legacyAffect).PubMorale;
     }
 
     private ActorMoodState GetOrCreateActor(string actorId, int baseline, long initTick)
@@ -1139,9 +1242,38 @@ internal sealed class AffectDailyBook
             LastUncappedTargetMorale = baseline
         };
         foreach (var sr in resolvedStages)
+        {
             st.Stages[sr.StageId] = new StageState(sr.StageId);
+            st.PublicStages[sr.StageId] = new StageState(sr.StageId);
+        }
         actors[actorId] = st;
         return st;
+    }
+
+    private (int OwnMorale, int PubMorale) GetMoraleOnlyReadOnly(
+        string actorId,
+        long asOfTick,
+        bool active,
+        Behavior? behavior,
+        ActorIdentities identities,
+        Social? social,
+        AffectBook? legacyAffect)
+    {
+        if (quickCache.TryGetValue(actorId, out var cached) &&
+            cached.Tick == asOfTick && cached.Active == active)
+            return (cached.OwnMorale, cached.PubMorale);
+
+        var st = actors.TryGetValue(actorId, out var existing)
+            ? existing.CloneForMoraleOnly()
+            : new ActorMoodState(actorId, policy!.BaselineMorale, policy.Tick);
+        if (!st.Departed && active && asOfTick >= st.LastMoodTick)
+        {
+            AdvanceActorTo(st, asOfTick, policy!, resolvedNeedRules, resolvedNeedCodes, [],
+                behavior, identities, social, legacyAffect, deltas: null, counters: null);
+        }
+        var pair = (st.CurrentMorale, st.PublicMorale);
+        quickCache[actorId] = (asOfTick, active, pair.CurrentMorale, pair.PublicMorale);
+        return pair;
     }
 
     private ActorMoodState GetActorReadOnly(
@@ -1150,18 +1282,23 @@ internal sealed class AffectDailyBook
         Behavior? behavior,
         ActorIdentities identities,
         Social? social,
+        AffectBook? legacyAffect,
         bool active = true)
     {
         var st = actors.TryGetValue(actorId, out var existing)
             ? existing.Clone()
             : new ActorMoodState(actorId, policy!.BaselineMorale, policy.Tick);
         foreach (var sr in resolvedStages)
+        {
             if (!st.Stages.ContainsKey(sr.StageId))
                 st.Stages[sr.StageId] = new StageState(sr.StageId);
+            if (!st.PublicStages.ContainsKey(sr.StageId))
+                st.PublicStages[sr.StageId] = new StageState(sr.StageId);
+        }
         if (!st.Departed && active && asOfTick >= st.LastMoodTick)
         {
             AdvanceActorTo(st, asOfTick, policy!, resolvedNeedRules, resolvedNeedCodes, resolvedStages,
-                behavior, identities, social, deltas: null, counters: null);
+                behavior, identities, social, legacyAffect, deltas: null, counters: null);
         }
         return st;
     }
@@ -1173,22 +1310,43 @@ internal sealed class AffectDailyBook
         AdvanceCounters? counters,
         long tick)
     {
+        static bool OptionInvalid(StageState s, MoodStageRule sr) =>
+            s.State == "active" &&
+            ((s.ChosenOptionId != null && (sr.Options == null || !sr.Options.Any(o => o.OptionId == s.ChosenOptionId))) ||
+             (s.ChosenOptionId == null && sr.Options is { Length: > 0 }));
+
         var valid = new HashSet<string>(stages.Length, StringComparer.Ordinal);
         foreach (var sr in stages)
         {
             valid.Add(sr.StageId);
-            if (!st.Stages.TryGetValue(sr.StageId, out var ss))
+            bool existedPub = st.PublicStages.TryGetValue(sr.StageId, out var ps);
+            if (!existedPub)
+                st.PublicStages[sr.StageId] = new StageState(sr.StageId);
+
+            bool existedOwn = st.Stages.TryGetValue(sr.StageId, out var ss);
+            if (!existedOwn)
             {
                 st.Stages[sr.StageId] = new StageState(sr.StageId);
                 continue;
             }
-            if (ss.State == "active" &&
-                ((ss.ChosenOptionId != null && (sr.Options == null || !sr.Options.Any(o => o.OptionId == ss.ChosenOptionId))) ||
-                 (ss.ChosenOptionId == null && sr.Options is { Length: > 0 })))
+
+            bool pubExited = false;
+            string? pubOpt = null;
+            if (existedPub && ps != null && OptionInvalid(ps, sr))
+            {
+                pubExited = true;
+                pubOpt = ps.ChosenOptionId;
+                ps.State = "inactive";
+                ps.ElapsedTicks = 0;
+                ps.EnteredAtTick = null;
+                ps.ChosenOptionId = null;
+            }
+            if (OptionInvalid(ss!, sr))
             {
                 if (counters != null) counters.Exited++;
-                deltas?.Add(new(tick, "moodStageExited", st.ActorId, null, null, sr.StageId, ss.ChosenOptionId, st.CurrentMorale, false));
-                ss.State = "inactive";
+                bool isPriv = !(pubExited && pubOpt == ss!.ChosenOptionId && st.CurrentMorale == st.PublicMorale);
+                deltas?.Add(new(tick, "moodStageExited", st.ActorId, null, null, sr.StageId, ss!.ChosenOptionId, st.CurrentMorale, isPriv));
+                ss!.State = "inactive";
                 ss.ElapsedTicks = 0;
                 ss.EnteredAtTick = null;
                 ss.ChosenOptionId = null;
@@ -1197,15 +1355,23 @@ internal sealed class AffectDailyBook
         foreach (string staleId in st.Stages.Keys.Where(k => !valid.Contains(k)).ToArray())
         {
             var prev = st.Stages[staleId];
+            st.PublicStages.TryGetValue(staleId, out var prevPub);
             if (prev.State == "warning")
-                deltas?.Add(new(tick, "moodStageWarningCleared", st.ActorId, null, null, staleId, null, st.CurrentMorale, false));
+            {
+                bool isPriv = !(prevPub?.State == "warning" && st.CurrentMorale == st.PublicMorale);
+                deltas?.Add(new(tick, "moodStageWarningCleared", st.ActorId, null, null, staleId, null, st.CurrentMorale, isPriv));
+            }
             else if (prev.State == "active")
             {
                 if (counters != null) counters.Exited++;
-                deltas?.Add(new(tick, "moodStageExited", st.ActorId, null, null, staleId, prev.ChosenOptionId, st.CurrentMorale, false));
+                bool isPriv = !(prevPub?.State == "active" && prevPub.ChosenOptionId == prev.ChosenOptionId && st.CurrentMorale == st.PublicMorale);
+                deltas?.Add(new(tick, "moodStageExited", st.ActorId, null, null, staleId, prev.ChosenOptionId, st.CurrentMorale, isPriv));
             }
             st.Stages.Remove(staleId);
+            st.PublicStages.Remove(staleId);
         }
+        foreach (string stalePub in st.PublicStages.Keys.Where(k => !valid.Contains(k)).ToArray())
+            st.PublicStages.Remove(stalePub);
     }
 
     private void EnsureCauseSlotAvailable(string targetActorId, string code, string? otherActorId, string? site, long tick)
@@ -1282,6 +1448,7 @@ internal sealed class AffectDailyBook
         Behavior? behavior,
         ActorIdentities identities,
         Social? social,
+        AffectBook? legacyAffect,
         Action<DailyDelta> emitDelta)
     {
         var weighted = SelectLossSpreadTargets(lostActorId, baseStrength, spreadPolicy, activeKnownActors, kinAndHousehold, social);
@@ -1298,10 +1465,10 @@ internal sealed class AffectDailyBook
             var (targetActor, scaledStrength) = weighted[i];
             var st = GetOrCreateActor(targetActor, policy!.BaselineMorale, Math.Min(tick, policy.Tick));
             AdvanceActorTo(st, tick, policy, resolvedNeedRules, resolvedNeedCodes, resolvedStages,
-                behavior, identities, social, deltas, counters);
+                behavior, identities, social, legacyAffect, deltas, counters);
             ApplyBucketCause(st, def, "loss", scaledStrength, tick, until, lostActorId, site, isPrivate);
             EvaluateSnapshotAt(st, tick, policy, resolvedNeedRules, resolvedNeedCodes, resolvedStages,
-                behavior, identities, social, deltas, counters);
+                behavior, identities, social, legacyAffect, deltas, counters);
             deltas.Add(new(tick, "moodLossSpread", targetActor, lostActorId, site, def.Code, referenceId, scaledStrength, isPrivate));
         }
         foreach (var d in deltas) emitDelta(d);
@@ -1387,9 +1554,10 @@ internal sealed class AffectDailyBook
         MoodPolicyRequest activePolicy,
         MoodNeedRule[] needRules,
         string[] needCodes,
-        Behavior? behavior)
+        Behavior? behavior,
+        AffectBook? legacyAffect)
     {
-        var list = new List<MoodReasonView>(st.Causes.Count + needRules.Length);
+        var list = new List<MoodReasonView>(st.Causes.Count + needRules.Length + 1);
         foreach (var bucket in st.Causes.Values)
         {
             int sum = 0;
@@ -1410,6 +1578,18 @@ internal sealed class AffectDailyBook
                 sum = def.Strength > 0 ? Math.Min(sum, cap) : Math.Max(sum, -cap);
             if (sum == 0) continue;
             list.Add(new(bucket.Code, bucket.Source, sum, count, maxUntil, bucket.OtherActorId, bucket.Site, count > 0 && allPriv));
+        }
+
+        if (legacyAffect != null)
+        {
+            var (ownDelta, pubDelta) = legacyAffect.LegacyMoraleOffsetAt(st.ActorId, atTick);
+            int delta = includePrivate ? ownDelta : pubDelta;
+            if (delta != 0)
+            {
+                long until = Math.Min(MaxTick, atTick + Math.Abs(delta));
+                bool isPriv = includePrivate && pubDelta == 0;
+                list.Add(new("affect:morale", "affect", delta, Stacks: 1, UntilTick: until, OtherActorId: null, Site: null, Private: isPriv));
+            }
         }
 
         if (behavior != null && needRules.Length > 0)
@@ -1444,19 +1624,22 @@ internal sealed class AffectDailyBook
         MoodNeedRule[] needRules,
         string[] needCodes,
         Behavior? behavior,
+        AffectBook? legacyAffect,
         out List<MoodReasonView> ownReasons)
     {
-        ownReasons = ComputeReasons(st, atTick, includePrivate: true, activePolicy, needRules, needCodes, behavior);
+        ownReasons = ComputeReasons(st, atTick, includePrivate: true, activePolicy, needRules, needCodes, behavior, legacyAffect);
         int uncapped = activePolicy.BaselineMorale;
         foreach (var r in ownReasons) uncapped += r.Contribution;
         int target = Math.Clamp(uncapped, 0, 100);
 
         bool hasPriv = false;
         foreach (var r in ownReasons) if (r.Private) { hasPriv = true; break; }
-        if (!hasPriv && !HasAnyPrivateStackInMixedBucket(st, atTick))
+        bool legacyDiffers = legacyAffect != null &&
+            legacyAffect.LegacyMoraleOffsetAt(st.ActorId, atTick) is var (od, pd) && od != pd;
+        if (!hasPriv && !legacyDiffers && !HasAnyPrivateStackInMixedBucket(st, atTick))
             return (target, uncapped, target);
 
-        var pubReasons = ComputeReasons(st, atTick, includePrivate: false, activePolicy, needRules, needCodes, behavior);
+        var pubReasons = ComputeReasons(st, atTick, includePrivate: false, activePolicy, needRules, needCodes, behavior, legacyAffect);
         int pubUncapped = activePolicy.BaselineMorale;
         foreach (var r in pubReasons) pubUncapped += r.Contribution;
         return (target, uncapped, Math.Clamp(pubUncapped, 0, 100));
@@ -1481,13 +1664,14 @@ internal sealed class AffectDailyBook
         Behavior? behavior,
         ActorIdentities identities,
         Social? social,
+        AffectBook? legacyAffect,
         List<DailyDelta>? deltas,
         AdvanceCounters? counters)
     {
         long cur = st.LastMoodTick;
         if (toTick <= cur)
         {
-            EvaluateSnapshotAt(st, cur, activePolicy, needRules, needCodes, stages, behavior, identities, social, deltas, counters);
+            EvaluateSnapshotAt(st, cur, activePolicy, needRules, needCodes, stages, behavior, identities, social, legacyAffect, deltas, counters);
             return;
         }
 
@@ -1500,6 +1684,7 @@ internal sealed class AffectDailyBook
                     knots.Add(s.UntilTick);
             }
         }
+        legacyAffect?.CollectLegacyMoraleKnots(st.ActorId, cur, toTick, knots);
         if (behavior != null && needRules.Length > 0)
         {
             for (int i = 0; i < needRules.Length; i++)
@@ -1535,12 +1720,12 @@ internal sealed class AffectDailyBook
         long segStart = cur;
         foreach (long segEnd in knots)
         {
-            AdvanceSegment(st, segStart, segEnd, activePolicy, needRules, needCodes, stages, behavior, identities, social, deltas, counters);
+            AdvanceSegment(st, segStart, segEnd, activePolicy, needRules, needCodes, stages, behavior, identities, social, legacyAffect, deltas, counters);
             segStart = segEnd;
         }
 
         st.LastMoodTick = toTick;
-        EvaluateSnapshotAt(st, toTick, activePolicy, needRules, needCodes, stages, behavior, identities, social, deltas, counters);
+        EvaluateSnapshotAt(st, toTick, activePolicy, needRules, needCodes, stages, behavior, identities, social, legacyAffect, deltas, counters);
     }
 
     private void EvaluateSnapshotAt(
@@ -1553,16 +1738,18 @@ internal sealed class AffectDailyBook
         Behavior? behavior,
         ActorIdentities identities,
         Social? social,
+        AffectBook? legacyAffect,
         List<DailyDelta>? deltas,
         AdvanceCounters? counters)
     {
         PruneExpiredCauses(st, tick);
-        var (target, uncapped, _) = ComputeTargets(st, tick, activePolicy, needRules, needCodes, behavior, out var ownReasons);
+        var (target, uncapped, _) = ComputeTargets(st, tick, activePolicy, needRules, needCodes, behavior, legacyAffect, out var ownReasons);
         st.LastTargetMorale = target;
         st.LastUncappedTargetMorale = uncapped;
         st.LastReasons.Clear();
         st.LastReasons.AddRange(ownReasons);
-        EvaluateStagesAtTick(st, stages, tick, identities, social, deltas, counters);
+        if (stages.Length > 0)
+            EvaluateStagesAtTick(st, stages, tick, identities, social, deltas, counters);
     }
 
     private void AdvanceSegment(
@@ -1576,60 +1763,46 @@ internal sealed class AffectDailyBook
         Behavior? behavior,
         ActorIdentities identities,
         Social? social,
+        AffectBook? legacyAffect,
         List<DailyDelta>? deltas,
         AdvanceCounters? counters)
     {
         PruneExpiredCauses(st, segStart);
-        var (target, _, pubTarget) = ComputeTargets(st, segStart, activePolicy, needRules, needCodes, behavior, out _);
+        var (target, _, pubTarget) = ComputeTargets(st, segStart, activePolicy, needRules, needCodes, behavior, legacyAffect, out _);
         long t = segStart;
         while (t < segEnd)
         {
-            EvaluateStagesAtTick(st, stages, t, identities, social, deltas, counters);
+            if (stages.Length > 0)
+                EvaluateStagesAtTick(st, stages, t, identities, social, deltas, counters);
 
             long tNext = segEnd;
-            if (st.CurrentMorale != target && stages.Length > 0)
+            if (stages.Length > 0)
             {
-                int dir = st.CurrentMorale < target ? 1 : -1;
-                long rate = dir > 0 ? activePolicy.RisePerWindow : activePolicy.FallPerWindow;
-                long acc = st.MoveDirection == dir ? st.MoveAccumulator : 0L;
-                long win = activePolicy.SpeedWindowTicks;
+                if (st.CurrentMorale != target)
+                    ConsiderStageCrossings(st.CurrentMorale, target, st.MoveDirection, st.MoveAccumulator, stages, activePolicy, t, ref tNext);
+                if (st.PublicMorale != pubTarget)
+                    ConsiderStageCrossings(st.PublicMorale, pubTarget, st.PublicMoveDirection, st.PublicMoveAccumulator, stages, activePolicy, t, ref tNext);
+
                 for (int i = 0; i < stages.Length; i++)
                 {
                     var sr = stages[i];
-                    ConsiderCrossing(st.CurrentMorale, target, dir, acc, rate, win, t, sr.ThresholdMorale, ref tNext);
-                    int leaveTrigger = sr.Direction == "atOrBelow" ? sr.ThresholdMorale + 1 : sr.ThresholdMorale - 1;
-                    if (leaveTrigger is >= 0 and <= 100)
-                        ConsiderCrossing(st.CurrentMorale, target, dir, acc, rate, win, t, leaveTrigger, ref tNext);
-                    int exitMorale = EffectiveExitMorale(sr);
-                    ConsiderCrossing(st.CurrentMorale, target, dir, acc, rate, win, t, exitMorale, ref tNext);
-                }
-            }
-
-            for (int i = 0; i < stages.Length; i++)
-            {
-                var sr = stages[i];
-                var ss = st.Stages[sr.StageId];
-                long warnAfter = sr.WarningAfterTicks ?? 0L;
-                if (ss.State == "pending")
-                {
-                    long remWarn = warnAfter - ss.ElapsedTicks;
-                    if (remWarn > 0 && remWarn < tNext - t) tNext = t + remWarn;
-                    long remAct = sr.MinDurationTicks - ss.ElapsedTicks;
-                    if (remAct > 0 && remAct < tNext - t) tNext = t + remAct;
-                }
-                else if (ss.State == "warning")
-                {
-                    long remAct = sr.MinDurationTicks - ss.ElapsedTicks;
-                    if (remAct > 0 && remAct < tNext - t) tNext = t + remAct;
+                    long warnAfter = sr.WarningAfterTicks ?? 0L;
+                    ConsiderStageTimer(st.Stages[sr.StageId], sr, warnAfter, t, ref tNext);
+                    ConsiderStageTimer(st.PublicStages[sr.StageId], sr, warnAfter, t, ref tNext);
                 }
             }
 
             long dt = tNext - t;
-            for (int i = 0; i < stages.Length; i++)
+            if (stages.Length > 0)
             {
-                var ss = st.Stages[stages[i].StageId];
-                if (ss.State is "pending" or "warning")
-                    ss.ElapsedTicks += dt;
+                for (int i = 0; i < stages.Length; i++)
+                {
+                    string stageId = stages[i].StageId;
+                    var ss = st.Stages[stageId];
+                    if (ss.State is "pending" or "warning") ss.ElapsedTicks += dt;
+                    var ps = st.PublicStages[stageId];
+                    if (ps.State is "pending" or "warning") ps.ElapsedTicks += dt;
+                }
             }
 
             int m = st.CurrentMorale;
@@ -1650,7 +1823,50 @@ internal sealed class AffectDailyBook
 
             t = tNext;
         }
-        EvaluateStagesAtTick(st, stages, segEnd, identities, social, deltas, counters);
+        if (stages.Length > 0)
+            EvaluateStagesAtTick(st, stages, segEnd, identities, social, deltas, counters);
+    }
+
+    private static void ConsiderStageCrossings(
+        int current,
+        int target,
+        int moveDir,
+        long moveAcc,
+        MoodStageRule[] stages,
+        MoodPolicyRequest activePolicy,
+        long t,
+        ref long tNext)
+    {
+        int dir = current < target ? 1 : -1;
+        long rate = dir > 0 ? activePolicy.RisePerWindow : activePolicy.FallPerWindow;
+        long acc = moveDir == dir ? moveAcc : 0L;
+        long win = activePolicy.SpeedWindowTicks;
+        for (int i = 0; i < stages.Length; i++)
+        {
+            var sr = stages[i];
+            ConsiderCrossing(current, target, dir, acc, rate, win, t, sr.ThresholdMorale, ref tNext);
+            int leaveTrigger = sr.Direction == "atOrBelow" ? sr.ThresholdMorale + 1 : sr.ThresholdMorale - 1;
+            if (leaveTrigger is >= 0 and <= 100)
+                ConsiderCrossing(current, target, dir, acc, rate, win, t, leaveTrigger, ref tNext);
+            int exitMorale = EffectiveExitMorale(sr);
+            ConsiderCrossing(current, target, dir, acc, rate, win, t, exitMorale, ref tNext);
+        }
+    }
+
+    private static void ConsiderStageTimer(StageState ss, MoodStageRule sr, long warnAfter, long t, ref long tNext)
+    {
+        if (ss.State == "pending")
+        {
+            long remWarn = warnAfter - ss.ElapsedTicks;
+            if (remWarn > 0 && remWarn < tNext - t) tNext = t + remWarn;
+            long remAct = sr.MinDurationTicks - ss.ElapsedTicks;
+            if (remAct > 0 && remAct < tNext - t) tNext = t + remAct;
+        }
+        else if (ss.State == "warning")
+        {
+            long remAct = sr.MinDurationTicks - ss.ElapsedTicks;
+            if (remAct > 0 && remAct < tNext - t) tNext = t + remAct;
+        }
     }
 
     private static void ConsiderCrossing(
@@ -1725,6 +1941,88 @@ internal sealed class AffectDailyBook
         return sr.Direction == "atOrBelow" ? morale >= ex : morale <= ex;
     }
 
+    private static (string? DeltaKind, string? OptionId) StepStage(
+        StageState ss,
+        MoodStageRule sr,
+        int morale,
+        long tick,
+        string actorId,
+        ActorIdentities identities,
+        Social? social)
+    {
+        bool triggered = TriggerConditionMet(sr, morale);
+        if (ss.State == "active")
+        {
+            if (ExitConditionMet(sr, morale))
+            {
+                string? priorOpt = ss.ChosenOptionId;
+                ss.State = "inactive";
+                ss.ElapsedTicks = 0;
+                ss.EnteredAtTick = null;
+                ss.ChosenOptionId = null;
+                return ("moodStageExited", priorOpt);
+            }
+            return (null, null);
+        }
+
+        if (ss.State is "pending" or "warning" && !triggered)
+        {
+            bool wasWarning = ss.State == "warning";
+            ss.State = "inactive";
+            ss.ElapsedTicks = 0;
+            return wasWarning ? ("moodStageWarningCleared", null) : (null, null);
+        }
+
+        long warnAfter = sr.WarningAfterTicks ?? 0L;
+        if (ss.State == "inactive" && triggered)
+        {
+            if (sr.MinDurationTicks == 0)
+            {
+                ss.State = "active";
+                ss.ElapsedTicks = 0;
+                ss.EnteredAtTick = tick;
+                ss.ChosenOptionId = ChooseStageOption(actorId, sr.Options, identities, social);
+                return ("moodStageEntered", ss.ChosenOptionId);
+            }
+            if (warnAfter == 0)
+            {
+                ss.State = "warning";
+                ss.ElapsedTicks = 0;
+                return ("moodStageWarning", null);
+            }
+            ss.State = "pending";
+            ss.ElapsedTicks = 0;
+            return (null, null);
+        }
+
+        if (ss.State == "pending" && triggered)
+        {
+            if (ss.ElapsedTicks >= sr.MinDurationTicks)
+            {
+                ss.State = "active";
+                ss.EnteredAtTick = tick;
+                ss.ChosenOptionId = ChooseStageOption(actorId, sr.Options, identities, social);
+                return ("moodStageEntered", ss.ChosenOptionId);
+            }
+            if (ss.ElapsedTicks >= warnAfter)
+            {
+                ss.State = "warning";
+                return ("moodStageWarning", null);
+            }
+            return (null, null);
+        }
+
+        if (ss.State == "warning" && triggered && ss.ElapsedTicks >= sr.MinDurationTicks)
+        {
+            ss.State = "active";
+            ss.EnteredAtTick = tick;
+            ss.ChosenOptionId = ChooseStageOption(actorId, sr.Options, identities, social);
+            return ("moodStageEntered", ss.ChosenOptionId);
+        }
+
+        return (null, null);
+    }
+
     private static void EvaluateStagesAtTick(
         ActorMoodState st,
         MoodStageRule[] stages,
@@ -1737,86 +2035,21 @@ internal sealed class AffectDailyBook
         for (int i = 0; i < stages.Length; i++)
         {
             var sr = stages[i];
+            var ps = st.PublicStages[sr.StageId];
             var ss = st.Stages[sr.StageId];
-            bool triggered = TriggerConditionMet(sr, st.CurrentMorale);
-
-            if (ss.State == "active")
+            var (pubKind, pubOpt) = StepStage(ps, sr, st.PublicMorale, tick, st.ActorId, identities, social);
+            var (ownKind, ownOpt) = StepStage(ss, sr, st.CurrentMorale, tick, st.ActorId, identities, social);
+            if (ownKind == null) continue;
+            if (counters != null)
             {
-                if (ExitConditionMet(sr, st.CurrentMorale))
-                {
-                    string? priorOpt = ss.ChosenOptionId;
-                    ss.State = "inactive";
-                    ss.ElapsedTicks = 0;
-                    ss.EnteredAtTick = null;
-                    ss.ChosenOptionId = null;
-                    if (counters != null) counters.Exited++;
-                    deltas?.Add(new(tick, "moodStageExited", st.ActorId, null, null, sr.StageId, priorOpt, st.CurrentMorale, false));
-                }
-                continue;
+                if (ownKind == "moodStageWarning") counters.Warnings++;
+                else if (ownKind == "moodStageEntered") counters.Entered++;
+                else if (ownKind == "moodStageExited") counters.Exited++;
             }
-
-            if (ss.State is "pending" or "warning" && !triggered)
+            if (deltas != null)
             {
-                bool wasWarning = ss.State == "warning";
-                ss.State = "inactive";
-                ss.ElapsedTicks = 0;
-                if (wasWarning)
-                    deltas?.Add(new(tick, "moodStageWarningCleared", st.ActorId, null, null, sr.StageId, null, st.CurrentMorale, false));
-                continue;
-            }
-
-            long warnAfter = sr.WarningAfterTicks ?? 0L;
-            if (ss.State == "inactive" && triggered)
-            {
-                if (sr.MinDurationTicks == 0)
-                {
-                    ss.State = "active";
-                    ss.ElapsedTicks = 0;
-                    ss.EnteredAtTick = tick;
-                    ss.ChosenOptionId = ChooseStageOption(st.ActorId, sr.Options, identities, social);
-                    if (counters != null) counters.Entered++;
-                    deltas?.Add(new(tick, "moodStageEntered", st.ActorId, null, null, sr.StageId, ss.ChosenOptionId, st.CurrentMorale, false));
-                }
-                else if (warnAfter == 0)
-                {
-                    ss.State = "warning";
-                    ss.ElapsedTicks = 0;
-                    if (counters != null) counters.Warnings++;
-                    deltas?.Add(new(tick, "moodStageWarning", st.ActorId, null, null, sr.StageId, null, st.CurrentMorale, false));
-                }
-                else
-                {
-                    ss.State = "pending";
-                    ss.ElapsedTicks = 0;
-                }
-                continue;
-            }
-
-            if (ss.State == "pending" && triggered)
-            {
-                if (ss.ElapsedTicks >= sr.MinDurationTicks)
-                {
-                    ss.State = "active";
-                    ss.EnteredAtTick = tick;
-                    ss.ChosenOptionId = ChooseStageOption(st.ActorId, sr.Options, identities, social);
-                    if (counters != null) counters.Entered++;
-                    deltas?.Add(new(tick, "moodStageEntered", st.ActorId, null, null, sr.StageId, ss.ChosenOptionId, st.CurrentMorale, false));
-                }
-                else if (ss.ElapsedTicks >= warnAfter)
-                {
-                    ss.State = "warning";
-                    if (counters != null) counters.Warnings++;
-                    deltas?.Add(new(tick, "moodStageWarning", st.ActorId, null, null, sr.StageId, null, st.CurrentMorale, false));
-                }
-                continue;
-            }
-            if (ss.State == "warning" && triggered && ss.ElapsedTicks >= sr.MinDurationTicks)
-            {
-                ss.State = "active";
-                ss.EnteredAtTick = tick;
-                ss.ChosenOptionId = ChooseStageOption(st.ActorId, sr.Options, identities, social);
-                if (counters != null) counters.Entered++;
-                deltas?.Add(new(tick, "moodStageEntered", st.ActorId, null, null, sr.StageId, ss.ChosenOptionId, st.CurrentMorale, false));
+                bool isPrivate = !(pubKind == ownKind && pubOpt == ownOpt && st.CurrentMorale == st.PublicMorale);
+                deltas.Add(new(tick, ownKind, st.ActorId, null, null, sr.StageId, ownOpt, st.CurrentMorale, isPrivate));
             }
         }
     }
@@ -1896,6 +2129,10 @@ internal sealed class AffectDailyBook
                 .OrderBy(s => s.StageId, StringComparer.Ordinal)
                 .Select(s => s.ToView())
                 .ToArray();
+            var pubStageViews = st.PublicStages.Values
+                .OrderBy(s => s.StageId, StringComparer.Ordinal)
+                .Select(s => s.ToView())
+                .ToArray();
             return new DailyActorImage(
                 st.ActorId,
                 st.LastMoodTick,
@@ -1910,23 +2147,65 @@ internal sealed class AffectDailyBook
                 st.Departed,
                 buckets,
                 [.. st.LastReasons],
-                stageViews);
+                stageViews,
+                pubStageViews);
         }).ToArray();
         var recents = recentQueue.Select(id => new DailyRecentEventImage(id, recentHashes[id])).ToArray();
         var advances = advanceQueue
             .Where(advanceCache.ContainsKey)
-            .Select(id =>
-            {
-                var (hash, view) = advanceCache[id];
-                return new DailyRecentAdvanceImage(id, hash, view);
-            })
+            .Select(id => advanceCache[id])
             .ToArray();
         var draft = new AffectDailyImage(Tick, defs, actorImages, recents, "", policy, advances.Length == 0 ? null : advances);
         return draft with { Digest = ComputeImageDigest(draft) };
     }
 
+    private static void ValidateAndPopulateStages(
+        MoodStageView[] stageViews,
+        Dictionary<string, StageState> dest,
+        string label,
+        string actorId,
+        long actorLastMoodTick,
+        AffectDailyBook book)
+    {
+        foreach (var sv in stageViews)
+        {
+            if (sv == null || !book.stageById.TryGetValue(sv.StageId, out var sr) ||
+                sv.State is not ("inactive" or "pending" or "warning" or "active") ||
+                sv.ElapsedTicks < 0)
+                throw new InvalidDataException($"Invalid {label} state '{sv?.StageId}' on actor '{actorId}'.");
+            if (sv.State == "active")
+            {
+                if (sv.EnteredAtTick == null || sv.EnteredAtTick < 0 || sv.EnteredAtTick > actorLastMoodTick)
+                    throw new InvalidDataException($"Active mood {label} '{sv.StageId}' lacks valid enteredAtTick.");
+                if (sr.Options is { Length: > 0 } opts)
+                {
+                    if (sv.ChosenOptionId == null || !opts.Any(o => o.OptionId == sv.ChosenOptionId))
+                        throw new InvalidDataException($"Active mood {label} '{sv.StageId}' holds invalid chosenOptionId.");
+                }
+                else if (sv.ChosenOptionId != null)
+                {
+                    throw new InvalidDataException($"Active mood {label} '{sv.StageId}' unexpectedly holds chosenOptionId.");
+                }
+            }
+            else if (sv.EnteredAtTick != null || sv.ChosenOptionId != null)
+            {
+                throw new InvalidDataException($"Non-active mood {label} '{sv.StageId}' holds enteredAtTick or chosenOptionId.");
+            }
+            if (!dest.TryAdd(sv.StageId, new StageState(sv.StageId)
+            {
+                State = sv.State,
+                ElapsedTicks = sv.ElapsedTicks,
+                EnteredAtTick = sv.EnteredAtTick,
+                ChosenOptionId = sv.ChosenOptionId
+            }))
+                throw new InvalidDataException($"Duplicate {label} state '{sv.StageId}' on actor '{actorId}'.");
+        }
+        if (dest.Count != book.resolvedStages.Length)
+            throw new InvalidDataException($"Incomplete mood {label} set on actor '{actorId}'.");
+    }
+
     /// <summary>Restores daily mood state and rejects corrupt digests or forged semantic invariants.</summary>
-    public static AffectDailyBook Restore(AffectDailyImage image, ActorIdentities ids)
+    public static AffectDailyBook Restore(AffectDailyImage image, ActorIdentities ids, AffectBook? legacyAffect = null)
     {
         if (image == null || image.Definitions == null || image.Actors == null || image.RecentEvents == null)
             throw new InvalidDataException("Missing daily mood checkpoint fields.");
@@ -1980,7 +2259,7 @@ internal sealed class AffectDailyBook
                     throw new InvalidDataException("Too many recent daily mood advances in checkpoint.");
                 foreach (var ra in image.RecentAdvances)
                 {
-                    if (ra == null || string.IsNullOrWhiteSpace(ra.EventId) || string.IsNullOrWhiteSpace(ra.PayloadHash) || ra.View == null)
+                    if (ra == null || string.IsNullOrWhiteSpace(ra.EventId) || string.IsNullOrWhiteSpace(ra.PayloadHash))
                         throw new InvalidDataException("Invalid recent daily mood advance record in checkpoint.");
                     ModuleCatalog.CheckId(ra.EventId, "eventId");
                     if (ra.EventId.StartsWith("auto/", StringComparison.Ordinal))
@@ -1990,13 +2269,12 @@ internal sealed class AffectDailyBook
                         throw new InvalidDataException($"Recent daily mood advance '{ra.EventId}' disagrees with recent event hashes.");
                     if (book.advanceCache.ContainsKey(ra.EventId))
                         throw new InvalidDataException($"Duplicate recent daily mood advance '{ra.EventId}' in checkpoint.");
-                    if (ra.View.Tick is < 0 || ra.View.Tick > image.Tick ||
-                        ra.View.Actors == null || ra.View.ActorsEvaluated != ra.View.Actors.Length ||
-                        ra.View.Actors.Any(a => a == null || string.IsNullOrWhiteSpace(a.ActorId)) ||
-                        ra.View.WarningsTriggered < 0 || ra.View.StagesEntered < 0 || ra.View.StagesExited < 0)
+                    if (ra.Tick is < 0 || ra.Tick > image.Tick ||
+                        ra.ActorsEvaluated < 0 || ra.ActorsEvaluated > MaxActorsPerAdvance ||
+                        ra.WarningsTriggered < 0 || ra.StagesEntered < 0 || ra.StagesExited < 0)
                         throw new InvalidDataException($"Invalid cached mood advance view '{ra.EventId}' in checkpoint.");
                     book.advanceQueue.Enqueue(ra.EventId);
-                    book.advanceCache[ra.EventId] = (ra.PayloadHash, ra.View);
+                    book.advanceCache[ra.EventId] = ra;
                 }
             }
 
@@ -2018,7 +2296,7 @@ internal sealed class AffectDailyBook
                     ai.LastTargetMorale is < 0 or > 100)
                     throw new InvalidDataException($"Out-of-range daily mood bounds for actor '{ai.ActorId}'.");
                 if (ai.ActiveCauses == null || ai.ActiveCauses.Length > MaxActorActiveCauses ||
-                    ai.LastReasons == null || ai.StageStates == null)
+                    ai.LastReasons == null || ai.StageStates == null || ai.PublicStageStates == null)
                     throw new InvalidDataException($"Missing daily mood collections for actor '{ai.ActorId}'.");
 
                 var st = new ActorMoodState(ai.ActorId, ai.CurrentMorale, ai.LastMoodTick)
@@ -2065,12 +2343,13 @@ internal sealed class AffectDailyBook
                 var usedNeedIndices = new HashSet<int>();
                 var usedNeedIds = new HashSet<string>(StringComparer.Ordinal);
                 var matchedBuckets = new HashSet<(string Code, string? OtherActorId, string? Site)>();
+                bool seenAffectReason = false;
                 int reasonSum = baseline;
                 foreach (var r in ai.LastReasons)
                 {
                     if (r == null || string.IsNullOrWhiteSpace(r.Code) ||
                         r.Contribution == 0 ||
-                        r.Source is not ("need" or "cause" or "loss"))
+                        r.Source is not ("need" or "cause" or "loss" or "affect"))
                         throw new InvalidDataException($"Invalid saved reason on actor '{ai.ActorId}'.");
                     ModuleCatalog.CheckId(r.Code, "code");
                     if (r.OtherActorId != null) ModuleCatalog.CheckId(r.OtherActorId, "otherActorId");
@@ -2096,6 +2375,17 @@ internal sealed class AffectDailyBook
                             throw new InvalidDataException($"Saved need reason '{r.Code}' has no matching policy rule on actor '{ai.ActorId}'.");
                         usedNeedIndices.Add(matchIdx);
                         usedNeedIds.Add(book.resolvedNeedRules[matchIdx].NeedId);
+                    }
+                    else if (r.Source == "affect")
+                    {
+                        if (seenAffectReason || r.OtherActorId != null || r.Site != null || r.Stacks != 1 || r.UntilTick == null || legacyAffect == null)
+                            throw new InvalidDataException($"Invalid saved affect reason '{r.Code}' on actor '{ai.ActorId}'.");
+                        var (ownDelta, pubDelta) = legacyAffect.LegacyMoraleOffsetAt(ai.ActorId, ai.LastMoodTick);
+                        long expectedUntil = Math.Min(MaxTick, ai.LastMoodTick + Math.Abs(ownDelta));
+                        if (ownDelta == 0 || r.Code != "affect:morale" || r.Contribution != ownDelta ||
+                            r.UntilTick != expectedUntil || r.Private != (pubDelta == 0))
+                            throw new InvalidDataException($"Saved affect reason '{r.Code}' disagrees with affect state on actor '{ai.ActorId}'.");
+                        seenAffectReason = true;
                     }
                     else
                     {
@@ -2128,44 +2418,14 @@ internal sealed class AffectDailyBook
                 }
                 if (matchedBuckets.Count != st.Causes.Count)
                     throw new InvalidDataException($"Active cause buckets missing from saved reasons on actor '{ai.ActorId}'.");
+                int expectedAffectDelta = legacyAffect?.LegacyMoraleOffsetAt(ai.ActorId, ai.LastMoodTick).OwnDelta ?? 0;
+                if (expectedAffectDelta != 0 && !seenAffectReason)
+                    throw new InvalidDataException($"Active affect morale delta missing from saved reasons on actor '{ai.ActorId}'.");
                 if (reasonSum != ai.LastUncappedTargetMorale || Math.Clamp(reasonSum, 0, 100) != ai.LastTargetMorale)
                     throw new InvalidDataException($"Saved daily mood reasons disagree with target morale for actor '{ai.ActorId}'.");
 
-                foreach (var sv in ai.StageStates)
-                {
-                    if (sv == null || !book.stageById.TryGetValue(sv.StageId, out var sr) ||
-                        sv.State is not ("inactive" or "pending" or "warning" or "active") ||
-                        sv.ElapsedTicks < 0)
-                        throw new InvalidDataException($"Invalid stage state '{sv?.StageId}' on actor '{ai.ActorId}'.");
-                    if (sv.State == "active")
-                    {
-                        if (sv.EnteredAtTick == null || sv.EnteredAtTick < 0 || sv.EnteredAtTick > ai.LastMoodTick)
-                            throw new InvalidDataException($"Active mood stage '{sv.StageId}' lacks valid enteredAtTick.");
-                        if (sr.Options is { Length: > 0 } opts)
-                        {
-                            if (sv.ChosenOptionId == null || !opts.Any(o => o.OptionId == sv.ChosenOptionId))
-                                throw new InvalidDataException($"Active mood stage '{sv.StageId}' holds invalid chosenOptionId.");
-                        }
-                        else if (sv.ChosenOptionId != null)
-                        {
-                            throw new InvalidDataException($"Active mood stage '{sv.StageId}' unexpectedly holds chosenOptionId.");
-                        }
-                    }
-                    else if (sv.EnteredAtTick != null || sv.ChosenOptionId != null)
-                    {
-                        throw new InvalidDataException($"Non-active mood stage '{sv.StageId}' holds enteredAtTick or chosenOptionId.");
-                    }
-                    if (!st.Stages.TryAdd(sv.StageId, new StageState(sv.StageId)
-                    {
-                        State = sv.State,
-                        ElapsedTicks = sv.ElapsedTicks,
-                        EnteredAtTick = sv.EnteredAtTick,
-                        ChosenOptionId = sv.ChosenOptionId
-                    }))
-                        throw new InvalidDataException($"Duplicate stage state '{sv.StageId}' on actor '{ai.ActorId}'.");
-                }
-                if (st.Stages.Count != book.resolvedStages.Length)
-                    throw new InvalidDataException($"Incomplete mood stage set on actor '{ai.ActorId}'.");
+                ValidateAndPopulateStages(ai.StageStates, st.Stages, "stage", ai.ActorId, ai.LastMoodTick, book);
+                ValidateAndPopulateStages(ai.PublicStageStates, st.PublicStages, "public stage", ai.ActorId, ai.LastMoodTick, book);
 
                 book.actors[ai.ActorId] = st;
             }

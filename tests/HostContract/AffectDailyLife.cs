@@ -1003,7 +1003,8 @@ internal static class AffectDailyLifeContract
             var incHist = s.InclinationStatus(new("alice", AsOfTick: 2));
             var pkt5 = s.PrepareDecision(new("alice", 5, ListenerId: "alice"));
             Require(srHist.Hits.Length > 0 && raHist.Status == "account" && !raHist.Text.Contains("daily reasons", StringComparison.Ordinal) &&
-                    incHist.Actors.Length == 1 && pkt5.Affect!.TargetMorale == 50,
+                    incHist.Actors.Length == 1 && pkt5.Affect!.TargetMorale == 43 &&
+                    pkt5.Affect.Reasons!.Any(r => r.Code == "affect:morale" && r.Source == "affect" && r.Contribution == -7),
                 "Historical pre-policy fallback or current PrepareDecision returned unexpected daily fields.");
             Reject<ArgumentException>(() => s.AffectStatus(new("alice", AsOfTick: 2)), "before the latest daily mood tick");
         }
@@ -1163,7 +1164,7 @@ internal static class AffectDailyLifeContract
 
             SaveEdits.Refuse(mf, slot, "Invalid cached mood advance view", doc =>
             {
-                doc["affect"]!["daily"]!["recentAdvances"]![0]!["view"]!["actorsEvaluated"] = 99;
+                doc["affect"]!["daily"]!["recentAdvances"]![0]!["actorsEvaluated"] = -1;
                 ForgeDailyDigest(doc);
             }, seal: true);
         }
@@ -1283,12 +1284,8 @@ internal static class AffectDailyLifeContract
                 adv.Actors[0] = null!;
 
                 var replay = s.AdvanceMood(new(0, ActorIds: ["a"], EventId: "adv-clone"));
-                Require(!replay.Applied && replay.Actors.Length == 1 && replay.Actors[0] != null &&
-                        replay.Actors[0].Reasons[0] == origReason && replay.Actors[0].Reasons[0].Contribution == -15,
-                    "Mutating returned AdvanceMood array corrupted advanceCache.");
-                replay.Actors[0].Reasons[0] = new("tampered2", "cause", +50);
-                var replay2 = s.AdvanceMood(new(0, ActorIds: ["a"], EventId: "adv-clone"));
-                Require(replay2.Actors[0].Reasons[0] == origReason, "Mutating cached replay mutated internal cache.");
+                Require(!replay.Applied && replay.ActorsEvaluated == 1 && replay.Actors.Length == 0,
+                    $"Expected compact AdvanceMood replay with empty Actors, got applied={replay.Applied}, evaluated={replay.ActorsEvaluated}, actors={replay.Actors.Length}.");
                 s.Save();
             }
             using var r = EngineSession.OpenVerified(mf, slot, CheckpointDigestHex(slot));
@@ -1420,6 +1417,527 @@ internal static class AffectDailyLifeContract
         }
     }
 
+    private static void CheckClaudeReviewRegressionsAndMutations(string root)
+    {
+        // 1. Private stages never leak via AffectStatus listener views, delta feeds, or SetMoodPolicy reconfiguration,
+        //    and PublicStageStates survives persistence & tamper validation step-invariantly.
+        {
+            string slot = Path.Combine(root, "r4-private-stages.sim");
+            var mf = Manifest("r4-priv-stg", ["social"]);
+            using (var s = EngineSession.Connect(mf, slot))
+            {
+                s.BindActor(new("alice", "alice", "person"));
+                s.BindActor(new("bob", "bob", "person"));
+                s.DefineMoodCause(new("secret_blow", -45, 50, Private: true));
+                s.DefineMoodCause(new("public_dip", -35, 50, Private: false));
+                s.SetMoodPolicy(new(0, BaselineMorale: 60, RisePerWindow: 5, FallPerWindow: 5, SpeedWindowTicks: 1,
+                    Stages:
+                    [
+                        new("breakdown", 25, 3, WarningAfterTicks: 0, ExitMorale: 30,
+                            Options: [new("cry", BaseWeight: 100)])
+                    ]));
+                s.BeginDeltaFeed(new(256, IncludePrivate: false, Categories: ["affect"]));
+                s.RecordMoodCause(new("mc-sec", 0, "alice", "secret_blow"));
+
+                // Tick 7: Morale reaches 25 => warning; tick 10: Morale reaches 15 => active (cry).
+                // PublicMorale stays 60 => listener must see breakdown inactive + 0 public deltas!
+                s.AdvanceMood(new(10));
+                var own10 = s.AffectStatus(new("alice", 10, ListenerId: "alice")).Actors.Single();
+                var peer10 = s.AffectStatus(new("alice", 10, ListenerId: "bob")).Actors.Single();
+                Require(own10.Morale == 15 && own10.TargetMorale == 15 &&
+                        own10.Stages!.Single().State == "active" && own10.Stages!.Single().ChosenOptionId == "cry",
+                    $"Owner breakdown stage mismatch: morale={own10.Morale}, stage={own10.Stages!.Single()}.");
+                Require(peer10.Morale == 60 && peer10.TargetMorale == 60 && peer10.Reasons!.Length == 0 &&
+                        peer10.Stages!.Single().State == "inactive" &&
+                        peer10.Stages!.Single().EnteredAtTick == null &&
+                        peer10.Stages!.Single().ChosenOptionId == null,
+                    $"Listener saw secret breakdown stage: morale={peer10.Morale}, stage={peer10.Stages!.Single()}.");
+
+                var pubDeltas = s.PollDeltas(new(0, 256)).Entries;
+                Require(pubDeltas.Length == 0,
+                    $"Public delta feed leaked private stage delta: {string.Join(",", pubDeltas.Select(d => $"{d.Kind}:{d.Private}:{d.Amount}"))}");
+
+                // Switch delta feed to IncludePrivate: true on a fresh run / verify private deltas ARE recorded as Private: true,
+                // and reconfigure SetMoodPolicy removing 'breakdown' -> exit delta must also be Private: true!
+                s.EndDeltaFeed();
+                s.BeginDeltaFeed(new(256, IncludePrivate: true, Categories: ["affect"]));
+                s.SetMoodPolicy(new(10, BaselineMorale: 60, RisePerWindow: 5, FallPerWindow: 5, SpeedWindowTicks: 1, Stages: []));
+                var privExitDeltas = s.PollDeltas(new(0, 256)).Entries.Where(d => d.Kind == "moodStageExited").ToArray();
+                Require(privExitDeltas.Length == 1 && privExitDeltas[0].Private && privExitDeltas[0].Amount == 15,
+                    $"Removing secret stage must emit Private=true exit delta, got {privExitDeltas.Length}.");
+
+                // Re-arm breakdown + public_dip on bob -> pure public cause emits Private: false deltas and visible listener stage!
+                s.SetMoodPolicy(new(10, BaselineMorale: 60, RisePerWindow: 5, FallPerWindow: 5, SpeedWindowTicks: 1,
+                    Stages:
+                    [
+                        new("breakdown", 25, 2, WarningAfterTicks: 0, ExitMorale: 30,
+                            Options: [new("cry", BaseWeight: 100)])
+                    ]));
+                s.RecordMoodCause(new("mc-pub-bob", 10, "bob", "public_dip")); // public target 25 => at 17 enters warning, at 19 active
+                s.AdvanceMood(new(19));
+                var bobPeer = s.AffectStatus(new("bob", 19, ListenerId: "alice")).Actors.Single();
+                Require(bobPeer.Morale == 25 && bobPeer.Stages!.Single().State == "active" &&
+                        bobPeer.Stages!.Single().ChosenOptionId == "cry",
+                    $"Listener failed to see pure public stage: stage={bobPeer.Stages!.Single()}.");
+                var bobDeltas = s.PollDeltas(new(0, 256)).Entries.Where(d => d.ActorId == "bob").ToArray();
+                Require(bobDeltas.Any(d => d.Kind == "moodStageWarning" && !d.Private && d.Amount == 25) &&
+                        bobDeltas.Any(d => d.Kind == "moodStageEntered" && !d.Private && d.Amount == 25),
+                    "Pure public stage transition must emit Private=false deltas.");
+                s.Save();
+            }
+            using (var r = EngineSession.OpenVerified(mf, slot, CheckpointDigestHex(slot)))
+            {
+                var bobRe = r.AffectStatus(new("bob", 19, ListenerId: "alice")).Actors.Single();
+                Require(bobRe.Stages!.Single().State == "active", "PublicStages lost across save/reopen.");
+            }
+            // Tampering PublicStageStates with forged digest is rejected on OpenVerified.
+            SaveEdits.Refuse(mf, slot, "Invalid public stage", doc =>
+            {
+                doc["affect"]!["daily"]!["actors"]![0]!["publicStageStates"]![0]!["state"] = "forged";
+                ForgeDailyDigest(doc);
+            }, seal: true);
+        }
+
+        // Verify delta privacy when BOTH private and public trigger, plus step-invariance of Private: true stage deltas (1-tick vs jump).
+        {
+            string s1 = Path.Combine(root, "r4-priv-jump.sim");
+            string s2 = Path.Combine(root, "r4-priv-step.sim");
+            var mf = Manifest("r4-priv-step");
+            foreach (var (slot, stepOne) in new[] { (s1, false), (s2, true) })
+            {
+                using var s = EngineSession.Connect(mf, slot);
+                s.BindActor(new("a", "a", "person"));
+                s.BindActor(new("v", "v", "person"));
+                s.DefineMoodCause(new("sec", -45, 50, Private: true));
+                s.SetMoodPolicy(new(0, BaselineMorale: 60, RisePerWindow: 5, FallPerWindow: 5, SpeedWindowTicks: 1,
+                    Stages: [new("breakdown", 25, 3, WarningAfterTicks: 0, Options: [new("cry", BaseWeight: 100)])]));
+                s.BeginDeltaFeed(new(128, IncludePrivate: true, Categories: ["affect"]));
+                s.RecordMoodCause(new("sec-0", 0, "a", "sec"));
+                if (stepOne)
+                {
+                    for (long t = 1; t <= 10; t++) s.AdvanceMood(new(t));
+                }
+                else
+                {
+                    s.AdvanceMood(new(10));
+                }
+                var ds = s.PollDeltas(new(0, 128)).Entries;
+                Require(ds.Any(d => d.Kind == "moodStageWarning" && d.Tick == 7 && d.Private && d.Amount == 25) &&
+                        ds.Any(d => d.Kind == "moodStageEntered" && d.Tick == 10 && d.Private && d.Amount == 15 && d.ReferenceId == "cry"),
+                    $"Private stage deltas mismatch (stepOne={stepOne}): {string.Join(",", ds.Select(d => $"{d.Kind}@{d.Tick}:{d.Private}:{d.Amount}"))}");
+                var peer = s.AffectStatus(new("a", 10, ListenerId: "v")).Actors.Single();
+                Require(peer.Morale == 60 && peer.Stages!.Single().State == "inactive", "Listener saw private stage.");
+                s.Save();
+            }
+            var jA = SaveEdits.Read(s1)["affect"]!["daily"]!;
+            var jB = SaveEdits.Read(s2)["affect"]!["daily"]!;
+            Require(jA.ToJsonString() == jB.ToJsonString(), "Private stage 1-jump vs 1-tick daily snapshot diverged.");
+        }
+
+        // 2. Compact advanceMood receipts prevent save bloat with 40 actors across 60 days while preserving replay counts.
+        {
+            string slot = Path.Combine(root, "r4-compact-adv.sim");
+            var mf = Manifest("r4-compact", encoding: "br2");
+            using (var s = EngineSession.Connect(mf, slot))
+            {
+                for (int i = 0; i < 40; i++)
+                    s.BindActor(new($"a{i:D2}", $"a{i:D2}", "person"));
+                s.SetMoodPolicy(new(0, BaselineMorale: 55, RisePerWindow: 2, FallPerWindow: 2, SpeedWindowTicks: 1,
+                    Stages: [new("low", 40, 2, WarningAfterTicks: 0)]));
+                for (long day = 1; day <= 30; day++)
+                    s.AdvanceMood(new(day, EventId: $"adv-{day}"));
+                s.Save();
+            }
+            long sizeDay30 = new FileInfo(slot).Length;
+            using (var s = EngineSession.Connect(mf, slot))
+            {
+                for (long day = 31; day <= 60; day++)
+                    s.AdvanceMood(new(day, EventId: $"adv-{day}"));
+                var rep = s.AdvanceMood(new(60, EventId: "adv-60"));
+                Require(!rep.Applied && rep.Tick == 60 && rep.ActorsEvaluated == 40 && rep.Actors.Length == 0,
+                    $"Compact replay mismatch: applied={rep.Applied}, eval={rep.ActorsEvaluated}, actors={rep.Actors.Length}.");
+                Reject<InvalidOperationException>(() => s.AdvanceMood(new(60, ActorIds: ["a00"], EventId: "adv-60")),
+                    "already identifies a different");
+                s.Save();
+            }
+            long sizeDay60 = new FileInfo(slot).Length;
+            Require(sizeDay60 < 250_000 && sizeDay60 - sizeDay30 < 60_000,
+                $"advanceMood receipts bloated save: day30={sizeDay30} bytes, day60={sizeDay60} bytes.");
+        }
+
+        // 3. Legacy recordAffect & supportAffect contribute additive 'affect:morale' reasons (with privacy, mid-stream sync, and step-invariance).
+        {
+            string sJump = Path.Combine(root, "r4-legacy-jump.sim");
+            string sStep = Path.Combine(root, "r4-legacy-step.sim");
+            var mf = Manifest("r4-leg-aff", ["memory", "social"], ["witnesses"]);
+            foreach (var (slot, stepOne) in new[] { (sJump, false), (sStep, true) })
+            {
+                using var s = EngineSession.Connect(mf, slot);
+                s.BindActor(new("alice", "alice", "person", Capabilities: ["witness"]));
+                s.BindActor(new("bob", "bob", "person", Capabilities: ["witness"]));
+                s.BindActor(new("pal", "pal", "person", Capabilities: ["witness"]));
+                s.RecordSocial(new("trust-pa", 0, "alice", "help", Other: "pal"));
+                s.RecordSocial(new("trust-pa2", 0, "alice", "help", Other: "pal"));
+                s.RecordSocial(new("trust-pa3", 0, "alice", "help", Other: "pal"));
+                s.SetMoodPolicy(new(0, BaselineMorale: 50, RisePerWindow: 2, FallPerWindow: 2, SpeedWindowTicks: 1));
+                s.Observe(new("o-hard", 0, "Rough winter morning.", ["alice"], Kind: "hardship"));
+                s.Observe(new("o-priv", 0, "Secret setback.", ["bob"], Kind: "hardship"));
+
+                // Policy active: recordAffect(hardship, intensity: 3) takes target to 32 (-18), decaying +1/tick!
+                s.RecordAffect(new("af-a", 0, "alice", "hardship", "o-hard", Intensity: 3));
+                s.RecordAffect(new("af-b", 0, "bob", "hardship", "o-priv", Intensity: 3, Private: true));
+                var a0 = s.AffectStatus(new("alice", 0, ListenerId: "alice")).Actors.Single();
+                Require(a0.TargetMorale == 32 && a0.Stress == 30 &&
+                        a0.Reasons!.Single(r => r.Source == "affect").Code == "affect:morale" &&
+                        a0.Reasons!.Single(r => r.Source == "affect").Contribution == -18 &&
+                        a0.Reasons!.Single(r => r.Source == "affect").UntilTick == 18,
+                    $"Legacy recordAffect under policy failed: target={a0.TargetMorale}, reasons={a0.Reasons!.Length}.");
+
+                // Private recordAffect moves owner's target (32) and morale, while peer sees baseline 50 & empty reasons!
+                var bOwn = s.AffectStatus(new("bob", 0, ListenerId: "bob")).Actors.Single();
+                var bPeer = s.AffectStatus(new("bob", 0, ListenerId: "alice")).Actors.Single();
+                Require(bOwn.TargetMorale == 32 && bPeer.TargetMorale == 50 && bPeer.Reasons!.Length == 0,
+                    $"Private recordAffect leaked to listener: own={bOwn.TargetMorale}, peer={bPeer.TargetMorale}.");
+
+                if (stepOne)
+                {
+                    for (long t = 1; t <= 4; t++) s.AdvanceMood(new(t));
+                }
+                else
+                {
+                    s.AdvanceMood(new(4));
+                }
+                // supportAffect(+12 morale) at tick 4 settles [0, 4] before adding +12 on top of decayed -14 => -2!
+                s.SupportAffect(new("sup-a", 4, "pal", "alice", Strength: 2));
+                var a4 = s.AffectStatus(new("alice", 4, ListenerId: "alice")).Actors.Single();
+                Require(a4.TargetMorale == 48 && a4.Reasons!.Single().Contribution == -2,
+                    $"Post-support daily reason mismatch: target={a4.TargetMorale}, contrib={a4.Reasons!.SingleOrDefault()?.Contribution}.");
+
+                if (stepOne)
+                {
+                    for (long t = 5; t <= 6; t++) s.AdvanceMood(new(t));
+                }
+                else
+                {
+                    s.AdvanceMood(new(6));
+                }
+                var a6 = s.AffectStatus(new("alice", 6)).Actors.Single();
+                Require(a6.Morale == 46 && a6.TargetMorale == 50,
+                    $"Expected alice midpoint recovery morale=46, target=50 at tick 6, got ({a6.Morale},{a6.TargetMorale}).");
+
+                if (stepOne)
+                {
+                    for (long t = 7; t <= 12; t++) s.AdvanceMood(new(t));
+                }
+                else
+                {
+                    s.AdvanceMood(new(12));
+                }
+                s.Save();
+            }
+            using (var rJ = EngineSession.OpenVerified(mf, sJump, CheckpointDigestHex(sJump)))
+            using (var rS = EngineSession.OpenVerified(mf, sStep, CheckpointDigestHex(sStep)))
+            {
+                var vj = rJ.AffectStatus(new("alice", 12)).Actors.Single();
+                var vs = rS.AffectStatus(new("alice", 12)).Actors.Single();
+                Require(vj.Morale == vs.Morale && vj.TargetMorale == vs.TargetMorale && vj.Morale == 50 && vj.TargetMorale == 50,
+                    $"Legacy+daily 1-jump vs 1-tick diverged: j=({vj.Morale},{vj.TargetMorale}), s=({vs.Morale},{vs.TargetMorale}).");
+                var vbOwn = rJ.AffectStatus(new("bob", 12, ListenerId: "bob")).Actors.Single();
+                var vbPeer = rJ.AffectStatus(new("bob", 12, ListenerId: "alice")).Actors.Single();
+                Require(vbOwn.Morale < 50 && vbPeer.Morale == 50,
+                    $"Private recordAffect bled into PublicMorale: own={vbOwn.Morale}, peer={vbPeer.Morale}.");
+            }
+            // Tampered affect:morale contribution in LastReasons rejected on OpenVerified.
+            SaveEdits.Refuse(mf, sJump, "disagrees with affect state", doc =>
+            {
+                var bobNode = doc["affect"]!["daily"]!["actors"]!.AsArray().First(n => n!["actorId"]!.GetValue<string>() == "bob")!.AsObject();
+                var reasons = bobNode["lastReasons"]!.AsArray();
+                reasons[0]!["contribution"] = -99;
+                bobNode["lastUncappedTargetMorale"] = 50 - 99;
+                bobNode["lastTargetMorale"] = 0;
+                ForgeDailyDigest(doc);
+            }, seal: true);
+        }
+
+        // 4. Planted mutations #1-#3: settling mood before need mutation in AddNeed, ResolveAction, and ReconcileNeedLevel.
+        {
+            string slot = Path.Combine(root, "r4-settle-hooks.sim");
+            var mf = Manifest("r4-hooks", ["behavior"], ["opportunities", "actionOutcomes"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.BindActor(new("clk", "clk", "person"));
+            s.BindActor(new("addA", "addA", "person"));
+            s.BindActor(new("resA", "resA", "person"));
+            s.BindActor(new("recA", "recA", "person"));
+            s.DefineNeed(new("rest", 100, 0));
+            s.DefineResource(new("bed", 10));
+            s.DefineAction(new("sleep", 1, "bed", 1, 5, [new("rest", 60)]));
+            s.SupplyTarget(new("bed-1", "bed", 10, 1));
+            s.AddNeed(new("clk", "rest", 50));
+            s.AddNeed(new("resA", "rest", 20));
+            s.AddNeed(new("recA", "rest", 20));
+            // Policy: baseline 70 without rest; rest 0..50 (-45 => target 25); rise 1/tick, fall 2/tick.
+            s.SetMoodPolicy(new(0, BaselineMorale: 70, RisePerWindow: 1, FallPerWindow: 2, SpeedWindowTicks: 1,
+                NeedRules: [new("rest", 0, 50, -45)]));
+
+            // At tick 0: resA starts sleep (due at tick 5).
+            var ch0 = s.ChooseAction(new("resA", 1, 0, [new("bed-1", 0)]));
+            Require(ch0.State == "pending" && ch0.Intent != null, "Expected pending sleep action.");
+
+            // Advance Behavior clock to tick 5 WITHOUT calling AdvanceMood(5) first:
+            s.ChooseAction(new("clk", 1, 5, []));
+            // At tick 5:
+            // - addA gets AddNeed("rest", 10): settles [0, 5] at target 70 (stays 70), then drops target to 25 => [5, 10] falls 70 -> 60!
+            // - resA gets ResolveAction(success -> rest=80): settles [0, 5] at target 25 (70 -> 60), then rises toward 70 => [5, 10] rises 60 -> 65!
+            // - recA gets ReconcileNeedLevel(80): settles [0, 5] at target 25 (70 -> 60), then rises toward 70 => [5, 10] rises 60 -> 65!
+            s.AddNeed(new("addA", "rest", 10));
+            s.ResolveAction(new("resA", ch0.Intent!.IntentId, 5, true));
+            s.ReconcileNeedLevel(new("r4-hooks", "recA", "rest", 80, 1, 5, "host", "rested"));
+
+            s.ChooseAction(new("clk", 2, 10, []));
+            s.AdvanceMood(new(10));
+            int mAdd = s.AffectStatus(new("addA", 10)).Actors.Single().Morale;
+            int mRes = s.AffectStatus(new("resA", 10)).Actors.Single().Morale;
+            int mRec = s.AffectStatus(new("recA", 10)).Actors.Single().Morale;
+            // Without settle hooks, AddNeed would yield 50, and Resolve & Reconcile would yield 70!
+            Require(mAdd == 60, $"AddNeed missed BeforeNeedMutation settle: expected 60, got {mAdd}.");
+            Require(mRes == 65, $"ResolveAction missed BeforeNeedMutation settle: expected 65, got {mRes}.");
+            Require(mRec == 65, $"ReconcileNeedLevel missed BeforeNeedMutation settle: expected 65, got {mRec}.");
+        }
+
+        // 5. Planted mutation #4: decisions use daily mood (both Discretionary AffectState AND Behavior/Deliberation AffectBias).
+        {
+            string slotDis = Path.Combine(root, "r4-decisions-dis.sim");
+            var mfDis = Manifest("r4-dec", ["social", "behavior", "deliberation"], ["opportunities", "actionOutcomes"]);
+            using (var s = EngineSession.Connect(mfDis, slotDis))
+            {
+                s.SetupAutonomy(new([new("plaza", [], ["t-care"]) { Tags = ["plaza"] }], Execution: "host"));
+                s.BindActor(new("clk", "clk", "person"));
+                s.BindActor(new("happy", "happy", "person"));
+                s.BindActor(new("glum", "glum", "person"));
+                s.DefineNeed(new("rest", 100, 0));
+                s.DefineResource(new("kit", 10));
+                s.DefineAction(new("tend", 1, "kit", 1, 1, [new("rest", 1)]) { Discretionary = true });
+                s.DefineAction(new("nap", 1, "kit", 1, 1, [new("rest", 20)]));
+                s.SupplyTarget(new("t-care", "kit", 10, 1));
+                s.AddNeed(new("clk", "rest", 100));
+                s.AddNeed(new("happy", "rest", 100));
+                s.AddNeed(new("glum", "rest", 100));
+                s.EnrollActor(new("clk", "plaza"));
+
+                s.DefineMoodCause(new("elate", +50, 100));
+                s.DefineMoodCause(new("bleak", -50, 100));
+                s.SetMoodPolicy(new(0, BaselineMorale: 50, RisePerWindow: 5, FallPerWindow: 5, SpeedWindowTicks: 1));
+                s.RecordMoodCause(new("mc-hap", 0, "happy", "elate"));
+                s.RecordMoodCause(new("mc-glm", 0, "glum", "bleak"));
+
+                long b = 0;
+                AdvanceExact(s, 10, ref b); // happy morale=100, glum morale=0 (with zero legacy recordAffect calls!)
+                s.AdvanceMood(new(10));
+                var discPol = new DiscretionaryPolicy(Enabled: true, Cooldown: 1, DwellTicks: 1, SocialWeight: 0,
+                    GatheringWeight: 100, SelfMaintenanceWeight: 130, GatheringTags: ["plaza"]);
+                s.EnrollActor(new("happy", "plaza") { Discretionary = discPol });
+                s.EnrollActor(new("glum", "plaza") { Discretionary = discPol });
+                s.BeginDeltaFeed(new(128, Categories: ["behavior"]));
+                AdvanceExact(s, 11, ref b);
+                var started = s.PollDeltas(new(0, 128)).Entries.Where(d => d.Kind == "discretionaryStarted").ToDictionary(d => d.ActorId!);
+                Require(started["happy"].SubjectId == "gathering" && started["glum"].SubjectId == "selfMaintenance",
+                    $"Discretionary ignored daily mood: happy={started.GetValueOrDefault("happy")?.SubjectId}, glum={started.GetValueOrDefault("glum")?.SubjectId}.");
+            }
+
+            // Host-directed Behavior.ChooseAction & Deliberation.PrepareDecision reflect daily QuickMorale in AffectBias (ScoreMultiplierBps).
+            string slotCh = Path.Combine(root, "r4-decisions-choose.sim");
+            var mfCh = Manifest("r4-dec-ch", ["behavior", "deliberation"], ["opportunities", "actionOutcomes"]);
+            using var sc = EngineSession.Connect(mfCh, slotCh);
+            sc.BindActor(new("clk", "clk", "person"));
+            sc.BindActor(new("chHappy", "chHappy", "person"));
+            sc.BindActor(new("chGlum", "chGlum", "person"));
+            sc.DefineNeed(new("rest", 100, 0));
+            sc.DefineResource(new("kit", 10));
+            sc.DefineAction(new("nap", 1, "kit", 1, 1, [new("rest", 20)]));
+            sc.SupplyTarget(new("t-care", "kit", 10, 1));
+            sc.AddNeed(new("clk", "rest", 50));
+            sc.AddNeed(new("chHappy", "rest", 50));
+            sc.AddNeed(new("chGlum", "rest", 50));
+            sc.DefineMoodCause(new("elate", +50, 100));
+            sc.DefineMoodCause(new("bleak", -50, 100));
+            sc.SetMoodPolicy(new(0, BaselineMorale: 50, RisePerWindow: 5, FallPerWindow: 5, SpeedWindowTicks: 1));
+            sc.RecordMoodCause(new("mc-chap", 0, "chHappy", "elate"));
+            sc.RecordMoodCause(new("mc-cglm", 0, "chGlum", "bleak"));
+            sc.ChooseAction(new("clk", 1, 10, []));
+            sc.AdvanceMood(new(10));
+
+            var chH = sc.ChooseAction(new("chHappy", 1, 10, [new("t-care", 0)]));
+            var chG = sc.ChooseAction(new("chGlum", 1, 10, [new("t-care", 0)]));
+            var pktH = sc.PrepareDecision(new("chHappy", 10));
+            var pktG = sc.PrepareDecision(new("chGlum", 10));
+            Require(chH.Intent!.Score > chG.Intent!.Score &&
+                    pktH.LegalMoves.Single().DeterministicScore > pktG.LegalMoves.Single().DeterministicScore,
+                $"AffectBias ignored daily mood: choose=({chH.Intent.Score},{chG.Intent.Score}) pkt=({pktH.LegalMoves[0].DeterministicScore},{pktG.LegalMoves[0].DeterministicScore}).");
+        }
+
+        // 6. Planted mutation #5: tick a need leaves its band (dtExit) is an exact evaluation knot.
+        {
+            string sJump = Path.Combine(root, "r4-dtexit-jump.sim");
+            string sStep = Path.Combine(root, "r4-dtexit-step.sim");
+            var mf = Manifest("r4-dtexit", ["behavior"], ["opportunities", "actionOutcomes"]);
+            foreach (var (slot, stepOne) in new[] { (sJump, false), (sStep, true) })
+            {
+                using var s = EngineSession.Connect(mf, slot);
+                s.SetupAutonomy(new([new("hub", [], [])], Execution: "host"));
+                s.BindActor(new("a", "a", "person"));
+                s.DefineNeed(new("rest", 100, 5));
+                s.AddNeed(new("a", "rest", 70)); // exits [40, 80] after tick 6 (at tick 7 level=35)
+                s.SetMoodPolicy(new(0, BaselineMorale: 50, RisePerWindow: 4, FallPerWindow: 4, SpeedWindowTicks: 1,
+                    NeedRules: [new("rest", 40, 80, +30)]));
+                long b = 0;
+                if (stepOne)
+                {
+                    for (long t = 1; t <= 14; t++)
+                    {
+                        AdvanceExact(s, t, ref b);
+                        s.AdvanceMood(new(t));
+                    }
+                }
+                else
+                {
+                    AdvanceExact(s, 14, ref b);
+                    s.AdvanceMood(new(14));
+                }
+                var a14 = s.AffectStatus(new("a", 14)).Actors.Single();
+                Require(a14.Morale == 50 && a14.TargetMorale == 50,
+                    $"Need band exit knot missed (stepOne={stepOne}): expected morale=50, got {a14.Morale}.");
+                s.Save();
+            }
+            var dJ = SaveEdits.Read(sJump)["affect"]!["daily"]!;
+            var dS = SaveEdits.Read(sStep)["affect"]!["daily"]!;
+            Require(dJ.ToJsonString() == dS.ToJsonString(), "dtExit single-jump vs 1-tick daily snapshot diverged.");
+        }
+
+        // 7. Planted mutations #6 & #7: direction flip clears MoveAccumulator, and PublicMorale preserves PublicMoveAccumulator.
+        {
+            string slot = Path.Combine(root, "r4-accumulators.sim");
+            var mf = Manifest("r4-acc");
+            using (var s = EngineSession.Connect(mf, slot))
+            {
+                s.BindActor(new("a", "a", "person"));
+                s.BindActor(new("b", "b", "person"));
+                s.BindActor(new("v", "v", "person"));
+                s.DefineMoodCause(new("up", +20, 3, Private: false));
+                s.DefineMoodCause(new("down", -20, 10, Private: false));
+                s.DefineMoodCause(new("pubUp", +20, 10, Private: false));
+                s.DefineMoodCause(new("privDown", -40, 10, Private: true));
+                s.SetMoodPolicy(new(0, BaselineMorale: 50, RisePerWindow: 3, FallPerWindow: 3, SpeedWindowTicks: 10));
+
+                // Actor 'a': rises [0, 3] => acc=9, dir=+1, morale=50. Then 'up' expires & 'down' starts at tick 3!
+                s.RecordMoodCause(new("mc-a-up", 0, "a", "up"));
+                // Actor 'b': public +20, private -40 => AdvanceMood(2) reaches pubAcc=6, save/reopen, then AdvanceMood(4) reaches pubMorale=51!
+                s.RecordMoodCause(new("mc-b-pub", 0, "b", "pubUp"));
+                s.RecordMoodCause(new("mc-b-prv", 0, "b", "privDown"));
+
+                s.AdvanceMood(new(2));
+                s.Save();
+            }
+            using (var r = EngineSession.OpenVerified(mf, slot, CheckpointDigestHex(slot)))
+            {
+                r.AdvanceMood(new(3));
+                r.RecordMoodCause(new("mc-a-dn", 3, "a", "down"));
+                r.AdvanceMood(new(4));
+                var a4 = r.AffectStatus(new("a", 4)).Actors.Single();
+                var b4Peer = r.AffectStatus(new("b", 4, ListenerId: "v")).Actors.Single();
+                Require(a4.Morale == 50, $"Direction change failed to clear MoveAccumulator: expected 50 at tick 4, got {a4.Morale}.");
+                Require(b4Peer.Morale == 51, $"PublicMorale lost PublicMoveAccumulator across step/save: expected 51, got {b4Peer.Morale}.");
+                r.AdvanceMood(new(7));
+                Require(r.AffectStatus(new("a", 7)).Actors.Single().Morale == 49, "Expected a=49 by tick 7 after full fall window.");
+            }
+        }
+
+        // 8. Planted mutations #8 & #9: Disposition and Roles both determine stage ChosenOptionId (even with empty Tags).
+        {
+            string slot = Path.Combine(root, "r4-opt-disp-role.sim");
+            var mf = Manifest("r4-opt", ["social"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.BindActor(new("cautious", "cautious", "person", Roles: [], Tags: []));
+            s.BindActor(new("bold", "bold", "person", Roles: [], Tags: []));
+            s.BindActor(new("medic", "medic", "person", Roles: ["healer"], Tags: []));
+            s.BindActor(new("guard", "guard", "person", Roles: ["warden"], Tags: []));
+            s.RecordSocial(new("p-c", 0, "cautious", "personality") { Personality = new(Honesty: 50, SelfInterest: 50, Loyalty: 20, Caution: 90) });
+            s.RecordSocial(new("p-b", 0, "bold", "personality") { Personality = new(Honesty: 50, SelfInterest: 50, Loyalty: 90, Caution: 10) });
+            s.DefineMoodCause(new("shock", -20, 20));
+            s.SetMoodPolicy(new(0, BaselineMorale: 50, RisePerWindow: 2, FallPerWindow: 2, SpeedWindowTicks: 1,
+                Stages:
+                [
+                    new("crisis", 45, 0, Options:
+                    [
+                        new("opt_hide", BaseWeight: 100, MinCaution: 70, DispositionBonus: 40),
+                        new("opt_stand", BaseWeight: 100, MinLoyalty: 70, DispositionBonus: 40)
+                    ]),
+                    new("duty", 45, 0, Options:
+                    [
+                        new("opt_mend", BaseWeight: 100, PreferredTags: ["healer"], TagBonus: 50),
+                        new("opt_patrol", BaseWeight: 100, PreferredTags: ["warden"], TagBonus: 50)
+                    ])
+                ]));
+            foreach (string id in new[] { "cautious", "bold", "medic", "guard" })
+                s.RecordMoodCause(new($"mc-{id}", 0, id, "shock"));
+            s.AdvanceMood(new(3)); // morale 44 <= 45, both MinDuration 0 stages activate immediately!
+            string cOpt = s.AffectStatus(new("cautious", 3)).Actors.Single().Stages!.Single(x => x.StageId == "crisis").ChosenOptionId!;
+            string bOpt = s.AffectStatus(new("bold", 3)).Actors.Single().Stages!.Single(x => x.StageId == "crisis").ChosenOptionId!;
+            string mOpt = s.AffectStatus(new("medic", 3)).Actors.Single().Stages!.Single(x => x.StageId == "duty").ChosenOptionId!;
+            string gOpt = s.AffectStatus(new("guard", 3)).Actors.Single().Stages!.Single(x => x.StageId == "duty").ChosenOptionId!;
+            Require(cOpt == "opt_hide" && bOpt == "opt_stand",
+                $"Disposition option choice failed: cautious={cOpt}, bold={bOpt}.");
+            Require(mOpt == "opt_mend" && gOpt == "opt_patrol",
+                $"Role option choice failed: medic={mOpt}, guard={gOpt}.");
+        }
+
+        // 9. Per-(actor, tick) QuickMorale / QuickPublicMorale cache invalidation on future-tick warming + same-tick mutations vs cold-cache twin.
+        {
+            string slot = Path.Combine(root, "r4-quickcache.sim");
+            var mf = Manifest("r4-qcache", ["memory", "retrieval", "social", "behavior", "deliberation"], ["witnesses", "opportunities", "actionOutcomes"]);
+            using var s = EngineSession.Connect(mf, slot);
+            foreach (string id in new[] { "clk", "a", "c", "p" })
+                s.BindActor(new(id, id, "person", Capabilities: ["witness"]));
+            s.DefineNeed(new("rest", 100, 0));
+            s.DefineResource(new("kit", 10));
+            s.DefineAction(new("tend", 1, "kit", 1, 1, [new("rest", 20)]));
+            s.SupplyTarget(new("t1", "kit", 10, 1));
+            s.AddNeed(new("clk", "rest", 50));
+            s.AddNeed(new("a", "rest", 20));
+            s.AddNeed(new("c", "rest", 20));
+            s.DefineMoodCause(new("boost", +50, 50));
+            s.SetMoodPolicy(new(0, BaselineMorale: 50, RisePerWindow: 2, FallPerWindow: 2, SpeedWindowTicks: 1,
+                NeedRules: [new("rest", 0, 50, -25), new("rest", 60, 100, +30)]));
+
+            s.ChooseAction(new("clk", 1, 2, []));
+            s.AdvanceMood(new(2)); // a & c at tick 2: Morale = 46, target = 25
+
+            // Warm quickCache[(a, 2)] at tick 2 while 'c' stays uncached!
+            var warmA = s.PrepareDecision(new("a", 2));
+            Require(warmA.LegalMoves!.Length == 1, "Expected legal move in warmA.");
+
+            // Mutate BOTH a and c identically at tick 2 -> must invalidate quickCache[(a, 5)] cleanly.
+            s.ReportNeedDelta(new(mf.World, "nd-a2", "a", "rest", +60, 2, "test", "fed"));
+            s.ReportNeedDelta(new(mf.World, "nd-c2", "c", "rest", +60, 2, "test", "fed"));
+            s.RecordMoodCause(new("mc-a2", 2, "a", "boost"));
+            s.RecordMoodCause(new("mc-c2", 2, "c", "boost"));
+            s.Observe(new("obs-a2", 2, "Good news a.", ["a"], Kind: "recognition"));
+            s.Observe(new("obs-c2", 2, "Good news c.", ["c"], Kind: "recognition"));
+            s.RecordAffect(new("af-a2", 2, "a", "recognition", "obs-a2", Intensity: 2));
+            s.RecordAffect(new("af-c2", 2, "c", "recognition", "obs-c2", Intensity: 2));
+
+            s.ChooseAction(new("clk", 2, 5, []));
+            s.AdvanceMood(new(5));
+            var pktA5 = s.PrepareDecision(new("a", 5));
+            var pktC5 = s.PrepareDecision(new("c", 5));
+            var chA5 = s.ChooseAction(new("a", 1, 5, [new("t1", 0)]));
+            var chC5 = s.ChooseAction(new("c", 1, 5, [new("t1", 0)]));
+            Require(pktA5.Affect!.Morale == 52 && pktC5.Affect!.Morale == 52 &&
+                    pktA5.LegalMoves!.Single().DeterministicScore == pktC5.LegalMoves!.Single().DeterministicScore &&
+                    chA5.Intent!.Score == chC5.Intent!.Score,
+                $"Warmed cache disagreed with cold twin at tick 5: a=({pktA5.Affect!.Morale},{pktA5.LegalMoves![0].DeterministicScore},{chA5.Intent!.Score}) vs c=({pktC5.Affect!.Morale},{pktC5.LegalMoves![0].DeterministicScore},{chC5.Intent!.Score}).");
+        }
+    }
+
     public static void Check(string directory)
     {
         CheckLegacyZeroDiffParity(directory);
@@ -1435,6 +1953,7 @@ internal static class AffectDailyLifeContract
         CheckAtomicityStagesAndTamperGuards(directory);
         CheckRound2ChallengerRegressions(directory);
         CheckRound3ChallengerRegressions(directory);
+        CheckClaudeReviewRegressionsAndMutations(directory);
         Console.WriteLine("PASS AffectDailyLife: parity, no-bed drop/recovery, 30-day stability, step invariance, repeat modes, stages+traits, relation-weighted loss, privacy, br1/br2 persistence, challenger regressions, and tamper guards.");
     }
 }

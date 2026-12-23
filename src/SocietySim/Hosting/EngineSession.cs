@@ -630,7 +630,7 @@ public sealed partial class EngineSession : IDisposable
             memory.Sensors = sensors;
             memory.Identities = identities;
         }
-        affect?.AttachDailyContext(behavior, identities, social, ActiveDepSeq);
+        affect?.AttachDailyContext(behavior, identities, social, ActiveDepSeq, EmitDailyMoodDelta);
         if (memory != null && identities != null)
             foreach (var actor in identities.ActorIds) memory.Register(actor);
     }
