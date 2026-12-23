@@ -9,7 +9,7 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 | Module | Guide | Core operations |
 | --- | --- | --- |
 | chronicle | [Causal chronicle and epistemic POV explain API](chronicle.md) | recordChronicle, explainChronicle, chronicleStatus |
-| social | [Reports, automatic conversation, rivalry, deception and contests](social.md) | recordSocial, socialStatus, socialVeracity, recordContest, contestStatus |
+| social | [Reports, automatic conversation, rivalry, deception and contests](social.md) | recordSocial, socialStatus, socialVeracity, socialTellable, recordContest, contestStatus |
 | coalitions | [Informal coalitions, boycotts, strikes and social norms](coalitions.md) | formCoalition, pledgeCoalition, declareAction, defineNorm, reportNormBreach, coalitionStatus |
 | skills | [Skill mastery, apprenticeships and DAG crew projects](skills-crews.md) | recordSkillGain, skillStatus, startApprenticeship, completeApprenticeshipShift, manageApprenticeship, apprenticeshipStatus, createCrewProject, assignCrewMember, commitCrewPool, completeCrewStage, manageCrewProject, crewProjectStatus |
 | network | [Multi-settlement routes, caravans and delayed rumors](network.md) | defineSettlement, defineRoute, setSettlementRelation, dispatchCaravan, reportCaravanEvent, arriveCaravan, sendDelayedMessage, deliverDelayedMessages, networkStatus, settlementSignals |
@@ -26,6 +26,7 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 | commerce | [Combinations of owned materials](processes.md) | planProcess, trade, tradeStatus |
 | institutions | [Voting rules, paid service and succession](institutions.md) | govern, institutionStatus |
 | cooperation | [Autonomous mutual aid](cooperation.md) | setCooperation, cooperationStatus |
+| behavior | [What people remember of their actions](runtime-behavior.md#what-people-remember-of-their-actions) | setActionMemory |
 | behavior | [Competing commitments and directions](commitments.md) | setCommitment, reportDirection, autonomyStatus |
 | behavior | [Asking for help](help-seeking.md) | setHelpPolicy, helpIntent, respondHelp |
 | behavior | [Partial work](progress.md) | interruptActivity, continueActivity |

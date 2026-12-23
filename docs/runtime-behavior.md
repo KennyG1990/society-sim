@@ -68,6 +68,27 @@ A pending intent holds units. It grants no energy and creates no witnessed outco
 
 A refusal releases stock. Optional `retryDelay` (0–1,000,000 ticks) stores one private setback per actor. It suppresses that exact action version at that target until the refusal tick plus the delay. Another delayed refusal replaces it. With memory enabled and the actor granted `witness`, one private outcome is recorded. Nothing infers pollination or physical movement from a visit.
 
+## What people remember of their actions
+
+With memory enabled, every finished action of an actor with `witness` becomes a personal memory. In a long game these routine memories outnumber all others, make the save bigger and, with `br2`, push out the ones that matter. When `behavior` shows `actionMemoryVersion: 1`, a host can choose:
+
+```json
+{"id":1,"op":"setActionMemory","data":{"revision":1,"mode":"failed"}}
+```
+
+| `mode` | Remembered |
+| --- | --- |
+| `all` | Every outcome. This is what happens without the call. |
+| `failed` | Only actions that were declined or failed. |
+| `none` | No outcomes. |
+
+- What somebody finds out by testing a setting is remembered in every mode. So are discoveries, lessons, meals and everything the host reports with `observe`.
+- The setting holds for the whole world and for outcomes from now on. An action already under way follows the setting that holds when it ends. Existing memories stay.
+- It works in existing worlds. Start with `revision` 1 and raise it by 1 for each change. Repeating the current call returns `applied: false`. `behaviorStatus` shows the setting as `actionMemory`.
+- What actors learn from success and failure isn't affected. It's kept with the autonomy state.
+
+**What changes without these memories:** `recall`, `searchContext`, turn contexts and decision packets don't show the missing outcomes, and `behavior/<intentId>` can't be cited as evidence for them. Free-time choices weigh an actor's last 16 memories. Without routine ones among them, a hazard or a visit counts for longer.
+
 ## Recovery
 
 Repeat the latest turn with identical tick, context and opportunities in any order to read its current decision. Repeating its exact receipt returns the existing outcome. Conflict or superseded requests fail. Each actor retains only its latest turn for replay. Use fresh turns after idle or settlement.

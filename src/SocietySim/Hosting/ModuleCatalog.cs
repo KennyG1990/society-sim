@@ -63,6 +63,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? DeliveryEndpointsVersion { get; init; }
     public int? ProcedureProgressVersion { get; init; }
     public int? BorrowedAssetsVersion { get; init; }
+    public int? ActionMemoryVersion { get; init; }
     public int? IdentityVersion { get; init; }
     public int? SocialVersion { get; init; }
     public int? SocialExchangeVersion { get; init; }
@@ -126,6 +127,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? ExecutionPreemptionVersion { get; init; }
     public int? TargetReplenishmentVersion { get; init; }
     public int? DiplomacyVersion { get; init; }
+    public int? TellableVersion { get; init; }
     public string[]? Domains { get; init; }
 }
 public sealed record SetupProblem(string Module, string Code, string Detail);
@@ -148,7 +150,7 @@ public static class ModuleCatalog
         new("deliberation", [], ["ambitions", "experiments"], ["setAmbition", "suggestAction", "measure", "studyStatus", "prepareDecision", "resolveDecision"], ["identity", "behavior"]) { DeliberationVersion = 1, ComparisonVersion = 1, ProjectVersion = 1, DecisionPacketVersion = 1, DecisionRetrievalVersion = 1 },
         new("commerce", [], ["tradeLots", "tradeOrders"], ["trade", "tradeStatus", "previewSettlement", "planWorkshop", "planBusiness", "planProcess"]) { CommerceVersion = 1, SupplierVersion = 1, SettlementVersion = 1, ProcurementVersion = 1, WorkshopVersion = 1, BusinessVersion = 1, ProcessVersion = 1, LeaseVersion = 1 },
         new("markets", [], ["marketDynamics", "civicTaxation", "covertMarkets"], ["configureMarket", "setTaxPolicy", "marketTrade", "recordMarketSignal", "seizeCovert", "marketStatus"], ["economy", "commerce", "institutions"]) { MarketDynamicsVersion = 1, MarketPricingVersion = 1, MarketHistoryVersion = 1, TaxationVersion = 1, CovertMarketVersion = 1 },
-        new("social", [], ["socialBeliefs"], ["recordSocial", "socialStatus", "socialVeracity", "recordContest", "contestStatus"], ["identity"]) { SocialVersion = 1, SocialExchangeVersion = 1, RivalryVersion = 1, MandateVersion = 1, DeceptionVersion = 1, ContestVersion = 1, GossipDialogueVersion = 1 },
+        new("social", [], ["socialBeliefs"], ["recordSocial", "socialStatus", "socialVeracity", "socialTellable", "recordContest", "contestStatus"], ["identity"]) { SocialVersion = 1, SocialExchangeVersion = 1, RivalryVersion = 1, MandateVersion = 1, DeceptionVersion = 1, ContestVersion = 1, GossipDialogueVersion = 1, TellableVersion = 1 },
         new("coalitions", [], ["informalCoalitions", "socialNorms"], ["formCoalition", "pledgeCoalition", "declareAction", "defineNorm", "reportNormBreach", "coalitionStatus"], ["social"]) { CoalitionVersion = 1, NormVersion = 1 },
         new("affect", [], ["affectState"], ["recordAffect", "supportAffect", "affectStatus"], ["identity"]) { AffectVersion = 1 },
         new("skills", [], ["skillMastery", "apprenticeships", "crewProjects"],
@@ -191,7 +193,7 @@ public static class ModuleCatalog
             ["identity"]) { DiplomacyVersion = 1 },
         new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
             ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget", "reconcileTarget", "reportNeedDelta", "reconcileNeedLevel",
-             "chooseAction", "resolveAction", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",
+             "chooseAction", "resolveAction", "setActionMemory", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",
              "reportDirection", "setHelpPolicy", "setHelpConcern", "helpIntent", "respondHelp", "reportReach",
              "advanceAutonomy", "respondAutonomy", "autonomyStatus", "executionStatus", "setExecutor", "respondExecution",
              "interruptActivity", "continueActivity", "reviseHabitat", "knownSite", "setRouteLearning", "routeStatus", "stopJourney", "retireActor",
@@ -213,7 +215,7 @@ public static class ModuleCatalog
                 StationaryCustodyVersion = 1, PassiveChangeVersion = 1, AgreementVersion = 1, LinkedAgreementVersion = 1, WindowReleaseVersion = 1,
                 SustainedActivityVersion = 1, SustainedEventCompactionVersion = 1, ExecutionPreemptionVersion = 1, TargetReplenishmentVersion = 1,
                 TargetReconciliationVersion = 1, HabitatCompactionVersion = 1, NeedDeltaVersion = 1, NeedReconciliationVersion = 1, RuntimeLongevityVersion = 1,
-                MultiInputBomVersion = 1, ShortageDispatchVersion = 1, TransientHazardsVersion = 1, DiscretionaryIntentsVersion = 1, InclinationVersion = 1, InclinationRolloverVersion = 1, DelayedOutcomeVersion = 1, DeliveryEndpointsVersion = 1, ProcedureProgressVersion = 1, BorrowedAssetsVersion = 1 },
+                MultiInputBomVersion = 1, ShortageDispatchVersion = 1, TransientHazardsVersion = 1, DiscretionaryIntentsVersion = 1, InclinationVersion = 1, InclinationRolloverVersion = 1, DelayedOutcomeVersion = 1, DeliveryEndpointsVersion = 1, ProcedureProgressVersion = 1, BorrowedAssetsVersion = 1, ActionMemoryVersion = 1 },
         new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "recall"]),
         new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply", "turnContextStatus", "replaceTurnContext"], ["memory"])
         {

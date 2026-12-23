@@ -281,6 +281,18 @@ internal sealed partial class Behavior
         if (!IsDiscretionaryEnabled(mind)) return mind;
         string actorId = mind.Profile.ActorId;
         var current = mind.Discretionary!;
+        var local = occupants?.GetValueOrDefault(mind.Place);
+        if (local?.Count > MaxSeenPeers && current.SeenPeers?.Any(p => p.Tick >= tick && p.SiteId != mind.Place) != true)
+        {
+            // Those here are seen now, which beats every older sighting. So the first of them in ID order fill the list.
+            var first = new List<PeerSighting>(MaxSeenPeers);
+            foreach (string peerId in local)
+            {
+                if (!IsVisiblePeer(actorId, peerId)) continue;
+                first.Add(new(peerId, mind.Place, tick));
+                if (first.Count == MaxSeenPeers) return mind with { Discretionary = current with { SeenPeers = [.. first] } };
+            }
+        }
         var byPeer = new Dictionary<string, PeerSighting>(StringComparer.Ordinal);
         if (current.SeenPeers != null)
         {
@@ -290,14 +302,10 @@ internal sealed partial class Behavior
                 byPeer[ps.ActorId] = ps;
             }
         }
-        if (occupants != null && occupants.TryGetValue(mind.Place, out var local))
+        if (local != null)
         {
             foreach (string peerId in local)
-            {
-                if (peerId == actorId || NetworkTransit?.Invoke(peerId) == true || HasSustainedOccupancy(peerId)) continue;
-                if (minds.TryGetValue(peerId, out var pm) && pm.RetiredAt == null)
-                    byPeer[peerId] = new(peerId, mind.Place, tick);
-            }
+                if (IsVisiblePeer(actorId, peerId)) byPeer[peerId] = new(peerId, mind.Place, tick);
         }
         var nextSeen = byPeer.Values
             .OrderByDescending(x => x.Tick)
@@ -308,6 +316,10 @@ internal sealed partial class Behavior
         var nextState = current with { SeenPeers = nextSeen.Length == 0 ? null : nextSeen };
         return mind with { Discretionary = nextState };
     }
+
+    private bool IsVisiblePeer(string actorId, string peerId) =>
+        peerId != actorId && NetworkTransit?.Invoke(peerId) != true && !HasSustainedOccupancy(peerId) &&
+        minds.TryGetValue(peerId, out var peer) && peer.RetiredAt == null;
 
     private bool IsExcludedPeer(string actorId, string peerId, string? siteId, DiscretionaryPolicy policy)
     {
@@ -480,20 +492,22 @@ internal sealed partial class Behavior
 
     private long NextCommitmentStart(Mind m, long atTick, ActorIdentity? identity = null)
     {
-        if (m.Goals == null) return MaxTick;
         long next = MaxTick;
-        foreach (var g in m.Goals)
-        {
-            var c = g.Rule;
-            long horizon = GoalHorizonEnd(c);
-            if (!c.Active || atTick >= horizon || !IsGoalLiveAt(c, atTick, identity)) continue;
-            long window = Window(c, atTick);
-            long winEnd = Math.Min(window + (c.End - c.Start), horizon);
-            if (atTick < window && window < horizon) next = Math.Min(next, window);
-            else if ((atTick >= winEnd || g.Fulfilled == window) && c.Period > 0 && window + c.Period < horizon)
-                next = Math.Min(next, window + c.Period);
-        }
+        foreach (var g in m.Goals ?? [])
+            if (NextCall(g, atTick, identity) is long call && call > atTick) next = Math.Min(next, call);
         return next;
+    }
+
+    /// <summary>The first tick from this one on at which the goal wants its action done: this tick, a later one or never (MaxTick).</summary>
+    private long NextCall(GoalState g, long atTick, ActorIdentity? identity)
+    {
+        var c = g.Rule;
+        long horizon = GoalHorizonEnd(c), live = GoalLiveFrom(c, atTick, identity);
+        if (live >= horizon) return MaxTick;
+        long window = Window(c, live);
+        if (live >= window && live < Math.Min(window + (c.End - c.Start), horizon) && g.Fulfilled != window) return live;
+        if (live >= window) window = c.Period > 0 ? window + c.Period : MaxTick;
+        return window < horizon ? window : MaxTick;
     }
 
     private bool HasUrgentNeedOrWatch(Mind m, Participant actor, long atTick) =>
@@ -558,15 +572,18 @@ internal sealed partial class Behavior
         return false;
     }
 
-    private string? GetPreemptionReason(Mind m, ActorIdentities directory, Dictionary<string, Sighting>? known = null)
+    // Orders, shortages and loans only concern people the host runs. They are always checked for the current tick.
+    private string? GetPreemptionReason(Mind m, ActorIdentities directory, Dictionary<string, Sighting>? known = null, long? atTick = null)
     {
-        if (hazards.Count > 0 && AnyActiveHazards())
+        long at = atTick ?? tick;
+        if (hazards.Count > 0)
         {
-            int localSev = MaxHazardSeverityAt(m.Place, sites[m.Place].Sheltered == true, out _);
-            if (localSev > 0 || AnyGlobalHazardActive()) return "hazard";
-            if (m.Discretionary?.Active is { TargetSiteId: string targetSite } &&
-                IsSiteTargetedBySiteHazard(targetSite))
-                return "hazard";
+            if (MaxHazardSeverityAtTick(m.Place, sites[m.Place].Sheltered == true, at) > 0) return "hazard";
+            string? targetSite = m.Discretionary?.Active?.TargetSiteId;
+            foreach (var h in hazards.Values)
+                if (IsHazardEffectiveAt(h, at) &&
+                    (h.Scope == "global" || targetSite != null && h.Scope == "site" && h.SiteIds.Contains(targetSite, StringComparer.Ordinal)))
+                    return "hazard";
         }
         if ((IsRunningDiscretionaryAction(m) && RegionOperationBlocked?.Invoke(m.Profile.ActorId, m.Place) == true) ||
             (m.Discretionary?.Active is { TargetSiteId: string dSite } &&
@@ -576,8 +593,8 @@ internal sealed partial class Behavior
             return "policy";
         var actor = actors[m.Profile.ActorId];
         var identity = directory.Resolve(new(ActorId: m.Profile.ActorId));
-        if (HasUrgentNeedOrWatch(m, actor, tick)) return "need";
-        if (HasActiveCommitment(m, tick, identity)) return "commitment";
+        if (HasUrgentNeedOrWatch(m, actor, at)) return "need";
+        if (HasActiveCommitment(m, at, identity)) return "commitment";
         if (carrying.ContainsKey(m.Profile.ActorId)) return "order";
         if (HasClaimableOpenShortage(m, directory, known)) return "shortage";
         if (HasActionableDueBorrowedAsset(m, directory, known)) return "priority";
@@ -613,9 +630,10 @@ internal sealed partial class Behavior
     {
         if (discretionaryActors.Count == 0) return false;
         bool changed = false;
-        foreach (string id in discretionaryActors.Order(StringComparer.Ordinal).ToArray())
+        foreach (string id in ActorsToCheck(preemptRound, discretionaryActors))
         {
-            if (!minds.TryGetValue(id, out var m) || m.RetiredAt != null || m.Waiting || NetworkTransit?.Invoke(id) == true || HasSustainedOccupancy(id))
+            if (!discretionaryActors.Contains(id) || !minds.TryGetValue(id, out var m)) continue;
+            if (m.RetiredAt != null || m.Waiting || NetworkTransit?.Invoke(id) == true || HasSustainedOccupancy(id))
                 continue;
             if (!HostExecutes(m) && IsRunningDiscretionaryAction(m))
             {
@@ -640,50 +658,57 @@ internal sealed partial class Behavior
     private long NextDiscretionaryPreemptTick(long until, ActorIdentities directory)
     {
         if (discretionaryActors.Count == 0) return long.MaxValue;
-        long earliest = long.MaxValue;
-        foreach (string id in discretionaryActors)
+        foreach (string id in ActorsToCheck(nextPreemptRound, discretionaryActors))
         {
-            if (!minds.TryGetValue(id, out var m) || m.RetiredAt != null || HostExecutes(m) || m.Waiting ||
-                m.Step?.ActionId == null || m.Step.Setting != null || m.Progress?.State is "paused" or "ready" ||
-                tick >= m.Due || NetworkTransit?.Invoke(id) == true)
-                continue;
-            if (!IsRunningDiscretionaryAction(m)) continue;
-            var actor = actors[id];
-            var last = actor.Last;
-            if (last?.Intent is not { } intent || intent.CanInterrupt != true) continue;
-            var rule = actions[intent.ActionId];
-            if (rule.Divisible != true || laws.ContainsKey(rule.ResourceId) ||
-                detachedAt.GetValueOrDefault(intent.TargetId) > (intent.MapRevision ?? 0))
-                continue;
-
-            long minTick = Math.Max(tick, last.Tick + 1);
-            long maxTick = Math.Min(until, m.Due - 1);
-            if (minTick > maxTick) continue;
-
-            if (GetPreemptionReason(m, directory) != null)
+            if (!discretionaryActors.Contains(id) || !minds.TryGetValue(id, out var m))
             {
-                earliest = Math.Min(earliest, minTick);
+                nextPreemptRound.SetNext(id, long.MaxValue);
                 continue;
             }
-
-            long cand = long.MaxValue;
-            foreach (var l in actor.Levels)
-            {
-                var nr = needs[l.NeedId];
-                int baseCutoff = (nr.Capacity * m.Profile.Threshold + 99) / 100;
-                long bounded = WatchCrossingTick(m, l, baseCutoff, minTick, maxTick, nr.Decay);
-                if (bounded <= maxTick) cand = Math.Min(cand, bounded);
-            }
-            if (m.Goals != null)
-            {
-                var identity = directory.Resolve(new(ActorId: id));
-                long nextGoal = NextCommitmentStart(m, minTick, identity);
-                if (nextGoal <= maxTick) cand = Math.Min(cand, Math.Max(minTick, nextGoal));
-                else if (HasActiveCommitment(m, minTick, identity)) cand = Math.Min(cand, minTick);
-            }
-            if (cand <= maxTick) earliest = Math.Min(earliest, cand);
+            nextPreemptRound.SetNext(id, DiscretionaryPreemptTick(m, until, directory));
         }
-        return earliest;
+        return nextPreemptRound.Next;
+    }
+
+    private long DiscretionaryPreemptTick(Mind m, long until, ActorIdentities directory)
+    {
+        string id = m.Profile.ActorId;
+        if (m.RetiredAt != null || HostExecutes(m) || m.Waiting ||
+            m.Step?.ActionId == null || m.Step.Setting != null || m.Progress?.State is "paused" or "ready" ||
+            tick >= m.Due || NetworkTransit?.Invoke(id) == true || !IsRunningDiscretionaryAction(m))
+            return long.MaxValue;
+        var actor = actors[id];
+        var last = actor.Last;
+        if (last?.Intent is not { } intent || intent.CanInterrupt != true) return long.MaxValue;
+        var rule = actions[intent.ActionId];
+        if (rule.Divisible != true || laws.ContainsKey(rule.ResourceId) ||
+            detachedAt.GetValueOrDefault(intent.TargetId) > (intent.MapRevision ?? 0))
+            return long.MaxValue;
+
+        long minTick = Math.Max(tick, last.Tick + 1);
+        long maxTick = Math.Min(until, m.Due - 1);
+        if (minTick > maxTick) return long.MaxValue;
+        // When a need can't pay for the part that is done by then, the interruption is refused at that tick and at every
+        // later one, so waiting for it would never end (#392). The action runs to its end instead.
+        long IfPayable(long at) =>
+            at <= maxTick && TryComputeInterruptedLevels(actor, rule, checked((int)(at - last.Tick)), at) != null ? at : long.MaxValue;
+        // What counts is the first tick at which the action can stop, not now. A reason can be over by then, or only begin then.
+        if (GetPreemptionReason(m, directory, atTick: minTick) != null) return IfPayable(minTick);
+
+        long cand = long.MaxValue;
+        foreach (var l in actor.Levels)
+        {
+            var nr = needs[l.NeedId];
+            int baseCutoff = (nr.Capacity * m.Profile.Threshold + 99) / 100;
+            long bounded = WatchCrossingTick(m, l, baseCutoff, minTick, maxTick, nr.Decay);
+            if (bounded <= maxTick) cand = Math.Min(cand, bounded);
+        }
+        if (m.Goals != null)
+        {
+            var identity = directory.Resolve(new(ActorId: id));
+            cand = Math.Min(cand, NextCommitmentStart(m, minTick, identity));
+        }
+        return IfPayable(cand);
     }
 
     private long ComputeSleepDelay(Mind mind, Participant actor, bool wants, bool blockedForShelter, long depart,
@@ -693,17 +718,8 @@ internal sealed partial class Behavior
         long delay = depart > tick ? Math.Min(!blockedForShelter && wants ? 1 : 16, depart - tick) : 1;
         foreach (var g in mind.Goals ?? [])
         {
-            var c = g.Rule;
-            long horizon = GoalHorizonEnd(c);
-            if (!c.Active || tick >= horizon || !IsGoalLiveAt(c, tick, identity)) continue;
-            long window = Window(c, tick);
-            if (window < horizon)
-            {
-                long winEnd = Math.Min(window + (c.End - c.Start), horizon);
-                if (tick < window) delay = Math.Min(delay, window - tick);
-                else if (tick < winEnd && g.Fulfilled != window) delay = 1;
-                else if (c.Period > 0 && window + c.Period < horizon) delay = Math.Min(delay, window + c.Period - tick);
-            }
+            long call = NextCall(g, tick, identity);
+            delay = Math.Min(delay, Math.Max(1, call - tick));
         }
         if (!wants)
             foreach (var l in actor.Levels)

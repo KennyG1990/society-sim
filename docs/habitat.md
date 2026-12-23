@@ -16,7 +16,7 @@ Fixed hosts use revision 0. Mixed hosts supply the current host owner revision a
 
 An exact retry returns `applied=false`. Conflicting receipts fail. The save keeps each actor's latest stop and 4,096 earlier ones. Beyond that, the oldest from before the current tick are dropped. A retry of a dropped one fails and changes nothing, because a stop counts only in its own tick. Give every stop a new event ID. Save with the matching host journal. Use the original generation and matching executable for rollback.
 
-After setupAutonomy, check habitatVersion 1 on behavior. Send reviseHabitat with consecutive revision numbers across the map starting at 1. Repeat the identical change safely. Save the revision with the host generation.
+After setupAutonomy, check habitatVersion 1 on behavior. Send reviseHabitat with consecutive revision numbers across the map starting at 1. Repeat the identical change safely. With `retainHabitatChanges`, that holds for the newest changes only, see below. Save the revision with the host generation.
 
 ```jsonl
 {"id":1,"op":"reviseHabitat","data":{"revision":1,"kind":"add","siteId":"new"}}
@@ -31,7 +31,9 @@ Actors see changes when they observe the relevant place. knownSite answers here,
 
 If a job already produced partial effects, confirm them with [interruptActivity](progress.md) before detaching its target. A detached token cannot claim new progress.
 
-Bounds include historical IDs. Up to 2,048 sites, 64 outgoing edges and 256 targets per site and 65,536 unfolded edits. Physical coordinates and navigation remain in the adapter. With opt-in `br2` compaction (`retainHabitatChanges`, `habitatCompactionVersion: 1`), `reviseHabitat` entries strictly older than `retainHabitatChanges` and the map revision of every step and intent under way fold into compacted topology state while keeping SHA-256 revision fingerprints for replay validation.
+Bounds include historical IDs. Up to 2,048 sites, 64 outgoing edges and 256 targets per site and 65,536 unfolded edits. Physical coordinates and navigation remain in the adapter. With opt-in `br2` compaction (`retainHabitatChanges`, `habitatCompactionVersion: 1`), `reviseHabitat` entries strictly older than `retainHabitatChanges` and the map revision of every step and intent under way fold into one map and are forgotten, so the save doesn't grow with the number of changes.
+
+**Repeats with `retainHabitatChanges`:** the newest `retainHabitatChanges` changes are still known. An identical repeat returns `applied: false`, a different change under the same revision fails with `Conflicting habitat revision.` Anything older fails with `This habitat revision is older than the changes that are still known.` and changes nothing. The answer depends only on the revision, not on when the world was saved or opened or who is under way. If your game may fall behind after a crash, set `retainHabitatChanges` to at least the number of changes it may repeat. With `0`, every repeat fails. Raising the setting later doesn't bring back changes that are already forgotten.
 
 A running world with `retainHabitatChanges` below `65536` folds by itself once it holds `min(65536, max(2 × retain, retain + 256))` changes, so a long session never has to be reopened. A trip or action that is never answered keeps every change since it started. After 65,536 of those, `reviseHabitat` fails with `Invalid habitat revision.` until it is resolved.
 

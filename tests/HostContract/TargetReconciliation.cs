@@ -190,13 +190,17 @@ internal static class TargetReconciliationContract
             reopened.AdvanceAutonomy(new(0, 8, 1));
             Require(reopened.KnownSite(new("w1", "n-24")).State == "reachable",
                 "Expected neighbor beyond old 16-neighbor cap to be reachable.");
-            Require(!reopened.ReviseHabitat(new(10, "connect", "n-0", "n-11", 1)),
-                "Idempotent replay of folded habitat change should return false.");
+            Require(!reopened.ReviseHabitat(new(231, "connect", "n-0", "n-16", 2)),
+                "Idempotent replay of a retained habitat change should return false.");
 
-            bool conflictFolded = false;
-            try { reopened.ReviseHabitat(new(10, "connect", "n-0", "n-12", 1)); }
-            catch (ArgumentException) { conflictFolded = true; }
-            Require(conflictFolded, "Conflicting replay of folded habitat revision must be rejected.");
+            // A folded change is forgotten, so a repeat is refused, identical or not (#378).
+            foreach (string other in new[] { "n-11", "n-12" })
+            {
+                bool lateRefused = false;
+                try { reopened.ReviseHabitat(new(10, "connect", "n-0", other, 1)); }
+                catch (ArgumentException) { lateRefused = true; }
+                Require(lateRefused, "A replay of a folded habitat revision must be rejected.");
+            }
         }
 
         // Tampered br2 FoldedMap checks via OpenVerified
