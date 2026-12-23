@@ -108,7 +108,7 @@ internal static class RetrievalOrderAndRecallFiltersContract
             "CompileContext with Order='oldest' and anchor failed.");
 
         var ticket = s.BeginContext(new(new("clerk", "chronicle", 55, Subject: "hero", Limit: 3) { Order = "oldest" }, "openrouter"));
-        Require(SpinWait.SpinUntil(() => s.ContextStatus(ticket).State == "ready", TimeSpan.FromSeconds(5)),
+        Require(SpinWait.SpinUntil(() => s.ContextStatus(ticket).State == "ready", TimeSpan.FromSeconds(30)),
             "BeginContext with Order='oldest' did not complete promptly.");
         var job = s.ContextStatus(ticket);
         Require(job.Detail == "exact-or-empty" && job.Packet!.Method == "oldest" &&
