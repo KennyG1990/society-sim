@@ -308,10 +308,11 @@ def test_scaled_topology_and_br2_folding(root: Path, dotnet: str, GameConnection
         assert g.call("knownSite", actorId="a1", siteId="s-extra")["state"] == "reachable"
         assert g.call("knownSite", actorId="a1", siteId="s-retire")["state"] == "removed"
         assert g.call("behaviorStatus", targetId="temp-t")["stock"]["units"] == 3
-        assert g.call("reviseHabitat", revision=1, kind="connect", siteId="s0", other="s1", cost=2) == {"applied": False}
-        assert g.call("reviseHabitat", revision=14, kind="disconnect", siteId="s1", other="s0") == {"applied": False}
-        assert g.call("reviseHabitat", revision=4000, kind="connect", siteId="s0", other=f"s{(4000 % 24) + 1}", cost=(4000 % 5) + 1) == {"applied": False}
-        denied(g, "reviseHabitat", revision=1, kind="connect", siteId="s0", other="s1", cost=9)
+        # The newest 25 changes are still known. Older ones are refused, so they can't be applied twice (#378).
+        assert g.call("reviseHabitat", revision=4186, kind="connect", siteId="s0", other=f"s{(4186 % 24) + 1}", cost=(4186 % 5) + 1) == {"applied": False}
+        denied(g, "reviseHabitat", revision=4186, kind="connect", siteId="s0", other=f"s{(4186 % 24) + 1}", cost=9)
+        denied(g, "reviseHabitat", revision=4185, kind="connect", siteId="s0", other=f"s{(4185 % 24) + 1}", cost=(4185 % 5) + 1)
+        denied(g, "reviseHabitat", revision=1, kind="connect", siteId="s0", other="s1", cost=2)
         denied(g, "reviseHabitat", revision=4211, kind="add", siteId="s-retire")  # Retired stays permanent
 
     # Cannot reopen br2 FoldedMap slot under br1 or plain!
@@ -429,14 +430,14 @@ if (inspectNode["behavior"]!["autonomy"]!["changes"]!.AsArray().Count != 25)
     throw new Exception("Expected exactly 25 retained changes in br2 FoldedMap save.");
 if (inspectNode["behavior"]!["autonomy"]!["foldedMap"]!["foldedThroughRevision"]!.GetValue<int>() != 4185)
     throw new Exception("Expected foldedThroughRevision == 4185.");
-if (inspectNode["behavior"]!["autonomy"]!["foldedMap"]!["foldedHashes"]!.AsObject().Count != 4185)
-    throw new Exception("Expected 4185 foldedHashes entries.");
+if (inspectNode["behavior"]!["autonomy"]!["foldedMap"]!.AsObject().ContainsKey("foldedHashes"))
+    throw new Exception("Folded changes must leave no fingerprints.");
 
 var cases = new (string Name, Action<JsonObject> Mutate, bool AsPlain)[]
 {
     ("missing-brokenAt", o => o["behavior"]!["autonomy"]!["foldedMap"]!["brokenAt"]!.AsArray().Clear(), false),
     ("missing-detachedAt", o => o["behavior"]!["autonomy"]!["foldedMap"]!["detachedAt"]!.AsArray().Clear(), false),
-    ("bad-hashes", o => o["behavior"]!["autonomy"]!["foldedMap"]!["foldedHashes"]!["1"] = "zzzz", false),
+    ("bad-hashes", o => o["behavior"]!["autonomy"]!["foldedMap"]!["foldedHashes"] = new JsonObject { ["1"] = "zzzz" }, false),
     ("plain-with-foldedMap", o => o.Remove("epoch"), true),
 };
 

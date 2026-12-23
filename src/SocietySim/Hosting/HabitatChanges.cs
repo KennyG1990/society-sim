@@ -31,7 +31,6 @@ internal sealed partial class Behavior
     private int foldedThrough;
     private int nextHabitatFold;
     internal int? RuntimeRetainHabitatChanges { get; set; }
-    private readonly Dictionary<int, string> foldedChangeHashes = [];
     private Habitat? cachedTargetHabitat;
     private Dictionary<string, string>? targetSiteCache;
     internal int CurrentMapRevision => foldedThrough + changes.Count;
@@ -52,20 +51,16 @@ internal sealed partial class Behavior
         return targetSiteCache;
     }
 
-    private string ChangeFingerprint(HabitatChange c) => Hash(c)[..32];
-
     internal bool Revise(HabitatChange c, bool restoring = false)
     {
         _=World;
         ArgumentNullException.ThrowIfNull(c);
-        if (c.Revision > 0 && c.Revision <= foldedThrough)
+        int? retain = !restoring && RuntimeRetainHabitatChanges is int r && r < MaxHabitatChanges ? r : null;
+        if (c.Revision > 0 && c.Revision <= CurrentMapRevision)
         {
-            Require(foldedChangeHashes.TryGetValue(c.Revision, out var fh) && fh == ChangeFingerprint(c),
-                "Conflicting habitat revision.");
-            return false;
-        }
-        if (c.Revision > foldedThrough && c.Revision <= CurrentMapRevision)
-        {
+            // Some older changes are still held for the next fold or for someone under way. Reopening could drop them, so they don't count.
+            Require(c.Revision > Math.Max(foldedThrough, retain is int newest ? CurrentMapRevision - newest : 0),
+                "This habitat revision is older than the changes that are still known.");
             Require(changes[c.Revision - foldedThrough - 1] == c, "Conflicting habitat revision.");
             return false;
         }
@@ -74,7 +69,6 @@ internal sealed partial class Behavior
         bool needsOther=c.Kind is "connect" or "disconnect" or "attach" or "detach" or "tag" or "untag";
         if (needsOther) ModuleCatalog.CheckId(c.Other,"other");
         string b=c.Other??"";
-        int? retain = !restoring && RuntimeRetainHabitatChanges is int r && r < MaxHabitatChanges ? r : null;
         Require((changes.Count < MaxHabitatChanges || retain is int most && FoldableThrough(most) > foldedThrough) &&
             CurrentMapRevision < int.MaxValue && c.Revision == CurrentMapRevision + 1 && needsOther == (c.Other != null) &&
             c.Cost is >=1 and <=10000 && (c.Kind=="connect" || c.Cost==1) &&

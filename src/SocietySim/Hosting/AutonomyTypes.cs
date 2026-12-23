@@ -137,7 +137,7 @@ internal sealed record FoldedHabitat(
     FoldedEdgeRevision[] BrokenAt,
     string[] Detached,
     FoldedRevisionEntry[] DetachedAt,
-    Dictionary<int, string> FoldedHashes);
+    Dictionary<int, string>? FoldedHashes = null);
 
 internal sealed record AutonomyImage(Habitat Setup, Mind[] Minds, Passage[] Passages,
     AdvanceRequest? LastRequest = null, AdvanceResult? LastBatch = null, HabitatChange[]? Changes=null,
