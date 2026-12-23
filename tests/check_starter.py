@@ -81,7 +81,7 @@ def check(dotnet, archive):
         added = {
             "chronicle": ("chronicleVersion", {"recordChronicle", "explainChronicle", "chronicleStatus"}, set()),
             "affect": ("affectVersion", {"recordAffect", "supportAffect", "affectStatus"}, {"identity"}),
-            "skills": ("skillMasteryVersion", {"recordSkillGain", "skillStatus", "startApprenticeship", "completeApprenticeshipShift", "manageApprenticeship", "apprenticeshipStatus", "createCrewProject", "assignCrewMember", "commitCrewPool", "completeCrewStage", "manageCrewProject", "crewProjectStatus"}, {"identity"}),
+            "skills": ("skillMasteryVersion", {"recordSkillGain", "skillStatus", "setSkillRustPolicy", "setSkillTalent", "setStartingSkill", "startApprenticeship", "completeApprenticeshipShift", "manageApprenticeship", "apprenticeshipStatus", "createCrewProject", "assignCrewMember", "commitCrewPool", "completeCrewStage", "manageCrewProject", "crewProjectStatus"}, {"identity"}),
             "network": ("settlementNetworkVersion", {"defineSettlement", "defineRoute", "setSettlementRelation", "dispatchCaravan", "reportCaravanEvent", "arriveCaravan", "sendDelayedMessage", "deliverDelayedMessages", "networkStatus", "settlementSignals"}, {"identity"}),
             "command": ("commandVersion", {"defineCommandGroup", "manageCommandGroup", "setCommandDelegation", "setStandingDirective", "issueCommandOrder", "deliverCommandOrders", "respondCommandOrder", "reportCommandLink", "evaluateCommand", "commandStatus"}, {"identity"}),
             "regions": ("regionsVersion", {"defineRegion", "defineRegionEdge", "updateRegionEdge", "setRegionPolicy", "bindRegionSite", "reportRegionPresence", "advanceRegions", "evaluateRegionAccess", "regionRoute", "regionStatus"}, {"identity"}),
@@ -106,7 +106,7 @@ def check(dotnet, archive):
                                  ("institutions","utilityVersion"),("institutions","facilityVersion"),("institutions","marketZoneVersion"),
                                  ("markets","taxationVersion"),("markets","covertMarketVersion"),
                                  ("law","adjudicationVersion"),("identity","lifecycleVersion"),("identity","householdVersion"),("identity","displayNameVersion"),
-                                 ("skills","apprenticeshipVersion"),("skills","crewProjectVersion"),("network","caravanSponsorshipVersion")]:
+                                 ("skills","skillProfileVersion"),("skills","apprenticeshipVersion"),("skills","crewProjectVersion"),("network","caravanSponsorshipVersion")]:
             if by_id[name].get(capability)!=1:
                 raise ValueError(f"Missing {capability} on {name}")
         if not {"bindActor", "resolveActor", "recordLifecycle", "lifecycleStatus", "recordHousehold", "householdStatus"} <= set(by_id["identity"]["operations"]):
