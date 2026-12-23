@@ -56,6 +56,12 @@ internal static partial class SavedTradeStateContract
             ("no lot", Terms, Hole("lots")),
             ("an offer without a lot", Terms, Set("offers", "lotId", "nowhere")),
             ("an offer for somebody else's lot", Terms, Set("offers", "seller", "stranger")),
+            ("an offer for goods only held for somebody", Terms, s =>
+            {
+                if (Row(s, "offers") is not { } offer) return false;
+                Row(s, "lots", l => (string?)l["id"] == (string?)offer["lotId"])!["owner"] = "stranger";
+                return true;
+            }),
             ("an offer for more than there is", Terms, Set("offers", "units", 1_000_000)),
             ("a free offer", Terms, Set("offers", "price", 0)),
             ("an empty offer", Terms, Set("offers", "units", 0)),
@@ -146,6 +152,12 @@ internal static partial class SavedTradeStateContract
             ("a missing cost", Terms, Put("bases", null, () => null!)),
             ("a lease of a firm that isn't there", Terms, Set("leases", "firmId", "nowhere")),
             ("a lease the firm doesn't know", Terms, s => { if (Row(s, "firmRecords", f => f["leaseIds"]!.AsArray().Count > 0) is not { } f) return false; f["leaseIds"] = new JsonArray(); return true; }),
+            ("a firm that lists somebody else's lease", Terms, s =>
+            {
+                if (Row(s, "firmRecords") is not { } f || Row(s, "leases", l => (string?)l["firmId"] != (string?)f["firmId"]) is not { } other) return false;
+                f["leaseIds"]!.AsArray().Add((string)other["leaseId"]!);
+                return true;
+            }),
             ("a firm's lease that isn't there", Terms, s => { if (Row(s, "firmRecords") is not { } f) return false; f["leaseIds"]!.AsArray().Add("zz"); return true; }),
             ("a firm without a site", Terms, Set("firmRecords", "sites", new JsonArray())),
             ("a lease with another rent", Payment, s =>
