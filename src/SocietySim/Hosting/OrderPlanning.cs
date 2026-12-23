@@ -334,7 +334,7 @@ internal sealed partial class Behavior
                         }
                         continue;
                     }
-                    long opPref=hasFamilyPref && op.Family!=null ? FamilyPreferenceBps(who,op.Family,start)-10_000L : 0L;
+                    long opPref=hasFamilyPref && op.Family!=null ? FamilyPreferenceBps(who,op.Family,tick)-10_000L : 0L;
                     long nextPref=node.PrefScore+opPref;
                     if (node.First==null && (op.Output!=o.Final || !known.ContainsKey(site)) &&
                         (isResuming || remaining[op.Output]<remaining[node.Condition]))
