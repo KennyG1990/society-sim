@@ -751,6 +751,23 @@ internal static class DangerOnTheWayContract
             for (int i = 0; i < 100 && land.Level("joy") < 100; i++) land.To(land.Now + 1);
             Require(land.Log.Where(e => e.Kind is "arrived" or "completed").Select(e => e.SiteId).SequenceEqual(["hall", "lane", "attic", "attic"]) && land.Level("joy") == 100, $"Slowly, which toy: {land} {land.Level("joy")}");
         }
+        // An appointment at home comes in while they are on the way there. They turn back if it's worth more and there's no time for both, to the
+        // tick: they'd be back at the 19th, and can still start 2 ticks into the appointment. Only what they've run out of comes before it.
+        foreach (var (what, importance, wait, need, onward) in new[] { ("no time for both", 50, 10, "joy", false), ("one tick too little", 50, 16, "joy", false), ("just enough time", 50, 17, "joy", true),
+            ("plenty of time", 50, 40, "joy", true), ("less important", 5, 10, "joy", true), ("no coin left", 50, 10, "coin", true) })
+        {
+            using var land = new Land(Path.Combine(root, $"slow-asked-{wait}-{importance}-{need}.sim"), "home-hall:3 hall-attic:6", more: "toy-attic stall-attic");
+            land.Learn("hall", "attic");
+            land.Report(1, 100);
+            land.Game.AddNeed(new(Me, need, need == "joy" ? 80 : 0));
+            Think(land, 1, need, importance: need == "joy" ? 5 : 10);
+            for (int i = 0; i < 40 && land.Mind.Step is not { Destination: "hall" }; i++) land.To(land.Now + 1);
+            Require(land.Mind.Step is { Destination: "hall" }, $"Setup: on the way, {what}. {land}");
+            land.Commit("asked", importance, "home", ticks: 4, wait: wait);
+            land.To(land.Until - 1);
+            Require(land.Log.Where(e => e.Kind == "arrived").Select(e => e.SiteId).First(p => p != "hall") == (onward ? "attic" : "home") && land.Did("act", "attic") &&
+                (onward && what != "plenty of time" || land.Done("asked") != null), $"Slowly, and an appointment comes in, {what}: {land}");
+        }
         // They set off for a job, which is called off on the way. What they are still thinking about has nothing to do with that desk.
         using (var land = new Land(Path.Combine(root, "slow-job.sim"), "home-hall:3 hall-attic:6 home-yard:2", more: "toy-yard"))
         {

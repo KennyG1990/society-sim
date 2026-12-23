@@ -355,7 +355,8 @@ internal sealed partial class Behavior
         // At every stop they start thinking again. In danger there's no time for that: until they get back to what they set off for,
         // it's worth what it was worth when they left (#458).
         if (best==null && hereHazardScore>0 && (pending || !projects && expanded>=goal.Budget) && UnderWay(history,available) is {} trip &&
-            trip.Value>(fallback?.Value??0) && HazardAllows(trip.First.Route,trip.Value,hereHazardScore))
+            trip.Value>(fallback?.Value??0) && HazardAllows(trip.First.Route,trip.Value,hereHazardScore) &&
+            MayStart(ahead,trip.Value,trip.First.Route.Place,tick+trip.First.Route.Distance,trip.First.Rule.Duration,trip.First.Rule.Effects,known,actor))
             best=trip;
         best ??= fallback;
         string reason=pending || !projects && expanded>=goal.Budget ? "budget" :
