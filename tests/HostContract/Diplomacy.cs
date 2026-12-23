@@ -149,6 +149,7 @@ internal static class DiplomacyContract
         CheckRolloverAtomicityAndTransitionBudget(root);
         CheckWakeupsDeltaForkAndTamper(root);
         CheckClaudeReviewRegressions(root);
+        CheckRecoveringCohesionEviction(root);
         Console.WriteLine("PASS: Diplomacy (#264 V6-S6) multi-party treaties, breaches, encounters, posture rules, POV, rollover & tamper checks.");
     }
 
@@ -1613,5 +1614,295 @@ internal static class DiplomacyContract
                     stWitC.Breaches.Length == 0,
                 "L2: Third-party observer/witness leaked DetectedBreachIds referencing unrelated secret-pact-ab.");
         }
+    }
+
+    private static void CheckRecoveringCohesionEviction(string root)
+    {
+        // 1) Repro #435: 10 battles every 5 ticks, 16 sides x 64 new actors each (= 1,040 scopes/battle, > 8,192 total),
+        // tested across default recovery (1/1/1), RecoveryRatePerTick=0 (with strain/morale recovering), and TriageNeeded=true,
+        // plus re-reporting via SetCohesionState and RecordEncounter resets LastReportedTick=null.
+        foreach (var mode in new[] { "default", "zeroCohesionRecovery", "triage" })
+        {
+            string slot = Path.Combine(root, $"dip-435-{mode}.sim");
+            var mf = Manifest($"w-dip-435-{mode}", encoding: "br2");
+            using var s = EngineSession.Connect(mf, slot);
+
+            const int battles = 10;
+            const int sidesPerBattle = 16;
+            const int actorsPerSide = 64;
+            const int scopesPerBattle = sidesPerBattle * (1 + actorsPerSide);
+
+            for (int b = 0; b < battles; b++)
+            {
+                long tick = b * 5L;
+                for (int side = 0; side < sidesPerBattle; side++)
+                {
+                    string aff = $"aff-{b:D2}-{side:D2}";
+                    if (mode == "zeroCohesionRecovery")
+                        s.SetCohesionState(new($"cs-r0-a-{b}-{side}", tick, "affiliation", aff, RecoveryRatePerTick: 0));
+                    for (int a = 0; a < actorsPerSide; a++)
+                    {
+                        string aid = $"p-{b:D2}-{side:D2}-{a:D2}";
+                        s.BindActor(new($"hk-{aid}", aid, "unit", Affiliations: [aff]));
+                        if (mode == "zeroCohesionRecovery")
+                            s.SetCohesionState(new($"cs-r0-p-{b}-{side}-{a}", tick, "actor", aid, RecoveryRatePerTick: 0));
+                    }
+                }
+
+                // At battle 8 (tick 40), battle 7 has already evicted 128 scopes from battle 0;
+                // re-reporting p-01-15-63 clears LastReportedTick so it survives battle 9 while p-01-00-00 evicts.
+                if (b == 8)
+                {
+                    const string touchActor = "p-01-15-63";
+                    Require(s.SetCohesionState(new("cs-rereport", tick, "actor", touchActor, CohesionDelta: -5)),
+                        $"({mode}) Failed to re-report early actor at battle 8.");
+                    var reReported = s.DiplomacyStatus().CohesionStates.Single(c => c.Scope == "actor" && c.ScopeId == touchActor);
+                    Require(reReported.LastUpdatedTick == tick && reReported.LastReportedTick == null,
+                        $"({mode}) Re-reporting recovering actor must clear LastReportedTick to null.");
+                }
+
+                var sideInputs = new EncounterSideInput[sidesPerBattle];
+                for (int side = 0; side < sidesPerBattle; side++)
+                {
+                    string aff = $"aff-{b:D2}-{side:D2}";
+                    string[] parts = Enumerable.Range(0, actorsPerSide).Select(a => $"p-{b:D2}-{side:D2}-{a:D2}").ToArray();
+                    sideInputs[side] = new(aff, "draw", AttritionBps: 0, CohesionDelta: -80, StrainDelta: 40, MoraleDelta: -50,
+                        TriageNeeded: mode == "triage", ParticipantActorIds: parts);
+                }
+                Require(s.RecordEncounter(new($"ev-435-{b}", tick, $"enc-435-{b}", "clash", "draw", sideInputs, AutoDetectBreaches: false)),
+                    $"({mode}) Battle {b} at tick {tick} was refused while prior rows were still recovering.");
+
+                if (b == 9)
+                {
+                    Require(s.RecordEncounter(new("ev-435-retouch", tick, "enc-435-retouch", "skirmish", "draw",
+                        [
+                            new("aff-02-15", "draw", AttritionBps: 0, CohesionDelta: -5, ParticipantActorIds: ["p-02-15-63"]),
+                            new("aff-09-15", "hold", AttritionBps: 0, CohesionDelta: 0)
+                        ], AutoDetectBreaches: false)),
+                        $"({mode}) Re-touching recovering actor in RecordEncounter failed.");
+                    var encTouch = s.DiplomacyStatus().CohesionStates.Single(c => c.Scope == "actor" && c.ScopeId == "p-02-15-63");
+                    Require(encTouch.LastUpdatedTick == tick && encTouch.LastReportedTick == null,
+                        $"({mode}) Re-reporting recovering actor in RecordEncounter must clear LastReportedTick.");
+                }
+            }
+
+            var st = s.DiplomacyStatus();
+            long expectedFolded = (long)battles * scopesPerBattle - DiplomacyBook.MaxCohesionStates;
+            Require(st.CohesionStates.Length == DiplomacyBook.MaxCohesionStates &&
+                    st.FoldedCohesionStates == expectedFolded,
+                $"({mode}) Expected {DiplomacyBook.MaxCohesionStates} active and {expectedFolded} folded, got {st.CohesionStates.Length}/{st.FoldedCohesionStates}.");
+            Require(st.CohesionStates.Any(c => c.Scope == "actor" && c.ScopeId == "p-01-15-63") &&
+                    !st.CohesionStates.Any(c => c.Scope == "actor" && c.ScopeId == "p-01-00-00") &&
+                    !st.CohesionStates.Any(c => c.Scope == "affiliation" && c.ScopeId == "aff-00-00"),
+                $"({mode}) Recovering eviction did not evict oldest reported rows while retaining re-reported row.");
+        }
+
+        // 2) Current-tick protection & atomic refusal: all-or-nothing when requested slots exceed prior-tick rows, then succeeds next tick
+        string curSlot = Path.Combine(root, "dip-435-current-tick.sim");
+        var mfCur = Manifest("w-dip-435-cur", encoding: null);
+        using (var sc = EngineSession.Connect(mfCur, curSlot))
+        {
+            const int oldCount = 100;
+            for (int i = 0; i < oldCount; i++)
+                sc.SetCohesionState(new($"cur-old-{i}", 1, "affiliation", $"old-{i:D4}", CohesionSet: 20, RecoveryRatePerTick: 1));
+            for (int i = 0; i < DiplomacyBook.MaxCohesionStates - oldCount; i++)
+                sc.SetCohesionState(new($"cur-now-{i}", 5, "affiliation", $"now-{i:D4}", CohesionSet: 30, RecoveryRatePerTick: 1));
+            for (int i = 0; i < 99; i++)
+                sc.BindActor(new($"hk-cur-{i}", $"cur-act-{i:D2}", "unit", Affiliations: [i < 50 ? "cur-aff-0" : "cur-aff-1"]));
+            var side0Actors = Enumerable.Range(0, 50).Select(i => $"cur-act-{i:D2}").ToArray();
+            var side1Actors = Enumerable.Range(50, 49).Select(i => $"cur-act-{i:D2}").ToArray();
+
+            var snapBefore = sc.DiplomacyStatus(new(IncludeHistory: true));
+            Reject<InvalidOperationException>(() => sc.RecordEncounter(new("cur-fail-enc", 5, "enc-fail", "raid", "draw",
+                [
+                    new("cur-aff-0", "draw", CohesionDelta: -20, ParticipantActorIds: side0Actors),
+                    new("cur-aff-1", "draw", CohesionDelta: -20, ParticipantActorIds: side1Actors)
+                ],
+                AutoDetectBreaches: false)), "capacity");
+
+            var snapAfter = sc.DiplomacyStatus(new(IncludeHistory: true));
+            Require(snapAfter.Tick == snapBefore.Tick &&
+                    snapAfter.TransitionSequence == snapBefore.TransitionSequence &&
+                    snapAfter.FoldedCohesionStates == snapBefore.FoldedCohesionStates &&
+                    snapAfter.Encounters.Length == snapBefore.Encounters.Length &&
+                    snapAfter.CohesionStates.SequenceEqual(snapBefore.CohesionStates),
+                "Refused encounter must leave state, counters, and history unchanged.");
+
+            // Advance 1 tick to tick 6: every row is still actively recovering (LastUpdatedTick=6),
+            // yet LastReportedTick < 6 makes all 8,192 rows evictable.
+            sc.AdvanceDiplomacy(new("cur-adv-6", 6));
+            Require(sc.RecordEncounter(new("cur-ok-enc", 6, "enc-ok", "raid", "draw",
+                [
+                    new("cur-aff-0", "draw", CohesionDelta: -20, ParticipantActorIds: side0Actors),
+                    new("cur-aff-1", "draw", CohesionDelta: -20, ParticipantActorIds: side1Actors)
+                ],
+                AutoDetectBreaches: false)),
+                "Advancing past report tick must allow recovering rows to make room.");
+            Require(sc.DiplomacyStatus().FoldedCohesionStates == 101 &&
+                    !sc.DiplomacyStatus().CohesionStates.Any(c => c.ScopeId == "now-0000"),
+                "Unexpected FoldedCohesionStates or eviction order at tick 6.");
+        }
+
+        // 3) Sparse jump vs single-tick stepping vs save/reopen parity (plain & br2) + 4) AsOfTick read-only parity
+        DiplomacyStatusView RunParitySequence(string slotPath, string? encoding, bool singleTick, bool reloadMid)
+        {
+            var mf = Manifest("w-dip-435-parity", encoding: encoding);
+            void PopulateAndOverflow(EngineSession s)
+            {
+                const int half = DiplomacyBook.MaxCohesionStates / 2;
+                for (int i = 0; i < half; i++)
+                    s.SetCohesionState(new($"par-a-{i}", 0, "affiliation", $"pa-{i:D4}",
+                        CohesionSet: 20, StrainSet: 30, MoraleSet: -40, RecoveryRatePerTick: 1, StrainDecayPerTick: 1, MoraleDecayPerTick: 1));
+                for (int i = 0; i < half; i++)
+                    s.SetCohesionState(new($"par-b-{i}", 2, "affiliation", $"pb-{i:D4}",
+                        CohesionSet: 25, StrainSet: 35, MoraleSet: -30, RecoveryRatePerTick: 1, StrainDecayPerTick: 1, MoraleDecayPerTick: 1));
+
+                void AdvanceSpan(long from, long to, string tag)
+                {
+                    if (singleTick)
+                    {
+                        for (long t = from + 1; t <= to; t++)
+                            s.AdvanceDiplomacy(new($"par-adv-{tag}-{t}", t));
+                    }
+                    else
+                    {
+                        s.AdvanceDiplomacy(new($"par-adv-{tag}-{to}", to));
+                    }
+                }
+
+                AdvanceSpan(2, 10, "s1");
+                // Overflow by 2 scopes at tick 10 (evicts pa-0000, pa-0001)
+                Require(s.RecordEncounter(new("par-enc-10", 10, "par-e10", "skirmish", "draw",
+                    [new("px-10a", "draw", CohesionDelta: -30), new("px-10b", "draw", CohesionDelta: -30)],
+                    AutoDetectBreaches: false)), "Parity encounter 10 failed.");
+                // Re-report pa-0002 at tick 10
+                s.SetCohesionState(new("par-touch-10", 10, "affiliation", "pa-0002", CohesionDelta: -5));
+                AdvanceSpan(10, 18, "s2");
+                s.Save();
+            }
+
+            void FinishRun(EngineSession s)
+            {
+                if (singleTick)
+                {
+                    for (long t = 19; t <= 25; t++)
+                        s.AdvanceDiplomacy(new($"par-adv-s3-{t}", t));
+                }
+                else
+                {
+                    // Check AsOfTick read-only parity BEFORE advancing to 25
+                    var asOf25 = s.DiplomacyStatus(new(AsOfTick: 25));
+                    var beforeAdvance = s.DiplomacyStatus();
+                    Require(beforeAdvance.CohesionStates.First(c => c.ScopeId == "pa-0002").LastUpdatedTick == 18 &&
+                            beforeAdvance.CohesionStates.First(c => c.ScopeId == "pa-0002").LastReportedTick == 10,
+                        "AsOfTick read-only query mutated stored timestamps.");
+                    s.AdvanceDiplomacy(new("par-adv-s3-25", 25));
+                    var afterAdvance = s.DiplomacyStatus();
+                    Require(asOf25.CohesionStates.SequenceEqual(afterAdvance.CohesionStates),
+                        "DiplomacyStatus(AsOfTick: 25) did not match AdvanceDiplomacy(25) LastUpdatedTick/LastReportedTick.");
+                }
+
+                // Overflow by 3 scopes at tick 25 (evicts pa-0003, pa-0004, pa-0005 while keeping re-reported pa-0002)
+                Require(s.SetCohesionState(new("par-nx-1", 25, "affiliation", "px-25a", CohesionSet: 40)), "px-25a failed");
+                Require(s.SetCohesionState(new("par-nx-2", 25, "affiliation", "px-25b", CohesionSet: 40)), "px-25b failed");
+                Require(s.SetCohesionState(new("par-nx-3", 25, "affiliation", "px-25c", CohesionSet: 40)), "px-25c failed");
+
+                if (singleTick)
+                {
+                    for (long t = 26; t <= 40; t++)
+                        s.AdvanceDiplomacy(new($"par-adv-s4-{t}", t));
+                }
+                else
+                {
+                    s.AdvanceDiplomacy(new("par-adv-s4-40", 40));
+                }
+                s.Save();
+                return;
+            }
+
+            using (var s = EngineSession.Connect(mf, slotPath))
+            {
+                PopulateAndOverflow(s);
+                if (!reloadMid)
+                {
+                    FinishRun(s);
+                    return s.DiplomacyStatus();
+                }
+            }
+            using (var sr = EngineSession.Connect(mf, slotPath))
+            {
+                FinishRun(sr);
+                return sr.DiplomacyStatus();
+            }
+        }
+
+        var sparsePlain = RunParitySequence(Path.Combine(root, "dip-435-sp-plain.sim"), null, singleTick: false, reloadMid: false);
+        var densePlain = RunParitySequence(Path.Combine(root, "dip-435-dn-plain.sim"), null, singleTick: true, reloadMid: false);
+        var reloadPlain = RunParitySequence(Path.Combine(root, "dip-435-rl-plain.sim"), null, singleTick: false, reloadMid: true);
+        var sparseBr2 = RunParitySequence(Path.Combine(root, "dip-435-sp-br2.sim"), "br2", singleTick: false, reloadMid: false);
+        var reloadBr2 = RunParitySequence(Path.Combine(root, "dip-435-rl-br2.sim"), "br2", singleTick: true, reloadMid: true);
+
+        Require(sparsePlain.FoldedCohesionStates == 5 &&
+                sparsePlain.CohesionStates.Any(c => c.ScopeId == "pa-0002") &&
+                !sparsePlain.CohesionStates.Any(c => c.ScopeId is "pa-0000" or "pa-0001" or "pa-0003" or "pa-0004" or "pa-0005"),
+            "Unexpected eviction set in parity sequence.");
+        foreach (var other in new[] { densePlain, reloadPlain, sparseBr2, reloadBr2 })
+        {
+            Require(other.FoldedCohesionStates == sparsePlain.FoldedCohesionStates &&
+                    other.CohesionStates.SequenceEqual(sparsePlain.CohesionStates),
+                "Sparse jump, 1-tick stepping, plain/br2, and reload parity mismatch on recovering cohesion.");
+        }
+
+        // 5) Legacy save without lastReportedTick opens cleanly & tamper rejection on invalid lastReportedTick
+        string tamSlot = Path.Combine(root, "dip-435-tamper.sim");
+        var mfTam = Manifest("w-dip-435-tam", encoding: null);
+        using (var st = EngineSession.Connect(mfTam, tamSlot))
+        {
+            st.SetCohesionState(new("tam-c1", 1, "affiliation", "red", CohesionSet: 40, RecoveryRatePerTick: 1));
+            st.SetCohesionState(new("tam-c2", 1, "affiliation", "blue", CohesionSet: 40, RecoveryRatePerTick: 0, StrainDecayPerTick: 0, MoraleDecayPerTick: 0));
+            st.AdvanceDiplomacy(new("tam-adv", 5));
+            var stRed = st.DiplomacyStatus().CohesionStates.Single(c => c.ScopeId == "red");
+            Require(stRed.LastUpdatedTick == 5 && stRed.LastReportedTick == 1,
+                "Expected LastReportedTick == 1 and LastUpdatedTick == 5 on recovering scope.");
+            st.Save();
+        }
+
+        string legSlot = Path.Combine(root, "dip-435-legacy.sim");
+        var legRoot = ReadCheckpointRoot(tamSlot);
+        foreach (var cNode in legRoot["diplomacy"]!["cohesionStates"]!.AsArray())
+            cNode!.AsObject().Remove("lastReportedTick");
+        RecomputeInnerDigest(legRoot);
+        byte[] legPlain = Encoding.UTF8.GetBytes(legRoot.ToJsonString());
+        byte[] legDigest = SHA256.HashData(legPlain);
+        using (var fs = File.Create(legSlot))
+        {
+            byte[] hdr = Encoding.UTF8.GetBytes("SocietySim.Host/1\n");
+            fs.Write(hdr, 0, hdr.Length);
+            fs.Write(legDigest, 0, legDigest.Length);
+            fs.Write(legPlain, 0, legPlain.Length);
+        }
+        using (var sLeg = EngineSession.Connect(mfTam, legSlot))
+        {
+            var redLeg = sLeg.DiplomacyStatus().CohesionStates.Single(c => c.ScopeId == "red");
+            Require(redLeg.LastUpdatedTick == 5 && redLeg.LastReportedTick == null,
+                "Legacy save without lastReportedTick should open cleanly.");
+        }
+
+        WriteTamperAndExpectReject(mfTam, tamSlot, r =>
+        {
+            r["diplomacy"]!["cohesionStates"]![1]!["lastReportedTick"] = -1;
+        }, recomputeInnerDigest: true, "Invalid cohesion state");
+        WriteTamperAndExpectReject(mfTam, tamSlot, r =>
+        {
+            r["diplomacy"]!["cohesionStates"]![1]!["lastReportedTick"] = 5;
+        }, recomputeInnerDigest: true, "Invalid cohesion state");
+        WriteTamperAndExpectReject(mfTam, tamSlot, r =>
+        {
+            r["diplomacy"]!["cohesionStates"]![1]!["lastReportedTick"] = 6;
+        }, recomputeInnerDigest: true, "Invalid cohesion state");
+        WriteTamperAndExpectReject(mfTam, tamSlot, r =>
+        {
+            r["diplomacy"]!["cohesionStates"]![0]!["lastReportedTick"] = 0; // blue has 0 recovery/decay rates
+        }, recomputeInnerDigest: true, "Invalid cohesion state");
     }
 }
