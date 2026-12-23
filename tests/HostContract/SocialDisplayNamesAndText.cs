@@ -316,7 +316,7 @@ internal static class SocialDisplayNamesAndTextContract
             { Text = "Unsupported text kind" }));
 
             // True observation with 512-char boundary text + 2-hop relay + DisplayNames
-            string edgeText = new string('a', 512);
+            string edgeText = "courieredge " + new string('a', 500);
             s.RecordSocial(new("see-edge", 0, "a", "see", Subject: "ridge", Predicate: "path", Value: "clear", Until: 30) { Text = edgeText });
             s.RecordSocial(new("see-story", 1, "a", "see", Subject: "bridge", Predicate: "state", Value: "out", Until: 30)
             { Text = "The west bridge washed out at dawn." });
@@ -353,9 +353,9 @@ internal static class SocialDisplayNamesAndTextContract
             s.DefineSettlement(new("def-west", 1, "west"));
             s.DefineSettlement(new("def-east", 1, "east"));
             s.DefineRoute(new("def-route", 1, "road", "west", "east", 2, 2));
-            s.SendDelayedMessage(new("courier-msg", 1, "a", "c", "west", "east", RouteId: "def-route", SourceEventId: "see-edge"));
+            s.SendDelayedMessage(new("courier-msg", 1, "a", "c", "west", "east", RouteId: "road", SourceEventId: "see-edge"));
             s.DeliverDelayedMessages(new("deliver-ok", 3));
-            var cCourier = s.SearchContext(new("c", edgeText[..20], 3, Domain: "intelligence"));
+            var cCourier = s.SearchContext(new("c", "courieredge", 3, Domain: "intelligence"));
             Require(cCourier.Hits.Any(h => h.Evidence.Text == $"Ari told me {edgeText}"),
                 "Courier delivery failed to preserve 512-char custom Text.");
 
@@ -565,7 +565,7 @@ internal static class SocialDisplayNamesAndTextContract
                 s.DefineSettlement(new("ns1", 0, "west"));
                 s.DefineSettlement(new("ns2", 0, "east"));
                 s.DefineRoute(new("nr1", 0, "road", "west", "east", 1, 1));
-                s.SendDelayedMessage(new("nm1", 0, "a", "b", "west", "east", RouteId: "nr1", SourceEventId: "s1"));
+                s.SendDelayedMessage(new("nm1", 0, "a", "b", "west", "east", RouteId: "road", SourceEventId: "s1"));
                 s.DeliverDelayedMessages(new("nd1", 1));
                 s.Save();
             }
