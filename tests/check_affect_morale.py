@@ -473,6 +473,76 @@ def test_scoring_dialogue_packets_br2_and_tamper(root: Path, dotnet: str, GameCo
         denied(g, "recordAffect", eventId="af-h2", tick=0, actorId="h1", kind="hardship", evidenceId="o-h1", site="camp")
 
 
+def test_daily_mood_and_stages(root: Path, GameConnection) -> None:
+    cfg, slot = _cfg(
+        root,
+        "daily-mood-cli",
+        ["identity", "social", "behavior", "affect"],
+        ["actorIds", "opportunities", "actionOutcomes"],
+        encoding="br2",
+    )
+    with GameConnection(cfg, slot) as g:
+        g.call("bindActor", actorId="v1", hostKey="v1", kind="person", tags=["rooted"])
+        g.call("bindActor", actorId="v2", hostKey="v2", kind="person", tags=["nomad"])
+        g.call("defineNeed", needId="rest", capacity=100, decay=0)
+        g.call("addNeed", actorId="v1", needId="rest", level=20)
+        g.call("addNeed", actorId="v2", needId="rest", level=90)
+        g.call("defineMoodCause", code="slept_outside", strength=-20, durationTicks=48, repeatMode="replace")
+        g.call("defineMoodCause", code="loss_grief", strength=-40, durationTicks=72, repeatMode="stack", maxStacks=2, maxTotalContribution=60)
+        assert g.call(
+            "setMoodPolicy",
+            tick=0,
+            baselineMorale=50,
+            risePerWindow=5,
+            fallPerWindow=10,
+            speedWindowTicks=24,
+            needRules=[{"needId": "rest", "minPercent": 0, "maxPercent": 25, "contribution": -15, "code": "need_rest"}],
+            stages=[{
+                "stageId": "walkout_risk",
+                "thresholdMorale": 40,
+                "minDurationTicks": 24,
+                "warningAfterTicks": 0,
+                "exitMorale": 45,
+                "options": [
+                    {"optionId": "refuse_disliked_work", "preferredTags": ["rooted"]},
+                    {"optionId": "leave_settlement", "preferredTags": ["nomad"]},
+                ],
+            }],
+            lossSpread={"causeCode": "loss_grief"},
+        )["applied"]
+        g.call("beginDeltaFeed", capacity=128, categories=["affect"])
+        assert g.call("recordMoodCause", eventId="mc-1", tick=0, actorId="v1", code="slept_outside")["applied"]
+
+        g.call("setupAutonomy", sites=[{"siteId": "camp", "neighbors": [], "targets": []}], execution="host")
+        g.call("enrollActor", actorId="v1", home="camp")
+        g.call("enrollActor", actorId="v2", home="camp")
+        # Advance autonomy + mood over 2 days (48 ticks): at tick 24 v1 morale drops 50 -> 40 (warns); at 48 -> active!
+        batch = 0
+        for t in (24, 48):
+            while True:
+                batch += 1
+                res = g.call("advanceAutonomy", until=t, budget=512, batch=batch)
+                if res["tick"] >= t and res["caughtUp"]:
+                    break
+            g.call("advanceMood", tick=t)
+            if t == 24:
+                st24 = g.call("affectStatus", actorId="v1")["actors"][0]
+                assert st24["morale"] == 40 and st24["targetMorale"] == 15 and st24["stages"][0]["state"] == "warning"
+
+        st1 = g.call("affectStatus", actorId="v1")["actors"][0]
+        assert st1["morale"] == 30 and st1["targetMorale"] == 35 and st1["stages"][0]["state"] == "active"
+        assert st1["stages"][0]["chosenOptionId"] == "refuse_disliked_work"
+        assert st1["baselineMorale"] + sum(r["contribution"] for r in st1["reasons"]) == st1["uncappedTargetMorale"]
+        deltas = [d["kind"] for d in g.call("pollDeltas", sinceCursor=0, limit=128)["entries"]]
+        assert "moodStageWarning" in deltas and "moodStageEntered" in deltas
+        g.call("save")
+
+    _, rest = slot.read_bytes().split(b"\n", 1)
+    with GameConnection(cfg, slot, expected_sha256=hashlib.sha256(rest[32:]).hexdigest()) as g:
+        st_re = g.call("affectStatus", actorId="v1")["actors"][0]
+        assert st_re["morale"] == 30 and st_re["stages"][0]["chosenOptionId"] == "refuse_disliked_work"
+
+
 def main(argv: list[str] | None = None) -> None:
     if not __debug__:
         raise RuntimeError("Enable Python assertions")
@@ -489,7 +559,8 @@ def main(argv: list[str] | None = None) -> None:
         test_catalog_and_neutral_parity(root, args.dotnet, GameConnection)
         test_events_auto_hooks_decay_and_support(root, GameConnection)
         test_scoring_dialogue_packets_br2_and_tamper(root, args.dotnet, GameConnection)
-    print("PASS affect: event-grounded impulses, auto-hooks, decay, support, scoring bounds, sourced dialogue, br2, and tamper checks")
+        test_daily_mood_and_stages(root, GameConnection)
+    print("PASS affect: event-grounded impulses, auto-hooks, decay, support, daily mood, scoring bounds, sourced dialogue, br2, and tamper checks")
 
 
 if __name__ == "__main__":

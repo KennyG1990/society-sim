@@ -46,6 +46,7 @@ internal sealed partial class Behavior(string world)
     private bool FoldsNeedDeltas => RuntimeRetainNeedDeltas < MaxNeedDeltas;
     private string NeedDeltaFingerprint(NeedDelta d) => Hash(d)[..32];
     internal Func<string, ActionRule, long, int>? AffectBias { get; set; }
+    internal Action<string, long>? BeforeNeedMutation { get; set; }
     internal Func<string, string, bool>? RegionOperationBlocked { get; set; }
     internal Func<string, string, bool>? RegionFacilityBlocked { get; set; }
     internal Func<string, string, string, bool>? RegionTransitBlocked { get; set; }
@@ -71,6 +72,7 @@ internal sealed partial class Behavior(string world)
             return false;
         }
         Require(actor.Levels.Length < 32 && actor.Last?.State != "pending", "Too many needs or pending action.");
+        BeforeNeedMutation?.Invoke(input.ActorId, tick);
         LevelState level = new(input.NeedId, input.Level, input.Level, tick);
         actors[input.ActorId] = actor with { Levels = [.. actor.Levels, level] };
         return true;
@@ -222,6 +224,7 @@ internal sealed partial class Behavior(string world)
     {
         if (!ValidateApplyNeedDelta(input, actorDeparted, actorInTransit, null)) return false;
         if (FoldsNeedDeltas) FoldNeedDeltasInMemory(RuntimeRetainNeedDeltas!.Value);
+        BeforeNeedMutation?.Invoke(input.ActorId, tick);
 
         var actor = actors[input.ActorId];
         var rule = needs[input.NeedId];
@@ -279,6 +282,7 @@ internal sealed partial class Behavior(string world)
     internal bool ReconcileNeedLevel(NeedReconciliation input, bool actorDeparted, bool actorInTransit)
     {
         if (!ValidateReconcileNeedLevel(input, actorDeparted, actorInTransit, null)) return false;
+        BeforeNeedMutation?.Invoke(input.ActorId, tick);
 
         var actor = actors[input.ActorId];
         var rule = needs[input.NeedId];
@@ -373,8 +377,14 @@ internal sealed partial class Behavior(string world)
         }
     }
 
-    private int Level(LevelState state, long at) =>
-        (int)Math.Max(0L, state.Level - (at - state.At) * needs[state.NeedId].Decay);
+    private int Level(LevelState state, long at)
+    {
+        if (at <= state.At) return state.Level;
+        int decay = needs[state.NeedId].Decay;
+        if (decay <= 0) return state.Level;
+        Int128 drop = (Int128)(at - state.At) * decay;
+        return drop >= state.Level ? 0 : (int)(state.Level - (long)drop);
+    }
 
     public BehaviorView View(BehaviorQuery query)
     {
@@ -577,6 +587,8 @@ internal sealed partial class Behavior(string world)
             : actor.Avoid;
         if (recordFamilyOutcome && (familyOverride ?? rule.Family) is string actFam)
             RecordFamilyOutcome(actor.ActorId, actFam, outcome.Success && miss == null, outcome.Tick);
+        if (!ReferenceEquals(levels, actor.Levels))
+            BeforeNeedMutation?.Invoke(actor.ActorId, outcome.Tick);
         actors[actor.ActorId] = actor with { Levels = levels, Last = result, Avoid = avoid };
         tick = outcome.Tick;
         return result;
@@ -592,6 +604,23 @@ internal sealed partial class Behavior(string world)
         long evalTick = Math.Max(levelState.At, atTick);
         int val = Level(levelState, evalTick);
         percent = (int)Math.Clamp((long)val * 100L / rule.Capacity, 0L, 100L);
+        return true;
+    }
+
+    internal bool TryReadNeedTimeline(string actorId, string needId, out int level, out long at, out int decay, out int capacity)
+    {
+        level = 0;
+        at = 0;
+        decay = 0;
+        capacity = 0;
+        if (!actors.TryGetValue(actorId, out var actor) || !needs.TryGetValue(needId, out var rule) || rule.Capacity <= 0)
+            return false;
+        var levelState = actor.Levels.FirstOrDefault(l => l.NeedId == needId);
+        if (levelState == null) return false;
+        level = levelState.Level;
+        at = levelState.At;
+        decay = rule.Decay;
+        capacity = rule.Capacity;
         return true;
     }
 

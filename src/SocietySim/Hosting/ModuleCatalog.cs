@@ -109,6 +109,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? CoalitionVersion { get; init; }
     public int? NormVersion { get; init; }
     public int? AffectVersion { get; init; }
+    public int? DailyMoodVersion { get; init; }
     public int? SkillMasteryVersion { get; init; }
     public int? ApprenticeshipVersion { get; init; }
     public int? CrewProjectVersion { get; init; }
@@ -155,7 +156,9 @@ public static class ModuleCatalog
         new("markets", [], ["marketDynamics", "civicTaxation", "covertMarkets"], ["configureMarket", "setTaxPolicy", "marketTrade", "recordMarketSignal", "seizeCovert", "marketStatus"], ["economy", "commerce", "institutions"]) { MarketDynamicsVersion = 1, MarketPricingVersion = 1, MarketHistoryVersion = 1, TaxationVersion = 1, CovertMarketVersion = 1 },
         new("social", [], ["socialBeliefs"], ["recordSocial", "socialStatus", "socialVeracity", "socialTellable", "recordContest", "contestStatus"], ["identity"]) { SocialVersion = 1, SocialExchangeVersion = 1, RivalryVersion = 1, MandateVersion = 1, DeceptionVersion = 1, ContestVersion = 1, GossipDialogueVersion = 1, TellableVersion = 1, SocialTextVersion = 1 },
         new("coalitions", [], ["informalCoalitions", "socialNorms"], ["formCoalition", "pledgeCoalition", "declareAction", "defineNorm", "reportNormBreach", "coalitionStatus"], ["social"]) { CoalitionVersion = 1, NormVersion = 1 },
-        new("affect", [], ["affectState"], ["recordAffect", "supportAffect", "affectStatus"], ["identity"]) { AffectVersion = 1 },
+        new("affect", [], ["affectState"],
+            ["recordAffect", "supportAffect", "affectStatus", "setMoodPolicy", "defineMoodCause", "recordMoodCause", "advanceMood"],
+            ["identity"]) { AffectVersion = 1, DailyMoodVersion = 1 },
         new("skills", [], ["skillMastery", "apprenticeships", "crewProjects"],
             ["recordSkillGain", "skillStatus", "startApprenticeship", "completeApprenticeshipShift",
              "manageApprenticeship", "apprenticeshipStatus", "createCrewProject", "assignCrewMember",

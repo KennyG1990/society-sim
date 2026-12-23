@@ -283,7 +283,11 @@ internal sealed partial class Behavior
             var stock=targets[target];
             targets[target]=stock with { Reserved=stock.Reserved-w.Units,Units=stock.Units-(success?w.Units:0) };
         }
-        if (levels!=person.Levels) actors[who]=person with { Levels=levels };
+        if (levels != person.Levels)
+        {
+            BeforeNeedMutation?.Invoke(who, tick);
+            actors[who] = person with { Levels = levels };
+        }
         if (b.ShortageTicketId is string tid)
         {
             var st=shortages[tid];

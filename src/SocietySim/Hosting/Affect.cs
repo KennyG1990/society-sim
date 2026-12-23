@@ -37,7 +37,14 @@ public sealed record AffectSnapshot(
     int Resentment,
     int Morale,
     string Mood,
-    AffectCauseView[] VisibleCauses);
+    AffectCauseView[] VisibleCauses)
+{
+    public int? BaselineMorale { get; init; }
+    public int? TargetMorale { get; init; }
+    public int? UncappedTargetMorale { get; init; }
+    public MoodReasonView[]? Reasons { get; init; }
+    public MoodStageView[]? Stages { get; init; }
+}
 
 public sealed record ActorAffectView(
     string ActorId,
@@ -47,7 +54,14 @@ public sealed record ActorAffectView(
     int Resentment,
     int Morale,
     string Mood,
-    AffectCauseView[] VisibleCauses);
+    AffectCauseView[] VisibleCauses)
+{
+    public int? BaselineMorale { get; init; }
+    public int? TargetMorale { get; init; }
+    public int? UncappedTargetMorale { get; init; }
+    public MoodReasonView[]? Reasons { get; init; }
+    public MoodStageView[]? Stages { get; init; }
+}
 
 public sealed record AffectStatusView(long Tick, ActorAffectView[] Actors);
 
@@ -69,9 +83,10 @@ internal sealed record AffectJournalEntry(
 internal sealed record AffectImage(
     AffectJournalEntry[] Events,
     ActorAffectBounds[] States,
-    Dictionary<string, int>? RetiredCounts = null);
+    Dictionary<string, int>? RetiredCounts = null,
+    AffectDailyImage? Daily = null);
 
-internal sealed class AffectBook
+internal sealed partial class AffectBook
 {
     private const long MaxTick = 1_000_000_000_000;
 
@@ -101,10 +116,149 @@ internal sealed class AffectBook
     private readonly HashSet<(string ActorId, string Kind, string CanonicalId)> citedEvidence = [];
     private readonly Dictionary<(string SupporterId, string RecipientId), long> lastSupportTick = [];
     private readonly Dictionary<string, int> retiredAfterCount = new(StringComparer.Ordinal);
+    private AffectDailyBook? daily;
+    private long legacyTick;
+    private Behavior? contextBehavior;
+    private ActorIdentities? contextIdentities;
+    private Social? contextSocial;
+    private Func<string, int?>? contextActiveDepSeq;
 
-    public long Tick { get; private set; }
-    internal int EvidenceVersion => ordered.Count;
+    public long Tick => Math.Max(legacyTick, daily?.Tick ?? 0L);
+    internal int EvidenceVersion => ordered.Count + (daily?.Version ?? 0);
     internal bool HasEvent(string eventId) => byEventId.ContainsKey(eventId);
+    internal bool HasDailyEvent(string eventId) => daily?.HasEvent(eventId) == true;
+    internal bool HasDailyPolicy => daily?.HasPolicy == true;
+    internal bool HasLossSpread => daily?.HasLossSpread == true;
+    internal static string MakeAutoHookId(string raw) => raw.Length <= 256 ? raw :
+        "auto/" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(raw)));
+
+    internal void AttachDailyContext(
+        Behavior? beh,
+        ActorIdentities? ids,
+        Social? soc,
+        Func<string, int?>? activeDepSeq)
+    {
+        contextBehavior = beh;
+        contextIdentities = ids;
+        contextSocial = soc;
+        contextActiveDepSeq = activeDepSeq;
+    }
+
+    internal bool SetMoodPolicy(
+        MoodPolicyRequest request,
+        IEnumerable<string> activeKnownActors,
+        Behavior? behavior,
+        ActorIdentities identities,
+        Social? social,
+        Action<AffectDailyBook.DailyDelta> emitDelta)
+    {
+        var book = daily ?? new AffectDailyBook();
+        bool applied = book.SetPolicy(request, activeKnownActors, behavior, identities, social, emitDelta);
+        if (daily == null) daily = book;
+        return applied;
+    }
+
+    internal bool DefineMoodCause(MoodCauseDefinitionRequest request)
+    {
+        var book = daily ?? new AffectDailyBook();
+        bool applied = book.DefineCause(request);
+        if (daily == null) daily = book;
+        return applied;
+    }
+
+    internal bool RecordMoodCause(
+        MoodCauseRecordRequest request,
+        Func<string, bool> isKnownActor,
+        Func<string, int?> activeDepSeq,
+        IEnumerable<string> activeKnownActors,
+        HashSet<string>? kinAndHousehold,
+        Behavior? behavior,
+        ActorIdentities identities,
+        Social? social,
+        Action<AffectDailyBook.DailyDelta> emitDelta,
+        out bool effectivePrivate)
+    {
+        var book = daily ?? new AffectDailyBook();
+        bool applied = book.RecordCause(request, isKnownActor, activeDepSeq, activeKnownActors, kinAndHousehold,
+            behavior, identities, social, emitDelta, out effectivePrivate);
+        if (daily == null && applied) daily = book;
+        return applied;
+    }
+
+    internal void ValidateDeathLossSpread(
+        long tick,
+        string deceasedActorId,
+        string lifecycleEventId,
+        string? site,
+        IEnumerable<string> activeKnownActors,
+        HashSet<string> kinAndHousehold,
+        Social? social) =>
+        daily?.ValidateDeathLossSpread(tick, deceasedActorId, lifecycleEventId, site, activeKnownActors, kinAndHousehold, social);
+
+    internal bool SpreadDeathLoss(
+        long tick,
+        string deceasedActorId,
+        string lifecycleEventId,
+        string? site,
+        IEnumerable<string> activeKnownActors,
+        HashSet<string> kinAndHousehold,
+        Behavior? behavior,
+        ActorIdentities identities,
+        Social? social,
+        Action<AffectDailyBook.DailyDelta> emitDelta) =>
+        daily?.SpreadDeathLoss(tick, deceasedActorId, lifecycleEventId, site, activeKnownActors,
+            kinAndHousehold, behavior, identities, social, emitDelta) ?? false;
+
+    internal MoodAdvanceView AdvanceDailyMood(
+        AdvanceMoodRequest request,
+        IEnumerable<string> activeKnownActors,
+        Func<string, bool> isKnownActor,
+        Func<string, int?> activeDepSeq,
+        Behavior? behavior,
+        ActorIdentities identities,
+        Social? social,
+        Action<AffectDailyBook.DailyDelta> emitDelta)
+    {
+        if (daily == null)
+            throw new InvalidOperationException("Set a daily mood policy via setMoodPolicy before advancing daily mood.");
+        return daily.Advance(request, activeKnownActors, isKnownActor, activeDepSeq, behavior, identities, social, emitDelta);
+    }
+
+    internal void SyncActorBeforeNeedChange(
+        string actorId,
+        long atTick,
+        Behavior? behavior,
+        ActorIdentities? identities,
+        Social? social,
+        Action<AffectDailyBook.DailyDelta> emitDelta)
+    {
+        if (identities != null)
+            daily?.SyncActorBeforeNeedChange(actorId, atTick, behavior, identities, social, emitDelta);
+    }
+
+    internal void FreezeActorAt(
+        string actorId,
+        long atTick,
+        Behavior? behavior,
+        ActorIdentities? identities,
+        Social? social,
+        Action<AffectDailyBook.DailyDelta> emitDelta)
+    {
+        if (identities != null)
+            daily?.FreezeActorAt(actorId, atTick, behavior, identities, social, emitDelta);
+    }
+
+    internal void ReanchorActorAt(
+        string actorId,
+        long atTick,
+        Behavior? behavior,
+        ActorIdentities? identities,
+        Social? social,
+        Action<AffectDailyBook.DailyDelta> emitDelta)
+    {
+        if (identities != null)
+            daily?.ReanchorActorAt(actorId, atTick, behavior, identities, social, emitDelta);
+    }
     internal void MarkRetiredWithoutExit(string actorId) => retiredAfterCount[actorId] = ordered.Count;
     internal string[] ReferencedEvidenceIds() =>
         ordered.Select(e => e.Event?.EvidenceId ?? e.Support?.EvidenceId)
@@ -249,7 +403,7 @@ internal sealed class AffectBook
 
         byEventId.Add(input.EventId, entry);
         ordered.Add(entry);
-        Tick = input.Tick;
+        legacyTick = input.Tick;
         return true;
     }
 
@@ -320,7 +474,7 @@ internal sealed class AffectBook
 
         byEventId.Add(input.EventId, entry);
         ordered.Add(entry);
-        Tick = input.Tick;
+        legacyTick = input.Tick;
         return true;
     }
 
@@ -389,8 +543,15 @@ internal sealed class AffectBook
 
     internal int ScoreMultiplierBps(string actorId, ActionRule action, long atTick)
     {
-        if (!states.TryGetValue(actorId, out var st)) return 10_000;
-        var (s, g, r, m, _) = EvaluateAt(st, atTick);
+        bool hasDaily = daily?.HasPolicy == true && contextIdentities != null;
+        if (!states.TryGetValue(actorId, out var st) && !hasDaily) return 10_000;
+        int s = 0, g = 0, r = 0, m = 50;
+        if (st != null) (s, g, r, m, _) = EvaluateAt(st, atTick);
+        if (hasDaily)
+        {
+            bool active = contextActiveDepSeq?.Invoke(actorId) != null;
+            m = daily!.QuickMorale(actorId, atTick, active, contextBehavior, contextIdentities!, contextSocial);
+        }
         if (s == 0 && g == 0 && r == 0 && m == 50) return 10_000;
         int effort = action.Cost + action.Duration;
         int bps = 10_000 + (m - 50) * 20;
@@ -401,29 +562,42 @@ internal sealed class AffectBook
 
     internal (int Stress, int Grief, int Resentment, int Morale, string Mood) QuickState(string actorId, long atTick)
     {
-        if (!states.TryGetValue(actorId, out var st)) return (0, 0, 0, 50, "steady");
-        var (s, g, r, m, _) = EvaluateAt(st, atTick);
+        bool hasDaily = daily?.HasPolicy == true && contextIdentities != null;
+        int s = 0, g = 0, r = 0, m = 50;
+        if (states.TryGetValue(actorId, out var st))
+            (s, g, r, m, _) = EvaluateAt(st, atTick);
+        if (hasDaily)
+        {
+            bool active = contextActiveDepSeq?.Invoke(actorId) != null;
+            m = daily!.QuickMorale(actorId, atTick, active, contextBehavior, contextIdentities!, contextSocial);
+        }
         return (s, g, r, m, MoodLabel(s, g, r, m));
     }
 
     internal string PublicTone(string actorId, long atTick)
     {
-        if (!states.TryGetValue(actorId, out var st) || st.History.Count == 0)
-            return "steady";
         int cs = 0, cg = 0, cr = 0, cm = 50;
-        long prev = 0;
-        foreach (var h in st.History)
+        if (states.TryGetValue(actorId, out var st) && st.History.Count > 0)
         {
-            if (h.Tick > atTick) break;
-            if (h.Private) continue;
-            (cs, cg, cr, cm) = Decay(cs, cg, cr, cm, prev, h.Tick);
-            cs = Math.Clamp(cs + h.DStress, 0, 100);
-            cg = Math.Clamp(cg + h.DGrief, 0, 100);
-            cr = Math.Clamp(cr + h.DResentment, 0, 100);
-            cm = Math.Clamp(cm + h.DMorale, 0, 100);
-            prev = h.Tick;
+            long prev = 0;
+            foreach (var h in st.History)
+            {
+                if (h.Tick > atTick) break;
+                if (h.Private) continue;
+                (cs, cg, cr, cm) = Decay(cs, cg, cr, cm, prev, h.Tick);
+                cs = Math.Clamp(cs + h.DStress, 0, 100);
+                cg = Math.Clamp(cg + h.DGrief, 0, 100);
+                cr = Math.Clamp(cr + h.DResentment, 0, 100);
+                cm = Math.Clamp(cm + h.DMorale, 0, 100);
+                prev = h.Tick;
+            }
+            (cs, cg, cr, cm) = Decay(cs, cg, cr, cm, prev, atTick);
         }
-        (cs, cg, cr, cm) = Decay(cs, cg, cr, cm, prev, atTick);
+        if (daily?.HasPolicy == true && contextIdentities != null)
+        {
+            bool active = contextActiveDepSeq?.Invoke(actorId) != null;
+            cm = daily.QuickPublicMorale(actorId, atTick, active, contextBehavior, contextIdentities, contextSocial);
+        }
         return MoodLabel(cs, cg, cr, cm);
     }
 
@@ -456,19 +630,49 @@ internal sealed class AffectBook
         long asOfTick,
         string? listenerId,
         Func<string, string, long, bool> listenerCanSee,
-        bool defaultOwn = true)
+        bool defaultOwn = true) =>
+        SnapshotForCore(actorId, asOfTick, listenerId, listenerCanSee, defaultOwn,
+            allowDaily: daily?.HasPolicy == true && asOfTick >= daily.Tick);
+
+    private AffectSnapshot SnapshotForCore(
+        string actorId,
+        long asOfTick,
+        string? listenerId,
+        Func<string, string, long, bool> listenerCanSee,
+        bool defaultOwn,
+        bool allowDaily)
     {
-        if (!states.TryGetValue(actorId, out var st))
+        bool hasDaily = allowDaily && daily?.HasPolicy == true && contextIdentities != null;
+        if (!states.TryGetValue(actorId, out var st) && !hasDaily)
             return new(0, 0, 0, 50, "steady", []);
-        var (s, g, r, m, rawCauses) = EvaluateAt(st, asOfTick);
-        bool own = listenerId == null ? defaultOwn : listenerId == actorId;
-        var visible = rawCauses
-            .Where(c => c.Tick <= asOfTick && (own ||
-                (listenerId != null && !c.Private && ((c.Cause.Kind == "support" && c.Cause.OtherActorId == listenerId) ||
-                    listenerCanSee(listenerId, c.Cause.EvidenceId, asOfTick)))))
-            .Select(c => c.Cause)
-            .ToArray();
-        return new(s, g, r, m, MoodLabel(s, g, r, m), visible);
+
+        int s = 0, g = 0, r = 0, m = 50;
+        AffectCauseView[] visible = [];
+        if (st != null)
+        {
+            List<AppliedDelta> rawCauses;
+            (s, g, r, m, rawCauses) = EvaluateAt(st, asOfTick);
+            bool own = listenerId == null ? defaultOwn : listenerId == actorId;
+            visible = rawCauses
+                .Where(c => c.Tick <= asOfTick && (own ||
+                    (listenerId != null && !c.Private && ((c.Cause.Kind == "support" && c.Cause.OtherActorId == listenerId) ||
+                        listenerCanSee(listenerId, c.Cause.EvidenceId, asOfTick)))))
+                .Select(c => c.Cause)
+                .ToArray();
+        }
+        if (!hasDaily)
+            return new(s, g, r, m, MoodLabel(s, g, r, m), visible);
+
+        bool active = contextActiveDepSeq?.Invoke(actorId) != null;
+        var dProj = daily!.ProjectForView(actorId, asOfTick, listenerId, defaultOwn, active, contextBehavior, contextIdentities!, contextSocial);
+        return new(s, g, r, dProj.Morale, MoodLabel(s, g, r, dProj.Morale), visible)
+        {
+            BaselineMorale = dProj.BaselineMorale,
+            TargetMorale = dProj.TargetMorale,
+            UncappedTargetMorale = dProj.UncappedTargetMorale,
+            Reasons = dProj.Reasons,
+            Stages = dProj.Stages
+        };
     }
 
     public AffectStatusView View(
@@ -481,15 +685,34 @@ internal sealed class AffectBook
         if (q.AsOfTick is < 0 or > MaxTick)
             throw new ArgumentException("Supply a nonnegative asOfTick within bounds.");
         long asOf = q.AsOfTick ?? Tick;
+        if (daily?.HasPolicy == true && asOf < daily.Tick)
+            throw new ArgumentException("Daily mood status cannot query before the latest daily mood tick.");
 
-        IEnumerable<string> targetIds = q.ActorId != null
-            ? [q.ActorId]
-            : states.Keys.Order(StringComparer.Ordinal);
+        IEnumerable<string> targetIds;
+        if (q.ActorId != null)
+        {
+            targetIds = [q.ActorId];
+        }
+        else if (daily?.HasPolicy == true)
+        {
+            targetIds = states.Keys.Concat(daily.TrackedActorIds).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+        }
+        else
+        {
+            targetIds = states.Keys.Order(StringComparer.Ordinal);
+        }
         var views = targetIds
             .Select(id =>
             {
                 var snap = SnapshotFor(id, asOf, q.ListenerId, listenerCanSee);
-                return new ActorAffectView(id, asOf, snap.Stress, snap.Grief, snap.Resentment, snap.Morale, snap.Mood, snap.VisibleCauses);
+                return new ActorAffectView(id, asOf, snap.Stress, snap.Grief, snap.Resentment, snap.Morale, snap.Mood, snap.VisibleCauses)
+                {
+                    BaselineMorale = snap.BaselineMorale,
+                    TargetMorale = snap.TargetMorale,
+                    UncappedTargetMorale = snap.UncappedTargetMorale,
+                    Reasons = snap.Reasons,
+                    Stages = snap.Stages
+                };
             })
             .ToArray();
         return new(Tick, views);
@@ -499,22 +722,32 @@ internal sealed class AffectBook
         ContextQuery query,
         Func<string, string, long, bool> listenerCanSee)
     {
-        if (!states.TryGetValue(query.ActorId, out var st)) yield break;
-        var (s, g, r, m, rawCauses) = EvaluateAt(st, query.AsOfTick);
+        bool dailyInRange = daily?.HasPolicy == true && contextIdentities != null && query.AsOfTick >= daily.Tick;
+        if (!states.TryGetValue(query.ActorId, out var st) && !dailyInRange) yield break;
+
         long? latest = null;
-        foreach (var c in rawCauses)
-            if (c.Tick <= query.AsOfTick && (latest == null || c.Tick > latest.Value))
-                latest = c.Tick;
+        if (st != null)
+        {
+            var (_, _, _, _, rawCauses) = EvaluateAt(st, query.AsOfTick);
+            foreach (var c in rawCauses)
+                if (c.Tick <= query.AsOfTick && (latest == null || c.Tick > latest.Value))
+                    latest = c.Tick;
+        }
+        if (latest == null && dailyInRange)
+            latest = query.AsOfTick;
         if (latest == null) yield break;
 
-        var snap = SnapshotFor(query.ActorId, query.AsOfTick, query.ListenerId, listenerCanSee, defaultOwn: false);
+        var snap = SnapshotForCore(query.ActorId, query.AsOfTick, query.ListenerId, listenerCanSee, defaultOwn: false, allowDaily: dailyInRange);
         string causesSummary = snap.VisibleCauses.Length == 0
             ? "none"
             : string.Join("; ", snap.VisibleCauses.Select(c =>
                 c.OtherActorId != null
                     ? $"{c.Kind}:{c.OtherActorId}@{c.Tick}({c.EvidenceId})"
                     : $"{c.Kind}@{c.Tick}({c.EvidenceId})"));
-        string text = $"Affect mood {snap.Mood} (stress {snap.Stress}, grief {snap.Grief}, resentment {snap.Resentment}, morale {snap.Morale}); causes: {causesSummary}";
+        string reasonsPart = snap.Reasons is { Length: > 0 } rs
+            ? "; daily reasons: " + string.Join(", ", rs.Select(x => $"{x.Code}({x.Contribution:+#;-#;0})"))
+            : "";
+        string text = $"Affect mood {snap.Mood} (stress {snap.Stress}, grief {snap.Grief}, resentment {snap.Resentment}, morale {snap.Morale}); causes: {causesSummary}{reasonsPart}";
         yield return new($"affect/{query.ActorId}/summary", "persona", "witnessed", query.ActorId,
             latest.Value, text, Site: null, Kind: "affect", Subject: query.ActorId);
     }
@@ -524,7 +757,8 @@ internal sealed class AffectBook
         states.Values.OrderBy(s => s.ActorId, StringComparer.Ordinal)
             .Select(s => new ActorAffectBounds(s.ActorId, s.LastTick, s.Stress, s.Grief, s.Resentment, s.Morale))
             .ToArray(),
-        retiredAfterCount.Count == 0 ? null : new Dictionary<string, int>(retiredAfterCount, StringComparer.Ordinal));
+        retiredAfterCount.Count == 0 ? null : new Dictionary<string, int>(retiredAfterCount, StringComparer.Ordinal),
+        daily?.Capture());
 
     public static AffectBook Restore(
         AffectImage image,
@@ -728,6 +962,8 @@ internal sealed class AffectBook
         var rebuilt = book.Capture().States;
         if (!rebuilt.SequenceEqual(image.States))
             throw new InvalidDataException("Tampered or mismatched affect state summary in checkpoint.");
+        if (image.Daily != null)
+            book.daily = AffectDailyBook.Restore(image.Daily, ids);
         return book;
     }
 }
