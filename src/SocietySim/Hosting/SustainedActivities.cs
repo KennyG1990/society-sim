@@ -221,7 +221,7 @@ internal sealed partial class Behavior
 
     private readonly Dictionary<(string ActivityId, int Version), SustainedActivityRule> sustainedRulesByVersion = new();
     private readonly Dictionary<string, int> latestSustainedVersion = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, SustainedOccurrenceState> activeSustainedByActor = new(StringComparer.Ordinal);
+    private readonly ActorTable<SustainedOccurrenceState> activeSustainedByActor = new();
     private readonly List<SustainedOccurrenceState> sustainedHistory = [];
     private readonly Dictionary<string, SustainedEventRecord> usedSustainedEvents = new(StringComparer.Ordinal);
     private readonly Dictionary<(string ActorId, string ActivityId), long> sustainedDeniedUntil = new();

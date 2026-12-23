@@ -37,6 +37,7 @@ The experimental reviewer identified **5/6** expected conflicts and **6/6** comp
 | [Multi-source dialogue and follow-ups](../evidence/sourced-dialogue-v1/README.md) | 36/36 development questions and 23/24 fresh questions. The extracted package repeated the same 23/24. Includes raw responses, scoring rules, timing and earlier misses. |
 | [RAM and language choice](../performance/process-memory.md) | Measured working set, private commit and managed heap for the .NET implementation, plus Microsoft, Rust and Android engineering references. A matched Rust implementation has yet to be measured. |
 | [Long-session latency](../performance/session-latency.md) | 10,000 active identities, accelerated histories, population turnover, background saves and restore measurements. The report gives the actual wall-clock duration. |
+| [Free time and hazards](../performance/free-time-and-hazards.md) | 1,000 engine-run people with and without free time, hazards, a lent item and an open shortage, before and after #384 |
 | [Game-host integration research](../connect-your-game.md) | Identity, authority, save pairing and offscreen events for embedded, process-based and constrained hosts. |
 | [Provider contracts](../rag-validation-research.md#provider-limits) | Player2 and OpenRouter documentation for embeddings and structured responses. The live dialogue results above identify the provider and model actually tested. |
 
