@@ -39,6 +39,8 @@ internal static class SocialDisplayNamesAndTextContract
         CheckTellRefusalsAndTellableScaling(root);
         CheckDecisionPacketAndForkIsolation(root);
         CheckNoDisplayNameBaselineParity(root);
+        CheckCaseInsensitiveCollisionsAndRestoreIndexes(root);
+        CheckLieTextSourceNameSearchAndRelinquishedNames(root);
         CheckByteIdenticalSavesWhenUnused(root);
         Console.WriteLine("PASS: #372 Part 2 display names, social text, alreadyObserved, attribution guards, tellable O(N), and byte-identical saves.");
     }
@@ -1019,5 +1021,343 @@ internal static class SocialDisplayNamesAndTextContract
         var canonRes = s.ResolveReply(new(canonPrep.Turn, """{"choice":0}"""));
         Require(canonRes.Status == "unknown" && canonRes.Reason == "no-account" && canonRes.Text == "I don't know.",
             $"Unnamed canon ResolveReply must remain unknown: {canonRes.Reason}/{canonRes.Text}");
+    }
+
+    private static void CheckCaseInsensitiveCollisionsAndRestoreIndexes(string root)
+    {
+        foreach (string? enc in new string?[] { null, "br2" })
+        {
+            string tag = enc ?? "plain";
+            string slot = Path.Combine(root, $"restore-indexes-{tag}.sim");
+            var mf = new HostManifest(1, $"w-idx-restore-{tag}", ["actorIds", "opportunities", "actionOutcomes", "witnesses"],
+                ["identity", "memory", "retrieval", "social", "behavior", "deliberation"])
+            { CheckpointEncoding = enc };
+
+            using (var s = EngineSession.Connect(mf, slot))
+            {
+                s.BindActor(new("h-l", "listener", "person", Capabilities: ["witness"]));
+                s.BindActor(new("h-v", "visitor", "person", Capabilities: ["witness"]));
+                s.BindActor(new("h-r", "relay", "person", Capabilities: ["witness"]) { DisplayName = "RelayCourier" });
+
+                // Colliding IDs that never appear as reply options, so global idsIgnoreCase checks are never masked.
+                s.BindActor(new("h-bob-id", "BOB", "person"));
+                s.BindActor(new("h-bid", "b-id", "person"));
+
+                s.BindActor(new("h-se", "src-exact", "person", Capabilities: ["witness"]) { DisplayName = "b-id" });
+                s.BindActor(new("h-sb", "src-bob", "person", Capabilities: ["witness"]) { DisplayName = "Bob" });
+
+                s.BindActor(new("h-ou", "obs-uniq", "person", Capabilities: ["witness"]) { DisplayName = "ClearObs" });
+                s.BindActor(new("h-od1", "obs-dup1", "person", Capabilities: ["witness"]) { DisplayName = "TwinObs" });
+                s.BindActor(new("h-od2", "obs-dup2", "person", Capabilities: ["witness"]) { DisplayName = "TwinObs" });
+                s.BindActor(new("h-oc1", "obs-case1", "person", Capabilities: ["witness"]) { DisplayName = "Warden" });
+                s.BindActor(new("h-oc2", "obs-case2", "person", Capabilities: ["witness"]) { DisplayName = "WARDEN" });
+
+                s.DefineNeed(new("rest", 100, 1));
+                s.DefineResource(new("bench", 2));
+                s.DefineAction(new("sit", 1, "bench", 1, 1, [new("rest", 20)]));
+                s.SetupAutonomy(new([new("plaza", [], ["b1"])]));
+                s.SupplyTarget(new("b1", "bench", 2, 1));
+                s.AddNeed(new("listener", "rest", 40));
+
+                // 1-hop & 2-hop for exact ID collision (DisplayName "b-id" vs unrelated actorId "b-id")
+                s.RecordSocial(new("s-sluice", 0, "src-exact", "see", Subject: "sluice", Predicate: "lock", Value: "tight", Until: 50)
+                { Text = "Sluice lock holds tight." });
+                s.RecordSocial(new("t-sluice", 0, "src-exact", "tell", Other: "listener", Reference: "s-sluice"));
+
+                s.RecordSocial(new("s-weir", 0, "src-exact", "see", Subject: "weir", Predicate: "sill", Value: "cracked", Until: 50)
+                { Text = "Weir sill is cracked." });
+                s.RecordSocial(new("t-weir-1", 0, "src-exact", "tell", Other: "relay", Reference: "s-weir"));
+                s.RecordSocial(new("t-weir-2", 0, "relay", "tell", Other: "listener", Reference: "s-weir"));
+
+                // 1-hop & 2-hop for case-insensitive ID collision (DisplayName "Bob" vs unrelated actorId "BOB")
+                s.RecordSocial(new("s-kiln", 0, "src-bob", "see", Subject: "kiln", Predicate: "flue", Value: "even", Until: 50)
+                { Text = "Kiln flue draws evenly." });
+                s.RecordSocial(new("t-kiln", 0, "src-bob", "tell", Other: "listener", Reference: "s-kiln"));
+
+                s.RecordSocial(new("s-hearth", 0, "src-bob", "see", Subject: "hearth", Predicate: "tiles", Value: "cooled", Until: 50)
+                { Text = "Hearth tiles cooled down." });
+                s.RecordSocial(new("t-hearth-1", 0, "src-bob", "tell", Other: "relay", Reference: "s-hearth"));
+                s.RecordSocial(new("t-hearth-2", 0, "relay", "tell", Other: "listener", Reference: "s-hearth"));
+
+                // 2-hop unique DisplayName "ClearObs"
+                s.RecordSocial(new("s-cisu", 0, "obs-uniq", "see", Subject: "cisternu", Predicate: "level", Value: "full", Until: 50)
+                { Text = "Upper cistern filled cleanly." });
+                s.RecordSocial(new("t-cisu-1", 0, "obs-uniq", "tell", Other: "relay", Reference: "s-cisu"));
+                s.RecordSocial(new("t-cisu-2", 0, "relay", "tell", Other: "listener", Reference: "s-cisu"));
+
+                // 2-hop exact duplicate DisplayName "TwinObs" (obs-dup2 has no social events)
+                s.RecordSocial(new("s-cisd", 0, "obs-dup1", "see", Subject: "cisternd", Predicate: "seal", Value: "leaky", Until: 50)
+                { Text = "Lower cistern leaks slowly." });
+                s.RecordSocial(new("t-cisd-1", 0, "obs-dup1", "tell", Other: "relay", Reference: "s-cisd"));
+                s.RecordSocial(new("t-cisd-2", 0, "relay", "tell", Other: "listener", Reference: "s-cisd"));
+
+                // 2-hop case-insensitive duplicate DisplayName "Warden" vs "WARDEN" (obs-case2 has no social events)
+                s.RecordSocial(new("s-watch", 0, "obs-case1", "see", Subject: "watchtower", Predicate: "brazier", Value: "lit", Until: 50)
+                { Text = "Watchtower brazier is lit." });
+                s.RecordSocial(new("t-watch-1", 0, "obs-case1", "tell", Other: "relay", Reference: "s-watch"));
+                s.RecordSocial(new("t-watch-2", 0, "relay", "tell", Other: "listener", Reference: "s-watch"));
+
+                AssertScene(s, $"before-save-{tag}");
+                s.Save();
+            }
+
+            using (var s2 = EngineSession.Connect(mf, slot))
+            {
+                AssertScene(s2, $"after-restore-{tag}");
+
+                // Binding a second actor with DisplayName "ClearObs" after restore must flip "ClearObs" count 1 -> 2.
+                Require(s2.BindActor(new("h-out", "obs-uniq-twin", "person", Capabilities: ["witness"]) { DisplayName = "ClearObs" }),
+                    $"Failed to bind ClearObs duplicate after restore ({tag}).");
+
+                var dupSearch = s2.SearchContext(new("listener", "upper cistern filled", 0, ListenerId: "visitor"));
+                Require(dupSearch.Hits.Any(h => h.Evidence.Text == "RelayCourier told me (via 2 hops from obs-uniq) Upper cistern filled cleanly.") &&
+                        !dupSearch.Hits.Any(h => h.Evidence.Text.Contains("ClearObs", StringComparison.Ordinal)),
+                    $"Expected restored ClearObs count (1->2) to suppress DisplayName in SearchContext ({tag}).");
+
+                var dupPkt = s2.PrepareDecision(new("listener", 0, MaxEvidence: 6) { Question = "upper cistern filled", ListenerId = "visitor" });
+                Require(dupPkt.VisibleEvidence.Any(e => e.Text.Contains("(via 2 hops from obs-uniq)", StringComparison.Ordinal)) &&
+                        !dupPkt.VisibleEvidence.Any(e => e.Text.Contains("ClearObs", StringComparison.Ordinal)),
+                    $"Expected restored ClearObs count (1->2) to suppress DisplayName in PrepareDecision ({tag}).");
+
+                var dupPrep = s2.PrepareReply(new(new("listener", "upper cistern filled", 0, ListenerId: "visitor"), Presentation: "sourced"));
+                var dupRes = s2.ResolveReply(new(dupPrep.Turn, """{"outcome":"accounts","choices":[1]}"""));
+                Require(dupRes.Text == "RelayCourier told me (via 2 hops from obs-uniq) Upper cistern filled cleanly.",
+                    $"Expected restored ClearObs count (1->2) to suppress DisplayName in PrepareReply ({tag}): {dupRes.Text}");
+            }
+
+            static void AssertScene(EngineSession session, string phase)
+            {
+                // Case 1 & restore IndexActorId: exact DisplayName == unrelated ActorId "b-id"
+                var sluicePrep = session.PrepareReply(new(new("listener", "sluice lock holds", 0, ListenerId: "visitor"), Presentation: "sourced"));
+                var sluiceRes = session.ResolveReply(new(sluicePrep.Turn, """{"outcome":"accounts","choices":[1]}"""));
+                Require(sluiceRes.Text == "My source was src-exact: b-id told me Sluice lock holds tight.",
+                    $"[{phase}] Exact ID collision 'b-id' must fall back to src-exact: {sluiceRes.Text}");
+
+                var weirSearch = session.SearchContext(new("listener", "weir sill cracked", 0, ListenerId: "visitor"));
+                Require(weirSearch.Hits.Any(h => h.Evidence.Text == "RelayCourier told me (via 2 hops from src-exact) Weir sill is cracked."),
+                    $"[{phase}] 2-hop exact ID collision must fall back to src-exact in SearchContext.");
+
+                var weirPkt = session.PrepareDecision(new("listener", 0, MaxEvidence: 6) { Question = "weir sill cracked", ListenerId = "visitor" });
+                Require(weirPkt.VisibleEvidence.Any(e => e.Text.Contains("(via 2 hops from src-exact)", StringComparison.Ordinal)) &&
+                        !weirPkt.VisibleEvidence.Any(e => e.Text.Contains("from b-id)", StringComparison.Ordinal)),
+                    $"[{phase}] 2-hop exact ID collision must fall back to src-exact in PrepareDecision.");
+
+                // Case 3a & restore IndexActorId: case-insensitive DisplayName "Bob" vs unrelated ActorId "BOB"
+                var kilnPrep = session.PrepareReply(new(new("listener", "kiln flue draws", 0, ListenerId: "visitor"), Presentation: "sourced"));
+                var kilnRes = session.ResolveReply(new(kilnPrep.Turn, """{"outcome":"accounts","choices":[1]}"""));
+                Require(kilnRes.Text == "My source was src-bob: Bob told me Kiln flue draws evenly.",
+                    $"[{phase}] Case-insensitive ID collision ('Bob' vs 'BOB') must fall back to src-bob: {kilnRes.Text}");
+
+                var kilnSpoken = session.PrepareReply(new(new("listener", "kiln flue draws", 0, ListenerId: "visitor"), Presentation: "spoken"));
+                var kilnPend = session.ResolveReply(new(kilnSpoken.Turn, """{"choice":1,"line":"Bob told me the kiln flue draws evenly."}"""));
+                Require(kilnPend.Status == "needs-review", $"[{phase}] Expected review on kiln spoken reply.");
+                var kilnConf = session.ConfirmReply(new(kilnSpoken.Turn, """{"supported":true,"quote":"Kiln flue draws evenly."}"""));
+                Require(kilnConf.Text.StartsWith("My source was src-bob:", StringComparison.Ordinal),
+                    $"[{phase}] Case-insensitive ID collision in spoken confirm must fall back to src-bob: {kilnConf.Text}");
+
+                var hearthPkt = session.PrepareDecision(new("listener", 0, MaxEvidence: 6) { Question = "hearth tiles cooled", ListenerId = "visitor" });
+                Require(hearthPkt.VisibleEvidence.Any(e => e.Text.Contains("(via 2 hops from src-bob)", StringComparison.Ordinal)) &&
+                        !hearthPkt.VisibleEvidence.Any(e => e.Text.Contains("from Bob)", StringComparison.Ordinal)),
+                    $"[{phase}] 2-hop case-insensitive ID collision must fall back to src-bob in PrepareDecision.");
+
+                // Case 2a & restore TrackDisplayName: unique DisplayName "ClearObs" remains unique across restore
+                var cisuSearch = session.SearchContext(new("listener", "upper cistern filled", 0, ListenerId: "visitor"));
+                Require(cisuSearch.Hits.Any(h => h.Evidence.Text == "RelayCourier told me (via 2 hops from ClearObs) Upper cistern filled cleanly."),
+                    $"[{phase}] Unique observer DisplayName 'ClearObs' lost across restore in SearchContext.");
+
+                var cisuPkt = session.PrepareDecision(new("listener", 0, MaxEvidence: 6) { Question = "upper cistern filled", ListenerId = "visitor" });
+                Require(cisuPkt.VisibleEvidence.Any(e => e.Text.Contains("(via 2 hops from ClearObs)", StringComparison.Ordinal)),
+                    $"[{phase}] Unique observer DisplayName 'ClearObs' lost across restore in PrepareDecision.");
+
+                var cisuPrep = session.PrepareReply(new(new("listener", "upper cistern filled", 0, ListenerId: "visitor"), Presentation: "sourced"));
+                var cisuRes = session.ResolveReply(new(cisuPrep.Turn, """{"outcome":"accounts","choices":[1]}"""));
+                Require(cisuRes.Text == "RelayCourier told me (via 2 hops from ClearObs) Upper cistern filled cleanly.",
+                    $"[{phase}] Unique observer DisplayName 'ClearObs' failed in PrepareReply: {cisuRes.Text}");
+
+                // Case 2b & restore TrackDisplayName: exact duplicate DisplayName "TwinObs" remains suppressed across restore
+                var cisdPkt = session.PrepareDecision(new("listener", 0, MaxEvidence: 6) { Question = "lower cistern leaks", ListenerId = "visitor" });
+                Require(cisdPkt.VisibleEvidence.Any(e => e.Text.Contains("(via 2 hops from obs-dup1)", StringComparison.Ordinal)) &&
+                        !cisdPkt.VisibleEvidence.Any(e => e.Text.Contains("TwinObs", StringComparison.Ordinal)),
+                    $"[{phase}] Duplicate observer DisplayName 'TwinObs' leaked in PrepareDecision.");
+
+                var cisdPrep = session.PrepareReply(new(new("listener", "lower cistern leaks", 0, ListenerId: "visitor"), Presentation: "sourced"));
+                var cisdRes = session.ResolveReply(new(cisdPrep.Turn, """{"outcome":"accounts","choices":[1]}"""));
+                Require(cisdRes.Text == "RelayCourier told me (via 2 hops from obs-dup1) Lower cistern leaks slowly.",
+                    $"[{phase}] Duplicate observer DisplayName 'TwinObs' leaked in PrepareReply: {cisdRes.Text}");
+
+                // Case 3b & restore TrackDisplayName: case-insensitive duplicate DisplayNames "Warden" vs "WARDEN" suppressed
+                var watchSearch = session.SearchContext(new("listener", "watchtower brazier lit", 0, ListenerId: "visitor"));
+                Require(watchSearch.Hits.Any(h => h.Evidence.Text == "RelayCourier told me (via 2 hops from obs-case1) Watchtower brazier is lit.") &&
+                        !watchSearch.Hits.Any(h => h.Evidence.Text.Contains("Warden", StringComparison.OrdinalIgnoreCase)),
+                    $"[{phase}] Case-insensitive duplicate DisplayName 'Warden'/'WARDEN' leaked in SearchContext.");
+
+                var watchPkt = session.PrepareDecision(new("listener", 0, MaxEvidence: 6) { Question = "watchtower brazier lit", ListenerId = "visitor" });
+                Require(watchPkt.VisibleEvidence.Any(e => e.Text.Contains("(via 2 hops from obs-case1)", StringComparison.Ordinal)) &&
+                        !watchPkt.VisibleEvidence.Any(e => e.Text.Contains("Warden", StringComparison.OrdinalIgnoreCase)),
+                    $"[{phase}] Case-insensitive duplicate DisplayName 'Warden'/'WARDEN' leaked in PrepareDecision.");
+
+                var watchPrep = session.PrepareReply(new(new("listener", "watchtower brazier lit", 0, ListenerId: "visitor"), Presentation: "sourced"));
+                var watchRes = session.ResolveReply(new(watchPrep.Turn, """{"outcome":"accounts","choices":[1]}"""));
+                Require(watchRes.Text == "RelayCourier told me (via 2 hops from obs-case1) Watchtower brazier is lit.",
+                    $"[{phase}] Case-insensitive duplicate DisplayName 'Warden'/'WARDEN' leaked in PrepareReply: {watchRes.Text}");
+            }
+        }
+    }
+
+    private static void CheckLieTextSourceNameSearchAndRelinquishedNames(string root)
+    {
+        string slot = Path.Combine(root, "lie-sourcename-relinquish.sim");
+        var mf = new HostManifest(1, "w-lie-search-rel", ["actorIds", "opportunities", "actionOutcomes", "witnesses"],
+            ["identity", "memory", "retrieval", "social", "behavior", "deliberation"])
+        { CheckpointEncoding = "br2" };
+
+        const string lieText = "The granary bins were scraped bare before dawn.";
+        using (var s = EngineSession.Connect(mf, slot))
+        {
+            s.BindActor(new("h-liar", "actor-liar", "person", Capabilities: ["witness"]) { DisplayName = "Marrow" });
+            s.BindActor(new("h-target", "target", "person", Capabilities: ["witness"]) { DisplayName = "Tamsin" });
+            s.BindActor(new("h-auditor", "auditor", "person", Capabilities: ["witness"]) { DisplayName = "Bram" });
+            s.BindActor(new("h-rel6", "relay6", "person", Capabilities: ["witness"]));
+
+            s.Observe(new("mem-wind", 0, "wind shook the dry reeds by the weir", ["actor-liar", "target", "auditor"],
+                Site: "weir", Kind: "weather"));
+            s.RecordSocial(new("p-liar", 0, "actor-liar", "personality")
+            {
+                Personality = new(Honesty: 10, SelfInterest: 80, Loyalty: 20, Caution: 20)
+            });
+            s.RecordSocial(new("see-granary", 0, "actor-liar", "see", Subject: "granary", Predicate: "stock", Value: "full", Until: 50, Private: true));
+            s.RecordSocial(new("lie-granary", 0, "actor-liar", "lie", Other: "target",
+                Subject: "granary", Predicate: "stock", Value: "empty", Reference: "see-granary", Until: 50)
+            {
+                Text = lieText
+            });
+
+            // Case 4: Listener inbox, search, and reply preserve custom lie Text (kills missing Text = e.Text in SocialDeception)
+            var targetView = s.ReadSocial(new("target"));
+            Require(targetView.Reports.Any(r => r.Origin == "lie-granary" && r.Text == lieText),
+                "Listener SocialReport missing custom Text on told lie.");
+
+            var targetSearch = s.SearchContext(new("target", "granary bins bare", 0, ListenerId: "auditor"));
+            Require(targetSearch.Hits.Any(h => h.Evidence.OriginId == "lie-granary" && h.Evidence.Basis == "reported" &&
+                    h.Evidence.Source == "actor-liar" && h.Evidence.SourceName == "Marrow" &&
+                    h.Evidence.Text == $"Marrow told me {lieText}"),
+                "Listener SearchContext lost custom lie Text or SourceName.");
+
+            var targetPrep = s.PrepareReply(new(new("target", "granary bins bare", 0, ListenerId: "auditor"), Presentation: "sourced"));
+            var targetRes = s.ResolveReply(new(targetPrep.Turn, """{"outcome":"accounts","choices":[1]}"""));
+            Require(targetRes.Text == $"Marrow told me {lieText}",
+                $"Listener PrepareReply/ResolveReply lost custom lie Text: {targetRes.Text}");
+
+            // Case 5: SearchContext matches e.SourceName via ScanField even when DisplayName appears nowhere in Text/Source/Subject/Kind/Site
+            var bySourceName = s.SearchContext(new("actor-liar", "Marrow", 0, ListenerId: "target"));
+            Require(bySourceName.Hits.Any(h => h.Evidence.Basis == "deception" && h.Evidence.OriginId == "lie-granary" &&
+                    h.Evidence.Source == "actor-liar" && h.Evidence.SourceName == "Marrow" &&
+                    h.Evidence.Text == lieText && h.Lexical > 0),
+                "SearchContext failed to match DisplayName via SourceName field scan.");
+
+            var compiledByName = s.CompileContext(new("actor-liar", "Marrow", 0, ListenerId: "target"));
+            Require(compiledByName.Evidence.Any(e => e.OriginId == "lie-granary" && e.SourceName == "Marrow" && e.Text == lieText),
+                "CompileContext failed to include deception card matched by SourceName.");
+
+            // Relay lie from target to auditor and persist
+            s.RecordSocial(new("tell-lie-2", 0, "target", "tell", Other: "auditor", Reference: "lie-granary"));
+            s.Save();
+        }
+
+        using (var s2 = EngineSession.Connect(mf, slot))
+        {
+            var auditorSearch = s2.SearchContext(new("auditor", "granary bins bare", 0, ListenerId: "target"));
+            Require(auditorSearch.Hits.Any(h => h.Evidence.OriginId == "lie-granary" &&
+                    h.Evidence.Text == $"Tamsin told me (via 2 hops from Marrow) {lieText}"),
+                "Restored 2-hop listener lost custom lie Text.");
+
+            var bySourceNameAfter = s2.SearchContext(new("actor-liar", "Marrow", 0, ListenerId: "target"));
+            Require(bySourceNameAfter.Hits.Any(h => h.Evidence.OriginId == "lie-granary" &&
+                    h.Evidence.SourceName == "Marrow" && h.Evidence.Text == lieText && h.Lexical > 0),
+                "Restored session lost SourceName retrieval match or lie Text.");
+
+            // Case 6: Relinquished DisplayNames release count & keys cleanly in TrackDisplayName
+            s2.DefineNeed(new("rest", 100, 1));
+            s2.DefineResource(new("bench", 2));
+            s2.DefineAction(new("sit", 1, "bench", 1, 1, [new("rest", 20)]));
+            s2.SetupAutonomy(new([new("plaza", [], ["b1"])]));
+            s2.SupplyTarget(new("b1", "bench", 2, 1));
+            s2.AddNeed(new("auditor", "rest", 40));
+
+            // 6a: Zeroed count removal (oldCount <= 1 vs <= 0) leaves no ghost entry in displayNamesIgnoreCase
+            var dir = new ActorIdentities();
+            dir.Bind(new("h-th", "temp-holder", "person") { DisplayName = "TempTag" }, null);
+            dir.Bind(new("h-th", "temp-holder", "person", ExpectedRevision: 1) { DisplayName = null }, null);
+            dir.Bind(new("h-tr", "temp-renamer", "person") { DisplayName = "SwapTag" }, null);
+            dir.Bind(new("h-tr", "temp-renamer", "person", ExpectedRevision: 1) { DisplayName = "SwapOther" }, null);
+            long verBeforeIdBind = dir.DisplayNameVersion;
+            dir.Bind(new("h-tt-id", "TempTag", "person"), null);
+            dir.Bind(new("h-st-id", "SwapTag", "person"), null);
+            Require(dir.DisplayNameVersion == verBeforeIdBind,
+                "Relinquished DisplayNames must remove zero-count keys so binding matching new actorIds does not bump DisplayNameVersion.");
+
+            s2.BindActor(new("h-th", "temp-holder", "person", Capabilities: ["witness"]) { DisplayName = "TempTag" });
+            s2.BindActor(new("h-th", "temp-holder", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = null });
+            s2.BindActor(new("h-tr", "temp-renamer", "person", Capabilities: ["witness"]) { DisplayName = "SwapTag" });
+            s2.BindActor(new("h-tr", "temp-renamer", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "SwapOther" });
+            var pktTemp = s2.PrepareDecision(new("auditor", 0, MaxEvidence: 4) { Question = "rest", ListenerId = "target" });
+            s2.BindActor(new("h-tt-id", "TempTag", "person"));
+            s2.BindActor(new("h-st-id", "SwapTag", "person"));
+            var resTemp = s2.ResolveDecision(new(pktTemp.PacketId, """{"choice":1,"reason":"Rest"}"""));
+            Require(resTemp.Status == "accepted" && resTemp.Selected?.Choice == 1,
+                $"Relinquished DisplayNames should not leave ghost collision entries: {resTemp.Status}");
+
+            // 6b: Single-holder relinquish via rename and clear -> next holder uses DisplayName in DecisionPacket & Reply
+            s2.BindActor(new("h-pk", "prev-kestrel", "person", Capabilities: ["witness"]) { DisplayName = "Kestrel" });
+            s2.BindActor(new("h-pk", "prev-kestrel", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "Rowan" });
+            s2.BindActor(new("h-pa", "prev-alder", "person", Capabilities: ["witness"]) { DisplayName = "Alder" });
+            s2.BindActor(new("h-pa", "prev-alder", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = null });
+
+            s2.BindActor(new("h-nk", "next-kestrel", "person", Capabilities: ["witness"]) { DisplayName = "Kestrel" });
+            s2.BindActor(new("h-na", "next-alder", "person", Capabilities: ["witness"]) { DisplayName = "Alder" });
+
+            s2.RecordSocial(new("s-orch", 0, "next-kestrel", "see", Subject: "orchard", Predicate: "fence", Value: "mended", Until: 50)
+            { Text = "Orchard fence stands mended." });
+            s2.RecordSocial(new("t-orch-1", 0, "next-kestrel", "tell", Other: "relay6", Reference: "s-orch"));
+            s2.RecordSocial(new("t-orch-2", 0, "relay6", "tell", Other: "auditor", Reference: "s-orch"));
+
+            s2.RecordSocial(new("s-dock", 0, "next-alder", "see", Subject: "dock", Predicate: "pilings", Value: "tarred", Until: 50)
+            { Text = "Dock pilings are tarred." });
+            s2.RecordSocial(new("t-dock-1", 0, "next-alder", "tell", Other: "relay6", Reference: "s-dock"));
+            s2.RecordSocial(new("t-dock-2", 0, "relay6", "tell", Other: "auditor", Reference: "s-dock"));
+
+            var pktKestrel = s2.PrepareDecision(new("auditor", 0, MaxEvidence: 6) { Question = "orchard fence mended", ListenerId = "target" });
+            Require(pktKestrel.VisibleEvidence.Any(e => e.Text.Contains("(via 2 hops from Kestrel)", StringComparison.Ordinal)) &&
+                    !pktKestrel.VisibleEvidence.Any(e => e.Text.Contains("next-kestrel", StringComparison.Ordinal)),
+                "Relinquished 'Kestrel' must be reusable as unique DisplayName in DecisionPacket.");
+
+            var prepKestrel = s2.PrepareReply(new(new("auditor", "orchard fence mended", 0, ListenerId: "target"), Presentation: "sourced"));
+            var resKestrel = s2.ResolveReply(new(prepKestrel.Turn, """{"outcome":"accounts","choices":[1]}"""));
+            Require(resKestrel.Text == "relay6 told me (via 2 hops from Kestrel) Orchard fence stands mended.",
+                $"Expected reusable DisplayName 'Kestrel' in sourced reply: {resKestrel.Text}");
+
+            var pktAlder = s2.PrepareDecision(new("auditor", 0, MaxEvidence: 6) { Question = "dock pilings tarred", ListenerId = "target" });
+            Require(pktAlder.VisibleEvidence.Any(e => e.Text.Contains("(via 2 hops from Alder)", StringComparison.Ordinal)) &&
+                    !pktAlder.VisibleEvidence.Any(e => e.Text.Contains("next-alder", StringComparison.Ordinal)),
+                "Cleared 'Alder' must be reusable as unique DisplayName in DecisionPacket.");
+
+            // 6c: Duplicate holder relinquishing 2 -> 1 unlocks DisplayName for the remaining holder
+            s2.BindActor(new("h-da", "dup-a", "person", Capabilities: ["witness"]) { DisplayName = "Beacon" });
+            s2.BindActor(new("h-db", "dup-b", "person", Capabilities: ["witness"]) { DisplayName = "Beacon" });
+            s2.RecordSocial(new("s-lhouse", 0, "dup-b", "see", Subject: "lighthouse", Predicate: "lens", Value: "polished", Until: 50)
+            { Text = "Lighthouse lens is polished." });
+            s2.RecordSocial(new("t-lhouse-1", 0, "dup-b", "tell", Other: "relay6", Reference: "s-lhouse"));
+            s2.RecordSocial(new("t-lhouse-2", 0, "relay6", "tell", Other: "auditor", Reference: "s-lhouse"));
+
+            var pktDupBefore = s2.PrepareDecision(new("auditor", 0, MaxEvidence: 6) { Question = "lighthouse lens polished", ListenerId = "target" });
+            Require(pktDupBefore.VisibleEvidence.Any(e => e.Text.Contains("(via 2 hops from dup-b)", StringComparison.Ordinal)) &&
+                    !pktDupBefore.VisibleEvidence.Any(e => e.Text.Contains("Beacon", StringComparison.Ordinal)),
+                "Duplicate 'Beacon' must fall back to dup-b before relinquish.");
+
+            s2.BindActor(new("h-da", "dup-a", "person", Capabilities: ["witness"], ExpectedRevision: 1) { DisplayName = "Harbor" });
+            var pktDupAfter = s2.PrepareDecision(new("auditor", 0, MaxEvidence: 6) { Question = "lighthouse lens polished", ListenerId = "target" });
+            Require(pktDupAfter.VisibleEvidence.Any(e => e.Text.Contains("(via 2 hops from Beacon)", StringComparison.Ordinal)),
+                "Remaining holder 'dup-b' must gain unique DisplayName 'Beacon' after dup-a renames away.");
+        }
     }
 }
