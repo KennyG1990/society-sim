@@ -100,7 +100,7 @@ internal static class SearchForWorkContract
     [
         ("finds the job", FindsTheJob), ("too late today", TooLateToday), ("no such place", NoSuchPlace), ("many places", ManyPlaces),
         ("stronger need", StrongerNeed), ("knows a place", KnowsAPlace), ("can't do it", CannotDoIt), ("told the way", ToldTheWay),
-        ("back in time", BackInTime), ("on time elsewhere", OnTimeElsewhere), ("two ways", TwoWays), ("impossible appointment", ImpossibleAppointment),
+        ("back in time", BackInTime), ("on time elsewhere", OnTimeElsewhere), ("two ways", TwoWays), ("sets off once", SetsOffOnce), ("impossible appointment", ImpossibleAppointment),
         ("two jobs", TwoJobs), ("hazards", Hazards), ("rumour", Rumour), ("work order", HoldsAnOrder),
         ("same at any pace", SameAtAnyPace), ("saves", Saves)
     ];
@@ -404,33 +404,31 @@ internal static class SearchForWorkContract
     }
 
     /// <summary>
-    /// Two unseen places are six ticks away. One way starts with a short road, the other with a long one, so only one of
-    /// them lets the person turn back in time for the bench next door.
+    /// Two unseen places are six ticks away. One is behind the bench next door, the other in the opposite direction. Someone
+    /// who has to be at the bench can go farther on that side.
     /// </summary>
     private static void TwoWays(string root)
     {
-        int looked = 0;
         foreach (bool swap in new[] { false, true })
             for (int late = 2; late <= 16; late++)
                 foreach (int wait in new[] { 0, 1, 2 })
                 {
-                    string at = $"swap {swap}, start by {late}, wait {wait}", quick = swap ? "right" : "left", slow = swap ? "left" : "right";
+                    string at = $"swap {swap}, start by {late}, wait {wait}", near = swap ? "right" : "left", off = swap ? "left" : "right";
                     using var game = EngineSession.Connect(Manifest(), Path.Combine(root, $"ways-{swap}-{late}-{wait}.sim"));
                     game.DefineNeed(new("pay", 100, 0));
                     game.DefineResource(new("shift", 100_000));
                     game.DefineAction(new("work", 1, "shift", 1, 1, [new("pay", 1)]));
-                    foreach (string target in new[] { "bench", "desk-left", "desk-right" }) game.SupplyTarget(new(target, "shift", 90_000, 1));
-                    game.SetupAutonomy(new([new("home", ["left", "right", "yard"], []), new("yard", ["home"], ["bench"]),
-                        new("left", ["home", "far-left"], ["desk-left"]), new("right", ["home", "far-right"], ["desk-right"]),
-                        new("far-left", ["left"], []), new("far-right", ["right"], [])], Retention: 1_000));
+                    foreach (string target in new[] { "bench", "desk" }) game.SupplyTarget(new(target, "shift", 90_000, 1));
+                    game.SetupAutonomy(new([new("home", ["left", "right"], []), new("left", ["home", "far-left"], [swap ? "desk" : "bench"]),
+                        new("right", ["home", "far-right"], [swap ? "bench" : "desk"]), new("far-left", ["left"], []), new("far-right", ["right"], [])], Retention: 1_000));
                     int revision = 0;
-                    foreach (var (a, b) in new[] { ("home", slow), (quick, "far-" + quick) })
-                        Require(game.ReviseHabitat(new(++revision, "connect", a, b, 5)) && game.ReviseHabitat(new(++revision, "connect", b, a, 5)), "Setup: long roads.");
+                    foreach (string side in new[] { "left", "right" })
+                        Require(game.ReviseHabitat(new(++revision, "connect", side, "far-" + side, 5)) && game.ReviseHabitat(new(++revision, "connect", "far-" + side, side, 5)), "Setup: long roads.");
                     game.BindActor(new("w0", "w0", "person"));
                     game.AddNeed(new("w0", "pay", 80));
                     game.EnrollActor(new("w0", "home"));
-                    // They work once at each place next door, so they know them and the roads that leave from there.
-                    foreach (var (site, target) in new[] { ("yard", "bench"), ("left", "desk-left"), ("right", "desk-right") })
+                    // They work once on each side, so they know both places next door and the roads that leave from there.
+                    foreach (var (site, target) in new[] { (near, "bench"), (off, "desk") })
                     {
                         long day = Now(game);
                         game.SetCommitment(Job(day, day + 40, period: 0, id: "see-" + site, target: target));
@@ -441,18 +439,42 @@ internal static class SearchForWorkContract
                     long now = Now(game) + wait;
                     To(game, now);
                     var mind = game.ReadAutonomy(new("w0")).Actor!;
-                    Require(mind.Place == "home" && mind.Step == null && mind.Sightings.Length == 4, $"Setup: at home, knows {mind.Sightings.Length} places.");
+                    Require(mind.Place == "home" && mind.Step == null && mind.Sightings.Length == 3, $"Setup: at home, knows {mind.Sightings.Length} places.");
                     game.SetCommitment(Job(now + late - 1, now + late + 1, period: 0, id: "bench", target: "bench", importance: 90));
                     game.SetCommitment(Job(now, now + 60, period: 0, id: "ghost", target: "ghost", importance: 60));
                     var log = To(game, now + 40);
                     string all = string.Join(" ", log.Select(e => $"{e.Tick - now}:{e.Kind}@{e.SiteId}>{e.Step?.Destination}"));
                     Require(Goal(game, id: "bench").Fulfilled == now + late - 1, $"They are at the bench in time ({at}): {all}");
-                    var before = log.Where(e => Looks(e) && e.Tick < now + late).ToArray();
-                    // Out and back on the short road takes two ticks and the way to the bench one.
-                    Require(before.Any() == late >= 3, $"They use the time if there is a way back ({at}): {all}");
-                    looked += before.Length;
+                    // Six ticks there. From there it's five to the bench on its side and seven on the other.
+                    string[] seen = [.. log.Where(e => e.Kind == "arrived" && e.SiteId!.StartsWith("far") && e.Tick < now + late).Select(e => e.SiteId!)];
+                    Require(late >= 13 ? seen.Length > 0 : seen.SequenceEqual(late >= 11 ? ["far-" + near] : []), $"They look where there is time for it ({at}): {all}");
+                    Require(log.Any(e => Looks(e) && e.Tick < now + late) == late >= 11, $"They don't set off for nothing ({at}): {all}");
                 }
-        Require(looked > 30, $"Setup: only {looked} looks.");
+    }
+
+    private static void SetsOffOnce(string root)
+    {
+        // It's one step to the square and a long road from there to every place. They have to be at the bench by 61.
+        foreach (int road in new[] { 3, 5, 9, 15, 22, 23 })
+        {
+            using var game = Town(Path.Combine(root, $"road-{road}.sim"), 20, null, retention: 1_000);
+            int revision = 0;
+            for (int i = 0; i < 20; i++)
+                Require(game.ReviseHabitat(new(++revision, "connect", "square", Place(i), road)) && game.ReviseHabitat(new(++revision, "connect", Place(i), "square", road)), "Setup: long roads.");
+            game.SetCommitment(Job(0, 12, target: "bench", id: "first", period: 0) with { Importance = 100 });
+            game.ReportDirection(new("w0", "first", 1, 1, 0, 400, "yard", "bench", "guild", "observed"));
+            To(game, 14);
+            Require(Goal(game, id: "first").Fulfilled == 0, "Setup: they know the bench now.");
+            game.SetCommitment(Job(60, 71, period: 0, id: "bench", target: "bench", importance: 90));
+            game.SetCommitment(Job(14, 200, period: 0, importance: 60));
+            var log = To(game, 71).Where(e => e.Tick <= 61).ToList();
+            string all = string.Join(" ", log.Where(e => e.Kind == "arrived").Select(e => $"{e.Tick}:{e.SiteId}"));
+            Require(Goal(game, id: "bench").Fulfilled == 60, $"In time, road {road}: {all}");
+            // They are at the square at 15 and have to leave it at 59. If that isn't enough for one place, they only see the square.
+            int visits = log.Count(e => e.Kind == "arrived" && e.SiteId!.StartsWith('p'));
+            Require(visits == (59 - 15) / (2 * road), $"They use the time, road {road}, {visits} places: {all}");
+            Require(log.Count(e => e.Kind == "arrived" && e.SiteId == "square") == visits + 1, $"They set off once, road {road}: {all}");
+        }
     }
 
     private static void ImpossibleAppointment(string root)

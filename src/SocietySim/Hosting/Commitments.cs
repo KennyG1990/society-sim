@@ -477,6 +477,11 @@ internal sealed partial class Behavior
         return next;
     }
 
+    // They can walk to the place and still be on time from there. This counts the whole way, not just the first road.
+    // Otherwise they would set off, see halfway that it's too far, turn back and set off again.
+    private bool LeavesTimeFor(Appointment next,Route place,List<Route> fromNext) =>
+        fromNext.FirstOrDefault(r=>r.Place==place.Place) is {} back && tick+(long)place.Distance+back.Distance<=next.Latest;
+
     private sealed record PlaceSearch(Route Route,GoalState[] Goals,ChoiceReason Reason,long Value);
 
     private static uint SearchOrder(string actor,string place,long began)
@@ -534,10 +539,11 @@ internal sealed partial class Behavior
         long began=Searched(first) ? first.SearchedAt!.Value : tick;
         bool shunned=society?.Avoid(id,route.Place,tick)==true;
         // They also go no farther than they can come back from in time for something that is worth more. Equally near
-        // places can start with a short or a long road, so each one is checked.
+        // places can be on the way there or in the other direction, so each one is checked.
+        var fromLater=later==null ? null : WeightedRoutes(later.Route.Place,known,null,id);
         route=routes.Where(r=>r.Distance==route.Distance && r.Preference==route.Preference && !known.ContainsKey(r.Place) &&
                 (society?.Avoid(id,r.Place,tick)==true)==shunned && (!hazardActive || SafeToExplore(r.Place,known)) &&
-                (later==null || tick+2L*Travel(known[m.Place],r.First)+later.Route.Distance<=later.Latest))
+                (later==null || LeavesTimeFor(later,r,fromLater!)))
             .MinBy(r=>SearchOrder(id,r.Place,began));
         if (route==null) return null;
         // One walk looks for all of them.
