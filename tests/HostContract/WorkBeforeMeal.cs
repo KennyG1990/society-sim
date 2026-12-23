@@ -38,7 +38,7 @@ internal static class WorkBeforeMealContract
     private static void OnTime(string root)
     {
         // Bored people have nothing left of another need that nothing here helps. That makes no difference.
-        foreach (var (importance, bored) in new[] { (37, false), (100, false), (100, true) })
+        foreach (var (importance, bored) in new[] { (27, false), (100, false), (100, true) })
             foreach (int way in new[] { 1, 3, 6, 12 })
                 for (int late = 1; late <= 2 * way + 8; late++)
                 {
@@ -89,7 +89,7 @@ internal static class WorkBeforeMealContract
             foreach (int late in new[] { 2, 5, 14 })
             {
                 string? without = null;
-                foreach (var (importance, action) in new[] { (1, ""), (35, "work"), (100, "haul") })
+                foreach (var (importance, action) in new[] { (1, ""), (26, "work"), (100, "haul") })
                 {
                     using var game = Hungry(Path.Combine(root, $"need-{way}-{late}-{action}.sim"), way);
                     long now = Now(game);
@@ -169,9 +169,302 @@ internal static class WorkBeforeMealContract
             Require((report.Decision, report.Reason) == (second ? ("endEarly", "obligation") : ("continue", "continuing")), $"Second job {second}: {report.Decision} {report.Reason}");
             if (!second) continue;
             game.ReportSustainedActivity(new("explore", "out", "w0", nap.OccurrenceId, "nap", "released", now + 3, Elapsed: 2));
-            var log = To(game, now + 9);
+            var log = To(game, now + 14);
             Require(Done(game) == now + 2, $"They do the open job: {Text(log)}");
         }
+    }
+
+    private static void StaysInBed(string root)
+    {
+        // They nap. A job is open, but they don't know where. When nothing they know of helps, they get up to look around. While a meal waits for a later job, there's no reason to.
+        foreach (bool hungry in new[] { true, false })
+        {
+            using var game = Hungry(Path.Combine(root, $"bed-{hungry}.sim"), 12, food: hungry ? 5 : 100, setup: g =>
+            {
+                Attic(g);
+                g.ReportNeedDelta(new("explore", "rich", "w0", "pay", 20, 0, "host", "rich"));
+                g.SupplyTarget(new("loom", "shift", 100, 1));
+                g.DefineNeed(new("rest", 100, 0));
+                g.DefineSustainedActivity(new("nap", 1, "home", 1, 1, 60, [new("rest", 1)], Importance: 50));
+            });
+            game.AddNeed(new("w0", "fun", 100));
+            game.AddNeed(new("w0", "rest", 0));
+            while (game.SustainedActivityStatus(new("w0")).Active.Length == 0 && Now(game) < 200) To(game, Now(game) + 1);
+            long now = Now(game) - 1;
+            var nap = game.SustainedActivityStatus(new("w0")).Active.Single();
+            Require(Who(game).Sightings.Length == 3, "Setup: they haven't seen the attic.");
+            game.ReportSustainedActivity(new("explore", "in", "w0", nap.OccurrenceId, "nap", "entered", now + 1));
+            if (!hungry) game.ReportNeedDelta(new("explore", "bored", "w0", "fun", -95, now + 1, "host", "bored"));
+            game.SetCommitment(Job(now + 2, 50, "loom") with { End = now + 30 });
+            game.SetCommitment(Job(now + 5, 100, "desk", "later"));
+            To(game, now + 3);
+            var report = game.ReportSustainedActivity(new("explore", "on", "w0", nap.OccurrenceId, "nap", "occupied", now + 3, Elapsed: 2));
+            Require((report.Decision, report.Reason) == (hungry ? ("continue", "continuing") : ("endEarly", "obligation")), $"Hungry {hungry}: {report.Decision} {report.Reason}");
+        }
+    }
+
+    /// <summary>A door at home to a place they haven't seen.</summary>
+    private static void Attic(EngineSession game)
+    {
+        Require(game.ReviseHabitat(new(3, "add", "attic")), "Setup: an attic.");
+        Road(game, 4, "home", "attic", 1);
+        Road(game, 5, "attic", "home", 1);
+    }
+
+    private static void Road(EngineSession game, int revision, string from, string to, int ticks) =>
+        Require(game.ReviseHabitat(new(revision, "connect", from, to, ticks)), $"Setup: from {from} to {to}.");
+
+    /// <summary>They know every place, are at home and get hungry now. Roads are one way, one tick if nothing else is said.</summary>
+    private static EngineSession OneWay(string slot, Site[] sites, (string From, string To, int Ticks)[] roads, string[] seen)
+    {
+        var game = World(slot, sites);
+        for (int i = 0; i < roads.Length; i++) Road(game, i + 1, roads[i].From, roads[i].To, roads[i].Ticks);
+        foreach (string target in seen)
+        {
+            Learn(game, sites.Single(s => s.Targets.Contains(target)).SiteId, target);
+            To(game, Now(game) + 60);
+        }
+        Require(Who(game) is { Place: "home", Step: null } mind && mind.Sightings.Length == sites.Length, "Setup: at home, and they know every place.");
+        game.AddNeed(new("w0", "food", 40));
+        return game;
+    }
+
+    private static void OneWayRoads(string root)
+    {
+        for (int late = 8; late <= 20; late++)
+        {
+            // Dinner is at home. It takes 10 ticks to work and only one back. They may start one tick after it opens.
+            using var uphill = OneWay(Path.Combine(root, $"uphill-{late}.sim"), [new("home", ["yard"], ["table"]), new("yard", ["home"], ["bench"])], [("home", "yard", 10)], ["bench"]);
+            long now = Now(uphill);
+            uphill.SetCommitment(Job(now + late, 100));
+            var log = To(uphill, now + late + 10);
+            Require(late < 9 || Done(uphill) == now + late, $"On time, 10 ticks to work, it opens in {late}: {Text(log)}");
+            Require(late is < 9 or > 10 || log.First(e => e.Kind == "act").SiteId == "yard", $"No time to eat first, it opens in {late}: {Text(log)}");
+            Require(late < 11 || log.First(e => e.Kind == "act") is { SiteId: "home" } meal && meal.Tick == now, $"Time to eat first, it opens in {late}: {Text(log)}");
+        }
+        for (int late = 2; late <= 6; late++)
+        {
+            // The inn is on the way to work. There is no road back from there.
+            using var along = OneWay(Path.Combine(root, $"along-{late}.sim"), [new("home", ["inn", "yard"], []), new("inn", ["yard"], ["table", "broom"]), new("yard", ["home"], ["bench"])], [], ["bench", "broom"]);
+            long now = Now(along);
+            along.SetCommitment(Job(now + late, 100));
+            var log = To(along, now + late + 5);
+            Require(Done(along) == now + late, $"On time, the inn is on the way, it opens in {late}: {Text(log)}");
+            Require(log.First(e => e.Kind == "act").SiteId == (late < 3 ? "yard" : "inn"), $"They eat on the way if there's time, it opens in {late}: {Text(log)}");
+        }
+        foreach (int late in new[] { 5, 10, 21, 22, 23, 30 })
+        {
+            // The inn is next to home and to work, but it takes 20 ticks to get home from there.
+            using var trap = OneWay(Path.Combine(root, $"trap-{late}.sim"), [new("home", ["inn", "yard"], []), new("inn", ["home"], ["table", "broom"]), new("yard", ["home", "inn"], ["bench"])], [("inn", "home", 20)], ["bench", "broom"]);
+            long now = Now(trap);
+            trap.SetCommitment(Job(now + late, 100));
+            var log = To(trap, now + late + 5);
+            Require(Done(trap) == now + late, $"On time, 20 ticks back from the inn, it opens in {late}: {Text(log)}");
+            Require(log.First(e => e.Kind == "act").SiteId == (late < 23 ? "yard" : "inn"), $"They only eat if they can be back, it opens in {late}: {Text(log)}");
+        }
+    }
+
+    private static void TwoJobs(string root)
+    {
+        // The snack leaves time for the better job, but not for the smaller one, which is worth more than the snack and less than a meal.
+        foreach (int small in new[] { 10, 20 })
+        {
+            using var game = Hungry(Path.Combine(root, $"small-{small}.sim"), 6, more: [new("pantry", ["home"], ["ball", "snack", "mop"])],
+                setup: g => { Road(g, 3, "home", "pantry", 2); Road(g, 4, "pantry", "home", 2); });
+            long now = Now(game);
+            game.SetCommitment(Job(now + 4, small, id: "small") with { End = now + 8 });
+            game.SetCommitment(Job(now + 8, 100, "desk", "large"));
+            var log = To(game, now + 13);
+            Require(Done(game, "large") == now + 8, $"The better job, small one {small}: {Text(log)}");
+            Require(Done(game, "small") == (small == 10 ? null : now + 4), $"The small job {small}: {Text(log)}");
+            Require(log.Any(e => e.SiteId == "pantry") == (small == 10), $"The snack, small job {small}: {Text(log)}");
+        }
+        // The inn is close to the mill and far from the yard. They'd have to leave for the mill sooner, but the job in the yard is worth more.
+        using var apart = OneWay(Path.Combine(root, "apart.sim"), [new("home", ["yard", "inn", "mill"], []), new("yard", ["home"], ["bench"]), new("inn", ["home", "mill"], ["table", "broom"]), new("mill", ["home", "inn"], ["loom"])],
+            [("home", "inn", 3), ("inn", "home", 3), ("home", "mill", 5), ("mill", "home", 5)], ["bench", "broom", "loom"]);
+        long then = Now(apart);
+        apart.SetCommitment(Job(then + 7, 90, "loom", "mill"));
+        apart.SetCommitment(Job(then + 7, 100));
+        var day = To(apart, then + 12);
+        Require(Done(apart) == then + 7, $"The better job, although the other one is farther: {Text(day)}");
+    }
+
+    private static void OpenJob(string root)
+    {
+        // Eating doesn't fit before the later job. A job at the mill is open. If it's worth less than the later one, it has to fit in as well.
+        foreach (var (late, way, importance, first) in new[] { (20, 12, 50, "yard"), (30, 12, 50, "mill"), (20, 2, 50, "mill"), (20, 12, 100, "mill") })
+        {
+            using var game = Hungry(Path.Combine(root, $"open-{late}-{way}-{importance}.sim"), 30, food: 5, more: [new("mill", ["home"], ["loom"])],
+                setup: g => { Road(g, 3, "home", "mill", way); Road(g, 4, "mill", "home", way); });
+            long now = Now(game);
+            game.SetCommitment(Job(now, importance, "loom", "open") with { End = now + 60 });
+            game.SetCommitment(Job(now + late, importance == 100 ? 60 : 100));
+            var log = To(game, now + late + 40);
+            Require(log.First(e => e.Kind == "act").SiteId == first, $"First to the {first}, job in {late}, mill {way} away, worth {importance}: {Text(log)}");
+            Require(importance == 100 || Done(game) == now + late, $"On time, job in {late}, mill {way} away: {Text(log)}");
+        }
+    }
+
+    private static void Waits(string root)
+    {
+        // Eating doesn't fit before the job. They know where to eat, so there is nothing to look for in places they haven't seen.
+        foreach (bool job in new[] { true, false })
+        {
+            using var game = Hungry(Path.Combine(root, $"wait-{job}.sim"), 12, setup: Attic);
+            long now = Now(game);
+            if (job) game.SetCommitment(Job(now + 2, 100));
+            var log = To(game, job ? now + 1 : now + 20);
+            Require(job ? log.All(e => e.Kind == "idle") : log.Any(e => e.Step?.Destination == "inn"), $"Job {job}: {Text(log)}");
+        }
+    }
+
+    /// <summary>At home with a kit, an order, a goal or a tired body. The thing to do for it is at the mill, 12 ticks away, or lasts 30 ticks at home.</summary>
+    private static EngineSession Office(string slot, string pull, int food)
+    {
+        var game = EngineSession.Connect(Manifest() with { Enable = ["identity", "behavior", "deliberation"] }, slot);
+        foreach (string need in new[] { "pay", "food", "joy", "rest" }) game.DefineNeed(new(need, 100, 0));
+        foreach (string resource in new[] { "shift", "bread", "wood" }) game.DefineResource(new(resource, 1_000));
+        game.DefineAction(new("work", 1, "shift", 1, 4, [new("pay", 1)]));
+        game.DefineAction(new("eat", 1, "bread", 1, 2, [new("food", 60)]));
+        game.DefineAction(new("carve", 1, "wood", 1, 1, [new("joy", 20)]));
+        foreach (var (target, resource) in new[] { ("bench", "shift"), ("broom", "shift"), ("loom", "shift"), ("table", "bread"), ("log", "wood") })
+            game.SupplyTarget(new(target, resource, 900, 1));
+        game.SetupAutonomy(new([new("home", ["yard", "inn", "mill"], []), new("yard", ["home"], ["bench"]), new("inn", ["home"], ["table", "broom"]), new("mill", ["home"], ["loom", "log"])], Execution: "mixed", Retention: 1_000));
+        if (pull == "nap") game.DefineSustainedActivity(new("nap", 1, "home", 1, 30, 60, [new("rest", 1)], Importance: 40));
+        string session = game.ReadExecution(new()).SessionId;
+        int revision = 0;
+        foreach (string far in new[] { "inn", "mill" })
+        {
+            Road(game, ++revision, "home", far, 12);
+            Road(game, ++revision, far, "home", 12);
+        }
+        game.BindActor(new("w0", "w0", "person", Tags: ["craft"]));
+        game.BindActor(new("house", "house", "institution"));
+        foreach (string need in new[] { "pay", "joy", "rest" }) game.AddNeed(new("w0", need, need == "joy" ? 80 : 100));
+        game.EnrollActor(new("w0", "home"));
+        foreach (var (site, target) in new[] { ("yard", "bench"), ("inn", "broom"), ("mill", "loom") })
+        {
+            Learn(game, site, target);
+            Run(game, session, Now(game) + 40);
+        }
+        Require(Who(game) is { Place: "home", Step: null } mind && mind.Sightings.Length == 4, "Setup: at home, and they know every place.");
+        game.AddNeed(new("w0", "food", food));
+        long now = Now(game);
+        if (pull is "order" or "ticket" or "kit")
+        {
+            Require(game.SetExecutor(new(session, "w0", "host", 1, game.ReadAutonomy(new()).Batch, Who(game).Turns)), "Setup: the host runs them.");
+            game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 2)]));
+            game.ReportFacility(new("w0", "mill", "guild", 1, now, true, true, []));
+        }
+        if (pull == "order") game.OpenOrder(new("coat-order", "w0", "coat", 1, "torn", "mending", 1, "whole", "mill", "guild", now + 200, Importance: 60));
+        if (pull == "ticket") Require(game.PostShortageOrder(new("ticket", "coat-order", "coat", 1, "torn", "mending", 1, "whole", "mill", "guild", now + 200, Importance: 60)), "Setup: a ticket.");
+        if (pull == "kit") Require(game.BorrowAsset(new("kit", "tool", "house", "house", "w0", "guild", "lent", now, "home", "good", now + 1, [new("mill")], ["house"], Importance: 60, SessionId: session, Revision: 1)), "Setup: a kit.");
+        if (pull == "goal") Require(game.SetAmbition(new("w0", "joy", 1, now + 100, Depth: 3) { Rivals = [new("rest", now + 100)] }), "Setup: a goal.");
+        if (pull == "nap") game.ReportNeedDelta(new("explore", "tired", "w0", "rest", -50, now, "host", "tired"));
+        return game;
+    }
+
+    private static void Run(EngineSession game, string session, long tick)
+    {
+        while (Now(game) < tick) game.AdvanceAutonomy(new(tick, 512, game.ReadAutonomy(new()).Batch + 1) { SessionId = session });
+    }
+
+    private static void OtherThings(string root)
+    {
+        // Each of these is worth less than eating and takes too long before the job. Only a goal checks that itself. While eating waits, the others still have to be worth more than eating.
+        foreach (string pull in new[] { "order", "ticket", "kit", "goal", "nap" })
+            foreach (bool hungry in new[] { true, false })
+            {
+                using var game = Office(Path.Combine(root, $"{pull}-{hungry}.sim"), pull, hungry ? 5 : 100);
+                long now = Now(game);
+                game.SetCommitment(Job(now + 6, 100));
+                Run(game, game.ReadExecution(new()).SessionId, now + 3);
+                var mind = Who(game);
+                bool starts = mind.Step != null || mind.Choice?.Reason == "sustainedStart";
+                Require(starts == (!hungry && pull != "goal"), $"{pull}, hungry {hungry}: {mind.Choice?.Reason} {mind.Step?.Purpose} {mind.Step?.Destination}");
+                if (starts) continue;
+                Run(game, game.ReadExecution(new()).SessionId, now + 6);
+                Require(Who(game) is { Place: "yard" } or { Step.Destination: "yard" }, $"{pull}, hungry {hungry}: they go to work when it opens.");
+            }
+    }
+
+    private static void GoalInTime(string root)
+    {
+        // The goal is at the mill, 12 ticks away. They go if they can be back for the job, whether eating waits or not. Eating takes one tick longer.
+        foreach (int food in new[] { 5, 100 })
+            foreach (int late in new[] { 24, 25, 26, 40 })
+            {
+                using var game = Office(Path.Combine(root, $"goal-{food}-{late}.sim"), "goal", food);
+                string session = game.ReadExecution(new()).SessionId;
+                long now = Now(game);
+                game.SetCommitment(Job(now + late, 100));
+                Run(game, session, now + 1);
+                string? to = Who(game).Step?.Destination;
+                Run(game, session, now + late + 5);
+                string all = $"food {food}, the job opens in {late}, they go to {to ?? "nothing"}, job done {Done(game) - now}";
+                Require(Done(game) == now + late, $"On time, {all}");
+                Require(to == (late < 25 ? null : late == 25 || food == 100 ? "mill" : "inn"), $"They use the time, {all}");
+            }
+    }
+
+    private static void Broke(string root)
+    {
+        // They have no money at all. There are odd jobs at the inn, 12 ticks away, but the job next door pays more and opens soon.
+        foreach (bool pays in new[] { true, false })
+        {
+            using var game = World(Path.Combine(root, $"broke-{pays}.sim"), [new("home", ["yard", "inn"], []), new("yard", ["home"], ["bench"]), new("inn", ["home"], ["chess", "broom"])], [("home", "inn", 12)]);
+            game.DefineAction(new("beg", 1, "board", 1, 1, [new("pay", 10)]));
+            game.DefineAction(new("help", 1, "shift", 1, 4, [new("joy", 1)]));
+            Learn(game, "yard", "bench");
+            To(game, 20);
+            Learn(game, "inn", "broom");
+            To(game, 80);
+            Require(Who(game) is { Place: "home", Step: null, Sightings.Length: 3 }, "Setup: at home, and they know every place.");
+            long now = Now(game);
+            game.ReportNeedDelta(new("explore", "robbed", "w0", "pay", -100, now, "host", "robbed"));
+            game.SetCommitment(Job(now + 8, 100, action: pays ? "work" : "help"));
+            var log = To(game, now + 14);
+            Require((Done(game) == now + 8) == pays, $"The job pays {pays}: {Text(log)}");
+        }
+    }
+
+    private static void TwoSteps(string root)
+    {
+        // Eating costs strength they don't have. Resting takes 10 ticks, and work leaves only 8 free. Resting alone is worth little.
+        foreach (int food in new[] { 0, 40 })
+        {
+            using var game = Weak(Path.Combine(root, $"weak-{food}.sim"), food);
+            game.SetCommitment(Job(Now(game) + 2, 100) with { Period = 12 });
+            var log = To(game, Now(game) + 60);
+            Require(log.Any(e => e.Step?.ActionId == "eat") == (food == 0), $"Someone starving rests, then eats, food {food}: {Text(log)}");
+        }
+        // Rest here, two ticks to the inn, eat for two, two back and one to work: 17 ticks. The second step counts as well.
+        for (int late = 9; late <= 22; late++)
+        {
+            using var game = Weak(Path.Combine(root, $"both-{late}.sim"), 40);
+            long now = Now(game);
+            game.SetCommitment(Job(now + late, 100));
+            var log = To(game, now + late + 5);
+            Require(Done(game) == now + late, $"On time, it opens in {late}: {Text(log)}");
+            Require(log.Any(e => e.Step?.ActionId == "eat" && e.Tick < now + late) == late >= 16, $"They eat if both steps fit, it opens in {late}: {Text(log)}");
+        }
+    }
+
+    /// <summary>They can rest at home for 10 ticks. Eating at the inn, two ticks away, takes strength they only have after that.</summary>
+    private static EngineSession Weak(string slot, int food)
+    {
+        var game = World(slot, [new("home", ["yard", "inn"], ["chess"]), new("yard", ["home"], ["bench"]), new("inn", ["home"], ["table", "broom"])], [("home", "inn", 2)], food: false);
+        game.DefineNeed(new("strength", 20, 0));
+        game.DefineAction(new("rest", 1, "board", 1, 10, [new("strength", 12)]));
+        game.DefineAction(new("eat", 1, "bread", 1, 2, [new("food", 60), new("strength", -10)]));
+        Learn(game, "yard", "bench");
+        To(game, 20);
+        Learn(game, "inn", "broom");
+        To(game, 80);
+        Require(Who(game) is { Place: "home", Step: null, Sightings.Length: 3 }, "Setup: at home, and they know every place.");
+        game.AddNeed(new("w0", "strength", 2));
+        game.AddNeed(new("w0", "food", food));
+        return game;
     }
 
     private static void SamePace(string root) => AtAnyPace(root, (slot, format) =>
@@ -192,7 +485,7 @@ internal static class WorkBeforeMealContract
 
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
-        ("on time", OnTime), ("next best", NextBest), ("need first", NeedFirst), ("food first", FoodFirst), ("never stuck", NeverStuck), ("ends nap", EndsNap), ("same at any pace", SamePace)
+        ("on time", OnTime), ("next best", NextBest), ("need first", NeedFirst), ("food first", FoodFirst), ("never stuck", NeverStuck), ("ends nap", EndsNap), ("stays in bed", StaysInBed), ("one way", OneWayRoads), ("two jobs", TwoJobs), ("open job", OpenJob), ("waits", Waits), ("other things", OtherThings), ("goal in time", GoalInTime), ("two steps", TwoSteps), ("broke", Broke), ("same at any pace", SamePace)
     ];
 
     public static void Check(string directory)

@@ -1,0 +1,583 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using SocietySim.Hosting;
+
+/// <summary>
+/// Someone who looks for a place, is hungry or just goes home never misses a commitment that is worth more and opens later
+/// (#382, #425). The roads there and back can differ, they may know the place only from directions, and there can be
+/// several such commitments.
+/// </summary>
+internal static class InTimeForLaterContract
+{
+    private const string Me = "w0";
+
+    private static void Require(bool ok, string message)
+    {
+        if (!ok) throw new Exception(message);
+    }
+
+    private static HostManifest Manifest(bool social = false) =>
+        new(1, "later", ["actorIds", "opportunities", "actionOutcomes", .. social ? new[] { "witnesses" } : []], ["identity", "behavior", .. social ? new[] { "social" } : []]);
+
+    /// <summary>
+    /// A small map. "a-b:3" is a road of three ticks both ways, "a>b:3" one way. Every place x has a sign to look at (see-x)
+    /// and a desk to work at (desk-x), and work takes two ticks. They have all the pay they need, so they only work if it's a job.
+    /// </summary>
+    private sealed class Land : IDisposable
+    {
+        internal EngineSession Game { get; private set; }
+        internal readonly List<LifeEvent> Log = [];
+        private readonly bool host;
+
+        internal Land(string slot, string roads, string execution = "sim", bool social = false, bool learnsRoutes = false, int pay = 100)
+        {
+            host = execution == "host";
+            var ways = roads.Split(' ').SelectMany(road =>
+            {
+                string[] parts = road.Split(':', '-', '>');
+                var there = (From: parts[0], To: parts[1], Ticks: int.Parse(parts[2]));
+                return road.Contains('>') ? new[] { there } : [there, (there.To, there.From, there.Ticks)];
+            }).ToArray();
+            string[] places = [.. ways.SelectMany(w => new[] { w.From, w.To }).Distinct().Order(StringComparer.Ordinal)];
+            Game = EngineSession.Connect(Manifest(social), slot);
+            foreach (string need in new[] { "pay", "fame", "food" }) Game.DefineNeed(new(need, 100, 0));
+            Game.DefineNeed(new("tea", 10, 0));
+            foreach (string resource in new[] { "sign", "shift", "bread" }) Game.DefineResource(new(resource, 100_000));
+            Game.DefineAction(new("look", 1, "sign", 1, 1, [new("pay", 1)]));
+            Game.DefineAction(new("work", 1, "shift", 1, 2, [new("pay", 1)]));
+            Game.DefineAction(new("haul", 1, "shift", 1, 2, [new("pay", -90), new("fame", 1)]));
+            Game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 60)]));
+            Game.DefineAction(new("brew", 1, "bread", 1, 1, [new("tea", 6)]));
+            foreach (string place in places)
+            {
+                Game.SupplyTarget(new("see-" + place, "sign", 90_000, 1));
+                Game.SupplyTarget(new("desk-" + place, "shift", 90_000, 1));
+            }
+            Game.SetupAutonomy(new([.. places.Select(p => new Site(p, [.. ways.Where(w => w.From == p).Select(w => w.To)], ["see-" + p, "desk-" + p]))], Execution: execution, Retention: 5_000));
+            int revision = 0;
+            foreach (var (from, to, ticks) in ways.Where(w => w.Ticks > 1))
+                Require(Game.ReviseHabitat(new(++revision, "connect", from, to, ticks)), "Setup: a long road.");
+            Game.BindActor(new(Me, Me, "person", Capabilities: ["witness"]));
+            Game.AddNeed(new(Me, "pay", pay));
+            Game.AddNeed(new(Me, "fame", 80));
+            Game.EnrollActor(new(Me, "home"));
+            if (learnsRoutes) Game.SetRouteLearning(new(Me, 1, "roads"));
+        }
+
+        internal Land(string slot) => Game = EngineSession.Connect(Manifest(), slot);
+
+        internal long Now => Game.ReadAutonomy(new()).Tick;
+        internal Mind Mind => Game.ReadAutonomy(new(Me)).Actor!;
+        /// <summary>The start of the window in which they did it. They can only do it before the window ends.</summary>
+        internal long? Done(string id) => Mind.Goals!.Single(g => g.Rule.GoalId == id).Fulfilled;
+
+        /// <param name="refuse">In host execution: the road that is blocked.</param>
+        internal void To(long tick, (string From, string To)? refuse = null)
+        {
+            while (Now < tick)
+            {
+                bool caughtUp;
+                do
+                {
+                    var now = Game.AdvanceAutonomy(new(host ? Now + 1 : tick, 512, Game.ReadAutonomy(new()).Batch + 1));
+                    Log.AddRange(now.Events);
+                    caughtUp = now.CaughtUp;
+                    if (host && Mind is { Waiting: true } m) Game.RespondAutonomy(new(Me, m.Step!.Token, refuse != (m.Place, m.Step.Destination)));
+                } while (!caughtUp);
+            }
+        }
+
+        internal void Commit(string id, long start, long end, int importance, string? place, bool lead = false, string action = "work", int period = 0)
+        {
+            string target = place == null ? "ghost" : (action == "look" ? "see-" : "desk-") + place;
+            Require(Game.SetCommitment(new(Me, id, "guild", 1, action, start, end, importance, target, period)), $"Setup: {id}.");
+            if (lead) Require(Game.ReportDirection(new(Me, id, 1, 1, Now, end + 1_000, place!, target, "guild", "observed")), $"Setup: the way to {id}.");
+        }
+
+        /// <summary>Gives them a reason to look at places they haven't seen. There is no ghost and no bread anywhere.</summary>
+        internal void Explores(string why, int ticks)
+        {
+            if (why == "search") Commit("ghost", Now, Now + ticks, 60, null);
+            if (why == "hunger") Game.AddNeed(new(Me, "food", 40));
+        }
+
+        /// <summary>Sends them to each of these places in turn, so that they remember it, and waits until they are back home.</summary>
+        internal void Learn(params string[] places)
+        {
+            foreach (string place in places)
+            {
+                Commit("see-" + place, Now, Now + 300, 100, place, lead: true, action: "look");
+                for (int i = 0; i < 300 && Done("see-" + place) == null; i++) To(Now + 1);
+                Require(Mind.Sightings.Any(s => s.SiteId == place), $"Setup: they never saw {place}. {this}");
+            }
+            for (int i = 0; i < 300 && Mind is not { Place: "home", Step: null }; i++) To(Now + 1);
+            Require(Mind is { Place: "home", Step: null }, $"Setup: they didn't come home. {this}");
+            Log.Clear();
+        }
+
+        internal bool Visited(string place) => Log.Any(e => e.Kind == "arrived" && e.SiteId == place);
+        internal int Looks => Log.Count(e => e.Kind == "explore");
+
+        /// <summary>Set off to look somewhere and turned back before they saw anything new.</summary>
+        internal string? TurnedBack(IEnumerable<string> known)
+        {
+            var seen = known.ToHashSet(StringComparer.Ordinal);
+            bool looking = false;
+            foreach (var e in Log)
+            {
+                if (e.Kind == "arrived" && seen.Add(e.SiteId!)) looking = false;
+                else if (e.Kind == "explore") looking = true;
+                else if (looking && e.Kind != "arrived") return $"{e.Tick}:{e.Kind}@{e.SiteId}";
+            }
+            return null;
+        }
+
+        public override string ToString() => string.Join(" ", Log.Where(e => e.Kind != "idle").Select(e => $"{e.Tick}:{e.Kind}@{e.SiteId}{(e.Step == null ? "" : ">" + e.Step.Destination)}"));
+        public void Dispose() => Game.Dispose();
+    }
+
+    internal static readonly (string Name, Action<string> Run)[] Sections =
+    [
+        ("way back", WayBack), ("only told", OnlyTold), ("two sides", TwoSides), ("halfway", Halfway), ("farther place", FartherPlace), ("smaller lead", SmallerLead), ("sooner job", SoonerJob),
+        ("no use", NoUse), ("learned roads", LearnedRoads), ("no strength", NoStrength), ("going home", GoingHome), ("back and forth", BackAndForth), ("hungry", Hungry), ("starving", Starving), ("worth the same", WorthTheSame), ("home first", HomeFirst), ("random maps", RandomMaps)
+    ];
+
+    public static void Check(string directory)
+    {
+        System.Threading.Tasks.Parallel.ForEach(Sections, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 4 }, section =>
+        {
+            string root = Path.Combine(directory, "later-" + section.Name.Replace(' ', '-'));
+            Directory.CreateDirectory(root);
+            section.Run(root);
+        });
+        Console.WriteLine("PASS: InTimeForLater (#382, #425)");
+    }
+
+    private static void WayBack(string root)
+    {
+        // Ten ticks to the yard, but one back. A look at the hut takes one there and one back.
+        for (int spare = 0; spare <= 3; spare++)
+        {
+            using var land = new Land(Path.Combine(root, $"uphill-{spare}.sim"), "home>yard:10 yard>home:1 home-hut:1");
+            land.Learn("yard");
+            long now = land.Now;
+            land.Commit("job", now + 10 + spare, now + 12 + spare, 90, "yard", lead: true);
+            land.Commit("ghost", now, now + 60, 60, null);
+            land.To(now + 40);
+            Require(land.Done("job") == now + 10 + spare, $"Spare {spare}: they miss the job. {land}");
+            Require(land.Log.Any(e => e.Kind == "arrived" && e.SiteId == "hut" && e.Tick < now + 10) == spare >= 2, $"Spare {spare}: {land}");
+        }
+        // A quick way to the yard, and a very long one back.
+        using (var land = new Land(Path.Combine(root, "downhill.sim"), "home>yard:1 yard>shed:50 shed>home:50 home-hut:1"))
+        {
+            land.Learn("yard", "shed");
+            long now = land.Now;
+            land.Commit("job", now + 30, now + 40, 90, "yard");
+            land.Commit("ghost", now, now + 60, 60, null);
+            land.To(now + 45);
+            Require(land.Log.Any(e => e.Kind == "arrived" && e.SiteId == "hut" && e.Tick == now + 1) && land.Done("job") == now + 30, $"There is plenty of time for the hut: {land}");
+        }
+    }
+
+    private static void OnlyTold(string root)
+    {
+        // They have never been to the yard. It opens at 20 and work takes until 22, so they have to be there when it opens.
+        foreach (int road in new[] { 2, 3, 5, 9, 12 })
+        {
+            using var land = new Land(Path.Combine(root, $"told-{road}.sim"), $"home-square:1 home-yard:1 square-p00:{road} square-p01:{road} square-p02:{road}");
+            land.Commit("job", 20, 22, 90, "yard", lead: true);
+            land.Commit("ghost", 0, 150, 60, null);
+            land.To(130);
+            Require(land.Done("job") == 20, $"Road {road}: they miss the job. {land}");
+            Require(land.TurnedBack(["home"]) == null, $"Road {road}: they turned back at {land.TurnedBack(["home"])}. {land}");
+            Require(land.Log.Count(e => e.Kind == "arrived" && e.SiteId!.StartsWith('p')) == 3, $"Road {road}: in the end they see every place. {land}");
+        }
+    }
+
+    private static void TwoSides(string root)
+    {
+        // One job on each side, and the hut is behind the left one. From there it takes 4 to the left and 11 to the right.
+        foreach (string why in new[] { "search", "hunger" })
+            foreach (int first in new[] { 14, 40 })
+                for (int late = 14; late <= 26; late++)
+                {
+                    using var land = new Land(Path.Combine(root, $"sides-{why}-{first}-{late}.sim"), "home-left:6 home-right:1 left-hut:4");
+                    land.Learn("left", "right");
+                    long now = land.Now;
+                    land.Commit("left", now + first, now + first + 2, 80, "left", lead: true);
+                    land.Commit("right", now + late, now + late + 2, 90, "right", lead: true);
+                    land.Explores(why, 90);
+                    land.To(now + 60);
+                    string at = $"For {why}, left at {first}, right at {late}: {land}";
+                    Require(land.Done("right") == now + late && land.Done("left") == (first == 40 || late >= 23 ? now + first : null), $"They miss a job. {at}");
+                    Require(land.Log.Any(e => e.Kind == "arrived" && e.SiteId == "hut" && e.Tick <= now + late) == late >= 21, $"The hut. {at}");
+                    Require(land.TurnedBack(["home", "left", "right"]) == null, $"They turned back. {at}");
+                }
+    }
+
+    private static void Halfway(string root)
+    {
+        // The job is open for long, so being late is no danger. But they'd leave for it as soon as it's time.
+        foreach (string known in new[] { "square yard", "square", "" })
+            for (int opens = 3; opens <= 26; opens++)
+            {
+                using var land = new Land(Path.Combine(root, $"half-{known.Length}-{opens}.sim"), "home-yard:3 home-square:4 square-p00:3");
+                string[] places = known.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                land.Learn(places);
+                long now = land.Now;
+                land.Commit("job", now + opens, now + opens + 40, 90, "yard", lead: !known.Contains("yard"));
+                land.Commit("ghost", now, now + 120, 60, null);
+                land.To(now + 90);
+                Require(land.TurnedBack([.. places, "home"]) == null, $"Knows {known}, opens at {opens}: they turned back at {land.TurnedBack([.. places, "home"])}. {land}");
+                Require(land.Done("job") == now + opens && land.Visited("p00"), $"Knows {known}, opens at {opens}: {land}");
+            }
+    }
+
+    private static void FartherPlace(string root)
+    {
+        // The nearest place leads away from the job. The other one is farther, but on the way.
+        using var land = new Land(Path.Combine(root, "farther.sim"), "home-yard:5 home-near:4 yard-far:3");
+        land.Learn("yard");
+        long now = land.Now;
+        land.Commit("job", now + 11, now + 13, 90, "yard", lead: true);
+        land.Commit("ghost", now, now + 90, 60, null);
+        land.To(now + 60);
+        string[] order = [.. land.Log.Where(e => e.Kind == "arrived" && e.SiteId is "near" or "far").Select(e => e.SiteId!)];
+        Require(order.SequenceEqual(["far", "near"]) && land.Done("job") == now + 11, $"First the place that leaves enough time: {land}");
+    }
+
+    private static void SmallerLead(string root)
+    {
+        // Looking for the ghost would take too long for the big job. The small one next door doesn't.
+        using var land = new Land(Path.Combine(root, "smaller.sim"), "home-shop:1 home-yard:5 home-hut:9");
+        land.Learn("shop", "yard");
+        long now = land.Now;
+        land.Commit("ghost", now, now + 90, 60, null);
+        land.Commit("small", now, now + 60, 40, "shop", lead: true);
+        land.Commit("big", now + 12, now + 14, 90, "yard", lead: true);
+        land.To(now + 80);
+        Require(land.Done("small") == now && land.Done("big") == now + 12 && land.Visited("hut"), $"They do all three: {land}");
+        Require(land.Log.First(e => e.Step != null).Step!.Destination == "shop", $"The small job comes first: {land}");
+        // Without the big job there's time for everything, so the search comes first. It's worth more.
+        using var free = new Land(Path.Combine(root, "free.sim"), "home-shop:3 home-hut:1");
+        free.Commit("ghost", free.Now, free.Now + 90, 60, null);
+        free.Commit("small", free.Now, free.Now + 60, 40, "shop", lead: true);
+        free.To(free.Now + 80);
+        Require(free.Log.First(e => e.Step != null).Step!.Destination == "hut" && free.Done("small") != null, $"The search comes first: {free}");
+    }
+
+    private static void SoonerJob(string root)
+    {
+        // They are at home, after a look at the hut or without one. The small job opens first, but after it they'd be late for the big one.
+        foreach (string why in new[] { "search", "nothing" })
+            for (int late = 16; late <= 22; late++)
+            {
+                using var land = new Land(Path.Combine(root, $"sooner-{why}-{late}.sim"), "home-hut:1 home-shop:2 home-yard:5");
+                land.Learn("shop", "yard");
+                long now = land.Now;
+                land.Explores(why, 90);
+                land.Commit("small", now + 12, now + 14, 75, "shop");
+                land.Commit("big", now + late, now + late + 2, 90, "yard");
+                land.To(now + 60);
+                // Two ticks of work, two back home and five to the yard.
+                Require(land.Visited("hut") == (why == "search") && land.Done("big") == now + late && land.Done("small") == (late >= 21 ? now + 12 : null), $"After {why}, big at {late}: {land}");
+            }
+        // The same with directions to the small one.
+        foreach (string why in new[] { "search", "nothing" })
+            for (int late = 10; late <= 23; late++)
+            {
+                using var land = new Land(Path.Combine(root, $"told-{why}-{late}.sim"), "home-hut:1 home-shop:5 home-yard:5");
+                land.Learn("yard");
+                long now = land.Now;
+                land.Explores(why, 3);
+                land.Commit("small", now + 8, now + 10, 75, "shop", lead: true);
+                land.Commit("big", now + late, now + late + 2, 90, "yard");
+                land.To(now + 60);
+                Require(land.Done("big") == now + late && land.Done("small") == (late >= 20 ? now + 8 : null) && land.Visited("hut") == (why == "search"), $"After {why}, big at {late}: {land}");
+            }
+    }
+
+    private static void NoUse(string root)
+    {
+        // The yard opens later, but they can't work there. So they look for the ghost as if there were no yard.
+        string Run(string? why)
+        {
+            using var land = new Land(Path.Combine(root, $"use-{why}.sim"), "home-yard:1 home-square:1 square-p00:9 square-p01:9", social: true);
+            land.Learn("yard");
+            long now = land.Now;
+            if (why != null) land.Commit("job", now + 12, now + 14, 90, "yard", lead: why == "denied");
+            if (why == "denied") Require(land.Game.ReportFacility(new(Me, "yard", "guild", 1, now, false, false, [])), "Setup: no access.");
+            if (why == "heard") land.Game.RecordSocial(new("rumour", now, Me, "see", Subject: "yard", Predicate: "availability", Value: "empty", Until: now + 500));
+            land.Commit("ghost", now, now + 90, 60, null);
+            land.To(now + 40);
+            Require((land.Done("ghost") == null) && (why != "open" || land.Done("job") == now + 12), $"{why}: {land}");
+            return land.ToString();
+        }
+        string without = Run(null);
+        foreach (string why in new[] { "open", "denied", "heard" })
+            Require(Run(why) == without == (why != "open"), $"Yard {why}:\n{Run(why)}\n{without}");
+        // In a fire they don't go there either.
+        foreach (bool fire in new[] { false, true })
+        {
+            using var land = new Land(Path.Combine(root, $"fire-{fire}.sim"), "home-yard:1 home-hut:9");
+            land.Learn("yard");
+            long now = land.Now;
+            land.Commit("job", now + 12, now + 14, 90, "yard");
+            land.Commit("ghost", now, now + 90, 60, null);
+            if (fire) Require(land.Game.ReportHazard(new("fire", "site", 100, "fire", now, now + 60, 1, "watch", ["yard"])), "Setup: fire.");
+            land.To(now + 10);
+            Require(land.Visited("hut") == fire, $"Fire {fire}: {land}");
+        }
+    }
+
+    private static void LearnedRoads(string root)
+    {
+        // The short road to the yard was blocked once, so they like the long one better. In a hurry they take the short one.
+        foreach (string why in new[] { "search", "hunger" })
+        {
+            using var land = new Land(Path.Combine(root, $"roads-{why}.sim"), "home-yard:6 home-field:4 field-yard:4 home-hut:3", execution: "host", learnsRoutes: true);
+            land.Learn("field");
+            long start = land.Now;
+            land.Commit("see-yard", start, start + 60, 100, "yard", lead: true, action: "look");
+            land.To(start + 7, refuse: ("home", "yard"));
+            for (int i = 0; i < 80 && land.Mind is not { Place: "home", Step: null }; i++) land.To(land.Now + 1);
+            Require(land.Done("see-yard") != null && land.Log.Any(e => e.Step?.Destination == "field"), $"Setup: they went around. {land}");
+            long now = land.Now;
+            Require(land.Game.KnownSite(new(Me, "yard")).TravelTicks == 8, "Setup: they like the long way better.");
+            land.Log.Clear();
+            land.Explores(why, 60);
+            land.Commit("job", now + 13, now + 15, 90, "yard");
+            land.To(now + 20);
+            // Back from the hut at 7. The short road takes six ticks, the one they like better takes eight.
+            Require(land.Log.Any(e => e.Step?.Destination == "hut") && land.Done("job") == now + 13, $"There is just enough time for the hut and the job, by the short road, for {why}: {land}");
+        }
+    }
+
+    private static void NoStrength(string root)
+    {
+        // It takes three ticks to the hut and two to work there, so today is too late. They only look if there is a
+        // tomorrow, the window is long enough and they have the strength.
+        foreach (var (name, end, action, look) in new[] { ("tomorrow", 4, "work", true), ("weak", 4, "haul", false), ("short", 1, "work", false) })
+        {
+            using var land = new Land(Path.Combine(root, $"next-{name}.sim"), "home-hut:3", pay: 80);
+            land.Commit("ghost", 0, end, 60, null, action: action, period: 50);
+            land.To(49);
+            Require(land.Looks > 0 == look, $"{name}: {land}");
+        }
+    }
+
+    private static void GoingHome(string root)
+    {
+        // After the search they are at the hut. They only go home if they'd be there before they have to leave again.
+        for (int opens = 9; opens <= 24; opens++)
+            foreach (int length in new[] { 2, 12 })
+            {
+                using var land = new Land(Path.Combine(root, $"home-{opens}-{length}.sim"), "home-hut:4 hut-yard:3 home-yard:6");
+                land.Learn("yard");
+                long now = land.Now;
+                land.Commit("ghost", now, now + 6, 60, null);
+                land.Commit("job", now + opens, now + opens + length, 50, "yard");
+                land.To(now + opens + 20);
+                string at = $"Opens at {opens} for {length}: {land}";
+                Require(land.Visited("hut") && land.Done("job") == now + opens, $"They work. {at}");
+                // Home by 8. From there it's 6 to the yard, and they can only wait until it opens if it stays open for long.
+                bool home = length == 12 ? opens >= 8 : opens - 6 >= 8;
+                Require(land.Log.Any(e => e.Kind == "return" && e.Tick < now + opens) == home, $"Home {home}. {at}");
+                Require(land.Log.Count(e => e.Kind == "arrived" && e.SiteId == "home" && e.Tick <= now + opens) == (home ? 1 : 0), $"They don't go back and forth. {at}");
+                long act = land.Log.First(e => e.Kind == "act").Tick - now;
+                Require(act == (home && length == 12 ? opens + 6 : opens), $"They start at {act}. {at}");
+            }
+    }
+
+    private static void BackAndForth(string root)
+    {
+        // The desk is three ticks from home and the square is one. They leave home when they have to, and don't turn around at the square.
+        for (int opens = 5; opens <= 20; opens += 5)
+            for (int spare = 0; spare <= 9; spare++)
+            {
+                using var land = new Land(Path.Combine(root, $"forth-{opens}-{spare}.sim"), "home-square:1 square-lane:1 lane-yard:1");
+                land.Learn("yard");
+                long now = land.Now;
+                land.Commit("job", now + opens, now + opens + 2 + spare, 90, "yard");
+                land.To(now + opens + 6);
+                string at = $"Opens at {opens}, {spare} to spare: {land}";
+                Require(land.Done("job") == now + opens && land.Log.First(e => e.Kind == "act").Tick == now + opens + (spare >= 3 ? 3 : 0), $"They are on time. {at}");
+                Require(land.Log.First(e => e.Step != null).Tick == now + opens - (spare >= 3 ? 0 : 3) && land.Log.All(e => e.Kind != "return" || e.Tick > now + opens), $"They set off once. {at}");
+            }
+    }
+
+    private static void Hungry(string root)
+    {
+        // They're hungry, and the only place they haven't seen is behind the hut. The small job is worth less than the hunger, the big one more.
+        for (int late = 8; late <= 18; late++)
+        {
+            using var land = new Land(Path.Combine(root, $"hungry-{late}.sim"), "home-hut:1 hut-far:5 home-yard:1");
+            land.Learn("hut", "yard");
+            long now = land.Now;
+            land.Commit("small", now + late - 1, now + late + 1, 10, "hut");
+            land.Commit("big", now + late, now + late + 2, 100, "yard");
+            land.Explores("hunger", 0);
+            land.To(now + 40);
+            // Six ticks there, six back home and one to the yard.
+            Require(land.Done("big") == now + late && land.Log.Any(e => e.Kind == "arrived" && e.SiteId == "far" && e.Tick < now + late) == late >= 13, $"Big at {late}: {land}");
+        }
+        // Ten ticks to the yard, but one back. And the other way around.
+        foreach (var (there, back) in new[] { (10, 1), (1, 10) })
+            for (int late = 10; late <= 14; late++)
+            {
+                using var land = new Land(Path.Combine(root, $"slope-{there}-{late}.sim"), $"home>yard:{there} yard>home:{back} home-hut:1");
+                land.Learn("yard");
+                long now = land.Now;
+                land.Commit("job", now + late, now + late + 2, 90, "yard");
+                land.Explores("hunger", 0);
+                land.To(now + 40);
+                Require(land.Done("job") == now + late && land.Log.Any(e => e.Kind == "arrived" && e.SiteId == "hut" && e.Tick < now + late) == (there == 1 || late >= 12), $"{there} there, {back} back, opens at {late}: {land}");
+            }
+    }
+
+    private static void Starving(string root)
+    {
+        // The only place they haven't seen is 101 ticks away. A need this small is worth 100 at most, so less than the way. With nothing left they go at once.
+        foreach (var (left, job) in new[] { (0, true), (0, false), (3, true), (3, false) })
+        {
+            using var land = new Land(Path.Combine(root, $"starving-{left}-{job}.sim"), "home-yard:1 home-far:101");
+            land.Learn("yard");
+            long now = land.Now;
+            if (job) land.Commit("job", now + 20, now + 22, 100, "yard");
+            land.Game.AddNeed(new(Me, "tea", left));
+            land.To(now + 130);
+            string at = $"{left} left, job {job}: {land}";
+            long gone = land.Log.First(e => e.Kind == "explore").Tick - now;
+            // Without a job, nothing makes them think again at once.
+            Require(!job || gone == (left > 0 ? 22 : 0), $"They go after {gone}. {at}");
+            Require(land.Visited("far"), $"They get there. {at}");
+            Require(!job || land.Done("job") == (left > 0 ? now + 20 : null), $"The job. {at}");
+        }
+    }
+
+    private static void WorthTheSame(string root)
+    {
+        // Both are worth 3,600, less the way. It's four ticks to the place they haven't seen, and there's no time for both.
+        for (int way = 2; way <= 9; way++)
+        {
+            using var land = new Land(Path.Combine(root, $"worth-{way}.sim"), $"home-yard:{way} home-hut:4");
+            land.Learn("yard");
+            long now = land.Now;
+            land.Commit("job", now + way + 1, now + way + 3, 36, "yard");
+            land.Explores("hunger", 0);
+            land.To(now + 40);
+            bool hungerFirst = way >= 4;
+            Require(land.Log.First(e => e.Step != null).Step!.Destination == (hungerFirst ? "hut" : "yard") && land.Done("job") == (hungerFirst ? null : now + way + 1), $"{way} ticks to work: {land}");
+        }
+        // They could work at home for a little pay. Someone with nothing to eat looks for food instead, even if that takes too long for the job.
+        foreach (int food in new[] { 0, 40 })
+        {
+            using var land = new Land(Path.Combine(root, $"little-{food}.sim"), "home-yard:1 home-far:30", pay: 60);
+            land.Learn("yard");
+            long now = land.Now;
+            land.Game.AddNeed(new(Me, "food", food));
+            land.Commit("job", now + 20, now + 22, 100, "yard");
+            land.To(now + 40);
+            Require(land.Log.First(e => e.Step != null).Kind == (food == 0 ? "explore" : "act"), $"{food} left: {land}");
+        }
+    }
+
+    private static void HomeFirst(string root)
+    {
+        // They finish work at the mill, two ticks from home. To the yard it's five from the mill, but 14 from home, back over the mill.
+        // Or home is on the way: three from there. Nothing leads from the yard straight back home.
+        foreach (var (roads, there, home) in new[] { ("home>mill:9 mill>home:2 home>yard:20 mill>yard:5 yard>mill:5", 9, 14), ("mill-home:2 home>yard:3 mill>yard:9 yard>mill:9", 2, 3) })
+            for (int late = 6; late <= 30; late++)
+            {
+                using var land = new Land(Path.Combine(root, $"first-{home}-{late}.sim"), roads);
+                land.Learn("mill", "yard");
+                long now = land.Now;
+                long done = now + there + 2;
+                land.Commit("first", now, now + 20, 100, "mill");
+                land.Commit("job", done + late, done + late + 2, 90, "yard");
+                land.To(done + 40);
+                string at = $"{home} from home, {late} to go: {land}";
+                Require(land.Log.First(e => e.Kind == "completed").Tick == done, $"Setup: done at the mill. {at}");
+                Require(land.Done("job") == done + late, $"They are on time. {at}");
+                Require(land.Log.Any(e => e.Kind == "arrived" && e.SiteId == "home" && e.Tick < done + late) == late >= 2 + home, $"Home only if there's time. {at}");
+            }
+    }
+
+    private static void RandomMaps(string root)
+    {
+        int looked = 0, met = 0, waited = 0, hungry = 0;
+        System.Threading.Tasks.Parallel.For(0, 400, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 4 }, seed =>
+        {
+            var random = new Random(seed);
+            // Every place has a road from an earlier one and a road back to an earlier one, not always the same.
+            // From the places they know, there is a way home that they know.
+            string[] places = ["home", .. "abcdefgh"[..random.Next(4, 9)].Select(c => c.ToString())];
+            var roads = new Dictionary<(string, string), int>();
+            var parent = new Dictionary<string, string>();
+            var known = new List<string> { "home" };
+            for (int i = 1; i < places.Length; i++)
+            {
+                parent[places[i]] = places[random.Next(i)];
+                roads[(parent[places[i]], places[i])] = random.Next(1, 7);
+                bool learned = known.Contains(parent[places[i]]) && random.Next(2) == 0;
+                roads[(places[i], random.Next(3) > 0 ? parent[places[i]] : learned ? known[random.Next(known.Count)] : places[random.Next(i)])] = random.Next(1, 7);
+                if (learned) known.Add(places[i]);
+            }
+            for (int i = random.Next(4); i > 0; i--)
+                if (random.Next(places.Length) is var a && random.Next(places.Length) is var b && a != b) roads.TryAdd((places[a], places[b]), random.Next(1, 7));
+            // Nobody can know that the way back from a place they never saw is longer, so here it isn't.
+            foreach (var ((from, to), ticks) in roads.ToArray())
+                if (!known.Contains(to)) roads[(to, from)] = Math.Min(roads.GetValueOrDefault((to, from), ticks), roads[(from, to)]);
+            string start = Path.Combine(root, $"map-{seed}.sim");
+            string text = string.Join(" ", roads.Select(r => $"{r.Key.Item1}>{r.Key.Item2}:{r.Value}"));
+            using (var land = new Land(start, text))
+            {
+                land.Learn([.. known.Skip(1)]);
+                known = [.. land.Mind.Sightings.Select(s => s.SiteId)];
+                land.Game.Save();
+            }
+            if (known.Count == places.Length || known.Count < 2) return;
+            string[] near = [.. places.Where(p => !known.Contains(p) && known.Contains(parent[p]))];
+            var jobs = new List<(string Id, int Start, int End, int Importance, string Place, bool Lead)>();
+            foreach (var (id, importance) in new[] { ("top", 90), ("next", 75) }[..random.Next(1, 3)])
+            {
+                bool lead = random.Next(2) == 0;
+                string place = lead && near.Length > 0 && random.Next(2) == 0 ? near[random.Next(near.Length)] : known[random.Next(1, known.Count)];
+                int opens = random.Next(3, 45);
+                jobs.Add((id, opens, opens + 2 + random.Next(3) * random.Next(6), importance, place, lead));
+            }
+            Land Run(string why)
+            {
+                string slot = start + "." + why;
+                File.Copy(start, slot);
+                var land = new Land(slot);
+                long now = land.Now;
+                foreach (var job in jobs) land.Commit(job.Id, now + job.Start, now + job.End, job.Importance, job.Place, job.Lead);
+                land.Explores(why, 100);
+                land.To(now + 80);
+                return land;
+            }
+            using Land without = Run("nothing");
+            foreach (string why in new[] { "search", "hunger" })
+            {
+                using Land with = Run(why);
+                string about = $"Map {seed}, {text}, knows {string.Join(",", known)}, jobs {string.Join(" ", jobs)}:\n{with}\nwithout {why}:\n{without}";
+                Require(with.Done("top") != null || without.Done("top") == null, $"The {why} made them miss the best job. {about}");
+                // A job that opens while they do another one can end a search. Otherwise nothing does.
+                Require(jobs.Count > 1 || with.TurnedBack(known) == null, $"They turned back at {with.TurnedBack(known)}. {about}");
+                if (why == "hunger")
+                {
+                    if (with.Looks > 0) System.Threading.Interlocked.Increment(ref hungry);
+                    continue;
+                }
+                if (with.Looks > 0) System.Threading.Interlocked.Increment(ref looked);
+                if (with.Done("top") != null) System.Threading.Interlocked.Increment(ref met);
+                if (with.Looks > 0 && with.Log.First(e => e.Kind == "explore").Tick > with.Log[0].Tick + 1) System.Threading.Interlocked.Increment(ref waited);
+            }
+        });
+        Require(hungry > 150 && looked > 150 && met > 150 && waited > 20, $"Setup: {hungry} hungry, {looked} looked, {met} met the job, {waited} waited first.");
+    }
+}

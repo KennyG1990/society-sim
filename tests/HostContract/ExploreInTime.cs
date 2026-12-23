@@ -96,7 +96,7 @@ internal static class ExploreInTimeContract
         return Now(game);
     }
 
-    private static void OnTime(string root) => Explores(root, "time", true, [37, 100]);
+    private static void OnTime(string root) => Explores(root, "time", true, [27, 100]);
 
     // There is no food in this world at all, so exploring isn't for anything they know of. Then every job comes first.
     private static void NothingHelps(string root) => Explores(root, "nothing", false, [1]);
@@ -128,11 +128,12 @@ internal static class ExploreInTimeContract
             foreach (int late in new[] { 6, 17, 30 })
             {
                 string? without = null;
-                foreach (var (importance, action) in new[] { (1, ""), (35, "work"), (100, "haul") })
+                foreach (var (importance, action) in new[] { (1, ""), (26, "work"), (100, "haul") })
                 {
                     using var game = Town(Path.Combine(root, $"need-{road}-{late}-{action}.sim"), 25, road);
                     long now = Hungry(game);
-                    Require(35 * 100 < Hunger && 37 * 100 > Hunger, "Setup: 35 is less than the hunger, 37 is more.");
+                    // Work went well there once, so it counts a third more. It also pays a little.
+                    Require((26 * 100 + 39) * 4 / 3 < Hunger - 12 && (27 * 100 + 39 - 12) * 4 / 3 > Hunger, "Setup: 26 is less than the hunger, 27 is more.");
                     game.SetCommitment(action == "" ? Job(now + 10_000, 1) : Job(now + late - 1, importance, action: action));
                     string log = Text(To(game, now + late - 2));
                     without ??= log;
@@ -249,6 +250,7 @@ internal static class ExploreInTimeContract
     {
         // They finish at the mill, six ticks from home. The next job is at the gate, one tick from the mill and seven from home.
         // Going home and back takes 13. If they can start at most one tick late, they leave home seven ticks before the window opens.
+        // They only go home if they get there before that.
         foreach (int slack in new[] { 1, 8 })
             for (int late = 9; late <= 40; late += late < 16 ? 1 : 8)
                 {
@@ -263,8 +265,8 @@ internal static class ExploreInTimeContract
                     var log = To(game, 60 + late + 5);
                     Require(log.Any(e => e.Tick == 60 && e.SiteId == "mill") && Done(game, "first") == 50, $"Setup: done at the mill at 60: {Text(log)}");
                     Require(Done(game) == 60 + late - slack, $"On time, slack {slack}, start by {late}: {Text(log)}");
-                    Require(log.Any(e => e.Kind == "arrived" && e.SiteId == "home" && e.Tick is > 60 && e.Tick < 60 + late) == late >= 13, $"Home only if there is time, slack {slack}, start by {late}: {Text(log)}");
-                    Require(late < 13 || log.Last(e => e.Kind == "seek" && e.SiteId == "home").Tick == Math.Max(66, 60 + late - slack - (slack < 7 ? 7 : 0)), $"They leave home when they have to, slack {slack}, start by {late}: {Text(log)}");
+                    Require(log.Any(e => e.Kind == "arrived" && e.SiteId == "home" && e.Tick is > 60 && e.Tick < 60 + late) == late >= 14, $"Home only if there is time, slack {slack}, start by {late}: {Text(log)}");
+                    Require(late < 14 || log.Last(e => e.Kind == "seek" && e.SiteId == "home").Tick == Math.Max(66, 60 + late - slack - (slack < 7 ? 7 : 0)), $"They leave home when they have to, slack {slack}, start by {late}: {Text(log)}");
                 }
     }
 

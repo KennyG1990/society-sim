@@ -189,7 +189,7 @@ internal sealed partial class Behavior
         (goal.Suggestion==null || actions.ContainsKey(goal.Suggestion));
 
     private Plan? Extend(ref Mind mind, Participant actor, ActorIdentity identity, Dictionary<string,Sighting> known,
-        List<Route> routes, Plan? fallback)
+        List<Route> routes, Plan? fallback, Func<List<Appointment>> later)
     {
         var goal = Planner?.Goal(identity.ActorId);
         if (goal == null) return fallback;
@@ -222,7 +222,9 @@ internal sealed partial class Behavior
         var spans=new int[goal.Depth];
         spans[^1]=1;
         for (int d=goal.Depth-2;d>=0;d--) spans[d]=1+options.Length*spans[d+1];
-        string? frontier=projects ? Hash(new { goal.Revision,mind.Place,hint,
+        var ahead=later();
+        // Whoever has to be somewhere later starts the search again when that changes. Something they had no time for can fit then.
+        string? frontier=projects ? Hash(new { goal.Revision,mind.Place,hint=ahead.Count==0 ? (object?)hint : new { hint,ahead=ahead.Select(a=>new { a.Rule.GoalId,a.Start }) },
             options=options.Select(o=>new { o.Target.TargetId,o.Rule.ActionId,o.Rule.Version,o.Target.Available,o.Route.Distance }) }) : null;
         int nodes=spans[0]*options.Length;
         int resume=projects && mind.Search?.Frontier==frontier && mind.Search?.Cursor is int pos && pos>0 && pos<nodes ? pos : 0;
@@ -307,7 +309,8 @@ internal sealed partial class Behavior
                 // more than the full utility of all its unexecuted successors.
                 long value=Math.Min(score,Expected(history,head,score));
                 long duration=end-tick;
-                if ((Int128)value * bestTime > (Int128)bestGain * duration)
+                if ((Int128)value * bestTime > (Int128)bestGain * duration && MayStart(ahead, value, o.Route.Place, end - o.Rule.Duration, o.Rule.Duration,
+                        [.. next.Select((l,i)=>new NeedEffect(l.NeedId,Level(l,end)-Level(actor.Levels[i],end)))], known, actor))
                 {
                     bestGain=value;
                     bestTime=duration;
@@ -332,7 +335,7 @@ internal sealed partial class Behavior
             if (threatened.Count>0)
             {
                 var urgent=Search(mind,actor,available.Where(o=>o.Route.Distance+o.Rule.Duration<=end-tick &&
-                    o.Rule.Effects.Any(e=>e.Delta>0 && threatened.Contains(e.NeedId))),known);
+                    o.Rule.Effects.Any(e=>e.Delta>0 && threatened.Contains(e.NeedId))),known,later:ahead);
                 if (urgent!=null)
                 {
                     mind=mind with { Search=new(expanded,0,"urgent",urgent.Value) { Rechecked=rechecked } };

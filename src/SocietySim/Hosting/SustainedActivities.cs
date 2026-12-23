@@ -494,18 +494,22 @@ internal sealed partial class Behavior
         var probe = m;
         bool wants = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * probe.Profile.Threshold)
             || HasActiveNeedWatchBelow(probe, actor, tick);
-        Plan? plan = wants ? PlanForNeeds(probe, actor, identity, known, routes, hazardActive, hereHazardScore) : null;
+        List<Appointment>? later = null;
+        List<Appointment> Later() => later ??= Ahead(m, actor, identity, known, routes, hazardActive, hereHazardScore);
+        var (bestForNeeds, plan) = wants ? PlanForNeeds(probe, actor, identity, known, routes, Later, hazardActive, hereHazardScore) : default;
+        // If the best thing for a need waits for a later commitment, there is something to wait for. That's no reason to get up.
+        bool waits = !ReferenceEquals(bestForNeeds, plan);
         if (Planner != null)
         {
             var project = Planner.Goal(id);
             bool active = Outstanding(actor, project);
             if (wants || active || project?.Rivals != null)
-                plan = Extend(ref probe, actor, identity, known, routes, plan);
+                plan = Extend(ref probe, actor, identity, known, routes, plan, Later);
             if (hazardActive && plan != null && !HazardAllows(plan.First.Route.Place, plan.Value, known, hereHazardScore))
                 plan = null;
             wants |= active;
         }
-        plan = Arbitrate(ref probe, actor, Options(probe, identity, known, routes, true), plan, known, hazardActive, hereHazardScore, identity);
+        plan = Arbitrate(ref probe, actor, Options(probe, identity, known, routes, true), plan, known, hazardActive, hereHazardScore, identity, Later);
         if (plan != null && probe.Choice?.Reason == "commitment" &&
             probe.Choice.GoalId is string cgId &&
             probe.Goals?.FirstOrDefault(g => g.Rule.GoalId == cgId)?.Rule is { } cgRule &&
@@ -513,7 +517,7 @@ internal sealed partial class Behavior
         {
             return cgId;
         }
-        if (plan == null && carrying.TryGetValue(id, out var key) && batches.TryGetValue(key, out var b))
+        if (plan == null && !waits && carrying.TryGetValue(id, out var key) && batches.TryGetValue(key, out var b))
         {
             var required = new HashSet<string>(StringComparer.Ordinal);
             var choice = FindWork(probe, b, identity, known, routes, out _, shortages: required);
@@ -523,7 +527,7 @@ internal sealed partial class Behavior
                     .Where(o => o.Rule.Effects.Any(e => e.Delta > 0 && required.Contains(e.NeedId))), known, hazardActive, hereHazardScore);
             }
         }
-        if (wants && plan == null &&
+        if (wants && plan == null && !waits &&
             routes.Any(r => !known.ContainsKey(r.Place) && (!hazardActive || SafeToExplore(r.Place, known))))
         {
             return dueGoal;
