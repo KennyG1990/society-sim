@@ -56,7 +56,7 @@ internal sealed partial class Social
 {
     private readonly Dictionary<string, SocialEvent> events = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Dictionary<string, SocialReport>> inbox = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, List<SocialReport>> messages = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TellableNews> tellable = new(StringComparer.Ordinal);
     private readonly HashSet<(string Recipient,string Origin)> retracted = [];
     private readonly Dictionary<string, Dictionary<string, Relationship>> edges = new(StringComparer.Ordinal);
     private readonly HashSet<string> resolved = new(StringComparer.Ordinal);
@@ -376,8 +376,10 @@ internal sealed partial class Social
     private void Receive(string who, SocialReport row)
     {
         (inbox.TryGetValue(who, out var store) ? store : inbox[who] = new(StringComparer.Ordinal)).Add(row.Origin, row);
-        if (!messages.TryGetValue(who,out var list)) messages.Add(who,list=[]);
-        list.Add(row);
+        if (!tellable.TryGetValue(who,out var news)) tellable.Add(who,news=new());
+        if (row.Retracts != null) news.Withdraw(row.Retracts);
+        // A courier can bring the withdrawal before anybody tells the news itself.
+        if (!row.Private && row.Hops < 4 && !retracted.Contains((who,row.Origin))) news.Add(row);
         if (row.Hops==0 && row.Retracts==null) firsthand[(who,row.Subject,row.Predicate,contests.ContainsKey(row.Origin))]=row;
         if (row.Retracts != null) retracted.Add((who,row.Retracts));
     }
@@ -620,15 +622,13 @@ internal sealed partial class Social
                 if (captureExchange) exchange = new(speaker, recipient, "share", lieSubject, false);
                 return true;
             }
-            if (!messages.TryGetValue(speaker, out var rows)) continue;
-            for (int i=0; i<Math.Min(rows.Count,16); i++)
+            if (!tellable.TryGetValue(speaker, out var news)) continue;
+            foreach (var r in news.Candidates(turn, tick))
             {
-                var r=rows[(int)(((turn-1)%rows.Count+i)%rows.Count)];
                 // A newer direct check retires older suggestions for spontaneous speech, even if private.
                 if (r.Retracts==null && firsthand.TryGetValue((speaker,r.Subject,r.Predicate,contests.ContainsKey(r.Origin)),out var local) &&
                     local.Value!=r.Value && local.Observed>=r.Observed) continue;
-                if (r.Private || r.Hops >= 4 || tick >= r.Until || (r.Hops > 0 && r.Received == tick) ||
-                    retracted.Contains((speaker,r.Origin)) ||
+                if ((r.Hops > 0 && r.Received == tick) ||
                     (r.Retracts == null && HasActiveLie(speaker, recipient, r.Subject, r.Predicate, tick)) ||
                     (inbox.TryGetValue(recipient, out var current) && current.ContainsKey(r.Origin)) ||
                     (r.Retracts != null && (current == null || !current.ContainsKey(r.Retracts)))) continue;
