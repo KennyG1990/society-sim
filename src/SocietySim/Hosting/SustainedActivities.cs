@@ -367,7 +367,7 @@ internal sealed partial class Behavior
             Require(rule.Period == 0, "Periodic sustained activity requires explicit windowStart and windowEnd.");
         }
         if (rule.TargetId != null)
-            Require(targets.ContainsKey(rule.TargetId) && (restoring || (site.Targets.Contains(rule.TargetId) && !detached.Contains(rule.TargetId))),
+            Require(targets.ContainsKey(rule.TargetId) && (restoring || (Map.HasTarget(site.SiteId, rule.TargetId) && !detached.Contains(rule.TargetId))),
                 "Unknown or detached sustained activity target.");
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -1250,7 +1250,7 @@ internal sealed partial class Behavior
             int minReq = r.SafeToInterruptBeforeMin ? r.IntervalTicks : r.MinDuration;
             if (winEnd - arrival < minReq) continue;
             if (!r.EffectsPerInterval.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) continue;
-            if (IsSustainedRecovered(r, actor, arrival)) continue;
+            if (IsSustainedRecovered(r, actor, tick)) continue;
 
             bool motivates = false;
             long gain = 0;
@@ -1261,11 +1261,13 @@ internal sealed partial class Behavior
                 var ls = actor.Levels.First(l => l.NeedId == e.NeedId);
                 var nRule = needs[e.NeedId];
                 int cur = Level(ls, arrival);
-                if (e.Delta > 0 && cur * 100L < (long)nRule.Capacity * r.StopThreshold &&
-                    (cur * 100L < (long)nRule.Capacity * mind.Profile.Threshold || requiredNeeds?.Contains(e.NeedId) == true))
+                // Wanted and worth by what is missing now, not on arrival. Otherwise a place could count only because it's far away.
+                int now = Level(ls, tick);
+                if (e.Delta > 0 && now * 100L < (long)nRule.Capacity * r.StopThreshold &&
+                    (now * 100L < (long)nRule.Capacity * mind.Profile.Threshold || requiredNeeds?.Contains(e.NeedId) == true))
                     motivates = true;
-                long before = Math.Max(0, nRule.Capacity - cur);
-                long after = Math.Max(0L, Math.Min(nRule.Capacity, (long)cur + (long)e.Delta * maxAvailIntervals));
+                long before = Math.Max(0, nRule.Capacity - now);
+                long after = Math.Max(0L, Math.Min(nRule.Capacity, (long)now + (long)e.Delta * maxAvailIntervals));
                 if (e.Delta < 0 && cur + e.Delta < 0)
                 {
                     gain = 0;
@@ -1279,7 +1281,7 @@ internal sealed partial class Behavior
             long score = Math.Max(1L, gain - route.Distance);
             if (r.Family != null)
             {
-                int bps = FamilyPreferenceBps(mind.Profile.ActorId, r.Family, arrival);
+                int bps = FamilyPreferenceBps(mind.Profile.ActorId, r.Family, tick);
                 if (bps != 10_000)
                     score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * bps / 10_000));
             }
@@ -1303,7 +1305,7 @@ internal sealed partial class Behavior
         SustainedCandidate? best = null;
         foreach (var cand in ViableSustainedCandidates(mind, actor, identity, known, routes, hazardActive, hereHazardScore, requiredNeeds))
         {
-            if (best == null || cand.Score > best.Score)
+            if (best == null || cand.Score > best.Score || cand.Score == best.Score && cand.Route.Distance < best.Route.Distance)
                 best = cand;
         }
         return best;
@@ -1321,13 +1323,12 @@ internal sealed partial class Behavior
     {
         foreach (var cand in ViableSustainedCandidates(mind, actor, identity, known, routes, hazardActive, hereHazardScore))
         {
-            long arrival = tick + cand.Route.Distance;
             foreach (var e in cand.Rule.EffectsPerInterval)
             {
                 if (e.Delta <= 0) continue;
                 var ls = actor.Levels.First(l => l.NeedId == e.NeedId);
                 var nRule = needs[e.NeedId];
-                if (Level(ls, arrival) * 100L < (long)nRule.Capacity * cand.Rule.StopThreshold)
+                if (Level(ls, tick) * 100L < (long)nRule.Capacity * cand.Rule.StopThreshold)
                     coveredNeeds.Add(e.NeedId);
             }
         }

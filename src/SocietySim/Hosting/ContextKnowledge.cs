@@ -30,6 +30,11 @@ public sealed record Evidence(string Id, string Domain, string Basis, string Sou
     public string? ChronicleId { get; init; }
     public string? CauseOf { get; init; }
     public long? SnapshotRevision { get; init; }
+    public string? SourceName { get; init; }
+    internal int? RelayHops { get; init; }
+    internal string? RelayObserver { get; init; }
+    internal string? RelayObserverName { get; init; }
+    internal string? RelayBody { get; init; }
 }
 
 internal sealed class ContextKnowledge
