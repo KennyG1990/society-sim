@@ -25,6 +25,11 @@ Leave checkpointEncoding absent for the original Host/1 JSON format. With a curr
   - Repeating a dropped signal is refused as late. Its `eventId` can be used again for a new signal.
   - A new `postShortageOrder` can't name a dropped signal as its `commerceReference`. Orders posted before it was dropped go on as usual.
   - Turning the option off later keeps the rest of the history, but doesn't bring dropped signals back.
+- **Trade state (opt-in):** `compaction.retainTrades` (`0..100000`) saves what the trade book knows (`commerce.state`): lots, offers, orders, agreements, workshops, firms and the rest. Opening the save loads this and checks it against the trades and payments, instead of replaying every trade.
+  - **No trades are dropped yet.** For now every number does the same, and saves get neither smaller nor faster to open.
+  - `tradeStatus` lists its rows by ID instead of in the order they came up.
+  - A save that has the state keeps it, also after you leave the option out.
+  - `commerce` reports `tradeStateVersion: 1` in `modules`. Engines without it can't open such a save, so keep a copy from before you turn it on.
 - **Caravan fingerprints (opt-in):** `compaction.omitCaravanManifests: true` leaves `network.summary.caravanManifests` out of the save. Opening rebuilds the list from the network events, and `networkDigest` still covers every caravan. No reply changes.
 - **Check first:** `markets` reports `marketHistoryVersion: 1` in `modules` on engines that have these two options.
 - **One-way:** engines without these two options can't open a save that dropped signals, or one that left out a caravan list. Keep a copy from before you turn them on if you may need to go back.

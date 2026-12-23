@@ -186,6 +186,7 @@ try
     ActorRoundsContract.Check(directory.FullName);
     SocialTellableContract.Check(directory.FullName);
     UsedUpGoodsContract.Check(directory.FullName);
+    SavedTradeStateContract.Check(directory.FullName);
 }
 finally
 {

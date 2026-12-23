@@ -39,7 +39,10 @@ public sealed record TradeView(long Tick, Lot[] Lots, Offer[] Offers, Cargo[] Or
     public LeaseView[]? Leases { get; init; }
 }
 internal sealed record Exchange(Trade Input, string? Selected = null, Dispatch? Dispatch = null);
-internal sealed record CommerceImage(Exchange[] Events);
+internal sealed record CommerceImage(Exchange[] Events)
+{
+    public TradeState? State { get; init; }
+}
 internal sealed record CrewPoolLot(string CommitId, string ProjectId, string StageId, string ContributorId,
     string Site, string Good, int Units, int Condition);
 internal sealed record CaravanCargoLot(string Key, string CaravanId, string OriginalLotId, string Owner,
@@ -603,22 +606,27 @@ internal sealed partial class Commerce(string world)
         return true;
     }
 
-    public TradeView View() => new(Tick,lots.Values.ToArray(),offers.Values.ToArray(),deliveries.Values.ToArray(),
-        loans.Values.ToArray(),deliveries.Values.Sum(d => (decimal)d.Units*(d.Price+d.Wage)),
+    public TradeView View() => new(Tick,Rows(lots).ToArray(),Rows(offers).ToArray(),Rows(deliveries).ToArray(),
+        Rows(loans).ToArray(),deliveries.Values.Sum(d => (decimal)d.Units*(d.Price+d.Wage)),
         firms.Union(suppliers,StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray())
-        { SupplyPolicies=policies.Count==0 ? null : policies.Values.ToArray(),
-            Workshops=shops.Count==0 ? null : shops.Values.Select(Status).ToArray(),
-            Applications=applications.Count==0 ? null : applications.Values.Select(CurrentBid).ToArray(),
-            FreightBids=bids.Count==0 ? null : bids.Values.ToArray(),
-            Procurement=plans.Count==0 ? null : plans.Values.Select(p=>p.View()).ToArray(),
+        { SupplyPolicies=policies.Count==0 ? null : Rows(policies).ToArray(),
+            Workshops=shops.Count==0 ? null : Rows(shops).Select(Status).ToArray(),
+            Applications=applications.Count==0 ? null : Rows(applications).Select(CurrentBid).ToArray(),
+            FreightBids=bids.Count==0 ? null : Rows(bids).ToArray(),
+            Procurement=plans.Count==0 ? null : Rows(plans).Select(p=>p.View()).ToArray(),
             Firms=firmRecords.Count==0 ? null : firmRecords.Values.OrderBy(f=>f.FirmId,StringComparer.Ordinal).Select(f=>f.View()).ToArray(),
             Leases=leaseRecords.Count==0 ? null : leaseRecords.Values.OrderBy(l=>l.LeaseId,StringComparer.Ordinal).Select(l=>l.View()).ToArray() };
-    public CommerceImage Capture() => new(log.Values.ToArray());
+    public CommerceImage Capture() => compact ? CaptureCompact() : new(log.Values.ToArray());
     public static Commerce Restore(CommerceImage image, AccountLedger? bank, string world)
     {
         var book = new Commerce(world);
         try
         {
+            if (image.State is {} state)
+            {
+                book.LoadState(image.Events,state,bank);
+                return book;
+            }
             foreach (var e in image.Events)
                 if (!book.Execute(e.Input,bank,null,true,e.Selected,e.Dispatch)) throw new InvalidDataException("Duplicate trade.");
             // Settle verified each expected leg by identity and amount. A surplus row has no cause.

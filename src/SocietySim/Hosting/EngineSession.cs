@@ -606,6 +606,7 @@ public sealed partial class EngineSession : IDisposable
             behavior.RuntimeRetainSettledHazards = checkpointEncoding == "br2" ? compactionPolicy.RetainSettledHazards : null;
             behavior.RuntimeRetainSustainedEvents = checkpointEncoding == "br2" ? compactionPolicy.RetainSustainedEvents : null;
         }
+        if (checkpointEncoding == "br2" && compactionPolicy.RetainTrades != null) commerce?.KeepState();
         if (markets != null) markets.RetainSignals = checkpointEncoding == "br2" ? compactionPolicy.RetainMarketSignals : null;
         if (memory != null)
         {
@@ -3743,7 +3744,7 @@ public sealed partial class EngineSession : IDisposable
             else if (restored.Epoch != null || restored.Memory?.Compacted != null ||
                      restored.Economy?.Compacted != null || restored.Workday?.Compacted != null ||
                      restored.Behavior?.Autonomy?.FoldedMap != null || restored.Markets?.Folded != null ||
-                     restored.Behavior?.CompactedNeedDeltas != null ||
+                     restored.Behavior?.CompactedNeedDeltas != null || restored.Commerce?.State != null ||
                      Behavior.CompletionsWithoutOrder(restored.Behavior?.Autonomy?.Work).Any())
             {
                 throw new InvalidDataException("Unexpected epoch metadata on non-epoch checkpoint.");
