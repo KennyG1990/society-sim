@@ -31,15 +31,23 @@ internal static class SaveEdits
             throw new Exception($"Expected an edited save to open, got '{refused}'.");
     }
 
+    /// <summary>What a save of any encoding says.</summary>
+    internal static JsonObject Read(string slot) => Read(File.ReadAllBytes(slot), out _, out _);
+
+    private static JsonObject Read(byte[] raw, out int body, out bool plain)
+    {
+        body = Array.IndexOf(raw, (byte)'\n') + 1;
+        if (body == 0 || raw.Length < body + 32) throw new Exception("Setup: the save has no header or checksum.");
+        plain = Encoding.UTF8.GetString(raw, 0, body) == "SocietySim.Host/1\n";
+        using var source = new MemoryStream(raw, body + 32, raw.Length - body - 32);
+        using Stream text = plain ? source : new BrotliStream(source, CompressionMode.Decompress);
+        return JsonNode.Parse(text)!.AsObject();
+    }
+
     private static string? TryOpen(HostManifest manifest, string slot, Action<JsonObject> edit, bool seal, Action<EngineSession>? use = null)
     {
         byte[] raw = File.ReadAllBytes(slot);
-        int body = Array.IndexOf(raw, (byte)'\n') + 1;
-        if (body == 0 || raw.Length < body + 32) throw new Exception("Setup: the save has no header or checksum.");
-        bool plain = Encoding.UTF8.GetString(raw, 0, body) == "SocietySim.Host/1\n";
-        using var source = new MemoryStream(raw, body + 32, raw.Length - body - 32);
-        using Stream text = plain ? source : new BrotliStream(source, CompressionMode.Decompress);
-        var save = JsonNode.Parse(text)!.AsObject();
+        var save = Read(raw, out int body, out bool plain);
         string before = save.ToJsonString();
         Seal(save);
         if (save.ToJsonString() != before) throw new Exception("Setup: resealing an unedited save must not change it.");

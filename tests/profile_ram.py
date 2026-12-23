@@ -10,7 +10,8 @@ HOST = Path(__file__).resolve().parents[1] / "tests/HostContract/bin/Release/net
 
 
 def profile(dotnet, repeat):
-    env = dict(os.environ, DOTNET_PROCESSOR_COUNT="1")
+    # The test host's own settings suit four tests at once. Measure with the defaults that a game gets.
+    env = dict(os.environ, DOTNET_PROCESSOR_COUNT="1", DOTNET_gcServer="0", DOTNET_gcConcurrent="1")
     with TemporaryDirectory() as folder:
         for n in range(1, repeat + 1):
             slot = Path(folder) / f"run-{n}.sim"

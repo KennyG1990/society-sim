@@ -14,7 +14,7 @@ internal sealed class RunsAloneAttribute : Attribute;
 internal static class ContractRunner
 {
     // How many tests there were when this was written. Fewer means that some got lost.
-    private const int Least = 49;
+    private const int Least = 51;
     private const int AtOnce = 4;
 
     internal sealed record Test(string Name, Action<string> Check, bool Alone);
@@ -40,13 +40,15 @@ internal static class ContractRunner
         {
             var checks = type.GetMethods(any).Where(m => m.Name == "Check").ToArray();
             if (checks.Length == 0 && !type.Name.EndsWith("Contract", StringComparison.Ordinal)) continue;
-            if (checks is [{ IsStatic: true, IsGenericMethod: false } check] && check.ReturnType == typeof(void) &&
+            if (checks is [{ IsStatic: true, IsAbstract: false, IsGenericMethod: false } check] && check.ReturnType == typeof(void) &&
                 check.GetParameters() is [{ ParameterType: var given }] && given == typeof(string) && !type.ContainsGenericParameters)
                 tests.Add(new(type.Name, check.CreateDelegate<Action<string>>(), type.IsDefined(typeof(RunsAloneAttribute))));
             else
                 problems.Add($"{type.FullName} looks like a contract test but needs exactly one 'static void Check(string directory)'.");
         }
-        foreach (var twice in tests.GroupBy(t => t.Name).Where(g => g.Count() > 1)) problems.Add($"Two contract tests are called {twice.Key}.");
+        // On Windows and macOS, folders whose names differ only in case are the same folder.
+        foreach (var twice in tests.GroupBy(t => t.Name, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1))
+            problems.Add($"Two contract tests are called {twice.Key}.");
         return ([.. tests], [.. problems]);
     }
 
@@ -84,27 +86,47 @@ internal static class ContractRunner
 [RunsAlone]
 internal static class ContractRunnerContract
 {
-    private static class Good { internal static void Check(string directory) => File.WriteAllText(Path.Combine(directory, "ran"), ""); }
-    [RunsAlone] private static class Alone { public static void Check(string directory) { } }
+    private static int running, company;
+    private static class Good
+    {
+        internal static void Check(string directory)
+        {
+            Interlocked.Increment(ref running);
+            Thread.Sleep(50);
+            File.WriteAllText(Path.Combine(directory, "ran"), "");
+            Interlocked.Decrement(ref running);
+        }
+    }
+    private static class GOOD { internal static void Check(string directory) => Good.Check(directory); }
+    [RunsAlone] private static class Tidy
+    {
+        public static void Check(string directory)
+        {
+            for (int i = 0; i < 20; i++, Thread.Sleep(5)) company += Volatile.Read(ref running);
+        }
+    }
     private static class Broken { internal static void Check(string directory) => throw new InvalidOperationException("broken on purpose"); }
     private static class NoFolder { internal static void Check() { } }
     private static class Unwaited { internal static Task Check(string directory) => Task.CompletedTask; }
     private sealed class NotStatic { internal void Check(string directory) { } }
     private static class TwoChecks { internal static void Check(string directory) { } internal static void Check(int number) { } }
     private static class MisspelledContract { internal static void Chek(string directory) { } }
+    private interface IPromise { static abstract void Check(string directory); }
     private static class Helper { internal static void Help() { } }
 
     internal static void Check(string directory)
     {
-        var (tests, problems) = ContractRunner.Find([typeof(NoFolder), typeof(Helper), typeof(Good), typeof(Unwaited), typeof(Alone), typeof(NotStatic),
-            typeof(TwoChecks), typeof(MisspelledContract)]);
-        Require(tests.Select(t => (t.Name, t.Alone)).SequenceEqual([("Alone", true), ("Good", false)]), "The two good tests must be found in order of name.");
-        foreach (string name in new[] { "NoFolder", "Unwaited", "NotStatic", "TwoChecks", "MisspelledContract" })
+        var (tests, problems) = ContractRunner.Find([typeof(NoFolder), typeof(Helper), typeof(Good), typeof(Unwaited), typeof(Tidy), typeof(NotStatic),
+            typeof(TwoChecks), typeof(MisspelledContract), typeof(IPromise)]);
+        Require(tests.Select(t => (t.Name, t.Alone)).SequenceEqual([("Good", false), ("Tidy", true)]), "The two good tests must be found in order of name.");
+        foreach (string name in new[] { "NoFolder", "Unwaited", "NotStatic", "TwoChecks", "MisspelledContract", "IPromise" })
             Require(problems.Count(p => p.Contains($"+{name} ")) == 1, $"{name} must be reported.");
-        Require(problems.Length == 5, "A class that only helps is no problem.");
-        Require(ContractRunner.Find([typeof(Good), typeof(Good)]).Problems.Length == 1, "Two tests with one name would share a folder.");
+        Require(problems.Length == 6, "A class that only helps is no problem.");
+        foreach (var same in new[] { typeof(Good), typeof(GOOD) })
+            Require(ContractRunner.Find([typeof(Good), same]).Problems.Length == 1, "Two tests with one name would share a folder.");
 
         Require(ContractRunner.Run(tests, directory).Length == 2 && File.Exists(Path.Combine(directory, "Good", "ran")), "Each test runs in its own folder.");
+        Require(company == 0, "Nothing may run next to a test that runs alone.");
         File.Delete(Path.Combine(directory, "Good", "ran"));
         string? said = null;
         var error = Console.Error;
