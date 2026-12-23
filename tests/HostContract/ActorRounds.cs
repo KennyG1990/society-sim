@@ -38,7 +38,7 @@ internal static class ActorRoundsContract
         Shortage(Path.Combine(directory, "rounds-shortage.sim"));
         Crowd(Path.Combine(directory, "rounds-crowd.sim"));
         Report(Path.Combine(directory, "rounds-report.sim"));
-        foreach (string kind in new[] { "need", "commitment", "stopped by hazard", "nap", "agreement" })
+        foreach (string kind in new[] { "need", "commitment", "stopped by hazard", "nap", "agreement", "lost right", "no access" })
             Require(seen.GetValueOrDefault(kind) > 0, $"Setup: no world had '{kind}', only {string.Join(", ", seen.Select(s => $"{s.Key} {s.Value}"))}.");
         Console.WriteLine($"PASS: ActorRounds (#384, #396) {Worlds} worlds with free time and hazards give the same answers for any step budget and any pace of the host.");
     }
@@ -96,7 +96,7 @@ internal static class ActorRoundsContract
                 [.. new[] { "bread", "bed", "game", "tool" }.Where(kind => kind != "bed" || i % 2 == 0).Select(kind => $"{kind}{i}")])
             { Sheltered = i == places - 1 ? true : null, Tags = i == 0 ? ["plaza"] : null };
         }).ToArray();
-        game.SetupAutonomy(new(sites, Execution: "sim"));
+        game.SetupAutonomy(new(sites, Execution: "sim", Retention: Next(2) == 0 ? 100 : 9));
         for (int i = 0; i < people; i++)
         {
             foreach (string need in Needs) game.AddNeed(new($"a{i}", need, 40 + Next(60)));
@@ -114,12 +114,16 @@ internal static class ActorRoundsContract
         long now = 0, batch = 0, cursor = 0;
         var storms = new Dictionary<string, long>();
         var helps = new Dictionary<string, long>();
+        var keys = new Dictionary<string, long>();
+        var doors = new Dictionary<(string, string), long>();
+        // A key opens every place. The host takes it back and returns it as it likes.
+        bool Key(string key, bool available) => Try(() => game.ReportEntitlement(new("rounds", key, "guild", keys[key] = keys.GetValueOrDefault(key) + 1, now, now + 60, available)));
         for (int turn = 0; turn < 40; turn++)
         {
             for (int calls = Next(4); calls > 0; calls--)
             {
                 string id = $"{turn}-{calls}", who = Who(), at = game.ReadAutonomy(new(who)).Actor!.Place;
-                switch (Next(7))
+                switch (Next(10))
                 {
                     case 0:
                         string storm = $"storm{Next(3)}";
@@ -140,16 +144,30 @@ internal static class ActorRoundsContract
                         if (Try(() => game.SetHelpPolicy(new(who, helps.GetValueOrDefault(who) + 1, now, now + 1 + Next(2) * Next(12), Needs[Next(3)], 40 + Next(60), 1 + Next(4), "shared", []))))
                             helps[who] = helps.GetValueOrDefault(who) + 1;
                         break;
-                    case 4 or 5:
-                        string other = Who();
+                    case 4 or 5 or 9:
+                        string other = Who(), tool = $"tool{at[1..]}", key = $"key{Next(4)}";
+                        bool needsKey = Next(3) != 0 && Key(key, true);
                         var term = new OfferTerm("shift")
                         {
-                            ValidUntil = now + 30, Duties = [new LinkedDuty("duty", "serve", 1, $"tool{at[1..]}", now + 1 + Next(6), now + 14)]
+                            ValidUntil = now + 30, Duties = [new LinkedDuty("duty", "serve", 1, tool, now + 1 + Next(6), now + 14)],
+                            Rights = needsKey ? [new LinkedRight("enter", key, now, now + 1 + Next(12), ActionId: "serve", Version: 1, TargetId: tool)] : null
                         };
                         if (Try(() => game.SubmitOffer(new(id, 1, who, other, "guild", now + 5, [term]))) &&
                             game.ConsiderOffer(new(id, 1, who, "guild")) is { Token: { } token } answer &&
                             Try(() => game.AuthorizeOffer(new(id, 1, who, "guild", answer.TermId!, token, true))))
+                        {
                             Saw("agreement");
+                            if (needsKey && Next(4) != 0 && Key(key, false)) Saw("lost right");
+                        }
+                        break;
+                    case 7:
+                        string lost = $"key{Next(4)}";
+                        if (keys.ContainsKey(lost)) Key(lost, Next(3) == 0);
+                        break;
+                    case 8:
+                        bool access = Next(2) == 0;
+                        doors[(who, at)] = doors.GetValueOrDefault((who, at)) + 1;
+                        if (Try(() => game.ReportFacility(new(who, at, "warden", doors[(who, at)], now, access, true, []))) && !access) Saw("no access");
                         break;
                 }
             }
