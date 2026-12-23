@@ -186,6 +186,7 @@ try
     LeftVisitsContract.Check(directory.FullName);
     ClockKeepsMovingContract.Check(directory.FullName);
     ActorRoundsContract.Check(directory.FullName);
+    SocialTellableContract.Check(directory.FullName);
 }
 finally
 {
