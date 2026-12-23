@@ -1421,6 +1421,38 @@ internal static class DiplomacyContract
                 "Explicit AffiliationId filter must narrow evaluation to that affiliation.");
         }
 
+        // Challenger M1 regression: affiliationless group member and explicit ActorId+GroupId inherit grp.AffiliationId for live sensor tracks
+        string grpSensSlot = Path.Combine(root, "dip-grp-sensors.sim");
+        var mfGrpSens = Manifest("w-dip-grp-sens", ["command", "sensors"], [], encoding: null);
+        using (var sgs = EngineSession.Connect(mfGrpSens, grpSensSlot))
+        {
+            sgs.BindActor(new("hk-il", "ind-lead", "officer", Affiliations: ["indigo"]));
+            sgs.BindActor(new("hk-afl", "affless-s", "trooper"));
+            sgs.BindActor(new("hk-slv", "silv-s", "trooper", Affiliations: ["silver"]));
+            sgs.BindActor(new("hk-crm", "crim-foe", "raider", Affiliations: ["crimson"]));
+            sgs.DefineCommandGroup(new("cg-ind", 0, "grp-ind", "ind-lead", AffiliationId: "indigo",
+                Members: [new("affless-s", "trooper"), new("silv-s", "trooper")], SiteId: "post-1"));
+            sgs.DefineDiplomaticTreaty(new("tr-ic", 0, "war-ic", "establish", "hostile", ["indigo", "crimson"]));
+            sgs.DefinePostureRule(new("pr-ind", 0, "rule-ind", "affiliation", "indigo",
+                DefaultPosture: "patrol", DisengagePosture: "withdraw", HostileContactTrigger: true));
+            sgs.ReportSensorDetection(new("sd-ic", 0, "trk-ic", "indigo", "identified", 90,
+                SiteId: "post-1", SubjectId: "crim-foe", Category: "contact"));
+
+            var evalAffless = sgs.EvaluatePosture(new(ActorId: "affless-s"));
+            Require(evalAffless.WinningRuleId == "rule-ind" &&
+                    evalAffless.DisengageTriggered &&
+                    evalAffless.RecommendedPosture == "withdraw" &&
+                    evalAffless.TriggeredReasons.Contains("hostileContact"),
+                $"Affiliationless group member missed inherited group sensor tracks: {string.Join(',', evalAffless.TriggeredReasons)}");
+
+            var evalGrpOverride = sgs.EvaluatePosture(new(ActorId: "silv-s", GroupId: "grp-ind"));
+            Require(evalGrpOverride.WinningRuleId == "rule-ind" &&
+                    evalGrpOverride.DisengageTriggered &&
+                    evalGrpOverride.RecommendedPosture == "withdraw" &&
+                    evalGrpOverride.TriggeredReasons.Contains("hostileContact"),
+                $"ActorId+GroupId query failed to use grp-ind sensor tracks: {string.Join(',', evalGrpOverride.TriggeredReasons)}");
+        }
+
         // M4: Decision event count parity over 30 ticks with recovering cohesion vs steady cohesion (and 1-tick vs 30-tick jump)
         static int CountActionEvents(string slotPath, string worldName, int recoveryRate, bool jump)
         {
@@ -1444,18 +1476,30 @@ internal static class DiplomacyContract
             long b = 0;
             AdvanceUntilActorDone(s, 0, ref b);
 
+            int StepCollect(long until)
+            {
+                int total = 0;
+                for (int guard = 0; guard < 64; guard++)
+                {
+                    var res = s.AdvanceAutonomy(new(until, 256, ++b));
+                    total += res.Events.Length;
+                    if (res.Tick >= until && res.CaughtUp) return total;
+                }
+                throw new Exception($"M4 autonomy did not catch up to {until}.");
+            }
+
             int events = 0;
             if (jump)
             {
                 s.AdvanceDiplomacy(new("adv-m4-jump", 30));
-                events += s.AdvanceAutonomy(new(30, 1024, ++b)).Events.Length;
+                events += StepCollect(30);
             }
             else
             {
                 for (long t = 1; t <= 30; t++)
                 {
                     s.AdvanceDiplomacy(new($"adv-m4-{t}", t));
-                    events += s.AdvanceAutonomy(new(t, 1024, ++b)).Events.Length;
+                    events += StepCollect(t);
                 }
             }
             return events;

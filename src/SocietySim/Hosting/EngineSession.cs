@@ -2994,13 +2994,18 @@ public sealed partial class EngineSession : IDisposable
 
         string? resolvedGroup = null;
         string[] resolvedAffs = [];
+        bool resolvedFromGroup = false;
         string? resolvedSite = null;
         if (command != null && q.GroupId != null)
         {
             var grp = command.Status(new(GroupId: q.GroupId, IncludeDissolved: true)).Groups.FirstOrDefault();
             if (grp != null)
             {
-                if (q.AffiliationId == null && grp.AffiliationId != null) resolvedAffs = [grp.AffiliationId];
+                if (q.AffiliationId == null && grp.AffiliationId != null)
+                {
+                    resolvedAffs = [grp.AffiliationId];
+                    resolvedFromGroup = true;
+                }
                 if (q.SiteId == null) resolvedSite = grp.SiteId;
             }
         }
@@ -3014,9 +3019,15 @@ public sealed partial class EngineSession : IDisposable
             if (q.AffiliationId == null)
             {
                 var actorAffs = identities?.AffiliationsUnsafe(q.ActorId);
-                resolvedAffs = actorAffs is { Length: > 0 }
-                    ? actorAffs
-                    : (grp?.AffiliationId != null ? [grp.AffiliationId] : []);
+                if (actorAffs is { Length: > 0 })
+                {
+                    resolvedAffs = actorAffs;
+                }
+                else if (grp?.AffiliationId != null)
+                {
+                    resolvedAffs = [grp.AffiliationId];
+                    resolvedFromGroup = true;
+                }
             }
             if (q.SiteId == null)
                 resolvedSite = behavior?.SiteOfActor(q.ActorId) ?? grp?.SiteId;
@@ -3035,44 +3046,49 @@ public sealed partial class EngineSession : IDisposable
             : null;
 
         int? liveHostiles = null;
-        if (q.HostileContactCount == null && sensors != null && (q.ActorId != null || effAffs.Length > 0))
+        if (q.HostileContactCount == null && sensors != null)
         {
-            string? sensorActor = q.AffiliationId == null ? q.ActorId : null;
-            string? sensorAff = sensorActor == null ? (q.AffiliationId ?? (effAffs.Length > 0 ? effAffs[0] : null)) : null;
-            liveHostiles = sensors.CountMatchingLiveContacts(
-                actorId: sensorActor,
-                affiliationId: sensorAff,
-                asOfTick: asOf,
-                siteId: q.SiteId ?? (q.RegionId == null ? effSite : null),
-                regionId: q.RegionId,
-                ids: identities!,
-                siteToRegion: regions == null ? null : regions.RegionOfSite,
-                predicate: (trackAff, category, properties, subjectId) =>
-                {
-                    bool hostileTag = string.Equals(category, "hostile", StringComparison.Ordinal) ||
-                        properties.Any(p => string.Equals(p.Key, "hostile", StringComparison.Ordinal) &&
-                                            string.Equals(p.Value, "true", StringComparison.OrdinalIgnoreCase));
-                    bool hostileParty = false;
-                    if (subjectId != null)
+            bool useActorSensorScope = q.AffiliationId == null && q.ActorId != null && !resolvedFromGroup &&
+                (identities?.AffiliationsUnsafe(q.ActorId)?.Length ?? 0) > 0;
+            string? sensorActor = useActorSensorScope ? q.ActorId : null;
+            string? sensorAff = sensorActor == null ? (effAffs.Length > 0 ? effAffs[0] : null) : null;
+            if (sensorActor != null || sensorAff != null)
+            {
+                liveHostiles = sensors.CountMatchingLiveContacts(
+                    actorId: sensorActor,
+                    affiliationId: sensorAff,
+                    asOfTick: asOf,
+                    siteId: q.SiteId ?? (q.RegionId == null ? effSite : null),
+                    regionId: q.RegionId,
+                    ids: identities!,
+                    siteToRegion: regions == null ? null : regions.RegionOfSite,
+                    predicate: (trackAff, category, properties, subjectId) =>
                     {
-                        if (q.AffiliationId != null)
-                            hostileParty = book.IsHostilePairAt(q.AffiliationId, subjectId, asOf, identities!);
-                        else if (trackAff != null && book.IsHostilePairAt(trackAff, subjectId, asOf, identities!))
-                            hostileParty = true;
-                        else
+                        bool hostileTag = string.Equals(category, "hostile", StringComparison.Ordinal) ||
+                            properties.Any(p => string.Equals(p.Key, "hostile", StringComparison.Ordinal) &&
+                                                string.Equals(p.Value, "true", StringComparison.OrdinalIgnoreCase));
+                        bool hostileParty = false;
+                        if (subjectId != null)
                         {
-                            foreach (string aff in effAffs)
+                            if (q.AffiliationId != null)
+                                hostileParty = book.IsHostilePairAt(q.AffiliationId, subjectId, asOf, identities!);
+                            else if (trackAff != null && book.IsHostilePairAt(trackAff, subjectId, asOf, identities!))
+                                hostileParty = true;
+                            else
                             {
-                                if (book.IsHostilePairAt(aff, subjectId, asOf, identities!))
+                                foreach (string aff in effAffs)
                                 {
-                                    hostileParty = true;
-                                    break;
+                                    if (book.IsHostilePairAt(aff, subjectId, asOf, identities!))
+                                    {
+                                        hostileParty = true;
+                                        break;
+                                    }
                                 }
                             }
                         }
-                    }
-                    return hostileTag || hostileParty;
-                });
+                        return hostileTag || hostileParty;
+                    });
+            }
         }
 
         int? liveSupplyBps = null;
