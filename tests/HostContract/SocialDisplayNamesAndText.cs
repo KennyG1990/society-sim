@@ -507,9 +507,6 @@ internal static class SocialDisplayNamesAndTextContract
         s.SetupAutonomy(new([new("plaza", [], ["b1"])]));
         s.SupplyTarget(new("b1", "bench", 2, 1));
         s.AddNeed(new("l", "rest", 40));
-        s.EnrollActor(new("l", "plaza"));
-        s.AddNeed(new("src", "rest", 100));
-        s.EnrollActor(new("src", "plaza"));
 
         s.RecordSocial(new("s-msg", 0, "src", "see", Subject: "bench", Predicate: "status", Value: "clear", Until: 20)
         { Text = "The plaza bench is dry." });
