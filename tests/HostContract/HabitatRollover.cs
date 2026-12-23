@@ -9,11 +9,12 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using SocietySim.Hosting;
 
-/// <summary>With retainHabitatChanges, a running world folds old map changes instead of refusing new ones for good (#332).</summary>
+/// <summary>With retainHabitatChanges, a running world folds old map changes instead of refusing new ones for good (#332) and forgets them (#378).</summary>
 internal static class HabitatRolloverContract
 {
     private const int Limit = 65_536, Retain = 64;
-    private const string Full = "Invalid habitat revision.", Conflict = "Conflicting habitat revision.";
+    private const string Full = "Invalid habitat revision.", Conflict = "Conflicting habitat revision.",
+        TooOld = "older than the changes that are still known";
 
     private static void Require(bool ok, string message)
     {
@@ -39,7 +40,7 @@ internal static class HabitatRolloverContract
     private sealed class World : IDisposable
     {
         private readonly string slot;
-        private readonly int? retain;
+        private int? retain;
         internal EngineSession Game { get; private set; }
         internal int Changes { get; private set; }
 
@@ -114,24 +115,27 @@ internal static class HabitatRolloverContract
             return stop;
         }
 
-        internal JsonObject Saved()
+        internal JsonObject Saved() => Saved(Game, slot);
+
+        internal static JsonObject Saved(EngineSession game, string slot)
         {
-            Game.Save();
+            game.Save();
             byte[] data = File.ReadAllBytes(slot);
             int body = Array.IndexOf(data, (byte)'\n') + 1 + SHA256.HashSizeInBytes;
             using var text = new BrotliStream(new MemoryStream(data, body, data.Length - body), CompressionMode.Decompress);
             return JsonNode.Parse(text)!.AsObject();
         }
 
-        internal void Reopen()
+        internal void Reopen(int? newRetain = null)
         {
             Game.Save();
             Game.Dispose();
+            retain = newRetain ?? retain;
             Game = EngineSession.Connect(Manifest(retain), slot);
         }
 
         /// <summary>Expects an edited save to be refused, even though its checksum is right.</summary>
-        internal void Forged(string expected, Action<JsonObject> change)
+        internal void Forged(string expected, Action<JsonObject> change, Action<EngineSession>? opened = null)
         {
             var save = Saved();
             change(save["behavior"]!["autonomy"]!.AsObject());
@@ -141,7 +145,11 @@ internal static class HabitatRolloverContract
             byte[] body = packed.ToArray();
             string copy = slot + ".forged", refused = "opened";
             File.WriteAllBytes(copy, [.. "SocietySim.Host/E\n"u8, .. SHA256.HashData(body), .. body]);
-            try { EngineSession.Connect(Manifest(retain), copy).Dispose(); }
+            try
+            {
+                using var forged = EngineSession.Connect(Manifest(retain), copy);
+                opened?.Invoke(forged);
+            }
             catch (InvalidDataException ex) { refused = ex.InnerException?.Message ?? ex.Message; }
             Require(refused.Contains(expected, StringComparison.Ordinal), $"Expected '{expected}', got '{refused}'.");
         }
@@ -152,14 +160,15 @@ internal static class HabitatRolloverContract
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
         ("one long session", LongSession), ("old stop", OldStop), ("forged stop", ForgedStop), ("slow road", SlowRoad), ("paused activity", PausedActivity),
-        ("trip under way", TripUnderWay), ("refused change", RefusedChange), ("resealed stop", ResealedStop), ("same save", SameSave)
+        ("trip under way", TripUnderWay), ("refused change", RefusedChange), ("resealed stop", ResealedStop), ("same save", SameSave),
+        ("same answers", SameAnswers), ("fingerprints", Fingerprints), ("larger window", LargerWindow), ("no folding", NoFolding)
     ];
 
     public static void Check(string root)
     {
         Directory.CreateDirectory(root);
         foreach (var (_, run) in Sections) run(root);
-        Console.WriteLine("PASS: HabitatRollover (#332) a running world folds old map changes, and only trips and work under way hold it back.");
+        Console.WriteLine("PASS: HabitatRollover (#332, #378) a running world folds and forgets old map changes, and only trips and work under way hold it back.");
     }
 
     private static void LongSession(string root)
@@ -167,11 +176,16 @@ internal static class HabitatRolloverContract
         using var world = new World(root, "long");
         void Repeats()
         {
-            foreach (int revision in new[] { 1, 2, Limit, world.Changes - Retain, world.Changes - 1, world.Changes })
+            foreach (int revision in new[] { world.Changes - Retain + 1, world.Changes - 1, world.Changes })
             {
                 Require(!world.Game.ReviseHabitat(World.Door(revision)), $"Repeating change {revision} must do nothing.");
                 Refused(() => world.Game.ReviseHabitat(World.Door(revision) with { SiteId = "hub" }), Conflict, $"A different change {revision} was accepted.");
             }
+            string before = world.Game.ReadStats().ToString()!;
+            foreach (int revision in new[] { 1, 2, Limit, world.Changes - Retain })
+                foreach (var late in new[] { World.Door(revision), World.Door(revision) with { SiteId = "hub" } })
+                    Refused(() => world.Game.ReviseHabitat(late), TooOld, $"Change {revision} came too late.");
+            Require(world.Game.ReadStats().ToString() == before, "A late repeat must change nothing.");
             Refused(() => world.Game.ReviseHabitat(World.Door(world.Changes + 2)), Full, "A change skipped a revision.");
         }
         while (world.Changes < Limit + 4_000)
@@ -180,9 +194,17 @@ internal static class HabitatRolloverContract
             Require(world.Changes - world.Folded <= Retain + 256, $"The running world kept {world.Changes - world.Folded} changes.");
         }
         Repeats();
-        var map = world.Saved()["behavior"]!["autonomy"]!;
+        var save = world.Saved();
+        var map = save["behavior"]!["autonomy"]!;
         Require(map["changes"]!.AsArray().Count == Retain && map["foldedMap"]!["foldedThroughRevision"]!.GetValue<int>() == world.Changes - Retain &&
-            map["foldedMap"]!["foldedHashes"]!.AsObject().Count == world.Changes - Retain, "The save must keep the newest changes and fold the rest.");
+            !map["foldedMap"]!.AsObject().ContainsKey("foldedHashes"), "The save must keep the newest changes and fold the rest.");
+        using (var young = new World(root, "young"))
+        {
+            // Only the numbers get longer: one more digit per kept change, and a few more elsewhere.
+            young.ChangeUpTo(2_001);
+            int grown = save.ToJsonString().Length - young.Saved().ToJsonString().Length;
+            Require(grown is >= 0 and <= Retain + 32, $"The save grew by {grown} characters between change 2,001 and {world.Changes}.");
+        }
         world.Reopen();
         Repeats();
         world.Change();
@@ -332,6 +354,9 @@ internal static class HabitatRolloverContract
         world.ChangeUpTo(1_000);
         world.Reopen();
         Require(world.Folded == 9 && world.Ada.Step == walk, "A trip under way must keep the map it started with.");
+        foreach (int revision in new[] { 9, 10, 992 })
+            Refused(() => world.Game.ReviseHabitat(World.Door(revision)), TooOld, $"Change {revision} is held for the trip only.");
+        Require(!world.Game.ReviseHabitat(World.Door(993)), "The newest changes must still be known.");
         world.ChangeUpTo(Limit + 9);
         Refused(world.Change, Full, "Changes the trip still needs were dropped.");
         world.Reopen();
@@ -366,6 +391,95 @@ internal static class HabitatRolloverContract
         }
         world.Change();
         Require(world.Folded == 256, $"The next good change must fold, got {world.Folded}.");
+    }
+
+    // Whether a change is still known depends only on its age, not on when the world last folded or was opened.
+    private static void SameAnswers(string root)
+    {
+        static string Answer(World world, HabitatChange change)
+        {
+            try { return world.Game.ReviseHabitat(change).ToString(); }
+            catch (ArgumentException ex) { return ex.Message; }
+        }
+        foreach (int retain in new[] { 0, 1, 5 })
+            foreach (bool underWay in new[] { false, true })
+            {
+                using var running = new World(root, $"answers-running-{retain}-{underWay}", retain);
+                using var reopened = new World(root, $"answers-reopened-{retain}-{underWay}", retain);
+                var worlds = new[] { running, reopened };
+                foreach (var world in worlds)
+                {
+                    world.ChangeUpTo(4);
+                    if (underWay) Require(world.Step().MapRevision == 4, "Setup: the trip must know its map.");
+                }
+                while (running.Changes < 600)
+                {
+                    foreach (var world in worlds) world.ChangeUpTo(world.Changes + 7);
+                    reopened.Reopen();
+                    int now = running.Changes;
+                    foreach (int revision in new[] { 1, 3, 4, 5, now - 200, now - retain - 1, now - retain, now - retain + 1, now - 1, now }.Where(r => r >= 1 && r <= now))
+                        foreach (var change in new[] { World.Door(revision), World.Door(revision) with { SiteId = "hub" } })
+                        {
+                            string expected = revision <= now - retain ? TooOld : change.SiteId == "hub" ? Conflict : "False";
+                            foreach (var world in worlds)
+                                Require(Answer(world, change).Contains(expected, StringComparison.Ordinal),
+                                    $"Retain {retain}, change {revision} of {now}, {(world == running ? "running" : "reopened")}: expected '{expected}', got '{Answer(world, change)}'.");
+                        }
+                }
+            }
+    }
+
+    // Saves from before #378 hold a fingerprint of every folded change. They open, and the fingerprints are gone in the next save.
+    private static void Fingerprints(string root)
+    {
+        using var world = new World(root, "fingerprints", retain: 8);
+        world.ChangeUpTo(300);
+        static JsonObject Map(JsonObject autonomy) => autonomy["foldedMap"]!.AsObject();
+        void Old(JsonObject autonomy, int from, int to)
+        {
+            var hashes = new JsonObject();
+            for (int revision = from; revision <= to; revision++) hashes[revision.ToString()] = $"{revision:x32}";
+            Map(autonomy)["foldedHashes"] = hashes;
+        }
+        world.Forged("opened", a => Old(a, 1, 292), game =>
+        {
+            string slot = Path.Combine(root, "roads-fingerprints.sim.forged");
+            Require(!Map(World.Saved(game, slot)["behavior"]!["autonomy"]!.AsObject()).ContainsKey("foldedHashes"), "The next save must drop the fingerprints.");
+            Refused(() => game.ReviseHabitat(World.Door(292)), TooOld, "Change 292 came too late.");
+            Require(!game.ReviseHabitat(World.Door(293)) && game.ReviseHabitat(World.Door(301)), "An older save must go on.");
+        });
+        world.Forged("Invalid folded habitat hashes.", a => Old(a, 1, 291));
+        world.Forged("Invalid folded habitat hashes.", a => Old(a, 1, 293));
+        world.Forged("Invalid folded habitat hashes.", a => Map(a)["foldedHashes"] = new JsonObject());
+        world.Forged("Invalid folded habitat fingerprint.", a => Old(a, 2, 293));
+        world.Forged("Invalid folded habitat fingerprint.", a => { Old(a, 1, 292); Map(a)["foldedHashes"]!["7"] = new string('z', 32); });
+        world.Forged("Invalid folded habitat fingerprint.", a => { Old(a, 1, 292); Map(a)["foldedHashes"]!["7"] = "abc"; });
+    }
+
+    // A larger window doesn't bring back what is already forgotten.
+    private static void LargerWindow(string root)
+    {
+        using var world = new World(root, "larger", retain: 8);
+        world.ChangeUpTo(300);
+        world.Reopen(64);
+        foreach (int revision in new[] { 1, 236, 237, 292 })
+            Refused(() => world.Game.ReviseHabitat(World.Door(revision)), TooOld, $"Change {revision} is forgotten.");
+        world.ChangeUpTo(350);
+        Refused(() => world.Game.ReviseHabitat(World.Door(292)), TooOld, "Change 292 is forgotten.");
+        Require(!world.Game.ReviseHabitat(World.Door(293)), "Change 293 must still be known.");
+    }
+
+    // Without folding every change stays, and every repeat is still recognized.
+    private static void NoFolding(string root)
+    {
+        using var world = new World(root, "all", retain: null);
+        world.ChangeUpTo(1_000);
+        for (int open = 0; open < 2; open++, world.Reopen())
+            foreach (int revision in new[] { 1, 500, 1_000 })
+            {
+                Require(!world.Game.ReviseHabitat(World.Door(revision)), $"Repeating change {revision} must do nothing.");
+                Refused(() => world.Game.ReviseHabitat(World.Door(revision) with { SiteId = "hub" }), Conflict, $"A different change {revision} was accepted.");
+            }
     }
 
     // A world that folds while running saves the same as one that is reopened all the time.
