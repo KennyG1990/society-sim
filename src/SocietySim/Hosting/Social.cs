@@ -305,9 +305,9 @@ internal sealed partial class Social
                 return rows.Where(r => r.Hops == 0 || !firsthand.TryGetValue((who,r.Subject,r.Predicate,contests.ContainsKey(r.Origin)),out var own) ||
                     r.Observed > own.Observed);
         }
-        // A withdrawal has the subject of what it takes back, so one subject can be judged without the others.
+        // A withdrawal may name another subject than what it takes back.
+        var withdrawn = Mail(who).Where(r => r.Received <= at && r.Retracts != null).Select(r => r.Retracts).ToHashSet();
         var current = Mail(who).Where(r => r.Received <= at && (subject == null || r.Subject == subject));
-        var withdrawn = current.Where(r => r.Retracts != null).Select(r => r.Retracts).ToHashSet();
         var direct = current.Where(r => r.Hops == 0 && r.Retracts == null)
             .GroupBy(r => (r.Subject,r.Predicate,contests.ContainsKey(r.Origin))).ToDictionary(g=>g.Key,g=>g.Max(r=>r.Observed));
         return current.Where(r => r.Retracts == null && !withdrawn.Contains(r.Origin) && at < r.Until &&
@@ -388,9 +388,11 @@ internal sealed partial class Social
 
     private void Receive(string who, SocialReport row)
     {
-        (inbox.TryGetValue(who, out var store) ? store : inbox[who] = new(StringComparer.Ordinal)).Add(row.Origin, row);
+        if (!inbox.TryGetValue(who, out var store)) inbox.Add(who, store = new(StringComparer.Ordinal));
+        store.Add(row.Origin, row);
         if (!live.TryGetValue(who,out var current)) live.Add(who,current=new());
-        current.Receive(row,withdrawn:retracted.Contains((who,row.Origin)));
+        current.Receive(row,withdrawn:retracted.Contains((who,row.Origin)),
+            takesBack:row.Retracts==null ? null : store.GetValueOrDefault(row.Retracts));
         if (!tellable.TryGetValue(who,out var news)) tellable.Add(who,news=new());
         if (row.Retracts != null) news.Withdraw(row.Retracts);
         // A courier can bring the withdrawal before anybody tells the news itself.

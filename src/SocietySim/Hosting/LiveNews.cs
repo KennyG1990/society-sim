@@ -14,13 +14,15 @@ internal sealed partial class Social
         private long firstEnd = long.MaxValue;
         private long earliest;
 
-        internal void Receive(SocialReport row, bool withdrawn)
+        /// <param name="takesBack">What a withdrawal takes back, if this person holds it.</param>
+        internal void Receive(SocialReport row, bool withdrawn, SocialReport? takesBack)
         {
             Clean(row.Received);
             if (row.Retracts != null)
             {
-                if (subjects.TryGetValue(row.Subject, out var old) && old.RemoveAll(r => r.Origin == row.Retracts) > 0 && old.Count == 0)
-                    subjects.Remove(row.Subject);
+                // Never trust the withdrawal's own subject. A liar's letter can share its name with someone else's news.
+                if (takesBack != null && subjects.TryGetValue(takesBack.Subject, out var old) &&
+                    old.RemoveAll(r => r.Origin == row.Retracts) > 0 && old.Count == 0) subjects.Remove(takesBack.Subject);
                 return;
             }
             if (withdrawn) return;
