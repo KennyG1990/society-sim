@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace SocietySim.Hosting;
 
 // Free time and hazards both ask about every actor before every event. The answer for an actor can only change when
@@ -7,35 +9,52 @@ namespace SocietySim.Hosting;
 internal sealed partial class Behavior
 {
     /// <summary>Rows by actor. While an advance runs, it also lists the actors whose row was replaced or removed.</summary>
-    private sealed class ActorTable<T>() : Dictionary<string, T>(StringComparer.Ordinal)
+    private sealed class ActorTable<T> : IReadOnlyDictionary<string, T>
     {
+        // Private, so that no call can change a row without listing its actor.
+        private readonly Dictionary<string, T> rows = new(StringComparer.Ordinal);
+
         internal List<string>? Changed { get; set; }
 
-        public new T this[string id]
+        public int Count => rows.Count;
+        public Dictionary<string, T>.KeyCollection Keys => rows.Keys;
+        public Dictionary<string, T>.ValueCollection Values => rows.Values;
+
+        public T this[string id]
         {
-            get => base[id];
-            set { base[id] = value; Changed?.Add(id); }
+            get => rows[id];
+            set { rows[id] = value; Changed?.Add(id); }
         }
 
-        public new void Add(string id, T row)
+        public bool ContainsKey(string id) => rows.ContainsKey(id);
+        public bool TryGetValue(string id, [MaybeNullWhen(false)] out T row) => rows.TryGetValue(id, out row);
+        public T? GetValueOrDefault(string id) => rows.GetValueOrDefault(id);
+        public Dictionary<string, T>.Enumerator GetEnumerator() => rows.GetEnumerator();
+
+        public void Add(string id, T row)
         {
-            base.Add(id, row);
+            rows.Add(id, row);
             Changed?.Add(id);
         }
 
-        public new bool TryAdd(string id, T row)
+        public bool TryAdd(string id, T row)
         {
-            if (!base.TryAdd(id, row)) return false;
+            if (!rows.TryAdd(id, row)) return false;
             Changed?.Add(id);
             return true;
         }
 
-        public new bool Remove(string id)
+        public bool Remove(string id)
         {
-            if (!base.Remove(id)) return false;
+            if (!rows.Remove(id)) return false;
             Changed?.Add(id);
             return true;
         }
+
+        IEnumerable<string> IReadOnlyDictionary<string, T>.Keys => rows.Keys;
+        IEnumerable<T> IReadOnlyDictionary<string, T>.Values => rows.Values;
+        IEnumerator<KeyValuePair<string, T>> IEnumerable<KeyValuePair<string, T>>.GetEnumerator() => rows.GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => rows.GetEnumerator();
     }
 
     private sealed class ActorRound
@@ -97,6 +116,7 @@ internal sealed partial class Behavior
             round.Clear();
             return [.. everyone.Order(StringComparer.Ordinal)];
         }
+        if (seen == changedActors.Count) return [];
         return [.. changedActors.Skip(seen).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
     }
 }
