@@ -1260,7 +1260,7 @@ public sealed partial class EngineSession : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         ArgumentNullException.ThrowIfNull(request);
         CheckCurrent(replies.QueryFor(request.Turn));
-        return replies.Resolve(request);
+        return replies.Resolve(request, identities);
     }
 
     public FactualReply ConfirmReply(ResolveReplyRequest request)
@@ -1268,7 +1268,7 @@ public sealed partial class EngineSession : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         ArgumentNullException.ThrowIfNull(request);
         CheckCurrent(replies.QueryFor(request.Turn));
-        return replies.Confirm(request);
+        return replies.Confirm(request, identities);
     }
 
     public bool BindActor(ActorBinding request)
@@ -1278,9 +1278,9 @@ public sealed partial class EngineSession : IDisposable
         if (economy?.Protected(request.ActorId)==true) throw new ArgumentException("Reserved treasury identity.");
         if (terminalActors.Contains(request.ActorId)) throw new ArgumentException("Retired identity.");
         var directory = Enabled(identities, "identity");
-        bool changed = directory.Bind(request, workday == null ? null : workday.CheckBinding);
+        bool changed = directory.Bind(request, workday == null ? null : workday.CheckBinding, out bool coreChanged);
         memory?.Register(request.ActorId);
-        if (changed) behavior?.OnActorIdentityChanged(request.ActorId, directory);
+        if (changed && coreChanged) behavior?.OnActorIdentityChanged(request.ActorId, directory);
         return RecordApplied(changed, CurrentMaxTick(), "identity", "bindActor", actorId: request.ActorId, subjectId: request.Kind);
     }
 

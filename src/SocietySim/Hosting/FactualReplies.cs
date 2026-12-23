@@ -84,6 +84,7 @@ internal sealed class FactualReplies
             intent = presentation == "sourced" ? intent : null,
             accounts = kept.Select(o => new { n = o.Choice, basis = o.Account.Basis,
                 source = o.Account.Basis == "witnessed" ? q.ActorId : o.Account.Source,
+                sourceName = o.Account.Basis == "witnessed" ? null : o.Account.SourceName,
                 o.Account.OriginId, o.Account.LessonDepth, o.Account.ChronicleId, o.Account.CauseOf,
                 tick = o.Account.Tick, text = o.Account.Text, linkedFrom = ParentOption(o.Account),
                 inPreviousAnswer = q.PreviousEvidence.Contains(new(o.Account.Domain, o.Account.Id)) ? (bool?)true : null }),
@@ -118,7 +119,24 @@ internal sealed class FactualReplies
             [new("system", instruction), new("user", content)]);
     }
 
-    public FactualReply Resolve(ResolveReplyRequest request)
+    internal static bool CanUseSourceName(Evidence account, IReadOnlyList<ReplyOption> options, ActorIdentities? identities)
+    {
+        if (account.SourceName is not { Length: > 0 } name) return false;
+        foreach (var o in options)
+        {
+            if (string.Equals(o.Account.Source, account.Source, StringComparison.Ordinal)) continue;
+            if (string.Equals(o.Account.SourceName, name, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(o.Account.Source, name, StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+        if (identities != null &&
+            (identities.KnownIgnoreCase(name, exceptActorId: account.Source) ||
+             !string.Equals(identities.DisplayNameOf(account.Source), name, StringComparison.OrdinalIgnoreCase)))
+            return false;
+        return true;
+    }
+
+    public FactualReply Resolve(ResolveReplyRequest request, ActorIdentities? identities = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (request.Turn == null || !turns.TryGetValue(request.Turn, out var turn))
@@ -134,7 +152,7 @@ internal sealed class FactualReplies
         if (turn.Presentation == "sourced")
         {
             turn.InputHash = hash;
-            var selected = RequireCoverage(turn, SourcedDialogue.Resolve(request.Turn, request.Response, turn.Options, turn.Intent));
+            var selected = RequireCoverage(turn, SourcedDialogue.Resolve(request.Turn, request.Response, turn.Options, turn.Intent, identities));
             if (selected.Clauses is { Length: > 0 } clauses)
             {
                 if (clauses.Length > 1 || clauses[0].Citation.Basis is "witnessed" or "canon")
@@ -166,12 +184,15 @@ internal sealed class FactualReplies
         else
         {
             var account = turn.Options[choice - 1].Account;
-            string line = AccountLine(account, turn.Spoken);
+            bool canUseName = CanUseSourceName(account, turn.Options, identities);
+            string line = AccountLine(account, turn.Spoken, canUseName);
             // Unknowns are rendered by the engine. For reports retain the source even if the model loses attribution.
             // Preserve the recorded units and precision in digit-bearing accounts. Spelled-out claims still need review.
             bool useProse = proposedLine != null && account.Basis != "belief" && account.SnapshotRevision==null &&
                 !account.Text.Any(char.IsDigit) && !proposedLine.Any(char.IsDigit) &&
-                (account.Basis != "reported" || proposedLine.Contains(account.Source, StringComparison.OrdinalIgnoreCase));
+                (account.Basis != "reported" ||
+                 proposedLine.Contains(account.Source, StringComparison.OrdinalIgnoreCase) ||
+                 (canUseName && proposedLine.Contains(account.SourceName!, StringComparison.OrdinalIgnoreCase)));
             var candidate = new FactualReply(request.Turn, "account", useProse ? "model-wording-reviewed" : "selected-account",
                 useProse ? proposedLine! : line, account) { Veracity = VeracityOf(account) };
             candidate = RequireCoverage(turn, candidate);
@@ -180,7 +201,8 @@ internal sealed class FactualReplies
             {
                 var q = turn.Query;
                 string data = JsonSerializer.Serialize(new { speaker = q.ActorId, question = q.Question,
-                    proposed = candidate.Text, basis = account.Basis, source = account.Source, account = account.Text }, EngineSession.Json);
+                    proposed = candidate.Text, basis = account.Basis, source = account.Source,
+                    sourceName = account.SourceName, account = account.Text }, EngineSession.Json);
                 if (Encoding.UTF8.GetByteCount(ReviewInstruction) + Encoding.UTF8.GetByteCount(data) > q.MaxBytes)
                     result = new(request.Turn, "unknown", "review-budget", "I don't know.");
                 else
@@ -208,7 +230,7 @@ internal sealed class FactualReplies
     private static FactualReply Snapshot(FactualReply receipt) =>
         receipt with { Clauses = receipt.Clauses?.ToArray(), ReviewMessages = receipt.ReviewMessages?.ToArray() };
 
-    public FactualReply Confirm(ResolveReplyRequest request)
+    public FactualReply Confirm(ResolveReplyRequest request, ActorIdentities? identities = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (request.Turn == null || !turns.TryGetValue(request.Turn, out var turn) || turn.Proposed == null)
@@ -222,23 +244,42 @@ internal sealed class FactualReplies
         }
         if (turn.Presentation == "sourced")
         {
-            var reviewed = RequireCoverage(turn, SourcedDialogue.Review(turn.Proposed, request.Response, turn.Options, turn.Intent));
+            var reviewed = RequireCoverage(turn, SourcedDialogue.Review(turn.Proposed, request.Response, turn.Options, turn.Intent, identities));
             if (reviewed.Clauses is { Length: > 0 } clauses) reviewed = reviewed with { Veracity = SourcedVeracity(clauses) };
             turn.Final = reviewed;
             turn.ReviewHash = hash;
             return Snapshot(turn.Final);
         }
         var account = turn.Proposed.Citation!;
+        bool canUseName = CanUseSourceName(account, turn.Options, identities);
         string decision = ReviewDecision(request.Response, account.Text);
+        FactualReply SupportedReply()
+        {
+            if (account.Basis == "reported")
+            {
+                if (turn.Proposed.Reason == "selected-account")
+                    return turn.Proposed with { Text = AccountLine(account, true, canUseName) };
+                if (turn.Proposed.Reason == "model-wording-reviewed" &&
+                    !turn.Proposed.Text.Contains(account.Source, StringComparison.OrdinalIgnoreCase) &&
+                    !canUseName)
+                {
+                    return new(request.Turn, "account", "review-selected-account", AccountLine(account, true, false), account)
+                    {
+                        Veracity = VeracityOf(account)
+                    };
+                }
+            }
+            return turn.Proposed;
+        }
         turn.Final = decision switch
         {
-            "supported" => turn.Proposed,
-            "account" => new(request.Turn, "account", "review-selected-account", AccountLine(account, true), account) { Veracity = VeracityOf(account) },
+            "supported" => SupportedReply(),
+            "account" => new(request.Turn, "account", "review-selected-account", AccountLine(account, true, canUseName), account) { Veracity = VeracityOf(account) },
             "unsupported" => new(request.Turn, "unknown", "support-rejected", "I don't know.") { Veracity = "rejectedHallucination" },
             _ => new(request.Turn, "fallback", "invalid-review", "I don't know.")
         };
         turn.ReviewHash = hash;
-        return turn.Final;
+        return Snapshot(turn.Final);
     }
 
     private static string? VeracityOf(Evidence account) => account.Basis switch
@@ -259,16 +300,22 @@ internal sealed class FactualReplies
         return "belief";
     }
 
-    private static string AccountLine(Evidence account, bool spoken) => account.Basis switch
+    private static string AccountLine(Evidence account, bool spoken, bool canUseName = false)
     {
-        "witnessed" => spoken ? account.Text : "What I remember: " + account.Text,
-        "reported" => $"My source was {account.Source}: {account.Text}",
-        "belief" when spoken && account.Domain=="persona" && account.Kind=="selfPreference" => account.Text,
-        "belief" => "My belief: " + account.Text,
-        "deception" => account.Text,
-        "canon" => $"According to {account.Source}: {account.Text}",
-        _ => throw new InvalidOperationException("Unknown evidence basis.")
-    };
+        string sourceLabel = canUseName && account.SourceName != null ? account.SourceName : account.Source;
+        return account.Basis switch
+        {
+            "witnessed" => spoken ? account.Text : "What I remember: " + account.Text,
+            "reported" when account.Text.StartsWith(sourceLabel + " told me ", StringComparison.OrdinalIgnoreCase)
+                || account.Text.StartsWith(sourceLabel + " said ", StringComparison.OrdinalIgnoreCase) => account.Text,
+            "reported" => $"My source was {sourceLabel}: {account.Text}",
+            "belief" when spoken && account.Domain=="persona" && account.Kind=="selfPreference" => account.Text,
+            "belief" => "My belief: " + account.Text,
+            "deception" => account.Text,
+            "canon" => $"According to {account.Source}: {account.Text}",
+            _ => throw new InvalidOperationException("Unknown evidence basis.")
+        };
+    }
 
     private static string ReviewDecision(string response, string account)
     {

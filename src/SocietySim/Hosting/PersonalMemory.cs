@@ -233,7 +233,7 @@ internal sealed class PersonalMemory
                 yield return new(e.EventId, "memory", "witnessed", e.EventId, e.Tick, e.Text, e.Site, e.Kind, e.Subject);
         if (!query.ObservationsOnly)
             foreach (var card in knowledge.Visible(query)) yield return card;
-        if (Social != null) foreach (var evidence in Social.Visible(query)) yield return evidence;
+        if (Social != null) foreach (var evidence in Social.Visible(query, Identities)) yield return evidence;
         if (Affect != null)
             foreach (var evidence in Affect.Visible(query, AffectListenerCanSee ?? ((_, _, _) => false)))
                 yield return evidence;

@@ -1,18 +1,31 @@
 namespace SocietySim.Hosting;
 
 public sealed record ActorBinding(string HostKey, string ActorId, string Kind, string[]? Roles = null,
-    string[]? Affiliations = null, string[]? Tags = null, string[]? Capabilities = null, long ExpectedRevision = 0);
+    string[]? Affiliations = null, string[]? Tags = null, string[]? Capabilities = null, long ExpectedRevision = 0)
+{
+    public string? DisplayName { get; init; }
+}
 public sealed record ActorLookup(string? HostKey = null, string? ActorId = null);
 public sealed record ActorIdentity(string HostKey, string ActorId, string Kind, string[] Roles,
-    string[] Affiliations, string[] Tags, string[] Capabilities, long Revision);
+    string[] Affiliations, string[] Tags, string[] Capabilities, long Revision)
+{
+    public string? DisplayName { get; init; }
+}
 
 internal sealed class ActorIdentities
 {
     private readonly Dictionary<string, ActorIdentity> actors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> hostKeys = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<string>> idsIgnoreCase = new(StringComparer.OrdinalIgnoreCase);
+    private long displayNameVersion;
     internal IEnumerable<string> ActorIds => actors.Keys;
     internal int Count => actors.Count;
+    internal long DisplayNameVersion => displayNameVersion;
     internal bool Known(string actor) => actors.ContainsKey(actor);
+    internal string? DisplayNameOf(string actorId) => actors.TryGetValue(actorId, out var value) ? value.DisplayName : null;
+    internal bool KnownIgnoreCase(string candidate, string? exceptActorId = null) =>
+        idsIgnoreCase.TryGetValue(candidate, out var matches) &&
+        matches.Any(id => exceptActorId == null || !string.Equals(id, exceptActorId, StringComparison.Ordinal));
     internal string[]? AffiliationsUnsafe(string actor) => actors.TryGetValue(actor, out var value) ? value.Affiliations : null;
 
     private static string[] Normalize(string[]? values)
@@ -28,11 +41,24 @@ internal sealed class ActorIdentities
         ModuleCatalog.CheckId(binding.HostKey, "hostKey");
         ModuleCatalog.CheckId(binding.ActorId, "actorId");
         ModuleCatalog.CheckId(binding.Kind, "kind");
+        if (binding.DisplayName != null)
+            ModuleCatalog.CheckSingleLineText(binding.DisplayName, "displayName", 256);
         var capabilities = Normalize(binding.Capabilities);
         if (capabilities.Any(c => c is not ("witness" or "paidWork" or "shopMeals")))
             throw new ArgumentException("Unsupported identity capability. Use tags for host-specific descriptions.");
         return new(binding.HostKey, binding.ActorId, binding.Kind, Normalize(binding.Roles),
-            Normalize(binding.Affiliations), Normalize(binding.Tags), capabilities, revision);
+            Normalize(binding.Affiliations), Normalize(binding.Tags), capabilities, revision)
+        {
+            DisplayName = binding.DisplayName
+        };
+    }
+
+    private void IndexActorId(string actorId)
+    {
+        if (!idsIgnoreCase.TryGetValue(actorId, out var list))
+            idsIgnoreCase[actorId] = list = [];
+        if (!list.Contains(actorId, StringComparer.Ordinal))
+            list.Add(actorId);
     }
 
     internal void ValidateBind(
@@ -57,29 +83,44 @@ internal sealed class ActorIdentities
         if (prior != null)
         {
             if (next.HostKey != prior.HostKey) throw new InvalidOperationException("An actor cannot be rebound to a different host identity.");
-            bool same = prior.Kind == next.Kind && prior.Roles.SequenceEqual(next.Roles) &&
+            bool coreSame = prior.Kind == next.Kind && prior.Roles.SequenceEqual(next.Roles) &&
                 prior.Affiliations.SequenceEqual(next.Affiliations) && prior.Tags.SequenceEqual(next.Tags) &&
                 prior.Capabilities.SequenceEqual(next.Capabilities);
-            if (same && (request.ExpectedRevision == prior.Revision || request.ExpectedRevision == prior.Revision - 1))
+            bool nameSame = string.Equals(prior.DisplayName, next.DisplayName, StringComparison.Ordinal);
+            if (coreSame && nameSame && (request.ExpectedRevision == prior.Revision || request.ExpectedRevision == prior.Revision - 1))
             {
                 wouldChange = false;
                 next = prior;
                 return;
             }
             if (request.ExpectedRevision != prior.Revision) throw new InvalidOperationException("Stale actor revision.");
-            next = next with { Revision = checked(prior.Revision + 1) };
+            // Display-name updates must leave Revision unchanged so active contracts using IdentityRevision are undisturbed.
+            next = next with { Revision = coreSame ? prior.Revision : checked(prior.Revision + 1) };
         }
         else if (request.ExpectedRevision != 0) throw new InvalidOperationException("New bindings start at revision zero.");
         validate?.Invoke(next);
         wouldChange = true;
     }
 
-    public bool Bind(ActorBinding request, Action<ActorIdentity>? validate)
+    public bool Bind(ActorBinding request, Action<ActorIdentity>? validate) =>
+        Bind(request, validate, out _);
+
+    internal bool Bind(ActorBinding request, Action<ActorIdentity>? validate, out bool coreChanged)
     {
-        ValidateBind(request, validate, null, null, out bool wouldChange, out var next);
-        if (!wouldChange) return false;
+        ActorIdentity? prior = actors.GetValueOrDefault(request?.ActorId ?? "");
+        ValidateBind(request!, validate, null, null, out bool wouldChange, out var next);
+        if (!wouldChange)
+        {
+            coreChanged = false;
+            return false;
+        }
+        coreChanged = prior == null || next.Revision != prior.Revision;
+        bool nameChanged = (prior?.DisplayName != null || next.DisplayName != null) &&
+            !string.Equals(prior?.DisplayName, next.DisplayName, StringComparison.Ordinal);
         actors[next.ActorId] = next;
         hostKeys[next.HostKey] = next.ActorId;
+        IndexActorId(next.ActorId);
+        if (nameChanged) displayNameVersion++;
         return true;
     }
 
@@ -109,11 +150,22 @@ internal sealed class ActorIdentities
     public static ActorIdentities Restore(ActorIdentity[] image)
     {
         var result = new ActorIdentities();
-        foreach (var a in image)
+        try
         {
-            var row = Describe(new(a.HostKey, a.ActorId, a.Kind, a.Roles, a.Affiliations, a.Tags, a.Capabilities), a.Revision);
-            if (a.Revision < 1 || !result.actors.TryAdd(a.ActorId, row) || !result.hostKeys.TryAdd(a.HostKey, a.ActorId))
-                throw new InvalidDataException("Duplicate or invalid saved actor identity.");
+            foreach (var a in image)
+            {
+                var row = Describe(new(a.HostKey, a.ActorId, a.Kind, a.Roles, a.Affiliations, a.Tags, a.Capabilities)
+                {
+                    DisplayName = a.DisplayName
+                }, a.Revision);
+                if (a.Revision < 1 || !result.actors.TryAdd(a.ActorId, row) || !result.hostKeys.TryAdd(a.HostKey, a.ActorId))
+                    throw new InvalidDataException("Duplicate or invalid saved actor identity.");
+                result.IndexActorId(a.ActorId);
+            }
+        }
+        catch (ArgumentException ex)
+        {
+            throw new InvalidDataException("Duplicate or invalid saved actor identity.", ex);
         }
         return result;
     }

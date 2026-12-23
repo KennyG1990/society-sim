@@ -122,7 +122,7 @@ internal sealed class ContextRetrieval
         IEnumerable<Evidence> Read(ContextQuery q)
         {
             if (memory != null) return memory.Visible(q);
-            IEnumerable<Evidence> raw = social?.Visible(q) ?? [];
+            IEnumerable<Evidence> raw = social?.Visible(q, identities) ?? [];
             if (sensors != null && identities != null)
                 raw = raw.Concat(sensors.Visible(q, identities));
             return raw;
@@ -187,6 +187,8 @@ internal sealed class ContextRetrieval
             ScanField(e.Kind, ref length, posLookup, counts, frequencies, touched);
             ScanField(e.Subject, ref length, posLookup, counts, frequencies, touched);
             ScanField(attribution, ref length, posLookup, counts, frequencies, touched);
+            if (e.Basis != "witnessed" && e.SourceName != null)
+                ScanField(e.SourceName, ref length, posLookup, counts, frequencies, touched);
             if (includeIds) ScanField(e.Id, ref length, posLookup, counts, frequencies, touched);
             totalLength += length;
             (int Key, int Frequency)[]? matches = null;

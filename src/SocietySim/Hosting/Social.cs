@@ -11,6 +11,8 @@ public sealed record SocialEvent(string EventId, long Tick, string ActorId, stri
     public string? Retracts { get; init; }
     public string? Observer { get; init; }
     public bool? FalseClaim { get; init; }
+    public string? Text { get; init; }
+    public bool? AlreadyObserved { get; init; }
 }
 
 public sealed record MandateRule(int Numerator,int Denominator,int MinSupport=1)
@@ -34,7 +36,11 @@ public sealed record SocialTellableView(long Tick, string SpeakerId, string List
     SocialReport[] Reports, int TotalEligible);
 public sealed record SocialReport(string Origin, string Observer, string Subject, string Predicate, string Value,
     long Observed, long Received, string Channel, string Receipt, string? Parent, string? Speaker, int Hops,
-    int Confidence, bool Private, long Until, string? Retracts);
+    int Confidence, bool Private, long Until, string? Retracts)
+{
+    public string? Text { get; init; }
+    public bool? AlreadyObserved { get; init; }
+}
 public sealed record Rivalry(string EventId,string Group,string Observation);
 public sealed record Relationship(string Other, int Trust, int Affinity, int Promises, int Broken)
 {
@@ -399,13 +405,28 @@ internal sealed partial class Social
         Check(e.Mandate==null || (e.Kind is "found" or "assemble") && e.Mandate.Valid);
         Check(e.Personality == null || e.Kind == "personality");
         Check((e.OriginTick == null && e.Channel == null && e.Retracts == null && e.Observer == null && e.FalseClaim == null) || e.Kind == "courier");
+        Check(e.Text == null || e.Kind is "see" or "lie" or "courier");
+        if (e.Text != null) ModuleCatalog.CheckSingleLineText(e.Text, "text", 512);
+        Check(e.AlreadyObserved == null || e.Kind == "see");
         foreach (var (field, name) in new[] { (e.Other, "other"), (e.Subject, "subject"), (e.Predicate, "predicate"), (e.Reference, "reference"),
             (e.Channel, "channel"), (e.Retracts, "retracts"), (e.Observer, "observer") })
             if (field != null) ModuleCatalog.CheckId(field, name);
         if (e.Value != null && !ModuleCatalog.ValidId(e.Value)) throw new ArgumentException("Supply a nonblank value of up to 256 characters.", "value");
         Check(e.Tick >= Tick && e.Tick <= 1_000_000_000_000 && e.Confidence is >= 1 and <= 100 &&
-            (e.Until == null || e.Until > e.Tick) && ids.Resolve(new(ActorId:a)) != null && (e.Kind == "courier" || !departed.Contains(a)));
-        if (b.Length > 0) Check(b != a && ids.Resolve(new(ActorId:b)) != null && (e.Kind == "expose" || !departed.Contains(b)));
+            (e.Until == null || e.Until > e.Tick) && ids.Resolve(new(ActorId:a)) != null);
+        if (b.Length > 0) Check(ids.Resolve(new(ActorId:b)) != null);
+        if (e.Kind == "tell")
+        {
+            if (b.Length == 0) throw new ArgumentException("Tell requires a recipient in other.");
+            if (b == a) throw new ArgumentException("An actor cannot tell a social report to themselves.");
+            if (departed.Contains(a)) throw new ArgumentException("Speaker has exited and cannot tell a social report.");
+            if (departed.Contains(b)) throw new ArgumentException("Recipient has exited and cannot receive a social report.");
+        }
+        else
+        {
+            Check(e.Kind == "courier" || !departed.Contains(a));
+            if (b.Length > 0) Check(b != a && (e.Kind == "expose" || !departed.Contains(b)));
+        }
         if (world != null) world.CheckContact(a, e.Kind is "expose" or "courier" ? "" : b, e.Tick);
         string reference = e.Reference ?? "";
         switch (e.Kind)
@@ -427,7 +448,7 @@ internal sealed partial class Social
                     {
                         Receive(b, targetRep with { Origin = msgOrigin, Receipt = e.EventId, Retracts = e.Retracts,
                             Speaker = a, Channel = msgChannel, Observed = origTick, Received = e.Tick, Hops = 1,
-                            Until = long.MaxValue });
+                            Until = long.MaxValue, AlreadyObserved = null });
                     }
                     else
                     {
@@ -441,11 +462,17 @@ internal sealed partial class Social
                         return false;
                     long courierUntil = e.Until ?? long.MaxValue;
                     Receive(b, new(msgOrigin, msgObserver, key, e.Predicate!, e.Value!, origTick, e.Tick,
-                        msgChannel, e.EventId, e.Reference, a, 1, e.Confidence, false, courierUntil, null));
+                        msgChannel, e.EventId, e.Reference, a, 1, e.Confidence, false, courierUntil, null)
+                    {
+                        Text = e.Text
+                    });
                     if (e.FalseClaim == true)
                     {
                         deceptions[msgOrigin] = new(e.EventId, a, b, key, e.Predicate!, e.Value!,
-                            "fabrication", "courier", null, null, e.Tick, false, courierUntil);
+                            "fabrication", "courier", null, null, e.Tick, false, courierUntil)
+                        {
+                            Text = e.Text
+                        };
                         if (!liesBySpeaker.TryGetValue(a, out var cLies)) liesBySpeaker[a] = cLies = [];
                         cLies.Add(msgOrigin);
                     }
@@ -464,7 +491,7 @@ internal sealed partial class Social
                 var page=inbox[author][reference];
                 Check(page.Until>e.Tick && (!inbox.TryGetValue(a,out var prior) || !prior.ContainsKey(reference)));
                 Receive(a,page with { Channel="archive", Receipt=e.EventId, Speaker=author, Received=e.Tick,
-                    Parent=page.Receipt, Hops=1, Confidence=page.Confidence*9/10 });
+                    Parent=page.Receipt, Hops=1, Confidence=page.Confidence*9/10, AlreadyObserved=null });
                 break;
             case "contest":
                 if (!restoring) ids.Require(a,"witness");
@@ -485,7 +512,8 @@ internal sealed partial class Social
                     if (original.Predicate=="contest" && Edge(a,original.Value).Rivalry?.Observation==reference)
                         EndRivalry(a,original.Value);
                     Receive(a, original with { Origin = e.EventId, Receipt = e.EventId, Retracts = reference,
-                        Channel = "withdrawal", Received = e.Tick, Observed = e.Tick, Until = long.MaxValue });
+                        Channel = "withdrawal", Received = e.Tick, Observed = e.Tick, Until = long.MaxValue,
+                        AlreadyObserved = null });
                     resolved.Add(reference);
                     withdrawnAt[reference] = (e.Tick, events.Count);
                     break;
@@ -499,7 +527,11 @@ internal sealed partial class Social
                         if (report.Value != e.Value) directCorrections.Add((a, report.Speaker!, report.Origin));
                     }
                 Receive(a, new(e.EventId, a, key, e.Predicate!, e.Value!, e.Tick, e.Tick, "observation",
-                    e.EventId, null, null, 0, e.Confidence, e.Private, e.Until ?? long.MaxValue, null));
+                    e.EventId, null, null, 0, e.Confidence, e.Private, e.Until ?? long.MaxValue, null)
+                {
+                    Text = e.Text,
+                    AlreadyObserved = e.AlreadyObserved == true ? true : null
+                });
                 break;
             case "tell":
             {
@@ -515,7 +547,8 @@ internal sealed partial class Social
                     throw new ArgumentException("Recipient has not heard the report being retracted.");
                 if (inbox.TryGetValue(b, out var known) && known.ContainsKey(reference)) return false;
                 Receive(b, r with { Parent = r.Receipt, Receipt = e.EventId, Speaker = a, Channel = "reported",
-                    Hops = r.Hops + 1, Received = e.Tick, Confidence = Math.Max(1, r.Confidence * 9 / 10) });
+                    Hops = r.Hops + 1, Received = e.Tick, Confidence = Math.Max(1, r.Confidence * 9 / 10),
+                    AlreadyObserved = null });
                 Change(b, a, 0, 1);
                 recordedHonesty[e.EventId] = PersonalityOf(a).Honesty;
                 break;
@@ -728,13 +761,17 @@ internal sealed partial class Social
             !inbox.TryGetValue(q.SpeakerId, out var sBox))
             return new(atTick, q.SpeakerId, q.ListenerId, [], 0);
         inbox.TryGetValue(q.ListenerId, out var lBox);
+        HashSet<string>? speakerWithdrawn = null;
+        foreach (var w in sBox.Values)
+            if (w.Retracts != null && w.Received <= atTick)
+                (speakerWithdrawn ??= new(StringComparer.Ordinal)).Add(w.Retracts);
         var eligible = sBox.Values
             .Where(r => r.Received <= atTick && !r.Private && r.Hops < 4 && atTick < r.Until &&
                 (q.Subject == null || r.Subject == q.Subject) &&
                 (q.Predicate == null || r.Predicate == q.Predicate) &&
                 !(lBox != null && lBox.TryGetValue(r.Origin, out var already) && already.Received <= atTick) &&
                 (r.Retracts == null
-                    ? !IsWithdrawnAt(q.SpeakerId, r.Origin, atTick)
+                    ? !(speakerWithdrawn != null && speakerWithdrawn.Contains(r.Origin))
                     : lBox != null && lBox.TryGetValue(r.Retracts, out var orig) && orig.Received <= atTick))
             .OrderByDescending(r => r.Received)
             .ThenByDescending(r => r.Observed)
@@ -743,24 +780,32 @@ internal sealed partial class Social
         return new(atTick, q.SpeakerId, q.ListenerId, eligible.Take(q.Limit).ToArray(), eligible.Length);
     }
 
-    public IEnumerable<Evidence> Visible(ContextQuery q)
+    public IEnumerable<Evidence> Visible(ContextQuery q, ActorIdentities? identities = null)
     {
         foreach (var r in Active(q.ActorId, q.AsOfTick))
         {
+            if (r.Hops == 0 && r.AlreadyObserved == true) continue;
             if (r.Private && q.ListenerId != q.ActorId) continue;
             if (exposedLies.Contains((q.ActorId, r.Origin))) continue;
             string speaker = r.Speaker ?? r.Observer;
+            string? speakerName = identities?.DisplayNameOf(speaker);
+            string speakerLabel = speakerName ?? speaker;
+            string observerLabel = identities?.DisplayNameOf(r.Observer) ?? r.Observer;
+            string body = r.Text ?? $"{r.Subject} {r.Predicate} {r.Value} (confidence {r.Confidence}%)";
             string text = r.Hops switch
             {
-                0 => $"{r.Subject} {r.Predicate} {r.Value} (confidence {r.Confidence}%)",
-                1 => $"{speaker} told me {r.Subject} {r.Predicate} {r.Value} (confidence {r.Confidence}%)",
-                _ => $"{speaker} told me (via {r.Hops} hops from {r.Observer}) {r.Subject} {r.Predicate} {r.Value} (confidence {r.Confidence}%)"
+                0 => body,
+                1 => $"{speakerLabel} told me {body}",
+                _ => $"{speakerLabel} told me (via {r.Hops} hops from {observerLabel}) {body}"
             };
             yield return new(Fingerprint(q.ActorId, r.Origin), "intelligence",
                 r.Hops == 0 ? "witnessed" : "reported", speaker, r.Received,
-                text, Subject: r.Subject, OriginId: r.Origin);
+                text, Subject: r.Subject, OriginId: r.Origin)
+            {
+                SourceName = r.Hops == 0 ? null : speakerName
+            };
         }
-        foreach (var lie in VisibleDeceptions(q)) yield return lie;
+        foreach (var lie in VisibleDeceptions(q, identities)) yield return lie;
     }
 
     internal SocialEvent[] EventsSnapshot() => events.Values.ToArray();

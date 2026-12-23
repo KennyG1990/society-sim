@@ -9,6 +9,7 @@ Give each individual a stable identity within one saved world. The host chooses 
 | `kind` | The host's classification. A transformation can change it while the individual retains its history. | `grazer` |
 | `roles`, `affiliations`, `tags` | Independent lists for what it does, which groups it belongs to, and additional host descriptions. All accept host-defined strings. | `trail carrier`, `valley herd`, `tame` |
 | `capabilities` | Supported operations this individual may participate in while identity is enabled. The host selects them explicitly. | `witness`, `paidWork` |
+| `displayName` | Optional single-line human-readable label (1–256 chars, no control or line-separator characters; `displayNameVersion: 1`). Updating only `displayName` does **not** raise `revision`, so active help contacts and offers referencing `identityRevision` remain valid. | `North Scout` |
 
 ## Bind and look up an individual
 
@@ -21,7 +22,7 @@ A manifest with `{"version":1,"world":"reserve","provides":["actorIds"],"enable"
 {"id":4,"op":"resolveActor","data":{"actorId":"field-41"}}
 ```
 
-A new binding starts at revision 1. A lookup accepts either key and returns `found` plus the identity when present. An update is a full replacement of the descriptor. Supply the revision you read and repeat the lists you want to retain. An omitted list becomes empty. The engine rejects key reassignment and stale edits. Replaying the latest accepted request returns `applied: false`. Roles, affiliations, tags and capabilities are case-sensitive sets. In-process hosts use `EngineSession.BindActor` and `ResolveActor`.
+A new binding starts at revision 1. A lookup accepts either key and returns `found` plus the identity when present. An update is a full replacement of the descriptor. Supply the revision you read and repeat the lists you want to retain (including `displayName` if set). An omitted list becomes empty and an omitted `displayName` clears it. Updating only `displayName` leaves `revision` unchanged so existing contracts bound to `identityRevision` stay active; stale or ambiguous display names (duplicates in one dialogue packet or names matching another actor's `actorId`) are refused for speaker attribution and fall back to `actorId`. The engine rejects key reassignment and stale edits. Replaying the latest accepted request returns `applied: false`. Roles, affiliations, tags and capabilities are case-sensitive sets. In-process hosts use `EngineSession.BindActor` and `ResolveActor`.
 
 With `householdVersion: 1`, `identity` also provides `recordHousehold` and `householdStatus` (`form`, `join`, `leave`, `relocate`, `coverCare`, `releaseCare`, `missCare`, `dissolve`) to group bound individuals into households with bounded cross-household care coverage and non-overlapping caregiver shifts across save/reopen.
 
