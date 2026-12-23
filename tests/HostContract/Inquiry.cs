@@ -286,6 +286,7 @@ internal static partial class InquiryContract
         TheyNoticeWhatGoesWithFailure();
         NothingHelps();
         TheyDontKnowWhatTheyDidntSee();
+        ACrowdFeedsItself();
         TheyFindOutWhatTheyLack();
         GuessesLeaveTimeForTheJob();
         NobodyTriesThingsInDanger();

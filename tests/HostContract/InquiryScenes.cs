@@ -161,9 +161,10 @@ internal static partial class InquiryContract
         }
     }
 
-    private static JsonObject Helped(string? action, string condition, int better, int same, bool elsewhere = false)
+    // Each time it got better it took as long as given here. That can't be longer than the world has been going.
+    private static JsonObject Helped(string? action, string condition, int better, int same, bool elsewhere = false, long usual = 0)
     {
-        var row = new JsonObject { ["condition"] = condition, ["better"] = better, ["same"] = same, ["tick"] = 0 };
+        var row = new JsonObject { ["condition"] = condition, ["better"] = better, ["same"] = same, ["ticks"] = better * usual, ["tick"] = usual };
         if (action != null) row["actionId"] = action;
         if (elsewhere) row["elsewhere"] = true;
         return row;
@@ -177,7 +178,7 @@ internal static partial class InquiryContract
         var q = new JsonObject { ["condition"] = "short:" + resource, ["needed"] = 1, ["seen"] = seen, ["seenAt"] = at, ["since"] = 0, ["siteId"] = site, ["targetId"] = target };
         if (action == null) return q;
         var trial = new JsonObject { ["actionId"] = action, ["targetId"] = on, ["expectedBps"] = expected, ["chosenAt"] = 0 };
-        if (done != null) trial["doneAt"] = done;
+        if (done != null) (trial["doneAt"], trial["seenAt"]) = (done, Math.Min(at, done.Value));
         if (aside) trial["aside"] = true;
         q["trial"] = trial;
         return q;
@@ -235,11 +236,108 @@ internal static partial class InquiryContract
         s.Knowing(Has("waits", Watched("short:meal", 30, 40)), x =>
         {
             x.Run(4);
-            Require(x.Times("carry") == 0 && x.About("short:meal") is { Trial: null }, "It gets better within 12 ticks more often than not. So they wait.");
+            Require(x.Times("carry") == 0 && x.About("short:meal") is { Trial: null }, "It gets better more than once in the time it takes to carry a crate. So they wait.");
         });
         s.Knowing(Has("waits", Watched("short:meal", 3, 190)), x => Require(x.Run(4).Times("carry") > 0, "Three times in 190 ticks is too rare to wait for."));
-        // It's worth less by as much as it happens anyway: 1/2 less 10 * 12 / (100 + 12) is less than nothing, with 3 it's 0.5 - 0.3214.
-        s.Knowing(Has("waits", Watched("short:meal", 3, 100)), x => Require(x.Run().Ann.Choice is { Reason: "trial" } c && c.Value == 3_200L * (5_000 - 3_214) / 10_000 - 21, $"The choice was {x.Ann.Choice}."));
+        // It's worth less by as much as it happens anyway in the same time. As long as they don't know how long it takes to show, that's the way
+        // there and back and the work itself: 3 * 3 / (100 + 3) here, and 3 * 5 / (100 + 5) from next door.
+        s.Knowing(Has("waits", Watched("short:meal", 3, 100)), x => Require(x.Run().Ann.Choice is { Reason: "trial" } c && c.Value == 3_200L * (5_000 - 873) / 10_000 - 21, $"The choice was {x.Ann.Choice}."));
+        using var far = new Scene(directory, [At("room", ["hall"], ["shelf"]), At("hall", ["room", "barn"], []), At("barn", ["hall"], ["crates"])], [Eat, Carry], [Shelf, Crates]);
+        far.Knowing(Has("waits", Watched("short:meal", 3, 100)), x => Require(x.Run().Ann is { Place: "hall", Choice: { Reason: "trial" } c } && c.Value == 3_199L * (5_000 - 1_428) / 10_000 - 22, $"The choice was {x.Ann.Choice}."),
+            Saw(At("hall", ["room", "barn"], []), At("barn", ["hall"], ["crates:crate:1000"])));
+        // Once they know how long it usually takes, it's that time. Another place is another story.
+        using var t = new Scene(directory, Alone("shelf", "crates"), [Eat, Carry], [Shelf, Crates], food: 100);
+        t.Run(40);
+        foreach (var (usual, anyway) in new[] { (10, 2_727), (30, 6_923), (0, 297) })
+            t.Knowing(b =>
+            {
+                Has("waits", Watched("short:meal", 3, 100))(b);
+                Has("remedies", Helped("carry", "short:meal", 4, 0, usual: usual), Helped("carry", "short:meal", 4, 0, true, usual: 20))(b);
+            }, x => Require(x.Run().Ann.Choice is { Reason: "remedy" } c && c.Value == 3_200L * (8_333 - anyway) / 10_000 - 21, $"With {usual} ticks as usual the choice was {x.Ann.Choice}."), food: 40);
+    }
+
+    // They remember how long it took from the last look before they did it, and wait twice as long the next time.
+    private static void TheyKnowHowLongItTakes(string directory)
+    {
+        using (var s = new Scene(directory, Alone("shelf", "crates"), [Eat, Carry], [Shelf, Crates]))
+        {
+            s.Until(x => x.Times("carry") == 1, "they must carry a crate");
+            Require(s.About("short:meal")!.Trial is { SeenAt: 0, DoneAt: 3 }, $"They looked before they started, not {s.About("short:meal")!.Trial}.");
+            s.Run(4).Give("shelf", 1);
+            Require(Remedy(s.Run().Book, "carry", "short:meal") is { Better: 1, Ticks: 8 }, "It got better between the start and now.");
+        }
+        using var t = new Scene(directory, Alone("shelf", "crates"), [Eat, Carry, Sweep], [Shelf, Crates], food: 100);
+        t.Run(40);
+        foreach (var (better, ticks, wait) in new[] { (3, 0, 2), (3, 3, 2), (3, 9, 6), (3, 15, 10), (3, 18, 12), (3, 90, 12), (2, 7, 6), (0, 0, 12) })
+        {
+            var known = Helped("carry", "short:meal", better, 1, usual: 40);
+            known["ticks"] = ticks;
+            t.Knowing(Has("remedies", Helped("carry", "short:meal", 5, 0, true, usual: 4), Helped("carry", "short:crate", 5, 0, usual: 4), Helped("sweep", "short:meal", 5, 0, usual: 4), known), x =>
+            {
+                long done = x.Until(y => y.Times("carry") == 1, "they must carry a crate").Tick;
+                while (x.Tick < done + wait - 1) Require(Remedy(x.Run().Book, "carry", "short:meal") is { Same: 1 } && x.Times("carry") == 1, $"{ticks} ticks for {better} times: they must wait {wait} ticks.");
+                Require(Remedy(x.Run().Book, "carry", "short:meal") is { Same: 2 } r && (r.Better, r.Ticks) == (better, ticks), $"{ticks} ticks for {better} times: after {wait} ticks it didn't help this time.");
+            }, food: 40);
+        }
+
+        // What helped once out of 64 times is forgotten, and so is how long it took. Otherwise the usual time stays the same.
+        foreach (var (better, half) in new[] { (1, 0), (3, 1), (40, 20) })
+            t.Knowing(Has("remedies", Helped("carry", "short:meal", better, 64 - better, usual: 30)), x =>
+            {
+                x.Until(y => y.Book.Remedies[0].Same != 64 - better, "they must see that it didn't help");
+                Require(x.Book.Remedies is [var r] && (r.Better, r.Same, r.Ticks) == (half, (64 - better) / 2 + 1, half * 30), $"It helped {better} times of 64, and then it didn't: {x.Book.Remedies[0]}.");
+            }, food: 40);
+
+        // Something they did for another reason counts the same way.
+        using (var u = new Scene(directory, Alone("shelf", "broom"), [Eat, Sweep], [Shelf, Broom], food: 100, rest: 0))
+        {
+            u.Run(40);
+            Action<JsonObject> swept = b =>
+            {
+                Has("remedies", Helped("sweep", "short:meal", 2, 0, usual: 3))(b);
+                Has("questions", Asks("meal", "shelf", "room", "sweep", "broom", 5_000, 38, aside: true, at: 40))(b);
+                b["questions"]![0]!["trial"]!["seenAt"] = 35;
+            };
+            u.Knowing(swept, x => Require(Remedy(x.Run(3).Book, "sweep", "short:meal") is { Same: 0 } && Remedy(x.Run().Book, "sweep", "short:meal") is { Better: 2, Same: 1, Ticks: 6 } && x.Book.Last == null,
+                "It would have helped by now."), food: 40);
+            u.Knowing(swept, x =>
+            {
+                x.Run().Give("shelf", 1);
+                Require(Remedy(x.Run().Book, "sweep", "short:meal") is { Better: 3, Same: 0, Ticks: 13 }, "It took seven ticks from their last look.");
+            }, food: 40);
+        }
+
+        // If the shelf is somewhere else, they go and look again when it should have helped.
+        using (var v = new Scene(directory, [At("room", ["shop"], ["crates"]), At("shop", ["room"], ["shelf"])], [Eat, Carry], [Shelf, Crates], food: 100))
+        {
+            v.Run();
+            foreach (bool known in new[] { true, false })
+                v.Knowing(b =>
+                {
+                    Has("remedies", Helped("carry", "short:meal", known ? 2 : 0, known ? 0 : 2, true, usual: 1))(b);
+                    Has("questions", Asks("meal", "shelf", "shop", "carry", "crates", 8_000, 0))(b);
+                    b["questions"]![0]!["trial"]!["elsewhere"] = true;
+                }, x => Require(x.Until(y => y.Ann.Step != null, "they must go and look").Tick == (known ? 2 : 12) && x.Ann.Choice is { Reason: "check" }, $"They went to look at {x.Tick}."),
+                    Saw(At("shop", ["room"], ["shelf:meal:0"])), 40);
+        }
+
+        // Before they did it they had looked before that, and not after their last look.
+        const string bad = "Invalid saved trial.";
+        JsonNode Trial(JsonObject mind) => mind["inquiry"]!["questions"]![0]!["trial"]!;
+        using (var w = new Scene(directory, [At("room", ["shop"], ["crates"]), At("shop", ["room"], ["shelf"])], [Eat, Carry], [Shelf, Crates]))
+        {
+            w.Until(x => x.Times("carry") == 1, "they must carry a crate");
+            var asked = w.About("short:meal", "shop")!;
+            Require(asked.SeenAt < asked.Trial!.DoneAt - 1, "Setup: they must not have looked since.");
+            w.Refused(bad, mind => Trial(mind)["seenAt"] = asked.SeenAt + 1);
+        }
+        using (var w = new Scene(directory, Alone("shelf", "crates"), [Eat, Carry], [Shelf, Crates]))
+        {
+            w.Until(x => x.Times("carry") == 1, "they must carry a crate").Run(3);
+            var asked = w.About("short:meal")!;
+            Require(asked.SeenAt > asked.Trial!.DoneAt + 1, "Setup: they must have looked since.");
+            w.Refused(bad, mind => Trial(mind)["seenAt"] = asked.Trial.DoneAt + 1);
+        }
     }
 
     // An effect has exactly as long to show as the host said.
@@ -280,12 +378,12 @@ internal static partial class InquiryContract
     {
         using var s = new Scene(directory, Alone("shelf", "crates"), [Eat, Carry], [Shelf, Crates]);
         s.Run();
-        s.Knowing(Has("remedies", Helped("carry", "short:meal", 7, 5, true), Helped("carry", "short:meal", 40, 24), Helped("eat", "short:crate", 1, 1)), x =>
+        s.Knowing(Has("remedies", Helped("carry", "short:meal", 7, 5, true, usual: 1), Helped("carry", "short:meal", 41, 23, usual: 1), Helped("eat", "short:crate", 1, 1)), x =>
         {
             x.Until(y => y.About("short:meal")?.Trial?.DoneAt != null, "they must carry a crate").Give("shelf", 1);
             x.Run();
-            Require(x.Book.Remedies is [{ Better: 7, Same: 5, Elsewhere: true }, { ActionId: "eat", Better: 1, Same: 1 }, { ActionId: "carry", Better: 21, Same: 12, Elsewhere: null }],
-                $"The newest goes to the end: {string.Join("; ", x.Book.Remedies.AsEnumerable())}.");
+            Require(x.Book.Remedies is [{ Better: 7, Same: 5, Ticks: 7, Elsewhere: true }, { ActionId: "eat", Better: 1, Same: 1 }, { ActionId: "carry", Better: 21, Same: 11, Elsewhere: null } r] &&
+                r.Ticks == 20 + x.Tick, $"The newest goes to the end: {string.Join("; ", x.Book.Remedies.AsEnumerable())}.");
         });
 
         // Two by two: it was cold or not, and it worked or not.
@@ -520,7 +618,7 @@ internal static partial class InquiryContract
             using var only = new Scene(directory, Alone("shelf", "boxes"), [Eat, Carry], [Shelf, ("boxes", "crate", 50)], host: true) { Works = _ => works };
             only.Job("carry", "boxes", 0, 5);
             only.Until(x => x.Events.Any(e => e.Step?.ActionId == "carry" && e.Kind is "completed" or "declined"), "they must do their job");
-            Require(only.About("short:meal") is { } asked && (works ? asked.Trial is { TargetId: "boxes", DoneAt: 3, Aside: true, ExpectedBps: 5_000 } : asked.Trial == null), "The job counts too, if it worked.");
+            Require(only.About("short:meal") is { } asked && (works ? asked.Trial is { TargetId: "boxes", SeenAt: 0, DoneAt: 3, Aside: true, ExpectedBps: 5_000 } : asked.Trial == null), "The job counts too, if it worked.");
         }
         using (var s = new Scene(directory, Alone("shelf"), [Eat with { Units = 2 }, Sweep with { ActionId = "taste", ResourceId = "meal" }], [("shelf", "meal", 1)], host: true))
         {
@@ -566,12 +664,13 @@ internal static partial class InquiryContract
     {
         foreach (int gain in new[] { 20, 5 })
         {
-            using var s = new Scene(directory, [At("room", ["shop"], []), At("shop", ["room"], ["shelf", "crates"])], [Eat, Carry with { Effects = [new("food", gain)] }], [Shelf, ("crates", "crate", 1)], food: 60);
-            s.Knowing(Has("remedies", Helped("carry", "short:meal", 8, 0)), x =>
+            using var s = new Scene(directory, [At("room", ["shop"], []), At("shop", ["room"], ["shelf", "crates"])], [Eat, Carry with { Effects = [new("food", gain)] }], [Shelf, ("crates", "crate", 1)], food: 100);
+            s.Run(10);
+            s.Knowing(Has("remedies", Helped("carry", "short:meal", 8, 0, usual: 6)), x =>
             {
                 x.Until(y => y.Times("carry") == 1, "they must carry a crate").Run(3);
                 Require(x.Ann.Place == (gain == 20 ? "room" : "shop") && x.About("short:meal", "shop") is { Trial: { DoneAt: not null, Aside: null } }, gain == 20 ? "They are content, so they go home." : "They want more, so they wait.");
-            });
+            }, food: 60);
         }
     }
 
@@ -607,6 +706,7 @@ internal static partial class InquiryContract
         WaitingIsTime(directory);
         NoEffortForWhatHappensAnyway(directory);
         EffectsHaveTheirTime(directory);
+        TheyKnowHowLongItTakes(directory);
         MoreThanLastTime(directory);
         CountingIsExact(directory);
         TheLeastProvenGoesFirst(directory);

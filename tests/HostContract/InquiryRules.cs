@@ -318,8 +318,9 @@ internal static partial class InquiryContract
             ("seenAt", now + 1), ("seenAt", -1), ("since", now + 1), ("since", -1) })
             Refuse(BadQuestion, b => Q(b)[field] = value?.DeepClone());
         foreach (var (field, value) in new (string, JsonNode?)[] { ("actionId", "fly"), ("targetId", "nothing"), ("expectedBps", 0), ("expectedBps", 10_000), ("chosenAt", now + 1), ("chosenAt", -1),
-            ("elsewhere", false), ("doneAt", now + 1), ("doneAt", 0) })
+            ("elsewhere", false), ("doneAt", now + 1), ("doneAt", 0), ("doneAt", null), ("seenAt", null), ("seenAt", -1) })
             Refuse(BadTrial, b => T(b)[field] = value?.DeepClone());
+        Refuse(BadTrial, b => (T(b)["doneAt"], T(b)["seenAt"]) = ((long)T(b)["chosenAt"]! - 1, 0));
 
         const string BadFailure = "Invalid saved failure finding.", BadRemedy = "Invalid saved remedy finding.", BadWait = "Invalid saved wait finding.", BadResult = "Invalid saved trial result.";
         // The list may be full already.
@@ -340,10 +341,12 @@ internal static partial class InquiryContract
             ("workedWithout", -1), ("failedWith", 65), ("workedWithout", 65), ("tick", now + 1), ("tick", -1));
         Refuse(BadFailure, b => { foreach (string f in new[] { "failedWith", "workedWith", "failedWithout", "workedWithout" }) Row(b, "failures")[f] = 0; });
         Refuse(BadFailure, b => { Row(b, "failures")["failedWith"] = int.MaxValue; Row(b, "failures")["workedWith"] = int.MaxValue; Row(b, "failures")["failedWithout"] = 2; });
-        Rows("remedies", BadRemedy, ("actionId", "fly"), ("condition", "low:food"), ("condition", "short:gold"), ("better", -1), ("same", -1), ("better", 65), ("same", 65), ("tick", now + 1), ("elsewhere", false));
+        Rows("remedies", BadRemedy, ("actionId", "fly"), ("condition", "low:food"), ("condition", "short:gold"), ("better", -1), ("same", -1), ("better", 65), ("same", 65), ("tick", now + 1), ("elsewhere", false), ("ticks", -1), ("ticks", 65 * now));
         Refuse(BadRemedy, b => { Row(b, "remedies")["better"] = 0; Row(b, "remedies")["same"] = 0; });
-        Refuse(BadRemedy, b => More(b, "remedies", new JsonObject { ["condition"] = "tag:cold", ["better"] = 1, ["same"] = 0, ["tick"] = 1 }));
-        Refuse(BadRemedy, b => More(b, "remedies", new JsonObject { ["condition"] = "short:corn", ["better"] = 1, ["same"] = 0, ["tick"] = 1, ["elsewhere"] = true }));
+        Refuse(BadRemedy, b => More(b, "remedies", new JsonObject { ["condition"] = "tag:cold", ["better"] = 1, ["same"] = 0, ["ticks"] = 0, ["tick"] = 1 }));
+        Refuse(BadRemedy, b => More(b, "remedies", new JsonObject { ["condition"] = "short:corn", ["better"] = 1, ["same"] = 0, ["ticks"] = 0, ["tick"] = 1, ["elsewhere"] = true }));
+        Refuse(BadRemedy, b => More(b, "remedies", new JsonObject { ["condition"] = "short:corn", ["better"] = 1, ["same"] = 0, ["ticks"] = 1, ["tick"] = 1 }));
+        Refuse(BadRemedy, b => More(b, "remedies", new JsonObject { ["actionId"] = eat, ["condition"] = "short:corn", ["better"] = 1, ["same"] = 2, ["ticks"] = 3, ["tick"] = 2 }));
         Rows("waits", BadWait, ("condition", "low:food"), ("condition", "gold"), ("better", -1), ("better", 65), ("ticks", -1), ("ticks", 16_000_001), ("tick", now + 1));
         foreach (var (field, value) in new (string, JsonNode?)[] { ("actionId", "fly"), ("targetId", "nothing"), ("condition", "low:food"), ("expectedBps", 0), ("expectedBps", 10_000), ("tick", now + 1) })
             Refuse(BadResult, b => b["last"]!.AsObject()[field] = value?.DeepClone());

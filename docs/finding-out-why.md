@@ -12,7 +12,7 @@ Normally an actor only knows which actions raise a need. If the shelf with their
 | --- | --- |
 | `revision` | Start with 1 and raise it by 1 for each change. Repeating the current call returns `applied: false`. |
 | `maxFindings` | How many findings of each kind an actor keeps, 1 to 64. The ones with the least evidence go first. |
-| `withinTicks` | How long an effect may take to show, 1 to 1,000,000 ticks. After that a try counts as "didn't help". |
+| `withinTicks` | How long an effect may take to show at most, 1 to 1,000,000 ticks. After that a try counts as "didn't help". |
 
 It works in existing worlds and holds for everybody. `behaviorStatus` shows the setting as `inquiry`. Once it's on, a new action may have no positive effect on any need, such as carrying a crate: `effects` only needs its cost. Make the call before you define such actions.
 
@@ -39,9 +39,10 @@ They only know what they saw themselves. A place they've never been to, or have 
 
 ## How they decide
 
-- **What it's worth:** doing something about a problem is worth part of what they want. The part is how often it helped before, less how often things got better by themselves, and less what the effort costs. So it's never worth more than what it's for. Something they never tried has even odds.
+- **What it's worth:** doing something about a problem is worth part of what they want. The part is how often it helped before, less how often things get better by themselves in the same time, and less what the effort costs. So it's never worth more than what it's for. Something they never tried has even odds.
 - **Looking for another place** has even odds at first too, and gets better or worse with what they find.
 - **One change at a time:** after a try they go and look before they try something else for the same problem.
+- **How long they wait:** they remember how long it took until something showed, and next time they wait twice that. For something that has never helped they wait `withinTicks`.
 - **Coincidence:** whatever they did shortly before things got better counts, even if they did it for another reason. So they can believe in something that doesn't help. More tries correct it.
 - **Danger and duties:** a guess is never as urgent as the need itself. It has to leave time for a commitment that's worth more, and hazards count as for any other action.
 - **Failed actions:** they also count how often an action failed or worked with something present and without it, such as a tag of the place or a need that was low (`low:NEED`). Once it makes a clear difference, they avoid the bad case.
@@ -53,7 +54,7 @@ They only know what they saw themselves. A place they've never been to, or have 
 | Field | Content |
 | --- | --- |
 | `questions` | What they wonder about now, how much they need, what they last saw, and the try under way with `expectedBps`: how likely they think it is to help, out of 10,000. It's noted before they start. |
-| `remedies` | How often a condition got better after an action, and how often not. `elsewhere` means they did it at another place. Without `actionId` it's about looking for a new place. |
+| `remedies` | How often a condition got better after an action, and how often not. `ticks` is how long all the times it got better took together, from when they had last looked before the action. `elsewhere` means they did it at another place. Without `actionId` it's about looking for a new place. |
 | `failures` | How often an action failed and worked, with a condition and without it. |
 | `waits` | How often a condition got better while they did nothing about it, and for how many ticks they watched it. |
 | `last` | How the last try went, next to what they expected. |
@@ -65,7 +66,8 @@ Use this to show what somebody believes, or why they do something odd. Don't use
 ## Good to know
 
 - **Report what really happens.** A host that refills the shelf by itself teaches them that waiting helps.
-- **Set `withinTicks` to fit the world.** It should cover the time between an action and the change they can see. If it's too short, they learn that nothing helps. If it's too long, they wait before they try the next thing.
+- **Set `withinTicks` to the longest time an effect may take.** It should cover the time between an action and the change they can see. If it's too short, they learn that nothing helps. If it's longer than needed, each useless try costs them more time, until they know what helps.
+- **Where many take from the same shelf,** somebody else may empty it before they see that their work helped, or fill it when theirs did nothing. They count what they see. So they learn more slowly there, and believe more things that aren't true.
 - **Give them time to learn.** Somebody who starts out hungry with no spare meals may not find the answer in time. That's up to the game, as is how filling a meal is.
 - Findings stay with the actor. They don't pass them on to others yet. An actor who retires loses them.
 - They count up to 64 cases for each finding. Then both sides are halved, so newer cases weigh more and they can change their mind.
