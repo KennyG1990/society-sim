@@ -132,7 +132,7 @@ public sealed partial class EngineSession : IDisposable
                 slot = Path.GetFullPath(checkpoint);
                 lease = new FileStream(slot + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                 if (expectedHash != null || File.Exists(slot)) image = Read(slot, expectedHash);
-                ValidateLoadedImage(image);
+                ValidateLoadedImage(image, plan);
             }
             Apply(plan, manifest.RetrievalDomains);
         }
@@ -153,12 +153,16 @@ public sealed partial class EngineSession : IDisposable
         checkpointEncoding = manifest.CheckpointEncoding ?? "plain";
         compactionPolicy = manifest.Compaction ?? new CompactionPolicy();
         image = ReadFromStream(checkpointStream, expectedHash);
-        ValidateLoadedImage(image);
+        ValidateLoadedImage(image, plan);
         Apply(plan, manifest.RetrievalDomains);
     }
 
-    private void ValidateLoadedImage(Image loaded)
+    private void ValidateLoadedImage(Image loaded, HostPlan plan)
     {
+        // Memory is checked before anything reads it, also when it stays switched off, because then it's written back as it is.
+        // Apply takes this one over, so nothing is restored twice.
+        var checkedMemory = loaded.Memory == null ? null : PersonalMemory.Restore(loaded.Memory);
+        if (plan.Enabled.Contains("memory")) memory = checkedMemory;
         ValidateEstates(loaded);
         LoadTerminalActors(loaded);
         ValidateInstructions(loaded);
@@ -725,7 +729,13 @@ public sealed partial class EngineSession : IDisposable
         };
     }
 
-    private Image CaptureForEncoding() => checkpointEncoding == "br2" ? CaptureCompacted() : Capture();
+    private Image CaptureForEncoding()
+    {
+        if (checkpointEncoding == "br2") return CaptureCompacted();
+        // Other formats drop nothing, so they needn't say whose outcomes these are.
+        var full = Capture();
+        return full.Memory?.OwnOutcomes == null ? full : full with { Memory = full.Memory with { OwnOutcomes = null } };
+    }
 
     private static IEnumerable<string> WorkAccounts(WorkdaySetup roster) =>
         roster.Residents.Select(x=>x.Account).Concat(roster.Routes.Select(x=>x.Employer))
@@ -822,11 +832,7 @@ public sealed partial class EngineSession : IDisposable
             ? ev[^1].Event?.Tick ?? ev[^1].Support!.Tick
             : 0;
     private static long SkillsImageTick(SkillsImage? img) =>
-        img?.Events is { Length: > 0 } ev
-            ? ev[^1].Gain?.Tick ?? ev[^1].StartApprentice?.Tick ?? ev[^1].ApprenticeShift?.Tick ??
-              ev[^1].ManageApprentice?.Tick ?? ev[^1].CreateProject?.Tick ?? ev[^1].AssignCrew?.Tick ??
-              ev[^1].CommitPool?.Tick ?? ev[^1].CompleteStage?.Tick ?? ev[^1].ManageProject!.Tick
-            : 0;
+        img?.Events is { Length: > 0 } ev ? SkillsBook.TryEntryTick(ev[^1]) ?? 0 : 0;
     private long SocialNow => Math.Max(Math.Max(behavior?.Now ?? image.Behavior?.Tick ?? 0, social?.Tick ?? 0),
         Math.Max(
             Math.Max(institution?.Tick ?? image.Institution?.Entries.LastOrDefault()?.Act.Tick ?? 0,
@@ -1276,7 +1282,7 @@ public sealed partial class EngineSession : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         ArgumentNullException.ThrowIfNull(request);
         CheckCurrent(replies.QueryFor(request.Turn));
-        return replies.Resolve(request);
+        return replies.Resolve(request, identities);
     }
 
     public FactualReply ConfirmReply(ResolveReplyRequest request)
@@ -1284,7 +1290,7 @@ public sealed partial class EngineSession : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         ArgumentNullException.ThrowIfNull(request);
         CheckCurrent(replies.QueryFor(request.Turn));
-        return replies.Confirm(request);
+        return replies.Confirm(request, identities);
     }
 
     public bool BindActor(ActorBinding request)
@@ -1294,9 +1300,9 @@ public sealed partial class EngineSession : IDisposable
         if (economy?.Protected(request.ActorId)==true) throw new ArgumentException("Reserved treasury identity.");
         if (terminalActors.Contains(request.ActorId)) throw new ArgumentException("Retired identity.");
         var directory = Enabled(identities, "identity");
-        bool changed = directory.Bind(request, workday == null ? null : workday.CheckBinding);
+        bool changed = directory.Bind(request, workday == null ? null : workday.CheckBinding, out bool coreChanged);
         memory?.Register(request.ActorId);
-        if (changed) behavior?.OnActorIdentityChanged(request.ActorId, directory);
+        if (changed && coreChanged) behavior?.OnActorIdentityChanged(request.ActorId, directory);
         return RecordApplied(changed, CurrentMaxTick(), "identity", "bindActor", actorId: request.ActorId, subjectId: request.Kind);
     }
 
@@ -4059,7 +4065,7 @@ public sealed partial class EngineSession : IDisposable
                     throw new InvalidDataException("Invalid br2 epoch metadata.");
                 PublishEpochIfBr2(true, restored);
             }
-            else if (restored.Epoch != null || restored.Memory?.Compacted != null ||
+            else if (restored.Epoch != null || restored.Memory?.Compacted != null || restored.Memory?.OwnOutcomes != null ||
                      restored.Economy?.Compacted != null || restored.Workday?.Compacted != null ||
                      restored.Behavior?.Autonomy?.FoldedMap != null || restored.Markets?.Folded != null ||
                      restored.Behavior?.CompactedNeedDeltas != null ||
