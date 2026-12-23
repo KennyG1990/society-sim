@@ -25,6 +25,7 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 | commerce | [Combinations of owned materials](processes.md) | planProcess, trade, tradeStatus |
 | institutions | [Voting rules, paid service and succession](institutions.md) | govern, institutionStatus |
 | cooperation | [Autonomous mutual aid](cooperation.md) | setCooperation, cooperationStatus |
+| behavior | [What people remember of their actions](runtime-behavior.md#what-people-remember-of-their-actions) | setActionMemory |
 | behavior | [Competing commitments and directions](commitments.md) | setCommitment, reportDirection, autonomyStatus |
 | behavior | [Asking for help](help-seeking.md) | setHelpPolicy, helpIntent, respondHelp |
 | behavior | [Partial work](progress.md) | interruptActivity, continueActivity |

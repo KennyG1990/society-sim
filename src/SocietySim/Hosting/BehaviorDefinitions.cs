@@ -49,7 +49,10 @@ public sealed record TargetStock(string TargetId, string ResourceId, int Units, 
 }
 public sealed record BehaviorQuery(string? ActorId = null, string? TargetId = null);
 public sealed record BehaviorView(long Tick, int Actors, int Targets, int Pending, NeedLevel[]? Levels,
-    Decision? LastDecision, TargetStock? Stock);
+    Decision? LastDecision, TargetStock? Stock)
+{
+    public ActionMemoryRule? ActionMemory { get; init; }
+}
 
 internal sealed partial class Behavior
 {

@@ -181,6 +181,7 @@ try
     EndedCommandRecordsContract.Check(directory.FullName);
     RetrievalOrderAndRecallFiltersContract.Check(directory.FullName);
     LeftVisitsContract.Check(directory.FullName);
+    ActionMemoryContract.Check(directory.FullName);
 }
 finally
 {

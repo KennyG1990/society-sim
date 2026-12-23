@@ -117,6 +117,22 @@ def durable(g, ticket):
     raise TimeoutError("snapshot")
 
 
+def memory_setting(args, turn):
+    """setActionMemory over JSON lines. Nothing here is saved."""
+    from client import GameConnection
+    for mode, kept in [("all", 1), ("failed", 0), ("none", 0)]:
+        with GameConnection(*args) as g:
+            assert "actionMemory" not in status(g)
+            before = len(g.call("recall", actorId="a"))
+            reject(g, "setActionMemory", "invalid", revision=1, mode="some")
+            assert g.call("setActionMemory", revision=1, mode=mode)["applied"]
+            assert not g.call("setActionMemory", revision=1, mode=mode)["applied"]
+            reject(g, "setActionMemory", "next", revision=3, mode=mode)
+            assert status(g)["actionMemory"] == dict(revision=1, mode=mode)
+            assert g.call("resolveAction", **complete(g.call("chooseAction", **turn), True))["state"] == "completed"
+            assert len(g.call("recall", actorId="a")) == before + kept, mode
+
+
 def lifecycle(folder, dotnet):
     from client import GameConnection
     from behavior import ACTIVE, EMPTY
@@ -154,6 +170,7 @@ def lifecycle(folder, dotnet):
         assert station(g, "t", revision=2)["applied"]
         assert g.call("chooseAction", **offer("a", 3, 6, "t"))["state"] == "idle"
         g.call("save")
+    memory_setting(args, offer("a", 4, 7, "t"))
     with GameConnection(*args) as g:
         v = g.call("chooseAction", **offer("a", 4, 7, "t"))
         assert v["state"] == "pending"
