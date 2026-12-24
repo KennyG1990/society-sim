@@ -677,7 +677,7 @@ internal sealed partial class Behavior
             }
             else if (plan!=null && mind.Goals==null && assetOffer==null)
                 mind=mind with { Choice=new(tick,"need",Value:plan.Value) };
-            else if (!hazardActive && plan==null && waiting==0 && b.Deposit==null && assetOffer==null && bestSus == null && ToLeaveFor()==null)
+            else if (hereSeverity==0 && plan==null && waiting==0 && b.Deposit==null && assetOffer==null && bestSus == null && ToLeaveFor()==null)
                 return ClearDiscretionaryForPreemption(mind,workReason) with { Due=tick+1,Priority=Urgency(mind.Profile,tick+1),
                     Choice=new(tick,blocker,key,bDeadline) };
         }

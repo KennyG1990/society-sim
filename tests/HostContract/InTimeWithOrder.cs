@@ -91,6 +91,7 @@ internal static partial class InTimeForLaterContract
                 string at = $"From {from}, worth {importance}: {land}";
                 Require(land.Done("job") == (importance == 20 ? now + 10 : null), $"The job. {at}");
                 Require(OrderDone(land), $"In the end the order is done. {at}");
+                Require(importance != 95 || !land.Visited("attic"), $"They turn back at once. {at}");
                 Require(importance != 20 || land.Log.Count(e => e.Kind is "seek" or "return" && e.Step!.Destination == "hall" && e.Tick < now + 12) == 1, $"They don't turn around. {at}");
             }
     }
@@ -108,6 +109,26 @@ internal static partial class InTimeForLaterContract
                 Give(land, "too early", from: now + from);
                 land.To(now + 30);
                 Require(land.Log.First(e => e.Step?.Work != null).Tick == now + from, $"They start as soon as they can, at {from}, {(danger ? "with" : "without")} a danger in the attic: {land}");
+            }
+        // Nobody can get to the isle. So a danger there changes nothing, wherever they are and whatever keeps them from the order.
+        foreach (string order in Blocked.Where(o => o != "handed in"))
+            foreach (int jobs in new[] { 1, 2 })
+            {
+                string? calm = null;
+                foreach (bool danger in new[] { false, true })
+                {
+                    using var land = new Land(Path.Combine(root, $"isle-{order}-{jobs}-{danger}.sim"), Lane + " isle-rock:1", execution: "host");
+                    land.Learn("attic");
+                    long now = land.Now;
+                    if (danger) land.Game.ReportHazard(new("fire", "site", 5, "fire", now, now + 500, 1, "guild", ["isle"]));
+                    land.Commit("job", now, now + 12, 90, "attic");
+                    land.To(now + 1);
+                    Give(land, order, from: now + 30);
+                    if (jobs == 2) land.Commit("next", now + 20, now + 22, 90, "lane");
+                    land.To(now + 60);
+                    string life = string.Join(" ", land.Log.Select(e => $"{e.Tick} {e.Kind} {e.SiteId} {e.Step?.ActionId} {e.Step?.Destination}"));
+                    Require(life == (calm ??= life), $"{order}, {jobs}: a danger on the isle changes something.\n{calm}\n{life}");
+                }
             }
     }
 
