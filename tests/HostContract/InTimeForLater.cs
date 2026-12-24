@@ -159,7 +159,7 @@ internal static class InTimeForLaterContract
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
         ("way back", WayBack), ("only told", OnlyTold), ("two sides", TwoSides), ("halfway", Halfway), ("farther place", FartherPlace), ("smaller lead", SmallerLead), ("sooner job", SoonerJob),
-        ("no use", NoUse), ("learned roads", LearnedRoads), ("no strength", NoStrength), ("going home", GoingHome), ("lead they won't follow", LeadTheyWontFollow), ("lead that ends", LeadThatEnds), ("told or remembered", ToldOrRemembered), ("need before a lead", NeedBeforeALead), ("lead to what they need", LeadToWhatTheyNeed), ("need in danger", NeedInDanger), ("something else instead", SomethingElseInstead), ("turning back", TurningBack), ("order in hand", OrderInHand), ("failed before", FailedBefore), ("tried before", TriedBefore), ("favorite road", FavoriteRoad), ("danger elsewhere", DangerElsewhere), ("danger on the way", DangerOnTheWay),
+        ("no use", NoUse), ("learned roads", LearnedRoads), ("no strength", NoStrength), ("going home", GoingHome), ("lead they won't follow", LeadTheyWontFollow), ("lead that ends", LeadThatEnds), ("told or remembered", ToldOrRemembered), ("need before a lead", NeedBeforeALead), ("lead to what they need", LeadToWhatTheyNeed), ("need in danger", NeedInDanger), ("something else instead", SomethingElseInstead), ("turning back", TurningBack), ("order in hand", OrderInHand), ("stays with the order", StaysWithTheOrder), ("failed before", FailedBefore), ("tried before", TriedBefore), ("favorite road", FavoriteRoad), ("danger elsewhere", DangerElsewhere), ("danger on the way", DangerOnTheWay),
         ("back and forth", BackAndForth), ("hungry", Hungry), ("starving", Starving), ("worth the same", WorthTheSame), ("home first", HomeFirst), ("random maps", RandomMaps)
     ];
 
@@ -838,6 +838,36 @@ internal static class InTimeForLaterContract
             }
     }
 
+    private static void StaysWithTheOrder(string root)
+    {
+        // With an order in hand they wait where they are for something that has to wait for the big job. So looking around for joy is no reason not to follow a lead.
+        // If nothing waits, they'd look around first.
+        foreach (string order in new[] { "handed in", "stuck, danger" })
+            foreach (var (food, first) in new[] { (60, "lane"), (100, "hut") })
+            {
+                using var land = new Land(Path.Combine(root, $"stays-{order}-{food}.sim"), "home-hut:1 home-lane:1 home-shop:5 home-yard:3", execution: "host", twoDesks: "shop");
+                land.Game.DefineNeed(new("joy", 100, 0));
+                land.Game.DefineAction(new("dine", 1, "shift", 1, 1, [new("food", 60)]));
+                land.Game.DefineAction(new("dance", 1, "bread", 1, 1, [new("joy", 60)]));
+                land.Game.DefineProcedure(new("carve", 1, [new("cut", "raw", "done", 2, Start: order == "handed in" ? 0 : 500)]));
+                land.Learn("shop", "yard");
+                long now = land.Now;
+                Require(land.Game.OpenOrder(new("coat-order", Me, "coat", 1, "raw", "carve", 1, "done", "home", "guild", now + 600, 5)), "Setup: order.");
+                if (order == "handed in")
+                {
+                    land.Game.ReportFacility(new(Me, "home", "guild", 1, now, true, true, []));
+                    land.Game.DepositOrder(new("coat-order", Me, "coat", 1, "raw", "home", "guild", 0, 1, now, now + 90, 1));
+                }
+                else Require(land.Game.ReportHazard(new("mud", "site", 1, "mud", now, now + 200, 1, "watch", ["shop"])), "Setup: danger.");
+                land.Game.AddNeed(new(Me, "food", food));
+                land.Game.AddNeed(new(Me, "joy", 0));
+                land.Commit("small", now, now + 60, 20, "lane", lead: true, action: "look");
+                land.Commit("big", now + 8, now + 10, 90, "yard", action: "look");
+                land.To(now + 1);
+                Require((land.Log.FirstOrDefault(e => e.Step != null)?.Step ?? land.Mind.Step)?.Destination == first, $"{order}, {food} food: {land.Mind.Choice} {land}");
+            }
+    }
+
     private static void FailedBefore(string root)
     {
         // Work at the yard failed once, so they only expect two thirds of 6,000 from it. Someone sends them there again. The search is worth 4,500.
@@ -989,7 +1019,7 @@ internal static class InTimeForLaterContract
 
     private static void RandomMaps(string root)
     {
-        int looked = 0, met = 0, waited = 0, excused = 0, hungry = 0;
+        int looked = 0, met = 0, waited = 0, hungry = 0;
         System.Threading.Tasks.Parallel.For(0, 400, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 4 }, seed =>
         {
             var random = new Random(seed);
@@ -1030,13 +1060,12 @@ internal static class InTimeForLaterContract
                 int opens = random.Next(3, 45);
                 jobs.Add((id, opens, opens + 2 + random.Next(3) * random.Next(6), importance, place, lead));
             }
-            long began0 = 0;
             Land Run(string why)
             {
                 string slot = start + "." + why;
                 File.Copy(start, slot);
                 var land = new Land(slot);
-                long now = began0 = land.Now;
+                long now = land.Now;
                 foreach (var job in jobs) land.Commit(job.Id, now + job.Start, now + job.End, job.Importance, job.Place, job.Lead);
                 land.Explores(why, 100);
                 land.To(now + 80);
@@ -1047,10 +1076,7 @@ internal static class InTimeForLaterContract
             {
                 using Land with = Run(why);
                 string about = $"Map {seed}, {text}, knows {string.Join(",", known)}, jobs {string.Join(" ", jobs)}:\n{with}\nwithout {why}:\n{without}";
-                // An open job that is worth less can still take the time they need for the better one (#427, #429).
-                bool other = jobs.Count > 1 && with.Done("next") != null && with.Log.First(e => e.Kind == "completed").Tick < jobs[0].End + 2 + began0;
-                Require(with.Done("top") != null || without.Done("top") == null || other, $"The {why} made them miss the best job. {about}");
-                if (with.Done("top") == null && without.Done("top") != null) System.Threading.Interlocked.Increment(ref excused);
+                Require(with.Done("top") != null || without.Done("top") == null, $"The {why} made them miss the best job. {about}");
                 // A job that opens while they do another one can end a search. Otherwise nothing does.
                 Require(jobs.Count > 1 || with.TurnedBack(known) == null, $"They turned back at {with.TurnedBack(known)}. {about}");
                 if (why == "hunger")
@@ -1063,6 +1089,6 @@ internal static class InTimeForLaterContract
                 if (with.Looks > 0 && with.Log.First(e => e.Kind == "explore").Tick > with.Log[0].Tick + 1) System.Threading.Interlocked.Increment(ref waited);
             }
         });
-        Require(hungry > 150 && looked > 150 && met > 150 && waited > 20 && excused < 5, $"Setup: {hungry} hungry, {looked} looked, {met} met the job, {waited} waited first, {excused} excused.");
+        Require(hungry > 150 && looked > 150 && met > 150 && waited > 20, $"Setup: {hungry} hungry, {looked} looked, {met} met the job, {waited} waited first.");
     }
 }

@@ -18,22 +18,24 @@ internal static class ExploreInTimeContract
         if (!ok) throw new Exception(message);
     }
 
-    private static HostManifest Manifest(string? encoding = null) =>
+    internal static HostManifest Manifest(string? encoding = null) =>
         new(1, "explore", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { CheckpointEncoding = encoding };
 
     private static string Place(int i) => $"p{i:D2}";
 
     /// <summary>Roads that aren't given take one tick. Nobody is hungry before <see cref="Hungry"/>, and there is no food anywhere.</summary>
-    private static EngineSession World(string slot, Site[] sites, (string A, string B, int Ticks)[]? roads = null, string? encoding = null, int people = 1, bool food = true, int decay = 0)
+    internal static EngineSession World(string slot, Site[] sites, (string A, string B, int Ticks)[]? roads = null, string? encoding = null, int people = 1, bool food = true, int decay = 0)
     {
         var game = EngineSession.Connect(Manifest(encoding), slot);
         foreach (string need in new[] { "pay", "food", "fun", "joy" }) game.DefineNeed(new(need, 100, need == "food" ? decay : 0));
-        foreach (string resource in new[] { "shift", "bread", "toy", "board" }) game.DefineResource(new(resource, 100_000));
+        foreach (string resource in new[] { "shift", "bread", "toy", "crumb", "board" }) game.DefineResource(new(resource, 100_000));
         game.DefineAction(new("work", 1, "shift", 1, 4, [new("pay", 1)]));
         game.DefineAction(new("haul", 1, "shift", 1, 4, [new("pay", -90), new("joy", 1)]));
         game.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 60)]));
         if (food) game.DefineAction(new("eat", 1, "bread", 1, 2, [new("food", 60)]));
-        foreach (string target in sites.SelectMany(s => s.Targets).Distinct()) game.SupplyTarget(new(target, target switch { "ball" => "toy", "chess" => "board", _ => "shift" }, 90_000, 1));
+        if (sites.Any(s => s.Targets.Contains("snack"))) game.DefineAction(new("nibble", 1, "crumb", 1, 1, [new("food", 20)]));
+        foreach (string target in sites.SelectMany(s => s.Targets).Distinct())
+            game.SupplyTarget(new(target, target switch { "ball" => "toy", "table" or "buffet" => "bread", "snack" or "water" => "crumb", "chess" => "board", _ => "shift" }, 90_000, 1));
         game.SetupAutonomy(new(sites, Retention: 1_000));
         int revision = 0;
         foreach (var (a, b, ticks) in roads ?? [])
@@ -56,27 +58,27 @@ internal static class ExploreInTimeContract
             road == 1 ? null : [.. all.Select(p => ("square", p, road))], encoding, people, food);
     }
 
-    private static long Now(EngineSession game) => game.ReadAutonomy(new()).Tick;
+    internal static long Now(EngineSession game) => game.ReadAutonomy(new()).Tick;
 
-    private static Mind Who(EngineSession game, string who = "w0") => game.ReadAutonomy(new(who)).Actor!;
+    internal static Mind Who(EngineSession game, string who = "w0") => game.ReadAutonomy(new(who)).Actor!;
 
-    private static long? Done(EngineSession game, string id = "job") => Who(game).Goals!.Single(g => g.Rule.GoalId == id).Fulfilled;
+    internal static long? Done(EngineSession game, string id = "job") => Who(game).Goals!.Single(g => g.Rule.GoalId == id).Fulfilled;
 
-    private static List<LifeEvent> To(EngineSession game, long tick)
+    internal static List<LifeEvent> To(EngineSession game, long tick)
     {
         var log = new List<LifeEvent>();
         while (Now(game) < tick) log.AddRange(game.AdvanceAutonomy(new(tick, 512, game.ReadAutonomy(new()).Batch + 1)).Events);
         return log;
     }
 
-    private static string Text(IEnumerable<LifeEvent> log) =>
+    internal static string Text(IEnumerable<LifeEvent> log) =>
         string.Join(" ", log.Where(e => e.Kind != "idle").Select(e => $"{e.Tick}:{e.Kind}@{e.SiteId}>{e.Step?.Destination}"));
 
-    private static Commitment Job(long start, int importance, string target = "bench", string id = "job", string action = "work", string who = "w0") =>
+    internal static Commitment Job(long start, int importance, string target = "bench", string id = "job", string action = "work", string who = "w0") =>
         new(who, id, "guild", 1, action, start, start + 5, importance, target, 0);
 
     /// <summary>They work once at a place, so they know it and the roads that leave from there.</summary>
-    private static void Learn(EngineSession game, string site, string target, string who = "w0")
+    internal static void Learn(EngineSession game, string site, string target, string who = "w0")
     {
         long now = Now(game);
         string id = $"see-{site}";
@@ -94,7 +96,7 @@ internal static class ExploreInTimeContract
         return Now(game);
     }
 
-    private static void OnTime(string root) => Explores(root, "time", true, [28, 100]);
+    private static void OnTime(string root) => Explores(root, "time", true, [27, 100]);
 
     // There is no food in this world at all, so exploring isn't for anything they know of. Then every job comes first.
     private static void NothingHelps(string root) => Explores(root, "nothing", false, [1]);
@@ -130,8 +132,8 @@ internal static class ExploreInTimeContract
                 {
                     using var game = Town(Path.Combine(root, $"need-{road}-{late}-{action}.sim"), 25, road);
                     long now = Hungry(game);
-                    // They worked at the bench once before, and it went well. So it counts for a third more.
-                    Require(26 * 100 * 4 / 3 < Hunger && 28 * 100 * 4 / 3 > Hunger, "Setup: 26 is a little less than the hunger, 28 a little more.");
+                    // Work went well there once, so it counts a third more. It also pays a little.
+                    Require((26 * 100 + 39) * 4 / 3 < Hunger - 12 && (27 * 100 + 39 - 12) * 4 / 3 > Hunger, "Setup: 26 is less than the hunger, 27 is more.");
                     game.SetCommitment(action == "" ? Job(now + 10_000, 1) : Job(now + late - 1, importance, action: action));
                     string log = Text(To(game, now + late - 2));
                     without ??= log;
@@ -268,20 +270,27 @@ internal static class ExploreInTimeContract
                 }
     }
 
-    private static void SameAtAnyPace(string root)
+    private static void SameAtAnyPace(string root) => AtAnyPace(root, (slot, format) =>
+    {
+        var game = Town(slot, 12, 3, encoding: format, people: 5);
+        for (int i = 0; i < 5; i++)
+        {
+            Learn(game, "yard", "bench", $"w{i}");
+            game.AddNeed(new($"w{i}", "food", 10 + 15 * i));
+            game.SetCommitment(new($"w{i}", "job", "guild", 1, "work", 20 + 3 * i, 26 + 4 * i, 30 + 15 * i, "bench", 40));
+        }
+        return game;
+    }, e => e.Kind == "explore");
+
+    /// <summary>Five people for 240 ticks: in one call, in one call per tick, and closed and opened again after every tick.</summary>
+    internal static void AtAnyPace(string root, Func<string, string?, EngineSession> make, Func<LifeEvent, bool> needed)
     {
         foreach (string? format in new[] { null, "br1", "br2" })
         {
             string Run(string name, int stride, bool reopen)
             {
                 string slot = Path.Combine(root, $"{name}-{format}.sim");
-                var game = Town(slot, 12, 3, encoding: format, people: 5);
-                for (int i = 0; i < 5; i++)
-                {
-                    Learn(game, "yard", "bench", $"w{i}");
-                    game.AddNeed(new($"w{i}", "food", 10 + 15 * i));
-                    game.SetCommitment(new($"w{i}", "job", "guild", 1, "work", 20 + 3 * i, 26 + 4 * i, 30 + 15 * i, "bench", 40));
-                }
+                var game = make(slot, format);
                 var log = new List<LifeEvent>();
                 for (long t = stride; t <= 240; t += stride)
                 {
@@ -293,7 +302,7 @@ internal static class ExploreInTimeContract
                 }
                 string goals = string.Join("\n", Enumerable.Range(0, 5).Select(i => JsonSerializer.Serialize(Who(game, $"w{i}").Goals)));
                 game.Dispose();
-                Require(log.Any(e => e.Kind == "explore"), "Setup: someone explores.");
+                Require(log.Any(needed), "Setup: it never happens.");
                 return string.Join(" ", log.Select(e => $"{e.Tick}:{e.ActorId}:{e.Kind}@{e.SiteId}>{e.Step?.Destination}")) + "\n" + goals;
             }
             string whole = Run("whole", 240, false);

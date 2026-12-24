@@ -75,7 +75,7 @@ If the capacities differ, multiply each `weight` by (largest capacity ÷ this ca
 | 200 | 25 |
 | 100 | 100 |
 
-`weight` goes up to 100, so this works for capacities up to 10 times apart. You can't change a need once it's defined, so decide before the world starts. The size also decides how needs compare with commitments. See [which one wins](commitments.md).
+`weight` is a whole number, so round it: 300 next to 1,000 gives 11. Then equal shares count almost the same. It goes up to 100, so this works for capacities up to 10 times apart. You can't change a need once it's defined, so decide before the world starts. The size also decides how needs compare with commitments. See [which one wins](commitments.md).
 
 A pending intent holds units. It grants no energy and creates no witnessed outcome. Execute the host operation once using `intentId` as its idempotency key. Report the actor, exact token, current tick and success. A refusal may arrive before the due tick. A revoked tag prevents success and still permits cancellation. No timeout fabricates a receipt. Reconnect and inspect `lastDecision` to recover outstanding work.
 

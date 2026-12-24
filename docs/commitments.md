@@ -35,22 +35,27 @@ An actor with nothing to do starts for a commitment when its window opens. If th
 
 Until then they can do other things. These give way to every later commitment that is worth more:
 
+- **Something for a need**, such as eating: only if the way there, the action and the way from there to the commitment fit in. If two actions belong together, such as resting before a hard one, both count. If the best thing takes too long, they do the best one that fits. If nothing fits, they wait. Until then a work order, a due return or a long activity still has to be worth more than what waits.
+- **A step towards an [ambition](deliberation.md)**, in the same way.
 - **Exploring because of a need:** they only go where they can still be on time for it. If the nearest unseen place is too far for that, they try the next one. If they know of nothing that would help, or the need isn't worth the way, every commitment is worth more.
 - **Going home:** only if they get there before they'd have to leave again. Otherwise they wait where they are and leave early enough.
-- **A smaller commitment** that starts sooner, or a smaller lead: only if it leaves time for the better one.
+- **A smaller commitment** that starts sooner or is already open, or a smaller lead: only if it leaves time for the better one.
 
 What counts as a later commitment, and how the way is measured:
 
-- They remember a place for it or have directions, could work there, and have the strength for it as things are now. How often it worked before changes what it's worth, as usual.
+- They remember a place for it or have directions, could work there, and have the strength for it as things are now.
+- It's worth as much as it will be once it's open. If the work went well or badly there before, that counts.
 - A lead doesn't count if following it would make them miss a commitment that is worth more. They won't follow it anyway.
 - Directions only help until they expire. With them, an actor has to be there before that.
 - The whole way counts, there and from there to the commitment. A road back can be longer than the road there, or closed. From a place they have never seen, they expect to go back the way they came. If that turns out longer, they can be late.
 - They reach the place, and start what they do there, before they'd have to leave for the commitment. If they remember its place, that's when it opens. With directions, they'd leave earlier, to be there when it opens. So they don't set off just to turn back.
 - What they do there can take longer than that. They may arrive after the commitment opens, as long as there's still time for the work and the directions still hold.
 
-A need at 0 doesn't wait. They explore for it at once, even if they miss the commitment. Otherwise the need could stay at 0 for good when commitments come up so often that the way never fits in between. An open commitment at a place they know still comes first, whatever it's worth. One they only have directions to comes first if it's worth more.
+A need at 0 doesn't wait. They meet it or explore for it at once, even if they miss the commitment. Otherwise the need could stay at 0 for good when commitments come up so often that the way never fits in between. An open commitment still comes first if it's worth more. At a place they know, it comes before exploring even if it's worth less.
 
-Other things don't give way yet. Someone can meet a need at a place they know, or take a smaller job that is already open, and miss a commitment that is worth more ([#427](https://github.com/KennyG1990/society-sim/issues/427)).
+Work orders, borrowed things that are due and long activities don't give way to a later commitment. For long activities that is planned ([#429](https://github.com/KennyG1990/society-sim/issues/429)).
+
+A long activity only ends early for something the actor would really do then. A work order or a due return that is worth less than what waits doesn't end it. Neither does an unseen place they wouldn't go to now. If they don't know where an open commitment is and have a work order in hand, they get up only if they can start on the order.
 
 ## Nobody told them where
 
