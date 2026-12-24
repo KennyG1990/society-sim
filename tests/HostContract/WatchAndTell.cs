@@ -468,7 +468,12 @@ internal static class WatchAndTellContract
         using var o = new Group(directory, Watching, [new("ann", "store"), new("bob", "store")], sites: [Group.Usual[0], Group.Usual[1], Group.Usual[2] with { Targets = ["crates", "broom3", "larder"] }]);
         o.Give("larder", 5, "meal");
         o.Job("bob", "eat", "larder", 0, 50);
-        o.Knowing(x => Require(x.Until(y => y.Did("bob", "eat"), "Bob must eat").Case("ann") is { ActionId: "eat", TargetId: "larder", By: "bob" }, "She can't know that it doesn't fill the shelf in the room."), ("ann", Wonders()));
+        o.Knowing(x =>
+        {
+            var before = x.Of("ann").Inquiry!.Questions;
+            Require(x.Until(y => y.Did("bob", "eat"), "Bob must eat").Case("ann") is { ActionId: "eat", TargetId: "larder", By: "bob" }, "She can't know that it doesn't fill the shelf in the room.");
+            Require(before is [{ Trial: null }], "What the host has read before stays as it was.");
+        }, ("ann", Wonders()));
         using var h = new Group(directory, Watching, [new("ann", "store"), new("bob", "store")]);
         h.Job("bob", "carry", "crates", 0, 50);
         h.Knowing(x => Require(x.Until(y => y.Did("bob", "carry"), "Bob must carry").Case("ann", "without:key") == null, "What others do doesn't give her a key."),
@@ -578,6 +583,32 @@ internal static class WatchAndTellContract
 
     private static JsonObject Counts(string condition, int failedWith, int workedWith, int failedWithout, int workedWithout) => new()
         { ["actionId"] = "carry", ["condition"] = condition, ["failedWith"] = failedWith, ["workedWith"] = workedWith, ["failedWithout"] = failedWithout, ["workedWithout"] = workedWithout, ["tick"] = 0 };
+
+    // Amy and Ben bring something at the same moment, and there are two empty shelves. Ben tries it for the first shelf himself. For the second he goes by what
+    // Amy did. Those are two things that were done, so they count twice.
+    private static void TwoOfThem(string directory)
+    {
+        Site[] sites = [Group.Usual[0] with { Targets = ["broom2", "shelf2"] }, Group.Usual[1], Group.Usual[2]];
+        using var g = new Group(directory, Watching, [new("amy", "store"), new("ben", "store", 40)], sites: sites);
+        g.Give("shelf2", 0, "meal");
+        g.Job("amy", "carry", "crates", 0, 50);
+        g.After = (x, what) => { if (what == "carry") { x.Give("shelf", 5); x.Give("shelf2", 5); } };
+        g.Knowing(x =>
+        {
+            x.Until(y => y.Did("amy", "carry") && y.Did("ben", "carry"), "both must carry");
+            Require(x.Book("ben").Questions is [{ SiteId: "room", Trial: { By: null, DoneAt: { } mine } }, { SiteId: "hall", Trial: { By: "amy", DoneAt: { } hers } }] && mine == hers, "Setup: his own for the room, Amy's for the hall, at the same time.");
+            // He passes the room on his way to the hall.
+            x.Job("ben", "sweep", "broom2", x.Tick, x.Tick + 50);
+            foreach (var (place, times) in new[] { ("room", 1), ("hall", 2) })
+                Require(x.Until(y => y.Of("ben").Place == place, $"Ben must go to the {place}").Found("ben").Single(r => r.ActionId == "carry") is { Same: 0, Better: var better } && better == times, $"In the {place} he has seen {times} times that it helped.");
+        }, ("ben", All(Wonders(), Knows("sweep", 0, 5), SawStore, mind =>
+        {
+            var hall = mind["inquiry"]!["questions"]![0]!.DeepClone().AsObject();
+            hall["siteId"] = "hall";
+            mind["inquiry"]!["questions"]!.AsArray().Add(hall);
+            Saw("hall", ["room"], ("broom2", "dirt", 1_000), ("shelf2", "meal", 0))(mind);
+        })));
+    }
 
     private static Action<JsonObject> Failed(string condition, int with, int workedWithout) => mind => mind["inquiry"]!["failures"] = new JsonArray(new JsonObject
         { ["actionId"] = "carry", ["condition"] = condition, ["failedWith"] = with, ["workedWith"] = 0, ["failedWithout"] = 0, ["workedWithout"] = workedWithout, ["tick"] = 0 });
@@ -1049,6 +1080,7 @@ internal static class WatchAndTellContract
         TryingOut(directory);
         WhoseFailure(directory);
         FirstNotice(directory);
+        TwoOfThem(directory);
         TheyAsk(directory);
         WhomTheyTrust(directory);
         WhenTheyAskAgain(directory);

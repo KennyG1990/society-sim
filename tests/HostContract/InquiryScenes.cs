@@ -729,6 +729,19 @@ internal static partial class InquiryContract
             Require(string.Join(" ", x.Run().Book.Questions.Select(q => q.Condition)) == "short:meal short:crate short:corn", $"They must wonder about three things, not about {string.Join(" ", x.Book.Questions.Select(q => q.Condition))}."));
     }
 
+    // Ten empty shelves, and what belongs there is worth the same everywhere. They wonder about the first eight by name, however the shelves stand.
+    private static void TheFirstOfEquals(string directory)
+    {
+        var meals = Enumerable.Range(0, 10).Select(i => new ActionRule($"eat{i}", 1, $"meal{i}", 1, 3, [new("food", 40)])).ToArray();
+        foreach (bool back in new[] { false, true })
+        {
+            string[] shelves = [.. Enumerable.Range(0, 10).Select(i => $"shelf{(back ? 9 - i : i)}")];
+            using var s = new Scene(directory, Alone([.. shelves, "crates"]), [.. meals, Carry], [.. meals.Select((m, i) => ($"shelf{i}", m.ResourceId, 0)), Crates]);
+            string about = string.Concat(s.Run().Book.Questions.Select(q => q.Condition[^1]).Order());
+            Require(about == "01234567", $"They must wonder about the first eight, not {about}.");
+        }
+    }
+
     // Ten empty shelves. They remember eight questions: first what they did something about, then what is worth most.
     private static void EightQuestions(string directory)
     {
@@ -1077,6 +1090,7 @@ internal static partial class InquiryContract
         NotEveryoneStartsTheSame(directory);
         GuessesWaitForTheJob(directory);
         ThreeSteps(directory);
+        TheFirstOfEquals(directory);
         EightQuestions(directory);
         OldQuestionsStay(directory);
         ByTheWay(directory);
