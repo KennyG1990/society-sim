@@ -190,7 +190,7 @@ public sealed partial class EngineSession
         {
             string id;
             do id=FormattableString.Invariant($"mutual-event/{network.Count}/{council.Count}/{sequence++}");
-            while (network.HasEvent(id) || council.HasEvent(id));
+            while (network.HasEventOrAnnouncement(id) || council.HasEvent(id));
             return id;
         }
         void SocialAct(string actor,string kind,string? other=null) =>
