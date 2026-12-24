@@ -135,7 +135,7 @@ internal sealed partial class Behavior
         }
         if (route.Distance==0 && !evenHere || row.CheckedAt!=null && tick>=start) return null;
         bool late=tick+route.Distance+rule.Duration>end || tick+route.Distance>=d.Until;
-        Appointment? refused=null;
+        bool refused=false;
         foreach (var way in Ways(route,m.Place,known,d.ActorId,late ? CanHurry(d.ActorId) : fits!=null))
         {
             long arrival=Math.Max(start,tick+way.Distance);
@@ -157,12 +157,12 @@ internal sealed partial class Behavior
             value=Expected(m,new Option(way,new SeenTarget(d.TargetId,rule.ResourceId,rule.Units),rule),value);
             if (d.Basis=="reported" && row.CheckedAt==null) value=value*2/3;
             var lead=new Appointment(c,way,start,Math.Min(end-rule.Duration,d.Until-1),value,true);
-            if (fits?.Invoke(lead)==false) { refused??=lead; continue; }
+            if (fits?.Invoke(lead)==false) { refused=true; continue; }
             problem=null;
             return lead;
         }
-        if (refused!=null) problem=null;
-        return refused;
+        if (refused) problem=null;
+        return null;
     }
 
     private Route? Investigate(ref Mind m,ActorIdentity identity,Participant actor,
@@ -177,13 +177,12 @@ internal sealed partial class Behavior
             bool Keeps(Appointment a) => ahead?.Invoke().Any(b=>b.Value>a.Value && b.Rule.GoalId!=d.GoalId &&
                 !LeavesTimeFor(b,a.Route,known,a.Value,actions[a.Rule.ActionId].Duration))!=true;
             if (ReadLead(m,row,identity,actor,known,routes,out string? problem,out long end,fits:hazardActive ? a=>
-                HazardAllows(a.Route,a.Value,hereHazardScore) && (tick+a.Route.Distance<a.Start || Keeps(a)) : null) is not {} lead)
+                HazardAllows(a.Route,a.Value,hereHazardScore) && Keeps(a) : null) is not {} lead)
             {
                 if (problem!=null && best==0) m=m with { Choice=new(tick,problem,d.GoalId,end) };
                 continue;
             }
             var (_,route,start,_,value,_)=lead;
-            if (hazardActive && !HazardAllows(route,value,hereHazardScore)) continue;
             if (value<=best || unmet?.Invoke(actions[lead.Rule.ActionId])>=value) continue;
             if (tick+route.Distance<start)
             {

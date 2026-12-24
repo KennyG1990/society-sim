@@ -603,14 +603,15 @@ internal static partial class DangerOnTheWayContract
             Require(land.Did("act", "yard") && land.Entered == 0, $"A goal while they get hungry: {land}");
         }
         // Someone who learns the roads usually plans with the fastest way. In danger that isn't the one they take.
-        using (var land = new Land(Path.Combine(root, "goal-roads.sim"), Row + " home-lane:3 lane-attic:4", more: "toy-attic"))
+        foreach (int severity in new[] { 1, 100 })
         {
+            using var land = new Land(Path.Combine(root, $"goal-roads-{severity}.sim"), Row + " home-lane:3 lane-attic:4", more: "toy-attic");
             land.Learn("hall", "attic", "lane");
             Require(land.Game.SetRouteLearning(new(Me, 1, "roads")), "Setup: roads.");
-            land.Report(100, 60);
+            land.Report(severity, 60);
             Goal(land, 80);
             land.To(land.Until - 1);
-            Require(land.Did("act", "attic") && land.Did("arrived", "lane") && land.Entered == 0, $"A goal the safe way: {land}");
+            Require(land.Did("act", "attic") && land.Did("arrived", "lane") && land.Entered == 0, $"A goal the safe way, severity {severity}: {land}");
         }
         // They think it over a bit at a time. When the danger ends, they start again with the best idea.
         foreach (int ticks in new[] { 4, 9, 10, 11, 12 })
@@ -881,7 +882,7 @@ internal static partial class DangerOnTheWayContract
     /// <summary>A keeper takes a ticket for a torn coat, leaves the coat in the attic and goes for good.</summary>
     private static void LeftInTheAttic(Land w, string destination, int ticks) => LeftBehind(w, "attic", destination, ticks);
 
-    private static void LeftBehind(Land w, string place, string destination, int ticks, Operation[]? work = null, bool told = true)
+    private static void LeftBehind(Land w, string place, string destination, int ticks, Operation[]? work = null, bool told = true, int importance = 50)
     {
         w.Game.BindActor(new("keeper", "keeper", "person"));
         w.Game.AddNeed(new("keeper", "pay", 100));
@@ -889,7 +890,7 @@ internal static partial class DangerOnTheWayContract
         w.Game.DefineProcedure(new("mending", 1, work ?? [new("sew", "torn", "whole", 2)]));
         w.Game.ReportFacility(new("keeper", place, "guild", 1, w.Now, true, true, []));
         if (told) foreach (string desk in new[] { "attic", "home", place }.Distinct()) w.Game.ReportFacility(new(Me, desk, "guild", 1, w.Now, true, true, []));
-        Require(w.Game.PostShortageOrder(new("ticket", "coat-order", "coat", 1, "torn", "mending", 1, "whole", destination, "guild", w.Now + ticks, Importance: 50)) &&
+        Require(w.Game.PostShortageOrder(new("ticket", "coat-order", "coat", 1, "torn", "mending", 1, "whole", destination, "guild", w.Now + ticks, Importance: importance)) &&
             w.Game.ClaimShortageOrder(new("ticket", "keeper", "guild", 1, w.Now)), "Setup: the keeper takes it.");
         w.Game.DepositOrder(new("coat-order", "keeper", "coat", 1, "torn", place, "guild", w.Game.OrderStatus(new("coat-order")).Assignment, 1, w.Now, w.Now + 1, 1));
         Require(w.Game.ReleaseShortageOrder(new("ticket", "keeper", "guild", 2, w.Now, "left", SiteId: place, DepositRevision: 1)) && w.Ticket == "open", "Setup: the keeper leaves it.");
@@ -1810,7 +1811,7 @@ internal static partial class DangerOnTheWayContract
         ("every reason", EveryReason), ("around", Around), ("too slow", TooSlow), ("no reason", NoReason), ("edge", Edge), ("inside", Inside), ("two steps", TwoSteps), ("elsewhere", Elsewhere), ("later", Later), ("goals", Goals), ("slowly", Slowly), ("orders", Orders), ("tickets", Tickets), ("naps", Naps), ("in the middle", InTheMiddle), ("hungrier", Hungrier), ("random maps", RandomMaps), ("same", Same),
         ("smaller first", SmallerFirst), ("work farther on", WorkFartherOn), ("two desks", TwoDesks), ("early", Early), ("nowhere near", NowhereNear), ("way back", WayBack),
         ("not any more", NotAnyMore), ("left unfinished", LeftUnfinished), ("saved", Saved),
-        ("worst place", WorstPlace), ("only the fast", OnlyTheFast), ("other choices", OtherChoices), ("rights", Rights),
+        ("worst place", WorstPlace), ("only the fast", OnlyTheFast), ("other choices", OtherChoices), ("rights", Rights), ("any map", AnyMap), ("which other", WhichOther), ("roof in time", RoofInTime), ("still in time", StillInTime), ("leads and rights", LeadsAndRights), ("goal ways", GoalWays), ("order ways", OrderWays),
     ];
 
     public static void Check(string directory)

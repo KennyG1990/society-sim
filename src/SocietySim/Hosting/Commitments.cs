@@ -511,8 +511,7 @@ internal sealed partial class Behavior
         var leads=new List<Appointment>();
         foreach (var row in m.Directions??[])
             if (ReadLead(m,row,identity,actor,known,routes,out _,out _,evenHere:true,hazardActive ? a=>HazardAllows(a.Route,a.Value,hereHazardScore) : null) is {} lead &&
-                lead.Start>tick && lead.Value>0 &&
-                (!hazardActive || HazardAllows(lead.Route,lead.Value,hereHazardScore))) leads.Add(lead);
+                lead.Start>tick && lead.Value>0) leads.Add(lead);
         // They won't follow a lead that makes them miss something worth more, so it doesn't keep them from anything either.
         foreach (var lead in leads.OrderByDescending(l=>l.Value))
         {
@@ -571,7 +570,7 @@ internal sealed partial class Behavior
     // as long as what they do before (worth) is worth that.
     private IEnumerable<int> Between(string place,Appointment later,Dictionary<string,Sighting> known,long worth) =>
         (later.From??=WaysTo(later.Route.Place,known,later.Rule.ActorId)).TryGetValue(place,out var ways)
-            ? ways.Where(w=>w.Danger==0 || w.Danger<later.Value && (w.Danger<=later.Route.Danger || w.Danger<worth)).Select(w=>w.Distance) : [];
+            ? ways.Where(w=>w.Danger<=later.Route.Danger || w.Danger<worth).Select(w=>w.Distance) : [];
 
     // They can go to the place, do something there and still be on time for the other one. This counts the whole way, not
     // just the first road, and they get there before the other one opens. Otherwise they would turn back halfway.
@@ -589,12 +588,11 @@ internal sealed partial class Behavior
     // They only go home if they get there before they would have to leave again. It isn't worth any danger they wouldn't have from here.
     private bool CanGoHome(Appointment later,Route home,Dictionary<string,Sighting> known)
     {
-        int back=Between(home.Place,later,known,0).DefaultIfEmpty(-1).Last();
-        if (back<0) return false;
+        bool InTime(int back) => tick+home.Distance<=LeaveAt(later,home.Place,back,home.Place);
         // From home they take the road they like best. It can be longer than the shortest one.
-        if (Journey(later.Rule.ActorId)!=null && Routes(home.Place,known,later.Rule.ActorId).FirstOrDefault(r=>r.Place==later.Route.Place) is {} way)
-            back=way.Distance;
-        return tick+home.Distance<=LeaveAt(later,home.Place,back,home.Place);
+        if (CanHurry(later.Rule.ActorId) && Routes(home.Place,known,later.Rule.ActorId).FirstOrDefault(r=>r.Place==later.Route.Place) is {} way)
+            return way.Danger<=later.Route.Danger && InTime(way.Distance);
+        return Between(home.Place,later,known,0).Take(1).Any(InTime);
     }
 
     private sealed record PlaceSearch(Route Route,GoalState[] Goals,ChoiceReason Reason,long Value);

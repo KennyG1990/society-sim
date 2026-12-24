@@ -234,7 +234,7 @@ internal sealed partial class Behavior
             {
                 string? now=Against(way,true);
                 if (now==null) { (route,against)=(way,null); break; }
-                if (against!="danger" || now=="danger") against=now;
+                if (against!="danger") against=now;
             }
         }
         if (against!=null) { blocker=against; return null; }

@@ -51,9 +51,9 @@ internal sealed partial class Behavior
         waysNow is { } now && ReferenceEquals(now.Known, known) && now.Actor == actor && now.Tick == tick && now.Changes == hazardChanges
             ? now : waysNow = new(known, actor, tick, hazardChanges);
 
-    // If no place they know of is in danger and they don't remember what the roads were like, the way they like best is the fastest, too.
+    // If no place they remember is in danger and they don't remember what the roads were like, the way they like best is the fastest, too.
     private bool MayDiffer(string actor, Dictionary<string, Sighting> known) =>
-        WaysFor(actor, known).Choice ??= Journey(actor) != null || known.Any(k => DangerAt(k.Key, known) > 0 || k.Value.Exits.Any(to => DangerAt(to, known) > 0));
+        WaysFor(actor, known).Choice ??= Journey(actor) != null || known.Keys.Any(place => DangerAt(place, known) > 0);
 
     // Every sensible way to each place: one that no other way beats in both, ticks and the danger at its worst place. The best one comes
     // first, with both added up. So whoever takes one step of a way still finds the rest of it best. Without danger it's just the fastest.

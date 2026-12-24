@@ -750,9 +750,9 @@ internal sealed partial class Behavior
     {
         string id = mind.Profile.ActorId;
         var checkedSet = new HashSet<string>(StringComparer.Ordinal);
-        // On the way another danger can be the worst one. As long as the one they set off for goes on, they remember where they have looked (#458).
+        // On the way another danger can become the worst one. Until they are out of danger, they remember where they have looked (#458).
         if (mind.Shelter is { } prev &&
-            hazards.TryGetValue(prev.ConditionId, out var since) && IsHazardEffective(since) &&
+            hazards.TryGetValue(prev.ConditionId, out var since) &&
             prev.Revision == since.Revision &&
             prev.MapRevision == CurrentMapRevision &&
             prev.CheckedSites != null)

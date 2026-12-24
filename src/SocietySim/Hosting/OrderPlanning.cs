@@ -31,8 +31,8 @@ internal sealed partial class Behavior
         // Retry the whole chain before selecting partial work for a different specialist.
         if (finishes || !late || !CanHurry(state.Holder)) return offer;
         var quick=FindWork(m,state,actor,known,routes,true,out string why,out finishes,out _,shortages,dares);
-        // If they can't finish it either way, there's no reason to go through more danger for the first step.
-        if (dares!=null && offer!=null && !finishes && (quick==null || quick.Path.Danger>offer.Path.Danger)) return offer;
+        // In danger, if they can't finish it either way, there's no reason to hurry with the first step.
+        if (dares!=null && offer!=null && !finishes) return offer;
         blocker=why;
         return quick;
     }
