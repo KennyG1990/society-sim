@@ -310,7 +310,8 @@ internal sealed partial class Behavior
         out Route? exploreRoute,
         out long exploreScore,
         out string? exploreNeedId,
-        out bool nothingLeft)
+        out bool nothingLeft,
+        ActionRule? told = null)
     {
         nothingLeft = false;
         exploreScore = 0;
@@ -341,6 +342,10 @@ internal sealed partial class Behavior
                         coveredNeeds.Add(e.NeedId);
             }
         }
+        if (told != null)
+            foreach (var e in told.Effects)
+                if (e.Delta > 0)
+                    coveredNeeds.Add(e.NeedId);
         if (sustainedRulesByVersion.Count > 0)
             AddSustainedCoveredNeeds(mind, actor, identity, known, routes, hazardActive, hereHazardScore, coveredNeeds);
 
@@ -525,9 +530,10 @@ internal sealed partial class Behavior
             || (Planner != null && plan != null && Outstanding(actor, Planner.Goal(id)));
         // If nothing they know of helps a need, they would explore for it. That can be worth more than a search or a lead.
         // It's 0 if they wouldn't do it now: in danger they would rather take shelter, unless there's something else to do.
-        long Unmet(bool idle) => wants && assetOffer == null && !thinking && !Protected() && (plan != null || bestSus != null || idle && hereSeverity == 0) &&
+        // If they have been told where to do something about a need, that's a better chance than looking around.
+        long Unmet(bool idle, bool kept, ActionRule? told = null) => wants && assetOffer == null && !thinking && !kept && (plan != null || bestSus != null || idle && hereSeverity == 0) &&
             FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
-                hazardActive, hereHazardScore, hereSeverity, out _, out long worth, out _, out _) ? worth : 0;
+                hazardActive, hereHazardScore, hereSeverity, out _, out long worth, out _, out _, told) ? worth : 0;
         bool assigned=carrying.TryGetValue(id,out var key);
         if (assigned)
         {
@@ -572,9 +578,10 @@ internal sealed partial class Behavior
             long threshold=Math.Max(Math.Max(Math.Max(Math.Max(plan?.Value??0, waiting), assetValue), choice==null ? 0 : value), bestSus?.Score ?? 0);
             bool works=choice!=null && value>Math.Max(Math.Max(plan?.Value??0, waiting), assetValue) &&
                 (!hazardActive || HazardAllows(choice.Path.Place,value,known,hereHazardScore));
+            bool kept=Protected();
             if (mind.Directions!=null &&
                 Investigate(ref mind,identity,actor,known,routes,threshold,ref depart,choice?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,
-                    () => works ? 0 : Unmet(waiting==0 && (hazardActive || b.Deposit!=null))) is {} lead)
+                    told => works ? 0 : Unmet(waiting==0 && (hazardActive || b.Deposit!=null), kept, told)) is {} lead)
             {
                 carryingRoute=lead;
                 plan=null;
@@ -629,13 +636,11 @@ internal sealed partial class Behavior
         var search = assigned || thinking ? null
             : FindPlaceSearch(mind,actor,identity,known,routes,rival,Later,hazardActive,hereHazardScore);
         bool commitmentProtected = Protected();
-        long? unmet = null;
-        long NeedFirst() => unmet ??= Unmet(true);
-        if (search != null && NeedFirst() >= search.Value)
+        if (search != null && Unmet(true, commitmentProtected) >= search.Value)
             search = null;
         string? searchGoalId = null;
         Route? trip = assigned || carryingRoute!=null || mind.Directions==null ? null
-            : Investigate(ref mind,identity,actor,known,routes,search?.Value ?? rival,ref depart,assetOffer?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,NeedFirst);
+            : Investigate(ref mind,identity,actor,known,routes,search?.Value ?? rival,ref depart,assetOffer?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,told => Unmet(true, commitmentProtected, told));
         // The search already leaves time for everything later that is worth more. Only a lead worth more that they can follow now comes first.
         if (search!=null && trip==null)
         {
