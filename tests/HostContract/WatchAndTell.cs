@@ -464,6 +464,11 @@ internal static class WatchAndTellContract
         g.Job("bob", "eat", "shelf", 0, 50);
         g.Knowing(x => Require(x.Until(y => y.Did("bob", "eat"), "Bob must eat").Case("ann") == null, "Taking from the shelf doesn't fill it."),
             ("ann", All(Wonders(), mind => mind["sightings"]!.AsArray().Single(s => (string?)s!["siteId"] == "room")!["targets"]![0]!["available"] = 1, mind => mind["inquiry"]!["questions"]![0]!["seen"] = 1, mind => mind["inquiry"]!["questions"]![0]!["needed"] = 2)));
+        // Taking one somewhere else is like anything else that's done there.
+        using var o = new Group(directory, Watching, [new("ann", "store"), new("bob", "store")], sites: [Group.Usual[0], Group.Usual[1], Group.Usual[2] with { Targets = ["crates", "broom3", "larder"] }]);
+        o.Give("larder", 5, "meal");
+        o.Job("bob", "eat", "larder", 0, 50);
+        o.Knowing(x => Require(x.Until(y => y.Did("bob", "eat"), "Bob must eat").Case("ann") is { ActionId: "eat", TargetId: "larder", By: "bob" }, "She can't know that it doesn't fill the shelf in the room."), ("ann", Wonders()));
         using var h = new Group(directory, Watching, [new("ann", "store"), new("bob", "store")]);
         h.Job("bob", "carry", "crates", 0, 50);
         h.Knowing(x => Require(x.Until(y => y.Did("bob", "carry"), "Bob must carry").Case("ann", "without:key") == null, "What others do doesn't give her a key."),
@@ -544,6 +549,35 @@ internal static class WatchAndTellContract
             }, ("cat", Wonders()));
         }
     }
+
+    // When they notice something for the first time, everything before was without it. For how they feel themselves only their own acts count.
+    // For what's special about a place, what they saw others do counts as well.
+    private static void FirstNotice(string directory)
+    {
+        Site[] cold = [Group.Usual[0], Group.Usual[1], Group.Usual[2] with { Tags = ["cold", "wet"] }];
+        // Of what they saw before, 4 failed and 6 worked. Of what they did themselves, 7 failed and 9 worked.
+        JsonObject all = Counts("tag:cold", 1, 2, 3, 4), own = Counts("low:rest", 2, 3, 5, 6);
+        foreach (var (watch, known, hungry, wet) in new (bool, JsonObject[], (int, int), (int, int))[]
+        {
+            (true, [all, own], (7, 9), (4, 6)), (true, [own, all], (7, 9), (4, 6)), (true, [all], (0, 0), (4, 6)), (true, [own], (7, 9), (7, 9)), (true, [], (0, 0), (0, 0)),
+            // Whoever only sees what they do themselves has the same number everywhere.
+            (false, [all], (4, 6), (4, 6)), (false, [own], (7, 9), (7, 9))
+        })
+        {
+            using var g = new Group(directory, watch ? Watching : new(1, 32, 12), [new("ann", "store", 10)], sites: cold);
+            g.Job("ann", "carry", "crates", 0, 50);
+            g.Knowing(x =>
+            {
+                x.Until(y => y.Did("ann", "carry"), "Ann must carry");
+                foreach (var (condition, before) in new[] { ("low:food", hungry), ("tag:wet", wet) })
+                    Require(x.Book("ann").Failures.Single(f => f.Condition == condition) is { FailedWith: 0, WorkedWith: 1 } f && (f.FailedWithout, f.WorkedWithout) == before,
+                        $"Watching {watch}, she knows {string.Join(" ", known.Select(k => k["condition"]))}: before {condition} it was {before}.");
+            }, ("ann", mind => mind["inquiry"]!["failures"] = new JsonArray([.. known.Select(k => k.DeepClone())])));
+        }
+    }
+
+    private static JsonObject Counts(string condition, int failedWith, int workedWith, int failedWithout, int workedWithout) => new()
+        { ["actionId"] = "carry", ["condition"] = condition, ["failedWith"] = failedWith, ["workedWith"] = workedWith, ["failedWithout"] = failedWithout, ["workedWithout"] = workedWithout, ["tick"] = 0 };
 
     private static Action<JsonObject> Failed(string condition, int with, int workedWithout) => mind => mind["inquiry"]!["failures"] = new JsonArray(new JsonObject
         { ["actionId"] = "carry", ["condition"] = condition, ["failedWith"] = with, ["workedWith"] = 0, ["failedWithout"] = 0, ["workedWithout"] = workedWithout, ["tick"] = 0 });
@@ -851,6 +885,16 @@ internal static class WatchAndTellContract
             Require(x.Book("bob").Remedies.Length == 0 && x.Heard("ann") is [{ From: "bob", Source: "bob" }], "Ann still knows it.");
             x.Until(y => y.Did("ann", "carry"), "Ann must go on");
         }, ("ann", All(Wonders(), SawStore)), ("bob", Knows("carry", 5)));
+        // Nobody asks somebody who isn't there any more, also after the game was opened again.
+        foreach (bool reopened in new[] { false, true })
+        {
+            using var h = new Group(directory, Telling, [new("ann", "room", 40), new("bob", "room")], host: true);
+            Require(h.Run().Book("ann").Asked is [{ ActorId: "bob" }], "Setup: Ann must ask Bob.");
+            Require(h.Game.RetireActor(new("group", "gone", "bob", 1, 0, h.Tick, "left")), "Setup: Bob must be able to leave.");
+            if (reopened) h.Reopen();
+            long left = h.Tick;
+            Require(h.Run(40).Book("ann") is { Questions.Length: > 0 } book && book.Asked?.Any(a => a.Tick > left) != true, $"Reopened {reopened}: Ann wonders on her own.");
+        }
     }
 
     // A few who live together, and are asked and watched all the time. Dan works in the store, so there he can only watch.
@@ -1004,6 +1048,7 @@ internal static class WatchAndTellContract
         TheySeeOthersFail(directory);
         TryingOut(directory);
         WhoseFailure(directory);
+        FirstNotice(directory);
         TheyAsk(directory);
         WhomTheyTrust(directory);
         WhenTheyAskAgain(directory);
