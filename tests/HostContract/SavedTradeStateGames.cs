@@ -6,7 +6,7 @@ using SocietySim.Hosting;
 
 internal static partial class SavedTradeStateContract
 {
-    private const string Terms = "Invalid terms", Order = "isn't in order", Payment = "Unmatched payment", Surplus = "Unmatched market payment", Escrow = "Escrow mismatch", Seal = "Invalid saved trade state";
+    private const string Terms = "Invalid terms", Order = "isn't in order", Payment = "Unmatched payment", Surplus = "Unmatched market payment", Story = "doesn't match its trades", Seal = "Invalid saved trade state";
 
     /// <summary>Every edit breaks one rule. The checksum is right again afterwards, so the rule itself has to notice.</summary>
     private static void DamagedStates(List<Sample> samples)
@@ -43,6 +43,22 @@ internal static partial class SavedTradeStateContract
             state[field] = value.DeepClone();
             return true;
         };
+        // Takes away one cost, or gives one to goods of a workshop that doesn't count any.
+        static bool Without(JsonObject state, string costs)
+        {
+            if (state[costs] is not JsonObject rows) return false;
+            rows.Remove(rows.First().Key);
+            if (rows.Count == 0) state.Remove(costs);
+            return true;
+        }
+        static bool Moved(JsonObject state, string goods, string costs)
+        {
+            var rows = state[costs] as JsonObject ?? [];
+            if ((state[goods] as JsonObject)?.FirstOrDefault(g => !rows.ContainsKey(g.Key)).Key is not { } plain) return false;
+            rows[plain] = new JsonObject { ["units"] = 1, ["cost"] = 1 };
+            if (rows.Parent == null) state[costs] = rows;
+            return true;
+        }
         static string First(JsonObject state, string map) => state[map]!.AsObject().First().Key;
 
         (string Name, string Reason, Func<JsonObject, bool> Edit)[] edits =
@@ -60,6 +76,12 @@ internal static partial class SavedTradeStateContract
             {
                 if (Row(s, "offers") is not { } offer) return false;
                 Row(s, "lots", l => (string?)l["id"] == (string?)offer["lotId"])!["owner"] = "stranger";
+                return true;
+            }),
+            ("an offer of something broken", Terms, s =>
+            {
+                if (Row(s, "offers") is not { } offer) return false;
+                Row(s, "lots", l => (string?)l["id"] == (string?)offer["lotId"])!["condition"] = 0;
                 return true;
             }),
             ("an offer for more than there is", Terms, Set("offers", "units", 1_000_000)),
@@ -83,10 +105,10 @@ internal static partial class SavedTradeStateContract
             ("an empty order", Terms, Set("deliveries", "units", 0)),
             ("a free order", Terms, Set("deliveries", "price", 0)),
             ("an order that costs the carrier", Terms, Set("deliveries", "wage", -1)),
-            ("a smaller order", Escrow, Set("deliveries", "units", 1, d => (int)d["units"]! > 1)),
+            ("a smaller order", Story, Set("deliveries", "units", 1, d => (int)d["units"]! > 1)),
             ("a loan nobody made", Terms, Set("loans", "id", "e0x")),
             ("a loan below 0", Terms, Set("loans", "balance", -1)),
-            ("a repayment to somebody else", Payment, s =>
+            ("a repayment to somebody else", Story, s =>
             {
                 if (Row(s, "loans", l => (long)l["balance"]! == 0) is not { } loan) return false;
                 loan["creditor"] = "stranger";
@@ -96,6 +118,14 @@ internal static partial class SavedTradeStateContract
             ("a caravan without cargo", Terms, Set("caravanCargo", "remainingUnits", 0)),
             ("a lent tool that is gone", Terms, Set("apprenticeTools", "lotId", "nowhere")),
             ("a lent tool that somebody else has", Terms, Set("apprenticeTools", "apprentice", "stranger")),
+            ("a lent tool of somebody else", Terms, Set("apprenticeTools", "owner", "stranger")),
+            ("a tool lent to its owner", Terms, s =>
+            {
+                if (Row(s, "apprenticeTools") is not { } tool) return false;
+                Row(s, "lots", l => (string?)l["id"] == (string?)tool["lotId"])!["owner"] = (string?)tool["apprentice"];
+                tool["owner"] = (string?)tool["apprentice"];
+                return true;
+            }),
             ("no lent tool", Terms, Hole("apprenticeTools")),
             ("nobody who is short of something", Terms, Hole("shortages")),
             ("the same buyer twice", Terms, s =>
@@ -109,6 +139,22 @@ internal static partial class SavedTradeStateContract
             ("a policy for nothing", Terms, Set("policies", "units", 0)),
             ("a policy of another kind", Terms, Set("policies", "kind", "stock")),
             ("a policy without a cost", Terms, Set("policies", "unitCost", null)),
+            ("a policy with a cost below 0", Terms, Set("policies", "unitCost", -1)),
+            ("a policy that earns nothing", Terms, s => { if (Row(s, "policies") is not { } p) return false; p["unitCost"] = (long)p["price"]!; return true; }),
+            ("two policies for one lot", Terms, s =>
+            {
+                if (Row(s, "policies") is not { } policy) return false;
+                var second = policy.DeepClone().AsObject();
+                second["eventId"] = "zz";
+                s["policies"]!.AsArray().Add(second);
+                return true;
+            }),
+            ("somebody else's offer for a policy's lot", Terms, s =>
+            {
+                if (Row(s, "offers", o => Row(s, "policies", p => (string?)p["eventId"] == (string?)o["id"]) != null) is not { } o) return false;
+                o["id"] = "zz";
+                return true;
+            }),
             ("a plan below 0", Terms, Set("plans", "remaining", -1)),
             ("a plan without an end", Terms, s => { if (Row(s, "plans") is not { } p) return false; p["policy"]!["due"] = null; return true; }),
             ("a plan of another kind", Terms, s => { if (Row(s, "plans") is not { } p) return false; p["policy"]!["kind"] = "stock"; return true; }),
@@ -146,6 +192,10 @@ internal static partial class SavedTradeStateContract
             ("a shipment nobody ordered", Terms, s => Put("shipments", "zz", () => s["shipments"]!.AsObject().First().Value!.DeepClone())(s)),
             ("a sale nobody ships", Terms, s => Put("selling", "zz", () => s["selling"]!.AsObject().First().Value!.DeepClone())(s)),
             ("a counted sale that isn't there", Terms, s => { if (s["recognized"] is not JsonArray r) return false; r.Add("zz"); return true; }),
+            ("goods of a business without their cost", Terms, s => Without(s, "bases")),
+            ("a sale of a business without its cost", Terms, s => Without(s, "selling")),
+            ("goods of a plain workshop with a cost", Terms, s => Moved(s, "production", "bases")),
+            ("a sale of a plain workshop with a cost", Terms, s => Moved(s, "shipments", "selling")),
             ("a cost of nothing", Terms, s => Put("bases", "zz", () => s["bases"]!.AsObject().First().Value!.DeepClone())(s)),
             ("a cost below 0", Terms, s => { if (s["bases"] is not JsonObject b) return false; b.First().Value!["cost"] = -1; return true; }),
             ("a cost of no units", Terms, s => { if (s["selling"] is not JsonObject b) return false; b.First().Value!["units"] = 0; return true; }),
@@ -159,8 +209,28 @@ internal static partial class SavedTradeStateContract
                 return true;
             }),
             ("a firm's lease that isn't there", Terms, s => { if (Row(s, "firmRecords") is not { } f) return false; f["leaseIds"]!.AsArray().Add("zz"); return true; }),
+            ("a lease for nothing", Terms, Set("leases", "rent", 0)),
+            ("a lease without a period", Terms, Set("leases", "period", 0)),
+            ("a lease with a repair below 0", Terms, Set("leases", "repairCost", -1)),
+            ("a lease that allows no delay", Terms, Set("leases", "maxMissed", 0)),
+            ("a lease that allows any delay", Terms, Set("leases", "maxMissed", 101)),
+            ("a lease with less than no delay", Terms, Set("leases", "missed", -1)),
+            ("a lease with too much delay", Terms, s => { if (Row(s, "leases") is not { } l) return false; l["missed"] = (int)l["maxMissed"]! + 1; return true; }),
+            ("a lease with rent below 0", Terms, Set("leases", "rentPaid", -1)),
+            ("a lease with repairs below 0", Terms, Set("leases", "repairsPaid", -1)),
+            ("a lease with oneself", Terms, s => { if (Row(s, "leases") is not { } l) return false; l["tenant"] = (string?)l["landlord"]; return true; }),
+            ("a lease that goes on after a default", Terms, Set("leases", "defaulted", true, l => (bool)l["active"]!)),
+            ("a firm with rent below 0", Terms, Set("firmRecords", "rentPaid", -1)),
+            ("a firm with repairs below 0", Terms, Set("firmRecords", "repairsPaid", -1)),
+            ("a firm with a site twice", Terms, s => { if (Row(s, "firmRecords") is not { } f) return false; f["sites"]!.AsArray().Insert(0, f["sites"]![0]!.DeepClone()); return true; }),
+            ("a firm with a lease twice", Terms, s =>
+            {
+                if (Row(s, "firmRecords", f => f["leaseIds"]!.AsArray().Count > 0) is not { } f) return false;
+                f["leaseIds"]!.AsArray().Insert(0, f["leaseIds"]![0]!.DeepClone());
+                return true;
+            }),
             ("a firm without a site", Terms, Set("firmRecords", "sites", new JsonArray())),
-            ("a lease with another rent", Payment, s =>
+            ("a lease with another rent", Story, s =>
             {
                 if (Row(s, "leases", l => (long)l["rentPaid"]! > 0) is not { } l) return false;
                 l["rent"] = (long)l["rent"]! + 1;
@@ -224,13 +294,22 @@ internal static partial class SavedTradeStateContract
         });
         Refused(samples, "a payment without its trade", Surplus, (book, _) =>
         {
-            if (Entry(book, t => (string?)t["kind"] == "tax") is not { } tax) return false;
-            tax["kind"] = "satisfied";
+            // A tax leaves nothing behind in the trade book.
+            var events = book["events"]!.AsArray();
+            if (events.SkipLast(1).FirstOrDefault(e => (string?)e!["input"]!["kind"] == "tax") is not { } tax) return false;
+            events.Remove(tax);
+            book["state"]!["trades"] = events.Count;
             return true;
         });
         Refused(samples, "a trade that was never paid", Payment, (book, _) =>
         {
-            Entry(book, t => (string?)t["kind"] == "satisfied" || (string?)t["kind"] == "stock")!["kind"] = "deliver";
+            var events = book["events"]!.AsArray();
+            if (events.FirstOrDefault(e => (string?)e!["input"]!["kind"] == "tax") is not { } tax) return false;
+            var second = tax.DeepClone();
+            second["input"]!["eventId"] = "zz";
+            second["input"]!["tick"] = (long)events[^1]!["input"]!["tick"]!;
+            events.Add(second);
+            book["state"]!["trades"] = events.Count;
             return true;
         });
         // Without the new checksum nothing gets that far.

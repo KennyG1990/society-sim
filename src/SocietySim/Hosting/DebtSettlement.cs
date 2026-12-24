@@ -132,11 +132,6 @@ internal sealed partial class Commerce
 internal sealed partial class AccountLedger
 {
     internal int TradePaymentCount => ordered.Count(p=>p.Port=="trade");
-    internal int TradeRows(string id)
-    {
-        string key=TransferKey(id);
-        return (transfers.ContainsKey((false,key,"trade"))?1:0)+(transfers.ContainsKey((false,key+"/pay","trade"))?1:0);
-    }
     internal static string TransferKey(string id) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(id)));
 
     internal DebtPlan Settlement(string id) =>

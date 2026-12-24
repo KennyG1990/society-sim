@@ -22,7 +22,9 @@ internal static partial class SavedTradeStateContract
         string root = Path.Combine(directory, "trade-state");
         Directory.CreateDirectory(root);
         EveryFieldIsKnown();
-        DamagedStates(RandomBooks());
+        var books = RandomBooks();
+        DamagedStates(books);
+        EveryChange(books);
         Options(root);
         Estate(root);
         Console.WriteLine("PASS: #413 a saved trade state is the same as replaying every trade");

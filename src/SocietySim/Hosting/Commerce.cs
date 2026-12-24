@@ -619,28 +619,31 @@ internal sealed partial class Commerce(string world)
     public CommerceImage Capture() => compact ? CaptureCompact() : new(log.Values.ToArray());
     public static Commerce Restore(CommerceImage image, AccountLedger? bank, string world)
     {
-        var book = new Commerce(world);
         try
         {
-            if (image.State is {} state)
-            {
-                book.LoadState(image.Events,state,bank);
-                return book;
-            }
-            foreach (var e in image.Events)
-                if (!book.Execute(e.Input,bank,null,true,e.Selected,e.Dispatch)) throw new InvalidDataException("Duplicate trade.");
-            // Settle verified each expected leg by identity and amount. A surplus row has no cause.
-            if (book.verifiedPayments!=(bank?.TradePaymentCount??0))
-                throw new InvalidDataException("Unmatched market payment.");
-            foreach (var e in book.log.Values.Where(x=>x.Input.Kind=="buy" || x.Dispatch?.State=="ordered"))
-            {
-                var d=book.deliveries.GetValueOrDefault(e.Input.EventId);
-                long needed=d==null?0:checked(d.Units*(d.Price+d.Wage));
-                if (bank!.Held(e.Input.EventId)!=needed) throw new InvalidDataException("Escrow mismatch.");
-            }
+            if (image.State is not {} state) return Replay(image.Events,bank,world);
+            var book = new Commerce(world);
+            book.LoadState(image.Events,state,bank);
+            return book;
         }
         catch (Exception e) when(e is ArgumentException or InvalidOperationException or OverflowException or KeyNotFoundException)
         { throw new InvalidDataException("Invalid market history.",e); }
+    }
+
+    private static Commerce Replay(Exchange[] events, AccountLedger? bank, string world)
+    {
+        var book = new Commerce(world);
+        foreach (var e in events)
+            if (!book.Execute(e.Input,bank,null,true,e.Selected,e.Dispatch)) throw new InvalidDataException("Duplicate trade.");
+        // Settle verified each expected leg by identity and amount. A surplus row has no cause.
+        if (book.verifiedPayments!=(bank?.TradePaymentCount??0))
+            throw new InvalidDataException("Unmatched market payment.");
+        foreach (var e in book.log.Values.Where(x=>x.Input.Kind=="buy" || x.Dispatch?.State=="ordered"))
+        {
+            var d=book.deliveries.GetValueOrDefault(e.Input.EventId);
+            long needed=d==null?0:checked(d.Units*(d.Price+d.Wage));
+            if (bank!.Held(e.Input.EventId)!=needed) throw new InvalidDataException("Escrow mismatch.");
+        }
         return book;
     }
 }
