@@ -27,33 +27,53 @@ internal sealed partial class Behavior
     private sealed class OrderTimes
     {
         internal (string Site,long At)? Done;
+        internal (string Condition,string Place,long At,LevelState[] Levels,Dictionary<string,int> Used)? After;
     }
 
     // They look at an order as if they were somewhere else by then, with what they'd have left. If they wait, an operation that opens later is no obstacle.
     private sealed record Later(string Place,long At,LevelState[] Levels,Dictionary<string,int> Used,bool Waits);
 
     // How far they'd get with the order: 2 if they'd finish it, 1 if they could only do a part of it, 0 if they couldn't go on.
-    private int GetsTo(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,Func<Route,bool>? dares,Later then)
+    private int GetsTo(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,Func<Route,bool>? dares,Later then,bool follow=true)
     {
         var times=new OrderTimes();
         var offer=FindWork(m,state,actor,known,Routes(then.Place,known,state.Holder),out _,dares:dares,times:times,then:then);
-        return offer==null ? 0 : times.Done==null ? 1 : 2;
+        if (offer==null) return 0;
+        if (times.Done!=null) return 2;
+        if (follow && !then.Waits && times.After is {} after)
+        {
+            var next=state with { Condition=after.Condition, ConditionExpiresAt=null, OperationProgress=null };
+            var cont=new OrderTimes();
+            if (FindWork(m,next,actor,known,Routes(after.Place,known,state.Holder),out _,dares:dares,times:cont,
+                    then:new(after.Place,after.At,after.Levels,after.Used,true))!=null && cont.Done!=null)
+                return 2;
+        }
+        return 1;
     }
 
     private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,
         List<Route> routes,out string blocker,HashSet<string>? shortages=null,Func<Route,bool>? dares=null,OrderTimes? times=null,Later? then=null)
     {
         var offer=FindWork(m,state,actor,known,routes,false,out blocker,out bool finishes,out bool late,shortages,dares,times,then);
+        if (!finishes && late && CanHurry(state.Holder))
+        {
+            var quickTimes=times==null ? null : new OrderTimes();
+            var quick=FindWork(m,state,actor,known,routes,true,out string why,out finishes,out _,shortages,dares,quickTimes,then);
+            // In danger, if they can't finish it either way, there's no reason to hurry with the first step.
+            if (!(dares!=null && offer!=null && !finishes))
+            {
+                blocker=why;
+                offer=quick;
+                if (times!=null && quickTimes!=null)
+                {
+                    times.Done=quickTimes.Done;
+                    times.After=quickTimes.After;
+                }
+            }
+        }
         // Only handing it in is left.
         if (times!=null && state.Deposit==null && offer is { Op: null }) times.Done=(offer.Path.Place,(then?.At??tick)+offer.Path.Distance+1);
-        // A preferred first leg can fit its own window but leave no time for the last mile.
-        // Retry the whole chain before selecting partial work for a different specialist.
-        if (finishes || !late || !CanHurry(state.Holder)) return offer;
-        var quick=FindWork(m,state,actor,known,routes,true,out string why,out finishes,out _,shortages,dares,times,then);
-        // In danger, if they can't finish it either way, there's no reason to hurry with the first step.
-        if (dares!=null && offer!=null && !finishes) return offer;
-        blocker=why;
-        return quick;
+        return offer;
     }
 
     private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,List<Route> routes,bool fastest,
@@ -418,7 +438,17 @@ internal sealed partial class Behavior
                         (isResuming || remaining[op.Output]<remaining[node.Condition]))
                     {
                         long candEst=hasFamilyPref ? (finish+remaining[op.Output])*2_000L-opPref : finish+remaining[op.Output];
-                        if (candEst<estimate) { prefix=first; estimate=candEst; }
+                        if (candEst<estimate)
+                        {
+                            prefix=first;
+                            estimate=candEst;
+                            if (times!=null)
+                            {
+                                var afterUsed=new Dictionary<string,int>(stepUsed??node.Used,StringComparer.Ordinal);
+                                if (target!=null) afterUsed[target]=afterUsed.GetValueOrDefault(target)+units;
+                                times.After=(op.Output,site,finish,levels,afterUsed);
+                            }
+                        }
                     }
                     if (hasFamilyPref ? best!=long.MaxValue && finish>best+8 : finish>=best) continue;
                     if (serial>=256) { blocker="searchLimit";return answer??pickup; }

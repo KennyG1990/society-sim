@@ -649,7 +649,7 @@ internal sealed partial class Behavior
             // Whoever has left for a commitment goes on, even if they could work on their order again by now. They only turn back if the order
             // is worth more than whatever they'd have to leave for now. If they can start right here and there's time for all of the order, they do that first.
             var goingTo=choice!=null && previous.Choice?.Reason=="investigate" && ToLeaveFor() is {} next && next.Value>=value ? next : null;
-            bool underWay=goingTo!=null && !(choice!.Path.Distance==0 && times.Done is {} done && LeavesTimeFor(goingTo,done.Site,tick,known,value,(int)(done.At-tick)));
+            bool underWay=goingTo!=null && !(choice!.Path.Distance==0 && times.Done is {} done && LeavesTimeFor(goingTo,done.Site,tick,known,value,done.At-tick));
             // They don't stop for anything else that's worth less. They'd do the order after it and come too late. Only a need at 0 doesn't wait.
             if (plan!=null && plan.Value<=goingTo?.Value && !HelpsAtZero(actor,plan.First.Rule.Effects)) plan=null;
             bool works=choice!=null && !underWay && value>Math.Max(Math.Max(plan?.Value??0, waiting), assetValue);
@@ -789,24 +789,40 @@ internal sealed partial class Behavior
             if (!inTime.TryGetValue(a, out bool fits)) inTime.Add(a, fits = Fits());
             return fits;
 
-            int With(string place, long at, LevelState[] levels, Dictionary<string, int> used, bool waits) =>
-                GetsTo(mind, batches[key!], identity, known, worthTheWay, new(place, at, levels, used, waits));
+            int With(string place, long at, LevelState[] levels, Dictionary<string, int> used, bool waits, bool follow = true) =>
+                GetsTo(mind, batches[key!], identity, known, worthTheWay, new(place, at, levels, used, waits), follow);
             bool Fits()
             {
                 staying ??= With(mind.Place, tick, actor.Levels, [], true);
                 if (staying == 0) return true;
                 string place = mind.Place, there = a.Route.Place;
                 long at = tick, start = Math.Max(a.Start, tick + a.Route.Distance);
+                Route? NextWay(string origin, long atTick)
+                {
+                    Route? Pick(List<Route> exits)
+                    {
+                        if (exits.FirstOrDefault(r => r.Place == there) is not { } liked) return null;
+                        long hereDanger = hazardActive ? DangerAt(origin, known) : 0;
+                        foreach (var cand in Ways(liked, origin, known, id, hazardActive))
+                            if (Math.Max(a.Start, atTick + cand.Distance) <= a.Latest &&
+                                (!hazardActive || HazardAllows(cand, a.Value, hereDanger)))
+                                return cand;
+                        return null;
+                    }
+                    return Pick(Routes(origin, known, id)) ?? (Journey(id) != null ? Pick(WeightedRoutes(origin, known, null, id)) : null);
+                }
                 // They look at the order again at every place on the way. While something else for a need waits that's worth more, they don't go on with it.
                 if (waiting < orderWorth)
                 {
-                    for (Route? way = a.Route; place != there && way != null; way = Routes(place, known, id).FirstOrDefault(r => r.Place == there))
+                    var seen = new HashSet<string>(StringComparer.Ordinal) { place };
+                    for (Route? way = a.Route; place != there && way != null; way = NextWay(place, at))
                     {
                         at += Travel(known[place], way.First);
                         place = way.First;
-                        if (place != there && With(place, at, actor.Levels, [], false) > 0) return false;
+                        if (place != there && With(place, at, actor.Levels, [], false, follow: false) > 0) return false;
+                        if (!seen.Add(place)) break;
                     }
-                    if (With(there, start, actor.Levels, [], false) > 0) return false;
+                    if (With(there, start, actor.Levels, [], false, follow: false) > 0) return false;
                 }
                 // Afterwards they take the first work they can get to, or wait. What the commitment uses up is gone by then.
                 var rule = actions[a.Rule.ActionId];

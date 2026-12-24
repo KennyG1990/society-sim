@@ -281,4 +281,90 @@ internal static partial class InTimeForLaterContract
             Require(land.Done("job") != null && OrderDone(land), $"The order opens at {opens}: {land}");
         }
     }
+
+    // Two-step order: step 1 opens before step 2. Doing a quick job first still lets them finish step 1, wait for step 2, and deliver.
+    private static void TwoStepDelayedSecondStep(string root)
+    {
+        // cut opens at 8, sew opens at 14 (due 18). Job (3..8, takes 3) at attic completes at 6 -> cut (9..11), sew (14..16), deliver (17 <= 18).
+        WithAndWithout(Path.Combine(root, "delayed-second-ok"), file =>
+        {
+            var land = new Land(file, "home-attic:3", execution: "host");
+            land.Learn("attic");
+            land.Game.DefineAction(new("serve3", 1, "shift", 1, 3, [new("pay", 1)]));
+            long now = land.Now;
+            land.Game.DefineProcedure(new("carve", 1, [
+                new("cut", "raw", "half", 2, Tool: "knife", Start: now + 8),
+                new("sew", "half", "done", 2, Tool: "needle", Start: now + 14)
+            ]));
+            land.Game.ReportFacility(new(Me, "home", "guild", 1, now, true, true, ["knife", "needle"]));
+            Require(land.Game.OpenOrder(new("coat-order", Me, "coat", 1, "raw", "carve", 1, "done", "home", "guild", now + 18, 90)), "Setup: order.");
+            return land;
+        }, land => land.Commit("job", land.Now + 3, land.Now + 8, 20, "attic", action: "serve3"), true, "Delayed second step still finishes after job");
+    }
+
+    // When Ahead takes the faster dangerous road instead of a careful safe detour, InTimeForOrder must follow the same road.
+    private static void RoadChangesOnDangerWay(string root)
+    {
+        WithAndWithout(Path.Combine(root, "danger-route"), file =>
+        {
+            var land = new Land(file, "home-bog:1 bog-lane:1 lane-attic:1 home-hall:2 hall-attic:2 attic>bog:1", execution: "host");
+            land.Learn("bog", "lane", "hall", "attic");
+            long now = land.Now;
+            land.Game.ReportHazard(new("fire", "site", 10, "fire", now, now + 500, 1, "guild", ["bog", "lane"]));
+            Give(land, "too early", 90, now + 6, takes: 1, where: "bog", within: 50);
+            return land;
+        }, land => land.Commit("job", land.Now + 3, land.Now + 5, 35, "attic"), true, "Takes dangerous fast lane via bog/lane without false turning-back");
+    }
+
+    // When only hand-in remains and the fastest route makes the deadline while a preferred route misses, FindWork quick retry must set times.Done.
+    private static void FastestReturnToDeliver(string root)
+    {
+        // Note: home->alley->shop is distance 4 (1+3), home->mill->shop is distance 5 (1+4), home->attic is 3, home->bakery is 22.
+        using var land = new Land(Path.Combine(root, "fastest-deliver.sim"), "home-alley:1 alley-shop:3 home-mill:1 mill-shop:4 home-attic:3 home-bakery:22",
+            execution: "host", learnsRoutes: true, twoDesks: "bakery", bench: "bread", allDesks: true);
+        land.Learn("alley", "mill", "shop", "attic", "bakery");
+        land.Game.AddNeed(new(Me, "food", 100));
+        land.Game.DefineAction(new("serve5", 1, "shift", 1, 5, [new("pay", 1)]));
+        // Penalize alley->shop so home-mill-shop (distance 5) becomes preferred over home-alley-shop (distance 4).
+        land.Commit("pref", land.Now, land.Now + 200, 100, "shop", action: "look");
+        land.To(land.Now + 20, refuse: ("alley", "shop"));
+        for (int i = 0; i < 80 && (land.Done("pref") == null || land.Mind is not { Place: "home", Step: null }); i++) land.To(land.Now + 1);
+        Require(land.Log.Any(e => e.Kind == "seek" && e.Step?.Destination == "mill"), $"Setup: must learn preferred mill route. {land}");
+        long now = land.Now;
+        land.Game.DefineProcedure(new("carve", 1, [new("cut", "raw", "done", 1, Start: now, Effects: [new("food", -80)])]));
+        land.Game.ReportFacility(new(Me, "home", "guild", 1, now, true, true, []));
+        land.Game.ReportFacility(new(Me, "shop", "guild", 1, now, true, true, []));
+        // Finish cut at tick now+1 (t0) -> holding finished "done" (Deposit == null), food drops to 20 (waiting = 6400 > orderWorth = 5000).
+        Require(land.Game.OpenOrder(new("coat-order", Me, "coat", 1, "raw", "carve", 1, "done", "shop", "guild", now + 17, 50)), "Setup: order.");
+        land.To(now + 1);
+        Require(land.Game.OrderStatus(new("coat-order")).Condition == "done" && land.Mind.Place == "home", $"Setup: holding final item. {land}");
+        long t0 = land.Now;
+        // big at t0+30 prevents walking 22 ticks to bakery for bread (keeping waiting = 6400), while job (takes 5 at attic) finishes at t0+8:
+        // via preferred mill: 8 + (3 + 5 + 1) = 17 > 16; via fastest alley: 8 + (3 + 4 + 1) = 16 <= 16.
+        land.Commit("big", t0 + 30, t0 + 32, 90, "home");
+        land.Commit("job", t0 + 3, t0 + 8, 20, "attic", action: "serve5");
+        land.To(t0 + 25);
+        Require(land.Done("job") == t0 + 3, $"Fastest retry during final-step InTimeForOrder must set times.Done and allow job: {land}");
+    }
+
+    // Far-future step 2 (> int.MaxValue ticks ahead) must not overflow when checking underWay.
+    private static void LongFutureWindowNoOverflow(string root)
+    {
+        using var land = new Land(Path.Combine(root, "future-overflow.sim"), "home-hall:1 hall-attic:1", execution: "host");
+        land.Learn("hall", "attic");
+        long now = land.Now;
+        land.Game.DefineProcedure(new("carve", 1, [
+            new("cut", "raw", "half", 1, Start: now),
+            new("sew", "half", "done", 1, Start: now + 3_000_000_000L)
+        ]));
+        // Workshop starts closed so they set off for job first, then reopens as they pass through hall.
+        land.Game.ReportFacility(new(Me, "hall", "guild", 1, now, false, true, []));
+        Require(land.Game.OpenOrder(new("coat-order", Me, "coat", 1, "raw", "carve", 1, "done", "hall", "guild", now + 4_000_000_000L, 50)), "Setup: order.");
+        land.Commit("job", now + 2, now + 4, 90, "attic");
+        land.To(now + 1);
+        Require(land.Mind.Place == "hall" && land.Mind.Choice?.Reason == "investigate", $"Setup: walking through hall toward job. {land} {land.Mind.Choice}");
+        land.Game.ReportFacility(new(Me, "hall", "guild", 2, land.Now, true, true, []));
+        land.To(now + 20);
+        Require(land.Done("job") == now + 2, $"Multi-billion-tick future step must not overflow underWay and stall job: {land}");
+    }
 }
