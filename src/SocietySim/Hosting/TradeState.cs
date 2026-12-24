@@ -7,8 +7,12 @@ namespace SocietySim.Hosting;
 /// What the trade book knows after its last trade (#413). With it a save can open without the trades that led there.
 /// Rows are sorted by ID, and what is empty is left out.
 /// </summary>
-internal sealed record TradeState(int Version, string Digest, int Trades, long Tick, bool UsesAccounts)
+internal sealed record TradeState(int Version, string Digest, long Trades, long Tick, bool UsesAccounts)
 {
+    // Trades counts those that are gone, too.
+    public int? Retain { get; init; }
+    public int? NextDrop { get; init; }
+    public string[]? Carriers { get; init; }
     public Lot[]? Lots { get; init; }
     public Offer[]? Offers { get; init; }
     public Cargo[]? Deliveries { get; init; }
@@ -70,9 +74,7 @@ internal sealed record LeaseRow(string LeaseId, string Landlord, string Tenant, 
 internal sealed partial class Commerce
 {
     private const int StateVersion = 1;
-    // Once a book has a saved state it keeps one, also when a host later leaves out the setting.
     private bool compact;
-    internal void KeepState() => compact = true;
 
     internal static string StateDigest(string world, Exchange[] events, TradeState state) => Convert.ToHexStringLower(SHA256.HashData(
         JsonSerializer.SerializeToUtf8Bytes(new { world, events, state = state with { Digest = "" } }, EngineSession.Json)));
@@ -97,8 +99,11 @@ internal sealed partial class Commerce
 
     private TradeState CaptureState()
     {
-        return new(StateVersion, "", log.Count, Tick, UsesAccounts)
+        return new(StateVersion, "", dropped + log.Count, Tick, UsesAccounts)
         {
+            Retain = retain,
+            NextDrop = nextDrop == 0 ? null : nextDrop,
+            Carriers = Saved(carriers),
             Lots = Saved(lots),
             Offers = Saved(offers),
             Deliveries = Saved(deliveries),
@@ -183,13 +188,19 @@ internal sealed partial class Commerce
         foreach (var e in Each(events))
         {
             ModuleCatalog.CheckId(e.Input.EventId, "eventId");
+            CheckFields(e.Input);
             if (!log.TryAdd(e.Input.EventId, e)) throw new InvalidDataException("Duplicate trade.");
             Check(e.Input.Tick >= last);
             last = e.Input.Tick;
         }
         Tick = state.Tick;
         UsesAccounts = state.UsesAccounts;
-        Check(state.Trades == log.Count && Tick == last && (bank != null || !UsesAccounts));
+        retain = state.Retain;
+        nextDrop = state.NextDrop ?? 0;
+        dropped = state.Trades - log.Count;
+        Load(state.Carriers, carriers);
+        // More trades than anybody can make would overflow the count one day.
+        Check(state.Trades >= log.Count && state.Trades <= long.MaxValue / 2 && retain is null or >= 0 && nextDrop >= 0 && nextDrop <= NextDrop(log.Count) && Tick == last && (bank != null || !UsesAccounts));
         Load(state.Lots, lots, l => l.Id);
         Load(state.Offers, offers, o => o.Id);
         Load(state.Deliveries, deliveries, d => d.Id);
@@ -263,8 +274,16 @@ internal sealed partial class Commerce
         // Standing offers follow from the policies, so this changes nothing in a sound save.
         if (policies.Count != 0) Quote();
         if (!Text(CaptureState()).AsSpan().SequenceEqual(Text(state with { Digest = "" }))) throw new InvalidDataException("The saved trade state isn't in order.");
+        if (dropped > 0)
+        {
+            CheckKept(bank);
+            MentionAll(bank);
+            return;
+        }
         // All trades are still here, so they have to lead to exactly this. It checks every payment, too.
-        if (!Text(Replay(events, bank, world).CaptureState()).AsSpan().SequenceEqual(Text(CaptureState()))) throw new InvalidDataException("The saved trade state doesn't match its trades.");
+        var replayed = Replay(events, bank, world);
+        (replayed.retain, replayed.nextDrop) = (retain, nextDrop);
+        if (!Text(replayed.CaptureState()).AsSpan().SequenceEqual(Text(CaptureState()))) throw new InvalidDataException("The saved trade state doesn't match its trades.");
     }
 
     private static byte[] Text(TradeState state) => JsonSerializer.SerializeToUtf8Bytes(state, EngineSession.Json);
@@ -275,8 +294,11 @@ internal sealed partial class Commerce
         Check(offers.Values.All(o => o is { Units: > 0, Price: > 0 } && lots.TryGetValue(o.LotId, out var lot) &&
             lot.Owner == o.Seller && lot.Holder == o.Seller && lot.Units >= o.Units && lot.Condition > 0));
         Check(Different(offers.Values.Select(o => o.LotId)));
-        Check(deliveries.Values.All(d => d is { Units: > 0, Price: > 0, Wage: >= 0 } && log.ContainsKey(d.Id)));
-        Check(loans.Values.All(l => l.Balance >= 0 && log.ContainsKey(l.Id)));
+        Check(deliveries.Values.All(d => d is { Units: > 0, Price: > 0, Wage: >= 0 } && log.TryGetValue(d.Id, out var order) &&
+            order.Selected != null && log.ContainsKey(order.Selected)));
+        Check(loans.Values.All(l => l.Balance >= 0));
+        // These never outlast the trade that started them.
+        Check(offers.Keys.Concat(policies.Keys).Concat(applications.Keys).Concat(bids.Keys).Concat(loans.Keys).Concat(plans.Keys).Concat(shops.Keys).Concat(leaseRecords.Keys).All(log.ContainsKey));
         Check(crewPool.Values.All(c => c.Units > 0) && caravanCargo.Values.All(c => c.RemainingUnits > 0));
         Check(apprenticeTools.All(t => lots.TryGetValue(t.Key, out var lot) && lot.Holder == t.Value.Apprentice &&
             lot.Owner == t.Value.Owner && lot.Owner != lot.Holder));
@@ -301,7 +323,7 @@ internal sealed partial class Commerce
             l.Missed <= l.MaxMissed && l.Landlord != l.Tenant && !(l.Active && l.Defaulted)));
         Check(leaseRecords.Values.All(l => l.FirmId == null || firmRecords.TryGetValue(l.FirmId, out var firm) && firm.LeaseIds.Contains(l.LeaseId)));
         Check(firmRecords.Values.All(f => f is { RentPaid: >= 0, RepairsPaid: >= 0 } && Different(f.Sites) && Different(f.LeaseIds)));
-        Check(firmRecords.Values.All(f => f.LeaseIds.All(id => leaseRecords.TryGetValue(id, out var lease) && lease.FirmId == f.FirmId)));
+        Check(firmRecords.Values.All(f => f.LeaseIds.All(id => leaseRecords.TryGetValue(id, out var lease) && (lease.FirmId, lease.Tenant) == (f.FirmId, f.Owner) && f.Sites.Contains(lease.Site))));
         Check(new[] { lastWork, freightTicks, batchTicks, usedTools, batchTools }.All(ticks => ticks.Values.All(at => at >= 0 && at <= Tick)));
         static bool Different(IEnumerable<string> names)
         {

@@ -76,7 +76,7 @@ internal sealed partial class Commerce(string world)
     internal bool UsesAccounts { get; private set; }
     internal string Location(Trade t) => t.Kind=="deliver" ? deliveries[t.Reference!].Destination : t.Site??"";
     internal bool Repeated(Trade t) => log.TryGetValue(t.EventId,out var prior) && SameTrade(prior.Input,t);
-    internal bool HasEvent(string id) => log.ContainsKey(id);
+    internal bool HasEvent(string id) => log.ContainsKey(id) || dropped > 0 && Named(id);
     internal bool HasOpenShortage(string referenceId)
     {
         if (plans.TryGetValue(referenceId, out var plan))
@@ -116,7 +116,7 @@ internal sealed partial class Commerce(string world)
     internal bool HasScheduleHistory(string actor) =>
         lastWork.GetValueOrDefault(actor, -1) >= 0 || Hired(actor) ||
         deliveries.Values.Any(d => d.Carrier == actor) ||
-        log.Values.Any(e => e.Input.Kind is "buy" or "handover" && e.Input.Other == actor);
+        carriers.Contains(actor) || log.Values.Any(e => e.Input.Kind is "buy" or "handover" && e.Input.Other == actor);
     internal HashSet<string> Commitments() => lots.Values.SelectMany(l=>new[]{l.Owner,l.Holder})
         .Concat(firmRecords.Values.Where(f=>!f.Defaulted).Select(f=>f.Owner))
         .Concat(leaseRecords.Values.Where(l=>l.Active).SelectMany(l=>new[]{l.Landlord,l.Tenant}))
@@ -181,6 +181,25 @@ internal sealed partial class Commerce(string world)
         }
     }
 
+    // What any trade has to look like, whatever is going on in the world.
+    private static void CheckFields(Trade t)
+    {
+        foreach (var field in new[] { t.EventId, t.ActorId, t.Other, t.Reference, t.Site, t.Good, t.Tool })
+            if (field != null) ModuleCatalog.CheckId(field, "trade");
+        Check(t.Price >= 0 && t.Wage >= 0 && t.Units >= 0 && t.Waste >= 0 && t.InterestBps is >= 0 and <= 10000);
+        Check((t.Kind=="workshop" || t.Business==null) && (t.Kind=="applyWork" || t.Term==null));
+        Check(t.Kind is "supplyPolicy" or "workshop" || t.UnitCost==null);
+        Check(t.Kind is "workshop" or "makeBatch" or "restock" || t.Study==null);
+        Check(t.Conversion==null || t.Kind=="produce");
+        Check(t.Kind=="makeBatch" || (t.Proof==null || t.Conversion!=null) &&
+            (t.Kind=="restock" || t.BidId==null && t.Evidence==null));
+        Check(t.Kind=="settleDebts" || t.Settlement==null);
+        Check(t.Kind=="freightBid" || t.Destination==null && t.Transit==null);
+        Check(t.Lease==null || t.Kind=="grantLease");
+        Check(t.FirmId==null || t.Kind is "openFirm" or "addBranch");
+        Check(t.Allocations==null || t.Kind=="inherit");
+    }
+
     public bool Execute(Trade t, AccountLedger? ledger, Social? social, bool restore = false, string? choice = null,
         Dispatch? dispatch=null,Func<string,string,string?,bool>? eligible=null,Func<string,bool>? absent=null,
         int maxSiteConcessions = 1,
@@ -192,26 +211,14 @@ internal sealed partial class Commerce(string world)
         ModuleCatalog.CheckId(t.ActorId,"actorId");
         ModuleCatalog.CheckId(t.EventId,"eventId");
         if (log.TryGetValue(t.EventId, out var prior)) { Check(SameTrade(t, prior.Input)); return false; }
-        foreach (var field in new[] { t.EventId, t.ActorId, t.Other, t.Reference, t.Site, t.Good, t.Tool })
-            if (field != null) ModuleCatalog.CheckId(field, "trade");
+        if (dropped > 0 && Named(t.EventId)) throw new ArgumentException("Something from an earlier trade still has this ID.");
+        CheckFields(t);
         string id = t.EventId, a = t.ActorId, b = t.Other ?? "", source = t.Reference ?? "";
         Check(restore || ledger == null || !ledger.Protected(a) &&
             (t.Kind is "caravanLoad" or "caravanLoss" or "caravanDeliver" or "caravanReturn" || !ledger.Protected(b)));
-        Check(t.Tick >= Tick && t.Price >= 0 && t.Wage >= 0 && t.Units >= 0 && t.Waste >= 0 &&
-            t.InterestBps is >= 0 and <= 10000 && (restore || social == null || social.Tick <= t.Tick && social.Present(a)));
+        Check(t.Tick >= Tick && (restore || social == null || social.Tick <= t.Tick && social.Present(a)));
         var n = t.Units;
-        Check((t.Kind=="workshop" || t.Business==null) && (t.Kind=="applyWork" || t.Term==null));
-        Check(t.Kind is "supplyPolicy" or "workshop" || t.UnitCost==null);
-        Check(t.Kind is "workshop" or "makeBatch" or "restock" || t.Study==null);
-        Check(t.Conversion==null || t.Kind=="produce");
-        Check(t.Kind=="makeBatch" || (t.Proof==null || t.Conversion!=null) &&
-            (t.Kind=="restock" || t.BidId==null && t.Evidence==null));
-        Check(t.Kind=="settleDebts" || t.Settlement==null);
-        Check(t.Kind=="freightBid" || t.Destination==null && t.Transit==null);
         Check(t.Kind=="source" || dispatch==null);
-        Check(t.Lease==null || t.Kind=="grantLease");
-        Check(t.FirmId==null || t.Kind is "openFirm" or "addBranch");
-        Check(t.Allocations==null || t.Kind=="inherit");
         var inputTrade=t;
         var managed=managedOrders.GetValueOrDefault(source);
         // Check both directions during replay too. Legacy manual-only jobs keep their old timing.
@@ -243,6 +250,8 @@ internal sealed partial class Commerce(string world)
         if (t.Kind=="buy" || t.Kind=="handover" && managed==null) Check(!Hired(b));
         if (managed!=null && t.Kind is "pickup" or "move" or "handover" or "deliver" or "cancel")
             CheckShipment(t,managed,deliveries[source]);
+        // An estate is settled on a copy of this book first, and the ledger isn't a copy.
+        var old=t.Tick>Tick && t.Kind!="inherit" ? OldTrades(ledger) : null;
         AccountLedger Bank() => ledger ?? throw new InvalidOperationException("Enable economy for cash transactions.");
         void Pay(string from, string to, long amount, string? order = null, bool hold = false, string? worker = null, long wage = 0)
         {
@@ -594,7 +603,9 @@ internal sealed partial class Commerce(string world)
             default: throw new ArgumentException("Unknown trade.");
         }
         if (policies.Count!=0 || suppliers.Count!=0) Quote();
-        log.Add(id,new(inputTrade,choice,dispatch));
+        var done=new Exchange(inputTrade,choice,dispatch);
+        log.Add(id,done);
+        if (dropped>0) Mention(done,ledger);
         if (Worker(t) is string worker) lastWork[worker]=t.Tick;
         if (t.Kind=="handover") lastWork[t.Other!]=t.Tick;
         if (managed!=null && Worker(t) is {} freight)
@@ -603,6 +614,7 @@ internal sealed partial class Commerce(string world)
             if (t.Kind=="handover") freightTicks[t.Other!]=t.Tick;
         }
         Tick=t.Tick;
+        if (old!=null) Drop(old,ledger);
         return true;
     }
 
