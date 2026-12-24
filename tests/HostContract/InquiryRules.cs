@@ -326,10 +326,11 @@ internal static partial class InquiryContract
             foreach (var t in mind["sightings"]!.AsArray().SelectMany(s => s!["targets"]!.AsArray()).Where(t => "short:" + (string)t!["resourceId"]! == (string)q["condition"]!)) t!["available"] = (int)q["needed"]!;
             q["seen"] = (int)q["needed"]!;
         });
-        foreach (var (field, value) in new (string, JsonNode?)[] { ("condition", "short:gold"), ("condition", "tag:cold"), ("condition", "short:"), ("condition", "low:food"), ("condition", "meal"),
+        foreach (var (field, value) in new (string, JsonNode?)[] { ("condition", "short:gold"), ("condition", "tag:wet"), ("condition", "short:"), ("condition", "low:food"), ("condition", "meal"),
             ("siteId", "nowhere"), ("siteId", null), ("needed", 0), ("needed", 1_000_001), ("seen", 7_777), ("seen", -1),
             ("seenAt", now + 1), ("seenAt", -1), ("since", now + 1), ("since", -1) })
-            Refuse(BadQuestion, b => Q(b)[field] = value?.DeepClone());
+            try { Refuse(BadQuestion, b => Q(b)[field] = value?.DeepClone()); }
+            catch (Exception ex) { throw new Exception($"{field} = {value}: {ex.Message}", ex); }
         foreach (var (field, value) in new (string, JsonNode?)[] { ("actionId", "fly"), ("targetId", "nothing"), ("expectedBps", 0), ("expectedBps", 10_000), ("chosenAt", now + 1), ("chosenAt", -1),
             ("elsewhere", false), ("doneAt", now + 1), ("doneAt", 0), ("doneAt", null), ("seenAt", null), ("seenAt", -1) })
             Refuse(BadTrial, b => T(b)[field] = value?.DeepClone());
