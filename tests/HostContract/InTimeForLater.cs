@@ -841,24 +841,24 @@ internal static class InTimeForLaterContract
     private static void StaysWithTheOrder(string root)
     {
         // With an order in hand they wait where they are for something that has to wait for the big job. So looking around for joy is no reason not to follow a lead.
-        // If nothing waits, they'd look around first.
-        foreach (string order in new[] { "handed in", "stuck, danger" })
-            foreach (var (food, first) in new[] { (60, "lane"), (100, "hut") })
+        // If nothing waits, they'd look around first. The same goes if they're in danger where they are, because then they don't wait there.
+        foreach (string order in new[] { "handed in", "stuck, danger", "handed in, danger here" })
+            foreach (var (food, first) in new[] { (60, order.EndsWith("here") ? "hut" : "lane"), (100, "hut") })
             {
                 using var land = new Land(Path.Combine(root, $"stays-{order}-{food}.sim"), "home-hut:1 home-lane:1 home-shop:5 home-yard:3", execution: "host", twoDesks: "shop");
                 land.Game.DefineNeed(new("joy", 100, 0));
                 land.Game.DefineAction(new("dine", 1, "shift", 1, 1, [new("food", 60)]));
                 land.Game.DefineAction(new("dance", 1, "bread", 1, 1, [new("joy", 60)]));
-                land.Game.DefineProcedure(new("carve", 1, [new("cut", "raw", "done", 2, Start: order == "handed in" ? 0 : 500)]));
+                land.Game.DefineProcedure(new("carve", 1, [new("cut", "raw", "done", 2, Start: order.StartsWith("handed in") ? 0 : 500)]));
                 land.Learn("shop", "yard");
                 long now = land.Now;
                 Require(land.Game.OpenOrder(new("coat-order", Me, "coat", 1, "raw", "carve", 1, "done", "home", "guild", now + 600, 5)), "Setup: order.");
-                if (order == "handed in")
+                if (order.StartsWith("handed in"))
                 {
                     land.Game.ReportFacility(new(Me, "home", "guild", 1, now, true, true, []));
                     land.Game.DepositOrder(new("coat-order", Me, "coat", 1, "raw", "home", "guild", 0, 1, now, now + 90, 1));
                 }
-                else Require(land.Game.ReportHazard(new("mud", "site", 1, "mud", now, now + 200, 1, "watch", ["shop"])), "Setup: danger.");
+                if (order.Contains("danger")) Require(land.Game.ReportHazard(new("mud", "site", 1, "mud", now, now + 200, 1, "watch", [order.EndsWith("here") ? "home" : "shop"])), "Setup: danger.");
                 land.Game.AddNeed(new(Me, "food", food));
                 land.Game.AddNeed(new(Me, "joy", 0));
                 land.Commit("small", now, now + 60, 20, "lane", lead: true, action: "look");
