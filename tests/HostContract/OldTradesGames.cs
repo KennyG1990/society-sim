@@ -105,7 +105,7 @@ internal static partial class SavedTradeStateContract
         s.At++;
         s.Do(new Trade("done", "deliver", "p6", 0, "order", Units: 2));
         s.Gone("order", "sale", "half", "done");
-        Require(s.Town.Bank.HeldOrZero("order") == 0 && s.Town.Book.View().Held == 0, "Nothing is held any more.");
+        Require(s.Town.Bank.HeldForOrder("order") == null && s.Town.Book.View().Held == 0, "Nothing is held any more.");
         s.Do(new Trade("sale2", "offer", "p2", 0, "salt", Units: 4, Price: 2), new Trade("off", "close", "p2", 0, "sale2"));
         s.Gone("sale2", "off");
 

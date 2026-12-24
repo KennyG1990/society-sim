@@ -356,7 +356,7 @@ internal static partial class SavedTradeStateContract
     {
         try
         {
-            var ledger = bank ? AccountLedger.Restore(JsonSerializer.Deserialize<LedgerImage>(sample.Bank, EngineSession.Json)!) : null;
+            var ledger = bank ? AccountLedger.Restore(JsonSerializer.Deserialize<LedgerImage>(sample.Bank, EngineSession.Json)!, null) : null;
             Commerce.Restore(JsonSerializer.Deserialize<CommerceImage>(book, EngineSession.Json)!, ledger, sample.World);
             return null;
         }
