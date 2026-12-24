@@ -26,16 +26,22 @@ Leave checkpointEncoding absent for the original Host/1 JSON format. With a curr
   - Repeating a dropped signal is refused as late. Its `eventId` can be used again for a new signal.
   - A new `postShortageOrder` can't name a dropped signal as its `commerceReference`. Orders posted before it was dropped go on as usual.
   - Turning the option off later keeps the rest of the history, but doesn't bring dropped signals back.
-- **Trade state (opt-in):** `compaction.retainTrades` (`0..100000`) saves what the trade book knows (`commerce.state`): lots, offers, orders, agreements, workshops, firms and the rest. Opening the save loads this. As long as every trade is there, it also replays them all and refuses a state that differs in anything.
-  - **No trades are dropped yet.** For now every number does the same, and saves get neither smaller nor faster to open.
+- **Old trades (opt-in):** `compaction.retainTrades` (`0..100000`) lets old trades go, so that a long-running market stays small. The newest N trades always stay, and so does everything that is still going on. Goods, balances, prices and what people know don't change.
+  - **What goes:** older trades that are over, with their payments. Loans that are repaid or settled, ended leases, fulfilled or stopped mandates, and closed workshops that have sold everything leave `tradeStatus` together with their trade.
+  - **When:** in batches while the world runs, when a trade moves the clock on. Until the next batch, up to half as many again (at least 16) are still there. What ended at the current tick can always still be read.
+  - **What stays:** open orders and the offers they came from, offers, supply policies, each person's newest report of a shortage they still have, loans, leases, mandates with whoever they hired, freight bids, job applications and workshops. Trades that other modules check also stay: `marketLot`, `contestLot`, `inherit`, crew materials, lent apprentice tools and caravan cargo.
+  - **Repeats:** a repeat of a trade that is gone is refused as late (an error, not `false`), because its tick is over. Its `eventId` can be used again, unless goods still have that name (also an heir's share such as `wood/h0`, which never was a trade), a workshop had them delivered as its tool or material, or a trade that is still there goes back to it, like a repayment to its loan (`Something from an earlier trade still has this ID.`). Best give every trade its own `eventId`.
+  - **Shortage reports:** a new `postShortageOrder` can name only the newest report somebody made of a shortage as its `commerceReference`, because the older ones go.
+  - **Late reports:** after trades have gone, an apprenticeship shift from before somebody's latest trade work is refused with `Commerce no longer keeps what this actor did at that tick.`
+  - **The save** holds what the trade book knows (`commerce.state`). Opening loads this and checks it against the trades and payments that are left. As long as every trade is there, it replays them all and refuses a state that differs in anything. `economy.compacted.current` holds everybody's balance and what is set aside for open orders, because the payments that are left don't add up to them any more. `anchoredBalances` is empty then.
   - `tradeStatus` lists its rows by ID instead of in the order they came up.
-  - A save that has the state keeps it, also after you leave the option out.
-  - `commerce` reports `tradeStateVersion: 1` in `modules`. Engines without it can't open such a save, so keep a copy from before you turn it on.
+  - A save that has the state keeps it, also after you leave the option out. Then no more trades go, but those that are gone don't come back.
+  - `commerce` reports `tradeStateVersion: 2` in `modules`. With version 1 the option only saves the state and drops nothing. Engines without it can't open such a save, so keep a copy from before you turn it on.
 - **Caravan fingerprints (opt-in):** `compaction.omitCaravanManifests: true` leaves `network.summary.caravanManifests` out of the save. Opening rebuilds the list from the network events, and `networkDigest` still covers every caravan. No reply changes.
 - **Check first:** `markets` reports `marketHistoryVersion: 1` in `modules` on engines that have these two options.
 - **One-way:** engines without these two options can't open a save that dropped signals, or one that left out a caravan list. Keep a copy from before you turn them on if you may need to go back.
 - **Lockless export & in-memory restore (`locklessCheckpointExport: 1`):** `ExportCheckpoint(destinationPath)`, `ExportCheckpoint(Stream)`, `ExportCheckpointBytes(out sha256)`, `OpenFromBytes(...)`, and `OpenFromStream(...)` allow host-managed snapshots and restores across `Host/1`, `br1`, and `br2` without acquiring `.lock` sidecars.
-- **`sessionStats.epoch`:** In `br2` mode, reports `encoding`, monotonic `sequence`, `foldedObservations`, `foldedTransfers`, `foldedUses`, and optional `foldedHabitatChanges` / `foldedNeedDeltas` / `foldedMarketSignals` when folded.
+- **`sessionStats.epoch`:** In `br2` mode, reports `encoding`, monotonic `sequence`, `foldedObservations`, `foldedTransfers`, `foldedUses`, and optional `foldedHabitatChanges` / `foldedNeedDeltas` / `foldedMarketSignals` / `foldedTrades` when folded. `foldedTransfers` also counts the payments of trades that are gone.
 
 ## Format and limits
 

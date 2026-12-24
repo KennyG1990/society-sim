@@ -264,7 +264,7 @@ internal sealed partial class Commerce
     }
 
     private string Proof(Trade t,Shop s)=>Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-        new { world, sequence=log.Count, terms=t with { Proof=null }, permit=Status(s), bid=CurrentBid(applications[t.BidId!]),
+        new { world, sequence=dropped+log.Count, terms=t with { Proof=null }, permit=Status(s), bid=CurrentBid(applications[t.BidId!]),
             input=s.Company==null?lots[s.Permit.Reference!]:null,tool=lots[t.Tool!],reports=Demand(t.Good!,t.Site!,t.ActorId).Take(t.Units) },
         EngineSession.Json)));
 

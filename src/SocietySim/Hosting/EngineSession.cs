@@ -160,6 +160,9 @@ public sealed partial class EngineSession : IDisposable
 
     private void ValidateLoadedImage(Image loaded, HostPlan plan)
     {
+        // JSON can hold null where a row belongs.
+        if (loaded.Commerce?.Events.Contains(null!) == true || loaded.Economy?.Transfers.Contains(null!) == true)
+            throw new InvalidDataException("A saved trade or payment is empty.");
         // Memory is checked before anything reads it, also when it stays switched off, because then it's written back as it is.
         // Apply takes this one over, so nothing is restored twice.
         var checkedMemory = loaded.Memory == null ? null : PersonalMemory.Restore(loaded.Memory);
@@ -225,9 +228,7 @@ public sealed partial class EngineSession : IDisposable
                  loaded.Behavior.Autonomy.Work?.Batches.Any(b => b.Returned == null && b.Last?.Kind != "delivered" &&
                      b.Unclaimed != true && roster.Contains(b.Holder)) == true))
                 throw new InvalidDataException("Duplicate workday and commitment schedule.");
-            if (loaded.Commerce != null && loaded.Commerce.Events.Any(e =>
-                Commerce.Worker(e.Input) is { } w && roster.Contains(w) ||
-                e.Input.Kind is "buy" or "handover" && e.Input.Other is { } wo && roster.Contains(wo)))
+            if (roster.Any(who => Commerce.Worked(loaded.Commerce, who)))
                 throw new InvalidDataException("Duplicate workday and commitment schedule.");
         }
         if (loaded.World != world) throw new InvalidDataException("Checkpoint belongs to a different world or save branch.");
@@ -262,7 +263,7 @@ public sealed partial class EngineSession : IDisposable
         var nextMemory = selected.Contains("memory")
             ? memory ?? (image.Memory == null ? new PersonalMemory() : PersonalMemory.Restore(image.Memory)) : null;
         var nextEconomy = selected.Contains("economy")
-            ? economy ?? (image.Economy == null ? new AccountLedger() : AccountLedger.Restore(image.Economy)) : null;
+            ? economy ?? (image.Economy == null ? new AccountLedger() : AccountLedger.Restore(image.Economy, image.Network)) : null;
         var nextCivic = selected.Contains("law") || selected.Contains("witnessReports") || selected.Any(CivicServices.IsService)
             ? civic ?? (image.Civic == null ? new CivicServices() : CivicServices.Restore(image.Civic)) : null;
         var nextWorkday = selected.Contains("workday")
@@ -279,7 +280,7 @@ public sealed partial class EngineSession : IDisposable
         if (commerce?.Funded == true && (!selected.Contains("commerce") || nextEconomy == null))
             throw new InvalidOperationException("Drain funded orders and agreements first.");
         var parkedBook = selected.Contains("commerce") ? null : commerce ?? (image.Commerce == null ? null :
-            Commerce.Restore(image.Commerce,nextEconomy ?? economy ?? (image.Economy == null ? null : AccountLedger.Restore(image.Economy)),world));
+            Commerce.Restore(image.Commerce,nextEconomy ?? economy ?? (image.Economy == null ? null : AccountLedger.Restore(image.Economy, image.Network)),world));
         if (parkedBook?.Funded == true)
             throw new InvalidDataException("A funded market requires commerce and economy.");
         if (commerce?.UsesAccounts == true && selected.Contains("commerce") && nextEconomy == null)
@@ -640,7 +641,7 @@ public sealed partial class EngineSession : IDisposable
             behavior.RuntimeRetainSettledHazards = checkpointEncoding == "br2" ? compactionPolicy.RetainSettledHazards : null;
             behavior.RuntimeRetainSustainedEvents = checkpointEncoding == "br2" ? compactionPolicy.RetainSustainedEvents : null;
         }
-        if (checkpointEncoding == "br2" && compactionPolicy.RetainTrades != null) commerce?.KeepState();
+        commerce?.KeepState(checkpointEncoding == "br2" ? compactionPolicy.RetainTrades : null);
         if (markets != null) markets.RetainSignals = checkpointEncoding == "br2" ? compactionPolicy.RetainMarketSignals : null;
         if (memory != null)
         {
@@ -714,13 +715,15 @@ public sealed partial class EngineSession : IDisposable
         int foldedNeed = behImg?.CompactedNeedDeltas?.FoldedCount ?? 0;
         var marketImg = markets?.Capture() ?? image.Markets;
         long foldedSignals = MarketsBook.DroppedSignals(marketImg);
+        var tradeImg = commerce?.Capture() ?? image.Commerce;
+        long foldedTrades = Commerce.DroppedTrades(tradeImg);
         var networkImg = settlementNetwork?.Capture() ?? image.Network;
         if (compactionPolicy.OmitCaravanManifests == true && networkImg != null)
             networkImg = networkImg with { Summary = networkImg.Summary with { CaravanManifests = [] } };
         return new(world, memImg, ledImg,
             civic?.Capture() ?? image.Civic, workImg, identities?.Capture() ?? image.Identities,
             behImg, social?.Capture() ?? image.Social,
-            commerce?.Capture() ?? image.Commerce,
+            tradeImg,
             deliberation?.Capture() ?? image.Deliberation,
             institution?.Capture() ?? image.Institution,
             cooperation?.Capture() ?? image.Cooperation)
@@ -744,7 +747,8 @@ public sealed partial class EngineSession : IDisposable
             {
                 FoldedHabitatChanges = foldedHab > 0 ? foldedHab : null,
                 FoldedNeedDeltas = foldedNeed > 0 ? foldedNeed : null,
-                FoldedMarketSignals = foldedSignals > 0 ? foldedSignals : null
+                FoldedMarketSignals = foldedSignals > 0 ? foldedSignals : null,
+                FoldedTrades = foldedTrades > 0 ? foldedTrades : null
             }
         };
     }
@@ -1201,6 +1205,7 @@ public sealed partial class EngineSession : IDisposable
             int foldedHab = behavior?.FoldedHabitatChanges ?? image.Behavior?.Autonomy?.FoldedMap?.FoldedThroughRevision ?? 0;
             int foldedNeed = behavior?.FoldedNeedDeltaCount ?? image.Behavior?.CompactedNeedDeltas?.FoldedCount ?? 0;
             long foldedSignals = markets?.DroppedCount ?? MarketsBook.DroppedSignals(image.Markets);
+            long foldedTrades = commerce?.DroppedCount ?? Commerce.DroppedTrades(image.Commerce);
             epoch = Volatile.Read(ref publishedEpoch) ?? new("br2", 0,
                 memory?.FoldedCount ?? image.Memory?.Compacted?.FoldedCount ?? 0,
                 economy?.FoldedTransferCount ?? image.Economy?.Compacted?.FoldedTransfers ?? 0,
@@ -1208,7 +1213,8 @@ public sealed partial class EngineSession : IDisposable
             {
                 FoldedHabitatChanges = foldedHab > 0 ? foldedHab : null,
                 FoldedNeedDeltas = foldedNeed > 0 ? foldedNeed : null,
-                FoldedMarketSignals = foldedSignals > 0 ? foldedSignals : null
+                FoldedMarketSignals = foldedSignals > 0 ? foldedSignals : null,
+                FoldedTrades = foldedTrades > 0 ? foldedTrades : null
             };
         }
         return new(world, active.Order(StringComparer.Ordinal).ToArray(), identities?.Count, memory?.ActorCount,
@@ -1392,7 +1398,7 @@ public sealed partial class EngineSession : IDisposable
             snapshot.Social == null || snapshot.Identities == null)
             throw new InvalidDataException("Missing module state for stored markets history.");
         var ids = ActorIdentities.Restore(snapshot.Identities);
-        var bank = AccountLedger.Restore(snapshot.Economy);
+        var bank = AccountLedger.Restore(snapshot.Economy, snapshot.Network);
         var market = Commerce.Restore(snapshot.Commerce, bank, worldName);
         var soc = Social.Restore(snapshot.Social, ids);
         var inst = Institution.Restore(snapshot.Institution, soc, bank, ids);
@@ -1813,7 +1819,7 @@ public sealed partial class EngineSession : IDisposable
     {
         var effSoc = soc ?? (snapshot.Social == null ? null : Social.Restore(snapshot.Social, ids));
         var effLife = life ?? (snapshot.Lifecycle == null ? null : LifecycleBook.Restore(snapshot.Lifecycle, ids));
-        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy));
+        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy, snapshot.Network));
         var effComm = comm ?? (snapshot.Commerce == null ? null : Commerce.Restore(snapshot.Commerce, effEcon, snapshot.World));
         if (snapshot.Workday != null && effEcon == null)
             throw new InvalidDataException("Missing economy state for stored workday history.");
@@ -1880,6 +1886,8 @@ public sealed partial class EngineSession : IDisposable
             (commerce == null && image.Commerce?.Events.Any(e => e.Input.Tick == atTick &&
                 (Commerce.Worker(e.Input) == actor || (e.Input.Kind == "handover" && e.Input.Other == actor))) == true))
             throw new ArgumentException("Commerce work already occupies this tick.");
+        if (commerce?.ForgotWork(actor, atTick) ?? Commerce.ForgotWork(image.Commerce, actor, atTick))
+            throw new ArgumentException("Commerce no longer keeps what this actor did at that tick.");
         if (social?.Attending(actor, atTick) == true ||
             (social == null && image.Social?.Events.Any(e => e.Kind == "instruction" && e.Tick == atTick &&
                 (e.ActorId == actor || e.Other == actor)) == true))
@@ -1933,7 +1941,7 @@ public sealed partial class EngineSession : IDisposable
     {
         var effSoc = soc ?? (snapshot.Social == null ? null : Social.Restore(snapshot.Social, ids));
         var effLife = life ?? (snapshot.Lifecycle == null ? null : LifecycleBook.Restore(snapshot.Lifecycle, ids));
-        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy));
+        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy, snapshot.Network));
         var effComm = comm ?? (snapshot.Commerce == null ? null : Commerce.Restore(snapshot.Commerce, effEcon, snapshot.World));
         var effChron = chron ?? (snapshot.Chronicle == null ? null : ChronicleBook.Restore(snapshot.Chronicle));
         var effBeh = beh ?? (snapshot.Behavior == null ? null : Behavior.Restore(snapshot.World, snapshot.Behavior, ids));
@@ -3812,9 +3820,7 @@ public sealed partial class EngineSession : IDisposable
         image.Behavior?.Autonomy?.Work?.ShortagePool?.Any(st => st.Claimant == actor ||
             st.LastClaim?.ActorId == actor || st.LastRelease?.ActorId == actor) == true ||
         image.Social?.Events.Any(e => e.Kind == "instruction" && (e.ActorId == actor || e.Other == actor)) == true ||
-        image.Commerce?.Events.Any(e =>
-            Commerce.Worker(e.Input) == actor ||
-            e.Input.Kind is "buy" or "handover" && e.Input.Other == actor) == true;
+        Commerce.Worked(image.Commerce, actor);
 
     private static void ValidateWorkdayBridges(Image image)
     {
@@ -3827,15 +3833,20 @@ public sealed partial class EngineSession : IDisposable
         }
         var events = image.Commerce?.Events.ToDictionary(e => e.Input.EventId, e => e.Input, StringComparer.Ordinal)
             ?? throw new InvalidDataException("Missing commerce journal for workday bridge transfers.");
+        // An old bridge can outlast its trade. Those of the last tick are always there.
+        long? kept = Commerce.DroppedTrades(image.Commerce) > 0 ? image.Commerce!.Events.LastOrDefault()?.Input.Tick : null;
+        var found = new HashSet<string>(StringComparer.Ordinal);
         foreach (var b in bridges)
         {
             string expectedKind = b.Direction == "toCommerce" ? "stock" : "exportWorkday";
-            if (!events.TryGetValue(b.EventId, out var t) || t.Kind != expectedKind || t.ActorId != b.ActorId ||
+            // Its name can belong to a later trade by now.
+            if (b.Tick < kept && (!events.TryGetValue(b.EventId, out var t) || t.Tick > b.Tick)) continue;
+            if (!events.TryGetValue(b.EventId, out t) || t.Kind != expectedKind || t.ActorId != b.ActorId ||
                 t.Tick != b.Tick || t.Site != b.Place || t.Good != b.Good || t.Units != b.Units || t.Reference != b.LotId)
                 throw new InvalidDataException("Workday bridge disagrees with commerce journal.");
+            found.Add(b.EventId);
         }
-        var bridgeIds = bridges.Select(b => b.EventId).ToHashSet(StringComparer.Ordinal);
-        if (events.Values.Any(t => t.Kind == "exportWorkday" && !bridgeIds.Contains(t.EventId)))
+        if (events.Values.Any(t => t.Kind == "exportWorkday" && !found.Contains(t.EventId)))
             throw new InvalidDataException("Orphaned workday export in commerce log.");
     }
 
@@ -4017,7 +4028,8 @@ public sealed partial class EngineSession : IDisposable
             {
                 FoldedHabitatChanges = ep.FoldedHabitatChanges,
                 FoldedNeedDeltas = ep.FoldedNeedDeltas,
-                FoldedMarketSignals = ep.FoldedMarketSignals
+                FoldedMarketSignals = ep.FoldedMarketSignals,
+                FoldedTrades = ep.FoldedTrades
             });
     }
 
@@ -4139,12 +4151,15 @@ public sealed partial class EngineSession : IDisposable
                     restored.Epoch.FoldedHabitatChanges is not (null or >= 1) ||
                     restored.Epoch.FoldedNeedDeltas is not (null or >= 1) ||
                     restored.Epoch.FoldedMarketSignals is not (null or >= 1) ||
+                    restored.Epoch.FoldedTrades is not (null or >= 1) ||
                     restored.Epoch.FoldedObservations != (restored.Memory?.Compacted?.FoldedCount ?? 0) ||
                     restored.Epoch.FoldedTransfers != (restored.Economy?.Compacted?.FoldedTransfers ?? 0) ||
                     restored.Epoch.FoldedUses != (restored.Workday?.Compacted?.FoldedUses ?? 0) ||
                     (restored.Epoch.FoldedHabitatChanges ?? 0) != (restored.Behavior?.Autonomy?.FoldedMap?.FoldedThroughRevision ?? 0) ||
                     (restored.Epoch.FoldedNeedDeltas ?? 0) != (restored.Behavior?.CompactedNeedDeltas?.FoldedCount ?? 0) ||
-                    (restored.Epoch.FoldedMarketSignals ?? 0) != MarketsBook.DroppedSignals(restored.Markets))
+                    (restored.Epoch.FoldedMarketSignals ?? 0) != MarketsBook.DroppedSignals(restored.Markets) ||
+                    (restored.Epoch.FoldedTrades ?? 0) != Commerce.DroppedTrades(restored.Commerce) ||
+                    restored.Economy?.Compacted?.Current != null && Commerce.DroppedTrades(restored.Commerce) == 0)
                     throw new InvalidDataException("Invalid br2 epoch metadata.");
                 PublishEpochIfBr2(true, restored);
             }

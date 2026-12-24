@@ -61,7 +61,7 @@ public sealed partial class EngineSession
         {
             if (ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(actor) ||
                 commerce?.LastWork(actor)>=act.Tick ||
-                SkillsBusyAt(actor, act.Tick) ||
+                SkillsBusyAt(actor, act.Tick) || Commerce.LastWork(image.Commerce, actor)>=act.Tick ||
                 image.Commerce?.Events.Any(row=>row.Input.Tick>=act.Tick && (Commerce.Worker(row.Input)==actor ||
                     row.Input.Kind=="handover" && row.Input.Other==actor))==true)
                 throw new ArgumentException("Reconcile other scheduled work before attending.");
