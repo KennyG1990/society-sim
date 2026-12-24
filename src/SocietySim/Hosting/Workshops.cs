@@ -65,8 +65,8 @@ public sealed partial class EngineSession
         var book=Enabled(commerce,"commerce");
         var wallet=Enabled(economy,"economy");
         CheckParkedClock(q.Tick);
-        if (behavior!=null && q.Tick!=behavior.Now || social?.Tick>q.Tick ||
-            institution?.Tick>q.Tick || CoalitionsTick>q.Tick || SkillsTick>q.Tick || NetworkTick>q.Tick || image.Social?.Events.LastOrDefault()?.Tick>q.Tick)
+        if (behavior!=null && q.Tick!=behavior.Now || SocialTick>q.Tick ||
+            institution?.Tick>q.Tick || CoalitionsTick>q.Tick || SkillsTick>q.Tick || NetworkTick>q.Tick)
             throw new ArgumentException("Align production with the shared clock.");
         return book.Plan(q,wallet,social,actor=>!Departed(actor) &&
             (identities!=null ? identities.Resolve(new(ActorId:actor))!=null : image.Identities==null),

@@ -126,7 +126,7 @@ internal sealed partial class Behavior
                             var req=expected[i];
                             var got=res[i];
                             Require(got!=null && seenTargets.Add(got.TargetId) && got.ResourceId==req.ResourceId &&
-                                got.Units==req.Units && sites[m.Place].Targets.Contains(got.TargetId) &&
+                                got.Units==req.Units && Map.HasTarget(m.Place,got.TargetId) &&
                                 targets.TryGetValue(got.TargetId,out var stock) && stock.Last.ResourceId==got.ResourceId,
                                 "Invalid resumed operation bill of materials.");
                         }
@@ -136,7 +136,7 @@ internal sealed partial class Behavior
                 {
                     Require(w.InputReservations==null && w.Units==prog.View.RemainingUnits &&
                         (prog.View.RemainingUnits==0 ? w.Target==null :
-                        w.Target!=null && sites[m.Place].Targets.Contains(w.Target) &&
+                        w.Target!=null && Map.HasTarget(m.Place,w.Target) &&
                         targets[w.Target].Last.ResourceId==op.Resource),"Invalid resumed operation inputs.");
                 }
             }
@@ -159,7 +159,7 @@ internal sealed partial class Behavior
                         var req=bomInputs[i];
                         var got=res[i];
                         Require(got!=null && seenTargets.Add(got.TargetId) && got.ResourceId==req.ResourceId &&
-                            got.Units==req.Units*o.Quantity && sites[m.Place].Targets.Contains(got.TargetId) &&
+                            got.Units==req.Units*o.Quantity && Map.HasTarget(m.Place,got.TargetId) &&
                             targets.TryGetValue(got.TargetId,out var stock) && stock.Last.ResourceId==got.ResourceId,
                             "Invalid operation bill of materials.");
                     }
@@ -168,7 +168,7 @@ internal sealed partial class Behavior
                 {
                     Require(w.InputReservations==null && w.Units==op.Units*o.Quantity &&
                         (op.Resource==null ? w.Target==null :
-                        w.Target!=null && sites[m.Place].Targets.Contains(w.Target) &&
+                        w.Target!=null && Map.HasTarget(m.Place,w.Target) &&
                         targets[w.Target].Last.ResourceId==op.Resource),"Invalid operation.");
                 }
             }
@@ -283,7 +283,11 @@ internal sealed partial class Behavior
             var stock=targets[target];
             targets[target]=stock with { Reserved=stock.Reserved-w.Units,Units=stock.Units-(success?w.Units:0) };
         }
-        if (levels!=person.Levels) actors[who]=person with { Levels=levels };
+        if (levels != person.Levels)
+        {
+            BeforeNeedMutation?.Invoke(who, tick);
+            actors[who] = person with { Levels = levels };
+        }
         if (b.ShortageTicketId is string tid)
         {
             var st=shortages[tid];

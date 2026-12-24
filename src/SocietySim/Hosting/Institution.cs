@@ -217,7 +217,7 @@ internal sealed partial class Institution
                         Check(social.Apply(new(e.EventId,e.Tick,who,"reading",Reference:text.Origin),ids,null,archive:true));
                     if (lessons==null) body.Lessons[who]=lessons=[];
                     lessons.Add(text with { Received=e.Tick,Channel="archive",Speaker=text.Observer,Receipt=e.EventId,
-                        Parent=text.Receipt,Hops=1 });
+                        Parent=text.Receipt,Hops=1,AlreadyObserved=null });
                     break;
                 case "appropriate": case "openBallot": case "castSecretBallot": case "closeBallot":
                     ApplyFundingOrBallot(e, body, social, bank, mandated, replay);

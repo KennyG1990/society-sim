@@ -17,6 +17,8 @@ internal sealed partial class Commerce
 
     private void CheckStarted()
     {
+        // The terms of a trade stay sound, also when it's over.
+        Check(log.Values.All(e => e.Input is var t && (t.Kind != "buy" || t.Due >= t.Tick) && (t.Kind != "supplyPolicy" || t.UnitCost >= 0 && t.UnitCost < t.Price)));
         Check(offers.Values.All(o => log[o.Id].Input is var t && t.ActorId == o.Seller && o.LotId == (t.Kind == "makeBatch" ? t.EventId : t.Reference) &&
             (t.Kind == "supplyPolicy" ? policies.ContainsKey(o.Id) : t.Kind is "offer" or "venture" or "makeBatch" && o.Price == t.Price && o.Units <= t.Units)));
         Check(policies.Values.All(p => log[p.EventId].Input is var t && p.Units <= t.Units && p with { Units = t.Units } == t));
@@ -24,12 +26,11 @@ internal sealed partial class Commerce
         Check(shops.Values.All(s => s is { Expenses: >= 0, Revenue: >= 0, Company: null or { Spent: >= 0, Losses: >= 0 } } && s.Company?.Costs.Values.All(c => c > 0) != false));
         Check(shiftsLeft.All(s => s.Value <= applications[s.Key].Term!.Shifts));
         Check(plans.Values.All(p => log[p.Policy.EventId].Input is var t && p.Remaining <= p.Policy.Units && p.Policy == (t.Kind == "restock" ? Mandate.Of(t) : t)));
-        Check(loans.Values.All(l => log[l.Id].Input is var t && (t.Kind, t.ActorId, t.Other, t.Due) == (l.Kind, l.Creditor, l.Debtor, l.Due) &&
-            l.Balance <= t.Price + t.Price * t.InterestBps / 10000 && (l.Settlement == null || l.Balance == 0)));
+        Check(loans.Values.All(l => log[l.Id].Input is var t && (t.Kind, t.ActorId, t.Other, t.Due) == (l.Kind, l.Creditor, l.Debtor, l.Due)));
         Check(leaseRecords.Values.All(l => log[l.LeaseId].Input is { Kind: "grantLease", Lease: { } terms } t &&
             (t.ActorId, t.Other, t.Site, t.Due) == (l.Landlord, l.Tenant, l.Site, l.TermEnd) && terms == new LeaseTerms(l.Rent, l.Period, l.RepairCost, l.MaxMissed, l.FirmId) &&
             l.Defaulted == (l.Missed == l.MaxMissed) && l.RentPaid % l.Rent == 0 && (l.NextDue - t.Tick) % l.Period == 0 &&
-            (l.NextDue - t.Tick) / l.Period > l.RentPaid / l.Rent + l.Missed));
+            (l.NextDue - t.Tick) / l.Period > l.RentPaid / l.Rent + l.Missed && l.NextDue - l.Period <= l.TermEnd));
         Check(firmRecords.Values.All(f => f.RentPaid >= f.LeaseIds.Sum(id => leaseRecords[id].RentPaid) && f.RepairsPaid >= f.LeaseIds.Sum(id => leaseRecords[id].RepairsPaid)));
         // An open shortage keeps its newest report.
         var reports = log.Values.Where(e => e.Input.Kind == "shortage").Select(e => (e.Input.Good, e.Input.Site, e.Input.ActorId)).ToHashSet();
@@ -69,23 +70,28 @@ internal sealed partial class Commerce
         foreach (var d in deliveries.Values)
         {
             var e = log[d.Id];
-            var offer = log[e.Selected!].Input;
             var plan = managedOrders.GetValueOrDefault(d.Id);
-            Check((plan != null) == (e.Input.Kind == "source") && (plan == null || plan.Policy.EventId == e.Input.Reference));
+            Check(plan == null || plan.Policy.EventId == e.Input.Reference);
             var t = plan?.Policy ?? e.Input;
-            Check(d.Condition is > 0 and <= 100 && (d.Buyer, d.Good, d.Destination, d.Wage, d.Due) == (t.ActorId, t.Good, t.Site, t.Wage, t.Due) && d.Seller == offer.ActorId && d.Price <= t.Price &&
-                (offer.Kind == "supplyPolicy" ? d.Price > offer.UnitCost : d.Price == offer.Price) &&
-                (plan == null ? d.Units <= t.Units : d.Units == plan.Remaining && d.Carrier == plan.Hire!.ActorId));
+            Check(d.Condition is > 0 and <= 100 && (d.Buyer, d.Good, d.Destination, d.Wage, d.Due) == (t.ActorId, t.Good, t.Site, t.Wage, t.Due) && d.Seller == log[e.Selected!].Input.ActorId &&
+                (plan == null ? d.Units <= t.Units : d.Units == plan.Remaining && d.Carrier == plan.Hire!.ActorId && d.Picked == (plan.Pickup != null) && (d.Picked || d.Site == plan.Hire.Site)));
+            Check(plan?.Pickup is not { } at || at >= e.Input.Tick && at <= Tick);
+            Check(shipments.GetValueOrDefault(d.Id)?.Permit is not { } maker || maker.ActorId == d.Seller && maker.Good == d.Good);
         }
         foreach (var p in plans.Values)
         {
-            Check(p.Order == null ? p.State is "waiting" or "noSupplier" or "noCarrier" or "unfunded" or "expired" or "stopped" && p.Pickup == null || p.State == "fulfilled" :
+            Check(p.Order == null ? p.State is "waiting" or "noSupplier" or "noCarrier" or "unfunded" or "expired" or "stopped" && p.Pickup == null || p.State == "fulfilled" && p.Pickup >= p.Policy.Tick && p.Pickup <= Tick :
                 p.State is "ordered" or "stranded" or "handover" or "expired");
             Check((p.State != "handover" || p.Relief != null) && (p.Relief == null || p.State is "handover" or "expired") && (p.State == "fulfilled") == (p.Remaining == 0));
             foreach (var bid in new[] { p.Hire, p.Relief })
-                Check(bid == null || bid is { Kind: "freightBid", Transit: not null } && (!log.TryGetValue(bid.EventId, out var e) || e.Input == bid));
+                Check(bid == null || Suits(bid, p) && (!log.TryGetValue(bid.EventId, out var e) || e.Input == bid));
         }
     }
+
+    // Only a bid that covers the whole job is taken.
+    private bool Suits(Trade bid, Mandate p) =>
+        bid == new Trade(bid.EventId, "freightBid", bid.ActorId, bid.Tick, Site: bid.Site, Good: p.Policy.Good, Units: bid.Units, Wage: bid.Wage, Due: bid.Due) { Destination = p.Policy.Site, Transit = bid.Transit } &&
+        bid.ActorId != p.Policy.ActorId && bid.Tick >= 0 && bid.Tick <= Tick && bid.Transit is >= 1 and <= 10000 && bid.Units >= p.Remaining && bid.Wage > 0 && bid.Wage <= p.Policy.Wage && bid.Due >= p.Policy.Due;
 
     // What a trade did shows somewhere.
     private void CheckTraces(AccountLedger? bank)
@@ -100,15 +106,23 @@ internal sealed partial class Commerce
             {
                 "loan" or "deposit" or "equity" => loans.ContainsKey(id),
                 "procure" => plans.ContainsKey(id),
-                "restock" => plans.TryGetValue(id, out var plan) && restocks.GetValueOrDefault(id)?.Permit.EventId == t.Reference,
+                "restock" => restocks.GetValueOrDefault(id)?.Permit.EventId == t.Reference,
                 "workshop" => shops.ContainsKey(id),
+                "makeBatch" => production.GetValueOrDefault(id) is not { } maker || maker.Permit.EventId == t.Reference,
                 "grantLease" => leaseRecords.ContainsKey(id),
                 "openFirm" => firmRecords.GetValueOrDefault(t.FirmId!)?.Owner == t.ActorId,
                 "addBranch" => firmRecords.GetValueOrDefault(t.FirmId!)?.Sites.Contains(t.Site!) == true,
                 "default" => loans.GetValueOrDefault(t.Reference!)?.Defaulted != false,
                 "settleDebts" => t.Settlement != null && authorizations.Contains(t.Settlement.Authority) &&
                     bank?.Settlement(id)?.Claims.All(c => !loans.TryGetValue(c.Id, out var l) || l.Settlement == new SettledClaim(id, c.Paid, c.Loss)) == true,
-                _ => true
+                "stock" or "marketLot" or "contestLot" or "inherit" or "barter" or "give" or "consume" or "produce" or "exportWorkday" or "return" or
+                "offer" or "venture" or "close" or "supplyPolicy" or "retirePolicy" or "shortage" or "satisfied" or
+                "buy" or "source" or "pickup" or "move" or "handover" or "deliver" or "cancel" or "supplierFailed" or "carrierFailed" or
+                "freightBid" or "withdrawBid" or "stopProcurement" or "applyWork" or "withdrawWork" or "shutWorkshop" or
+                "payRent" or "payRepair" or "defaultLease" or "endLease" or "repay" or "dividend" or "tax" or "wage" or
+                "crewCommit" or "crewConsume" or "crewRefund" or "apprenticeLoan" or "apprenticeReturn" or
+                "caravanLoad" or "caravanLoss" or "caravanDeliver" or "caravanReturn" => true,
+                _ => false
             });
             if (t.Kind == "repay") repaid[t.Reference!] = checked(repaid.GetValueOrDefault(t.Reference!) + t.Price);
             if (t.Kind == "payRent" && leaseRecords.TryGetValue(t.Reference!, out var lease)) rent[t.Reference!] = checked(rent.GetValueOrDefault(t.Reference!) + lease.Rent);
@@ -116,7 +130,7 @@ internal sealed partial class Commerce
             if (Worker(t) is { } worker) Check(LastWork(worker) >= t.Tick);
             if (t.Kind == "handover") Check(LastWork(t.Other!) >= t.Tick);
         }
-        Check(loans.Values.All(l => log[l.Id].Input is var t && (l.Settlement != null || l.Balance <= t.Price + t.Price * t.InterestBps / 10000 - repaid.GetValueOrDefault(l.Id))));
+        Check(loans.Values.All(l => log[l.Id].Input is var t && (l.Settlement != null ? l.Balance == 0 : l.Balance <= t.Price + t.Price * t.InterestBps / 10000 - repaid.GetValueOrDefault(l.Id))));
         Check(leaseRecords.Values.All(l => l.RentPaid >= rent.GetValueOrDefault(l.LeaseId) && l.RepairsPaid >= repairs.GetValueOrDefault(l.LeaseId)));
     }
 
@@ -142,7 +156,7 @@ internal sealed partial class Commerce
                 _ => Pays(t.Other, t.Price)
             })) throw new InvalidDataException("Unmatched payment.");
             rows += wage == null ? 1 : 2;
-            if (order && bank!.HeldForOrder(t.EventId) != (deliveries.TryGetValue(t.EventId, out var open) ? checked(open.Units * (open.Price + open.Wage)) : 0))
+            if (bank!.HeldForOrder(t.EventId) != (deliveries.TryGetValue(t.EventId, out var open) ? checked(open.Units * (open.Price + open.Wage)) : 0))
                 throw new InvalidDataException("Escrow mismatch.");
 
             // Whoever or whatever isn't known any more can be anything.
@@ -156,17 +170,20 @@ internal sealed partial class Commerce
                 if (Unit(t.EventId) is not { } unit) return t.Kind == "source";
                 if (t.Kind == "source") return paid.Amount % unit == 0;
                 long price = unit - t.Wage;
-                return t.Units > 0 && paid.Amount == checked(unit * t.Units) && price > 0 && price <= t.Price &&
+                return paid.Amount == checked(unit * t.Units) && price > 0 && price <= t.Price &&
                     (!log.TryGetValue(e.Selected!, out var offer) || offer.Input.Kind == "supplyPolicy" || offer.Input.Price == price);
             }
             bool Delivers()
             {
                 var of = log.GetValueOrDefault(t.Reference!);
                 var seller = of == null ? null : log.GetValueOrDefault(of.Selected!)?.Input.ActorId;
-                return Moves(of?.Input.ActorId, seller, null, t.Reference, false) && t.Units > 0 && paid.Amount % t.Units == 0 &&
-                    (wage == null || (wage.From, wage.To, wage.Order, wage.Hold) == (paid.From, t.ActorId, t.Reference, false) && wage.Amount % t.Units == 0) &&
-                    (of?.Input.Kind != "buy" || (wage?.Amount ?? 0) == checked(of.Input.Wage * t.Units)) &&
-                    (Unit(t.Reference!) is not { } unit || paid.Amount + (wage?.Amount ?? 0) == checked(unit * t.Units));
+                if (!Moves(of?.Input.ActorId, seller, null, t.Reference, false) || t.Units <= 0 || paid.Amount % t.Units != 0 ||
+                    wage != null && ((wage.From, wage.To, wage.Order, wage.Hold) != (paid.From, t.ActorId, t.Reference, false) || wage.Amount % t.Units != 0)) return false;
+                if (of == null) return true;
+                long carrier = wage?.Amount ?? 0, each = (paid.Amount + carrier) / t.Units;
+                // A mandate always pays a carrier.
+                if ((of.Input.Kind == "buy" ? of : log.GetValueOrDefault(of.Input.Reference!)) is { } terms ? carrier != checked(terms.Input.Wage * t.Units) : carrier == 0) return false;
+                return Unit(t.Reference!) is { } unit ? each == unit : bank!.TradePayment(t.Reference!).Paid is { } held && held.Amount % each == 0;
             }
         }
         if (rows != (bank?.TradePaymentCount ?? 0)) throw new InvalidDataException("Unmatched market payment.");

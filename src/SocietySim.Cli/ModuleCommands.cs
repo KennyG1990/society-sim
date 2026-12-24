@@ -100,10 +100,13 @@ internal static class ModuleCommands
                 "explainChronicle" => session.ExplainChronicle(Data<ChronicleExplainQuery>(value)),
                 "chronicleStatus" => session.ChronicleStatus(OptData<ChronicleQuery>(value)),
                 "observe" => new { applied = session.Observe(Data<Observation>(value)) },
+                "setMemoryPolicy" => new { applied = session.SetMemoryPolicy(Data<MemoryPolicy>(value)) },
                 "recordSocial" => new { applied = session.RecordSocial(Data<SocialEvent>(value)) },
                 "socialStatus" => session.ReadSocial(Data<SocialQuery>(value)),
                 "socialVeracity" => session.ReadVeracity(Data<VeracityQuery>(value)),
                 "socialTellable" => session.ReadTellable(Data<SocialTellableQuery>(value)),
+                "announceSocial" => session.AnnounceSocial(Data<SocialAnnouncementRequest>(value)),
+                "learnAnnouncements" => session.LearnAnnouncements(Data<LearnAnnouncementsRequest>(value)),
                 "formCoalition" => new { applied = session.FormCoalition(Data<CoalitionFormRequest>(value)) },
                 "pledgeCoalition" => new { applied = session.PledgeCoalition(Data<CoalitionPledgeRequest>(value)) },
                 "declareAction" => new { applied = session.DeclareCoalitionAction(Data<CoalitionActionRequest>(value)) },
@@ -113,8 +116,15 @@ internal static class ModuleCommands
                 "recordAffect" => new { applied = session.RecordAffect(Data<AffectEventRequest>(value)) },
                 "supportAffect" => new { applied = session.SupportAffect(Data<AffectSupportRequest>(value)) },
                 "affectStatus" => session.AffectStatus(OptData<AffectQuery>(value)),
+                "setMoodPolicy" => new { applied = session.SetMoodPolicy(Data<MoodPolicyRequest>(value)) },
+                "defineMoodCause" => new { applied = session.DefineMoodCause(Data<MoodCauseDefinitionRequest>(value)) },
+                "recordMoodCause" => new { applied = session.RecordMoodCause(Data<MoodCauseRecordRequest>(value)) },
+                "advanceMood" => session.AdvanceMood(Data<AdvanceMoodRequest>(value)),
                 "recordSkillGain" => new { applied = session.RecordSkillGain(Data<SkillGainRequest>(value)) },
                 "skillStatus" => session.SkillStatus(OptData<SkillQuery>(value)),
+                "setSkillRustPolicy" => new { applied = session.SetSkillRustPolicy(Data<SkillRustPolicyRequest>(value)) },
+                "setSkillTalent" => new { applied = session.SetSkillTalent(Data<SkillTalentRequest>(value)) },
+                "setStartingSkill" => new { applied = session.SetStartingSkill(Data<StartingSkillRequest>(value)) },
                 "startApprenticeship" => new { applied = session.StartApprenticeship(Data<ApprenticeshipStartRequest>(value)) },
                 "completeApprenticeshipShift" => new { applied = session.CompleteApprenticeshipShift(Data<ApprenticeshipShiftRequest>(value)) },
                 "manageApprenticeship" => new { applied = session.ManageApprenticeship(Data<ApprenticeshipManageRequest>(value)) },
@@ -216,6 +226,7 @@ internal static class ModuleCommands
                 "seizeCovert" => new { applied = session.SeizeCovert(Data<CovertSeizureRequest>(value)) },
                 "marketStatus" => session.MarketStatus(OptData<MarketQuery>(value)),
                 "recall" => Recall(session, Data<Query>(value)),
+                "recallSummaries" => RecallSummaries(session, Data<SummaryQuery>(value)),
                 "learn" => new { applied = session.Learn(Data<KnowledgeCard>(value)) },
                 "teach" => new { applied = session.Teach(Data<Teaching>(value)) },
                 "readAccount" => session.ReadAccount(Data<ReadAccountRequest>(value)),
@@ -380,12 +391,14 @@ internal static class ModuleCommands
     private static T? OptData<T>(JsonElement value) where T : class =>
         value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ? null : Data<T>(value);
     private sealed record Actor(string ActorId);
-    private sealed record Query(string ActorId, int Limit = 16, string? Subject = null, string? Kind = null);
+    private sealed record Query(string ActorId, int Limit = 16, string? Subject = null, string? Kind = null, string? OrderBy = null, long? AsOfTick = null);
+    private sealed record SummaryQuery(string ActorId, int Limit = 32, string? Subject = null, string? Kind = null, long? AsOfTick = null);
     private sealed record Account(string AccountId);
     private sealed record ReportQuery(string ReportId);
     private sealed record CheckpointQuery(string Ticket);
     private sealed record ExportPathRequest(string Path);
-    private static Recollection[] Recall(EngineSession session, Query query) => session.Recall(query.ActorId, query.Limit, query.Subject, query.Kind);
+    private static Recollection[] Recall(EngineSession session, Query query) => session.Recall(query.ActorId, query.Limit, query.Subject, query.Kind, query.OrderBy, query.AsOfTick);
+    private static RoutineMemorySummary[] RecallSummaries(EngineSession session, SummaryQuery query) => session.RecallSummaries(query.ActorId, query.Limit, query.Subject, query.Kind, query.AsOfTick);
     private static object Save(EngineSession session) { session.Save(); return new { saved = true }; }
     private static void Write(object value) => Console.WriteLine(JsonSerializer.Serialize(value, Json));
 }

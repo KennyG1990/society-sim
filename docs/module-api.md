@@ -9,9 +9,10 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 | Module | Guide | Core operations |
 | --- | --- | --- |
 | chronicle | [Causal chronicle and epistemic POV explain API](chronicle.md) | recordChronicle, explainChronicle, chronicleStatus |
-| social | [Reports, automatic conversation, rivalry, deception and contests](social.md) | recordSocial, socialStatus, socialVeracity, socialTellable, recordContest, contestStatus |
+| social | [Reports, automatic conversation, rivalry, deception and contests](social.md) | recordSocial, socialStatus, socialVeracity, socialTellable, announceSocial, learnAnnouncements, recordContest, contestStatus |
 | coalitions | [Informal coalitions, boycotts, strikes and social norms](coalitions.md) | formCoalition, pledgeCoalition, declareAction, defineNorm, reportNormBreach, coalitionStatus |
-| skills | [Skill mastery, apprenticeships and DAG crew projects](skills-crews.md) | recordSkillGain, skillStatus, startApprenticeship, completeApprenticeshipShift, manageApprenticeship, apprenticeshipStatus, createCrewProject, assignCrewMember, commitCrewPool, completeCrewStage, manageCrewProject, crewProjectStatus |
+| affect | [Daily-life mood, grief, warnings and loss spread](affect.md) | recordAffect, supportAffect, affectStatus, setMoodPolicy, defineMoodCause, recordMoodCause, advanceMood |
+| skills | [Skill mastery, apprenticeships and DAG crew projects](skills-crews.md) | recordSkillGain, skillStatus, setSkillRustPolicy, setSkillTalent, setStartingSkill, startApprenticeship, completeApprenticeshipShift, manageApprenticeship, apprenticeshipStatus, createCrewProject, assignCrewMember, commitCrewPool, completeCrewStage, manageCrewProject, crewProjectStatus |
 | network | [Multi-settlement routes, caravans and delayed rumors](network.md) | defineSettlement, defineRoute, setSettlementRelation, dispatchCaravan, reportCaravanEvent, arriveCaravan, sendDelayedMessage, deliverDelayedMessages, networkStatus, settlementSignals |
 | command | [Hierarchical command chains, standing directives and delegated authority](command.md) | defineCommandGroup, manageCommandGroup, setCommandDelegation, setStandingDirective, issueCommandOrder, deliverCommandOrders, respondCommandOrder, reportCommandLink, evaluateCommand, commandStatus |
 | regions | [Spatial regions, contested control and territorial influence](regions.md) | defineRegion, defineRegionEdge, updateRegionEdge, setRegionPolicy, bindRegionSite, reportRegionPresence, advanceRegions, evaluateRegionAccess, regionRoute, regionStatus |
@@ -96,7 +97,7 @@ The adapter chooses the stable world ID, declares what its game can actually sup
 | `police` | Reports, identifiable units, confirmed arrivals and outcomes | Police assignments, waiting calls and unit availability |
 | `fire` | The same four inputs, supplied by the game for fire response | Fire assignments, waiting calls and unit availability |
 | `social` | Enabled identity and contact evidence for externally positioned participants | Attributed reports, current beliefs, directed relationships and group membership |
-| `affect` | Enabled `identity` (optional `memory`, `social`, `lifecycle`) | Event-grounded stress, grief, resentment, morale momentum, decay, scoring bias, and audience-scoped [affect](affect.md) context |
+| `affect` | Enabled `identity` (optional `behavior`, `memory`, `social`, `lifecycle`) | Event-grounded stress, grief, resentment, host-configured daily mood, additive reasons, warning stages, relation-weighted loss spread, scoring bias, and audience-scoped [affect](affect.md) context |
 | `skills` | Enabled `identity` (optional `workday`, `behavior`, `commerce`, `economy`) | Verified-work [skill mastery and rust, multi-shift apprenticeships, and crew projects](skills-crews.md) with pooled material escrow |
 | `network` | Enabled `identity` (optional `commerce`, `economy`, `social`, `chronicle`, `markets`, `workday`, `behavior`) | [Settlement topology, treaties/embargoes, conserved caravan cargo/coin escrow, and delayed courier rumors](network.md) |
 | `command` | Enabled `identity` (optional `behavior`, `affect`, `network`) | [Hierarchical command chains, standing directives, delegated authority, link-aware orders, and succession](command.md) |
@@ -170,8 +171,8 @@ Other hosts can launch `dotnet SocietySim.Cli.dll connect memory.json slot-a.sim
 
 | Operation | Fields in `data` | Effect |
 | --- | --- | --- |
-| `registerActor`, `recall` | `actorId`; optional `limit`, `subject`, `kind` for recall | Bind a character or return up to `limit` (max 256) latest matching observations in receipt order across the actor's history. |
-| `observe` | `eventId, tick, text, witnesses[]` and optional `site, kind, subject` | Record only what the listed characters observed. An empty list gives nobody a memory. Send distinct events when witnesses perceived different facts. |
+| `registerActor`, `recall`, `recallSummaries` | `actorId`; optional `limit`, `subject`, `kind`, plus `orderBy` (`"recent"` or `"weight"`) on `recall`, and `asOfTick` on both | Bind a character, return up to `limit` (max 256) matching observations (chronological recent slice or weighted highest-first), or read folded routine summaries whose `lastTick <= asOfTick` (`memoryRetentionVersion: 1`). |
+| `observe`, `setMemoryPolicy` | `observe`: `eventId, tick, text, witnesses[]`, optional `site, kind, subject, weight`. `setMemoryPolicy`: `revision, retainWeighty, fadePerWindow, fadeWindowTicks, lifetimeFloorWeight, maxRoutineSummaries` | Record only what listed characters observed (with optional `0..1000` weight), or opt into closed-form age fade, 3-pass `br2` weighty retention, and folded routine summaries. |
 | `reportFromMemory` | `reportId, actorId, eventId` | File a report from this actor’s observation. Requires a recorded site and kind. Carries over the event tick, subject if known, and witness event ID. |
 | `openAccount`, `balance` | Opening uses `account, currency, amount`. Balance uses `accountId`. | Establish the initial integer balance once, or read the current amount. |
 | `transfer` | `eventId, from, to, amount` | Transfer a positive amount within one currency, when funds exist. A failed debit leaves both balances intact. |
