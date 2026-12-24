@@ -131,6 +131,14 @@ internal sealed partial class Behavior
             { ActionId = action, Elsewhere = elsewhere }, Evidence) };
     }
 
+    // To pick one of several things at random, each as often as it's worth compared to the others: the one with the least luck divided by its worth.
+    // For that, luck has to be 32 - log2 of a random number, times 65,536. This is close enough, and the same on every computer.
+    private static long Luck(uint turn)
+    {
+        int bits = System.Numerics.BitOperations.Log2(turn | 1);
+        return (33L << 16) - ((long)bits << 16) - ((long)(turn | 1) << 16 >> bits);
+    }
+
     // How long it usually takes until something they did shows. Null if it never helped.
     private static long? UsualTime(RemedyFinding? record) => record is { Better: > 0 } ? Math.Max(1, record.Ticks / record.Better) : null;
 
@@ -416,6 +424,10 @@ internal sealed partial class Behavior
         Plan? choice = null;
         Wish? chosen = null;
         uint order = 0;
+        // Once their list is full, they can't tell what they never tried from what they have forgotten. If they always took the best of it, they'd only ever
+        // try the cheapest and nearest things again. So they pick one at random. The more it's worth, the more likely it is.
+        bool full = book.Remedies.Length >= inquiry!.MaxFindings, guessed = false;
+        (long Luck, long Value, uint Turn, Plan Plan, Wish Wish)? guess = null;
         var ideas = new List<(Option Liked, Wish Wish, string? Why, Func<Option, (long Value, bool Proven, long Chance)> Judge)>();
         void Consider(Option liked, Wish wish, string? why, Func<Option, (long Value, bool Proven, long Chance)> judge, long boost)
         {
@@ -426,14 +438,20 @@ internal sealed partial class Behavior
                 value = value * boost / Certain;
                 uint turn = SearchOrder(id, option.Rule.ActionId + "/" + option.Target.TargetId, lately[wish.Condition]);
                 bool better = value > best || value == best && choice != null && turn < order;
+                bool unknown = full && why == null && value > floor && Record(book, option.Rule.ActionId, wish.Condition, Elsewhere(wish.Site, way.Place)) == null;
                 // Which way they would take only matters if there's more than one.
-                if (!better && !hazardActive) return;
+                if (!better && !unknown && !hazardActive) return;
                 if (value <= 0 || tick + way.Distance + option.Rule.Duration > MaxTick || hazardActive && !HazardAllows(way, value, hereHazardScore)) continue;
                 // Only what has helped before is as urgent as the need itself. A guess has to leave time for a commitment worth more.
                 if (self.Goals != null && !MayStart(later(), value, way.Place, tick + way.Distance, why == "check" ? 0 : option.Rule.Duration,
                         proven ? wish.Root.Rule.Effects : [], known, actor)) continue;
-                if (better)
-                    (best, choice, chosen, order) = (value, new Plan(option, value) { For = wish.Root, Why = why ?? (proven ? "remedy" : "trial") }, wish, turn);
+                if (!better && !unknown) return;
+                var idea = new Plan(option, value) { For = wish.Root, Why = why ?? (proven ? "remedy" : "trial") };
+                if (better) (best, choice, chosen, order, guessed) = (value, idea, wish, turn, unknown);
+                // It's about what they do, not where. Many places to do the same thing don't make it more likely.
+                if (unknown && Luck(SearchOrder(id, option.Rule.ActionId + "/" + wish.Condition, lately[wish.Condition])) is var luck &&
+                    (guess is not { } g || ((Int128)luck * g.Value).CompareTo((Int128)g.Luck * value) is var sooner && (sooner < 0 || sooner == 0 && turn < g.Turn)))
+                    guess = (luck, value, turn, idea, wish);
                 return;
             }
         }
@@ -487,6 +505,7 @@ internal sealed partial class Behavior
         long Boost(string need) => chances.TryGetValue(need, out long chance) && chance < Certain / 2 && HelpsAtZero(actor, [new(need, 1)]) &&
             !able.Any(o => o.Rule.Effects.Any(e => e.NeedId == need && e.Delta > 0) && Direct(o) > 0) ? Certain * (Certain / 2) / chance : Certain;
         foreach (var (liked, wish, why, judge) in ideas) Consider(liked, wish, why, judge, Boost(Need(wish.Root)));
+        if (guessed) (_, _, _, choice, chosen) = guess!.Value;
         if (elsewhere != null)
             foreach (var (need, (worth, odds)) in looking) elsewhere[need] = worth * odds / Certain * Boost(need) / Certain;
         if (wishes.Count == 0) return plan;

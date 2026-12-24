@@ -11,7 +11,7 @@ Normally an actor only knows which actions raise a need. If the shelf with their
 | Field | Meaning |
 | --- | --- |
 | `revision` | Start with 1 and raise it by 1 for each change. Repeating the current call returns `applied: false`. |
-| `maxFindings` | How many findings of each kind an actor keeps, 1 to 64. Remedies that never helped and failures that never happened go first, then whatever has the least evidence. Make it larger than the number of things an actor can do. If they forget what they've tried, they try it again, and take longer to find what helps. |
+| `maxFindings` | How many findings of each kind an actor keeps, 1 to 64. Remedies that never helped and failures that never happened go first, then whatever has the least evidence. A finding is about one action and one problem, so allow for everything an actor can do, once for each problem it could solve. If that's too much, see [what they forget](#good-to-know). |
 | `withinTicks` | How long an effect may take to show at most, 1 to 1,000,000 ticks. If nothing is better after that, a try counts as "didn't help". An actor who can only look later and finds it better counts it as having helped, because they can't know when it happened. |
 
 It works in existing worlds and holds for everybody. `behaviorStatus` shows the setting as `inquiry`. Once it's on, a new action may have no positive effect on any need, such as carrying a crate: `effects` only needs its cost. Make the call before you define such actions.
@@ -67,10 +67,13 @@ Use this to show what somebody believes, or why they do something odd. Don't use
 ## Good to know
 
 - **Report what really happens.** A host that refills the shelf by itself teaches them that waiting helps.
-- **Set `withinTicks` to the longest time an effect may take.** It should cover the time between an action and the change they can see. If it's too short, they learn that nothing helps. If it's longer than needed, each useless try costs them more time, until they know what helps.
+- **Set `withinTicks` to the longest time an effect may take.** It should cover the time between an action and the change they can see. If it's too short, they learn that nothing helps. If it's longer than needed, each useless try costs them more time, until they know what helps. If what they lack can be far away, it should also cover the way there and back. Otherwise they give up too soon on looking for another place, and take much longer to find it.
 - **If the outcome of an action comes later** (`outcomePending`), it counts as done until you report that it failed. Then they forget that try. If they have done the same again since, they forget that as well. What they have already counted by then stays, whether things got better or not.
 - **Where many take from the same shelf,** somebody else may empty it before they see that their work helped, or fill it when theirs did nothing. They count what they see. So they learn more slowly there, and believe more things that aren't true.
 - **Give them time to learn.** Somebody who starts out hungry with no spare meals may not find the answer in time. That's up to the game, as is how filling a meal is.
+- **What they forget:** once their list of remedies is full, they can't tell what they never tried from what they've forgotten. If they know nothing better, they pick at random from everything they don't remember trying. What's worth more, because it's cheaper or closer, is picked more often. So they still find what helps, but it takes longer.
+- **Long activities** are neither tried nor counted, only actions.
+- **You can change the setting later, but not turn it off again.**
 - Findings stay with the actor. They don't pass them on to others yet. An actor who retires loses them.
 - For each remedy they count up to 16 cases, for each failure up to 64. Then both sides are halved, so newer cases weigh more and they can change their mind. It's fewer for remedies because something that only seemed to help would otherwise keep them from trying anything else for a long time.
 - Saves: see [Save a larger world](checkpoint-encoding.md). Without the call nothing changes, neither saves nor choices.
