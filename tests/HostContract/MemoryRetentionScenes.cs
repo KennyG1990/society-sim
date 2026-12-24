@@ -316,13 +316,14 @@ internal static class MemoryRetentionScenesContract
     }
 
     // Fixed baseline hashes captured on unmodified v6/realtime-strategy-core @ de41d9305c0453d73891d608e55a63be229f70d6.
+    // Search scores are left out: they use a logarithm, and its last digit differs between Windows and Linux.
     public static void CheckV6FixedHashParity(string directory)
     {
         var expected = new Dictionary<string, (long Bytes, string Digest16)>(StringComparer.Ordinal)
         {
-            ["plain"] = (4962544L, "3EFDD597AFD4650A"),
-            ["br1"] = (1320117L, "6C82E2BC70E89652"),
-            ["br2"] = (1519581L, "4A444BAFC6ADB33C")
+            ["plain"] = (4962544L, "09FA461704CB809A"),
+            ["br1"] = (1320117L, "70C64CF3C166A999"),
+            ["br2"] = (1519581L, "E8B253AECCAE1B16")
         };
         var jsonOpts = new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
         foreach (string? encoding in new[] { null, "br1", "br2" })
@@ -373,7 +374,7 @@ internal static class MemoryRetentionScenesContract
                                     dice.Next(2) == 0 ? null : "s" + dice.Next(2), dice.Next(2) == 0 ? null : "k" + dice.Next(2), dice.Next(2) == 0 ? null : "x"));
                                 break;
                         }
-                        object[] answers = [game.Recall(who, 4), game.Recall(who, 9, kind: "k1"), game.InspectActor(new(who, "world")), game.InspectActor(new(who, "actor", AsOfTick: now / 2)), game.SearchContext(new(who, "Note", now, ListenerId: who))];
+                        object[] answers = [game.Recall(who, 4), game.Recall(who, 9, kind: "k1"), game.InspectActor(new(who, "world")), game.InspectActor(new(who, "actor", AsOfTick: now / 2)), game.SearchContext(new(who, "Note", now, ListenerId: who)).Hits.Select(h => h.Evidence)];
                         all.AppendData(JsonSerializer.SerializeToUtf8Bytes(answers, jsonOpts));
                     }
                 }
