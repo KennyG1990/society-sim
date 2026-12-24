@@ -63,13 +63,15 @@ internal static partial class SavedTradeStateContract
 
     private static void EveryChangeAfterDropping()
     {
-        var samples = BooksWithoutOldTrades();
+        var samples = WithoutOldTrades.Value;
         foreach (var sample in samples) Require(Try(sample, sample.Book) == null, $"Setup: {sample.World} opens. {Try(sample, sample.Book)}");
         var tried = Tried(samples, 200);
         var opened = tried.Where(o => o.Opened && !MayOpen(o.Name)).ToArray();
         Require(opened.Length == 0, $"{opened.Length} changed states opened without old trades, such as {string.Join("; ", opened.Take(5).Select(o => o.Where))}");
         HowMany("states", tried.Count(o => o.Opened), tried.Length, 305);
     }
+
+    private static readonly Lazy<List<Sample>> WithoutOldTrades = new(BooksWithoutOldTrades);
 
     private static List<Sample> BooksWithoutOldTrades()
     {
@@ -103,7 +105,7 @@ internal static partial class SavedTradeStateContract
     {
         var all = new List<(Sample Sample, string Name, string Book)>();
         var count = new Dictionary<string, int>(StringComparer.Ordinal);
-        var samples = BooksWithoutOldTrades();
+        var samples = WithoutOldTrades.Value;
         var others = new OtherRows();
         foreach (var sample in samples) others.Learn(JsonNode.Parse(sample.Book)!["events"]!, "");
         foreach (var sample in samples)
@@ -152,7 +154,7 @@ internal static partial class SavedTradeStateContract
         foreach (bool gone in new[] { false, true })
         {
             var all = new List<(Sample Sample, string Name, string Bank)>();
-            foreach (var sample in gone ? BooksWithoutOldTrades() : books)
+            foreach (var sample in gone ? WithoutOldTrades.Value : books)
             {
                 var trades = JsonNode.Parse(sample.Book)!["events"]!.AsArray().ToDictionary(e => AccountLedger.TransferKey((string)e!["input"]!["eventId"]!), e => e!.AsObject());
                 string[] ids = [.. JsonNode.Parse(sample.Bank)!["transfers"]!.AsArray().Select(p => (string?)p!["port"] == "trade" ? (string)p["eventId"]! : "")];

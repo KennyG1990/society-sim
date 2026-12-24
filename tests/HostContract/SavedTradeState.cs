@@ -28,6 +28,7 @@ internal static partial class SavedTradeStateContract
         EveryChangeAfterDropping();
         EveryTradeAfterDropping();
         EveryPayment(books);
+        WhatOnlyOneRuleNotices();
         Options(root);
         Estate(root);
         DropsNothingNeeded();
