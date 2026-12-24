@@ -47,18 +47,18 @@ internal static partial class InquiryContract
 
     private static void TheLimitsHold()
     {
-        using var town = new Town(2, 8, new(1, 6, 12));
+        using var town = new Town(2, 8, new(1, 7, 12));
         while (town.Tick < 1_500)
         {
             town.Run(town.Tick + 1);
             if (town.Book() is { } b)
-                Require(b.Remedies.Length <= 6 && b.Failures.Length <= 6 && b.Waits.Length <= 6 && b.Questions.Length <= 8, $"Too many findings at tick {town.Tick}.");
+                Require(b.Remedies.Length <= 7 && b.Failures.Length <= 7 && b.Waits.Length <= 7 && b.Questions.Length <= 8, $"Too many findings at tick {town.Tick}.");
         }
         Require(Remedy(town.Book(), town.Carry, "short:meal") is { Better: >= 5 }, "What was proven most often must stay.");
         Require(town.Starving(700) < 10, "A few findings are enough for two steps.");
-        var kept = town.Book()!.Remedies.MaxBy(r => r.Better + r.Same)!;
+        var kept = town.Book()!.Remedies.Where(r => r.Better > 0).MaxBy(r => r.Better + r.Same)!;
         Require(town.Game.SetInquiry(new(2, 1, 12)), "A lower limit must apply.");
-        Require(town.Book() is { Remedies.Length: 1, Waits.Length: <= 1, Failures.Length: <= 1 } less && less.Remedies[0] == kept, "The finding with the most evidence stays.");
+        Require(town.Book() is { Remedies.Length: 1, Waits.Length: <= 1, Failures.Length: <= 1 } less && less.Remedies[0] == kept, "Of what helped, the finding with the most evidence stays.");
         Require(town.Game.SetInquiry(new(3, 64, 12)) && town.Book()!.Remedies.Length == 1, "A higher limit brings nothing back.");
         town.Run(3_000);
         Require(town.Book()!.Remedies.All(r => r.Better + r.Same <= 64) && town.Book()!.Failures.All(f => f.FailedWith + f.WorkedWith + f.FailedWithout + f.WorkedWithout <= 64) &&

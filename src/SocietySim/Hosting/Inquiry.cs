@@ -89,7 +89,7 @@ internal sealed partial class Behavior
     private InquiryState Trimmed(InquiryState s) => s with
     {
         Failures = Kept(s.Failures, inquiry!.MaxFindings, Evidence),
-        Remedies = Kept(s.Remedies, inquiry.MaxFindings, r => r.Better + r.Same),
+        Remedies = Kept(s.Remedies, inquiry.MaxFindings, Evidence),
         Waits = Kept(s.Waits, inquiry.MaxFindings, w => w.Ticks)
     };
 
@@ -102,6 +102,8 @@ internal sealed partial class Behavior
         return [.. kept];
     }
 
+    // They'd rather forget what never helped than what did. Otherwise many useless things would push out the one that isn't.
+    private static long Evidence(RemedyFinding r) => (r.Better > 0 ? 2 * MaxCount : 0) + r.Better + r.Same;
     // What never went wrong tells them nothing yet.
     private static long Evidence(FailureFinding f) => f.FailedWith + f.FailedWithout == 0 ? 0 : Cases(f);
     private static int Cases(FailureFinding f) => f.FailedWith + f.WorkedWith + f.FailedWithout + f.WorkedWithout;
@@ -125,7 +127,7 @@ internal sealed partial class Behavior
         // The usual time stays the same.
         if (yes + no >= MaxCount) (yes, no, took) = (yes / 2, no / 2, yes == 0 ? 0 : took * (yes / 2) / yes);
         return book with { Remedies = Put(book.Remedies, prior, new(condition, yes + (better ? 1 : 0), no + (better ? 0 : 1), took + (better ? ticks : 0), tick)
-            { ActionId = action, Elsewhere = elsewhere }, r => r.Better + r.Same) };
+            { ActionId = action, Elsewhere = elsewhere }, Evidence) };
     }
 
     // How long it usually takes until something they did shows. Null if it never helped.
@@ -375,6 +377,7 @@ internal sealed partial class Behavior
         Wish About(Option o, long worth, Wish? parent) => o.Rule.RequiredTag is { } tag && !identity.Tags.Contains(tag)
             ? new(Lacking + tag, null, 1, worth, parent?.Goal ?? worth, o, parent?.Root ?? o, (parent?.Depth ?? -1) + 1)
             : new(ShortOf + o.Target.ResourceId, o.Route.Place, o.Rule.Units, worth, parent?.Goal ?? worth, o, parent?.Root ?? o, (parent?.Depth ?? -1) + 1);
+        var lately = new Dictionary<string, long>(StringComparer.Ordinal);
         string Need(Option root) => DominantNeedCause(actor, root.Rule, null).ReferenceId!;
         long Direct(Option o) => Expected(self, o, Score(actor, o.Rule, tick + o.Route.Distance, o.Route.Distance, o.FamilyOverride));
 
@@ -420,7 +423,7 @@ internal sealed partial class Behavior
                 var option = ReferenceEquals(way, liked.Route) ? liked : liked with { Route = way };
                 var (value, proven, _) = judge(option);
                 value = value * boost / Certain;
-                uint turn = SearchOrder(id, option.Rule.ActionId + "/" + option.Target.TargetId, 0);
+                uint turn = SearchOrder(id, option.Rule.ActionId + "/" + option.Target.TargetId, lately[wish.Condition]);
                 bool better = value > best || value == best && choice != null && turn < order;
                 // Which way they would take only matters if there's more than one.
                 if (!better && !hazardActive) return;
@@ -437,6 +440,8 @@ internal sealed partial class Behavior
         while (looked.Count < MaxWishes && wishes.Where(w => !looked.Contains(w)).OrderByDescending(w => w.Worth).FirstOrDefault() is { } wish)
         {
             looked.Add(wish);
+            // They pick anew after each result. If there are more things to try than they can remember, they don't go round in circles that way.
+            lately.TryAdd(wish.Condition, book.Remedies.Where(r => r.Condition == wish.Condition).Select(r => r.Tick).DefaultIfEmpty().Max());
             var open = book.Questions.FirstOrDefault(q => q.Condition == wish.Condition && q.SiteId == wish.Site);
             if (open?.Trial is { DoneAt: { } done, Aside: null } trial)
             {

@@ -421,13 +421,14 @@ internal static partial class InquiryContract
         s.Knowing(b =>
         {
             Has("failures", Failed("eat", "tag:a", 2, 1, 1, 1), Failed("eat", "tag:b", 1, 0, 1, 0), Failed("eat", "tag:c", 1, 1, 0, 0), Failed("eat", "tag:d", 1, 1, 1, 0))(b);
-            Has("remedies", Helped("carry", "short:meal", 3, 2), Helped("sweep", "short:meal", 1, 0), Helped("carry", "tag:a", 0, 1), Helped("sweep", "tag:a", 2, 0))(b);
+            Has("remedies", Helped("carry", "short:meal", 3, 2), Helped("sweep", "short:meal", 0, 9), Helped("carry", "tag:a", 1, 1), Helped("sweep", "tag:a", 2, 0))(b);
             Has("waits", Watched("short:meal", 0, 9), Watched("tag:a", 5, 3), Watched("tag:b", 0, 3), Watched("tag:c", 0, 4))(b);
         }, x =>
         {
             Require(x.Game.SetInquiry(new(2, 3, 12)), "Setup: a lower limit must apply.");
             Require(string.Join(" ", x.Book.Failures.Select(f => f.Condition)) == "tag:a tag:c tag:d", "Of two with the same evidence the older one goes.");
-            Require(string.Join(" ", x.Book.Remedies.Select(r => r.ActionId + r.Condition[^1])) == "carryl carrya sweepa" && string.Join(" ", x.Book.Waits.Select(w => w.Condition[^1])) == "l b c", "The same for the others.");
+            Require(string.Join(" ", x.Book.Remedies.Select(r => r.ActionId + r.Condition[^1])) == "carryl carrya sweepa", "What never helped goes first, however often they tried it.");
+            Require(string.Join(" ", x.Book.Waits.Select(w => w.Condition[^1])) == "l b c", "The same for how long they watched.");
             Require(x.Game.SetInquiry(new(3, 1, 12)) && x.Book is { Failures: [{ Condition: "tag:a" }], Remedies: [{ ActionId: "carry", Better: 3 }], Waits: [{ Condition: "short:meal" }] }, "What they know best stays.");
         });
     }
