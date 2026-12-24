@@ -46,6 +46,41 @@ internal static partial class DangerOnTheWayContract
         }
     }
 
+    // On any map, a storm that gets stronger or weaker sends them the same ways as one that doesn't. Some they know, some they don't.
+    private static void AnyMapInAStorm(string root)
+    {
+        int worlds = int.Parse(Environment.GetEnvironmentVariable("STORMS") ?? "60"), walks = 0;
+        for (int seed = 0; seed < worlds; seed++)
+        {
+            string? calm = null;
+            foreach (bool changes in new[] { false, true })
+            {
+                var random = new Random(seed);
+                string[] places = ["home", .. Enumerable.Range(1, 3 + random.Next(6)).Select(i => $"p{i}")];
+                // Every place has a road to an earlier one, and some have more.
+                var roads = Enumerable.Range(1, places.Length - 1).Select(i => (From: i, To: random.Next(i)))
+                    .Concat(Enumerable.Range(0, random.Next(4)).Select(_ => (From: random.Next(places.Length), To: random.Next(places.Length)))).Where(r => r.From != r.To)
+                    .DistinctBy(r => (Math.Min(r.From, r.To), Math.Max(r.From, r.To))).Select(r => $"{places[r.From]}-{places[r.To]}:{1 + random.Next(3)}").ToArray();
+                string[] knows = [.. places.Skip(1).Where(_ => random.Next(2) == 0)], roofs = [.. places.Where(_ => random.Next(5) == 0)];
+                using var land = new Land(Path.Combine(root, $"any-{seed}-{changes}.sim"), string.Join(' ', roads), execution: random.Next(2) == 0 ? "sim" : "host");
+                foreach (string roof in roofs) land.Change("shelter", roof);
+                if (knows.Length > 0) land.Learn(knows);
+                long from = land.Now;
+                int every = 1 + random.Next(4);
+                for (int i = 0; i < 80; i += every)
+                {
+                    if (i == 0 || changes)
+                        Require(land.Game.ReportHazard(new("storm", "global", 1 + (i == 0 ? 49 : random.Next(100)), "rain", land.Now, null, i / every + 1, "watch")), "Setup: storm.");
+                    land.To(from + i + every);
+                }
+                string life = string.Join(" ", land.Log.Where(e => e.Kind == "arrived").Select(e => $"{e.Tick - from}:{e.SiteId}"));
+                Require(life == (calm ??= life), $"World {seed}: {string.Join(' ', roads)}, roofs {string.Join(' ', roofs)}, knows {string.Join(' ', knows)}.\n{calm}\n{life}");
+                if (changes && life != "") walks++;
+            }
+        }
+        Require(walks > worlds / 4, $"Setup: only {walks} of {worlds} go out.");
+    }
+
     // It's worth looking again if the storm is somewhere else now, if it's a new one, or if a roof was built.
     private static void AnotherStorm(string root)
     {
