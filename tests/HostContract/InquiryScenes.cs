@@ -82,6 +82,7 @@ internal static partial class InquiryContract
         internal Mind Ann => Game.ReadAutonomy(new("ann")).Actor!;
         internal InquiryState Book => Ann.Inquiry ?? new([], [], [], []);
         internal Question? About(string condition, string? site = "room") => Book.Questions.SingleOrDefault(q => q.Condition == condition && q.SiteId == site);
+        internal bool Did(string action) => Times(action) > 0;
         internal int Times(string action) => Events.Count(e => e.Kind == "completed" && e.Step?.ActionId == action);
 
         /// <summary>For the message when something else happened.</summary>
@@ -531,13 +532,13 @@ internal static partial class InquiryContract
             var step = First(s);
             Require(step is { Destination: var place } && place == (told is "fruit" or "an important broom" ? "yard" : "attic"), $"They know of {told} and go to {step?.Destination}.");
         }
-        // The roof leaks. They'd rather go where it's dry, unless they have something to do.
-        foreach (bool rain in new[] { true, false })
+        // The roof leaks. Some rain doesn't keep them from looking for food, but in a storm they go where it's dry.
+        foreach (int rain in new[] { 0, 1, 50 })
             foreach (bool nuts in new[] { true, false })
             {
                 using var s = new Scene(directory, [At("room", ["hut", "yard"], ["shelf", "bowl"]), At("hut", ["room"], []) with { Sheltered = true }, At("yard", ["room"], [])], [Eat, nibble], [Shelf, ("bowl", "nut", nuts ? 5 : 0)]);
-                if (rain) s.Game.ReportHazard(new("rain", "site", 1, "rain", 0, 500, 1, "sky", ["room"]));
-                Require(First(s, At("hut", ["room"], []) with { Sheltered = true })?.Destination == (rain && !nuts ? "hut" : "yard"), $"Rain: {rain}, nuts: {nuts}.");
+                if (rain > 0) s.Game.ReportHazard(new("rain", "site", rain, "rain", 0, 500, 1, "sky", ["room"]));
+                Require(First(s, At("hut", ["room"], []) with { Sheltered = true })?.Destination == (rain == 50 ? "hut" : "yard"), $"Rain: {rain}, nuts: {nuts}.");
             }
         // A nap is worth more to them the more tired they are.
         foreach (int rest in new[] { 74, 20 })
@@ -1061,6 +1062,7 @@ internal static partial class InquiryContract
         ForgottenPlacesAreClosed(directory);
         WhatIsInTheWay(directory);
         NothingInTheWay(directory);
+        InDanger(directory);
         OnlyWhatIsWorthMore(directory);
         NotEveryoneStartsTheSame(directory);
         GuessesWaitForTheJob(directory);

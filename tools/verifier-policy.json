@@ -67,6 +67,7 @@
     "py:check_linked_agreements",
     "py:check_mandates",
     "py:check_markets_taxation",
+    "py:check_memory_retention",
     "py:check_modules",
     "py:check_need_deltas",
     "py:check_neighborhood",

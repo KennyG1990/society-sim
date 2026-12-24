@@ -990,6 +990,8 @@ internal sealed class SensorsBook
                 affectedAffiliations.Add(aff);
             foreach (string aff in affiliationPolicies.Keys)
                 affectedAffiliations.Add(aff);
+            foreach (var (aff, _, _) in sweepCoverage.Keys)
+                affectedAffiliations.Add(aff);
         }
 
         foreach (var t in activeTracks.OrderBy(x => x.TrackId, StringComparer.Ordinal).ToArray())

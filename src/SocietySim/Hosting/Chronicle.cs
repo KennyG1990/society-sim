@@ -65,6 +65,7 @@ internal sealed class ChronicleBook
     private const long MaxTick = 1_000_000_000_000;
     private readonly List<ChronicleEntry> ordered = [];
     private readonly Dictionary<string, ChronicleEntry> byId = new(StringComparer.Ordinal);
+    private long lastTick;
 
     private static string[] NormalizeIds(string[]? raw, string field, int max = 64)
     {
@@ -162,10 +163,11 @@ internal sealed class ChronicleBook
 
         byId.Add(normalized.EntryId, normalized);
         ordered.Add(normalized);
+        if (normalized.Tick > lastTick) lastTick = normalized.Tick;
         return true;
     }
 
-    internal long LastTick => ordered.Count == 0 ? 0 : ordered.Max(e => e.Tick);
+    internal long LastTick => lastTick;
     internal bool HasEntry(string entryId) => byId.ContainsKey(entryId);
     internal bool TryGetEntry(string entryId, out ChronicleEntry entry) => byId.TryGetValue(entryId, out entry!);
 
@@ -446,6 +448,7 @@ internal sealed class ChronicleBook
                 if (!book.byId.TryAdd(normalized.EntryId, normalized))
                     throw new InvalidDataException($"Duplicate chronicle entry '{normalized.EntryId}'.");
                 book.ordered.Add(normalized);
+                if (normalized.Tick > book.lastTick) book.lastTick = normalized.Tick;
             }
             foreach (var entry in book.ordered)
             {

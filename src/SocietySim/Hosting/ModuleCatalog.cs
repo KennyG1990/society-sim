@@ -51,6 +51,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? TargetReconciliationVersion { get; init; }
     public int? HabitatCompactionVersion { get; init; }
     public int? MemoryFoldingVersion { get; init; }
+    public int? MemoryRetentionVersion { get; init; }
     public int? NeedDeltaVersion { get; init; }
     public int? NeedReconciliationVersion { get; init; }
     public int? RuntimeLongevityVersion { get; init; }
@@ -227,7 +228,7 @@ public static class ModuleCatalog
                 SustainedActivityVersion = 1, SustainedEventCompactionVersion = 1, ExecutionPreemptionVersion = 1, TargetReplenishmentVersion = 1,
                 TargetReconciliationVersion = 1, HabitatCompactionVersion = 1, NeedDeltaVersion = 1, NeedReconciliationVersion = 1, RuntimeLongevityVersion = 1,
                 MultiInputBomVersion = 1, ShortageDispatchVersion = 1, TransientHazardsVersion = 1, DiscretionaryIntentsVersion = 1, InclinationVersion = 1, InclinationRolloverVersion = 1, DelayedOutcomeVersion = 1, DeliveryEndpointsVersion = 1, ProcedureProgressVersion = 1, BorrowedAssetsVersion = 1, ActionMemoryVersion = 1, InquiryVersion = 2 },
-        new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "recall"]) { MemoryFoldingVersion = 2 },
+        new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "setMemoryPolicy", "recall", "recallSummaries"]) { MemoryFoldingVersion = 2, MemoryRetentionVersion = 1 },
         new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply", "turnContextStatus", "replaceTurnContext"], ["memory"])
         {
             SourcedDialogueVersion = 1, DomainVersion = 1, PreferenceVersion = 1, TurnContextVersion = 1,

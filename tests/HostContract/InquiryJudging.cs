@@ -23,6 +23,22 @@ internal static partial class InquiryContract
             Takes(Failed("eat", "low:food", 1, 10, 0, 0), (bad, 0, 1), (good, 10, 0));
             // It never worked, but they have only tried the bad one.
             Takes(Failed("eat", "low:food", 2, 0, 0, 0), (bad, 0, 2));
+            // It has worked with the good one. They have never tried the other one, and don't remember any more where it failed.
+            Takes(Failed("eat", "low:food", 1, 10, 0, 0), (good, 10, 0));
+            // Something else they did there failed, and so did eating before it was changed. That says nothing about eating now.
+            foreach (int version in new[] { 1, 2 }) s.Game.DefineAction(new("taste", version, "meal", 1, 1, [new("food", 1)]));
+            s.Game.DefineAction(Eat with { Version = 2 });
+            foreach (var (action, version) in new[] { ("taste", 2), ("eat", 1) })
+                s.Knowing(Has("failures", Failed("eat", "low:food", 1, 10, 0, 0)), a => Require(a.Run().Ann.Step is { ActionId: "eat" } step && step.TargetId == good, $"They must take the good one, {good}, although {action} {version} failed there."), mind =>
+                {
+                    Went(action, (good, 0, 9))(mind);
+                    var now = new JsonObject();
+                    Went("eat", (good, 10, 0))(now);
+                    var row = now["experience"]![0]!.DeepClone();
+                    row["version"] = 2;
+                    mind["experience"]![0]!["version"] = version;
+                    mind["experience"]!.AsArray().Add(row);
+                });
         }
         // The same for crates that they carry because the shelf is empty.
         foreach (bool mirrored in new[] { false, true })
@@ -80,6 +96,26 @@ internal static partial class InquiryContract
         }
     }
 
+    // What they expect from a new place is only about what they could find there.
+    private static void OnlyWhatTheyCouldFind(string directory)
+    {
+        Site[] places = [At("room", ["yard"], ["shelf", "bowl", "table"]), At("yard", ["room"], [])];
+        ActionRule nibble = new("nibble", 1, "nut", 1, 3, [new("food", 9)]);
+        // They aren't allowed to take the meals. Nuts are worth 999, half a meal 1600, but another place changes nothing about that.
+        using (var s = new Scene(directory, places, [Eat with { RequiredTag = "guest" }, nibble], [("shelf", "meal", 50), ("bowl", "nut", 50), ("table", "feast", 0)]))
+            s.Knowing(Has("remedies", Helped("nibble", "without:guest", 0, 64)), a => Require(a.Run().Events[0].Step is { ActionId: "nibble" }, $"Nobody becomes a guest by walking around. {a.Events[0]}"));
+        // A feast costs more than it's worth to them. There may still be a meal somewhere, and that's worth more than a nap.
+        using (var s = new Scene(directory, places, [Eat, new("feast", 1, "feast", 1, 3, [new("food", 60)], Cost: 9_000), new("nap", 1, "bed", 1, 3, [new("rest", 100)])], [("shelf", "bed", 50), ("bowl", "nut", 0), ("table", "feast", 0)]))
+            Require(s.Run().Events[0].Kind == "explore", $"They must look for a meal. {s.Events[0]}");
+        // Both would help, and the biscuits against tiredness as well. There's nothing else against it, so it's enough to look for the best of them.
+        foreach (string first in new[] { "bowl", "zinc" })
+        {
+            using var s = new Scene(directory, [At("room", ["yard"], ["shelf", first, "broom"]), At("yard", ["room"], [])],
+                [Eat, new("snack", 1, "biscuit", 1, 3, [new("food", 30), new("rest", 30)]), Sweep with { Effects = [new("rest", -1), new("food", 7)] }], [Shelf, (first, "biscuit", 0), Broom], rest: 60);
+            s.Knowing(Has("remedies", Helped(null, "short:meal", 0, 64), Helped(null, "short:biscuit", 0, 64), Helped("sweep", "short:meal", 0, 64), Helped("sweep", "short:biscuit", 0, 64)), a => Require(a.Run().Ann.Step is { ActionId: "sweep" }, "New places never had any biscuits, so they sweep."));
+        }
+    }
+
     // They lack a meal and find a shop with crates. That's worth something if they know that crates from somewhere else have helped.
     private static void FindingWhatHelpsCounts(string directory)
     {
@@ -125,6 +161,7 @@ internal static partial class InquiryContract
         OnlyWhatFitsTheSituation(directory);
         NewPlacesAreWorthWhatTheyKnow(directory);
         FindingWhatHelpsCounts(directory);
+        OnlyWhatTheyCouldFind(directory);
         NeverWorthMoreThanWhatItsFor(directory);
     }
 }

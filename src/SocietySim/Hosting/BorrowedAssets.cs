@@ -1289,7 +1289,9 @@ internal sealed partial class Behavior
                 firstBlocker ??= "route";
                 continue;
             }
-            if (hazardActive && !HazardAllows(siteId, score, known, hereHazardScore))
+            var route = !hazardActive ? cand.Route
+                : Ways(cand.Route, m.Place, known, who, true).FirstOrDefault(way => HazardAllows(way, score, hereHazardScore));
+            if (route == null)
             {
                 firstBlocker ??= "hazard";
                 continue;
@@ -1337,8 +1339,8 @@ internal sealed partial class Behavior
             blocker = null;
             recommendation = "return";
             recovery = null;
-            return new(asset.AssetId, asset, cand.Route, siteId, chosenRec, rep,
-                score, cand.Route.Distance == 0);
+            return new(asset.AssetId, asset, route, siteId, chosenRec, rep,
+                score, route.Distance == 0);
         }
 
         blocker = firstBlocker ?? (candidates.Count == 0 ? "siteRetired" : "route");
