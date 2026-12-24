@@ -203,7 +203,7 @@ internal static partial class InquiryContract
         s.Knowing(book =>
         {
             Has("remedies", Helped("carry", "short:meal", 8, 0), Helped("harvest", "short:crate", 0, 16), Helped("harvest", "short:meal", 0, 16))(book);
-            Has("waits", Watched("short:meal", 17, 18))(book);
+            Has("waits", Watched("short:meal", 62, 68))(book);
         }, x => Require(x.Run().Events[0].Step?.ActionId == "harvest", "They must try it."));
     }
 
