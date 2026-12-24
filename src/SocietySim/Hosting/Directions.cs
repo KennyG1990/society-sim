@@ -178,8 +178,8 @@ internal sealed partial class Behavior
                 if (detour is { Distance: >0 })
                 {
                     if (detour.First==route.First) continue;
-                    var onward=WeightedRoutes(detour.First,known,null,d.ActorId).FirstOrDefault(r=>r.Place==d.SiteId);
-                    if (onward!=null && tick+Travel(known[m.Place],detour.First)+onward.Distance<=start) continue;
+                    if (Between(detour.First,lead,known) is int onward &&
+                        tick+Travel(known[m.Place],detour.First)+onward<=start) continue;
                 }
                 depart=Math.Min(depart,start-route.Distance);
                 continue;

@@ -541,26 +541,11 @@ internal sealed partial class Behavior
             if (st.Status != "open") continue;
             var activeEndpoints = ActiveShortageEndpoints(st);
             if (tick >= EffectiveShortageDeadline(st) || AllEndpointsRetired(activeEndpoints)) continue;
-            long ticketScore = st.Order.Importance * 100L;
-            if (sightMap != null && routes != null)
-            {
-                string? pickupDest = batches.TryGetValue(st.Order.OrderId, out var sb)
-                    ? (sb.Deposit?.SiteId ?? sb.PickupSiteId)
-                    : null;
-                if (pickupDest != null && !HazardAllows(pickupDest, ticketScore, sightMap, hereHazardScore, routes))
-                    continue;
-                bool anyEndpointSafe = false;
-                foreach (var ep in activeEndpoints)
-                {
-                    if (!retiredSites.Contains(ep.SiteId) && HazardAllows(ep.SiteId, ticketScore, sightMap, hereHazardScore, routes))
-                    { anyEndpointSafe = true; break; }
-                }
-                if (!anyEndpointSafe) continue;
-            }
             if (st.LastTimeoutActor == actorId && st.LastTimeoutTick is long lt &&
                 tick < lt + Math.Max(1L, st.Order.ClaimTimeout ?? 1L))
                 continue;
-            if (EligibleForShortage(mind, identity, st, CurrentShortageCondition(st)))
+            if (EligibleForShortage(mind, identity, st, CurrentShortageCondition(st)) &&
+                (sightMap == null || routes == null || DaresShortage(mind, identity, st, sightMap, routes, hereHazardScore)))
                 return true;
         }
         return false;

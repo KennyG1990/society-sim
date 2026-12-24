@@ -748,8 +748,9 @@ internal sealed partial class Behavior
         return result;
     }
 
+    // They don't go where they would be late for something that's worth more than the danger (inTime).
     private Mind TryPlanShelter(Mind mind, Dictionary<string, Sighting> known, List<Route> allRoutes,
-        HazardRecord dom, long hazardScore, string? context, PersonalMemory? memory = null)
+        HazardRecord dom, long hazardScore, string? context, Func<Route, bool> inTime, PersonalMemory? memory = null)
     {
         string id = mind.Profile.ActorId;
         var checkedSet = new HashSet<string>(StringComparer.Ordinal);
@@ -778,7 +779,8 @@ internal sealed partial class Behavior
             .Where(r => r.Distance > 0 &&
                         !retiredSites.Contains(r.Place) &&
                         !IsSiteTargetedBySiteHazard(r.Place) &&
-                        (!hasGlobal || (known.TryGetValue(r.Place, out var s) && s.Sheltered == true)))
+                        (!hasGlobal || (known.TryGetValue(r.Place, out var s) && s.Sheltered == true)) &&
+                        inTime(r))
             .OrderBy(r => r.Distance)
             .ThenBy(r => r.Preference)
             .ThenBy(r => known.TryGetValue(r.Place, out var ks) && ks.Sheltered == true ? 0 : 1)
@@ -790,7 +792,8 @@ internal sealed partial class Behavior
             .Where(r => r.Distance > 0 &&
                         !retiredSites.Contains(r.Place) &&
                         !IsSiteTargetedBySiteHazard(r.Place) &&
-                        !checkedSet.Contains(r.Place))
+                        !checkedSet.Contains(r.Place) &&
+                        inTime(r))
             .OrderBy(r => r.Distance)
             .ThenBy(r => r.Preference)
             .ThenBy(r => r.Place, StringComparer.Ordinal)

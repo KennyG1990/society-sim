@@ -338,6 +338,18 @@ internal sealed partial class Behavior
             }
         }
         Explore(actor.Levels,now,tick,mind.Place,0,0,null,null);
+        // At every stop they start thinking again. In danger there's no time for that: until they get back to what they set off for, it's worth
+        // what it was worth when they left. So they don't turn back for something smaller that they happen to think of first (#458). If there's
+        // too much here to think about all of it, they never get back to it.
+        if (hereHazardScore>0 && UnderWay(history,available) is {} trip)
+        {
+            int at=Array.FindIndex(options,o=>o.Target.TargetId==trip.First.Target.TargetId && o.Rule.ActionId==trip.First.Rule.ActionId);
+            long time=trip.First.Route.Distance+trip.First.Rule.Duration;
+            if ((at<0 || cursor<(at+1)*spans[0]) && (Int128)trip.Value*bestTime>=(Int128)bestGain*time &&
+                HazardAllows(trip.First.Route,trip.Value,hereHazardScore) &&
+                MayStart(ahead,trip.Value,trip.First.Route.Place,tick+trip.First.Route.Distance,trip.First.Rule.Duration,trip.First.Rule.Effects,known,actor))
+                (best,selected,length)=(trip,null,0);
+        }
         if (projects && best!=null)
         {
             var first=best.First;
@@ -356,12 +368,6 @@ internal sealed partial class Behavior
             }
         }
         bool pending=projects && cursor<nodes && selected==null;
-        // At every stop they start thinking again. In danger there's no time for that: until they get back to what they set off for,
-        // it's worth what it was worth when they left (#458).
-        if (best==null && hereHazardScore>0 && (pending || !projects && expanded>=goal.Budget) && UnderWay(history,available) is {} trip &&
-            trip.Value>(fallback?.Value??0) && HazardAllows(trip.First.Route,trip.Value,hereHazardScore) &&
-            MayStart(ahead,trip.Value,trip.First.Route.Place,tick+trip.First.Route.Distance,trip.First.Rule.Duration,trip.First.Rule.Effects,known,actor))
-            best=trip;
         best ??= fallback;
         string reason=pending || !projects && expanded>=goal.Budget ? "budget" :
             best==null?"noPlan":projects && selected==null?"ordinary":"scored";

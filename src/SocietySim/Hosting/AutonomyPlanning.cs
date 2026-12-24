@@ -548,7 +548,8 @@ internal sealed partial class Behavior
             var b=batches[key!];
             long bDeadline=EffectiveDeadline(b);
             var required=new HashSet<string>(StringComparer.Ordinal);
-            var choice=FindWork(mind,b,identity,known,routes,out string blocker,shortages:required);
+            long value=OrderValue(mind,identity,b);
+            var choice=FindWork(mind,b,identity,known,routes,out string blocker,shortages:required,dares:hazardActive ? way=>HazardAllows(way,value,hereHazardScore) : null);
             // Work ends a visit even while it can't start. Otherwise the order interrupts the same visit again and again (#391).
             string workReason=b.ShortageTicketId!=null ? "shortage" : "order";
             if (blocker=="capacityHeld" && b.Deposit==null && assetOffer==null)
@@ -566,16 +567,12 @@ internal sealed partial class Behavior
                 assetOffer = null;
                 assetValue = 0;
             }
-            long value = b.ShortageTicketId is string tid && shortages.TryGetValue(tid, out var shortageState)
-                ? ShortageOrderScore(mind, identity, shortageState, b.Order.Importance * 100L)
-                : b.Order.Importance * 100L;
             if (sustainedRulesByVersion.Count > 0)
             {
                 bestSus = BestSustainedCandidate(mind, actor, identity, known, routes, hazardActive, hereHazardScore, blockedOrderNeeds);
                 checkedSus = true;
             }
-            if (choice != null && (!hazardActive || HazardAllows(choice.Path, value, hereHazardScore)) &&
-                bestSus != null && b.Order.Importance >= bestSus.Rule.Importance && value > waiting)
+            if (choice != null && bestSus != null && b.Order.Importance >= bestSus.Rule.Importance && value > waiting)
             {
                 orderPreemptsSus = true;
             }
@@ -584,8 +581,7 @@ internal sealed partial class Behavior
             // Compare before starting work. Investigating reserves neither the operation
             // nor the rumored target. TripToken binds the actual cargo across the detour.
             long threshold=Math.Max(Math.Max(Math.Max(Math.Max(plan?.Value??0, waiting), assetValue), choice==null ? 0 : value), bestSus?.Score ?? 0);
-            bool works=choice!=null && value>Math.Max(Math.Max(plan?.Value??0, waiting), assetValue) &&
-                (!hazardActive || HazardAllows(choice.Path,value,hereHazardScore));
+            bool works=choice!=null && value>Math.Max(Math.Max(plan?.Value??0, waiting), assetValue);
             bool kept=Protected();
             if (mind.Directions!=null &&
                 Investigate(ref mind,identity,actor,known,routes,threshold,ref depart,choice?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,
@@ -708,8 +704,9 @@ internal sealed partial class Behavior
         {
             foreach (var a in Later().OrderByDescending(a => a.Value))
             {
-                // In a shelter they wait as they would at home. Whoever has set off goes on, even if there would still be time to wait.
-                bool underWay = hereSeverity > 0 && previous.Choice is { Reason: "investigate" } going && going.GoalId == a.Rule.GoalId;
+                // In a shelter they wait as they would at home. Whoever has set off goes on, even if there would still be time to wait. Once they
+                // are there, they wait somewhere safe.
+                bool underWay = hereSeverity > 0 && a.Route.Distance > 0 && previous.Choice is { Reason: "investigate" } going && going.GoalId == a.Rule.GoalId;
                 long leave = underWay ? tick : LeaveAt(a, mind.Place, a.Route.Distance, mind.Shelter != null ? mind.Place : mind.Profile.Home);
                 if (leave > tick)
                 {
@@ -729,7 +726,8 @@ internal sealed partial class Behavior
         {
             if (hereSeverity > 0)
             {
-                var shelterPlan = TryPlanShelter(mind, known, routes, hereHazard!, hereHazardScore, context, memory);
+                var shelterPlan = TryPlanShelter(mind, known, routes, hereHazard!, hereHazardScore, context,
+                    r => Later().All(a => LeavesTimeFor(a, r, known)), memory);
                 if (shelterPlan.Step != null) return ClearDiscretionaryForPreemption(shelterPlan, "hazard");
                 mind = shelterPlan;
                 blockedForShelter = true;

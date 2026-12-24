@@ -17,8 +17,14 @@ internal sealed partial class Behavior
         : null;
 
     // Explore known condition transitions. Only the first physical step may reserve anything.
+    private long OrderValue(Mind m,ActorIdentity actor,BatchState b) =>
+        b.ShortageTicketId is string id && shortages.TryGetValue(id,out var ticket)
+            ? ShortageOrderScore(m,actor,ticket,b.Order.Importance*100L) : b.Order.Importance*100L;
+
+    // In danger they only take ways that are worth it (dares), all the way to the end. If danger is all that keeps them from finishing,
+    // they don't start, and the blocker is "danger".
     private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,
-        List<Route> routes,out string blocker,bool fastest=false,HashSet<string>? shortages=null)
+        List<Route> routes,out string blocker,bool fastest=false,HashSet<string>? shortages=null,Func<Route,bool>? dares=null)
     {
         var o=state.Order;
         var rules=procedures[(o.ProcedureId,o.Version)].Operations;
@@ -28,7 +34,13 @@ internal sealed partial class Behavior
         long? effEndpointRev=EffectiveEndpointRevision(state);
         blocker="deadline";
         if (tick>=effDeadline) return null;
-        if (state.Deposit!=null) return FindPickup(m,state,routes,known,out blocker);
+        Offer? pickup=null;
+        if (state.Deposit!=null)
+        {
+            pickup=FindPickup(m,state,routes,known,out blocker);
+            if (pickup==null || dares==null) return pickup;
+            if (!dares(pickup.Path)) { blocker="danger"; return null; }
+        }
         if (state.ConditionTerminal==true) { blocker="unrecoverable"; return null; }
         if (state.ConditionExpiresAt is long expNow && tick>=expNow) { blocker="expired"; return null; }
         if (ActiveClaimForOrder(o.OrderId) is { State: "held" }) { blocker="capacityHeld"; return null; }
@@ -65,7 +77,9 @@ internal sealed partial class Behavior
         var paths=new Dictionary<string,List<Route>>(StringComparer.Ordinal) { [m.Place]=routes };
         var queue=new PriorityQueue<SearchNode,(long,int)>();
         int serial=0;
-        queue.Enqueue(new(m.Place,state.Condition,tick,null,[state.Condition],new(),actors[who].Levels),(tick,0));
+        long from=pickup==null ? tick : tick+pickup.Path.Distance+1;
+        queue.Enqueue(new(pickup?.Path.Place??m.Place,state.Condition,from,pickup,[state.Condition],new(),actors[who].Levels),(from,0));
+        bool nearDanger=false, danger=false;
         int budget=4096;
         string failure=reportsHere.Length==0?"observation":"procedure";
         int deepest=-1;
@@ -108,6 +122,7 @@ internal sealed partial class Behavior
                         last=WeightedRoutes(node.Place,known,null,who).First(r=>r.Place==ep.SiteId);
                     long epEnd=node.At+last.Distance+1;
                     if (epEnd>effDeadline) { depMiss="deadline"; continue; }
+                    if (dares?.Invoke(last)==false) { danger=true; depMiss??="route"; continue; }
                     if (chosenAny==null || ep.Preference>chosenAny.Preference ||
                         (ep.Preference==chosenAny.Preference &&
                          (epEnd<chosenAnyEnd || (epEnd==chosenAnyEnd && StringComparer.Ordinal.Compare(ep.SiteId,chosenAny.SiteId)<0))))
@@ -182,7 +197,7 @@ internal sealed partial class Behavior
                 string? bestDeliverSite=null;
                 foreach (var sight in reportsHere)
                 {
-                    if (--budget<0) { blocker="searchLimit"; return answer; }
+                    if (--budget<0) { blocker="searchLimit"; return answer??pickup; }
                     string site=sight.SiteId;
                     var depEp=deliver ? FindEndpoint(activeEndpoints,site) : null;
                     if (deliver && depEp==null) continue;
@@ -276,6 +291,7 @@ internal sealed partial class Behavior
                         Missing("reserve",depth);
                         continue;
                     }
+                    if (dares?.Invoke(route)==false) { nearDanger=true; danger|=node.First!=null; continue; }
                     int units=isResuming ? resumingProg!.View.RemainingUnits : (op?.Units??0)*o.Quantity;
                     string? target=null;
                     WorkInputReservation[]? inputReservations=null;
@@ -343,7 +359,7 @@ internal sealed partial class Behavior
                         if (candEst<estimate) { prefix=first; estimate=candEst; }
                     }
                     if (hasFamilyPref ? best!=long.MaxValue && finish>best+8 : finish>=best) continue;
-                    if (serial>=256) { blocker="searchLimit";return answer; }
+                    if (serial>=256) { blocker="searchLimit";return answer??pickup; }
                     var used=stepUsed??new Dictionary<string,int>(node.Used);
                     if (target!=null) used[target]=used.GetValueOrDefault(target)+units;
                     var visited=new HashSet<string>(node.Visited,StringComparer.Ordinal) { op.Output };
@@ -352,10 +368,12 @@ internal sealed partial class Behavior
                 if (bestDeliverOffer!=null) { blocker=""; return bestDeliverOffer; }
             }
         }
+        if (pickup!=null && !danger) return pickup;
         // A preferred first leg can fit its own window but leave no time for the last mile.
         // Retry the whole chain before selecting partial work for a different specialist.
         if (answer==null && !fastest && CanHurry(who) && (prefix!=null || missedDeadline))
-            return FindWork(m,state,actor,known,WeightedRoutes(m.Place,known,null,who),out blocker,true,shortages);
+            return FindWork(m,state,actor,known,WeightedRoutes(m.Place,known,null,who),out blocker,true,shortages,dares);
+        if (answer==null && (danger || prefix==null && nearDanger)) { blocker="danger"; return null; }
         if (failure=="noCapacity") failure="capacity";
         blocker=answer==null && prefix==null?failure:"";
         return answer??prefix;
