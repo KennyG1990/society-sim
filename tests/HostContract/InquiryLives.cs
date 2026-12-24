@@ -249,20 +249,22 @@ internal static partial class InquiryContract
     {
         ActionRule nap = new("nap", 1, "bed", 1, 3, [new("rest", 40)]);
         // Food at 0: a meal is worth 100² - 60² = 6400. At 1 it's 6320. A nap is worth 40² = 1600, the effort 41² - 40² = 81.
-        foreach (var (what, food, place, nut, remedies, does, worth) in new (string, int, bool, bool, JsonObject[], string, long)[]
+        foreach (var (what, food, place, nut, remedies, does, worth) in new (string, int, bool, int?, JsonObject[], string, long)[]
         {
-            ("one idea", 0, false, false, [Helped("carry", "short:meal", 0, 8), Helped("nap", "short:meal", 0, 62)], "carry", (640 - 81) * 5),
-            ("still something left", 1, false, false, [Helped("carry", "short:meal", 0, 8), Helped("nap", "short:meal", 0, 62)], "nap", 0),
-            ("a nut helps", 0, false, true, [Helped("carry", "short:meal", 0, 8), Helped("nap", "short:meal", 0, 62), Helped("nibble", "short:meal", 0, 62)], "nap", 0),
-            ("a new place", 0, true, false, [Helped("carry", "short:meal", 0, 18), Helped(null, "short:meal", 0, 8), Helped("nap", "short:meal", 0, 62)], "yard", 0),
-            ("a new place, still something left", 1, true, false, [Helped("carry", "short:meal", 0, 18), Helped(null, "short:meal", 0, 8), Helped("nap", "short:meal", 0, 62)], "nap", 0),
-            ("a new place that's less likely", 0, true, false, [Helped("carry", "short:meal", 0, 8), Helped(null, "short:meal", 0, 18), Helped("nap", "short:meal", 0, 62)], "carry", (640 - 81) * 5),
-            ("no new place", 0, false, false, [Helped("carry", "short:meal", 0, 18), Helped(null, "short:meal", 0, 0 + 8), Helped("nap", "short:meal", 0, 62)], "carry", (320 - 81) * 10),
-            ("a good idea", 0, false, false, [Helped("carry", "short:meal", 8, 0), Helped("nap", "short:meal", 0, 62)], "carry", 5_760 - 81),
+            ("two ideas", 0, false, null, [Helped("carry", "short:meal", 0, 62), Helped("nap", "short:meal", 0, 8)], "nap", 640 * 5),
+            ("one idea", 0, false, null, [Helped("carry", "short:meal", 0, 8), Helped("nap", "short:meal", 0, 62)], "carry", (640 - 81) * 5),
+            ("still something left", 1, false, null, [Helped("carry", "short:meal", 0, 8), Helped("nap", "short:meal", 0, 62)], "nap", 0),
+            ("a nut that costs too much", 0, false, 10_000, [Helped("carry", "short:meal", 0, 8), Helped("nap", "short:meal", 0, 62), Helped("nibble", "short:meal", 0, 62)], "carry", (640 - 81) * 5),
+            ("a nut helps", 0, false, 0, [Helped("carry", "short:meal", 0, 8), Helped("nap", "short:meal", 0, 62), Helped("nibble", "short:meal", 0, 62)], "nap", 0),
+            ("a new place", 0, true, null, [Helped("carry", "short:meal", 0, 18), Helped(null, "short:meal", 0, 8), Helped("nap", "short:meal", 0, 62)], "yard", 0),
+            ("a new place, still something left", 1, true, null, [Helped("carry", "short:meal", 0, 18), Helped(null, "short:meal", 0, 8), Helped("nap", "short:meal", 0, 62)], "nap", 0),
+            ("a new place that's less likely", 0, true, null, [Helped("carry", "short:meal", 0, 8), Helped(null, "short:meal", 0, 18), Helped("nap", "short:meal", 0, 62)], "carry", (640 - 81) * 5),
+            ("no new place", 0, false, null, [Helped("carry", "short:meal", 0, 18), Helped(null, "short:meal", 0, 0 + 8), Helped("nap", "short:meal", 0, 62)], "carry", (320 - 81) * 10),
+            ("a good idea", 0, false, null, [Helped("carry", "short:meal", 8, 0), Helped("nap", "short:meal", 0, 62)], "carry", 5_760 - 81),
         })
         {
-            using var s = new Scene(directory, place ? [At("room", ["yard"], ["shelf", "crates", "bed"]), At("yard", ["room"], [])] : [At("room", [], ["shelf", "crates", "bed", .. nut ? new[] { "bowl" } : []])],
-                [Eat, Carry, nap, .. nut ? new ActionRule[] { new("nibble", 1, "nut", 1, 3, [new("food", 1)]) } : []], [Shelf, Crates, ("bed", "bed", 50), .. nut ? new[] { ("bowl", "nut", 50) } : []], food: food, rest: 60);
+            using var s = new Scene(directory, place ? [At("room", ["yard"], ["shelf", "crates", "bed"]), At("yard", ["room"], [])] : [At("room", [], ["shelf", "crates", "bed", .. nut != null ? new[] { "bowl" } : []])],
+                [Eat, Carry, nap, .. nut is { } cost ? new ActionRule[] { new("nibble", 1, "nut", 1, 3, [new("food", 1)], Cost: cost) } : []], [Shelf, Crates, ("bed", "bed", 50), .. nut != null ? new[] { ("bowl", "nut", 50) } : []], food: food, rest: 60);
             s.Knowing(Has("remedies", remedies), x =>
             {
                 var step = x.Run().Events[0].Step!;
@@ -294,5 +296,6 @@ internal static partial class InquiryContract
         WhereverItHelps(directory);
         TheyDontGoRoundInCircles();
         WhatHelpedStays();
+        NoteScenes(directory);
     }
 }

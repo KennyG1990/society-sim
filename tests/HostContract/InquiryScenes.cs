@@ -79,6 +79,7 @@ internal static partial class InquiryContract
         }
 
         internal void Mark(string site, string tag, bool there = true) => Game.ReviseHabitat(new(++map, there ? "tag" : "untag", site, tag));
+        internal void TakeAway(string site, string target) => Game.ReviseHabitat(new(++map, "detach", site, target));
         internal Mind Ann => Game.ReadAutonomy(new("ann")).Actor!;
         internal InquiryState Book => Ann.Inquiry ?? new([], [], [], []);
         internal Question? About(string condition, string? site = "room") => Book.Questions.SingleOrDefault(q => q.Condition == condition && q.SiteId == site);
@@ -585,6 +586,14 @@ internal static partial class InquiryContract
             s.Knowing(Has("waits", Watched("tag:x", 0, 1)), x => x.Run());
         }
         Require(forgotten > 0, "Setup: they must forget the shop.");
+        // What they lack themselves has nothing to do with a place.
+        using var lacks = new Scene(directory, [At("room", ["shop"], []), At("shop", ["room"], ["shelf"])], [Eat], [Shelf], retention: 10);
+        lacks.Until(x => x.About("short:meal", "shop") != null, "they must ask about the shelf");
+        lacks.Knowing(book => book["questions"]!.AsArray().Add(new JsonObject { ["condition"] = "without:pass", ["needed"] = 1, ["seen"] = 0, ["seenAt"] = 0, ["since"] = 0 }), x =>
+        {
+            x.Until(y => y.Ann.Sightings.All(p => p.SiteId != "shop"), "they must forget the shop");
+            Require(x.Book.Questions is [{ Condition: "without:pass" }], "They still wonder about what they lack themselves.");
+        });
     }
 
     // The room is cold, and eating rarely works in the cold.

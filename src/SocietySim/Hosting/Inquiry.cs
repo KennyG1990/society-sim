@@ -173,7 +173,7 @@ internal sealed partial class Behavior
             else
                 book = Answer(book, i, here.Targets.Any(t => ShortOf + t.ResourceId == q.Condition && t.Available > Short(t)), MostShort(here, q.Condition, q.Needed));
             // One target that has more than before is enough, also if another one has less. If it had enough before, more of it changes nothing.
-            int Short(SeenTarget t) => before?.Targets.FirstOrDefault(x => x.TargetId == t.TargetId && x.ResourceId == t.ResourceId) is not { } was ? 0
+            int Short(SeenTarget t) => before?.Targets.FirstOrDefault(x => x.TargetId == t.TargetId) is not { } was ? 0
                 : was.Available < q.Needed ? was.Available : int.MaxValue;
         }
         return mind with { Inquiry = book };
@@ -551,7 +551,7 @@ internal sealed partial class Behavior
         foreach (var q in book.Questions)
         {
             ArgumentNullException.ThrowIfNull(q);
-            Require(seen.Add((q.Condition, q.SiteId)) && Past(q.SeenAt) && Past(q.Since) && q.Needed is > 0 and <= 1_000_000 && q.Seen < q.Needed, "Invalid saved question.");
+            Require(seen.Add((q.Condition, q.SiteId)) && Past(q.SeenAt) && Past(q.Since) && q.Needed is > 0 and <= 1_000_000, "Invalid saved question.");
             // They only wonder about places they remember, and about what they saw there.
             var sight = mind.Sightings.FirstOrDefault(s => s.SiteId == q.SiteId);
             Require(Resource(q.Condition) ? sight?.Tick == q.SeenAt && MostShort(sight, q.Condition, q.Needed) == q.Seen
