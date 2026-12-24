@@ -332,7 +332,8 @@ internal sealed class FactualReplies
               text.StartsWith(e.SourceName + " said ", StringComparison.OrdinalIgnoreCase)
             : e.SourceName == null &&
               (text.StartsWith(sourceLabel + " told me ", StringComparison.OrdinalIgnoreCase) ||
-               text.StartsWith(sourceLabel + " said ", StringComparison.OrdinalIgnoreCase));
+               text.StartsWith(sourceLabel + " said ", StringComparison.OrdinalIgnoreCase) ||
+               text.StartsWith("I heard at " + sourceLabel + ": ", StringComparison.OrdinalIgnoreCase));
     }
 
     private static bool IsIdChar(char c) => char.IsLetterOrDigit(c) || c is '_' or '-';

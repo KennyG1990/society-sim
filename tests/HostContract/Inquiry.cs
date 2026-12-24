@@ -301,6 +301,7 @@ internal static partial class InquiryContract
         WhoLeavesStopsWondering();
         DamagedSaves(directory);
         Scenes(directory);
+        WaitingScenes(directory);
         Console.WriteLine("PASS: #443 people find out why they fail and what helps");
     }
 }

@@ -90,12 +90,12 @@ internal sealed partial class Behavior
             .Select(x => x.Told).FirstOrDefault();
     }
 
-    private static HeardFinding? Hearsay(InquiryState book, string action, string condition, bool? elsewhere) =>
+    private static HeardFinding? Hearsay(InquiryState book, string? action, string condition, bool? elsewhere) =>
         book.Heard?.FirstOrDefault(h => h.ActionId == action && h.Condition == condition && h.Elsewhere == elsewhere);
 
     // How likely they think it is to help. What they heard counts like a few cases of their own at most, less with less trust and each time
     // it was told. Never tried and never heard of means even odds.
-    private int Odds(string who, InquiryState book, string action, string condition, bool? elsewhere)
+    private int Odds(string who, InquiryState book, string? action, string condition, bool? elsewhere)
     {
         var own = Record(book, action, condition, elsewhere);
         long yes = 100L * (own?.Better ?? 0), no = 100L * (own?.Same ?? 0);

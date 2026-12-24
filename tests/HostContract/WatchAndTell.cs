@@ -45,7 +45,7 @@ internal static class WatchAndTellContract
 
         internal static readonly Site[] Usual = [new("hall", ["room"], ["broom2"]), new("room", ["hall", "store"], ["shelf", "broom"]), new("store", ["room"], ["crates", "broom3"])];
 
-        internal Group(string directory, InquiryRule? rule, Person[] people, bool host = false, Site[]? sites = null, bool social = false, string? encoding = null, int decay = 0, string[]? modules = null)
+        internal Group(string directory, InquiryRule? rule, Person[] people, bool host = false, Site[]? sites = null, bool social = false, string? encoding = null, int decay = 0, string[]? modules = null, TrialLaw[]? trials = null)
         {
             slot = Path.Combine(directory, $"group-{Guid.NewGuid():N}.sim");
             (this.host, this.people) = (host, [.. people.Select(p => p.Id)]);
@@ -61,7 +61,7 @@ internal static class WatchAndTellContract
             Give("crates", 1_000, "crate");
             Give("field", 1_000, "corn");
             foreach (string broom in new[] { "broom", "broom2", "broom3" }) Give(broom, 1_000, "dirt");
-            Game.SetupAutonomy(new(sites ?? Usual, Execution: host ? "host" : "sim", Retention: 1_000));
+            Game.SetupAutonomy(new(sites ?? Usual, Execution: host ? "host" : "sim", Retention: 1_000, Trials: trials));
             foreach (var p in people)
             {
                 Game.BindActor(new(p.Id, p.Id, "person"));
@@ -468,6 +468,45 @@ internal static class WatchAndTellContract
             x.Until(y => y.Events.Any(e => e.ActorId == "bob" && e.Kind == "declined"), "Bob must fail");
             Require(x.Book("ann").Failures.Single(f => f.Condition == "low:food") is { FailedWith: 2, WorkedWithout: 1, WorkedWith: 0, FailedWithout: 0 }, "Whether she was hungry has nothing to do with Bob.");
         }, ("ann", All(Wonders(), Failed("low:food", 2, 1))));
+    }
+
+    // Bob has to find out how to do it first: he tries 50, 25 and 37. He gets something done each time, but only the last one works.
+    private static void TryingOut(string directory)
+    {
+        Site[] cold = [Group.Usual[0], Group.Usual[1], Group.Usual[2] with { Tags = ["cold"] }];
+        using var g = new Group(directory, Watching, [new("ann", "store"), new("bob", "store")], sites: cold, trials: [new("crate", 37, 1)]);
+        g.Job("bob", "carry", "crates", 0, 100, period: 1_000);
+        g.Knowing(x =>
+        {
+            for (int times = 1; times <= 3; times++)
+            {
+                x.Run(3);
+                foreach (string who in new[] { "ann", "bob" })
+                {
+                    Require(x.Case(who) is { ActionId: "carry" } == (times == 3), $"After {times} tries only what worked can have helped, {who}.");
+                    Require(x.Book(who).Failures.Single(f => f.Condition == "tag:cold") is var f && (f.FailedWith, f.WorkedWith) == (Math.Min(times, 2), times == 3 ? 1 : 0), $"After {times} tries, {who}.");
+                }
+            }
+        }, ("ann", Wonders()), ("bob", Wonders()));
+    }
+
+    // Bob and Cat do the same at the same time. Later the game says that Cat's didn't work. That says nothing about Bob's.
+    private static void WhoseFailure(string directory)
+    {
+        foreach (bool bobFirst in new[] { true, false })
+        {
+            Person bob = new("bob", "store"), cat = new("cat", "store");
+            using var g = new Group(directory, Watching, bobFirst ? [bob, cat] : [cat, bob], host: true) { OutcomePending = true };
+            foreach (string who in new[] { "bob", "cat" }) g.Job(who, "carry", "crates", 0, 50);
+            g.Knowing(x =>
+            {
+                x.Until(y => y.Did("bob", "carry") && y.Did("cat", "carry"), "Both must carry");
+                var done = x.Events.Where(e => e.Kind == "completed" && e.Step?.ActionId == "carry").ToDictionary(e => e.ActorId, e => e.Step!.Token);
+                Require(x.Case("cat") is { ActionId: "carry", DoneAt: { } at } now && at == x.Tick && now.By == (bobFirst ? "bob" : null), "Setup: she must follow whoever was first.");
+                x.Game.ReportActionOutcome(new("cat", done["cat"], x.Tick, false));
+                Require(x.Case("cat")?.By == (bobFirst ? "bob" : null) && x.Case("cat") != null == bobFirst, $"Bob first: {bobFirst}. Only her own can be forgotten.");
+            }, ("cat", Wonders()));
+        }
     }
 
     private static Action<JsonObject> Failed(string condition, int with, int workedWithout) => mind => mind["inquiry"]!["failures"] = new JsonArray(new JsonObject
@@ -915,6 +954,8 @@ internal static class WatchAndTellContract
         OfSeveralTheLeastKnown(directory);
         WhatCantHaveHelped(directory);
         TheySeeOthersFail(directory);
+        TryingOut(directory);
+        WhoseFailure(directory);
         TheyAsk(directory);
         WhomTheyTrust(directory);
         WhenTheyAskAgain(directory);

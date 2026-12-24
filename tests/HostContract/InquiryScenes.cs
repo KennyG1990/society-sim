@@ -29,7 +29,7 @@ internal static partial class InquiryContract
         /// <summary>The host says later how it went.</summary>
         internal bool Later;
         internal string? Token;
-        private readonly HostManifest manifest = new(1, "scene", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]);
+        private readonly HostManifest manifest;
         private readonly string slot;
         private readonly bool host;
         private readonly int people;
@@ -38,8 +38,9 @@ internal static partial class InquiryContract
         private int map;
 
         internal Scene(string directory, Site[] sites, ActionRule[] actions, (string Target, string Resource, int Units)[] targets, int food = 40, int rest = 90,
-            InquiryRule? rule = null, bool host = false, int retention = 1_000, string home = "room", int people = 1, bool off = false, long start = 0)
+            InquiryRule? rule = null, bool host = false, int retention = 1_000, string home = "room", int people = 1, bool off = false, long start = 0, string[]? modules = null)
         {
+            manifest = new(1, "scene", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", .. modules ?? []]);
             slot = Path.Combine(directory, $"scene-{Guid.NewGuid():N}.sim");
             (this.host, this.people) = (host, people);
             Game = EngineSession.Connect(manifest, slot);

@@ -364,6 +364,18 @@ internal static partial class InquiryContract
         Refuse(BadFailure, b => { foreach (string f in new[] { "failedWith", "workedWith", "failedWithout", "workedWithout" }) Row(b, "failures")[f] = 0; });
         Refuse(BadFailure, b => { Row(b, "failures")["failedWith"] = int.MaxValue; Row(b, "failures")["workedWith"] = int.MaxValue; Row(b, "failures")["failedWithout"] = 2; });
         Rows("remedies", BadRemedy, ("actionId", "fly"), ("condition", "low:food"), ("condition", "short:gold"), ("better", -1), ("same", -1), ("better", 65), ("same", 65), ("tick", now + 1), ("elsewhere", false), ("ticks", -1), ("ticks", 65 * now));
+        // What they lack themselves is the same everywhere.
+        foreach (bool elsewhere in new[] { true, false })
+        {
+            void Pass(JsonObject b)
+            {
+                var row = new JsonObject { ["actionId"] = eat, ["condition"] = "without:pass", ["better"] = 0, ["same"] = 1, ["ticks"] = 0, ["tick"] = 1 };
+                if (elsewhere) row["elsewhere"] = true;
+                More(b, "remedies", row);
+            }
+            if (elsewhere) Refuse(BadRemedy, Pass);
+            else SaveEdits.Open(manifest, slot, save => Pass(save["behavior"]!["autonomy"]!["minds"]![0]!["inquiry"]!.AsObject()), _ => { });
+        }
         Refuse(BadRemedy, b => { Row(b, "remedies")["better"] = 0; Row(b, "remedies")["same"] = 0; });
         Refuse(BadRemedy, b => More(b, "remedies", new JsonObject { ["condition"] = "tag:cold", ["better"] = 1, ["same"] = 0, ["ticks"] = 0, ["tick"] = 1 }));
         Refuse(BadRemedy, b => More(b, "remedies", new JsonObject { ["condition"] = "short:corn", ["better"] = 1, ["same"] = 0, ["ticks"] = 0, ["tick"] = 1, ["elsewhere"] = true }));

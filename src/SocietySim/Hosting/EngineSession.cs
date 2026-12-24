@@ -207,6 +207,15 @@ public sealed partial class EngineSession : IDisposable
                 throw new InvalidDataException("Missing identity state for stored diplomacy history.");
             DiplomacyBook.Restore(loaded.Diplomacy, ActorIdentities.Restore(loaded.Identities));
         }
+        if (loaded.Social != null)
+        {
+            if (loaded.Identities == null)
+                throw new InvalidDataException("Missing identity state for stored social history.");
+            var checkedIds = identities ?? ActorIdentities.Restore(loaded.Identities);
+            if (plan.Enabled.Contains("identity")) identities = checkedIds;
+            var checkedSocial = Social.Restore(loaded.Social, checkedIds);
+            if (plan.Enabled.Contains("social")) social = checkedSocial;
+        }
         if (loaded.Workday != null)
         {
             var roster = ScheduledActors(loaded.Workday.Setup).ToHashSet(StringComparer.Ordinal);
@@ -582,7 +591,12 @@ public sealed partial class EngineSession : IDisposable
             behavior.DiscretionaryDelta=(atTick,kind,actorId,siteId,subjectId,refId,score)=>
                 EmitDelta(atTick,"behavior",kind,actorId:actorId,siteId:siteId,subjectId:subjectId,referenceId:refId,amount:score);
             behavior.PlacementDelta=(atTick,actorId,fromSite,toSite,reason)=>
+            {
                 EmitDelta(atTick,"behavior","actorMoved",actorId:actorId,siteId:toSite,subjectId:fromSite,referenceId:reason);
+                LearnAnnouncementsOnArrival(actorId, toSite, atTick, reason);
+            };
+            behavior.SustainedReleasedDelta=(atTick,actorId,siteId)=>
+                LearnAnnouncementsOnArrival(actorId, siteId, atTick, "sustainedReleased");
             behavior.SocialBlocked=coalitions==null ? null : (actorId,otherId,siteId,atTick)=>
                 coalitions.BlocksUnrestricted(actorId,otherId,siteId,atTick,ActiveDepSeq);
             behavior.SiteBlocked=coalitions==null ? null : (actorId,siteId,atTick)=>
@@ -837,6 +851,10 @@ public sealed partial class EngineSession : IDisposable
     }
     private static long SkillsImageTick(SkillsImage? img) =>
         img?.Events is { Length: > 0 } ev ? SkillsBook.TryEntryTick(ev[^1]) ?? 0 : 0;
+    private static long SocialImageTick(SocialImage? img) =>
+        img == null ? 0 : Math.Max(
+            MaxTickOrZero(img.Events, e => e.Tick),
+            MaxTickOrZero(img.Announcements, a => a.Tick));
     private long SocialNow => Math.Max(Math.Max(behavior?.Now ?? image.Behavior?.Tick ?? 0, social?.Tick ?? 0),
         Math.Max(
             Math.Max(institution?.Tick ?? image.Institution?.Entries.LastOrDefault()?.Act.Tick ?? 0,
@@ -881,7 +899,7 @@ public sealed partial class EngineSession : IDisposable
 
     internal long CurrentMaxTick()
     {
-        long t = Math.Max(SocialNow, MaxTickOrZero(image.Social?.Events, e => e.Tick));
+        long t = Math.Max(SocialNow, SocialImageTick(image.Social));
         t = Math.Max(t, memory?.LastTick ?? MemoryImageTick(image.Memory));
         t = Math.Max(t, LifecycleTick);
         t = Math.Max(t, households?.LastTick ?? MaxTickOrZero(image.Households?.Events, e => e.Tick));
@@ -1500,7 +1518,7 @@ public sealed partial class EngineSession : IDisposable
         skills?.BusyAt(actor, atTick) == true || parkedSkillsBusy?.Contains((actor, atTick)) == true;
     private bool ActiveCrewCoordinator(string actor) =>
         skills?.IsActiveCrewCoordinator(actor) == true || parkedSkillsCoordinators?.Contains(actor) == true;
-    private long SocialTick => social?.Tick ?? image.Social?.Events.LastOrDefault()?.Tick ?? 0;
+    private long SocialTick => social?.Tick ?? SocialImageTick(image.Social);
     private int SocialEventCount => social?.Count ?? image.Social?.Events.Length ?? 0;
     private long LifecycleTick => lifecycle?.LastTick ?? image.Lifecycle?.Events.LastOrDefault()?.Tick ?? 0;
     private int LifecycleEventCount => lifecycle?.EventCount ?? image.Lifecycle?.Events.Length ?? 0;
