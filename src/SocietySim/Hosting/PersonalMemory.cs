@@ -5,17 +5,26 @@ using System.Text;
 namespace SocietySim.Hosting;
 
 public sealed record Observation(string EventId, long Tick, string Text, string[] Witnesses,
-    string? Site = null, string? Kind = null, string? Subject = null);
-public sealed record Recollection(string EventId, long Tick, string Text, string? Site = null, string? Kind = null, string? Subject = null);
+    string? Site = null, string? Kind = null, string? Subject = null)
+{
+    public int? Weight { get; init; }
+}
+public sealed record Recollection(string EventId, long Tick, string Text, string? Site = null, string? Kind = null, string? Subject = null)
+{
+    public int? Weight { get; init; }
+    public int? EffectiveWeight { get; init; }
+}
 internal sealed record MemoryCompaction(int FoldedCount, long FoldedThroughTick, Dictionary<string, string> FoldedHashes);
 internal sealed record MemoryImage(string[] Actors, Observation[] Events, KnowledgeCard[]? Cards = null)
 {
     public MemoryCompaction? Compacted { get; init; }
     // Which of the events are outcomes the engine wrote itself. Only a compacted save says so.
     public string[]? OwnOutcomes { get; init; }
+    public MemoryPolicy? Policy { get; init; }
+    public ActorRoutineSummariesImage[]? RoutineSummaries { get; init; }
 }
 
-internal sealed class PersonalMemory
+internal sealed partial class PersonalMemory
 {
     private readonly Dictionary<string, List<Recollection>> actors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Observation> events = new(StringComparer.Ordinal);
@@ -49,13 +58,16 @@ internal sealed class PersonalMemory
         return count;
     }
 
-    internal Recollection[] RecallAsOf(string actor, long asOfTick, int limit)
+    internal Recollection[] RecallAsOf(string actor, long asOfTick, int limit, string? orderBy = null)
     {
+        if (orderBy is not (null or "recent" or "weight"))
+            throw new ArgumentException("Select memory order 'recent' or 'weight'.");
         if (limit <= 0 || !actors.ContainsKey(actor)) return [];
         var matches = new List<Recollection>();
         foreach (var o in ordered)
             if (o.Tick <= asOfTick && Array.BinarySearch(o.Witnesses, actor, StringComparer.Ordinal) >= 0)
-                matches.Add(new(o.EventId, o.Tick, o.Text, o.Site, o.Kind, o.Subject));
+                matches.Add(AttachEffectiveWeight(new(o.EventId, o.Tick, o.Text, o.Site, o.Kind, o.Subject) { Weight = o.Weight }, asOfTick));
+        if (orderBy == "weight") return SortRecallByWeight(matches, asOfTick, limit);
         if (matches.Count > limit) matches.RemoveRange(0, matches.Count - limit);
         return [.. matches];
     }
@@ -104,6 +116,11 @@ internal sealed class PersonalMemory
         BitConverter.TryWriteBytes(wCount, o.Witnesses.Length);
         hasher.AppendData(wCount);
         foreach (string w in o.Witnesses) AppendField(w);
+        if (o.Weight is int wgt)
+        {
+            AppendField("w");
+            AppendField(wgt.ToString(CultureInfo.InvariantCulture));
+        }
         return Convert.ToHexStringLower(hasher.GetHashAndReset())[..32];
     }
 
@@ -127,6 +144,8 @@ internal sealed class PersonalMemory
         if (observation.Tick < 0 || string.IsNullOrWhiteSpace(observation.Text) || observation.Text.Length > 4096 ||
             observation.Witnesses == null)
             throw new ArgumentException("Supply a nonnegative host tick, a short account and an explicit witness list.");
+        if (observation.Weight is < 0 or > MaxWeight)
+            throw new ArgumentException($"Observation weight must be between 0 and {MaxWeight}.");
         var witnesses = observation.Witnesses.ToArray();
         Array.Sort(witnesses, StringComparer.Ordinal);
         for (int i = 0; i < witnesses.Length; i++)
@@ -149,7 +168,8 @@ internal sealed class PersonalMemory
         if (prior != null)
         {
             if (prior.Tick != stored.Tick || prior.Text != stored.Text || prior.Site != stored.Site ||
-                prior.Kind != stored.Kind || prior.Subject != stored.Subject || !prior.Witnesses.SequenceEqual(witnesses))
+                prior.Kind != stored.Kind || prior.Subject != stored.Subject || prior.Weight != stored.Weight ||
+                !prior.Witnesses.SequenceEqual(witnesses))
                 throw new InvalidOperationException("Event ID already identifies a different observation.");
             return false;
         }
@@ -162,7 +182,10 @@ internal sealed class PersonalMemory
         var witnesses = stored.Witnesses;
         events.Add(stored.EventId, stored);
         ordered.Add(stored);
-        var memory = new Recollection(stored.EventId, stored.Tick, stored.Text, stored.Site, stored.Kind, stored.Subject);
+        var memory = new Recollection(stored.EventId, stored.Tick, stored.Text, stored.Site, stored.Kind, stored.Subject)
+        {
+            Weight = stored.Weight
+        };
         foreach (var witness in witnesses)
         {
             actors[witness].Add(memory);
@@ -201,21 +224,40 @@ internal sealed class PersonalMemory
         return [.. result];
     }
 
-    public Recollection[] Recall(string actor, int limit, string? subject = null, string? kind = null)
+    public Recollection[] Recall(string actor, int limit, string? subject = null, string? kind = null, string? orderBy = null, long? asOfTick = null, long nowTick = 0)
     {
         ModuleCatalog.CheckId(actor, nameof(actor));
         if (limit is < 1 or > 256) throw new ArgumentOutOfRangeException(nameof(limit));
         if (subject != null) ModuleCatalog.CheckId(subject, nameof(subject));
         if (kind != null) ModuleCatalog.CheckId(kind, nameof(kind));
+        if (orderBy is not (null or "recent" or "weight"))
+            throw new ArgumentException("Select memory order 'recent' or 'weight'.");
+        if (asOfTick is < 0)
+            throw new ArgumentException("Supply a nonnegative asOfTick.");
         if (!actors.TryGetValue(actor, out var entries)) throw new ArgumentException("Unknown actor.");
-        if (subject == null && kind == null)
+        long refTick = asOfTick ?? nowTick;
+        if (orderBy == "weight")
+        {
+            var pool = new List<Recollection>(entries.Count);
+            foreach (var e in entries)
+            {
+                if ((subject == null || e.Subject == subject) &&
+                    (kind == null || e.Kind == kind) &&
+                    (asOfTick == null || e.Tick <= asOfTick.Value))
+                    pool.Add(e);
+            }
+            return SortRecallByWeight(pool, refTick, limit);
+        }
+        if (subject == null && kind == null && asOfTick == null && memoryPolicy == null)
             return entries.GetRange(Math.Max(0, entries.Count - limit), Math.Min(limit, entries.Count)).ToArray();
         var matched = new List<Recollection>(Math.Min(limit, entries.Count));
         for (int i = entries.Count - 1; i >= 0 && matched.Count < limit; i--)
         {
             var e = entries[i];
-            if ((subject == null || e.Subject == subject) && (kind == null || e.Kind == kind))
-                matched.Add(e);
+            if ((subject == null || e.Subject == subject) &&
+                (kind == null || e.Kind == kind) &&
+                (asOfTick == null || e.Tick <= asOfTick.Value))
+                matched.Add(AttachEffectiveWeight(e, refTick));
         }
         matched.Reverse();
         return [.. matched];
@@ -303,12 +345,15 @@ internal sealed class PersonalMemory
         new(actors.Keys.Order(StringComparer.Ordinal).ToArray(), ordered.ToArray(), knowledge.Capture())
         {
             Compacted = foldedCount > 0 ? new(foldedCount, foldedThroughTick, new(foldedHashes, StringComparer.Ordinal)) : null,
-            OwnOutcomes = ownOutcomes.Count > 0 ? [.. ordered.Select(o => o.EventId).Where(ownOutcomes.Contains)] : null
+            OwnOutcomes = ownOutcomes.Count > 0 ? [.. ordered.Select(o => o.EventId).Where(ownOutcomes.Contains)] : null,
+            Policy = memoryPolicy,
+            RoutineSummaries = CaptureRoutineSummaries()
         };
 
-    public MemoryImage CaptureCompacted(CompactionPolicy policy, HashSet<string>? protectedIds)
+    public MemoryImage CaptureCompacted(CompactionPolicy policy, HashSet<string>? protectedIds, long nowTick = 0)
     {
         ArgumentNullException.ThrowIfNull(policy);
+        if (memoryPolicy != null) return CaptureCompactedWithPolicy(policy, protectedIds, nowTick);
         bool[] keep = new bool[ordered.Count];
         Dictionary<string, int> perActorKept = new(StringComparer.Ordinal);
         int witnesslessKept = 0;
@@ -412,6 +457,7 @@ internal sealed class PersonalMemory
             throw new InvalidDataException("Invalid list of action outcomes in checkpoint.");
         foreach (var card in image.Cards ?? []) if (!book.Learn(card)) throw new InvalidDataException("Duplicate knowledge in checkpoint.");
         book.knowledge.ValidateLessons(book.Registered);
+        RestoreRetention(image, book);
         return book;
     }
 }

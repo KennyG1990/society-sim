@@ -519,7 +519,7 @@ internal sealed partial class Social
                         return false;
                     if (e.Occurrence != null && HasActiveOccurrence(b, e.Occurrence, e.Tick))
                         return false;
-                    RecordOccurrenceClaim(e.Occurrence, key, e.Predicate!, e.Value!);
+                    RecordOccurrenceClaim(e.Occurrence, key, e.Predicate!, e.Value!, e.Tick);
                     long courierUntil = e.Until ?? long.MaxValue;
                     Receive(b, new(msgOrigin, msgObserver, key, e.Predicate!, e.Value!, origTick, e.Tick,
                         msgChannel, e.EventId, e.Reference, a, 1, e.Confidence, false, courierUntil, null)
@@ -592,7 +592,7 @@ internal sealed partial class Social
                     Check(!inbox.TryGetValue(a, out var aBox) || !aBox.ContainsKey(reference));
                     Check(!retracted.Contains((a, reference)));
                     Check(e.Occurrence == null || !HasActiveOccurrence(a, e.Occurrence, e.Tick));
-                    RecordOccurrenceClaim(e.Occurrence, key, e.Predicate!, e.Value!);
+                    RecordOccurrenceClaim(e.Occurrence, key, e.Predicate!, e.Value!, e.Tick);
                     if (announcementMeta.TryGetValue(reference, out var meta))
                     {
                         Check(meta.Retracts == null && meta.SiteId == e.Observer &&
@@ -659,7 +659,7 @@ internal sealed partial class Social
                     break;
                 }
                 Check(key.Length > 0 && e.Predicate != null && e.Value != null && e.Reference == null);
-                RecordOccurrenceClaim(e.Occurrence, key, e.Predicate!, e.Value!);
+                RecordOccurrenceClaim(e.Occurrence, key, e.Predicate!, e.Value!, e.Tick);
                 foreach (var report in Active(a, e.Tick, key).Where(r => r.Speaker != null &&
                              r.Predicate == e.Predicate && !contests.ContainsKey(r.Origin)).GroupBy(r => r.Speaker).Select(x => x.Last()))
                     if (corrected.Add((a, report.Origin)))
