@@ -325,6 +325,9 @@ internal static partial class InquiryContract
             ("elsewhere", false), ("doneAt", now + 1), ("doneAt", 0), ("doneAt", null), ("seenAt", null), ("seenAt", -1) })
             Refuse(BadTrial, b => T(b)[field] = value?.DeepClone());
         Refuse(BadTrial, b => (T(b)["doneAt"], T(b)["seenAt"]) = ((long)T(b)["chosenAt"]! - 1, 0));
+        // Once there's enough, there's nothing to wonder about. And nobody tries something before they wonder about it.
+        Refuse(BadQuestion, b => Q(b)["seen"] = Copy(Q(b)["needed"]));
+        Refuse(BadTrial, b => Q(b)["since"] = (long)T(b)["chosenAt"]! + 1);
         // Nothing can be a remedy for itself.
         Refuse(BadTrial, b => T(b)["targetId"] = Copy(Q(b)["targetId"]));
         // Whatever they lack is with them everywhere. So a remedy for that can't be elsewhere.

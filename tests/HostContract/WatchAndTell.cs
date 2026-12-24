@@ -757,6 +757,16 @@ internal static class WatchAndTellContract
                 x.Run(60);
                 Require(x.Heard("ann") is [{ ActionId: "harvest" }] && !x.Did("ann", "harvest") && x.Of("ann").Sightings.All(s => s.Targets.All(t => t.ResourceId != "corn")), "She's told what helps, but not where.");
             }, ("ann", Wonders()), ("bob", Knows("harvest", 5)));
+        // She was told about crates from another place. If she finds some, it was worth looking around.
+        foreach (var (action, elsewhere, worthIt) in new[] { ("carry", true, true), ("carry", false, false), ("harvest", true, false) })
+        {
+            using var g = new Group(directory, Telling, [new("ann", "room", 40)], sites: [new("room", ["store"], ["shelf"]), new("store", ["room"], ["crates"])]);
+            g.Knowing(x =>
+            {
+                x.Until(y => y.Of("ann").Place == "store", "she must look around");
+                Require(x.Book("ann").Remedies.Single(r => r.ActionId == null) is { Condition: "short:meal" } r && (r.Better, r.Same) == (worthIt ? (1, 0) : (0, 1)), $"Told about {action}, elsewhere {elsewhere}: looking around was {(worthIt ? "" : "not ")}worth it.");
+            }, ("ann", All(Fresh, Told("bob", "bob", 1, action, 4, elsewhere: elsewhere))));
+        }
         // Somebody swears by sweeping, but nothing fills the shelf. Everybody tries it, and in the end nobody believes in it any more.
         string[] all = ["ann", "bob", "cid", "dan"];
         foreach (string believer in all)
