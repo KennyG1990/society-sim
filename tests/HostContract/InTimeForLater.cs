@@ -165,7 +165,7 @@ internal static partial class InTimeForLaterContract
         ("no use", NoUse), ("learned roads", LearnedRoads), ("no strength", NoStrength), ("going home", GoingHome), ("lead they won't follow", LeadTheyWontFollow), ("lead that ends", LeadThatEnds), ("told or remembered", ToldOrRemembered), ("need before a lead", NeedBeforeALead), ("lead to what they need", LeadToWhatTheyNeed), ("need in danger", NeedInDanger), ("something else instead", SomethingElseInstead), ("turning back", TurningBack), ("order in hand", OrderInHand), ("stays with the order", StaysWithTheOrder), ("failed before", FailedBefore), ("tried before", TriedBefore), ("favorite road", FavoriteRoad), ("danger elsewhere", DangerElsewhere), ("danger on the way", DangerOnTheWay),
         ("back and forth", BackAndForth), ("hungry", Hungry), ("starving", Starving), ("worth the same", WorthTheSame), ("home first", HomeFirst), ("random maps", RandomMaps),
         ("blocked order", BlockedOrder), ("order comes first", OrderComesFirst), ("stuck order in danger", StuckOrderInDanger), ("nap with order", NapWithOrder), ("hungry with order", HungryWithOrder), ("small job first", SmallJobFirst), ("small job, then a big one", SmallJobThenBigOne), ("just as much", JustAsMuch), ("home on the way", HomeOnTheWay), ("way gets shorter", WayGetsShorter),
-        ("hungry beside an order", HungryBesideOrder), ("order opens while they look", OrderOpensWhileTheyLook), ("nothing to find", NothingToFind), ("told with order", ToldWithOrder), ("small work waits", SmallWorkWaits), ("hungry in bed", HungryInBed), ("too late this time", TooLateThisTime), ("order on the way", OrderOnTheWay), ("job takes long", JobTakesLong), ("handing it in on the way", HandingItInOnTheWay), ("both end together", BothEndTogether), ("takes them longer", TakesThemLonger), ("meal on the way", MealOnTheWay), ("two workshops", TwoWorkshops), ("waits at the workshop", WaitsAtTheWorkshop), ("trapped with order", TrappedWithOrder), ("ticket on the way", TicketOnTheWay), ("still thinking", StillThinking), ("goal or job", GoalOrJob)
+        ("hungry beside an order", HungryBesideOrder), ("order opens while they look", OrderOpensWhileTheyLook), ("nothing to find", NothingToFind), ("told with order", ToldWithOrder), ("small work waits", SmallWorkWaits), ("hungry in bed", HungryInBed), ("too late this time", TooLateThisTime), ("order on the way", OrderOnTheWay), ("job takes long", JobTakesLong), ("opening without use", OpeningWithoutUse), ("way back in danger", WayBackInDanger), ("handing it in on the way", HandingItInOnTheWay), ("both end together", BothEndTogether), ("takes them longer", TakesThemLonger), ("meal on the way", MealOnTheWay), ("two workshops", TwoWorkshops), ("waits at the workshop", WaitsAtTheWorkshop), ("trapped with order", TrappedWithOrder), ("ticket on the way", TicketOnTheWay), ("still thinking", StillThinking), ("goal or job", GoalOrJob)
     ];
 
     public static void Check(string directory)
@@ -796,12 +796,12 @@ internal static partial class InTimeForLaterContract
 
     private static void OrderInHand(string root)
     {
-        // The same with an order in hand. If it can't start yet, they do something else in the meantime, but they only look around for a need if they have
-        // anything else to do or handed the order in. Otherwise they'd wait, and then the lead is better. Danger on the way there changes nothing about
-        // that, unless the lead isn't worth it. An order they can work on comes before looking around.
+        // The same with an order in hand. If it can't start yet, they do something else in the meantime, and with a need at 0 they look around.
+        // If the need is only low, the lead is better. Danger on the way there changes nothing about that, unless the lead isn't worth it.
+        // An order they can work on comes before looking around.
         foreach (var (order, worth, pay, food, lead, first) in new[]
         {
-            ("stuck", 30, 60, 0, 20, "hut"), ("stuck", 30, 60, 60, 20, "yard"), ("stuck", 30, 100, 0, 20, "yard"), ("stuck, big danger", 30, 100, 0, 20, "home"), ("stuck, big danger", 30, 100, 60, 20, "home"),
+            ("stuck", 30, 60, 0, 20, "hut"), ("stuck", 30, 60, 60, 20, "yard"), ("stuck", 30, 100, 0, 20, "hut"), ("stuck", 30, 100, 60, 20, "yard"), ("stuck, big danger", 30, 100, 0, 20, "hut"), ("stuck, big danger", 30, 100, 60, 20, "home"),
             ("stuck, nap", 30, 100, 0, 20, "hut"), ("stuck, nap", 30, 100, 60, 20, "yard"), ("handed in", 30, 100, 0, 20, "hut"), ("handed in", 30, 100, 60, 20, "yard"),
             ("can start", 30, 100, 0, 20, "home"), ("can start", 30, 60, 0, 20, "home"), ("can start", 30, 100, 0, 40, "yard"), ("can start", 30, 60, 0, 40, "yard"),
             // A look at the sign at home is worth 119, so more than an order worth 100. Then the order is no reason to stay.
@@ -849,10 +849,12 @@ internal static partial class InTimeForLaterContract
     {
         // With an order in hand they wait where they are for something that has to wait for the big job. So looking around for joy is no reason not to follow a lead.
         // If nothing waits, they'd look around first, unless the order can't start yet. They'd also look around if they're in danger where they are, because then they don't wait there.
+        // Without any joy at all, they look around either way.
+        foreach (int joy in new[] { 0, 5 })
         foreach (string order in new[] { "handed in", "stuck", "handed in, danger", "stuck, danger", "handed in, danger here", "stuck, danger here" })
             foreach (var (food, first) in new[] { (60, order.EndsWith("here") ? "hut" : "lane"), (100, order is "stuck" or "stuck, danger" ? "lane" : "hut") })
             {
-                using var land = new Land(Path.Combine(root, $"stays-{order}-{food}.sim"), "home-hut:1 home-lane:1 home-shop:5 home-yard:3", execution: "host", twoDesks: "shop");
+                using var land = new Land(Path.Combine(root, $"stays-{joy}-{order}-{food}.sim"), "home-hut:1 home-lane:1 home-shop:5 home-yard:3", execution: "host", twoDesks: "shop");
                 land.Game.DefineNeed(new("joy", 100, 0));
                 land.Game.DefineAction(new("dine", 1, "shift", 1, 1, [new("food", 60)]));
                 land.Game.DefineAction(new("dance", 1, "bread", 1, 1, [new("joy", 60)]));
@@ -867,11 +869,11 @@ internal static partial class InTimeForLaterContract
                 }
                 if (order.Contains("danger")) Require(land.Game.ReportHazard(new("mud", "site", 1, "mud", now, now + 200, 1, "watch", [order.EndsWith("here") ? "home" : "shop"])), "Setup: danger.");
                 land.Game.AddNeed(new(Me, "food", food));
-                land.Game.AddNeed(new(Me, "joy", 0));
+                land.Game.AddNeed(new(Me, "joy", joy));
                 land.Commit("small", now, now + 60, 20, "lane", lead: true, action: "look");
                 land.Commit("big", now + 8, now + 10, 90, "yard", action: "look");
                 land.To(now + 1);
-                Require((land.Log.FirstOrDefault(e => e.Step != null)?.Step ?? land.Mind.Step)?.Destination == first, $"{order}, {food} food: {land.Mind.Choice} {land}");
+                Require((land.Log.FirstOrDefault(e => e.Step != null)?.Step ?? land.Mind.Step)?.Destination == (joy == 0 ? "hut" : first), $"{order}, {food} food, {joy} joy: {land.Mind.Choice} {land}");
             }
     }
 
