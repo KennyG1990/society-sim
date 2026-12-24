@@ -5,8 +5,13 @@ internal sealed partial class Behavior
     internal Func<string,long,bool>? ProductionShift { get; set; }
     internal Func<string,long,bool>? SkillsShift { get; set; }
     internal Func<string,bool>? NetworkTransit { get; set; }
-    private sealed record Route(string Place, string First, int Distance, long Preference=0);
-    private sealed record Option(Route Route, SeenTarget Target, ActionRule Rule, string? FamilyOverride = null);
+    // Danger is what the worst place on the way is worth avoiding, the destination included. It's 0 when nothing is known to be wrong.
+    private sealed record Route(string Place, string First, int Distance, long Preference=0, long Danger=0);
+    private sealed record Option(Route Route, SeenTarget Target, ActionRule Rule, string? FamilyOverride = null)
+    {
+        // A right can be over by the time they get there another way.
+        internal Func<Route, bool>? InTime { get; init; }
+    }
     private sealed record Plan(Option First, long Value, string? FollowUp = null);
 
     private string TripToken(Mind mind, PendingStep trip) =>
@@ -36,10 +41,11 @@ internal sealed partial class Behavior
     }
 
     // A remembered exit is enough to explore. Stock and further exits stay hidden until a visit.
-    private List<Route> Routes(string origin, Dictionary<string, Sighting> known,string actor)
+    private List<Route> Routes(string origin, Dictionary<string, Sighting> known,string actor,bool careful=true)
     {
         var book=Journey(actor);
-        if (book!=null || known.Values.Any(s=>s.Costs!=null || s.Removed!=null)) return WeightedRoutes(origin,known,book,actor);
+        careful&=hazards.Count>0 && AnyActiveHazards();
+        if (book!=null || careful || known.Values.Any(s=>s.Costs!=null || s.Removed!=null)) return WeightedRoutes(origin,known,book,actor,careful);
         var visited = new HashSet<string>(StringComparer.Ordinal) { origin };
         var paths = new List<Route> { new(origin, origin, 0) };
         for (int i = 0; i < paths.Count; i++)
@@ -56,8 +62,10 @@ internal sealed partial class Behavior
     private IEnumerable<Option> Options(Mind mind, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes, bool includeGoals=false, bool includeRights=false)
     {
         var actor = actors[identity.ActorId];
-        foreach (var route in routes)
+        bool careful = includeRights && !includeGoals && hazards.Count > 0 && AnyActiveHazards();
+        foreach (var liked in routes)
         {
+            var route = liked;
             if (!known.TryGetValue(route.Place, out var sight)) continue;
             if (route.Distance > 0 && society?.Avoid(identity.ActorId, route.Place, tick) == true) continue;
             if (RegionOperationBlocked?.Invoke(identity.ActorId, route.Place) == true) continue;
@@ -72,12 +80,12 @@ internal sealed partial class Behavior
                     var rule=original;
                     if (rule.Discretionary==true) continue;
                     LinkedRight? liveRight = null;
+                    route = liked;
                     if (!includeGoals && rule.AgreementOnly==true)
                     {
-                        if (!includeRights || !FindLiveLinkedRight(identity.ActorId, rule.ActionId, rule.Version,
-                            target.TargetId, tick + route.Distance, tick + route.Distance + rule.Duration,
-                            route.Place, out _, out liveRight, identity))
-                            continue;
+                        if (!includeRights || Ways(liked, routes[0].Place, known, identity.ActorId, careful)
+                            .FirstOrDefault(way => InTimeForRight(identity, rule, target, way, out liveRight)) is not { } inTime) continue;
+                        route = inTime;
                     }
                     if (mind.Progress is { State:"paused" or "ready" } p && p.ActionId==rule.ActionId && p.TargetId==target.TargetId)
                     {
@@ -90,11 +98,16 @@ internal sealed partial class Behavior
                         avoid.ActionId == rule.ActionId && avoid.Version == rule.Version) continue;
                     if (IsSuppressed(mind, rule.ActionId, rule.Version, target.TargetId)) continue;
                     if (!rule.Effects.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) continue;
-                    yield return new(route, target, rule, liveRight?.Family);
+                    yield return new(route, target, rule, liveRight?.Family) { InTime = liveRight == null ? null : way => InTimeForRight(identity, rule, target, way, out _) };
                 }
             }
         }
     }
+
+    // Whether they have a right to the action when they get there this way.
+    private bool InTimeForRight(ActorIdentity identity, ActionRule rule, SeenTarget target, Route way, out LinkedRight? right) =>
+        FindLiveLinkedRight(identity.ActorId, rule.ActionId, rule.Version, target.TargetId, tick + way.Distance, tick + way.Distance + rule.Duration,
+            way.Place, out _, out right, identity);
 
     // Both actions have to be possible with the levels at that time. Their worth is what they give back of what is
     // missing now, as for a single action.
@@ -141,37 +154,59 @@ internal sealed partial class Behavior
         Func<List<Appointment>>? later, bool hazardActive, long hereHazardScore)
     {
         Plan? best = null;
-        var found = later == null ? null : new List<(Option First, Option? Second, long Arrival, long Gain, int Walk)>();
+        var found = later == null ? null : new List<(Start First, IEnumerable<Start> All)>();
         int walk = 0;
         // Of plans worth the same, the one with less to walk wins. A dislike can press several of them down to the lowest value.
-        void Consider(Option first, long gain, int distance, string? followUp = null)
+        void Consider(IEnumerable<Start> ways)
         {
-            if (gain <= 0 || gain < best?.Value || gain == best?.Value && distance >= walk) return;
-            (best, walk) = (new(first, gain, followUp), distance);
+            if (ways.FirstOrDefault() is not { } first) return;
+            found?.Add((first, ways));
+            if (first.Gain < best?.Value || first.Gain == best?.Value && first.Walk >= walk) return;
+            (best, walk) = (first.Plan, first.Walk);
         }
+        // Every way to do it that's of use to them and worth its danger. The one they like best comes first.
+        IEnumerable<Start> Alone(Option option)
+        {
+            foreach (var way in Ways(option.Route, mind.Place, known, mind.Profile.ActorId, hazardActive))
+            {
+                long arrival = tick + way.Distance;
+                if (arrival + option.Rule.Duration > MaxTick) continue;
+                long gain = Expected(mind, option, Score(actor, option.Rule, arrival, way.Distance, option.FamilyOverride));
+                if (gain <= 0 || hazardActive && !HazardAllows(way, gain, hereHazardScore) || !Keeps(option, way)) continue;
+                yield return new(By(option, way), null, arrival, gain, way.Distance);
+            }
+        }
+        static Option By(Option option, Route way) => ReferenceEquals(way, option.Route) ? option : option with { Route = way };
+        static bool Keeps(Option option, Route way) => ReferenceEquals(way, option.Route) || option.InTime?.Invoke(way) != false;
         // Direct scoring visits every known candidate. Bound only the more expensive pair expansion.
         var beam = new List<Option>(32);
         foreach (var option in options)
         {
-            long arrival = tick + option.Route.Distance;
-            if (arrival + option.Rule.Duration > MaxTick) continue;
+            if (tick + option.Route.Distance + option.Rule.Duration > MaxTick) continue;
             if (beam.Count < 32) beam.Add(option);
-            long gain = Expected(mind, option, Score(actor, option.Rule, arrival, option.Route.Distance, option.FamilyOverride));
-            if (hazardActive && !HazardAllows(option.Route.Place, gain, known, hereHazardScore)) continue;
-            if (gain > 0) found?.Add((option, null, arrival, gain, option.Route.Distance));
-            Consider(option, gain, option.Route.Distance);
+            Consider(Alone(option));
         }
         // Consider enabling actions even when the first step alone has negative utility.
         foreach (var first in beam)
         {
-            Dictionary<string, int>? onward = null;
+            Dictionary<string, Route>? onward = null;
             foreach (var second in beam)
             {
                 if (!second.Rule.Effects.Any(b => b.Delta < 0 &&
                     first.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))) continue;
-                onward ??= Routes(first.Route.Place, known,mind.Profile.ActorId).ToDictionary(p => p.Place, p => p.Distance);
-                if (!onward.TryGetValue(second.Route.Place, out int distance)) continue;
-                long due = tick + first.Route.Distance + first.Rule.Duration + distance + second.Rule.Duration;
+                onward ??= Routes(first.Route.Place, known,mind.Profile.ActorId).ToDictionary(p => p.Place);
+                if (onward.TryGetValue(second.Route.Place, out var next)) Consider(Both(first, second, next));
+            }
+        }
+        IEnumerable<Start> Both(Option one, Option second, Route liked)
+        {
+            foreach (var way in Ways(one.Route, mind.Place, known, mind.Profile.ActorId, hazardActive))
+            foreach (var next in Ways(liked, one.Route.Place, known, mind.Profile.ActorId, hazardActive))
+            {
+                if (!Keeps(one, way)) continue;
+                var first = By(one, way);
+                int distance = next.Distance;
+                long due = tick + way.Distance + first.Rule.Duration + distance + second.Rule.Duration;
                 // A viable direct action doesn't need this extra preparation.
                 if (!second.Rule.Effects.Any(b => b.Delta < 0 &&
                     Level(actor.Levels.First(l => l.NeedId == b.NeedId), due) + b.Delta < 0)) continue;
@@ -190,24 +225,29 @@ internal sealed partial class Behavior
                     }
                 }
                 long gain = Expected(mind, first, Expected(mind, second, joint));
-                if (hazardActive && (!HazardAllows(first.Route.Place, gain, known, hereHazardScore) ||
-                    !HazardAllows(second.Route.Place, gain, known, hereHazardScore))) continue;
-                if (gain > 0) found?.Add((first, second, due - second.Rule.Duration, gain, first.Route.Distance + distance));
-                Consider(first, gain, first.Route.Distance + distance, second.Rule.ActionId);
+                if (gain <= 0 || hazardActive && (!HazardAllows(way, gain, hereHazardScore) || !HazardAllows(next, gain, hereHazardScore))) continue;
+                yield return new(first, second, due - second.Rule.Duration, gain, way.Distance + distance);
             }
         }
         if (best == null || found == null) return (best, best);
         var ahead = later!();
         if (ahead.All(a => a.Value <= best.Value)) return (best, best);
         // The most valuable first, and the one with less to walk of those worth the same. So the first one that may start is the best.
-        foreach (var (first, second, arrival, gain, _) in found.OrderByDescending(f => f.Gain).ThenBy(f => f.Walk))
+        foreach (var (first, all) in found.OrderByDescending(f => f.First.Gain).ThenBy(f => f.First.Walk))
         {
-            var last = second ?? first;
-            if (!MayStart(ahead, gain, last.Route.Place, arrival, last.Rule.Duration, second == null ? first.Rule.Effects : [.. first.Rule.Effects, .. second.Rule.Effects], known, actor)) continue;
-            var now = new Plan(first, gain, second?.Rule.ActionId);
-            return gain == best.Value ? (now, now) : (best, now);
+            // The way they like best can take too long for that.
+            if (all.FirstOrDefault(s => MayStart(ahead, s.Gain, (s.Second ?? s.First).Route.Place, s.Arrival, (s.Second ?? s.First).Rule.Duration,
+                s.Second == null ? s.First.Rule.Effects : [.. s.First.Rule.Effects, .. s.Second.Rule.Effects], known, actor)) is not { } start) continue;
+            var now = start.Plan;
+            return first.Gain == best.Value ? (now, now) : (best, now);
         }
         return (best, null);
+    }
+
+    // One action, or two in a row, by certain ways: when the last one begins, what it's worth and how far they walk.
+    private sealed record Start(Option First, Option? Second, long Arrival, long Gain, int Walk)
+    {
+        internal Plan Plan => new(First, Gain, Second?.Rule.ActionId);
     }
 
     private Dictionary<string, Sighting> BuildPlanningKnown(Mind mind)
@@ -247,19 +287,33 @@ internal sealed partial class Behavior
 
     private Route? NextExplorableRoute(string id, List<Route> routes, Dictionary<string, Sighting> known, bool hazardActive, Func<Route, bool>? also = null)
     {
-        bool Open(Route r) => !known.ContainsKey(r.Place) && (!hazardActive || SafeToExplore(r.Place, known)) && also?.Invoke(r) != false;
-        return routes.FirstOrDefault(r => Open(r) && society?.Avoid(id, r.Place, tick) != true) ?? routes.FirstOrDefault(Open);
+        Route? Open(Route r) => known.ContainsKey(r.Place) || hazardActive && !SafeToExplore(r.Place, known) ? null
+            : also == null ? r : Ways(r, routes[0].Place, known, id, hazardActive).FirstOrDefault(also);
+        Route? avoided = null;
+        foreach (var r in routes)
+        {
+            if (Open(r) is not { } way) continue;
+            if (society?.Avoid(id, r.Place, tick) != true) return way;
+            avoided ??= way;
+        }
+        return avoided;
     }
 
     // Where someone looks around for the sake of a need. They only go where they can still be on time for every later
     // commitment that is worth more than the need, less the way (#425).
-    private Route? ExploreInTime(Mind mind, Dictionary<string, Sighting> known, List<Route> routes, List<Appointment> later, long need, bool hazardActive) =>
-        NextExplorableRoute(mind.Profile.ActorId, routes, known, hazardActive, r => later.All(a => a.Value <= need - r.Distance || LeavesTimeFor(a, r, known)));
+    private Route? ExploreInTime(Mind mind, Dictionary<string, Sighting> known, List<Route> routes, List<Appointment> later, long need, bool hazardActive, long hereHazardScore) =>
+        NextExplorableRoute(mind.Profile.ActorId, routes, known, hazardActive, r => HazardAllows(r, need - r.Distance, hereHazardScore) &&
+            later.All(a => a.Value <= need - r.Distance || LeavesTimeFor(a, r, known, need - r.Distance)));
+
+    // Nothing they know of would help, or not enough to be worth the way. So any commitment is worth more, and no danger is worth it.
+    private Route? LookAnywhere(Mind mind, Dictionary<string, Sighting> known, List<Route> routes, Func<List<Appointment>> later, bool nothingLeft, bool hazardActive) =>
+        nothingLeft ? NextExplorableRoute(mind.Profile.ActorId, routes, known, hazardActive, r => r.Danger == 0)
+            : ExploreInTime(mind, known, routes, later(), 0, hazardActive, 0);
 
     // Everything they start leaves time for every later commitment that is worth more (#427). With two steps, that's the end
     // of the second. What helps a need at 0 doesn't wait, for the same reason as exploring.
     private bool MayStart(List<Appointment>? later, long value, string place, long arrival, int duration, NeedEffect[] effects, Dictionary<string, Sighting> known, Participant actor) =>
-        later == null || later.All(a => a.Value <= value || LeavesTimeFor(a, place, arrival, known, duration)) || HelpsAtZero(actor, effects);
+        later == null || later.All(a => a.Value <= value || LeavesTimeFor(a, place, arrival, known, value, duration)) || HelpsAtZero(actor, effects);
 
     private bool HelpsAtZero(Participant actor, NeedEffect[] effects) =>
         effects.Any(e => e.Delta > 0 && actor.Levels.Any(l => l.NeedId == e.NeedId && Level(l, tick) == 0));
@@ -292,7 +346,8 @@ internal sealed partial class Behavior
         if (!hazardActive && assigned && batches[key!].Deposit == null) return FindWork(mind, batches[key!], identity, known, routes, out _) != null;
         return FindUncoveredNeedExploration(mind, actor, identity, known, routes, null, later, hazardActive, hereHazardScore, 0,
                 out _, out _, out _, out bool nothingLeft) ||
-            nothingLeft || ExploreInTime(mind, known, routes, later(), 0, hazardActive) != null ||
+            // In danger they look for shelter before they look around for no particular reason.
+            hereHazardScore == 0 && LookAnywhere(mind, known, routes, later, nothingLeft, hazardActive) != null ||
             !assigned && FindPlaceSearch(mind, actor, identity, known, routes, 0, later, hazardActive, hereHazardScore) != null;
     }
 
@@ -323,9 +378,8 @@ internal sealed partial class Behavior
         var coveredNeeds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var opt in Options(mind, identity, known, routes, includeRights: agreements.Count > 0))
         {
-            long s = Score(actor, opt.Rule, tick + opt.Route.Distance, opt.Route.Distance, opt.FamilyOverride);
-            if (s <= 0) continue;
-            if (hazardActive && !HazardAllows(opt.Route.Place, s, known, hereHazardScore)) continue;
+            if (!Ways(opt.Route, mind.Place, known, id, hazardActive).Any(way =>
+                Score(actor, opt.Rule, tick + way.Distance, way.Distance, opt.FamilyOverride) is > 0 and var s && (!hazardActive || HazardAllows(way, s, hereHazardScore)))) continue;
             foreach (var e in opt.Rule.Effects)
                 if (e.Delta > 0)
                     coveredNeeds.Add(e.NeedId);
@@ -371,13 +425,13 @@ internal sealed partial class Behavior
         if (bestNeed == null) return false;
         int nearest = exploreRoute.Distance;
         // A need at 0 doesn't wait. If commitments come up so often that the way never fits in between, it would stay at 0 for good.
-        if (!nothingLeft)
-            exploreRoute = ExploreInTime(mind, known, routes, later(), bestScore + nearest, hazardActive);
+        long worth = bestScore + nearest;
+        exploreRoute = nothingLeft
+            ? NextExplorableRoute(id, routes, known, hazardActive, r => HazardAllows(r, worth - r.Distance, hereHazardScore))
+            : ExploreInTime(mind, known, routes, later(), worth, hazardActive, hereHazardScore);
         if (exploreRoute == null) return false;
-        bestScore -= exploreRoute.Distance - nearest;
+        bestScore = worth - exploreRoute.Distance;
         if (bestScore <= 0) return false;
-        if (hazardActive && hereSeverity > 0 && !HazardAllows(exploreRoute.Place, bestScore, known, hereHazardScore))
-            return false;
 
         exploreScore = bestScore;
         exploreNeedId = bestNeed;
@@ -459,14 +513,16 @@ internal sealed partial class Behavior
         var (bestForNeeds, plan) = wants ? PlanForNeeds(mind, actor, identity, known, routes, Later, hazardActive, hereHazardScore) : default;
         // The best thing for a need can wait for a commitment. Whatever doesn't leave time for that itself still has to be worth more than what waits.
         long waiting = ReferenceEquals(bestForNeeds, plan) ? 0 : bestForNeeds!.Value;
+        Plan? forGoal = null;
         if (Planner!=null)
         {
             var project=Planner.Goal(id);
             bool active=Outstanding(actor,project);
             if (wants || active || project?.Rivals!=null)
-                plan=Extend(ref mind,actor,identity,known,routes,plan,Later);
-            if (hazardActive && plan != null && !HazardAllows(plan.First.Route.Place, plan.Value, known, hereHazardScore))
-                plan = null;
+            {
+                plan=Extend(ref mind,actor,identity,known,routes,plan,Later,hazardActive,hereHazardScore);
+                if (project!=null) forGoal=plan;
+            }
             wants|=active;
         }
         if (mind.Goals!=null)
@@ -519,19 +575,20 @@ internal sealed partial class Behavior
                     if (bestSus != null && bestSus.Score > shortageFloor)
                         shortageFloor = bestSus.Score;
                 }
-                TryClaimAutonomousShortage(mind,identity,shortageFloor,known,hazardActive,hereHazardScore);
+                TryClaimAutonomousShortage(mind,identity,shortageFloor,known,hazardActive,hereHazardScore,routes);
             }
         }
 
-        bool thinking = Planner?.Goal(id)?.Rivals != null && mind.Search?.Cursor != null;
+        // Nobody stops to think while they are in danger.
+        bool thinking = hereSeverity == 0 && Planner?.Goal(id)?.Rivals != null && mind.Search?.Cursor != null;
         // An open commitment or a right they chose, or a goal of their own. They don't explore for a need instead.
         bool Protected() => (mind.Choice?.Tick == tick && mind.Choice.Reason is "commitment" or "right")
             || plan?.First.Rule.AgreementOnly == true
             || (Planner != null && plan != null && Outstanding(actor, Planner.Goal(id)));
         // If nothing they know of helps a need, they would explore for it. That can be worth more than a search or a lead.
-        // It's 0 if they wouldn't do it now: in danger they would rather take shelter, unless there's something else to do.
+        // It's 0 if they wouldn't do it now.
         // If they have been told where to do something about a need, that's a better chance than looking around.
-        long Unmet(bool idle, bool kept, ActionRule? told = null) => wants && assetOffer == null && !thinking && !kept && (plan != null || bestSus != null || idle && hereSeverity == 0) &&
+        long Unmet(bool idle, bool kept, ActionRule? told = null) => wants && assetOffer == null && !thinking && !kept && (plan != null || bestSus != null || hereSeverity > 0 || idle) &&
             FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
                 hazardActive, hereHazardScore, hereSeverity, out _, out long worth, out _, out _, told) ? worth : 0;
         bool assigned=carrying.TryGetValue(id,out var key);
@@ -540,7 +597,8 @@ internal sealed partial class Behavior
             var b=batches[key!];
             long bDeadline=EffectiveDeadline(b);
             var required=new HashSet<string>(StringComparer.Ordinal);
-            var choice=FindWork(mind,b,identity,known,routes,out string blocker,shortages:required);
+            long value=OrderValue(mind,identity,b);
+            var choice=FindWork(mind,b,identity,known,routes,out string blocker,shortages:required,dares:hazardActive ? way=>HazardAllows(way,value,hereHazardScore) : null);
             // Work ends a visit even while it can't start. Otherwise the order interrupts the same visit again and again (#391).
             string workReason=b.ShortageTicketId!=null ? "shortage" : "order";
             if (blocker=="capacityHeld" && b.Deposit==null && assetOffer==null)
@@ -558,16 +616,12 @@ internal sealed partial class Behavior
                 assetOffer = null;
                 assetValue = 0;
             }
-            long value = b.ShortageTicketId is string tid && shortages.TryGetValue(tid, out var shortageState)
-                ? ShortageOrderScore(mind, identity, shortageState, b.Order.Importance * 100L)
-                : b.Order.Importance * 100L;
             if (sustainedRulesByVersion.Count > 0)
             {
                 bestSus = BestSustainedCandidate(mind, actor, identity, known, routes, hazardActive, hereHazardScore, blockedOrderNeeds);
                 checkedSus = true;
             }
-            if (choice != null && (!hazardActive || HazardAllows(choice.Path.Place, value, known, hereHazardScore)) &&
-                bestSus != null && b.Order.Importance >= bestSus.Rule.Importance && value > waiting)
+            if (choice != null && bestSus != null && b.Order.Importance >= bestSus.Rule.Importance && value > waiting)
             {
                 orderPreemptsSus = true;
             }
@@ -576,12 +630,11 @@ internal sealed partial class Behavior
             // Compare before starting work. Investigating reserves neither the operation
             // nor the rumored target. TripToken binds the actual cargo across the detour.
             long threshold=Math.Max(Math.Max(Math.Max(Math.Max(plan?.Value??0, waiting), assetValue), choice==null ? 0 : value), bestSus?.Score ?? 0);
-            bool works=choice!=null && value>Math.Max(Math.Max(plan?.Value??0, waiting), assetValue) &&
-                (!hazardActive || HazardAllows(choice.Path.Place,value,known,hereHazardScore));
+            bool works=choice!=null && value>Math.Max(Math.Max(plan?.Value??0, waiting), assetValue);
             bool kept=Protected();
             if (mind.Directions!=null &&
                 Investigate(ref mind,identity,actor,known,routes,threshold,ref depart,choice?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,
-                    told => works ? 0 : Unmet(waiting==0 && (hazardActive || b.Deposit!=null), kept, told)) is {} lead)
+                    told => works ? 0 : Unmet(waiting==0 && (hazardActive || b.Deposit!=null), kept, told),plan) is {} lead)
             {
                 carryingRoute=lead;
                 plan=null;
@@ -640,7 +693,7 @@ internal sealed partial class Behavior
             search = null;
         string? searchGoalId = null;
         Route? trip = assigned || carryingRoute!=null || mind.Directions==null ? null
-            : Investigate(ref mind,identity,actor,known,routes,search?.Value ?? rival,ref depart,assetOffer?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,told => Unmet(true, commitmentProtected, told));
+            : Investigate(ref mind,identity,actor,known,routes,search?.Value ?? rival,ref depart,assetOffer?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,told => Unmet(true, commitmentProtected, told),plan);
         // The search already leaves time for everything later that is worth more. Only a lead worth more that they can follow now comes first.
         if (search!=null && trip==null)
         {
@@ -658,7 +711,8 @@ internal sealed partial class Behavior
         string? exploreNeedId = null;
         bool canConsiderUncoveredExplore = wants && carryingRoute == null && assetOffer == null && !orderActionable &&
             !thinking && !commitmentProtected;
-        if (canConsiderUncoveredExplore && (bestSus != null || plan != null) &&
+        // In danger they decide this before they look for shelter. If it was worth going in, it's worth going on.
+        if (canConsiderUncoveredExplore && (bestSus != null || plan != null || hereSeverity > 0) &&
             FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
                 hazardActive, hereHazardScore, hereSeverity,
                 out var uncRoute, out long uncScore, out string? uncNeed, out _) &&
@@ -694,11 +748,36 @@ internal sealed partial class Behavior
         }
         bool blockedForShelter = false;
         Route? route = carryingRoute ?? plan?.First.Route ?? exploreOverrideRoute;
+        // The way to a later commitment, when it's time to leave for it.
+        Route? LeaveForLater()
+        {
+            foreach (var a in Later().OrderByDescending(a => a.Value))
+            {
+                // In a shelter they wait as they would at home. Whoever has set off goes on, even if there would still be time to wait. Once they
+                // are there, they wait somewhere safe.
+                bool underWay = hereSeverity > 0 && a.Route.Distance > 0 && previous.Choice is { Reason: "investigate" } going && going.GoalId == a.Rule.GoalId;
+                long leave = underWay ? tick : LeaveAt(a, mind.Place, a.Route.Distance, mind.Shelter != null ? mind.Place : mind.Profile.Home);
+                if (leave > tick)
+                {
+                    if (leave < a.Start) depart = Math.Min(depart, leave);
+                    continue;
+                }
+                // One that starts sooner must not make them miss one worth more.
+                if (Later().Any(b => b.Value > a.Value && b.Rule.GoalId != a.Rule.GoalId && !LeavesTimeFor(b, a.Route, known, a.Value, actions[a.Rule.ActionId].Duration))) continue;
+                mind = mind with { Choice = new(tick, "investigate", a.Rule.GoalId, Math.Min(a.Start + a.Rule.End - a.Rule.Start, GoalHorizonEnd(a.Rule)), a.Value) };
+                return carryingRoute = a.Route;
+            }
+            return null;
+        }
+        // Whoever goes through danger to be on time goes on instead of looking for shelter, even with something left to think about.
+        if (hereSeverity > 0 && route == null) route = LeaveForLater();
         if (hazardActive && route == null)
         {
             if (hereSeverity > 0)
             {
-                var shelterPlan = TryPlanShelter(mind, known, routes, hereHazard!, hereHazardScore, context, memory);
+                // Coming back through a danger like the one they're in is no worse than staying.
+                var shelterPlan = TryPlanShelter(mind, known, routes, hereHazard!, hereHazardScore, context,
+                    r => Later().All(a => LeavesTimeFor(a, r, known, hereHazardScore + 1)), memory);
                 if (shelterPlan.Step != null) return ClearDiscretionaryForPreemption(shelterPlan, "hazard");
                 mind = shelterPlan;
                 blockedForShelter = true;
@@ -728,10 +807,7 @@ internal sealed partial class Behavior
                 exploreNeedId = uncFallbackNeed;
             }
             else if (waiting == 0)
-            {
-                // Nothing they know of would help, or not enough to be worth the way. So any commitment is worth more.
-                route = nothingLeft ? NextExplorableRoute(id, routes, known, hazardActive) : ExploreInTime(mind, known, routes, Later(), 0, hazardActive);
-            }
+                route = LookAnywhere(mind, known, routes, Later, nothingLeft, hazardActive);
         }
         bool higherPriorityActive = wants || assigned || plan != null || carryingRoute != null || blockedForShelter ||
             HasActiveCommitment(mind, tick, identity) || (hazardActive && (hereSeverity > 0 || AnyGlobalHazardActive()));
@@ -760,29 +836,13 @@ internal sealed partial class Behavior
         }
         if (route == null && plan == null && !thinking && !blockedForShelter)
         {
-            if (mind.Place != mind.Profile.Home && !staysPut && (!hazardActive || PerceivedHazardSeverity(mind.Profile.Home, known, out _) == 0))
-                route = routes.FirstOrDefault(r => r.Place == mind.Profile.Home);
+            if (mind.Place != mind.Profile.Home && !staysPut)
+                route = routes.Where(r => r.Place == mind.Profile.Home).SelectMany(r => Ways(r, mind.Place, known, id, hazardActive)).FirstOrDefault(r => r.Danger == 0);
             // They can be far from home, or close to where they have to be next. Going home first could make them late.
-            if (!assigned || staysPut)
+            if (!assigned || staysPut || hazardActive)
             {
                 if (route != null && Later().Any(a => !CanGoHome(a, route, known))) route = null;
-                if (route == null)
-                    foreach (var a in Later().OrderByDescending(a => a.Value))
-                    {
-                        long leave = LeaveAt(a, mind.Place, a.Route.Distance, mind.Profile.Home);
-                        if (leave > tick)
-                        {
-                            if (leave < a.Start) depart = Math.Min(depart, leave);
-                            continue;
-                        }
-                        // At a dangerous place on the way they would look for shelter again. So they only go through there when it's time to work.
-                        if (hazardActive && a.Route.First != a.Route.Place && PerceivedHazardSeverity(a.Route.First, known, out _) > 0) continue;
-                        // One that starts sooner must not make them miss one worth more.
-                        if (Later().Any(b => b.Value > a.Value && b.Rule.GoalId != a.Rule.GoalId && !LeavesTimeFor(b, a.Route, known, actions[a.Rule.ActionId].Duration))) continue;
-                        carryingRoute = route = a.Route;
-                        mind = mind with { Choice = new(tick, "investigate", a.Rule.GoalId, Math.Min(a.Start + a.Rule.End - a.Rule.Start, GoalHorizonEnd(a.Rule)), a.Value) };
-                        break;
-                    }
+                if (route == null) route = LeaveForLater();
             }
         }
         if (route is { Distance: > 0 } && tick <= MaxTick-Travel(known[mind.Place],route.First))
@@ -798,6 +858,7 @@ internal sealed partial class Behavior
             var walk = new PendingStep("", purpose, route.First, tick + Travel(known[mind.Place],route.First), plan?.First.Target.TargetId,
                 NextAction: plan?.First.Rule.ActionId, ContextId: context) { MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,
                     TravelTicks=Journey(id)==null?null:Travel(known[mind.Place],route.First),
+                    Worth=hazardActive && plan!=null && ReferenceEquals(plan,forGoal) ? plan.Value : null,
                     JourneyProof=Journey(id)?.Proof, Cargo=Cargo(id),
                     Attribution=BuildWalkAttribution(mind,actor,purpose,route,discretionaryWalk,
                         mind.Choice?.Reason=="order" && mind.Choice.Tick==tick ? key : null,

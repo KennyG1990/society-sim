@@ -254,6 +254,7 @@ internal sealed partial class Behavior
 
     private void ValidateStepAttribution(PendingStep step)
     {
+        Require(step.Worth is null || step is { Worth: > 0, ActionId: null, Purpose: "seek", TargetId: not null, NextAction: not null }, "Invalid worth of a trip.");
         if (step.Attribution is not { } attr) return;
         Require(World.AttributeCauses == true, "Unexpected step attribution.");
         Require(attr.PrimaryKind != null && ValidAttributionPrimaryKinds.Contains(attr.PrimaryKind),

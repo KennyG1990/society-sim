@@ -453,7 +453,7 @@ internal sealed partial class Behavior
     // follows a lead wants to be there when it opens. For a place they remember it's enough to be on time.
     private sealed record Appointment(Commitment Rule,Route Route,long Start,long Latest,long Value,bool Lead)
     {
-        internal Dictionary<string,int>? From;
+        internal Dictionary<string,List<(int Distance,long Danger)>>? From;
     }
 
     // They have every need the action changes, and enough left at the end for what it costs.
@@ -477,32 +477,47 @@ internal sealed partial class Behavior
             }
             if (!Fits(g,start,start+rule.Duration,identity) || rule.RequiredTag!=null && !identity.Tags.Contains(rule.RequiredTag)) continue;
             long latest=Math.Min(start+(c.End-c.Start),GoalHorizonEnd(c))-rule.Duration;
-            Route? Nearest(List<Route> ways) => ways.Where(r=>known.TryGetValue(r.Place,out var seen) &&
-                Serves(m,c,seen,rule.Units,Math.Max(start,tick+r.Distance)) && MayWorkAt(m,c,r)).MinBy(r=>r.Distance);
-            var route=Nearest(routes);
+            // Whether they'd be too late on these ways.
+            bool Late(List<Route> ways)
+            {
+                foreach (var liked in ways.Where(r=>known.TryGetValue(r.Place,out var seen) &&
+                    Serves(m,c,seen,rule.Units,Math.Max(start,tick+r.Distance)) && MayWorkAt(m,c,r)).OrderBy(r=>r.Distance))
+                {
+                    foreach (var route in Ways(liked,m.Place,known,c.ActorId,hazardActive))
+                    {
+                        long arrival=Math.Max(start,tick+route.Distance);
+                        if (arrival>latest)
+                        {
+                            if (hazardActive) continue;
+                            return true;
+                        }
+                        if (!HasStrengthFor(actor,rule,arrival+rule.Duration)) continue;
+                        long value=Score(actor,rule,arrival,route.Distance,c.Family)+c.Importance*100L+c.Urgency*100L/(1+latest-arrival)-c.EstimatedCost;
+                        // How often it worked before counts just as it will when they decide to do it.
+                        value=Serving(m,c,known[route.Place],rule.Units,arrival).Max(t=>Expected(m,new Option(route,t,rule),value));
+                        if (value<=0 || hazardActive && !HazardAllows(route,value,hereHazardScore)) continue;
+                        all.Add(new(c,route,start,latest,value,false));
+                        return false;
+                    }
+                    // In danger there may be another place that's worth it.
+                    if (!hazardActive) return false;
+                }
+                return false;
+            }
             // The road they like best can be too slow.
-            if (route!=null && tick+route.Distance>latest && Journey(c.ActorId)!=null)
-                route=Nearest(WeightedRoutes(m.Place,known,null,c.ActorId));
-            if (route==null) continue;
-            long arrival=Math.Max(start,tick+route.Distance);
-            if (arrival>latest || !HasStrengthFor(actor,rule,arrival+rule.Duration)) continue;
-            long value=Score(actor,rule,arrival,route.Distance,c.Family)+c.Importance*100L+c.Urgency*100L/(1+latest-arrival)-c.EstimatedCost;
-            // How often it worked before counts just as it will when they decide to do it.
-            value=Serving(m,c,known[route.Place],rule.Units,arrival).Max(t=>Expected(m,new Option(route,t,rule),value));
-            if (value>0 && (!hazardActive || HazardAllows(route.Place,value,known,hereHazardScore)))
-                all.Add(new(c,route,start,latest,value,false));
+            if (Late(routes) && Journey(c.ActorId)!=null) Late(WeightedRoutes(m.Place,known,null,c.ActorId));
         }
         // A lead still counts as one after they've been there and seen the target: they go back to be there when it opens.
         var leads=new List<Appointment>();
         foreach (var row in m.Directions??[])
-            if (ReadLead(m,row,identity,actor,known,routes,out _,out _,evenHere:true) is {} lead && lead.Start>tick && lead.Value>0 &&
-                (!hazardActive || HazardAllows(lead.Route.Place,lead.Value,known,hereHazardScore))) leads.Add(lead);
+            if (ReadLead(m,row,identity,actor,known,routes,out _,out _,evenHere:true,hazardActive ? a=>HazardAllows(a.Route,a.Value,hereHazardScore) : null) is {} lead &&
+                lead.Start>tick && lead.Value>0) leads.Add(lead);
         // They won't follow a lead that makes them miss something worth more, so it doesn't keep them from anything either.
         foreach (var lead in leads.OrderByDescending(l=>l.Value))
         {
             long arrival=Math.Max(lead.Start,tick+lead.Route.Distance);
             if (all.All(a=>a.Value<=lead.Value || a.Rule.GoalId==lead.Rule.GoalId ||
-                LeavesTimeFor(a,lead.Route.Place,arrival,known,actions[lead.Rule.ActionId].Duration))) all.Add(lead);
+                LeavesTimeFor(a,lead.Route.Place,arrival,known,lead.Value,actions[lead.Rule.ActionId].Duration))) all.Add(lead);
         }
         return all;
     }
@@ -513,8 +528,10 @@ internal sealed partial class Behavior
 
     // How far it is to a place from everywhere else, along the roads they remember. A road back can be longer than
     // the road there, or closed. From a place they haven't seen they can go back the way they came, as far as they know.
-    private Dictionary<string,int> DistancesTo(string target,Dictionary<string,Sighting> known,string actorId)
+    // In danger these are all the ways that make sense (see AllWays). Without it's just the fastest.
+    private Dictionary<string,List<(int Distance,long Danger)>> WaysTo(string target,Dictionary<string,Sighting> known,string actorId)
     {
+        bool dangerous=hazards.Count>0 && AnyActiveHazards();
         var into=new Dictionary<string,List<(string From,int Cost)>>(StringComparer.Ordinal);
         var removed=known.Values.SelectMany(s=>s.Removed??[]).ToHashSet(StringComparer.Ordinal);
         void Road(string from,string to,int cost)
@@ -530,40 +547,52 @@ internal sealed partial class Behavior
                 if (next==target || known.ContainsKey(next)) Road(place,next,cost);
                 if (!known.ContainsKey(next) && !removed.Contains(next)) Road(next,place,cost);
             }
-        var far=new Dictionary<string,int>(StringComparer.Ordinal);
-        var order=new PriorityQueue<string,int>();
-        order.Enqueue(target,0);
-        while (order.TryDequeue(out string? here,out int distance))
-            if (far.TryAdd(here,distance) && into.TryGetValue(here,out var roads))
-                foreach (var (from,cost) in roads)
-                    if (!far.ContainsKey(from)) order.Enqueue(from,distance+cost);
-        return far;
+        var found=new Dictionary<string,List<(int Distance,long Danger)>>(StringComparer.Ordinal);
+        var order=new PriorityQueue<(string Place,int Distance,long Danger),(int,long)>();
+        order.Enqueue((target,0,0),(0,0));
+        while (order.TryDequeue(out var way,out _))
+        {
+            // The faster ones came before. This one only counts if it's less dangerous.
+            if (!found.TryGetValue(way.Place,out var before)) found.Add(way.Place,before=[]);
+            else if (before[^1].Danger<=way.Danger) continue;
+            before.Add((way.Distance,way.Danger));
+            if (!into.TryGetValue(way.Place,out var roads)) continue;
+            // The place they leave from doesn't count. They're there already.
+            long worst=dangerous ? Math.Max(way.Danger,DangerAt(way.Place,known)) : 0;
+            foreach (var (from,cost) in roads)
+                if (!found.TryGetValue(from,out var others) || others[^1].Danger>worst)
+                    order.Enqueue((from,way.Distance+cost,worst),(way.Distance+cost,worst));
+        }
+        return found;
     }
 
-    private int? Between(string place,Appointment later,Dictionary<string,Sighting> known) =>
-        (later.From??=DistancesTo(later.Route.Place,known,later.Rule.ActorId)).TryGetValue(place,out int far) ? far : null;
+    // How long each way from the place to the other commitment takes, if they'd take it. It may be more dangerous than the one they'd take from here
+    // as long as what they do before (worth) is worth that.
+    private IEnumerable<int> Between(string place,Appointment later,Dictionary<string,Sighting> known,long worth) =>
+        (later.From??=WaysTo(later.Route.Place,known,later.Rule.ActorId)).TryGetValue(place,out var ways)
+            ? ways.Where(w=>w.Danger<=later.Route.Danger || w.Danger<worth).Select(w=>w.Distance) : [];
 
     // They can go to the place, do something there and still be on time for the other one. This counts the whole way, not
     // just the first road, and they get there before the other one opens. Otherwise they would turn back halfway.
-    private bool LeavesTimeFor(Appointment later,Route place,Dictionary<string,Sighting> known,int stay=0) =>
-        LeavesTimeFor(later,place.Place,tick+place.Distance,known,stay);
+    private bool LeavesTimeFor(Appointment later,Route place,Dictionary<string,Sighting> known,long worth,int stay=0) =>
+        LeavesTimeFor(later,place.Place,tick+place.Distance,known,worth,stay);
 
-    private bool LeavesTimeFor(Appointment later,string place,long arrival,Dictionary<string,Sighting> known,int stay) =>
-        Between(place,later,known) is int back && arrival+stay+back<=later.Latest &&
-        arrival+(later.Lead ? back : 0)+Math.Min(stay,1)<=later.Start;
+    private bool LeavesTimeFor(Appointment later,string place,long arrival,Dictionary<string,Sighting> known,long worth,int stay) =>
+        arrival+Math.Min(stay,1)<=later.Start && Between(place,later,known,worth).Any(back=>arrival+stay+back<=later.Latest &&
+            arrival+(later.Lead ? back : 0)+Math.Min(stay,1)<=later.Start);
 
     // At home they wait until it opens if that's early enough. Everywhere else they leave so that they arrive when it opens.
     private long LeaveAt(Appointment later,string place,int distance,string home) =>
         place==home && !later.Lead && later.Start+distance<=later.Latest ? later.Start : later.Start-distance;
 
-    // They only go home if they get there before they would have to leave again.
+    // They only go home if they get there before they would have to leave again. It isn't worth any danger they wouldn't have from here.
     private bool CanGoHome(Appointment later,Route home,Dictionary<string,Sighting> known)
     {
-        if (Between(home.Place,later,known) is not int back) return false;
+        bool InTime(int back) => tick+home.Distance<=LeaveAt(later,home.Place,back,home.Place);
         // From home they take the road they like best. It can be longer than the shortest one.
-        if (Journey(later.Rule.ActorId)!=null && Routes(home.Place,known,later.Rule.ActorId).FirstOrDefault(r=>r.Place==later.Route.Place) is {} way)
-            back=way.Distance;
-        return tick+home.Distance<=LeaveAt(later,home.Place,back,home.Place);
+        if (CanHurry(later.Rule.ActorId) && Routes(home.Place,known,later.Rule.ActorId).FirstOrDefault(r=>r.Place==later.Route.Place) is {} way)
+            return way.Danger<=later.Route.Danger && InTime(way.Distance);
+        return Between(home.Place,later,known,0).Take(1).Any(InTime);
     }
 
     private sealed record PlaceSearch(Route Route,GoalState[] Goals,ChoiceReason Reason,long Value);
@@ -608,23 +637,29 @@ internal sealed partial class Behavior
             long value=Score(actor,rule,arrival,distance,c.Family)+c.Importance*100L+urgent-c.EstimatedCost;
             return today ? value : Math.Min(value,1);
         }
+        var worthAt=new Dictionary<int,(GoalState Goal,long Value)[]>();
+        (GoalState Goal,long Value)[] Worth(int distance)
+        {
+            if (!worthAt.TryGetValue(distance,out var all))
+                worthAt.Add(distance,all=open.Select(g=>(Goal:g,Value:Value(g,distance))).Where(x=>x.Value>0)
+                    .OrderByDescending(x=>x.Value).ThenBy(x=>x.Goal.Rule.GoalId,StringComparer.Ordinal).ToArray());
+            return all;
+        }
+        // They also go no farther than they can come back from in time for something that is worth more. Equally near
+        // places can be on the way there or in the other direction, so each one is checked.
+        bool May(Route r) => Worth(r.Distance) is [var (_,value),..] && value>best && (!hazardActive || HazardAllows(r,value,hereHazardScore)) &&
+            ahead().All(a=>a.Value<=value || LeavesTimeFor(a,r,known,value));
         // The nearest places come first, and those they avoid come last.
         foreach (var near in routes.Where(r=>!known.ContainsKey(r.Place) && (!hazardActive || SafeToExplore(r.Place,known)))
             .GroupBy(r=>(Avoided:society?.Avoid(id,r.Place,tick)==true,r.Distance,r.Preference)).OrderBy(g=>g.Key.Avoided))
         {
-            var worth=open.Select(g=>(Goal:g,Value:Value(g,near.Key.Distance))).Where(x=>x.Value>0)
-                .OrderByDescending(x=>x.Value).ThenBy(x=>x.Goal.Rule.GoalId,StringComparer.Ordinal).ToArray();
-            if (worth.Length==0 || worth[0].Value<=best) continue;
-            var (first,value)=worth[0];
             // Several places can be equally near. Each search takes them in another order. Otherwise someone who
             // forgets before the next search sees the same few places every time.
-            long began=Searched(first) ? first.SearchedAt!.Value : tick;
-            // They also go no farther than they can come back from in time for something that is worth more. Equally near
-            // places can be on the way there or in the other direction, so each one is checked.
-            var route=near.Where(r=>(!hazardActive || HazardAllows(r.Place,value,known,hereHazardScore)) &&
-                    ahead().All(a=>a.Value<=value || LeavesTimeFor(a,r,known)))
-                .MinBy(r=>SearchOrder(id,r.Place,began));
+            var route=near.Select(r=>Ways(r,m.Place,known,id,hazardActive).FirstOrDefault(May)).OfType<Route>()
+                .MinBy(r=>SearchOrder(id,r.Place,Worth(r.Distance)[0].Goal is var g && Searched(g) ? g.SearchedAt!.Value : tick));
             if (route==null) continue;
+            var worth=Worth(route.Distance);
+            var (first,value)=worth[0];
             // One walk looks for all of them.
             return new(route,m.Goals.Select(g=>!Searched(g) && worth.Any(x=>x.Goal==g) ? g with { SearchedAt=tick } : g).ToArray(),
                 new(tick,"search",first.Rule.GoalId,
@@ -638,7 +673,7 @@ internal sealed partial class Behavior
         Func<List<Appointment>>? later=null)
     {
         var goals=m.Goals!;
-        List<Route>? fastest=null;
+        string id=m.Profile.ActorId;
         Plan? best=ordinary;
         ChoiceReason report=new(tick,ordinary==null?"noFeasibleGoal":"need",Value:ordinary?.Value);
         foreach (var option in options)
@@ -648,28 +683,26 @@ internal sealed partial class Behavior
             {
                 var c=g.Rule;
                 if (!Matches(c,rule.ActionId,option.Target.TargetId)) continue;
-                var route=option.Route;
                 if (m.Directions?.Any(d=>d.Report.GoalId==c.GoalId && d.Report.Active &&
-                    d.Report.SiteId==route.Place && AccessDenied(d.Report))==true) continue;
-                long finish=tick+route.Distance+rule.Duration;
-                if (!Fits(g,tick,finish,identity) && Journey(m.Profile.ActorId)!=null)
+                    d.Report.SiteId==option.Route.Place && AccessDenied(d.Report))==true) continue;
+                bool late=!Fits(g,tick,tick+option.Route.Distance+rule.Duration,identity);
+                foreach (var route in Ways(option.Route,m.Place,known,id,late ? CanHurry(id) : hazardActive))
                 {
-                    fastest??=WeightedRoutes(m.Place,known,null,m.Profile.ActorId);
-                    route=fastest.First(r=>r.Place==option.Route.Place);
-                    finish=tick+route.Distance+rule.Duration;
+                    long finish=tick+route.Distance+rule.Duration;
+                    if (finish>MaxTick || !Fits(g,tick,finish,identity) || rule.Effects.Any(e=>e.Delta<0 &&
+                        Level(actor.Levels.First(l=>l.NeedId==e.NeedId),finish)+e.Delta<0)) continue;
+                    long arrival=finish-rule.Duration;
+                    long end=Math.Min(Window(c,tick)+(c.End-c.Start),GoalHorizonEnd(c));
+                    long bonus=c.Importance*100L+c.Urgency*100L/(1+end-finish);
+                    long value=Expected(m,option,Score(actor,rule,arrival,route.Distance,c.Family)+bonus-c.EstimatedCost);
+                    if (hazardActive && !HazardAllows(route,value,hereHazardScore)) continue;
+                    if (value<=(best?.Value??0)) break;
+                    // An open one leaves time for a later one that is worth more, too.
+                    if (!MayStart(later?.Invoke(),value,route.Place,arrival,rule.Duration,rule.Effects,known,actor)) continue;
+                    best=new(option with { Route=route },value);
+                    report=new(tick,"commitment",c.GoalId,end,value);
+                    break;
                 }
-                if (finish>MaxTick || !Fits(g,tick,finish,identity) || rule.Effects.Any(e=>e.Delta<0 &&
-                    Level(actor.Levels.First(l=>l.NeedId==e.NeedId),finish)+e.Delta<0)) continue;
-                long arrival=finish-rule.Duration;
-                long end=Math.Min(Window(c,tick)+(c.End-c.Start),GoalHorizonEnd(c));
-                long bonus=c.Importance*100L+c.Urgency*100L/(1+end-finish);
-                long value=Expected(m,option,Score(actor,rule,arrival,route.Distance,c.Family)+bonus-c.EstimatedCost);
-                if (hazardActive && !HazardAllows(route.Place,value,known,hereHazardScore)) continue;
-                if (value<=(best?.Value??0)) continue;
-                // An open one leaves time for a later one that is worth more, too.
-                if (!MayStart(later?.Invoke(),value,route.Place,arrival,rule.Duration,rule.Effects,known,actor)) continue;
-                best=new(option with { Route=route },value);
-                report=new(tick,"commitment",c.GoalId,end,value);
             }
         }
         m=m with { Choice=report };

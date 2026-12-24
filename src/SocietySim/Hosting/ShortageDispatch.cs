@@ -392,6 +392,48 @@ internal sealed partial class Behavior
             ? (prevActor, lt)
             : (null, null);
 
+    /// <summary>The order as it is once this actor has taken the ticket.</summary>
+    private BatchState Claimed(ShortageTicketState st, string actorId)
+    {
+        var o = st.Order;
+        if (batches.TryGetValue(o.OrderId, out var existing))
+            return existing with { Holder = actorId, Unclaimed = null, Pickup = null, PickupSiteId = null };
+        var wo = new WorkOrder(o.OrderId, actorId, o.SubjectId, o.Quantity, o.Condition, o.ProcedureId,
+            o.Version, o.Final, o.Destination, o.Authority, o.Deadline, o.Importance, o.Source)
+        {
+            Endpoints = CopyEndpoints(o.Endpoints)
+        };
+        return new(wo, actorId, o.Condition)
+        {
+            ShortageTicketId = o.TicketId,
+            EndpointRevision = st.EndpointRevision,
+            Endpoints = CopyEndpoints(st.Endpoints),
+            EndpointDeadline = st.EndpointDeadline,
+            LastEndpointUpdate = st.LastEndpointUpdate
+        };
+    }
+
+    // In danger they only take a ticket that they would go through with. If they don't know yet how to do it, the danger counts on the way to
+    // where it has to be picked up and from there to where it's delivered.
+    private bool DaresShortage(Mind mind, ActorIdentity identity, ShortageTicketState st, Dictionary<string, Sighting> known, List<Route> routes, long hereHazardScore)
+    {
+        long worth = ShortageOrderScore(mind, identity, st);
+        string who = identity.ActorId;
+        var b = Claimed(st, who);
+        // Once they have the ticket, they'll hear that it's ready to be picked up.
+        if (b.Deposit is { } d && reports.TryGetValue((who, d.SiteId), out var there))
+            b = b with { Pickup = new(d.OrderId, who, d.SubjectId, d.Quantity, b.Condition, d.SiteId, d.Source, b.Assignment, d.Revision, 1, tick, there.Revision, "ready") };
+        if (FindWork(mind, b, identity, known, routes, out string blocker, dares: way => HazardAllows(way, worth, hereHazardScore)) != null) return true;
+        if (blocker == "danger") return false;
+        var onward = routes;
+        if (b.Deposit?.SiteId is string pickup)
+        {
+            if (!HazardAllows(pickup, worth, known, hereHazardScore, routes, who)) return false;
+            onward = Routes(pickup, known, who);
+        }
+        return ActiveShortageEndpoints(st).Any(ep => !retiredSites.Contains(ep.SiteId) && HazardAllows(ep.SiteId, worth, known, hereHazardScore, onward, who));
+    }
+
     private void ApplyShortageClaim(ShortageTicketState st, string actorId, long nextClaimRev, ShortageClaim? claim)
     {
         var o = st.Order;
@@ -399,7 +441,7 @@ internal sealed partial class Behavior
         {
             Require(existing.Unclaimed == true && existing.Assignment == st.BatchAssignment,
                 "Inconsistent unclaimed shortage batch.");
-            batches[o.OrderId] = existing with { Holder = actorId, Unclaimed = null, Pickup = null, PickupSiteId = null };
+            batches[o.OrderId] = Claimed(st, actorId);
             TransferDepositedCapacityClaim(o.OrderId, actorId, existing.Assignment);
         }
         else
@@ -407,19 +449,7 @@ internal sealed partial class Behavior
             if (RuntimeRetainSettledOrders is int retainOrders && retainOrders < 4096 && batches.Count >= 4096)
                 PruneSettledWorkSlots(retainOrders, requireShortageSlot: false);
             Require(batches.Count < 4096, "Order limit reached.");
-            var wo = new WorkOrder(o.OrderId, actorId, o.SubjectId, o.Quantity, o.Condition, o.ProcedureId,
-                o.Version, o.Final, o.Destination, o.Authority, o.Deadline, o.Importance, o.Source)
-            {
-                Endpoints = CopyEndpoints(o.Endpoints)
-            };
-            batches.Add(o.OrderId, new(wo, actorId, o.Condition)
-            {
-                ShortageTicketId = o.TicketId,
-                EndpointRevision = st.EndpointRevision,
-                Endpoints = CopyEndpoints(st.Endpoints),
-                EndpointDeadline = st.EndpointDeadline,
-                LastEndpointUpdate = st.LastEndpointUpdate
-            });
+            batches.Add(o.OrderId, Claimed(st, actorId));
         }
         carrying.Add(actorId, o.OrderId);
         long effDeadline = EffectiveShortageDeadline(st);
@@ -707,7 +737,7 @@ internal sealed partial class Behavior
     }
 
     private void TryClaimAutonomousShortage(Mind mind, ActorIdentity identity, long minScore,
-        Dictionary<string, Sighting>? known = null, bool hazardActive = false, long hereHazardScore = 0)
+        Dictionary<string, Sighting>? known = null, bool hazardActive = false, long hereHazardScore = 0, List<Route>? routes = null)
     {
         if (shortages.Count == 0 || !HostExecutes(mind)) return;
         string actorId = mind.Profile.ActorId;
@@ -730,26 +760,12 @@ internal sealed partial class Behavior
             if (tick >= EffectiveShortageDeadline(st) || AllEndpointsRetired(activeEndpoints)) continue;
             long ticketScore = st.Order.Importance * 100L;
             if (!hasPref && ticketScore <= minScore) continue;
-            if (hazardActive && known != null)
-            {
-                string? pickupDest = batches.TryGetValue(st.Order.OrderId, out var sb)
-                    ? (sb.Deposit?.SiteId ?? sb.PickupSiteId)
-                    : null;
-                if (pickupDest != null && !HazardAllows(pickupDest, ticketScore, known, hereHazardScore))
-                    continue;
-                bool anyEndpointSafe = false;
-                foreach (var ep in activeEndpoints)
-                {
-                    if (!retiredSites.Contains(ep.SiteId) && HazardAllows(ep.SiteId, ticketScore, known, hereHazardScore))
-                    { anyEndpointSafe = true; break; }
-                }
-                if (!anyEndpointSafe) continue;
-            }
             if (st.LastTimeoutActor == actorId && st.LastTimeoutTick is long lt &&
                 tick < lt + Math.Max(1L, st.Order.ClaimTimeout ?? 1L))
                 continue;
             string cond = CurrentShortageCondition(st);
             if (!EligibleForShortage(mind, identity, st, cond)) continue;
+            if (hazardActive && known != null && routes != null && !DaresShortage(mind, identity, st, known, routes, hereHazardScore)) continue;
             long effectiveScore = ShortageOrderScore(mind, identity, st, ticketScore);
             if (effectiveScore <= minScore) continue;
             if (!hasPref)
