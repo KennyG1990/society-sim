@@ -101,16 +101,94 @@ internal static partial class DangerOnTheWayContract
                 }
     }
 
+    // The danger ends by itself, but not when they thought: they fell asleep before the host gave it another end. Then nobody reports that it's over.
+    private static void AnotherEnd(string root)
+    {
+        foreach (string danger in new[] { "hall", "attic", "sky" })
+            foreach (int? end in new int?[] { null, 500, 40 })
+                foreach (string name in new[] { "order", "delivery", "ticket", "loan", "job" })
+                    for (int after = 17; after < 33; after += 3)
+                        foreach (int left in new[] { 3, 25 })
+                        {
+                            using var land = new Land(Path.Combine(root, $"end-{danger}-{end}-{name}-{after}-{left}.sim"), Row, execution: "host") { Danger = danger == "sky" ? "hall" : danger };
+                            if (danger == "sky") land.Change("shelter", "home");
+                            land.Learn("hall", "attic");
+                            long from = land.Now;
+                            void Fire(int revision, long? until) => Require(land.Game.ReportHazard(danger == "sky" ? new("fire", "global", 100, "fire", land.Now, until, revision, "watch")
+                                : new("fire", "site", 100, "fire", land.Now, until, revision, "watch", [danger])), "Setup: danger.");
+                            Fire(1, from + end);
+                            if (name == "job") land.Commit("job", 50, "attic", ticks: 2, wait: after + left + 2);
+                            else Reasons.Single(r => r.Name == name).Give(land);
+                            land.To(from + after);
+                            Fire(2, land.Now + left);
+                            land.To(from + after + left);
+                            string at = $"{name}, danger at the {danger} until {end}, after {after} only {left} more: {land}";
+                            Require(land.Log.All(e => e.Step == null || e.ActorId != Me || e.Tick == from + after + left), $"They wait. {at}");
+                            land.To(from + after + left + 20);
+                            Require(land.Log.FirstOrDefault(e => e.Step != null && e.ActorId == Me) is { } first && first.Tick == from + after + left && first.Step!.Destination == "hall", $"They set off when it's over. {at}");
+                            Require(name == "job" ? land.Done("job") == from + after + left + 2 : Reasons.Single(r => r.Name == name).Reached(land), $"They get there. {at}");
+                        }
+    }
+
+    // The danger was over and comes back just as it was. Now the lane is the only way worth it, and it takes six ticks.
+    private static void BackAgain(string root)
+    {
+        foreach (string execution in new[] { "sim", "host" })
+            foreach (bool cleared in new[] { false, true })
+                foreach (long? until in new long?[] { null, 100 })
+                    for (int after = 6; after < 34; after += 2)
+                    {
+                        using var land = new Land(Path.Combine(root, $"back-{execution}-{cleared}-{until}-{after}.sim"), Row + " home-lane:3 lane-attic:3", execution: execution);
+                        land.Learn("hall", "attic", "lane");
+                        long from = land.Now;
+                        int revision = 0;
+                        void Fire(long? end, bool active = true) => Require(land.Game.ReportHazard(new("fire", "site", 100, "fire", land.Now, land.Now + end, ++revision, "watch", ["hall"], active)), "Setup: danger.");
+                        Fire(cleared ? null : 5);
+                        land.Commit("job", 50, "attic", ticks: 2, wait: after + 6);
+                        land.To(from + 5);
+                        if (cleared) Fire(null, false);
+                        land.To(from + after);
+                        Require(land.Log.All(e => e.Step == null), $"They wait. {land}");
+                        Fire(until);
+                        land.To(from + after + 20);
+                        Require(land.Done("job") == from + after + 6 && !land.Did("arrived", "hall"), $"{execution}, {(cleared ? "cleared" : "ran out")}, back after {after}: they are on time. {land}");
+                    }
+    }
+
+    // There's danger wherever they could go, so they stay, although there's danger at home, too. Then that one moves to a place they don't know.
+    private static void HomeAgain(string root)
+    {
+        foreach (string execution in new[] { "sim", "host" })
+            foreach (int after in new[] { 3, 8, 13, 18, 23, 28, 33 })
+            {
+                using var land = new Land(Path.Combine(root, $"home-{execution}-{after}.sim"), Row + " home-yard:1 attic-den:1", execution: execution);
+                long from = land.Now;
+                Require(land.Game.ReportHazard(new("fire", "site", 100, "fire", from, null, 1, "watch", ["home"])), "Setup: danger.");
+                Require(land.Game.ReportHazard(new("mud", "site", 100, "mud", from, null, 1, "watch", ["hall", "yard"])), "Setup: more danger.");
+                land.Commit("job", 50, "home", ticks: after + 2);
+                land.To(from + after);
+                Require(land.Log.All(e => e.Step == null), $"They stay. {land}");
+                Require(land.Game.ReportHazard(new("fire", "site", 100, "fire", land.Now, null, 2, "watch", ["den"])), "Setup: danger elsewhere.");
+                land.To(from + after + 20);
+                Require(land.Log.FirstOrDefault(e => e.Step != null)?.Tick == from + after && land.Done("job") != null, $"{execution}, after {after}: they start at once. {land}");
+            }
+    }
+
     // They don't decide again for a danger that stays the same or that isn't anywhere they know, or if they have nothing to be late for.
     private static void NothingNew(string root)
     {
-        int Decisions(string what, bool job, Action<Land, int>? report)
+        int Decisions(string what, bool job, Action<Land, int>? report, bool ticket = false)
         {
             using var land = new Land(Path.Combine(root, $"same-{what}-{job}.sim".Replace(' ', '-')), Yard + " yard-cave:1 cave-den:1", execution: "host");
             land.Learn("hall", "attic");
             long from = land.Now;
             Require(land.Game.ReportHazard(new("fire", "site", 100, "fire", from, null, 1, "watch", ["hall"])), "Setup: danger.");
             if (job) land.Commit("job", 50, "attic", ticks: 2, wait: 200);
+            if (ticket)
+            {
+                Ticket(land);
+                Require(land.Game.CancelShortageOrder(new("ticket", "guild", land.Now, "not needed")), "Setup: nobody needs it any more.");
+            }
             for (int i = 1; i <= 60; i++)
             {
                 land.To(from + i);
@@ -128,6 +206,7 @@ internal static partial class DangerOnTheWayContract
             Require(Decisions("far away", job, (land, i) => land.Game.ReportHazard(new("mud", "site", 1 + i % 100, "mud", land.Now, null, i, "watch", ["den"]))) == quiet, "A danger at a place they don't know.");
             int changing = Decisions("changing", job, (land, i) => Fire(land, i, 100 - i % 2));
             Require(job ? changing >= 60 : changing == quiet, $"A danger that changes all the time, with a job: {job}. {changing} decisions, {quiet} without.");
+            if (!job) Require(Decisions("ticket", job, (land, i) => Fire(land, i, 100 - i % 2), ticket: true) == Decisions("ticket quiet", job, null, ticket: true), "A ticket nobody can take any more.");
         }
     }
 }
