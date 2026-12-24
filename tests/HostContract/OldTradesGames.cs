@@ -627,8 +627,11 @@ internal static partial class SavedTradeStateContract
         {
             Require(!game.TransferWorkdayStock(there) && !game.TransferWorkdayStock(back) && game.ReadTrade().Lots.Sum(l => l.Units) == 6, "A repeat moved goods again.");
             Require(game.TransferWorkdayStock(new("home", "toWorkday", "mara", 62, "farm", "ore", 1, "last")), "Setup: goods go back to the shelf.");
+            Require(game.TransferWorkdayStock(new("more", "toCommerce", "mara", 62, "farm", "ore", 1)) && game.Trade(new("rent64", "wage", "mara", 64, Other: "hein", Price: 1)), "Setup: time goes on.");
             game.Save();
         }
+        // Only a later trade can have taken the name of an old one.
+        SaveEdits.Refuse(manifest, slot, "Workday bridge disagrees", save => save["workday"]!["bridges"]!.AsArray().Single(b => (string?)b!["eventId"] == "more")!["tick"] = 63);
         // Goods can't go to the shelf without a bridge.
         SaveEdits.Refuse(manifest, slot, "Orphaned workday export", save => save["workday"]!["bridges"]!.AsArray().Single(b => (string?)b!["eventId"] == "home")!["tick"] = 60);
     }

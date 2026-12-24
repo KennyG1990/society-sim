@@ -67,6 +67,10 @@ internal static partial class SavedTradeStateContract
         var opened = tried.Where(o => o.Opened && !MayOpen(o.Name)).ToArray();
         Require(opened.Length == 0, $"{opened.Length} changed states opened without old trades, such as {string.Join("; ", opened.Take(5).Select(o => o.Where))}");
         HowMany("states", tried.Count(o => o.Opened), tried.Length, 285);
+        // Far fewer than none are so many too few that it can't be counted.
+        var first = JsonNode.Parse(samples[0].Book)!.AsObject();
+        first["state"]!["trades"] = long.MinValue;
+        Require(Try(samples[0], Sealed(samples[0], first)!) != null, "There can't be fewer trades than are left.");
     }
 
     private static readonly Lazy<List<Sample>> WithoutOldTrades = new(BooksWithoutOldTrades);

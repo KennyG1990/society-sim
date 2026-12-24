@@ -108,7 +108,7 @@ internal sealed partial class Commerce
         return new("noSequence",attempts,[]);
     }
 
-    private string ConversionProof(Trade t)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+    internal string ConversionProof(Trade t)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
         System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { world,sequence=dropped+log.Count,terms=t with { Proof=null } },
             EngineSession.Json)));
 
