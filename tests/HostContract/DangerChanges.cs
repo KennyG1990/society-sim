@@ -82,7 +82,8 @@ internal static partial class DangerOnTheWayContract
                     int way = now is "hall" or "sky" ? 6 : 2;
                     using var land = new Land(Path.Combine(root, $"afar-{execution}-{before}-{now}-{after}.sim"), way == 6 ? Map + Lane : Map, execution: execution);
                     // Everywhere but in the hall they are safe from a storm.
-                    foreach (string place in way == 6 ? new[] { "home", "lane", "attic" } : ["home", "attic"]) land.Change("shelter", place);
+                    if (before == "sky" || now == "sky")
+                        foreach (string place in way == 6 ? new[] { "home", "lane", "attic" } : ["home", "attic"]) land.Change("shelter", place);
                     bool told = before == "attic";
                     land.Learn(told ? ["hall"] : way == 6 ? ["hall", "lane", "attic"] : ["hall", "attic"]);
                     long from = land.Now;
