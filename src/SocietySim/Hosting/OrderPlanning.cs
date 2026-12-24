@@ -23,24 +23,33 @@ internal sealed partial class Behavior
 
     // In danger they only take ways that are worth it (dares), all the way to the end. If danger is all that keeps them from finishing,
     // they don't start, and the blocker is "danger".
-    // What an order means for their time. The places where they only have to wait for the time, when they could go on there, and the last moment for it.
-    // If they can go on now: where and when they'd be done with all of it.
+    // Where and when they'd be done with all of an order, if they can go on with it.
     private sealed class OrderTimes
     {
-        internal readonly List<(string Site,long Start,long Latest)> Opens=[];
         internal (string Site,long At)? Done;
     }
 
-    private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,
-        List<Route> routes,out string blocker,HashSet<string>? shortages=null,Func<Route,bool>? dares=null,OrderTimes? times=null)
+    // They look at an order as if they were somewhere else by then, with what they'd have left. If they wait, an operation that opens later is no obstacle.
+    private sealed record Later(string Place,long At,LevelState[] Levels,Dictionary<string,int> Used,bool Waits);
+
+    // How far they'd get with the order: 2 if they'd finish it, 1 if they could only do a part of it, 0 if they couldn't go on.
+    private int GetsTo(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,Func<Route,bool>? dares,Later then)
     {
-        var offer=FindWork(m,state,actor,known,routes,false,out blocker,out bool finishes,out bool late,shortages,dares,times);
+        var times=new OrderTimes();
+        var offer=FindWork(m,state,actor,known,Routes(then.Place,known,state.Holder),out _,dares:dares,times:times,then:then);
+        return offer==null ? 0 : times.Done==null ? 1 : 2;
+    }
+
+    private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,
+        List<Route> routes,out string blocker,HashSet<string>? shortages=null,Func<Route,bool>? dares=null,OrderTimes? times=null,Later? then=null)
+    {
+        var offer=FindWork(m,state,actor,known,routes,false,out blocker,out bool finishes,out bool late,shortages,dares,times,then);
         // Only handing it in is left.
-        if (times!=null && state.Deposit==null && offer is { Op: null }) times.Done=(offer.Path.Place,tick+offer.Path.Distance+1);
+        if (times!=null && state.Deposit==null && offer is { Op: null }) times.Done=(offer.Path.Place,(then?.At??tick)+offer.Path.Distance+1);
         // A preferred first leg can fit its own window but leave no time for the last mile.
         // Retry the whole chain before selecting partial work for a different specialist.
         if (finishes || !late || !CanHurry(state.Holder)) return offer;
-        var quick=FindWork(m,state,actor,known,routes,true,out string why,out finishes,out _,shortages,dares,null);
+        var quick=FindWork(m,state,actor,known,routes,true,out string why,out finishes,out _,shortages,dares,times,then);
         // In danger, if they can't finish it either way, there's no reason to hurry with the first step.
         if (dares!=null && offer!=null && !finishes) return offer;
         blocker=why;
@@ -48,8 +57,10 @@ internal sealed partial class Behavior
     }
 
     private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,List<Route> routes,bool fastest,
-        out string blocker,out bool finishes,out bool late,HashSet<string>? shortages,Func<Route,bool>? dares,OrderTimes? times)
+        out string blocker,out bool finishes,out bool late,HashSet<string>? shortages,Func<Route,bool>? dares,OrderTimes? times,Later? then)
     {
+        long now=then?.At??tick;
+        string place=then?.Place??m.Place;
         finishes=late=false;
         var o=state.Order;
         var rules=procedures[(o.ProcedureId,o.Version)].Operations;
@@ -58,7 +69,7 @@ internal sealed partial class Behavior
         long effDeadline=EffectiveDeadline(state);
         long? effEndpointRev=EffectiveEndpointRevision(state);
         blocker="deadline";
-        if (tick>=effDeadline) return null;
+        if (now>=effDeadline) return null;
         Offer? pickup=null;
         if (state.Deposit!=null)
         {
@@ -66,7 +77,7 @@ internal sealed partial class Behavior
             if (pickup==null || dares==null) return pickup;
         }
         if (state.ConditionTerminal==true) { blocker="unrecoverable"; return null; }
-        if (state.ConditionExpiresAt is long expNow && tick>=expNow) { blocker="expired"; return null; }
+        if (state.ConditionExpiresAt is long expNow && now>=expNow) { blocker="expired"; return null; }
         if (ActiveClaimForOrder(o.OrderId) is { State: "held" }) { blocker="capacityHeld"; return null; }
         if (state.OperationProgress is { View.State: "paused" }) { blocker="paused"; return null; }
         var resumingProg=state.OperationProgress is { View.State: "ready" } rp ? rp : null;
@@ -98,11 +109,11 @@ internal sealed partial class Behavior
         { blocker="unrecoverable"; return null; }
         Offer? prefix=null;
         long estimate=long.MaxValue;
-        var paths=new Dictionary<string,List<Route>>(StringComparer.Ordinal) { [m.Place]=routes };
+        var paths=new Dictionary<string,List<Route>>(StringComparer.Ordinal) { [place]=routes };
         var queue=new PriorityQueue<SearchNode,(long,int)>();
         int serial=0;
-        long from=pickup==null ? tick : tick+pickup.Path.Distance+1;
-        queue.Enqueue(new(pickup?.Path.Place??m.Place,state.Condition,from,pickup,[state.Condition],new(),actors[who].Levels),(from,0));
+        long from=pickup==null ? now : now+pickup.Path.Distance+1;
+        queue.Enqueue(new(pickup?.Path.Place??place,state.Condition,from,pickup,[state.Condition],then?.Used??new(),then?.Levels??actors[who].Levels),(from,0));
         bool nearDanger=false, danger=false;
         int budget=4096;
         string failure=reportsHere.Length==0?"observation":"procedure";
@@ -115,10 +126,10 @@ internal sealed partial class Behavior
             string? reason=null;
             foreach (var way in fastest && AllWays(from,known,who).TryGetValue(to,out var all) ? all.OrderBy(w=>w.Distance) : Ways(liked,from,known,who,CanHurry(who)))
             {
-                string? now=against(way);
-                if (now==null) return (way,null);
-                if (dares==null && now is not ("deadline" or "expired")) return (null,now);
-                if (reason!="danger") reason=now;
+                string? no=against(way);
+                if (no==null) return (way,null);
+                if (dares==null && no is not ("deadline" or "expired")) return (null,no);
+                if (reason!="danger") reason=no;
             }
             return (null,reason);
         }
@@ -317,16 +328,14 @@ internal sealed partial class Behavior
                         : until;
                     var stepEffects=isResuming ? resumingProg!.View.RemainingEffects : op?.Effects;
                     long finish=0;
-                    bool opens=false;
                     LevelState[]? levels=null;
                     var (route,no)=Choose(node.Place,exits,site,way=>
                     {
                         long start=node.At+way.Distance;
                         if (start<(op?.Start??0))
                         {
-                            opens|=times!=null && op!.Start+duration<=maxFinish && dares?.Invoke(way)!=false &&
-                                ApplyNeedEffects(node.Levels,stepEffects,op.Start+duration)!=null;
-                            return "window";
+                            if (then?.Waits!=true) return "window";
+                            start=op!.Start;
                         }
                         finish=start+duration;
                         if (finish>maxFinish)
@@ -342,6 +351,9 @@ internal sealed partial class Behavior
                         return dares?.Invoke(way)==false ? "danger" : null;
                     });
                     int units=isResuming ? resumingProg!.View.RemainingUnits : (op?.Units??0)*o.Quantity;
+                    // There would have been enough, but not after what they do before. A report can't make up for that.
+                    bool TheyUsedIt(string resource,int enough) => then!=null &&
+                        sight.Targets.Any(t=>t.ResourceId==resource && t.Available>=enough && then.Used.ContainsKey(t.TargetId));
                     // What they'd use there, or nothing if they know that it isn't there.
                     (string? Target,WorkInputReservation[]? Inputs,Dictionary<string,int>? Used)? Stock()
                     {
@@ -363,7 +375,7 @@ internal sealed partial class Behavior
                                     stepUsed[chosen.TargetId]=stepUsed.GetValueOrDefault(chosen.TargetId)+reqUnits;
                                     resolved.Add(new(inp.ResourceId,chosen.TargetId,reqUnits));
                                 }
-                                else if (site==m.Place || f.Resources?.Contains(inp.ResourceId)!=true ||
+                                else if (site==m.Place || TheyUsedIt(inp.ResourceId,reqUnits) || f.Resources?.Contains(inp.ResourceId)!=true ||
                                     known.ContainsKey(site) && f.Tick<=sight.Tick) return null;
                                 else needsInspection=true;
                             }
@@ -374,12 +386,10 @@ internal sealed partial class Behavior
                             t.Available-node.Used.GetValueOrDefault(t.TargetId)>=units &&
                             (site==m.Place || SensorSightingDisproven?.Invoke(who,t.TargetId,site,sight.Tick,tick)!=true))?.TargetId;
                         // A report may justify inspecting a remote supply. Arrival must observe real units.
-                        if (target==null && (site==m.Place || f.Resources?.Contains(op.Resource)!=true ||
+                        if (target==null && (site==m.Place || TheyUsedIt(op.Resource,units) || f.Resources?.Contains(op.Resource)!=true ||
                             known.ContainsKey(site) && f.Tick<=sight.Tick)) return null;
                         return (target,null,null);
                     }
-                    // It only opens for them if they have everything else they need by then.
-                    if (opens && Stock()!=null) times!.Opens.Add((site,op!.Start,maxFinish-duration));
                     if (route==null || levels==null)
                     {
                         if (no=="danger") { nearDanger=true; danger|=!firstWork; }
