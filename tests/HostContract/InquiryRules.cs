@@ -56,7 +56,8 @@ internal static partial class InquiryContract
         }
         Require(Remedy(town.Book(), town.Carry, "short:meal") is { Better: >= 5 }, "What was proven most often must stay.");
         Require(town.Starving(700) < 10, "A few findings are enough for two steps.");
-        var kept = town.Book()!.Remedies.Where(r => r.Better > 0).MaxBy(r => r.Better + r.Same)!;
+        // Of two with the same evidence, the newer one stays.
+        var kept = town.Book()!.Remedies.Where(r => r.Better > 0).OrderBy(r => r.Better + r.Same).Last();
         Require(town.Game.SetInquiry(new(2, 1, 12)), "A lower limit must apply.");
         Require(town.Book() is { Remedies.Length: 1, Waits.Length: <= 1, Failures.Length: <= 1 } less && less.Remedies[0] == kept, "Of what helped, the finding with the most evidence stays.");
         Require(town.Game.SetInquiry(new(3, 64, 12)) && town.Book()!.Remedies.Length == 1, "A higher limit brings nothing back.");

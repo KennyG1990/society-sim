@@ -9,7 +9,7 @@ using SocietySim.Hosting;
 /// <summary>#443: small lives over a long time, next to the same life without the setting. They must never be worse off with it.</summary>
 internal static partial class InquiryContract
 {
-    /// <summary>One person whose needs fall by themselves. Only the game knows what fills the shelf.</summary>
+    /// <summary>One person, or several at the same place, whose needs fall by themselves. Only the game knows what fills the shelf.</summary>
     private sealed class Life : IDisposable
     {
         internal readonly EngineSession Game;
@@ -19,11 +19,13 @@ internal static partial class InquiryContract
         internal long Tick;
         private readonly Dictionary<string, (string Resource, long Supplied, long Counted)> stock = [];
         private readonly string name;
+        private readonly string[] names;
         private long batch, hungry, seen;
 
-        internal Life(InquiryRule? rule, Site[] sites, NeedRule[] needs, ActionRule[] actions, (string Target, string Resource, int Units)[] targets, string name = "ann", bool host = false)
+        internal Life(InquiryRule? rule, Site[] sites, NeedRule[] needs, ActionRule[] actions, (string Target, string Resource, int Units)[] targets, string name = "ann", bool host = false, int people = 1)
         {
             this.name = name;
+            names = [name, .. Enumerable.Range(1, people - 1).Select(i => name + i)];
             Game = EngineSession.Connect(new(1, "life", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
             if (rule != null) Game.SetInquiry(rule);
             foreach (var n in needs) Game.DefineNeed(n);
@@ -36,9 +38,12 @@ internal static partial class InquiryContract
                 if (units == 0) Leave(target, 0);
             }
             Game.SetupAutonomy(new(sites, Execution: host ? "host" : "sim", Retention: 100_000));
-            Game.BindActor(new(name, name, "person"));
-            foreach (var n in needs) Game.AddNeed(new(name, n.NeedId, n.NeedId == "food" ? 60 : 90));
-            Game.EnrollActor(new(name, sites[0].SiteId));
+            foreach (string who in names)
+            {
+                Game.BindActor(new(who, who, "person"));
+                foreach (var n in needs) Game.AddNeed(new(who, n.NeedId, n.NeedId == "food" ? 60 : 90));
+                Game.EnrollActor(new(who, sites[0].SiteId));
+            }
         }
 
         internal void Give(string target, int units)
@@ -57,7 +62,7 @@ internal static partial class InquiryContract
 
         internal InquiryState Book => Game.ReadAutonomy(new(name)).Actor!.Inquiry!;
 
-        /// <summary>How much of the time their food is at 0, in percent.</summary>
+        /// <summary>How much of the time their food is at 0, in percent. For several people, all of them count.</summary>
         internal double Hungry(long until)
         {
             for (hungry = seen = 0; Tick < until;)
@@ -70,8 +75,8 @@ internal static partial class InquiryContract
                     more = !now.CaughtUp;
                     while (Game.ReadAutonomy(new(name)).Actor is { Waiting: true, Step: { } step }) Note(Game.RespondAutonomy(new(name, step.Token, step.ActionId == null || Works(step))));
                 }
-                seen++;
-                if (Game.ReadBehavior(new(name)).Levels!.Single(l => l.NeedId == "food").Level == 0) hungry++;
+                seen += names.Length;
+                hungry += names.Count(who => Game.ReadBehavior(new(who)).Levels!.Single(l => l.NeedId == "food").Level == 0);
             }
             return 100.0 * hungry / seen;
         }
@@ -342,6 +347,7 @@ internal static partial class InquiryContract
         WhereverItHelps(directory);
         TheyDontGoRoundInCircles();
         HowOftenTheyPick(directory);
+        AgainScenes(directory);
         WhatHelpedStays();
         NoteScenes(directory);
     }

@@ -18,6 +18,9 @@ internal sealed partial class Behavior
         public Option? For { get; init; }
         public string? Why { get; init; }
         public Trial? Try { get; init; }
+        // Whether it has helped before. Then it's as urgent as what it's for. A guess is only as urgent as what it does by itself, and a look does nothing.
+        public bool Proven { get; init; }
+        public NeedEffect[] Urgent => Proven ? For!.Rule.Effects : Why == "check" ? [] : First.Rule.Effects;
     }
 
     private string TripToken(Mind mind, PendingStep trip) =>
@@ -684,7 +687,7 @@ internal sealed partial class Behavior
             var goingTo=choice!=null && previous.Choice?.Reason=="investigate" && ToLeaveFor() is {} next && next.Value>=value ? next : null;
             bool underWay=goingTo!=null && !(choice!.Path.Distance==0 && times.Done is {} done && LeavesTimeFor(goingTo,done.Site,tick,known,value,(int)(done.At-tick)));
             // They don't stop for anything else that's worth less. They'd do the order after it and come too late. Only a need at 0 doesn't wait.
-            if (plan!=null && plan.Value<=goingTo?.Value && !HelpsAtZero(actor,(plan.For ?? plan.First).Rule.Effects)) plan=null;
+            if (plan!=null && plan.Value<=goingTo?.Value && !HelpsAtZero(actor,plan.Urgent)) plan=null;
             bool works=choice!=null && !underWay && value>Math.Max(Math.Max(plan?.Value??0, waiting), assetValue);
             // Where it's too dangerous for the order, they don't have to look every tick whether they could go on.
             stuck=choice==null && b.Deposit==null && value>hereHazardScore;
