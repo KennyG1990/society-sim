@@ -1085,6 +1085,7 @@ internal static partial class InquiryContract
         WhatIsInTheWay(directory);
         NothingInTheWay(directory);
         InDanger(directory);
+        HardlyWorthIt(directory);
         OnlyWhatIsWorthMore(directory);
         NotEveryoneStartsTheSame(directory);
         GuessesWaitForTheJob(directory);
