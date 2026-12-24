@@ -388,7 +388,7 @@ internal sealed partial class Behavior
                 Discretionary=actor.Discretionary is {} disc ? CopyDiscretionaryState(disc) : null,
                 Suppressions=actor.Suppressions?.ToArray(),
                 Delayed=actor.Delayed is {} d ? d with { Pending=[.. d.Pending.Select(p => p.Noticed == null ? p : p with { Noticed=[.. p.Noticed] })], Settled=[.. d.Settled] } : null,
-                Inquiry=actor.Inquiry is {} i ? i with { Questions=[.. i.Questions], Failures=[.. i.Failures], Remedies=[.. i.Remedies], Waits=[.. i.Waits] } : null
+                Inquiry=actor.Inquiry is {} i ? i with { Questions=[.. i.Questions], Failures=[.. i.Failures], Remedies=[.. i.Remedies], Waits=[.. i.Waits], Heard=i.Heard?.ToArray(), Asked=i.Asked?.ToArray() } : null
             });
     }
 

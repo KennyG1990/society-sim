@@ -2,7 +2,7 @@
 
 Normally an actor only knows which actions raise a need. If the shelf with their meals is empty, they go on wanting a meal. With this setting they ask what's keeping them from it, try things, and remember what helped. The engine never tells them the answer, and neither should the host. They can be wrong, and they notice when they are.
 
-`behavior` shows `inquiryVersion: 1` in `modules` when an engine has it. It's off until the host turns it on:
+`behavior` shows `inquiryVersion` in `modules` when an engine has it. Version 2 adds `watch` and `tellHops`. It's off until the host turns it on:
 
 ```json
 {"id":1,"op":"setInquiry","data":{"revision":1,"maxFindings":32,"withinTicks":12}}
@@ -13,6 +13,8 @@ Normally an actor only knows which actions raise a need. If the shelf with their
 | `revision` | Start with 1 and raise it by 1 for each change. Repeating the current call returns `applied: false`. |
 | `maxFindings` | How many findings of each kind an actor keeps, 1 to 64. The ones with the least evidence go first. |
 | `withinTicks` | How long an effect may take to show at most, 1 to 1,000,000 ticks. After that a try counts as "didn't help". |
+| `watch` | Optional. With `true` they also learn from what they see others do. |
+| `tellHops` | Optional, 1 to 3. They ask others what helps, and an answer can be passed on that many times. |
 
 It works in existing worlds and holds for everybody. `behaviorStatus` shows the setting as `inquiry`. Once it's on, a new action may have no positive effect on any need, such as carrying a crate: `effects` only needs its cost. Make the call before you define such actions.
 
@@ -47,17 +49,41 @@ They only know what they saw themselves. A place they've never been to, or have 
 - **Danger and duties:** a guess is never as urgent as the need itself. It has to leave time for a commitment that's worth more, and hazards count as for any other action. While a place is too dangerous to go to, they do nothing about what's missing there.
 - **Failed actions:** they also count how often an action failed or worked with something present and without it, such as a tag of the place or a need that was low (`low:NEED`). Once it makes a clear difference, they avoid the bad case.
 
+## Learning from others
+
+Without `watch` and `tellHops` everybody finds out everything alone.
+
+**Watching (`watch: true`).** Somebody who wonders about something sees another actor finish an action at the same place. They remember it, and when they look the next time, they count whether things got better, as with anything they did themselves for another reason.
+
+- They have to be at that place, not on the way and not in a long activity such as a nap.
+- What they did themselves comes first, and they follow only one case at a time. If they see several at once, they follow the action they know least about.
+- If an action fails at a place with a tag, everybody there who already wonders about something or has found something out counts that too. They can't see what the other one needed.
+
+Whoever wonders about something usually tries something themselves. So watching matters most for those who can't, because they have a job there.
+
+**Telling (`tellHops`).** Somebody who wants something and doesn't get it asks one actor at the same place what helps, the one they trust most (from trust and affinity in [Social](social.md), 50 without that module). At the next occasion they ask the next one. They ask nobody twice within `withinTicks`, and at most 8 actors in that time.
+
+- Only actors enrolled with `share` answer. They tell what they believe in most themselves. If nothing has helped them, they say nothing.
+- Whoever only heard something passes it on, until it has been told `tellHops` times. Nobody is told what they found out themselves.
+- What they heard is kept apart from what they found out. For a decision it counts like 4 cases of their own at most: 4 with full trust in whoever told them, 2 with a trust of 50, half of that when it was told twice, a third when it was told three times. After a few tries their own experience decides.
+- Hearing the same thing again adds nothing. Someone closer to the source replaces it, and so does the same actor.
+- They're told what helps, not where. If they know no place for it, they can't do it.
+
+They can pass on things that aren't true. Those who try them notice, unless somebody else does the real work at the same moment. Then a useless habit can stay for good, with or without these settings.
+
 ## What the host sees
 
 `autonomyStatus` shows an actor's findings as `inquiry`:
 
 | Field | Content |
 | --- | --- |
-| `questions` | What they wonder about now, how much they need, what they last saw, and the try under way with `expectedBps`: how likely they think it is to help, out of 10,000. It's noted before they start. If they do something else first, it's gone until they choose again. |
+| `questions` | What they wonder about now, how much they need, what they last saw, and the try under way with `expectedBps`: how likely they think it is to help, out of 10,000. It's noted before they start. If they do something else first, it's gone until they choose again. With `by`, they saw somebody else do it. |
 | `remedies` | How often a condition got better after an action, and how often not. `ticks` is how long all the times it got better took together, from when they had last looked before the action. `elsewhere` means they did it at another place. Without `actionId` it's about looking for a new place. |
 | `failures` | How often an action failed and worked, with a condition and without it. |
 | `waits` | How often a condition got better while they weren't waiting for a try of their own, and for how many ticks they watched it. What they do for another reason doesn't interrupt that. |
 | `last` | How the last try went, next to what they expected. |
+| `heard` | What others told them: `from` told them, `source` found it out, and `hops` is how many times it was told. |
+| `asked` | Whom they asked in the last `withinTicks`, and when. |
 
 `choice.reason` is `trial` for something that hasn't helped yet, `remedy` for something that has, and `check` for going to look. `choice.goalId` is then the condition. With `attributeCauses`, a step still names the need it's for in the end.
 
@@ -70,6 +96,7 @@ Use this to show what somebody believes, or why they do something odd. Don't use
 - **If the outcome of an action comes later** (`outcomePending`), it counts as done until you report that it failed. Then they forget that try. What they have already seen get better by then still counts for it.
 - **Where many take from the same shelf,** somebody else may empty it before they see that their work helped, or fill it when theirs did nothing. They count what they see. So they learn more slowly there, and believe more things that aren't true.
 - **Give them time to learn.** Somebody who starts out hungry with no spare meals may not find the answer in time. That's up to the game, as is how filling a meal is.
-- Findings stay with the actor. They don't pass them on to others yet. An actor who retires loses them.
+- An actor who retires loses their findings. What others heard from them stays.
+- What somebody found out or heard is only in `autonomyStatus`, for the host. Other actors can't look it up.
 - They count up to 64 cases for each finding. Then both sides are halved, so newer cases weigh more and they can change their mind.
-- Saves: see [Save a larger world](checkpoint-encoding.md). Without the call nothing changes, neither saves nor choices.
+- Saves: see [Save a larger world](checkpoint-encoding.md). Without the call nothing changes, neither saves nor choices. The same goes for `watch` and `tellHops`.

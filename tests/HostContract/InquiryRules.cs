@@ -95,7 +95,7 @@ internal static partial class InquiryContract
         Refused(new(3, 8, 8));
         Require(town.Game.ReadBehavior(new()).Inquiry == new InquiryRule(1, 64, 1_000_000), "The setting must be readable.");
         Require(town.Game.DefineAction(new("tidy", 1, "dirt", 1, 1, [new("rest", -1)])).Applied, "With the setting an action can be good for nothing they feel.");
-        Require(ModuleCatalog.Describe().Single(m => m.Id == "behavior") is { InquiryVersion: 1 } module && module.Operations.Contains("setInquiry"), "Hosts must be able to see that it's there.");
+        Require(ModuleCatalog.Describe().Single(m => m.Id == "behavior") is { InquiryVersion: 2 } module && module.Operations.Contains("setInquiry"), "Hosts must be able to see that it's there.");
     }
 
     // A world that never asked for it keeps its saves as they were.

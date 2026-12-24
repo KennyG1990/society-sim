@@ -230,7 +230,7 @@ internal sealed partial class Behavior
             }
             bool transientRejection = !success && receipt?.Disposition == "transient";
             // The step is finished, but what it teaches waits for reportActionOutcome.
-            bool deferred = receipt?.OutcomePending == true;
+            bool deferred = receipt?.OutcomePending == true, worked = success && result == 0;
             Settle(new(id, intent.IntentId, tick, success) { ClampNeedUnderflow = receipt?.ClampNeedUnderflow },
                 directory, memory, miss, matchedGoalFam,
                 recordAvoid: receipt?.Disposition == null,
@@ -244,9 +244,10 @@ internal sealed partial class Behavior
             if (deferred)
                 mind = Defer(mind, new(step.Token, intent.ActionId, intent.Version, intent.TargetId, tick, matchedGoalFam ?? rule.Family) { Noticed = noticed });
             else if (!transientRejection)
-                mind = NoteOutcome(Remember(mind, intent.ActionId, intent.Version, intent.TargetId, success && result == 0), intent.ActionId, success && result == 0, noticed);
+                mind = NoteOutcome(Remember(mind, intent.ActionId, intent.Version, intent.TargetId, worked), intent.ActionId, worked, noticed);
             // Even if the result comes later, they have done it. If they hear that it failed, it doesn't count any more.
-            mind = NoteTrial(mind, intent.ActionId, intent.TargetId, success && result == 0);
+            mind = NoteTrial(mind, intent.ActionId, intent.TargetId, worked);
+            LetOthersSee(id, mind.Place, intent.ActionId, intent.TargetId, worked, deferred || transientRejection ? null : noticed);
             if (!success && receipt?.Disposition != null)
                 mind = RecordActionSuppression(mind, intent.ActionId, intent.Version, intent.TargetId,
                     receipt.Disposition, receipt.RetryAfterTicks, receipt.ReasonCode);

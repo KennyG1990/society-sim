@@ -184,7 +184,26 @@ def finding_out(folder, dotnet):
         g.call("save")
     with GameConnection(path, slot, dotnet) as g:
         assert mind(g)["inquiry"] == known and g.call("behaviorStatus")["inquiry"] == setting
-    print("PASS an actor finds out what fills the shelf and still knows after a restart")
+        # Somebody new has no idea, but can ask.
+        for wrong in [dict(tellHops=0), dict(tellHops=4), dict(watch="yes")]:
+            reject(g, "setInquiry", **(setting | dict(revision=2) | wrong))
+        setting |= dict(revision=2, watch=True, tellHops=1)
+        assert g.call("setInquiry", **setting)["applied"] and g.call("behaviorStatus")["inquiry"] == setting
+        bind(g, "b", (), False)
+        for name in ("food", "rest"):
+            g.call("addNeed", actorId="b", needId=name, level=30)
+        g.call("enrollActor", actorId="b", home="shop")
+        for tick in range(200, 260):
+            for event in g.call("advanceAutonomy", until=tick, budget=64, batch=tick)["events"]:
+                if event["kind"] == "completed" and event["step"]["actionId"] == "carry":
+                    stocked += 1
+                    g.call("supplyTarget", targetId="shelf", resourceId="meal", units=2, revision=stocked)
+            told = g.call("autonomyStatus", actorId="b")["actor"].get("inquiry", {}).get("heard")
+            if told:
+                break
+        assert [(h["actionId"], h["from"], h["source"], h["hops"]) for h in told] == [("carry", "a", "a", 1)], told
+        assert "heard" not in mind(g)["inquiry"], "They have nothing to tell yet."
+    print("PASS an actor finds out what fills the shelf, still knows after a restart and tells others")
 
 
 def lifecycle(folder, dotnet):

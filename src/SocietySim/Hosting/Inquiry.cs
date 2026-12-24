@@ -5,7 +5,13 @@ namespace SocietySim.Hosting;
 /// MaxFindings is how many findings of each kind an actor keeps. WithinTicks is how long an effect may take to show at most.
 /// The engine never tells them what helps. They count what they did and what they saw, and they can be wrong.
 /// </summary>
-public sealed record InquiryRule(long Revision, int MaxFindings, int WithinTicks);
+public sealed record InquiryRule(long Revision, int MaxFindings, int WithinTicks)
+{
+    /// <summary>They also count what they see others do.</summary>
+    public bool? Watch { get; init; }
+    /// <summary>They ask others what helps. An answer can be passed on this many times, 3 at most.</summary>
+    public int? TellHops { get; init; }
+}
 
 /// <summary>Something that keeps an actor from what they want. Seen is how much there was when they last looked.</summary>
 public sealed record Question(string Condition, int Needed, int Seen, long SeenAt, long Since)
@@ -23,6 +29,8 @@ public sealed record Trial(string ActionId, string TargetId, int ExpectedBps, lo
     public long? SeenAt { get; init; }
     /// <summary>True for something they did for another reason. If things get better after it, they connect the two.</summary>
     public bool? Aside { get; init; }
+    /// <summary>Who did it, if they only watched.</summary>
+    public string? By { get; init; }
 }
 public sealed record TrialResult(string ActionId, string TargetId, string Condition, int ExpectedBps, bool Better, long Tick);
 
@@ -42,6 +50,8 @@ public sealed record WaitFinding(string Condition, int Better, long Ticks, long 
 public sealed record InquiryState(Question[] Questions, FailureFinding[] Failures, RemedyFinding[] Remedies, WaitFinding[] Waits)
 {
     public TrialResult? Last { get; init; }
+    public HeardFinding[]? Heard { get; init; }
+    public AskedActor[]? Asked { get; init; }
 }
 
 public sealed partial class EngineSession
@@ -69,6 +79,7 @@ internal sealed partial class Behavior
 
     internal bool SetInquiry(InquiryRule rule)
     {
+        if (rule.Watch == false) rule = rule with { Watch = null };
         if (rule == inquiry) return false;
         CheckInquiry(rule);
         Require(rule.Revision - 1 == (inquiry?.Revision ?? 0), "Expected next inquiry revision.");
@@ -79,9 +90,10 @@ internal sealed partial class Behavior
     }
 
     private static void CheckInquiry(InquiryRule rule) =>
-        Require(rule.Revision > 0 && rule.MaxFindings is > 0 and <= 64 && rule.WithinTicks is > 0 and <= MaxCost, "Invalid inquiry revision or limits.");
+        Require(rule.Revision > 0 && rule.MaxFindings is > 0 and <= 64 && rule.WithinTicks is > 0 and <= MaxCost &&
+            rule.TellHops is null or > 0 and <= MaxHops, "Invalid inquiry revision or limits.");
 
-    private InquiryState Trimmed(InquiryState s) => s with
+    private InquiryState Trimmed(InquiryState s) => Shared(s) with
     {
         Failures = Kept(s.Failures, inquiry!.MaxFindings, Evidence),
         Remedies = Kept(s.Remedies, inquiry.MaxFindings, r => r.Better + r.Same),
@@ -119,7 +131,8 @@ internal sealed partial class Behavior
     }
 
     // How long it usually takes until something they did shows. Null if it never helped.
-    private static long? UsualTime(RemedyFinding? record) => record is { Better: > 0 } ? Math.Max(1, record.Ticks / record.Better) : null;
+    private static long? UsualTime(RemedyFinding? record) => record is { Better: > 0 } ? UsualTime(record.Better, record.Ticks) : null;
+    private static long UsualTime(int better, long ticks) => Math.Max(1, ticks / better);
 
     // They wait twice as long as usual, and for something that never helped as long as an effect may take at most.
     private long Patience(InquiryState book, Trial trial, string condition) =>
@@ -202,12 +215,14 @@ internal sealed partial class Behavior
     private bool IsLow(Mind mind, LevelState level) => Level(level, tick) * 100 < needs[level.NeedId].Capacity * mind.Profile.Threshold;
 
     // A condition is only worth counting once it was there when something went wrong.
-    private Mind NoteOutcome(Mind mind, string action, bool worked, string[]? noticed)
+    // If they only see it happen, they can't tell what the other one lacked.
+    private Mind NoteOutcome(Mind mind, string action, bool worked, string[]? noticed, bool seen = false)
     {
         if (inquiry == null || noticed == null) return mind;
+        if (seen) noticed = [.. noticed.Where(c => c.StartsWith(Tagged, StringComparison.Ordinal))];
         var book = mind.Inquiry ?? new([], [], [], []);
         var failures = book.Failures;
-        foreach (var f in book.Failures.Where(f => f.ActionId == action))
+        foreach (var f in book.Failures.Where(f => f.ActionId == action && (!seen || f.Condition.StartsWith(Tagged, StringComparison.Ordinal))))
         {
             var halved = Evidence(f) < MaxCount ? f : f with { FailedWith = f.FailedWith / 2, WorkedWith = f.WorkedWith / 2, FailedWithout = f.FailedWithout / 2, WorkedWithout = f.WorkedWithout / 2 };
             failures = Put(failures, f, (noticed.Contains(f.Condition, StringComparer.Ordinal), worked) switch
@@ -240,7 +255,7 @@ internal sealed partial class Behavior
             else
             {
                 book = LetGo(book, q);
-                open.Add(q with { Trial = new(action, target, Odds(book, action, q.Condition, elsewhere), tick) { Elsewhere = elsewhere, DoneAt = tick, SeenAt = q.SeenAt, Aside = true } });
+                open.Add(q with { Trial = new(action, target, Odds(mind.Profile.ActorId, book, action, q.Condition, elsewhere), tick) { Elsewhere = elsewhere, DoneAt = tick, SeenAt = q.SeenAt, Aside = true } });
             }
         }
         return mind with { Inquiry = book with { Questions = [.. open] } };
@@ -268,9 +283,6 @@ internal sealed partial class Behavior
             ? Counted(book, was.ActionId, q.Condition, was.Elsewhere, false) : book;
 
     private static bool? Elsewhere(string? site, string place) => site == null || site == place ? null : true;
-
-    private static int Odds(InquiryState book, string action, string condition, bool? elsewhere) =>
-        Record(book, action, condition, elsewhere) is { } r ? Odds(r.Better, r.Same) : Odds(0, 0);
 
     // The conditions that make a clear difference for an action.
     private static IEnumerable<FailureFinding> Telling(Mind mind, string action) =>
@@ -345,10 +357,13 @@ internal sealed partial class Behavior
                     proven ? wish.Root.Rule.Effects : [], known, actor)) return;
             (best, choice, chosen, order) = (value, new Plan(option, value) { For = wish.Root, Why = why }, wish, SearchOrder(id, option.Rule.ActionId + "/" + option.Target.TargetId, 0));
         }
+        string? other = WhomToAsk(mind);
+        if (other != null) book = book with { Asked = [.. Recently(book.Asked), new(other, tick)] };
         var looked = new List<Wish>();
         while (looked.Count < MaxWishes && wishes.Where(w => !looked.Contains(w)).OrderByDescending(w => w.Worth).FirstOrDefault() is { } wish)
         {
             looked.Add(wish);
+            if (other != null) book = Hear(book, id, other, wish.Condition);
             var open = book.Questions.FirstOrDefault(q => q.Condition == wish.Condition && q.SiteId == wish.Site && q.TargetId == wish.Target);
             if (open?.Trial is { DoneAt: { } done, Aside: null } trial)
             {
@@ -362,7 +377,8 @@ internal sealed partial class Behavior
                 bool? elsewhere = Elsewhere(wish.Site, o.Route.Place);
                 var record = Record(book, o.Rule.ActionId, wish.Condition, elsewhere);
                 // As long as nobody knows how long it takes to show, it's at least the way there and back.
-                int odds = Odds(record?.Better ?? 0, record?.Same ?? 0) - ByItself(book, wish.Condition, UsualTime(record) ?? 2L * o.Route.Distance + o.Rule.Duration);
+                int odds = Odds(id, book, o.Rule.ActionId, wish.Condition, elsewhere) - ByItself(book, wish.Condition,
+                    UsualTime(record) ?? (Hearsay(book, o.Rule.ActionId, wish.Condition, elsewhere) is { } told ? UsualTime(told.Better, told.Ticks) : 2L * o.Route.Distance + o.Rule.Duration));
                 proven = record?.Better > 0 && odds > 0;
                 // Taking from a target doesn't fill it. And they do need the strength for it.
                 if (odds <= 0 || o.Target.TargetId == wish.Target || !HasStrengthFor(actor, o.Rule, tick + o.Route.Distance + o.Rule.Duration)) return 0;
@@ -404,7 +420,7 @@ internal sealed partial class Behavior
             // On the way there they still expect what they did when they set off.
             if (choice.Why != "check")
                 choice = choice with { Try = questions[0].Trial is { DoneAt: null } t && t.ActionId == action && t.TargetId == target ? t
-                    : new(action, target, Odds(book, action, chosen.Condition, elsewhere), tick) { Elsewhere = elsewhere } };
+                    : new(action, target, Odds(id, book, action, chosen.Condition, elsewhere), tick) { Elsewhere = elsewhere } };
         }
         void Keep(IEnumerable<Question> others)
         {
@@ -457,7 +473,8 @@ internal sealed partial class Behavior
                     : Named(q.Condition, Tagged) && sight?.Tick == q.SeenAt && sight.Tags?.Contains(q.Condition[Tagged.Length..], StringComparer.Ordinal) == true),
                 "Invalid saved question.");
             if (q.Trial is { } t)
-                Require(t.ActionId != null && t.TargetId != null && actions.ContainsKey(t.ActionId) && targets.ContainsKey(t.TargetId) && t.ExpectedBps is > 0 and < Certain && Past(t.ChosenAt) &&
+                Require((t.By == null || inquiry!.Watch == true && t.Aside == true && q.SiteId != null && t.By != mind.Profile.ActorId && ModuleCatalog.ValidId(t.By)) &&
+                    t.ActionId != null && t.TargetId != null && actions.ContainsKey(t.ActionId) && targets.ContainsKey(t.TargetId) && t.ExpectedBps is > 0 and < Certain && Past(t.ChosenAt) &&
                     t.TargetId != q.TargetId && t.Elsewhere != false && (t.Elsewhere == null || q.SiteId != null) && (t.DoneAt == null ? t.Aside == null && t.SeenAt == null : t.Aside != false && Past(t.DoneAt.Value) && t.DoneAt >= t.ChosenAt &&
                         t.SeenAt >= 0 && t.SeenAt <= t.DoneAt && t.SeenAt <= q.SeenAt), "Invalid saved trial.");
         }
@@ -469,6 +486,12 @@ internal sealed partial class Behavior
             book.Remedies.Select(r => (r.ActionId, r.Condition, r.Elsewhere)).Distinct().Count() == book.Remedies.Length, "Invalid saved remedy finding.");
         Require(book.Waits.All(w => w != null && Any(w.Condition) && w.Better is >= 0 and <= MaxCount && w.Ticks >= 0 && w.Ticks <= 16L * MaxCost && w.Better + w.Ticks > 0 && Past(w.Tick)) &&
             book.Waits.Select(w => w.Condition).Distinct(StringComparer.Ordinal).Count() == book.Waits.Length, "Invalid saved wait finding.");
+        Require(book.Heard == null || book.Heard.Length > 0 && book.Heard.Length <= inquiry!.MaxFindings && book.Heard.All(h => h != null && h.ActionId != null && actions.ContainsKey(h.ActionId) &&
+                Any(h.Condition) && h.Elsewhere != false && Count(h.Better, h.Same) && h.Better > 0 && Past(h.Tick) && h.Ticks >= 0 && h.Ticks <= h.Better * h.Tick && h.Hops > 0 && h.Hops <= inquiry.TellHops &&
+                ModuleCatalog.ValidId(h.From) && ModuleCatalog.ValidId(h.Source) && h.From != mind.Profile.ActorId && h.Source != mind.Profile.ActorId && h.Hops == 1 == (h.From == h.Source)) &&
+            book.Heard.Select(h => (h.ActionId, h.Condition, h.Elsewhere)).Distinct().Count() == book.Heard.Length, "Invalid saved hearsay.");
+        Require(book.Asked == null || inquiry!.TellHops != null && book.Asked.Length is > 0 and <= MaxAsked && book.Asked.All(a => a != null && ModuleCatalog.ValidId(a.ActorId) && a.ActorId != mind.Profile.ActorId && Past(a.Tick)) &&
+            book.Asked.Select(a => a.ActorId).Distinct(StringComparer.Ordinal).Count() == book.Asked.Length, "Invalid saved list of who they asked.");
         if (book.Last is { } last)
             Require(last.ActionId != null && last.TargetId != null && actions.ContainsKey(last.ActionId) && targets.ContainsKey(last.TargetId) && Any(last.Condition) &&
                 last.ExpectedBps is > 0 and < Certain && Past(last.Tick), "Invalid saved trial result.");
