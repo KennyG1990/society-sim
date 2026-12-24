@@ -252,8 +252,7 @@ internal sealed partial class Commerce
     {
         var s=shops[t.Reference!];
         Check(Review(new(t.EventId,t.Reference!,t.Tick),bank,replay,t).Next==t);
-        var mandate=t with { Kind="procure",Reference=null,Waste=0,BidId=null,Study=null,Evidence=null };
-        ApplyPolicy(mandate,bank,null);
+        ApplyPolicy(Mandate.Of(t),bank,null);
         restocks.Add(t.EventId,s);
         s.Company!.Supply=plans[t.EventId];
     }

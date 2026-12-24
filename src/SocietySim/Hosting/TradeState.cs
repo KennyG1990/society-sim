@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace SocietySim.Hosting;
 
 /// <summary>
-/// What the trade book knows after its last trade (#413). With it a save opens without replaying every trade.
+/// What the trade book knows after its last trade (#413). With it a save can open without the trades that led there.
 /// Rows are sorted by ID, and what is empty is left out.
 /// </summary>
 internal sealed record TradeState(int Version, string Digest, long Trades, long Tick, bool UsesAccounts)
@@ -188,6 +188,7 @@ internal sealed partial class Commerce
         foreach (var e in Each(events))
         {
             ModuleCatalog.CheckId(e.Input.EventId, "eventId");
+            CheckFields(e.Input);
             if (!log.TryAdd(e.Input.EventId, e)) throw new InvalidDataException("Duplicate trade.");
             Check(e.Input.Tick >= last);
             last = e.Input.Tick;
@@ -272,7 +273,15 @@ internal sealed partial class Commerce
         // Standing offers follow from the policies, so this changes nothing in a sound save.
         if (policies.Count != 0) Quote();
         if (!Text(CaptureState()).AsSpan().SequenceEqual(Text(state with { Digest = "" }))) throw new InvalidDataException("The saved trade state isn't in order.");
-        CheckPayments(bank);
+        if (dropped > 0)
+        {
+            CheckKept(bank);
+            return;
+        }
+        // All trades are still here, so they have to lead to exactly this. It checks every payment, too.
+        var replayed = Replay(events, bank, world);
+        (replayed.retain, replayed.nextDrop) = (retain, nextDrop);
+        if (!Text(replayed.CaptureState()).AsSpan().SequenceEqual(Text(CaptureState()))) throw new InvalidDataException("The saved trade state doesn't match its trades.");
     }
 
     private static byte[] Text(TradeState state) => JsonSerializer.SerializeToUtf8Bytes(state, EngineSession.Json);
@@ -281,16 +290,21 @@ internal sealed partial class Commerce
     {
         Check(lots.Values.All(l => l is { Units: > 0, Condition: >= 0 and <= 100 }));
         Check(offers.Values.All(o => o is { Units: > 0, Price: > 0 } && lots.TryGetValue(o.LotId, out var lot) &&
-            lot.Owner == o.Seller && lot.Holder == o.Seller && lot.Units >= o.Units));
-        Check(offers.Values.Select(o => o.LotId).Distinct(StringComparer.Ordinal).Count() == offers.Count);
+            lot.Owner == o.Seller && lot.Holder == o.Seller && lot.Units >= o.Units && lot.Condition > 0));
+        Check(Different(offers.Values.Select(o => o.LotId)));
         Check(deliveries.Values.All(d => d is { Units: > 0, Price: > 0, Wage: >= 0 } && log.TryGetValue(d.Id, out var order) &&
             order.Selected != null && log.ContainsKey(order.Selected)));
         Check(loans.Values.All(l => l.Balance >= 0));
         // These never outlast the trade that started them.
         Check(offers.Keys.Concat(policies.Keys).Concat(applications.Keys).Concat(bids.Keys).Concat(loans.Keys).Concat(plans.Keys).Concat(shops.Keys).Concat(leaseRecords.Keys).All(log.ContainsKey));
         Check(crewPool.Values.All(c => c.Units > 0) && caravanCargo.Values.All(c => c.RemainingUnits > 0));
-        Check(apprenticeTools.All(t => lots.TryGetValue(t.Key, out var lot) && lot.Holder == t.Value.Apprentice));
-        Check(policies.Values.All(p => p is { Kind: "supplyPolicy", Units: > 0, UnitCost: not null, Reference: not null } && lots.ContainsKey(p.Reference)));
+        Check(apprenticeTools.All(t => lots.TryGetValue(t.Key, out var lot) && lot.Holder == t.Value.Apprentice &&
+            lot.Owner == t.Value.Owner && lot.Owner != lot.Holder));
+        Check(policies.Values.All(p => p is { Kind: "supplyPolicy", Units: > 0, UnitCost: >= 0, Reference: not null } && p.Price > p.UnitCost && lots.ContainsKey(p.Reference)));
+        // A lot has one policy at most, and then nobody else offers it.
+        Check(Different(policies.Values.Select(p => p.Reference!)));
+        var standing = policies.Values.ToDictionary(p => p.Reference!, p => p.EventId, StringComparer.Ordinal);
+        Check(offers.Values.All(o => standing.GetValueOrDefault(o.LotId, o.Id) == o.Id));
         Check(plans.Values.All(p => p is { Policy.Kind: "procure", Policy.Due: not null, Remaining: >= 0 } &&
             (p.Order == null ? p.Hire == null && p.Relief == null : p.Hire != null && deliveries.ContainsKey(p.Order))));
         Check(bids.Values.All(b => b is { Kind: "freightBid", Transit: not null, Due: not null }));
@@ -300,38 +314,19 @@ internal sealed partial class Commerce
         Check(restocks.All(r => plans.ContainsKey(r.Key) && r.Value.Company != null));
         Check(shops.Values.All(s => s.Company?.Supply is not { } plan || restocks.GetValueOrDefault(plan.Policy.EventId) == s));
         Check(shipments.Keys.All(deliveries.ContainsKey) && selling.Keys.All(shipments.ContainsKey) && recognized.All(selling.ContainsKey));
+        // Only a business counts what its goods cost it.
+        Check(production.All(p => bases.ContainsKey(p.Key) == (p.Value.Company != null)) && shipments.All(s => selling.ContainsKey(s.Key) == (s.Value.Company != null)));
         Check(bases.Keys.All(production.ContainsKey) && bases.Values.Concat(selling.Values).All(b => b is { Units: > 0, Cost: >= 0 }));
+        Check(leaseRecords.Values.All(l => l is { Rent: > 0, Period: > 0, RepairCost: >= 0, MaxMissed: >= 1 and <= 100, Missed: >= 0, RentPaid: >= 0, RepairsPaid: >= 0 } &&
+            l.Missed <= l.MaxMissed && l.Landlord != l.Tenant && !(l.Active && l.Defaulted)));
         Check(leaseRecords.Values.All(l => l.FirmId == null || firmRecords.TryGetValue(l.FirmId, out var firm) && firm.LeaseIds.Contains(l.LeaseId)));
+        Check(firmRecords.Values.All(f => f is { RentPaid: >= 0, RepairsPaid: >= 0 } && Different(f.Sites) && Different(f.LeaseIds)));
         Check(firmRecords.Values.All(f => f.LeaseIds.All(id => leaseRecords.TryGetValue(id, out var lease) && lease.FirmId == f.FirmId)));
         Check(new[] { lastWork, freightTicks, batchTicks, usedTools, batchTools }.All(ticks => ticks.Values.All(at => at >= 0 && at <= Tick)));
-    }
-
-    // Every payment belongs to a trade, every trade that pays has its payment, and what is held is what open orders still cost.
-    private void CheckPayments(AccountLedger? bank)
-    {
-        int rows = 0;
-        foreach (var (id, e) in log)
+        static bool Different(IEnumerable<string> names)
         {
-            var t = e.Input;
-            bool order = t.Kind == "buy" || e.Dispatch?.State == "ordered";
-            bool pays = order || t.Kind is "makeBatch" or "deliver" or "cancel" or "supplierFailed" or "loan" or "deposit" or "equity" or "repay" or "dividend"
-                or "tax" or "wage" or "payRent" or "payRepair" || t.Kind == "produce" && t.Wage > 0;
-            if (!pays) continue;
-            int paid = bank?.TradeRows(id) ?? 0;
-            string? to = t.Kind switch
-            {
-                "loan" or "deposit" or "equity" or "tax" or "wage" or "payRepair" or "makeBatch" or "produce" => t.Other,
-                "repay" or "dividend" => loans.GetValueOrDefault(t.Reference!)?.Creditor,
-                "payRent" => leaseRecords.GetValueOrDefault(t.Reference!)?.Landlord,
-                _ => null
-            };
-            long amount = t.Kind switch { "makeBatch" or "produce" => t.Wage, "payRent" => leaseRecords.GetValueOrDefault(t.Reference!)?.Rent ?? 0, _ => t.Price };
-            if (paid == 0 || to != null && !bank!.HasExactSettlement("trade", id, t.ActorId, to, amount)) throw new InvalidDataException("Unmatched payment.");
-            rows += paid;
-            if (!order) continue;
-            long needed = deliveries.TryGetValue(id, out var d) ? checked(d.Units * (d.Price + d.Wage)) : 0;
-            if (bank!.HeldOrZero(id) != needed) throw new InvalidDataException("Escrow mismatch.");
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            return names.All(seen.Add);
         }
-        if (rows != (bank?.TradePaymentCount ?? 0)) throw new InvalidDataException("Unmatched market payment.");
     }
 }

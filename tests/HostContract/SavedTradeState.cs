@@ -22,7 +22,12 @@ internal static partial class SavedTradeStateContract
         string root = Path.Combine(directory, "trade-state");
         Directory.CreateDirectory(root);
         EveryFieldIsKnown();
-        DamagedStates(RandomBooks());
+        var books = RandomBooks();
+        DamagedStates(books);
+        EveryChange(books);
+        EveryChangeAfterDropping();
+        EveryTradeAfterDropping();
+        EveryPayment(books);
         Options(root);
         Estate(root);
         DropsNothingNeeded();
