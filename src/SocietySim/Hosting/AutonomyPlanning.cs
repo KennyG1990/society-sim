@@ -336,7 +336,7 @@ internal sealed partial class Behavior
 
     // Whether there is an unseen place they'd go to now, for a need or for an open commitment they know no place for.
     // A later commitment worth more can rule out all of them. Then it's no reason to get up, or to stay up. Someone with an
-    // order in hand works on that instead, and waits if they can't, unless they've handed it in or it's dangerous where they are.
+    // order in hand works on that instead, and waits if they can't, unless they've handed it in, it's dangerous where they are, or a need is at 0.
     private bool WouldExplore(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known,
         List<Route> routes, Func<List<Appointment>> later, bool hazardActive, long hereHazardScore)
     {
@@ -346,7 +346,8 @@ internal sealed partial class Behavior
         if (hereHazardScore == 0 && assigned && batches[key!] is { Deposit: null } order)
         {
             long value = OrderValue(mind, identity, order);
-            return FindWork(mind, order, identity, known, routes, out _, dares: hazardActive ? way => HazardAllows(way, value, 0) : null) != null;
+            return FindWork(mind, order, identity, known, routes, out _, dares: hazardActive ? way => HazardAllows(way, value, 0) : null) != null ||
+                FindUncoveredNeedExploration(mind, actor, identity, known, routes, null, later, hazardActive, 0, 0, out _, out _, out _, out bool atZero) && atZero;
         }
         return FindUncoveredNeedExploration(mind, actor, identity, known, routes, null, later, hazardActive, hereHazardScore, 0,
                 out _, out _, out _, out bool nothingLeft) ||
@@ -600,6 +601,7 @@ internal sealed partial class Behavior
         bool assigned=carrying.TryGetValue(id,out var key);
         // As long as they have work to do for an order, they stay with it if they can't go on. Nobody stays where it's dangerous.
         bool holds=assigned && batches[key!].Deposit==null && hereSeverity==0;
+        bool starves=false;
         bool stuck=false;
         // What their order is worth, and when they could go on with it.
         long orderWorth=0;
@@ -622,6 +624,13 @@ internal sealed partial class Behavior
                 blockedOrderNeeds = required;
                 plan=Search(mind,actor,Options(mind,identity,known,routes,includeRights:agreements.Count>0).Where(o=>
                     o.Rule.Effects.Any(e=>e.Delta>0 && required.Contains(e.NeedId))),known,hazardActive,hereHazardScore);
+            }
+            // But not while a need is at 0 and they know of nothing that helps. Then they go and look for something, as they would without the order.
+            if (holds && choice==null && wants && FindUncoveredNeedExploration(mind,actor,identity,known,routes,plan,Later,
+                    hazardActive,hereHazardScore,hereSeverity,out _,out _,out _,out bool nothingLeft) && nothingLeft)
+            {
+                starves=true;
+                holds=false;
             }
             if (assetOffer != null && (plan != null || waiting > 0) && assetOffer.Score <= Math.Max(plan?.Value ?? 0, waiting))
             {
@@ -654,7 +663,7 @@ internal sealed partial class Behavior
             bool kept=Protected();
             if (mind.Directions!=null &&
                 Investigate(ref mind,identity,actor,known,routes,threshold,ref depart,choice?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,
-                    told => works ? 0 : Unmet(waiting==0 && b.Deposit!=null, kept, told),plan) is {} lead)
+                    told => works ? 0 : Unmet(starves || waiting==0 && b.Deposit!=null, kept, told),plan) is {} lead)
             {
                 carryingRoute=lead;
                 plan=null;
@@ -826,7 +835,7 @@ internal sealed partial class Behavior
         if (!assigned && carryingRoute==null && !blockedForShelter && Coordinator != null && Coordinator.TryOrganize(mind, plan == null && waiting == 0 && exploreOverrideRoute == null))
             return ClearDiscretionaryForPreemption(mind, "shared") with { Due = tick + 1, Priority = Urgency(mind.Profile, tick + 1) };
         // With an order in hand they wait where they are, or leave for a commitment. They don't go home or look around instead.
-        bool staysPut = holds || assigned && waiting > 0;
+        bool staysPut = holds || assigned && waiting > 0 && !starves;
         if (route == null && wants && !thinking && !blockedForShelter && !staysPut)
         {
             if (FindUncoveredNeedExploration(mind, actor, identity, known, routes, null, Later,

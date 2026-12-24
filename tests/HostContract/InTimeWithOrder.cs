@@ -115,6 +115,13 @@ internal static partial class InTimeForLaterContract
                     if (order == "closed") land.Game.ReportFacility(new(Me, "home", "guild", 2, land.Now, true, true, []));
                     land.To(now + 60);
                     string at = $"Food {food}, hut {far} away, job worth {importance}, order {order}: {land}";
+                    if (food == 0)
+                    {
+                        // They have nothing left, so they look around at once, even if they come too late for everything else (#503).
+                        Require(land.Log.First(e => e.Step != null) is { Kind: "explore" } first && first.Tick == now, $"They don't wait. {at}");
+                        Require(land.Done("job") == (importance == 95 && far == 1 ? now + 10 : null) && OrderDone(land) == (far == 1), $"They can only do the rest if it's not far. {at}");
+                        continue;
+                    }
                     // If they know that they can go on with the order before they could start on a smaller job, they don't leave at all.
                     Require(land.Log.FirstOrDefault(e => e.Kind == "seek")?.Tick == (order == Early && importance == 10 ? null : now + 7), $"They leave for the job in time. {at}");
                     Require(land.Done("job") == (importance == 95 ? now + 10 : null), $"The job only if it's worth more than the order. {at}");
