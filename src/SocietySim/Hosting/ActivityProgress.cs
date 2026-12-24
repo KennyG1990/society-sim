@@ -104,6 +104,7 @@ internal sealed partial class Behavior
         p=p with { Proof=ProgressHash(m.Profile.ActorId,p) };
         Require(queue.Remove(Key(m)),"Missing activity.");
         targets[intent.TargetId]=t with { Units=t.Units-units*delta,Reserved=t.Reserved-intent.Units };
+        if (delta > 0) BeforeNeedMutation?.Invoke(m.Profile.ActorId, tick);
         actors[m.Profile.ActorId]=actor with { Levels=levels,Last=last with { State="interrupted" } };
         activeRules[rule.ActionId]--;
         pending--;

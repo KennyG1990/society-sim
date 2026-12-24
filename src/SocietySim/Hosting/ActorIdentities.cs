@@ -23,6 +23,7 @@ internal sealed class ActorIdentities
     internal int Count => actors.Count;
     internal long DisplayNameVersion => displayNameVersion;
     internal bool Known(string actor) => actors.ContainsKey(actor);
+    internal ActorIdentity? FindUnsafe(string actorId) => actors.TryGetValue(actorId, out var value) ? value : null;
     internal string? DisplayNameOf(string actorId) => actors.TryGetValue(actorId, out var value) ? value.DisplayName : null;
     internal string? SafeUniqueDisplayNameOf(string actorId)
     {

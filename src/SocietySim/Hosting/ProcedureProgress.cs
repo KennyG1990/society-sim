@@ -538,7 +538,10 @@ internal sealed partial class Behavior
             };
         }
         if (updatedLevels != null)
+        {
+            BeforeNeedMutation?.Invoke(r.ActorId, tick);
             actors[r.ActorId] = actors[r.ActorId] with { Levels = updatedLevels };
+        }
 
         long? capRev = null;
         if (w.CapacityClaim is { } wc)
