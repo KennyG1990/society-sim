@@ -38,7 +38,7 @@ internal static partial class InquiryContract
         private int map;
 
         internal Scene(string directory, Site[] sites, ActionRule[] actions, (string Target, string Resource, int Units)[] targets, int food = 40, int rest = 90,
-            InquiryRule? rule = null, bool host = false, int retention = 1_000, string home = "room", int people = 1, bool off = false, long start = 0, string[]? modules = null)
+            InquiryRule? rule = null, bool host = false, int retention = 1_000, string home = "room", int people = 1, bool off = false, long start = 0, string[]? modules = null, int hunger = 1)
         {
             manifest = new(1, "scene", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", .. modules ?? []]);
             slot = Path.Combine(directory, $"scene-{Guid.NewGuid():N}.sim");
@@ -46,7 +46,7 @@ internal static partial class InquiryContract
             Game = EngineSession.Connect(manifest, slot);
             scene = this;
             if (!off) Game.SetInquiry(rule ?? new(1, 32, 12));
-            Game.DefineNeed(new("food", 100, 0));
+            Game.DefineNeed(new("food", 100, 0, hunger));
             Game.DefineNeed(new("rest", 100, 0));
             foreach (string r in actions.Select(a => a.ResourceId).Concat(targets.Select(t => t.Resource)).Distinct()) Game.DefineResource(new(r, 1_000_000));
             foreach (var a in actions) Require(Game.DefineAction(a).Applied, "Setup: every action must be defined.");

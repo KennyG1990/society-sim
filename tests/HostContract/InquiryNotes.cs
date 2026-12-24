@@ -195,6 +195,18 @@ internal static partial class InquiryContract
             "room", (meal * 1_000 / 10_000 - 1) * 5, Has("questions", there), Saw(At("room", ["yard"], ["shelf:meal:0"])));
     }
 
+    // The shelf nearly always fills by itself, so carrying helps only a little more. There's nothing to carry, and harvesting never helped.
+    // That's less than 1 in 10,000. Because the need counts a hundred times, it's still worth it.
+    private static void LessThanOneInTenThousand(string directory)
+    {
+        using var s = new Scene(directory, Alone("shelf", "crates", "field"), [Eat, Carry, new("harvest", 1, "corn", 1, 1, [new("rest", -1)])], [Shelf, ("crates", "crate", 0), ("field", "corn", 50)], food: 0, hunger: 100, start: 20);
+        s.Knowing(book =>
+        {
+            Has("remedies", Helped("carry", "short:meal", 8, 0), Helped("harvest", "short:crate", 0, 62), Helped("harvest", "short:meal", 0, 62))(book);
+            Has("waits", Watched("short:meal", 17, 18))(book);
+        }, x => Require(x.Run().Events[0].Step?.ActionId == "harvest", "They must try it."));
+    }
+
     // Nothing they do ever helps, four steps deep, and the need counts a hundred times. They go on trying.
     private static void HoweverUnlikely()
     {
@@ -237,6 +249,7 @@ internal static partial class InquiryContract
         EveryPlaceIsAQuestion(directory);
         WhatTheyWouldDoInstead(directory);
         HowUnlikelyIdeasCount(directory);
+        LessThanOneInTenThousand(directory);
         HoweverUnlikely();
         TheyPickAnew(directory);
     }
