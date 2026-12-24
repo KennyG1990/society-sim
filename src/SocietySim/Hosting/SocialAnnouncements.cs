@@ -75,6 +75,7 @@ internal sealed partial class Social
     private readonly Dictionary<string, (string Subject, string Predicate, string Value, int ActiveAnnouncements, bool Persistent)> occurrenceClaims = new(StringComparer.Ordinal);
     private readonly Dictionary<string, AnnouncementMeta> announcementMeta = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> retractionByTarget = new(StringComparer.Ordinal);
+    private long earliestLearnUntil = long.MaxValue;
 
     internal bool HasLearnableAnnouncements(string siteId, long atTick)
     {
@@ -89,14 +90,15 @@ internal sealed partial class Social
         return false;
     }
 
-    internal bool HasActiveOccurrence(string actorId, string occurrence, long atTick)
+    internal bool HasActiveOccurrence(string actorId, string occurrence, long atTick, HashSet<string>? pendingRetractedOrigins = null)
     {
-        if (!inbox.TryGetValue(actorId, out var box))
+        if (!occurrenceReports.TryGetValue((actorId, occurrence), out var list))
             return false;
-        foreach (var r in box.Values)
+        for (int i = 0; i < list.Count; i++)
         {
-            if (r.Retracts == null && r.Occurrence == occurrence &&
-                r.Received <= atTick && atTick < r.Until &&
+            var r = list[i];
+            if (r.Received <= atTick && atTick < r.Until &&
+                (pendingRetractedOrigins == null || !pendingRetractedOrigins.Contains(r.Origin)) &&
                 !IsWithdrawnAt(actorId, r.Origin, atTick))
                 return true;
         }
@@ -185,6 +187,8 @@ internal sealed partial class Social
     {
         var node = announcementsOrder.AddLast(rec);
         announcementsById[rec.AnnouncementId] = node;
+        if (rec.LearnUntil < earliestLearnUntil)
+            earliestLearnUntil = rec.LearnUntil;
         if (!announcementsBySite.TryGetValue(rec.SiteId, out var siteList))
             announcementsBySite[rec.SiteId] = siteList = [];
         siteList.Add(rec);
@@ -206,6 +210,8 @@ internal sealed partial class Social
         if (!announcementsById.Remove(rec.AnnouncementId, out var node))
             return;
         announcementsOrder.Remove(node);
+        if (announcementsOrder.Count == 0)
+            earliestLearnUntil = long.MaxValue;
         if (announcementsBySite.TryGetValue(rec.SiteId, out var siteList))
         {
             for (int i = 0; i < siteList.Count; i++)
@@ -240,18 +246,22 @@ internal sealed partial class Social
 
     internal void PruneAnnouncements(long currentTick)
     {
-        if (announcementsOrder.Count == 0) return;
+        if (announcementsOrder.Count == 0 || currentTick < earliestLearnUntil) return;
+        long nextEarliest = long.MaxValue;
         var cur = announcementsOrder.First;
         while (cur != null)
         {
             var next = cur.Next;
             if (cur.Value.LearnUntil <= currentTick)
                 RemoveAnnouncementEntry(cur.Value);
+            else if (cur.Value.LearnUntil < nextEarliest)
+                nextEarliest = cur.Value.LearnUntil;
             cur = next;
         }
+        earliestLearnUntil = nextEarliest;
     }
 
-    private bool CanDeliverAnnouncement(string actorId, SocialAnnouncementRecord rec, long deliveryTick)
+    private bool CanDeliverAnnouncement(string actorId, SocialAnnouncementRecord rec, long deliveryTick, HashSet<string>? pendingRetractedOrigins = null)
     {
         if (departed.Contains(actorId)) return false;
         inbox.TryGetValue(actorId, out var box);
@@ -260,7 +270,7 @@ internal sealed partial class Social
             if (retractionByTarget.ContainsKey(rec.AnnouncementId)) return false;
             return (box == null || !box.ContainsKey(rec.AnnouncementId)) &&
                    !retracted.Contains((actorId, rec.AnnouncementId)) &&
-                   (rec.Occurrence == null || !HasActiveOccurrence(actorId, rec.Occurrence, deliveryTick));
+                   (rec.Occurrence == null || !HasActiveOccurrence(actorId, rec.Occurrence, deliveryTick, pendingRetractedOrigins));
         }
         return box != null &&
                box.TryGetValue(rec.Retracts, out var targetRep) &&
@@ -357,7 +367,10 @@ internal sealed partial class Social
         foreach (string actorId in resolvedRecipients)
         {
             if (CanDeliverAnnouncement(actorId, rec, req.Tick))
-                Check(!events.ContainsKey(Fingerprint(actorId, "announce/" + rec.AnnouncementId)));
+            {
+                string deliveryId = Fingerprint(actorId, "announce/" + rec.AnnouncementId);
+                Check(!HasEventOrAnnouncement(deliveryId) && deliveryId != rec.AnnouncementId);
+            }
         }
 
         int surviving = 0;
@@ -411,9 +424,32 @@ internal sealed partial class Social
         if (!announcementsBySite.TryGetValue(siteId, out var siteList) || siteList.Count == 0)
             return new(0, []);
 
+        var snapshot = siteList.ToArray();
+        HashSet<string>? seenOccurrences = null;
+        HashSet<string>? pendingRetracts = null;
+        for (int i = 0; i < snapshot.Length; i++)
+        {
+            var ann = snapshot[i];
+            if (ann.Tick > tick || tick >= ann.LearnUntil) continue;
+            if (ann.Until is long until && tick >= until) continue;
+            if (!CanDeliverAnnouncement(actorId, ann, tick, pendingRetracts)) continue;
+            if (ann.Retracts == null && ann.Occurrence != null &&
+                seenOccurrences != null && seenOccurrences.Contains(ann.Occurrence))
+                continue;
+            string deliveryId = Fingerprint(actorId, "announce/" + ann.AnnouncementId);
+            if (HasEventOrAnnouncement(deliveryId))
+            {
+                if (autoArrival) continue;
+                Check(false);
+            }
+            if (ann.Retracts != null)
+                (pendingRetracts ??= new(StringComparer.Ordinal)).Add(ann.Retracts);
+            else if (ann.Occurrence != null)
+                (seenOccurrences ??= new(StringComparer.Ordinal)).Add(ann.Occurrence);
+        }
+
         var deliveredIds = new List<string>();
         // Snapshot list because delivery updates Tick/pruning cleanly inside Apply.
-        var snapshot = siteList.ToArray();
         for (int i = 0; i < snapshot.Length; i++)
         {
             var ann = snapshot[i];
@@ -421,6 +457,11 @@ internal sealed partial class Social
             if (ann.Until is long until && tick >= until) continue;
             if (!CanDeliverAnnouncement(actorId, ann, tick)) continue;
             var ev = BuildAnnouncementDelivery(actorId, ann, tick);
+            if (HasEventOrAnnouncement(ev.EventId))
+            {
+                if (autoArrival) continue;
+                Check(false);
+            }
             if (Apply(ev, ids, autoArrival ? null : world, announcementDelivery: true))
                 deliveredIds.Add(ann.AnnouncementId);
         }

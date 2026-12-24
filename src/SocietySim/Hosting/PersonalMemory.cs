@@ -11,6 +11,8 @@ internal sealed record MemoryCompaction(int FoldedCount, long FoldedThroughTick,
 internal sealed record MemoryImage(string[] Actors, Observation[] Events, KnowledgeCard[]? Cards = null)
 {
     public MemoryCompaction? Compacted { get; init; }
+    // Which of the events are outcomes the engine wrote itself. Only a compacted save says so.
+    public string[]? OwnOutcomes { get; init; }
 }
 
 internal sealed class PersonalMemory
@@ -21,6 +23,9 @@ internal sealed class PersonalMemory
     private int foldedCount;
     private long foldedThroughTick;
     private readonly Dictionary<string, string> foldedHashes = new(StringComparer.Ordinal);
+    // The engine reports the outcome of an intent once. So once such an entry is folded, nothing has to recognize it
+    // again, and only the count remembers it (#404). Everything else can be repeated by the host and keeps a fingerprint.
+    private readonly HashSet<string> ownOutcomes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> actorObsVersions = new(StringComparer.Ordinal);
 
     internal int ActorCount => actors.Count;
@@ -166,7 +171,8 @@ internal sealed class PersonalMemory
         return true;
     }
 
-    public void ObservePersonalOutcome(string receipt, long tick, string text, string actor, string? site, string good, string kind = "meal")
+    /// <param name="once">The engine never repeats this receipt.</param>
+    public void ObservePersonalOutcome(string receipt, long tick, string text, string actor, string? site, string good, string kind = "meal", bool once = false)
     {
         // The host can supply arbitrary event IDs, including one that resembles an engine receipt.
         string id = receipt;
@@ -174,6 +180,7 @@ internal sealed class PersonalMemory
             id = FormattableString.Invariant($"{receipt}/{suffix}");
         Register(actor);
         Observe(new(id, tick, text, [actor], site, kind, good));
+        if (once) ownOutcomes.Add(id);
     }
 
     internal StepCause[] RecentStepCauses(string actorId, long atTick, int maxCount = 2)
@@ -295,7 +302,8 @@ internal sealed class PersonalMemory
     public MemoryImage Capture() =>
         new(actors.Keys.Order(StringComparer.Ordinal).ToArray(), ordered.ToArray(), knowledge.Capture())
         {
-            Compacted = foldedCount > 0 ? new(foldedCount, foldedThroughTick, new(foldedHashes, StringComparer.Ordinal)) : null
+            Compacted = foldedCount > 0 ? new(foldedCount, foldedThroughTick, new(foldedHashes, StringComparer.Ordinal)) : null,
+            OwnOutcomes = ownOutcomes.Count > 0 ? [.. ordered.Select(o => o.EventId).Where(ownOutcomes.Contains)] : null
         };
 
     public MemoryImage CaptureCompacted(CompactionPolicy policy, HashSet<string>? protectedIds)
@@ -326,24 +334,29 @@ internal sealed class PersonalMemory
 
         List<Observation> retained = new(ordered.Count);
         Dictionary<string, string> nextHashes = new(foldedHashes, StringComparer.Ordinal);
+        List<string> own = [];
         long nextThrough = foldedThroughTick;
         for (int i = 0; i < ordered.Count; i++)
         {
             var o = ordered[i];
+            bool isOwn = ownOutcomes.Contains(o.EventId);
             if (keep[i])
             {
                 retained.Add(o);
+                if (isOwn) own.Add(o.EventId);
             }
             else
             {
-                nextHashes[o.EventId] = Fingerprint(o);
+                if (!isOwn) nextHashes[o.EventId] = Fingerprint(o);
                 nextThrough = Math.Max(nextThrough, o.Tick);
             }
         }
-        int nextCount = nextHashes.Count;
+        // Only statistics use the exact number, so a very old world stops counting instead of failing to save.
+        int nextCount = (int)Math.Min(int.MaxValue, (long)foldedCount + ordered.Count - retained.Count);
         return new(actors.Keys.Order(StringComparer.Ordinal).ToArray(), retained.ToArray(), knowledge.Capture())
         {
-            Compacted = nextCount > 0 ? new(nextCount, nextThrough, nextHashes) : null
+            Compacted = nextCount > 0 ? new(nextCount, nextThrough, nextHashes) : null,
+            OwnOutcomes = own.Count > 0 ? [.. own] : null
         };
     }
 
@@ -362,11 +375,21 @@ internal sealed class PersonalMemory
 
     public static PersonalMemory Restore(MemoryImage image)
     {
+        if (image.Events.Contains(null!)) throw new InvalidDataException("Invalid memory in checkpoint.");
+        try { return Read(image); }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+        {
+            throw new InvalidDataException("Invalid memory in checkpoint.", e);
+        }
+    }
+
+    private static PersonalMemory Read(MemoryImage image)
+    {
         var book = new PersonalMemory();
         if (image.Compacted is { } compacted)
         {
             if (compacted.FoldedCount < 1 || compacted.FoldedThroughTick < 0 || compacted.FoldedHashes == null ||
-                compacted.FoldedHashes.Count != compacted.FoldedCount)
+                compacted.FoldedHashes.Count > compacted.FoldedCount)
                 throw new InvalidDataException("Invalid memory epoch compaction metadata.");
             foreach (var (eventId, hash) in compacted.FoldedHashes)
             {
@@ -384,6 +407,9 @@ internal sealed class PersonalMemory
             if (!book.Observe(entry)) throw new InvalidDataException("Duplicate observation in checkpoint.");
             book.NoteObservationTick(entry.Tick);
         }
+        if (image.OwnOutcomes is { } own && (own.Length == 0 || own.Any(id => id == null ||
+                !book.events.TryGetValue(id, out var e) || e.Kind != "behavior" || e.Witnesses.Length != 1 || !book.ownOutcomes.Add(id))))
+            throw new InvalidDataException("Invalid list of action outcomes in checkpoint.");
         foreach (var card in image.Cards ?? []) if (!book.Learn(card)) throw new InvalidDataException("Duplicate knowledge in checkpoint.");
         book.knowledge.ValidateLessons(book.Registered);
         return book;

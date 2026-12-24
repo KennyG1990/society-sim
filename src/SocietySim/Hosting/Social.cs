@@ -73,6 +73,8 @@ internal sealed partial class Social
 {
     private readonly Dictionary<string, SocialEvent> events = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Dictionary<string, SocialReport>> inbox = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string ActorId, string Occurrence), List<SocialReport>> occurrenceReports = new();
+    private readonly Dictionary<(string ActorId, string Origin), List<SocialReport>> withdrawalsByTarget = new();
     private readonly Dictionary<string, LiveNews> live = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TellableNews> tellable = new(StringComparer.Ordinal);
     private readonly HashSet<(string Recipient,string Origin)> retracted = [];
@@ -100,9 +102,18 @@ internal sealed partial class Social
     internal bool IsHearsay(string id) => events.TryGetValue(id, out var e) && e.Kind is "tell" or "reading" or "lie" or "courier" or "announceDelivery";
     internal bool IsFirsthandObservation(string id) => events.TryGetValue(id, out var e) && e.Kind == "see" && !deceptions.ContainsKey(id) && !resolved.Contains(id);
 
-    private bool IsWithdrawnAt(string actorId, string originId, long at, Func<string, bool>? available = null) =>
-        inbox.TryGetValue(actorId, out var wbox) &&
-        wbox.Values.Any(w => w.Retracts == originId && w.Received <= at && (available == null || available(w.Receipt)));
+    private bool IsWithdrawnAt(string actorId, string originId, long at, Func<string, bool>? available = null)
+    {
+        if (!withdrawalsByTarget.TryGetValue((actorId, originId), out var list))
+            return false;
+        for (int i = 0; i < list.Count; i++)
+        {
+            var w = list[i];
+            if (w.Received <= at && (available == null || available(w.Receipt)))
+                return true;
+        }
+        return false;
+    }
 
     internal string? EvidenceBasis(string actor, string evidenceId, long asOfTick)
     {
@@ -406,6 +417,18 @@ internal sealed partial class Social
     {
         if (!inbox.TryGetValue(who, out var store)) inbox.Add(who, store = new(StringComparer.Ordinal));
         store.Add(row.Origin, row);
+        if (row.Retracts == null && row.Occurrence != null)
+        {
+            if (!occurrenceReports.TryGetValue((who, row.Occurrence), out var occList))
+                occurrenceReports[(who, row.Occurrence)] = occList = [];
+            occList.Add(row);
+        }
+        else if (row.Retracts != null)
+        {
+            if (!withdrawalsByTarget.TryGetValue((who, row.Retracts), out var wList))
+                withdrawalsByTarget[(who, row.Retracts)] = wList = [];
+            wList.Add(row);
+        }
         if (!live.TryGetValue(who,out var current)) live.Add(who,current=new());
         current.Receive(row,withdrawn:retracted.Contains((who,row.Origin)),
             takesBack:row.Retracts==null ? null : store.GetValueOrDefault(row.Retracts));
@@ -424,10 +447,9 @@ internal sealed partial class Social
         ModuleCatalog.CheckId(e.ActorId,"actor");
         ModuleCatalog.CheckId(e.EventId,"event");
         if (events.TryGetValue(e.EventId, out var old)) { Check(old == e); return false; }
-        if (e.Kind != "announceDelivery")
-            Check(!announcementsById.ContainsKey(e.EventId) &&
-                  !announcementMeta.ContainsKey(e.EventId) &&
-                  !retractionByTarget.ContainsKey(e.EventId));
+        Check(!announcementsById.ContainsKey(e.EventId) &&
+              !announcementMeta.ContainsKey(e.EventId) &&
+              !retractionByTarget.ContainsKey(e.EventId));
         string a = e.ActorId, b = e.Other ?? "", key = e.Subject ?? "";
         Check(e.Mandate==null || (e.Kind is "found" or "assemble") && e.Mandate.Valid);
         Check(e.Personality == null || e.Kind == "personality");
@@ -607,6 +629,7 @@ internal sealed partial class Social
                 var author=events[reference].ActorId;
                 var page=inbox[author][reference];
                 Check(page.Until>e.Tick && (!inbox.TryGetValue(a,out var prior) || !prior.ContainsKey(reference)));
+                Check(page.Occurrence == null || !HasActiveOccurrence(a, page.Occurrence, e.Tick));
                 Receive(a,page with { Channel="archive", Receipt=e.EventId, Speaker=author, Received=e.Tick,
                     Parent=page.Receipt, Hops=1, Confidence=page.Confidence*9/10, AlreadyObserved=null });
                 break;

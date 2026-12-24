@@ -132,7 +132,7 @@ public sealed partial class EngineSession : IDisposable
                 slot = Path.GetFullPath(checkpoint);
                 lease = new FileStream(slot + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                 if (expectedHash != null || File.Exists(slot)) image = Read(slot, expectedHash);
-                ValidateLoadedImage(image);
+                ValidateLoadedImage(image, plan);
             }
             Apply(plan, manifest.RetrievalDomains);
         }
@@ -153,12 +153,16 @@ public sealed partial class EngineSession : IDisposable
         checkpointEncoding = manifest.CheckpointEncoding ?? "plain";
         compactionPolicy = manifest.Compaction ?? new CompactionPolicy();
         image = ReadFromStream(checkpointStream, expectedHash);
-        ValidateLoadedImage(image);
+        ValidateLoadedImage(image, plan);
         Apply(plan, manifest.RetrievalDomains);
     }
 
-    private void ValidateLoadedImage(Image loaded)
+    private void ValidateLoadedImage(Image loaded, HostPlan plan)
     {
+        // Memory is checked before anything reads it, also when it stays switched off, because then it's written back as it is.
+        // Apply takes this one over, so nothing is restored twice.
+        var checkedMemory = loaded.Memory == null ? null : PersonalMemory.Restore(loaded.Memory);
+        if (plan.Enabled.Contains("memory")) memory = checkedMemory;
         ValidateEstates(loaded);
         LoadTerminalActors(loaded);
         ValidateInstructions(loaded);
@@ -207,7 +211,10 @@ public sealed partial class EngineSession : IDisposable
         {
             if (loaded.Identities == null)
                 throw new InvalidDataException("Missing identity state for stored social history.");
-            Social.Restore(loaded.Social, ActorIdentities.Restore(loaded.Identities));
+            var checkedIds = identities ?? ActorIdentities.Restore(loaded.Identities);
+            if (plan.Enabled.Contains("identity")) identities = checkedIds;
+            var checkedSocial = Social.Restore(loaded.Social, checkedIds);
+            if (plan.Enabled.Contains("social")) social = checkedSocial;
         }
         if (loaded.Workday != null)
         {
@@ -588,6 +595,8 @@ public sealed partial class EngineSession : IDisposable
                 EmitDelta(atTick,"behavior","actorMoved",actorId:actorId,siteId:toSite,subjectId:fromSite,referenceId:reason);
                 LearnAnnouncementsOnArrival(actorId, toSite, atTick, reason);
             };
+            behavior.SustainedReleasedDelta=(atTick,actorId,siteId)=>
+                LearnAnnouncementsOnArrival(actorId, siteId, atTick, "sustainedReleased");
             behavior.SocialBlocked=coalitions==null ? null : (actorId,otherId,siteId,atTick)=>
                 coalitions.BlocksUnrestricted(actorId,otherId,siteId,atTick,ActiveDepSeq);
             behavior.SiteBlocked=coalitions==null ? null : (actorId,siteId,atTick)=>
@@ -734,7 +743,13 @@ public sealed partial class EngineSession : IDisposable
         };
     }
 
-    private Image CaptureForEncoding() => checkpointEncoding == "br2" ? CaptureCompacted() : Capture();
+    private Image CaptureForEncoding()
+    {
+        if (checkpointEncoding == "br2") return CaptureCompacted();
+        // Other formats drop nothing, so they needn't say whose outcomes these are.
+        var full = Capture();
+        return full.Memory?.OwnOutcomes == null ? full : full with { Memory = full.Memory with { OwnOutcomes = null } };
+    }
 
     private static IEnumerable<string> WorkAccounts(WorkdaySetup roster) =>
         roster.Residents.Select(x=>x.Account).Concat(roster.Routes.Select(x=>x.Employer))
@@ -831,11 +846,7 @@ public sealed partial class EngineSession : IDisposable
             ? ev[^1].Event?.Tick ?? ev[^1].Support!.Tick
             : 0;
     private static long SkillsImageTick(SkillsImage? img) =>
-        img?.Events is { Length: > 0 } ev
-            ? ev[^1].Gain?.Tick ?? ev[^1].StartApprentice?.Tick ?? ev[^1].ApprenticeShift?.Tick ??
-              ev[^1].ManageApprentice?.Tick ?? ev[^1].CreateProject?.Tick ?? ev[^1].AssignCrew?.Tick ??
-              ev[^1].CommitPool?.Tick ?? ev[^1].CompleteStage?.Tick ?? ev[^1].ManageProject!.Tick
-            : 0;
+        img?.Events is { Length: > 0 } ev ? SkillsBook.TryEntryTick(ev[^1]) ?? 0 : 0;
     private static long SocialImageTick(SocialImage? img) =>
         img == null ? 0 : Math.Max(
             MaxTickOrZero(img.Events, e => e.Tick),
@@ -4072,7 +4083,7 @@ public sealed partial class EngineSession : IDisposable
                     throw new InvalidDataException("Invalid br2 epoch metadata.");
                 PublishEpochIfBr2(true, restored);
             }
-            else if (restored.Epoch != null || restored.Memory?.Compacted != null ||
+            else if (restored.Epoch != null || restored.Memory?.Compacted != null || restored.Memory?.OwnOutcomes != null ||
                      restored.Economy?.Compacted != null || restored.Workday?.Compacted != null ||
                      restored.Behavior?.Autonomy?.FoldedMap != null || restored.Markets?.Folded != null ||
                      restored.Behavior?.CompactedNeedDeltas != null ||

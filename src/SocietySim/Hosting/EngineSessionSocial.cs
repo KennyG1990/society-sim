@@ -132,7 +132,7 @@ public sealed partial class EngineSession
 
     private void LearnAnnouncementsOnArrival(string actorId, string siteId, long atTick, string reason)
     {
-        if (reason is not ("arrived" or "journeyStopped") || social == null || identities == null)
+        if (reason is not ("arrived" or "journeyStopped" or "sustainedReleased") || social == null || identities == null)
             return;
         if (!social.HasLearnableAnnouncements(siteId, atTick))
             return;

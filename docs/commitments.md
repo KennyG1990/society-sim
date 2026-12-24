@@ -29,6 +29,30 @@ Late calls:
 
 `autonomyStatus.actor.goals` shows `revokedAt`, the tick in which a commitment was revoked. It's also in the save, so older engines can't open a save with a commitment that was revoked on this version. Saves from older versions open. Their revoked commitments have no such tick and are dropped first.
 
+## Nobody told them where
+
+An actor with an open commitment who doesn't know a place for it goes looking. You don't have to switch this on.
+
+- **A known place** is one the actor remembers with the right target, or with any target of the action's resource if the commitment names none. It counts even if it's empty or closed right now. A [direction](#give-one-actor-directions) counts too, if the actor knows a way there and hasn't been there yet.
+- **Where they look:** the nearest place they don't remember. If several are equally near, the order depends on the actor and the search. Places they heard are empty come last. In danger the usual rules apply.
+- **What comes first:** the search is worth as much as the work itself would be, counted from the place they're going to look at. A stronger need, asset return or long activity comes first, also a need for which they'd have to look for a place themselves. So does a lead that is worth more. Actors with a work order finish it first.
+- **Other commitments:** they only go where they can still be on time for every later commitment that is worth more. If the nearest place is too far for that, they try the next one.
+  - A later commitment counts if they remember a place for it or have directions, could work there, and have the strength for it as things are now. How often it worked before changes what it's worth, as usual.
+  - A lead doesn't count if following it would make them miss a commitment that is worth more. They won't follow it anyway.
+  - Directions only help until they expire. With them, an actor has to be there before that.
+  - The whole way counts, there and from there to the other commitment. A road back can be longer than the road there, or closed. From a place they have never seen, they expect to go back the way they came. If that turns out longer, they can be late.
+  - They reach the place before the other commitment opens. With directions, they are also at the other commitment by then. So they don't set off just to turn back.
+- **After a search:** they go home if they get there before they'd have to leave again. Otherwise they wait where they are and leave early enough. If the way leads through a dangerous place, they only set off once the commitment is open. A smaller commitment that starts sooner, or a smaller lead, must leave time for the better one too.
+- **When it ends:** when they know a place, when the window closes, or after `retention` ticks, because by then they forget what they saw first. There's one search per window. A new revision allows another one.
+- **Too late for this window:** they still look if the commitment recurs, they'd get there in time to do the work in the next window, they'll remember the place when it opens, and they have nothing else to do. Otherwise they don't.
+- **No search** for work they can't do: a missing tag, a need they don't have, or too little of a need that the action uses up.
+
+One walk looks for all open commitments. `autonomyStatus.actor.choice.reason` is `search`, with the most valuable of them as `goalId`. The step has the purpose `explore`. With `attributeCauses`, its second cause is `{"kind":"goal","referenceId":"job","subjectId":"search"}`.
+
+In `autonomyStatus.actor.goals`, `searchedAt` is the tick in which the search began. It goes when the commitment is fulfilled or revised. It's in the save too, so older engines can't open a save with it. Saves from older versions open.
+
+A search can fail. The nearest places come first, so a far place can stay unfound if there are more places on the way than an actor sees within `retention`. An actor whose needs are always stronger doesn't look either. Give directions, or raise the `importance`. A search that is worth more than another commitment can also make the actor miss that one, just as the work itself would.
+
 ## Give one actor directions
 
 A feasible lead competes with immediate needs and available order work. A strict win starts travel while preserving the order and any cargo. Ties keep the current choice. Recheck the site after arrival. A current facility denial blocks directed use until corrected or expired under habitat retention. `accepting` controls incoming deliveries only. A full receiving dock can still have accessible resources. Physical authorization remains with the host.
@@ -47,7 +71,7 @@ Send the next revision from the same source to correct the site or set `active` 
 
 Inspect autonomyStatus.actor.choice and goals. A feasible commitment adds 100 times importance (1–100) and 100 times urgency (0–100) divided by one plus slack, minus estimatedCost, to the normal weighted improvement. Experience adjusts the result. A stronger ordinary need wins ties. Compatible goals fulfilled by the same action share its one reservation and effect. The fulfilled value is the start tick of the last credited window. Timely success is required. The legacy workday roster and these timelines are mutually exclusive for the same actor, even while parked. Map shift work to a timed action if the actor must weigh it against other needs. It does not create wages automatically.
 
-**Which one wins?** Ordinary needs count only while at least one need of the actor is below its enrollment `threshold` (by default 75% of the need's capacity). Then a need counts the squares: the units missing before the action, squared, minus the units missing after it, squared, all times the need's `weight`. So the size of your units decides. The table assumes `weight` 1, an action that fills the need completely, a commitment whose own action improves no need at the moment, no cost or travel, and no experience, mood or preference for either action:
+**Which one wins?** Ordinary needs count only while at least one need of the actor is below its enrollment `threshold` (by default 75% of the need's capacity). Then a need counts the squares: the units missing when the actor leaves, squared, minus the units missing after it, squared, all times the need's `weight`. So the size of your units decides. The table assumes `weight` 1, an action that fills the need completely, a commitment whose own action improves no need at the moment, no cost or travel, and no experience, mood or preference for either action:
 
 | Commitment `importance` (no `urgency` or cost) | The need wins from |
 | --- | --- |

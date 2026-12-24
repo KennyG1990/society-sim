@@ -69,7 +69,7 @@ internal sealed partial class Behavior
             var routes = Routes(mind.Place, known, actorId);
             foreach (var opt in Options(mind, identity, known, routes))
             {
-                long score = Score(participant, opt.Rule, tick, opt.Route.Distance);
+                long score = Score(participant, opt.Rule, tick + opt.Route.Distance, opt.Route.Distance);
                 if (score <= 0) continue;
                 list.Add((opt.Rule.ActionId, opt.Target.TargetId, opt.Route.Place,
                     opt.Rule.Cost + opt.Route.Distance, opt.Rule.Duration, score));

@@ -3,7 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using SocietySim.Hosting;
 
-internal static class SocialSiteAnnouncementsContract
+internal static partial class SocialSiteAnnouncementsContract
 {
     private static void Require(bool condition, string message)
     {
@@ -50,6 +50,7 @@ internal static class SocialSiteAnnouncementsContract
         CheckConverseForkFactualHops1AndCoalitionsRestoreTamper(root);
         CheckParkedSocialAnnouncementGuards(root);
         CheckLegacyByteParityAndTamperResistance(root);
+        CheckReviewRegressionsAndMutations(root);
         Console.WriteLine("PASS: #371 site announcements, shared occurrences, presence, arrivals, retractions, epistemic boundaries, courier relay, Converse, forks, 4096 rollover, and tamper checks.");
     }
 

@@ -200,7 +200,7 @@ public sealed partial class EngineSession
         ModuleCatalog.CheckId(e.EventId,"event");
         string owner=e.ActorId;
         var roster=workday?.Capture().Setup??image.Workday?.Setup;
-        if (social!.HasEvent(e.EventId) || council.HasEvent(e.EventId) || social.Outstanding(owner) ||
+        if (social!.HasEventOrAnnouncement(e.EventId) || council.HasEvent(e.EventId) || social.Outstanding(owner) ||
             roster!=null && (ScheduledActors(roster).Contains(owner) || WorkAccounts(roster).Contains(owner)) ||
             image.Cooperation?.People.Any(p=>p.Policy.ActorId==owner)==true || parkedOwners?.Contains(owner)==true ||
             households?.HasActiveMembershipOrShift(owner, e.Tick) == true || parkedHouseholdActors?.Contains(owner) == true ||

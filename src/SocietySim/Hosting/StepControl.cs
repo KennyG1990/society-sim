@@ -67,7 +67,8 @@ internal sealed partial class Behavior
         return hereHazard;
     }
 
-    private StepCause DominantNeedCause(Participant actor, ActionRule rule, long atTick, string? siteId)
+    // The need that counts most in Score, so with what is missing now.
+    private StepCause DominantNeedCause(Participant actor, ActionRule rule, string? siteId)
     {
         string bestNeed = rule.Effects[0].NeedId;
         long bestGain = -1;
@@ -76,7 +77,7 @@ internal sealed partial class Behavior
             if (e.Delta <= 0) continue;
             var levelState = actor.Levels.FirstOrDefault(l => l.NeedId == e.NeedId);
             if (levelState == null || !needs.TryGetValue(e.NeedId, out var needRule)) continue;
-            int level = Level(levelState, atTick);
+            int level = Level(levelState, tick);
             long before = Math.Max(0, needRule.Capacity - level);
             long after = Math.Max(0, before - e.Delta);
             long gain = needRule.Weight * (before * before - after * after);
@@ -117,7 +118,7 @@ internal sealed partial class Behavior
         }
         else
         {
-            primaryCause = DominantNeedCause(actor, rule, tick + rule.Duration, target);
+            primaryCause = DominantNeedCause(actor, rule, target);
             primaryKind = "need";
             primaryId = primaryCause.ReferenceId;
         }
@@ -127,7 +128,7 @@ internal sealed partial class Behavior
     private StepAttribution? BuildWalkAttribution(Mind mind, Participant actor, string purpose, Route route,
         bool discretionaryWalk, string? heldOrderKey, AssetReturnOffer? assetOffer, SustainedCandidate? bestSus,
         Plan? plan, HazardRecord? activeHazard, PersonalMemory? memory, ActorIdentity? identity = null,
-        string? exploreNeedId = null)
+        string? exploreNeedId = null, string? searchGoalId = null)
     {
         if (World.AttributeCauses != true) return null;
         string primaryKind;
@@ -191,7 +192,7 @@ internal sealed partial class Behavior
             }
             else
             {
-                primaryCause = DominantNeedCause(actor, plan.First.Rule, tick + route.Distance + plan.First.Rule.Duration, route.Place);
+                primaryCause = DominantNeedCause(actor, plan.First.Rule, route.Place);
                 primaryKind = "need";
                 primaryId = primaryCause.ReferenceId;
             }
@@ -203,6 +204,8 @@ internal sealed partial class Behavior
             primaryCause = new(primaryKind, route.Place, SiteId: route.First, Tick: tick);
             if (purpose == "explore" && exploreNeedId != null)
                 secondaryCause = new("need", exploreNeedId, Tick: tick);
+            else if (searchGoalId != null)
+                secondaryCause = new("goal", searchGoalId, SubjectId: "search", Tick: tick);
         }
         return BuildAttribution(mind.Profile.ActorId, primaryKind, primaryId, primaryCause, activeHazard, memory, secondaryCause);
     }

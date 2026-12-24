@@ -50,6 +50,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? SustainedActivityVersion { get; init; }
     public int? TargetReconciliationVersion { get; init; }
     public int? HabitatCompactionVersion { get; init; }
+    public int? MemoryFoldingVersion { get; init; }
     public int? NeedDeltaVersion { get; init; }
     public int? NeedReconciliationVersion { get; init; }
     public int? RuntimeLongevityVersion { get; init; }
@@ -110,6 +111,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? NormVersion { get; init; }
     public int? AffectVersion { get; init; }
     public int? SkillMasteryVersion { get; init; }
+    public int? SkillProfileVersion { get; init; }
     public int? ApprenticeshipVersion { get; init; }
     public int? CrewProjectVersion { get; init; }
     public int? SettlementNetworkVersion { get; init; }
@@ -158,10 +160,11 @@ public static class ModuleCatalog
         new("coalitions", [], ["informalCoalitions", "socialNorms"], ["formCoalition", "pledgeCoalition", "declareAction", "defineNorm", "reportNormBreach", "coalitionStatus"], ["social"]) { CoalitionVersion = 1, NormVersion = 1 },
         new("affect", [], ["affectState"], ["recordAffect", "supportAffect", "affectStatus"], ["identity"]) { AffectVersion = 1 },
         new("skills", [], ["skillMastery", "apprenticeships", "crewProjects"],
-            ["recordSkillGain", "skillStatus", "startApprenticeship", "completeApprenticeshipShift",
+            ["recordSkillGain", "skillStatus", "setSkillRustPolicy", "setSkillTalent", "setStartingSkill",
+             "startApprenticeship", "completeApprenticeshipShift",
              "manageApprenticeship", "apprenticeshipStatus", "createCrewProject", "assignCrewMember",
              "commitCrewPool", "completeCrewStage", "manageCrewProject", "crewProjectStatus"],
-            ["identity"]) { SkillMasteryVersion = 1, ApprenticeshipVersion = 1, CrewProjectVersion = 1 },
+            ["identity"]) { SkillMasteryVersion = 1, SkillProfileVersion = 1, ApprenticeshipVersion = 1, CrewProjectVersion = 1 },
         new("network", [], ["settlementNetwork"],
             ["defineSettlement", "defineRoute", "setSettlementRelation", "dispatchCaravan",
              "reportCaravanEvent", "arriveCaravan", "sendDelayedMessage", "deliverDelayedMessages",
@@ -220,7 +223,7 @@ public static class ModuleCatalog
                 SustainedActivityVersion = 1, SustainedEventCompactionVersion = 1, ExecutionPreemptionVersion = 1, TargetReplenishmentVersion = 1,
                 TargetReconciliationVersion = 1, HabitatCompactionVersion = 1, NeedDeltaVersion = 1, NeedReconciliationVersion = 1, RuntimeLongevityVersion = 1,
                 MultiInputBomVersion = 1, ShortageDispatchVersion = 1, TransientHazardsVersion = 1, DiscretionaryIntentsVersion = 1, InclinationVersion = 1, InclinationRolloverVersion = 1, DelayedOutcomeVersion = 1, DeliveryEndpointsVersion = 1, ProcedureProgressVersion = 1, BorrowedAssetsVersion = 1, ActionMemoryVersion = 1 },
-        new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "recall"]),
+        new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "recall"]) { MemoryFoldingVersion = 2 },
         new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply", "turnContextStatus", "replaceTurnContext"], ["memory"])
         {
             SourcedDialogueVersion = 1, DomainVersion = 1, PreferenceVersion = 1, TurnContextVersion = 1,
