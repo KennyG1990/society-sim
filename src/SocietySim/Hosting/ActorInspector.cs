@@ -6,7 +6,10 @@ public sealed record InspectActorRequest(
     string? ObserverId = null,
     long? AsOfTick = null,
     int MemoryLimit = 32,
-    int ChronicleLimit = 32);
+    int ChronicleLimit = 32)
+{
+    public string? MemoryOrderBy { get; init; }
+}
 
 public sealed record ActorPublicIdentity(
     string ActorId,
@@ -61,6 +64,7 @@ public sealed record ActorEpistemicSection(
 {
     public ActorInclinationDiagnostics? Inclinations { get; init; }
     public SensorContactView[]? SensorContacts { get; init; }
+    public RoutineMemorySummary[]? RoutineSummaries { get; init; }
 }
 
 public sealed record ActorInspectionView(
@@ -107,6 +111,8 @@ public sealed partial class EngineSession
             throw new ArgumentException($"Supply memoryLimit between 0 and {InspectorMaxMemoryLimit}.");
         if (request.ChronicleLimit is < 0 or > InspectorMaxChronicleLimit)
             throw new ArgumentException($"Supply chronicleLimit between 0 and {InspectorMaxChronicleLimit}.");
+        if (request.MemoryOrderBy is not (null or "recent" or "weight"))
+            throw new ArgumentException("Select memoryOrderBy 'recent' or 'weight'.");
 
         long asOf = request.AsOfTick ?? CurrentMaxTick();
         var identity = identities?.Resolve(new(ActorId: request.ActorId));
@@ -243,9 +249,15 @@ public sealed partial class EngineSession
             reports = socView?.Reports.Where(r => r.Received <= asOf).ToArray() ?? [];
             relationships = socView?.Relationships ?? [];
             groups = socView?.Groups ?? [];
-            memories = memory?.RecallAsOf(request.ActorId, asOf, request.MemoryLimit) ?? [];
+            memories = memory?.RecallAsOf(request.ActorId, asOf, request.MemoryLimit, request.MemoryOrderBy) ?? [];
             knownDeceptions = social?.AllDeceptionsForActor(request.ActorId, asOf) ?? [];
         }
+
+        RoutineMemorySummary[]? routineSummaries = !externalObserver && memory is { HasMemoryPolicy: true }
+            ? (!memory.Registered(request.ActorId) || request.MemoryLimit <= 0
+                ? []
+                : memory.RecallSummaries(request.ActorId, Math.Min(256, request.MemoryLimit)))
+            : null;
 
         string? incListener = externalObserver
             ? request.ObserverId
@@ -268,7 +280,8 @@ public sealed partial class EngineSession
             chronicleView)
         {
             Inclinations = epistemicInclinations,
-            SensorContacts = sensorContacts
+            SensorContacts = sensorContacts,
+            RoutineSummaries = routineSummaries
         };
 
         return new(

@@ -682,7 +682,7 @@ public sealed partial class EngineSession : IDisposable
             ?? image.Affect?.Events.Select(e => e.Event?.EvidenceId ?? e.Support?.EvidenceId).Where(id => id != null).Select(id => id!)
             ?? [])
             protectedObs.Add(id);
-        var memImg = memory != null ? memory.CaptureCompacted(compactionPolicy, protectedObs) : image.Memory;
+        var memImg = memory != null ? memory.CaptureCompacted(compactionPolicy, protectedObs, CurrentMaxTick()) : image.Memory;
         var ledImg = economy != null ? economy.CaptureCompacted(compactionPolicy) : image.Economy;
         var workImg = workday != null ? workday.CaptureCompacted(compactionPolicy) : image.Workday;
         var behImg = behavior != null ? behavior.CaptureCompacted(compactionPolicy.RetainHabitatChanges, compactionPolicy.RetainNeedDeltas, compactionPolicy.RetainSustainedEvents) : image.Behavior;
@@ -3413,8 +3413,18 @@ public sealed partial class EngineSession : IDisposable
         return RecordApplied(applied, value.Tick, "memory", "observe", eventId: value.EventId,
             actorId: value.Witnesses?.FirstOrDefault(), siteId: value.Site, subjectId: value.Subject, isPrivate: true);
     }
-    public Recollection[] Recall(string actor, int limit = 16, string? subject = null, string? kind = null) =>
-        Enabled(memory, "memory").Recall(actor, limit, subject, kind);
+    public bool SetMemoryPolicy(MemoryPolicy rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        CheckForkMutation();
+        var store = Enabled(memory, "memory");
+        return RecordApplied(store.SetMemoryPolicy(rule), CurrentMaxTick(), "memory", "memoryPolicy",
+            referenceId: rule.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+    public Recollection[] Recall(string actor, int limit = 16, string? subject = null, string? kind = null, string? orderBy = null, long? asOfTick = null) =>
+        Enabled(memory, "memory").Recall(actor, limit, subject, kind, orderBy, asOfTick, CurrentMaxTick());
+    public RoutineMemorySummary[] RecallSummaries(string actor, int limit = 32, string? subject = null, string? kind = null) =>
+        Enabled(memory, "memory").RecallSummaries(actor, limit, subject, kind);
     public bool OpenAccount(OpeningBalance value)
     {
         ArgumentNullException.ThrowIfNull(value);
@@ -4066,6 +4076,7 @@ public sealed partial class EngineSession : IDisposable
                 PublishEpochIfBr2(true, restored);
             }
             else if (restored.Epoch != null || restored.Memory?.Compacted != null || restored.Memory?.OwnOutcomes != null ||
+                     restored.Memory?.RoutineSummaries != null ||
                      restored.Economy?.Compacted != null || restored.Workday?.Compacted != null ||
                      restored.Behavior?.Autonomy?.FoldedMap != null || restored.Markets?.Folded != null ||
                      restored.Behavior?.CompactedNeedDeltas != null ||
