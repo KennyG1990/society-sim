@@ -11,7 +11,7 @@ internal static partial class InTimeForLaterContract
     private static readonly string[] Blocked = ["no tool", "closed", "no room", "too early", "handed in"];
 
     /// <summary>They have an order for the desk at home, and something keeps them from it. "too early" opens at <paramref name="from"/>.</summary>
-    private static void Give(Land land, string order, int importance = 50, long from = 500, int takes = 2, string where = "home")
+    private static void Give(Land land, string order, int importance = 50, long from = 500, int takes = 2, string where = "home", int within = 1_000)
     {
         long now = land.Now;
         land.Game.DefineProcedure(new("carve", 1, [new("cut", "raw", "done", takes, Tool: order == "no tool" ? "saw" : null, Start: order == "too early" ? from : 0)
@@ -23,7 +23,7 @@ internal static partial class InTimeForLaterContract
             land.Game.BindActor(new("bob", "bob", "person"));
             land.Game.ReportCapacity(new(where, "rack", "guild", 1, now, 1, false));
         }
-        Require(land.Game.OpenOrder(new("coat-order", Me, "coat", 1, "raw", "carve", 1, "done", where, "guild", now + 1_000, importance)), $"Setup: order. {order}");
+        Require(land.Game.OpenOrder(new("coat-order", Me, "coat", 1, "raw", "carve", 1, "done", where, "guild", now + within, importance)), $"Setup: order. {order}");
         if (order == "handed in") land.Game.DepositOrder(new("coat-order", Me, "coat", 1, "raw", where, "guild", 0, 1, now, now + 400, 1));
     }
 
@@ -93,6 +93,250 @@ internal static partial class InTimeForLaterContract
                 Require(OrderDone(land), $"In the end the order is done. {at}");
                 Require(importance != 95 || land.Log.All(e => e.Step?.Destination != "attic"), $"They turn back at once. {at}");
                 Require(importance != 20 || land.Log.Count(e => e.Kind is "seek" or "return" && e.Step!.Destination == "hall" && e.Tick < now + 12) == 1, $"They don't turn around. {at}");
+            }
+    }
+
+    private const string Early = "too early";
+
+    // They are hungry, and nothing they know of helps. With an order in hand they don't look around for food, also not when it's time to leave for a job.
+    private static void HungryWithOrder(string root)
+    {
+        foreach (string order in new[] { "closed", Early })
+            foreach (int food in new[] { 60, 0 })
+                foreach (var (far, importance) in new[] { (1, 10), (1, 95), (20, 10), (20, 95) })
+                {
+                    using var land = new Land(Path.Combine(root, $"hungry-{order}-{food}-{far}-{importance}.sim"), $"home-attic:3 home-hut:{far}", execution: "host");
+                    land.Learn("attic");
+                    long now = land.Now;
+                    land.Game.AddNeed(new(Me, "food", food));
+                    Give(land, order, 90, now + 9, within: 30);
+                    land.Commit("job", now + 10, now + 12, importance, "attic");
+                    land.To(now + 9);
+                    if (order == "closed") land.Game.ReportFacility(new(Me, "home", "guild", 2, land.Now, true, true, []));
+                    land.To(now + 60);
+                    string at = $"Food {food}, hut {far} away, job worth {importance}, order {order}: {land}";
+                    // If they know that they can go on with the order before they could start on a smaller job, they don't leave at all.
+                    Require(land.Log.FirstOrDefault(e => e.Kind == "seek")?.Tick == (order == Early && importance == 10 ? null : now + 7), $"They leave for the job in time. {at}");
+                    Require(land.Done("job") == (importance == 95 ? now + 10 : null), $"The job only if it's worth more than the order. {at}");
+                    Require(OrderDone(land), $"The order is due in 30. {at}");
+                    Require(land.Log.Where(e => e.Kind == "explore").All(e => e.Tick >= now + 12) && land.Log.Any(e => e.Kind == "explore"), $"They only look around once the order is done. {at}");
+                }
+    }
+
+    // The order opens at a time they know, and it's worth more than the job. The job is three ticks away and takes two.
+    // They'd turn back for the order as soon as they could start on it once they are home again.
+    private static void SmallJobFirst(string root)
+    {
+        // Someone who knows that it won't be possible to go on with the order at that time does the job. It's too dangerous there, or too late by then.
+        foreach (string what in new[] { "fire", "late", "nothing" })
+        {
+            using var land = new Land(Path.Combine(root, $"small-{what}.sim"), "home-shop:1 home-attic:3", execution: "host");
+            land.Learn("shop", "attic");
+            long now = land.Now;
+            if (what == "fire") land.Game.ReportHazard(new("fire", "site", 90, "fire", now, now + 500, 1, "guild", ["shop"]));
+            Give(land, Early, 80, now + 12, where: "shop", within: what == "late" ? 13 : 100);
+            land.Commit("job", now + 10, now + 12, 20, "attic");
+            land.To(now + 40);
+            Require(land.Done("job") == (what == "nothing" ? null : now + 10) && OrderDone(land) == (what == "nothing"), $"{what}: {land}");
+        }
+        foreach (string where in new[] { "home", "lane" })
+            foreach (int from in new[] { 5, 11, 12, 13, 14, 15, 16, 30 })
+            {
+                using var land = new Land(Path.Combine(root, $"small-{where}-{from}.sim"), Lane, execution: "host");
+                land.Learn("lane", "attic");
+                long now = land.Now;
+                Give(land, Early, 90, now + from, where: where);
+                land.Commit("job", now + 10, now + 12, 20, "attic");
+                land.To(now + 60);
+                // From the attic it's three ticks to the order at home, and one to the lane. From 5 on in the lane, they are done with the order in time for the job.
+                int back = where == "home" ? 3 : 1;
+                bool time = from > 10 + back || from == 5 && where == "lane";
+                string at = $"Order in the {where} from {from}: {land}";
+                Require(land.Done("job") == (time ? now + 10 : null), $"They do the job if there's time before the order. {at}");
+                Require(land.Log.First(e => e.Step?.Work != null).Tick <= now + Math.Max(from, from > 10 + back ? 12 + back : from), $"They are back as soon as they can. {at}");
+                Require(time || land.Log.All(e => e.Step?.Destination != "attic"), $"They don't set off for nothing. {at}");
+            }
+    }
+
+    // What counts is what the job is worth at that moment. If it's just as much as the order, they leave for it, and don't turn back either.
+    private static void JustAsMuch(string root)
+    {
+        foreach (bool under in new[] { false, true })
+        {
+            long worth = 0;
+            foreach (int less in new[] { -1, 0, 1 })
+            {
+                using var land = new Land(Path.Combine(root, $"same-{under}-{less}.sim"), Lane, execution: "host");
+                land.Learn("attic");
+                long now = land.Now;
+                // They have to leave at 7. The order at home opens at 9, or once they are in the hall at 8.
+                Give(land, under ? "closed" : Early, 50, now + 9);
+                Require(land.Game.SetCommitment(new(Me, "job", "guild", 1, "work", now + 10, now + 12, 60, "desk-attic", EstimatedCost: less < 0 ? 0 : (int)(worth - 5_000 + less))), "Setup: job.");
+                land.To(now + (under && less < 0 ? 9 : 7));
+                if (less < 0)
+                {
+                    Require(land.Mind.Choice is { Reason: "investigate" } c && c.Tick == now + (under ? 8 : 7), $"Setup: they are on their way. {land.Mind.Choice} {land}");
+                    worth = land.Mind.Choice!.Value!.Value;
+                    continue;
+                }
+                if (under) land.Game.ReportFacility(new(Me, "home", "guild", 2, land.Now, true, true, []));
+                land.To(now + 40);
+                Require(land.Done("job") == (less == 0 ? now + 10 : null) && OrderDone(land), $"Worth {less} less than the order, {(under ? "on the way" : "at home")}: {land}");
+                Require(less == 0 || land.Log.All(e => e.Step?.Destination != "lane") && land.Log.Any(e => e.Step?.Destination == "hall") == under, $"They go no further than the hall. {land}");
+            }
+        }
+    }
+
+    // They have left for the small job in the attic. The one that's worth more comes much later, so it's no reason to turn back now.
+    private static void SmallJobThenBigOne(string root)
+    {
+        foreach (string order in Blocked.Prepend("none"))
+            foreach (string where in new[] { "home", "attic" })
+            {
+                using var land = new Land(Path.Combine(root, $"then-{order}-{where}.sim"), Lane, execution: "host");
+                land.Learn("attic");
+                long now = land.Now;
+                if (order != "none") Give(land, order, 20);
+                land.Commit("small", now + 10, now + 12, 60, "attic");
+                land.Commit("big", now + 40, now + 42, 90, where);
+                land.To(now + 50);
+                Require(land.Done("small") == now + 10 && land.Done("big") == now + 40, $"{order}, the big one at the {where}: they do both. {land}");
+            }
+    }
+
+    // They wait at the workshop. The way to the job leads through their home, and on the way the order can go on. That's no reason to turn back there.
+    private static void HomeOnTheWay(string root)
+    {
+        foreach (string map in new[] { "home-shop:3 home-attic:7", "hall-shop:3 hall-attic:7 home-hall:1", "home-shop:3 home-hall:3 hall-attic:4" })
+            foreach (bool closed in new[] { false, true })
+                foreach (int length in new[] { 2, 60 })
+                {
+                    using var land = new Land(Path.Combine(root, $"through-{map.Length}-{closed}-{length}.sim"), map, execution: "host");
+                    land.Learn("attic", "shop");
+                    long now = land.Now;
+                    int roads = map.StartsWith("hall", StringComparison.Ordinal) ? 1 : 0;
+                    land.Commit("first", now, now + 8, 100, "shop");
+                    land.To(now + 5 + roads);
+                    Require(land.Mind.Place == "shop" && land.Done("first") != null, $"Setup: they are at the shop. {land}");
+                    Give(land, closed ? "closed" : Early, 20, now + 12, 6, where: "shop");
+                    land.Commit("job", now + 20, now + 20 + length, 90, "attic");
+                    land.To(now + 11);
+                    if (closed) land.Game.ReportFacility(new(Me, "shop", "guild", 2, land.Now, true, true, []));
+                    land.To(now + 90);
+                    string at = $"{map}, {(closed ? "closed" : "too early")}, open for {length}: {land}";
+                    Require(land.Done("job") == now + 20 && OrderDone(land), $"They do both. {at}");
+                    // With little time they left for the job before the order could go on. With a lot they never had to leave for it.
+                    long left = land.Log.First(e => e.Kind == "seek" && e.Tick > now + 5).Tick - now;
+                    Require(length == 2 ? left == 10 : land.Log.First(e => e.Step?.Work != null).Tick < now + left, $"What comes first? {at}");
+                    Require(length == 60 || land.Log.Count(e => e.Kind is "seek" or "return" && e.Tick >= now + 10 && e.Tick < now + 20) == map.Count(c => c == ':') - roads, $"They go straight there. {at}");
+                }
+    }
+
+    // They have left for the job, and then the way gets shorter: the fire goes out, or there's a new road. Now there would be time to wait, and the order at home can go on.
+    private static void WayGetsShorter(string root)
+    {
+        foreach (string what in new[] { "road", "fire", "nothing" })
+            foreach (int order in new[] { 20, 95 })
+            {
+                using var land = new Land(Path.Combine(root, $"shorter-{what}-{order}.sim"), what == "fire" ? "home-hall:1 hall-lane:1 lane-attic:1 hall-yard:3 yard-attic:3" : "home-hall:1 hall-attic:6", execution: "host");
+                if (what == "fire") land.Learn("lane", "attic", "yard");
+                else land.Learn("attic");
+                long now = land.Now;
+                if (what == "fire") Require(land.Game.ReportHazard(new("fire", "site", 60, "fire", now, now + 6, 1, "watch", ["lane"])), "Setup: fire.");
+                Give(land, Early, order, now + 6, 6);
+                land.Commit("job", now + 12, now + 14, 90, "attic");
+                land.To(now + 5);
+                if (what == "road") Require(land.Game.ReviseHabitat(new(3, "connect", "hall", "attic", 2)), "Setup: a shorter road.");
+                land.To(now + 60);
+                string at = $"{what}, order worth {order}: {land}";
+                Require(land.Done("job") == (order == 20 ? now + 12 : null) && OrderDone(land), $"They only turn back for an order that's worth more. {at}");
+                Require(order == 95 || land.Log.Count(e => e.Kind is "seek" or "return" && e.Step!.Destination == "hall" && e.Tick < now + 14) == 1, $"They don't turn around. {at}");
+            }
+    }
+
+    // The workshop is three ticks from home, and the order there opens in a while. The job in the attic is open for long, so they wait at the workshop as they would at home.
+    private static void WaitsAtTheWorkshop(string root)
+    {
+        foreach (int from in new[] { 8, 12, 16 })
+            foreach (int importance in new[] { 0, 10, 90 })
+            {
+                using var land = new Land(Path.Combine(root, $"shop-{from}-{importance}.sim"), "home-shop:3 home-attic:7", execution: "host");
+                land.Learn("attic", "shop");
+                long now = land.Now;
+                land.Commit("first", now, now + 6, 90, "shop");
+                land.To(now + 5);
+                Give(land, Early, 50, now + from, where: "shop");
+                if (importance > 0) land.Commit("job", now + 17, now + 60, importance, "attic");
+                land.To(now + 80);
+                string at = $"The order opens in {from}, the job is worth {importance}: {land}";
+                Require(land.Log.First(e => e.Step?.Work != null).Tick == now + from && land.Log.All(e => e.Kind is not ("return" or "seek") || e.Tick < now + 3 || e.Tick > now + from), $"They wait where they are. {at}");
+                Require(OrderDone(land) && (importance == 0 || land.Done("job") != null), $"They do both. {at}");
+            }
+    }
+
+    // Nobody can get away from a danger that's everywhere. If it's too bad for the order, it doesn't matter whether they have one. If not, they see at once that they can go on.
+    private static void TrappedWithOrder(string root)
+    {
+        foreach (int severity in new[] { 100, 25, 5 })
+            foreach (string order in Blocked)
+            {
+                using var land = new Land(Path.Combine(root, $"trapped-{severity}-{order}.sim"), "home-attic:3", execution: "host");
+                land.Learn("attic");
+                long now = land.Now;
+                Give(land, order, from: now + 30);
+                land.Game.ReportHazard(new("fire", "global", severity, "fire", now, now + 500, 1, "guild", null));
+                long before = land.Mind.Turns;
+                land.To(now + 64);
+                long decided = land.Mind.Turns - before;
+                if (severity >= 25 || order == "handed in") Require(decided <= 6, $"{order}, {severity}: they decide {decided} times in 64 ticks. {land}");
+                if (order != Early) continue;
+                Require(land.Log.FirstOrDefault(e => e.Step?.Work != null)?.Tick == (severity == 5 ? now + 30 : null), $"{severity}: they work on it as soon as they can, if it's worth the danger. {land}");
+            }
+    }
+
+    // Ann is on her way to a job when something is needed at home. Bob can do it as well, but he's busy for three more ticks. She must not take it along.
+    // Whatever else she has to do much later is no reason to leave it to him.
+    private static void TicketOnTheWay(string root)
+    {
+        foreach (var (importance, job, later) in new[] { (50, 90, 0), (95, 90, 0), (50, 90, 95), (50, 40, 95), (50, 0, 95), (50, 0, 0) })
+            foreach (int due in new[] { 8, 100 })
+            {
+                using var land = new Land(Path.Combine(root, $"ticket-{importance}-{job}-{later}-{due}.sim"), Lane, execution: "host");
+                var game = land.Game;
+                land.Learn("attic");
+                game.BindActor(new("bob", "bob", "person"));
+                game.AddNeed(new("bob", "pay", 100));
+                game.DefineAction(new("mend", 1, "shift", 1, 3, [new("pay", 1)]));
+                game.EnrollActor(new("bob", "home"));
+                land.To(land.Now + 1);
+                long now = land.Now;
+                if (job > 0) land.Commit("job", now + 10, now + 12, job, "attic");
+                if (later > 0) land.Commit("later", now + 30, now + 32, later, "home");
+                game.SetCommitment(new("bob", "busy", "guild", 1, "mend", now + 7, now + 10, 100, "desk-home"));
+                game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 1)]));
+                string who = "";
+                long at = 0;
+                for (long t = now + 1; t <= now + 40; t++)
+                {
+                    for (bool done = false; !done;)
+                    {
+                        done = game.AdvanceAutonomy(new(t, 512, game.ReadAutonomy(new()).Batch + 1)).CaughtUp;
+                        foreach (string person in new[] { Me, "bob" })
+                        {
+                            if (game.ReadAutonomy(new(person)).Actor is not { Waiting: true, Step: { } s } m) continue;
+                            if (s.Work != null) (who, at) = (person, t);
+                            game.RespondAutonomy(new(person, s.Token, true) { Work = s.Work is { } w ? new(w.OrderId, w.SubjectId, w.Quantity, w.Output, m.Place, "guild") : null });
+                        }
+                    }
+                    if (t != now + 7) continue;
+                    foreach (string person in new[] { Me, "bob" }) game.ReportFacility(new(person, "home", "guild", 1, t, true, true, []));
+                    Require(game.PostShortageOrder(new("ticket", "shirt-order", "shirt", 1, "torn", "mending", 1, "whole", "home", "guild", t + due, Importance: importance)), "Setup: a ticket.");
+                }
+                bool hers = importance > job;
+                string told = $"Worth {importance}, job {job}, later {later}, due in {due}: done by '{who}' at {at - now}, {game.ShortageStatus(new(Status: null)).Tickets.Single().Status}.";
+                Require(who == (hers ? Me : "bob") && at <= now + 13, $"She only turns back for it if it's worth more than the job. {told}");
+                Require(job == 0 || (land.Done("job") == now + 10) != hers, $"The job. {told}");
+                Require(later == 0 || land.Done("later") == now + 30, $"What comes later. {told}");
             }
     }
 

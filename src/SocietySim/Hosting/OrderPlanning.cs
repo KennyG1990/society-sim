@@ -24,13 +24,13 @@ internal sealed partial class Behavior
     // In danger they only take ways that are worth it (dares), all the way to the end. If danger is all that keeps them from finishing,
     // they don't start, and the blocker is "danger".
     private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,
-        List<Route> routes,out string blocker,HashSet<string>? shortages=null,Func<Route,bool>? dares=null)
+        List<Route> routes,out string blocker,HashSet<string>? shortages=null,Func<Route,bool>? dares=null,List<(string Site,long Start)>? opens=null)
     {
-        var offer=FindWork(m,state,actor,known,routes,false,out blocker,out bool finishes,out bool late,shortages,dares);
+        var offer=FindWork(m,state,actor,known,routes,false,out blocker,out bool finishes,out bool late,shortages,dares,opens);
         // A preferred first leg can fit its own window but leave no time for the last mile.
         // Retry the whole chain before selecting partial work for a different specialist.
         if (finishes || !late || !CanHurry(state.Holder)) return offer;
-        var quick=FindWork(m,state,actor,known,routes,true,out string why,out finishes,out _,shortages,dares);
+        var quick=FindWork(m,state,actor,known,routes,true,out string why,out finishes,out _,shortages,dares,null);
         // In danger, if they can't finish it either way, there's no reason to hurry with the first step.
         if (dares!=null && offer!=null && !finishes) return offer;
         blocker=why;
@@ -38,7 +38,7 @@ internal sealed partial class Behavior
     }
 
     private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,List<Route> routes,bool fastest,
-        out string blocker,out bool finishes,out bool late,HashSet<string>? shortages,Func<Route,bool>? dares)
+        out string blocker,out bool finishes,out bool late,HashSet<string>? shortages,Func<Route,bool>? dares,List<(string Site,long Start)>? opens)
     {
         finishes=late=false;
         var o=state.Order;
@@ -306,7 +306,11 @@ internal sealed partial class Behavior
                     var (route,no)=Choose(node.Place,exits,site,way=>
                     {
                         long start=node.At+way.Distance;
-                        if (start<(op?.Start??0)) return "window";
+                        if (start<(op?.Start??0))
+                        {
+                            if (op!.Start+duration<=maxFinish && dares?.Invoke(way)!=false) opens?.Add((site,op.Start));
+                            return "window";
+                        }
                         finish=start+duration;
                         if (finish>maxFinish)
                             return firstWork && state.ConditionExpiresAt is long ce && finish>=ce && finish<=until ? "expired" : "deadline";

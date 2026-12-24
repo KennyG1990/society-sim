@@ -31,7 +31,7 @@ Late calls:
 
 ## Being on time
 
-An actor with nothing to do starts for a commitment when its window opens. If the way is too long for that, they start earlier. In danger they do that only if the commitment is [worth the way](autonomy-rules.md#transient-hazards-and-shelter-seeking-transienthazardsversion-1). If several places serve it, that's the nearest one that is. A work order they can't go on with right now doesn't keep them: a tool is missing, the workshop is closed, every place in it is taken, it's too early, they have handed the item in, or danger is in the way. Neither does an ambition they are still thinking about.
+An actor with nothing to do starts for a commitment when its window opens. If the way is too long for that, they start earlier. In danger they do that only if the commitment is [worth the way](autonomy-rules.md#transient-hazards-and-shelter-seeking-transienthazardsversion-1). If several places serve it, that's the nearest one that is. A work order they can't go on with right now doesn't keep them: a tool is missing, the workshop is closed, every place in it is taken, it's too early, they have handed the item in, or danger is in the way. Until they have to leave, they wait where they are, as they would at home. If the order is worth more and they know from which tick on they can go on with it, they only leave for a commitment they can start on before they'd have to turn back. An ambition they are still thinking about doesn't keep them either.
 
 Until then they can do other things. These give way to every later commitment that is worth more:
 
@@ -53,7 +53,7 @@ What counts as a later commitment, and how the way is measured:
 
 A need at 0 doesn't wait. They meet it or explore for it at once, even if they miss the commitment. Otherwise the need could stay at 0 for good when commitments come up so often that the way never fits in between. An open commitment still comes first if it's worth more. At a place they know, it comes before exploring even if it's worth less.
 
-A work order they can go on with, borrowed things that are due and long activities don't give way to a later commitment. For long activities that is planned ([#429](https://github.com/KennyG1990/society-sim/issues/429)). If they can work on the order again after they have left, they only turn back if it's worth more than the commitment. While a finished order still [holds a place](reusable-capacity.md) that the host has to free, they stay with it.
+A work order they can go on with, borrowed things that are due and long activities don't give way to a later commitment. For long activities that is planned ([#429](https://github.com/KennyG1990/society-sim/issues/429)). If they can work on the order again after they have left, they only turn back if it's worth more than the commitment, even if the way gets shorter and there would be time. On the way they don't claim a shortage ticket that is worth less than the commitment, so others can take it. While a finished order still [holds a place](reusable-capacity.md) that the host has to free, they stay with it.
 
 A long activity only ends early for something the actor would really do then. A work order or a due return that is worth less than what waits doesn't end it. Neither does an unseen place they wouldn't go to now. If they don't know where an open commitment is and have a work order in hand, they get up only if they can start on the order.
 
