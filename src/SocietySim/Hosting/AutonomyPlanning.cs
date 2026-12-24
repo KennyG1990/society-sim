@@ -626,7 +626,7 @@ internal sealed partial class Behavior
                     o.Rule.Effects.Any(e=>e.Delta>0 && required.Contains(e.NeedId))),known,hazardActive,hereHazardScore);
             }
             // But not while a need is at 0 and they know of nothing that helps. Then they go and look for something, as they would without the order.
-            if (holds && choice==null && wants && FindUncoveredNeedExploration(mind,actor,identity,known,routes,plan,Later,
+            if (choice==null && wants && FindUncoveredNeedExploration(mind,actor,identity,known,routes,plan,Later,
                     hazardActive,hereHazardScore,hereSeverity,out _,out _,out _,out bool nothingLeft) && nothingLeft)
             {
                 starves=true;
