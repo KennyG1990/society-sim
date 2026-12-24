@@ -205,6 +205,79 @@ internal static partial class InTimeForLaterContract
             }
     }
 
+    // Every road takes them a bit longer than planned. So they come too late for the job, and the next time isn't until much later. They go back to the order until then.
+    private static void TooLateThisTime(string root)
+    {
+        foreach (int late in new[] { 0, 1, 3 })
+            foreach (int period in new[] { 0, 100 })
+                foreach (int opens in new[] { 8, 20 })
+                {
+                    using var land = new Land(Path.Combine(root, $"late-{late}-{period}-{opens}.sim"), "home-attic:3", execution: "host");
+                    land.Learn("attic");
+                    long now = land.Now;
+                    Give(land, "closed", within: 60);
+                    land.Commit("job", now + 10, now + 12, 60, "attic", period: period);
+                    land.To(now + 7);
+                    land.Late = late;
+                    land.To(now + opens);
+                    land.Game.ReportFacility(new(Me, "home", "guild", 2, land.Now, true, true, []));
+                    land.To(now + 50);
+                    string at = $"{late} late, every {period}, open again at {opens}: {land}";
+                    Require(land.Done("job") == (late == 0 ? now + 10 : null) && OrderDone(land), $"They only miss the job. {at}");
+                    land.Late = 0;
+                    land.To(now + 130);
+                    Require(period == 0 || land.Done("job") == now + 110, $"Next time they are on time. {at}");
+                }
+    }
+
+    // In the hall, on their way to the big job, they get an order they can do right there. There's also a small job. With enough time they do the order first, but never the small job.
+    private static void OrderOnTheWay(string root)
+    {
+        foreach (int small in new[] { 0, 5, 49 })
+            foreach (int spare in new[] { 0, 2, 3, 4, 12 })
+                foreach (int within in new[] { 10, 60 })
+                {
+                    using var land = new Land(Path.Combine(root, $"way-{small}-{spare}-{within}.sim"), "home-hall:3 hall-attic:1 hall-lane:3", execution: "host");
+                    land.Learn("hall", "attic", "lane");
+                    long now = land.Now;
+                    land.Commit("first", now + 10, now + 12, 90, "attic");
+                    // They are in the hall at 13 and in the lane at 16. The order takes three ticks and the job two.
+                    land.Commit("big", now + 16, now + 18 + spare, 70, "lane");
+                    if (small > 0) land.Commit("small", now + 13, now + 60, small, "hall");
+                    land.To(now + 13);
+                    Require(land.Mind is { Place: "hall" } && land.Done("first") != null, $"Setup: they are in the hall. {land}");
+                    Give(land, "", within: within, where: "hall");
+                    land.To(now + 60);
+                    string at = $"Small job {small}, {spare} ticks to spare, order due in {within}: {land}";
+                    Require(land.Done("big") == now + 16, $"They do the big job. {at}");
+                    Require(OrderDone(land) || spare < 3 && within == 10, $"They do the order, if it isn't due before they are back. {at}");
+                    Require(small == 0 || land.Done("small") != null, $"They do the small job in the end. {at}");
+                    string first = land.Log.First(e => e.Tick >= now + 13 && e.Kind != "awaiting" && e.Step != null).Step is { Work: not null } ? "order" : "road";
+                    Require(first == (spare >= 3 ? "order" : "road"), $"What comes first? {at}");
+                }
+    }
+
+    // The order opens at 14 and is worth more than the job. The job is three ticks away and opens at 10. They have to be back in time for the order, not just start in time.
+    private static void JobTakesLong(string root)
+    {
+        foreach (int takes in new[] { 1, 2, 8 })
+            foreach (int slack in new[] { 0, 1, 2, 6, 7, 8 })
+            {
+                using var land = new Land(Path.Combine(root, $"long-{takes}-{slack}.sim"), "home-attic:3", execution: "host", twoDesks: "attic");
+                land.Game.DefineAction(new("serve", 1, "shift", 1, takes, [new("pay", 1)]));
+                land.Learn("attic");
+                long now = land.Now;
+                // The order takes two ticks and one more to hand it in.
+                Give(land, Early, 90, now + 14, within: 17 + slack);
+                land.Commit("job", now + 10, now + 10 + takes, 20, "attic", action: "serve");
+                land.To(now + 90);
+                string at = $"Job takes {takes}, slack {slack}: {land}";
+                Require(OrderDone(land), $"The order is worth more. {at}");
+                Require(land.Done("job") == (10 + takes + 3 <= 14 + slack ? now + 10 : null), $"They do the job if they are back in time. {at}");
+                Require(land.Done("job") != null || land.Log.All(e => e.Step?.Destination != "attic"), $"They don't set off for nothing. {at}");
+            }
+    }
+
     // They wait at the workshop. The way to the job leads through their home, and on the way the order can go on. That's no reason to turn back there.
     private static void HomeOnTheWay(string root)
     {

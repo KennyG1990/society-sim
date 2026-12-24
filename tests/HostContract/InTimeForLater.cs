@@ -34,6 +34,8 @@ internal static partial class InTimeForLaterContract
         private readonly bool host;
         /// <summary>In host execution: nothing they do works out.</summary>
         internal bool Fails;
+        /// <summary>In host execution: how many ticks later than planned they arrive.</summary>
+        internal int Late;
 
         internal Land(string slot, string roads, string execution = "sim", bool social = false, bool learnsRoutes = false, string? twoDesks = null, int pay = 100, int retention = 5_000, bool ponders = false, string bench = "shift")
         {
@@ -89,9 +91,9 @@ internal static partial class InTimeForLaterContract
                     var now = Game.AdvanceAutonomy(new(host ? Now + 1 : tick, 512, Game.ReadAutonomy(new()).Batch + 1));
                     Log.AddRange(now.Events);
                     caughtUp = now.CaughtUp;
-                    if (host && Mind is { Waiting: true } m) Game.RespondAutonomy(new(Me, m.Step!.Token, m.Step.ActionId != null || m.Step.Work != null ? !Fails : refuse != (m.Place, m.Step.Destination))
+                    if (host && Mind is { Waiting: true } m && (m.Step!.ActionId != null || m.Step.Work != null || Now >= m.Step.DueTick + Late)) Game.RespondAutonomy(new(Me, m.Step!.Token, m.Step.ActionId != null || m.Step.Work != null ? !Fails : refuse != (m.Place, m.Step.Destination))
                         { Work = m.Step.Work is { } work ? new(work.OrderId, work.SubjectId, work.Quantity, work.Output, m.Place, "guild") : null });
-                } while (!caughtUp);
+                } while (!caughtUp && (Late == 0 || Now < tick));
             }
         }
 
@@ -163,7 +165,7 @@ internal static partial class InTimeForLaterContract
         ("no use", NoUse), ("learned roads", LearnedRoads), ("no strength", NoStrength), ("going home", GoingHome), ("lead they won't follow", LeadTheyWontFollow), ("lead that ends", LeadThatEnds), ("told or remembered", ToldOrRemembered), ("need before a lead", NeedBeforeALead), ("lead to what they need", LeadToWhatTheyNeed), ("need in danger", NeedInDanger), ("something else instead", SomethingElseInstead), ("turning back", TurningBack), ("order in hand", OrderInHand), ("stays with the order", StaysWithTheOrder), ("failed before", FailedBefore), ("tried before", TriedBefore), ("favorite road", FavoriteRoad), ("danger elsewhere", DangerElsewhere), ("danger on the way", DangerOnTheWay),
         ("back and forth", BackAndForth), ("hungry", Hungry), ("starving", Starving), ("worth the same", WorthTheSame), ("home first", HomeFirst), ("random maps", RandomMaps),
         ("blocked order", BlockedOrder), ("order comes first", OrderComesFirst), ("stuck order in danger", StuckOrderInDanger), ("nap with order", NapWithOrder), ("hungry with order", HungryWithOrder), ("small job first", SmallJobFirst), ("small job, then a big one", SmallJobThenBigOne), ("just as much", JustAsMuch), ("home on the way", HomeOnTheWay), ("way gets shorter", WayGetsShorter),
-        ("waits at the workshop", WaitsAtTheWorkshop), ("trapped with order", TrappedWithOrder), ("ticket on the way", TicketOnTheWay), ("still thinking", StillThinking), ("goal or job", GoalOrJob)
+        ("too late this time", TooLateThisTime), ("order on the way", OrderOnTheWay), ("job takes long", JobTakesLong), ("waits at the workshop", WaitsAtTheWorkshop), ("trapped with order", TrappedWithOrder), ("ticket on the way", TicketOnTheWay), ("still thinking", StillThinking), ("goal or job", GoalOrJob)
     ];
 
     public static void Check(string directory)
