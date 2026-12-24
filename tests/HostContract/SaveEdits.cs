@@ -91,6 +91,13 @@ internal static class SaveEdits
         SealImage<SensorsImage>(save, "sensors", SensorsBook.ComputeImageDigest);
         SealImage<RegionsImage>(save, "regions", RegionsBook.ComputeImageDigest);
         SealImage<SupplyImage>(save, "supply", SupplyBook.ComputeImageDigest);
+        if (save["commerce"]?["state"] is JsonObject trades)
+            try
+            {
+                var book = save["commerce"].Deserialize<CommerceImage>(EngineSession.Json)!;
+                trades["digest"] = Commerce.StateDigest((string)save["world"]!, book.Events, book.State!);
+            }
+            catch (JsonException) { } // The engine can't read it either.
         if (save["behavior"] is not JsonObject behavior) return;
         BehaviorImage image;
         try { image = behavior.Deserialize<BehaviorImage>(EngineSession.Json)!; }
