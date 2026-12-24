@@ -23,14 +23,24 @@ internal sealed partial class Behavior
 
     // In danger they only take ways that are worth it (dares), all the way to the end. If danger is all that keeps them from finishing,
     // they don't start, and the blocker is "danger".
-    private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,
-        List<Route> routes,out string blocker,HashSet<string>? shortages=null,Func<Route,bool>? dares=null)
+    // What an order means for their time. The places where they only have to wait for the time, when they could go on there, and the last moment for it.
+    // If they can go on now: where and when they'd be done with all of it.
+    private sealed class OrderTimes
     {
-        var offer=FindWork(m,state,actor,known,routes,false,out blocker,out bool finishes,out bool late,shortages,dares);
+        internal readonly List<(string Site,long Start,long Latest)> Opens=[];
+        internal (string Site,long At)? Done;
+    }
+
+    private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,
+        List<Route> routes,out string blocker,HashSet<string>? shortages=null,Func<Route,bool>? dares=null,OrderTimes? times=null)
+    {
+        var offer=FindWork(m,state,actor,known,routes,false,out blocker,out bool finishes,out bool late,shortages,dares,times);
+        // Only handing it in is left.
+        if (times!=null && state.Deposit==null && offer is { Op: null }) times.Done=(offer.Path.Place,tick+offer.Path.Distance+1);
         // A preferred first leg can fit its own window but leave no time for the last mile.
         // Retry the whole chain before selecting partial work for a different specialist.
         if (finishes || !late || !CanHurry(state.Holder)) return offer;
-        var quick=FindWork(m,state,actor,known,routes,true,out string why,out finishes,out _,shortages,dares);
+        var quick=FindWork(m,state,actor,known,routes,true,out string why,out finishes,out _,shortages,dares,null);
         // In danger, if they can't finish it either way, there's no reason to hurry with the first step.
         if (dares!=null && offer!=null && !finishes) return offer;
         blocker=why;
@@ -38,7 +48,7 @@ internal sealed partial class Behavior
     }
 
     private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,List<Route> routes,bool fastest,
-        out string blocker,out bool finishes,out bool late,HashSet<string>? shortages,Func<Route,bool>? dares)
+        out string blocker,out bool finishes,out bool late,HashSet<string>? shortages,Func<Route,bool>? dares,OrderTimes? times)
     {
         finishes=late=false;
         var o=state.Order;
@@ -184,6 +194,11 @@ internal sealed partial class Behavior
                 }
                 if (chosenAny==null) { Missing(depMiss??"route",depth); continue; }
                 long end=chosenOpen!=null?chosenOpenEnd:chosenAnyEnd;
+                void Answer()
+                {
+                    answer=node.First;
+                    if (times!=null) times.Done=((chosenOpen??chosenAny).SiteId,end);
+                }
                 if (hasFamilyPref)
                 {
                     if (end<best) best=end;
@@ -192,10 +207,10 @@ internal sealed partial class Behavior
                     {
                         bestRank=rank;
                         answerEnd=end;
-                        answer=node.First;
+                        Answer();
                     }
                 }
-                else if (end<best) { best=end; answer=node.First; }
+                else if (end<best) { best=end; Answer(); }
                 continue;
             }
             if (deliver)
@@ -306,7 +321,11 @@ internal sealed partial class Behavior
                     var (route,no)=Choose(node.Place,exits,site,way=>
                     {
                         long start=node.At+way.Distance;
-                        if (start<(op?.Start??0)) return "window";
+                        if (start<(op?.Start??0))
+                        {
+                            if (op!.Start+duration<=maxFinish && dares?.Invoke(way)!=false) times?.Opens.Add((site,op.Start,maxFinish-duration));
+                            return "window";
+                        }
                         finish=start+duration;
                         if (finish>maxFinish)
                             return firstWork && state.ConditionExpiresAt is long ce && finish>=ce && finish<=until ? "expired" : "deadline";
