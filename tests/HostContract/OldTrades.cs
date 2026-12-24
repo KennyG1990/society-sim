@@ -17,9 +17,14 @@ internal static partial class SavedTradeStateContract
     private static object? Hold(object of, string field) => of.GetType().GetFields(Hidden).Single(f => Name(f) == field).GetValue(of);
 
     /// <summary>The same trades with every trade kept, and with N kept. The second and third world may only lack what's over.</summary>
-    private static void DropsNothingNeeded()
+    private static void DropsNothingNeeded() => SameWithoutOldTrades(0, 24, false);
+
+    /// <summary>The same, and every other amount is the smallest there may be. A check that asks for more than the trade did would show here.</summary>
+    private static void SmallestAmounts() => SameWithoutOldTrades(500, 24, true);
+
+    private static void SameWithoutOldTrades(int first, int count, bool small)
     {
-        Parallel.ForEach(Enumerable.Range(0, 24), seed =>
+        Parallel.ForEach(Enumerable.Range(first, count), seed =>
         {
             int newest = new[] { 0, 5, 50 }[seed % 3];
             string world = $"old{seed}";
@@ -27,7 +32,7 @@ internal static partial class SavedTradeStateContract
             foreach (var town in new[] { all, running, opened }) Settle(town.Bank);
             running.Book.KeepState(newest);
             opened.Book.KeepState(newest);
-            var trader = new Trader(seed);
+            var trader = new Trader(seed, small);
             for (int step = 0; step < 1200; step++)
             {
                 foreach (var trade in trader.Next(all))

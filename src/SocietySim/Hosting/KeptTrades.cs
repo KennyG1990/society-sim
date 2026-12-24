@@ -18,7 +18,7 @@ internal sealed partial class Commerce
     private void CheckStarted()
     {
         // The terms of a trade stay sound, also when it's over.
-        Check(log.Values.All(e => e.Input is var t && (t.Kind != "buy" || t.Due >= t.Tick) && (t.Kind != "supplyPolicy" || t.UnitCost >= 0 && t.UnitCost < t.Price)));
+        Check(log.Values.All(e => e.Input is var t && (t.Kind != "buy" || t.Other != null && t.Due >= t.Tick) && (t.Kind != "supplyPolicy" || t.UnitCost >= 0 && t.UnitCost < t.Price)));
         int heirs = log.Values.Max(e => e.Input.Allocations?.Length) ?? 0;
         Check(lots.Values.All(l => !log.TryGetValue(l.Id, out var e) || MayBeShare(l.Id, heirs) || Made(e.Input) is var made && l.Units <= made.Units &&
             (made.Good ?? l.Good) == l.Good && (made.Site ?? l.Site) == l.Site && (l.Owner == l.Holder || made.Returned || apprenticeTools.ContainsKey(l.Id))));
@@ -26,7 +26,7 @@ internal sealed partial class Commerce
             (t.Kind == "supplyPolicy" ? policies.ContainsKey(o.Id) : t.Kind is "offer" or "venture" or "makeBatch" && o.Price == t.Price && o.Units <= t.Units)));
         Check(policies.Values.All(p => log[p.EventId].Input is var t && p.Units <= t.Units && p with { Units = t.Units } == t));
         Check(bids.Values.Concat(applications.Values).Concat(shops.Values.Select(s => s.Permit)).All(p => log[p.EventId].Input == p));
-        Check(shops.Values.All(s => s is { Expenses: >= 0, Revenue: >= 0, Company: null or { Spent: >= 0, Losses: >= 0 } } && s.Company?.Costs.Values.All(c => c > 0) != false));
+        Check(shops.Values.All(s => s is { Expenses: >= 0, Revenue: >= 0, Company: null or { Spent: >= 0, Losses: >= 0 } } && s.Company?.Costs.Values.All(c => c >= 0) != false));
         Check(shiftsLeft.All(s => s.Value <= applications[s.Key].Term!.Shifts));
         Check(plans.Values.All(p => log[p.Policy.EventId].Input is var t && p.Remaining <= p.Policy.Units && p.Policy == (t.Kind == "restock" ? Mandate.Of(t) : t)));
         Check(loans.Values.All(l => log[l.Id].Input is var t && (t.Kind, t.ActorId, t.Other, t.Due) == (l.Kind, l.Creditor, l.Debtor, l.Due)));
@@ -142,13 +142,14 @@ internal sealed partial class Commerce
                 "openFirm" => firmRecords.GetValueOrDefault(t.FirmId!)?.Owner == t.ActorId,
                 "addBranch" => firmRecords.GetValueOrDefault(t.FirmId!)?.Sites.Contains(t.Site!) == true,
                 "default" => loans.GetValueOrDefault(t.Reference!)?.Defaulted != false,
+                "endLease" => leaseRecords.GetValueOrDefault(t.Reference!)?.Active != true,
                 "settleDebts" => t.Settlement != null && authorizations.Contains(t.Settlement.Authority) &&
                     bank?.Settlement(id)?.Claims.All(c => !loans.TryGetValue(c.Id, out var l) || l.Settlement == new SettledClaim(id, c.Paid, c.Loss)) == true,
                 "stock" or "marketLot" or "contestLot" or "inherit" or "barter" or "give" or "consume" or "produce" or "exportWorkday" or "return" or
                 "offer" or "venture" or "close" or "supplyPolicy" or "retirePolicy" or "shortage" or "satisfied" or
                 "buy" or "source" or "pickup" or "move" or "handover" or "deliver" or "cancel" or "supplierFailed" or "carrierFailed" or
                 "freightBid" or "withdrawBid" or "stopProcurement" or "applyWork" or "withdrawWork" or "shutWorkshop" or
-                "payRent" or "payRepair" or "defaultLease" or "endLease" or "repay" or "dividend" or "tax" or "wage" or
+                "payRent" or "payRepair" or "defaultLease" or "repay" or "dividend" or "tax" or "wage" or
                 "crewCommit" or "crewConsume" or "crewRefund" or "apprenticeLoan" or "apprenticeReturn" or
                 "caravanLoad" or "caravanLoss" or "caravanDeliver" or "caravanReturn" => true,
                 _ => false

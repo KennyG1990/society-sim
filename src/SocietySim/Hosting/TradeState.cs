@@ -199,7 +199,8 @@ internal sealed partial class Commerce
         nextDrop = state.NextDrop ?? 0;
         dropped = state.Trades - log.Count;
         Load(state.Carriers, carriers);
-        Check(state.Trades >= log.Count && retain is null or >= 0 && nextDrop >= 0 && nextDrop <= NextDrop(log.Count) && Tick == last && (bank != null || !UsesAccounts));
+        // More trades than anybody can make would overflow the count one day.
+        Check(state.Trades >= log.Count && state.Trades <= long.MaxValue / 2 && retain is null or >= 0 && nextDrop >= 0 && nextDrop <= NextDrop(log.Count) && Tick == last && (bank != null || !UsesAccounts));
         Load(state.Lots, lots, l => l.Id);
         Load(state.Offers, offers, o => o.Id);
         Load(state.Deliveries, deliveries, d => d.Id);
@@ -322,7 +323,7 @@ internal sealed partial class Commerce
             l.Missed <= l.MaxMissed && l.Landlord != l.Tenant && !(l.Active && l.Defaulted)));
         Check(leaseRecords.Values.All(l => l.FirmId == null || firmRecords.TryGetValue(l.FirmId, out var firm) && firm.LeaseIds.Contains(l.LeaseId)));
         Check(firmRecords.Values.All(f => f is { RentPaid: >= 0, RepairsPaid: >= 0 } && Different(f.Sites) && Different(f.LeaseIds)));
-        Check(firmRecords.Values.All(f => f.LeaseIds.All(id => leaseRecords.TryGetValue(id, out var lease) && lease.FirmId == f.FirmId)));
+        Check(firmRecords.Values.All(f => f.LeaseIds.All(id => leaseRecords.TryGetValue(id, out var lease) && (lease.FirmId, lease.Tenant) == (f.FirmId, f.Owner) && f.Sites.Contains(lease.Site))));
         Check(new[] { lastWork, freightTicks, batchTicks, usedTools, batchTools }.All(ticks => ticks.Values.All(at => at >= 0 && at <= Tick)));
         static bool Different(IEnumerable<string> names)
         {
