@@ -937,7 +937,7 @@ internal sealed class NetworkBook
             if (input.CoinEscrow > 0)
             {
                 string escrowPayId = DeterministicId($"{input.EventId}/escrow");
-                if (economy!.HasSettlementKey("caravan", escrowPayId) || economy.HeldOrZero("caravan/" + input.CaravanId) != 0)
+                if (economy!.HasSettlementKey("caravan", escrowPayId) || economy.HeldForCaravan(input.CaravanId) != 0)
                     throw new InvalidOperationException("Conflicting or duplicate caravan escrow ledger entry.");
             }
             foreach (var (_, _, cargoKey) in normalizedCargo)
@@ -1143,7 +1143,7 @@ internal sealed class NetworkBook
                             throw new InvalidOperationException("Caravan escrow or coin loss account is protected or closed.");
                         string preLossPayId = DeterministicId($"{input.EventId}/loss");
                         if (economy.HasSettlementKey("caravan", preLossPayId) ||
-                            economy.HeldOrZero("caravan/" + caravan.CaravanId) < input.CoinLost)
+                            economy.HeldForCaravan(caravan.CaravanId) < input.CoinLost)
                             throw new InvalidOperationException("Caravan escrow cannot satisfy coin loss settlement.");
                         _ = checked(economy.Balance(input.CoinLossAccount!).Amount + input.CoinLost);
                     }
@@ -1232,7 +1232,7 @@ internal sealed class NetworkBook
                             throw new InvalidOperationException("Caravan escrow account is protected or closed.");
                         string preRefundId = DeterministicId($"{input.EventId}/refund");
                         if (economy.HasSettlementKey("caravan", preRefundId) ||
-                            economy.HeldOrZero("caravan/" + caravan.CaravanId) < caravan.RemainingCoinEscrow)
+                            economy.HeldForCaravan(caravan.CaravanId) < caravan.RemainingCoinEscrow)
                             throw new InvalidOperationException("Caravan escrow cannot satisfy abort refund.");
                         _ = checked(economy.Balance(caravan.CoinAccount!).Amount + caravan.RemainingCoinEscrow);
                     }
@@ -1413,7 +1413,7 @@ internal sealed class NetworkBook
             {
                 if (economy!.Protected(caravan.CoinAccount!) || economy.IsClosed(caravan.CoinAccount!))
                     throw new InvalidOperationException("Caravan escrow account is protected or closed.");
-                if (economy.HeldOrZero("caravan/" + caravan.CaravanId) < escrow)
+                if (economy.HeldForCaravan(caravan.CaravanId) < escrow)
                     throw new InvalidOperationException("Caravan escrow cannot satisfy arrival payout and tariff.");
                 string coinCurr = economy.Balance(caravan.CoinAccount!).Currency;
                 if (tariff > 0)
