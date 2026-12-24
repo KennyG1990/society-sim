@@ -48,9 +48,10 @@ What counts as a later commitment, and how the way is measured:
 - A lead doesn't count if following it would make them miss a commitment that is worth more. They won't follow it anyway.
 - Directions only help until they expire. With them, an actor has to be there before that.
 - The whole way counts, there and from there to the commitment. A road back can be longer than the road there, or closed. From a place they have never seen, they expect to go back the way they came. If that turns out longer, they can be late.
-- They reach the place before the commitment opens. With directions, they are also at the commitment by then. So they don't set off just to turn back.
+- They reach the place, and start what they do there, before they'd have to leave for the commitment. If they remember its place, that's when it opens. With directions, they'd leave earlier, to be there when it opens. So they don't set off just to turn back.
+- What they do there can take longer than that. They may arrive after the commitment opens, as long as there's still time for the work and the directions still hold.
 
-A need at 0 doesn't wait. They meet it or explore for it at once, even if they miss the commitment. Otherwise the need could stay at 0 for good when commitments come up so often that the way never fits in between. A commitment whose window is open still comes first if it's worth more.
+A need at 0 doesn't wait. They meet it or explore for it at once, even if they miss the commitment. Otherwise the need could stay at 0 for good when commitments come up so often that the way never fits in between. An open commitment still comes first if it's worth more. At a place they know, it comes before exploring even if it's worth less.
 
 Work orders, borrowed things that are due and long activities don't give way to a later commitment. For long activities that is planned ([#429](https://github.com/KennyG1990/society-sim/issues/429)).
 
@@ -76,7 +77,7 @@ A search can fail. The nearest places come first, so a far place can stay unfoun
 
 ## Give one actor directions
 
-A feasible lead competes with immediate needs and available order work. A strict win starts travel while preserving the order and any cargo. Ties keep the current choice. Recheck the site after arrival. A current facility denial blocks directed use until corrected or expired under habitat retention. `accepting` controls incoming deliveries only. A full receiving dock can still have accessible resources. Physical authorization remains with the host.
+A feasible lead competes with immediate needs and available order work. That includes a need for which the actor would have to look for a place. How often the work succeeded at that target before changes what the lead is worth, as usual. A strict win starts travel while preserving the order and any cargo. Ties keep the current choice. Recheck the site after arrival. A current facility denial blocks directed use until corrected or expired under habitat retention. `accepting` controls incoming deliveries only. A full receiving dock can still have accessible resources. Physical authorization remains with the host.
 
 Check `directionVersion` 1. The actor above has a duty at a particular bin. The host can attest that someone gave this actor directions to a site called east.
 
