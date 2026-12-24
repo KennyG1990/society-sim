@@ -30,6 +30,7 @@ public sealed partial class EngineSession
     public bool ReplaceTurnContext(TurnSnapshot input)
     {
         ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation(input.Tick);
         var key=new Audience(input.ActorId,input.ListenerId);
         var scope=TurnContextStatus(key);
         if (input.SessionId!=turnSession || input.Tick<0 || input.Tick<scope.Tick ||
@@ -51,15 +52,39 @@ public sealed partial class EngineSession
         if (scope.Revision!=input.Revision-1 || scope.Revision==0 && snapshots.Count>=256)
             throw new ArgumentException("Use the next context revision within the audience limit.");
         snapshots[key]=normalized;
-        return true;
+        return RecordApplied(true, input.Tick, "memory", "turnContext", actorId: input.ActorId,
+            otherActorId: input.ListenerId, isPrivate: true);
     }
 
     private TurnSnapshot? Current(ContextQuery q) => q.ListenerId==null ? null :
         snapshots.GetValueOrDefault(new(q.ActorId,q.ListenerId));
 
+    private (string Session, long Revision, long Tick) TurnContextStamp(string actorId, string? listenerId, string[]? additionalListeners)
+    {
+        if (listenerId == null || additionalListeners != null) return (turnSession, 0L, -1L);
+        return snapshots.TryGetValue(new(actorId, listenerId), out var snap)
+            ? (turnSession, snap.Revision, snap.Tick)
+            : (turnSession, 0L, -1L);
+    }
+
     private ContextQuery ContextAt(ContextQuery query)
     {
         var q=replies.WithTopic(query);
+        if (q.EpisodeId != null)
+        {
+            ModuleCatalog.CheckId(q.EpisodeId, "episodeId");
+            if (q.AdditionalListeners is { Length: > 15 }) throw new ArgumentException("Audience too large.");
+            if (memory == null || !memory.Registered(q.ActorId) ||
+                q.ListenerId != null && !memory.Registered(q.ListenerId) ||
+                q.AdditionalListeners?.Any(id => id == null || !memory.Registered(id)) == true)
+                throw new ArgumentException("Episode recall needs a registered audience.");
+            return q with
+            {
+                AdditionalListeners = q.AdditionalListeners?.Order(StringComparer.Ordinal).ToArray(),
+                Episode = Enabled(chronicle, "chronicle").RecallEpisode(q)
+            };
+        }
+        if (q.AdditionalListeners != null) return q with { AdditionalListeners = q.AdditionalListeners.Order(StringComparer.Ordinal).ToArray() };
         if (Current(q) is not {} current) return q;
         return q with
         {
@@ -73,7 +98,7 @@ public sealed partial class EngineSession
 
     private void CheckCurrent(ContextQuery? query)
     {
-        if (query!=null && (Current(query)?.Revision??0)!=query.AudienceRevision)
+        if (query!=null && query.EpisodeId == null && query.AdditionalListeners == null && (Current(query)?.Revision??0)!=query.AudienceRevision)
             throw new InvalidOperationException("Context replaced. Prepare this turn again.");
     }
 

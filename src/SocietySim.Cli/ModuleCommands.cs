@@ -12,10 +12,17 @@ internal static class ModuleCommands
     {
         if (args is ["modules"])
         {
-            string[] checkpointOperations = ["save", "beginSave", "saveStatus"];
-            string[] sessionOperations = ["configure", "sessionStats", .. checkpointOperations];
+            string[] checkpointOperations = ["save", "beginSave", "saveStatus", "exportCheckpoint"];
+            string[] sessionOperations = [
+                "configure", "sessionStats",
+                "beginDeltaFeed", "pollDeltas", "endDeltaFeed", "deltaFeedStatus",
+                "forkSession", "forkCall", "forkStatus", "closeFork",
+                "inspectActor", "applyHostFrame",
+                .. checkpointOperations
+            ];
             Write(new { version = 1, modules = ModuleCatalog.Describe(), checkpointOperations,
                 sessionOperations, verifiedRestore = true, checkpointEncodings = new[] { "br1", "br2" },
+                deltaFeedVersion = 1, forkSessionVersion = 1, inspectorVersion = 1,
                 capabilities = ModuleCatalog.Capabilities() });
             return 0;
         }
@@ -60,13 +67,139 @@ internal static class ModuleCommands
             if (id < 1) throw new ArgumentException("Use a positive request id.");
             string op = root.GetProperty("op").GetString() ?? throw new ArgumentException("Missing op.");
             JsonElement value = root.TryGetProperty("data", out var payload) ? payload : default;
-            object result = op switch
-            {
+            object result = Dispatch(session, op, value, allowForkOps: true);
+            return (JsonSerializer.Serialize(new { id, ok = true, result }, Json), true);
+        }
+        catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException or KeyNotFoundException
+                                  or IOException or InvalidDataException or UnauthorizedAccessException or OverflowException or FormatException)
+        {
+            return (JsonSerializer.Serialize(new { id, ok = false, error = e.Message }, Json), false);
+        }
+    }
+
+    private sealed record ForkCallRequest(string ForkId, string Op, JsonElement Data = default);
+
+    private static object DispatchForkCall(EngineSession session, JsonElement value)
+    {
+        var req = Data<ForkCallRequest>(value);
+        if (string.IsNullOrWhiteSpace(req.Op))
+            throw new ArgumentException("Missing forkCall op.");
+        var fork = session.RequireFork(req.ForkId);
+        JsonElement payload = req.Data.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ? default : req.Data;
+        return Dispatch(fork, req.Op, payload, allowForkOps: false);
+    }
+
+    private static object Dispatch(EngineSession session, string op, JsonElement value, bool allowForkOps)
+    {
+        if (!allowForkOps && op is "forkSession" or "forkCall" or "forkStatus" or "closeFork")
+            throw new InvalidOperationException("Nested counterfactual forks are not supported.");
+        return op switch
+        {
                 "registerActor" => new { applied = session.RegisterActor(Data<Actor>(value).ActorId) },
+                "recordChronicle" => new { applied = session.RecordChronicle(Data<ChronicleEntry>(value)) },
+                "explainChronicle" => session.ExplainChronicle(Data<ChronicleExplainQuery>(value)),
+                "chronicleStatus" => session.ChronicleStatus(OptData<ChronicleQuery>(value)),
                 "observe" => new { applied = session.Observe(Data<Observation>(value)) },
                 "recordSocial" => new { applied = session.RecordSocial(Data<SocialEvent>(value)) },
                 "socialStatus" => session.ReadSocial(Data<SocialQuery>(value)),
                 "socialVeracity" => session.ReadVeracity(Data<VeracityQuery>(value)),
+                "socialTellable" => session.ReadTellable(Data<SocialTellableQuery>(value)),
+                "announceSocial" => session.AnnounceSocial(Data<SocialAnnouncementRequest>(value)),
+                "learnAnnouncements" => session.LearnAnnouncements(Data<LearnAnnouncementsRequest>(value)),
+                "formCoalition" => new { applied = session.FormCoalition(Data<CoalitionFormRequest>(value)) },
+                "pledgeCoalition" => new { applied = session.PledgeCoalition(Data<CoalitionPledgeRequest>(value)) },
+                "declareAction" => new { applied = session.DeclareCoalitionAction(Data<CoalitionActionRequest>(value)) },
+                "defineNorm" => new { applied = session.DefineNorm(Data<NormRuleRequest>(value)) },
+                "reportNormBreach" => new { applied = session.ReportNormBreach(Data<NormBreachRequest>(value)) },
+                "coalitionStatus" => session.CoalitionStatus(OptData<CoalitionQuery>(value)),
+                "recordAffect" => new { applied = session.RecordAffect(Data<AffectEventRequest>(value)) },
+                "supportAffect" => new { applied = session.SupportAffect(Data<AffectSupportRequest>(value)) },
+                "affectStatus" => session.AffectStatus(OptData<AffectQuery>(value)),
+                "setMoodPolicy" => new { applied = session.SetMoodPolicy(Data<MoodPolicyRequest>(value)) },
+                "defineMoodCause" => new { applied = session.DefineMoodCause(Data<MoodCauseDefinitionRequest>(value)) },
+                "recordMoodCause" => new { applied = session.RecordMoodCause(Data<MoodCauseRecordRequest>(value)) },
+                "advanceMood" => session.AdvanceMood(Data<AdvanceMoodRequest>(value)),
+                "recordSkillGain" => new { applied = session.RecordSkillGain(Data<SkillGainRequest>(value)) },
+                "skillStatus" => session.SkillStatus(OptData<SkillQuery>(value)),
+                "setSkillRustPolicy" => new { applied = session.SetSkillRustPolicy(Data<SkillRustPolicyRequest>(value)) },
+                "setSkillTalent" => new { applied = session.SetSkillTalent(Data<SkillTalentRequest>(value)) },
+                "setStartingSkill" => new { applied = session.SetStartingSkill(Data<StartingSkillRequest>(value)) },
+                "startApprenticeship" => new { applied = session.StartApprenticeship(Data<ApprenticeshipStartRequest>(value)) },
+                "completeApprenticeshipShift" => new { applied = session.CompleteApprenticeshipShift(Data<ApprenticeshipShiftRequest>(value)) },
+                "manageApprenticeship" => new { applied = session.ManageApprenticeship(Data<ApprenticeshipManageRequest>(value)) },
+                "apprenticeshipStatus" => session.ApprenticeshipStatus(OptData<ApprenticeshipQuery>(value)),
+                "createCrewProject" => new { applied = session.CreateCrewProject(Data<CrewProjectRequest>(value)) },
+                "assignCrewMember" => new { applied = session.AssignCrewMember(Data<CrewAssignRequest>(value)) },
+                "commitCrewPool" => new { applied = session.CommitCrewPool(Data<CrewPoolCommitRequest>(value)) },
+                "completeCrewStage" => new { applied = session.CompleteCrewStage(Data<CrewStageCompleteRequest>(value)) },
+                "manageCrewProject" => new { applied = session.ManageCrewProject(Data<CrewProjectManageRequest>(value)) },
+                "crewProjectStatus" => session.CrewProjectStatus(OptData<CrewProjectQuery>(value)),
+                "defineSettlement" => new { applied = session.DefineSettlement(Data<SettlementDefRequest>(value)) },
+                "defineRoute" => new { applied = session.DefineRoute(Data<NetworkRouteRequest>(value)) },
+                "setSettlementRelation" => new { applied = session.SetSettlementRelation(Data<SettlementRelationRequest>(value)) },
+                "dispatchCaravan" => new { applied = session.DispatchCaravan(Data<CaravanDispatchRequest>(value)) },
+                "reportCaravanEvent" => new { applied = session.ReportCaravanEvent(Data<CaravanEventRequest>(value)) },
+                "arriveCaravan" => new { applied = session.ArriveCaravan(Data<CaravanArriveRequest>(value)) },
+                "sendDelayedMessage" => new { applied = session.SendDelayedMessage(Data<DelayedMessageRequest>(value)) },
+                "deliverDelayedMessages" => session.DeliverDelayedMessages(Data<DeliverMessagesRequest>(value)),
+                "networkStatus" => session.NetworkStatus(OptData<NetworkQuery>(value)),
+                "settlementSignals" => session.SettlementSignals(OptData<SettlementSignalQuery>(value)),
+                "defineCommandGroup" => new { applied = session.DefineCommandGroup(Data<CommandGroupRequest>(value)) },
+                "manageCommandGroup" => new { applied = session.ManageCommandGroup(Data<CommandGroupManageRequest>(value)) },
+                "setCommandDelegation" => new { applied = session.SetCommandDelegation(Data<CommandDelegationRequest>(value)) },
+                "setStandingDirective" => new { applied = session.SetStandingDirective(Data<StandingDirectiveRequest>(value)) },
+                "issueCommandOrder" => session.IssueCommandOrder(Data<CommandOrderRequest>(value)),
+                "deliverCommandOrders" => session.DeliverCommandOrders(Data<CommandDeliveryRequest>(value)),
+                "respondCommandOrder" => new { applied = session.RespondCommandOrder(Data<CommandOrderResponse>(value)) },
+                "reportCommandLink" => new { applied = session.ReportCommandLink(Data<CommandLinkRequest>(value)) },
+                "evaluateCommand" => session.EvaluateCommand(Data<CommandEvalQuery>(value)),
+                "commandStatus" => session.CommandStatus(OptData<CommandStatusQuery>(value)),
+                "defineRegion" => new { applied = session.DefineRegion(Data<RegionDefRequest>(value)) },
+                "defineRegionEdge" => new { applied = session.DefineRegionEdge(Data<RegionEdgeRequest>(value)) },
+                "updateRegionEdge" => new { applied = session.UpdateRegionEdge(Data<RegionEdgeUpdateRequest>(value)) },
+                "setRegionPolicy" => new { applied = session.SetRegionPolicy(Data<RegionPolicyRequest>(value)) },
+                "bindRegionSite" => new { applied = session.BindRegionSite(Data<RegionSiteBindRequest>(value)) },
+                "reportRegionPresence" => new { applied = session.ReportRegionPresence(Data<RegionPresenceRequest>(value)) },
+                "advanceRegions" => session.AdvanceRegions(Data<RegionAdvanceRequest>(value)),
+                "evaluateRegionAccess" => session.EvaluateRegionAccess(Data<RegionAccessQuery>(value)),
+                "regionRoute" => session.RegionRoute(Data<RegionRouteQuery>(value)),
+                "regionStatus" => session.RegionStatus(OptData<RegionStatusQuery>(value)),
+                "defineSupplyNode" => new { applied = session.DefineSupplyNode(Data<SupplyNodeRequest>(value)) },
+                "defineSupplyEdge" => new { applied = session.DefineSupplyEdge(Data<SupplyEdgeRequest>(value)) },
+                "updateSupplyEdge" => new { applied = session.UpdateSupplyEdge(Data<SupplyEdgeUpdateRequest>(value)) },
+                "registerSupplyConsumer" => new { applied = session.RegisterSupplyConsumer(Data<SupplyConsumerRequest>(value)) },
+                "setSupplyRegime" => new { applied = session.SetSupplyRegime(Data<SupplyRegimeRequest>(value)) },
+                "replenishSupplyBuffer" => new { applied = session.ReplenishSupplyBuffer(Data<SupplyReplenishRequest>(value)) },
+                "advanceSupply" => session.AdvanceSupply(Data<SupplyAdvanceRequest>(value)),
+                "querySupplyFlow" => session.QuerySupplyFlow(OptData<SupplyFlowQuery>(value)),
+                "supplyStatus" => session.SupplyStatus(OptData<SupplyStatusQuery>(value)),
+                "setSensorPolicy" => new { applied = session.SetSensorPolicy(Data<SensorPolicyRequest>(value)) },
+                "reportSensorDetection" => new { applied = session.ReportSensorDetection(Data<SensorDetectionRequest>(value)) },
+                "reportAreaSweep" => session.ReportAreaSweep(Data<SensorSweepRequest>(value)),
+                "shareSensorTrack" => new { applied = session.ShareSensorTrack(Data<SensorShareRequest>(value)) },
+                "advanceSensors" => session.AdvanceSensors(Data<SensorAdvanceRequest>(value)),
+                "querySensorContacts" => session.QuerySensorContacts(Data<SensorContactQuery>(value)),
+                "evaluateSensorVisibility" => session.EvaluateSensorVisibility(Data<SensorVisibilityQuery>(value)),
+                "sensorStatus" => session.SensorStatus(OptData<SensorStatusQuery>(value)),
+                "defineCapability" => new { applied = session.DefineCapability(Data<CapabilityDefRequest>(value)) },
+                "setCapabilityGrant" => new { applied = session.SetCapabilityGrant(Data<CapabilityGrantRequest>(value)) },
+                "defineFacility" => new { applied = session.DefineFacility(Data<FacilityDefRequest>(value)) },
+                "setFacilityRate" => new { applied = session.SetFacilityRate(Data<FacilityRateRequest>(value)) },
+                "defineQueueRecipe" => new { applied = session.DefineQueueRecipe(Data<QueueRecipeRequest>(value)) },
+                "enqueueFacilityItem" => new { applied = session.EnqueueFacilityItem(Data<QueueEnqueueRequest>(value)) },
+                "manageQueueItem" => new { applied = session.ManageQueueItem(Data<QueueManageRequest>(value)) },
+                "advanceQueues" => session.AdvanceQueues(Data<QueueAdvanceRequest>(value)),
+                "evaluateCapabilities" => session.EvaluateCapabilities(OptData<CapabilityEvalQuery>(value)),
+                "queueStatus" => session.QueueStatus(OptData<QueueStatusQuery>(value)),
+                "defineDiplomaticTreaty" => new { applied = session.DefineDiplomaticTreaty(Data<DiplomaticTreatyRequest>(value)) },
+                "reportTreatyBreach" => new { applied = session.ReportTreatyBreach(Data<TreatyBreachRequest>(value)) },
+                "definePostureRule" => new { applied = session.DefinePostureRule(Data<PostureRuleRequest>(value)) },
+                "recordEncounter" => new { applied = session.RecordEncounter(Data<EncounterRecordRequest>(value)) },
+                "setCohesionState" => new { applied = session.SetCohesionState(Data<CohesionAdjustRequest>(value)) },
+                "advanceDiplomacy" => session.AdvanceDiplomacy(Data<DiplomacyAdvanceRequest>(value)),
+                "evaluatePosture" => session.EvaluatePosture(OptData<PostureEvalQuery>(value)),
+                "evaluateDiplomacyAccess" => session.EvaluateDiplomacyAccess(Data<DiplomacyAccessQuery>(value)),
+                "diplomacyStatus" => session.DiplomacyStatus(OptData<DiplomacyStatusQuery>(value)),
                 "recordContest" => new { applied = session.RecordContest(Data<ContestOutcome>(value)) },
                 "contestStatus" => session.ContestStatus(OptData<ContestQuery>(value)),
                 "govern" => new { applied = session.Govern(Data<CivicAct>(value)) },
@@ -85,6 +218,12 @@ internal static class ModuleCommands
                 "planBusiness" => session.PlanBusiness(Data<BusinessQuery>(value)),
                 "planProcess" => session.PlanProcess(Data<ProcessQuery>(value)),
                 "tradeStatus" => session.ReadTrade(),
+                "configureMarket" => new { applied = session.ConfigureMarket(Data<MarketConfigRequest>(value)) },
+                "recordMarketSignal" => new { applied = session.RecordMarketSignal(Data<MarketSignalRequest>(value)) },
+                "setTaxPolicy" => new { applied = session.SetTaxPolicy(Data<TaxPolicyRequest>(value)) },
+                "marketTrade" => new { applied = session.MarketTrade(Data<MarketTradeRequest>(value)) },
+                "seizeCovert" => new { applied = session.SeizeCovert(Data<CovertSeizureRequest>(value)) },
+                "marketStatus" => session.MarketStatus(OptData<MarketQuery>(value)),
                 "recall" => Recall(session, Data<Query>(value)),
                 "learn" => new { applied = session.Learn(Data<KnowledgeCard>(value)) },
                 "teach" => new { applied = session.Teach(Data<Teaching>(value)) },
@@ -104,14 +243,21 @@ internal static class ModuleCommands
                 "behaviorDefinitions" => session.DescribeBehavior(),
                 "addNeed" => new { applied = session.AddNeed(Data<InitialNeed>(value)) },
                 "supplyTarget" => new { applied = session.SupplyTarget(Data<Supply>(value)) },
+                "reconcileTarget" => new { applied = session.ReconcileTarget(Data<TargetReconciliation>(value)) },
+                "setTargetReplenishment" => new { applied = session.SetTargetReplenishment(Data<TargetReplenishmentChange>(value)) },
+                "reportNeedDelta" => new { applied = session.ReportNeedDelta(Data<NeedDelta>(value)) },
+                "reconcileNeedLevel" => new { applied = session.ReconcileNeedLevel(Data<NeedReconciliation>(value)) },
                 "chooseAction" => session.ChooseAction(Data<ChoiceRequest>(value)),
                 "resolveAction" => session.ResolveAction(Data<ActionOutcome>(value)),
+                "setActionMemory" => new { applied = session.SetActionMemory(Data<ActionMemoryRule>(value)) },
                 "behaviorStatus" => session.ReadBehavior(Data<BehaviorQuery>(value)),
                 "setupAutonomy" => new { applied = session.SetupAutonomy(Data<Habitat>(value)) },
                 "enrollActor" => new { applied = session.EnrollActor(Data<Enrollment>(value)) },
                 "setCommitment" => new { applied = session.SetCommitment(Data<Commitment>(value)) },
+                "checkCommitmentConflict" => session.CheckCommitmentConflict(Data<CommitmentConflictQuery>(value)),
                 "reportDirection" => new { applied = session.ReportDirection(Data<DirectionReport>(value)) },
                 "setHelpPolicy" => new { applied = session.SetHelpPolicy(Data<HelpPolicy>(value)) },
+                "setHelpConcern" => new { applied = session.SetHelpConcern(Data<HelpConcern>(value)) },
                 "helpIntent" => new { intent = session.ReadHelpIntent(Data<HelpQuery>(value)) },
                 "reportReach" => new { applied = session.ReportReach(Data<ContactReach>(value)) },
                 "respondHelp" => new { applied = session.RespondHelp(Data<HelpReceipt>(value)) },
@@ -121,31 +267,68 @@ internal static class ModuleCommands
                 "withdrawOffer" => new { applied = session.WithdrawOffer(Data<ProposalRef>(value)) },
                 "authorizeOffer" => new { applied = session.AuthorizeOffer(Data<Endorsement>(value)) },
                 "offerStatus" => session.OfferStatus(Data<ProposalRef>(value)),
+                "reportEntitlement" => new { applied = session.ReportEntitlement(Data<EntitlementReport>(value)) },
+                "withdrawAgreement" => new { applied = session.WithdrawAgreement(Data<AgreementWithdrawal>(value)) },
+                "entitlementStatus" => session.EntitlementStatus(OptData<EntitlementQuery>(value)),
                 "setRouteLearning" => new { applied = session.SetRouteLearning(Data<RoutePolicy>(value)) },
                 "routeStatus" => session.RouteStatus(Data<SiteQuery>(value)),
                 "defineProcedure" => new { applied = session.DefineProcedure(Data<Procedure>(value)) },
                 "reportFacility" => new { applied = session.ReportFacility(Data<FacilityReport>(value)) },
+                "reportCapacity" => new { applied = session.ReportCapacity(Data<CapacityReport>(value)) },
+                "releaseCapacity" => new { applied = session.ReleaseCapacity(Data<CapacityRelease>(value)) },
+                "capacityStatus" => session.CapacityStatus(OptData<CapacityQuery>(value)),
                 "openOrder" => new { applied = session.OpenOrder(Data<WorkOrder>(value)) },
                 "transferOrder" => new { applied = session.TransferOrder(Data<WorkTransfer>(value)) },
+                "updateOrderEndpoints" => new { applied = session.UpdateOrderEndpoints(Data<OrderEndpointsUpdate>(value)) },
                 "depositOrder" => new { applied = session.DepositOrder(Data<DepositReceipt>(value)) },
                 "reportPickup" => new { applied = session.ReportPickup(Data<PickupReport>(value)) },
+                "reportPassiveChange" => new { applied = session.ReportPassiveChange(Data<PassiveChangeReport>(value)) },
                 "cancelOperation" => session.CancelOperation(Data<OperationCancellation>(value)),
+                "cancelStep" => session.CancelStep(Data<StepCancellation>(value)),
+                "checkpointOperation" => session.CheckpointOperation(Data<OperationCheckpoint>(value)),
+                "continueOperation" => new { applied = session.ContinueOperation(Data<OperationContinuation>(value)) },
                 "returnOrder" => new { applied = session.ReturnOrder(Data<WorkReturn>(value)) },
                 "orderStatus" => session.OrderStatus(Data<OrderQuery>(value)),
                 "orderFact" => new { fact = session.OrderFact(Data<FactQuery>(value)) },
+                "borrowAsset" => new { applied = session.BorrowAsset(Data<AssetBorrow>(value)) },
+                "handoffAsset" => new { applied = session.HandoffAsset(Data<AssetHandoff>(value)) },
+                "updateAssetReturn" => new { applied = session.UpdateAssetReturn(Data<AssetReturnUpdate>(value)) },
+                "reportAssetState" => new { applied = session.ReportAssetState(Data<AssetStateReport>(value)) },
+                "assetStatus" => session.AssetStatus(OptData<AssetQuery>(value)),
+                "defineSustainedActivity" => new { applied = session.DefineSustainedActivity(Data<SustainedActivityRule>(value)) },
+                "reportSustainedActivity" => session.ReportSustainedActivity(Data<SustainedActivityReport>(value)),
+                "sustainedActivityStatus" => session.SustainedActivityStatus(OptData<SustainedActivityQuery>(value)),
+                "postShortageOrder" => new { applied = session.PostShortageOrder(Data<ShortageOrder>(value)) },
+                "claimShortageOrder" => new { applied = session.ClaimShortageOrder(Data<ShortageClaim>(value)) },
+                "releaseShortageOrder" => new { applied = session.ReleaseShortageOrder(Data<ShortageRelease>(value)) },
+                "cancelShortageOrder" => new { applied = session.CancelShortageOrder(Data<ShortageCancel>(value)) },
+                "shortageStatus" => session.ShortageStatus(OptData<ShortageQuery>(value)),
                 "interruptActivity" => new { applied = session.InterruptActivity(Data<Interruption>(value)) },
                 "continueActivity" => new { applied = session.ContinueActivity(Data<Continuation>(value)) },
+                "reportHazard" => new { applied = session.ReportHazard(Data<HazardReport>(value)) },
+                "hazardStatus" => session.HazardStatus(OptData<HazardQuery>(value)),
+                "setDiscretionaryPolicy" => new { applied = session.SetDiscretionaryPolicy(Data<DiscretionaryPolicyUpdate>(value)) },
+                "discretionaryStatus" => session.DiscretionaryStatus(OptData<DiscretionaryQuery>(value)),
+                "setInclination" => new { applied = session.SetInclination(Data<InclinationUpdate>(value)) },
+                "recordFamilyExperience" => new { applied = session.RecordFamilyExperience(Data<FamilyExperienceReport>(value)) },
+                "inclinationStatus" => session.InclinationStatus(OptData<InclinationQuery>(value)),
                 "setPassage" => new { applied = session.SetPassage(Data<Passage>(value)) },
                 "reviseHabitat" => new { applied = session.ReviseHabitat(Data<HabitatChange>(value)) },
                 "knownSite" => session.KnownSite(Data<SiteQuery>(value)),
                 "advanceAutonomy" => session.AdvanceAutonomy(Data<AdvanceRequest>(value)),
                 "respondAutonomy" => session.RespondAutonomy(Data<HostResult>(value)),
+                "reportActionOutcome" => new { applied = session.ReportActionOutcome(Data<DelayedOutcomeReport>(value)) },
+                "tryRespondAutonomy" => session.TryRespondAutonomy(Data<HostResult>(value)),
                 "stopJourney" => new { applied = session.StopJourney(Data<JourneyStop>(value)) },
                 "retireActor" => new { applied = session.RetireActor(Data<ActorLoss>(value)) },
                 "autonomyStatus" => session.ReadAutonomy(Data<MindQuery>(value)),
+                "autonomyStatuses" => session.ReadAutonomyStatuses(OptData<AutonomyBatchQuery>(value)),
+                "behaviorStatuses" => session.ReadBehaviorStatuses(OptData<BehaviorBatchQuery>(value)),
                 "executionStatus" => session.ReadExecution(Data<MindQuery>(value)),
                 "setExecutor" => new { applied = session.SetExecutor(Data<ExecutorChange>(value)) },
+                "preemptExecution" => session.PreemptExecution(Data<ExecutionPreemption>(value)),
                 "respondExecution" => session.RespondExecution(Data<ExecutionReply>(value)),
+                "tryRespondExecution" => session.TryRespondExecution(Data<ExecutionReply>(value)),
                 "bindActor" => new { applied = session.BindActor(Data<ActorBinding>(value)) },
                 "resolveActor" => Resolve(session, Data<ActorLookup>(value)),
                 "recordLifecycle" => new { applied = session.RecordLifecycle(Data<LifecycleEvent>(value)) },
@@ -176,18 +359,22 @@ internal static class ModuleCommands
                 "resolve" => new { applied = session.Resolve(Data<Resolution>(value)) },
                 "configure" => session.Configure(Data<HostManifest>(value)),
                 "sessionStats" => session.ReadStats(),
+                "beginDeltaFeed" => session.BeginDeltaFeed(OptData<DeltaFeedOptions>(value)),
+                "pollDeltas" => session.PollDeltas(OptData<DeltaQuery>(value)),
+                "endDeltaFeed" => new { ended = session.EndDeltaFeed() },
+                "deltaFeedStatus" => session.DeltaFeedStatus(),
+                "forkSession" => session.OpenFork(OptData<ForkOptions>(value)),
+                "forkCall" => DispatchForkCall(session, value),
+                "forkStatus" => session.ForkStatus(OptData<ForkQuery>(value)?.ForkId),
+                "closeFork" => new { closed = session.CloseFork(Data<ForkQuery>(value).ForkId ?? throw new ArgumentException("Missing forkId.")) },
+                "inspectActor" => session.InspectActor(Data<InspectActorRequest>(value)),
+                "applyHostFrame" => session.ApplyHostFrame(Data<HostFrameRequest>(value)),
                 "save" => Save(session),
                 "beginSave" => new { ticket = session.BeginSave() },
                 "saveStatus" => session.SaveStatus(Data<CheckpointQuery>(value).Ticket),
+                "exportCheckpoint" => new { exported = true, payloadSha256 = session.ExportCheckpoint(Data<ExportPathRequest>(value).Path) },
                 _ => throw new ArgumentException($"Unknown operation '{op}'.")
-            };
-            return (JsonSerializer.Serialize(new { id, ok = true, result }, Json), true);
-        }
-        catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException or KeyNotFoundException
-                                  or IOException or InvalidDataException or UnauthorizedAccessException or OverflowException or FormatException)
-        {
-            return (JsonSerializer.Serialize(new { id, ok = false, error = e.Message }, Json), false);
-        }
+        };
     }
 
     private static object Resolve(EngineSession session, ActorLookup lookup)
@@ -202,11 +389,12 @@ internal static class ModuleCommands
     private static T? OptData<T>(JsonElement value) where T : class =>
         value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ? null : Data<T>(value);
     private sealed record Actor(string ActorId);
-    private sealed record Query(string ActorId, int Limit = 16);
+    private sealed record Query(string ActorId, int Limit = 16, string? Subject = null, string? Kind = null);
     private sealed record Account(string AccountId);
     private sealed record ReportQuery(string ReportId);
     private sealed record CheckpointQuery(string Ticket);
-    private static Recollection[] Recall(EngineSession session, Query query) => session.Recall(query.ActorId, query.Limit);
+    private sealed record ExportPathRequest(string Path);
+    private static Recollection[] Recall(EngineSession session, Query query) => session.Recall(query.ActorId, query.Limit, query.Subject, query.Kind);
     private static object Save(EngineSession session) { session.Save(); return new { saved = true }; }
     private static void Write(object value) => Console.WriteLine(JsonSerializer.Serialize(value, Json));
 }

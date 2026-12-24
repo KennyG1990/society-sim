@@ -9,23 +9,27 @@ internal sealed partial class Social
     internal SocialReport PrepareInstruction(SocialEvent e)
     {
         string teacher=e.ActorId, pupil=e.Other!, origin=e.Reference!;
-        Check(e.Tick>=Tick && !HasEvent(e.EventId) && teacher!=pupil &&
+        Check(e.Tick>=Tick && !HasEventOrAnnouncement(e.EventId) && teacher!=pupil &&
             Member(e.Subject!,teacher) && Member(e.Subject!,pupil) &&
             !Attending(teacher,e.Tick) && !Attending(pupil,e.Tick) &&
             (!inbox.TryGetValue(pupil,out var seen) || !seen.ContainsKey(origin)));
         var source=Active(teacher,e.Tick).FirstOrDefault(r=>r.Origin==origin);
         if (source==null || source.Private || source.Hops>=4)
             throw new ArgumentException("The instructor needs current, transferable evidence.");
+        if (source.Retracts == null && source.Occurrence != null && HasActiveOccurrence(pupil, source.Occurrence, e.Tick))
+            throw new ArgumentException("The pupil already has an active report for this occurrence.");
         return source with { Parent=source.Receipt, Receipt=e.EventId, Speaker=teacher, Channel="instruction",
-            Hops=source.Hops+1, Received=e.Tick, Confidence=Math.Max(1,source.Confidence*9/10) };
+            Hops=source.Hops+1, Received=e.Tick, Confidence=Math.Max(1,source.Confidence*9/10), AlreadyObserved=null };
     }
 
     internal void CommitInstruction(SocialEvent e,SocialReport report)
     {
         Receive(e.Other!,report);
         lastLesson[e.ActorId]=lastLesson[e.Other!]=e.Tick;
+        eventIndex[e.EventId] = events.Count;
         events.Add(e.EventId,e);
         Tick=e.Tick;
+        PruneAnnouncements(Tick);
     }
 }
 
@@ -43,7 +47,7 @@ internal sealed partial class Behavior
     internal void CheckAttendance(string actor)
     {
         if (minds.TryGetValue(actor,out var mind))
-            Require(mind.BusyAt!=tick && mind.RetiredAt==null,"Another shift already occupies this tick.");
+            Require(mind.BusyAt!=tick && mind.RetiredAt==null && !HasSustainedOccupancy(actor),"Another shift already occupies this tick.");
     }
 }
 
@@ -57,6 +61,7 @@ public sealed partial class EngineSession
         {
             if (ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(actor) ||
                 commerce?.LastWork(actor)>=act.Tick ||
+                SkillsBusyAt(actor, act.Tick) ||
                 image.Commerce?.Events.Any(row=>row.Input.Tick>=act.Tick && (Commerce.Worker(row.Input)==actor ||
                     row.Input.Kind=="handover" && row.Input.Other==actor))==true)
                 throw new ArgumentException("Reconcile other scheduled work before attending.");

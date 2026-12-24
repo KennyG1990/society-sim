@@ -8,21 +8,38 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 
 | Module | Guide | Core operations |
 | --- | --- | --- |
-| social | [Reports, automatic conversation, rivalry, deception and contests](social.md) | recordSocial, socialStatus, socialVeracity, recordContest, contestStatus |
+| chronicle | [Causal chronicle and epistemic POV explain API](chronicle.md) | recordChronicle, explainChronicle, chronicleStatus |
+| social | [Reports, automatic conversation, rivalry, deception and contests](social.md) | recordSocial, socialStatus, socialVeracity, socialTellable, announceSocial, learnAnnouncements, recordContest, contestStatus |
+| coalitions | [Informal coalitions, boycotts, strikes and social norms](coalitions.md) | formCoalition, pledgeCoalition, declareAction, defineNorm, reportNormBreach, coalitionStatus |
+| affect | [Daily-life mood, grief, warnings and loss spread](affect.md) | recordAffect, supportAffect, affectStatus, setMoodPolicy, defineMoodCause, recordMoodCause, advanceMood |
+| skills | [Skill mastery, apprenticeships and DAG crew projects](skills-crews.md) | recordSkillGain, skillStatus, setSkillRustPolicy, setSkillTalent, setStartingSkill, startApprenticeship, completeApprenticeshipShift, manageApprenticeship, apprenticeshipStatus, createCrewProject, assignCrewMember, commitCrewPool, completeCrewStage, manageCrewProject, crewProjectStatus |
+| network | [Multi-settlement routes, caravans and delayed rumors](network.md) | defineSettlement, defineRoute, setSettlementRelation, dispatchCaravan, reportCaravanEvent, arriveCaravan, sendDelayedMessage, deliverDelayedMessages, networkStatus, settlementSignals |
+| command | [Hierarchical command chains, standing directives and delegated authority](command.md) | defineCommandGroup, manageCommandGroup, setCommandDelegation, setStandingDirective, issueCommandOrder, deliverCommandOrders, respondCommandOrder, reportCommandLink, evaluateCommand, commandStatus |
+| regions | [Spatial regions, contested control and territorial influence](regions.md) | defineRegion, defineRegionEdge, updateRegionEdge, setRegionPolicy, bindRegionSite, reportRegionPresence, advanceRegions, evaluateRegionAccess, regionRoute, regionStatus |
+| sensors | [Affiliation-scoped epistemic visibility and sensor contact tracks](sensors.md) | setSensorPolicy, reportSensorDetection, reportAreaSweep, shareSensorTrack, advanceSensors, querySensorContacts, evaluateSensorVisibility, sensorStatus |
+| supply | [Graph supply lines, throughput bottlenecks, regimes and upkeep attrition](supply.md) | defineSupplyNode, defineSupplyEdge, updateSupplyEdge, registerSupplyConsumer, setSupplyRegime, replenishSupplyBuffer, advanceSupply, querySupplyFlow, supplyStatus |
+| queues | [Concurrent facility queues and prerequisite capability trees](queues.md) | defineCapability, setCapabilityGrant, defineFacility, setFacilityRate, defineQueueRecipe, enqueueFacilityItem, manageQueueItem, advanceQueues, evaluateCapabilities, queueStatus |
+| diplomacy | [Encounters, posture rules, and multi-party diplomacy](diplomacy.md) | defineDiplomaticTreaty, reportTreatyBreach, definePostureRule, recordEncounter, setCohesionState, advanceDiplomacy, evaluatePosture, evaluateDiplomacyAccess, diplomacyStatus |
 | commerce | [Ownership, firms, leases and settlement](commerce.md) | trade, tradeStatus, [previewSettlement](commerce.md#settling-overdue-debts), [planWorkshop](workshops.md), [planBusiness](business.md) |
+| markets | [Dynamic prices, civic taxation and covert markets](markets.md) | configureMarket, recordMarketSignal, setTaxPolicy, marketTrade, seizeCovert, marketStatus |
 | commerce | [Automatic sourcing and freight hiring](procurement.md) | trade with procure, freightBid, source, supplierFailed, carrierFailed, withdrawBid or stopProcurement |
 | deliberation | [Longer plans, measurements and decision packets](deliberation.md) | setAmbition, suggestAction, measure, studyStatus, [prepareDecision, resolveDecision](decision-packet.md) |
 | commerce | [Combinations of owned materials](processes.md) | planProcess, trade, tradeStatus |
 | institutions | [Voting rules, paid service and succession](institutions.md) | govern, institutionStatus |
 | cooperation | [Autonomous mutual aid](cooperation.md) | setCooperation, cooperationStatus |
+| behavior | [What people remember of their actions](runtime-behavior.md#what-people-remember-of-their-actions) | setActionMemory |
 | behavior | [Competing commitments and directions](commitments.md) | setCommitment, reportDirection, autonomyStatus |
 | behavior | [Asking for help](help-seeking.md) | setHelpPolicy, helpIntent, respondHelp |
 | behavior | [Partial work](progress.md) | interruptActivity, continueActivity |
-| behavior | [Changing environments](habitat.md) | reviseHabitat, knownSite |
+| behavior | [Changing environments](habitat.md) | reviseHabitat, knownSite, reportHazard, hazardStatus, setDiscretionaryPolicy, discretionaryStatus |
 | behavior | [Personal route learning](route-learning.md) | setRouteLearning, routeStatus, elapsed on travel receipts |
-| behavior | [Multi-stage orders](procedures.md) | defineProcedure, openOrder, reportFacility, orderStatus, transferOrder, returnOrder, orderFact, cancelOperation, work on execution receipts |
+| behavior | [Multi-stage orders](procedures.md) | defineProcedure, openOrder, reportFacility, orderStatus, transferOrder, returnOrder, orderFact, cancelOperation, postShortageOrder, claimShortageOrder, releaseShortageOrder, cancelShortageOrder, shortageStatus, work on execution receipts |
 | behavior | [Stationary custody](stationary-custody.md) | depositOrder, reportPickup, collect on execution receipts |
-| behavior | [Negotiated commitments](agreements.md) | submitOffer, considerOffer, authorizeOffer, withdrawOffer, offerStatus |
+| behavior | [Negotiated commitments](agreements.md) | submitOffer, considerOffer, authorizeOffer, withdrawOffer, offerStatus, checkCommitmentConflict |
+| behavior | [Sustained activities](sustained-activities.md) | defineSustainedActivity, reportSustainedActivity, sustainedActivityStatus |
+| behavior | [Step control, causal attribution & rejection disposition](step-control-and-sponsorship.md) | cancelStep, Habitat.AttributeCauses, HostResult/ExecutionReply disposition |
+| behavior | [Host throughput, batching & safe responses](host-throughput-and-batching.md) | applyHostFrame, autonomyStatuses, behaviorStatuses, tryRespondAutonomy, tryRespondExecution, ClampNeedUnderflow |
+| behavior | [Persistent-world resilience](persistent-world-resilience.md) | CompactionPolicy.RetainSustainedEvents, preemptExecution, Supply regen rules, setTargetReplenishment |
 | retrieval | [Spoken preferences](preferences.md) | learn, prepareReply, resolveReply, confirmReply |
 | retrieval | [Temporary context](turn-context.md) | turnContextStatus, replaceTurnContext |
 
@@ -34,9 +51,9 @@ The optional `workday` module adds host-defined production, movement of cargo, i
 
 The optional `identity` module binds persistent host keys to individual actors and tracks host-attested lifecycle transitions, households, care shifts (`householdVersion: 1`), cross-address guardianship, care handoff, and reconciled demographic flows (`opening + births + arrivals - deaths - departures == closing`). Use `bindActor`, `resolveActor`, `recordLifecycle`, `lifecycleStatus`, `recordHousehold` and `householdStatus`. [Actor identity contract](actor-identity.md) · [Town convergence](town-convergence.md)
 
-The `behavior` module offers [one host-directed turn](runtime-behavior.md) or [scheduled autonomy](autonomy.md). The latter is explicit per world and adds six operations. Check `autonomyVersion` on the module descriptor before use.
+The `behavior` module offers [one host-directed turn](runtime-behavior.md) or [scheduled autonomy](autonomy.md). The latter is explicit per world and adds six operations. Check `autonomyVersion` on the module descriptor before use. For external stock synchronization (`reconcileTarget`, `targetReconciliationVersion: 1`), audited external need adjustments (`reportNeedDelta`, `needDeltaVersion: 1`), direct host need gauge synchronization (`reconcileNeedLevel`, `needReconciliationVersion: 1`), and runtime longevity features (`runtimeLongevityVersion: 1`), see [runtime behavior](runtime-behavior.md#rules-and-ownership) and [runtime longevity](runtime-longevity.md); for host-attested transient hazards and shelter-seeking (`reportHazard`, `hazardStatus`, `transientHazardsVersion: 1`), see [autonomy rules](autonomy-rules.md#transient-hazards-and-shelter-seeking-transienthazardsversion-1); for scaled habitat limits (`2,048` sites) and opt-in `br2` habitat folding (`retainHabitatChanges`, `habitatCompactionVersion: 1`), see [habitat revisions](habitat.md).
 
-With `handoffVersion: 1`, [mixed execution](handoff.md) adds `executionStatus`, `setExecutor` and `respondExecution`. Mixed worlds require a live session ID to advance. A reopened checkpoint keeps its step identities and issues a fresh session ID.
+With `handoffVersion: 1`, [mixed execution](handoff.md) adds `executionStatus`, `setExecutor` and `respondExecution`. Mixed worlds require a live session ID to advance. A reopened checkpoint keeps its step identities and issues a fresh session ID. For opt-in `stepAttributionVersion: 1` (`AttributeCauses`), structured `rejectionDispositionVersion: 1`, pre-due `stepCancellationVersion: 1` (`cancelStep`), and non-blocking `caravanSponsorshipVersion: 1` (`SponsorId`), see [step control and sponsorship](step-control-and-sponsorship.md). For atomic host-frame batching (`applyHostFrame`, `hostFrameBatch: 1`), batch status queries (`autonomyStatuses`, `behaviorStatuses`, `batchStatusVersion: 1`), non-throwing `tryRespondAutonomy`/`tryRespondExecution` with `ClampNeedUnderflow` (`safeResponseVersion: 1`), and reactive `actorMoved` placement deltas, see [host throughput and batching](host-throughput-and-batching.md). For persistent-world exploration resilience, `sustainedEventCompactionVersion: 1` (`CompactionPolicy.RetainSustainedEvents`), atomic `executionPreemptionVersion: 1` (`preemptExecution`), and `targetReplenishmentVersion: 1` (`Supply` regen fields / `setTargetReplenishment`), see [persistent-world resilience](persistent-world-resilience.md).
 
 ## Five-minute start
 
@@ -69,6 +86,7 @@ The adapter chooses the stable world ID, declares what its game can actually sup
 | Module | Required inputs | Society Sim owns |
 | --- | --- | --- |
 | `identity` | Stable actor IDs | Persistent bindings from host keys to individuals, their kinds, roles, affiliations and capabilities |
+| `chronicle` | None (optional `identity`, `memory`, `social`) | Causal event DAG, `br2` evidence pinning, and strict `world` vs. `actor` POV explanations |
 | `memory` | Stable actor IDs and the witnesses to each observation | Personal recall by witness |
 | `retrieval` | Enabled memory, optional host-authored knowledge | Actor-scoped search, disclosures and budgeted prompts. See the [character-context API](character-context.md). |
 | `witnessReports` | Enabled memory and host-supplied report intentions | Incident reports derived from each consenting reporter’s recorded observation |
@@ -79,7 +97,18 @@ The adapter chooses the stable world ID, declares what its game can actually sup
 | `police` | Reports, identifiable units, confirmed arrivals and outcomes | Police assignments, waiting calls and unit availability |
 | `fire` | The same four inputs, supplied by the game for fire response | Fire assignments, waiting calls and unit availability |
 | `social` | Enabled identity and contact evidence for externally positioned participants | Attributed reports, current beliefs, directed relationships and group membership |
+| `affect` | Enabled `identity` (optional `behavior`, `memory`, `social`, `lifecycle`) | Event-grounded stress, grief, resentment, host-configured daily mood, additive reasons, warning stages, relation-weighted loss spread, scoring bias, and audience-scoped [affect](affect.md) context |
+| `skills` | Enabled `identity` (optional `workday`, `behavior`, `commerce`, `economy`) | Verified-work [skill mastery and rust, multi-shift apprenticeships, and crew projects](skills-crews.md) with pooled material escrow |
+| `network` | Enabled `identity` (optional `commerce`, `economy`, `social`, `chronicle`, `markets`, `workday`, `behavior`) | [Settlement topology, treaties/embargoes, conserved caravan cargo/coin escrow, and delayed courier rumors](network.md) |
+| `command` | Enabled `identity` (optional `behavior`, `affect`, `network`) | [Hierarchical command chains, standing directives, delegated authority, link-aware orders, and succession](command.md) |
+| `regions` | Enabled `identity` (optional `behavior`) | [Spatial regions, inter-region blockades, affiliation presence/influence hysteresis, zone gating, and planner wakeups](regions.md) |
+| `sensors` | Enabled `identity` (optional `regions`, `behavior`, `deliberation`, `memory`, `retrieval`) | [Affiliation-scoped epistemic visibility, deterministic contact decay, clean-sweep disproof, and zero-leak POV isolation](sensors.md) |
+| `supply` | Enabled `identity` (optional `behavior`) | [Multi-commodity directed supply graphs, two-pass flow allocation, seasonal/global regimes, upkeep attrition, and planner wakeups](supply.md) |
+| `queues` | Enabled `identity` (optional `behavior`) | [Concurrent facility queues, acyclic prerequisite capability DAGs, conserved escrow accounting, and variable rate scaling](queues.md) |
+| `diplomacy` | Enabled `identity` (optional `behavior`, `command`, `sensors`, `supply`, `regions`) | [Host-attested encounter accounting, cohesion projection, disengagement posture rules, and multi-party treaty evaluation](diplomacy.md) |
+| `coalitions` | Enabled `social` (`identity`) | Informal coalitions, boycotts, labor strikes, voting-bloc endorsements, and evidence-grounded norm penalties/ostracism |
 | `commerce` | No provider for barter. Enable economy for monetary transactions. | Lots, custody, opt-in shortage quotes, commitments, escrow settlement and funded agreements |
+| `markets` | Enabled `economy`, `commerce` and `institutions` | Bounded price discovery, mandate taxation/prohibitions, and covert trading with due-process seizure |
 | `deliberation` | Enabled identity and behavior | Actor goals, bounded planning and measurement records |
 | `institutions` | Enabled identity, social and economy | Mandates, staffed services, treasury authority, archives and [paid instruction](institutions.md#paid-instruction) with `instructionVersion` 1 |
 | `cooperation` | Enabled institutions and behavior with all their dependencies | Voluntary local elections and sharing of explicitly transferable levels |
@@ -90,7 +119,7 @@ A valid setup returns a `providers` map. For `incidentReports`, choose the host 
 
 ## Change the selection while playing
 
-The CLI's `modules` response lists each module's inputs and operations. Its top-level `sessionOperations` lists `configure`, `sessionStats`, `save`, `beginSave` and `saveStatus`. Call `sessionStats` without data to read the current world, enabled modules and entity counts. Checkpoint writes require a slot path, and a save status lookup requires a ticket. The [operator console](operator-console.md) hosts the same session behind a local named pipe.
+The CLI's `modules` response lists each module's inputs and operations. Its top-level `sessionOperations` lists `configure`, `sessionStats`, `beginDeltaFeed`, `pollDeltas`, `endDeltaFeed`, `deltaFeedStatus`, `forkSession`, `forkCall`, `forkStatus`, `closeFork`, `inspectActor`, `applyHostFrame`, `save`, `beginSave`, `saveStatus` and `exportCheckpoint`. Call `sessionStats` without data to read the current world, enabled modules and entity counts. See [host ergonomics](host-ergonomics.md) for opt-in delta streaming, counterfactual forks and epistemic inspection. Checkpoint writes require a slot path, a save status lookup requires a ticket, and `exportCheckpoint` writes a lockless atomic snapshot to a specified destination path (`locklessCheckpointExport: 1`; see [runtime longevity](runtime-longevity.md)). The [operator console](operator-console.md) hosts the same session behind a local named pipe.
 
 For a game with zero NPCs, this is a complete opening manifest:
 
@@ -142,7 +171,7 @@ Other hosts can launch `dotnet SocietySim.Cli.dll connect memory.json slot-a.sim
 
 | Operation | Fields in `data` | Effect |
 | --- | --- | --- |
-| `registerActor`, `recall` | `actorId`; optional `limit` for recall | Bind a character or return their latest received observations in receipt order, up to 256. |
+| `registerActor`, `recall` | `actorId`; optional `limit`, `subject`, `kind` for recall | Bind a character or return up to `limit` (max 256) latest matching observations in receipt order across the actor's history. |
 | `observe` | `eventId, tick, text, witnesses[]` and optional `site, kind, subject` | Record only what the listed characters observed. An empty list gives nobody a memory. Send distinct events when witnesses perceived different facts. |
 | `reportFromMemory` | `reportId, actorId, eventId` | File a report from this actor’s observation. Requires a recorded site and kind. Carries over the event tick, subject if known, and witness event ID. |
 | `openAccount`, `balance` | Opening uses `account, currency, amount`. Balance uses `accountId`. | Establish the initial integer balance once, or read the current amount. |
@@ -174,7 +203,7 @@ Call `beginSave` with no data to capture a generation. It returns an opaque `tic
 
 The owner thread copies the current indexes and journal references at capture time. Further observations, payments, and changes in enabled modules affect the live world. A worker streams the frozen snapshot into a temporary file and enforces the 128 MiB payload limit while writing. Only one capture can be in flight per slot. During it, another `beginSave` or a blocking `save` returns an error. After completion, the next accepted background save supersedes the previous ticket; a successful blocking save also expires it. Tickets are session-local. Orderly shutdown drains an in-flight writer. Poll for its durable receipt before publishing a paired game save.
 
-To restore an exact generation, use `connect MANIFEST CHECKPOINT EXPECTED_PAYLOAD_SHA256`, `EngineSession.OpenVerified(manifest, path, hash)`, or `GameConnection(manifest, checkpoint, expected_sha256=hash)`. The engine checks the checksum of the actual payload, the expected hash and the world identity before admitting commands. A missing or mismatched generation fails startup. The hash identifies simulation content; identical snapshots can legitimately share it. The adapter owns any host-side integrity or save-generation ID.
+To restore an exact generation, use `connect MANIFEST CHECKPOINT EXPECTED_PAYLOAD_SHA256`, `EngineSession.OpenVerified(manifest, path, hash)`, `EngineSession.OpenFromBytes(manifest, bytes, hash)`, `EngineSession.OpenFromStream(manifest, stream, hash)`, or `GameConnection(manifest, checkpoint, expected_sha256=hash)`. To snapshot without `.lock` contention, call `exportCheckpoint` / `EngineSession.ExportCheckpoint(...)` / `ExportCheckpointBytes(...)`. The engine checks the checksum of the actual payload, the expected hash and the world identity before admitting commands. A missing or mismatched generation fails startup. The hash identifies simulation content; identical snapshots can legitimately share it. The adapter owns any host-side integrity or save-generation ID.
 
 For rewind support, capture the host's immutable state and start the simulation checkpoint at the same gameplay boundary. Retain both under a fresh generation and publish the host's slot pointer only when both files are durable. Preserve the prior pair until that update succeeds. Start a new save only after archiving the current generation, or the live slot may be replaced. In the extracted starter, `python paired_save.py` exercises two such generations in temporary storage with synthetic host state.
 

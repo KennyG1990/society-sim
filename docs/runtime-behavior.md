@@ -53,8 +53,8 @@ Energy is now 52. The actor started at 25, spent three ticks losing one per tick
 
 ## Rules and ownership
 
-* `defineNeed` sets a capacity of 1–10,000, integer decay per tick from zero to capacity and optional weight 1–100 (default 1). `addNeed` initializes one bound individual at the current behavior tick. At most 32 needs per actor. Replaying the opening level cannot reset a depleted need.
-* `defineResource` sets a per-target capacity of 1–1,000,000. A target holds one resource. `supplyTarget` adds positive units with consecutive revisions starting at 1. Replaying the latest delivery is harmless. The host reports availability through opportunities and never debits the same engine inventory a second time.
+* `defineNeed` sets a capacity of 1–10,000, integer decay per tick from zero to capacity and optional weight 1–100 (default 1). `addNeed` initializes one bound individual at the current behavior tick. At most 32 needs per actor. Replaying the opening level cannot reset a depleted need. With `needDeltaVersion: 1`, `reportNeedDelta` (`world, eventId, actorId, needId, delta, tick, source, reason`, optional `wake` defaulting to `true`) applies an audited nonzero external adjustment at `tick == behavior.Now` (clamped into `0..Capacity`, bounded by `|delta| <= Capacity`), deduplicates idempotently by `eventId` (even after clock advance or retirement, throwing on conflicting payload), rejects unknown/untracked/retired/departed/in-transit actors, and emits `needDelta` entries to `DeltaFeed` when active.
+* `defineResource` sets a per-target capacity of 1–1,000,000. A target holds one resource. `supplyTarget` adds positive units with consecutive revisions starting at 1. Replaying the latest delivery is harmless. With `targetReconciliationVersion: 1`, `reconcileTarget` (`world, targetId, units, revision, tick, source, reason`) monotonically updates an existing target's stock to `0..Capacity` while enforcing `units >= Reserved`, `tick == behavior.Now`, and monotonic `revision` (preserving active reservations and recording `reconciliationRevision` in `behaviorStatus`). The host reports availability through opportunities and never debits the same engine inventory a second time.
 * `defineAction` ties one resource to 1–8 distinct signed integer effects. At least one must be positive. Magnitudes cannot exceed capacity. Actors must possess all affected needs and the optional tag. A negative effect must remain affordable through the due tick and again at actual completion. If the host waited too long, decline the intent.
 * IDs are case-sensitive, nonblank and at most 256 characters. At most 1,024 definitions per category. Need and resource definitions are immutable. Actions start at version 1. Advance by one only after every outstanding intent for that verb settles. Repeating an identical current definition returns `applied=false` with no missing references. `behaviorDefinitions` reads the current catalog.
 * `chooseAction` takes up to 128 distinct observed targets. The adapter decides when to offer a turn, beginning at 1 per actor. It must supply the complete visible set for that turn. The engine considers every matching registered action. It never searches unoffered targets. The trusted adapter can inspect counts with `behaviorStatus` and optional `actorId` or `targetId` filters. That view is operator data, outside character perception.
@@ -64,9 +64,43 @@ Energy is now 52. The actor started at 25, spent three ticks losing one per tick
 
 For each affected need, compute missing capacity now and after the proposed change, clamping gains at capacity. Add `weight × (missing² − projectedMissing²)` across the effects. Subtract action and access costs. A positive score wins over waiting. Equal scores prefer shorter duration, then ordinal action ID and target ID. This is a one-step decision. Travel, discovery, physical reachability and future multi-step plans remain host concerns.
 
+**Give all needs the same capacity, or make up for it with `weight`.** The score counts missing units, not the missing share. A need with capacity 100 can never count for more than 100² × `weight`. One with capacity 1,000 already counts that much when it's at 90%. So people look after the large need and can leave the small one at 0 for good, even next to something that would help.
+
+If the capacities differ, multiply each `weight` by (largest capacity ÷ this capacity)². Then the same missing share counts the same:
+
+| Capacity | `weight` next to a need with capacity 1,000 and `weight` 1 |
+| ---: | ---: |
+| 1,000 | 1 |
+| 500 | 4 |
+| 200 | 25 |
+| 100 | 100 |
+
+`weight` is a whole number, so round it: 300 next to 1,000 gives 11. Then equal shares count almost the same. It goes up to 100, so this works for capacities up to 10 times apart. You can't change a need once it's defined, so decide before the world starts. The size also decides how needs compare with commitments. See [which one wins](commitments.md).
+
 A pending intent holds units. It grants no energy and creates no witnessed outcome. Execute the host operation once using `intentId` as its idempotency key. Report the actor, exact token, current tick and success. A refusal may arrive before the due tick. A revoked tag prevents success and still permits cancellation. No timeout fabricates a receipt. Reconnect and inspect `lastDecision` to recover outstanding work.
 
 A refusal releases stock. Optional `retryDelay` (0–1,000,000 ticks) stores one private setback per actor. It suppresses that exact action version at that target until the refusal tick plus the delay. Another delayed refusal replaces it. With memory enabled and the actor granted `witness`, one private outcome is recorded. Nothing infers pollination or physical movement from a visit.
+
+## What people remember of their actions
+
+With memory enabled, every finished action of an actor with `witness` becomes a personal memory. In a long game these routine memories outnumber all others, make the save bigger and, with `br2`, push out the ones that matter. When `behavior` shows `actionMemoryVersion: 1`, a host can choose:
+
+```json
+{"id":1,"op":"setActionMemory","data":{"revision":1,"mode":"failed"}}
+```
+
+| `mode` | Remembered |
+| --- | --- |
+| `all` | Every outcome. This is what happens without the call. |
+| `failed` | Only actions that were declined or failed. |
+| `none` | No outcomes. |
+
+- What somebody finds out by testing a setting is remembered in every mode. So are discoveries, lessons, meals and everything the host reports with `observe`.
+- The setting holds for the whole world and for outcomes from now on. An action already under way follows the setting that holds when it ends. Existing memories stay.
+- It works in existing worlds. Start with `revision` 1 and raise it by 1 for each change. Repeating the current call returns `applied: false`. `behaviorStatus` shows the setting as `actionMemory`.
+- What actors learn from success and failure isn't affected. It's kept with the autonomy state.
+
+**What changes without these memories:** `recall`, `searchContext`, turn contexts and decision packets don't show the missing outcomes, and `behavior/<intentId>` can't be cited as evidence for them. Free-time choices weigh an actor's last 16 memories. Without routine ones among them, a hazard or a visit counts for longer.
 
 ## Recovery
 

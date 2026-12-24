@@ -11,6 +11,8 @@ internal sealed record MemoryCompaction(int FoldedCount, long FoldedThroughTick,
 internal sealed record MemoryImage(string[] Actors, Observation[] Events, KnowledgeCard[]? Cards = null)
 {
     public MemoryCompaction? Compacted { get; init; }
+    // Which of the events are outcomes the engine wrote itself. Only a compacted save says so.
+    public string[]? OwnOutcomes { get; init; }
 }
 
 internal sealed class PersonalMemory
@@ -21,12 +23,58 @@ internal sealed class PersonalMemory
     private int foldedCount;
     private long foldedThroughTick;
     private readonly Dictionary<string, string> foldedHashes = new(StringComparer.Ordinal);
+    // The engine reports the outcome of an intent once. So once such an entry is folded, nothing has to recognize it
+    // again, and only the count remembers it (#404). Everything else can be repeated by the host and keeps a fingerprint.
+    private readonly HashSet<string> ownOutcomes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> actorObsVersions = new(StringComparer.Ordinal);
 
     internal int ActorCount => actors.Count;
     internal bool Registered(string actor) => actors.ContainsKey(actor);
     internal int ObservationCount => events.Count;
+    internal long ObservationVersion(string actorId) => actorObsVersions.GetValueOrDefault(actorId);
+    internal long PublicKnowledgeVersion => knowledge.PublicVersion;
+    internal long KnowledgeVersion(string actorId) => knowledge.ActorVersion(actorId);
+    private long lastObsTick;
+    internal long LastTick => Math.Max(lastObsTick, Math.Max(foldedThroughTick, knowledge.LastTick));
+    internal void NoteObservationTick(long tick) { if (tick > lastObsTick) lastObsTick = tick; }
+
+    internal int ActorMemoryCount(string actor, long? asOfTick = null)
+    {
+        if (!actors.TryGetValue(actor, out var list)) return 0;
+        if (asOfTick == null) return list.Count;
+        int count = 0;
+        foreach (var o in ordered)
+            if (o.Tick <= asOfTick.Value && Array.BinarySearch(o.Witnesses, actor, StringComparer.Ordinal) >= 0)
+                count++;
+        return count;
+    }
+
+    internal Recollection[] RecallAsOf(string actor, long asOfTick, int limit)
+    {
+        if (limit <= 0 || !actors.ContainsKey(actor)) return [];
+        var matches = new List<Recollection>();
+        foreach (var o in ordered)
+            if (o.Tick <= asOfTick && Array.BinarySearch(o.Witnesses, actor, StringComparer.Ordinal) >= 0)
+                matches.Add(new(o.EventId, o.Tick, o.Text, o.Site, o.Kind, o.Subject));
+        if (matches.Count > limit) matches.RemoveRange(0, matches.Count - limit);
+        return [.. matches];
+    }
     internal int FoldedCount => foldedCount;
     internal bool HasObservation(string id) => events.ContainsKey(id) || foldedHashes.ContainsKey(id);
+    internal bool WitnessedAtOrBefore(string actor, string eventId, long asOfTick) =>
+        events.TryGetValue(eventId, out var e) && e.Tick <= asOfTick &&
+        Array.BinarySearch(e.Witnesses, actor, StringComparer.Ordinal) >= 0;
+    internal bool TryGetWitnessedAtOrBefore(string actor, string eventId, long asOfTick, out Observation? observation)
+    {
+        if (events.TryGetValue(eventId, out var e) && e.Tick <= asOfTick &&
+            Array.BinarySearch(e.Witnesses, actor, StringComparer.Ordinal) >= 0)
+        {
+            observation = e;
+            return true;
+        }
+        observation = null;
+        return false;
+    }
     internal bool HasLesson(string id) => knowledge.HasRecord(id);
     internal bool HasTurnCard(string id) => knowledge.HasTurnCard(id);
     internal bool IsCanonCard(string id) => knowledge.IsCanon(id);
@@ -65,7 +113,11 @@ internal sealed class PersonalMemory
         return actors.TryAdd(actor, []);
     }
 
-    public bool Observe(Observation observation)
+    internal bool ValidateObserve(
+        Observation observation,
+        HashSet<string>? extraRegistered,
+        Dictionary<string, Observation>? pendingObs,
+        out Observation stored)
     {
         ArgumentNullException.ThrowIfNull(observation);
         ModuleCatalog.CheckId(observation.EventId, nameof(observation.EventId));
@@ -79,32 +131,48 @@ internal sealed class PersonalMemory
         Array.Sort(witnesses, StringComparer.Ordinal);
         for (int i = 0; i < witnesses.Length; i++)
         {
-            if (!ModuleCatalog.ValidId(witnesses[i]) || !actors.ContainsKey(witnesses[i]))
+            if (!ModuleCatalog.ValidId(witnesses[i]) ||
+                (!actors.ContainsKey(witnesses[i]) && (extraRegistered == null || !extraRegistered.Contains(witnesses[i]))))
                 throw new ArgumentException("Register every witness before reporting the event.");
             if (i > 0 && witnesses[i] == witnesses[i - 1]) throw new ArgumentException("Duplicate witness.");
         }
-        var stored = observation with { Witnesses = witnesses };
+        stored = observation with { Witnesses = witnesses };
         if (foldedHashes.TryGetValue(stored.EventId, out string? foldedHash))
         {
             if (foldedHash != Fingerprint(stored))
                 throw new InvalidOperationException("Event ID already identifies a different observation.");
             return false;
         }
-        if (events.TryGetValue(stored.EventId, out var prior))
+        Observation? prior = null;
+        if (pendingObs != null && pendingObs.TryGetValue(stored.EventId, out var po)) prior = po;
+        else events.TryGetValue(stored.EventId, out prior);
+        if (prior != null)
         {
             if (prior.Tick != stored.Tick || prior.Text != stored.Text || prior.Site != stored.Site ||
                 prior.Kind != stored.Kind || prior.Subject != stored.Subject || !prior.Witnesses.SequenceEqual(witnesses))
                 throw new InvalidOperationException("Event ID already identifies a different observation.");
             return false;
         }
-        events.Add(stored.EventId, stored);
-        ordered.Add(stored);
-        var memory = new Recollection(stored.EventId, stored.Tick, stored.Text, stored.Site, stored.Kind, stored.Subject);
-        foreach (var witness in witnesses) actors[witness].Add(memory);
         return true;
     }
 
-    public void ObservePersonalOutcome(string receipt, long tick, string text, string actor, string? site, string good, string kind = "meal")
+    public bool Observe(Observation observation)
+    {
+        if (!ValidateObserve(observation, null, null, out var stored)) return false;
+        var witnesses = stored.Witnesses;
+        events.Add(stored.EventId, stored);
+        ordered.Add(stored);
+        var memory = new Recollection(stored.EventId, stored.Tick, stored.Text, stored.Site, stored.Kind, stored.Subject);
+        foreach (var witness in witnesses)
+        {
+            actors[witness].Add(memory);
+            actorObsVersions[witness] = actorObsVersions.GetValueOrDefault(witness) + 1;
+        }
+        return true;
+    }
+
+    /// <param name="once">The engine never repeats this receipt.</param>
+    public void ObservePersonalOutcome(string receipt, long tick, string text, string actor, string? site, string good, string kind = "meal", bool once = false)
     {
         // The host can supply arbitrary event IDs, including one that resembles an engine receipt.
         string id = receipt;
@@ -112,18 +180,53 @@ internal sealed class PersonalMemory
             id = FormattableString.Invariant($"{receipt}/{suffix}");
         Register(actor);
         Observe(new(id, tick, text, [actor], site, kind, good));
+        if (once) ownOutcomes.Add(id);
     }
 
-    public Recollection[] Recall(string actor, int limit)
+    internal StepCause[] RecentStepCauses(string actorId, long atTick, int maxCount = 2)
+    {
+        if (maxCount <= 0 || !actors.TryGetValue(actorId, out var entries) || entries.Count == 0)
+            return [];
+        var result = new List<StepCause>(Math.Min(maxCount, entries.Count));
+        int scanned = 0;
+        for (int i = entries.Count - 1; i >= 0 && scanned < 8 && result.Count < maxCount; i--)
+        {
+            scanned++;
+            var r = entries[i];
+            if (r.Tick > atTick) continue;
+            if (r.Subject == null && r.Site == null) continue;
+            if (r.EventId.StartsWith("behavior/", StringComparison.Ordinal)) continue;
+            result.Add(new("observation", r.EventId, SubjectId: r.Subject, SiteId: r.Site, Tick: r.Tick));
+        }
+        return [.. result];
+    }
+
+    public Recollection[] Recall(string actor, int limit, string? subject = null, string? kind = null)
     {
         ModuleCatalog.CheckId(actor, nameof(actor));
         if (limit is < 1 or > 256) throw new ArgumentOutOfRangeException(nameof(limit));
+        if (subject != null) ModuleCatalog.CheckId(subject, nameof(subject));
+        if (kind != null) ModuleCatalog.CheckId(kind, nameof(kind));
         if (!actors.TryGetValue(actor, out var entries)) throw new ArgumentException("Unknown actor.");
-        return entries.GetRange(Math.Max(0, entries.Count - limit), Math.Min(limit, entries.Count)).ToArray();
+        if (subject == null && kind == null)
+            return entries.GetRange(Math.Max(0, entries.Count - limit), Math.Min(limit, entries.Count)).ToArray();
+        var matched = new List<Recollection>(Math.Min(limit, entries.Count));
+        for (int i = entries.Count - 1; i >= 0 && matched.Count < limit; i--)
+        {
+            var e = entries[i];
+            if ((subject == null || e.Subject == subject) && (kind == null || e.Kind == kind))
+                matched.Add(e);
+        }
+        matched.Reverse();
+        return [.. matched];
     }
 
     private readonly ContextKnowledge knowledge = new();
     internal Social? Social { get; set; }
+    internal AffectBook? Affect { get; set; }
+    internal Func<string, string, long, bool>? AffectListenerCanSee { get; set; }
+    internal SensorsBook? Sensors { get; set; }
+    internal ActorIdentities? Identities { get; set; }
     public bool Learn(KnowledgeCard card) => knowledge.Add(card, actors.ContainsKey);
     public bool Teach(Teaching lesson) => knowledge.Teach(lesson, actors.ContainsKey);
     public ContextRef[] LinksFor(Evidence evidence) => evidence.SnapshotRevision == null ? knowledge.LinksFor(evidence) : [];
@@ -135,8 +238,39 @@ internal sealed class PersonalMemory
         foreach (var e in witnessed)
             if (e.Tick <= query.AsOfTick)
                 yield return new(e.EventId, "memory", "witnessed", e.EventId, e.Tick, e.Text, e.Site, e.Kind, e.Subject);
-        foreach (var card in knowledge.Visible(query)) yield return card;
-        if (Social != null) foreach (var evidence in Social.Visible(query)) yield return evidence;
+        if (!query.ObservationsOnly)
+            foreach (var card in knowledge.Visible(query)) yield return card;
+        if (Social != null) foreach (var evidence in Social.Visible(query, Identities)) yield return evidence;
+        if (Affect != null)
+            foreach (var evidence in Affect.Visible(query, AffectListenerCanSee ?? ((_, _, _) => false)))
+                yield return evidence;
+        if (Sensors != null && Identities != null)
+            foreach (var evidence in Sensors.Visible(query, Identities))
+                yield return evidence;
+    }
+
+    internal IEnumerable<(long Tick, string? SiteId)> WitnessedSubjectOrSiteRecords(
+        string actorId,
+        string? subjectId,
+        string? siteId,
+        string? regionId,
+        long asOfTick,
+        Func<string, string?>? siteToRegion)
+    {
+        if (!actors.TryGetValue(actorId, out var entries) || entries.Count == 0)
+            yield break;
+        if (subjectId == null && siteId == null && regionId == null)
+            yield break;
+        for (int i = entries.Count - 1; i >= 0; i--)
+        {
+            var r = entries[i];
+            if (r.Tick > asOfTick) continue;
+            if (r.EventId.StartsWith("behavior/", StringComparison.Ordinal)) continue;
+            if (subjectId != null && r.Subject != subjectId) continue;
+            if (siteId != null && r.Site != siteId) continue;
+            if (regionId != null && (r.Site == null || siteToRegion?.Invoke(r.Site) != regionId)) continue;
+            yield return (r.Tick, r.Site);
+        }
     }
 
     public Evidence? ReadAccount(ReadAccountRequest request)
@@ -148,6 +282,17 @@ internal sealed class PersonalMemory
         if (request.AsOfTick < 0 || !actors.ContainsKey(request.ActorId) ||
             (request.ListenerId != null && !actors.ContainsKey(request.ListenerId)))
             throw new ArgumentException("Supply a nonnegative tick and registered audience.");
+        if (request.Record.Domain == "persona" && Affect != null && request.Record.Id == $"affect/{request.ActorId}/summary")
+        {
+            var card = Affect.Visible(new(request.ActorId, "affect", request.AsOfTick, ListenerId: request.ListenerId),
+                AffectListenerCanSee ?? ((_, _, _) => false)).FirstOrDefault();
+            if (card != null) return card;
+        }
+        if (request.Record.Domain == "intelligence" && Sensors != null && Identities != null &&
+            request.Record.Id.StartsWith(SensorsBook.TrackEvidencePrefix, StringComparison.Ordinal))
+        {
+            return Sensors.ReadAccount(request, Identities);
+        }
         if (request.Record.Domain != "memory") return knowledge.ReadAccount(request);
         if (!events.TryGetValue(request.Record.Id, out var e) || e.Tick > request.AsOfTick ||
             Array.BinarySearch(e.Witnesses, request.ActorId, StringComparer.Ordinal) < 0) return null;
@@ -157,7 +302,8 @@ internal sealed class PersonalMemory
     public MemoryImage Capture() =>
         new(actors.Keys.Order(StringComparer.Ordinal).ToArray(), ordered.ToArray(), knowledge.Capture())
         {
-            Compacted = foldedCount > 0 ? new(foldedCount, foldedThroughTick, new(foldedHashes, StringComparer.Ordinal)) : null
+            Compacted = foldedCount > 0 ? new(foldedCount, foldedThroughTick, new(foldedHashes, StringComparer.Ordinal)) : null,
+            OwnOutcomes = ownOutcomes.Count > 0 ? [.. ordered.Select(o => o.EventId).Where(ownOutcomes.Contains)] : null
         };
 
     public MemoryImage CaptureCompacted(CompactionPolicy policy, HashSet<string>? protectedIds)
@@ -188,24 +334,29 @@ internal sealed class PersonalMemory
 
         List<Observation> retained = new(ordered.Count);
         Dictionary<string, string> nextHashes = new(foldedHashes, StringComparer.Ordinal);
+        List<string> own = [];
         long nextThrough = foldedThroughTick;
         for (int i = 0; i < ordered.Count; i++)
         {
             var o = ordered[i];
+            bool isOwn = ownOutcomes.Contains(o.EventId);
             if (keep[i])
             {
                 retained.Add(o);
+                if (isOwn) own.Add(o.EventId);
             }
             else
             {
-                nextHashes[o.EventId] = Fingerprint(o);
+                if (!isOwn) nextHashes[o.EventId] = Fingerprint(o);
                 nextThrough = Math.Max(nextThrough, o.Tick);
             }
         }
-        int nextCount = nextHashes.Count;
+        // Only statistics use the exact number, so a very old world stops counting instead of failing to save.
+        int nextCount = (int)Math.Min(int.MaxValue, (long)foldedCount + ordered.Count - retained.Count);
         return new(actors.Keys.Order(StringComparer.Ordinal).ToArray(), retained.ToArray(), knowledge.Capture())
         {
-            Compacted = nextCount > 0 ? new(nextCount, nextThrough, nextHashes) : null
+            Compacted = nextCount > 0 ? new(nextCount, nextThrough, nextHashes) : null,
+            OwnOutcomes = own.Count > 0 ? [.. own] : null
         };
     }
 
@@ -224,11 +375,21 @@ internal sealed class PersonalMemory
 
     public static PersonalMemory Restore(MemoryImage image)
     {
+        if (image.Events.Contains(null!)) throw new InvalidDataException("Invalid memory in checkpoint.");
+        try { return Read(image); }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+        {
+            throw new InvalidDataException("Invalid memory in checkpoint.", e);
+        }
+    }
+
+    private static PersonalMemory Read(MemoryImage image)
+    {
         var book = new PersonalMemory();
         if (image.Compacted is { } compacted)
         {
             if (compacted.FoldedCount < 1 || compacted.FoldedThroughTick < 0 || compacted.FoldedHashes == null ||
-                compacted.FoldedHashes.Count != compacted.FoldedCount)
+                compacted.FoldedHashes.Count > compacted.FoldedCount)
                 throw new InvalidDataException("Invalid memory epoch compaction metadata.");
             foreach (var (eventId, hash) in compacted.FoldedHashes)
             {
@@ -244,8 +405,13 @@ internal sealed class PersonalMemory
         {
             if (book.foldedHashes.ContainsKey(entry.EventId)) throw new InvalidDataException("Duplicate observation in checkpoint.");
             if (!book.Observe(entry)) throw new InvalidDataException("Duplicate observation in checkpoint.");
+            book.NoteObservationTick(entry.Tick);
         }
+        if (image.OwnOutcomes is { } own && (own.Length == 0 || own.Any(id => id == null ||
+                !book.events.TryGetValue(id, out var e) || e.Kind != "behavior" || e.Witnesses.Length != 1 || !book.ownOutcomes.Add(id))))
+            throw new InvalidDataException("Invalid list of action outcomes in checkpoint.");
         foreach (var card in image.Cards ?? []) if (!book.Learn(card)) throw new InvalidDataException("Duplicate knowledge in checkpoint.");
+        book.knowledge.ValidateLessons(book.Registered);
         return book;
     }
 }

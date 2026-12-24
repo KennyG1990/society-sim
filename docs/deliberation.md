@@ -36,7 +36,7 @@ The comparison series keeps its initial direction after a contradiction. Skipped
 
 ## Portable LLM decision packets (`decisionPacketVersion: 1`)
 
-With `decisionPacketVersion: 1` on `deliberation`, hosts can prepare bounded legal move sets and validate advisory LLM choices via `prepareDecision` and `resolveDecision` without delegating rule authority to the model. See [the decision-packet wire spec](decision-packet.md).
+With `decisionPacketVersion: 1` on `deliberation`, hosts can prepare bounded legal move sets and validate advisory LLM choices via `prepareDecision` and `resolveDecision` without delegating rule authority to the model. An accepted choice is advice and starts nothing: to have the actor do it, [turn it into a commitment](decision-packet.md#carry-out-an-accepted-choice). When `affect` (`affectVersion: 1`) is also enabled, non-neutral stress/grief/morale gently biases utility within `[70%, 120%]` bounds and surfaces audience-scoped affect state on `DecisionPacket`. See [the decision-packet wire spec](decision-packet.md) and [affect](affect.md).
 
 ## Original reactive planning and default measurement protocol
 

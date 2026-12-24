@@ -31,6 +31,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? DirectionVersion { get; init; }
     public int? HelpVersion { get; init; }
     public int? ExternalHelpVersion { get; init; }
+    public int? HelpArbitrationVersion { get; init; }
     public int? ExternalOfferVersion { get; init; }
     public int? ProgressVersion { get; init; }
     public int? HabitatVersion { get; init; }
@@ -38,12 +39,35 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? RetirementVersion { get; init; }
     public int? RouteLearningVersion { get; init; }
     public int? ProcedureVersion { get; init; }
+    public int? ReusableCapacityVersion { get; init; }
     public int? OperationEffectsVersion { get; init; }
     public int? OperationCancellationVersion { get; init; }
     public int? StationaryCustodyVersion { get; init; }
+    public int? PassiveChangeVersion { get; init; }
     public int? AgreementVersion { get; init; }
+    public int? LinkedAgreementVersion { get; init; }
+    public int? WindowReleaseVersion { get; init; }
+    public int? SustainedActivityVersion { get; init; }
+    public int? TargetReconciliationVersion { get; init; }
+    public int? HabitatCompactionVersion { get; init; }
+    public int? MemoryFoldingVersion { get; init; }
+    public int? NeedDeltaVersion { get; init; }
+    public int? NeedReconciliationVersion { get; init; }
+    public int? RuntimeLongevityVersion { get; init; }
+    public int? MultiInputBomVersion { get; init; }
+    public int? ShortageDispatchVersion { get; init; }
+    public int? TransientHazardsVersion { get; init; }
+    public int? DiscretionaryIntentsVersion { get; init; }
+    public int? InclinationVersion { get; init; }
+    public int? InclinationRolloverVersion { get; init; }
+    public int? DelayedOutcomeVersion { get; init; }
+    public int? DeliveryEndpointsVersion { get; init; }
+    public int? ProcedureProgressVersion { get; init; }
+    public int? BorrowedAssetsVersion { get; init; }
+    public int? ActionMemoryVersion { get; init; }
     public int? IdentityVersion { get; init; }
     public int? SocialVersion { get; init; }
+    public int? SocialExchangeVersion { get; init; }
     public int? DeceptionVersion { get; init; }
     public int? MandateVersion { get; init; }
     public int? RivalryVersion { get; init; }
@@ -57,6 +81,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? CommerceVersion { get; init; }
     public int? SettlementVersion { get; init; }
     public int? SupplierVersion { get; init; }
+    public int? ConsumeVersion { get; init; }
     public int? LeaseVersion { get; init; }
     public int? MultiHeirEstateVersion { get; init; }
     public int? FundedDispatchVersion { get; init; }
@@ -70,6 +95,46 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? ContestVersion { get; init; }
     public int? GossipDialogueVersion { get; init; }
     public int? DecisionPacketVersion { get; init; }
+    public int? DecisionRetrievalVersion { get; init; }
+    public int? PracticeScopeVersion { get; init; }
+    public int? EpisodeRecallVersion { get; init; }
+    public int? GroupAudienceVersion { get; init; }
+    public int? RankFusionVersion { get; init; }
+    public int? LessonLineageVersion { get; init; }
+    public int? ChronicleVersion { get; init; }
+    public int? MarketDynamicsVersion { get; init; }
+    public int? MarketPricingVersion { get; init; }
+    public int? MarketHistoryVersion { get; init; }
+    public int? TaxationVersion { get; init; }
+    public int? CovertMarketVersion { get; init; }
+    public int? CoalitionVersion { get; init; }
+    public int? NormVersion { get; init; }
+    public int? AffectVersion { get; init; }
+    public int? DailyMoodVersion { get; init; }
+    public int? SkillMasteryVersion { get; init; }
+    public int? SkillProfileVersion { get; init; }
+    public int? ApprenticeshipVersion { get; init; }
+    public int? CrewProjectVersion { get; init; }
+    public int? SettlementNetworkVersion { get; init; }
+    public int? CaravanSponsorshipVersion { get; init; }
+    public int? CommandVersion { get; init; }
+    public int? RegionsVersion { get; init; }
+    public int? SensorsVersion { get; init; }
+    public int? SupplyVersion { get; init; }
+    public int? QueuesVersion { get; init; }
+    public int? StepAttributionVersion { get; init; }
+    public int? RejectionDispositionVersion { get; init; }
+    public int? StepCancellationVersion { get; init; }
+    public int? BatchStatusVersion { get; init; }
+    public int? SafeResponseVersion { get; init; }
+    public int? SustainedEventCompactionVersion { get; init; }
+    public int? ExecutionPreemptionVersion { get; init; }
+    public int? TargetReplenishmentVersion { get; init; }
+    public int? DiplomacyVersion { get; init; }
+    public int? TellableVersion { get; init; }
+    public int? DisplayNameVersion { get; init; }
+    public int? SocialTextVersion { get; init; }
+    public int? SiteAnnouncementVersion { get; init; }
     public string[]? Domains { get; init; }
 }
 public sealed record SetupProblem(string Module, string Code, string Detail);
@@ -85,28 +150,87 @@ public static class ModuleCatalog
 
     public static ModuleSpec[] Describe() =>
     [
-        new("identity", ["actorIds"], ["actorIdentity"], ["bindActor", "resolveActor", "recordLifecycle", "lifecycleStatus", "recordHousehold", "householdStatus"]) { IdentityVersion = 1, LifecycleVersion = 1, HouseholdVersion = 1 },
+        new("identity", ["actorIds"], ["actorIdentity"], ["bindActor", "resolveActor", "recordLifecycle", "lifecycleStatus", "recordHousehold", "householdStatus"]) { IdentityVersion = 1, DisplayNameVersion = 1, LifecycleVersion = 1, HouseholdVersion = 1 },
+        new("chronicle", [], ["causalChronicle"], ["recordChronicle", "explainChronicle", "chronicleStatus"]) { ChronicleVersion = 1 },
         new("institutions", [], ["collectiveMandates"], ["govern", "institutionStatus"], ["identity", "social", "economy"]) { InstitutionVersion = 1, SuccessionVersion = 1, InstructionVersion = 1, MultiHeirEstateVersion = 1, FundedDispatchVersion = 1, SecretBallotVersion = 1, UtilityVersion = 1, FacilityVersion = 1, MarketZoneVersion = 1 },
         new("cooperation", [], ["mutualAid"], ["setCooperation", "cooperationStatus"], ["institutions", "behavior"]) { CooperationVersion = 1 },
-        new("deliberation", [], ["ambitions", "experiments"], ["setAmbition", "suggestAction", "measure", "studyStatus", "prepareDecision", "resolveDecision"], ["identity", "behavior"]) { DeliberationVersion = 1, ComparisonVersion = 1, ProjectVersion = 1, DecisionPacketVersion = 1 },
-        new("commerce", [], ["tradeLots", "tradeOrders"], ["trade", "tradeStatus", "previewSettlement", "planWorkshop", "planBusiness", "planProcess"]) { CommerceVersion = 1, SupplierVersion = 1, SettlementVersion = 1, ProcurementVersion = 1, WorkshopVersion = 1, BusinessVersion = 1, ProcessVersion = 1, LeaseVersion = 1 },
-        new("social", [], ["socialBeliefs"], ["recordSocial", "socialStatus", "socialVeracity", "recordContest", "contestStatus"], ["identity"]) { SocialVersion = 1, RivalryVersion = 1, MandateVersion = 1, DeceptionVersion = 1, ContestVersion = 1, GossipDialogueVersion = 1 },
+        new("deliberation", [], ["ambitions", "experiments"], ["setAmbition", "suggestAction", "measure", "studyStatus", "prepareDecision", "resolveDecision"], ["identity", "behavior"]) { DeliberationVersion = 1, ComparisonVersion = 1, ProjectVersion = 1, DecisionPacketVersion = 1, DecisionRetrievalVersion = 1 },
+        new("commerce", [], ["tradeLots", "tradeOrders"], ["trade", "tradeStatus", "previewSettlement", "planWorkshop", "planBusiness", "planProcess"]) { CommerceVersion = 1, SupplierVersion = 1, SettlementVersion = 1, ProcurementVersion = 1, WorkshopVersion = 1, BusinessVersion = 1, ProcessVersion = 1, LeaseVersion = 1, ConsumeVersion = 1 },
+        new("markets", [], ["marketDynamics", "civicTaxation", "covertMarkets"], ["configureMarket", "setTaxPolicy", "marketTrade", "recordMarketSignal", "seizeCovert", "marketStatus"], ["economy", "commerce", "institutions"]) { MarketDynamicsVersion = 1, MarketPricingVersion = 1, MarketHistoryVersion = 1, TaxationVersion = 1, CovertMarketVersion = 1 },
+        new("social", [], ["socialBeliefs"], ["recordSocial", "socialStatus", "socialVeracity", "socialTellable", "announceSocial", "learnAnnouncements", "recordContest", "contestStatus"], ["identity"]) { SocialVersion = 1, SocialExchangeVersion = 1, RivalryVersion = 1, MandateVersion = 1, DeceptionVersion = 1, ContestVersion = 1, GossipDialogueVersion = 1, TellableVersion = 1, SocialTextVersion = 1, SiteAnnouncementVersion = 1 },
+        new("coalitions", [], ["informalCoalitions", "socialNorms"], ["formCoalition", "pledgeCoalition", "declareAction", "defineNorm", "reportNormBreach", "coalitionStatus"], ["social"]) { CoalitionVersion = 1, NormVersion = 1 },
+        new("affect", [], ["affectState"],
+            ["recordAffect", "supportAffect", "affectStatus", "setMoodPolicy", "defineMoodCause", "recordMoodCause", "advanceMood"],
+            ["identity"]) { AffectVersion = 1, DailyMoodVersion = 1 },
+        new("skills", [], ["skillMastery", "apprenticeships", "crewProjects"],
+            ["recordSkillGain", "skillStatus", "setSkillRustPolicy", "setSkillTalent", "setStartingSkill",
+             "startApprenticeship", "completeApprenticeshipShift",
+             "manageApprenticeship", "apprenticeshipStatus", "createCrewProject", "assignCrewMember",
+             "commitCrewPool", "completeCrewStage", "manageCrewProject", "crewProjectStatus"],
+            ["identity"]) { SkillMasteryVersion = 1, SkillProfileVersion = 1, ApprenticeshipVersion = 1, CrewProjectVersion = 1 },
+        new("network", [], ["settlementNetwork"],
+            ["defineSettlement", "defineRoute", "setSettlementRelation", "dispatchCaravan",
+             "reportCaravanEvent", "arriveCaravan", "sendDelayedMessage", "deliverDelayedMessages",
+             "networkStatus", "settlementSignals"],
+            ["identity"]) { SettlementNetworkVersion = 1, CaravanSponsorshipVersion = 1 },
+        new("command", [], ["commandChains", "standingDirectives", "delegatedAuthority"],
+            ["defineCommandGroup", "manageCommandGroup", "setCommandDelegation", "setStandingDirective",
+             "issueCommandOrder", "deliverCommandOrders", "respondCommandOrder", "reportCommandLink",
+             "evaluateCommand", "commandStatus"],
+            ["identity"]) { CommandVersion = 1 },
+        new("regions", [], ["spatialRegions", "territorialControl"],
+            ["defineRegion", "defineRegionEdge", "updateRegionEdge", "setRegionPolicy",
+             "bindRegionSite", "reportRegionPresence", "advanceRegions", "evaluateRegionAccess",
+             "regionRoute", "regionStatus"],
+            ["identity"]) { RegionsVersion = 1 },
+        new("sensors", [], ["epistemicVisibility", "sensorContacts"],
+            ["setSensorPolicy", "reportSensorDetection", "reportAreaSweep", "shareSensorTrack",
+             "advanceSensors", "querySensorContacts", "evaluateSensorVisibility", "sensorStatus"],
+            ["identity"]) { SensorsVersion = 1 },
+        new("supply", [], ["supplyLines", "upkeepBuffers"],
+            ["defineSupplyNode", "defineSupplyEdge", "updateSupplyEdge", "registerSupplyConsumer",
+             "setSupplyRegime", "replenishSupplyBuffer", "advanceSupply", "querySupplyFlow", "supplyStatus"],
+            ["identity"]) { SupplyVersion = 1 },
+        new("queues", [], ["facilityQueues", "capabilityTrees"],
+            ["defineCapability", "setCapabilityGrant", "defineFacility", "setFacilityRate",
+             "defineQueueRecipe", "enqueueFacilityItem", "manageQueueItem", "advanceQueues",
+             "evaluateCapabilities", "queueStatus"],
+            ["identity"]) { QueuesVersion = 1 },
+        new("diplomacy", [], ["encounters", "postureRules", "diplomaticTreaties"],
+            ["defineDiplomaticTreaty", "reportTreatyBreach", "definePostureRule", "recordEncounter",
+             "setCohesionState", "advanceDiplomacy", "evaluatePosture", "evaluateDiplomacyAccess",
+             "diplomacyStatus"],
+            ["identity"]) { DiplomacyVersion = 1 },
         new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
-            ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget",
-             "chooseAction", "resolveAction", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",
-             "reportDirection", "setHelpPolicy", "helpIntent", "respondHelp", "reportReach",
+            ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget", "reconcileTarget", "reportNeedDelta", "reconcileNeedLevel",
+             "chooseAction", "resolveAction", "setActionMemory", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",
+             "reportDirection", "setHelpPolicy", "setHelpConcern", "helpIntent", "respondHelp", "reportReach",
              "advanceAutonomy", "respondAutonomy", "autonomyStatus", "executionStatus", "setExecutor", "respondExecution",
              "interruptActivity", "continueActivity", "reviseHabitat", "knownSite", "setRouteLearning", "routeStatus", "stopJourney", "retireActor",
-             "defineProcedure", "reportFacility", "openOrder", "transferOrder", "orderStatus", "orderFact", "returnOrder",
-             "depositOrder", "reportPickup", "cancelOperation", "permitOffer", "submitOffer", "considerOffer", "withdrawOffer", "authorizeOffer", "offerStatus"],
+             "reportHazard", "hazardStatus", "setDiscretionaryPolicy", "discretionaryStatus",
+             "setInclination", "recordFamilyExperience", "inclinationStatus",
+             "defineProcedure", "reportFacility", "reportCapacity", "releaseCapacity", "capacityStatus",
+             "openOrder", "transferOrder", "updateOrderEndpoints", "orderStatus", "orderFact", "returnOrder",
+             "postShortageOrder", "claimShortageOrder", "releaseShortageOrder", "cancelShortageOrder", "shortageStatus",
+             "depositOrder", "reportPickup", "reportPassiveChange", "cancelOperation", "checkpointOperation", "continueOperation", "cancelStep", "permitOffer", "submitOffer", "considerOffer", "withdrawOffer", "authorizeOffer", "offerStatus", "checkCommitmentConflict",
+             "reportEntitlement", "withdrawAgreement", "entitlementStatus",
+             "borrowAsset", "handoffAsset", "updateAssetReturn", "reportAssetState", "assetStatus",
+             "defineSustainedActivity", "reportSustainedActivity", "sustainedActivityStatus",
+             "behaviorStatuses", "autonomyStatuses", "tryRespondAutonomy", "tryRespondExecution", "reportActionOutcome", "preemptExecution", "setTargetReplenishment"],
             ["identity"]) { BehaviorVersion = 1, AutonomyVersion = 2, HandoffVersion = 1, CommitmentVersion = 1,
-                DirectionVersion = 1, HelpVersion = 1, ExternalHelpVersion = 1, ProgressVersion = 1, HabitatVersion = 1, JourneyStopVersion = 1, RetirementVersion = 1,
-                RouteLearningVersion = 1, ProcedureVersion = 1, ExternalOfferVersion = 1,
-                OperationEffectsVersion = 1, OperationCancellationVersion = 1, StationaryCustodyVersion = 1, AgreementVersion = 1 },
-        new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "recall"]),
+                DirectionVersion = 1, HelpVersion = 1, ExternalHelpVersion = 1, HelpArbitrationVersion = 1, ProgressVersion = 1, HabitatVersion = 1, JourneyStopVersion = 1, RetirementVersion = 1,
+                RouteLearningVersion = 1, ProcedureVersion = 1, ReusableCapacityVersion = 1, ExternalOfferVersion = 1,
+                OperationEffectsVersion = 1, OperationCancellationVersion = 1, StepAttributionVersion = 1, RejectionDispositionVersion = 1, StepCancellationVersion = 1,
+                BatchStatusVersion = 1, SafeResponseVersion = 1,
+                StationaryCustodyVersion = 1, PassiveChangeVersion = 1, AgreementVersion = 1, LinkedAgreementVersion = 1, WindowReleaseVersion = 1,
+                SustainedActivityVersion = 1, SustainedEventCompactionVersion = 1, ExecutionPreemptionVersion = 1, TargetReplenishmentVersion = 1,
+                TargetReconciliationVersion = 1, HabitatCompactionVersion = 1, NeedDeltaVersion = 1, NeedReconciliationVersion = 1, RuntimeLongevityVersion = 1,
+                MultiInputBomVersion = 1, ShortageDispatchVersion = 1, TransientHazardsVersion = 1, DiscretionaryIntentsVersion = 1, InclinationVersion = 1, InclinationRolloverVersion = 1, DelayedOutcomeVersion = 1, DeliveryEndpointsVersion = 1, ProcedureProgressVersion = 1, BorrowedAssetsVersion = 1, ActionMemoryVersion = 1 },
+        new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "recall"]) { MemoryFoldingVersion = 2 },
         new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply", "turnContextStatus", "replaceTurnContext"], ["memory"])
         {
             SourcedDialogueVersion = 1, DomainVersion = 1, PreferenceVersion = 1, TurnContextVersion = 1,
+            PracticeScopeVersion = 1, EpisodeRecallVersion = 1, GroupAudienceVersion = 1, RankFusionVersion = 1, LessonLineageVersion = 1,
             Domains = ["memory", "persona", "faction", "lore", "world", "location", "relationship", "quest",
                 "conversation", "event", "intelligence", "rules", "inventory", "skill"]
         },
@@ -125,7 +249,12 @@ public static class ModuleCatalog
         {
             ["br1"] = new(null, 1),
             ["br2"] = new(null, 1),
+            ["deltaFeed"] = new(null, 1),
             ["epochCompaction"] = new(null, 1),
+            ["forkSession"] = new(null, 1),
+            ["hostFrameBatch"] = new(null, 1),
+            ["inspector"] = new(null, 1),
+            ["locklessCheckpointExport"] = new(null, 1),
             ["providerNegotiation"] = new(null, 1),
         };
         foreach (var spec in Describe())
@@ -161,6 +290,18 @@ public static class ModuleCatalog
                 compaction.RetainTransfers is < 0 or > 100_000 ||
                 compaction.RetainUses is < 0 or > 100_000)
                 problems.Add(new("", "invalidCompaction", "Use checkpointEncoding br2 and retention counts in 0..100000."));
+            if (compaction.RetainHabitatChanges is < 0 or > 65_536)
+                problems.Add(new("", "invalidCompaction", "Use retainHabitatChanges in 0..65536."));
+            if (compaction.RetainNeedDeltas is < 0 or > 65_536)
+                problems.Add(new("", "invalidCompaction", "Use retainNeedDeltas in 0..65536."));
+            if (compaction.RetainSettledOrders is < 0 or > 4096)
+                problems.Add(new("", "invalidCompaction", "Use retainSettledOrders in 0..4096."));
+            if (compaction.RetainSettledHazards is < 0 or > 256)
+                problems.Add(new("", "invalidCompaction", "Use retainSettledHazards in 0..256."));
+            if (compaction.RetainSustainedEvents is < 0 or > 32_768)
+                problems.Add(new("", "invalidCompaction", "Use retainSustainedEvents in 0..32768."));
+            if (compaction.RetainMarketSignals is < 0 or > 100_000)
+                problems.Add(new("", "invalidCompaction", "Use retainMarketSignals in 0..100000."));
         }
         if (!ValidId(manifest.World)) problems.Add(new("", "invalidWorld", "Supply a stable world or save-branch ID."));
         var provides = Names(manifest.Provides, "provides");
@@ -435,5 +576,16 @@ public static class ModuleCatalog
     internal static void CheckId(string? value, string name)
     {
         if (!ValidId(value)) throw new ArgumentException("Supply a nonblank ID of up to 256 characters.", name);
+    }
+
+    internal static bool ValidSingleLineText(string? value, int maxLength) =>
+        !string.IsNullOrWhiteSpace(value) &&
+        value.Length <= maxLength &&
+        !value.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029');
+
+    internal static void CheckSingleLineText(string? value, string name, int maxLength)
+    {
+        if (!ValidSingleLineText(value, maxLength))
+            throw new ArgumentException($"Supply nonblank single-line text without control characters of up to {maxLength} characters.", name);
     }
 }

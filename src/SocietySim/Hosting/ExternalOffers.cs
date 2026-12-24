@@ -5,7 +5,13 @@ public sealed record OfferPermit(string World,Proposal Proposal,long Revision,lo
 
 public sealed partial class EngineSession
 {
-    public bool PermitOffer(OfferPermit grant) => Decisions.PermitOffer(grant);
+    public bool PermitOffer(OfferPermit grant)
+    {
+        ArgumentNullException.ThrowIfNull(grant);
+        CheckForkMutation(grant.Tick);
+        return RecordApplied(Decisions.PermitOffer(grant), grant.Tick, "behavior", "permitOffer",
+            actorId: grant.Proposal?.ActorId, otherActorId: grant.Proposal?.Other, referenceId: grant.Proposal?.ProposalId);
+    }
 }
 
 internal sealed partial class Behavior
@@ -21,11 +27,12 @@ internal sealed partial class Behavior
         CheckProposal(p,false);
         Require(grant.World==world && grant.Tick==tick && grant.Until>tick &&
             grant.Until<=Math.Min(p.Expires,tick+1000) && p.IdentityRevision is long rev &&
-            External(p.Other,rev,!grant.Permitted) && minds[p.ActorId].RetiredAt==null,
+            External(p.Other,rev,!grant.Permitted) && minds[p.ActorId].RetiredAt==null &&
+            (!grant.Permitted || NetworkTransit?.Invoke(p.ActorId)!=true),
             "Expected live external offer authority.");
         var key=(p.ProposalId,p.Other);
         var terms=Hash(p);
-        if (!ObserveFence("offer",p.ProposalId,p.Other,grant.Revision,Hash(grant),permits.ContainsKey(key)))
+        if (!ObserveFence("offer",p.ProposalId,p.Other,grant.Revision,Hash(grant),permits.ContainsKey(key),p.Expires))
             return false;
         permits[key]=new(terms,grant.Until,grant.Permitted);
         return true;

@@ -48,6 +48,8 @@ internal sealed class CivicServices
     }
     private readonly Dictionary<string, CaseState> cases = new(StringComparer.Ordinal);
     private readonly Dictionary<string, AppealRequest> appeals = new(StringComparer.Ordinal);
+    private long lastTick;
+    internal long LastTick => lastTick;
     internal int UnitCount => units.Count;
     internal bool HasReport(string id) => reports.ContainsKey(id);
     internal bool HasRequest(ResponseRequest key) => calls.ContainsKey(key);
@@ -107,6 +109,7 @@ internal sealed class CivicServices
         var stored = request with { AdmissibleEvidenceIds = admissible, TestimonyIds = request.TestimonyIds == null ? null : testimony };
         cases.Add(stored.CaseId, new(stored, admissible, testimony));
         journal.Add(new() { Adjudication = stored });
+        if (stored.Tick > lastTick) lastTick = stored.Tick;
         return true;
     }
 
@@ -145,6 +148,7 @@ internal sealed class CivicServices
         state.CurrentVerdict = stored.Verdict;
         state.Appeals.Add(new(stored.AppealId, stored.ActorId, stored.Tick, stored.Verdict, [.. added], stored.Reason));
         journal.Add(new() { Appeal = stored });
+        if (stored.Tick > lastTick) lastTick = stored.Tick;
         return true;
     }
 
@@ -176,6 +180,7 @@ internal sealed class CivicServices
         }
         reports.Add(report.ReportId, report);
         journal.Add(new(Report: report));
+        if (report.Tick > lastTick) lastTick = report.Tick;
         return true;
     }
 

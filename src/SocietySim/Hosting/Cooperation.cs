@@ -29,6 +29,8 @@ internal sealed class Cooperation
         ArgumentNullException.ThrowIfNull(policy);
         var old = People.GetValueOrDefault(policy.ActorId);
         if (old?.Policy == policy) return false;
+        if (!restore && world.NetworkTransit?.Invoke(policy.ActorId) == true)
+            throw new ArgumentException("In-transit participant cannot modify local cooperation policy.");
         if (policy.Revision < 1 || (!restore && policy.Revision-1 != (old?.Policy.Revision ?? 0)) ||
             policy.Initiative is < 0 or > 100 || policy.TrustFloor is < 0 or > 100 || policy.Mandate is { Valid:false } ||
             policy.MaxContribution is < 0 or > 1000000 || policy.Reserve < 0 ||
@@ -66,9 +68,9 @@ internal sealed partial class Behavior
     internal bool HasNeed(string actor,string need) => minds.TryGetValue(actor,out var m) && m.RetiredAt==null &&
         actors[actor].Levels.Any(l=>l.NeedId==need);
     internal bool FreeAt(string actor,string site) => minds.TryGetValue(actor,out var m) && m.Step==null &&
-        !HostExecutes(m) && m.Place==site && society?.Attending(actor,tick)!=true &&
-        ProductionShift?.Invoke(actor,tick)!=true && (m.Goals==null || m.BusyAt!=tick);
-    internal string[] Attendees(string site) => contacts[site].Take(33).ToArray();
+        !HostExecutes(m) && m.Place==site && !HasSustainedOccupancy(actor) && society?.Attending(actor,tick)!=true &&
+        ProductionShift?.Invoke(actor,tick)!=true && SkillsShift?.Invoke(actor,tick)!=true && NetworkTransit?.Invoke(actor)!=true && (m.Goals==null || m.BusyAt!=tick);
+    internal string[] Attendees(string site) => contacts[site].Where(a => NetworkTransit?.Invoke(a) != true && !HasSustainedOccupancy(a)).Take(33).ToArray();
 
     internal int Surplus(string actor,string need)
     {
@@ -81,6 +83,7 @@ internal sealed partial class Behavior
         // Only the recipient is outside the wake queue. Preserve the donor's turn and update its urgency.
         void Adjust(string actor,int delta)
         {
+            BeforeNeedMutation?.Invoke(actor, tick);
             var prior = actors[actor];
             var copy = (LevelState[])prior.Levels.Clone();
             int i = Array.FindIndex(copy,l=>l.NeedId==need);
@@ -102,8 +105,13 @@ public sealed partial class EngineSession
     internal bool ReceivedAid(string actor,long tick) =>
         cooperation?.People.GetValueOrDefault(actor)?.Last is { Reason:"served" } meeting && meeting.Tick==tick;
 
-    public bool SetCooperation(CooperationPolicy policy) =>
-        Enabled(cooperation,"cooperation").Set(policy,Decisions,economy!);
+    public bool SetCooperation(CooperationPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        CheckForkMutation();
+        return RecordApplied(Enabled(cooperation,"cooperation").Set(policy,Decisions,economy!),
+            CurrentMaxTick(), "cooperation", "policy", actorId: policy.ActorId, subjectId: policy.NeedId);
+    }
 
     public CooperationView ReadCooperation(MindQuery query)
     {
@@ -146,7 +154,7 @@ public sealed partial class EngineSession
             return false;
         }
         if (nearby.Length>32) return Refuse("crowded");
-        if (now<council.Tick || now<network.Tick || now<(commerce?.Tick??0)) return Refuse("clock");
+        if (now<council.Tick || now<network.Tick || now<(commerce?.Tick??0) || now<CoalitionsTick || now<AffectTick || now<SkillsTick || now<NetworkTick) return Refuse("clock");
         var local=nearby.Where(a=>people.TryGetValue(a,out var p) && p.Policy.Active &&
                 p.Policy.NeedId==need && sim.FreeAt(a,site) && ledger.Accepts(a,currency))
             .Select(a=>people[a].Policy).ToArray();
@@ -160,11 +168,19 @@ public sealed partial class EngineSession
         bool conflict=local.Any(v=>v.Mandate!=procedure);
         if (conflict && !existing) return Refuse("procedureConflict");
         // Voters can abstain. A candidate cannot cast a vote for itself.
-        var ballots=local.Select(v=>new Ballot(v.ActorId,local.Where(c=>c.Initiative>0 &&
-                c.ActorId!=v.ActorId && people[v.ActorId].WithheldFrom!=c.ActorId &&
-                network.Preference(v.ActorId,c.ActorId)>=v.TrustFloor)
-            .OrderByDescending(c=>c.Initiative + network.Preference(v.ActorId,c.ActorId))
-            .ThenBy(c=>c.ActorId,StringComparer.Ordinal).FirstOrDefault()?.ActorId)).ToArray();
+        var ballots=local.Select(v =>
+        {
+            string? endorsed = coalitions?.EndorsedCandidate(v.ActorId, name, now, ActiveDepSeq);
+            var preferred = endorsed == null ? null : local.FirstOrDefault(c => c.ActorId == endorsed &&
+                c.Initiative > 0 && c.ActorId != v.ActorId && people[v.ActorId].WithheldFrom != c.ActorId &&
+                network.Preference(v.ActorId, c.ActorId) >= v.TrustFloor);
+            var pick = preferred ?? local.Where(c => c.Initiative > 0 &&
+                    c.ActorId != v.ActorId && people[v.ActorId].WithheldFrom != c.ActorId &&
+                    network.Preference(v.ActorId, c.ActorId) >= v.TrustFloor)
+                .OrderByDescending(c => c.Initiative + network.Preference(v.ActorId, c.ActorId))
+                .ThenBy(c => c.ActorId, StringComparer.Ordinal).FirstOrDefault();
+            return new Ballot(v.ActorId, pick?.ActorId);
+        }).ToArray();
         string? leader=MandateRule.Winner(ballots.Select(v=>v.Choice),local.Length,procedure);
         if (leader==null && !existing) return Refuse("noMandate",ballots);
 
@@ -174,7 +190,7 @@ public sealed partial class EngineSession
         {
             string id;
             do id=FormattableString.Invariant($"mutual-event/{network.Count}/{council.Count}/{sequence++}");
-            while (network.HasEvent(id) || council.HasEvent(id));
+            while (network.HasEventOrAnnouncement(id) || council.HasEvent(id));
             return id;
         }
         void SocialAct(string actor,string kind,string? other=null) =>
@@ -204,7 +220,10 @@ public sealed partial class EngineSession
         }
         var volunteers=local.Where(v=>v.ActorId!=who && v.MaxShare>0 && !council.Worked(v.ActorId,now)
             && sim.Surplus(v.ActorId,need)>0 && network.Preference(who,v.ActorId)>=policy.TrustFloor &&
-            network.Preference(v.ActorId,who)>=v.TrustFloor && ledger.Balance(v.ActorId).Amount<=long.MaxValue-v.Fee)
+            network.Preference(v.ActorId,who)>=v.TrustFloor && ledger.Balance(v.ActorId).Amount<=long.MaxValue-v.Fee &&
+            coalitions?.BlocksLabor(v.ActorId,who,site,null,v.Fee,now,ActiveDepSeq)!=true &&
+            coalitions?.BlocksUnrestricted(v.ActorId,who,site,now,ActiveDepSeq)!=true &&
+            coalitions?.BlocksUnrestricted(who,v.ActorId,site,now,ActiveDepSeq)!=true)
             .OrderBy(v=>v.Fee).ThenByDescending(v=>network.Preference(who,v.ActorId))
             .ThenBy(v=>v.ActorId,StringComparer.Ordinal).ToArray();
         if (volunteers.Length==0) return Refuse("noWorker",ballots,name,leader);
@@ -216,7 +235,9 @@ public sealed partial class EngineSession
             foreach (var p in local.OrderByDescending(p=>network.Preference(p.ActorId,who)))
             {
                 if (p.ActorId==worker.ActorId || network.Preference(p.ActorId,worker.ActorId)<p.TrustFloor ||
-                    network.Preference(p.ActorId,leader)<p.TrustFloor) continue;
+                    network.Preference(p.ActorId,leader)<p.TrustFloor ||
+                    coalitions?.BlocksUnrestricted(p.ActorId,who,site,now,ActiveDepSeq)==true ||
+                    coalitions?.BlocksUnrestricted(p.ActorId,worker.ActorId,site,now,ActiveDepSeq)==true) continue;
                 long spare=ledger.Balance(p.ActorId).Amount-p.Reserve;
                 int amount=(int)Math.Clamp(spare,0,Math.Min(p.MaxContribution,unpaid));
                 if (amount<=0) continue;

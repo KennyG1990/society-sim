@@ -9,14 +9,28 @@ public sealed record ActionRule(string ActionId, int Version, string ResourceId,
 {
     public bool? Divisible { get; init; }
     public bool? AgreementOnly { get; init; }
+    public bool? Discretionary { get; init; }
+    public int? ReserveFloor { get; init; }
+    public string? Family { get; init; }
 }
 public sealed record DefinitionResult(bool Applied, string[] MissingNeeds, string[] MissingResources);
 public sealed record BehaviorDefinitions(NeedRule[] Needs, ResourceRule[] Resources, ActionRule[] Actions);
 public sealed record InitialNeed(string ActorId, string NeedId, int Level);
-public sealed record Supply(string TargetId, string ResourceId, int Units, long Revision);
+public sealed record Supply(string TargetId, string ResourceId, int Units, long Revision)
+{
+    public int? RegenUnits { get; init; }
+    public int? RegenIntervalTicks { get; init; }
+    public int? RegenCap { get; init; }
+}
+public sealed record TargetReconciliation(string World, string TargetId, int Units, long Revision, long Tick, string Source, string Reason);
+public sealed record NeedDelta(string World, string EventId, string ActorId, string NeedId, int Delta, long Tick, string Source, string Reason, bool Wake = true);
+public sealed record NeedReconciliation(string World, string ActorId, string NeedId, int Level, long Revision, long Tick, string Source, string Reason, bool Wake = true);
 public sealed record Opportunity(string TargetId, int Cost = 0);
 public sealed record ChoiceRequest(string ActorId, long Turn, long Tick, Opportunity[] Opportunities, string? ContextId = null);
-public sealed record ActionOutcome(string ActorId, string IntentId, long Tick, bool Success);
+public sealed record ActionOutcome(string ActorId, string IntentId, long Tick, bool Success)
+{
+    public bool? ClampNeedUnderflow { get; init; }
+}
 public sealed record Intent(string IntentId, string ActionId, int Version, string TargetId, int Units, long DueTick, long Score)
 {
     public int? Offset { get; init; }
@@ -24,11 +38,21 @@ public sealed record Intent(string IntentId, string ActionId, int Version, strin
     public int? MapRevision { get; init; }
 }
 public sealed record Decision(string ActorId, long Turn, long Tick, string State, Intent? Intent = null, ActionOutcome? Outcome = null);
-public sealed record NeedLevel(string NeedId, int Level);
-public sealed record TargetStock(string TargetId, string ResourceId, int Units, int Reserved, long Revision);
+public sealed record NeedLevel(string NeedId, int Level)
+{
+    public long? ReconciliationRevision { get; init; }
+}
+public sealed record TargetStock(string TargetId, string ResourceId, int Units, int Reserved, long Revision, long? ReconciliationRevision = null)
+{
+    public TargetReplenishmentRule? Replenishment { get; init; }
+    public long? ReplenishmentRevision { get; init; }
+}
 public sealed record BehaviorQuery(string? ActorId = null, string? TargetId = null);
 public sealed record BehaviorView(long Tick, int Actors, int Targets, int Pending, NeedLevel[]? Levels,
-    Decision? LastDecision, TargetStock? Stock);
+    Decision? LastDecision, TargetStock? Stock)
+{
+    public ActionMemoryRule? ActionMemory { get; init; }
+}
 
 internal sealed partial class Behavior
 {
@@ -75,10 +99,15 @@ internal sealed partial class Behavior
     public DefinitionResult Define(ActionRule rule, bool restoring = false)
     {
         ArgumentNullException.ThrowIfNull(rule);
+        if (restoring) Require(rule.Discretionary != false, "Invalid saved discretionary flag.");
         ModuleCatalog.CheckId(rule.ActionId, "actionId");
         Require(rule.AgreementOnly!=true || rule.Divisible!=true,"Agreed work is atomic.");
+        Require(rule.Discretionary != true || rule.AgreementOnly != true, "Discretionary actions cannot be agreement-only.");
+        Require(rule.ReserveFloor == null || (rule.Discretionary == true && rule.ReserveFloor is >= 1 and <= 1_000_000),
+            "ReserveFloor requires a discretionary action and positive floor up to 1000000.");
         ModuleCatalog.CheckId(rule.ResourceId, "resourceId");
         if (rule.RequiredTag != null) ModuleCatalog.CheckId(rule.RequiredTag, "requiredTag");
+        if (rule.Family != null) ModuleCatalog.CheckId(rule.Family, "family");
         Require(rule.Version > 0 && rule.Duration is > 0 and <= MaxCost && rule.Cost is >= 0 and <= MaxCost && rule.RetryDelay is >= 0 and <= MaxCost
             && rule.Units is > 0 and <= 1000000 && rule.Effects is { Length: > 0 and <= 8 }, "Invalid action bounds.");
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -91,7 +120,11 @@ internal sealed partial class Behavior
         Require(rule.Effects.Any(e => e.Delta > 0), "An action needs a positive effect.");
         Require(rule.Divisible!=true || rule.Duration>1 && rule.Units%rule.Duration==0 &&
             rule.Effects.All(e=>e.Delta%rule.Duration==0),"Divisible work needs whole units and effects per tick.");
-        rule = rule with { Effects = rule.Effects.OrderBy(e => e.NeedId, StringComparer.Ordinal).ToArray() };
+        rule = rule with
+        {
+            Effects = rule.Effects.OrderBy(e => e.NeedId, StringComparer.Ordinal).ToArray(),
+            Discretionary = rule.Discretionary == true ? true : null
+        };
         if (actions.TryGetValue(rule.ActionId, out var prior))
         {
             if (prior.Version == rule.Version)
@@ -102,7 +135,7 @@ internal sealed partial class Behavior
             }
             Require(rule.Version == (long)prior.Version + 1, "Expected next action version.");
             Require(activeRules.GetValueOrDefault(rule.ActionId) == 0, "Action has pending intents.");
-            Require(rule.AgreementOnly==prior.AgreementOnly && !PinnedAction(rule.ActionId),
+            Require(rule.AgreementOnly==prior.AgreementOnly && rule.Discretionary == prior.Discretionary && !PinnedAction(rule.ActionId),
                 "Authorization mode is fixed and agreed versions stay pinned through the window.");
         }
         else
@@ -113,7 +146,9 @@ internal sealed partial class Behavior
         string[] missing = seen.Where(n => !needs.ContainsKey(n)).Order(StringComparer.Ordinal).ToArray();
         if (!resources.TryGetValue(rule.ResourceId, out var resource) || missing.Length != 0)
             return new(false, missing, resource == null ? [rule.ResourceId] : []);
-        Require(rule.Units <= resource.Capacity && rule.Effects.All(e => Math.Abs(e.Delta) <= needs[e.NeedId].Capacity),
+        Require(rule.Units <= resource.Capacity &&
+            (rule.ReserveFloor == null || rule.ReserveFloor <= resource.Capacity) &&
+            rule.Effects.All(e => Math.Abs(e.Delta) <= needs[e.NeedId].Capacity),
             "Action exceeds declared capacity.");
         if (prior != null) byResource[prior.ResourceId].Remove(prior);
         if (!byResource.TryGetValue(rule.ResourceId, out var list)) byResource.Add(rule.ResourceId, list = []);

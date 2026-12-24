@@ -4,9 +4,28 @@ using System.Text.Json;
 
 namespace SocietySim.Hosting;
 
-public sealed record CompactionPolicy(int RetainObservations = 64, int RetainTransfers = 64, int RetainUses = 64);
-public sealed record EpochSummary(string Encoding, long Sequence, int FoldedObservations, int FoldedTransfers, int FoldedUses);
-internal sealed record EpochMetadata(int Version, long Sequence, int FoldedObservations, int FoldedTransfers, int FoldedUses);
+public sealed record CompactionPolicy(int RetainObservations = 64, int RetainTransfers = 64, int RetainUses = 64)
+{
+    public int? RetainHabitatChanges { get; init; }
+    public int? RetainNeedDeltas { get; init; }
+    public int? RetainSettledOrders { get; init; }
+    public int? RetainSettledHazards { get; init; }
+    public int? RetainSustainedEvents { get; init; }
+    public int? RetainMarketSignals { get; init; }
+    public bool? OmitCaravanManifests { get; init; }
+}
+public sealed record EpochSummary(string Encoding, long Sequence, int FoldedObservations, int FoldedTransfers, int FoldedUses)
+{
+    public int? FoldedHabitatChanges { get; init; }
+    public int? FoldedNeedDeltas { get; init; }
+    public long? FoldedMarketSignals { get; init; }
+}
+internal sealed record EpochMetadata(int Version, long Sequence, int FoldedObservations, int FoldedTransfers, int FoldedUses)
+{
+    public int? FoldedHabitatChanges { get; init; }
+    public int? FoldedNeedDeltas { get; init; }
+    public long? FoldedMarketSignals { get; init; }
+}
 
 public sealed partial class EngineSession
 {
@@ -20,7 +39,8 @@ public sealed partial class EngineSession
     private static void WriteCompact(Stream payload, Image snapshot)
     {
         // Dispose the encoder before the caller finalizes the hash or publishes the file.
-        using var encoder = new BrotliStream(payload, CompressionLevel.Fastest, leaveOpen: true);
+        // The serializer writes in pieces. Fastest packs each piece on its own, which makes the file much larger.
+        using var encoder = new BrotliStream(payload, CompressionLevel.Optimal, leaveOpen: true);
         using var plain = new CheckpointPayloadStream(encoder, null, DecodedLimit);
         JsonSerializer.Serialize(plain, snapshot, Json);
     }

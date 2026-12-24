@@ -36,11 +36,13 @@ internal sealed record InstitutionImage(CivicEntry[] Entries)
 
 internal sealed partial class Institution
 {
-    private sealed class Assembly(string site, string account)
+    private sealed class Assembly(string site, string account, long charteredTick)
     {
         internal string Site => site;
         internal string Account => account;
+        internal long CharteredTick => charteredTick;
         internal bool Closed;
+        internal long? ClosedTick;
         internal readonly HashSet<string> Staff = new(StringComparer.Ordinal);
         internal readonly Dictionary<string,ServiceRecord> Services = new(StringComparer.Ordinal);
         internal readonly Dictionary<string,SocialReport> Archive = new(StringComparer.Ordinal);
@@ -60,6 +62,17 @@ internal sealed partial class Institution
     internal bool Worked(string id,long tick) => shifts.Contains((id,tick));
     internal bool Staffed(string group,string id) => groups[group].Staff.Contains(id);
     internal bool Owns(string group,string account) => groups.TryGetValue(group,out var body) && body.Account==account && !body.Closed;
+    internal CivicAct[] ActsSnapshot() => history.Values.Select(e => e.Act).ToArray();
+    internal bool ActiveAt(string group, string site, long tick, out string treasuryAccount)
+    {
+        if (groups.TryGetValue(group, out var body) && !body.Closed && body.Site == site && tick >= body.CharteredTick)
+        {
+            treasuryAccount = body.Account;
+            return true;
+        }
+        treasuryAccount = "";
+        return false;
+    }
     internal bool Matches(string actor,Meeting m)
     {
         if (m.Reason!="served") return m.Receipt==null && m.Units==0 && m.Payments==null;
@@ -104,7 +117,7 @@ internal sealed partial class Institution
                 && !groups.Values.Any(x=>x.Account==e.Account) && ids.Resolve(new(ActorId:e.Account!))==null);
             if (!replay) Check(bank.Balance(e.Account!).Amount==0);
             bank.Protect(e.Account!);
-            groups.Add(name,new(e.Site!,e.Account!));
+            groups.Add(name,new(e.Site!,e.Account!,e.Tick));
         }
         else
         {
@@ -204,7 +217,7 @@ internal sealed partial class Institution
                         Check(social.Apply(new(e.EventId,e.Tick,who,"reading",Reference:text.Origin),ids,null,archive:true));
                     if (lessons==null) body.Lessons[who]=lessons=[];
                     lessons.Add(text with { Received=e.Tick,Channel="archive",Speaker=text.Observer,Receipt=e.EventId,
-                        Parent=text.Receipt,Hops=1 });
+                        Parent=text.Receipt,Hops=1,AlreadyObserved=null });
                     break;
                 case "appropriate": case "openBallot": case "castSecretBallot": case "closeBallot":
                     ApplyFundingOrBallot(e, body, social, bank, mandated, replay);
@@ -217,7 +230,7 @@ internal sealed partial class Institution
                     break;
                 case "dissolve":
                     Check(mandated && (replay || bank.Balance(body.Account).Amount==0 && GroupReserved(e.Group)==0 && !HasActiveInfrastructure(e.Group)));
-                    body.Closed=true; break;
+                    body.Closed=true; body.ClosedTick=e.Tick; break;
                 default: throw new ArgumentException("Unknown institutional action.");
             }
         }

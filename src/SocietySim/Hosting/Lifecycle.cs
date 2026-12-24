@@ -32,6 +32,7 @@ internal sealed class LifecycleBook
 
     private readonly Dictionary<string, ActorState> states = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LifecycleEvent> history = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string DeceasedActor, long Tick, string? HomeSite, HashSet<string> Linked)> deathLinks = new(StringComparer.Ordinal);
     private readonly List<LifecycleEvent> ordered = [];
     private long lastTick;
     private long? seedTick;
@@ -40,6 +41,76 @@ internal sealed class LifecycleBook
     internal bool HasEvent(string id) => history.ContainsKey(id);
     internal bool IsDeceased(string actorId) => states.TryGetValue(actorId, out var s) && s.Status == "deceased";
     internal bool IsInactive(string actorId) => states.TryGetValue(actorId, out var s) && s.Status is "deceased" or "migrated";
+    internal bool IsActiveTracked(string actorId) => states.TryGetValue(actorId, out var s) && s.Status == "active";
+    internal bool HasActiveDependents(string actorId) =>
+        states.Values.Any(d => d.Status == "active" && d.NeedsCare && d.GuardianId == actorId);
+    internal int ActiveAtSiteCount(string siteId, long? asOfTick = null)
+    {
+        if (asOfTick == null || asOfTick.Value >= lastTick)
+            return states.Values.Count(s => s.Status == "active" && s.HomeSite == siteId);
+        long cutoff = asOfTick.Value;
+        var replay = new Dictionary<string, (string Status, string? HomeSite)>(StringComparer.Ordinal);
+        foreach (var ev in ordered)
+        {
+            if (ev.Tick > cutoff) break;
+            replay.TryGetValue(ev.ActorId, out var prev);
+            switch (ev.Kind)
+            {
+                case "seed":
+                case "birth":
+                    replay[ev.ActorId] = ("active", ev.HomeSite);
+                    break;
+                case "arrive":
+                    replay[ev.ActorId] = ("active", ev.HomeSite ?? prev.HomeSite);
+                    break;
+                case "stage":
+                case "assignGuardian":
+                case "handoffCare":
+                    if (prev.Status != null)
+                        replay[ev.ActorId] = (prev.Status, ev.HomeSite ?? prev.HomeSite);
+                    break;
+                case "migrate":
+                    replay[ev.ActorId] = ("migrated", ev.HomeSite ?? prev.HomeSite);
+                    break;
+                case "death":
+                    replay[ev.ActorId] = ("deceased", ev.HomeSite ?? prev.HomeSite);
+                    break;
+            }
+        }
+        return replay.Values.Count(s => s.Status == "active" && s.HomeSite == siteId);
+    }
+    internal bool TryGetEvent(string eventId, out LifecycleEvent ev) => history.TryGetValue(eventId, out ev!);
+    internal LifecycleEvent[] EventsSnapshot() => ordered.ToArray();
+    internal int EventCount => ordered.Count;
+    internal long LastTick => lastTick;
+    internal string[] GuardianAndWardsOf(string actorId)
+    {
+        var related = new HashSet<string>(StringComparer.Ordinal);
+        if (states.TryGetValue(actorId, out var s) && s.GuardianId != null &&
+            states.TryGetValue(s.GuardianId, out var g) && g.Status == "active")
+            related.Add(s.GuardianId);
+        foreach (var dep in states.Values)
+            if (dep.Status == "active" && dep.GuardianId == actorId)
+                related.Add(dep.ActorId);
+        return related.Order(StringComparer.Ordinal).ToArray();
+    }
+    internal bool TryGetDeathBereavement(string deathEventId, string actorId, long asOfTick, string? site, out string deceasedActor)
+    {
+        if (deathLinks.TryGetValue(deathEventId, out var info) && info.Tick <= asOfTick &&
+            info.Linked.Contains(actorId) && (site == null || info.HomeSite == site))
+        {
+            deceasedActor = info.DeceasedActor;
+            return true;
+        }
+        deceasedActor = "";
+        return false;
+    }
+    internal long CurrentTick => lastTick;
+    internal (bool Active, string? HomeSite) ActiveActorInfo(string actorId) =>
+        states.TryGetValue(actorId, out var s) && s.Status == "active" ? (true, s.HomeSite) : (false, null);
+    internal bool IsMigrated(string actorId) => states.TryGetValue(actorId, out var s) && s.Status == "migrated";
+    internal string? DeathHomeSite(string deathEventId) =>
+        deathLinks.TryGetValue(deathEventId, out var info) ? info.HomeSite : null;
     internal bool CanWork(string actorId) => !states.TryGetValue(actorId, out var s) || (s.Status == "active" && s.CanWork);
     internal bool NeedsCare(string actorId) => states.TryGetValue(actorId, out var s) && s.Status == "active" && s.NeedsCare;
 
@@ -212,6 +283,8 @@ internal sealed class LifecycleBook
                     "Death must record an active tracked actor.");
                 if (!restore && hasBlockingCommitments?.Invoke(e.ActorId) == true)
                     throw new InvalidOperationException("Resolve active holdings or orders before recording terminal lifecycle death.");
+                deathLinks[e.EventId] = (e.ActorId, e.Tick, e.HomeSite ?? s!.HomeSite,
+                    new(GuardianAndWardsOf(e.ActorId), StringComparer.Ordinal));
                 s!.Status = "deceased";
                 s.NeedsCare = false;
                 s.CanWork = false;

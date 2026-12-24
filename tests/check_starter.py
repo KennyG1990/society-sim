@@ -13,8 +13,21 @@ def check_selection(dotnet, folder, catalog, run):
     table = guide.split("## Select the modules\n", 1)[1].split("\n## ", 1)[0]
     if set(re.findall(r"^\| `(\w+)` \|", table, re.M)) != {m["id"] for m in catalog["modules"]}:
         raise ValueError("The published module table disagrees with the packaged catalog")
-    if set(catalog["sessionOperations"]) != {"configure", "sessionStats", "save", "beginSave", "saveStatus"}:
+    expected_ops = {
+        "configure", "sessionStats",
+        "beginDeltaFeed", "pollDeltas", "endDeltaFeed", "deltaFeedStatus",
+        "forkSession", "forkCall", "forkStatus", "closeFork",
+        "inspectActor", "applyHostFrame",
+        "save", "beginSave", "saveStatus", "exportCheckpoint",
+    }
+    if set(catalog["sessionOperations"]) != expected_ops:
         raise ValueError("Incomplete session operation catalog")
+    if catalog.get("deltaFeedVersion") != 1 or catalog.get("forkSessionVersion") != 1 or catalog.get("inspectorVersion") != 1:
+        raise ValueError("Missing host ergonomics protocol versions")
+    caps = catalog.get("capabilities", {})
+    for cap in ("deltaFeed", "forkSession", "inspector", "locklessCheckpointExport"):
+        if caps.get(cap, {}).get("version") != 1:
+            raise ValueError(f"Missing capability {cap}")
     example = guide.split("## Change the selection while playing\n", 1)[1].split("\n## ", 1)[0]
     manifest = Path(folder) / "empty.json"
     manifest.write_text(re.search(r"```json\n(.*?)\n```", example, re.S).group(1), encoding="utf-8")
@@ -59,22 +72,42 @@ def check(dotnet, archive):
         catalog = json.loads(run(dotnet, "SocietySim.Cli.dll", "modules"))
         if "br1" not in catalog.get("checkpointEncodings",[]) or not (Path(folder)/"checkpoint-encoding.md").is_file():
             raise ValueError("Missing opt-in checkpoint encoding or guide")
+        if not (Path(folder) / "host-ergonomics.md").is_file() or not (Path(folder) / "host-throughput-and-batching.md").is_file():
+            raise ValueError("Missing host-ergonomics or host-throughput-and-batching guide in starter")
+        if catalog.get("capabilities", {}).get("hostFrameBatch") != {"version": 1} or "applyHostFrame" not in catalog.get("sessionOperations", []):
+            raise ValueError("Missing hostFrameBatch capability or applyHostFrame session operation")
         check_selection(dotnet, folder, catalog, run)
         base = {"identity", "memory", "economy", "law", "police", "fire", "witnessReports", "retrieval", "workday", "behavior"}
         added = {
-            "social": ("socialVersion", {"recordSocial", "socialStatus", "socialVeracity", "recordContest", "contestStatus"}, {"identity"}),
+            "chronicle": ("chronicleVersion", {"recordChronicle", "explainChronicle", "chronicleStatus"}, set()),
+            "affect": ("affectVersion", {"recordAffect", "supportAffect", "affectStatus", "setMoodPolicy", "defineMoodCause", "recordMoodCause", "advanceMood"}, {"identity"}),
+            "skills": ("skillMasteryVersion", {"recordSkillGain", "skillStatus", "setSkillRustPolicy", "setSkillTalent", "setStartingSkill", "startApprenticeship", "completeApprenticeshipShift", "manageApprenticeship", "apprenticeshipStatus", "createCrewProject", "assignCrewMember", "commitCrewPool", "completeCrewStage", "manageCrewProject", "crewProjectStatus"}, {"identity"}),
+            "network": ("settlementNetworkVersion", {"defineSettlement", "defineRoute", "setSettlementRelation", "dispatchCaravan", "reportCaravanEvent", "arriveCaravan", "sendDelayedMessage", "deliverDelayedMessages", "networkStatus", "settlementSignals"}, {"identity"}),
+            "command": ("commandVersion", {"defineCommandGroup", "manageCommandGroup", "setCommandDelegation", "setStandingDirective", "issueCommandOrder", "deliverCommandOrders", "respondCommandOrder", "reportCommandLink", "evaluateCommand", "commandStatus"}, {"identity"}),
+            "regions": ("regionsVersion", {"defineRegion", "defineRegionEdge", "updateRegionEdge", "setRegionPolicy", "bindRegionSite", "reportRegionPresence", "advanceRegions", "evaluateRegionAccess", "regionRoute", "regionStatus"}, {"identity"}),
+            "sensors": ("sensorsVersion", {"setSensorPolicy", "reportSensorDetection", "reportAreaSweep", "shareSensorTrack", "advanceSensors", "querySensorContacts", "evaluateSensorVisibility", "sensorStatus"}, {"identity"}),
+            "supply": ("supplyVersion", {"defineSupplyNode", "defineSupplyEdge", "updateSupplyEdge", "registerSupplyConsumer", "setSupplyRegime", "replenishSupplyBuffer", "advanceSupply", "querySupplyFlow", "supplyStatus"}, {"identity"}),
+            "queues": ("queuesVersion", {"defineCapability", "setCapabilityGrant", "defineFacility", "setFacilityRate", "defineQueueRecipe", "enqueueFacilityItem", "manageQueueItem", "advanceQueues", "evaluateCapabilities", "queueStatus"}, {"identity"}),
+            "diplomacy": ("diplomacyVersion", {"defineDiplomaticTreaty", "reportTreatyBreach", "definePostureRule", "recordEncounter", "setCohesionState", "advanceDiplomacy", "evaluatePosture", "evaluateDiplomacyAccess", "diplomacyStatus"}, {"identity"}),
+            "coalitions": ("coalitionVersion", {"formCoalition", "pledgeCoalition", "declareAction", "defineNorm", "reportNormBreach", "coalitionStatus"}, {"social"}),
+            "markets": ("marketDynamicsVersion", {"configureMarket", "setTaxPolicy", "marketTrade", "recordMarketSignal", "seizeCovert", "marketStatus"}, {"economy", "commerce", "institutions"}),
+            "social": ("socialVersion", {"recordSocial", "socialStatus", "socialVeracity", "socialTellable", "announceSocial", "learnAnnouncements", "recordContest", "contestStatus"}, {"identity"}),
             "commerce": ("commerceVersion", {"trade", "tradeStatus", "previewSettlement", "planWorkshop", "planBusiness", "planProcess"}, set()),
             "deliberation": ("deliberationVersion", {"setAmbition", "suggestAction", "measure", "studyStatus", "prepareDecision", "resolveDecision"}, {"identity", "behavior"}),
             "institutions": ("institutionVersion", {"govern", "institutionStatus"}, {"identity", "social", "economy"}),
             "cooperation": ("cooperationVersion", {"setCooperation", "cooperationStatus"}, {"institutions", "behavior"}),
         }
         by_id = {m["id"]: m for m in catalog["modules"]}
-        for name, capability in [("commerce","supplierVersion"),("commerce","settlementVersion"),("commerce","procurementVersion"),("commerce","workshopVersion"),("commerce","businessVersion"),("commerce","leaseVersion"),
-                                 ("social","rivalryVersion"),("social","mandateVersion"),("social","deceptionVersion"),("social","contestVersion"),("social","gossipDialogueVersion"),
+        for name, capability in [("commerce","supplierVersion"),("commerce","settlementVersion"),("commerce","procurementVersion"),("commerce","workshopVersion"),("commerce","businessVersion"),("commerce","leaseVersion"),("commerce","consumeVersion"),
+                                 ("social","rivalryVersion"),("social","mandateVersion"),("social","deceptionVersion"),("social","contestVersion"),("social","gossipDialogueVersion"),("social","tellableVersion"),("social","socialTextVersion"),("social","siteAnnouncementVersion"),
+                                 ("coalitions","normVersion"),
                                  ("commerce","processVersion"),("deliberation","comparisonVersion"),("deliberation","projectVersion"),("deliberation","decisionPacketVersion"),
                                  ("institutions","successionVersion"),("institutions","multiHeirEstateVersion"),("institutions","fundedDispatchVersion"),("institutions","secretBallotVersion"),
                                  ("institutions","utilityVersion"),("institutions","facilityVersion"),("institutions","marketZoneVersion"),
-                                 ("law","adjudicationVersion"),("identity","lifecycleVersion"),("identity","householdVersion")]:
+                                 ("markets","taxationVersion"),("markets","covertMarketVersion"),
+                                 ("affect","dailyMoodVersion"),
+                                 ("law","adjudicationVersion"),("identity","lifecycleVersion"),("identity","householdVersion"),("identity","displayNameVersion"),
+                                 ("skills","skillProfileVersion"),("skills","apprenticeshipVersion"),("skills","crewProjectVersion"),("network","caravanSponsorshipVersion")]:
             if by_id[name].get(capability)!=1:
                 raise ValueError(f"Missing {capability} on {name}")
         if not {"bindActor", "resolveActor", "recordLifecycle", "lifecycleStatus", "recordHousehold", "householdStatus"} <= set(by_id["identity"]["operations"]):
@@ -87,26 +120,31 @@ def check(dotnet, archive):
             raise ValueError("Incomplete starter catalog")
         for name, (version, operations, dependencies) in added.items():
             spec = by_id[name]
+            doc_file = "skills-crews.md" if name == "skills" else name + ".md"
             if (spec.get(version) != 1 or set(spec["operations"]) != operations
                     or set(spec.get("requiresModules") or []) != dependencies
-                    or not (Path(folder) / (name + ".md")).is_file()):
+                    or not (Path(folder) / doc_file).is_file()):
                 raise ValueError(f"Missing or changed {name} adapter contract")
         behavior = next(m for m in catalog["modules"] if m["id"] == "behavior")
         for feature in ("externalOffer","externalHelp","retirement","journeyStop","commitment","progress","habitat","routeLearning","procedure","preference","turnContext",
-                        "operationEffects","operationCancellation","stationaryCustody","agreement","direction","help"):
+                        "operationEffects","operationCancellation","stepAttribution","rejectionDisposition","stepCancellation","batchStatus","safeResponse","sustainedEventCompaction","executionPreemption","targetReplenishment","stationaryCustody","agreement","direction","help","sustainedActivity"):
             spec=by_id["retrieval" if feature in ("preference","turnContext") else "behavior"]
             if spec.get(feature+"Version")!=1:
                 raise ValueError(f"Missing {feature} contract")
         if not {"permitOffer","reportReach","retireActor","stopJourney","setCommitment","reportDirection","setHelpPolicy","helpIntent","respondHelp",
-                "interruptActivity","continueActivity","reviseHabitat","knownSite",
+                "reconcileNeedLevel","interruptActivity","continueActivity","reviseHabitat","knownSite",
                 "setRouteLearning","routeStatus","defineProcedure","openOrder","transferOrder",
-                "reportFacility","orderStatus","orderFact","returnOrder","depositOrder","reportPickup","cancelOperation",
-                "submitOffer","considerOffer","withdrawOffer","authorizeOffer","offerStatus"} <= set(behavior["operations"]):
+                "reportFacility","orderStatus","orderFact","returnOrder","depositOrder","reportPickup","cancelOperation","cancelStep",
+                "behaviorStatuses","autonomyStatuses","tryRespondAutonomy","tryRespondExecution","preemptExecution","setTargetReplenishment",
+                "submitOffer","considerOffer","withdrawOffer","authorizeOffer","offerStatus",
+                "defineSustainedActivity","reportSustainedActivity","sustainedActivityStatus"} <= set(behavior["operations"]):
             raise ValueError("Incomplete timeline operations")
+        if behavior.get("needReconciliationVersion") != 1 or behavior.get("runtimeLongevityVersion") != 1:
+            raise ValueError("Missing runtime longevity contract")
         if not {"turnContextStatus","replaceTurnContext"} <= set(by_id["retrieval"]["operations"]):
             raise ValueError("Missing audience operations")
         for topic in ("commitments","progress","habitat","preferences","turn-context","route-learning","procedures",
-                      "stationary-custody","agreements","help-seeking","procurement","workshops","business"):
+                      "stationary-custody","agreements","help-seeking","procurement","workshops","business","sustained-activities","step-control-and-sponsorship","persistent-world-resilience","runtime-longevity"):
             if not (Path(folder)/(topic+".md")).is_file(): raise ValueError("Missing "+topic+" guide")
         if (behavior.get("behaviorVersion") != 1 or "resolveAction" not in behavior["operations"]
                 or not all((Path(folder) / name).is_file() for name in ("behavior.py", "runtime-behavior.md"))):

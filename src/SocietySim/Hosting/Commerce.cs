@@ -40,6 +40,10 @@ public sealed record TradeView(long Tick, Lot[] Lots, Offer[] Offers, Cargo[] Or
 }
 internal sealed record Exchange(Trade Input, string? Selected = null, Dispatch? Dispatch = null);
 internal sealed record CommerceImage(Exchange[] Events);
+internal sealed record CrewPoolLot(string CommitId, string ProjectId, string StageId, string ContributorId,
+    string Site, string Good, int Units, int Condition);
+internal sealed record CaravanCargoLot(string Key, string CaravanId, string OriginalLotId, string Owner,
+    string OriginSite, string DestinationSite, string Good, int RemainingUnits, int Condition);
 
 internal sealed partial class Commerce(string world)
 {
@@ -57,16 +61,55 @@ internal sealed partial class Commerce(string world)
     private readonly Dictionary<string, Offer> offers = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Cargo> deliveries = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Funding> loans = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CrewPoolLot> crewPool = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CaravanCargoLot> caravanCargo = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string ContractId, string Owner, string Apprentice)> apprenticeTools = new(StringComparer.Ordinal);
     private readonly Dictionary<(string, string), HashSet<string>> shortages = [];
     private readonly HashSet<string> firms = new(StringComparer.Ordinal);
     private readonly Dictionary<string,Trade> policies = new(StringComparer.Ordinal);
     private readonly HashSet<string> suppliers = new(StringComparer.Ordinal);
     internal long Tick { get; private set; }
-    internal bool Funded => deliveries.Count != 0 || loans.Values.Any(l => l.Balance > 0 && !l.Defaulted);
+    internal bool Funded => deliveries.Count != 0 || caravanCargo.Count != 0 || loans.Values.Any(l => l.Balance > 0 && !l.Defaulted);
     internal bool UsesAccounts { get; private set; }
     internal string Location(Trade t) => t.Kind=="deliver" ? deliveries[t.Reference!].Destination : t.Site??"";
     internal bool Repeated(Trade t) => log.TryGetValue(t.EventId,out var prior) && SameTrade(prior.Input,t);
     internal bool HasEvent(string id) => log.ContainsKey(id);
+    internal bool HasOpenShortage(string referenceId)
+    {
+        if (plans.TryGetValue(referenceId, out var plan))
+            return plan.State is not ("fulfilled" or "stopped" or "expired");
+        if (log.TryGetValue(referenceId, out var entry) && entry.Input is { Kind: "shortage", Good: not null, Site: not null } t)
+            return shortages.TryGetValue((t.Good!, t.Site!), out var demand) && demand.Contains(t.ActorId);
+        return false;
+    }
+    internal bool TryGetTrade(string eventId, out Trade trade)
+    {
+        if (log.TryGetValue(eventId, out var ex))
+        {
+            trade = ex.Input;
+            return true;
+        }
+        trade = null!;
+        return false;
+    }
+    internal IEnumerable<Trade> MarketLotTrades => log.Values.Select(e => e.Input).Where(t => t.Kind == "marketLot");
+    internal IEnumerable<Trade> SkillsTrades => log.Values.Select(e => e.Input)
+        .Where(t => t.Kind is "crewCommit" or "crewConsume" or "crewRefund" or "apprenticeLoan" or "apprenticeReturn");
+    internal IEnumerable<Trade> NetworkTrades => log.Values.Select(e => e.Input)
+        .Where(t => t.Kind is "caravanLoad" or "caravanLoss" or "caravanDeliver" or "caravanReturn");
+    internal bool TryGetCrewPoolLot(string commitId, out CrewPoolLot lot) => crewPool.TryGetValue(commitId, out lot!);
+    internal bool TryGetCaravanCargoLot(string key, out CaravanCargoLot lot) => caravanCargo.TryGetValue(key, out lot!);
+    internal bool HasFreeCargoLot(string lotId, string owner, string site, string good, int units) =>
+        lots.TryGetValue(lotId, out var lot) && lot.Owner == owner && lot.Holder == owner &&
+        lot.Site == site && lot.Good == good && lot.Condition > 0 && units > 0 && lot.Units >= units &&
+        !Listed(lotId) && !apprenticeTools.ContainsKey(lotId) && !policies.Values.Any(p => p.Reference == lotId);
+    internal bool HasFreeToolLot(string lotId, string owner, string site) =>
+        lots.TryGetValue(lotId, out var lot) && lot.Owner == owner && lot.Holder == owner &&
+        lot.Site == site && lot.Condition > 0 && !Listed(lotId) && !apprenticeTools.ContainsKey(lotId) &&
+        !policies.Values.Any(p => p.Reference == lotId);
+    internal bool HasSkillsOrShiftWorkAt(string actor, long tick) =>
+        log.Values.Any(e => e.Input.Tick == tick && (Worker(e.Input) == actor ||
+            (e.Input.Kind == "handover" && e.Input.Other == actor)));
     internal bool HasScheduleHistory(string actor) =>
         lastWork.GetValueOrDefault(actor, -1) >= 0 || Hired(actor) ||
         deliveries.Values.Any(d => d.Carrier == actor) ||
@@ -76,10 +119,12 @@ internal sealed partial class Commerce(string world)
         .Concat(leaseRecords.Values.Where(l=>l.Active).SelectMany(l=>new[]{l.Landlord,l.Tenant}))
         .Concat(ProcurementOwners()).Concat(WorkshopOwners()).Concat(shortages.Values.SelectMany(s=>s))
         .Concat(offers.Values.Select(o=>o.Seller))
+        .Concat(caravanCargo.Values.Select(c => c.Owner))
         .Concat(deliveries.Values.SelectMany(o=>new[]{o.Buyer,o.Seller,o.Carrier}))
         .Concat(loans.Values.Where(l=>l.Balance>0).SelectMany(l=>new[]{l.Creditor,l.Debtor})).ToHashSet(StringComparer.Ordinal);
     internal bool Committed(string account) => HasActiveFirmOrLease(account)
         || deliveries.Values.Any(o=>o.Buyer==account || o.Carrier==account || o.Seller==account)
+        || caravanCargo.Values.Any(c => c.Owner == account)
         || loans.Values.Any(l=>l.Balance>0 && (l.Creditor==account || l.Debtor==account))
         || offers.Values.Any(o=>o.Seller==account) || lots.Values.Any(l=>l.Owner==account || l.Holder==account)
         || shortages.Values.Any(s=>s.Contains(account)) || ProcurementOwners().Contains(account) || WorkshopOwners().Contains(account);
@@ -94,6 +139,9 @@ internal sealed partial class Commerce(string world)
         Check(lot.Owner == owner && lot.Holder == owner && !Listed(id) && lot.Condition > 0);
         return lot;
     }
+    internal bool CanTransferFreeLot(string lotId, string owner, string site, string good, int units) =>
+        lots.TryGetValue(lotId, out var lot) && lot.Owner == owner && lot.Holder == owner &&
+        lot.Site == site && lot.Good == good && lot.Condition > 0 && !Listed(lotId) && units > 0 && lot.Units >= units;
     internal bool CanExportToWorkday(string lotId, string actor, string site, string good, int units) =>
         lots.TryGetValue(lotId, out var lot) && lot.Owner == actor && lot.Holder == actor &&
         lot.Site == site && lot.Good == good && lot.Condition == 100 && !Listed(lotId) && units > 0 && lot.Units >= units;
@@ -132,7 +180,10 @@ internal sealed partial class Commerce(string world)
 
     public bool Execute(Trade t, AccountLedger? ledger, Social? social, bool restore = false, string? choice = null,
         Dispatch? dispatch=null,Func<string,string,string?,bool>? eligible=null,Func<string,bool>? absent=null,
-        int maxSiteConcessions = 1)
+        int maxSiteConcessions = 1,
+        Func<string, string, string?, string?, bool>? blockedTrade = null,
+        Func<string, string, string?, long, bool>? blockedLabor = null,
+        Func<string, string, string?, bool>? blockedPair = null)
     {
         ArgumentNullException.ThrowIfNull(t);
         ModuleCatalog.CheckId(t.ActorId,"actorId");
@@ -141,7 +192,8 @@ internal sealed partial class Commerce(string world)
         foreach (var field in new[] { t.EventId, t.ActorId, t.Other, t.Reference, t.Site, t.Good, t.Tool })
             if (field != null) ModuleCatalog.CheckId(field, "trade");
         string id = t.EventId, a = t.ActorId, b = t.Other ?? "", source = t.Reference ?? "";
-        Check(restore || ledger == null || !ledger.Protected(a) && !ledger.Protected(b));
+        Check(restore || ledger == null || !ledger.Protected(a) &&
+            (t.Kind is "caravanLoad" or "caravanLoss" or "caravanDeliver" or "caravanReturn" || !ledger.Protected(b)));
         Check(t.Tick >= Tick && t.Price >= 0 && t.Wage >= 0 && t.Units >= 0 && t.Waste >= 0 &&
             t.InterestBps is >= 0 and <= 10000 && (restore || social == null || social.Tick <= t.Tick && social.Present(a)));
         var n = t.Units;
@@ -167,7 +219,7 @@ internal sealed partial class Commerce(string world)
             var plan=plans[source];
             if (plan.Order==null && restocks.TryGetValue(source,out var shop))
                 Check(Review(new(t.EventId,shop.Permit.EventId,t.Tick),ledger!,restore).Next==t);
-            dispatch=Decide(t,plan,ledger!,social,eligible,absent,restore,dispatch);
+            dispatch=Decide(t,plan,ledger!,social,eligible,absent,restore,dispatch,blockedTrade,blockedLabor,blockedPair);
             if (dispatch.State=="ordered")
             {
                 var policy=plan.Policy;
@@ -230,9 +282,90 @@ internal sealed partial class Commerce(string world)
                 var back = Free(source, a);
                 Check(back.Site == t.Site && back.Good == t.Good && back.Condition == 100 && n <= back.Units);
                 Remove(back, n); break;
-            case "contestLot":
+            case "contestLot": case "marketLot":
                 TransferContestLot(id, a, b, source, n);
                 break;
+            case "crewCommit":
+            {
+                var poolSrc = Free(source, a);
+                Check(n > 0 && n <= poolSrc.Units && t.Site != null && poolSrc.Site == t.Site &&
+                    t.Good != null && poolSrc.Good == t.Good && !string.IsNullOrEmpty(t.Tool) && b.Length > 0);
+                Remove(poolSrc, n);
+                crewPool.Add(id, new(id, t.Tool!, b, a, poolSrc.Site, poolSrc.Good, n, poolSrc.Condition));
+                break;
+            }
+            case "crewConsume":
+            {
+                if (!crewPool.TryGetValue(source, out var pooled) || pooled.ProjectId != t.Tool ||
+                    pooled.StageId != b || pooled.Site != t.Site || pooled.Good != t.Good || pooled.Units != n)
+                    throw new ArgumentException("Invalid crew pool consume request.");
+                crewPool.Remove(source);
+                break;
+            }
+            case "crewRefund":
+            {
+                if (!crewPool.TryGetValue(source, out var pooled) || pooled.ProjectId != t.Tool ||
+                    pooled.StageId != b || pooled.Site != t.Site || pooled.Good != t.Good || pooled.Units != n)
+                    throw new ArgumentException("Invalid crew pool refund request.");
+                crewPool.Remove(source);
+                lots.Add(id, new(id, a, a, pooled.Site, pooled.Good, pooled.Units, pooled.Condition));
+                break;
+            }
+            case "apprenticeLoan":
+            {
+                var toolLot = Free(source, a);
+                Check(a != b && b.Length > 0 && toolLot.Site == t.Site && !string.IsNullOrEmpty(t.Tool) &&
+                    !apprenticeTools.ContainsKey(source));
+                lots[source] = toolLot with { Holder = b };
+                apprenticeTools[source] = (t.Tool!, a, b);
+                break;
+            }
+            case "apprenticeReturn":
+            {
+                if (!apprenticeTools.TryGetValue(source, out var loan) || loan.ContractId != t.Tool ||
+                    loan.Apprentice != b || !lots.TryGetValue(source, out var heldTool) ||
+                    heldTool.Holder != b || heldTool.Site != t.Site)
+                    throw new ArgumentException("Invalid apprenticeship tool return request.");
+                apprenticeTools.Remove(source);
+                lots[source] = heldTool with { Owner = a, Holder = a };
+                break;
+            }
+            case "caravanLoad":
+            {
+                var cargoSrc = Free(source, a);
+                Check(n > 0 && n <= cargoSrc.Units && t.Site != null && cargoSrc.Site == t.Site &&
+                    t.Good != null && cargoSrc.Good == t.Good && !string.IsNullOrEmpty(t.Tool) && b.Length > 0);
+                Remove(cargoSrc, n);
+                caravanCargo.Add(id, new(id, t.Tool!, source, a, cargoSrc.Site, b, cargoSrc.Good, n, cargoSrc.Condition));
+                break;
+            }
+            case "caravanLoss":
+            {
+                if (!caravanCargo.TryGetValue(source, out var cargo) || cargo.CaravanId != t.Tool ||
+                    cargo.Owner != a || cargo.Good != t.Good || n <= 0 || n > cargo.RemainingUnits)
+                    throw new ArgumentException("Invalid caravan cargo loss request.");
+                if (n == cargo.RemainingUnits) caravanCargo.Remove(source);
+                else caravanCargo[source] = cargo with { RemainingUnits = cargo.RemainingUnits - n };
+                break;
+            }
+            case "caravanDeliver":
+            {
+                if (!caravanCargo.TryGetValue(source, out var cargo) || cargo.CaravanId != t.Tool ||
+                    cargo.Owner != a || cargo.Good != t.Good || cargo.DestinationSite != t.Site || n <= 0 || n != cargo.RemainingUnits)
+                    throw new ArgumentException("Invalid caravan cargo delivery request.");
+                caravanCargo.Remove(source);
+                lots.Add(id, new(id, a, a, cargo.DestinationSite, cargo.Good, n, cargo.Condition));
+                break;
+            }
+            case "caravanReturn":
+            {
+                if (!caravanCargo.TryGetValue(source, out var cargo) || cargo.CaravanId != t.Tool ||
+                    cargo.Owner != a || cargo.Good != t.Good || cargo.OriginSite != t.Site || n <= 0 || n != cargo.RemainingUnits)
+                    throw new ArgumentException("Invalid caravan cargo return request.");
+                caravanCargo.Remove(source);
+                lots.Add(id, new(id, a, a, cargo.OriginSite, cargo.Good, n, cargo.Condition));
+                break;
+            }
             case "inherit":
                 InheritLots(t, a, b);
                 break;
@@ -243,6 +376,11 @@ internal sealed partial class Commerce(string world)
                 var ours = Free(source, a);
                 var theirs = Free(t.Tool!, b);
                 Check(a != b && ours.Site == theirs.Site);
+                if (!restore && (blockedTrade?.Invoke(a, b, ours.Site, ours.Good) == true ||
+                    blockedTrade?.Invoke(a, b, theirs.Site, theirs.Good) == true ||
+                    blockedTrade?.Invoke(b, a, ours.Site, ours.Good) == true ||
+                    blockedTrade?.Invoke(b, a, theirs.Site, theirs.Good) == true))
+                    throw new InvalidOperationException("Active boycott or ostracism blocks barter.");
                 lots[source] = ours with { Owner=b, Holder=b };
                 lots[theirs.Id] = theirs with { Owner=a, Holder=a }; break;
             case "give":
@@ -250,6 +388,17 @@ internal sealed partial class Commerce(string world)
                 Check(a != b && b.Length > 0 && n > 0 && n <= gift.Units);
                 Remove(gift,n);
                 lots.Add(id, gift with { Id=id, Owner=b, Holder=b, Units=n }); break;
+            case "consume":
+                // Free would refuse worn-out goods. They can be thrown away, or they would stay for good.
+                if (!lots.TryGetValue(source, out var used)) throw new ArgumentException("There is no such lot.");
+                if (used.Owner != a || used.Holder != a)
+                    throw new ArgumentException("Only an owner who holds the lot can use it up.");
+                if (Listed(source)) throw new ArgumentException("This lot is on offer.");
+                if (n < 1 || n > used.Units) throw new ArgumentException($"Use up 1 to {used.Units} units of this lot.");
+                if (t != new Trade(id, "consume", a, t.Tick, source, Site: t.Site, Good: t.Good, Units: n) ||
+                    (t.Site ?? used.Site) != used.Site || (t.Good ?? used.Good) != used.Good)
+                    throw new ArgumentException("Consume takes a reference and units. A site or good has to match the lot.");
+                Remove(used, n); break;
             case "produce":
                 var input = Free(source, a);
                 var tool = t.Tool == null ? null : Free(t.Tool, a);
@@ -318,11 +467,18 @@ internal sealed partial class Commerce(string world)
                     lots[o.LotId].Good == t.Good && (t.Reference == null || t.Reference == o.Id));
                 var selected = restore ? available.FirstOrDefault(o => o.Id == choice) :
                     available.Where(o => social?.Present(o.Seller) != false &&
+                        blockedTrade?.Invoke(a, o.Seller, lots[o.LotId].Site, lots[o.LotId].Good) != true &&
+                        blockedTrade?.Invoke(o.Seller, a, lots[o.LotId].Site, lots[o.LotId].Good) != true &&
                         Bank().Accepts(o.Seller,Bank().Balance(a).Currency)).OrderBy(o => o.Price)
                     .ThenByDescending(o => social?.Preference(a,o.Seller) ?? 50).ThenBy(o => o.Id,StringComparer.Ordinal).FirstOrDefault();
                 if (selected == null) throw new InvalidOperationException("No matching offer.");
                 choice = selected.Id;
                 var goods = lots[selected.LotId];
+                if (!restore && (blockedLabor?.Invoke(b, a, t.Site, t.Wage) == true ||
+                    blockedLabor?.Invoke(b, a, goods.Site, t.Wage) == true ||
+                    blockedPair?.Invoke(a, b, t.Site) == true ||
+                    blockedPair?.Invoke(a, b, goods.Site) == true))
+                    throw new InvalidOperationException("Active strike, boycott, or ostracism blocks carrier hiring.");
                 Check(Bank().Balance(a).Currency == Bank().Balance(selected.Seller).Currency &&
                     (t.Wage == 0 || Bank().Balance(a).Currency == Bank().Balance(b).Currency));
                 Pay(a,a,checked((selected.Price+t.Wage)*n),id,true);
@@ -370,6 +526,9 @@ internal sealed partial class Commerce(string world)
                 {
                     Check(b.Length > 0 && b != a && t.Site == job.Site &&
                         (job.Wage == 0 || Bank().Balance(b).Currency == Bank().Balance(job.Buyer).Currency));
+                    if (!restore && (blockedLabor?.Invoke(b, job.Buyer, t.Site, job.Wage) == true ||
+                        blockedPair?.Invoke(job.Buyer, b, t.Site) == true))
+                        throw new InvalidOperationException("Active strike, boycott, or ostracism blocks carrier handover.");
                     deliveries[source] = job with { Carrier=b };
                     if (managed!=null) ConfirmRelief(managed,t.Tick);
                 }
@@ -405,7 +564,7 @@ internal sealed partial class Commerce(string world)
                 break;
             case "return":
                 var held = lots[source];
-                Check(held.Holder == a && held.Owner != a && held.Site == t.Site);
+                Check(held.Holder == a && held.Owner != a && held.Site == t.Site && !apprenticeTools.ContainsKey(source));
                 lots[source] = held with { Holder=held.Owner }; break;
             case "loan": case "deposit": case "equity":
                 Check(t.Due > t.Tick && t.Price > 0 && (t.Kind != "equity" || t.InterestBps == 0));

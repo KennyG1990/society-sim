@@ -8,7 +8,13 @@ internal sealed record RouteBook(RoutePolicy Policy, Crossing[] History, string 
 
 public sealed partial class EngineSession
 {
-    public bool SetRouteLearning(RoutePolicy policy) => Decisions.ConfigureRoutes(policy);
+    public bool SetRouteLearning(RoutePolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        CheckForkMutation();
+        return RecordApplied(Decisions.ConfigureRoutes(policy), CurrentMaxTick(), "behavior", "routePolicy",
+            actorId: policy.ActorId, subjectId: policy.Context);
+    }
     public RouteView RouteStatus(SiteQuery query) => Decisions.RouteStatus(query);
 }
 
@@ -44,7 +50,7 @@ internal sealed partial class Behavior
             Require(p.Revision>0 && minds.ContainsKey(p.ActorId) && journeys.TryAdd(p.ActorId,b) &&
                 b.History.Length<=32 && (p.Context!=null || b.History.Length==0) &&
                 b.History.DistinctBy(x=>(x.From,x.To)).Count()==b.History.Length &&
-                b.History.All(x=>sites[x.From].Neighbors.Contains(x.To) && x.Estimate is >=1 and <=10000 &&
+                b.History.All(x=>Map.HasExit(x.From,x.To) && x.Estimate is >=1 and <=10000 &&
                     x.Mean is >=1 and <=10000 && x.Arrivals is >=0 and <=16 && x.Refusals is >=0 and <=16 &&
                     x.Arrivals+x.Refusals>0 && x.At>=0 && x.At<=tick) &&
                 b.Proof==Book(p,b.History).Proof,"Invalid journey history.");

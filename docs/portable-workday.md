@@ -20,7 +20,7 @@ At tick 5, Jules carries four carrots. The shop has zero and Jules has earned ze
 | --- | --- |
 | Stable campaign, worker, place, good and account IDs. Map your real game's IDs here. | One job, cargo assignment and location/route state per worker in this world. |
 | Routes between workplaces and destinations, desired stock, batch size, production and travel time, wage and opening balances. | Shortage detection, selection of an available local worker, production, travel, unloading, payroll and the empty return trip. |
-| The current absolute game tick, in one consistent unit. A disruption or consumption the game has actually accepted. | The deterministic work schedule, remaining journey time on a pause, stock deductions and retry-safe settlement. |
+| The current absolute game tick, in one consistent unit. A disruption or consumption the game has actually accepted. | The deterministic work schedule, remaining journey time on a pause, stock deductions and retry-safe settlement. Completed `<actorId>/<trip>` deliveries can also feed verified mastery when [skills](skills-crews.md) (`skillMasteryVersion: 1`) is enabled. |
 | What a player sees and which NPCs actually witness something. | The `workdayStatus` your presentation reads. Enable `memory` separately to record a real witness through `observe`. |
 
 A manifest advertises `actorIds`, `placeIds`, `goodIds`, `accountIds` and `openingBalances`. Enable `economy` and `workday`. Workday owns `workdaySchedule` and `workdayStock`; the economy module owns balances. If a game already runs its native shop, choose which inventory is authoritative before connecting it. A memory-only host can continue with just `memory`. No call to an AI provider is needed to run a workday.

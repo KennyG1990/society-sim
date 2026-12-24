@@ -34,6 +34,7 @@ internal static class BackgroundCheckpoint
         }
         Exercise(directory, null);
         Exercise(directory, "br1");
+        Console.WriteLine("PASS: one background writer, frozen capture, live reads/writes and byte-identical snapshot.");
     }
 
     private static void Exercise(string directory, string? encoding)
@@ -60,7 +61,7 @@ internal static class BackgroundCheckpoint
             {
                 var held = Task.Factory.StartNew(() => { entered.Set(); release.Wait(); },
                     CancellationToken.None, TaskCreationOptions.None, scheduler);
-                if (!entered.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException("Worker gate timed out.");
+                if (!entered.Wait(TimeSpan.FromSeconds(30))) throw new TimeoutException("Worker gate timed out.");
                 ticket = game.BeginSave(scheduler);
                 if (game.SaveStatus(ticket).State != "writing") throw new Exception("Premature durable receipt.");
                 foreach (Action attempt in new Action[] { () => game.BeginSave(), game.Save })

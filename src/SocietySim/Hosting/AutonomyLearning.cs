@@ -78,10 +78,10 @@ internal sealed partial class Behavior
         return Learn(mind, skill with { Setting = setting, VerifiedAt = tick, Source = skill.Source ?? id });
     }
 
-    private static Mind Remember(Mind mind, Intent intent, bool useful)
+    private static Mind Remember(Mind mind, string actionId, int version, string targetId, bool useful)
     {
-        var prior = mind.Experience.FirstOrDefault(e => e.ActionId == intent.ActionId && e.Version == intent.Version &&
-            e.TargetId == intent.TargetId) ?? new(intent.ActionId, intent.Version, intent.TargetId, 0, 0);
+        var prior = mind.Experience.FirstOrDefault(e => e.ActionId == actionId && e.Version == version &&
+            e.TargetId == targetId) ?? new(actionId, version, targetId, 0, 0);
         int wins = prior.Wins, losses = prior.Losses;
         if (wins + losses >= 64) { wins /= 2; losses /= 2; }
         if (useful) wins++; else losses++;
@@ -96,15 +96,57 @@ internal sealed partial class Behavior
         string id = mind.Profile.ActorId;
         string kind;
         if (step.Work!=null)
+        {
             kind=SettleWork(mind,step,receipt??throw new ArgumentException("Host evidence required."),directory);
+            WakeDueAssetHoldersForOrder(step.Work.OrderId);
+        }
+        else if (step.Asset != null)
+            kind=SettleAsset(mind,step,receipt??throw new ArgumentException("Host evidence required."),directory);
         else if (step.ActionId == null)
         {
-            bool open = Open(mind.Place, step.Destination) &&
+            bool open = OpenFor(id, mind.Place, step.Destination) &&
                 brokenAt.GetValueOrDefault((mind.Place,step.Destination))<=(step.MapRevision??0);
             if (receipt != null && success) Require(open, "Passage closed. Refuse the crossing.");
             success &= open;
             LearnTrip(mind,step,success,receipt);
-            if (success) mind = mind with { Place = step.Destination };
+            bool transientRejection = !success && receipt?.Disposition == "transient";
+            var activeSelfMaint = step.Purpose == "discretionary" &&
+                mind.Discretionary?.Active is { Kind: "selfMaintenance", ActionId: not null, TargetId: not null } sm ? sm : null;
+            if (success)
+            {
+                string fromPlace = mind.Place;
+                mind = mind with { Place = step.Destination, Shelter = mind.Shelter?.Status == "sheltered" ? null : mind.Shelter };
+                MoveBorrowedAssets(id, step.Destination);
+                if (fromPlace != step.Destination)
+                    PlacementDelta?.Invoke(tick, id, fromPlace, step.Destination, "arrived");
+            }
+            else if (step.Purpose == "discretionary" && mind.Discretionary is { Active: { } missedAct } ds)
+            {
+                string prefKind = missedAct.Kind == "socialVisit" ? "peer"
+                    : missedAct.Kind == "gathering" ? "site" : "action";
+                string prefKey = missedAct.PeerActorId ?? missedAct.ActionId ?? missedAct.TargetSiteId;
+                var nextDisc = transientRejection ? ds : RecordPreference(ds, prefKind, prefKey, win: false, tick);
+                mind = mind with
+                {
+                    Discretionary = nextDisc with
+                    {
+                        Active = null,
+                        LastDiscretionaryTick = tick
+                    }
+                };
+                DiscretionaryDelta?.Invoke(tick, "discretionaryMissed", id, mind.Place, missedAct.Kind, prefKey, missedAct.Score);
+            }
+            if (!success && receipt?.Disposition != null && step.Work == null && step.Asset == null)
+            {
+                string? supAction = step.NextAction ?? activeSelfMaint?.ActionId;
+                string? supTarget = step.TargetId ?? activeSelfMaint?.TargetId;
+                if (supAction != null && supTarget != null &&
+                    actions.TryGetValue(supAction, out var nextRule) && targets.ContainsKey(supTarget))
+                {
+                    mind = RecordActionSuppression(mind, nextRule.ActionId, nextRule.Version, supTarget,
+                        receipt.Disposition, receipt.RetryAfterTicks, receipt.ReasonCode);
+                }
+            }
             kind = success ? "arrived" : "blocked";
         }
         else
@@ -112,25 +154,115 @@ internal sealed partial class Behavior
             var actor = actors[id];
             var intent = actor.Last!.Intent!;
             var rule = actions[intent.ActionId];
+            var identity = directory.Resolve(new(ActorId: id));
             if (success && rule.AgreementOnly==true)
-                Require(mind.Goals?.Any(g=>g.Rule.ProposalId!=null && Matches(g.Rule,rule.ActionId,intent.TargetId) &&
-                    Fits(g,actor.Last.Tick,tick))==true,"Outside the authorized window. Reconcile the result.");
+            {
+                if (step.RightProposalId != null)
+                {
+                    bool rightValid = step.RightId != null &&
+                        IsLinkedRightExecutionValid(id, step.RightProposalId, step.RightId, intent.ActionId, intent.Version,
+                            intent.TargetId, actor.Last.Tick, tick, mind.Place, identity);
+                    if (!rightValid)
+                    {
+                        Require(receipt == null, "Entitlement is no longer active. Reconcile the result.");
+                        success = false;
+                    }
+                }
+                else
+                {
+                    bool dutyValid = mind.Goals?.Any(g => g.Rule.ProposalId != null && Matches(g.Rule, rule.ActionId, intent.TargetId) &&
+                        Fits(g, actor.Last.Tick, tick, identity)) == true;
+                    if (!dutyValid)
+                    {
+                        Require(receipt == null, "Outside the authorized window. Reconcile the result.");
+                        success = false;
+                    }
+                }
+            }
             if (detachedAt.GetValueOrDefault(intent.TargetId)>(step.MapRevision??0))
             {
                 Require(receipt==null || !success,"Target was detached. Reconcile the physical outcome.");
                 success=false;
             }
-            if (receipt == null && rule.RequiredTag != null &&
-                !directory.Resolve(new(ActorId: id))!.Tags.Contains(rule.RequiredTag)) success = false;
+            if (RegionOperationBlocked?.Invoke(id, mind.Place) == true)
+            {
+                Require(receipt == null || !success, "Regional control blocks this operation. Reconcile the physical outcome.");
+                success = false;
+            }
+            if (receipt == null && success)
+            {
+                if (rule.RequiredTag != null && !identity!.Tags.Contains(rule.RequiredTag))
+                    success = false;
+                else
+                {
+                    var activeRule = Remaining(rule, intent.Offset);
+                    if (activeRule.Effects.Any(e => e.Delta < 0 &&
+                        Level(actor.Levels.First(l => l.NeedId == e.NeedId), tick) + e.Delta < 0))
+                        success = false;
+                }
+            }
             int result = success && step.Setting is int setting ? Measure(rule.ResourceId, setting) : 0;
             string? miss = result == 0 ? null :
                 $"I tested {rule.ResourceId} at setting {step.Setting}. The result was too {(result < 0 ? "low" : "high")}.";
-            Settle(new(id, intent.IntentId, tick, success), directory, memory, miss);
+            bool GoalActiveForIntent(GoalState g) =>
+                g.IssuedTurn < mind.Turns &&
+                Matches(g.Rule, intent.ActionId, intent.TargetId) &&
+                (Fits(g, actor.Last.Tick, tick, identity) || !success && BeganInWindow(g, actor.Last.Tick, identity));
+
+            string? matchedGoalFam;
+            if (step.RightProposalId != null)
+            {
+                matchedGoalFam = FindRightSpec(step.RightProposalId, step.RightId!)?.Family;
+            }
+            else
+            {
+                GoalState? winningGoal = mind.Goals != null && mind.Choice?.Reason == "commitment" && mind.Choice.GoalId is string chosenGoalId
+                    ? mind.Goals.FirstOrDefault(g => g.Rule.GoalId == chosenGoalId && GoalActiveForIntent(g))
+                    : null;
+                matchedGoalFam = winningGoal != null
+                    ? winningGoal.Rule.Family
+                    : mind.Goals?.Where(g => g.Rule.Family != null && GoalActiveForIntent(g))
+                        .OrderBy(g => g.Rule.GoalId, StringComparer.Ordinal)
+                        .Select(g => g.Rule.Family)
+                        .FirstOrDefault();
+            }
+            bool transientRejection = !success && receipt?.Disposition == "transient";
+            // The step is finished, but what it teaches waits for reportActionOutcome.
+            bool deferred = receipt?.OutcomePending == true;
+            Settle(new(id, intent.IntentId, tick, success) { ClampNeedUnderflow = receipt?.ClampNeedUnderflow },
+                directory, memory, miss, matchedGoalFam,
+                recordAvoid: receipt?.Disposition == null,
+                recordFamilyOutcome: !transientRejection && !deferred);
             if (intent.Offset!=null) mind=mind with { Progress=Transition(id,mind.Progress!,success?"finished":"paused") };
-            if (success && result==0) mind=Credit(mind,intent,actor.Last.Tick);
-            mind = Remember(mind, intent, success && result == 0);
+            if (success && result==0)
+            {
+                if (step.RightProposalId != null) RecordRightUse(step.RightProposalId, step.RightId!);
+                else mind = Credit(mind, intent, actor.Last.Tick, identity);
+            }
+            if (deferred)
+                mind = Defer(mind, new(step.Token, intent.ActionId, intent.Version, intent.TargetId, tick, matchedGoalFam ?? rule.Family));
+            else if (!transientRejection)
+                mind = Remember(mind, intent.ActionId, intent.Version, intent.TargetId, success && result == 0);
+            if (!success && receipt?.Disposition != null)
+                mind = RecordActionSuppression(mind, intent.ActionId, intent.Version, intent.TargetId,
+                    receipt.Disposition, receipt.RetryAfterTicks, receipt.ReasonCode);
             if (success && step.Setting is int trial)
                 mind = RecordTrial(mind, rule.ResourceId, trial, result, directory, memory, step.Token);
+            if (mind.Discretionary is { Active: { Kind: "selfMaintenance" } smAct } dsm)
+            {
+                bool win = success && result == 0;
+                var nextDisc = transientRejection ? dsm : RecordPreference(dsm, "action", smAct.ActionId!, win, tick);
+                mind = mind with
+                {
+                    Discretionary = nextDisc with
+                    {
+                        Active = null,
+                        LastDiscretionaryTick = tick
+                    }
+                };
+                DiscretionaryDelta?.Invoke(tick, win ? "discretionaryCompleted" : "discretionaryMissed",
+                    id, mind.Place, "selfMaintenance", smAct.ActionId, smAct.Score);
+            }
             kind = !success ? "declined" : result < 0 ? "tooLow" : result > 0 ? "tooHigh" : "completed";
         }
         var outcome = new LifeEvent(id, tick, kind, mind.Place, step);
@@ -138,7 +270,7 @@ internal sealed partial class Behavior
         // Arrival is observable now. A future autonomous turn must replan against fresh stock.
         mind = Look(mind);
         Schedule(mind with { Step = null, Waiting = false, Due = tick, Priority = Urgency(mind.Profile, tick),
-            LastResult = outcome, LastReceipt = receipt });
+            LastResult = outcome, LastReceipt = receipt }, directory);
         return outcome;
     }
 }

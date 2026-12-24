@@ -2,9 +2,34 @@ namespace SocietySim.Hosting;
 
 internal sealed partial class Behavior
 {
-    public BehaviorImage Capture() => new(1, tick, Describe(),
-        actors.Values.OrderBy(a => a.ActorId, StringComparer.Ordinal).ToArray(),
-        targets.Values.OrderBy(t => t.Last.TargetId, StringComparer.Ordinal).ToArray(), CaptureAutonomy());
+    public BehaviorImage Capture()
+    {
+        var (kept, folded) = CaptureNeedDeltas(retain: null);
+        return new(1, tick, Describe(),
+            actors.Values.OrderBy(a => a.ActorId, StringComparer.Ordinal).ToArray(),
+            CaptureMaterializedTargets(), CaptureAutonomy())
+        {
+            NeedDeltas = kept,
+            CompactedNeedDeltas = folded,
+            Inclinations = CaptureInclinations(),
+            ActionMemory = actionMemory
+        };
+    }
+
+    internal BehaviorImage CaptureCompacted(int? retainHabitatChanges, int? retainNeedDeltas = null, int? retainSustainedEvents = null)
+    {
+        var (kept, folded) = CaptureNeedDeltas(retainNeedDeltas);
+        return new(1, tick, Describe(),
+            actors.Values.OrderBy(a => a.ActorId, StringComparer.Ordinal).ToArray(),
+            CaptureMaterializedTargets(),
+            CaptureAutonomyCompacted(retainHabitatChanges, retainSustainedEvents))
+        {
+            NeedDeltas = kept,
+            CompactedNeedDeltas = folded,
+            Inclinations = CaptureInclinations(),
+            ActionMemory = actionMemory
+        };
+    }
 
     public static Behavior Restore(string world, BehaviorImage image, ActorIdentities directory)
     {
@@ -34,9 +59,46 @@ internal sealed partial class Behavior
             var supply = stock.Last;
             ModuleCatalog.CheckId(supply.TargetId, "targetId");
             var rule = resources[supply.ResourceId];
+            ValidateReplenishmentParams(supply.RegenUnits, supply.RegenIntervalTicks, supply.RegenCap, rule.Capacity,
+                allowAllNull: true, out _);
+            if (stock.Replenishment is { } rep)
+            {
+                Require(rep.RegenUnits > 0 && rep.RegenUnits <= rule.Capacity &&
+                    rep.RegenIntervalTicks is >= 1 and <= MaxCost &&
+                    rep.RegenCap >= 1 && rep.RegenCap <= rule.Capacity &&
+                    rep.LastTick >= 0 && rep.LastTick <= tick,
+                    "Invalid saved target replenishment.");
+                replenishingTargets.Add(supply.TargetId);
+            }
+            if (stock.LastReplenishmentChange is { } lrep)
+            {
+                Require(lrep.World == world && lrep.TargetId == supply.TargetId && lrep.Revision > 0 &&
+                    lrep.Tick >= 0 && lrep.Tick <= tick &&
+                    ModuleCatalog.ValidId(lrep.Source) && !string.IsNullOrWhiteSpace(lrep.Reason) && lrep.Reason.Length <= 256,
+                    "Invalid saved target replenishment change.");
+                ValidateReplenishmentParams(lrep.RegenUnits, lrep.RegenIntervalTicks, lrep.RegenCap, rule.Capacity,
+                    allowAllNull: true, out _);
+            }
+            else if (supply.RegenUnits != null)
+            {
+                Require(stock.Replenishment is { } repInit &&
+                    repInit.RegenUnits == supply.RegenUnits &&
+                    repInit.RegenIntervalTicks == supply.RegenIntervalTicks &&
+                    repInit.RegenCap == (supply.RegenCap ?? rule.Capacity),
+                    "Invalid initial saved target replenishment.");
+            }
+            else if (supply.Revision == 1)
+            {
+                Require(stock.Replenishment == null, "Unexpected saved target replenishment.");
+            }
             Require(supply.Revision > 0 && supply.Units > 0 && supply.Units <= rule.Capacity &&
                 stock.Units >= 0 && stock.Units <= rule.Capacity && stock.Reserved >= 0 && stock.Reserved <= stock.Units &&
                 targets.TryAdd(supply.TargetId, stock with { Reserved = 0 }), "Invalid saved supply.");
+            if (stock.LastReconciliation is { } rec)
+                Require(rec.World == world && rec.TargetId == supply.TargetId && rec.Revision > 0 &&
+                    rec.Units >= 0 && rec.Units <= rule.Capacity && rec.Tick >= 0 && rec.Tick <= tick &&
+                    ModuleCatalog.ValidId(rec.Source) && !string.IsNullOrWhiteSpace(rec.Reason) && rec.Reason.Length <= 256,
+                    "Invalid saved target reconciliation.");
         }
         foreach (var actor in image.Actors)
         {
@@ -51,13 +113,68 @@ internal sealed partial class Behavior
                 Require(ids.Add(level.NeedId) && level.At >= 0 && level.At <= tick &&
                     level.Initial >= 0 && level.Initial <= rule.Capacity && level.Level >= 0 && level.Level <= rule.Capacity,
                     "Invalid saved level.");
+                if (level.LastReconciliation is { } lrec)
+                    Require(lrec.World == world && lrec.ActorId == actor.ActorId && lrec.NeedId == level.NeedId &&
+                        lrec.Revision > 0 && lrec.Level >= 0 && lrec.Level <= rule.Capacity &&
+                        lrec.Tick >= 0 && lrec.Tick <= level.At && ModuleCatalog.ValidId(lrec.Source) &&
+                        !string.IsNullOrWhiteSpace(lrec.Reason) && lrec.Reason.Length <= 256,
+                        "Invalid saved need reconciliation.");
             }
             if (actor.Avoid is { } avoid)
                 Require(avoid.Version > 0 && avoid.Version <= actions[avoid.ActionId].Version &&
                     targets.ContainsKey(avoid.TargetId) && avoid.Until > 0 && avoid.Until <= tick + MaxCost, "Invalid setback.");
             ValidateDecision(actor, ids);
         }
-        if (image.Autonomy != null) RestoreAutonomy(image.Autonomy);
+        if (image.CompactedNeedDeltas is { } compactedNeeds)
+        {
+            // Older engines kept a fingerprint of every folded change.
+            if (compactedNeeds.FoldedHashes is not { } hashes || compactedNeeds.FoldedCount < 1 ||
+                hashes.Count > MaxFoldedNeedDeltas || hashes.Count > compactedNeeds.FoldedCount)
+                throw new ArgumentException("Invalid compacted need deltas.");
+            foreach (var (eventId, hash) in hashes)
+            {
+                ModuleCatalog.CheckId(eventId, "eventId");
+                Require(hash is { Length: 32 } && hash.All(Uri.IsHexDigit), "Invalid folded need delta hash.");
+                foldedNeedDeltaHashes.Add(eventId, hash!.ToLowerInvariant());
+            }
+            foldedNeedDeltas = compactedNeeds.FoldedCount;
+        }
+        needDeltaTick = tick;
+        needDeltasThisTick = foldedNeedDeltaHashes.Count;
+        if (image.NeedDeltas is { } savedNeedDeltas)
+        {
+            Require(savedNeedDeltas.Length <= MaxNeedDeltas, "Too many saved need deltas.");
+            long last = 0;
+            foreach (var d in savedNeedDeltas)
+            {
+                ArgumentNullException.ThrowIfNull(d);
+                Require(d.World == world, "Invalid saved need delta world.");
+                ModuleCatalog.CheckId(d.EventId, "eventId");
+                ModuleCatalog.CheckId(d.ActorId, "actorId");
+                ModuleCatalog.CheckId(d.NeedId, "needId");
+                ModuleCatalog.CheckId(d.Source, "source");
+                Require(!string.IsNullOrWhiteSpace(d.Reason) && d.Reason.Length <= 256 &&
+                    d.Tick >= 0 && d.Tick <= tick && d.Delta != 0 &&
+                    needs.TryGetValue(d.NeedId, out var rule) && Math.Abs((long)d.Delta) <= rule.Capacity &&
+                    actors.TryGetValue(d.ActorId, out var actor) && actor.Levels.Any(l => l.NeedId == d.NeedId) &&
+                    !foldedNeedDeltaHashes.ContainsKey(d.EventId) && !needDeltasById.ContainsKey(d.EventId),
+                    "Invalid saved need delta.");
+                Require(d.Tick >= last, "Saved need deltas are out of order.");
+                last = d.Tick;
+                HoldNeedDelta(d);
+            }
+        }
+        if (image.Autonomy != null) RestoreAutonomy(image.Autonomy, directory);
+        if (replenishingTargets.Count > 0)
+        {
+            foreach (var stock in image.Targets)
+            {
+                if (stock.Replenishment is { } rep && !IsTargetFrozen(stock.Last.TargetId))
+                    Require(tick - rep.LastTick < rep.RegenIntervalTicks, "Unmaterialized saved target replenishment.");
+            }
+        }
+        RestoreInclinations(image.Inclinations, directory);
+        RestoreActionMemory(image.ActionMemory);
         foreach (var stock in image.Targets)
             Require(targets[stock.Last.TargetId].Reserved == stock.Reserved, "Reservation mismatch.");
     }
@@ -82,13 +199,15 @@ internal sealed partial class Behavior
         Require(intent.Score > 0 && intent.DueTick > last.Tick && intent.DueTick <= MaxTick &&
             intent.Units > 0 && intent.Version > 0 && intent.Version <= rule.Version &&
             intent.IntentId is { Length: 64 } && intent.IntentId.All(Uri.IsHexDigit), "Invalid saved intent.");
-        if (last.State=="interrupted")
+        if (last.State is "interrupted" or "cancelled")
         {
-            Require(last.Outcome==null && intent.Version<=rule.Version,"Invalid interrupted intent.");
+            Require(last.Outcome == null && intent.Version <= rule.Version,
+                last.State == "cancelled" ? "Invalid cancelled intent." : "Invalid interrupted intent.");
             return;
         }
         if (last.Outcome is { } receipt)
         {
+            ValidateClampNeedUnderflow(receipt.Success, receipt.ClampNeedUnderflow);
             Require(receipt.ActorId == last.ActorId && receipt.IntentId == intent.IntentId &&
                 receipt.Tick >= (receipt.Success ? intent.DueTick : last.Tick) && receipt.Tick <= tick &&
                 last.State == (receipt.Success ? "completed" : "declined"), "Invalid saved receipt.");

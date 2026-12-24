@@ -134,11 +134,9 @@ try
             "Old dispatch replayed after supplier failure.");
     }
     Console.WriteLine("PASS: C# buyer mandate, one-shot bid, source isolation, refund and receipt replay.");
-    SourcedContract.Check();
-    BackgroundCheckpoint.Check(directory.FullName);
-    Console.WriteLine("PASS: one background writer, frozen capture, live reads/writes and byte-identical snapshot.");
-    ModularLoad.Check(directory.FullName);
     Console.WriteLine("PASS: partial tick isolation, save protection, resident identity, deterministic slices, reload, corruption rejection and town-to-memory handover.");
+    // Every class with a static Check(string directory) runs here. A new test needs no line in this file.
+    ContractRunner.Run(directory.FullName);
 }
 finally
 {

@@ -12,26 +12,50 @@ public sealed partial class EngineSession
     public bool RetireActor(ActorLoss input)
     {
         ArgumentNullException.ThrowIfNull(input);
+        CheckForkMutation(input.Tick);
         var book=Decisions;
         if (!book.CanRetire(input,executionSession,identities!)) return false;
         string id=input.ActorId;
         if (commerce?.Committed(id)==true || parkedOwners?.Contains(id)==true ||
             ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(id) ||
             households?.HasActiveMembershipOrShift(id, input.Tick)==true || parkedHouseholdActors?.Contains(id)==true ||
+            ActiveCrewCoordinator(id) ||
+            NetworkInTransit(id) ||
+            settlementNetwork?.UsesAccount(id)==true ||
+            parkedNetworkAccounts?.Contains(id)==true ||
             institution?.HasFacilityRole(id)==true)
             throw new InvalidOperationException("Resolve custody, trade and scheduled work before retirement.");
         if (image.Cooperation?.People.Any(p=>p.Policy.ActorId==id)==true)
             throw new InvalidOperationException("Restore the actor's cooperation policy before retirement.");
-        if (image.Social?.Events.Length>0 || social?.Outstanding(id)==true ||
+        if (parkedCommandActors?.Contains(id)==true)
+            throw new InvalidOperationException("Restore command context before retirement.");
+        if (image.Social?.Events.Length>0 || image.Social?.Announcements?.Length>0 ||
+            image.Coalitions?.Events.Length>0 ||
+            image.Affect?.Events.Length>0 || image.Affect?.Daily != null ||
+            image.Skills?.Events.Length>0 || image.Network?.Events.Length>0 ||
+            social?.Outstanding(id)==true ||
             (commerce?.Tick??0)>input.Tick || (institution?.Tick??0)>input.Tick ||
-            (households?.LastTick??0)>input.Tick || social?.HasEvent(input.EventId)==true)
+            (households?.LastTick??0)>input.Tick || CoalitionsTick>input.Tick || AffectTick>input.Tick ||
+            SkillsTick>input.Tick || NetworkTick>input.Tick || CommandTick>input.Tick ||
+            SensorsObserverTick(id)>input.Tick ||
+            social?.HasEventOrAnnouncement(input.EventId)==true)
             throw new InvalidOperationException("Restore social context and resolve existing obligations first.");
         // This is the last fallible step. Preserve exit semantics if a social authority is present.
         social?.Apply(new(input.EventId,input.Tick,id,"exit"),identities!,null);
+        if (social == null)
+        {
+            affect?.MarkRetiredWithoutExit(id);
+            skills?.MarkRetiredWithoutExit(id);
+            settlementNetwork?.MarkRetiredWithoutExit(id);
+        }
+        affect?.FreezeActorAt(id, input.Tick, behavior, identities, social, EmitDailyMoodDelta);
         book.CommitRetirement(input with { SessionId=null });
         terminalActors.Add(id);
         cooperation?.People.Remove(id);
-        return true;
+        bool recorded = RecordApplied(true, input.Tick, "behavior", "retire", eventId: input.EventId,
+            actorId: input.ActorId, referenceId: input.Reason);
+        NotifyCommandActorLost(id, input.Tick, "retire");
+        return recorded;
     }
 
     private void LoadTerminalActors(Image snapshot)
@@ -59,7 +83,8 @@ internal sealed partial class Behavior
     internal void CheckLifecycleBlock(string actor, bool allowEnrolled, long atTick)
     {
         Require(actors.GetValueOrDefault(actor)?.Last?.State != "pending", "Resolve pending behavior action first.");
-        Require(!carrying.ContainsKey(actor), "Resolve active behavior custody before lifecycle transition.");
+        Require(!carrying.ContainsKey(actor) && !HasActorCapacityClaim(actor) && !HasActiveExclusiveAgreement(actor) && !HasBorrowedAsset(actor) && !HasSustainedOccupancy(actor),
+            "Resolve active behavior custody before lifecycle transition.");
         if (minds.TryGetValue(actor, out var m))
             Require(allowEnrolled && m.RetiredAt == null && !HostExecutes(m) && atTick == tick &&
                 m.Step == null && !m.Waiting && queue.Contains(Key(m)) &&
@@ -88,12 +113,14 @@ internal sealed partial class Behavior
         Require(m.Step==null && !m.Waiting && queue.Contains(Key(m)) &&
             actors[input.ActorId].Last?.State!="pending" && m.Progress?.State is not ("paused" or "ready"),
             "Reconcile the pending operation with confirmed evidence before retiring.");
-        Require(!carrying.ContainsKey(input.ActorId),"Resolve the actor's order or custody before retiring.");
+        Require(!HasActorCapacityClaim(input.ActorId) && !HasActiveExclusiveAgreement(input.ActorId) && !HasBorrowedAsset(input.ActorId) && !HasSustainedOccupancy(input.ActorId) && CanAutoRequeueShortageOnRetire(input.ActorId),
+            "Resolve partial order custody before retiring.");
         return true;
     }
 
     internal void CommitRetirement(ActorLoss loss)
     {
+        RequeueShortageOnRetire(loss.ActorId);
         var m=minds[loss.ActorId];
         lossEvents.Add(loss.EventId);
         Retire(loss.ActorId);

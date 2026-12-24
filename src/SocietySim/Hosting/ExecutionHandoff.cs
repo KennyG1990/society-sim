@@ -7,6 +7,12 @@ public sealed record ExecutionReply(string SessionId, string ActorId, long Revis
 {
     public int? Elapsed { get; init; }
     public WorkProof? Work { get; init; }
+    public AssetProof? Asset { get; init; }
+    public string? Disposition { get; init; }
+    public int? RetryAfterTicks { get; init; }
+    public string? ReasonCode { get; init; }
+    public bool? ClampNeedUnderflow { get; init; }
+    public bool? OutcomePending { get; init; }
 }
 public sealed record ExecutionView(string SessionId, long Tick, long Batch, string? ActorId = null,
     string? Executor = null, long? Revision = null, long? Turns = null, string? Place = null,
@@ -50,6 +56,8 @@ internal sealed partial class Behavior
         Require(request.Executor is "host" or "sim" && request.Executor != owner.Executor &&
             request.Revision - 1 == owner.Revision, "Expected the next execution owner and revision.");
         Require(!carrying.ContainsKey(request.ActorId),"Resolve or transfer custody first.");
+        Require(!HasBorrowedAsset(request.ActorId), "Return or hand off borrowed assets before changing execution owner.");
+        Require(!HasSustainedOccupancy(request.ActorId), "Release sustained occupancy before changing execution owner.");
         Require(request.Batch == (lastRequest?.Batch ?? 0) && request.Turns == mind.Turns &&
             request.Token == mind.Step?.Token, "Stale handoff. Read executionStatus again.");
 
@@ -63,13 +71,26 @@ internal sealed partial class Behavior
         return true;
     }
 
-    public LifeEvent Reply(ExecutionReply reply, string session, ActorIdentities directory, PersonalMemory? memory)
+    public LifeEvent Reply(ExecutionReply reply, string session, ActorIdentities directory, PersonalMemory? memory) =>
+        Reply(reply, session, directory, memory, out _);
+
+    internal LifeEvent Reply(ExecutionReply reply, string session, ActorIdentities directory, PersonalMemory? memory, out bool replayed)
     {
         ArgumentNullException.ThrowIfNull(reply);
         CheckSession(session, reply.SessionId);
         var mind = minds[reply.ActorId];
         Require(HostExecutes(mind) && reply.Revision == mind.Owner!.Revision, "Stale host ownership.");
-        return ApplyReceipt(new(reply.ActorId, reply.Token, reply.Success) { Elapsed=reply.Elapsed, Work=reply.Work }, mind, directory, memory);
+        return ApplyReceipt(new(reply.ActorId, reply.Token, reply.Success)
+        {
+            Elapsed = reply.Elapsed,
+            Work = reply.Work,
+            Asset = reply.Asset,
+            Disposition = reply.Disposition,
+            RetryAfterTicks = reply.RetryAfterTicks,
+            ReasonCode = reply.ReasonCode,
+            ClampNeedUnderflow = reply.ClampNeedUnderflow,
+            OutcomePending = reply.OutcomePending
+        }, mind, directory, memory, out replayed);
     }
 
     private void ValidateOwner(Mind mind, long batch)
