@@ -634,7 +634,8 @@ internal sealed partial class Behavior
     }
 
     private Plan? Arbitrate(ref Mind m,Participant actor,IEnumerable<Option> options,Plan? ordinary,
-        Dictionary<string,Sighting> known,bool hazardActive=false,long hereHazardScore=0,ActorIdentity? identity=null)
+        Dictionary<string,Sighting> known,bool hazardActive=false,long hereHazardScore=0,ActorIdentity? identity=null,
+        Func<List<Appointment>>? later=null)
     {
         var goals=m.Goals!;
         List<Route>? fastest=null;
@@ -665,6 +666,8 @@ internal sealed partial class Behavior
                 long value=Expected(m,option,Score(actor,rule,arrival,route.Distance,c.Family)+bonus-c.EstimatedCost);
                 if (hazardActive && !HazardAllows(route.Place,value,known,hereHazardScore)) continue;
                 if (value<=(best?.Value??0)) continue;
+                // An open one leaves time for a later one that is worth more, too.
+                if (!MayStart(later?.Invoke(),value,route.Place,arrival,rule.Duration,rule.Effects,known,actor)) continue;
                 best=new(option with { Route=route },value);
                 report=new(tick,"commitment",c.GoalId,end,value);
             }

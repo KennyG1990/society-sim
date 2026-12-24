@@ -30,7 +30,8 @@ public sealed partial class EngineSession
         if (parkedCommandActors?.Contains(id)==true)
             throw new InvalidOperationException("Restore command context before retirement.");
         if (image.Social?.Events.Length>0 || image.Social?.Announcements?.Length>0 ||
-            image.Coalitions?.Events.Length>0 || image.Affect?.Events.Length>0 ||
+            image.Coalitions?.Events.Length>0 ||
+            image.Affect?.Events.Length>0 || image.Affect?.Daily != null ||
             image.Skills?.Events.Length>0 || image.Network?.Events.Length>0 ||
             social?.Outstanding(id)==true ||
             (commerce?.Tick??0)>input.Tick || (institution?.Tick??0)>input.Tick ||
@@ -47,6 +48,7 @@ public sealed partial class EngineSession
             skills?.MarkRetiredWithoutExit(id);
             settlementNetwork?.MarkRetiredWithoutExit(id);
         }
+        affect?.FreezeActorAt(id, input.Tick, behavior, identities, social, EmitDailyMoodDelta);
         book.CommitRetirement(input with { SessionId=null });
         terminalActors.Add(id);
         cooperation?.People.Remove(id);

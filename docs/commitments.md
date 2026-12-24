@@ -29,6 +29,34 @@ Late calls:
 
 `autonomyStatus.actor.goals` shows `revokedAt`, the tick in which a commitment was revoked. It's also in the save, so older engines can't open a save with a commitment that was revoked on this version. Saves from older versions open. Their revoked commitments have no such tick and are dropped first.
 
+## Being on time
+
+An actor with nothing to do starts for a commitment when its window opens. If the way is too long for that, they start earlier, unless it leads through a dangerous place.
+
+Until then they can do other things. These give way to every later commitment that is worth more:
+
+- **Something for a need**, such as eating: only if the way there, the action and the way from there to the commitment fit in. If two actions belong together, such as resting before a hard one, both count. If the best thing takes too long, they do the best one that fits. If nothing fits, they wait. Until then a work order, a due return or a long activity still has to be worth more than what waits.
+- **A step towards an [ambition](deliberation.md)**, in the same way.
+- **Exploring because of a need:** they only go where they can still be on time for it. If the nearest unseen place is too far for that, they try the next one. If they know of nothing that would help, or the need isn't worth the way, every commitment is worth more.
+- **Going home:** only if they get there before they'd have to leave again. Otherwise they wait where they are and leave early enough.
+- **A smaller commitment** that starts sooner or is already open, or a smaller lead: only if it leaves time for the better one.
+
+What counts as a later commitment, and how the way is measured:
+
+- They remember a place for it or have directions, could work there, and have the strength for it as things are now.
+- It's worth as much as it will be once it's open. If the work went well or badly there before, that counts.
+- A lead doesn't count if following it would make them miss a commitment that is worth more. They won't follow it anyway.
+- Directions only help until they expire. With them, an actor has to be there before that.
+- The whole way counts, there and from there to the commitment. A road back can be longer than the road there, or closed. From a place they have never seen, they expect to go back the way they came. If that turns out longer, they can be late.
+- They reach the place, and start what they do there, before they'd have to leave for the commitment. If they remember its place, that's when it opens. With directions, they'd leave earlier, to be there when it opens. So they don't set off just to turn back.
+- What they do there can take longer than that. They may arrive after the commitment opens, as long as there's still time for the work and the directions still hold.
+
+A need at 0 doesn't wait. They meet it or explore for it at once, even if they miss the commitment. Otherwise the need could stay at 0 for good when commitments come up so often that the way never fits in between. An open commitment still comes first if it's worth more. At a place they know, it comes before exploring even if it's worth less.
+
+Work orders, borrowed things that are due and long activities don't give way to a later commitment. For long activities that is planned ([#429](https://github.com/KennyG1990/society-sim/issues/429)).
+
+A long activity only ends early for something the actor would really do then. A work order or a due return that is worth less than what waits doesn't end it. Neither does an unseen place they wouldn't go to now. If they don't know where an open commitment is and have a work order in hand, they get up only if they can start on the order.
+
 ## Nobody told them where
 
 An actor with an open commitment who doesn't know a place for it goes looking. You don't have to switch this on.
@@ -36,13 +64,7 @@ An actor with an open commitment who doesn't know a place for it goes looking. Y
 - **A known place** is one the actor remembers with the right target, or with any target of the action's resource if the commitment names none. It counts even if it's empty or closed right now. A [direction](#give-one-actor-directions) counts too, if the actor knows a way there and hasn't been there yet.
 - **Where they look:** the nearest place they don't remember. If several are equally near, the order depends on the actor and the search. Places they heard are empty come last. In danger the usual rules apply.
 - **What comes first:** the search is worth as much as the work itself would be, counted from the place they're going to look at. A stronger need, asset return or long activity comes first, also a need for which they'd have to look for a place themselves. So does a lead that is worth more. Actors with a work order finish it first.
-- **Other commitments:** they only go where they can still be on time for every later commitment that is worth more. If the nearest place is too far for that, they try the next one.
-  - A later commitment counts if they remember a place for it or have directions, could work there, and have the strength for it as things are now. How often it worked before changes what it's worth, as usual.
-  - A lead doesn't count if following it would make them miss a commitment that is worth more. They won't follow it anyway.
-  - Directions only help until they expire. With them, an actor has to be there before that.
-  - The whole way counts, there and from there to the other commitment. A road back can be longer than the road there, or closed. From a place they have never seen, they expect to go back the way they came. If that turns out longer, they can be late.
-  - They reach the place before the other commitment opens. With directions, they are also at the other commitment by then. So they don't set off just to turn back.
-- **After a search:** they go home if they get there before they'd have to leave again. Otherwise they wait where they are and leave early enough. If the way leads through a dangerous place, they only set off once the commitment is open. A smaller commitment that starts sooner, or a smaller lead, must leave time for the better one too.
+- **Other commitments:** a search leaves time for every later commitment that is worth more, as described in [Being on time](#being-on-time). If the nearest place is too far for that, they try the next one.
 - **When it ends:** when they know a place, when the window closes, or after `retention` ticks, because by then they forget what they saw first. There's one search per window. A new revision allows another one.
 - **Too late for this window:** they still look if the commitment recurs, they'd get there in time to do the work in the next window, they'll remember the place when it opens, and they have nothing else to do. Otherwise they don't.
 - **No search** for work they can't do: a missing tag, a need they don't have, or too little of a need that the action uses up.
@@ -55,7 +77,7 @@ A search can fail. The nearest places come first, so a far place can stay unfoun
 
 ## Give one actor directions
 
-A feasible lead competes with immediate needs and available order work. A strict win starts travel while preserving the order and any cargo. Ties keep the current choice. Recheck the site after arrival. A current facility denial blocks directed use until corrected or expired under habitat retention. `accepting` controls incoming deliveries only. A full receiving dock can still have accessible resources. Physical authorization remains with the host.
+A feasible lead competes with immediate needs and available order work. That includes a need for which the actor would have to look for a place, unless the work it leads to helps that need. How often the work succeeded at that target before changes what the lead is worth, as usual. A strict win starts travel while preserving the order and any cargo. Ties keep the current choice. Recheck the site after arrival. A current facility denial blocks directed use until corrected or expired under habitat retention. `accepting` controls incoming deliveries only. A full receiving dock can still have accessible resources. Physical authorization remains with the host.
 
 Check `directionVersion` 1. The actor above has a duty at a particular bin. The host can attest that someone gave this actor directions to a site called east.
 

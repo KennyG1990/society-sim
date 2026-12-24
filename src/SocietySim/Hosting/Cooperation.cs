@@ -83,6 +83,7 @@ internal sealed partial class Behavior
         // Only the recipient is outside the wake queue. Preserve the donor's turn and update its urgency.
         void Adjust(string actor,int delta)
         {
+            BeforeNeedMutation?.Invoke(actor, tick);
             var prior = actors[actor];
             var copy = (LevelState[])prior.Levels.Clone();
             int i = Array.FindIndex(copy,l=>l.NeedId==need);
