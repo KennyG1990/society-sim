@@ -26,7 +26,7 @@ public sealed partial class EngineSession
         ModuleCatalog.CheckId(actor,"debtor");
         if (Departed(actor) || NetworkInTransit(actor) || behavior!=null && behavior.Now!=at ||
             image.Behavior!=null && image.Behavior.Tick!=at ||
-            (social?.Tick??image.Social?.Events.LastOrDefault()?.Tick??0)>at ||
+            SocialTick>at ||
             (institution?.Tick??0)>at || NetworkTick>at)
             throw new ArgumentException("Use an active debtor and the current shared tick.");
     }

@@ -69,7 +69,7 @@ internal sealed partial class Behavior
             var routes = Routes(mind.Place, known, actorId);
             foreach (var opt in Options(mind, identity, known, routes))
             {
-                long score = Score(participant, opt.Rule, tick, opt.Route.Distance);
+                long score = Score(participant, opt.Rule, tick + opt.Route.Distance, opt.Route.Distance);
                 if (score <= 0) continue;
                 list.Add((opt.Rule.ActionId, opt.Target.TargetId, opt.Route.Place,
                     opt.Rule.Cost + opt.Route.Distance, opt.Rule.Duration, score));
@@ -142,6 +142,7 @@ internal sealed class DecisionPacketBook
         long ActorIdRev,
         long ListenerIdRev,
         long[]? GroupIdRevs,
+        long DisplayNameVer,
         string TurnSession,
         long TurnRevision,
         long TurnTick)
@@ -164,6 +165,7 @@ internal sealed class DecisionPacketBook
             ActorIdRev == other.ActorIdRev &&
             ListenerIdRev == other.ListenerIdRev &&
             SeqEqual(GroupIdRevs, other.GroupIdRevs) &&
+            DisplayNameVer == other.DisplayNameVer &&
             string.Equals(TurnSession, other.TurnSession, StringComparison.Ordinal) &&
             TurnRevision == other.TurnRevision &&
             TurnTick == other.TurnTick;
@@ -183,6 +185,7 @@ internal sealed class DecisionPacketBook
             h.Add(LifecycleVer);
             h.Add(ActorIdRev);
             h.Add(ListenerIdRev);
+            h.Add(DisplayNameVer);
             h.Add(TurnSession, StringComparer.Ordinal);
             h.Add(TurnRevision);
             h.Add(TurnTick);
@@ -306,6 +309,7 @@ internal sealed class DecisionPacketBook
                 ids.Resolve(new(ActorId: request.ActorId))?.Revision ?? 0,
                 request.ListenerId == null ? 0 : ids.Resolve(new(ActorId: request.ListenerId))?.Revision ?? 0,
                 groupIdRevs,
+                ids.DisplayNameVersion,
                 turnSession,
                 turnRevision,
                 turnTick);

@@ -325,11 +325,11 @@ public sealed partial class EngineSession
             for (int i = 0; i < bindActors.Length; i++)
             {
                 var b = bindActors[i];
-                bool changed = directory!.Bind(b, validateBinding);
+                bool changed = directory!.Bind(b, validateBinding, out bool coreChanged);
                 memory?.Register(b.ActorId);
                 if (changed)
                 {
-                    behavior?.OnActorIdentityChanged(b.ActorId, directory);
+                    if (coreChanged) behavior?.OnActorIdentityChanged(b.ActorId, directory);
                     actorsBound++;
                     EmitDelta(CurrentMaxTick(), "identity", "bindActor", actorId: b.ActorId, subjectId: b.Kind);
                 }

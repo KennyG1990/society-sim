@@ -34,7 +34,7 @@ Output (`DecisionPacket`):
 
 * `packetId` — single-turn handle bound to the live session (capacity `64`, cleared on `configure`).
 * `world`, `actorId`, `tick`, `goalRevision` — exact world context and ambition revision.
-* `legalMoves[]` — deterministic list of `{ choice, actionId, targetId, site, cost, duration, deterministicScore }` (`choice` starts at `1`).
+* `legalMoves[]` — deterministic list of `{ choice, actionId, targetId, site, cost, duration, deterministicScore }` (`choice` starts at `1`). The score is the one autonomy uses, before experience: need relief by what is missing now, less cost and travel. A move that wouldn't be possible on arrival isn't listed.
 * `visibleEvidence[]` — up to `maxEvidence` audience-filtered evidence rows. `practice` and `episodeId` select guidance and causal episodes as described in [RAG domains](rag-domains.md). Turning retrieval off excludes learned cards. Direct memory and social observations can still be available through their own modules.
 * `personality` — actor's `Disposition` when `social` is enabled, otherwise `null`.
 * `affect` — audience-scoped `AffectSnapshot` (`stress`, `grief`, `resentment`, `morale`, `mood`, `visibleCauses`) when `affect` is enabled, otherwise `null`.
