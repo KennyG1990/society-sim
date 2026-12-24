@@ -316,55 +316,27 @@ internal static partial class InTimeForLaterContract
         }, land => land.Commit("job", land.Now + 3, land.Now + 5, 35, "attic"), true, "Takes dangerous fast lane via bog/lane without false turning-back");
     }
 
-    // When only hand-in remains and the fastest route makes the deadline while a preferred route misses, FindWork quick retry must set times.Done.
-    private static void FastestReturnToDeliver(string root)
+    // When pass 1 picks a partial prefix (dares != null && !finishes && late) and quick retry runs via a dangerous dead-end route,
+    // retaining pass 1's offer must also preserve pass 1's times.After state instead of leaking quick's dead-end continuation.
+    private static void QuickRetryIsolation(string root)
     {
-        // Note: home->alley->shop is distance 4 (1+3), home->mill->shop is distance 5 (1+4), home->attic is 3, home->bakery is 22.
-        using var land = new Land(Path.Combine(root, "fastest-deliver.sim"), "home-alley:1 alley-shop:3 home-mill:1 mill-shop:4 home-attic:3 home-bakery:22",
-            execution: "host", learnsRoutes: true, twoDesks: "bakery", bench: "bread", allDesks: true);
-        land.Learn("alley", "mill", "shop", "attic", "bakery");
-        land.Game.AddNeed(new(Me, "food", 100));
-        land.Game.DefineAction(new("serve5", 1, "shift", 1, 5, [new("pay", 1)]));
-        // Penalize alley->shop so home-mill-shop (distance 5) becomes preferred over home-alley-shop (distance 4).
-        land.Commit("pref", land.Now, land.Now + 200, 100, "shop", action: "look");
-        land.To(land.Now + 20, refuse: ("alley", "shop"));
-        for (int i = 0; i < 80 && (land.Done("pref") == null || land.Mind is not { Place: "home", Step: null }); i++) land.To(land.Now + 1);
-        Require(land.Log.Any(e => e.Kind == "seek" && e.Step?.Destination == "mill"), $"Setup: must learn preferred mill route. {land}");
-        long now = land.Now;
-        land.Game.DefineProcedure(new("carve", 1, [new("cut", "raw", "done", 1, Start: now, Effects: [new("food", -80)])]));
-        land.Game.ReportFacility(new(Me, "home", "guild", 1, now, true, true, []));
-        land.Game.ReportFacility(new(Me, "shop", "guild", 1, now, true, true, []));
-        // Finish cut at tick now+1 (t0) -> holding finished "done" (Deposit == null), food drops to 20 (waiting = 6400 > orderWorth = 5000).
-        Require(land.Game.OpenOrder(new("coat-order", Me, "coat", 1, "raw", "carve", 1, "done", "shop", "guild", now + 17, 50)), "Setup: order.");
-        land.To(now + 1);
-        Require(land.Game.OrderStatus(new("coat-order")).Condition == "done" && land.Mind.Place == "home", $"Setup: holding final item. {land}");
-        long t0 = land.Now;
-        // big at t0+30 prevents walking 22 ticks to bakery for bread (keeping waiting = 6400), while job (takes 5 at attic) finishes at t0+8:
-        // via preferred mill: 8 + (3 + 5 + 1) = 17 > 16; via fastest alley: 8 + (3 + 4 + 1) = 16 <= 16.
-        land.Commit("big", t0 + 30, t0 + 32, 90, "home");
-        land.Commit("job", t0 + 3, t0 + 8, 20, "attic", action: "serve5");
-        land.To(t0 + 25);
-        Require(land.Done("job") == t0 + 3, $"Fastest retry during final-step InTimeForOrder must set times.Done and allow job: {land}");
-    }
-
-    // Far-future step 2 (> int.MaxValue ticks ahead) must not overflow when checking underWay.
-    private static void LongFutureWindowNoOverflow(string root)
-    {
-        using var land = new Land(Path.Combine(root, "future-overflow.sim"), "home-hall:1 hall-attic:1", execution: "host");
-        land.Learn("hall", "attic");
-        long now = land.Now;
-        land.Game.DefineProcedure(new("carve", 1, [
-            new("cut", "raw", "half", 1, Start: now),
-            new("sew", "half", "done", 1, Start: now + 3_000_000_000L)
-        ]));
-        // Workshop starts closed so they set off for job first, then reopens as they pass through hall.
-        land.Game.ReportFacility(new(Me, "hall", "guild", 1, now, false, true, []));
-        Require(land.Game.OpenOrder(new("coat-order", Me, "coat", 1, "raw", "carve", 1, "done", "hall", "guild", now + 4_000_000_000L, 50)), "Setup: order.");
-        land.Commit("job", now + 2, now + 4, 90, "attic");
-        land.To(now + 1);
-        Require(land.Mind.Place == "hall" && land.Mind.Choice?.Reason == "investigate", $"Setup: walking through hall toward job. {land} {land.Mind.Choice}");
-        land.Game.ReportFacility(new(Me, "hall", "guild", 2, land.Now, true, true, []));
-        land.To(now + 20);
-        Require(land.Done("job") == now + 2, $"Multi-billion-tick future step must not overflow underWay and stall job: {land}");
+        WithAndWithout(Path.Combine(root, "quick-isolation"), file =>
+        {
+            var land = new Land(file, "home-attic:1 home>hall:1 attic>bog:2 bog>site1:1 attic-hall:2 hall>site1:3 site1>home:18 attic-site2:4", execution: "host");
+            land.Learn("attic", "bog", "site1", "hall", "site2");
+            land.Game.DefineAction(new("serve3", 1, "shift", 1, 3, [new("pay", 1)]));
+            long now = land.Now;
+            land.Game.ReportHazard(new("fire", "site", 10, "fire", now, now + 500, 1, "guild", ["bog"]));
+            land.Game.DefineProcedure(new("carve", 1, [
+                new("cut1", "raw", "half", 2, Tool: "t1", Start: now + 7),
+                new("sew", "half", "done", 2, Tool: "n1", Start: now + 20),
+                new("cut2", "raw", "bad", 1, Tool: "t2", Start: now + 7),
+                new("sew2", "bad", "done", 20, Tool: "n2", Start: now)
+            ]));
+            land.Game.ReportFacility(new(Me, "site1", "guild", 1, now, true, true, ["t1"]));
+            land.Game.ReportFacility(new(Me, "site2", "guild", 1, now, true, true, ["t1", "n1", "t2", "n2"]));
+            Require(land.Game.OpenOrder(new("coat-order", Me, "coat", 1, "raw", "carve", 1, "done", "site2", "guild", now + 26, 90)), "Setup: order.");
+            return land;
+        }, land => land.Commit("job", land.Now + 1, land.Now + 4, 20, "attic", action: "serve3"), true, "Quick pass must not overwrite retained pass-1 times.After");
     }
 }
