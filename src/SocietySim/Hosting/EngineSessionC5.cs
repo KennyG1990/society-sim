@@ -7,7 +7,7 @@ public sealed partial class EngineSession
         if (social?.IsDeception(evId) == true || social?.IsHearsay(evId) == true) return false;
         if (social == null && image.Social != null)
         {
-            if (image.Social.Events.Any(e => e.EventId == evId && e.Kind is "tell" or "reading" or "lie" or "courier") ||
+            if (image.Social.Events.Any(e => e.EventId == evId && e.Kind is "tell" or "reading" or "lie" or "courier" or "announceDelivery") ||
                 image.Social.Events.Any(e => e.Kind == "withdraw" && e.Reference == evId))
                 return false;
         }

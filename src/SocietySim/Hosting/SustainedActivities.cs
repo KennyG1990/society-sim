@@ -226,6 +226,7 @@ internal sealed partial class Behavior
     private readonly Dictionary<string, SustainedEventRecord> usedSustainedEvents = new(StringComparer.Ordinal);
     private readonly Dictionary<(string ActorId, string ActivityId), long> sustainedDeniedUntil = new();
     internal int? RuntimeRetainSustainedEvents { get; set; }
+    internal Action<long, string, string>? SustainedReleasedDelta { get; set; }
 
     private sealed record SustainedCandidate(
         SustainedActivityRule Rule,
@@ -839,6 +840,8 @@ internal sealed partial class Behavior
         if (sustainedHistory.Count >= MaxSustainedHistory)
             sustainedHistory.RemoveAt(0);
         sustainedHistory.Add(ended);
+        if (minds.TryGetValue(ended.ActorId, out var m) && m.RetiredAt == null && m.Step is not { ActionId: null })
+            SustainedReleasedDelta?.Invoke(tick, ended.ActorId, m.Place);
     }
 
     internal SustainedActivityDecision ReportSustainedActivity(

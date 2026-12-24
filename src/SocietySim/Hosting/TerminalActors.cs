@@ -29,7 +29,8 @@ public sealed partial class EngineSession
             throw new InvalidOperationException("Restore the actor's cooperation policy before retirement.");
         if (parkedCommandActors?.Contains(id)==true)
             throw new InvalidOperationException("Restore command context before retirement.");
-        if (image.Social?.Events.Length>0 || image.Coalitions?.Events.Length>0 ||
+        if (image.Social?.Events.Length>0 || image.Social?.Announcements?.Length>0 ||
+            image.Coalitions?.Events.Length>0 ||
             image.Affect?.Events.Length>0 || image.Affect?.Daily != null ||
             image.Skills?.Events.Length>0 || image.Network?.Events.Length>0 ||
             social?.Outstanding(id)==true ||
@@ -37,7 +38,7 @@ public sealed partial class EngineSession
             (households?.LastTick??0)>input.Tick || CoalitionsTick>input.Tick || AffectTick>input.Tick ||
             SkillsTick>input.Tick || NetworkTick>input.Tick || CommandTick>input.Tick ||
             SensorsObserverTick(id)>input.Tick ||
-            social?.HasEvent(input.EventId)==true)
+            social?.HasEventOrAnnouncement(input.EventId)==true)
             throw new InvalidOperationException("Restore social context and resolve existing obligations first.");
         // This is the last fallible step. Preserve exit semantics if a social authority is present.
         social?.Apply(new(input.EventId,input.Tick,id,"exit"),identities!,null);
