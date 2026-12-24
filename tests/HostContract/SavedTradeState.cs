@@ -62,6 +62,9 @@ internal static partial class SavedTradeStateContract
         HeldForOpenOrders();
         OrdersOnTheirWay();
         BalancesNeedNoSaving(root);
+        GoodsWithATakenName();
+        TheSameEstateAgain();
+        TakenNameInAGame(root);
         Console.WriteLine("PASS: #413 a saved trade state is the same as replaying every trade");
     }
 

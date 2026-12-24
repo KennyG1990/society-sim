@@ -2,7 +2,7 @@
 
 For voluntary production, recruitment and expansion from delivered sales see [workshops](workshops.md).
 
-Enable `commerce` alone for barter. For money include `economy`, accountIds and openingBalances. Use actor IDs as account names for monetary actions. All sums are integer units in one currency per transaction. Submit `trade` with eventId, kind, actorId and a nondecreasing tick. Use the current behavior tick when connected. Replay identical events safely. Inspect `tradeStatus` for lots, offers, orders, agreements, held funds and open firms.
+Enable `commerce` alone for barter. For money include `economy`, accountIds and openingBalances. Use actor IDs as account names for monetary actions. Goods get the `eventId` of the trade that makes them, so a trade can't make goods with an ID that other goods have, such as an heir's share `wood/h1` (`Something from an earlier trade still has this ID.`). All sums are integer units in one currency per transaction. Submit `trade` with eventId, kind, actorId and a nondecreasing tick. Use the current behavior tick when connected. Replay identical events safely. Inspect `tradeStatus` for lots, offers, orders, agreements, held funds and open firms.
 
 In a long-running world old trades can go once they are over, so that saves stay small. See `retainTrades` in [saving a larger world](checkpoint-encoding.md#epoch-compaction-rules-br2).
 

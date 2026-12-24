@@ -133,10 +133,10 @@ internal sealed partial class Commerce
             for (int i = 0; i < allocs.Length; i++)
             {
                 if (shares[i] <= 0) continue;
-                string rawId = ShareName(item.Id, i);
-                string nextId = rawId.Length <= 256 && !lots.ContainsKey(rawId)
-                    ? rawId
-                    : FormattableString.Invariant($"{HashedShare}{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(rawId)))[..16]}/{i}");
+                // Goods of that name may have been left to heirs before, any number of times.
+                string nextId = ShareName(item.Id, i);
+                while (nextId.Length > 256 || lots.ContainsKey(nextId))
+                    nextId = FormattableString.Invariant($"{HashedShare}{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(nextId)))[..16]}/{i}");
                 lots.Add(nextId, item with { Id = nextId, Owner = allocs[i].HeirId, Holder = allocs[i].HeirId, Units = shares[i] });
             }
         }

@@ -200,6 +200,10 @@ internal sealed partial class Commerce(string world)
         Check(t.Allocations==null || t.Kind=="inherit");
     }
 
+    /// <summary>The goods get the ID of the trade.</summary>
+    private static bool MakesGoods(Trade t) => t.Kind is "stock" or "give" or "marketLot" or "contestLot" or "produce" or "makeBatch" or
+        "deliver" or "cancel" or "supplierFailed" or "crewRefund" or "caravanDeliver" or "caravanReturn";
+
     public bool Execute(Trade t, AccountLedger? ledger, Social? social, bool restore = false, string? choice = null,
         Dispatch? dispatch=null,Func<string,string,string?,bool>? eligible=null,Func<string,bool>? absent=null,
         int maxSiteConcessions = 1,
@@ -211,7 +215,8 @@ internal sealed partial class Commerce(string world)
         ModuleCatalog.CheckId(t.ActorId,"actorId");
         ModuleCatalog.CheckId(t.EventId,"eventId");
         if (log.TryGetValue(t.EventId, out var prior)) { Check(SameTrade(t, prior.Input)); return false; }
-        if (dropped > 0 && Named(t.EventId)) throw new ArgumentException("Something from an earlier trade still has this ID.");
+        // An heir's share has a name that never was a trade's. Found out later, the trade would be half done.
+        if (dropped > 0 && Named(t.EventId) || MakesGoods(t) && lots.ContainsKey(t.EventId)) throw new ArgumentException("Something from an earlier trade still has this ID.");
         CheckFields(t);
         string id = t.EventId, a = t.ActorId, b = t.Other ?? "", source = t.Reference ?? "";
         Check(restore || ledger == null || !ledger.Protected(a) &&
