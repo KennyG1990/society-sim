@@ -20,11 +20,50 @@ internal static class UsedUpGoodsContract
         BrokenTool(root);
         EatingTakesNoTime(root);
         EatenBread(root);
+        EditedSave(root);
+        LentTool();
         Console.WriteLine("PASS: #413 owners use up free lots, refusals change nothing, policies end with their lot, broken tools can go, eating takes no working time, and eaten bread leaves no lots behind, in every save format.");
     }
 
-    private static EngineSession Open(string slot, string? encoding = null) => EngineSession.Connect(
-        new(1, "used-up", ["actorIds", "accountIds", "openingBalances"], ["identity", "economy", "commerce"]) { CheckpointEncoding = encoding }, slot);
+    private static HostManifest Manifest(string? encoding) =>
+        new(1, "used-up", ["actorIds", "accountIds", "openingBalances"], ["identity", "economy", "commerce"]) { CheckpointEncoding = encoding };
+
+    private static EngineSession Open(string slot, string? encoding = null) => EngineSession.Connect(Manifest(encoding), slot);
+
+    // A save in which more was eaten than there was, or by somebody else, doesn't open.
+    private static void EditedSave(string root)
+    {
+        Require(ModuleCatalog.Check(Manifest(null) with { RequiresCapabilities = new() { ["consume"] = 1 } }).Ready, "A host can't ask for consume 1.");
+        Require(!ModuleCatalog.Check(Manifest(null) with { RequiresCapabilities = new() { ["consume"] = 2 } }).Ready, "consume 2 doesn't exist.");
+        foreach (string? encoding in Encodings)
+        {
+            string slot = Path.Combine(root, $"used-up-edited-{encoding ?? "plain"}.sim");
+            using (var game = Open(slot, encoding))
+            {
+                Trade(game, new("bread", "stock", "ann", 0, Site: "home", Good: "bread", Units: 5));
+                Trade(game, new("bite", "consume", "ann", 1, "bread", Units: 2));
+                game.Save();
+            }
+            SaveEdits.Refuse(Manifest(encoding), slot, "Use up 1 to 5 units", save => save["commerce"]!["events"]![1]!["input"]!["units"] = 6);
+            SaveEdits.Refuse(Manifest(encoding), slot, "Only an owner", save => save["commerce"]!["events"]![1]!["input"]!["actorId"] = "bob");
+            SaveEdits.Refuse(Manifest(encoding), slot, "no such lot", save => save["commerce"]!["events"]![1]!["input"]!["reference"] = "stone");
+            SaveEdits.Open(Manifest(encoding), slot, save => save["commerce"]!["events"]![1]!["input"]!["units"] = 5, game => Require(game.ReadTrade().Lots.Length == 0, "All of it was eaten."));
+        }
+    }
+
+    // A master can't throw away a tool that an apprentice has.
+    private static void LentTool()
+    {
+        var book = new Commerce("lent");
+        bool Do(Trade trade) => book.Execute(trade, null, null);
+        Require(Do(new("saw", "stock", "ann", 0, Site: "home", Good: "saw", Units: 1)) && Do(new("lend", "apprenticeLoan", "ann", 1, "saw", "bob", "home", Tool: "contract")), "Setup: the saw wasn't lent.");
+        foreach (string who in new[] { "ann", "bob" })
+        {
+            try { Do(new("junk", "consume", who, 2, "saw", Units: 1)); Require(false, $"{who} used up a lent saw."); }
+            catch (ArgumentException e) { Require(e.Message.Contains("Only an owner", StringComparison.Ordinal), $"Unexpected refusal: {e.Message}"); }
+        }
+        Require(Do(new("back", "apprenticeReturn", "ann", 3, "saw", "bob", "home", Tool: "contract")) && Do(new("junk", "consume", "ann", 4, "saw", Units: 1)) && book.View().Lots.Length == 0, "Once it's back she can.");
+    }
 
     private static EngineSession Reopen(EngineSession game, string slot, string? encoding = null)
     {
