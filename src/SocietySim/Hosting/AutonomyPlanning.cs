@@ -9,9 +9,10 @@ internal sealed partial class Behavior
     private sealed record Option(Route Route, SeenTarget Target, ActionRule Rule, string? FamilyOverride = null);
     private sealed record Plan(Option First, long Value, string? FollowUp = null)
     {
-        // For something that only helps to get what they want: what that is, and "trial", "remedy" or "check".
+        // For something that only helps to get what they want: what that is, "trial", "remedy" or "check", and what they expect from it.
         public Option? For { get; init; }
         public string? Why { get; init; }
+        public Trial? Try { get; init; }
     }
 
     private string TripToken(Mind mind, PendingStep trip) =>
@@ -38,7 +39,9 @@ internal sealed partial class Behavior
         var updated = CheckDirections(mind with { Sightings = [.. retained, current] },current);
         if (discretionaryActors.Count > 0) updated = UpdateSeenPeers(updated);
         if (mind.Inquiry != null)
-            updated = SeeChanges(updated, current, !mind.Sightings.Any(s => s.SiteId == mind.Place && tick - s.Tick < World.Retention));
+            // Whoever stayed all the time knows this place, also if they haven't looked around for long.
+            updated = SeeChanges(updated, current, !mind.Sightings.Any(s => s.SiteId == mind.Place && tick - s.Tick < World.Retention) &&
+                mind.Sightings.MaxBy(s => s.Tick)?.SiteId != mind.Place);
         return updated;
     }
 
@@ -485,8 +488,13 @@ internal sealed partial class Behavior
                 plan = null;
             wants|=active;
         }
+        Unseen? elsewhere = null;
         if (outOfReach != null && (outOfReach.Count > 0 || mind.Inquiry is { Failures.Length: > 0 }))
-            plan = FindRemedy(ref mind, actor, identity, known, routes, outOfReach, plan, Math.Max(plan?.Value ?? 0, waiting), Later, hazardActive, hereHazardScore);
+            plan = FindRemedy(ref mind, actor, identity, known, routes, outOfReach, plan, Math.Max(plan?.Value ?? 0, waiting), Later, hazardActive, hereHazardScore, out elsewhere);
+        // What they can't do yet may be worth waiting for.
+        if (elsewhere?.Worth <= waiting) elsewhere = null;
+        // What they planned before only counts if they still do it now.
+        mind = ForgetTrial(mind, null);
         if (mind.Goals!=null)
         {
             var options=Options(mind,identity,known,routes,true);
@@ -546,12 +554,18 @@ internal sealed partial class Behavior
         bool Protected() => (mind.Choice?.Tick == tick && mind.Choice.Reason is "commitment" or "right")
             || plan?.First.Rule.AgreementOnly == true
             || (Planner != null && plan != null && Outstanding(actor, Planner.Goal(id)));
-        // If nothing they know of helps a need, they would explore for it. That can be worth more than a search or a lead.
-        // It's 0 if they wouldn't do it now: in danger they would rather take shelter, unless there's something else to do.
+        // They explore for a need if nothing they know of helps it, or if that's more likely to help than any remedy.
+        // In danger they would rather take shelter, unless there's something else to do.
         // If they have been told where to do something about a need, that's a better chance than looking around.
-        long Unmet(bool idle, bool kept, ActionRule? told = null) => wants && assetOffer == null && !thinking && !kept && (plan != null || bestSus != null || idle && hereSeverity == 0) &&
-            FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
-                hazardActive, hereHazardScore, hereSeverity, out _, out long worth, out _, out _, told) ? worth : 0;
+        Unseen? Exploring(bool idle, ActionRule? told = null)
+        {
+            if (plan == null && bestSus == null && !(idle && hereSeverity == 0)) return null;
+            var other = elsewhere != null && told?.Effects.Any(e => e.Delta > 0 && e.NeedId == elsewhere.NeedId) != true ? elsewhere : null;
+            return FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later, hazardActive, hereHazardScore, hereSeverity,
+                out var way, out long worth, out string? need, out _, told) && !(other?.Worth >= worth) ? new(way!, worth, need!) : other;
+        }
+        // That can be worth more than a search or a lead. It's 0 if they wouldn't do it now.
+        long Unmet(bool idle, bool kept, ActionRule? told = null) => wants && assetOffer == null && !thinking && !kept ? Exploring(idle, told)?.Worth ?? 0 : 0;
         bool assigned=carrying.TryGetValue(id,out var key);
         if (assigned)
         {
@@ -676,16 +690,12 @@ internal sealed partial class Behavior
         string? exploreNeedId = null;
         bool canConsiderUncoveredExplore = wants && carryingRoute == null && assetOffer == null && !orderActionable &&
             !thinking && !commitmentProtected;
-        if (canConsiderUncoveredExplore && (bestSus != null || plan != null) &&
-            FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
-                hazardActive, hereHazardScore, hereSeverity,
-                out var uncRoute, out long uncScore, out string? uncNeed, out _) &&
-            uncScore > Math.Max(plan?.Value ?? 0, bestSus?.Score ?? 0))
+        if (canConsiderUncoveredExplore && Exploring(elsewhere != null) is { } unseen && unseen.Worth > Math.Max(plan?.Value ?? 0, bestSus?.Score ?? 0))
         {
             bestSus = null;
             plan = null;
-            exploreOverrideRoute = uncRoute;
-            exploreNeedId = uncNeed;
+            exploreOverrideRoute = unseen.Route;
+            exploreNeedId = unseen.NeedId;
         }
         if (bestSus != null)
         {
@@ -806,7 +816,10 @@ internal sealed partial class Behavior
             }
         }
         if (plan is { Why: { } why })
+        {
+            if (plan.Try != null) mind = Start(mind, plan.Try);
             mind = mind with { Choice = new(tick, why, mind.Inquiry!.Questions[0].Condition, Value: plan.Value) };
+        }
         if (route is { Distance: > 0 } && tick <= MaxTick-Travel(known[mind.Place],route.First))
         {
             if (mind.Shelter != null)

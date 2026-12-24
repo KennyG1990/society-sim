@@ -38,7 +38,7 @@ internal static partial class InquiryContract
         private int map;
 
         internal Scene(string directory, Site[] sites, ActionRule[] actions, (string Target, string Resource, int Units)[] targets, int food = 40, int rest = 90,
-            InquiryRule? rule = null, bool host = false, int retention = 1_000, string home = "room", int people = 1, bool off = false)
+            InquiryRule? rule = null, bool host = false, int retention = 1_000, string home = "room", int people = 1, bool off = false, long start = 0)
         {
             slot = Path.Combine(directory, $"scene-{Guid.NewGuid():N}.sim");
             (this.host, this.people) = (host, people);
@@ -50,7 +50,8 @@ internal static partial class InquiryContract
             foreach (string r in actions.Select(a => a.ResourceId).Concat(targets.Select(t => t.Resource)).Distinct()) Game.DefineResource(new(r, 1_000_000));
             foreach (var a in actions) Require(Game.DefineAction(a).Applied, "Setup: every action must be defined.");
             foreach (var (target, resource, units) in targets) Give(target, units, resource);
-            Game.SetupAutonomy(new(sites, Execution: host ? "host" : "sim", Retention: retention));
+            Game.SetupAutonomy(new(sites, Execution: host ? "host" : "sim", Retention: retention) { AttributeCauses = true });
+            if (start > 0) Game.AdvanceAutonomy(new(Tick = start, 512, ++batch));
             foreach (string p in Enumerable.Range(0, people).Select(i => people == 1 ? "ann" : $"p{i}"))
             {
                 Game.BindActor(new(p, p, "person"));
@@ -124,6 +125,13 @@ internal static partial class InquiryContract
             return this;
         }
 
+        internal void Reopen()
+        {
+            Game.Save();
+            Game.Dispose();
+            Game = EngineSession.Connect(manifest, slot);
+        }
+
         /// <summary>Goes on from here with other findings. Afterwards everything is as it was before.</summary>
         internal void Knowing(Action<JsonObject> edit, Action<Scene> then, Action<JsonObject>? mindToo = null, int? food = null)
         {
@@ -184,11 +192,13 @@ internal static partial class InquiryContract
         return q;
     }
     /// <summary>A place they have seen before.</summary>
-    private static Action<JsonObject> Saw(params Site[] places) => mind =>
+    private static Action<JsonObject> Saw(params Site[] places) => SawAt(0, places);
+
+    private static Action<JsonObject> SawAt(long tick, params Site[] places) => mind =>
     {
         for (int i = 0; i < places.Length; i++)
         {
-            var row = new JsonObject { ["siteId"] = places[i].SiteId, ["tick"] = 0, ["exits"] = new JsonArray([.. places[i].Neighbors.Select(n => JsonValue.Create(n))]),
+            var row = new JsonObject { ["siteId"] = places[i].SiteId, ["tick"] = tick, ["exits"] = new JsonArray([.. places[i].Neighbors.Select(n => JsonValue.Create(n))]),
                 ["targets"] = new JsonArray([.. places[i].Targets.Select(t => t.Split(':')).Select(t => new JsonObject { ["targetId"] = t[0], ["resourceId"] = t[1], ["available"] = int.Parse(t[2]) })]) };
             if (places[i].Tags is { } tags) row["tags"] = new JsonArray([.. tags.Select(t => JsonValue.Create(t))]);
             mind["sightings"]!.AsArray().Insert(i, row);
@@ -439,8 +449,127 @@ internal static partial class InquiryContract
             Require(x.Run().Events[0].Step is { ActionId: "carry" }, "Looking around let them down even more often."));
     }
 
+    // The shelf is empty. They have some nuts, but not many, and there's a yard they've never seen. Even odds of a meal are worth more than the nuts.
+    private static void SomewhereNewIsBetter(string directory)
+    {
+        ActionRule nuts = new("nibble", 1, "nut", 1, 3, [new("food", 10)]), slow = new("roast", 1, "nut", 1, 10, [new("food", 10)]);
+        foreach (var (what, meals, action, job, storm, goes) in new[]
+        {
+            ("nuts", 0, nuts, 0, false, true), ("no shortage", 5, nuts, 0, false, false),
+            // The nuts take too long, because they have to work soon. Up to then there's enough time for the yard.
+            ("nuts later", 0, slow, 8, false, true), ("no time", 0, slow, 1, false, false),
+            // They'd rather wait for something better that has no time now.
+            ("as good later", 0, slow with { Cost = 65, Effects = [new("food", 16)] }, 8, false, false), ("almost as good later", 0, slow with { Cost = 66, Effects = [new("food", 16)] }, 8, false, true),
+            // Whatever is worth more comes first, also if it's a job.
+            ("a small job", 0, nuts, -1, false, true), ("a big job", 0, nuts, -100, false, false),
+            // 60² - 44² - 65 for the nuts, half of 60² - 20² and a way of 1 for the yard. If both are worth the same, they take what's certain.
+            ("nuts as good", 0, nuts with { Cost = 65, Effects = [new("food", 16)] }, 0, false, false), ("nuts almost as good", 0, nuts with { Cost = 66, Effects = [new("food", 16)] }, 0, false, true),
+            // In a storm they'd rather stay under a roof.
+            ("a storm", 0, slow, 8, true, false),
+        })
+            foreach (int helped in new[] { 0, 2 })
+            {
+                using var s = new Scene(directory, [At("room", ["yard"], ["shelf", "bowl", "crates", "broom"]) with { Sheltered = storm ? true : null }, At("yard", ["room"], [])],
+                    [Eat, action, Carry, Sweep], [("shelf", "meal", meals), ("bowl", "nut", 5), Crates, Broom]);
+                if (job > 0) s.Job("sweep", "broom", job, job + 3);
+                if (job < 0) s.Game.SetCommitment(new("ann", "job", "boss", 1, "sweep", 0, 400, -job, TargetId: "broom"));
+                if (storm) s.Game.ReportHazard(new("storm", "global", 100, "storm", 0, 500, 1, "sky"));
+                // Carrying crates is worth more than the nuts, too, but not as much as looking around.
+                s.Knowing(Has("remedies", Helped("carry", "short:meal", helped, helped == 0 ? 6 : 3), Helped("sweep", "short:meal", 0, 6), Helped(action.ActionId, "short:meal", 0, 6)), x =>
+                {
+                    var step = x.Run().Events[0].Step;
+                    string did = step == null ? "nothing" : step.ActionId ?? step.Purpose;
+                    string instead = what == "a big job" ? "sweep" : what == "nuts as good" ? "nibble" : what is "no time" or "as good later" ? "nothing" : meals > 0 ? "eat" : helped == 2 ? "carry" : action == slow ? "nothing" : "nibble";
+                    if (what is "a storm" && helped == 0) instead = did == "nothing" ? did : "";
+                    Require(goes ? step is { Purpose: "explore", Destination: "yard" } : did == instead, $"{what}, carrying helped {helped} times: they did {did}.");
+                    // At the yard they choose anew. What they'd have done otherwise doesn't count as chosen before.
+                    Require(!goes || x.Book.Questions.All(q => q.Trial is null or { ChosenAt: 1 }), "They look around instead of trying something.");
+                    if (what == "nuts") Require(x.Until(y => y.Times("carry") + y.Times("nibble") > 0, "they must do something").Times("carry") == (helped > 0 ? 1 : 0), "There's nothing in the yard. So they do the next best thing.");
+                });
+            }
+    }
+
+    // They have a nut, but that hardly helps. Looking around in the yard is worth 1599. What else is there to look for?
+    private static void WhatTheyLookFor(string directory)
+    {
+        // They know that nuts don't fill the shelf.
+        static PendingStep? First(Scene s, params Site[] seen)
+        {
+            PendingStep? first = null;
+            s.Knowing(Has("remedies", Helped("nibble", "short:meal", 0, 6)), x => first = x.Run().Events[0].Step, Saw(seen));
+            return first;
+        }
+        static string? For(Scene s) => First(s) is { Purpose: "explore" } step ? step.Attribution!.Causes.LastOrDefault(c => c.Kind is "need" or "goal")?.ReferenceId : null;
+        Site[] places = [At("room", ["yard"], ["shelf", "bowl"]), At("yard", ["room"], ["broom", "mattress"])];
+        ActionRule nibble = new("nibble", 1, "nut", 1, 3, [new("food", 1)]), snack = new("snack", 1, "fruit", 1, 3, [new("food", 1)]);
+        (string, string, int) bowl = ("bowl", "nut", 5);
+        ActionRule sleep = new("sleep", 1, "bed", 1, 3, [new("rest", 40)]);
+        // They don't know where they could sleep either. That's worth 40² - 1 or 41² - 1.
+        foreach (int rest in new[] { 60, 59 })
+        {
+            using var s = new Scene(directory, places, [Eat, nibble, sleep], [Shelf, bowl, ("mattress", "bed", 5)], rest: rest);
+            Require(For(s) == (rest == 59 ? "rest" : "food"), $"With {rest} rest they look for what they need more.");
+        }
+        // They have to sweep, but don't know where.
+        foreach (int importance in new[] { 5, 50 })
+        {
+            using var s = new Scene(directory, places, [Eat, nibble, Sweep], [Shelf, bowl, Broom]);
+            s.Game.SetCommitment(new("ann", "job", "boss", 1, "sweep", 0, 400, importance, TargetId: "broom"));
+            Require(For(s) == (importance == 50 ? "job" : "food"), $"With a job of importance {importance} they look for what is worth more.");
+        }
+        // Someone has told them where. Whatever feeds them there is a better chance than looking around, but not the broom.
+        foreach (string told in new[] { "nothing", "fruit", "the broom", "an important broom" })
+        {
+            using var s = new Scene(directory, [At("room", ["yard", "attic"], ["shelf", "bowl"]), At("attic", ["room"], []), At("yard", ["room"], ["broom", "tree"])], [Eat, Sweep with { Effects = [new("food", -1)] }, nibble, snack], [Shelf, bowl, Broom, ("tree", "fruit", 5)]);
+            if (told != "nothing")
+            {
+                bool fruit = told == "fruit";
+                s.Game.SetCommitment(new("ann", "job", "boss", 1, fruit ? "snack" : "sweep", 0, 400, told == "an important broom" ? 50 : 10, TargetId: fruit ? "tree" : "broom"));
+                Require(s.Game.ReportDirection(new("ann", "job", 1, 1, 0, 400, "yard", fruit ? "tree" : "broom", "boss", "observed")), "Setup: they must be told.");
+            }
+            var step = First(s);
+            Require(step is { Destination: var place } && place == (told is "fruit" or "an important broom" ? "yard" : "attic"), $"They know of {told} and go to {step?.Destination}.");
+        }
+        // The roof leaks. They'd rather go where it's dry, unless they have something to do.
+        foreach (bool rain in new[] { true, false })
+            foreach (bool nuts in new[] { true, false })
+            {
+                using var s = new Scene(directory, [At("room", ["hut", "yard"], ["shelf", "bowl"]), At("hut", ["room"], []) with { Sheltered = true }, At("yard", ["room"], [])], [Eat, nibble], [Shelf, ("bowl", "nut", nuts ? 5 : 0)]);
+                if (rain) s.Game.ReportHazard(new("rain", "site", 1, "rain", 0, 500, 1, "sky", ["room"]));
+                Require(First(s, At("hut", ["room"], []) with { Sheltered = true })?.Destination == (rain && !nuts ? "hut" : "yard"), $"Rain: {rain}, nuts: {nuts}.");
+            }
+        // A nap is worth more to them the more tired they are.
+        foreach (int rest in new[] { 74, 20 })
+        {
+            using var s = new Scene(directory, places, [Eat, nibble], [Shelf, bowl], rest: rest);
+            s.Game.DefineSustainedActivity(new("nap", 1, "room", 1, 1, 20, [new("rest", 12)], StopThreshold: 90));
+            string? found = For(s);
+            Require(found == (rest == 74 ? "food" : null), $"With {rest} rest they look for {found}.");
+            // The same if there's something to try right here.
+            using var t = new Scene(directory, Alone("shelf", "crates"), [Eat, Carry], [Shelf, Crates], rest: rest);
+            t.Game.DefineSustainedActivity(new("nap", 1, "room", 1, 1, 20, [new("rest", 12)], StopThreshold: 90));
+            t.Run();
+            Require(t.About("short:meal")!.Trial?.ActionId == (rest == 74 ? "carry" : null), $"With {rest} rest they try {t.About("short:meal")!.Trial}.");
+        }
+    }
+
     private static void ForgottenPlacesAreClosed(string directory)
     {
+        // They were busy for so long that they've forgotten how it was here. But they never left.
+        foreach (int duration in new[] { 5, 20 })
+        {
+            using var r = new Scene(directory, [At("room", ["shop"], ["crates"]), At("shop", ["room"], ["shelf"])], [Eat, Carry with { Duration = duration }], [Shelf, Crates], retention: 10);
+            r.Until(x => x.Times("carry") == 1, "they must carry a crate");
+            Require(r.Book.Remedies.All(f => f.ActionId != null), $"Whoever stays doesn't come to a new place, not even after {duration} ticks.");
+        }
+        // They were somewhere else for so long that they have to look anew.
+        for (int duration = 1; duration <= 12; duration++)
+        {
+            using var r = new Scene(directory, [At("room", ["shop"], []), At("shop", ["room"], ["shelf", "broom"])], [Eat, Sweep with { Duration = duration }], [Shelf, ("broom", "dirt", 1)], retention: 10, rule: new(1, 32, 1));
+            r.Until(x => x.Times("sweep") == 1, "they must sweep").Until(x => x.Ann.Place == "room", "they must go home");
+            var looked = r.Book.Remedies.SingleOrDefault(f => f.ActionId == null && f.Condition == "short:meal");
+            Require(r.Tick >= 10 ? looked is { Better: 0, Same: 1 } : looked == null, $"They've been away for {r.Tick} ticks, and remember a place for 10: {looked}.");
+        }
         using var s = new Scene(directory, [At("room", ["shop"], []), At("shop", ["room"], ["shelf"])], [Eat], [Shelf], retention: 10);
         s.Until(x => x.About("short:meal", "shop") != null, "they must ask about the shelf");
         int forgotten = 0;
@@ -494,6 +623,17 @@ internal static partial class InquiryContract
                 x.Run(5);
                 Require(x.Times("eat") > 0 == !storm && x.Times("carry") == 0 && x.Book.Questions.Length == 0, "Nothing there is in the way of eating.");
             }, Saw(At("shop", ["room"], ["shelf:meal:5"], "warm")));
+        }
+        // It's cold there, too. But they only do something about that if they could go there afterwards.
+        foreach (bool storm in new[] { true, false })
+        {
+            using var s = new Scene(directory, [At("room", ["shop"], ["crates"]), At("shop", ["room"], ["shelf"], "cold")], [Eat, Carry], [("shelf", "meal", 5), Crates]);
+            if (storm) s.Game.ReportHazard(new("storm", "site", 100, "storm", 0, 500, 1, "sky", ["shop"], true));
+            s.Knowing(Has("failures", ColdIsBad), x =>
+            {
+                x.Run(5);
+                Require(x.Times("eat") == 0 && x.Times("carry") > 0 == !storm && x.Book.Questions.Any(q => q.Condition == "tag:cold") == !storm, storm ? "They can't go there anyway." : "Setup: without a storm the cold must bother them.");
+            }, Saw(At("shop", ["room"], ["shelf:meal:5"], "cold")));
         }
         // Whatever could help is out there.
         foreach (bool storm in new[] { true, false })
@@ -613,8 +753,8 @@ internal static partial class InquiryContract
             using var s = new Scene(directory, Alone("shelf", "crates", "boxes"), [Eat, Carry], [Shelf, Crates, ("boxes", "crate", 50)], host: true) { Works = _ => works };
             s.Job("carry", "boxes", 0, 5);
             s.Until(x => x.Events.Any(e => e.Step is { ActionId: "carry", TargetId: "boxes" } && e.Kind is "completed" or "declined"), "they must do their job");
-            // Then it's time for what they chose before. If the job may have helped, that's a new choice.
-            Require(s.About("short:meal") is { Trial: { TargetId: "crates", DoneAt: null } trial } && trial.ChosenAt == (works ? 3 : 0), "They go on with their own try.");
+            // Then it's time for a try of their own. What they thought of before the job doesn't count as chosen.
+            Require(s.About("short:meal") is { Trial: { TargetId: "crates", DoneAt: null, ChosenAt: 3 } }, "They go on with their own try.");
 
             using var only = new Scene(directory, Alone("shelf", "boxes"), [Eat, Carry], [Shelf, ("boxes", "crate", 50)], host: true) { Works = _ => works };
             only.Job("carry", "boxes", 0, 5);
@@ -794,8 +934,93 @@ internal static partial class InquiryContract
     }
 
     // What they noticed is from when they did it.
+    // They had set off to carry a crate from the store. What they expected from that says nothing about anything else.
+    private static void OnSecondThought(string directory)
+    {
+        var questions = Has("questions", Asks("meal", "shelf", "room", "carry", "crates"));
+        Site[] places = [At("room", ["store"], ["shelf", "boxes", "broom"]), At("store", ["room"], ["crates"])];
+        foreach (var (what, crates, boxes, swept) in new[] { ("crates", 9, 0, 0), ("boxes", 0, 9, 0), ("sweeping", 9, 0, 6) })
+        {
+            using var s = new Scene(directory, places, [Eat, Carry, Sweep], [Shelf, ("boxes", "crate", boxes), Broom, ("crates", "crate", crates)]);
+            s.Knowing(mind => { questions(mind); Has("remedies", Helped("carry", "short:meal", swept > 0 ? 0 : 6, swept), Helped("sweep", "short:meal", swept, swept > 0 ? 0 : 6))(mind); }, x =>
+            {
+                var trial = x.Run().About("short:meal")!.Trial!;
+                Require((trial.ActionId, trial.TargetId, trial.ExpectedBps) == (what == "sweeping" ? "sweep" : "carry", what == "sweeping" ? "broom" : what, what == "crates" ? 5_000 : 8_750), $"With {what} they try {trial}.");
+            }, Saw(At("room", ["store"], ["shelf:meal:0", $"boxes:crate:{boxes}", "broom:dirt:1000"]), At("store", ["room"], [$"crates:crate:{crates}"])));
+        }
+    }
+
+    // Whatever they start has to be over before time ends.
+    private static void TheEndOfTime(string directory)
+    {
+        const long end = 1_000_000_000_000;
+        foreach (int left in new[] { 1, 2, 3, 4, 7 })
+        {
+            using var s = new Scene(directory, Alone("shelf", "crates"), [Eat, Carry], [Shelf, Crates], start: end - left);
+            for (int i = 0; i < left; i++)
+            {
+                Require(s.Run().Ann.Step is null or { DueTick: <= end }, "Nothing can be due after the end.");
+                s.Reopen();
+            }
+            Require(s.Times("carry") == (left < 3 ? 0 : 1), $"With {left} ticks left they carried {s.Times("carry")} crates.");
+        }
+        // The way there takes time, too.
+        foreach (int left in new[] { 3, 4 })
+        {
+            using var s = new Scene(directory, [At("room", ["store"], ["shelf"]), At("store", ["room"], ["crates"])], [Eat, Carry], [Shelf, Crates], start: end - left);
+            s.Knowing(_ => { }, x => Require(x.Run().Events[0].Step is { Purpose: "seek", Destination: "store" } == (left == 4), $"With {left} ticks left they do {x.Events[0].Step}."),
+                SawAt(end - left, At("store", ["room"], ["crates:crate:1000"])));
+        }
+    }
+
+    // The game says later how it went. Until then they have done it, and wait for it to show.
+    private static void LateNewsCounts(string directory)
+    {
+        foreach (bool worked in new[] { true, false })
+            foreach (bool filled in new[] { true, false })
+            {
+                using var s = new Scene(directory, Alone("shelf", "crates"), [Eat, Carry], [Shelf, Crates], host: true) { Later = true };
+                s.Until(x => x.Token != null, "they must carry a crate").Run(3);
+                long done = s.About("short:meal")!.Trial!.DoneAt!.Value;
+                Require(s.Times("carry") == 1 && s.Book.Remedies.Length == 0, "They wait for what comes of it.");
+                s.Game.ReportActionOutcome(new("ann", s.Token!, s.Tick, worked));
+                Require(s.About("short:meal")!.Trial is { ActionId: "carry" } t ? worked && t.DoneAt == done : !worked, worked ? "It worked, so they go on waiting." : "It didn't work, so it can't help.");
+                if (filled) s.Give("shelf", 1);
+                s.Run(1);
+                var carried = Remedy(s.Book, "carry", "short:meal");
+                Require(worked && filled ? carried is { Better: 1, Same: 0 } : carried == null, $"Worked: {worked}, filled: {filled}. They think {carried}.");
+                Require(filled || s.Ann.Step?.ActionId == "carry" == !worked, "Only what didn't work can be tried again at once.");
+            }
+        // What they have done for another reason doesn't count either if it didn't work.
+        foreach (bool worked in new[] { true, false })
+        {
+            using var s = new Scene(directory, Alone("shelf", "broom"), [Eat, Sweep], [Shelf, ("broom", "dirt", 1)], host: true) { Later = true };
+            s.Job("sweep", "broom", 0, 40);
+            s.Until(x => x.Token != null, "they must sweep");
+            Require(s.About("short:meal") is { Trial: { ActionId: "sweep", Aside: true } }, "Setup: they must connect the two.");
+            s.Game.ReportActionOutcome(new("ann", s.Token!, s.Tick, worked));
+            Require(s.About("short:meal")!.Trial != null == worked, "Sweeping didn't work, so it can't have helped.");
+        }
+        // An older one that failed says nothing about the one they are waiting for now.
+        using var u = new Scene(directory, Alone("shelf", "crates"), [Eat, Carry], [Shelf, Crates], host: true, rule: new(1, 32, 2)) { Later = true };
+        u.Until(x => x.Token != null, "they must carry a crate");
+        string first = u.Token!;
+        u.Until(x => x.Token != first, "they must try again");
+        var second = u.About("short:meal")!.Trial;
+        Require(second is { DoneAt: not null }, "Setup: they must wait for the second one.");
+        u.Game.ReportActionOutcome(new("ann", first, u.Tick, false));
+        Require(u.About("short:meal")!.Trial == second, "The second one can still have worked.");
+    }
+
     private static void NoticedBefore(string directory)
     {
+        // When they're tired, eating at the shelf mostly fails. So then they eat something else.
+        ActionRule nibble = new("nibble", 1, "nut", 1, 3, [new("food", 25)]);
+        foreach (int rest in new[] { 10, 90 })
+            using (var s = new Scene(directory, Alone("shelf", "bowl"), [Eat, nibble], [("shelf", "meal", 9), ("bowl", "nut", 9)], rest: rest))
+                s.Knowing(Has("failures", Failed("eat", "low:rest", 8, 0, 0, 8)), x =>
+                    Require(x.Run().Ann.Step?.ActionId == (rest == 10 ? "nibble" : "eat"), $"With {rest} rest they know what works."));
+
         using (var s = new Scene(directory, Alone("shelf"), [Eat], [("shelf", "meal", 9)]))
             s.Knowing(Has("failures", Failed("eat", "low:food", 1, 1, 1, 1)), x =>
                 Require(x.Until(y => y.Times("eat") == 1, "they must eat").Book.Failures is [{ FailedWith: 1, WorkedWith: 2, FailedWithout: 1, WorkedWithout: 1 }], "They were hungry before, not after."));
@@ -830,6 +1055,8 @@ internal static partial class InquiryContract
         CountingIsExact(directory);
         TheLeastProvenGoesFirst(directory);
         NewPlacesCount(directory);
+        SomewhereNewIsBetter(directory);
+        WhatTheyLookFor(directory);
         ForgottenPlacesAreClosed(directory);
         WhatIsInTheWay(directory);
         NothingInTheWay(directory);
@@ -847,5 +1074,8 @@ internal static partial class InquiryContract
         TheChoiceStays(directory);
         NoWaitingWhenContent(directory);
         NoticedBefore(directory);
+        LateNewsCounts(directory);
+        TheEndOfTime(directory);
+        OnSecondThought(directory);
     }
 }

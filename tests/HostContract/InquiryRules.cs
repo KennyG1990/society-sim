@@ -12,11 +12,13 @@ internal static partial class InquiryContract
 {
     private static void SameWhenReopened(string directory)
     {
-        foreach (var (encoding, host) in new (string?, bool)[] { (null, true), ("br1", false), ("br2", false), ("br2", true) })
+        foreach (var (encoding, host, fold) in new (string?, bool, bool)[] { (null, true, false), ("br1", false, false), ("br2", false, false), ("br2", true, false), ("br2", false, true), ("br2", true, true) })
             {
-                Town New(string? slot) => new(4, 20, new(1, 6, 12), people: 2, slot: slot, encoding: encoding, host: host);
+                // Everything that can be folded is folded as early as possible.
+                var folding = fold ? new CompactionPolicy(1, 1, 1) { RetainHabitatChanges = 1, RetainNeedDeltas = 1, RetainSettledOrders = 1, RetainSettledHazards = 1, RetainSustainedEvents = 1 } : null;
+                Town New(string? slot) => new(4, 20, new(1, 6, 12), people: 2, slot: slot, encoding: encoding, host: host, compaction: folding);
                 using var steady = New(null).Run(260);
-                using var reopened = New(Path.Combine(directory, $"reopened-{encoding}-{host}.sim"));
+                using var reopened = New(Path.Combine(directory, $"reopened-{encoding}-{host}-{fold}.sim"));
                 reopened.Reopens = true;
                 reopened.Run(260);
                 Require(steady.Book() is { Failures.Length: >= 0, Remedies.Length: > 1, Last: not null }, "Setup: there must be something to save.");
@@ -27,18 +29,20 @@ internal static partial class InquiryContract
     // The shelf fills by itself, so the game doesn't have to do anything between two calls.
     private static void SameForAnyClock()
     {
-        string Minds(int step)
+        string Minds(int step, int budget = 7)
         {
             using var town = new Town(6, 10, Usual, people: 3) { After = null };
             town.Game.SupplyTarget(new(town.Shelf, "meal", 1, 2) { RegenUnits = 2, RegenIntervalTicks = 40, RegenCap = 4 });
             long batch = 0;
             for (long to = step; to <= 600; to += step)
-                while (!town.Game.AdvanceAutonomy(new(to, 7, ++batch)).CaughtUp) { }
+                while (!town.Game.AdvanceAutonomy(new(to, budget, ++batch)).CaughtUp) { }
             Require(town.People.Select((_, i) => town.Book(i)!).All(b => b.Waits.Sum(w => w.Better) + b.Remedies.Sum(r => r.Better) > 0), "Setup: they must see that the shelf fills.");
             return JsonSerializer.Serialize(town.People.Select((_, i) => town.Mind(i)));
         }
         string once = Minds(600);
         foreach (int step in new[] { 1, 3, 50 }) Require(Minds(step) == once, $"The clock must not matter (steps of {step}).");
+        foreach (int budget in new[] { 1, 16, 512 })
+            foreach (int step in new[] { 1, 600 }) Require(Minds(step, budget) == once, $"It must not matter how much is done per call (steps of {step}, {budget} at a time).");
     }
 
     private static void TheLimitsHold()
@@ -321,6 +325,24 @@ internal static partial class InquiryContract
             ("elsewhere", false), ("doneAt", now + 1), ("doneAt", 0), ("doneAt", null), ("seenAt", null), ("seenAt", -1) })
             Refuse(BadTrial, b => T(b)[field] = value?.DeepClone());
         Refuse(BadTrial, b => (T(b)["doneAt"], T(b)["seenAt"]) = ((long)T(b)["chosenAt"]! - 1, 0));
+        // Nothing can be a remedy for itself.
+        Refuse(BadTrial, b => T(b)["targetId"] = Copy(Q(b)["targetId"]));
+        // Whatever they lack is with them everywhere. So a remedy for that can't be elsewhere.
+        foreach (bool elsewhere in new[] { false, true })
+        {
+            void Lack(JsonObject b)
+            {
+                var trial = Copy(Q(b)["trial"]).AsObject();
+                trial.Remove("elsewhere");
+                if (elsewhere) trial["elsewhere"] = true;
+                trial["seenAt"] = 0;
+                var questions = b["questions"]!.AsArray();
+                while (questions.Count > 7) questions.RemoveAt(7);
+                questions.Add(new JsonObject { ["condition"] = "without:pass", ["needed"] = 1, ["seen"] = 0, ["seenAt"] = now, ["since"] = 0, ["trial"] = trial });
+            }
+            if (elsewhere) Refuse(BadTrial, Lack);
+            else SaveEdits.Open(manifest, slot, save => Lack(save["behavior"]!["autonomy"]!["minds"]![0]!["inquiry"]!.AsObject()), _ => { });
+        }
 
         const string BadFailure = "Invalid saved failure finding.", BadRemedy = "Invalid saved remedy finding.", BadWait = "Invalid saved wait finding.", BadResult = "Invalid saved trial result.";
         // The list may be full already.
@@ -347,6 +369,7 @@ internal static partial class InquiryContract
         Refuse(BadRemedy, b => More(b, "remedies", new JsonObject { ["condition"] = "short:corn", ["better"] = 1, ["same"] = 0, ["ticks"] = 0, ["tick"] = 1, ["elsewhere"] = true }));
         Refuse(BadRemedy, b => More(b, "remedies", new JsonObject { ["condition"] = "short:corn", ["better"] = 1, ["same"] = 0, ["ticks"] = 1, ["tick"] = 1 }));
         Refuse(BadRemedy, b => More(b, "remedies", new JsonObject { ["actionId"] = eat, ["condition"] = "short:corn", ["better"] = 1, ["same"] = 2, ["ticks"] = 3, ["tick"] = 2 }));
+        Refuse(BadWait, b => (Row(b, "waits")["better"], Row(b, "waits")["ticks"]) = (0, 0));
         Rows("waits", BadWait, ("condition", "low:food"), ("condition", "gold"), ("better", -1), ("better", 65), ("ticks", -1), ("ticks", 16_000_001), ("tick", now + 1));
         foreach (var (field, value) in new (string, JsonNode?)[] { ("actionId", "fly"), ("targetId", "nothing"), ("condition", "low:food"), ("expectedBps", 0), ("expectedBps", 10_000), ("tick", now + 1) })
             Refuse(BadResult, b => b["last"]!.AsObject()[field] = value?.DeepClone());

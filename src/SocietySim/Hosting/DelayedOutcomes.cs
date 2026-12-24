@@ -74,6 +74,7 @@ internal sealed partial class Behavior
         Require(report.Tick == tick, "Action outcome tick must match behavior clock.");
         var pending = known!.Pending[at];
         mind = NoteOutcome(Remember(mind, pending.ActionId, pending.Version, pending.TargetId, report.Success), pending.ActionId, report.Success, pending.Noticed);
+        if (!report.Success) mind = ForgetTrial(mind, pending.Tick);
         minds[report.ActorId] = mind with
         {
             Delayed = known with

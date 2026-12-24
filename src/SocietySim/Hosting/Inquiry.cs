@@ -64,6 +64,9 @@ internal sealed partial class Behavior
     // What an actor would do if one condition didn't keep them from it.
     private sealed record Wish(string Condition, string? Site, string? Target, int Needed, int Seen, long SeenAt, long Worth, Option For, Option Root, int Depth);
 
+    // A place they don't know yet, where there could be what they lack here.
+    private sealed record Unseen(Route Route, long Worth, string NeedId);
+
     internal bool SetInquiry(InquiryRule rule)
     {
         if (rule == inquiry) return false;
@@ -243,6 +246,21 @@ internal sealed partial class Behavior
         return mind with { Inquiry = book with { Questions = [.. open] } };
     }
 
+    // They set off to try something for the first of their questions.
+    private Mind Start(Mind mind, Trial trial)
+    {
+        var first = mind.Inquiry!.Questions[0];
+        return mind with { Inquiry = LetGo(mind.Inquiry, first) with { Questions = [first with { Trial = trial }, .. mind.Inquiry.Questions.Skip(1)] } };
+    }
+
+    // They hear later that what they did then didn't work. So it can't have changed anything, and they may try it again.
+    // Whatever isn't done at all yet has null there.
+    private static Mind ForgetTrial(Mind mind, long? done)
+    {
+        bool Then(Question q) => q.Trial is { } t && t.DoneAt == done;
+        return mind.Inquiry is not { } book || !book.Questions.Any(Then) ? mind : mind with { Inquiry = book with { Questions = [.. book.Questions.Select(q => Then(q) ? q with { Trial = null } : q)] } };
+    }
+
     // Something else takes the place of what they did for another reason. If it usually shows by now and they saw nothing, it didn't
     // help this time. Before that nobody can tell.
     private InquiryState LetGo(InquiryState book, Question q) =>
@@ -280,9 +298,11 @@ internal sealed partial class Behavior
     // If something keeps them from what they want, doing something about it is worth part of that. How much depends on how often
     // it helped before, less how often things got better by themselves in the same time. Whatever they never tried has even odds, and so has looking
     // for another place. If the remedy is out of reach too, the same question comes up again.
+    // If looking for another place is worth more than all of that, they can also do that.
     private Plan? FindRemedy(ref Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes,
-        List<Option> blocked, Plan? plan, long floor, Func<List<Appointment>> later, bool hazardActive, long hereHazardScore)
+        List<Option> blocked, Plan? plan, long floor, Func<List<Appointment>> later, bool hazardActive, long hereHazardScore, out Unseen? newPlace)
     {
+        newPlace = null;
         string id = mind.Profile.ActorId;
         var self = mind;
         var book = mind.Inquiry ?? new([], [], [], []);
@@ -292,6 +312,8 @@ internal sealed partial class Behavior
         void Want(Wish wish)
         {
             if (wish.Worth <= floor) return;
+            // As long as they wouldn't go there anyway, there's no point in doing something about it.
+            if (hazardActive && !HazardAllows(wish.For.Route.Place, wish.Worth, known, hereHazardScore)) return;
             int at = wishes.FindIndex(w => w.Condition == wish.Condition && w.Site == wish.Site && w.Target == wish.Target);
             if (at < 0) wishes.Add(wish);
             else if (wishes[at].Worth < wish.Worth) wishes[at] = wish;
@@ -316,6 +338,7 @@ internal sealed partial class Behavior
         void Consider(Option option, long value, Wish wish, string why, bool proven)
         {
             if (value < best || value == best && (choice == null || SearchOrder(id, option.Rule.ActionId + "/" + option.Target.TargetId, 0) >= order)) return;
+            if (tick + option.Route.Distance + option.Rule.Duration > MaxTick) return;
             if (hazardActive && !HazardAllows(option.Route.Place, value, known, hereHazardScore)) return;
             // Only what has helped before is as urgent as the need itself. A guess has to leave time for a commitment worth more.
             if (self.Goals != null && !MayStart(later(), value, option.Route.Place, tick + option.Route.Distance, why == "check" ? 0 : option.Rule.Duration,
@@ -360,36 +383,38 @@ internal sealed partial class Behavior
         {
             var search = Record(book, null, top.Condition, null);
             long somewhere = top.Worth * Odds(search?.Better ?? 0, search?.Same ?? 0) / Certain;
-            if (ExploreInTime(mind, known, routes, mind.Goals == null ? [] : later(), somewhere, hazardActive) is { } unseen && somewhere - unseen.Distance >= best)
-                (choice, chosen) = (null, null);
+            if (ExploreInTime(mind, known, routes, mind.Goals == null ? [] : later(), somewhere, hazardActive) is { } unseen)
+                newPlace = new(unseen, somewhere - unseen.Distance, top.Root.Rule.Effects.First(e => e.Delta > 0).NeedId);
         }
 
         // They remember what they wondered about, and what they expect from what they do now.
         var questions = new List<Question>();
-        void Ask(Wish wish, Trial? now)
+        void Ask(Wish wish)
         {
             if (questions.Count >= MaxQuestions || questions.Any(q => q.Condition == wish.Condition && q.SiteId == wish.Site && q.TargetId == wish.Target)) return;
             var q = book.Questions.FirstOrDefault(q => q.Condition == wish.Condition && q.SiteId == wish.Site && q.TargetId == wish.Target)
                 ?? new(wish.Condition, wish.Needed, wish.Seen, wish.SeenAt, tick) { SiteId = wish.Site, TargetId = wish.Target };
-            if (now != null) book = LetGo(book, q);
-            questions.Add(q with { Needed = wish.Needed, Trial = q.Trial is { DoneAt: not null } done && (done.Aside == null || now == null) ? done
-                : now == null ? null : q.Trial is { DoneAt: null } t && t.ActionId == now.ActionId && t.TargetId == now.TargetId ? t : now });
+            questions.Add(q with { Needed = wish.Needed });
         }
         if (chosen != null)
         {
+            Ask(chosen);
             bool? elsewhere = Elsewhere(chosen.Site, choice!.First.Route.Place);
-            string action = choice.First.Rule.ActionId;
-            Ask(chosen, choice.Why == "check" ? null : new(action, choice.First.Target.TargetId, Odds(book, action, chosen.Condition, elsewhere), tick) { Elsewhere = elsewhere });
+            var (action, target) = (choice.First.Rule.ActionId, choice.First.Target.TargetId);
+            // On the way there they still expect what they did when they set off.
+            if (choice.Why != "check")
+                choice = choice with { Try = questions[0].Trial is { DoneAt: null } t && t.ActionId == action && t.TargetId == target ? t
+                    : new(action, target, Odds(book, action, chosen.Condition, elsewhere), tick) { Elsewhere = elsewhere } };
         }
         void Keep(IEnumerable<Question> others)
         {
             foreach (var q in others)
                 if (questions.Count < MaxQuestions && !questions.Any(x => x.Condition == q.Condition && x.SiteId == q.SiteId && x.TargetId == q.TargetId))
-                    questions.Add(q.Trial is { DoneAt: null } ? q with { Trial = null } : q);
+                    questions.Add(q);
         }
         // Whatever they already did something about stays, so they learn whether it helped.
         Keep(book.Questions.Where(q => q.Trial?.DoneAt != null));
-        foreach (var w in looked) Ask(w, null);
+        foreach (var w in looked) Ask(w);
         Keep(book.Questions.OrderByDescending(q => q.SeenAt));
         mind = mind with { Inquiry = book with { Questions = [.. questions] } };
         return choice ?? plan;
@@ -433,7 +458,7 @@ internal sealed partial class Behavior
                 "Invalid saved question.");
             if (q.Trial is { } t)
                 Require(t.ActionId != null && t.TargetId != null && actions.ContainsKey(t.ActionId) && targets.ContainsKey(t.TargetId) && t.ExpectedBps is > 0 and < Certain && Past(t.ChosenAt) &&
-                    t.Elsewhere != false && (t.DoneAt == null ? t.Aside == null && t.SeenAt == null : t.Aside != false && Past(t.DoneAt.Value) && t.DoneAt >= t.ChosenAt &&
+                    t.TargetId != q.TargetId && t.Elsewhere != false && (t.Elsewhere == null || q.SiteId != null) && (t.DoneAt == null ? t.Aside == null && t.SeenAt == null : t.Aside != false && Past(t.DoneAt.Value) && t.DoneAt >= t.ChosenAt &&
                         t.SeenAt >= 0 && t.SeenAt <= t.DoneAt && t.SeenAt <= q.SeenAt), "Invalid saved trial.");
         }
         Require(book.Failures.All(f => f != null && f.ActionId != null && actions.ContainsKey(f.ActionId) && (Named(f.Condition, Tagged) || Named(f.Condition, Low) && needs.ContainsKey(f.Condition[Low.Length..])) &&
@@ -442,7 +467,7 @@ internal sealed partial class Behavior
         Require(book.Remedies.All(r => r != null && (r.ActionId == null ? r.Elsewhere == null && Resource(r.Condition) : actions.ContainsKey(r.ActionId) && Any(r.Condition)) &&
                 r.Elsewhere != false && Count(r.Better, r.Same) && Past(r.Tick) && r.Ticks >= 0 && r.Ticks <= (r.ActionId == null ? 0 : r.Better * r.Tick)) &&
             book.Remedies.Select(r => (r.ActionId, r.Condition, r.Elsewhere)).Distinct().Count() == book.Remedies.Length, "Invalid saved remedy finding.");
-        Require(book.Waits.All(w => w != null && Any(w.Condition) && w.Better is >= 0 and <= MaxCount && w.Ticks >= 0 && w.Ticks <= 16L * MaxCost && Past(w.Tick)) &&
+        Require(book.Waits.All(w => w != null && Any(w.Condition) && w.Better is >= 0 and <= MaxCount && w.Ticks >= 0 && w.Ticks <= 16L * MaxCost && w.Better + w.Ticks > 0 && Past(w.Tick)) &&
             book.Waits.Select(w => w.Condition).Distinct(StringComparer.Ordinal).Count() == book.Waits.Length, "Invalid saved wait finding.");
         if (book.Last is { } last)
             Require(last.ActionId != null && last.TargetId != null && actions.ContainsKey(last.ActionId) && targets.ContainsKey(last.TargetId) && Any(last.Condition) &&

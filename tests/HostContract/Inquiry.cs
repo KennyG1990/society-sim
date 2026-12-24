@@ -40,7 +40,7 @@ internal static partial class InquiryContract
         private int map;
 
         internal Town(int seed, int filling = 40, InquiryRule? rule = null, int people = 1, int meals = 3, string? slot = null, string? encoding = null,
-            bool host = false, bool nuts = false)
+            bool host = false, bool nuts = false, CompactionPolicy? compaction = null)
         {
             var random = new Random(seed);
             string Name(string what) => $"{"bcdfghklmnprstvz"[random.Next(16)]}{"aeiou"[random.Next(5)]}{"bcdfghklmnprstvz"[random.Next(16)]}{random.Next(100)}-{what}";
@@ -51,7 +51,7 @@ internal static partial class InquiryContract
             (Bowl, Nibble) = (Name("bowl"), Name("nibble"));
             People = [.. Enumerable.Range(0, people).Select(i => Name($"p{i}"))];
             this.slot = slot;
-            Manifest = new(1, $"inquiry-{seed}", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { CheckpointEncoding = encoding };
+            Manifest = new(1, $"inquiry-{seed}", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { CheckpointEncoding = encoding, Compaction = compaction };
             Game = EngineSession.Connect(Manifest, slot);
             if (rule != null) Require(Game.SetInquiry(rule), "The first setting must apply.");
             Game.DefineNeed(new("food", 100, 1));
