@@ -167,7 +167,7 @@ internal sealed partial class Behavior
 
     private Route? Investigate(ref Mind m,ActorIdentity identity,Participant actor,
         Dictionary<string,Sighting> known,List<Route> routes,long best,ref long depart,Route? detour=null,
-        bool hazardActive=false,long hereHazardScore=0,Func<List<Appointment>>? ahead=null,Func<ActionRule,long>? unmet=null)
+        bool hazardActive=false,long hereHazardScore=0,Func<List<Appointment>>? ahead=null,Func<ActionRule,long>? unmet=null,Plan? before=null)
     {
         Route? chosen=null;
         foreach (var row in m.Directions!)
@@ -175,7 +175,7 @@ internal sealed partial class Behavior
             var d=row.Report;
             // Don't leave for this one if another one later is worth more and they'd miss it.
             bool Keeps(Appointment a) => ahead?.Invoke().Any(b=>b.Value>a.Value && b.Rule.GoalId!=d.GoalId &&
-                !LeavesTimeFor(b,a.Route,known,actions[a.Rule.ActionId].Duration))!=true;
+                !LeavesTimeFor(b,a.Route,known,a.Value,actions[a.Rule.ActionId].Duration))!=true;
             if (ReadLead(m,row,identity,actor,known,routes,out string? problem,out long end,fits:hazardActive ? a=>
                 HazardAllows(a.Route,a.Value,hereHazardScore) && (tick+a.Route.Distance<a.Start || Keeps(a)) : null) is not {} lead)
             {
@@ -198,6 +198,8 @@ internal sealed partial class Behavior
                 continue;
             }
             if (!Keeps(lead)) continue;
+            // It's time to leave by the way they like best. In danger another one can still leave them time for what they were about to do.
+            if (hazardActive && before!=null && LeavesTimeFor(lead,before.First.Route,known,before.Value,before.First.Rule.Duration)) continue;
             chosen=route;
             best=value;
             m=m with { Choice=new(tick,"investigate",d.GoalId,end,value) };

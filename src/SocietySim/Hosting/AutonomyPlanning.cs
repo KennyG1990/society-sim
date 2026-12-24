@@ -303,7 +303,7 @@ internal sealed partial class Behavior
     // commitment that is worth more than the need, less the way (#425).
     private Route? ExploreInTime(Mind mind, Dictionary<string, Sighting> known, List<Route> routes, List<Appointment> later, long need, bool hazardActive, long hereHazardScore) =>
         NextExplorableRoute(mind.Profile.ActorId, routes, known, hazardActive, r => HazardAllows(r, need - r.Distance, hereHazardScore) &&
-            later.All(a => a.Value <= need - r.Distance || LeavesTimeFor(a, r, known)));
+            later.All(a => a.Value <= need - r.Distance || LeavesTimeFor(a, r, known, need - r.Distance)));
 
     // Nothing they know of would help, or not enough to be worth the way. So any commitment is worth more, and no danger is worth it.
     private Route? LookAnywhere(Mind mind, Dictionary<string, Sighting> known, List<Route> routes, Func<List<Appointment>> later, bool nothingLeft, bool hazardActive) =>
@@ -313,7 +313,7 @@ internal sealed partial class Behavior
     // Everything they start leaves time for every later commitment that is worth more (#427). With two steps, that's the end
     // of the second. What helps a need at 0 doesn't wait, for the same reason as exploring.
     private bool MayStart(List<Appointment>? later, long value, string place, long arrival, int duration, NeedEffect[] effects, Dictionary<string, Sighting> known, Participant actor) =>
-        later == null || later.All(a => a.Value <= value || LeavesTimeFor(a, place, arrival, known, duration)) || HelpsAtZero(actor, effects);
+        later == null || later.All(a => a.Value <= value || LeavesTimeFor(a, place, arrival, known, value, duration)) || HelpsAtZero(actor, effects);
 
     private bool HelpsAtZero(Participant actor, NeedEffect[] effects) =>
         effects.Any(e => e.Delta > 0 && actor.Levels.Any(l => l.NeedId == e.NeedId && Level(l, tick) == 0));
@@ -634,7 +634,7 @@ internal sealed partial class Behavior
             bool kept=Protected();
             if (mind.Directions!=null &&
                 Investigate(ref mind,identity,actor,known,routes,threshold,ref depart,choice?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,
-                    told => works ? 0 : Unmet(waiting==0 && (hazardActive || b.Deposit!=null), kept, told)) is {} lead)
+                    told => works ? 0 : Unmet(waiting==0 && (hazardActive || b.Deposit!=null), kept, told),plan) is {} lead)
             {
                 carryingRoute=lead;
                 plan=null;
@@ -693,7 +693,7 @@ internal sealed partial class Behavior
             search = null;
         string? searchGoalId = null;
         Route? trip = assigned || carryingRoute!=null || mind.Directions==null ? null
-            : Investigate(ref mind,identity,actor,known,routes,search?.Value ?? rival,ref depart,assetOffer?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,told => Unmet(true, commitmentProtected, told));
+            : Investigate(ref mind,identity,actor,known,routes,search?.Value ?? rival,ref depart,assetOffer?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,told => Unmet(true, commitmentProtected, told),plan);
         // The search already leaves time for everything later that is worth more. Only a lead worth more that they can follow now comes first.
         if (search!=null && trip==null)
         {
@@ -763,7 +763,7 @@ internal sealed partial class Behavior
                     continue;
                 }
                 // One that starts sooner must not make them miss one worth more.
-                if (Later().Any(b => b.Value > a.Value && b.Rule.GoalId != a.Rule.GoalId && !LeavesTimeFor(b, a.Route, known, actions[a.Rule.ActionId].Duration))) continue;
+                if (Later().Any(b => b.Value > a.Value && b.Rule.GoalId != a.Rule.GoalId && !LeavesTimeFor(b, a.Route, known, a.Value, actions[a.Rule.ActionId].Duration))) continue;
                 mind = mind with { Choice = new(tick, "investigate", a.Rule.GoalId, Math.Min(a.Start + a.Rule.End - a.Rule.Start, GoalHorizonEnd(a.Rule)), a.Value) };
                 return carryingRoute = a.Route;
             }
@@ -775,8 +775,9 @@ internal sealed partial class Behavior
         {
             if (hereSeverity > 0)
             {
+                // Coming back through a danger like the one they're in is no worse than staying.
                 var shelterPlan = TryPlanShelter(mind, known, routes, hereHazard!, hereHazardScore, context,
-                    r => Later().All(a => LeavesTimeFor(a, r, known)), memory);
+                    r => Later().All(a => LeavesTimeFor(a, r, known, hereHazardScore + 1)), memory);
                 if (shelterPlan.Step != null) return ClearDiscretionaryForPreemption(shelterPlan, "hazard");
                 mind = shelterPlan;
                 blockedForShelter = true;

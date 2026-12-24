@@ -245,7 +245,7 @@ internal sealed partial class Behavior
     private List<Route> WeightedRoutes(string origin,Dictionary<string,Sighting> known,RouteBook? book,string? actorId=null,bool careful=false)
     {
         bool dangerous=hazards.Count>0 && AnyActiveHazards();
-        // Of ways that are as good, the one with the least dangerous worst place. DistancesTo has to agree.
+        // Of ways that are as good, the one with the least dangerous worst place.
         var order=new PriorityQueue<Route,(long,long,int)>();
         var result=new List<Route>();
         var visited=new HashSet<string>();

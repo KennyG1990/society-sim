@@ -1461,9 +1461,9 @@ internal static partial class DangerOnTheWayContract
     /// <summary>They have to be somewhere later, and the short way back there isn't worth the danger.</summary>
     private static void WayBack(string root)
     {
-        // The chapel is 3 away. From there it's 2 to the attic through the bog, or 5 the way they came. The job is worth more than praying. They count
-        // on the safe way even if they would dare to take the other one. Otherwise they would get to the chapel and have to leave again at once.
-        foreach (var (severity, wait, chapel) in new[] { (0, 5, false), (0, 6, true), (1, 8, false), (1, 9, true), (100, 8, false), (100, 9, true) })
+        // The chapel is 3 away. From there it's 2 to the attic through the bog, or 5 the way they came. The job is worth more than praying. Praying is
+        // worth 676, so they'd go back through a small danger for it (200) but not through a bigger one (800), even though the job is worth that.
+        foreach (var (severity, wait, chapel) in new[] { (0, 5, false), (0, 6, true), (1, 5, false), (1, 6, true), (1, 8, true), (4, 8, false), (4, 9, true), (100, 8, false), (100, 9, true) })
             foreach (bool lead in new[] { false, true })
             {
                 using var land = new Land(Path.Combine(root, $"back-{severity}-{wait}-{lead}.sim"), "home-attic:2 home-chapel:3 chapel-bog:1 bog-attic:1", "", more: "altar-chapel") { Danger = "bog" };
@@ -1489,21 +1489,22 @@ internal static partial class DangerOnTheWayContract
             land.To(opens + 4);
             Require(land.Done("job") != null && land.Did("act", "chapel") == chapel, $"No way back, bog {bog}, mud {mud}: {land}");
         }
-        // Two ways back that are as good, but one of them has a place that isn't worth it.
+        // Two ways back that are as good, but one of them has a place that isn't worth it. Praying is worth more than the others.
         foreach (string where in new[] { "a1", "a2", "b1", "b2" })
         {
             string worse = where[..1], better = worse == "a" ? "b" : "a";
             using var land = new Land(Path.Combine(root, $"back-as-good-{where}.sim"), "home-attic:2 home>chapel:3 chapel-a1:1 a1-a2:1 a2-attic:1 chapel-b1:1 b1-b2:1 b2-attic:1", "", more: "altar-chapel") { Danger = where };
             land.Learn("attic", "a1", "a2", "b1", "b2", "chapel");
-            land.Report(26, 100);
-            land.Also(13, better + "1", better + "2");
+            land.Report(4, 100);
+            land.Also(2, better + "1", better + "2");
             long opens = land.Now + 40;
             land.Commit("job", 50, "attic", ticks: 5, wait: 40);
             land.Game.AddNeed(new(Me, "faith", 74));
             land.To(opens + 4);
             Require(land.Done("job") != null && land.Did("act", "chapel") && land.Did("arrived", better + "2") && land.Entered == 0, $"As good, but {where} is worse: {land}");
         }
-        // Two ways back that are as good, with the same danger at worst. One is short and leads through it twice, the other is 200 ticks longer. They don't know which one they'll take, so they leave early enough for both.
+        // Two ways back that are as good, with the same danger at worst. One is short and leads through it twice, the other is 200 ticks longer. If there's no time for
+        // the long one, they take the short one.
         foreach (string twice in new[] { "a", "b" })
         {
             string once = twice == "a" ? "b" : "a";
@@ -1519,7 +1520,7 @@ internal static partial class DangerOnTheWayContract
                 else land.Lose("faith", 26);
                 land.Log.Clear();
                 land.To(opens + 4);
-                Require(land.Done($"job-{wait}") != null && land.Did("act", "chapel") == (wait == 400), $"A short and a long way back, twice through {twice}, {wait} ticks: {land}");
+                Require(land.Done($"job-{wait}") != null && land.Did("act", "chapel"), $"A short and a long way back, twice through {twice}, {wait} ticks: {land}");
                 if (wait == 100) land.To(opens + 60);
             }
         }
@@ -1809,6 +1810,7 @@ internal static partial class DangerOnTheWayContract
         ("every reason", EveryReason), ("around", Around), ("too slow", TooSlow), ("no reason", NoReason), ("edge", Edge), ("inside", Inside), ("two steps", TwoSteps), ("elsewhere", Elsewhere), ("later", Later), ("goals", Goals), ("slowly", Slowly), ("orders", Orders), ("tickets", Tickets), ("naps", Naps), ("in the middle", InTheMiddle), ("hungrier", Hungrier), ("random maps", RandomMaps), ("same", Same),
         ("smaller first", SmallerFirst), ("work farther on", WorkFartherOn), ("two desks", TwoDesks), ("early", Early), ("nowhere near", NowhereNear), ("way back", WayBack),
         ("not any more", NotAnyMore), ("left unfinished", LeftUnfinished), ("saved", Saved),
+        ("worst place", WorstPlace), ("only the fast", OnlyTheFast), ("other choices", OtherChoices), ("rights", Rights),
     ];
 
     public static void Check(string directory)

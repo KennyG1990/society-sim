@@ -453,7 +453,7 @@ internal sealed partial class Behavior
     // follows a lead wants to be there when it opens. For a place they remember it's enough to be on time.
     private sealed record Appointment(Commitment Rule,Route Route,long Start,long Latest,long Value,bool Lead)
     {
-        internal Dictionary<string,int>? From;
+        internal Dictionary<string,List<(int Distance,long Danger)>>? From;
     }
 
     // They have every need the action changes, and enough left at the end for what it costs.
@@ -518,7 +518,7 @@ internal sealed partial class Behavior
         {
             long arrival=Math.Max(lead.Start,tick+lead.Route.Distance);
             if (all.All(a=>a.Value<=lead.Value || a.Rule.GoalId==lead.Rule.GoalId ||
-                LeavesTimeFor(a,lead.Route.Place,arrival,known,actions[lead.Rule.ActionId].Duration))) all.Add(lead);
+                LeavesTimeFor(a,lead.Route.Place,arrival,known,lead.Value,actions[lead.Rule.ActionId].Duration))) all.Add(lead);
         }
         return all;
     }
@@ -529,8 +529,8 @@ internal sealed partial class Behavior
 
     // How far it is to a place from everywhere else, along the roads they remember. A road back can be longer than
     // the road there, or closed. From a place they haven't seen they can go back the way they came, as far as they know.
-    // In danger it's the way they would take (see WeightedRoutes), and never one through a place that isn't worth its danger.
-    private Dictionary<string,int> DistancesTo(string target,Dictionary<string,Sighting> known,string actorId,long value)
+    // In danger these are all the ways that make sense (see AllWays). Without it's just the fastest.
+    private Dictionary<string,List<(int Distance,long Danger)>> WaysTo(string target,Dictionary<string,Sighting> known,string actorId)
     {
         bool dangerous=hazards.Count>0 && AnyActiveHazards();
         var into=new Dictionary<string,List<(string From,int Cost)>>(StringComparer.Ordinal);
@@ -548,46 +548,49 @@ internal sealed partial class Behavior
                 if (next==target || known.ContainsKey(next)) Road(place,next,cost);
                 if (!known.ContainsKey(next) && !removed.Contains(next)) Road(next,place,cost);
             }
-        var far=new Dictionary<string,int>(StringComparer.Ordinal);
-        var visited=new HashSet<string>(StringComparer.Ordinal);
-        var order=new PriorityQueue<(string Place,int Distance,long Danger),(long,long,int)>();
-        order.Enqueue((target,0,0),(0,0,0));
-        while (order.TryDequeue(out var way,out var rank))
+        var found=new Dictionary<string,List<(int Distance,long Danger)>>(StringComparer.Ordinal);
+        var order=new PriorityQueue<(string Place,int Distance,long Danger),(int,long)>();
+        order.Enqueue((target,0,0),(0,0));
+        while (order.TryDequeue(out var way,out _))
         {
-            if (!visited.Add(way.Place)) continue;
-            far.Add(way.Place,way.Distance);
-            long danger=dangerous ? DangerAt(way.Place,known) : 0;
-            if (danger>0 && value<=danger || !into.TryGetValue(way.Place,out var roads)) continue;
+            // The faster ones came before. This one only counts if it's less dangerous.
+            if (!found.TryGetValue(way.Place,out var before)) found.Add(way.Place,before=[]);
+            else if (before[^1].Danger<=way.Danger) continue;
+            before.Add((way.Distance,way.Danger));
+            if (!into.TryGetValue(way.Place,out var roads)) continue;
+            // The place they leave from doesn't count. They're there already.
+            long worst=dangerous ? Math.Max(way.Danger,DangerAt(way.Place,known)) : 0;
             foreach (var (from,cost) in roads)
-                if (!visited.Contains(from))
-                {
-                    long worst=Math.Max(way.Danger,danger);
-                    order.Enqueue((from,way.Distance+cost,worst),(rank.Item1+cost+danger,worst,-way.Distance-cost));
-                }
+                if (!found.TryGetValue(from,out var others) || others[^1].Danger>worst)
+                    order.Enqueue((from,way.Distance+cost,worst),(way.Distance+cost,worst));
         }
-        return far;
+        return found;
     }
 
-    private int? Between(string place,Appointment later,Dictionary<string,Sighting> known) =>
-        (later.From??=DistancesTo(later.Route.Place,known,later.Rule.ActorId,later.Value)).TryGetValue(place,out int far) ? far : null;
+    // How long each way from the place to the other commitment takes, if they'd take it. It may be more dangerous than the one they'd take from here
+    // as long as what they do before (worth) is worth that.
+    private IEnumerable<int> Between(string place,Appointment later,Dictionary<string,Sighting> known,long worth) =>
+        (later.From??=WaysTo(later.Route.Place,known,later.Rule.ActorId)).TryGetValue(place,out var ways)
+            ? ways.Where(w=>w.Danger==0 || w.Danger<later.Value && (w.Danger<=later.Route.Danger || w.Danger<worth)).Select(w=>w.Distance) : [];
 
     // They can go to the place, do something there and still be on time for the other one. This counts the whole way, not
     // just the first road, and they get there before the other one opens. Otherwise they would turn back halfway.
-    private bool LeavesTimeFor(Appointment later,Route place,Dictionary<string,Sighting> known,int stay=0) =>
-        LeavesTimeFor(later,place.Place,tick+place.Distance,known,stay);
+    private bool LeavesTimeFor(Appointment later,Route place,Dictionary<string,Sighting> known,long worth,int stay=0) =>
+        LeavesTimeFor(later,place.Place,tick+place.Distance,known,worth,stay);
 
-    private bool LeavesTimeFor(Appointment later,string place,long arrival,Dictionary<string,Sighting> known,int stay) =>
-        Between(place,later,known) is int back && arrival+stay+back<=later.Latest &&
-        arrival+(later.Lead ? back : 0)+Math.Min(stay,1)<=later.Start;
+    private bool LeavesTimeFor(Appointment later,string place,long arrival,Dictionary<string,Sighting> known,long worth,int stay) =>
+        arrival+Math.Min(stay,1)<=later.Start && Between(place,later,known,worth).Any(back=>arrival+stay+back<=later.Latest &&
+            arrival+(later.Lead ? back : 0)+Math.Min(stay,1)<=later.Start);
 
     // At home they wait until it opens if that's early enough. Everywhere else they leave so that they arrive when it opens.
     private long LeaveAt(Appointment later,string place,int distance,string home) =>
         place==home && !later.Lead && later.Start+distance<=later.Latest ? later.Start : later.Start-distance;
 
-    // They only go home if they get there before they would have to leave again.
+    // They only go home if they get there before they would have to leave again. It isn't worth any danger they wouldn't have from here.
     private bool CanGoHome(Appointment later,Route home,Dictionary<string,Sighting> known)
     {
-        if (Between(home.Place,later,known) is not int back) return false;
+        int back=Between(home.Place,later,known,0).DefaultIfEmpty(-1).Last();
+        if (back<0) return false;
         // From home they take the road they like best. It can be longer than the shortest one.
         if (Journey(later.Rule.ActorId)!=null && Routes(home.Place,known,later.Rule.ActorId).FirstOrDefault(r=>r.Place==later.Route.Place) is {} way)
             back=way.Distance;
@@ -647,7 +650,7 @@ internal sealed partial class Behavior
         // They also go no farther than they can come back from in time for something that is worth more. Equally near
         // places can be on the way there or in the other direction, so each one is checked.
         bool May(Route r) => Worth(r.Distance) is [var (_,value),..] && value>best && (!hazardActive || HazardAllows(r,value,hereHazardScore)) &&
-            ahead().All(a=>a.Value<=value || LeavesTimeFor(a,r,known));
+            ahead().All(a=>a.Value<=value || LeavesTimeFor(a,r,known,value));
         // The nearest places come first, and those they avoid come last.
         foreach (var near in routes.Where(r=>!known.ContainsKey(r.Place) && (!hazardActive || SafeToExplore(r.Place,known)))
             .GroupBy(r=>(Avoided:society?.Avoid(id,r.Place,tick)==true,r.Distance,r.Preference)).OrderBy(g=>g.Key.Avoided))
