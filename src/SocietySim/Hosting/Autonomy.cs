@@ -398,7 +398,8 @@ internal sealed partial class Behavior
         {
             if (mind.Help!=null || mind.HelpConcerns!=null) mind=CheckRelief(mind, directory);
             IndexTeacher(previous, false);
-            PlaceContact(previous, false);
+            // Whoever stays where they are doesn't have to be taken out and put back.
+            if (previous.Place != mind.Place || !Stands(mind)) PlaceContact(previous, false);
         }
         PlaceContact(mind, true);
         minds[mind.Profile.ActorId] = mind;

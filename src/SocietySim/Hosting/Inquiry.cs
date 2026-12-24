@@ -114,11 +114,25 @@ internal sealed partial class Behavior
     private static int Odds(int yes, int no) => Certain * (yes + 1) / (yes + no + 2);
 
     // Puts a finding back at the end, so the oldest stay in front. The new one never has to go.
-    private T[] Put<T>(T[] findings, T? prior, T next, Func<T, long> evidence) where T : class =>
-        [.. Kept([.. findings.Where(f => !ReferenceEquals(f, prior))], inquiry!.MaxFindings - 1, evidence), next];
+    private T[] Put<T>(T[] findings, T? prior, T next, Func<T, long> evidence) where T : class
+    {
+        var others = new T[findings.Length - (prior == null ? 0 : 1) + 1];
+        int count = 0;
+        foreach (var f in findings)
+            if (!ReferenceEquals(f, prior)) others[count++] = f;
+        if (count >= inquiry!.MaxFindings) return [.. Kept(others[..count], inquiry.MaxFindings - 1, evidence), next];
+        others[count] = next;
+        return others;
+    }
 
-    private static RemedyFinding? Record(InquiryState? book, string? action, string condition, bool? elsewhere) =>
-        book?.Remedies.FirstOrDefault(r => r.ActionId == action && r.Condition == condition && r.Elsewhere == elsewhere);
+    // This and the two like it run for every option of every decision, so they don't create anything.
+    private static RemedyFinding? Record(InquiryState? book, string? action, string condition, bool? elsewhere)
+    {
+        if (book == null) return null;
+        foreach (var r in book.Remedies)
+            if (r.ActionId == action && r.Condition == condition && r.Elsewhere == elsewhere) return r;
+        return null;
+    }
 
     private InquiryState Counted(InquiryState book, string? action, string condition, bool? elsewhere, bool better, long ticks = 0)
     {
@@ -149,8 +163,12 @@ internal sealed partial class Behavior
     }
 
     // How likely a condition gets better by itself within a time.
-    private static int ByItself(InquiryState book, string condition, long span) =>
-        book.Waits.FirstOrDefault(w => w.Condition == condition) is { } w ? (int)Math.Min(Certain, Certain * (long)w.Better * span / (w.Ticks + span)) : 0;
+    private static int ByItself(InquiryState book, string condition, long span)
+    {
+        foreach (var w in book.Waits)
+            if (w.Condition == condition) return (int)Math.Min(Certain, Certain * (long)w.Better * span / (w.Ticks + span));
+        return 0;
+    }
 
     // What they see here answers what they wanted to know about this place.
     private Mind SeeChanges(Mind mind, Sighting here, bool newPlace)
@@ -219,7 +237,6 @@ internal sealed partial class Behavior
     private Mind NoteOutcome(Mind mind, string action, bool worked, string[]? noticed, bool seen = false)
     {
         if (inquiry == null || noticed == null) return mind;
-        if (seen) noticed = [.. noticed.Where(c => c.StartsWith(Tagged, StringComparison.Ordinal))];
         var book = mind.Inquiry ?? new([], [], [], []);
         var failures = book.Failures;
         foreach (var f in book.Failures.Where(f => f.ActionId == action && (!seen || f.Condition.StartsWith(Tagged, StringComparison.Ordinal))))
@@ -362,7 +379,14 @@ internal sealed partial class Behavior
         string? other = WhomToAsk(mind);
         if (other != null) book = book with { Asked = [.. Recently(book.Asked), new(other, tick)] };
         var looked = new List<Wish>();
-        while (looked.Count < MaxWishes && wishes.Where(w => !looked.Contains(w)).OrderByDescending(w => w.Worth).FirstOrDefault() is { } wish)
+        Wish? Next()
+        {
+            Wish? next = null;
+            foreach (var w in wishes)
+                if ((next == null || w.Worth > next.Worth) && !looked.Contains(w)) next = w;
+            return next;
+        }
+        while (looked.Count < MaxWishes && Next() is { } wish)
         {
             looked.Add(wish);
             if (other != null) book = Hear(book, id, other, wish.Condition);
@@ -376,14 +400,17 @@ internal sealed partial class Behavior
             }
             long Worth(Option o, out bool proven)
             {
+                proven = false;
+                // Taking from a target doesn't fill it.
+                if (o.Target.TargetId == wish.Target) return 0;
                 bool? elsewhere = Elsewhere(wish.Site, o.Route.Place);
                 var record = Record(book, o.Rule.ActionId, wish.Condition, elsewhere);
                 // As long as nobody knows how long it takes to show, it's at least the way there and back.
                 int odds = Odds(id, book, o.Rule.ActionId, wish.Condition, elsewhere) - ByItself(book, wish.Condition,
                     UsualTime(record) ?? (Hearsay(book, o.Rule.ActionId, wish.Condition, elsewhere) is { } told ? UsualTime(told.Better, told.Ticks) : 2L * o.Route.Distance + o.Rule.Duration));
                 proven = record?.Better > 0 && odds > 0;
-                // Taking from a target doesn't fill it. And they do need the strength for it.
-                if (odds <= 0 || o.Target.TargetId == wish.Target || !HasStrengthFor(actor, o.Rule, tick + o.Route.Distance + o.Rule.Duration)) return 0;
+                // They do need the strength for it.
+                if (odds <= 0 || !HasStrengthFor(actor, o.Rule, tick + o.Route.Distance + o.Rule.Duration)) return 0;
                 // What it costs them counts, but not what it's good for by itself. Otherwise two shortages would make each other worth more.
                 return wish.Worth * odds / Certain + Math.Min(0, Score(actor, o.Rule, tick + o.Route.Distance, o.Route.Distance, o.FamilyOverride));
             }
@@ -423,16 +450,21 @@ internal sealed partial class Behavior
                 choice = choice with { Try = questions[0].Trial is { DoneAt: null } t && t.ActionId == action && t.TargetId == target ? t
                     : new(action, target, Odds(id, book, action, chosen.Condition, there), tick) { Elsewhere = there } };
         }
+        bool Has(Question q)
+        {
+            foreach (var x in questions)
+                if (x.Condition == q.Condition && x.SiteId == q.SiteId && x.TargetId == q.TargetId) return true;
+            return false;
+        }
         void Keep(IEnumerable<Question> others)
         {
             foreach (var q in others)
-                if (questions.Count < MaxQuestions && !questions.Any(x => x.Condition == q.Condition && x.SiteId == q.SiteId && x.TargetId == q.TargetId))
-                    questions.Add(q);
+                if (questions.Count < MaxQuestions && !Has(q)) questions.Add(q);
         }
         // Whatever they already did something about stays, so they learn whether it helped.
         Keep(book.Questions.Where(q => q.Trial?.DoneAt != null));
         foreach (var w in looked) Ask(w);
-        Keep(book.Questions.OrderByDescending(q => q.SeenAt));
+        if (!book.Questions.All(Has)) Keep(book.Questions.OrderByDescending(q => q.SeenAt));
         mind = mind with { Inquiry = book with { Questions = [.. questions] } };
         return choice ?? plan;
     }

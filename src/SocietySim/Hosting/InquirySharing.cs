@@ -12,34 +12,54 @@ public sealed record AskedActor(string ActorId, long Tick);
 
 internal sealed partial class Behavior
 {
-    private const int MaxHops = 3, MaxAsked = 8, MaxHearsay = 4;
+    private const int MaxHops = 3, MaxAsked = 8, MaxHearsay = 4, MaxWitnesses = 8;
 
-    // Those who are at a place and have an eye for what goes on there.
-    private IEnumerable<string> Present(string place, string except)
-    {
-        EnsureOccupantsIndex();
-        return (occupants!.GetValueOrDefault(place) ?? []).Where(x => x != except && !HasSustainedOccupancy(x) && NetworkTransit?.Invoke(x) != true);
-    }
+    // Whether somebody who's at a place has an eye for what goes on there.
+    private bool Attentive(string actor) => !HasSustainedOccupancy(actor) && NetworkTransit?.Invoke(actor) != true;
 
     // Whoever is there sees what somebody does and whether it works, but not what they need or how they feel.
     private void LetOthersSee(string who, string place, string action, string target, bool worked, string[]? noticed)
     {
         if (inquiry?.Watch != true) return;
-        foreach (string other in Present(place, who).Where(x => minds[x].Inquiry != null).ToArray())
+        var witnesses = Witnesses(who, place);
+        if (witnesses.Count == 0) return;
+        var visible = noticed?.Where(c => c.StartsWith(Tagged, StringComparison.Ordinal)).ToArray();
+        foreach (string other in witnesses)
         {
-            var mind = noticed == null ? minds[other] : NoteOutcome(minds[other], action, worked, noticed, seen: true);
-            minds[other] = worked ? Watch(mind, who, action, target) : mind;
+            var before = minds[other];
+            var mind = visible == null ? before : NoteOutcome(before, action, worked, visible, seen: true);
+            if (worked) mind = Watch(mind, who, action, target);
+            if (!ReferenceEquals(mind, before)) minds[other] = mind;
         }
+    }
+
+    // In a crowd nobody is seen by everyone. Who looks changes with the tick, so nobody always misses out.
+    private List<string> Witnesses(string who, string place)
+    {
+        string[] crowd = Crowd(place);
+        var witnesses = new List<string>(Math.Min(crowd.Length, MaxWitnesses));
+        if (crowd.Length == 0) return witnesses;
+        int first = (int)(SearchOrder(who, place, tick) % (uint)crowd.Length);
+        for (int i = 0; i < crowd.Length && witnesses.Count < MaxWitnesses; i++)
+            if (crowd[(first + i) % crowd.Length] is var x && x != who && minds[x].Inquiry != null && Attentive(x)) witnesses.Add(x);
+        return witnesses;
     }
 
     // They follow one case until something shows, or should have. Otherwise a busy place would only ever count the lucky ones.
     private Mind Watch(Mind mind, string who, string action, string target)
     {
         var book = mind.Inquiry!;
-        if (!book.Questions.Any(q => Follows(book, q, who, action, target, mind.Place))) return mind;
-        return mind with { Inquiry = book with { Questions = [.. book.Questions.Select(q => !Follows(book, q, who, action, target, mind.Place) ? q
-            : q with { Trial = new(action, target, Odds(mind.Profile.ActorId, book, action, q.Condition, Elsewhere(q.SiteId, mind.Place)), tick)
-                { Elsewhere = Elsewhere(q.SiteId, mind.Place), DoneAt = tick, SeenAt = q.SeenAt, Aside = true, By = who } })] } };
+        Question[]? questions = null;
+        for (int i = 0; i < book.Questions.Length; i++)
+        {
+            var q = book.Questions[i];
+            if (!Follows(book, q, who, action, target, mind.Place)) continue;
+            bool? elsewhere = Elsewhere(q.SiteId, mind.Place);
+            questions ??= [.. book.Questions];
+            questions[i] = q with { Trial = new(action, target, Odds(mind.Profile.ActorId, book, action, q.Condition, elsewhere), tick)
+                { Elsewhere = elsewhere, DoneAt = tick, SeenAt = q.SeenAt, Aside = true, By = who } };
+        }
+        return questions == null ? mind : mind with { Inquiry = book with { Questions = questions } };
     }
 
     private bool Follows(InquiryState book, Question q, string who, string action, string target, string place)
@@ -50,7 +70,10 @@ internal sealed partial class Behavior
         if (now is not { DoneAt: { } done, Aside: true }) return false;
         if (tick - done >= Patience(book, now, q.Condition)) return true;
         // Of all they see at once, they follow what they know least about.
-        return now.By != null && done == tick && (Known(action, Elsewhere(q.SiteId, place)), action, who).CompareTo((Known(now.ActionId, now.Elsewhere), now.ActionId, now.By)) < 0;
+        if (now.By == null || done != tick) return false;
+        int order = Known(action, Elsewhere(q.SiteId, place)) - Known(now.ActionId, now.Elsewhere);
+        if (order == 0) order = string.CompareOrdinal(action, now.ActionId);
+        return (order == 0 ? string.CompareOrdinal(who, now.By) : order) < 0;
 
         int Known(string what, bool? elsewhere) => Record(book, what, q.Condition, elsewhere) is { } r ? r.Better + r.Same : 0;
     }
@@ -60,11 +83,25 @@ internal sealed partial class Behavior
     {
         if (inquiry!.TellHops == null) return null;
         var asked = Recently(mind.Inquiry?.Asked);
-        return asked.Length >= MaxAsked ? null : Present(mind.Place, mind.Profile.ActorId).Where(x => !asked.Any(a => a.ActorId == x))
-            .OrderByDescending(x => Trust(mind.Profile.ActorId, x)).ThenBy(x => x, StringComparer.Ordinal).FirstOrDefault();
+        if (asked.Length >= MaxAsked) return null;
+        string id = mind.Profile.ActorId;
+        string? best = null;
+        int most = 0;
+        // In order of their names, so the first of those they trust the same stays.
+        foreach (string x in Crowd(mind.Place))
+            if (x != id && Trust(id, x) is var trust && (best == null || trust > most) && !Asked(x) && Attentive(x)) (best, most) = (x, trust);
+        return best;
+
+        bool Asked(string actor)
+        {
+            foreach (var a in asked)
+                if (a.ActorId == actor) return true;
+            return false;
+        }
     }
 
-    private AskedActor[] Recently(AskedActor[]? asked) => [.. (asked ?? []).Where(a => tick - a.Tick < inquiry!.WithinTicks)];
+    private AskedActor[] Recently(AskedActor[]? asked) =>
+        asked == null ? [] : asked.All(a => tick - a.Tick < inquiry!.WithinTicks) ? asked : [.. asked.Where(a => tick - a.Tick < inquiry!.WithinTicks)];
 
     private InquiryState Hear(InquiryState book, string who, string other, string condition)
     {
@@ -80,18 +117,37 @@ internal sealed partial class Behavior
     {
         if (mind.Inquiry is not { } book) return null;
         string id = mind.Profile.ActorId;
-        var own = book.Remedies.Where(r => r.ActionId != null && r.Condition == condition && r.Better > 0)
-            .Select(r => new HeardFinding(condition, r.ActionId!, r.Better, r.Same, r.Ticks, id, id, 1, tick) { Elsewhere = r.Elsewhere });
+        HeardFinding? told = null;
+        int most = 0;
+        foreach (var r in book.Remedies)
+            if (r.ActionId != null && r.Condition == condition && r.Better > 0 && Believed(r.ActionId, r.Elsewhere, r.Better, r.Ticks))
+                told = new(condition, r.ActionId, r.Better, r.Same, r.Ticks, id, id, 1, tick) { Elsewhere = r.Elsewhere };
         // Whoever has tried it themselves goes by that. And nobody needs to hear what they found out themselves.
-        var heard = (book.Heard ?? []).Where(h => h.Condition == condition && h.Hops < inquiry!.TellHops && h.Source != listener && Record(book, h.ActionId, condition, h.Elsewhere) == null)
-            .Select(h => h with { From = id, Hops = h.Hops + 1, Tick = tick });
-        return own.Concat(heard).Select(h => (Told: h, Belief: Odds(id, book, h.ActionId, condition, h.Elsewhere) - ByItself(book, condition, UsualTime(h.Better, h.Ticks))))
-            .Where(x => x.Belief > 0).OrderByDescending(x => x.Belief).ThenBy(x => x.Told.ActionId, StringComparer.Ordinal).ThenBy(x => x.Told.Elsewhere == true)
-            .Select(x => x.Told).FirstOrDefault();
+        foreach (var h in book.Heard ?? [])
+            if (h.Condition == condition && h.Hops < inquiry!.TellHops && h.Source != listener && Record(book, h.ActionId, condition, h.Elsewhere) == null && Believed(h.ActionId, h.Elsewhere, h.Better, h.Ticks))
+                told = h with { From = id, Hops = h.Hops + 1, Tick = tick };
+        return told;
+
+        // More than anything before. If it's the same, the order of the names decides, and what helped right there comes first.
+        bool Believed(string action, bool? elsewhere, int better, long ticks)
+        {
+            int belief = Odds(id, book, action, condition, elsewhere) - ByItself(book, condition, UsualTime(better, ticks));
+            int order = belief - most;
+            if (order == 0 && told != null) order = string.CompareOrdinal(told.ActionId, action);
+            if (order == 0 && told != null) order = told.Elsewhere == true ? 1 : 0;
+            if (order <= 0) return false;
+            most = belief;
+            return true;
+        }
     }
 
-    private static HeardFinding? Hearsay(InquiryState book, string? action, string condition, bool? elsewhere) =>
-        book.Heard?.FirstOrDefault(h => h.ActionId == action && h.Condition == condition && h.Elsewhere == elsewhere);
+    private static HeardFinding? Hearsay(InquiryState book, string? action, string condition, bool? elsewhere)
+    {
+        if (book.Heard == null) return null;
+        foreach (var h in book.Heard)
+            if (h.ActionId == action && h.Condition == condition && h.Elsewhere == elsewhere) return h;
+        return null;
+    }
 
     // How likely they think it is to help. What they heard counts like a few cases of their own at most, less with less trust and each time
     // it was told. Never tried and never heard of means even odds.

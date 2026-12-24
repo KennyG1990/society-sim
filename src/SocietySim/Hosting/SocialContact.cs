@@ -25,10 +25,13 @@ internal sealed partial class Behavior
         if (network != null) foreach (var mind in minds.Values) PlaceContact(mind, true);
     }
 
+    // Somebody who's at a place, not on the way.
+    private static bool Stands(Mind mind) => mind.RetiredAt == null && mind.Step is not { ActionId: null };
+
     private void PlaceContact(Mind mind, bool present)
     {
         TrackOccupant(mind, present);
-        if (society == null || mind.RetiredAt!=null || mind.Step is { ActionId: null }) return;
+        if (society == null || !Stands(mind)) return;
         if (!contacts.TryGetValue(mind.Place, out var local))
         {
             if (!present) return;

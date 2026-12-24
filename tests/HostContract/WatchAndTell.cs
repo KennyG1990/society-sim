@@ -413,11 +413,47 @@ internal static class WatchAndTellContract
                 Require((x.Case("ann")?.ActionId, x.Case("ann")?.By) == expected, $"{what}: she must follow {expected}, not {x.Case("ann")}.");
             }, ("ann", All(Wonders(), known)));
         }
+        // Capital letters come first, whatever language the computer is set to.
+        foreach (var (first, second, expected) in new[] { (("amy", "carry"), ("Zed", "carry"), ("carry", "Zed")), (("amy", "carry"), ("zed", "Sort"), ("Sort", "zed")) })
+        {
+            using var g = new Group(directory, Watching, [new("ann", "store"), new(first.Item1, "store"), new(second.Item1, "store")]);
+            g.Game.DefineAction(Sweep with { ActionId = "Sort" });
+            foreach (var (who, action) in new[] { first, second }) g.Job(who, action, action == "carry" ? "crates" : "broom3", 0, 50);
+            g.Knowing(x =>
+            {
+                x.Until(y => y.Did(first.Item1, first.Item2) && y.Did(second.Item1, second.Item2), "both must finish");
+                Require((x.Case("ann")?.ActionId, x.Case("ann")?.By) == expected, $"Of {first} and {second} she must follow {expected}, not {x.Case("ann")}.");
+            }, ("ann", Wonders()));
+        }
         // What she expects follows from what she knows about it, there and not here.
         using var e = new Group(directory, Watching, [new("ann", "store"), new("bob", "store")]);
         e.Job("bob", "carry", "crates", 0, 50);
         e.Knowing(x => Require(x.Until(y => y.Did("bob", "carry"), "Bob must carry").Case("ann") is { ExpectedBps: 8_000 }, $"She expects 4 of 5, not {x.Case("ann")}."),
             ("ann", All(Wonders(), Knows("carry", 3), Knows("carry", 0, 3, elsewhere: false))));
+    }
+
+    // At most 8 people notice what somebody does. It's not always the same ones, so in the end everybody gets to see something.
+    private static void InACrowd(string directory)
+    {
+        foreach (var (others, expected) in new[] { (1, 1), (7, 7), (8, 8), (9, 8), (20, 8) })
+        {
+            var times = new int[others];
+            for (int wait = 0; wait < (others > 8 ? 30 : 2); wait++)
+            {
+                string[] crowd = [.. Enumerable.Range(0, others).Select(i => $"w{i:00}")];
+                using var g = new Group(directory, Watching, [new("mia", "store"), .. crowd.Select(c => new Person(c, "store")), new("gus", "hall")]);
+                g.Job("mia", "carry", "crates", wait, wait + 20);
+                g.Knowing(x =>
+                {
+                    x.Until(y => y.Did("mia", "carry"), "Mia must carry");
+                    var saw = crowd.Where(c => x.Case(c)?.By == "mia").ToArray();
+                    Require(saw.Length == expected, $"{expected} of {others} notice it, not {saw.Length}.");
+                    Require(x.Case("gus") == null && x.Case("mia")?.By == null, "Neither Gus next door nor Mia herself.");
+                    for (int i = 0; i < others; i++) if (saw.Contains(crowd[i])) times[i]++;
+                }, [.. crowd.Append("gus").Append("mia").Select(c => (c, Wonders()))]);
+            }
+            if (others > 8) Require(times.Min() >= 3 && times.Max() < 30, $"Of {others} people, everybody notices some of 30 deliveries and nobody all of them: {string.Join(" ", times)}.");
+        }
     }
 
     // Taking a meal can't fill the shelf, and nobody gets a key because somebody else picks one up.
@@ -672,6 +708,7 @@ internal static class WatchAndTellContract
             ("the surest", All(Knows("sweep", 2, 1), Knows("carry", 6, 1)), "carry"),
             ("the surest, in another order", All(Knows("carry", 6, 1), Knows("sweep", 2, 1)), "carry"),
             ("both the same", All(Knows("sweep", 3), Knows("carry", 3)), "carry"),
+            ("both the same, right there", All(Knows("sweep", 3, elsewhere: false), Knows("carry", 3, elsewhere: false)), "carry"),
             ("nothing that never helped", Knows("carry", 0, 5), null),
             ("nothing that hasn't helped him, although he heard of it", All(Knows("carry", 0, 5), Told("cid", "cid", 1, "carry", 9)), null),
             ("what he found out himself rather than what he heard", All(Knows("sweep", 3), Told("cid", "cid", 1, "carry", 9)), "sweep"),
@@ -952,6 +989,7 @@ internal static class WatchAndTellContract
         WhoSeesIt(directory);
         OneCaseAtATime(directory);
         OfSeveralTheLeastKnown(directory);
+        InACrowd(directory);
         WhatCantHaveHelped(directory);
         TheySeeOthersFail(directory);
         TryingOut(directory);

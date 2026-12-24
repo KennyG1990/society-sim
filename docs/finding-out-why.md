@@ -57,7 +57,8 @@ Without `watch` and `tellHops` everybody finds out everything alone.
 
 - They have to be at that place, not on the way and not in a long activity such as a nap.
 - What they did themselves comes first, and they follow only one case at a time. If they see several at once, they follow the action they know least about.
-- If an action fails at a place with a tag, everybody there who already wonders about something or has found something out counts that too. They can't see what the other one needed.
+- In a crowd, at most 8 people notice each thing somebody does. Who they are changes from tick to tick.
+- If an action fails at a place with a tag, those who notice it count that too, if they already wonder about something or have found something out. They can't see what the other one needed.
 
 Whoever wonders about something usually tries something themselves. So watching matters most for those who can't, because they have a job there.
 

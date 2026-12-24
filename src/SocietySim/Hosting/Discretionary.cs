@@ -151,16 +151,25 @@ internal sealed partial class Behavior
             TrackOccupant(m, true);
     }
 
+    // The same as a list, for whoever looks around in a crowd often. It's made again after somebody has come or gone.
+    private readonly Dictionary<string, string[]> crowds = new(StringComparer.Ordinal);
+
+    private string[] Crowd(string place)
+    {
+        EnsureOccupantsIndex();
+        if (!crowds.TryGetValue(place, out var crowd)) crowds[place] = crowd = [.. occupants!.GetValueOrDefault(place) ?? []];
+        return crowd;
+    }
+
     private void TrackOccupant(Mind mind, bool present)
     {
-        if (occupants == null || mind.RetiredAt != null || mind.Step is { ActionId: null }) return;
+        if (occupants == null || !Stands(mind)) return;
         if (!occupants.TryGetValue(mind.Place, out var local))
         {
             if (!present) return;
             occupants[mind.Place] = local = new(StringComparer.Ordinal);
         }
-        if (present) local.Add(mind.Profile.ActorId);
-        else local.Remove(mind.Profile.ActorId);
+        if (present ? local.Add(mind.Profile.ActorId) : local.Remove(mind.Profile.ActorId)) crowds.Remove(mind.Place);
     }
 
     private void TrackDiscretionaryActor(Mind mind)
