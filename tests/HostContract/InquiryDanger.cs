@@ -30,7 +30,7 @@ internal static partial class InquiryContract
         static Site Seen(Site site) => site with { Targets = [.. site.Targets.Select(t => t switch { "shelf" => "shelf:meal:0", "crates" => "crates:crate:1000", _ => "broom:dirt:1000" })] };
         Site[] others = [.. sites.Where(p => p.SiteId != "room").Select(Seen)];
         // They know that carrying helps, and that sweeping doesn't. So nothing is just tried out.
-        JsonObject[] known = [Helped("carry", "short:meal", 8, 0, elsewhere: helps != shelf), Helped("sweep", "short:meal", 0, 64, elsewhere: shelf != "room"), Helped(null, "short:meal", 0, 64), .. second ? new[] { Helped("bring", "short:meal", 8, 0) } : []];
+        JsonObject[] known = [Helped("carry", "short:meal", 8, 0, elsewhere: helps != shelf), Helped("sweep", "short:meal", 0, 16, elsewhere: shelf != "room"), Helped(null, "short:meal", 0, 16), .. second ? new[] { Helped("bring", "short:meal", 8, 0) } : []];
         s.Knowing(Has("remedies", known), then, Saw(others));
     }
 

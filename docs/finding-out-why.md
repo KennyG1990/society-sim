@@ -99,5 +99,5 @@ Use this to show what somebody believes, or why they do something odd. Don't use
 - **Where many take from the same shelf,** somebody else may empty it before they see that their work helped, or fill it when theirs did nothing. They count what they see. So they learn more slowly there, and believe more things that aren't true.
 - **Give them time to learn.** Somebody who starts out hungry with no spare meals may not find the answer in time. That's up to the game, as is how filling a meal is.
 - Findings stay with the actor. They don't pass them on to others yet. An actor who retires loses them.
-- They count up to 64 cases for each finding. Then both sides are halved, so newer cases weigh more and they can change their mind.
+- For each remedy they count up to 16 cases, for each failure up to 64. Then both sides are halved, so newer cases weigh more and they can change their mind. It's fewer for remedies because something that only seemed to help would otherwise keep them from trying anything else for a long time.
 - Saves: see [Save a larger world](checkpoint-encoding.md). Without the call nothing changes, neither saves nor choices.

@@ -70,12 +70,12 @@ internal static partial class InquiryContract
     {
         foreach (var (meal, rest, letDown, looks) in new[]
         {
-            (40, 72, 0, true), (40, 72, 60, false), // A nap is worth 784, a meal 3200.
-            (8, 68, 0, false), (8, 68, 60, false), // A nap is worth 1024, a small meal 896.
+            (40, 72, 0, true), (40, 72, 16, false), // A nap is worth 784, a meal 3200.
+            (8, 68, 0, false), (8, 68, 16, false), // A nap is worth 1024, a small meal 896.
         })
         {
             using var s = new Scene(directory, [At("room", ["yard"], ["shelf", "bed"]), At("yard", ["room"], [])], [Eat with { Effects = [new("food", meal)] }, new("nap", 1, "bed", 1, 3, [new("rest", 100)])], [Shelf, ("bed", "bed", 50)], rest: rest);
-            s.Knowing(Has("remedies", letDown == 0 ? [Helped("nap", "short:meal", 0, 60)] : [Helped("nap", "short:meal", 0, 60), Helped(null, "short:meal", 0, letDown)]), a =>
+            s.Knowing(Has("remedies", letDown == 0 ? [Helped("nap", "short:meal", 0, 16)] : [Helped("nap", "short:meal", 0, 16), Helped(null, "short:meal", 0, letDown)]), a =>
             {
                 a.Run();
                 bool went = a.Events.Any(e => e.Kind == "explore") || a.Ann.Step?.Purpose == "explore";
@@ -88,7 +88,7 @@ internal static partial class InquiryContract
         {
             using var s = new Scene(directory, [At("room", ["yard"], ["shelf", "bowl"]), At("yard", ["room"], [])],
                 [Eat with { Effects = [new("food", 40), new("rest", 1)] }, new("nibble", 1, "nut", 1, 3, [new("food", 5)]), .. beds ? new ActionRule[] { new("nap", 1, "bed", 1, 3, [new("rest", 100)]) } : []], beds ? [Shelf, ("bowl", "nut", 50), ("bed", "bed", 50)] : [Shelf, ("bowl", "nut", 50)], rest: 10);
-            s.Knowing(Has("remedies", Helped(null, "short:meal", 0, 64), Helped("nibble", "short:meal", 0, 64)), a =>
+            s.Knowing(Has("remedies", Helped(null, "short:meal", 0, 16), Helped("nibble", "short:meal", 0, 16)), a =>
             {
                 a.Run();
                 Require((a.Events.Any(e => e.Kind == "explore") || a.Ann.Step?.Purpose == "explore") == beds, beds ? "They must look for a bed." : "There's nothing else to look for.");
@@ -103,7 +103,7 @@ internal static partial class InquiryContract
         ActionRule nibble = new("nibble", 1, "nut", 1, 3, [new("food", 9)]);
         // They aren't allowed to take the meals. Nuts are worth 999, half a meal 1600, but another place changes nothing about that.
         using (var s = new Scene(directory, places, [Eat with { RequiredTag = "guest" }, nibble], [("shelf", "meal", 50), ("bowl", "nut", 50), ("table", "feast", 0)]))
-            s.Knowing(Has("remedies", Helped("nibble", "without:guest", 0, 64)), a => Require(a.Run().Events[0].Step is { ActionId: "nibble" }, $"Nobody becomes a guest by walking around. {a.Events[0]}"));
+            s.Knowing(Has("remedies", Helped("nibble", "without:guest", 0, 16)), a => Require(a.Run().Events[0].Step is { ActionId: "nibble" }, $"Nobody becomes a guest by walking around. {a.Events[0]}"));
         // A feast costs more than it's worth to them. There may still be a meal somewhere, and that's worth more than a nap.
         using (var s = new Scene(directory, places, [Eat, new("feast", 1, "feast", 1, 3, [new("food", 60)], Cost: 9_000), new("nap", 1, "bed", 1, 3, [new("rest", 100)])], [("shelf", "bed", 50), ("bowl", "nut", 0), ("table", "feast", 0)]))
             Require(s.Run().Events[0].Kind == "explore", $"They must look for a meal. {s.Events[0]}");
@@ -112,7 +112,7 @@ internal static partial class InquiryContract
         {
             using var s = new Scene(directory, [At("room", ["yard"], ["shelf", first, "broom"]), At("yard", ["room"], [])],
                 [Eat, new("snack", 1, "biscuit", 1, 3, [new("food", 30), new("rest", 30)]), Sweep with { Effects = [new("rest", -1), new("food", 7)] }], [Shelf, (first, "biscuit", 0), Broom], rest: 60);
-            s.Knowing(Has("remedies", Helped(null, "short:meal", 0, 64), Helped(null, "short:biscuit", 0, 64), Helped("sweep", "short:meal", 0, 64), Helped("sweep", "short:biscuit", 0, 64)), a => Require(a.Run().Ann.Step is { ActionId: "sweep" }, "New places never had any biscuits, so they sweep."));
+            s.Knowing(Has("remedies", Helped(null, "short:meal", 0, 16), Helped(null, "short:biscuit", 0, 16), Helped("sweep", "short:meal", 0, 16), Helped("sweep", "short:biscuit", 0, 16)), a => Require(a.Run().Ann.Step is { ActionId: "sweep" }, "New places never had any biscuits, so they sweep."));
         }
     }
 

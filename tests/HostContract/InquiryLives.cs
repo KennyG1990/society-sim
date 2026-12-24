@@ -197,7 +197,7 @@ internal static partial class InquiryContract
             {
                 using var s = new Scene(directory, [At("room", [], ["shelf", "bed"], cold ? ["cold"] : [])], [Eat, new("nap", 1, "bed", 1, 3, [new("rest", 100)], Cost: 10_000 - other)], [("shelf", "meal", 50), ("bed", "bed", 50)], rest: 0);
                 // Neither does anything about the cold, and they know that.
-                s.Knowing(book => { Has("failures", finding)(book); Has("remedies", Helped("nap", "tag:cold", 0, 62), Helped("eat", "tag:cold", 0, 62))(book); }, x => Require(x.Run().Ann.Step?.ActionId == (other > worth ? "nap" : "eat"), $"{what}: it must be worth {worth}, next to {other}."), wins + losses == 0 ? null : Went("eat", ("shelf", wins, losses)));
+                s.Knowing(book => { Has("failures", finding)(book); Has("remedies", Helped("nap", "tag:cold", 0, 16), Helped("eat", "tag:cold", 0, 16))(book); }, x => Require(x.Run().Ann.Step?.ActionId == (other > worth ? "nap" : "eat"), $"{what}: it must be worth {worth}, next to {other}."), wins + losses == 0 ? null : Went("eat", ("shelf", wins, losses)));
             }
         }
         // Something that helps is worth less if it probably fails. As long as that's as likely as not, they don't doubt it.
@@ -251,16 +251,16 @@ internal static partial class InquiryContract
         // Food at 0: a meal is worth 100² - 60² = 6400. At 1 it's 6320. A nap is worth 40² = 1600, the effort 41² - 40² = 81.
         foreach (var (what, food, place, nut, remedies, does, worth) in new (string, int, bool, int?, JsonObject[], string, long)[]
         {
-            ("two ideas", 0, false, null, [Helped("carry", "short:meal", 0, 62), Helped("nap", "short:meal", 0, 8)], "nap", 640 * 5),
-            ("one idea", 0, false, null, [Helped("carry", "short:meal", 0, 8), Helped("nap", "short:meal", 0, 62)], "carry", (640 - 81) * 5),
-            ("still something left", 1, false, null, [Helped("carry", "short:meal", 0, 8), Helped("nap", "short:meal", 0, 62)], "nap", 0),
-            ("a nut that costs too much", 0, false, 10_000, [Helped("carry", "short:meal", 0, 8), Helped("nap", "short:meal", 0, 62), Helped("nibble", "short:meal", 0, 62)], "carry", (640 - 81) * 5),
-            ("a nut helps", 0, false, 0, [Helped("carry", "short:meal", 0, 8), Helped("nap", "short:meal", 0, 62), Helped("nibble", "short:meal", 0, 62)], "nap", 0),
-            ("a new place", 0, true, null, [Helped("carry", "short:meal", 0, 18), Helped(null, "short:meal", 0, 8), Helped("nap", "short:meal", 0, 62)], "yard", 0),
-            ("a new place, still something left", 1, true, null, [Helped("carry", "short:meal", 0, 18), Helped(null, "short:meal", 0, 8), Helped("nap", "short:meal", 0, 62)], "nap", 0),
-            ("a new place that's less likely", 0, true, null, [Helped("carry", "short:meal", 0, 8), Helped(null, "short:meal", 0, 18), Helped("nap", "short:meal", 0, 62)], "carry", (640 - 81) * 5),
-            ("no new place", 0, false, null, [Helped("carry", "short:meal", 0, 18), Helped(null, "short:meal", 0, 0 + 8), Helped("nap", "short:meal", 0, 62)], "carry", (320 - 81) * 10),
-            ("a good idea", 0, false, null, [Helped("carry", "short:meal", 8, 0), Helped("nap", "short:meal", 0, 62)], "carry", 5_760 - 81),
+            ("two ideas", 0, false, null, [Helped("carry", "short:meal", 0, 16), Helped("nap", "short:meal", 0, 8)], "nap", 640 * 5),
+            ("one idea", 0, false, null, [Helped("carry", "short:meal", 0, 8), Helped("nap", "short:meal", 0, 16)], "carry", (640 - 81) * 5),
+            ("still something left", 1, false, null, [Helped("carry", "short:meal", 0, 8), Helped("nap", "short:meal", 0, 16)], "nap", 0),
+            ("a nut that costs too much", 0, false, 10_000, [Helped("carry", "short:meal", 0, 8), Helped("nap", "short:meal", 0, 16), Helped("nibble", "short:meal", 0, 16)], "carry", (640 - 81) * 5),
+            ("a nut helps", 0, false, 0, [Helped("carry", "short:meal", 0, 8), Helped("nap", "short:meal", 0, 16), Helped("nibble", "short:meal", 0, 16)], "nap", 0),
+            ("a new place", 0, true, null, [Helped("carry", "short:meal", 0, 14), Helped(null, "short:meal", 0, 8), Helped("nap", "short:meal", 0, 16)], "yard", 0),
+            ("a new place, still something left", 1, true, null, [Helped("carry", "short:meal", 0, 14), Helped(null, "short:meal", 0, 8), Helped("nap", "short:meal", 0, 16)], "nap", 0),
+            ("a new place that's less likely", 0, true, null, [Helped("carry", "short:meal", 0, 8), Helped(null, "short:meal", 0, 14), Helped("nap", "short:meal", 0, 16)], "carry", (640 - 81) * 5),
+            ("no new place", 0, false, null, [Helped("carry", "short:meal", 0, 8), Helped(null, "short:meal", 0, 3), Helped("nap", "short:meal", 0, 16)], "carry", (640 - 81) * 5),
+            ("a good idea", 0, false, null, [Helped("carry", "short:meal", 8, 0), Helped("nap", "short:meal", 0, 16)], "carry", 5_760 - 81),
         })
         {
             using var s = new Scene(directory, place ? [At("room", ["yard"], ["shelf", "crates", "bed"]), At("yard", ["room"], [])] : [At("room", [], ["shelf", "crates", "bed", .. nut != null ? new[] { "bowl" } : []])],

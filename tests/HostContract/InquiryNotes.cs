@@ -95,8 +95,8 @@ internal static partial class InquiryContract
             var (often, once) = (Failed("sweep", "low:food", 0, 9, 1, 0), Failed("eat", "low:food", 1, 0, 0, 0));
             s.Knowing(Has("failures", often, once), x => Require(x.Game.SetInquiry(new(2, 1, 12)) && Failures(x) == "sweep low:food 0:9 1:0", $"It also counts when it went wrong without it: {Failures(x)}."));
             // Of what never helped, they rather keep what they tried often. They'd only try it again.
-            s.Knowing(Has("remedies", Helped("carry", "short:meal", 0, 20), Helped("sweep", "short:meal", 0, 3)), x => Require(x.Game.SetInquiry(new(2, 1, 12)) && Remedies(x) == "carry meal 0:20", $"What they tried more often stays: {Remedies(x)}."));
-            s.Knowing(Has("remedies", Helped("carry", "short:meal", 0, 62), Helped("sweep", "short:meal", 1, 9)), x => Require(x.Game.SetInquiry(new(2, 1, 12)) && Remedies(x) == "sweep meal 1:9", $"What helped once stays: {Remedies(x)}."));
+            s.Knowing(Has("remedies", Helped("carry", "short:meal", 0, 16), Helped("sweep", "short:meal", 0, 3)), x => Require(x.Game.SetInquiry(new(2, 1, 12)) && Remedies(x) == "carry meal 0:16", $"What they tried more often stays: {Remedies(x)}."));
+            s.Knowing(Has("remedies", Helped("carry", "short:meal", 0, 16), Helped("sweep", "short:meal", 1, 0)), x => Require(x.Game.SetInquiry(new(2, 1, 12)) && Remedies(x) == "sweep meal 1:0", $"What helped once stays: {Remedies(x)}."));
         }
         using var full = new Scene(directory, Alone("shelf"), [Eat, Sweep], [("shelf", "meal", 50), Broom], rule: new(1, 2, 12), host: true) { Works = _ => false };
         full.Knowing(Has("failures", Failed("sweep", "low:rest", 0, 60, 0, 0), Failed("sweep", "low:food", 1, 0, 0, 0)), x =>
@@ -152,18 +152,18 @@ internal static partial class InquiryContract
                 }, saw);
             }
         }
-        JsonObject Useless(string? action, string resource = "meal") => Helped(action, "short:" + resource, 0, 62);
+        JsonObject Useless(string? action, string resource = "meal") => Helped(action, "short:" + resource, 0, 16);
         // The yard is one tick away.
         Site[] house = [At("room", ["yard"], ["shelf", "bowl", "bed"]), At("yard", ["room"], [])];
         ActionRule nibble = new("nibble", 1, "nut", 1, 3, [new("food", 10)]);
-        // Looking somewhere new helped in none of 18 cases, so it has a chance of 1 in 20. A meal is worth 100² - 60² = 6400, or 6320 with 1 left.
-        Weigh("a new place is an idea like any other", 6_400 * 500 / All * (All / 2 / 500) - 1, "yard", house, [Eat], [Shelf, ("bowl", "nut", 0)], 0, Has("remedies", Helped(null, "short:meal", 0, 18), Useless("nap")));
+        // Looking somewhere new helped in none of 14 cases, so it has a chance of 1 in 16. A meal is worth 100² - 60² = 6400, or 6320 with 1 left.
+        Weigh("a new place is an idea like any other", 6_400 * 625 / All * (All / 2 / 625) - 1, "yard", house, [Eat], [Shelf, ("bowl", "nut", 0)], 0, Has("remedies", Helped(null, "short:meal", 0, 14), Useless("nap")));
         Weigh("only while there's no food left", 6_320 * 1_000 / All - 1, "yard", house, [Eat], [Shelf, ("bowl", "nut", 0)], 1, Has("remedies", Helped(null, "short:meal", 0, 8), Useless("nap")));
         // At 40 a meal is worth 60² - 20² = 3200, and a nut 60² - 50² = 1100. Nobody has ever looked for nuts somewhere else.
-        Weigh("what counts is worth times chance", 1_100 * 5_000 / All - 1, "yard", house, [Eat, nibble], [Shelf, ("bowl", "nut", 0)], 40, Has("remedies", Helped(null, "short:meal", 0, 18), Useless("nap"), Useless("nap", "nut")));
+        Weigh("what counts is worth times chance", 1_100 * 5_000 / All - 1, "yard", house, [Eat, nibble], [Shelf, ("bowl", "nut", 0)], 40, Has("remedies", Helped(null, "short:meal", 0, 14), Useless("nap"), Useless("nap", "nut")));
         // The same table the other way round.
         Weigh("whichever comes first", 1_100 * 5_000 / All - 1, "yard", [house[0] with { Targets = ["bowl", "shelf", "bed"] }, house[1]], [nibble, Eat], [("bowl", "nut", 0), Shelf], 40,
-            Has("remedies", Helped(null, "short:meal", 0, 18), Useless("nap"), Useless("nap", "nut")));
+            Has("remedies", Helped(null, "short:meal", 0, 14), Useless("nap"), Useless("nap", "nut")));
     }
 
     private static void HowUnlikelyIdeasCount(string directory)
@@ -178,15 +178,15 @@ internal static partial class InquiryContract
                     Require((step?.ActionId ?? step?.Destination) == does && x.Ann.Choice?.Value == worth, $"{what}: they must {does} for {worth}, not {step?.ActionId ?? step?.Destination} for {x.Ann.Choice?.Value}.");
                 }, saw);
         }
-        // Carrying fails in the cold (1 in 5 of what they'd expect), and it helped in none of 8 cases. Together that's 2 in 100, and the best idea counts like one half.
-        long value = (640 - 81) * 2 * 1_000 / 10_000;
-        Expect("it probably doesn't even work", new Scene(directory, [At("room", [], ["shelf", "crates", "bed"], "cold")], [Eat, Carry, nap], [Shelf, Crates, ("bed", "bed", 50)], food: 0, rest: 60), "carry", value * 25,
-            book => { Has("remedies", Helped("carry", "short:meal", 0, 8), Helped("nap", "short:meal", 0, 62))(book); Has("failures", Failed("carry", "tag:cold", 8, 0, 0, 8))(book); });
+        // Carrying fails in the cold (1 in 5 of what they'd expect), and it didn't help the one time they tried, so 1 in 3. Together that's 666 in 10,000, and the best idea counts like one half.
+        long value = (6_400 * 3_333 / 10_000 - 81) * 2 * 1_000 / 10_000;
+        Expect("it probably doesn't even work", new Scene(directory, [At("room", [], ["shelf", "crates", "bed"], "cold")], [Eat, Carry, nap], [Shelf, Crates, ("bed", "bed", 50)], food: 0, rest: 60), "carry", value * (10_000 * 5_000 / 666) / 10_000,
+            book => { Has("remedies", Helped("carry", "short:meal", 0, 1), Helped("nap", "short:meal", 0, 16))(book); Has("failures", Failed("carry", "tag:cold", 8, 0, 0, 8))(book); });
         // Carrying nearly always helps, but there's nothing to carry. Harvesting helped in none of 8 cases.
         long crate = 6_400 * 9_000 / 10_000 - 81, chance = 1_000 * crate / 6_400;
         Expect("one step before", new Scene(directory, Alone("shelf", "crates", "field", "bed"), [Eat, Carry, nap, new("harvest", 1, "corn", 1, 3, [new("rest", -1)])], [Shelf, ("crates", "crate", 0), ("field", "corn", 50), ("bed", "bed", 50)], food: 0, rest: 60),
             "harvest", (crate * 1_000 / 10_000 - 81) * (10_000 * 5_000 / chance) / 10_000,
-            Has("remedies", Helped("carry", "short:meal", 8, 0), Helped("harvest", "short:crate", 0, 8), Helped("harvest", "short:meal", 0, 62), Helped("nap", "short:meal", 0, 62), Helped("nap", "short:crate", 0, 62)));
+            Has("remedies", Helped("carry", "short:meal", 8, 0), Helped("harvest", "short:crate", 0, 8), Helped("harvest", "short:meal", 0, 16), Helped("nap", "short:meal", 0, 16), Helped("nap", "short:crate", 0, 16)));
         // They want to see whether it helped, although they don't expect much.
         var there = Asks("meal", "room", "carry", "crates", 1_000, 19);
         there["trial"]!["elsewhere"] = true;
@@ -202,7 +202,7 @@ internal static partial class InquiryContract
         using var s = new Scene(directory, Alone("shelf", "crates", "field"), [Eat, Carry, new("harvest", 1, "corn", 1, 1, [new("rest", -1)])], [Shelf, ("crates", "crate", 0), ("field", "corn", 50)], food: 0, hunger: 100, start: 20);
         s.Knowing(book =>
         {
-            Has("remedies", Helped("carry", "short:meal", 8, 0), Helped("harvest", "short:crate", 0, 62), Helped("harvest", "short:meal", 0, 62))(book);
+            Has("remedies", Helped("carry", "short:meal", 8, 0), Helped("harvest", "short:crate", 0, 16), Helped("harvest", "short:meal", 0, 16))(book);
             Has("waits", Watched("short:meal", 17, 18))(book);
         }, x => Require(x.Run().Events[0].Step?.ActionId == "harvest", "They must try it."));
     }

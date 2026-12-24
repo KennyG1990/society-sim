@@ -70,7 +70,8 @@ public sealed partial class EngineSession
 
 internal sealed partial class Behavior
 {
-    private const int MaxQuestions = 8, MaxWishes = 8, MaxWishDepth = 3, MaxCount = 64, Certain = 10_000;
+    // What helps is forgotten sooner than what goes with failure. Otherwise something that only seemed to help for a while keeps them from trying anything else.
+    private const int MaxQuestions = 8, MaxWishes = 8, MaxWishDepth = 3, MaxCount = 64, MaxTries = 16, Certain = 10_000;
     private const string ShortOf = "short:", Tagged = "tag:", Lacking = "without:", Low = "low:";
     // Null until the host sets it, so other worlds keep their saves unchanged.
     private InquiryRule? inquiry;
@@ -115,7 +116,7 @@ internal sealed partial class Behavior
     }
 
     // They'd rather forget what never helped than what did. Otherwise many useless things would push out the one that isn't.
-    private static long Evidence(RemedyFinding r) => (r.Better > 0 ? 2 * MaxCount : 0) + r.Better + r.Same;
+    private static long Evidence(RemedyFinding r) => (r.Better > 0 ? 2 * MaxTries : 0) + r.Better + r.Same;
     // What never went wrong tells them nothing yet.
     private static long Evidence(FailureFinding f) => f.FailedWith + f.FailedWithout == 0 ? 0 : Cases(f);
     private static int Cases(FailureFinding f) => f.FailedWith + f.WorkedWith + f.FailedWithout + f.WorkedWithout;
@@ -151,7 +152,7 @@ internal sealed partial class Behavior
         var (yes, no, took) = (prior?.Better ?? 0, prior?.Same ?? 0, prior?.Ticks ?? 0);
         if (corrects) no = Math.Max(0, no - 1);
         // The usual time stays the same.
-        if (yes + no >= MaxCount) (yes, no, took) = (yes / 2, no / 2, yes == 0 ? 0 : took * (yes / 2) / yes);
+        if (yes + no >= MaxTries) (yes, no, took) = (yes / 2, no / 2, yes == 0 ? 0 : took * (yes / 2) / yes);
         return book with { Remedies = Put(book.Remedies, prior, new(condition, yes + (better ? 1 : 0), no + (better ? 0 : 1), took + (better ? ticks : 0), tick)
             { ActionId = action, Elsewhere = elsewhere }, Evidence) };
     }
@@ -600,7 +601,7 @@ internal sealed partial class Behavior
         Require(inquiry != null && mind.RetiredAt == null && book.Questions.Length <= MaxQuestions && book.Failures.Length <= inquiry.MaxFindings && book.Remedies.Length <= inquiry.MaxFindings &&
             book.Waits.Length <= inquiry.MaxFindings, "Invalid saved inquiry limits.");
         bool Past(long at) => at >= 0 && at <= tick;
-        bool Count(params int[] counts) => counts.All(n => n >= 0) && counts.Sum(n => (long)n) is > 0 and <= MaxCount;
+        bool Count(int max, params int[] counts) => counts.All(n => n >= 0) && counts.Sum(n => (long)n) is > 0 and var sum && sum <= max;
         bool Named(string? condition, string kind) => condition != null && condition.StartsWith(kind, StringComparison.Ordinal) && ModuleCatalog.ValidId(condition[kind.Length..]);
         bool Resource(string? condition) => Named(condition, ShortOf) && resources.ContainsKey(condition![ShortOf.Length..]);
         bool Any(string? condition) => Resource(condition) || Named(condition, Tagged) || Named(condition, Lacking);
@@ -622,10 +623,10 @@ internal sealed partial class Behavior
                         t.SeenAt >= 0 && t.SeenAt <= t.DoneAt && t.SeenAt <= q.SeenAt), "Invalid saved trial.");
         }
         Require(book.Failures.All(f => f != null && f.ActionId != null && actions.ContainsKey(f.ActionId) && (Named(f.Condition, Tagged) || Named(f.Condition, Low) && needs.ContainsKey(f.Condition[Low.Length..])) &&
-                Count(f.FailedWith, f.WorkedWith, f.FailedWithout, f.WorkedWithout) && Past(f.Tick)) &&
+                Count(MaxCount, f.FailedWith, f.WorkedWith, f.FailedWithout, f.WorkedWithout) && Past(f.Tick)) &&
             book.Failures.Select(f => (f.ActionId, f.Condition)).Distinct().Count() == book.Failures.Length, "Invalid saved failure finding.");
         Require(book.Remedies.All(r => r != null && (r.ActionId == null ? r.Elsewhere == null && Resource(r.Condition) : actions.ContainsKey(r.ActionId) && Any(r.Condition) && (r.Elsewhere == null || !Named(r.Condition, Lacking))) &&
-                r.Elsewhere != false && Count(r.Better, r.Same) && Past(r.Tick) && r.Ticks >= 0 && r.Ticks <= (r.ActionId == null ? 0 : r.Better * r.Tick)) &&
+                r.Elsewhere != false && Count(MaxTries, r.Better, r.Same) && Past(r.Tick) && r.Ticks >= 0 && r.Ticks <= (r.ActionId == null ? 0 : r.Better * r.Tick)) &&
             book.Remedies.Select(r => (r.ActionId, r.Condition, r.Elsewhere)).Distinct().Count() == book.Remedies.Length, "Invalid saved remedy finding.");
         Require(book.Waits.All(w => w != null && Any(w.Condition) && w.Better is >= 0 and <= MaxCount && w.Ticks >= 0 && w.Ticks <= 16L * MaxCost && w.Better + w.Ticks > 0 && Past(w.Tick)) &&
             book.Waits.Select(w => w.Condition).Distinct(StringComparer.Ordinal).Count() == book.Waits.Length, "Invalid saved wait finding.");

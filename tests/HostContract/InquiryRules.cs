@@ -61,7 +61,7 @@ internal static partial class InquiryContract
         Require(town.Book() is { Remedies.Length: 1, Waits.Length: <= 1, Failures.Length: <= 1 } less && less.Remedies[0] == kept, "Of what helped, the finding with the most evidence stays.");
         Require(town.Game.SetInquiry(new(3, 64, 12)) && town.Book()!.Remedies.Length == 1, "A higher limit brings nothing back.");
         town.Run(3_000);
-        Require(town.Book()!.Remedies.All(r => r.Better + r.Same <= 64) && town.Book()!.Failures.All(f => f.FailedWith + f.WorkedWith + f.FailedWithout + f.WorkedWithout <= 64) &&
+        Require(town.Book()!.Remedies.All(r => r.Better + r.Same <= 16) && town.Book()!.Failures.All(f => f.FailedWith + f.WorkedWith + f.FailedWithout + f.WorkedWithout <= 64) &&
             town.Book()!.Waits.All(w => w.Better <= 64 && w.Ticks <= 16 * 12), "Counts must stay small, so newer experience matters.");
     }
 
@@ -376,7 +376,7 @@ internal static partial class InquiryContract
             ("workedWithout", -1), ("failedWith", 65), ("workedWithout", 65), ("tick", now + 1), ("tick", -1));
         Refuse(BadFailure, b => { foreach (string f in new[] { "failedWith", "workedWith", "failedWithout", "workedWithout" }) Row(b, "failures")[f] = 0; });
         Refuse(BadFailure, b => { Row(b, "failures")["failedWith"] = int.MaxValue; Row(b, "failures")["workedWith"] = int.MaxValue; Row(b, "failures")["failedWithout"] = 2; });
-        Rows("remedies", BadRemedy, ("actionId", "fly"), ("condition", "low:food"), ("condition", "short:gold"), ("better", -1), ("same", -1), ("better", 65), ("same", 65), ("tick", now + 1), ("elsewhere", false), ("ticks", -1), ("ticks", 65 * now));
+        Rows("remedies", BadRemedy, ("actionId", "fly"), ("condition", "low:food"), ("condition", "short:gold"), ("better", -1), ("same", -1), ("better", 17), ("same", 17), ("tick", now + 1), ("elsewhere", false), ("ticks", -1), ("ticks", 65 * now));
         // What they lack themselves is the same everywhere.
         foreach (bool elsewhere in new[] { true, false })
         {

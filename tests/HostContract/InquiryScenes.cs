@@ -294,12 +294,12 @@ internal static partial class InquiryContract
             }, food: 40);
         }
 
-        // What helped once out of 64 times is forgotten, and so is how long it took. Otherwise the usual time stays the same.
-        foreach (var (better, half) in new[] { (1, 0), (3, 1), (40, 20) })
-            t.Knowing(Has("remedies", Helped("carry", "short:meal", better, 64 - better, usual: 30)), x =>
+        // What helped once out of 16 times is forgotten, and so is how long it took. Otherwise the usual time stays the same.
+        foreach (var (better, same, now, not) in new[] { (1, 15, 0, 8), (3, 13, 1, 7), (10, 6, 5, 4), (9, 6, 9, 7) })
+            t.Knowing(Has("remedies", Helped("carry", "short:meal", better, same, usual: 30)), x =>
             {
-                x.Until(y => y.Book.Remedies[0].Same != 64 - better, "they must see that it didn't help");
-                Require(x.Book.Remedies is [var r] && (r.Better, r.Same, r.Ticks) == (half, (64 - better) / 2 + 1, half * 30), $"It helped {better} times of 64, and then it didn't: {x.Book.Remedies[0]}.");
+                x.Until(y => y.Book.Remedies[0].Same != same, "they must see that it didn't help");
+                Require(x.Book.Remedies is [var r] && (r.Better, r.Same, r.Ticks) == (now, not, now * 30), $"It helped {better} times and {same} times it didn't, and now it didn't again: {x.Book.Remedies[0]}.");
             }, food: 40);
 
         // Something they did for another reason counts the same way.
@@ -387,17 +387,17 @@ internal static partial class InquiryContract
         s.Knowing(b => b["questions"]![0]!["needed"] = 9, x => Require(x.Run().About("short:meal") is { Needed: 5 }, "How much they need is what they need now."));
     }
 
-    // After 64 cases both sides are halved. A finding is about one action, one condition, and here or elsewhere.
+    // After 16 cases of what helps, or 64 of what goes with failure, both sides are halved. A finding is about one action, one condition, and here or elsewhere.
     private static void CountingIsExact(string directory)
     {
         using var s = new Scene(directory, Alone("shelf", "crates"), [Eat, Carry], [Shelf, Crates]);
         s.Run();
-        s.Knowing(Has("remedies", Helped("carry", "short:meal", 7, 5, true, usual: 1), Helped("carry", "short:meal", 41, 23, usual: 1), Helped("eat", "short:crate", 1, 1)), x =>
+        s.Knowing(Has("remedies", Helped("carry", "short:meal", 7, 5, true, usual: 1), Helped("carry", "short:meal", 9, 7, usual: 1), Helped("eat", "short:crate", 1, 1)), x =>
         {
             x.Until(y => y.About("short:meal")?.Trial?.DoneAt != null, "they must carry a crate").Give("shelf", 1);
             x.Run();
-            Require(x.Book.Remedies is [{ Better: 7, Same: 5, Ticks: 7, Elsewhere: true }, { ActionId: "eat", Better: 1, Same: 1 }, { ActionId: "carry", Better: 21, Same: 11, Elsewhere: null } r] &&
-                r.Ticks == 20 + x.Tick, $"The newest goes to the end: {string.Join("; ", x.Book.Remedies.AsEnumerable())}.");
+            Require(x.Book.Remedies is [{ Better: 7, Same: 5, Ticks: 7, Elsewhere: true }, { ActionId: "eat", Better: 1, Same: 1 }, { ActionId: "carry", Better: 5, Same: 3, Elsewhere: null } r] &&
+                r.Ticks == 4 + x.Tick, $"The newest goes to the end: {string.Join("; ", x.Book.Remedies.AsEnumerable())}.");
         });
 
         // Two by two: it was cold or not, and it worked or not.
@@ -721,11 +721,11 @@ internal static partial class InquiryContract
     // They think of up to three steps, not of a fourth.
     private static void ThreeSteps(string directory)
     {
-        ActionRule Step(string action, string resource) => new(action, 1, resource, 1, 1, [new("rest", -3)]);
+        ActionRule Step(string action, string resource) => new(action, 1, resource, 1, 1, [new("rest", -7)]);
         using var s = new Scene(directory, Alone("shelf", "crates", "field", "earth"), [Eat, Step("carry", "crate"), Step("harvest", "corn"), Step("plough", "dirt")],
             [Shelf, ("crates", "crate", 0), ("field", "corn", 0), ("earth", "dirt", 0)]);
         // They know what doesn't help with what.
-        s.Knowing(Has("remedies", Helped("harvest", "short:meal", 0, 62), Helped("plough", "short:meal", 0, 62), Helped("plough", "short:crate", 0, 62)), x =>
+        s.Knowing(Has("remedies", Helped("harvest", "short:meal", 0, 16), Helped("plough", "short:meal", 0, 16), Helped("plough", "short:crate", 0, 16)), x =>
             Require(string.Join(" ", x.Run().Book.Questions.Select(q => q.Condition)) == "short:meal short:crate short:corn", $"They must wonder about three things, not about {string.Join(" ", x.Book.Questions.Select(q => q.Condition))}."));
     }
 
@@ -819,7 +819,7 @@ internal static partial class InquiryContract
                 s.Run(3).Leave("shelf", 0);
             }
             Require(s.Times("carry") == 800 / every && s.Book.Questions is [{ Condition: "short:meal" }], $"Setup: they must do their job every {every} ticks, not {s.Times("carry")} times.");
-            Require(s.Book.Remedies is [{ ActionId: "carry" } r] && r.Better <= 20 && r.Same >= 20, $"Every {every} ticks: a meal comes every 40 ticks, whatever they do. They think: {s.Book.Remedies.FirstOrDefault()}.");
+            Require(s.Book.Remedies is [{ ActionId: "carry" } r] && r.Same > r.Better, $"Every {every} ticks: a meal comes every 40 ticks, whatever they do. They think: {s.Book.Remedies.FirstOrDefault()}.");
             // Whoever has seen that would try something else first.
             using var t = new Scene(directory, Alone("shelf", "crates", "broom"), [Eat, Carry, Sweep], [Shelf, Crates, Broom], food: 100);
             var (remedy, wait) = (s.Book.Remedies[0], s.Book.Waits.Single());
@@ -829,6 +829,18 @@ internal static partial class InquiryContract
                 Has("waits", Watched("short:meal", wait.Better, wait.Ticks))(b);
             }, x => Require(x.Run().About("short:meal") is { Trial.ActionId: "sweep" }, $"Every {every} ticks: they'd try {x.About("short:meal")?.Trial}."), food: 40);
         }
+    }
+
+    // For weeks somebody else filled the shelf whenever they swept, and now nobody does. They must try something else before it's too late.
+    private static void LuckRunsOut(string directory)
+    {
+        using var s = new Scene(directory, Alone("shelf", "crates", "broom"), [Eat, Carry, Sweep], [Shelf, Crates, Broom]);
+        s.Knowing(Has("remedies", Helped("sweep", "short:meal", 16, 0)), x =>
+        {
+            x.Until(y => y.Times("carry") == 1, "they must carry a crate in the end");
+            // After 8 times it has helped as often as not, which is what they expect of anything new.
+            Require(x.Times("sweep") is 8 or 9, $"They must give up on sweeping after 8 or 9 times, not after {x.Times("sweep")}.");
+        });
     }
 
     // While they do something else, nobody waits to see whether the last thing helped. If it usually shows by now, it didn't. Before that nobody can tell.
@@ -1095,6 +1107,7 @@ internal static partial class InquiryContract
         OldQuestionsStay(directory);
         ByTheWay(directory);
         JobsDontBringMeals(directory);
+        LuckRunsOut(directory);
         SomethingElseInBetween(directory);
         JobsAreNoReasonNotToWatch(directory);
         FailedTriesDontCount(directory);
