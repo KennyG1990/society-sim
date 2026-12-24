@@ -17,6 +17,7 @@ internal static partial class SocialSiteAnnouncementsContract
         CheckOccurrenceScalingAndSiteActorIsolation(root);
         CheckSustainedReleaseAutoLearn(root);
         CheckAllRemainingPlantedMutations(root);
+        CheckInputLimitsTamperAndRetractedRepeat(root);
     }
 
     // Must-Fix #1 + #2 (part 1): instruct advances Tick so it must prune expired LearnUntil announcements,
@@ -364,7 +365,7 @@ internal static partial class SocialSiteAnnouncementsContract
         var isoMf = new HostManifest(1, "w-sa-iso", ["actorIds"], ["identity", "social"]);
         using (var s = EngineSession.Connect(isoMf, isoSlot))
         {
-            Bind(s, "ada", "bob", "carl");
+            Bind(s, "ada", "bob");
             // Announcement at site "ada" (Observer == "ada") about subject "market" must NOT credit bob with knowing actor "ada"!
             s.AnnounceSocial(new("ann-ada-site", 1, "ada", "market", "open", "yes", LearnUntil: 10, Until: 30,
                 PresentActors: ["bob"]));
@@ -723,5 +724,129 @@ internal static partial class SocialSiteAnnouncementsContract
         string badRetActive = WriteSignedPlainFromJson(root, docRetActive.ToJsonString());
         Reject<InvalidDataException>(() => { using var _ = EngineSession.Connect(onMf, badRetActive); });
         Reject<InvalidDataException>(() => { using var _ = EngineSession.Connect(offMf, badRetActive); });
+    }
+
+    private static void CheckInputLimitsTamperAndRetractedRepeat(string root)
+    {
+        var mf = new HostManifest(1, "w-ann-lim", ["actorIds", "witnesses"], ["identity", "social"]);
+        var offMf = new HostManifest(1, "w-ann-lim", [], []);
+        string limSlot = Path.Combine(root, "ann-limits.sim");
+        using (var s = EngineSession.Connect(mf, limSlot))
+        {
+            Bind(s, "ada", "bob", "carl");
+            s.RecordSocial(new("see-1", 1, "ada", "see", Subject: "gate", Predicate: "state", Value: "open", Until: 50)
+            {
+                Occurrence = "occ-see"
+            });
+
+            // Input limits: text length, occurrence id bounds, tick/learnUntil ceiling, occurrence on tell, direct announceDelivery.
+            Reject<ArgumentException>(() => s.AnnounceSocial(new("txt-len", 1, "sq", "gate", "state", "open",
+                LearnUntil: 10, PresentActors: ["ada"]) { Text = new string('x', 513) }));
+            Reject<ArgumentException>(() => s.AnnounceSocial(new("occ-blank", 1, "sq", "gate", "state", "open",
+                LearnUntil: 10, PresentActors: ["ada"]) { Occurrence = "   " }));
+            Reject<ArgumentException>(() => s.AnnounceSocial(new("occ-long", 1, "sq", "gate", "state", "open",
+                LearnUntil: 10, PresentActors: ["ada"]) { Occurrence = new string('o', 257) }));
+            Reject<ArgumentException>(() => s.AnnounceSocial(new("huge-tick", 1_000_000_000_001L, "sq", "gate", "state", "open",
+                LearnUntil: 1_000_000_000_002L, PresentActors: [])));
+            Reject<ArgumentException>(() => s.AnnounceSocial(new("huge-lu", 1, "sq", "gate", "state", "open",
+                LearnUntil: 1_000_000_000_001L, PresentActors: [])));
+            Reject<ArgumentException>(() => s.LearnAnnouncements(new("ada", "sq", 1_000_000_000_001L)));
+            Reject<ArgumentException>(() => s.RecordSocial(new("tell-occ", 2, "ada", "tell", Other: "bob", Reference: "see-1")
+            {
+                Occurrence = "occ-tell"
+            }));
+            Reject<ArgumentException>(() => s.RecordSocial(new(DeliveryEventId("ada", "forged"), 2, "ada", "announceDelivery",
+                Subject: "gate", Predicate: "state", Value: "open", Reference: "forged")
+            {
+                OriginTick = 1,
+                Channel = "announcement",
+                Observer = "sq"
+            }));
+
+            // Repeat after retraction: unseen retraction still turns forwarded repeat false ("honestError").
+            Require(s.AnnounceSocial(new("a1", 2, "sq", "bridge", "state", "open",
+                LearnUntil: 20, Until: 50, PresentActors: ["ada"])).Delivered == 1, "a1 setup failed.");
+            Require(s.RecordSocial(new("tell-before", 2, "ada", "tell", Other: "bob", Reference: "a1")),
+                "tell-before failed.");
+            Require(s.ReadVeracity(new("tell-before")).Classification == "sincere",
+                "Tell before retraction should be sincere.");
+
+            Require(s.AnnounceSocial(new("r1", 3, "sq", LearnUntil: 20, PresentActors: []) { Retracts = "a1" }).Applied,
+                "Retraction r1 failed.");
+            Require(s.RecordSocial(new("tell-after", 4, "ada", "tell", Other: "carl", Reference: "a1")),
+                "tell-after failed.");
+            var verAfter = s.ReadVeracity(new("tell-after"));
+            Require(verAfter.Classification == "honestError" && verAfter.Classification != "sincere",
+                $"Expected retracted repeat to count as false (honestError), got {verAfter.Classification}.");
+            s.Save();
+        }
+        using (var re = EngineSession.Connect(mf, limSlot))
+        {
+            var verRe = re.ReadVeracity(new("tell-after"));
+            Require(verRe.Classification == "honestError",
+                $"Expected reopened retracted repeat to remain false, got {verRe.Classification}.");
+        }
+
+        // Damaged saves: claims that don't fit + retraction without its announcement.
+        string claimSlot = Path.Combine(root, "ann-tamper-claims.sim");
+        using (var sc = EngineSession.Connect(mf, claimSlot))
+        {
+            Bind(sc, "ada");
+            sc.AnnounceSocial(new("a-fit", 1, "sq", "well", "state", "full", LearnUntil: 30, Until: 50, PresentActors: ["ada"])
+            {
+                Occurrence = "occ-fit"
+            });
+            sc.AnnounceSocial(new("a-ret-target", 1, "sq", "mill", "state", "open", LearnUntil: 30, Until: 50, PresentActors: ["ada"]));
+            sc.AnnounceSocial(new("ret-live", 2, "sq", LearnUntil: 30, PresentActors: []) { Retracts = "a-ret-target" });
+            sc.Save();
+        }
+        string claimJson = ReadPayloadJson(claimSlot);
+        void ExpectBadClaim(Action<JsonNode> mutate)
+        {
+            var doc = JsonNode.Parse(claimJson)!;
+            mutate(doc);
+            string bad = WriteSignedPlainFromJson(root, doc.ToJsonString());
+            Reject<InvalidDataException>(() => { using var _ = EngineSession.Connect(mf, bad); });
+            Reject<InvalidDataException>(() => { using var _ = EngineSession.Connect(offMf, bad); });
+        }
+
+        // Claim doesn't fit: two announcements on same occurrence with different values.
+        ExpectBadClaim(doc => doc["social"]!["announcements"]!.AsArray().Add(new JsonObject
+        {
+            ["announcementId"] = "a-clash",
+            ["tick"] = 2,
+            ["siteId"] = "sq",
+            ["subject"] = "well",
+            ["predicate"] = "state",
+            ["value"] = "dry",
+            ["learnUntil"] = 30,
+            ["confidence"] = 80,
+            ["occurrence"] = "occ-fit"
+        }));
+        // Claim doesn't fit: retraction carrying text or disagreeing value.
+        ExpectBadClaim(doc => doc["social"]!["announcements"]![1]!["text"] = "extra text");
+        ExpectBadClaim(doc => doc["social"]!["announcements"]![1]!["value"] = "shut");
+        // Retraction without its announcement: retraction in announcements pointing to an existing non-announcement eventId.
+        ExpectBadClaim(doc => doc["social"]!["announcements"]![1]!["retracts"] = doc["social"]!["events"]![0]!["eventId"]!.DeepClone());
+
+        // Retraction without its announcement: retraction announceDelivery event in social.events with target delivery removed.
+        string orphanRetSlot = Path.Combine(root, "ann-tamper-orphan-ret.sim");
+        using (var so = EngineSession.Connect(mf, orphanRetSlot))
+        {
+            Bind(so, "ada");
+            so.AnnounceSocial(new("orig", 1, "sq", "gate", "state", "open", LearnUntil: 20, Until: 50, PresentActors: ["ada"]));
+            so.AnnounceSocial(new("ret", 2, "sq", LearnUntil: 20, PresentActors: ["ada"]) { Retracts = "orig" });
+            so.Save();
+        }
+        var docOrphan = JsonNode.Parse(ReadPayloadJson(orphanRetSlot))!;
+        var evs = docOrphan["social"]!["events"]!.AsArray();
+        for (int i = evs.Count - 1; i >= 0; i--)
+        {
+            if (evs[i]!["reference"]?.GetValue<string>() == "orig")
+                evs.RemoveAt(i);
+        }
+        string badOrphan = WriteSignedPlainFromJson(root, docOrphan.ToJsonString());
+        Reject<InvalidDataException>(() => { using var _ = EngineSession.Connect(mf, badOrphan); });
+        Reject<InvalidDataException>(() => { using var _ = EngineSession.Connect(offMf, badOrphan); });
     }
 }
