@@ -132,10 +132,11 @@ internal sealed partial class Commerce
 internal sealed partial class AccountLedger
 {
     internal int TradePaymentCount => ordered.Count(p=>p.Port=="trade");
-    internal int TradeRows(string id)
+    // What a trade paid, and what it paid a carrier.
+    internal (LedgerPayment? Paid,LedgerPayment? Wage) TradePayment(string id)
     {
         string key=TransferKey(id);
-        return (transfers.ContainsKey((false,key,"trade"))?1:0)+(transfers.ContainsKey((false,key+"/pay","trade"))?1:0);
+        return (transfers.GetValueOrDefault((false,key,"trade")),transfers.GetValueOrDefault((false,key+"/pay","trade")));
     }
 
     // Drops the payments of trades that are gone. What they moved stays in the balances, which a save then holds as they are.

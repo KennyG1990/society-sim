@@ -181,6 +181,25 @@ internal sealed partial class Commerce(string world)
         }
     }
 
+    // What any trade has to look like, whatever is going on in the world.
+    private static void CheckFields(Trade t)
+    {
+        foreach (var field in new[] { t.EventId, t.ActorId, t.Other, t.Reference, t.Site, t.Good, t.Tool })
+            if (field != null) ModuleCatalog.CheckId(field, "trade");
+        Check(t.Price >= 0 && t.Wage >= 0 && t.Units >= 0 && t.Waste >= 0 && t.InterestBps is >= 0 and <= 10000);
+        Check((t.Kind=="workshop" || t.Business==null) && (t.Kind=="applyWork" || t.Term==null));
+        Check(t.Kind is "supplyPolicy" or "workshop" || t.UnitCost==null);
+        Check(t.Kind is "workshop" or "makeBatch" or "restock" || t.Study==null);
+        Check(t.Conversion==null || t.Kind=="produce");
+        Check(t.Kind=="makeBatch" || (t.Proof==null || t.Conversion!=null) &&
+            (t.Kind=="restock" || t.BidId==null && t.Evidence==null));
+        Check(t.Kind=="settleDebts" || t.Settlement==null);
+        Check(t.Kind=="freightBid" || t.Destination==null && t.Transit==null);
+        Check(t.Lease==null || t.Kind=="grantLease");
+        Check(t.FirmId==null || t.Kind is "openFirm" or "addBranch");
+        Check(t.Allocations==null || t.Kind=="inherit");
+    }
+
     public bool Execute(Trade t, AccountLedger? ledger, Social? social, bool restore = false, string? choice = null,
         Dispatch? dispatch=null,Func<string,string,string?,bool>? eligible=null,Func<string,bool>? absent=null,
         int maxSiteConcessions = 1,
@@ -193,26 +212,13 @@ internal sealed partial class Commerce(string world)
         ModuleCatalog.CheckId(t.EventId,"eventId");
         if (log.TryGetValue(t.EventId, out var prior)) { Check(SameTrade(t, prior.Input)); return false; }
         if (dropped > 0 && Named(t.EventId)) throw new ArgumentException("Something from an earlier trade still has this ID.");
-        foreach (var field in new[] { t.EventId, t.ActorId, t.Other, t.Reference, t.Site, t.Good, t.Tool })
-            if (field != null) ModuleCatalog.CheckId(field, "trade");
+        CheckFields(t);
         string id = t.EventId, a = t.ActorId, b = t.Other ?? "", source = t.Reference ?? "";
         Check(restore || ledger == null || !ledger.Protected(a) &&
             (t.Kind is "caravanLoad" or "caravanLoss" or "caravanDeliver" or "caravanReturn" || !ledger.Protected(b)));
-        Check(t.Tick >= Tick && t.Price >= 0 && t.Wage >= 0 && t.Units >= 0 && t.Waste >= 0 &&
-            t.InterestBps is >= 0 and <= 10000 && (restore || social == null || social.Tick <= t.Tick && social.Present(a)));
+        Check(t.Tick >= Tick && (restore || social == null || social.Tick <= t.Tick && social.Present(a)));
         var n = t.Units;
-        Check((t.Kind=="workshop" || t.Business==null) && (t.Kind=="applyWork" || t.Term==null));
-        Check(t.Kind is "supplyPolicy" or "workshop" || t.UnitCost==null);
-        Check(t.Kind is "workshop" or "makeBatch" or "restock" || t.Study==null);
-        Check(t.Conversion==null || t.Kind=="produce");
-        Check(t.Kind=="makeBatch" || (t.Proof==null || t.Conversion!=null) &&
-            (t.Kind=="restock" || t.BidId==null && t.Evidence==null));
-        Check(t.Kind=="settleDebts" || t.Settlement==null);
-        Check(t.Kind=="freightBid" || t.Destination==null && t.Transit==null);
         Check(t.Kind=="source" || dispatch==null);
-        Check(t.Lease==null || t.Kind=="grantLease");
-        Check(t.FirmId==null || t.Kind is "openFirm" or "addBranch");
-        Check(t.Allocations==null || t.Kind=="inherit");
         var inputTrade=t;
         var managed=managedOrders.GetValueOrDefault(source);
         // Check both directions during replay too. Legacy manual-only jobs keep their old timing.
@@ -623,28 +629,31 @@ internal sealed partial class Commerce(string world)
     public CommerceImage Capture() => compact ? CaptureCompact() : new(log.Values.ToArray());
     public static Commerce Restore(CommerceImage image, AccountLedger? bank, string world)
     {
-        var book = new Commerce(world);
         try
         {
-            if (image.State is {} state)
-            {
-                book.LoadState(image.Events,state,bank);
-                return book;
-            }
-            foreach (var e in image.Events)
-                if (!book.Execute(e.Input,bank,null,true,e.Selected,e.Dispatch)) throw new InvalidDataException("Duplicate trade.");
-            // Settle verified each expected leg by identity and amount. A surplus row has no cause.
-            if (book.verifiedPayments!=(bank?.TradePaymentCount??0))
-                throw new InvalidDataException("Unmatched market payment.");
-            foreach (var e in book.log.Values.Where(x=>x.Input.Kind=="buy" || x.Dispatch?.State=="ordered"))
-            {
-                var d=book.deliveries.GetValueOrDefault(e.Input.EventId);
-                long needed=d==null?0:checked(d.Units*(d.Price+d.Wage));
-                if (bank!.Held(e.Input.EventId)!=needed) throw new InvalidDataException("Escrow mismatch.");
-            }
+            if (image.State is not {} state) return Replay(image.Events,bank,world);
+            var book = new Commerce(world);
+            book.LoadState(image.Events,state,bank);
+            return book;
         }
         catch (Exception e) when(e is ArgumentException or InvalidOperationException or OverflowException or KeyNotFoundException)
         { throw new InvalidDataException("Invalid market history.",e); }
+    }
+
+    private static Commerce Replay(Exchange[] events, AccountLedger? bank, string world)
+    {
+        var book = new Commerce(world);
+        foreach (var e in events)
+            if (!book.Execute(e.Input,bank,null,true,e.Selected,e.Dispatch)) throw new InvalidDataException("Duplicate trade.");
+        // Settle verified each expected leg by identity and amount. A surplus row has no cause.
+        if (book.verifiedPayments!=(bank?.TradePaymentCount??0))
+            throw new InvalidDataException("Unmatched market payment.");
+        foreach (var e in book.log.Values.Where(x=>x.Input.Kind=="buy" || x.Dispatch?.State=="ordered"))
+        {
+            var d=book.deliveries.GetValueOrDefault(e.Input.EventId);
+            long needed=d==null?0:checked(d.Units*(d.Price+d.Wage));
+            if (bank!.Held(e.Input.EventId)!=needed) throw new InvalidDataException("Escrow mismatch.");
+        }
         return book;
     }
 }
