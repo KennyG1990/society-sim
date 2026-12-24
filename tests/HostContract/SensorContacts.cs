@@ -91,6 +91,7 @@ internal static class SensorContactsContract
         CheckLongHorizonRolloverAndTamper(root);
         CheckDefaultCleanSweepAndVillagerMeals(root);
         CheckDecisionPacketContactCaps(root);
+        CheckGlobalPolicyWakesAfterSweeps(root);
         CheckScopedStatusAndPerformance(root);
         Console.WriteLine("PASS: SensorContacts (#261 V6-S3) fidelity, closed-form aging, sweeps, sharing, zero-leak POV barrier, parity & tamper checks.");
     }
@@ -1705,6 +1706,50 @@ internal static class SensorContactsContract
             Require(after.Any(e => e.ActorId == "villager" && e.Step?.TargetId == "good_bakery"),
                 "Villager failed to eat from untracked good_bakery after routine market sweep!");
         }
+    }
+
+    // What a sweep has ruled out counts or doesn't, depending on the policy. So a new policy for everybody
+    // also concerns planners whose affiliation has nothing but sweeps on record (#485).
+    private static void CheckGlobalPolicyWakesAfterSweeps(string root)
+    {
+        string slot = Path.Combine(root, "sensor-sweep-only.sim");
+        var manifest = Manifest("w-sweep-only", ["behavior"], ["opportunities", "actionOutcomes"]);
+        var s = EngineSession.Connect(manifest, slot);
+        try
+        {
+            s.DefineNeed(new("focus", 100, 0));
+            s.DefineResource(new("data", 100));
+            s.DefineAction(new("collect", 1, "data", 1, 1, [new("focus", 50)]));
+            s.SupplyTarget(new("tgt", "data", 10, 1));
+            s.SetupAutonomy(new([new("s-home", ["s-out"], []), new("s-out", ["s-home"], ["tgt"])], Execution: "sim"));
+            foreach (string side in new[] { "a", "b" })
+            {
+                s.BindActor(new($"hk-{side}", $"aut-{side}", "drone", Affiliations: [$"aff-{side}"]));
+                s.AddNeed(new($"aut-{side}", "focus", 100));
+                s.EnrollActor(new($"aut-{side}", "s-home"));
+            }
+            long batch = 0;
+            long Due(string actor) => s.ReadAutonomy(new(actor)).Actor!.Due;
+            void Change(long tick, SensorPolicyRequest policy, bool wakes)
+            {
+                StepTo(s, tick, ref batch);
+                var (a, b) = (Due("aut-a"), Due("aut-b"));
+                Require(a > tick && b > tick, $"Setup: both sleep at tick {tick}, not until {a} and {b}.");
+                Require(s.SetSensorPolicy(policy), "Setup: the policy must apply.");
+                Require(Due("aut-a") == (wakes ? tick : a), $"{policy.EventId} must {(wakes ? "" : "not ")}wake aut-a at tick {tick}, who is due at {Due("aut-a")}.");
+                Require(Due("aut-b") == b, $"{policy.EventId} changes nothing for aut-b, whose side has no sweeps.");
+            }
+            StepTo(s, 1, ref batch);
+            s.ReportAreaSweep(new("sweep", 1, "aff-a", SiteId: "s-out"));
+            Change(2, new("only-ages", 2, StaleAfterTicks: 7), wakes: false);
+            Change(3, new("on", 3, SweepDisprovesUntrackedSightings: true), wakes: true);
+            s.Save();
+            s.Dispose();
+            s = EngineSession.Connect(manifest, slot);
+            Change(4, new("off", 4, SweepDisprovesUntrackedSightings: false), wakes: true);
+            Change(5, new("off-again", 5, SweepDisprovesUntrackedSightings: false), wakes: false);
+        }
+        finally { s.Dispose(); }
     }
 
     private static void CheckDecisionPacketContactCaps(string root)
