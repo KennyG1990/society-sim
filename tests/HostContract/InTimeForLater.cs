@@ -10,7 +10,7 @@ using SocietySim.Hosting;
 /// (#382, #425). The roads there and back can differ, they may know the place only from directions, and there can be
 /// several such commitments.
 /// </summary>
-internal static class InTimeForLaterContract
+internal static partial class InTimeForLaterContract
 {
     private const string Me = "w0";
 
@@ -89,7 +89,8 @@ internal static class InTimeForLaterContract
                     var now = Game.AdvanceAutonomy(new(host ? Now + 1 : tick, 512, Game.ReadAutonomy(new()).Batch + 1));
                     Log.AddRange(now.Events);
                     caughtUp = now.CaughtUp;
-                    if (host && Mind is { Waiting: true } m) Game.RespondAutonomy(new(Me, m.Step!.Token, m.Step.ActionId != null ? !Fails : refuse != (m.Place, m.Step.Destination)));
+                    if (host && Mind is { Waiting: true } m) Game.RespondAutonomy(new(Me, m.Step!.Token, m.Step.ActionId != null || m.Step.Work != null ? !Fails : refuse != (m.Place, m.Step.Destination))
+                        { Work = m.Step.Work is { } work ? new(work.OrderId, work.SubjectId, work.Quantity, work.Output, m.Place, "guild") : null });
                 } while (!caughtUp);
             }
         }
@@ -160,7 +161,8 @@ internal static class InTimeForLaterContract
     [
         ("way back", WayBack), ("only told", OnlyTold), ("two sides", TwoSides), ("halfway", Halfway), ("farther place", FartherPlace), ("smaller lead", SmallerLead), ("sooner job", SoonerJob),
         ("no use", NoUse), ("learned roads", LearnedRoads), ("no strength", NoStrength), ("going home", GoingHome), ("lead they won't follow", LeadTheyWontFollow), ("lead that ends", LeadThatEnds), ("told or remembered", ToldOrRemembered), ("need before a lead", NeedBeforeALead), ("lead to what they need", LeadToWhatTheyNeed), ("need in danger", NeedInDanger), ("something else instead", SomethingElseInstead), ("turning back", TurningBack), ("order in hand", OrderInHand), ("stays with the order", StaysWithTheOrder), ("failed before", FailedBefore), ("tried before", TriedBefore), ("favorite road", FavoriteRoad), ("danger elsewhere", DangerElsewhere), ("danger on the way", DangerOnTheWay),
-        ("back and forth", BackAndForth), ("hungry", Hungry), ("starving", Starving), ("worth the same", WorthTheSame), ("home first", HomeFirst), ("random maps", RandomMaps)
+        ("back and forth", BackAndForth), ("hungry", Hungry), ("starving", Starving), ("worth the same", WorthTheSame), ("home first", HomeFirst), ("random maps", RandomMaps),
+        ("blocked order", BlockedOrder), ("order comes first", OrderComesFirst), ("still thinking", StillThinking), ("goal or job", GoalOrJob)
     ];
 
     public static void Check(string directory)
