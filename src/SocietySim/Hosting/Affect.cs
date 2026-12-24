@@ -108,6 +108,9 @@ internal sealed partial class AffectBook
         public int Resentment { get; set; }
         public int Morale { get; set; } = 50;
         public long PublicLastTick { get; set; }
+        public int PublicStress { get; set; }
+        public int PublicGrief { get; set; }
+        public int PublicResentment { get; set; }
         public int PublicMorale { get; set; } = 50;
         public List<AppliedDelta> History { get; } = [];
     }
@@ -119,7 +122,7 @@ internal sealed partial class AffectBook
     private readonly Dictionary<(string SupporterId, string RecipientId), long> lastSupportTick = [];
     private readonly Dictionary<string, int> retiredAfterCount = new(StringComparer.Ordinal);
     private AffectDailyBook? daily;
-    private long legacyTick;
+    private long legacyTick, publicTick;
     private Behavior? contextBehavior;
     private ActorIdentities? contextIdentities;
     private Social? contextSocial;
@@ -402,7 +405,10 @@ internal sealed partial class AffectBook
         st.LastTick = tick;
         if (!isPrivate)
         {
-            int pm = DecayMoraleOnly(st.PublicMorale, st.PublicLastTick, tick);
+            var (ps, pg, pr, pm) = Decay(st.PublicStress, st.PublicGrief, st.PublicResentment, st.PublicMorale, st.PublicLastTick, tick);
+            st.PublicStress = Math.Clamp(ps + ds, 0, 100);
+            st.PublicGrief = Math.Clamp(pg + dg, 0, 100);
+            st.PublicResentment = Math.Clamp(pr + dr, 0, 100);
             st.PublicMorale = Math.Clamp(pm + dm, 0, 100);
             st.PublicLastTick = tick;
         }
@@ -476,14 +482,15 @@ internal sealed partial class AffectBook
         var cause = new AffectCauseView(input.EventId, input.Tick, input.Kind, input.EvidenceId, basis, input.OtherActorId, input.Site);
         bool syncDaily = !restore && daily?.HasPolicy == true && contextIdentities != null;
         if (syncDaily)
-            daily!.SyncActorBeforeAffectChange(input.ActorId, input.Tick, contextBehavior, contextIdentities!, contextSocial, this, contextEmitDailyDelta);
+            daily!.SyncActorBeforeAffectChange(input.ActorId, input.Tick, contextBehavior, contextIdentities!, contextSocial, this, contextEmitDailyDelta, isPrivate: input.Private);
         CommitDelta(input.ActorId, input.Tick, bs, bg, br, bm, cause, input.Private);
 
         byEventId.Add(input.EventId, entry);
         ordered.Add(entry);
         legacyTick = input.Tick;
+        if (!input.Private) publicTick = input.Tick;
         if (syncDaily)
-            daily!.RefreshActorAfterAffectChange(input.ActorId, input.Tick, contextBehavior, contextIdentities!, contextSocial, this, contextEmitDailyDelta);
+            daily!.RefreshActorAfterAffectChange(input.ActorId, input.Tick, contextBehavior, contextIdentities!, contextSocial, this, contextEmitDailyDelta, isPrivate: input.Private);
         return true;
     }
 
@@ -557,7 +564,7 @@ internal sealed partial class AffectBook
 
         byEventId.Add(input.EventId, entry);
         ordered.Add(entry);
-        legacyTick = input.Tick;
+        legacyTick = publicTick = input.Tick;
         if (syncDaily)
             daily!.RefreshActorAfterAffectChange(input.RecipientId, input.Tick, contextBehavior, contextIdentities!, contextSocial, this, contextEmitDailyDelta);
         return true;
@@ -586,6 +593,26 @@ internal sealed partial class AffectBook
         }
         (cs, cg, cr, cm) = Decay(cs, cg, cr, cm, prev, atTick);
         return (cs, cg, cr, cm, causes);
+    }
+
+    private (int Stress, int Grief, int Resentment, int Morale) EvaluatePublicAt(ActorState st, long atTick)
+    {
+        if (atTick >= st.PublicLastTick)
+            return Decay(st.PublicStress, st.PublicGrief, st.PublicResentment, st.PublicMorale, st.PublicLastTick, atTick);
+        int cs = 0, cg = 0, cr = 0, cm = 50;
+        long prev = 0;
+        foreach (var h in st.History)
+        {
+            if (h.Tick > atTick) break;
+            if (h.Private) continue;
+            (cs, cg, cr, cm) = Decay(cs, cg, cr, cm, prev, h.Tick);
+            cs = Math.Clamp(cs + h.DStress, 0, 100);
+            cg = Math.Clamp(cg + h.DGrief, 0, 100);
+            cr = Math.Clamp(cr + h.DResentment, 0, 100);
+            cm = Math.Clamp(cm + h.DMorale, 0, 100);
+            prev = h.Tick;
+        }
+        return Decay(cs, cg, cr, cm, prev, atTick);
     }
 
     internal StepCause[] TopStepCauses(string actorId, long atTick, int maxCount = 4)
@@ -663,21 +690,7 @@ internal sealed partial class AffectBook
     {
         int cs = 0, cg = 0, cr = 0, cm = 50;
         if (states.TryGetValue(actorId, out var st) && st.History.Count > 0)
-        {
-            long prev = 0;
-            foreach (var h in st.History)
-            {
-                if (h.Tick > atTick) break;
-                if (h.Private) continue;
-                (cs, cg, cr, cm) = Decay(cs, cg, cr, cm, prev, h.Tick);
-                cs = Math.Clamp(cs + h.DStress, 0, 100);
-                cg = Math.Clamp(cg + h.DGrief, 0, 100);
-                cr = Math.Clamp(cr + h.DResentment, 0, 100);
-                cm = Math.Clamp(cm + h.DMorale, 0, 100);
-                prev = h.Tick;
-            }
-            (cs, cg, cr, cm) = Decay(cs, cg, cr, cm, prev, atTick);
-        }
+            (cs, cg, cr, cm) = EvaluatePublicAt(st, atTick);
         if (daily?.HasPolicy == true && contextIdentities != null)
         {
             bool active = contextActiveDepSeq?.Invoke(actorId) != null;
@@ -731,13 +744,21 @@ internal sealed partial class AffectBook
         if (!states.TryGetValue(actorId, out var st) && !hasDaily)
             return new(0, 0, 0, 50, "steady", []);
 
+        bool own = listenerId == null ? defaultOwn : listenerId == actorId;
         int s = 0, g = 0, r = 0, m = 50;
         AffectCauseView[] visible = [];
         if (st != null)
         {
             List<AppliedDelta> rawCauses;
-            (s, g, r, m, rawCauses) = EvaluateAt(st, asOfTick);
-            bool own = listenerId == null ? defaultOwn : listenerId == actorId;
+            if (own)
+            {
+                (s, g, r, m, rawCauses) = EvaluateAt(st, asOfTick);
+            }
+            else
+            {
+                (s, g, r, m) = EvaluatePublicAt(st, asOfTick);
+                rawCauses = st.History;
+            }
             visible = rawCauses
                 .Where(c => c.Tick <= asOfTick && (own ||
                     (listenerId != null && !c.Private && ((c.Cause.Kind == "support" && c.Cause.OtherActorId == listenerId) ||
@@ -769,10 +790,17 @@ internal sealed partial class AffectBook
         if (q.ListenerId != null) ModuleCatalog.CheckId(q.ListenerId, "listenerId");
         if (q.AsOfTick is < 0 or > MaxTick)
             throw new ArgumentException("Supply a nonnegative asOfTick within bounds.");
-        long asOf = q.AsOfTick ?? Tick;
+        // The latest private event must not show in when a listener's answer is for. The daily clock moves with those too.
+        if (q.ListenerId != null && q.AsOfTick == null && daily?.HasPolicy == true)
+            throw new ArgumentException("Supply asOfTick for a listener's daily mood status.");
+        long asOf = q.AsOfTick ?? (q.ListenerId == null ? Tick
+            : Math.Max(publicTick, states.TryGetValue(q.ListenerId, out var self) ? self.LastTick : 0));
         if (daily?.HasPolicy == true && asOf < daily.Tick)
             throw new ArgumentException("Daily mood status cannot query before the latest daily mood tick.");
 
+        IEnumerable<string> stateKeys = q.ListenerId == null
+            ? states.Keys
+            : states.Keys.Where(id => id == q.ListenerId || states[id].History.Any(h => !h.Private));
         IEnumerable<string> targetIds;
         if (q.ActorId != null)
         {
@@ -780,11 +808,11 @@ internal sealed partial class AffectBook
         }
         else if (daily?.HasPolicy == true)
         {
-            targetIds = states.Keys.Concat(daily.TrackedActorIds).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+            targetIds = stateKeys.Concat(daily.TrackedPublicActorIds(q.ListenerId)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
         }
         else
         {
-            targetIds = states.Keys.Order(StringComparer.Ordinal);
+            targetIds = stateKeys.Order(StringComparer.Ordinal);
         }
         var views = targetIds
             .Select(id =>
@@ -800,7 +828,7 @@ internal sealed partial class AffectBook
                 };
             })
             .ToArray();
-        return new(Tick, views);
+        return new(q.ListenerId == null ? Tick : asOf, views);
     }
 
     public IEnumerable<Evidence> Visible(
@@ -810,13 +838,17 @@ internal sealed partial class AffectBook
         bool dailyInRange = daily?.HasPolicy == true && contextIdentities != null && query.AsOfTick >= daily.Tick;
         if (!states.TryGetValue(query.ActorId, out var st) && !dailyInRange) yield break;
 
+        bool own = query.ListenerId != null && query.ListenerId == query.ActorId;
         long? latest = null;
         if (st != null)
         {
-            var (_, _, _, _, rawCauses) = EvaluateAt(st, query.AsOfTick);
-            foreach (var c in rawCauses)
-                if (c.Tick <= query.AsOfTick && (latest == null || c.Tick > latest.Value))
+            foreach (var c in st.History)
+            {
+                if (c.Tick > query.AsOfTick) break;
+                if (!own && c.Private) continue;
+                if (latest == null || c.Tick > latest.Value)
                     latest = c.Tick;
+            }
         }
         if (latest == null && dailyInRange)
             latest = query.AsOfTick;

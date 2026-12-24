@@ -164,7 +164,8 @@ internal sealed record DailyActorImage(
     DailyCauseBucketState[] ActiveCauses,
     MoodReasonView[] LastReasons,
     MoodStageView[] StageStates,
-    MoodStageView[] PublicStageStates);
+    MoodStageView[] PublicStageStates,
+    bool? PrivateOnly = null);
 
 internal sealed record DailyRecentEventImage(string EventId, string PayloadHash);
 
@@ -261,6 +262,7 @@ internal sealed class AffectDailyBook
         public int LastTargetMorale { get; set; } = baselineMorale;
         public int LastUncappedTargetMorale { get; set; } = baselineMorale;
         public bool Departed { get; set; }
+        public bool PrivateOnly { get; set; }
         public Dictionary<(string Code, string? OtherActorId, string? Site), CauseBucket> Causes { get; } = [];
         public Dictionary<string, StageState> Stages { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, StageState> PublicStages { get; } = new(StringComparer.Ordinal);
@@ -277,7 +279,8 @@ internal sealed class AffectDailyBook
                 PublicMoveDirection = PublicMoveDirection,
                 LastTargetMorale = LastTargetMorale,
                 LastUncappedTargetMorale = LastUncappedTargetMorale,
-                Departed = Departed
+                Departed = Departed,
+                PrivateOnly = PrivateOnly
             };
             foreach (var (k, b) in Causes) copy.Causes[k] = b.Clone();
             foreach (var (k, s) in Stages) copy.Stages[k] = s.Clone();
@@ -297,7 +300,8 @@ internal sealed class AffectDailyBook
                 PublicMoveDirection = PublicMoveDirection,
                 LastTargetMorale = LastTargetMorale,
                 LastUncappedTargetMorale = LastUncappedTargetMorale,
-                Departed = Departed
+                Departed = Departed,
+                PrivateOnly = PrivateOnly
             };
             foreach (var (k, b) in Causes) copy.Causes[k] = b.Clone();
             return copy;
@@ -796,7 +800,7 @@ internal sealed class AffectDailyBook
 
         var deltas = new List<DailyDelta>();
         var counters = new AdvanceCounters(0, 0, 0);
-        var st = GetOrCreateActor(request.ActorId, policy.BaselineMorale, Math.Min(request.Tick, policy.Tick));
+        var st = GetOrCreateActor(request.ActorId, policy.BaselineMorale, Math.Min(request.Tick, policy.Tick), privateOnly: effectivePrivate);
         AdvanceActorTo(st, request.Tick, policy, resolvedNeedRules, resolvedNeedCodes, resolvedStages,
             behavior, identities, social, legacyAffect, deltas, counters);
 
@@ -1024,11 +1028,12 @@ internal sealed class AffectDailyBook
         ActorIdentities identities,
         Social? social,
         AffectBook? legacyAffect,
-        Action<DailyDelta>? emitDelta)
+        Action<DailyDelta>? emitDelta,
+        bool isPrivate = false)
     {
         InvalidateQuickCache(actorId);
         if (policy == null) return;
-        var st = GetOrCreateActor(actorId, policy.BaselineMorale, Math.Min(atTick, policy.Tick));
+        var st = GetOrCreateActor(actorId, policy.BaselineMorale, Math.Min(atTick, policy.Tick), privateOnly: isPrivate);
         if (st.Departed || atTick <= st.LastMoodTick) return;
         var deltas = new List<DailyDelta>();
         var counters = new AdvanceCounters(0, 0, 0);
@@ -1048,11 +1053,12 @@ internal sealed class AffectDailyBook
         ActorIdentities identities,
         Social? social,
         AffectBook? legacyAffect,
-        Action<DailyDelta>? emitDelta)
+        Action<DailyDelta>? emitDelta,
+        bool isPrivate = false)
     {
         InvalidateQuickCache(actorId);
         if (policy == null) return;
-        var st = GetOrCreateActor(actorId, policy.BaselineMorale, Math.Min(atTick, policy.Tick));
+        var st = GetOrCreateActor(actorId, policy.BaselineMorale, Math.Min(atTick, policy.Tick), privateOnly: isPrivate);
         if (st.Departed) return;
         var deltas = new List<DailyDelta>();
         var counters = new AdvanceCounters(0, 0, 0);
@@ -1154,6 +1160,11 @@ internal sealed class AffectDailyBook
 
     internal IEnumerable<string> TrackedActorIds => actors.Keys;
 
+    internal IEnumerable<string> TrackedPublicActorIds(string? listenerId) =>
+        listenerId == null
+            ? actors.Keys
+            : actors.Values.Where(st => !st.PrivateOnly || st.ActorId == listenerId).Select(st => st.ActorId);
+
     internal (int Morale, int BaselineMorale, int TargetMorale, int UncappedTargetMorale,
         MoodReasonView[] Reasons, MoodStageView[] Stages, int PublicMorale)
         ProjectForView(
@@ -1233,13 +1244,18 @@ internal sealed class AffectDailyBook
         return GetMoraleOnlyReadOnly(actorId, asOfTick, active, active ? behavior : null, identities, social, legacyAffect).PubMorale;
     }
 
-    private ActorMoodState GetOrCreateActor(string actorId, int baseline, long initTick)
+    private ActorMoodState GetOrCreateActor(string actorId, int baseline, long initTick, bool privateOnly = false)
     {
-        if (actors.TryGetValue(actorId, out var st)) return st;
+        if (actors.TryGetValue(actorId, out var st))
+        {
+            if (!privateOnly) st.PrivateOnly = false;
+            return st;
+        }
         st = new ActorMoodState(actorId, baseline, initTick)
         {
             LastTargetMorale = baseline,
-            LastUncappedTargetMorale = baseline
+            LastUncappedTargetMorale = baseline,
+            PrivateOnly = privateOnly
         };
         foreach (var sr in resolvedStages)
         {
@@ -1463,7 +1479,7 @@ internal sealed class AffectDailyBook
         for (int i = 0; i < limit; i++)
         {
             var (targetActor, scaledStrength) = weighted[i];
-            var st = GetOrCreateActor(targetActor, policy!.BaselineMorale, Math.Min(tick, policy.Tick));
+            var st = GetOrCreateActor(targetActor, policy!.BaselineMorale, Math.Min(tick, policy.Tick), privateOnly: isPrivate);
             AdvanceActorTo(st, tick, policy, resolvedNeedRules, resolvedNeedCodes, resolvedStages,
                 behavior, identities, social, legacyAffect, deltas, counters);
             ApplyBucketCause(st, def, "loss", scaledStrength, tick, until, lostActorId, site, isPrivate);
@@ -2148,7 +2164,8 @@ internal sealed class AffectDailyBook
                 buckets,
                 [.. st.LastReasons],
                 stageViews,
-                pubStageViews);
+                pubStageViews,
+                st.PrivateOnly ? true : null);
         }).ToArray();
         var recents = recentQueue.Select(id => new DailyRecentEventImage(id, recentHashes[id])).ToArray();
         var advances = advanceQueue
@@ -2299,6 +2316,9 @@ internal sealed class AffectDailyBook
                     ai.LastReasons == null || ai.StageStates == null || ai.PublicStageStates == null)
                     throw new InvalidDataException($"Missing daily mood collections for actor '{ai.ActorId}'.");
 
+                if (ai.PrivateOnly == false)
+                    throw new InvalidDataException($"Invalid privateOnly flag in daily mood checkpoint for actor '{ai.ActorId}'.");
+
                 var st = new ActorMoodState(ai.ActorId, ai.CurrentMorale, ai.LastMoodTick)
                 {
                     MoveAccumulator = ai.MoveAccumulator,
@@ -2308,7 +2328,8 @@ internal sealed class AffectDailyBook
                     PublicMoveDirection = ai.PublicMoveDirection,
                     LastTargetMorale = ai.LastTargetMorale,
                     LastUncappedTargetMorale = ai.LastUncappedTargetMorale,
-                    Departed = ai.Departed
+                    Departed = ai.Departed,
+                    PrivateOnly = ai.PrivateOnly == true
                 };
 
                 foreach (var cb in ai.ActiveCauses)
@@ -2423,6 +2444,9 @@ internal sealed class AffectDailyBook
                     throw new InvalidDataException($"Active affect morale delta missing from saved reasons on actor '{ai.ActorId}'.");
                 if (reasonSum != ai.LastUncappedTargetMorale || Math.Clamp(reasonSum, 0, 100) != ai.LastTargetMorale)
                     throw new InvalidDataException($"Saved daily mood reasons disagree with target morale for actor '{ai.ActorId}'.");
+
+                if (st.PrivateOnly && (st.Departed || st.Causes.Values.Any(b => b.Stacks.Any(sk => !sk.Private))))
+                    throw new InvalidDataException($"Inconsistent privateOnly flag for actor '{ai.ActorId}'.");
 
                 ValidateAndPopulateStages(ai.StageStates, st.Stages, "stage", ai.ActorId, ai.LastMoodTick, book);
                 ValidateAndPopulateStages(ai.PublicStageStates, st.PublicStages, "public stage", ai.ActorId, ai.LastMoodTick, book);
