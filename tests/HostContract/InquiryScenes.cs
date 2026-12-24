@@ -194,6 +194,7 @@ internal static partial class InquiryContract
             mind["sightings"]!.AsArray().Insert(i, row);
         }
     };
+    private static void JustSeen(JsonObject mind) => mind["sightings"]![0]!["tick"] = 20;
     private static Site[] Alone(params string[] targets) => [At("room", [], targets)];
 
     // How long they watched something and how often it got better by itself.
@@ -638,6 +639,124 @@ internal static partial class InquiryContract
         }
     }
 
+    // A job they do all the time isn't what brings the meals. Every time it didn't help counts as well as every time it did.
+    private static void JobsDontBringMeals(string directory)
+    {
+        var work = Carry with { Effects = [new("rest", 1)], Cost = 1_000 };
+        foreach (int every in new[] { 5, 10, 25 })
+        {
+            // There's never enough for a meal, so they keep wondering. The job costs them too much to try it for that.
+            using var s = new Scene(directory, Alone("shelf", "boxes"), [Eat with { Units = 2 }, work], [Shelf, ("boxes", "crate", 1_000)], rest: 100);
+            s.Game.SetCommitment(new("ann", "job", "boss", 1, "carry", 0, 4, 100, TargetId: "boxes", Period: every));
+            for (int i = 0; i < 20; i++)
+            {
+                s.Run(37).Give("shelf", 1);
+                s.Run(3).Leave("shelf", 0);
+            }
+            Require(s.Times("carry") == 800 / every && s.Book.Questions is [{ Condition: "short:meal" }], $"Setup: they must do their job every {every} ticks, not {s.Times("carry")} times.");
+            Require(s.Book.Remedies is [{ ActionId: "carry" } r] && r.Better <= 20 && r.Same >= 20, $"Every {every} ticks: a meal comes every 40 ticks, whatever they do. They think: {s.Book.Remedies.FirstOrDefault()}.");
+            // Whoever has seen that would try something else first.
+            using var t = new Scene(directory, Alone("shelf", "crates", "broom"), [Eat, Carry, Sweep], [Shelf, Crates, Broom], food: 100);
+            var (remedy, wait) = (s.Book.Remedies[0], s.Book.Waits.Single());
+            t.Run(40).Knowing(b =>
+            {
+                Has("remedies", Helped("carry", "short:meal", remedy.Better, remedy.Same, usual: remedy.Better == 0 ? 0 : remedy.Ticks / remedy.Better))(b);
+                Has("waits", Watched("short:meal", wait.Better, wait.Ticks))(b);
+            }, x => Require(x.Run().About("short:meal") is { Trial.ActionId: "sweep" }, $"Every {every} ticks: they'd try {x.About("short:meal")?.Trial}."), food: 40);
+        }
+    }
+
+    // While they do something else, nobody waits to see whether the last thing helped. If it usually shows by now, it didn't. Before that nobody can tell.
+    private static void SomethingElseInBetween(string directory)
+    {
+        JsonObject Aside(string action, string on, int seen, bool elsewhere = false)
+        {
+            var q = Asks("meal", "shelf", "room", action, on, 5_000, 15, aside: true, at: 20);
+            q["trial"]!["seenAt"] = seen;
+            if (elsewhere) q["trial"]!["elsewhere"] = true;
+            return q;
+        }
+        // They'd only do these because it's their job.
+        ActionRule haul = Carry with { ActionId = "haul", Effects = [new("rest", 1)], Cost = 5_000 }, scrub = Sweep with { Effects = [new("rest", 1)], Cost = 5_000 };
+        foreach (bool job in new[] { true, false })
+        {
+            using var s = new Scene(directory, Alone("shelf", "crates", "broom"), job ? [Eat, haul, scrub] : [Eat, Carry, Sweep], [Shelf, Crates, Broom], food: 100, rest: job ? 100 : 90);
+            string next = job ? "haul" : "carry";
+            // It's 7 ticks between the look before they swept and the last one now. That they're done with the job 3 ticks later doesn't tell them more.
+            foreach (var (usual, better, counts) in new[] { (6, 4, true), (7, 4, true), (8, 4, false), (10, 4, false), (0, 0, false) })
+                (s.Tick == 0 ? s.Run(20) : s).Knowing(b =>
+                {
+                    Has("questions", Aside("sweep", "broom", job ? 13 : 14))(b);
+                    Has("remedies", Helped("sweep", "short:meal", better, 6, usual: usual), Helped(next, "short:meal", 9, 0, usual: 9))(b);
+                }, x =>
+                {
+                    if (job) x.Job("haul", "crates", 20, 25);
+                    x.Run(job ? 3 : 1);
+                    Require(job ? x.Times("haul") == 1 && x.About("short:meal") is { Trial: { ActionId: "haul", Aside: true, DoneAt: 23, SeenAt: 20 } }
+                        : x.About("short:meal") is { SeenAt: 21, Trial: { ActionId: "carry", Aside: null, DoneAt: null } }, $"Setup: they must {(job ? "do their job" : "try to carry a crate")}.");
+                    Require(x.Book.Remedies.Single(r => r.ActionId == "sweep") is { } swept && swept.Better == better && swept.Same == (counts ? 7 : 6), $"{(job ? "Job" : "Own try")}, usually {usual} ticks: {(counts ? "it didn't help" : "nobody can tell")}.");
+                }, JustSeen, food: 40);
+        }
+
+        // As long as they do nothing else, it can still help. That they think about it again doesn't count as another time.
+        using (var s = new Scene(directory, Alone("shelf", "broom"), [Eat, scrub], [Shelf, Broom], food: 100, rest: 100))
+            s.Run(20).Knowing(b =>
+            {
+                Has("questions", Aside("sweep", "broom", 13))(b);
+                Has("remedies", Helped("sweep", "short:meal", 4, 6, usual: 6))(b);
+            }, x =>
+            {
+                x.Run(5);
+                Require(x.About("short:meal") is { SeenAt: 25, Trial: { Aside: true, DoneAt: 15, SeenAt: 13 } } && x.Book.Remedies is [{ Better: 4, Same: 6 }], $"Nothing else in between: {x.Book.Remedies.FirstOrDefault()}, {x.About("short:meal")}.");
+            }, JustSeen, food: 40);
+
+        // The same again changes nothing, whatever they do it with. At another place it's something else.
+        using var t = new Scene(directory, Alone("shelf", "crates", "boxes"), [Eat, haul], [Shelf, Crates, ("boxes", "crate", 50)], food: 100, rest: 100);
+        t.Run(20);
+        foreach (string on in new[] { "boxes", "crates" })
+            foreach (bool elsewhere in new[] { false, true })
+                t.Knowing(b =>
+                {
+                    Has("questions", Aside("haul", on, 13, elsewhere))(b);
+                    Has("remedies", Helped("haul", "short:meal", 4, 0, elsewhere, usual: 7))(b);
+                }, x =>
+                {
+                    x.Job("haul", "boxes", 20, 25);
+                    x.Run(3);
+                    Require(x.Times("haul") == 1 && x.About("short:meal") is { Trial: { Aside: true } trial } && (elsewhere ? trial is { DoneAt: 23, SeenAt: 20, Elsewhere: null } : trial is { DoneAt: 15, SeenAt: 13 }),
+                        elsewhere ? "Here it's something new." : "It's still about the first time.");
+                    Require(x.Book.Remedies is [{ Better: 4 } r] && r.Same == (elsewhere ? 1 : 0), elsewhere ? "Over there it didn't help." : "It's too early to tell.");
+                }, JustSeen, food: 40);
+    }
+
+    // They do their jobs anyway. So whatever happens meanwhile would happen by itself. Only after a try of their own it's different.
+    private static void JobsAreNoReasonNotToWatch(string directory)
+    {
+        // What they only plan to do changes nothing yet.
+        foreach (bool better in new[] { true, false })
+        {
+            using var s = new Scene(directory, Alone("shelf", "broom"), [Eat with { Units = 2 }, Sweep], [Shelf, Broom], food: 100);
+            s.Run(20).Knowing(Has("questions", Asks("meal", "shelf", "room", "sweep", "broom", 5_000, at: 20)), x =>
+            {
+                if (better) x.Give("shelf", 1);
+                x.Run();
+                Require(x.Book.Waits is [{ Ticks: 1 } w] && w.Better == (better ? 1 : 0) && x.Book.Remedies.Length == 0, $"Planned, {(better ? "better" : "the same")}: {x.Book.Waits.FirstOrDefault()}, {x.Book.Remedies.FirstOrDefault()}.");
+            }, JustSeen, food: 40);
+        }
+        foreach (bool aside in new[] { true, false })
+            foreach (bool better in new[] { true, false })
+            {
+                using var s = new Scene(directory, Alone("shelf", "broom"), [Eat with { Units = 2 }, Sweep], [Shelf, Broom], food: 100);
+                s.Run(20).Knowing(Has("questions", Asks("meal", "shelf", "room", "sweep", "broom", 5_000, 18, aside: aside, at: 20)), x =>
+                {
+                    if (better) x.Give("shelf", 1);
+                    x.Run();
+                    Require(aside ? x.Book.Waits is [{ Ticks: 1 } w] && w.Better == (better ? 1 : 0) : x.Book.Waits.Length == 0, $"{(aside ? "A job" : "A try")}, {(better ? "better" : "the same")}: {x.Book.Waits.FirstOrDefault()}.");
+                    Require(better ? x.Book.Remedies is [{ ActionId: "sweep", Better: 1, Same: 0 }] : x.Book.Remedies.Length == 0, "It may have helped, or it's too early to tell.");
+                }, JustSeen, food: 40);
+            }
+    }
+
     // What didn't work can't have helped, and can't have been useless either.
     private static void FailedTriesDontCount(string directory)
     {
@@ -721,6 +840,9 @@ internal static partial class InquiryContract
         EightQuestions(directory);
         OldQuestionsStay(directory);
         ByTheWay(directory);
+        JobsDontBringMeals(directory);
+        SomethingElseInBetween(directory);
+        JobsAreNoReasonNotToWatch(directory);
         FailedTriesDontCount(directory);
         TheChoiceStays(directory);
         NoWaitingWhenContent(directory);

@@ -37,7 +37,7 @@ public sealed record RemedyFinding(string Condition, int Better, int Same, long 
     public string? ActionId { get; init; }
     public bool? Elsewhere { get; init; }
 }
-/// <summary>How often a condition got better while they did nothing about it, and for how long they watched it.</summary>
+/// <summary>How often a condition got better while they weren't waiting for a try of their own, and for how long they watched it.</summary>
 public sealed record WaitFinding(string Condition, int Better, long Ticks, long Tick);
 public sealed record InquiryState(Question[] Questions, FailureFinding[] Failures, RemedyFinding[] Remedies, WaitFinding[] Waits)
 {
@@ -163,18 +163,16 @@ internal sealed partial class Behavior
     private InquiryState Answer(InquiryState book, Question q, int seen, List<Question> open)
     {
         bool better = seen > q.Seen;
-        if (q.Trial is { DoneAt: { } done } trial)
+        // What they do for another reason goes on anyway, so how things are meanwhile is how they are by themselves.
+        if (q.Trial is not { DoneAt: not null, Aside: null }) book = book with { Waits = Waited(book.Waits, q.Condition, better, tick - q.SeenAt) };
+        if (q.Trial is { DoneAt: { } done } trial && (better || tick - done >= Patience(book, trial, q.Condition)))
         {
-            if (better || tick - done >= Patience(book, trial, q.Condition))
+            book = Counted(book, trial.ActionId, q.Condition, trial.Elsewhere, better, tick - trial.SeenAt!.Value) with
             {
-                book = Counted(book, trial.ActionId, q.Condition, trial.Elsewhere, better, tick - trial.SeenAt!.Value) with
-                {
-                    Last = trial.Aside == true ? book.Last : new(trial.ActionId, trial.TargetId, q.Condition, trial.ExpectedBps, better, tick)
-                };
-                q = q with { Trial = null };
-            }
+                Last = trial.Aside == true ? book.Last : new(trial.ActionId, trial.TargetId, q.Condition, trial.ExpectedBps, better, tick)
+            };
+            q = q with { Trial = null };
         }
-        else book = book with { Waits = Waited(book.Waits, q.Condition, better, tick - q.SeenAt) };
         if (!better) open.Add(q with { Seen = seen, SeenAt = tick });
         return book;
     }
@@ -228,14 +226,28 @@ internal sealed partial class Behavior
     private Mind NoteTrial(Mind mind, string action, string target, bool worked)
     {
         if (mind.Inquiry is not { Questions.Length: > 0 } book) return mind;
-        return mind with { Inquiry = book with { Questions = [.. book.Questions.Select(q =>
+        var open = new List<Question>(book.Questions.Length);
+        foreach (var q in book.Questions)
         {
-            if (q.Trial is { DoneAt: null } mine && mine.ActionId == action && mine.TargetId == target) return q with { Trial = worked ? mine with { DoneAt = tick, SeenAt = q.SeenAt } : null };
-            if (!worked || q.TargetId == target || q.Trial is { DoneAt: not null, Aside: null }) return q;
             bool? elsewhere = Elsewhere(q.SiteId, mind.Place);
-            return q with { Trial = new(action, target, Odds(book, action, q.Condition, elsewhere), tick) { Elsewhere = elsewhere, DoneAt = tick, SeenAt = q.SeenAt, Aside = true } };
-        })] } };
+            if (q.Trial is { DoneAt: null } mine && mine.ActionId == action && mine.TargetId == target)
+                open.Add(q with { Trial = worked ? mine with { DoneAt = tick, SeenAt = q.SeenAt } : null });
+            // Doing the same again doesn't start over. Otherwise it would count whenever things got better, and never when they didn't.
+            else if (!worked || q.TargetId == target || q.Trial is { DoneAt: not null } was && (was.Aside == null || was.ActionId == action && was.Elsewhere == elsewhere)) open.Add(q);
+            else
+            {
+                book = LetGo(book, q);
+                open.Add(q with { Trial = new(action, target, Odds(book, action, q.Condition, elsewhere), tick) { Elsewhere = elsewhere, DoneAt = tick, SeenAt = q.SeenAt, Aside = true } });
+            }
+        }
+        return mind with { Inquiry = book with { Questions = [.. open] } };
     }
+
+    // Something else takes the place of what they did for another reason. If it usually shows by now and they saw nothing, it didn't
+    // help this time. Before that nobody can tell.
+    private InquiryState LetGo(InquiryState book, Question q) =>
+        q.Trial is { SeenAt: { } before } was && UsualTime(Record(book, was.ActionId, q.Condition, was.Elsewhere)) <= q.SeenAt - before
+            ? Counted(book, was.ActionId, q.Condition, was.Elsewhere, false) : book;
 
     private static bool? Elsewhere(string? site, string place) => site == null || site == place ? null : true;
 
@@ -359,6 +371,7 @@ internal sealed partial class Behavior
             if (questions.Count >= MaxQuestions || questions.Any(q => q.Condition == wish.Condition && q.SiteId == wish.Site && q.TargetId == wish.Target)) return;
             var q = book.Questions.FirstOrDefault(q => q.Condition == wish.Condition && q.SiteId == wish.Site && q.TargetId == wish.Target)
                 ?? new(wish.Condition, wish.Needed, wish.Seen, wish.SeenAt, tick) { SiteId = wish.Site, TargetId = wish.Target };
+            if (now != null) book = LetGo(book, q);
             questions.Add(q with { Needed = wish.Needed, Trial = q.Trial is { DoneAt: not null } done && (done.Aside == null || now == null) ? done
                 : now == null ? null : q.Trial is { DoneAt: null } t && t.ActionId == now.ActionId && t.TargetId == now.TargetId ? t : now });
         }

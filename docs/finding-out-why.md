@@ -43,7 +43,7 @@ They only know what they saw themselves. A place they've never been to, or have 
 - **Looking for another place** has even odds at first too, and gets better or worse with what they find.
 - **One change at a time:** after a try they go and look before they try something else for the same problem.
 - **How long they wait:** they remember how long it took until something showed, and next time they wait twice that. For something that has never helped they wait `withinTicks`.
-- **Coincidence:** whatever they did shortly before things got better counts, even if they did it for another reason. So they can believe in something that doesn't help. More tries correct it.
+- **Coincidence:** what they do for another reason counts too, also when nothing got better after it. If they keep doing it, that's one case, from the first time until something shows or should have. They can still believe in something that doesn't help, if things happen to get better after it. More cases correct that, and so does how often things get better by themselves.
 - **Danger and duties:** a guess is never as urgent as the need itself. It has to leave time for a commitment that's worth more, and hazards count as for any other action.
 - **Failed actions:** they also count how often an action failed or worked with something present and without it, such as a tag of the place or a need that was low (`low:NEED`). Once it makes a clear difference, they avoid the bad case.
 
@@ -56,7 +56,7 @@ They only know what they saw themselves. A place they've never been to, or have 
 | `questions` | What they wonder about now, how much they need, what they last saw, and the try under way with `expectedBps`: how likely they think it is to help, out of 10,000. It's noted before they start. |
 | `remedies` | How often a condition got better after an action, and how often not. `ticks` is how long all the times it got better took together, from when they had last looked before the action. `elsewhere` means they did it at another place. Without `actionId` it's about looking for a new place. |
 | `failures` | How often an action failed and worked, with a condition and without it. |
-| `waits` | How often a condition got better while they did nothing about it, and for how many ticks they watched it. |
+| `waits` | How often a condition got better while they weren't waiting for a try of their own, and for how many ticks they watched it. What they do for another reason doesn't interrupt that. |
 | `last` | How the last try went, next to what they expected. |
 
 `choice.reason` is `trial` for something that hasn't helped yet, `remedy` for something that has, and `check` for going to look. `choice.goalId` is then the condition. With `attributeCauses`, a step still names the need it's for in the end.
