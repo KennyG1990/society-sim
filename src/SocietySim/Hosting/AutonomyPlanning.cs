@@ -343,7 +343,11 @@ internal sealed partial class Behavior
         string id = mind.Profile.ActorId;
         bool assigned = carrying.TryGetValue(id, out var key);
         if (NextExplorableRoute(id, routes, known, hazardActive) == null) return false;
-        if (!hazardActive && assigned && batches[key!].Deposit == null) return FindWork(mind, batches[key!], identity, known, routes, out _) != null;
+        if (hereHazardScore == 0 && assigned && batches[key!] is { Deposit: null } order)
+        {
+            long value = OrderValue(mind, identity, order);
+            return FindWork(mind, order, identity, known, routes, out _, dares: hazardActive ? way => HazardAllows(way, value, 0) : null) != null;
+        }
         return FindUncoveredNeedExploration(mind, actor, identity, known, routes, null, later, hazardActive, hereHazardScore, 0,
                 out _, out _, out _, out bool nothingLeft) ||
             // In danger they look for shelter before they look around for no particular reason.
@@ -639,7 +643,7 @@ internal sealed partial class Behavior
             bool kept=Protected();
             if (mind.Directions!=null &&
                 Investigate(ref mind,identity,actor,known,routes,threshold,ref depart,choice?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,
-                    told => works ? 0 : Unmet(waiting==0 && (hazardActive || b.Deposit!=null), kept, told),plan) is {} lead)
+                    told => works ? 0 : Unmet(waiting==0 && b.Deposit!=null, kept, told),plan) is {} lead)
             {
                 carryingRoute=lead;
                 plan=null;

@@ -794,17 +794,19 @@ internal static partial class InTimeForLaterContract
     private static void OrderInHand(string root)
     {
         // The same with an order in hand. If it can't start yet, they do something else in the meantime, but they only look around for a need if they have
-        // anything else to do, handed the order in, or it's dangerous somewhere. Otherwise they'd wait, and then the lead is better. An order they can work on comes before looking around.
+        // anything else to do or handed the order in. Otherwise they'd wait, and then the lead is better. Danger on the way there changes nothing about
+        // that, unless the lead isn't worth it. An order they can work on comes before looking around.
         foreach (var (order, worth, pay, food, lead, first) in new[]
         {
-            ("stuck", 30, 60, 0, 20, "hut"), ("stuck", 30, 60, 60, 20, "yard"), ("stuck", 30, 100, 0, 20, "yard"), ("stuck, danger", 30, 100, 0, 20, "hut"), ("stuck, danger", 30, 100, 60, 20, "yard"),
+            ("stuck", 30, 60, 0, 20, "hut"), ("stuck", 30, 60, 60, 20, "yard"), ("stuck", 30, 100, 0, 20, "yard"), ("stuck, big danger", 30, 100, 0, 20, "home"), ("stuck, big danger", 30, 100, 60, 20, "home"),
             ("stuck, nap", 30, 100, 0, 20, "hut"), ("stuck, nap", 30, 100, 60, 20, "yard"), ("handed in", 30, 100, 0, 20, "hut"), ("handed in", 30, 100, 60, 20, "yard"),
             ("can start", 30, 100, 0, 20, "home"), ("can start", 30, 60, 0, 20, "home"), ("can start", 30, 100, 0, 40, "yard"), ("can start", 30, 60, 0, 40, "yard"),
             // A look at the sign at home is worth 119, so more than an order worth 100. Then the order is no reason to stay.
             ("can start", 1, 40, 0, 20, "hut"), ("can start", 1, 40, 60, 20, "yard")
         })
+        foreach (int danger in order == "stuck, big danger" ? new[] { 10 } : [0, 5])
         {
-            using var land = new Land(Path.Combine(root, $"order-{order}-{worth}-{pay}-{food}-{lead}.sim"), "home-hut:1 home-yard:3", execution: "host", pay: pay);
+            using var land = new Land(Path.Combine(root, $"order-{order}-{worth}-{pay}-{food}-{lead}-{danger}.sim"), "home-hut:1 home-yard:3", execution: "host", pay: pay);
             land.Game.DefineProcedure(new("carve", 1, [new("cut", "raw", "done", 2, Start: order.StartsWith("stuck") ? 50 : 0)]));
             Require(land.Game.OpenOrder(new("coat-order", Me, "coat", 1, "raw", "carve", 1, "done", "home", "guild", 200, worth)), "Setup: order.");
             if (order == "stuck, nap")
@@ -815,13 +817,13 @@ internal static partial class InTimeForLaterContract
             }
             if (!order.StartsWith("stuck")) land.Game.ReportFacility(new(Me, "home", "guild", 1, 0, true, true, []));
             if (order == "handed in") land.Game.DepositOrder(new("coat-order", Me, "coat", 1, "raw", "home", "guild", 0, 1, 0, 90, 1));
-            if (order == "stuck, danger") Require(land.Game.ReportHazard(new("mud", "site", 5, "mud", 0, 200, 1, "watch", ["yard"])), "Setup: danger.");
+            if (danger > 0) Require(land.Game.ReportHazard(new("mud", "site", danger, "mud", 0, 200, 1, "watch", ["yard"])), "Setup: danger.");
             land.Game.AddNeed(new(Me, "food", food));
             land.Commit("job", 0, 60, lead, "yard", lead: true);
             land.To(1);
-            string at = $"{order}, worth {worth}, {pay} pay, {food} food, lead {lead}: {land.Mind.Choice} {land.Mind.Step} {land}";
+            string at = $"{order}, worth {worth}, {pay} pay, {food} food, lead {lead}, danger {danger}: {land.Mind.Choice} {land.Mind.Step} {land}";
             Require((land.Mind.Step?.Destination ?? land.Mind.Place) == first && land.Mind.Step?.ActionId == null, at);
-            Require(first != "home" || land.Mind.Choice?.Reason == "order", $"They work on the order. {at}");
+            Require(first != "home" || land.Mind.Choice?.Reason == (order == "stuck, big danger" ? "observation" : "order"), $"They stay with the order. {at}");
         }
         // An open job they know comes before looking around, so the better of two leads wins, with an order that can't start or without one.
         foreach (bool order in new[] { false, true })
@@ -843,9 +845,9 @@ internal static partial class InTimeForLaterContract
     private static void StaysWithTheOrder(string root)
     {
         // With an order in hand they wait where they are for something that has to wait for the big job. So looking around for joy is no reason not to follow a lead.
-        // If nothing waits, they'd look around first. The same goes if they're in danger where they are, because then they don't wait there.
-        foreach (string order in new[] { "handed in", "stuck, danger", "handed in, danger here" })
-            foreach (var (food, first) in new[] { (60, order.EndsWith("here") ? "hut" : "lane"), (100, "hut") })
+        // If nothing waits, they'd look around first, unless the order can't start yet. They'd also look around if they're in danger where they are, because then they don't wait there.
+        foreach (string order in new[] { "handed in", "stuck", "handed in, danger", "stuck, danger", "handed in, danger here", "stuck, danger here" })
+            foreach (var (food, first) in new[] { (60, order.EndsWith("here") ? "hut" : "lane"), (100, order is "stuck" or "stuck, danger" ? "lane" : "hut") })
             {
                 using var land = new Land(Path.Combine(root, $"stays-{order}-{food}.sim"), "home-hut:1 home-lane:1 home-shop:5 home-yard:3", execution: "host", twoDesks: "shop");
                 land.Game.DefineNeed(new("joy", 100, 0));
