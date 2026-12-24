@@ -247,6 +247,7 @@ internal sealed partial class Behavior
             if (mind.LastReceipt is { } r)
                 ValidateReceipt(mind, r, action);
             ValidateDelayedOutcomes(mind);
+            ValidateInquiry(mind);
             if (mind.LastResult?.Step is { } lrStep)
                 ValidateStepAttribution(lrStep);
             if (mind.RetiredAt!=null) minds.Add(id,mind);

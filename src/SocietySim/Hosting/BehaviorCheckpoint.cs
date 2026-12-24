@@ -12,7 +12,8 @@ internal sealed partial class Behavior
             NeedDeltas = kept,
             CompactedNeedDeltas = folded,
             Inclinations = CaptureInclinations(),
-            ActionMemory = actionMemory
+            ActionMemory = actionMemory,
+            Inquiry = inquiry
         };
     }
 
@@ -27,7 +28,8 @@ internal sealed partial class Behavior
             NeedDeltas = kept,
             CompactedNeedDeltas = folded,
             Inclinations = CaptureInclinations(),
-            ActionMemory = actionMemory
+            ActionMemory = actionMemory,
+            Inquiry = inquiry
         };
     }
 
@@ -46,6 +48,7 @@ internal sealed partial class Behavior
     {
         Require(image.Version == 1 && image.Tick is >= 0 and <= MaxTick, "Invalid behavior format or tick.");
         tick = image.Tick;
+        RestoreInquiry(image.Inquiry);
         foreach (var n in image.Definitions.Needs) Require(Define(n), "Duplicate need.");
         foreach (var r in image.Definitions.Resources) Require(Define(r), "Duplicate resource.");
         foreach (var a in image.Definitions.Actions)

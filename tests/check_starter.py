@@ -143,7 +143,7 @@ def check(dotnet, archive):
             raise ValueError("Missing runtime longevity contract")
         if not {"turnContextStatus","replaceTurnContext"} <= set(by_id["retrieval"]["operations"]):
             raise ValueError("Missing audience operations")
-        for topic in ("commitments","progress","habitat","preferences","turn-context","route-learning","procedures",
+        for topic in ("commitments","progress","habitat","preferences","turn-context","route-learning","finding-out-why","procedures",
                       "stationary-custody","agreements","help-seeking","procurement","workshops","business","sustained-activities","step-control-and-sponsorship","persistent-world-resilience","runtime-longevity"):
             if not (Path(folder)/(topic+".md")).is_file(): raise ValueError("Missing "+topic+" guide")
         if (behavior.get("behaviorVersion") != 1 or "resolveAction" not in behavior["operations"]

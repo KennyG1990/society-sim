@@ -252,6 +252,7 @@ internal static class ModuleCommands
                 "chooseAction" => session.ChooseAction(Data<ChoiceRequest>(value)),
                 "resolveAction" => session.ResolveAction(Data<ActionOutcome>(value)),
                 "setActionMemory" => new { applied = session.SetActionMemory(Data<ActionMemoryRule>(value)) },
+                "setInquiry" => new { applied = session.SetInquiry(Data<InquiryRule>(value)) },
                 "behaviorStatus" => session.ReadBehavior(Data<BehaviorQuery>(value)),
                 "setupAutonomy" => new { applied = session.SetupAutonomy(Data<Habitat>(value)) },
                 "enrollActor" => new { applied = session.EnrollActor(Data<Enrollment>(value)) },

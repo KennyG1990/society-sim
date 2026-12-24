@@ -66,6 +66,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? ProcedureProgressVersion { get; init; }
     public int? BorrowedAssetsVersion { get; init; }
     public int? ActionMemoryVersion { get; init; }
+    public int? InquiryVersion { get; init; }
     public int? IdentityVersion { get; init; }
     public int? SocialVersion { get; init; }
     public int? SocialExchangeVersion { get; init; }
@@ -205,7 +206,7 @@ public static class ModuleCatalog
             ["identity"]) { DiplomacyVersion = 1 },
         new("behavior", ["opportunities", "actionOutcomes"], ["needLevels", "behaviorStock", "actionIntents"],
             ["defineNeed", "defineResource", "defineAction", "behaviorDefinitions", "addNeed", "supplyTarget", "reconcileTarget", "reportNeedDelta", "reconcileNeedLevel",
-             "chooseAction", "resolveAction", "setActionMemory", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",
+             "chooseAction", "resolveAction", "setActionMemory", "setInquiry", "behaviorStatus", "setupAutonomy", "enrollActor", "setPassage", "setCommitment",
              "reportDirection", "setHelpPolicy", "setHelpConcern", "helpIntent", "respondHelp", "reportReach",
              "advanceAutonomy", "respondAutonomy", "autonomyStatus", "executionStatus", "setExecutor", "respondExecution",
              "interruptActivity", "continueActivity", "reviseHabitat", "knownSite", "setRouteLearning", "routeStatus", "stopJourney", "retireActor",
@@ -227,7 +228,7 @@ public static class ModuleCatalog
                 StationaryCustodyVersion = 1, PassiveChangeVersion = 1, AgreementVersion = 1, LinkedAgreementVersion = 1, WindowReleaseVersion = 1,
                 SustainedActivityVersion = 1, SustainedEventCompactionVersion = 1, ExecutionPreemptionVersion = 1, TargetReplenishmentVersion = 1,
                 TargetReconciliationVersion = 1, HabitatCompactionVersion = 1, NeedDeltaVersion = 1, NeedReconciliationVersion = 1, RuntimeLongevityVersion = 1,
-                MultiInputBomVersion = 1, ShortageDispatchVersion = 1, TransientHazardsVersion = 1, DiscretionaryIntentsVersion = 1, InclinationVersion = 1, InclinationRolloverVersion = 1, DelayedOutcomeVersion = 1, DeliveryEndpointsVersion = 1, ProcedureProgressVersion = 1, BorrowedAssetsVersion = 1, ActionMemoryVersion = 1 },
+                MultiInputBomVersion = 1, ShortageDispatchVersion = 1, TransientHazardsVersion = 1, DiscretionaryIntentsVersion = 1, InclinationVersion = 1, InclinationRolloverVersion = 1, DelayedOutcomeVersion = 1, DeliveryEndpointsVersion = 1, ProcedureProgressVersion = 1, BorrowedAssetsVersion = 1, ActionMemoryVersion = 1, InquiryVersion = 1 },
         new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "setMemoryPolicy", "recall", "recallSummaries"]) { MemoryFoldingVersion = 2, MemoryRetentionVersion = 1 },
         new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply", "turnContextStatus", "replaceTurnContext"], ["memory"])
         {

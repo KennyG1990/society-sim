@@ -24,6 +24,7 @@ internal sealed record BehaviorImage(int Version, long Tick, BehaviorDefinitions
     public NeedDeltaCompaction? CompactedNeedDeltas { get; init; }
     public InclinationImage? Inclinations { get; init; }
     public ActionMemoryRule? ActionMemory { get; init; }
+    public InquiryRule? Inquiry { get; init; }
 }
 
 /// <summary>Single session owner. Replace immutable rows on mutation so background saves retain their generation.</summary>
@@ -404,7 +405,8 @@ internal sealed partial class Behavior(string world)
                 ReplenishmentRevision = store.LastReplenishmentChange?.Revision
             })
         {
-            ActionMemory = actionMemory
+            ActionMemory = actionMemory,
+            Inquiry = inquiry
         };
     }
 
