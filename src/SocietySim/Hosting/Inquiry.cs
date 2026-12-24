@@ -147,7 +147,9 @@ internal sealed partial class Behavior
         var open = new List<Question>(book.Questions.Length);
         if (newPlace)
             foreach (var group in book.Questions.Where(q => q.Condition.StartsWith(ShortOf, StringComparison.Ordinal) && q.SiteId != here.SiteId).GroupBy(q => q.Condition))
-                book = Counted(book, null, group.Key, null, here.Targets.Any(t => ShortOf + t.ResourceId == group.Key && t.Available >= group.Min(q => q.Needed)));
+                book = Counted(book, null, group.Key, null, here.Targets.Any(t => ShortOf + t.ResourceId == group.Key && t.Available >= group.Min(q => q.Needed) || Helps(t, group.Key)));
+        // If they find something that has helped with it before, looking around was worth it as well.
+        bool Helps(SeenTarget t, string condition) => actions.Values.Any(a => a.ResourceId == t.ResourceId && t.Available >= a.Units && Record(book, a.ActionId, condition, true)?.Better > 0);
         foreach (var q in book.Questions)
         {
             if (q.SiteId != here.SiteId)

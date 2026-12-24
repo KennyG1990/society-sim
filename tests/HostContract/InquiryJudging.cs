@@ -80,6 +80,29 @@ internal static partial class InquiryContract
         }
     }
 
+    // They lack a meal and find a shop with crates. That's worth something if they know that crates from somewhere else have helped.
+    private static void FindingWhatHelpsCounts(string directory)
+    {
+        foreach (var (known, units, stock, counts, what) in new[]
+        {
+            (Helped("carry", "short:meal", 1, 5, elsewhere: true), 3, 3, true, "Crates have helped before."),
+            (Helped("carry", "short:meal", 1, 5, elsewhere: true), 3, 2, false, "There aren't enough crates."),
+            (Helped("carry", "short:meal", 0, 5, elsewhere: true), 3, 3, false, "Crates have never helped."),
+            (Helped("carry", "short:meal", 5, 0), 3, 3, false, "Only crates from the same place have helped."),
+            (Helped("carry", "short:dirt", 5, 0, elsewhere: true), 3, 3, false, "Crates have helped with something else."),
+            (Helped("sweep", "short:meal", 5, 0, elsewhere: true), 3, 3, false, "Sweeping has helped, but there's nothing to sweep."),
+        })
+        {
+            using var s = new Scene(directory, [At("room", ["shop"], ["shelf"]), At("shop", ["room"], ["crates"])], [Eat, Carry with { Units = units }, Sweep], [Shelf, ("crates", "crate", stock), Broom]);
+            s.Knowing(Has("remedies", known), a =>
+            {
+                a.Until(x => x.Ann.Place == "shop", "they must look around");
+                var found = a.Book.Remedies.SingleOrDefault(r => r.ActionId == null);
+                Require(found is { Condition: "short:meal" } && (found.Better, found.Same) == (counts ? (1, 0) : (0, 1)), $"{what} They think: {found}.");
+            });
+        }
+    }
+
     // A job is worth 3579 and a meal 3200. Carrying helps, but it failed once in the cold. It's warm now, and still not worth more than the meal.
     private static void NeverWorthMoreThanWhatItsFor(string directory)
     {
@@ -101,6 +124,7 @@ internal static partial class InquiryContract
         OneShelfIsBetter(directory);
         OnlyWhatFitsTheSituation(directory);
         NewPlacesAreWorthWhatTheyKnow(directory);
+        FindingWhatHelpsCounts(directory);
         NeverWorthMoreThanWhatItsFor(directory);
     }
 }
