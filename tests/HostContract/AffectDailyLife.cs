@@ -2001,6 +2001,7 @@ internal static class AffectDailyLifeContract
         CheckRound2ChallengerRegressions(directory);
         CheckRound3ChallengerRegressions(directory);
         CheckClaudeReviewRegressionsAndMutations(directory);
+        AffectDailyLifeRegressions.Run(directory);
         Console.WriteLine("PASS AffectDailyLife: parity, no-bed drop/recovery, 30-day stability, step invariance, repeat modes, stages+traits, relation-weighted loss, privacy, br1/br2 persistence, challenger regressions, and tamper guards.");
     }
 }
