@@ -694,7 +694,7 @@ internal static class InTimeForLaterContract
 
     private static void NeedInDanger(string root)
     {
-        // At home it's dangerous. For the sake of a need alone they'd rather take shelter, so it doesn't keep them from a search or a lead that is worth the danger either.
+        // At home it's dangerous. If a need is worth more than the danger, they look around for it, and it comes before a smaller lead as usual. Otherwise the search or the lead is worth the danger.
         foreach (string first in new[] { "explore", "seek", "shelter" })
             foreach (int food in new[] { 0, 100 })
             {
@@ -703,7 +703,7 @@ internal static class InTimeForLaterContract
                 land.Game.AddNeed(new(Me, "food", food));
                 if (first != "shelter") land.Commit("job", 0, 60, 60, first == "seek" ? "yard" : null, lead: first == "seek");
                 land.To(1);
-                Require(land.Log.First(e => e.Step != null).Step is { } step && step.Purpose == first && step.Destination == (first == "seek" ? "yard" : "hut"), $"{food} left, first {first}: {land}");
+                Require(land.Log.First(e => e.Step != null).Step is { } step && step.Purpose == (food == 0 ? "explore" : first) && step.Destination == (first == "seek" && food > 0 ? "yard" : "hut"), $"{food} left, first {first}: {land}");
             }
     }
 
@@ -841,24 +841,24 @@ internal static class InTimeForLaterContract
     private static void StaysWithTheOrder(string root)
     {
         // With an order in hand they wait where they are for something that has to wait for the big job. So looking around for joy is no reason not to follow a lead.
-        // If nothing waits, they'd look around first.
-        foreach (string order in new[] { "handed in", "stuck, danger" })
-            foreach (var (food, first) in new[] { (60, "lane"), (100, "hut") })
+        // If nothing waits, they'd look around first. The same goes if they're in danger where they are, because then they don't wait there.
+        foreach (string order in new[] { "handed in", "stuck, danger", "handed in, danger here" })
+            foreach (var (food, first) in new[] { (60, order.EndsWith("here") ? "hut" : "lane"), (100, "hut") })
             {
                 using var land = new Land(Path.Combine(root, $"stays-{order}-{food}.sim"), "home-hut:1 home-lane:1 home-shop:5 home-yard:3", execution: "host", twoDesks: "shop");
                 land.Game.DefineNeed(new("joy", 100, 0));
                 land.Game.DefineAction(new("dine", 1, "shift", 1, 1, [new("food", 60)]));
                 land.Game.DefineAction(new("dance", 1, "bread", 1, 1, [new("joy", 60)]));
-                land.Game.DefineProcedure(new("carve", 1, [new("cut", "raw", "done", 2, Start: order == "handed in" ? 0 : 500)]));
+                land.Game.DefineProcedure(new("carve", 1, [new("cut", "raw", "done", 2, Start: order.StartsWith("handed in") ? 0 : 500)]));
                 land.Learn("shop", "yard");
                 long now = land.Now;
                 Require(land.Game.OpenOrder(new("coat-order", Me, "coat", 1, "raw", "carve", 1, "done", "home", "guild", now + 600, 5)), "Setup: order.");
-                if (order == "handed in")
+                if (order.StartsWith("handed in"))
                 {
                     land.Game.ReportFacility(new(Me, "home", "guild", 1, now, true, true, []));
                     land.Game.DepositOrder(new("coat-order", Me, "coat", 1, "raw", "home", "guild", 0, 1, now, now + 90, 1));
                 }
-                else Require(land.Game.ReportHazard(new("mud", "site", 1, "mud", now, now + 200, 1, "watch", ["shop"])), "Setup: danger.");
+                if (order.Contains("danger")) Require(land.Game.ReportHazard(new("mud", "site", 1, "mud", now, now + 200, 1, "watch", [order.EndsWith("here") ? "home" : "shop"])), "Setup: danger.");
                 land.Game.AddNeed(new(Me, "food", food));
                 land.Game.AddNeed(new(Me, "joy", 0));
                 land.Commit("small", now, now + 60, 20, "lane", lead: true, action: "look");
@@ -999,7 +999,7 @@ internal static class InTimeForLaterContract
                     string at = $"Opens at {opens} for {length}, looks for the other one {looks}: {land}";
                     Require(land.Visited("hut") == looks, $"Setup: {at}");
                     Require(land.Log.Count(e => e.Kind == "shelter" && e.Tick < now + opens + 6) <= 1, $"They shelter once. {at}");
-                    Require(length == 2 || land.Done("job") == now + opens, $"They work. {at}");
+                    Require(land.Done("job") == now + opens, $"They work. {at}");
                 }
         // While they wait for that, they still set off in time for a smaller job that they reach without going through home.
         for (int opens = 9; opens <= 24; opens += 3)

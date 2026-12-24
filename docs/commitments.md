@@ -31,7 +31,7 @@ Late calls:
 
 ## Being on time
 
-An actor with nothing to do starts for a commitment when its window opens. If the way is too long for that, they start earlier, unless it leads through a dangerous place.
+An actor with nothing to do starts for a commitment when its window opens. If the way is too long for that, they start earlier. In danger they do that only if the commitment is [worth the way](autonomy-rules.md#transient-hazards-and-shelter-seeking-transienthazardsversion-1). If several places serve it, that's the nearest one that is. An order that has to wait for the danger to end doesn't keep them.
 
 Until then they can do other things. These give way to every later commitment that is worth more:
 

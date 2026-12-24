@@ -97,6 +97,8 @@ public sealed record PendingStep(string Token, string Purpose, string Destinatio
     public string? RightProposalId { get; init; }
     public string? RightId { get; init; }
     public StepAttribution? Attribution { get; init; }
+    /// <summary>What it was worth to them to set off, if they did it for a goal of their own.</summary>
+    public long? Worth { get; init; }
 }
 public sealed record LifeEvent(string ActorId, long Tick, string Kind, string SiteId, PendingStep? Step = null);
 public sealed record AdvanceResult(long Batch, long Tick, bool CaughtUp, int Waiting, LifeEvent[] Events);

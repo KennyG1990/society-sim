@@ -249,7 +249,7 @@ internal sealed partial class Behavior
     }
 
     // They set off to try something for the first of their questions.
-    private Mind Start(Mind mind, Trial trial)
+    private Mind StartTrial(Mind mind, Trial trial)
     {
         var first = mind.Inquiry!.Questions[0];
         return mind with { Inquiry = LetGo(mind.Inquiry, first, trial.ActionId, trial.Elsewhere) with { Questions = [first with { Trial = trial }, .. mind.Inquiry.Questions.Skip(1)] } };
@@ -324,7 +324,7 @@ internal sealed partial class Behavior
         {
             if (wish.Worth <= floor) return;
             // As long as they wouldn't go there anyway, there's no point in doing something about it.
-            if (hazardActive && !HazardAllows(wish.For.Route.Place, wish.Worth, known, hereHazardScore)) return;
+            if (hazardActive && !HazardAllows(wish.For.Route.Place, wish.Worth, known, hereHazardScore, routes, id)) return;
             if (knownWishes.TryAdd((wish.Condition, wish.Site, wish.Target), wishes.Count)) wishes.Add(wish);
             else if (knownWishes[(wish.Condition, wish.Site, wish.Target)] is var at && wishes[at].Worth < wish.Worth) wishes[at] = wish;
         }
@@ -360,15 +360,24 @@ internal sealed partial class Behavior
         Plan? choice = null;
         Wish? chosen = null;
         uint order = 0;
-        void Consider(Option option, long value, Wish wish, string why, bool proven)
+        void Consider(Option liked, Wish wish, string? why, Func<Option, (long Value, bool Proven)> judge)
         {
-            if (value < best || value == best && (choice == null || SearchOrder(id, option.Rule.ActionId + "/" + option.Target.TargetId, 0) >= order)) return;
-            if (tick + option.Route.Distance + option.Rule.Duration > MaxTick) return;
-            if (hazardActive && !HazardAllows(option.Route.Place, value, known, hereHazardScore)) return;
-            // Only what has helped before is as urgent as the need itself. A guess has to leave time for a commitment worth more.
-            if (self.Goals != null && !MayStart(later(), value, option.Route.Place, tick + option.Route.Distance, why == "check" ? 0 : option.Rule.Duration,
-                    proven ? wish.Root.Rule.Effects : [], known, actor)) return;
-            (best, choice, chosen, order) = (value, new Plan(option, value) { For = wish.Root, Why = why }, wish, SearchOrder(id, option.Rule.ActionId + "/" + option.Target.TargetId, 0));
+            foreach (var way in Ways(liked.Route, self.Place, known, id, hazardActive))
+            {
+                var option = ReferenceEquals(way, liked.Route) ? liked : liked with { Route = way };
+                var (value, proven) = judge(option);
+                uint turn = SearchOrder(id, option.Rule.ActionId + "/" + option.Target.TargetId, 0);
+                bool better = value > best || value == best && choice != null && turn < order;
+                // Which way they would take only matters if there's more than one.
+                if (!better && !hazardActive) return;
+                if (value <= 0 || tick + way.Distance + option.Rule.Duration > MaxTick || hazardActive && !HazardAllows(way, value, hereHazardScore)) continue;
+                // Only what has helped before is as urgent as the need itself. A guess has to leave time for a commitment worth more.
+                if (self.Goals != null && !MayStart(later(), value, way.Place, tick + way.Distance, why == "check" ? 0 : option.Rule.Duration,
+                        proven ? wish.Root.Rule.Effects : [], known, actor)) continue;
+                if (better)
+                    (best, choice, chosen, order) = (value, new Plan(option, value) { For = wish.Root, Why = why ?? (proven ? "remedy" : "trial") }, wish, turn);
+                return;
+            }
         }
         var looked = new List<Wish>();
         while (looked.Count < MaxWishes && wishes.Where(w => !looked.Contains(w)).OrderByDescending(w => w.Worth).FirstOrDefault() is { } wish)
@@ -379,7 +388,7 @@ internal sealed partial class Behavior
             {
                 // One change at a time. They go and see whether it helped, and once more when it should have.
                 if (wish.Site != null && wish.Site != mind.Place && (open.SeenAt < done || tick - done >= Patience(book, trial, wish.Condition)))
-                    Consider(wish.For, wish.Worth * trial.ExpectedBps / Certain - wish.For.Route.Distance, wish, "check", trial.ExpectedBps > Certain / 2);
+                    Consider(wish.For, wish, "check", o => (wish.Worth * trial.ExpectedBps / Certain - o.Route.Distance, trial.ExpectedBps > Certain / 2));
                 continue;
             }
             long Worth(Option o, out bool proven)
@@ -395,9 +404,12 @@ internal sealed partial class Behavior
                 return wish.Worth * odds / Certain + Math.Min(0, Score(actor, o.Rule, tick + o.Route.Distance, o.Route.Distance, o.FamilyOverride));
             }
             foreach (var o in able)
-                if (Worth(o, out bool proven) is > 0 and var value && WorksHere(self, o) is var works)
+                Consider(o, wish, null, o =>
+                {
+                    long value = Worth(o, out bool proven);
                     // It has to work before it can help. So it's never worth more than what it's for.
-                    Consider(o, works is { } w ? value * w / Certain : value, wish, proven ? "remedy" : "trial", proven);
+                    return (value > 0 && WorksHere(self, o) is { } works ? value * works / Certain : value, proven);
+                });
             if (wish.Depth + 1 < MaxWishDepth)
                 foreach (var o in blocked)
                     if (Worth(o, out _) is > 0 and var value) Want(About(o, value, wish.Root, wish.Depth + 1));

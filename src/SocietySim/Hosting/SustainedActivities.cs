@@ -446,12 +446,9 @@ internal sealed partial class Behavior
         if (!carrying.TryGetValue(m.Profile.ActorId, out var oid) || !batches.TryGetValue(oid, out var batch))
             return false;
         if (batch.Order.Importance < ruleImportance) return false;
-        var offer = FindWork(m, batch, identity, known, routes, out _);
-        if (offer == null) return false;
-        long orderScore = batch.ShortageTicketId is string tid && shortages.TryGetValue(tid, out var shortageState)
-            ? ShortageOrderScore(m, identity, shortageState, batch.Order.Importance * 100L)
-            : batch.Order.Importance * 100L;
-        return (!hazardActive || HazardAllows(offer.Path.Place, orderScore, known, hereHazardScore)) && orderScore > waiting();
+        long orderScore = OrderValue(m, identity, batch);
+        return FindWork(m, batch, identity, known, routes, out _, dares: hazardActive ? way => HazardAllows(way, orderScore, hereHazardScore) : null) != null &&
+            orderScore > waiting();
     }
 
     private string? FindDueSustainedObligation(Mind m, int ruleImportance, ActorIdentity? identity)
@@ -506,9 +503,7 @@ internal sealed partial class Behavior
             var project = Planner.Goal(id);
             bool active = Outstanding(actor, project);
             if (wants || active || project?.Rivals != null)
-                plan = Extend(ref probe, actor, identity, known, routes, plan, Later);
-            if (hazardActive && plan != null && !HazardAllows(plan.First.Route.Place, plan.Value, known, hereHazardScore))
-                plan = null;
+                plan = Extend(ref probe, actor, identity, known, routes, plan, Later, hazardActive, hereHazardScore);
             wants |= active;
         }
         plan = Arbitrate(ref probe, actor, Options(probe, identity, known, routes, true), plan, known, hazardActive, hereHazardScore, identity, Later);
@@ -522,7 +517,8 @@ internal sealed partial class Behavior
         if (plan == null && !waits && carrying.TryGetValue(id, out var key) && batches.TryGetValue(key, out var b))
         {
             var required = new HashSet<string>(StringComparer.Ordinal);
-            var choice = FindWork(probe, b, identity, known, routes, out _, shortages: required);
+            long value = OrderValue(probe, identity, b);
+            var choice = FindWork(probe, b, identity, known, routes, out _, shortages: required, dares: hazardActive ? way => HazardAllows(way, value, hereHazardScore) : null);
             if (choice == null && required.Count > 0)
             {
                 plan = Search(probe, actor, Options(probe, identity, known, routes, includeRights: agreements.Count > 0)
@@ -1250,22 +1246,29 @@ internal sealed partial class Behavior
             if (sustainedDeniedUntil.TryGetValue((mind.Profile.ActorId, r.ActivityId), out long denyUntil) && tick < denyUntil) continue;
             if (retiredSites.Contains(r.SiteId) || (r.TargetId != null && detached.Contains(r.TargetId))) continue;
             if (FacilityDeniedForSustained(mind.Profile.ActorId, r.SiteId)) continue;
-            var route = routes.FirstOrDefault(rt => rt.Place == r.SiteId);
-            if (route == null || !known.ContainsKey(r.SiteId)) continue;
-            if (route.Distance > 0 && society?.Avoid(mind.Profile.ActorId, r.SiteId, tick) == true) continue;
-            long arrival = tick + route.Distance;
-            if (arrival >= MaxTick) continue;
-            var (_, winEnd, open) = SustainedWindowAt(r, arrival);
-            if (!open || winEnd <= arrival) continue;
-            int minReq = r.SafeToInterruptBeforeMin ? r.IntervalTicks : r.MinDuration;
-            if (winEnd - arrival < minReq) continue;
+            var liked = routes.FirstOrDefault(rt => rt.Place == r.SiteId);
+            if (liked == null || !known.ContainsKey(r.SiteId)) continue;
+            if (liked.Distance > 0 && society?.Avoid(mind.Profile.ActorId, r.SiteId, tick) == true) continue;
             if (!r.EffectsPerInterval.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) continue;
             if (IsSustainedRecovered(r, actor, tick)) continue;
+            if (Ways(liked, mind.Place, known, mind.Profile.ActorId, hazardActive).Select(way => By(r, way)).FirstOrDefault(c => c != null) is { } candidate)
+                yield return candidate;
+        }
+
+        // Nothing if they can't do it, or it isn't worth it, this way.
+        SustainedCandidate? By(SustainedActivityRule r, Route route)
+        {
+            long arrival = tick + route.Distance;
+            if (arrival >= MaxTick) return null;
+            var (_, winEnd, open) = SustainedWindowAt(r, arrival);
+            if (!open || winEnd <= arrival) return null;
+            int minReq = r.SafeToInterruptBeforeMin ? r.IntervalTicks : r.MinDuration;
+            if (winEnd - arrival < minReq) return null;
 
             bool motivates = false;
             long gain = 0;
             int maxAvailIntervals = (int)Math.Min(r.MaxDuration, Math.Min(MaxCost, winEnd - arrival)) / r.IntervalTicks;
-            if (maxAvailIntervals <= 0) continue;
+            if (maxAvailIntervals <= 0) return null;
             foreach (var e in r.EffectsPerInterval)
             {
                 var ls = actor.Levels.First(l => l.NeedId == e.NeedId);
@@ -1287,7 +1290,7 @@ internal sealed partial class Behavior
                 long afterDef = Math.Max(0, nRule.Capacity - after);
                 gain += nRule.Weight * (before * before - afterDef * afterDef);
             }
-            if (!motivates || gain <= 0) continue;
+            if (!motivates || gain <= 0) return null;
             long score = Math.Max(1L, gain - route.Distance);
             if (r.Family != null)
             {
@@ -1296,9 +1299,9 @@ internal sealed partial class Behavior
                     score = Math.Max(1L, (long)((System.Numerics.BigInteger)score * bps / 10_000));
             }
             if (hazardActive && (HazardBlocksSustained(mind.Profile.ActorId, r.SiteId, known) ||
-                !HazardAllows(r.SiteId, score, known, hereHazardScore)))
-                continue;
-            yield return new(r, route, score, winEnd);
+                !HazardAllows(route, score, hereHazardScore)))
+                return null;
+            return new(r, route, score, winEnd);
         }
     }
 
