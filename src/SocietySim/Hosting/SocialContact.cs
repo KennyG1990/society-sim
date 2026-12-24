@@ -59,4 +59,36 @@ internal sealed partial class Behavior
         !HasSustainedOccupancy(actorId) && !HasSustainedOccupancy(otherActorId)
             ? one.Place
             : null;
+
+    internal bool HasAutonomy => habitat != null;
+
+    internal bool HasActiveSite(string siteId) =>
+        habitat != null && sites.ContainsKey(siteId) && !retiredSites.Contains(siteId);
+
+    internal bool IsEnrolled(string actorId) => minds.ContainsKey(actorId);
+
+    internal bool IsPresentAtSite(string actorId, string siteId) =>
+        minds.TryGetValue(actorId, out var mind) &&
+        mind.RetiredAt == null &&
+        mind.Place == siteId &&
+        mind.Step is not { ActionId: null } &&
+        !HasSustainedOccupancy(actorId);
+
+    internal string[] PresentEnrolledActorsAt(string siteId)
+    {
+        _ = World;
+        if (!contacts.TryGetValue(siteId, out var local) || local.Count == 0)
+            return [];
+        var list = new List<string>(local.Count);
+        foreach (string id in local)
+        {
+            if (IsPresentAtSite(id, siteId) &&
+                ActorDeparted?.Invoke(id) != true &&
+                NetworkTransit?.Invoke(id) != true)
+            {
+                list.Add(id);
+            }
+        }
+        return list.ToArray();
+    }
 }

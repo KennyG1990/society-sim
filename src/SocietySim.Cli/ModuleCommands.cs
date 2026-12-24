@@ -104,6 +104,8 @@ internal static class ModuleCommands
                 "socialStatus" => session.ReadSocial(Data<SocialQuery>(value)),
                 "socialVeracity" => session.ReadVeracity(Data<VeracityQuery>(value)),
                 "socialTellable" => session.ReadTellable(Data<SocialTellableQuery>(value)),
+                "announceSocial" => session.AnnounceSocial(Data<SocialAnnouncementRequest>(value)),
+                "learnAnnouncements" => session.LearnAnnouncements(Data<LearnAnnouncementsRequest>(value)),
                 "formCoalition" => new { applied = session.FormCoalition(Data<CoalitionFormRequest>(value)) },
                 "pledgeCoalition" => new { applied = session.PledgeCoalition(Data<CoalitionPledgeRequest>(value)) },
                 "declareAction" => new { applied = session.DeclareCoalitionAction(Data<CoalitionActionRequest>(value)) },
