@@ -84,8 +84,8 @@ internal static partial class DangerOnTheWayContract
     // It's worth looking again if the storm is somewhere else now, if it's a new one, or if a roof was built.
     private static void AnotherStorm(string root)
     {
-        void Report(Land land, int revision, bool everywhere, bool active = true, int severity = 50) =>
-            Require(land.Game.ReportHazard(new("storm", everywhere ? "global" : "site", severity, "rain", land.Now, null, revision, "watch", everywhere ? null : ["home", "hall", "attic", "loft", "shed", "cellar"], active)), "Setup: storm.");
+        void Report(Land land, int revision, bool everywhere, bool active = true, int severity = 50, int? lasts = null) =>
+            Require(land.Game.ReportHazard(new("storm", everywhere ? "global" : "site", severity, "rain", land.Now, land.Now + lasts, revision, "watch", everywhere ? null : ["home", "hall", "attic", "loft", "shed", "cellar"], active)), "Setup: storm.");
         foreach (string execution in new[] { "sim", "host" })
         {
             string once = Shelter(root, "the same", null, 1, execution);
@@ -95,12 +95,16 @@ internal static partial class DangerOnTheWayContract
                 ("only some places for a moment, then stronger", (land, i) => { if (i == 30) { Report(land, i, false); Report(land, i + 1, true); Report(land, i + 2, true, severity: 60); } }),
                 ("over", (land, i) => { if (i is 30 or 31) Report(land, i, true, active: i == 31); }),
                 ("over and back at once", (land, i) => { if (i == 30) { Report(land, i, true, active: false); Report(land, i + 1, true); } }),
+                // From tick 7 to 9 they walk to the last place they haven't seen.
+                ("over while they walk", (land, i) => { if (i is 6 or 8) Report(land, i, true, lasts: i == 6 ? 2 : null); }),
                 ("a new roof", (land, i) => { if (i == 30) land.Change("shelter", "home"); })
             })
             {
                 string life = Shelter(root, "the same", null, 1, execution, also: change);
                 Require(life.StartsWith(once) && life.Length > once.Length, $"{execution}, {what}: they look again. {life}");
             }
+            string longer = Shelter(root, "the same", null, 1, execution, also: (land, i) => { if (i is 6 or 8) Report(land, i, true, lasts: i == 6 ? 3 : null); });
+            Require(longer == once, $"{execution}: it lasts longer than reported at first, so they don't look again. {longer}");
         }
     }
 }

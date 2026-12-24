@@ -377,7 +377,8 @@ internal sealed partial class Behavior
         if (input.Active)
         {
             // However strong it is and however long it lasts, the places where they have looked for shelter stay the same (#493).
-            if (prev?.SiteIds.SequenceEqual(nextRecord.SiteIds, StringComparer.Ordinal) == true)
+            // If it had run out, it's a new one, also for those who are still on the way.
+            if (prev != null && IsHazardEffective(prev) && prev.SiteIds.SequenceEqual(nextRecord.SiteIds, StringComparer.Ordinal))
                 foreach (var m in minds.Values.Where(m => m.Shelter is { } s && s.ConditionId == input.ConditionId && s.Revision == prev.Revision).ToArray())
                     minds[m.Profile.ActorId] = m with { Shelter = m.Shelter! with { Revision = input.Revision } };
             PreemptAndWakeForHazards(input.ConditionId);
