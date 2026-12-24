@@ -105,20 +105,21 @@ internal sealed partial class Social
         return false;
     }
 
-    private void CheckOccurrenceClaim(string occurrence, string subject, string predicate, string value)
+    private void CheckOccurrenceClaim(string occurrence, string subject, string predicate, string value, long at)
     {
-        if (occurrenceClaims.TryGetValue(occurrence, out var claim))
-        {
-            if (claim.Subject != subject || claim.Predicate != predicate || claim.Value != value)
-                throw new ArgumentException("Occurrence witnesses and announcements must share the same subject, predicate, and value.");
-        }
+        if (!occurrenceClaims.TryGetValue(occurrence, out var claim) ||
+            claim.Subject == subject && claim.Predicate == predicate && claim.Value == value)
+            return;
+        // Announcements that have ended by then don't count, also if nothing has happened since that would have removed them.
+        if (claim.Persistent || announcementsOrder.Any(a => a.Occurrence == occurrence && a.LearnUntil > at))
+            throw new ArgumentException("Occurrence witnesses and announcements must share the same subject, predicate, and value.");
     }
 
-    private void RecordOccurrenceClaim(string? occurrence, string subject, string predicate, string value,
+    private void RecordOccurrenceClaim(string? occurrence, string subject, string predicate, string value, long at,
         bool persistent = true, int announcementDelta = 0)
     {
         if (occurrence == null) return;
-        CheckOccurrenceClaim(occurrence, subject, predicate, value);
+        CheckOccurrenceClaim(occurrence, subject, predicate, value, at);
         int activeCount = occurrenceClaims.TryGetValue(occurrence, out var cur) ? cur.ActiveAnnouncements : 0;
         bool isPersistent = cur.Persistent || persistent;
         occurrenceClaims[occurrence] = (subject, predicate, value, Math.Max(0, activeCount + announcementDelta), isPersistent);
@@ -201,7 +202,7 @@ internal sealed partial class Social
         }
         else if (rec.Occurrence != null)
         {
-            RecordOccurrenceClaim(rec.Occurrence, rec.Subject, rec.Predicate, rec.Value, persistent: false, announcementDelta: 1);
+            RecordOccurrenceClaim(rec.Occurrence, rec.Subject, rec.Predicate, rec.Value, rec.Tick, persistent: false, announcementDelta: 1);
         }
     }
 
@@ -339,7 +340,7 @@ internal sealed partial class Social
             if (req.Occurrence != null)
             {
                 ModuleCatalog.CheckId(req.Occurrence, "occurrence");
-                CheckOccurrenceClaim(req.Occurrence, req.Subject!, req.Predicate!, req.Value!);
+                CheckOccurrenceClaim(req.Occurrence, req.Subject!, req.Predicate!, req.Value!, req.Tick);
             }
             rec = new(req.AnnouncementId, req.Tick, req.SiteId, req.Subject!, req.Predicate!, req.Value!,
                 req.LearnUntil, req.Until, req.Confidence, req.Text, req.Occurrence, null)
@@ -512,7 +513,7 @@ internal sealed partial class Social
                 if (ann.Occurrence != null)
                 {
                     ModuleCatalog.CheckId(ann.Occurrence, "occurrence");
-                    CheckOccurrenceClaim(ann.Occurrence, ann.Subject, ann.Predicate, ann.Value);
+                    CheckOccurrenceClaim(ann.Occurrence, ann.Subject, ann.Predicate, ann.Value, ann.Tick);
                 }
             }
             else
