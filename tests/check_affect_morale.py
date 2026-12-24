@@ -278,10 +278,15 @@ def test_scoring_dialogue_packets_br2_and_tamper(root: Path, dotnet: str, GameCo
 
         # Audience isolation across DecisionPacket, affectStatus, readAccount, and SourcedDialogue!
         assert len(pkt_own["affect"]["visibleCauses"]) == 3  # auto/expose + obs-shared + obs-priv
+        assert pkt_own["affect"]["stress"] == 66 and pkt_own["affect"]["resentment"] == 28 and pkt_own["affect"]["morale"] == 0
         pkt_peer = g.call("prepareDecision", actorId="actor", tick=0, listenerId="peer")
         assert [c["evidenceId"] for c in pkt_peer["affect"]["visibleCauses"]] == ["obs-shared"]
+        assert pkt_peer["affect"]["stress"] == 30 and pkt_peer["affect"]["grief"] == 0 and pkt_peer["affect"]["resentment"] == 0
+        assert pkt_peer["affect"]["morale"] == 32 and pkt_peer["affect"]["mood"] == "steady"
         pkt_stranger = g.call("prepareDecision", actorId="actor", tick=0, listenerId="bystander")
         assert pkt_stranger["affect"]["visibleCauses"] == []
+        assert pkt_stranger["affect"]["stress"] == 30 and pkt_stranger["affect"]["grief"] == 0 and pkt_stranger["affect"]["resentment"] == 0
+        assert pkt_stranger["affect"]["morale"] == 32 and pkt_stranger["affect"]["mood"] == "steady"
 
         # readAccount + SourcedDialogue on affect summary ("persona" domain):
         ra_own = g.call("readAccount", actorId="actor", listenerId="actor", asOfTick=0,
@@ -293,8 +298,11 @@ def test_scoring_dialogue_packets_br2_and_tamper(root: Path, dotnet: str, GameCo
         ra_stranger = g.call("readAccount", actorId="actor", listenerId="bystander", asOfTick=0,
                              record={"domain": "persona", "id": "affect/actor/summary"})
         assert "obs-priv" in ra_own["text"] and "exp-1" in ra_own["text"]
+        assert "Affect mood steady (stress 30, grief 0, resentment 0, morale 32)" in ra_none["text"]
         assert "causes: none" in ra_none["text"] and "obs-priv" not in ra_none["text"] and "exp-1" not in ra_none["text"]
+        assert "Affect mood steady (stress 30, grief 0, resentment 0, morale 32)" in ra_peer["text"]
         assert "obs-shared" in ra_peer["text"] and "obs-priv" not in ra_peer["text"] and "exp-1" not in ra_peer["text"]
+        assert "Affect mood steady (stress 30, grief 0, resentment 0, morale 32)" in ra_stranger["text"]
         assert "causes: none" in ra_stranger["text"] and "obs-shared" not in ra_stranger["text"]
         # Large asOfTick caps decay cleanly without long overflow & reserving persona/affect/*/summary blocks duplicate link crash:
         ra_huge = g.call("readAccount", actorId="actor", listenerId="actor", asOfTick=9223372036854775700,
