@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using SocietySim.Hosting;
 
@@ -91,6 +92,15 @@ internal static partial class DangerOnTheWayContract
         /// <summary>The game doesn't let them walk straight to this place from the dangerous one.</summary>
         internal string? Refuse;
 
+        internal void Damaged(string reason, Action<JsonNode> edit)
+        {
+            Game.Save();
+            SaveEdits.Refuse(manifest, slot, reason, save => edit(save["behavior"]!["autonomy"]!["minds"]!.AsArray().Single(m => (string)m!["profile"]!["actorId"]! == Me)!));
+        }
+
+        /// <summary>They keep working on orders until the scene says otherwise.</summary>
+        internal bool HoldWork;
+
         /// <summary>Whatever they do at this place, it fails.</summary>
         internal string? Broken;
 
@@ -105,6 +115,7 @@ internal static partial class DangerOnTheWayContract
                     Log.AddRange(now.Events);
                     caughtUp = now.CaughtUp;
                     if (!host || Mind is not { Waiting: true, Step: { } step } m) continue;
+                    if (HoldWork && step.Work != null && step.Destination == m.Place) return;
                     if (m.Place == Broken && step.Destination == Broken) { Game.RespondAutonomy(new(Me, step.Token, false)); continue; }
                     if (m.Place == Danger && step.Destination == Refuse) { Game.RespondAutonomy(new(Me, step.Token, false)); Change("disconnect", Danger, Refuse); continue; }
                     Game.RespondAutonomy(new(Me, step.Token, true) { Work = step.Work is not { } work ? null : new(work.OrderId, work.SubjectId, work.Quantity, work.Output, m.Place, "guild"),
@@ -458,7 +469,7 @@ internal static partial class DangerOnTheWayContract
                 Require(land.Done("job") != null && land.First == "hall" && land.TurnedBack("home") == null && land.Did("act", "chapel"), $"The job first, {ticks} ticks,{lane}: {land}");
             }
         // They set off through the hall to be on time. There they start thinking about a goal again, but that's no reason to turn back.
-        // Somebody with a work order doesn't set off early, danger or not. So they don't go on either.
+        // An order they can't work on now is no reason either.
         foreach (string hands in new[] { "empty", "thinking", "order" })
         {
             using var land = new Land(Path.Combine(root, $"later-{hands}.sim"), Row, more: "toy-home", execution: "host");
@@ -478,7 +489,7 @@ internal static partial class DangerOnTheWayContract
             }
             land.Commit("job", 50, "attic", ticks: hands == "order" ? 10 : 2, wait: hands == "order" ? 2 : 10);
             land.To(land.Until - 1);
-            Require(land.Done("job") != null && land.TurnedBack("home") == null && land.First == (hands == "order" ? "home" : "hall"), $"The job, hands {hands}: {land}");
+            Require(land.Done("job") != null && land.TurnedBack("home") == null && land.First == (hands == "order" ? "attic" : "hall"), $"The job, hands {hands}: {land}");
         }
         // From the yard they get to the job safely and in time. If they went home first, they would have to hurry through the hall.
         using (var land = new Land(Path.Combine(root, "later-home.sim"), Row + " home-yard:1 yard-attic:4"))
@@ -870,14 +881,14 @@ internal static partial class DangerOnTheWayContract
     /// <summary>A keeper takes a ticket for a torn coat, leaves the coat in the attic and goes for good.</summary>
     private static void LeftInTheAttic(Land w, string destination, int ticks) => LeftBehind(w, "attic", destination, ticks);
 
-    private static void LeftBehind(Land w, string place, string destination, int ticks, Operation[]? work = null)
+    private static void LeftBehind(Land w, string place, string destination, int ticks, Operation[]? work = null, bool told = true)
     {
         w.Game.BindActor(new("keeper", "keeper", "person"));
         w.Game.AddNeed(new("keeper", "pay", 100));
         w.Game.EnrollActor(new("keeper", place));
         w.Game.DefineProcedure(new("mending", 1, work ?? [new("sew", "torn", "whole", 2)]));
         w.Game.ReportFacility(new("keeper", place, "guild", 1, w.Now, true, true, []));
-        foreach (string desk in new[] { "attic", "home", place }.Distinct()) w.Game.ReportFacility(new(Me, desk, "guild", 1, w.Now, true, true, []));
+        if (told) foreach (string desk in new[] { "attic", "home", place }.Distinct()) w.Game.ReportFacility(new(Me, desk, "guild", 1, w.Now, true, true, []));
         Require(w.Game.PostShortageOrder(new("ticket", "coat-order", "coat", 1, "torn", "mending", 1, "whole", destination, "guild", w.Now + ticks, Importance: 50)) &&
             w.Game.ClaimShortageOrder(new("ticket", "keeper", "guild", 1, w.Now)), "Setup: the keeper takes it.");
         w.Game.DepositOrder(new("coat-order", "keeper", "coat", 1, "torn", place, "guild", w.Game.OrderStatus(new("coat-order")).Assignment, 1, w.Now, w.Now + 1, 1));
@@ -1420,7 +1431,8 @@ internal static partial class DangerOnTheWayContract
                 land.Report(5, 60);
                 land.Also(5, "attic");
                 long opens = land.Now + 10;
-                land.Commit("job", 50, "attic", ticks: 10, wait: 10);
+                // There are just the two ticks it takes.
+                land.Commit("job", 50, "attic", ticks: 2, wait: 10);
                 if (faith) land.Game.AddNeed(new(Me, "faith", 50));
                 if (order)
                 {
@@ -1477,6 +1489,40 @@ internal static partial class DangerOnTheWayContract
             land.To(opens + 4);
             Require(land.Done("job") != null && land.Did("act", "chapel") == chapel, $"No way back, bog {bog}, mud {mud}: {land}");
         }
+        // Two ways back that are as good, but one of them has a place that isn't worth it.
+        foreach (string where in new[] { "a1", "a2", "b1", "b2" })
+        {
+            string worse = where[..1], better = worse == "a" ? "b" : "a";
+            using var land = new Land(Path.Combine(root, $"back-as-good-{where}.sim"), "home-attic:2 home>chapel:3 chapel-a1:1 a1-a2:1 a2-attic:1 chapel-b1:1 b1-b2:1 b2-attic:1", "", more: "altar-chapel") { Danger = where };
+            land.Learn("attic", "a1", "a2", "b1", "b2", "chapel");
+            land.Report(26, 100);
+            land.Also(13, better + "1", better + "2");
+            long opens = land.Now + 40;
+            land.Commit("job", 50, "attic", ticks: 5, wait: 40);
+            land.Game.AddNeed(new(Me, "faith", 74));
+            land.To(opens + 4);
+            Require(land.Done("job") != null && land.Did("act", "chapel") && land.Did("arrived", better + "2") && land.Entered == 0, $"As good, but {where} is worse: {land}");
+        }
+        // Two ways back that are as good, with the same danger at worst. One is short and leads through it twice, the other is 200 ticks longer. They don't know which one they'll take, so they leave early enough for both.
+        foreach (string twice in new[] { "a", "b" })
+        {
+            string once = twice == "a" ? "b" : "a";
+            using var land = new Land(Path.Combine(root, $"back-longer-{twice}.sim"), $"home-attic:2 home>chapel:3 chapel-{twice}1:1 {twice}1-{twice}2:1 {twice}2-attic:1 chapel-{once}1:201 {once}1-{once}2:1 {once}2-attic:1", "", more: "altar-chapel") { Danger = twice + "1" };
+            land.Learn("attic", "a1", "a2", "b1", "b2", "chapel");
+            land.Report(1, 1_000);
+            land.Also(1, twice + "2", once + "1");
+            foreach (long wait in new[] { 100, 400 })
+            {
+                long opens = land.Now + wait;
+                land.Commit($"job-{wait}", 50, "attic", ticks: 5, wait: wait);
+                if (wait == 100) land.Game.AddNeed(new(Me, "faith", 74));
+                else land.Lose("faith", 26);
+                land.Log.Clear();
+                land.To(opens + 4);
+                Require(land.Done($"job-{wait}") != null && land.Did("act", "chapel") == (wait == 400), $"A short and a long way back, twice through {twice}, {wait} ticks: {land}");
+                if (wait == 100) land.To(opens + 60);
+            }
+        }
         // They've never been to the shop where they have an order. They can still come back the way they went.
         foreach (var (wait, first) in new[] { (7, "attic"), (8, "shop") })
         {
@@ -1506,10 +1552,263 @@ internal static partial class DangerOnTheWayContract
         }
     }
 
+    /// <summary>What they set off for isn't what it was. Then having come so far is no reason to go on, however little they think about it.</summary>
+    private static void NotAnyMore(string root)
+    {
+        foreach (int budget in new[] { 1, 2, 3, 4, 6, 9, 14, 30, 200 })
+        {
+            Land OnTheWay(string what, string roads, string more, Action<Land> want, int deadline = 4_000, string rival = "pay", int decay = 0)
+            {
+                var land = new Land(Path.Combine(root, $"not-{what}-{budget}.sim"), roads, "", more: more, decay: decay);
+                land.Learn([.. roads.Split(' ').SelectMany(r => r.Split(':', '-').Take(2)).Distinct().Where(p => p != "home")]);
+                land.Report(1, 600);
+                want(land);
+                long until = land.Now + deadline;
+                void Goal(int revision, int most) => Require(land.Game.SetAmbition(new(Me, "joy", revision, until, 5, Depth: 3, Budget: most) { Rivals = [new(rival, until)] }), "Setup: a goal.");
+                Goal(1, 200);
+                for (int i = 0; i < 40 && land.Mind.Step is not { Destination: "hall" }; i++) land.To(land.Now + 1);
+                Require(land.Mind.Step is { Destination: "hall", ActionId: null }, $"Setup: on the way, {what}, budget {budget}. {land} {land.Mind.Search}");
+                Goal(2, budget);
+                return land;
+            }
+            string[] Went(Land land, int places)
+            {
+                for (int i = 0; i < 300 && land.Log.Count(e => e.Kind == "arrived") < places; i++) land.To(land.Now + 1);
+                return [.. land.Log.Where(e => e.Kind == "arrived").Select(e => e.SiteId!)];
+            }
+
+            // They have too little money by the time they get to the hall, or to the attic, where they wanted to buy something.
+            foreach (string spent in new[] { "hall", "attic" })
+                using (var land = OnTheWay("money-" + spent, "home-hall:3 hall-attic:4", "sofa-attic", w =>
+                {
+                    w.Also(1, "attic");
+                    w.Game.DefineAction(new("rent", 1, "sofa", 1, 1, [new("coin", -6), new("joy", 60)]));
+                    w.Game.AddNeed(new(Me, "coin", 10));
+                    w.Game.AddNeed(new(Me, "joy", 40));
+                }))
+                {
+                    if (spent == "attic") for (int i = 0; i < 40 && land.Mind.Step is not { Destination: "attic" }; i++) land.To(land.Now + 1);
+                    land.Lose("coin", 5);
+                    string[] places = spent == "attic" ? ["hall", "attic", "hall"] : ["hall", "home"];
+                    Require(Went(land, places.Length).SequenceEqual(places) && !land.Did("act", "attic"), $"Not enough money in the {spent}, budget {budget}: {land}");
+                }
+            // The road got longer. It's 3 ticks to the hall, and playing takes one.
+            foreach (int road in new[] { 26, 27, 40 })
+                using (var land = OnTheWay($"late-{road}", "home-hall:3 hall-attic:4", "toy-attic", w => w.Game.AddNeed(new(Me, "joy", 78)), deadline: 30))
+                {
+                    land.Change("connect", "hall", "attic", road);
+                    Require(Went(land, 2).SequenceEqual(["hall", road == 26 ? "attic" : "home"]), $"{road} ticks to the toy, budget {budget}: {land}");
+                }
+            // They get hungrier on the way. In the hall there's still enough strength for a dance, but not when they get to the attic.
+            foreach (int left in new[] { 5, 4 })
+                using (var land = OnTheWay($"weak-{left}", "home-hall:3 hall-attic:4", "sofa-attic", w =>
+                {
+                    w.Game.DefineAction(new("dance", 1, "sofa", 1, 1, [new("food", -20), new("joy", 60)]));
+                    w.Game.AddNeed(new(Me, "joy", 40));
+                }, decay: 1))
+                {
+                    // It takes 7 more ticks until they've danced, and 20 strength.
+                    land.Lose("food", land.Level("food") - 22 - left);
+                    Require(Went(land, 2).SequenceEqual(["hall", left == 5 ? "attic" : "home"]), $"Strength for {left} ticks more, budget {budget}: {land}");
+                }
+            // They have all the joy there is by now, and only a little faith is missing.
+            using (var land = OnTheWay("happy", "home-hall:3 hall-attic:4", "toy-attic", w =>
+            {
+                w.Game.AddNeed(new(Me, "joy", 40));
+                w.Game.AddNeed(new(Me, "faith", 99));
+            }, rival: "faith"))
+            {
+                Require(land.Game.ReportNeedDelta(new("danger", "cured", Me, "joy", 60, land.Now, "host", "a gift")), "Setup: cured.");
+                Require(Went(land, 2).SequenceEqual(["hall", "home"]), $"No toy needed any more, budget {budget}: {land}");
+            }
+        }
+        // They have an order that takes more strength than they have. The nap in the attic is worth little, much less than the toys they were thinking of when they last thought about
+        // their goal. In the hall they feel like playing again, and there's a toy at home.
+        foreach (int budget in new[] { 1, 2, 3, 4, 6, 9, 14, 30, 200 })
+        {
+            using var land = new Land(Path.Combine(root, $"not-nap-{budget}.sim"), "home-hall:3 hall-attic:4", "", execution: "host", more: "sofa-attic toy-home");
+            land.Learn("hall", "attic");
+            land.Game.DefineAction(new("nap", 1, "sofa", 1, 1, [new("rest", 10)]));
+            land.Game.AddNeed(new(Me, "joy", 40));
+            void Goal(int revision, int most) => Require(land.Game.SetAmbition(new(Me, "joy", revision, land.Now + 4_000, 5, Depth: 3, Budget: most)), "Setup: a goal.");
+            Goal(1, 200);
+            for (int i = 0; i < 40 && land.Level("joy") < 100; i++) land.To(land.Now + 1);
+            Require(land.Level("joy") == 100 && land.Mind.Search is { }, $"Setup: they played. {land} {land.Mind.Search}");
+            land.Report(1, 600);
+            land.Game.AddNeed(new(Me, "rest", 78));
+            land.Game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 2, Effects: [new("rest", -80)])]));
+            land.Game.ReportFacility(new(Me, "home", "guild", 1, land.Now, true, true, []));
+            land.Game.OpenOrder(new("coat-order", Me, "coat", 1, "torn", "mending", 1, "whole", "home", "guild", land.Now + 4_000, Importance: 50));
+            land.Log.Clear();
+            for (int i = 0; i < 40 && land.Mind.Step is not { Destination: "hall" }; i++) land.To(land.Now + 1);
+            Require(land.Mind.Step is { Destination: "hall", NextAction: "nap", Worth: null }, $"Setup: on the way to the nap, but not for their goal. {land} {land.Mind.Choice}");
+            Goal(2, budget);
+            land.Lose("joy", 30);
+            for (int i = 0; i < 40 && land.Log.Count(e => e.Kind == "arrived") < 2; i++) land.To(land.Now + 1);
+            Require(land.Log.Where(e => e.Kind == "arrived").Select(e => e.SiteId).SequenceEqual(["hall", "home"]), $"A toy at home or the nap, budget {budget}: {land}");
+        }
+        // There's more to do in the hall than they can think about, but they do get through all of that. So they know that the toy isn't worth it any more.
+        string[] desks = [.. Enumerable.Range(1, 16).Select(i => $"shift-{i}-hall")];
+        foreach (var (joy, budget, then) in new[] { (18, 200, "home"), (18, 4, "attic"), (0, 200, "attic") })
+        {
+            void Shifts(Land w, int revision, int units) { foreach (string desk in desks) w.Game.ReconcileTarget(new("danger", desk, units, revision, w.Now, "host", "shifts")); }
+            using var land = new Land(Path.Combine(root, $"not-much-{joy}-{budget}.sim"), "home-hall:3 hall-attic:4", "", more: "toy-attic " + string.Join(" ", desks));
+            Shifts(land, 1, 0);
+            land.Learn("hall", "attic");
+            land.Report(1, 600);
+            land.Game.AddNeed(new(Me, "joy", 80));
+            long until = land.Now + 4_000;
+            void Goal(int revision, int most) => Require(land.Game.SetAmbition(new(Me, "joy", revision, until, 5, Depth: 3, Budget: most) { Rivals = [new("pay", until)] }), "Setup: a goal.");
+            Goal(1, 200);
+            for (int i = 0; i < 40 && land.Mind.Step is not { Destination: "hall" }; i++) land.To(land.Now + 1);
+            Require(land.Mind.Step is { Destination: "hall" }, $"Setup: on the way to the toy. {land}");
+            Goal(2, budget);
+            Shifts(land, 2, 50);
+            if (joy > 0) Require(land.Game.ReportNeedDelta(new("danger", "cured", Me, "joy", joy, land.Now, "host", "a gift")), "Setup: cured.");
+            for (int i = 0; i < 40 && land.Log.Count(e => e.Kind == "arrived") < 2; i++) land.To(land.Now + 1);
+            Require(land.Log.Where(e => e.Kind == "arrived").Select(e => e.SiteId).SequenceEqual(["hall", then]), $"A lot to do in the hall, {joy} more joy, budget {budget}: {land}");
+        }
+    }
+
+    /// <summary>Somebody left an order behind. What comes after picking it up counts, too.</summary>
+    private static void LeftUnfinished(string root)
+    {
+        foreach (int severity in new[] { 1, 100 })
+        {
+            // The coat is in the yard, which is safe, but the only needle is in the barn. Or they'd have to get from the yard to the attic, and only the way from home is safe.
+            foreach (var (what, roads, danger, to) in new[] { ("coat", "home-yard:1 home-barn:1 home-attic:1", "yard", "home"), ("barn", "home-yard:1 home-barn:1 home-attic:1", "barn", "home"), ("way", "home>yard:1 yard-hall:1 hall-attic:1 home-attic:5", "hall", "attic") })
+                foreach (bool told in new[] { true, false })
+                {
+                    // Whoever hasn't heard from the workshops can't know that they'd have to go to the barn.
+                    if (!told && what == "barn") continue;
+                    using var land = new Land(Path.Combine(root, $"left-{what}-{severity}-{told}.sim"), roads, "", execution: "host") { Danger = danger };
+                    land.Learn(what == "way" ? ["yard", "hall", "attic"] : ["yard", "barn", "attic"]);
+                    land.Report(severity, 60);
+                    LeftBehind(land, "yard", to, 4_000, what == "barn" ? [new("sew", "torn", "whole", 2, "needle")] : null, told);
+                    if (what == "barn") land.Game.ReportFacility(new(Me, "barn", "guild", 1, land.Now, true, true, ["needle"]));
+                    land.To(land.From + 2);
+                    Require(land.Ticket == (severity == 1 ? "claimed" : "open"), $"A coat in the yard, danger in the {danger}, severity {severity}, told {told}: {land.Ticket} {land}");
+                }
+
+            // Two shops have a needle, and somebody else has to press it later. One of them is in danger, so they take the other one.
+            using (var land = new Land(Path.Combine(root, $"left-shops-{severity}.sim"), "home-yard:1 yard-shop:1 yard-barn:3 home-attic:1", "", execution: "host") { Danger = "shop" })
+            {
+                land.Learn("yard", "shop", "barn", "attic");
+                LeftBehind(land, "yard", "home", 4_000, [new("sew", "torn", "sewn", 2, "needle"), new("press", "sewn", "whole", 2, "iron", Capability: "presser")]);
+                foreach (string shop in new[] { "shop", "barn" }) land.Game.ReportFacility(new(Me, shop, "guild", 1, land.Now, true, true, ["needle"]));
+                Require(land.Game.ClaimShortageOrder(new("ticket", Me, "guild", 3, land.Now)), "Setup: they take the ticket.");
+                land.To(land.Now + 1);
+                land.Report(severity, 60);
+                land.Game.ReportPickup(new("coat-order", Me, "coat", 1, "torn", "yard", "guild", land.Game.OrderStatus(new("coat-order")).Assignment, 1, 1, land.Now, 1, "ready"));
+                land.To(land.Until - 1);
+                Require(land.Did("operate", severity == 1 ? "shop" : "barn"), $"One shop in danger, severity {severity}: {land}");
+            }
+
+            // The coat is dry now, but only for a while. The shop is near, and the barn is far away. If they'd be too late there, it's better to leave the coat where it is.
+            foreach (int dry in new[] { 11, 12 })
+            {
+                using var land = new Land(Path.Combine(root, $"left-dry-{severity}-{dry}.sim"), "home-shop:1 home-barn:8", "", execution: "host") { Danger = "shop" };
+                land.Learn("shop", "barn");
+                land.Game.DefineProcedure(new("mending", 1, [new("sew", "dry", "whole", 2, "needle")]) { PassiveTransitions = [new("wait", "wet", "dry")] });
+                foreach (string desk in new[] { "home", "shop", "barn" }) land.Game.ReportFacility(new(Me, desk, "guild", 1, land.Now, true, true, desk == "home" ? [] : ["needle"]));
+                land.Game.OpenOrder(new("coat-order", Me, "coat", 1, "wet", "mending", 1, "whole", "home", "guild", land.Now + 4_000, Importance: 50));
+                land.Game.DepositOrder(new("coat-order", Me, "coat", 1, "wet", "home", "guild", 0, 1, land.Now, land.Now + 1, 1));
+                land.To(land.Now + 1);
+                land.Report(severity, 60);
+                // They get it in one tick, go for 8 and sew for 2.
+                Require(land.Game.ReportPassiveChange(new("coat-order", "it-dried", "guild", land.Now, "home", 1, "coat", 1, "wet", "dry", ExpiresAt: land.Now + dry)), "Setup: it's dry.");
+                land.Game.ReportPickup(new("coat-order", Me, "coat", 1, "dry", "home", "guild", 0, 1, 1, land.Now, 1, "ready"));
+                land.Log.Clear();
+                land.To(land.Until - 1);
+                Require(land.Did("collect", "home") == (severity == 1 || dry == 12) && land.Did("operate", severity == 1 ? "shop" : "barn") == (severity == 1 || dry == 12),
+                    $"Dry for {dry} ticks, severity {severity}: {land}");
+            }
+
+            // The coat is half done and at home. It can only be finished in the barn. Then there's just enough time for the rest of the work, but not for all of it.
+            long needed = 4_000;
+            foreach (bool tight in new[] { false, true })
+            {
+                using var land = new Land(Path.Combine(root, $"left-half-{severity}-{tight}.sim"), "home-barn:1", "", execution: "host") { Danger = "barn" };
+                long opened = land.Learn("barn").Now;
+                land.Game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 5, "needle") { Resumable = true }]));
+                land.Game.ReportFacility(new(Me, "barn", "guild", 1, land.Now, true, true, ["needle"]));
+                land.Game.ReportFacility(new(Me, "home", "guild", 1, land.Now, true, true, []));
+                land.Game.OpenOrder(new("coat-order", Me, "coat", 1, "torn", "mending", 1, "whole", "home", "guild", opened + needed, Importance: 50));
+                land.HoldWork = true;
+                land.To(land.Now + 8);
+                Require(land.Mind.Step is { Purpose: "operate" } sewing && land.Mind.Waiting, $"Setup: sewing in the barn. {land} {land.Mind.Step}");
+                Require(land.Game.CheckpointOperation(new(Me, "coat-order", "coat", "guild", 0, land.Game.ResolveActor(new(ActorId: Me))!.Revision, land.Mind.Step!.Token, "half", land.Now, "barn", "guild", "mending", 1, "sew", 40, 3, "halfSewn", "a break")) != null, "Setup: half done.");
+                land.HoldWork = false;
+                land.Commit("rest", 60, "home", ticks: 60);
+                for (int i = 0; i < 40 && land.Done("rest") == null; i++) land.To(land.Now + 1);
+                Require(land.Mind is { Place: "home", Step: null }, $"Setup: back home. {land}");
+                Require(land.Game.ContinueOperation(new(Me, "coat-order", "guild", 0, "half", "resume", land.Now)), "Setup: to be finished.");
+                land.Game.DepositOrder(new("coat-order", Me, "coat", 1, "halfSewn", "home", "guild", 0, 1, land.Now, land.Now, 1));
+                land.Report(severity, 60);
+                land.Game.ReportPickup(new("coat-order", Me, "coat", 1, "halfSewn", "home", "guild", 0, 1, 1, land.Now, 1, "ready"));
+                land.Log.Clear();
+                // Picking it up takes one tick, as do the way there, the way back and handing it in. That leaves three for the work.
+                needed = land.Now - opened + 7;
+                land.To(land.Until - 1);
+                Require(land.Did("collect", "home") == (severity == 1) && land.Did("deliver", "home") == (severity == 1), $"Half done, severity {severity}, tight {tight}: {land}");
+                land.To(land.Until + 30);
+                Require(land.Did("deliver", "home") == (severity == 1 || !tight), $"Half done, severity {severity}, tight {tight}, when it's over: {land}");
+            }
+        }
+    }
+
+    /// <summary>What the trip was worth to them is saved. In a damaged save it can't be just anything.</summary>
+    private static void Saved(string root)
+    {
+        // It's only for a goal of their own. Otherwise saves stay as they were.
+        foreach (string reason in new[] { "meal", "job" })
+        {
+            using var plain = new Land(Path.Combine(root, $"plain-{reason}.sim"), Row);
+            plain.Learn("hall", "attic");
+            plain.Report(1, 60);
+            Reasons.Single(r => r.Name == reason).Give(plain);
+            for (int i = 0; i < 10 && plain.Mind.Step == null; i++) plain.To(plain.Now + 1);
+            Require(plain.Mind.Step is { NextAction: not null, Worth: null }, $"Without a goal, {reason}: {plain.Mind.Step}");
+        }
+        foreach (string? encoding in new[] { null, "br2" })
+        {
+            using var land = new Land(Path.Combine(root, $"saved-{encoding}.sim"), "home-hall:3 hall-attic:4", "", encoding: encoding, more: "toy-attic altar-home");
+            land.Learn("hall", "attic");
+            land.Report(1, 600);
+            land.Game.AddNeed(new(Me, "faith", 100));
+            land.Game.AddNeed(new(Me, "joy", 40));
+            long until = land.Now + 4_000;
+            void Goal(int revision, int budget) => Require(land.Game.SetAmbition(new(Me, "joy", revision, until, 5, Depth: 3, Budget: budget) { Rivals = [new("faith", until, 2)] }), "Setup: a goal.");
+            Goal(1, 200);
+            for (int i = 0; i < 40 && land.Mind.Step is not { Destination: "hall" }; i++) land.To(land.Now + 1);
+            Require(land.Mind.Step is { Destination: "hall", NextAction: "play", Worth: > 0 }, $"What the trip is worth: {land.Mind.Step}");
+            Goal(2, 5);
+            land.Lose("faith", 61);
+            land.Damaged("Invalid worth of a trip.", mind => mind["step"]!["worth"] = 0);
+            land.Damaged("Invalid saved trip.", mind => mind["step"]!["worth"] = 1);
+            land.To(land.Now + 40, reopen: true);
+            Require(land.Log.Where(e => e.Kind == "arrived").Select(e => e.SiteId).Take(2).SequenceEqual(["hall", "attic"]), $"Saved on the way, {encoding}: {land}");
+            // The last thing they did was playing, or the way home after that.
+            foreach (var (what, edit) in new (string, Action<JsonNode>)[]
+            {
+                ("nothing", s => s["worth"] = 0), ("less than nothing", s => s["worth"] = -1), ("an action", s => { s["worth"] = 1; s["actionId"] = "play"; }), ("another reason", s => { s["worth"] = 1; s["purpose"] = "return"; }),
+                ("no target", s => { s["worth"] = 1; s.AsObject().Remove("targetId"); }), ("nothing to do there", s => { s["worth"] = 1; s.AsObject().Remove("nextAction"); })
+            })
+                land.Damaged("Invalid worth of a trip.", mind =>
+                {
+                    var step = mind["lastResult"]!["step"]!;
+                    foreach (var (key, value) in new[] { ("purpose", "seek"), ("targetId", "toy-attic"), ("nextAction", "play") }) step[key] = value;
+                    step.AsObject().Remove("actionId");
+                    edit(step);
+                });
+        }
+    }
+
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
         ("every reason", EveryReason), ("around", Around), ("too slow", TooSlow), ("no reason", NoReason), ("edge", Edge), ("inside", Inside), ("two steps", TwoSteps), ("elsewhere", Elsewhere), ("later", Later), ("goals", Goals), ("slowly", Slowly), ("orders", Orders), ("tickets", Tickets), ("naps", Naps), ("in the middle", InTheMiddle), ("hungrier", Hungrier), ("random maps", RandomMaps), ("same", Same),
         ("smaller first", SmallerFirst), ("work farther on", WorkFartherOn), ("two desks", TwoDesks), ("early", Early), ("nowhere near", NowhereNear), ("way back", WayBack),
+        ("not any more", NotAnyMore), ("left unfinished", LeftUnfinished), ("saved", Saved),
     ];
 
     public static void Check(string directory)

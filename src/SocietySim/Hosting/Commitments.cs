@@ -541,8 +541,8 @@ internal sealed partial class Behavior
             }
         var far=new Dictionary<string,int>(StringComparer.Ordinal);
         var visited=new HashSet<string>(StringComparer.Ordinal);
-        var order=new PriorityQueue<(string Place,int Distance,long Danger),(long,int)>();
-        order.Enqueue((target,0,0),(0,0));
+        var order=new PriorityQueue<(string Place,int Distance,long Danger),(long,long,int)>();
+        order.Enqueue((target,0,0),(0,0,0));
         while (order.TryDequeue(out var way,out var rank))
         {
             if (!visited.Add(way.Place)) continue;
@@ -553,7 +553,10 @@ internal sealed partial class Behavior
                 dangers[way.Place]=danger=HazardScore(PerceivedHazardSeverity(way.Place,known,out _));
             foreach (var (from,cost) in roads)
                 if (!visited.Contains(from))
-                    order.Enqueue((from,way.Distance+cost,Math.Max(way.Danger,danger)),(rank.Item1+cost+danger,-way.Distance-cost));
+                {
+                    long worst=Math.Max(way.Danger,danger);
+                    order.Enqueue((from,way.Distance+cost,worst),(rank.Item1+cost+danger,worst,-way.Distance-cost));
+                }
         }
         return far;
     }

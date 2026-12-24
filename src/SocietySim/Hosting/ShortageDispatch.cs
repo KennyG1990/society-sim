@@ -413,16 +413,25 @@ internal sealed partial class Behavior
         };
     }
 
-    // In danger they only take a ticket that they would go through with. If they don't know yet how to do it, the danger at the places counts
-    // where it has to be picked up and delivered.
+    // In danger they only take a ticket that they would go through with. If they don't know yet how to do it, the danger counts on the way to
+    // where it has to be picked up and from there to where it's delivered.
     private bool DaresShortage(Mind mind, ActorIdentity identity, ShortageTicketState st, Dictionary<string, Sighting> known, List<Route> routes, long hereHazardScore)
     {
         long worth = ShortageOrderScore(mind, identity, st);
-        if (FindWork(mind, Claimed(st, identity.ActorId), identity, known, routes, out string blocker, dares: way => HazardAllows(way, worth, hereHazardScore)) != null) return true;
+        string who = identity.ActorId;
+        var b = Claimed(st, who);
+        // Once they have the ticket, they'll hear that it's ready to be picked up.
+        if (b.Deposit is { } d && reports.TryGetValue((who, d.SiteId), out var there))
+            b = b with { Pickup = new(d.OrderId, who, d.SubjectId, d.Quantity, b.Condition, d.SiteId, d.Source, b.Assignment, d.Revision, 1, tick, there.Revision, "ready") };
+        if (FindWork(mind, b, identity, known, routes, out string blocker, dares: way => HazardAllows(way, worth, hereHazardScore)) != null) return true;
         if (blocker == "danger") return false;
-        bool Dares(string site) => HazardAllows(site, worth, known, hereHazardScore, routes);
-        return !(batches.TryGetValue(st.Order.OrderId, out var b) && (b.Deposit?.SiteId ?? b.PickupSiteId) is string pickup && !Dares(pickup)) &&
-            ActiveShortageEndpoints(st).Any(ep => !retiredSites.Contains(ep.SiteId) && Dares(ep.SiteId));
+        var onward = routes;
+        if (b.Deposit?.SiteId is string pickup)
+        {
+            if (!HazardAllows(pickup, worth, known, hereHazardScore, routes)) return false;
+            onward = Routes(pickup, known, who);
+        }
+        return ActiveShortageEndpoints(st).Any(ep => !retiredSites.Contains(ep.SiteId) && HazardAllows(ep.SiteId, worth, known, hereHazardScore, onward));
     }
 
     private void ApplyShortageClaim(ShortageTicketState st, string actorId, long nextClaimRev, ShortageClaim? claim)

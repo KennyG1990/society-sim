@@ -103,6 +103,8 @@ internal sealed partial class Behavior
                 paths[node.Place]=exits=fastest ? WeightedRoutes(node.Place,known,null,who) : Routes(node.Place,known,who);
             int depth=node.Visited.Count;
             bool deliver=node.Condition==o.Final;
+            // The first piece of work, also if they have to pick it up before.
+            bool firstWork=depth==1;
             if (deliver && node.First!=null)
             {
                 // Delivery capacity may change in transit. Do not predict success or spend anything here.
@@ -178,11 +180,11 @@ internal sealed partial class Behavior
                     Missing("observation",depth);
             }
             IEnumerable<Operation?> candidates=deliver ? new Operation?[]{null} :
-                (node.First==null && resumingOp!=null ? new Operation?[]{resumingOp} :
+                (firstWork && resumingOp!=null ? new Operation?[]{resumingOp} :
                  rules.Where(r=>r.Input==node.Condition).Cast<Operation?>());
             foreach (var op in candidates)
             {
-                bool isResuming=node.First==null && !deliver && resumingOp!=null && op==resumingOp;
+                bool isResuming=firstWork && !deliver && resumingOp!=null && op==resumingOp;
                 if (op!=null)
                 {
                     if (node.Visited.Contains(op.Output) || !remaining.ContainsKey(op.Output)) continue;
@@ -267,7 +269,7 @@ internal sealed partial class Behavior
                     if (route==null) { Missing("route",depth); continue; }
                     int duration=isResuming ? resumingProg!.View.RemainingDuration : (op?.Duration??1);
                     long until=Math.Min(effDeadline-(op==null?0:remaining[op.Output]),op?.End??MaxTick);
-                    long maxFinish=node.First==null && state.ConditionExpiresAt is long condExp
+                    long maxFinish=firstWork && state.ConditionExpiresAt is long condExp
                         ? Math.Min(until,condExp-1)
                         : until;
                     if (node.At+route.Distance+duration>maxFinish && CanHurry(who))
@@ -277,7 +279,7 @@ internal sealed partial class Behavior
                     long finish=start+duration;
                     if (finish>maxFinish)
                     {
-                        Missing(node.First==null && state.ConditionExpiresAt is long ce && finish>=ce && finish<=until
+                        Missing(firstWork && state.ConditionExpiresAt is long ce && finish>=ce && finish<=until
                             ? "expired" : "deadline",depth);
                         continue;
                     }
@@ -291,7 +293,7 @@ internal sealed partial class Behavior
                         Missing("reserve",depth);
                         continue;
                     }
-                    if (dares?.Invoke(route)==false) { nearDanger=true; danger|=node.First!=null; continue; }
+                    if (dares?.Invoke(route)==false) { nearDanger=true; danger|=!firstWork; continue; }
                     int units=isResuming ? resumingProg!.View.RemainingUnits : (op?.Units??0)*o.Quantity;
                     string? target=null;
                     WorkInputReservation[]? inputReservations=null;
@@ -352,7 +354,7 @@ internal sealed partial class Behavior
                     }
                     long opPref=hasFamilyPref && op.Family!=null ? FamilyPreferenceBps(who,op.Family,tick)-10_000L : 0L;
                     long nextPref=node.PrefScore+opPref;
-                    if (node.First==null && (op.Output!=o.Final || !known.ContainsKey(site)) &&
+                    if (firstWork && (op.Output!=o.Final || !known.ContainsKey(site)) &&
                         (isResuming || remaining[op.Output]<remaining[node.Condition]))
                     {
                         long candEst=hasFamilyPref ? (finish+remaining[op.Output])*2_000L-opPref : finish+remaining[op.Output];
@@ -368,12 +370,13 @@ internal sealed partial class Behavior
                 if (bestDeliverOffer!=null) { blocker=""; return bestDeliverOffer; }
             }
         }
-        if (pickup!=null && !danger) return pickup;
+        bool stopped=answer==null && (danger || prefix==null && nearDanger);
+        if (pickup!=null && !stopped) return pickup;
         // A preferred first leg can fit its own window but leave no time for the last mile.
         // Retry the whole chain before selecting partial work for a different specialist.
         if (answer==null && !fastest && CanHurry(who) && (prefix!=null || missedDeadline))
             return FindWork(m,state,actor,known,WeightedRoutes(m.Place,known,null,who),out blocker,true,shortages,dares);
-        if (answer==null && (danger || prefix==null && nearDanger)) { blocker="danger"; return null; }
+        if (stopped) { blocker="danger"; return null; }
         if (failure=="noCapacity") failure="capacity";
         blocker=answer==null && prefix==null?failure:"";
         return answer??prefix;

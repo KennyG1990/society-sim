@@ -188,10 +188,10 @@ internal sealed partial class Behavior
         actors[goal.ActorId].Levels.Any(l=>l.NeedId==goal.NeedId) &&
         (goal.Suggestion==null || actions.ContainsKey(goal.Suggestion));
 
-    // What someone last set off for, and what it was worth to them then.
+    // What someone has set off for, and what it was worth to them then.
     private static Plan? UnderWay(Mind mind, IEnumerable<Option> options) =>
-        mind.LastResult is { Step: { NextAction: not null } step } && mind.Search is { } search &&
-        options.FirstOrDefault(o => o.Target.TargetId == step.TargetId && o.Rule.ActionId == step.NextAction) is { } option ? new(option, search.Value) : null;
+        mind.LastResult is { Step: { Worth: long worth } step } &&
+        options.FirstOrDefault(o => o.Target.TargetId == step.TargetId && o.Rule.ActionId == step.NextAction) is { } option ? new(option, worth) : null;
 
     private Plan? Extend(ref Mind mind, Participant actor, ActorIdentity identity, Dictionary<string,Sighting> known,
         List<Route> routes, Plan? fallback, Func<List<Appointment>> later, bool hazardActive, long hereHazardScore)
@@ -222,6 +222,10 @@ internal sealed partial class Behavior
         var available=Options(mind,identity,known,routes);
         var options=hint==null ? available.Take(16).OrderByDescending(o=>o.Rule.ActionId==goal.Suggestion).ToArray()
             : available.OrderByDescending(o=>o.Rule.ActionId==hint.ActionId).Take(16).ToArray();
+        // In danger, what they came for is always among what they think about.
+        var trip=hereHazardScore>0 ? UnderWay(mind,available) : null;
+        int cameFor=trip==null ? -1 : Array.FindIndex(options,o=>o.Target.TargetId==trip.First.Target.TargetId && o.Rule.ActionId==trip.First.Rule.ActionId);
+        if (trip!=null && cameFor<0) options[cameFor=options.Length-1]=trip.First;
         // Number each node in preorder. Skip entire tried subtrees without materializing them.
         // Only a prefix of at most depth-1 edges needs to be revalidated on a later turn.
         var spans=new int[goal.Depth];
@@ -249,6 +253,9 @@ internal sealed partial class Behavior
         // An action has to be possible with the levels at that time. What it's worth is what it gives back of what is missing
         // now, as for a single action. Otherwise the same place would be worth more the farther away it is (#422).
         long[] now=[.. actor.Levels.Select(l=>(long)needs[l.NeedId].Capacity-Level(l,tick))];
+        // Their levels after an action. Nothing if they can't do it by then or it's no use to them.
+        LevelState[]? After(LevelState[] levels,ActionRule rule,long end) =>
+            Array.Exists(rule.Effects,e=>e.Delta>0 && Level(levels.First(l=>l.NeedId==e.NeedId),end)<needs[e.NeedId].Capacity) ? ApplyNeedEffects(levels,rule.Effects,end) : null;
         void Explore(LevelState[] levels, long[] missing, long at, string place, int depth, long cost, Option? first, string? follow, long prefBps = 10_000, long danger = 0)
         {
             if (depth>=goal.Depth || expanded>=goal.Budget) return;
@@ -272,20 +279,13 @@ internal sealed partial class Behavior
                 string id=o.Target.TargetId;
                 int prior=used.GetValueOrDefault(id);
                 if (end>horizon || prior+o.Rule.Units>o.Target.Available) continue;
-                var next=(LevelState[])levels.Clone();
+                if (After(levels,o.Rule,end) is not {} next) continue;
                 var left=(long[])missing.Clone();
-                bool valid=true, improves=false;
                 foreach (var effect in o.Rule.Effects)
                 {
                     int i=Array.FindIndex(next,x=>x.NeedId==effect.NeedId);
-                    int priorLevel=Level(next[i],end);
-                    int after=priorLevel+effect.Delta;
-                    if (after<0) { valid=false; break; }
-                    next[i]=next[i] with { At=end,Level=Math.Min(after,needs[effect.NeedId].Capacity) };
                     left[i]=Math.Max(0,left[i]-effect.Delta);
-                    improves |= next[i].Level > priorLevel;
                 }
-                if (!valid || !improves) continue;
                 long expense=cost+distance+o.Rule.Cost;
                 long score=-expense;
                 long highest=0;
@@ -339,13 +339,11 @@ internal sealed partial class Behavior
         }
         Explore(actor.Levels,now,tick,mind.Place,0,0,null,null);
         // At every stop they start thinking again. In danger there's no time for that: until they get back to what they set off for, it's worth
-        // what it was worth when they left. So they don't turn back for something smaller that they happen to think of first (#458). If there's
-        // too much here to think about all of it, they never get back to it.
-        if (hereHazardScore>0 && UnderWay(history,available) is {} trip)
+        // what it was worth when they left. So they don't turn back for something smaller that they happen to think of first (#458).
+        if (trip!=null && cursor<(cameFor+1)*spans[0])
         {
-            int at=Array.FindIndex(options,o=>o.Target.TargetId==trip.First.Target.TargetId && o.Rule.ActionId==trip.First.Rule.ActionId);
             long time=trip.First.Route.Distance+trip.First.Rule.Duration;
-            if ((at<0 || cursor<(at+1)*spans[0]) && (Int128)trip.Value*bestTime>=(Int128)bestGain*time &&
+            if ((Int128)trip.Value*bestTime>=(Int128)bestGain*time && tick+time<=horizon && After(actor.Levels,trip.First.Rule,tick+time)!=null &&
                 HazardAllows(trip.First.Route,trip.Value,hereHazardScore) &&
                 MayStart(ahead,trip.Value,trip.First.Route.Place,tick+trip.First.Route.Distance,trip.First.Rule.Duration,trip.First.Rule.Effects,known,actor))
                 (best,selected,length)=(trip,null,0);

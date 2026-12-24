@@ -468,12 +468,16 @@ internal sealed partial class Behavior
         var (bestForNeeds, plan) = wants ? PlanForNeeds(mind, actor, identity, known, routes, Later, hazardActive, hereHazardScore) : default;
         // The best thing for a need can wait for a commitment. Whatever doesn't leave time for that itself still has to be worth more than what waits.
         long waiting = ReferenceEquals(bestForNeeds, plan) ? 0 : bestForNeeds!.Value;
+        Plan? forGoal = null;
         if (Planner!=null)
         {
             var project=Planner.Goal(id);
             bool active=Outstanding(actor,project);
             if (wants || active || project?.Rivals!=null)
+            {
                 plan=Extend(ref mind,actor,identity,known,routes,plan,Later,hazardActive,hereHazardScore);
+                if (project!=null) forGoal=plan;
+            }
             wants|=active;
         }
         if (mind.Goals!=null)
@@ -721,7 +725,7 @@ internal sealed partial class Behavior
             return null;
         }
         // Whoever goes through danger to be on time goes on instead of looking for shelter, even with something left to think about.
-        if (hereSeverity > 0 && route == null && (!assigned || waiting > 0)) route = LeaveForLater();
+        if (hereSeverity > 0 && route == null) route = LeaveForLater();
         if (hazardActive && route == null)
         {
             if (hereSeverity > 0)
@@ -789,7 +793,7 @@ internal sealed partial class Behavior
             if (mind.Place != mind.Profile.Home && !staysPut)
                 route = routes.FirstOrDefault(r => r.Place == mind.Profile.Home && r.Danger == 0);
             // They can be far from home, or close to where they have to be next. Going home first could make them late.
-            if (!assigned || staysPut)
+            if (!assigned || staysPut || hazardActive)
             {
                 if (route != null && Later().Any(a => !CanGoHome(a, route, known))) route = null;
                 if (route == null) route = LeaveForLater();
@@ -808,6 +812,7 @@ internal sealed partial class Behavior
             var walk = new PendingStep("", purpose, route.First, tick + Travel(known[mind.Place],route.First), plan?.First.Target.TargetId,
                 NextAction: plan?.First.Rule.ActionId, ContextId: context) { MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,
                     TravelTicks=Journey(id)==null?null:Travel(known[mind.Place],route.First),
+                    Worth=plan!=null && ReferenceEquals(plan,forGoal) ? plan.Value : null,
                     JourneyProof=Journey(id)?.Proof, Cargo=Cargo(id),
                     Attribution=BuildWalkAttribution(mind,actor,purpose,route,discretionaryWalk,
                         mind.Choice?.Reason=="order" && mind.Choice.Tick==tick ? key : null,
