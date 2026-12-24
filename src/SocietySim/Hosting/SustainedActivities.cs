@@ -728,30 +728,35 @@ internal sealed partial class Behavior
         bool depleted = false;
         for (int i = occ.CreditedIntervals + 1; i <= targetIntervals; i++)
         {
-            long stepTick = occ.StartedAt + (long)i * rule.IntervalTicks;
+            long stepTick = Math.Min(tick, occ.StartedAt + (long)i * rule.IntervalTicks);
+            if (rule.EffectsPerInterval.Length > 0)
+                BeforeNeedMutation?.Invoke(actor.ActorId, stepTick);
             foreach (var e in rule.EffectsPerInterval)
             {
                 int idx = Array.FindIndex(levels, l => l.NeedId == e.NeedId);
                 if (idx < 0) continue;
                 var cur = levels[idx];
-                long evalTick = Math.Max(cur.At, Math.Min(tick, stepTick));
+                long evalTick = Math.Max(cur.At, stepTick);
                 int currentVal = Level(cur, evalTick);
                 int raw = currentVal + e.Delta;
                 int clamped = Math.Clamp(raw, 0, needs[e.NeedId].Capacity);
                 if (e.Delta < 0 && raw <= 0) depleted = true;
                 levels[idx] = cur with { Level = clamped, At = evalTick };
             }
+            if (rule.EffectsPerInterval.Length > 0)
+            {
+                actor = actor with { Levels = (LevelState[])levels.Clone() };
+                actors[actor.ActorId] = actor;
+            }
             credited = i;
             if (depleted) break;
         }
-        var nextActor = actor with { Levels = levels };
-        actors[actor.ActorId] = nextActor;
         return (occ with
         {
             ObservedElapsed = nextElapsed,
             LastReportTick = tick,
             CreditedIntervals = credited
-        }, nextActor, depleted);
+        }, actor, depleted);
     }
 
     private (SustainedOccurrenceState Released, Participant UpdatedActor) CompleteSustainedRelease(

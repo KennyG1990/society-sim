@@ -59,6 +59,19 @@ internal sealed class HouseholdBook
     internal bool HasActiveAccount(string account) =>
         households.Values.Any(h => !h.Dissolved && h.Account == account);
 
+    /// <summary>Returns active co-members in non-dissolved households containing the given actor.</summary>
+    internal HashSet<string> CoMembersOf(string actor)
+    {
+        var peers = new HashSet<string>(StringComparer.Ordinal);
+        if (!memberHousehold.TryGetValue(actor, out var hhId) ||
+            !households.TryGetValue(hhId, out var hh) || hh.Dissolved)
+            return peers;
+        foreach (string member in hh.Members)
+            if (member != actor)
+                peers.Add(member);
+        return peers;
+    }
+
     internal bool HasActiveCaregiverDuty(string actor, long? asOfTick = null)
     {
         long cutoff = asOfTick ?? LastTick;
