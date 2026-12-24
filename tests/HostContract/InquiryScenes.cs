@@ -183,9 +183,9 @@ internal static partial class InquiryContract
         { ["actionId"] = action, ["condition"] = condition, ["failedWith"] = failedWith, ["workedWith"] = workedWith, ["failedWithout"] = failedWithout, ["workedWithout"] = workedWithout, ["tick"] = 0 };
     private static JsonObject Watched(string condition, int better, long ticks) => new() { ["condition"] = condition, ["better"] = better, ["ticks"] = ticks, ["tick"] = 0 };
     private static Action<JsonObject> Has(string list, params JsonObject[] rows) => book => book[list] = new JsonArray([.. rows.Select(r => r.DeepClone())]);
-    private static JsonObject Asks(string resource, string target, string site, string? action = null, string? on = null, int expected = 5_000, long? done = null, bool aside = false, int seen = 0, long at = 0)
+    private static JsonObject Asks(string resource, string site, string? action = null, string? on = null, int expected = 5_000, long? done = null, bool aside = false, int seen = 0, long at = 0)
     {
-        var q = new JsonObject { ["condition"] = "short:" + resource, ["needed"] = 1, ["seen"] = seen, ["seenAt"] = at, ["since"] = 0, ["siteId"] = site, ["targetId"] = target };
+        var q = new JsonObject { ["condition"] = "short:" + resource, ["needed"] = 1, ["seen"] = seen, ["seenAt"] = at, ["since"] = 0, ["siteId"] = site };
         if (action == null) return q;
         var trial = new JsonObject { ["actionId"] = action, ["targetId"] = on, ["expectedBps"] = expected, ["chosenAt"] = 0 };
         if (done != null) (trial["doneAt"], trial["seenAt"]) = (done, Math.Min(at, done.Value));
@@ -235,7 +235,7 @@ internal static partial class InquiryContract
     private static void WaitingIsTime(string directory)
     {
         using var s = new Scene(directory, Alone("shelf"), [Eat], [Shelf], food: 90);
-        s.Knowing(Has("questions", Asks("meal", "shelf", "room")), x =>
+        s.Knowing(Has("questions", Asks("meal", "room")), x =>
         {
             x.Run(50);
             Require(x.About("short:meal") is { SeenAt: > 20 } q && x.Book.Waits is [{ Better: 0 } w] && w.Ticks == q.SeenAt, "They watched the shelf from the start to when they last looked.");
@@ -308,7 +308,7 @@ internal static partial class InquiryContract
             Action<JsonObject> swept = b =>
             {
                 Has("remedies", Helped("sweep", "short:meal", 2, 0, usual: 3))(b);
-                Has("questions", Asks("meal", "shelf", "room", "sweep", "broom", 5_000, 38, aside: true, at: 40))(b);
+                Has("questions", Asks("meal", "room", "sweep", "broom", 5_000, 38, aside: true, at: 40))(b);
                 b["questions"]![0]!["trial"]!["seenAt"] = 35;
             };
             u.Knowing(swept, x => Require(Remedy(x.Run(3).Book, "sweep", "short:meal") is { Same: 0 } && Remedy(x.Run().Book, "sweep", "short:meal") is { Better: 2, Same: 1, Ticks: 6 } && x.Book.Last == null,
@@ -328,7 +328,7 @@ internal static partial class InquiryContract
                 v.Knowing(b =>
                 {
                     Has("remedies", Helped("carry", "short:meal", known ? 2 : 0, known ? 0 : 2, true, usual: 1))(b);
-                    Has("questions", Asks("meal", "shelf", "shop", "carry", "crates", 8_000, 0))(b);
+                    Has("questions", Asks("meal", "shop", "carry", "crates", 8_000, 0))(b);
                     b["questions"]![0]!["trial"]!["elsewhere"] = true;
                 }, x => Require(x.Until(y => y.Ann.Step != null, "they must go and look").Tick == (known ? 2 : 12) && x.Ann.Choice is { Reason: "check" }, $"They went to look at {x.Tick}."),
                     Saw(At("shop", ["room"], ["shelf:meal:0"])), 40);
@@ -594,7 +594,7 @@ internal static partial class InquiryContract
         s.Knowing(Has("failures", ColdIsBad), x =>
         {
             x.Run();
-            Require(x.About("tag:cold") is { Seen: 0, Needed: 1, TargetId: null, Trial.ActionId: "carry" } && x.Ann.Choice is { Reason: "trial", GoalId: "tag:cold" }, "They must do something about the cold.");
+            Require(x.About("tag:cold") is { Seen: 0, Needed: 1, Trial.ActionId: "carry" } && x.Ann.Choice is { Reason: "trial", GoalId: "tag:cold" }, "They must do something about the cold.");
             x.Until(y => y.Times("carry") == 1, "they must carry a crate");
             Require(x.Run(2).About("tag:cold")!.Trial is { DoneAt: not null } && x.Book.Remedies.Length == 0, "It's still cold.");
             x.Mark("room", "cold", false);
@@ -698,13 +698,13 @@ internal static partial class InquiryContract
         t.Job("sweep", "broom", 5, 8);
         t.Run(2);
         var places = Saw(At("hall", ["room", "shop"], []), At("shop", ["hall"], ["shelf:meal:0"]));
-        t.Knowing(Has("questions", Asks("meal", "shelf", "shop", "carry", "crates", 5_000, 1)), x => Require(x.Run(2).Ann is { Place: "room", Step: null }, "They would be late for the job."), places, 0);
-        t.Knowing(Has("questions", Asks("meal", "shelf", "shop", "carry", "crates", 8_000, 1)), x =>
+        t.Knowing(Has("questions", Asks("meal", "shop", "carry", "crates", 5_000, 1)), x => Require(x.Run(2).Ann is { Place: "room", Step: null }, "They would be late for the job."), places, 0);
+        t.Knowing(Has("questions", Asks("meal", "shop", "carry", "crates", 8_000, 1)), x =>
             Require(x.Run().Ann is { Step.Destination: "hall", Choice.Reason: "check" }, "It probably helped, so they go and see."), places, 0);
         // A meal is worth 3200, two steps away 2 less. Half of that, and the way.
         using var u = new Scene(directory, [At("room", ["hall"], ["crates"]), At("hall", ["room", "shop"], []), At("shop", ["hall"], ["shelf"])], [Eat, Carry], [Shelf, Crates], food: 90);
         u.Run(2);
-        u.Knowing(Has("questions", Asks("meal", "shelf", "shop", "carry", "crates", 5_000, 1)), x =>
+        u.Knowing(Has("questions", Asks("meal", "shop", "carry", "crates", 5_000, 1)), x =>
             Require(x.Run().Ann.Choice is { Reason: "check", Value: (3_200 - 2) / 2 - 2 }, "Going there costs something."), places, 40);
     }
 
@@ -716,7 +716,7 @@ internal static partial class InquiryContract
             [Shelf, ("crates", "crate", 0), ("field", "corn", 0), ("earth", "dirt", 0)]);
         // They know what doesn't help with what.
         s.Knowing(Has("remedies", Helped("harvest", "short:meal", 0, 62), Helped("plough", "short:meal", 0, 62), Helped("plough", "short:crate", 0, 62)), x =>
-            Require(string.Join(" ", x.Run().Book.Questions.Select(q => q.TargetId)) == "shelf crates field", $"They must wonder about three things, not about {string.Join(" ", x.Book.Questions.Select(q => q.TargetId))}."));
+            Require(string.Join(" ", x.Run().Book.Questions.Select(q => q.Condition)) == "short:meal short:crate short:corn", $"They must wonder about three things, not about {string.Join(" ", x.Book.Questions.Select(q => q.Condition))}."));
     }
 
     // Ten empty shelves. They remember eight questions: first what they did something about, then what is worth most.
@@ -725,11 +725,11 @@ internal static partial class InquiryContract
         var meals = Enumerable.Range(0, 10).Select(i => new ActionRule($"eat{i}", 1, $"meal{i}", 1, 3, [new("food", 10 + i)])).ToArray();
         (string, string, int)[] shelves = [.. meals.Select((m, i) => ($"shelf{i}", m.ResourceId, 0))];
         using var s = new Scene(directory, Alone([.. shelves.Select(x => x.Item1), "crates"]), [.. meals, Carry], [.. shelves, Crates]);
-        s.Knowing(Has("questions", [Asks("meal0", "shelf0", "room", "carry", "crates", 5_000, 0), .. Enumerable.Range(1, 7).Select(i => Asks($"meal{i}", $"shelf{i}", "room"))]), x =>
+        s.Knowing(Has("questions", [Asks("meal0", "room", "carry", "crates", 5_000, 0), .. Enumerable.Range(1, 7).Select(i => Asks($"meal{i}", "room"))]), x =>
             Require(Shelves(x.Run()) == "03456789" && x.About("short:meal0")!.Trial is { ActionId: "carry", DoneAt: 0 }, $"What they did something about stays: {Shelves(x)}."),
             Saw(At("room", [], [.. shelves.Select(x => $"{x.Item1}:{x.Item2}:0"), "crates:crate:1000"])));
         s.Run();
-        string Shelves(Scene x) => string.Join("", x.Book.Questions.Select(q => q.TargetId![^1]).Order());
+        string Shelves(Scene x) => string.Join("", x.Book.Questions.Select(q => q.Condition[^1]).Order());
         Require(Shelves(s) == "23456789" && s.Ann.Choice is { Reason: "trial", GoalId: "short:meal9" }, $"They must wonder about the best eight, not {Shelves(s)}.");
     }
 
@@ -737,10 +737,10 @@ internal static partial class InquiryContract
     {
         ActionRule snack = new("snack", 1, "fruit", 1, 3, [new("food", 10)]), nibble = new("nibble", 1, "nut", 1, 3, [new("food", 20)]);
         using var s = new Scene(directory, Alone("shelf", "tree", "bowl", "crates"), [Eat, snack, nibble, Carry], [Shelf, ("tree", "fruit", 0), ("bowl", "nut", 5), Crates]);
-        s.Knowing(Has("questions", Asks("fruit", "tree", "room", "carry", "crates")), x =>
-            Require(x.Run().Book.Questions is [{ TargetId: "shelf" }, { TargetId: "tree", Trial: null }], "They still want to know about the fruit, but they do nothing about it now."),
+        s.Knowing(Has("questions", Asks("fruit", "room", "carry", "crates")), x =>
+            Require(x.Run().Book.Questions is [{ Condition: "short:meal" }, { Condition: "short:fruit", Trial: null }], "They still want to know about the fruit, but they do nothing about it now."),
             Saw(At("room", [], ["shelf:meal:0", "tree:fruit:0", "bowl:nut:5", "crates:crate:1000"])));
-        Require(s.Run().Book.Questions is [{ TargetId: "shelf" }], "With nuts there, only meals are worth a thought.");
+        Require(s.Run().Book.Questions is [{ Condition: "short:meal" }], "With nuts there, only meals are worth a thought.");
         Require(s.Ann.Choice?.Reason is not "trial", "Nuts are worth more than a guess about meals.");
         // Meals could help to get fruit, and fruit to get meals. That makes neither worth more.
         using var t = new Scene(directory, Alone("shelf", "tree", "crates"), [Eat, snack, Carry], [Shelf, ("tree", "fruit", 0), Crates]);
@@ -770,7 +770,7 @@ internal static partial class InquiryContract
         }
         using (var s = new Scene(directory, Alone("shelf", "crates", "broom"), [Eat, Carry, Sweep], [Shelf, Crates, Broom]))
         {
-            Action<JsonObject> swept = Has("questions", Asks("meal", "shelf", "room", "sweep", "broom", 5_000, 0, aside: true));
+            Action<JsonObject> swept = Has("questions", Asks("meal", "room", "sweep", "broom", 5_000, 0, aside: true));
             var seen = Saw(At("room", [], ["shelf:meal:0", "crates:crate:1000", "broom:dirt:1000"]));
             s.Knowing(swept, x => Require(x.Run().Ann.Choice is { Reason: "trial" } && x.About("short:meal")!.Trial is { DoneAt: null, Aside: null }, "They don't have to wait for that."), seen);
             s.Knowing(swept, x =>
@@ -813,7 +813,7 @@ internal static partial class InquiryContract
     {
         JsonObject Aside(string action, string on, int seen, bool elsewhere = false)
         {
-            var q = Asks("meal", "shelf", "room", action, on, 5_000, 15, aside: true, at: 20);
+            var q = Asks("meal", "room", action, on, 5_000, 15, aside: true, at: 20);
             q["trial"]!["seenAt"] = seen;
             if (elsewhere) q["trial"]!["elsewhere"] = true;
             return q;
@@ -878,7 +878,7 @@ internal static partial class InquiryContract
         foreach (bool better in new[] { true, false })
         {
             using var s = new Scene(directory, Alone("shelf", "broom"), [Eat with { Units = 2 }, Sweep], [Shelf, Broom], food: 100);
-            s.Run(20).Knowing(Has("questions", Asks("meal", "shelf", "room", "sweep", "broom", 5_000, at: 20)), x =>
+            s.Run(20).Knowing(Has("questions", Asks("meal", "room", "sweep", "broom", 5_000, at: 20)), x =>
             {
                 if (better) x.Give("shelf", 1);
                 x.Run();
@@ -889,7 +889,7 @@ internal static partial class InquiryContract
             foreach (bool better in new[] { true, false })
             {
                 using var s = new Scene(directory, Alone("shelf", "broom"), [Eat with { Units = 2 }, Sweep], [Shelf, Broom], food: 100);
-                s.Run(20).Knowing(Has("questions", Asks("meal", "shelf", "room", "sweep", "broom", 5_000, 18, aside: aside, at: 20)), x =>
+                s.Run(20).Knowing(Has("questions", Asks("meal", "room", "sweep", "broom", 5_000, 18, aside: aside, at: 20)), x =>
                 {
                     if (better) x.Give("shelf", 1);
                     x.Run();
@@ -939,7 +939,7 @@ internal static partial class InquiryContract
     // They had set off to carry a crate from the store. What they expected from that says nothing about anything else.
     private static void OnSecondThought(string directory)
     {
-        var questions = Has("questions", Asks("meal", "shelf", "room", "carry", "crates"));
+        var questions = Has("questions", Asks("meal", "room", "carry", "crates"));
         Site[] places = [At("room", ["store"], ["shelf", "boxes", "broom"]), At("store", ["room"], ["crates"])];
         foreach (var (what, crates, boxes, swept) in new[] { ("crates", 9, 0, 0), ("boxes", 0, 9, 0), ("sweeping", 9, 0, 6) })
         {

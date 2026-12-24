@@ -57,7 +57,7 @@ internal static partial class InquiryContract
         {
             (false, 0, 5, true, "It failed in the cold. Now it's warm, so that says nothing."),
             (true, 0, 5, false, "It failed in the cold, and it's still cold."),
-            (true, 40, 5, false, "It worked often, but never in the cold."),
+            (true, 40, 5, true, "It worked often, and maybe also in the cold."),
         })
         {
             using var s = new Scene(directory, [cold ? At("room", [], ["shelf", "bed"], "cold") : At("room", [], ["shelf", "bed"])], [Eat, new("nap", 1, "bed", 1, 3, [new("rest", 100)])], [("shelf", "meal", 50), ("bed", "bed", 50)], rest: 60);

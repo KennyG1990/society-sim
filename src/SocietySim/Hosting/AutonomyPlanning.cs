@@ -45,7 +45,7 @@ internal sealed partial class Behavior
         if (discretionaryActors.Count > 0) updated = UpdateSeenPeers(updated);
         if (mind.Inquiry != null)
             // Whoever stayed all the time knows this place, also if they haven't looked around for long.
-            updated = SeeChanges(updated, current, !mind.Sightings.Any(s => s.SiteId == mind.Place && tick - s.Tick < World.Retention) &&
+            updated = SeeChanges(updated, mind.Sightings.FirstOrDefault(s => s.SiteId == mind.Place), current, !mind.Sightings.Any(s => s.SiteId == mind.Place && tick - s.Tick < World.Retention) &&
                 mind.Sightings.MaxBy(s => s.Tick)?.SiteId != mind.Place);
         return updated;
     }
@@ -552,7 +552,7 @@ internal sealed partial class Behavior
         }
         // What it's worth to look for another place, for each need they lack something for.
         Dictionary<string, long>? elsewhere = null;
-        if (outOfReach != null && (outOfReach.Count > 0 || mind.Inquiry is { Failures.Length: > 0 }))
+        if (outOfReach != null && (outOfReach.Count > 0 || Suspects(mind.Inquiry)))
             plan = FindRemedy(ref mind, actor, identity, known, routes, outOfReach, plan, Math.Max(plan?.Value ?? 0, waiting), Later, hazardActive, hereHazardScore, out elsewhere);
         // What they planned before only counts if they still do it now.
         mind = ForgetTrial(mind, null);

@@ -19,7 +19,7 @@ internal static partial class InquiryContract
                 using var s = new Scene(directory, Alone("shelf", "broom"), [Eat, Sweep], [Shelf, Broom], food: 100);
                 s.Run(20).Knowing(b =>
                 {
-                    var asks = Asks("meal", "shelf", "room", "sweep", "broom", 5_000, 15, aside: true, at: 20);
+                    var asks = Asks("meal", "room", "sweep", "broom", 5_000, 15, aside: true, at: 20);
                     asks["trial"]!["seenAt"] = 13;
                     if (elsewhere) asks["trial"]!["elsewhere"] = true;
                     Has("questions", asks)(b);
@@ -43,7 +43,7 @@ internal static partial class InquiryContract
             foreach (bool helps in new[] { true, false })
             {
                 using var s = new Scene(directory, [At("home", ["room"], []), At("room", ["home", "yard"], ["shelf", "crates"]), At("yard", ["room"], ["heap"])], [Eat, Carry, Sleep], [Shelf, Crates, ("heap", "stone", 5)], food: 100, home: "home");
-                s.Run(20).Knowing(Has("questions", Asks("meal", "shelf", "room", "carry", "crates", 5_000, 18, at: 20)), x =>
+                s.Run(20).Knowing(Has("questions", Asks("meal", "room", "carry", "crates", 5_000, 18, at: 20)), x =>
                 {
                     x.Run(6);
                     string what = $"{(unseen ? "A" : "No")} new place, it {(helps ? "helps" : "doesn't help")}";
@@ -95,7 +95,7 @@ internal static partial class InquiryContract
                 using var s = new Scene(directory, [At("room", ["yard"], ["shelf", "crates"]), At("yard", ["room"], [])], [Eat, Carry], [Shelf, Crates], food: 100, rest: 100);
                 s.Run(20).Knowing(b =>
                 {
-                    Has("questions", waits ? [Asks("meal", "shelf", "room", "carry", "crates", 5_000, 18, at: 20)] : [])(b);
+                    Has("questions", waits ? [Asks("meal", "room", "carry", "crates", 5_000, 18, at: 20)] : [])(b);
                     Has("remedies", [Helped("carry", "short:meal", 0, 8), .. times == 0 ? Array.Empty<JsonObject>() : [Helped(null, "short:meal", 0, times)]])(b);
                 }, x =>
                 {
@@ -115,7 +115,7 @@ internal static partial class InquiryContract
         s.Game.DefineSettlement(new("s-a", 0, "alpha"));
         s.Game.DefineSettlement(new("s-b", 0, "beta"));
         s.Game.DefineRoute(new("rt", 0, "road", "alpha", "beta", 2, 4));
-        s.Knowing(Has("questions", Asks("meal", "shelf", "room", "carry", "crates", 7_500)), x =>
+        s.Knowing(Has("questions", Asks("meal", "room", "carry", "crates", 7_500)), x =>
         {
             x.Game.DispatchCaravan(new("off", 0, "caravan", "road", "alpha", "beta", "ann"));
             Require(x.Run().Ann.Choice is { Reason: "otherWork" }, "Setup: they must be on a trip.");
