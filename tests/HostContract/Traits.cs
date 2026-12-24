@@ -1,0 +1,731 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using SocietySim.Hosting;
+
+internal static class TraitsContract
+{
+    private static void Require(bool ok, string message)
+    {
+        if (!ok) throw new Exception(message);
+    }
+
+    private static void Reject<T>(Action attempt, string? contains = null) where T : Exception
+    {
+        try { attempt(); }
+        catch (T ex)
+        {
+            if (contains != null && !ex.Message.Contains(contains, StringComparison.OrdinalIgnoreCase))
+                throw new Exception($"Wrong exception '{ex.Message}', expected '{contains}'.");
+            return;
+        }
+        throw new Exception($"Expected {typeof(T).Name}.");
+    }
+
+    private static string HexSha(string path) =>
+        Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path)));
+
+    private static HostManifest Manifest(
+        string world,
+        string[]? extraModules = null,
+        string[]? extraProvides = null,
+        string? encoding = null,
+        CompactionPolicy? compaction = null) =>
+        new(1, world, ["actorIds", .. (extraProvides ?? [])], ["identity", .. (extraModules ?? [])])
+        {
+            CheckpointEncoding = encoding,
+            Compaction = compaction
+        };
+
+    private static void AdvanceExact(EngineSession s, long until, ref long batch)
+    {
+        for (int guard = 0; guard < 128; guard++)
+        {
+            var res = s.AdvanceAutonomy(new(until, 512, ++batch));
+            if (res.Tick >= until && res.CaughtUp) return;
+        }
+        throw new Exception($"Autonomy did not catch up to tick {until}.");
+    }
+
+    private static void CheckCounterfactualChoicesAndAttribution(string root)
+    {
+        // 1a. Manual mode: single differing trait changes choice vs twin whose choice is unchanged.
+        {
+            string slot = Path.Combine(root, "cf-manual.sim");
+            var mf = Manifest("cf-manual", ["behavior"], ["opportunities", "actionOutcomes"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.BindActor(new("plainA", "plainA", "person"));
+            s.BindActor(new("gluttonB", "gluttonB", "person"));
+            s.BindActor(new("sameA", "sameA", "person"));
+            s.BindActor(new("sameB", "sameB", "person"));
+            s.BindActor(new("mixC", "mixC", "person"));
+            s.BindActor(new("bothD", "bothD", "person"));
+
+            s.DefineNeed(new("food", 100, 0, 1));
+            s.DefineNeed(new("rest", 100, 0, 2));
+            s.DefineResource(new("bread", 100));
+            s.DefineResource(new("bed", 100));
+            s.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 20)]) { Family = "kitchen" });
+            s.DefineAction(new("nap", 1, "bed", 1, 1, [new("rest", 20)]) { Family = "sleep" });
+            s.SupplyTarget(new("bakery", "bread", 50, 1));
+            s.SupplyTarget(new("inn", "bed", 50, 1));
+
+            // Base deficits: food missing=30 -> gain(food)=900-100=800*1=800; rest missing=25 -> gain(rest)=625-25=600*2=1200 => nap wins (1200 vs 800).
+            foreach (string who in new[] { "plainA", "gluttonB", "mixC", "bothD" })
+            {
+                s.AddNeed(new(who, "food", 70));
+                s.AddNeed(new(who, "rest", 75));
+            }
+            // Pair 2: rest=95 -> gain(rest)=(25-0)*2=50; food=50 -> gain(food)=2500-900=1600 => eat ALREADY wins easily (1600 vs 50).
+            foreach (string who in new[] { "sameA", "sameB" })
+            {
+                s.AddNeed(new(who, "food", 50));
+                s.AddNeed(new(who, "rest", 95));
+            }
+
+            s.DefineTrait(new("voracious", "diet", Public: false, NeedModifiers: [new("food", WeightBps: 40_000)]));
+            s.DefineTrait(new("mild_nudge", "habit", Public: true, FamilyModifiers: [new("kitchen", 10_500)]));
+            s.DefineTrait(new("redundant1", "over", Public: true, FamilyModifiers: [new("kitchen", 18_000)])); // +80%: 800*1.8=1440 > 1200
+            s.DefineTrait(new("redundant2", "over2", Public: false, FamilyModifiers: [new("kitchen", 17_000)])); // +70%: 800*1.7=1360 > 1200
+
+            s.SetTraits(new("gluttonB", ["voracious"]));
+            s.SetTraits(new("sameB", ["voracious"]));
+            s.SetTraits(new("mixC", ["voracious", "mild_nudge"]));
+            s.SetTraits(new("bothD", ["redundant1", "redundant2"]));
+
+            var opp = new Opportunity[] { new("bakery"), new("inn") };
+            var dPlain = s.ChooseAction(new("plainA", 1, 0, opp));
+            var dGlutton = s.ChooseAction(new("gluttonB", 1, 0, opp));
+            Require(dPlain.Intent!.ActionId == "nap" && dPlain.TraitIds == null, $"Unexpected plainA: {dPlain}");
+            Require(dGlutton.Intent!.ActionId == "eat" && dGlutton.TraitIds!.SequenceEqual(["voracious"]), $"Expected voracious on gluttonB, got {dGlutton}");
+
+            var dSameA = s.ChooseAction(new("sameA", 1, 0, opp));
+            var dSameB = s.ChooseAction(new("sameB", 1, 0, opp));
+            Require(dSameA.Intent!.ActionId == "eat" && dSameB.Intent!.ActionId == "eat", "Expected same choice in pair 2.");
+            Require(dSameB.Intent.Score > dSameA.Intent.Score && dSameA.TraitIds == null && dSameB.TraitIds == null,
+                $"Expected no TraitIds when score increased without changing choice, got {dSameB}");
+
+            // Single-decisive: removing mild_nudge still picks eat; removing voracious flips to nap => ONLY voracious named!
+            var dMix = s.ChooseAction(new("mixC", 1, 0, opp));
+            Require(dMix.Intent!.ActionId == "eat" && dMix.TraitIds!.SequenceEqual(["voracious"]),
+                $"Expected only voracious on mixC, got [{string.Join(",", dMix.TraitIds ?? [])}]");
+
+            // Redundant overdetermined: both redundant1 alone and redundant2 alone exceed nap(1200), while removing all falls back to nap(800<1200) => BOTH named!
+            var dBoth = s.ChooseAction(new("bothD", 1, 0, opp));
+            Require(dBoth.Intent!.ActionId == "eat" && dBoth.TraitIds!.SequenceEqual(["redundant1", "redundant2"]),
+                $"Expected both redundant traits on bothD, got [{string.Join(",", dBoth.TraitIds ?? [])}]");
+
+            // Check InspectActor ChoiceTraits & clearing after later trait-neutral choice.
+            var inspGlutton = s.InspectActor(new("gluttonB", "world", AsOfTick: 0));
+            Require(inspGlutton.Truth!.ChoiceTraits!.SequenceEqual(["voracious"]), "Missing Truth.ChoiceTraits on gluttonB.");
+            Require(s.InspectActor(new("sameB", "world", AsOfTick: 0)).Truth!.ChoiceTraits == null, "Expected null ChoiceTraits on sameB.");
+
+            s.ResolveAction(new("gluttonB", dGlutton.Intent.IntentId, 2, true));
+            // Give gluttonB high food again and rest=10 so nap wins regardless -> ChoiceTraits clears on new turn!
+            s.ReportNeedDelta(new("cf-manual", "rest-drop", "gluttonB", "rest", -65, 2, "host", "tired"));
+            var dLater = s.ChooseAction(new("gluttonB", 2, 2, opp));
+            Require(dLater.Intent!.ActionId == "nap" && dLater.TraitIds == null, "Expected null TraitIds on later neutral choice.");
+            Require(s.InspectActor(new("gluttonB", "world", AsOfTick: 2)).Truth!.ChoiceTraits == null, "ChoiceTraits stayed stale after neutral turn.");
+        }
+
+        // 1b. Autonomous mode: StepAttribution "trait" causes + ChoiceReason.TraitIds + additive clamp check.
+        {
+            string slot = Path.Combine(root, "cf-auto.sim");
+            var mf = Manifest("cf-auto", ["behavior"], ["actorIds", "habitat", "actions"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("food", 100, 0, 1));
+            s.DefineNeed(new("rest", 100, 0, 2));
+            s.DefineResource(new("bread", 100));
+            s.DefineResource(new("bed", 100));
+            s.DefineAction(new("eat", 1, "bread", 1, 2, [new("food", 20)]) { Family = "kitchen" });
+            s.DefineAction(new("nap", 1, "bed", 1, 2, [new("rest", 20)]) { Family = "sleep" });
+            s.SupplyTarget(new("bakery", "bread", 50, 1));
+            s.SupplyTarget(new("inn", "bed", 50, 1));
+            s.SetupAutonomy(new([new("hall", [], ["bakery", "inn"])], 16, Execution: "host") { AttributeCauses = true });
+
+            foreach (string who in new[] { "autoNo", "autoFan", "autoSame" })
+            {
+                s.BindActor(new(who, who, "person"));
+                s.AddNeed(new(who, "food", who == "autoSame" ? 50 : 70));
+                s.AddNeed(new(who, "rest", who == "autoSame" ? 95 : 75));
+            }
+            s.DefineTrait(new("chef_soul", "work", Public: true, FamilyModifiers: [new("kitchen", 25_000)]));
+            s.SetTraits(new("autoFan", ["chef_soul"]));
+            s.SetTraits(new("autoSame", ["chef_soul"]));
+            foreach (string who in new[] { "autoNo", "autoFan", "autoSame" })
+                s.Enroll(new(who, "hall", Threshold: 99, Importance: 10));
+
+            var adv = s.AdvanceAutonomy(new(5, 64, 1));
+            var evNo = adv.Events.First(e => e.ActorId == "autoNo");
+            var evFan = adv.Events.First(e => e.ActorId == "autoFan");
+            var evSame = adv.Events.First(e => e.ActorId == "autoSame");
+            Require(evNo.Step!.ActionId == "nap" && !evNo.Step.Attribution!.Causes.Any(c => c.Kind == "trait"), "autoNo unexpected trait cause.");
+            Require(evFan.Step!.ActionId == "eat" && evFan.Step.Attribution!.Causes.Any(c => c.Kind == "trait" && c.ReferenceId == "chef_soul"),
+                $"autoFan missing chef_soul StepCause: {evFan.Step.Attribution}");
+            Require(s.ReadAutonomy(new("autoFan")).Actor!.Choice!.TraitIds!.SequenceEqual(["chef_soul"]), "Missing Mind.Choice.TraitIds on autoFan.");
+            Require(evSame.Step!.ActionId == "eat" && !evSame.Step.Attribution!.Causes.Any(c => c.Kind == "trait") &&
+                    s.ReadAutonomy(new("autoSame")).Actor!.Choice?.TraitIds == null,
+                "autoSame chose same without trait change, should not name trait.");
+        }
+    }
+
+    private static void CheckFractionalDecayTenThousandTickParity(string root)
+    {
+        static HostManifest MakeMf(string world, string? enc = null) =>
+            Manifest(world, ["behavior"], ["opportunities", "actionOutcomes", "needDeltas"], enc);
+
+        static void SetupThreeNeeds(EngineSession s)
+        {
+            s.DefineNeed(new("n3333", 20_000, 1, 1));
+            s.DefineNeed(new("n5000", 20_000, 1, 1));
+            s.DefineNeed(new("n12500", 20_000, 1, 1));
+            s.DefineResource(new("dummy", 10));
+            s.DefineAction(new("noop", 1, "dummy", 1, 1, [new("n3333", 1)]));
+            s.SupplyTarget(new("d1", "dummy", 10, 1));
+            s.DefineTrait(new("t3333", NeedModifiers: [new("n3333", DrainBps: 3_333)]));
+            s.DefineTrait(new("t5000", NeedModifiers: [new("n5000", DrainBps: 5_000)]));
+            s.DefineTrait(new("t12500", NeedModifiers: [new("n12500", DrainBps: 12_500)]));
+            s.BindActor(new("p", "p", "person"));
+            s.AddNeed(new("p", "n3333", 19_500));
+            s.AddNeed(new("p", "n5000", 19_500));
+            s.AddNeed(new("p", "n12500", 19_500));
+            s.SetTraits(new("p", ["t3333", "t5000", "t12500"]));
+        }
+
+        // Mode 1: One call at tick 10,000.
+        int[] expected = [19_500 - 3_333, 19_500 - 5_000, 19_500 - 12_500]; // [16167, 14500, 7000]
+        {
+            using var s = EngineSession.Connect(MakeMf("frac-once"), Path.Combine(root, "frac-once.sim"));
+            SetupThreeNeeds(s);
+            s.ChooseAction(new("p", 1, 10_000, []));
+            int[] got = s.ReadBehavior(new("p")).Levels!.Select(l => l.Level).ToArray();
+            Require(got.SequenceEqual(expected), $"Mode 1 mismatch: got [{string.Join(",", got)}], expected [{string.Join(",", expected)}]");
+        }
+
+        // Mode 2: One read per tick (ChooseAction(empty) advances tick 1..10_000 without mutating LevelState).
+        {
+            using var s = EngineSession.Connect(MakeMf("frac-readtick"), Path.Combine(root, "frac-readtick.sim"));
+            SetupThreeNeeds(s);
+            for (long t = 1; t <= 10_000; t++)
+            {
+                s.ChooseAction(new("p", t, t, []));
+                _ = s.ReadBehavior(new("p")).Levels;
+            }
+            int[] got = s.ReadBehavior(new("p")).Levels!.Select(l => l.Level).ToArray();
+            Require(got.SequenceEqual(expected), $"Mode 2 mismatch: got [{string.Join(",", got)}]");
+        }
+
+        // Mode 3: Non-clamping alternating delta (+5 / -5) on EVERY tick 1..10,000 (DecayCarry preserved across all 10k ticks!).
+        {
+            using var s = EngineSession.Connect(MakeMf("frac-deltatick"), Path.Combine(root, "frac-deltatick.sim"));
+            SetupThreeNeeds(s);
+            for (int t = 1; t <= 10_000; t++)
+            {
+                s.ChooseAction(new("p", t, t, []));
+                int d = (t & 1) == 1 ? 5 : -5;
+                s.ReportNeedDelta(new("frac-deltatick", $"d3-{t}", "p", "n3333", d, t, "host", "pulse"));
+                s.ReportNeedDelta(new("frac-deltatick", $"d5-{t}", "p", "n5000", d, t, "host", "pulse"));
+                s.ReportNeedDelta(new("frac-deltatick", $"d12-{t}", "p", "n12500", d, t, "host", "pulse"));
+            }
+            int[] got = s.ReadBehavior(new("p")).Levels!.Select(l => l.Level).ToArray();
+            Require(got.SequenceEqual(expected), $"Mode 3 (delta every tick) mismatch: got [{string.Join(",", got)}]");
+        }
+
+        // Mode 4: Save & reopen EVERY tick 1..10,000 (br1 binary checkpoint in MemoryStream/bytes, mutating every tick so DecayCarry is persisted 10,000 times!).
+        {
+            string slot = Path.Combine(root, "frac-reopen.sim");
+            var mf = MakeMf("frac-reopen", "br1");
+            byte[] snapBytes;
+            using (var s = EngineSession.Connect(mf, slot))
+            {
+                SetupThreeNeeds(s);
+                s.Save();
+            }
+            snapBytes = File.ReadAllBytes(slot);
+            for (int t = 1; t <= 10_000; t++)
+            {
+                using var s = EngineSession.OpenFromBytes(mf, snapBytes);
+                s.ChooseAction(new("p", t, t, []));
+                int d = (t & 1) == 1 ? 5 : -5;
+                s.ReportNeedDelta(new("frac-reopen", $"r3-{t}", "p", "n3333", d, t, "host", "pulse"));
+                s.ReportNeedDelta(new("frac-reopen", $"r5-{t}", "p", "n5000", d, t, "host", "pulse"));
+                s.ReportNeedDelta(new("frac-reopen", $"r12-{t}", "p", "n12500", d, t, "host", "pulse"));
+                snapBytes = s.ExportCheckpointBytes();
+            }
+            using var finalS = EngineSession.OpenFromBytes(mf, snapBytes);
+            int[] got = finalS.ReadBehavior(new("p")).Levels!.Select(l => l.Level).ToArray();
+            Require(got.SequenceEqual(expected), $"Mode 4 (reopen every tick) mismatch: got [{string.Join(",", got)}]");
+        }
+
+        // Check autonomous wake crossing with 5000 bps (1/2 per tick, should NOT sleep too long OR wake prematurely at tick 1!).
+        {
+            string slot = Path.Combine(root, "frac-wake.sim");
+            var mf = Manifest("frac-wake", ["behavior"], ["actorIds", "habitat", "actions"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("food", 100, 1, 1));
+            s.DefineResource(new("bread", 100));
+            s.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 30)]));
+            s.SupplyTarget(new("pantry", "bread", 50, 1));
+            s.SetupAutonomy(new([new("home", [], ["pantry"])], 16, Execution: "host"));
+            s.BindActor(new("w", "w", "person"));
+            s.DefineTrait(new("slow_meta", NeedModifiers: [new("food", DrainBps: 5_000)]));
+            s.AddNeed(new("w", "food", 55));
+            s.SetTraits(new("w", ["slow_meta"]));
+            s.Enroll(new("w", "home", Threshold: 50, Importance: 10)); // Needs < 50 => drops from 55 to 49 = 6 points * 2 ticks = tick 12!
+            var adv = s.AdvanceAutonomy(new(20, 64, 1));
+            var actEv = adv.Events.FirstOrDefault(e => e.ActorId == "w" && e.Kind == "act");
+            Require(actEv != null && actEv.Tick == 12,
+                $"Expected wake+act at exact tick 12 under 5000 bps drain, got {(actEv?.Tick.ToString() ?? "none")}.");
+        }
+    }
+
+    private static void CheckMidLifeTraitLeavesPastIntact(string root)
+    {
+        string slot = Path.Combine(root, "midlife.sim");
+        var mf = Manifest("midlife", ["behavior", "affect", "skills"], ["actorIds", "habitat", "actions", "skillGains"]);
+        using var s = EngineSession.Connect(mf, slot);
+        s.DefineNeed(new("energy", 2_000, 2, 1));
+        s.DefineResource(new("bed", 100));
+        s.DefineAction(new("rest", 1, "bed", 1, 2, [new("energy", 50)]));
+        s.SupplyTarget(new("home_bed", "bed", 10, 1));
+        s.SetupAutonomy(new([new("home", [], ["home_bed"])], 16, Execution: "host"));
+        s.SetMoodPolicy(new(0, BaselineMorale: 50, RisePerWindow: 1, FallPerWindow: 1, SpeedWindowTicks: 1,
+            NeedRules: [new("energy", 0, 50, -20)]));
+
+        s.DefineTrait(new("fast_burn", NeedModifiers: [new("energy", DrainBps: 20_000)]));
+        foreach (string who in new[] { "control", "late", "early" })
+        {
+            s.BindActor(new(who, who, "person"));
+            s.AddNeed(new(who, "energy", 1_600));
+        }
+        s.SetTraits(new("early", ["fast_burn"], Tick: 0));
+        foreach (string who in new[] { "control", "late", "early" })
+        {
+            s.RecordSkillGain(new($"sk-{who}", who, "smith", 100, 20));
+            s.Enroll(new(who, "home", Threshold: 5, Importance: 10)); // won't trigger before 600
+        }
+
+        long batch = 0;
+        AdvanceExact(s, 500, ref batch);
+        var m500 = s.AdvanceMood(new(500, EventId: "adv-500"));
+        var behBeforeCtrl = s.ReadBehavior(new("control"));
+        var behBeforeLate = s.ReadBehavior(new("late"));
+        var behBeforeEarly = s.ReadBehavior(new("early"));
+        var skBeforeLate = s.SkillStatus(new("late", AsOfTick: 500));
+        var skBeforeCtrl = s.SkillStatus(new("control", AsOfTick: 500));
+        var affBeforeCtrl = s.AffectStatus(new("control", AsOfTick: 500)).Actors[0];
+        var affBeforeLate = s.AffectStatus(new("late", AsOfTick: 500)).Actors[0];
+        var affBeforeEarly = s.AffectStatus(new("early", AsOfTick: 500)).Actors[0];
+
+        Require(behBeforeLate.Levels![0].Level == 600 && behBeforeCtrl.Levels![0].Level == 600 &&
+                behBeforeEarly.Levels![0].Level == 0,
+            $"Unexpected tick-500 levels: ctrl={behBeforeCtrl.Levels![0].Level}, late={behBeforeLate.Levels![0].Level}, early={behBeforeEarly.Levels![0].Level}");
+        Require(affBeforeLate.Morale == affBeforeCtrl.Morale && affBeforeLate.Morale > affBeforeEarly.Morale,
+            "Late and control should share identical mood before tick 500 while early diverged.");
+
+        // Assign fast_burn at tick 500: leaves tick 0..500 needs, mood, and skills completely untouched!
+        s.SetTraits(new("late", ["fast_burn"], Tick: 500));
+        var insp500Late = s.InspectActor(new("late", "world", AsOfTick: 500));
+        var insp500Ctrl = s.InspectActor(new("control", "world", AsOfTick: 500));
+        Require(insp500Late.Truth!.Needs![0].Level == insp500Ctrl.Truth!.Needs![0].Level, "Midlife assignment altered tick-500 need level!");
+        Require(insp500Late.Epistemic.Affect!.Morale == insp500Ctrl.Epistemic.Affect!.Morale, "Midlife assignment altered tick-500 morale!");
+        Require(s.SkillStatus(new("late", AsOfTick: 500)).Skills.SequenceEqual(skBeforeLate.Skills), "Midlife assignment altered prior skills!");
+        Require(skBeforeLate.Skills.SequenceEqual(skBeforeCtrl.Skills), "Prior skills differ from control.");
+        _ = m500;
+
+        // Now advance 500 -> 580: control drops 80*2 = 160 -> 440; late drops 80*4 = 320 -> 280!
+        AdvanceExact(s, 580, ref batch);
+        s.AdvanceMood(new(580, EventId: "adv-580"));
+        int lvlCtrlAfter = s.ReadBehavior(new("control")).Levels![0].Level;
+        int lvlLateAfter = s.ReadBehavior(new("late")).Levels![0].Level;
+        Require(lvlCtrlAfter == 440 && lvlLateAfter == 280,
+            $"Expected post-500 divergence ctrl=440, late=280, got ctrl={lvlCtrlAfter}, late={lvlLateAfter}.");
+    }
+
+    private static void CheckDeterministicDrawBacktrackingAndRefusals(string root)
+    {
+        // 4a. 10,000 drawn actors, exclusion-free, limits respected, required categories satisfied, registration order invariant.
+        var defsInOrder = new DefineTraitRequest[]
+        {
+            new("a1", "catA", Public: true), new("a2", "catA", Public: false), new("a3", "catA", Public: true),
+            new("b1", "catB", Public: false), new("b2", "catB", Public: true), new("b3", "catB", Public: false),
+            new("c1", "catC", Public: true), new("c2", "catC", Public: false), new("c3", "catC", Public: true),
+            new("d1", "catD", Public: true), new("d2", "catD", Public: false), new("d3", null, Public: true),
+        };
+        var exclsInOrder = new TraitExclusionRequest[]
+        {
+            new("a1", "b1"), new("b2", "c2"), new("c1", "a2"), new("a3", "d1")
+        };
+
+        var drawnForward = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        {
+            using var s = EngineSession.Connect(Manifest("draw-10k"), Path.Combine(root, "draw-10k.sim"));
+            foreach (var d in defsInOrder) s.DefineTrait(d);
+            foreach (var e in exclsInOrder) s.DefineTraitExclusion(e);
+
+            var catOf = defsInOrder.Where(d => d.Category != null).ToDictionary(d => d.TraitId, d => d.Category!, StringComparer.Ordinal);
+            var exSet = new HashSet<(string, string)>(exclsInOrder.Select(e =>
+                string.CompareOrdinal(e.TraitA, e.TraitB) < 0 ? (e.TraitA, e.TraitB) : (e.TraitB, e.TraitA)));
+
+            for (int i = 0; i < 10_000; i++)
+            {
+                string id = $"p{i:D5}";
+                s.BindActor(new(id, id, "person"));
+                var r = s.DrawTraits(new(id, Seed: 123456789L + i, MinCount: 3, MaxCount: 5, RequiredCategories: ["catA", "catB", "catC"]));
+                Require(r.Applied && r.TraitIds.Length is >= 3 and <= 5, $"Bad count for {id}.");
+                var catsPresent = new HashSet<string>(r.TraitIds.Where(t => catOf.ContainsKey(t)).Select(t => catOf[t]), StringComparer.Ordinal);
+                Require(catsPresent.Contains("catA") && catsPresent.Contains("catB") && catsPresent.Contains("catC"),
+                    $"Missing required category for {id}: [{string.Join(",", r.TraitIds)}]");
+                for (int x = 0; x < r.TraitIds.Length; x++)
+                    for (int y = x + 1; y < r.TraitIds.Length; y++)
+                        Require(!exSet.Contains((r.TraitIds[x], r.TraitIds[y])), $"Exclusion violated on {id}");
+                if (i < 200) drawnForward[id] = r.TraitIds;
+            }
+        }
+        {
+            using var s = EngineSession.Connect(Manifest("draw-rev"), Path.Combine(root, "draw-rev.sim"));
+            foreach (var d in defsInOrder.Reverse()) s.DefineTrait(d);
+            foreach (var e in exclsInOrder.Reverse()) s.DefineTraitExclusion(new(e.TraitB, e.TraitA));
+            foreach (var kv in drawnForward.Reverse())
+            {
+                s.BindActor(new(kv.Key, kv.Key, "person"));
+                var r = s.DrawTraits(new(kv.Key, Seed: 123456789L + int.Parse(kv.Key[1..]), MinCount: 3, MaxCount: 5,
+                    RequiredCategories: ["catC", "catA", "catB"]));
+                Require(r.TraitIds.SequenceEqual(kv.Value), $"Order dependence for {kv.Key}!");
+            }
+        }
+
+        // 4b. Backtracking where greedy picks dead-end, plus unsatisfiable refusal leaving prior state unchanged.
+        {
+            using var s = EngineSession.Connect(Manifest("draw-bt"), Path.Combine(root, "draw-bt.sim"));
+            // ca: a1, a2, a3; cb: b1, b2, b3.
+            // Exclusions leave ONLY {a_win, b_win} compatible across ca x cb — 8 of 9 pairs blocked!
+            foreach (var t in new[] { ("a1", "ca"), ("a2", "ca"), ("a3", "ca"), ("b1", "cb"), ("b2", "cb"), ("b3", "cb") })
+                s.DefineTrait(new(t.Item1, t.Item2));
+            foreach (string a in new[] { "a1", "a2", "a3" })
+                foreach (string b in new[] { "b1", "b2", "b3" })
+                    if (!(a == "a2" && b == "b3"))
+                        s.DefineTraitExclusion(new(a, b));
+            s.DefineTrait(new("keep", "extra"));
+            s.BindActor(new("hero", "hero", "person"));
+            s.SetTraits(new("hero", ["keep"]));
+
+            // Try across 30 seeds — regardless of ranked first choice in ca or cb, MRV+backtracking MUST always find [a2, b3] (never get stuck!).
+            for (long seed = 1; seed <= 30; seed++)
+            {
+                var d = s.DrawTraits(new("hero", Seed: seed, MinCount: 2, MaxCount: 2, RequiredCategories: ["ca", "cb"]));
+                Require(d.TraitIds.SequenceEqual(["a2", "b3"]), $"Backtracking failed on seed {seed}: [{string.Join(",", d.TraitIds)}]");
+            }
+
+            // Now add exclusion ("a2", "keep")? Wait: hero doesn't have keep now; exclude ("a2", "b3")? Refused because hero has both!
+            Reject<InvalidOperationException>(() => s.DefineTraitExclusion(new("a2", "b3")), "already has both");
+            Reject<InvalidOperationException>(() => s.RemoveTrait(new("a2")), "assigned");
+            // Unsatisfiable draw (req 3 categories with maxCount 2): leaves hero's ["a2", "b3"] unchanged!
+            Reject<InvalidOperationException>(() => s.DrawTraits(new("hero", 99, 2, 2, ["ca", "cb", "extra"])), "More required");
+            // All pairs incompatible when demanding ("ca", "cb", "extra") where keep excludes BOTH a2 and b3 -> refuses without mutating!
+            s.DefineTraitExclusion(new("keep", "a2"));
+            Reject<InvalidOperationException>(() => s.DrawTraits(new("hero", 99, 3, 3, ["ca", "cb", "extra"])), "satisfy");
+            Require(s.TraitStatus(new("hero")).Actors.Single().TraitIds.SequenceEqual(["a2", "b3"]), "Refused DrawTraits mutated actor!");
+
+            // Removing unused trait cleans exclusions cleanly; out-of-bounds rejected atomically.
+            Reject<ArgumentException>(() => s.DefineTrait(new("bad_drain", NeedModifiers: [new("f", DrainBps: 40_001)])), "DrainBps");
+            Reject<ArgumentException>(() => s.DefineTrait(new("bad_w", NeedModifiers: [new("f", WeightBps: 999)])), "WeightBps");
+            Reject<ArgumentException>(() => s.DefineTrait(new("bad_p", FamilyModifiers: [new("fam", PreferenceBps: 25_001)])), "PreferenceBps");
+            s.SetTraits(new("hero", []));
+            Require(s.RemoveTrait(new("a1")).Applied, "Should remove unused trait.");
+            Require(!s.RemoveTrait(new("a1")).Applied, "Repeated remove should return false.");
+            Require(!s.TraitStatus().Exclusions.Any(x => x.TraitA == "a1" || x.TraitB == "a1"), "Exclusion for removed trait left behind.");
+        }
+    }
+
+    private static void CheckExternalObserverByteParity(string root)
+    {
+        byte[] RunWorld(string name, bool withHidden)
+        {
+            string slot = Path.Combine(root, name + ".sim");
+            var mf = Manifest(name, ["behavior"], ["opportunities", "actionOutcomes"]);
+            using var s = EngineSession.Connect(mf, slot);
+            s.DefineNeed(new("food", 100, 1, 1));
+            s.DefineNeed(new("rest", 100, 1, 2));
+            s.DefineResource(new("bread", 100));
+            s.DefineResource(new("bed", 100));
+            s.DefineAction(new("eat", 1, "bread", 1, 2, [new("food", 20)]) { Family = "kitchen" });
+            s.DefineAction(new("nap", 1, "bed", 1, 2, [new("rest", 20)]) { Family = "sleep" });
+            s.SupplyTarget(new("bakery", "bread", 50, 1));
+            s.SupplyTarget(new("inn", "bed", 50, 1));
+            s.BindActor(new("alice", "alice", "person"));
+            s.BindActor(new("bob", "bob", "person"));
+            s.AddNeed(new("alice", "food", 50));
+            s.AddNeed(new("alice", "rest", 95));
+            s.DefineTrait(new("tall", "build", Public: true));
+
+            if (withHidden)
+            {
+                s.DefineTrait(new("secret_glut", "app", Public: false,
+                    NeedModifiers: [new("food", WeightBps: 20_000)],
+                    FamilyModifiers: [new("kitchen", 20_000)]));
+                s.SetTraits(new("alice", ["secret_glut", "tall"]));
+            }
+            else
+            {
+                s.SetTraits(new("alice", ["tall"]));
+            }
+
+            // alice picks "eat" in both worlds, so action outcome & needs match; only hidden trait & score differ internally.
+            var dec = s.ChooseAction(new("alice", 1, 0, [new("bakery"), new("inn")]));
+            Require(dec.Intent!.ActionId == "eat" && dec.TraitIds == null, "Test setup should choose eat without trait delta.");
+
+            // Self/World view differences only check non-external; external observer MUST get byte-identical JSON!
+            object[] extViews =
+            [
+                s.InspectActor(new("alice", "actor", ObserverId: "bob", AsOfTick: 0)),
+                s.TraitStatus(new(ActorId: "alice", ObserverId: "bob")),
+                s.TraitStatus(new(ObserverId: "bob")),
+                s.InclinationStatus(new(ActorId: "alice", ListenerId: "bob", AsOfTick: 0))
+            ];
+            return JsonSerializer.SerializeToUtf8Bytes(extViews);
+        }
+
+        byte[] cleanBytes = RunWorld("obs-clean", false);
+        byte[] hiddenBytes = RunWorld("obs-hidden", true);
+        Require(cleanBytes.SequenceEqual(hiddenBytes), "External observer received different bytes for actor with hidden traits!");
+
+        // Also verify zero-hint privacy when ALL traits on alice are hidden AND a hidden trait decided the choice!
+        byte[] RunZeroPublic(string name, bool withHidden)
+        {
+            string slot = Path.Combine(root, name + ".sim");
+            using var s = EngineSession.Connect(Manifest(name, ["behavior"], ["opportunities", "actionOutcomes"]), slot);
+            s.DefineNeed(new("food", 100, 0, 1));
+            s.DefineNeed(new("rest", 100, 0, 2));
+            s.DefineResource(new("bread", 100));
+            s.DefineResource(new("bed", 100));
+            s.DefineAction(new("eat", 1, "bread", 1, 2, [new("food", 20)]) { Family = "kitchen" });
+            s.DefineAction(new("nap", 1, "bed", 1, 2, [new("rest", 20)]) { Family = "sleep" });
+            s.SupplyTarget(new("bakery", "bread", 50, 1));
+            s.SupplyTarget(new("inn", "bed", 50, 1));
+            s.BindActor(new("alice", "alice", "person"));
+            s.BindActor(new("bob", "bob", "person"));
+            s.AddNeed(new("alice", "food", withHidden ? 70 : 50));
+            s.AddNeed(new("alice", "rest", withHidden ? 75 : 95));
+            if (withHidden)
+            {
+                s.DefineTrait(new("hidden_chef", Public: false, FamilyModifiers: [new("kitchen", 25_000)]));
+                s.SetTraits(new("alice", ["hidden_chef"]));
+            }
+            var dec = s.ChooseAction(new("alice", 1, 0, [new("bakery"), new("inn")]));
+            Require(dec.Intent!.ActionId == "eat", "Both should choose eat.");
+            if (withHidden)
+            {
+                Require(dec.TraitIds!.SequenceEqual(["hidden_chef"]), "Internal decision must name hidden_chef.");
+                Require(s.InspectActor(new("alice", "actor", ObserverId: "alice", AsOfTick: 0)).Epistemic.ChoiceTraits!.SequenceEqual(["hidden_chef"]),
+                    "Self view should see own hidden ChoiceTraits.");
+            }
+            object[] extViews =
+            [
+                s.TraitStatus(new(ActorId: "alice", ObserverId: "bob")),
+                s.TraitStatus(new(ObserverId: "bob")),
+                s.InspectActor(new("alice", "actor", ObserverId: "bob", AsOfTick: 0)).Epistemic with { Beliefs = [], Reports = [], Relationships = [], Groups = [] }
+            ];
+            return JsonSerializer.SerializeToUtf8Bytes(extViews);
+        }
+        Require(RunZeroPublic("z-none", false).SequenceEqual(RunZeroPublic("z-priv", true)),
+            "Hidden ChoiceTraits or hidden TraitStatus leaked to external observer!");
+    }
+
+    private static void CheckPersistenceFoldingForksAndTamper(string root)
+    {
+        // 7a. br1, br2 with folding, ForkSession isolation, and parked identity round-trip.
+        foreach (string enc in new[] { "br1", "br2" })
+        {
+            string slot = Path.Combine(root, $"persist-{enc}.sim");
+            var mf = Manifest($"persist-{enc}", ["behavior", "memory"], ["actorIds", "witnesses", "habitat", "actions"],
+                encoding: enc, compaction: enc == "br2" ? new(2, 2, 2) : null);
+            using (var s = EngineSession.Connect(mf, slot))
+            {
+                s.DefineNeed(new("food", 100, 1, 5));
+                s.DefineResource(new("bread", 50));
+                s.DefineAction(new("eat", 1, "bread", 1, 2, [new("food", 30)]));
+                s.SupplyTarget(new("bakery", "bread", 30, 1));
+                s.SetupAutonomy(new([new("town", [], ["bakery"])], 16, Execution: "host"));
+                s.BindActor(new("a1", "a1", "person"));
+                s.AddNeed(new("a1", "food", 90));
+                s.DefineTrait(new("fast_high_weight", "metab", Public: true,
+                    NeedModifiers: [new("food", DrainBps: 15_000, WeightBps: 40_000)]));
+                s.DefineTrait(new("alt_t", "other", Public: false));
+                s.DefineTraitExclusion(new("fast_high_weight", "alt_t"));
+                s.SetTraits(new("a1", ["fast_high_weight"]));
+                s.Enroll(new("a1", "town", Threshold: 50, Importance: 100));
+
+                long batch = 0;
+                AdvanceExact(s, 3, ref batch);
+
+                // ReadOnly fork refuses trait mutations; writable fork isolates mutations cleanly!
+                var roFork = s.OpenFork(new(ReadOnly: true));
+                Reject<InvalidOperationException>(() => roFork.SetTraits(new("a1", [])), "read-only");
+                s.CloseFork(roFork.ForkId);
+
+                var rwFork = s.OpenFork(new(ReadOnly: false, MaxOperations: 8, MaxTickAdvance: 10));
+                rwFork.SetTraits(new("a1", ["alt_t"], Tick: 3));
+                Require(rwFork.TraitStatus(new("a1")).Actors[0].TraitIds.SequenceEqual(["alt_t"]), "Writable fork trait mutation failed.");
+                s.CloseFork(rwFork.ForkId);
+                Require(s.TraitStatus(new("a1")).Actors[0].TraitIds.SequenceEqual(["fast_high_weight"]),
+                    "Writable fork leaked into parent session!");
+
+                // Sleep priority exceeds 101_000 under WeightBps=40_000 (verifies elevated AutonomyCheckpoint bound!).
+                s.Save();
+            }
+
+            using (var r = EngineSession.OpenVerified(mf, slot, HexSha(slot)))
+            {
+                Require(r.TraitStatus(new("a1")).Actors[0].TraitIds.SequenceEqual(["fast_high_weight"]),
+                    $"Reload {enc} lost traits.");
+                // Park identity via memory-only Configure, save, reopen, re-enable identity!
+                r.Configure(new(1, $"persist-{enc}", ["actorIds", "witnesses"], ["memory"]) { CheckpointEncoding = enc });
+                r.Save();
+            }
+            using (var parkedReopen = EngineSession.OpenVerified(mf, slot, HexSha(slot)))
+            {
+                Require(parkedReopen.TraitStatus(new("a1")).Actors[0].TraitIds.SequenceEqual(["fast_high_weight"]),
+                    $"Unparking identity in {enc} lost traits!");
+            }
+        }
+
+        // 7b. Single-field tamper suite on every saved field in TraitsImage, DecayCarry, Decision.TraitIds, ChoiceReason.TraitIds, Mind.Priority.
+        {
+            string slot = Path.Combine(root, "tamper-traits.sim");
+            var mf = Manifest("tamper-traits", ["behavior"], ["opportunities", "actionOutcomes"]);
+            using (var s = EngineSession.Connect(mf, slot))
+            {
+                s.DefineNeed(new("food", 100, 1, 1));
+                s.DefineNeed(new("rest", 100, 0, 2));
+                s.DefineResource(new("bread", 50));
+                s.DefineResource(new("bed", 50));
+                s.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 20)]));
+                s.DefineAction(new("nap", 1, "bed", 1, 1, [new("rest", 20)]));
+                s.SupplyTarget(new("bakery", "bread", 20, 1));
+                s.SupplyTarget(new("inn", "bed", 20, 1));
+                s.BindActor(new("a", "a", "person"));
+                s.AddNeed(new("a", "food", 70));
+                s.AddNeed(new("a", "rest", 75));
+                s.DefineTrait(new("t1", "c1", Public: true, NeedModifiers: [new("food", DrainBps: 3_333, WeightBps: 40_000)]));
+                s.DefineTrait(new("t2", "c2", Public: false));
+                s.DefineTraitExclusion(new("t1", "t2"));
+                s.SetTraits(new("a", ["t1"]));
+                s.ChooseAction(new("a", 1, 1, [new("bakery"), new("inn")]));
+                s.ReportNeedDelta(new("tamper-traits", "nd-1", "a", "food", 1, 1, "host", "nudge"));
+                s.Save();
+            }
+
+            SaveEdits.Refuse(mf, slot, "bad traits version", doc => doc["traits"]!["version"] = 2);
+            string tamperCat = "   ";
+            SaveEdits.Refuse(mf, slot, "blank category trait def", doc => doc["traits"]!["definitions"]![0]!["category"] = tamperCat);
+            SaveEdits.Refuse(mf, slot, "out-of-range weightBps", doc => doc["traits"]!["definitions"]![0]!["needModifiers"]![0]!["weightBps"] = 50_000);
+            SaveEdits.Refuse(mf, slot, "unsorted defs", doc =>
+            {
+                var arr = doc["traits"]!["definitions"]!.AsArray();
+                var second = arr[1]!.DeepClone();
+                arr.RemoveAt(1);
+                arr.Insert(0, second);
+            });
+            SaveEdits.Refuse(mf, slot, "non-canonical exclusion pair", doc =>
+            {
+                var ex = doc["traits"]!["exclusions"]![0]!.AsObject();
+                ex["traitA"] = "t2";
+                ex["traitB"] = "t1";
+            });
+            SaveEdits.Refuse(mf, slot, "unknown actor in traits", doc => doc["traits"]!["actors"]![0]!["actorId"] = "ghost");
+            SaveEdits.Refuse(mf, slot, "excluded pair assigned to actor", doc =>
+                doc["traits"]!["actors"]![0]!["traitIds"] = JsonNode.Parse("[\"t1\",\"t2\"]"));
+            SaveEdits.Refuse(mf, slot, "empty actor traitIds", doc =>
+                doc["traits"]!["actors"]![0]!["traitIds"] = JsonNode.Parse("[]"));
+            SaveEdits.Refuse(mf, slot, "carry out of bounds (10000)", doc =>
+                doc["behavior"]!["actors"]![0]!["levels"]![0]!["decayCarry"] = 10_000);
+            SaveEdits.Refuse(mf, slot, "carry on zero-decay need", doc =>
+                doc["behavior"]!["actors"]![0]!["levels"]![1]!["decayCarry"] = 50);
+            SaveEdits.Refuse(mf, slot, "unsorted Decision.traitIds", doc =>
+                doc["behavior"]!["actors"]![0]!["last"]!["traitIds"] = JsonNode.Parse("[\"t2\",\"t1\"]"));
+            SaveEdits.Refuse(mf, slot, "empty Decision.traitIds", doc =>
+                doc["behavior"]!["actors"]![0]!["last"]!["traitIds"] = JsonNode.Parse("[]"));
+            SaveEdits.Refuse(mf, slot, "orphan traits without identities", doc =>
+                doc.AsObject().Remove("identities"));
+        }
+        {
+            // Verify Mind.Priority bounds: 101_001 refused without traits, accepted up to 401_000 with traits, 401_001 refused with traits!
+            string slot = Path.Combine(root, "tamper-prio.sim");
+            var mf = Manifest("tamper-prio", ["behavior"], ["actorIds", "habitat", "actions"]);
+            using (var s = EngineSession.Connect(mf, slot))
+            {
+                s.DefineNeed(new("food", 100, 0, 1));
+                s.DefineResource(new("bread", 50));
+                s.DefineAction(new("eat", 1, "bread", 1, 2, [new("food", 20)]));
+                s.SupplyTarget(new("b", "bread", 20, 1));
+                s.SetupAutonomy(new([new("h", [], ["b"])], 16, Execution: "host"));
+                s.BindActor(new("a", "a", "person"));
+                s.AddNeed(new("a", "food", 90));
+                s.BindActor(new("b", "b", "person"));
+                s.AddNeed(new("b", "food", 90));
+                s.DefineTrait(new("hiw", NeedModifiers: [new("food", WeightBps: 40_000)]));
+                s.SetTraits(new("b", ["hiw"]));
+                s.Enroll(new("a", "h", Threshold: 50, Importance: 10));
+                s.Enroll(new("b", "h", Threshold: 50, Importance: 10));
+                s.Save();
+            }
+            SaveEdits.Refuse(mf, slot, "elevated priority without traits", doc =>
+                doc["behavior"]!["autonomy"]!["minds"]![0]!["priority"] = 101_001);
+            SaveEdits.Refuse(mf, slot, "priority over 401_000 with traits", doc =>
+                doc["behavior"]!["autonomy"]!["minds"]![1]!["priority"] = 401_001);
+        }
+        {
+            // Verify ChoiceReason.TraitIds & StepAttribution "trait" cause tampering are refused!
+            string slot = Path.Combine(root, "tamper-choice.sim");
+            var mf = Manifest("tamper-choice", ["behavior"], ["actorIds", "habitat", "actions"]);
+            using (var s = EngineSession.Connect(mf, slot))
+            {
+                s.DefineNeed(new("food", 100, 0, 1));
+                s.DefineNeed(new("rest", 100, 0, 2));
+                s.DefineResource(new("bread", 50));
+                s.DefineResource(new("bed", 50));
+                s.DefineAction(new("eat", 1, "bread", 1, 2, [new("food", 20)]) { Family = "kitchen" });
+                s.DefineAction(new("nap", 1, "bed", 1, 2, [new("rest", 20)]));
+                s.SupplyTarget(new("bakery", "bread", 20, 1));
+                s.SupplyTarget(new("inn", "bed", 20, 1));
+                s.SetupAutonomy(new([new("h", [], ["bakery", "inn"])], 16, Execution: "host") { AttributeCauses = true });
+                s.BindActor(new("a", "a", "person"));
+                s.AddNeed(new("a", "food", 70));
+                s.AddNeed(new("a", "rest", 75));
+                s.DefineTrait(new("chef", FamilyModifiers: [new("kitchen", 25_000)]));
+                s.SetTraits(new("a", ["chef"]));
+                s.Enroll(new("a", "h", Threshold: 99, Importance: 10));
+                long b = 0;
+                AdvanceExact(s, 1, ref b);
+                s.Save();
+            }
+            SaveEdits.Refuse(mf, slot, "unsorted Choice.traitIds", doc =>
+                doc["behavior"]!["autonomy"]!["minds"]![0]!["choice"]!["traitIds"] = JsonNode.Parse("[\"z\",\"a\"]"));
+            SaveEdits.Refuse(mf, slot, "empty Choice.traitIds", doc =>
+                doc["behavior"]!["autonomy"]!["minds"]![0]!["choice"]!["traitIds"] = JsonNode.Parse("[]"));
+            SaveEdits.Refuse(mf, slot, "bad step trait cause ref", doc =>
+            {
+                var causes = doc["behavior"]!["autonomy"]!["minds"]![0]!["step"]!["attribution"]!["causes"]!.AsArray();
+                foreach (var c in causes)
+                    if ((string?)c!["kind"] == "trait") c["referenceId"] = "   ";
+            });
+        }
+    }
+
+    public static void Check(string directory)
+    {
+        CheckCounterfactualChoicesAndAttribution(directory);
+        CheckFractionalDecayTenThousandTickParity(directory);
+        CheckMidLifeTraitLeavesPastIntact(directory);
+        CheckDeterministicDrawBacktrackingAndRefusals(directory);
+        CheckExternalObserverByteParity(directory);
+        CheckPersistenceFoldingForksAndTamper(directory);
+        Console.WriteLine("PASS Traits (#436 Part 1a): counterfactual Choice/StepAttribution, 10k fractional decay, midlife immutability, 10k draw+backtracking, external observer byte parity, br1/br2/forks/parked, and tamper guards.");
+    }
+}

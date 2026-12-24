@@ -143,7 +143,7 @@ internal sealed partial class Behavior
             return null;
         }
         if (finish>end || finish>MaxTick || arrival>=d.Until || rule.Effects.Any(e=>
-            actor.Levels.FirstOrDefault(l=>l.NeedId==e.NeedId) is not {} l || Level(l,finish)+e.Delta<0))
+            actor.Levels.FirstOrDefault(l=>l.NeedId==e.NeedId) is not {} l || Level(actor.ActorId,l,finish)+e.Delta<0))
         {
             problem="leadInfeasible";
             return null;

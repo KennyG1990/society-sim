@@ -198,7 +198,7 @@ internal sealed partial class Behavior
         if (projects && !Outstanding(actor,goal))
         {
             bool Missed(string id,long deadline)=>deadline<=tick &&
-                Level(actor.Levels.First(l=>l.NeedId==id),tick)<needs[id].Capacity;
+                Level(actor.ActorId,actor.Levels.First(l=>l.NeedId==id),tick)<needs[id].Capacity;
             bool missed=Missed(goal.NeedId,goal.Deadline) || goal.Rivals!.Any(r=>Missed(r.NeedId,r.Deadline));
             mind=mind with { Search=new(0,0,missed?"deadline":"satisfied",fallback?.Value??0) };
             return fallback;
@@ -242,7 +242,7 @@ internal sealed partial class Behavior
         long bestTime = fallback == null ? 1 : fallback.First.Route.Distance + fallback.First.Rule.Duration;
         // An action has to be possible with the levels at that time. What it's worth is what it gives back of what is missing
         // now, as for a single action. Otherwise the same place would be worth more the farther away it is (#422).
-        long[] now=[.. actor.Levels.Select(l=>(long)needs[l.NeedId].Capacity-Level(l,tick))];
+        long[] now=[.. actor.Levels.Select(l=>(long)needs[l.NeedId].Capacity-Level(actor.ActorId,l,tick))];
         void Explore(LevelState[] levels, long[] missing, long at, string place, int depth, long cost, Option? first, string? follow, long prefBps = 10_000)
         {
             if (depth>=goal.Depth || expanded>=goal.Budget) return;
@@ -270,10 +270,10 @@ internal sealed partial class Behavior
                 foreach (var effect in o.Rule.Effects)
                 {
                     int i=Array.FindIndex(next,x=>x.NeedId==effect.NeedId);
-                    int priorLevel=Level(next[i],end);
-                    int after=priorLevel+effect.Delta;
-                    if (after<0) { valid=false; break; }
-                    next[i]=next[i] with { At=end,Level=Math.Min(after,needs[effect.NeedId].Capacity) };
+                    int priorLevel=Level(actor.ActorId,next[i],end);
+                    var updated=ApplyDeltaToLevel(actor.ActorId,next[i],end,effect.Delta,clampUnderflow:false,out _);
+                    if (updated==null) { valid=false; break; }
+                    next[i]=updated;
                     left[i]=Math.Max(0,left[i]-effect.Delta);
                     improves |= next[i].Level > priorLevel;
                 }
@@ -285,7 +285,7 @@ internal sealed partial class Behavior
                 for (int i=0;i<next.Length;i++)
                 {
                     var rule=needs[next[i].NeedId];
-                    long gain=rule.Weight*(now[i]*now[i]-left[i]*left[i]);
+                    long gain=ScaleNeedUtility(actor.ActorId,next[i].NeedId,rule.Weight*(now[i]*now[i]-left[i]*left[i]));
                     if (!projects) { score+=gain*(rule.NeedId==goal.NeedId?goal.Importance:1); continue; }
                     if (gain<=0) { score+=gain; continue; }
                     var rival=goal.Rivals!.FirstOrDefault(r=>r.NeedId==rule.NeedId);
@@ -314,7 +314,7 @@ internal sealed partial class Behavior
                 long value=Math.Min(score,Expected(history,head,score));
                 long duration=end-tick;
                 if ((Int128)value * bestTime > (Int128)bestGain * duration && MayStart(ahead, value, o.Route.Place, end - o.Rule.Duration, o.Rule.Duration,
-                        [.. next.Select((l,i)=>new NeedEffect(l.NeedId,Level(l,end)-Level(actor.Levels[i],end)))], known, actor))
+                        [.. next.Select((l,i)=>new NeedEffect(l.NeedId,Level(actor.ActorId,l,end)-Level(actor.ActorId,actor.Levels[i],end)))], known, actor))
                 {
                     bestGain=value;
                     bestTime=duration;
@@ -334,7 +334,7 @@ internal sealed partial class Behavior
         {
             var first=best.First;
             long end=tick+first.Route.Distance+first.Rule.Duration;
-            var threatened=actor.Levels.Where(l=>needs[l.NeedId].Decay>0 && Level(l,end)==0 &&
+            var threatened=actor.Levels.Where(l=>HasNeedDecay(actor.ActorId,l.NeedId) && Level(actor.ActorId,l,end)==0 &&
                 !first.Rule.Effects.Any(e=>e.NeedId==l.NeedId && e.Delta>0)).Select(l=>l.NeedId).ToHashSet();
             if (threatened.Count>0)
             {

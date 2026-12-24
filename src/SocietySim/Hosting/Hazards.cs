@@ -535,7 +535,7 @@ internal sealed partial class Behavior
         {
             var st = Array.Find(actor.Levels, l => l.NeedId == e.NeedId);
             if (st == null) return false;
-            int level = Level(st, nextTick) + e.Delta / rule.Duration;
+            int level = Level(m.Profile.ActorId, st, nextTick) + e.Delta / rule.Duration;
             if (level < 0) return false;
         }
         candidateTick = nextTick;

@@ -450,7 +450,7 @@ internal sealed partial class Behavior
             var s = levels[i];
             if (s.NeedId == needId)
             {
-                level = Level(s, tick);
+                level = Level(actorId, s, tick);
                 reconciliationRevision = s.LastReconciliation?.Revision;
                 return true;
             }
@@ -665,7 +665,7 @@ internal sealed partial class Behavior
         for (int i = 0; i < levels.Length; i++)
         {
             var l = levels[i];
-            arr[i] = new NeedLevel(l.NeedId, Level(l, tick))
+            arr[i] = new NeedLevel(l.NeedId, Level(actor.ActorId, l, tick))
             {
                 ReconciliationRevision = l.LastReconciliation?.Revision
             };

@@ -75,7 +75,7 @@ internal sealed partial class Behavior
     internal int Surplus(string actor,string need)
     {
         var cutoff = (minds[actor].Profile.Threshold * needs[need].Capacity + 99)/100;
-        return Level(actors[actor].Levels.First(l=>l.NeedId==need),tick)-cutoff;
+        return Level(actor,actors[actor].Levels.First(l=>l.NeedId==need),tick)-cutoff;
     }
 
     internal void ShareLevel(string donor,string recipient,string need,int units)
@@ -87,7 +87,7 @@ internal sealed partial class Behavior
             var prior = actors[actor];
             var copy = (LevelState[])prior.Levels.Clone();
             int i = Array.FindIndex(copy,l=>l.NeedId==need);
-            copy[i] = copy[i] with { At=tick,Level=Level(copy[i],tick)+delta };
+            copy[i] = ApplyDeltaToLevel(actor,copy[i],tick,delta,clampUnderflow:true,out _)!;
             actors[actor]=prior with { Levels=copy };
         }
         Adjust(donor,-units);
@@ -119,6 +119,18 @@ public sealed partial class EngineSession
         var row=Enabled(cooperation,"cooperation").People[query.ActorId ?? ""];
         return row.Last is not { } m ? row : row with { Last=m with
             { Votes=m.Votes?.ToArray(), Payments=m.Payments?.ToArray() } };
+    }
+
+    internal bool WouldTryOrganize(Mind mind, bool lacksPlan)
+    {
+        var people = cooperation!.People;
+        string who = mind.Profile.ActorId, site = mind.Place;
+        if (!people.TryGetValue(who, out var state) || !state.Policy.Active) return false;
+        var sim = Decisions;
+        int deficit = -sim.Surplus(who, state.Policy.NeedId);
+        if (!lacksPlan || deficit <= 0 || !sim.FreeAt(who, site)) return false;
+        if (state.WaitingAt != site || state.Since == null || state.Since >= sim.Now) return false;
+        return true;
     }
 
     internal bool TryOrganize(Mind mind,bool lacksPlan)

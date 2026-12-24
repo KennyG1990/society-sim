@@ -197,7 +197,7 @@ internal sealed partial class Behavior
                 {
                     var activeRule = Remaining(rule, intent.Offset);
                     if (activeRule.Effects.Any(e => e.Delta < 0 &&
-                        Level(actor.Levels.First(l => l.NeedId == e.NeedId), tick) + e.Delta < 0))
+                        Level(actor.ActorId, actor.Levels.First(l => l.NeedId == e.NeedId), tick) + e.Delta < 0))
                         success = false;
                 }
             }

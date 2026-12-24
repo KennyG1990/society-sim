@@ -135,6 +135,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? DisplayNameVersion { get; init; }
     public int? SocialTextVersion { get; init; }
     public int? SiteAnnouncementVersion { get; init; }
+    public int? TraitsVersion { get; init; }
     public string[]? Domains { get; init; }
 }
 public sealed record SetupProblem(string Module, string Code, string Detail);
@@ -150,7 +151,7 @@ public static class ModuleCatalog
 
     public static ModuleSpec[] Describe() =>
     [
-        new("identity", ["actorIds"], ["actorIdentity"], ["bindActor", "resolveActor", "recordLifecycle", "lifecycleStatus", "recordHousehold", "householdStatus"]) { IdentityVersion = 1, DisplayNameVersion = 1, LifecycleVersion = 1, HouseholdVersion = 1 },
+        new("identity", ["actorIds"], ["actorIdentity"], ["bindActor", "resolveActor", "recordLifecycle", "lifecycleStatus", "recordHousehold", "householdStatus", "defineTrait", "removeTrait", "defineTraitExclusion", "setTraits", "drawTraits", "traitStatus"]) { IdentityVersion = 1, DisplayNameVersion = 1, LifecycleVersion = 1, HouseholdVersion = 1, TraitsVersion = 1 },
         new("chronicle", [], ["causalChronicle"], ["recordChronicle", "explainChronicle", "chronicleStatus"]) { ChronicleVersion = 1 },
         new("institutions", [], ["collectiveMandates"], ["govern", "institutionStatus"], ["identity", "social", "economy"]) { InstitutionVersion = 1, SuccessionVersion = 1, InstructionVersion = 1, MultiHeirEstateVersion = 1, FundedDispatchVersion = 1, SecretBallotVersion = 1, UtilityVersion = 1, FacilityVersion = 1, MarketZoneVersion = 1 },
         new("cooperation", [], ["mutualAid"], ["setCooperation", "cooperationStatus"], ["institutions", "behavior"]) { CooperationVersion = 1 },

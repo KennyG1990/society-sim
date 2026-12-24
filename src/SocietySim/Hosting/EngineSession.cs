@@ -48,6 +48,7 @@ public sealed partial class EngineSession : IDisposable
         public SupplyImage? Supply { get; init; }
         public QueuesImage? Queues { get; init; }
         public DiplomacyImage? Diplomacy { get; init; }
+        public TraitsImage? Traits { get; init; }
     }
     private Cooperation? cooperation;
     private Institution? institution;
@@ -89,6 +90,7 @@ public sealed partial class EngineSession : IDisposable
     private CivicServices? civic;
     private Workday? workday;
     private ActorIdentities? identities;
+    private TraitsBook? traits;
     private Behavior? behavior;
     private HashSet<string> active = new(StringComparer.Ordinal);
     private bool disposed;
@@ -207,6 +209,12 @@ public sealed partial class EngineSession : IDisposable
                 throw new InvalidDataException("Missing identity state for stored diplomacy history.");
             DiplomacyBook.Restore(loaded.Diplomacy, ActorIdentities.Restore(loaded.Identities));
         }
+        if (loaded.Traits != null)
+        {
+            if (loaded.Identities == null)
+                throw new InvalidDataException("Missing identity state for stored traits history.");
+            TraitsBook.Restore(loaded.Traits, ActorIdentities.Restore(loaded.Identities));
+        }
         if (loaded.Social != null)
         {
             if (loaded.Identities == null)
@@ -269,8 +277,10 @@ public sealed partial class EngineSession : IDisposable
         var nextIds = selected.Contains("identity")
             ? identities ?? (image.Identities == null ? new ActorIdentities() : ActorIdentities.Restore(image.Identities)) : null;
         if (nextIds != null) nextWorkday?.CheckRoster(nextIds);
+        var nextTraits = selected.Contains("identity")
+            ? traits ?? (image.Traits == null ? new TraitsBook() : TraitsBook.Restore(image.Traits, nextIds!)) : null;
         var nextBehavior = selected.Contains("behavior")
-            ? behavior ?? (image.Behavior == null ? new Behavior(world) : Behavior.Restore(world, image.Behavior, nextIds!)) : null;
+            ? behavior ?? (image.Behavior == null ? new Behavior(world) : Behavior.Restore(world, image.Behavior, nextIds!, nextTraits)) : null;
         var nextSocial = selected.Contains("social")
             ? social ?? (image.Social == null ? new Social() : Social.Restore(image.Social, nextIds!)) : null;
         if (nextSocial != null && nextBehavior != null && nextSocial.Tick > nextBehavior.Now)
@@ -498,7 +508,8 @@ public sealed partial class EngineSession : IDisposable
             Sensors = nextSensors == null ? sensors?.Capture() ?? image.Sensors : null,
             Supply = nextSupply == null ? supply?.Capture() ?? image.Supply : null,
             Queues = nextQueues == null ? queues?.Capture() ?? image.Queues : null,
-            Diplomacy = nextDiplomacy == null ? diplomacy?.Capture() ?? image.Diplomacy : null
+            Diplomacy = nextDiplomacy == null ? diplomacy?.Capture() ?? image.Diplomacy : null,
+            Traits = nextTraits == null ? traits?.Capture() ?? image.Traits : null
         };
         cooperation = nextCooperation;
         institution = nextInstitution;
@@ -567,6 +578,7 @@ public sealed partial class EngineSession : IDisposable
         civic = nextCivic;
         workday = nextWorkday;
         identities = nextIds;
+        traits = nextTraits;
         behavior = nextBehavior;
         social = nextSocial;
         if (social != null)
@@ -574,6 +586,7 @@ public sealed partial class EngineSession : IDisposable
             social.NormImpact = coalitions == null ? null : coalitions.NormImpact;
             social.NormTargets = coalitions == null ? null : coalitions.NormTargets;
         }
+        if (behavior != null) behavior.Traits = traits;
         behavior?.AttachSocial(social);
         if (behavior!=null)
         {
@@ -675,7 +688,8 @@ public sealed partial class EngineSession : IDisposable
         Sensors = sensors?.Capture() ?? image.Sensors,
         Supply = supply?.Capture() ?? image.Supply,
         Queues = queues?.Capture() ?? image.Queues,
-        Diplomacy = diplomacy?.Capture() ?? image.Diplomacy
+        Diplomacy = diplomacy?.Capture() ?? image.Diplomacy,
+        Traits = traits?.Capture() ?? image.Traits
     };
 
     private Image CaptureCompacted()
@@ -737,6 +751,7 @@ public sealed partial class EngineSession : IDisposable
             Supply = supply?.Capture() ?? image.Supply,
             Queues = queues?.Capture() ?? image.Queues,
             Diplomacy = diplomacy?.Capture() ?? image.Diplomacy,
+            Traits = traits?.Capture() ?? image.Traits,
             Epoch = new(1, nextSeq, foldedObs, foldedXfer, foldedUses)
             {
                 FoldedHabitatChanges = foldedHab > 0 ? foldedHab : null,
@@ -1804,7 +1819,8 @@ public sealed partial class EngineSession : IDisposable
         if (snapshot.Workday != null && effEcon == null)
             throw new InvalidDataException("Missing economy state for stored workday history.");
         var effWork = work ?? (snapshot.Workday == null ? null : Workday.Restore(snapshot.Workday, effEcon!));
-        var effBeh = beh ?? (snapshot.Behavior == null ? null : Behavior.Restore(snapshot.World, snapshot.Behavior, ids));
+        var effTraits = snapshot.Traits == null ? null : TraitsBook.Restore(snapshot.Traits, ids);
+        var effBeh = beh ?? (snapshot.Behavior == null ? null : Behavior.Restore(snapshot.World, snapshot.Behavior, ids, effTraits));
         if (snapshot.Institution != null && (effSoc == null || effEcon == null))
             throw new InvalidDataException("Missing social or economy state for stored institution history.");
         var effInst = inst ?? (snapshot.Institution == null ? null : Institution.Restore(snapshot.Institution, effSoc!, effEcon!, ids));
@@ -1922,7 +1938,8 @@ public sealed partial class EngineSession : IDisposable
         var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy));
         var effComm = comm ?? (snapshot.Commerce == null ? null : Commerce.Restore(snapshot.Commerce, effEcon, snapshot.World));
         var effChron = chron ?? (snapshot.Chronicle == null ? null : ChronicleBook.Restore(snapshot.Chronicle));
-        var effBeh = beh ?? (snapshot.Behavior == null ? null : Behavior.Restore(snapshot.World, snapshot.Behavior, ids));
+        var effTraits = snapshot.Traits == null ? null : TraitsBook.Restore(snapshot.Traits, ids);
+        var effBeh = beh ?? (snapshot.Behavior == null ? null : Behavior.Restore(snapshot.World, snapshot.Behavior, ids, effTraits));
         if (snapshot.Institution != null && (effSoc == null || effEcon == null))
             throw new InvalidDataException("Missing social or economy state for stored institution history.");
         _ = inst ?? (snapshot.Institution == null ? null : Institution.Restore(snapshot.Institution, effSoc!, effEcon!, ids));

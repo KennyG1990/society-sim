@@ -1690,29 +1690,15 @@ internal sealed class AffectDailyBook
             for (int i = 0; i < needRules.Length; i++)
             {
                 var r = needRules[i];
-                if (!behavior.TryReadNeedTimeline(st.ActorId, r.NeedId, out int level, out long at, out int decay, out int cap))
+                if (!behavior.TryReadNeedTimeline(st.ActorId, r.NeedId, out _, out long at, out _, out int cap))
                     continue;
-                if (decay <= 0 || cap <= 0 || at > toTick) continue;
+                if (cap <= 0 || at > toTick) continue;
                 long vMax = r.MaxPercent == 100 ? cap : ((long)(r.MaxPercent + 1) * cap - 1) / 100;
                 long vMin = ((long)r.MinPercent * cap + 99) / 100;
-                if (level > vMax)
-                {
-                    long dtEnter = (level - vMax + decay - 1) / decay;
-                    if (dtEnter < toTick - at)
-                    {
-                        long tEnter = at + dtEnter;
-                        if (tEnter > cur && tEnter < toTick) knots.Add(tEnter);
-                    }
-                }
-                if (vMin > 0 && level >= vMin)
-                {
-                    long dtExit = (level - (vMin - 1) + decay - 1) / decay;
-                    if (dtExit < toTick - at)
-                    {
-                        long tExit = at + dtExit;
-                        if (tExit > cur && tExit < toTick) knots.Add(tExit);
-                    }
-                }
+                if (behavior.TryNextNeedThresholdCrossing(st.ActorId, r.NeedId, cur, toTick, (int)vMax, out long tEnter))
+                    knots.Add(tEnter);
+                if (vMin > 0 && behavior.TryNextNeedThresholdCrossing(st.ActorId, r.NeedId, cur, toTick, (int)(vMin - 1), out long tExit))
+                    knots.Add(tExit);
             }
         }
         knots.Add(toTick);

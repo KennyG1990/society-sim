@@ -113,13 +113,13 @@ internal sealed partial class Behavior
             var b = second.Rule.Effects.FirstOrDefault(e => e.NeedId == level.NeedId);
             if (a == null && b == null) continue;
             var rule = needs[level.NeedId];
-            int stage = Math.Min(rule.Capacity, Level(level, middle) + (a?.Delta ?? 0));
-            if (stage < 0) return 0;
-            long final = Math.Max(0, stage - (end - middle) * rule.Decay) + (b?.Delta ?? 0);
-            if (final < 0) return 0;
-            long before = rule.Capacity - Level(level, tick);
+            var stageState = ApplyDeltaToLevel(actor.ActorId, level, middle, a?.Delta ?? 0, clampUnderflow: false, out _);
+            if (stageState == null) return 0;
+            var finalState = ApplyDeltaToLevel(actor.ActorId, stageState, end, b?.Delta ?? 0, clampUnderflow: false, out _);
+            if (finalState == null) return 0;
+            long before = rule.Capacity - Level(actor.ActorId, level, tick);
             long after = Math.Max(0, Math.Max(0, before - (a?.Delta ?? 0)) - (b?.Delta ?? 0));
-            value += rule.Weight * (before * before - after * after);
+            value += ScaleNeedUtility(actor.ActorId, level.NeedId, rule.Weight * (before * before - after * after));
         }
         return value;
     }
@@ -174,7 +174,7 @@ internal sealed partial class Behavior
                 long due = tick + first.Route.Distance + first.Rule.Duration + distance + second.Rule.Duration;
                 // A viable direct action doesn't need this extra preparation.
                 if (!second.Rule.Effects.Any(b => b.Delta < 0 &&
-                    Level(actor.Levels.First(l => l.NeedId == b.NeedId), due) + b.Delta < 0)) continue;
+                    Level(actor.ActorId, actor.Levels.First(l => l.NeedId == b.NeedId), due) + b.Delta < 0)) continue;
                 long joint = Project(actor, first, second, distance);
                 if (joint > 0)
                 {
@@ -262,7 +262,7 @@ internal sealed partial class Behavior
         later == null || later.All(a => a.Value <= value || LeavesTimeFor(a, place, arrival, known, duration)) || HelpsAtZero(actor, effects);
 
     private bool HelpsAtZero(Participant actor, NeedEffect[] effects) =>
-        effects.Any(e => e.Delta > 0 && actor.Levels.Any(l => l.NeedId == e.NeedId && Level(l, tick) == 0));
+        effects.Any(e => e.Delta > 0 && actor.Levels.Any(l => l.NeedId == e.NeedId && Level(actor.ActorId, l, tick) == 0));
 
     private (Plan? Best, Plan? Now) PlanForNeeds(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known,
         List<Route> routes, Func<List<Appointment>> later, bool hazardActive, long hereHazardScore) =>
@@ -273,7 +273,7 @@ internal sealed partial class Behavior
     private long WaitingNeed(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known,
         List<Route> routes, bool hazardActive, long hereHazardScore)
     {
-        if (mind.Goals == null || !(actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold)
+        if (mind.Goals == null || !(actor.Levels.Any(l => Level(mind.Profile.ActorId, l, tick) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold)
             || HasActiveNeedWatchBelow(mind, actor, tick))) return 0;
         var (best, now) = PlanForNeeds(mind, actor, identity, known, routes,
             () => Ahead(mind, actor, identity, known, routes, hazardActive, hereHazardScore), hazardActive, hereHazardScore);
@@ -355,13 +355,13 @@ internal sealed partial class Behavior
         {
             if (coveredNeeds.Contains(l.NeedId)) continue;
             var nRule = needs[l.NeedId];
-            int level = Level(l, tick);
+            int level = Level(id, l, tick);
             bool belowNeed = (long)level * 100L < (long)nRule.Capacity * mind.Profile.Threshold || level < WatchBelow(mind, l.NeedId, tick);
             if (!belowNeed) continue;
             if (!HasDefinedReliefForNeed(l.NeedId, actor, identity)) continue;
             nothingLeft |= level == 0;
             long missing = Math.Max(0, nRule.Capacity - level);
-            long score = (long)nRule.Weight * missing * missing - exploreRoute.Distance;
+            long score = ScaleNeedUtility(id, l.NeedId, (long)nRule.Weight * missing * missing) - exploreRoute.Distance;
             if (score > 0 && (bestNeed == null || score > bestScore || (score == bestScore && string.CompareOrdinal(l.NeedId, bestNeed) < 0)))
             {
                 bestScore = score;
@@ -452,7 +452,79 @@ internal sealed partial class Behavior
                 }
             }
         }
-        bool wants = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold)
+        string[]? decisiveTraits = null;
+        if (Traits != null && Traits.ActorHasTraits(id))
+        {
+            var evalActor = MaterializeParticipantSnapshot(actor, tick);
+            var actorTraitIds = Traits.ActorTraitIds(id);
+            var savedDiscDelta = DiscretionaryDelta;
+            try
+            {
+                DiscretionaryDelta = null;
+                SelectAndMaybeCommit(mind, evalActor, identity, directory, known, routes, context, memory,
+                    hazardActive, hereHazard, hereSeverity, hereHazardScore, dryRun: true, decisiveTraits: null, out var realKey);
+                traitCfActor = id;
+                traitCfIgnoreAll = true;
+                traitCfIgnoreSingle = null;
+                SelectAndMaybeCommit(mind, evalActor, identity, directory, known, routes, context, memory,
+                    hazardActive, hereHazard, hereSeverity, hereHazardScore, dryRun: true, decisiveTraits: null, out var noTraitsKey);
+                if (noTraitsKey != realKey)
+                {
+                    traitCfIgnoreAll = false;
+                    var decisive = new List<string>(actorTraitIds.Length);
+                    foreach (string tid in actorTraitIds)
+                    {
+                        traitCfIgnoreSingle = tid;
+                        SelectAndMaybeCommit(mind, evalActor, identity, directory, known, routes, context, memory,
+                            hazardActive, hereHazard, hereSeverity, hereHazardScore, dryRun: true, decisiveTraits: null, out var singleKey);
+                        if (singleKey != realKey)
+                            decisive.Add(tid);
+                    }
+                    decisiveTraits = decisive.Count > 0 ? [.. decisive] : actorTraitIds;
+                }
+            }
+            finally
+            {
+                traitCfActor = null;
+                traitCfIgnoreAll = false;
+                traitCfIgnoreSingle = null;
+                DiscretionaryDelta = savedDiscDelta;
+            }
+        }
+        return SelectAndMaybeCommit(mind, actor, identity, directory, known, routes, context, memory,
+            hazardActive, hereHazard, hereSeverity, hereHazardScore, dryRun: false, decisiveTraits: decisiveTraits, out _);
+    }
+
+    private readonly record struct AutonomyChoiceKey(
+        string Kind,
+        string? ActionId,
+        int Version,
+        string? TargetId,
+        string? SiteId,
+        string? RefId);
+
+    private Mind SelectAndMaybeCommit(
+        Mind mind,
+        Participant actor,
+        ActorIdentity identity,
+        ActorIdentities directory,
+        Dictionary<string, Sighting> known,
+        List<Route> routes,
+        string? context,
+        PersonalMemory? memory,
+        bool hazardActive,
+        HazardRecord? hereHazard,
+        int hereSeverity,
+        long hereHazardScore,
+        bool dryRun,
+        string[]? decisiveTraits,
+        out AutonomyChoiceKey choiceKey)
+    {
+        ChoiceReason? WithTraits(ChoiceReason? reason) =>
+            decisiveTraits == null ? reason : (reason ?? new(tick, "need")) with { TraitIds = decisiveTraits };
+
+        string id = mind.Profile.ActorId;
+        bool wants = actor.Levels.Any(l => Level(id, l, tick) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold)
             || HasActiveNeedWatchBelow(mind, actor, tick);
         List<Appointment>? later = null;
         List<Appointment> Later() => later ??= Ahead(mind, actor, identity, known, routes, hazardActive, hereHazardScore);
@@ -504,9 +576,10 @@ internal sealed partial class Behavior
             (rawAssetOffer != null && rawAssetOffer.Score > waiting && rawAssetOffer.Asset.ActiveLoan is { } susLoan &&
              (susLoan.Importance >= candidate.Rule.Importance || susLoan.DueTick <= tick));
 
+        ShortageTicketState? simulatedShortage = null;
         if (shortages.Count>0)
         {
-            RefreshShortagePool(directory);
+            if (!dryRun) RefreshShortagePool(directory);
             if (!carrying.ContainsKey(id))
             {
                 long shortageFloor = Math.Max(Math.Max(plan?.Value ?? 0, waiting), assetValue);
@@ -519,7 +592,10 @@ internal sealed partial class Behavior
                     if (bestSus != null && bestSus.Score > shortageFloor)
                         shortageFloor = bestSus.Score;
                 }
-                TryClaimAutonomousShortage(mind,identity,shortageFloor,known,hazardActive,hereHazardScore);
+                if (dryRun)
+                    simulatedShortage = PeekAutonomousShortage(mind, identity, shortageFloor, known, hazardActive, hereHazardScore);
+                else
+                    TryClaimAutonomousShortage(mind,identity,shortageFloor,known,hazardActive,hereHazardScore);
             }
         }
 
@@ -534,18 +610,25 @@ internal sealed partial class Behavior
         long Unmet(bool idle, bool kept, ActionRule? told = null) => wants && assetOffer == null && !thinking && !kept && (plan != null || bestSus != null || idle && hereSeverity == 0) &&
             FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
                 hazardActive, hereHazardScore, hereSeverity, out _, out long worth, out _, out _, told) ? worth : 0;
-        bool assigned=carrying.TryGetValue(id,out var key);
+        bool assigned = carrying.TryGetValue(id, out var key) || simulatedShortage != null;
         if (assigned)
         {
-            var b=batches[key!];
+            BatchState b = simulatedShortage != null
+                ? batches[simulatedShortage.Order.OrderId] with { Holder = id }
+                : batches[key!];
+            if (simulatedShortage != null) key = simulatedShortage.Order.OrderId;
             long bDeadline=EffectiveDeadline(b);
             var required=new HashSet<string>(StringComparer.Ordinal);
             var choice=FindWork(mind,b,identity,known,routes,out string blocker,shortages:required);
             // Work ends a visit even while it can't start. Otherwise the order interrupts the same visit again and again (#391).
             string workReason=b.ShortageTicketId!=null ? "shortage" : "order";
             if (blocker=="capacityHeld" && b.Deposit==null && assetOffer==null)
+            {
+                choiceKey = new("capacityHeld", null, 0, key, mind.Place, b.ShortageTicketId);
+                if (dryRun) return mind;
                 return ClearDiscretionaryForPreemption(mind,workReason) with { Due=tick+1,Priority=Urgency(mind.Profile,tick+1),
-                    Choice=new(tick,"capacityHeld",key,bDeadline) };
+                    Choice=WithTraits(new(tick,"capacityHeld",key,bDeadline)) };
+            }
             // A costly step can require recovery above the ordinary low-need threshold.
             if (choice==null && plan==null && waiting==0 && required.Count>0)
             {
@@ -601,18 +684,24 @@ internal sealed partial class Behavior
                         if (depDeadline>tick) wakeAt=Math.Min(wakeAt,depDeadline);
                         if (depTicket.ClaimExpiresAt is long exp && exp>tick) wakeAt=Math.Min(wakeAt,exp);
                     }
+                    choiceKey = new("awaitDeparture", choice.Op?.Id, b.Order.Version, key, choice.Path.Place, b.ShortageTicketId);
+                    if (dryRun) return mind;
                     return ClearDiscretionaryForPreemption(mind,workReason) with { Due=wakeAt,Priority=Urgency(mind.Profile,wakeAt),
-                        Choice=new(tick,"awaitDeparture",key,depart) };
+                        Choice=WithTraits(new(tick,"awaitDeparture",key,depart)) };
                 }
                 orderScore = value;
                 orderActionable = true;
                 if (bestSus == null || bestSus.Score <= value || b.Order.Importance >= bestSus.Rule.Importance)
                 {
                     bestSus = null;
-                    mind=mind with { Choice=new(tick,"order",key,bDeadline,value),
+                    mind=mind with { Choice=WithTraits(new(tick,"order",key,bDeadline,value)),
                         Shelter=hazardActive && hereSeverity>0 ? null : mind.Shelter };
                     if (choice.Path.Distance==0)
-                        return BeginWork(ClearDiscretionaryForPreemption(mind,workReason),b,choice,identity,hereHazard,memory);
+                    {
+                        choiceKey = new("work", choice.Op?.Id, b.Order.Version, key, choice.Path.Place, b.ShortageTicketId);
+                        if (dryRun) return mind;
+                        return BeginWork(ClearDiscretionaryForPreemption(mind,workReason),b,choice,identity,hereHazard,memory,decisiveTraits);
+                    }
                     carryingRoute=choice.Path;
                     plan=null;
                 }
@@ -620,8 +709,12 @@ internal sealed partial class Behavior
             else if (plan!=null && mind.Goals==null && assetOffer==null)
                 mind=mind with { Choice=new(tick,"need",Value:plan.Value) };
             else if (!hazardActive && plan==null && waiting==0 && b.Deposit==null && assetOffer==null && bestSus == null)
+            {
+                choiceKey = new("orderBlocker", null, 0, key, mind.Place, blocker);
+                if (dryRun) return mind;
                 return ClearDiscretionaryForPreemption(mind,workReason) with { Due=tick+1,Priority=Urgency(mind.Profile,tick+1),
-                    Choice=new(tick,blocker,key,bDeadline) };
+                    Choice=WithTraits(new(tick,blocker,key,bDeadline)) };
+            }
         }
         if (!checkedSus && sustainedRulesByVersion.Count > 0)
         {
@@ -675,7 +768,11 @@ internal sealed partial class Behavior
             assetOffer = null;
             carryingRoute = null;
             if (bestSus.Route.Distance == 0)
-                return BeginSustainedStart(mind, bestSus);
+            {
+                choiceKey = new("sustained", null, 0, bestSus.Rule.ActivityId, bestSus.Route.Place, null);
+                if (dryRun) return mind;
+                return BeginSustainedStart(mind, bestSus, decisiveTraits);
+            }
             carryingRoute = bestSus.Route;
             mind = ClearDiscretionaryForPreemption(mind, "sustained") with
             {
@@ -687,7 +784,12 @@ internal sealed partial class Behavior
             mind = ClearDiscretionaryForPreemption(mind, "priority");
             if (hazardActive && hereSeverity > 0)
                 mind = mind with { Shelter = null };
-            if (assetOffer.Immediate) return BeginAssetReturn(mind, assetOffer, directory, hereHazard, memory);
+            if (assetOffer.Immediate)
+            {
+                choiceKey = new("returnAsset", null, 0, assetOffer.AssetId, assetOffer.Path.Place, null);
+                if (dryRun) return mind;
+                return BeginAssetReturn(mind, assetOffer, directory, hereHazard, memory, decisiveTraits);
+            }
             carryingRoute = assetOffer.Path;
             plan = null;
             mind = mind with { Choice = new(tick, "returnAsset", assetOffer.AssetId, assetOffer.Asset.ActiveLoan!.DueTick, assetOffer.Score) };
@@ -699,7 +801,13 @@ internal sealed partial class Behavior
             if (hereSeverity > 0)
             {
                 var shelterPlan = TryPlanShelter(mind, known, routes, hereHazard!, hereHazardScore, context, memory);
-                if (shelterPlan.Step != null) return ClearDiscretionaryForPreemption(shelterPlan, "hazard");
+                if (shelterPlan.Step != null)
+                {
+                    choiceKey = new("shelter", null, 0, hereHazard!.ConditionId, shelterPlan.Step.Destination, null);
+                    if (dryRun) return shelterPlan;
+                    shelterPlan = ClearDiscretionaryForPreemption(shelterPlan, "hazard");
+                    return decisiveTraits == null ? shelterPlan : shelterPlan with { Choice = WithTraits(shelterPlan.Choice) };
+                }
                 mind = shelterPlan;
                 blockedForShelter = true;
             }
@@ -714,8 +822,15 @@ internal sealed partial class Behavior
                     };
             }
         }
-        if (!assigned && carryingRoute==null && !blockedForShelter && Coordinator != null && Coordinator.TryOrganize(mind, plan == null && waiting == 0 && exploreOverrideRoute == null))
-            return ClearDiscretionaryForPreemption(mind, "shared") with { Due = tick + 1, Priority = Urgency(mind.Profile, tick + 1) };
+        if (!assigned && carryingRoute==null && !blockedForShelter && Coordinator != null &&
+            (dryRun ? Coordinator.WouldTryOrganize(mind, plan == null && waiting == 0 && exploreOverrideRoute == null)
+                    : Coordinator.TryOrganize(mind, plan == null && waiting == 0 && exploreOverrideRoute == null)))
+        {
+            choiceKey = new("shared", null, 0, null, mind.Place, null);
+            if (dryRun) return mind;
+            var organized = ClearDiscretionaryForPreemption(mind, "shared") with { Due = tick + 1, Priority = Urgency(mind.Profile, tick + 1) };
+            return decisiveTraits == null ? organized : organized with { Choice = WithTraits(organized.Choice) };
+        }
         // With an order in hand they wait where they are.
         bool staysPut = assigned && waiting > 0;
         if (route == null && wants && !thinking && !blockedForShelter && !staysPut)
@@ -750,7 +865,12 @@ internal sealed partial class Behavior
         {
             var (discRoute, discPlan, dwellingMind) = TryPlanDiscretionary(
                 mind, actor, identity, known, memory, hazardActive, depart, out mind, out discretionaryWalk, directory);
-            if (dwellingMind != null) return dwellingMind;
+            if (dwellingMind != null)
+            {
+                choiceKey = new("dwell", null, 0, dwellingMind.Choice?.GoalId, mind.Place, dwellingMind.Discretionary?.Active?.PeerActorId);
+                if (dryRun) return dwellingMind;
+                return decisiveTraits == null ? dwellingMind : dwellingMind with { Choice = WithTraits(dwellingMind.Choice) };
+            }
             if (discPlan != null) { plan = discPlan; route = discPlan.First.Route; }
             else if (discRoute != null) route = discRoute;
         }
@@ -795,6 +915,11 @@ internal sealed partial class Behavior
                 : exploreNeedId != null ? "explore"
                 : route.Place == mind.Profile.Home ? "return"
                 : "explore";
+            string? walkRef = discretionaryWalk ? mind.Discretionary?.Active?.Kind : (exploreNeedId ?? searchGoalId ?? key);
+            choiceKey = new("walk:" + purpose, plan?.First.Rule.ActionId, plan?.First.Rule.Version ?? 0, plan?.First.Target.TargetId, route.Place, walkRef);
+            if (dryRun) return mind;
+            if (decisiveTraits != null)
+                mind = mind with { Choice = (mind.Choice?.Tick == tick ? mind.Choice : new(tick, purpose, exploreNeedId ?? searchGoalId)) with { TraitIds = decisiveTraits } };
             var walk = new PendingStep("", purpose, route.First, tick + Travel(known[mind.Place],route.First), plan?.First.Target.TargetId,
                 NextAction: plan?.First.Rule.ActionId, ContextId: context) { MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,
                     TravelTicks=Journey(id)==null?null:Travel(known[mind.Place],route.First),
@@ -803,7 +928,7 @@ internal sealed partial class Behavior
                         mind.Choice?.Reason=="order" && mind.Choice.Tick==tick ? key : null,
                         mind.Choice?.Reason=="returnAsset" && mind.Choice.Tick==tick ? assetOffer : null,
                         mind.Choice?.Reason=="sustainedSeek" && mind.Choice.Tick==tick ? bestSus : null,
-                        plan,RelevantWalkHazard(hereHazard,hereSeverity,route.Place,known),memory,identity,exploreNeedId,searchGoalId) };
+                        plan,RelevantWalkHazard(hereHazard,hereSeverity,route.Place,known),memory,identity,exploreNeedId,searchGoalId,decisiveTraits) };
             walk = walk with { Token = TripToken(mind, walk) };
             return mind with { Step = walk, Due = walk.DueTick, Priority = 0 };
         }
@@ -815,6 +940,8 @@ internal sealed partial class Behavior
             string target = plan.First.Target.TargetId;
             int? setting = TrialSetting(mind, rule.ResourceId);
             long due = tick + rule.Duration;
+            choiceKey = new("act", rule.ActionId, rule.Version, target, mind.Place, mind.Choice?.GoalId);
+            if (dryRun) return mind;
             string input = Hash(new { world, id, mind.Turns, tick, context, mind.Place, target, setting });
             string? rightProposalId = null;
             string? rightId = null;
@@ -849,18 +976,24 @@ internal sealed partial class Behavior
                 intent=intent with { Offset=p.Completed };
                 mind=mind with { Progress=Transition(id,p,"resuming") };
             }
-            var decision = CommitChoice(actor, (actor.Last?.Turn ?? 0) + 1, tick, input, intent);
+            var decision = CommitChoice(actor, (actor.Last?.Turn ?? 0) + 1, tick, input, intent, decisiveTraits);
+            if (decisiveTraits != null)
+                mind = mind with { Choice = (mind.Choice?.Tick == tick ? mind.Choice : new(tick, "need", rule.ActionId, due, plan.Value)) with { TraitIds = decisiveTraits } };
             var step = new PendingStep(decision.Intent!.IntentId, setting == null ? "act" : "test", mind.Place,
                 due, target, rule.ActionId, setting, plan.FollowUp)
             {
                 MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,
                 RightProposalId=rightProposalId,
                 RightId=rightId,
-                Attribution=BuildPlanAttribution(mind,actor,rule,target,rightProposalId,rightId,hereHazard,memory)
+                Attribution=BuildPlanAttribution(mind,actor,rule,target,rightProposalId,rightId,hereHazard,memory,decisiveTraits)
             };
             return mind with { Step = step, Due = due, Priority = 0 };
         }
 
+        choiceKey = new("idle", null, 0, null, mind.Place, mind.Choice?.Tick == tick ? mind.Choice.Reason : null);
+        if (dryRun) return mind;
+        if (decisiveTraits != null)
+            mind = mind with { Choice = (mind.Choice?.Tick == tick ? mind.Choice : new(tick, "idle")) with { TraitIds = decisiveTraits } };
         // Sleep until a need will cross its threshold, with a bounded recheck for environmental changes.
         long delay = ComputeSleepDelay(mind, actor, wants, blockedForShelter, depart, identity, directory);
         long nextAssetDue = NextActorAssetDueTick(id);

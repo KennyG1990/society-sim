@@ -267,12 +267,12 @@ internal sealed partial class Behavior
                         continue;
                     }
                     var stepEffects=isResuming ? resumingProg!.View.RemainingEffects : op?.Effects;
-                    var levels=ApplyNeedEffects(node.Levels,stepEffects,finish);
+                    var levels=ApplyNeedEffects(who,node.Levels,stepEffects,finish);
                     if (levels==null)
                     {
                         foreach (var e in stepEffects??[])
                             if (e.Delta<0 && node.Levels.FirstOrDefault(l=>l.NeedId==e.NeedId) is {} l &&
-                                Level(l,finish)+e.Delta<0) shortages?.Add(e.NeedId);
+                                Level(who,l,finish)+e.Delta<0) shortages?.Add(e.NeedId);
                         Missing("reserve",depth);
                         continue;
                     }
@@ -361,7 +361,7 @@ internal sealed partial class Behavior
         return answer??prefix;
     }
 
-    private Mind BeginWork(Mind m,BatchState state,Offer offer,ActorIdentity actor,HazardRecord? activeHazard=null,PersonalMemory? memory=null)
+    private Mind BeginWork(Mind m,BatchState state,Offer offer,ActorIdentity actor,HazardRecord? activeHazard=null,PersonalMemory? memory=null,string[]? decisiveTraits=null)
     {
         var o=state.Order;
         var f=offer.Report;
@@ -394,7 +394,7 @@ internal sealed partial class Behavior
             { Work=work,MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,Cargo=Cargo(state.Holder),
               Attribution=BuildAttribution(state.Holder,workKind,workId,
                   new(workKind,workId,SubjectId:o.SubjectId,SiteId:m.Place,Tick:tick,Weight:o.Importance),
-                  activeHazard,memory) };
+                  activeHazard,memory,decisiveTraits:decisiveTraits) };
         next=next with { Token=TripToken(m,next) };
         ReserveWork(work);
         return m with { Step=next,Due=next.DueTick,Priority=0 };

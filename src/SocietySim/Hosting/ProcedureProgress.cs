@@ -501,7 +501,7 @@ internal sealed partial class Behavior
             normRemainingEffects = remNonZero.Count == 0 ? null : remNonZero.ToArray();
             if (deltaEffects.Count > 0)
             {
-                updatedLevels = ApplyNeedEffects(actors[r.ActorId].Levels, deltaEffects.ToArray(), tick)
+                updatedLevels = ApplyNeedEffects(r.ActorId, actors[r.ActorId].Levels, deltaEffects.ToArray(), tick)
                     ?? throw new ArgumentException("Insufficient reserve for checkpointed effects.");
             }
         }

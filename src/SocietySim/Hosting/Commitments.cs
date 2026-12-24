@@ -17,7 +17,31 @@ public sealed record GoalState(Commitment Rule,long? Fulfilled=null,long IssuedT
     /// <summary>When the actor began to look for a place to do this. A new window allows a new search.</summary>
     public long? SearchedAt { get; init; }
 }
-public sealed record ChoiceReason(long Tick,string Reason,string? GoalId=null,long? WindowEnd=null,long? Value=null);
+public sealed record ChoiceReason(long Tick,string Reason,string? GoalId=null,long? WindowEnd=null,long? Value=null)
+{
+    public string[]? TraitIds { get; init; }
+
+    public bool Equals(ChoiceReason? other) =>
+        other is not null &&
+        Tick == other.Tick &&
+        Reason == other.Reason &&
+        GoalId == other.GoalId &&
+        WindowEnd == other.WindowEnd &&
+        Value == other.Value &&
+        TraitsBook.SameArray(TraitIds, other.TraitIds);
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Tick);
+        hash.Add(Reason, StringComparer.Ordinal);
+        hash.Add(GoalId, StringComparer.Ordinal);
+        hash.Add(WindowEnd);
+        hash.Add(Value);
+        TraitsBook.AddArrayHash(ref hash, TraitIds);
+        return hash.ToHashCode();
+    }
+}
 
 public sealed record CommitmentConflictQuery(
     string ActorId,
@@ -458,7 +482,7 @@ internal sealed partial class Behavior
 
     // They have every need the action changes, and enough left at the end for what it costs.
     private bool HasStrengthFor(Participant actor,ActionRule rule,long finish) => rule.Effects.All(e=>
-        actor.Levels.FirstOrDefault(l=>l.NeedId==e.NeedId) is {} level && (e.Delta>=0 || Level(level,finish)+e.Delta>=0));
+        actor.Levels.FirstOrDefault(l=>l.NeedId==e.NeedId) is {} level && (e.Delta>=0 || Level(actor.ActorId,level,finish)+e.Delta>=0));
 
     // Every commitment of theirs that opens later and has a place they remember or were told about.
     private List<Appointment> Ahead(Mind m,Participant actor,ActorIdentity identity,Dictionary<string,Sighting> known,
@@ -638,6 +662,7 @@ internal sealed partial class Behavior
         Func<List<Appointment>>? later=null)
     {
         var goals=m.Goals!;
+        string actorId=m.Profile.ActorId;
         List<Route>? fastest=null;
         Plan? best=ordinary;
         ChoiceReason report=new(tick,ordinary==null?"noFeasibleGoal":"need",Value:ordinary?.Value);
@@ -652,14 +677,14 @@ internal sealed partial class Behavior
                 if (m.Directions?.Any(d=>d.Report.GoalId==c.GoalId && d.Report.Active &&
                     d.Report.SiteId==route.Place && AccessDenied(d.Report))==true) continue;
                 long finish=tick+route.Distance+rule.Duration;
-                if (!Fits(g,tick,finish,identity) && Journey(m.Profile.ActorId)!=null)
+                if (!Fits(g,tick,finish,identity) && Journey(actorId)!=null)
                 {
-                    fastest??=WeightedRoutes(m.Place,known,null,m.Profile.ActorId);
+                    fastest??=WeightedRoutes(m.Place,known,null,actorId);
                     route=fastest.First(r=>r.Place==option.Route.Place);
                     finish=tick+route.Distance+rule.Duration;
                 }
                 if (finish>MaxTick || !Fits(g,tick,finish,identity) || rule.Effects.Any(e=>e.Delta<0 &&
-                    Level(actor.Levels.First(l=>l.NeedId==e.NeedId),finish)+e.Delta<0)) continue;
+                    Level(actorId,actor.Levels.First(l=>l.NeedId==e.NeedId),finish)+e.Delta<0)) continue;
                 long arrival=finish-rule.Duration;
                 long end=Math.Min(Window(c,tick)+(c.End-c.Start),GoalHorizonEnd(c));
                 long bonus=c.Importance*100L+c.Urgency*100L/(1+end-finish);

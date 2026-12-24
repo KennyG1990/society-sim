@@ -86,9 +86,9 @@ internal sealed partial class Behavior
         foreach (var e in rule.Effects)
         {
             int i=Array.FindIndex(levels,l=>l.NeedId==e.NeedId);
-            int level=Level(levels[i],at)+e.Delta/rule.Duration*delta;
-            if (level<0) return null;
-            levels[i]=levels[i] with { At=at,Level=Math.Min(level,needs[e.NeedId].Capacity) };
+            var updated=ApplyDeltaToLevel(actor.ActorId,levels[i],at,e.Delta/rule.Duration*delta,clampUnderflow:false,out _);
+            if (updated==null) return null;
+            levels[i]=updated;
         }
         return levels;
     }

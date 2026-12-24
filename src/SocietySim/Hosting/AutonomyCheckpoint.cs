@@ -202,13 +202,15 @@ internal sealed partial class Behavior
             ValidateSuppressions(mind);
             RestoreTerminal(mind);
             string id = mind.Profile.ActorId;
+            int maxPriority = Traits?.ActorHasTraits(id) == true ? 401_000 : 101_000;
             Require(!minds.ContainsKey(id) && sites.ContainsKey(mind.Place) && mind.Turns >= 0 &&
-                mind.Turns <= long.MaxValue - MaxTick && mind.Priority is >= 0 and <= 101000 &&
+                mind.Turns <= long.MaxValue - MaxTick && mind.Priority >= 0 && mind.Priority <= maxPriority &&
                 mind.Due >= 0 && mind.Due <= tick + MaxCost && (mind.RetiredAt!=null
                     ? mind.RetiredAt==mind.Due && mind.Due<=tick && mind.Step==null && !mind.Waiting && HostExecutes(mind)==(mind.Terminal!=null)
                     : mind.Waiting
                     ? HostExecutes(mind) && mind.Step != null && mind.Due <= tick : mind.Due >= tick),
                 "Invalid saved schedule.");
+            ValidateTraitIds(mind.Choice?.TraitIds);
             ValidateHistory(mind);
             var action = actors[id].Last;
             if (mind.Step is { } step)

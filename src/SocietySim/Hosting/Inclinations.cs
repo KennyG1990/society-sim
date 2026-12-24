@@ -251,12 +251,15 @@ internal sealed partial class Behavior
         actors.TryGetValue(actorId, out var a) && a.Levels.Length > 0;
 
     internal bool HasAnyFamilyPreference(string actorId) =>
-        actorInclinationFamilies.ContainsKey(actorId) || actorExperienceFamilies.ContainsKey(actorId);
+        actorInclinationFamilies.ContainsKey(actorId) ||
+        actorExperienceFamilies.ContainsKey(actorId) ||
+        (Traits != null && Traits.HasAnyFamilyModifier(actorId) && !(traitCfActor == actorId && traitCfIgnoreAll));
 
     internal bool HasFamilySignal(string actorId, string? family) =>
         family != null &&
         ((actorInclinationFamilies.TryGetValue(actorId, out var inc) && inc.Contains(family)) ||
-         (actorExperienceFamilies.TryGetValue(actorId, out var exp) && exp.Contains(family)));
+         (actorExperienceFamilies.TryGetValue(actorId, out var exp) && exp.Contains(family)) ||
+         TraitFamilyPreferenceBps(actorId, family) != TraitsBook.NeutralBps);
 
     internal static (int Wins, int Losses) StepPreferenceCounter(int wins, int losses, bool win)
     {
@@ -283,8 +286,12 @@ internal sealed partial class Behavior
         int expBps = familyExperience.TryGetValue((actorId, family), out var exp) && exp.Wins + exp.Losses > 0
             ? Math.Clamp((int)ApplyPreferenceRatio(10_000L, exp.Wins, exp.Losses), 6_500, 13_500)
             : 10_000;
-        if (explicitBps == 10_000 && expBps == 10_000) return 10_000;
-        return Math.Clamp((int)((long)explicitBps * expBps / 10_000L), 3_500, 20_000);
+        int traitBps = TraitFamilyPreferenceBps(actorId, family);
+        if (explicitBps == 10_000 && expBps == 10_000 && traitBps == 10_000) return 10_000;
+        if (traitBps == 10_000)
+            return Math.Clamp((int)((long)explicitBps * expBps / 10_000L), 3_500, 20_000);
+        long combined = (long)((System.Numerics.BigInteger)explicitBps * expBps * traitBps / 100_000_000);
+        return Math.Clamp((int)combined, TraitsBook.MinPreferenceBps, TraitsBook.MaxPreferenceBps);
     }
 
     private static string[]? NormalizeDiscloseTo(bool disclosable, string[]? discloseTo)
@@ -501,8 +508,9 @@ internal sealed partial class Behavior
             {
                 var nr = needs[l.NeedId];
                 long evalTick = Math.Max(l.At, asOfTick);
-                int cur = Level(l, evalTick);
-                return new NeedPressureView(l.NeedId, cur, nr.Capacity, nr.Capacity - cur, nr.Weight);
+                int cur = Level(actorId, l, evalTick);
+                int effWeight = (int)ScaleNeedUtility(actorId, l.NeedId, nr.Weight);
+                return new NeedPressureView(l.NeedId, cur, nr.Capacity, nr.Capacity - cur, effWeight);
             })
             .ToArray();
     }
@@ -517,10 +525,12 @@ internal sealed partial class Behavior
         string? familyFilter = null,
         bool returnWhenEmpty = false)
     {
-        bool hasData = actorInclinationFamilies.ContainsKey(actorId) || actorExperienceFamilies.ContainsKey(actorId);
+        bool external = listenerId != null && listenerId != actorId;
+        bool hasTraitFam = !external && Traits != null &&
+            (familyFilter == null ? Traits.HasAnyFamilyModifier(actorId) : TraitFamilyPreferenceBps(actorId, familyFilter) != TraitsBook.NeutralBps);
+        bool hasData = actorInclinationFamilies.ContainsKey(actorId) || actorExperienceFamilies.ContainsKey(actorId) || hasTraitFam;
         if (!hasData && !returnWhenEmpty) return null;
 
-        bool external = listenerId != null && listenerId != actorId;
         string perspective = listenerId == null ? "world" : external ? "observer" : "self";
 
         var activeByFam = new SortedDictionary<string, InclinationUpdate>(StringComparer.Ordinal);
@@ -665,6 +675,12 @@ internal sealed partial class Behavior
             }
             var summaryFams = new SortedSet<string>(activeByFam.Keys, StringComparer.Ordinal);
             foreach (var ev in expViews) summaryFams.Add(ev.Family);
+            if (Traits != null)
+            {
+                foreach (var tf in Traits.ModifiedFamilies(actorId))
+                    if (familyFilter == null || tf == familyFilter)
+                        summaryFams.Add(tf);
+            }
             var expByFam = expViews.ToDictionary(x => x.Family, StringComparer.Ordinal);
             var prefSummaries = new List<FamilyPreferenceSummary>(summaryFams.Count);
             foreach (var fam in summaryFams)
@@ -685,11 +701,15 @@ internal sealed partial class Behavior
                     losses = ev.Losses;
                     expBps = ev.MultiplierBps;
                 }
-                int combinedBps = expBpsExplicit == 10_000 && expBps == 10_000
-                    ? 10_000
-                    : Math.Clamp((int)((long)expBpsExplicit * expBps / 10_000L), 3_500, 20_000);
+                int traitBps = TraitFamilyPreferenceBps(actorId, fam);
+                int combinedBps = traitBps == 10_000
+                    ? (expBpsExplicit == 10_000 && expBps == 10_000
+                        ? 10_000
+                        : Math.Clamp((int)((long)expBpsExplicit * expBps / 10_000L), 3_500, 20_000))
+                    : Math.Clamp((int)((System.Numerics.BigInteger)expBpsExplicit * expBps * traitBps / 100_000_000),
+                        TraitsBook.MinPreferenceBps, TraitsBook.MaxPreferenceBps);
                 prefSummaries.Add(new(fam, affinity, expBpsExplicit, wins, losses, expBps, combinedBps,
-                    activeInc || wins + losses > 0));
+                    activeInc || wins + losses > 0 || traitBps != 10_000));
             }
             factors = new(needPressure, skillRows, [.. prefSummaries], mood);
         }

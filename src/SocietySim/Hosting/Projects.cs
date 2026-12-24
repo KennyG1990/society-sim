@@ -66,7 +66,7 @@ internal sealed partial class Behavior
     {
         if (goal?.Rivals==null) return false;
         bool Open(string id,long until) => tick<until &&
-            Level(actor.Levels.First(l=>l.NeedId==id),tick)<needs[id].Capacity;
+            Level(actor.ActorId,actor.Levels.First(l=>l.NeedId==id),tick)<needs[id].Capacity;
         return Open(goal.NeedId,goal.Deadline) || goal.Rivals.Any(r=>Open(r.NeedId,r.Deadline));
     }
 
@@ -76,7 +76,7 @@ internal sealed partial class Behavior
         if (ordinary==null) return false;
         var option=ordinary.First;
         long end=tick+option.Rule.Duration+option.Route.Distance;
-        return actor.Levels.Any(l=>needs[l.NeedId].Decay>0 && Level(l,end)==0 &&
+        return actor.Levels.Any(l=>HasNeedDecay(actor.ActorId,l.NeedId) && Level(actor.ActorId,l,end)==0 &&
             option.Rule.Effects.Any(e=>e.NeedId==l.NeedId && e.Delta>0));
     }
 }

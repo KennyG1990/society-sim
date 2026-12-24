@@ -304,7 +304,7 @@ internal sealed partial class Behavior
         Dictionary<string, Sighting> known, long limitTick)
     {
         if (latestSustainedVersion.Count == 0) return MaxTick;
-        bool wantsAny = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * m.Profile.Threshold);
+        bool wantsAny = actor.Levels.Any(l => Level(m.Profile.ActorId, l, tick) * 100 < needs[l.NeedId].Capacity * m.Profile.Threshold);
         if (!wantsAny) return MaxTick;
         long earliest = MaxTick;
         foreach (var r in OrderedLatestSustainedRules())
@@ -494,7 +494,7 @@ internal sealed partial class Behavior
 
         string id = m.Profile.ActorId;
         var probe = m;
-        bool wants = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * probe.Profile.Threshold)
+        bool wants = actor.Levels.Any(l => Level(id, l, tick) * 100 < needs[l.NeedId].Capacity * probe.Profile.Threshold)
             || HasActiveNeedWatchBelow(probe, actor, tick);
         List<Appointment>? later = null;
         List<Appointment> Later() => later ??= Ahead(m, actor, identity, known, routes, hazardActive, hereHazardScore);
@@ -670,7 +670,7 @@ internal sealed partial class Behavior
             var ls = actor.Levels.FirstOrDefault(l => l.NeedId == e.NeedId);
             if (ls == null) return false;
             var nRule = needs[e.NeedId];
-            if (Level(ls, atTick) * 100L < (long)nRule.Capacity * rule.StopThreshold)
+            if (Level(actor.ActorId, ls, atTick) * 100L < (long)nRule.Capacity * rule.StopThreshold)
                 return false;
         }
         return true;
@@ -742,11 +742,9 @@ internal sealed partial class Behavior
                 if (idx < 0) continue;
                 var cur = levels[idx];
                 long evalTick = Math.Max(cur.At, stepTick);
-                int currentVal = Level(cur, evalTick);
-                int raw = currentVal + e.Delta;
-                int clamped = Math.Clamp(raw, 0, needs[e.NeedId].Capacity);
+                var updated = ApplyDeltaToLevel(actor.ActorId, cur, evalTick, e.Delta, clampUnderflow: true, out int raw)!;
                 if (e.Delta < 0 && raw <= 0) depleted = true;
-                levels[idx] = cur with { Level = clamped, At = evalTick };
+                levels[idx] = updated;
             }
             if (rule.EffectsPerInterval.Length > 0)
             {
@@ -1270,9 +1268,9 @@ internal sealed partial class Behavior
             {
                 var ls = actor.Levels.First(l => l.NeedId == e.NeedId);
                 var nRule = needs[e.NeedId];
-                int cur = Level(ls, arrival);
+                int cur = Level(mind.Profile.ActorId, ls, arrival);
                 // Wanted and worth by what is missing now, not on arrival. Otherwise a place could count only because it's far away.
-                int now = Level(ls, tick);
+                int now = Level(mind.Profile.ActorId, ls, tick);
                 if (e.Delta > 0 && now * 100L < (long)nRule.Capacity * r.StopThreshold &&
                     (now * 100L < (long)nRule.Capacity * mind.Profile.Threshold || requiredNeeds?.Contains(e.NeedId) == true))
                     motivates = true;
@@ -1285,7 +1283,7 @@ internal sealed partial class Behavior
                     break;
                 }
                 long afterDef = Math.Max(0, nRule.Capacity - after);
-                gain += nRule.Weight * (before * before - afterDef * afterDef);
+                gain += ScaleNeedUtility(mind.Profile.ActorId, e.NeedId, nRule.Weight * (before * before - afterDef * afterDef));
             }
             if (!motivates || gain <= 0) continue;
             long score = Math.Max(1L, gain - route.Distance);
@@ -1338,7 +1336,7 @@ internal sealed partial class Behavior
                 if (e.Delta <= 0) continue;
                 var ls = actor.Levels.First(l => l.NeedId == e.NeedId);
                 var nRule = needs[e.NeedId];
-                if (Level(ls, tick) * 100L < (long)nRule.Capacity * cand.Rule.StopThreshold)
+                if (Level(mind.Profile.ActorId, ls, tick) * 100L < (long)nRule.Capacity * cand.Rule.StopThreshold)
                     coveredNeeds.Add(e.NeedId);
             }
         }
@@ -1367,7 +1365,7 @@ internal sealed partial class Behavior
         return false;
     }
 
-    private Mind BeginSustainedStart(Mind mind, SustainedCandidate cand)
+    private Mind BeginSustainedStart(Mind mind, SustainedCandidate cand, string[]? decisiveTraits = null)
     {
         string id = mind.Profile.ActorId;
         var r = cand.Rule;
@@ -1400,7 +1398,7 @@ internal sealed partial class Behavior
             Waiting = false,
             Due = CapSustainedWake(cand.WindowEnd),
             Priority = 0,
-            Choice = new(tick, "sustainedStart", occId, cand.WindowEnd, cand.Score)
+            Choice = new(tick, "sustainedStart", occId, cand.WindowEnd, cand.Score) { TraitIds = decisiveTraits }
         };
     }
 

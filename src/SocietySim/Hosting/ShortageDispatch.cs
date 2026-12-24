@@ -706,16 +706,16 @@ internal sealed partial class Behavior
             : ticketScore;
     }
 
-    private void TryClaimAutonomousShortage(Mind mind, ActorIdentity identity, long minScore,
+    private ShortageTicketState? PeekAutonomousShortage(Mind mind, ActorIdentity identity, long minScore,
         Dictionary<string, Sighting>? known = null, bool hazardActive = false, long hereHazardScore = 0)
     {
-        if (shortages.Count == 0 || !HostExecutes(mind)) return;
+        if (shortages.Count == 0 || !HostExecutes(mind)) return null;
         string actorId = mind.Profile.ActorId;
         if (carrying.ContainsKey(actorId) || mind.RetiredAt != null || mind.Step != null || mind.BusyAt == tick)
-            return;
+            return null;
         if (WorkdayOwned?.Invoke(actorId) == true || ActorDeparted?.Invoke(actorId) == true ||
             NetworkTransit?.Invoke(actorId) == true || HasSustainedOccupancy(actorId))
-            return;
+            return null;
 
         bool hasPref = HasAnyFamilyPreference(actorId);
         ShortageTicketState? chosen = null;
@@ -753,18 +753,22 @@ internal sealed partial class Behavior
             long effectiveScore = ShortageOrderScore(mind, identity, st, ticketScore);
             if (effectiveScore <= minScore) continue;
             if (!hasPref)
-            {
-                chosen = st;
-                break;
-            }
+                return st;
             if (effectiveScore > bestScore)
             {
                 bestScore = effectiveScore;
                 chosen = st;
             }
         }
-        if (chosen == null) return;
+        return chosen;
+    }
 
+    private void TryClaimAutonomousShortage(Mind mind, ActorIdentity identity, long minScore,
+        Dictionary<string, Sighting>? known = null, bool hazardActive = false, long hereHazardScore = 0)
+    {
+        var chosen = PeekAutonomousShortage(mind, identity, minScore, known, hazardActive, hereHazardScore);
+        if (chosen == null) return;
+        string actorId = mind.Profile.ActorId;
         ApplyShortageClaim(chosen, actorId, checked(chosen.ClaimRevision + 1), null);
         ShortageDelta?.Invoke(tick, "claimShortageOrder", actorId, PreferredEndpointSite(ActiveShortageEndpoints(chosen), chosen.Order.Destination), chosen.Order.TicketId);
     }
