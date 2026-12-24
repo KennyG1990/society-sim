@@ -613,7 +613,21 @@ internal static partial class SavedTradeStateContract
         SaveEdits.Refuse(manifest, slot, "Workday bridge disagrees", save =>
         {
             var row = save["workday"]!["bridges"]!.AsArray().Single(b => (string?)b!["eventId"] == "last")!;
-            row["tick"] = 3;
+            row["units"] = 3;
         });
+        // The name of an old one can belong to a later trade. That isn't its trade, and it's no reason to move goods again.
+        using (var game = EngineSession.Connect(manifest, slot))
+        {
+            Require(game.Trade(new("back", "stock", "mara", 61, Site: "farm", Good: "ore", Units: 2)), "The name must be free.");
+            game.Save();
+        }
+        using (var game = EngineSession.Connect(manifest, slot))
+        {
+            Require(!game.TransferWorkdayStock(there) && !game.TransferWorkdayStock(back) && game.ReadTrade().Lots.Sum(l => l.Units) == 6, "A repeat moved goods again.");
+            Require(game.TransferWorkdayStock(new("home", "toWorkday", "mara", 62, "farm", "ore", 1, "last")), "Setup: goods go back to the shelf.");
+            game.Save();
+        }
+        // Goods can't go to the shelf without a bridge.
+        SaveEdits.Refuse(manifest, slot, "Orphaned workday export", save => save["workday"]!["bridges"]!.AsArray().Single(b => (string?)b!["eventId"] == "home")!["tick"] = 60);
     }
 }

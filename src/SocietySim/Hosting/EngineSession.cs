@@ -160,6 +160,9 @@ public sealed partial class EngineSession : IDisposable
 
     private void ValidateLoadedImage(Image loaded, HostPlan plan)
     {
+        // JSON can hold null where a row belongs.
+        if (loaded.Commerce?.Events.Contains(null!) == true || loaded.Economy?.Transfers.Contains(null!) == true)
+            throw new InvalidDataException("A saved trade or payment is empty.");
         // Memory is checked before anything reads it, also when it stays switched off, because then it's written back as it is.
         // Apply takes this one over, so nothing is restored twice.
         var checkedMemory = loaded.Memory == null ? null : PersonalMemory.Restore(loaded.Memory);
@@ -3832,16 +3835,18 @@ public sealed partial class EngineSession : IDisposable
             ?? throw new InvalidDataException("Missing commerce journal for workday bridge transfers.");
         // An old bridge can outlast its trade. Those of the last tick are always there.
         long? kept = Commerce.DroppedTrades(image.Commerce) > 0 ? image.Commerce!.Events.LastOrDefault()?.Input.Tick : null;
+        var found = new HashSet<string>(StringComparer.Ordinal);
         foreach (var b in bridges)
         {
             string expectedKind = b.Direction == "toCommerce" ? "stock" : "exportWorkday";
-            if (b.Tick < kept && !events.ContainsKey(b.EventId)) continue;
-            if (!events.TryGetValue(b.EventId, out var t) || t.Kind != expectedKind || t.ActorId != b.ActorId ||
+            // Its name can belong to a later trade by now.
+            if (b.Tick < kept && (!events.TryGetValue(b.EventId, out var t) || t.Tick > b.Tick)) continue;
+            if (!events.TryGetValue(b.EventId, out t) || t.Kind != expectedKind || t.ActorId != b.ActorId ||
                 t.Tick != b.Tick || t.Site != b.Place || t.Good != b.Good || t.Units != b.Units || t.Reference != b.LotId)
                 throw new InvalidDataException("Workday bridge disagrees with commerce journal.");
+            found.Add(b.EventId);
         }
-        var bridgeIds = bridges.Select(b => b.EventId).ToHashSet(StringComparer.Ordinal);
-        if (events.Values.Any(t => t.Kind == "exportWorkday" && !bridgeIds.Contains(t.EventId)))
+        if (events.Values.Any(t => t.Kind == "exportWorkday" && !found.Contains(t.EventId)))
             throw new InvalidDataException("Orphaned workday export in commerce log.");
     }
 

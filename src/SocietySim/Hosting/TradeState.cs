@@ -199,7 +199,7 @@ internal sealed partial class Commerce
         nextDrop = state.NextDrop ?? 0;
         dropped = state.Trades - log.Count;
         Load(state.Carriers, carriers);
-        Check(dropped >= 0 && retain is null or >= 0 && nextDrop >= 0 && nextDrop <= NextDrop(log.Count) && Tick == last && (bank != null || !UsesAccounts));
+        Check(state.Trades >= log.Count && retain is null or >= 0 && nextDrop >= 0 && nextDrop <= NextDrop(log.Count) && Tick == last && (bank != null || !UsesAccounts));
         Load(state.Lots, lots, l => l.Id);
         Load(state.Offers, offers, o => o.Id);
         Load(state.Deliveries, deliveries, d => d.Id);
@@ -276,6 +276,7 @@ internal sealed partial class Commerce
         if (dropped > 0)
         {
             CheckKept(bank);
+            MentionAll(bank);
             return;
         }
         // All trades are still here, so they have to lead to exactly this. It checks every payment, too.
