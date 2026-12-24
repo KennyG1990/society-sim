@@ -194,13 +194,16 @@ internal sealed partial class Commerce
             {
                 var lease = leaseRecords[source];
                 Check(lease.Active && lease.Tenant == a && lease.NextDue <= lease.TermEnd);
+                // Every sum comes before the payment. If one doesn't fit, nothing has happened.
+                var firm = lease.FirmId == null ? null : firmRecords[lease.FirmId];
+                long due = checked(lease.NextDue + lease.Period), paid = checked(lease.RentPaid + lease.Rent), firmPaid = firm == null ? 0 : checked(firm.RentPaid + lease.Rent);
                 bank.Settle("trade", id, a, lease.Landlord, lease.Rent, replay: restore);
                 if (restore) verifiedPayments++;
                 UsesAccounts = true;
-                lease.NextDue = checked(lease.NextDue + lease.Period);
+                lease.NextDue = due;
                 lease.Missed = 0;
-                lease.RentPaid = checked(lease.RentPaid + lease.Rent);
-                if (lease.FirmId != null) firmRecords[lease.FirmId].RentPaid = checked(firmRecords[lease.FirmId].RentPaid + lease.Rent);
+                lease.RentPaid = paid;
+                if (firm != null) firm.RentPaid = firmPaid;
                 break;
             }
 
@@ -208,11 +211,13 @@ internal sealed partial class Commerce
             {
                 var lease = leaseRecords[source];
                 Check(lease.Active && lease.Tenant == a && b.Length > 0 && b != a && t.Price > 0);
+                var firm = lease.FirmId == null ? null : firmRecords[lease.FirmId];
+                long paid = checked(lease.RepairsPaid + t.Price), firmPaid = firm == null ? 0 : checked(firm.RepairsPaid + t.Price);
                 bank.Settle("trade", id, a, b, t.Price, replay: restore);
                 if (restore) verifiedPayments++;
                 UsesAccounts = true;
-                lease.RepairsPaid = checked(lease.RepairsPaid + t.Price);
-                if (lease.FirmId != null) firmRecords[lease.FirmId].RepairsPaid = checked(firmRecords[lease.FirmId].RepairsPaid + t.Price);
+                lease.RepairsPaid = paid;
+                if (firm != null) firm.RepairsPaid = firmPaid;
                 break;
             }
 
@@ -221,8 +226,8 @@ internal sealed partial class Commerce
                 var lease = leaseRecords[source];
                 Check(lease.Active && lease.Landlord == a && t.Tick > lease.NextDue && lease.NextDue <= lease.TermEnd &&
                     (restore || bank.Balance(lease.Tenant).Amount < lease.Rent));
-                lease.Missed++;
                 lease.NextDue = checked(lease.NextDue + lease.Period);
+                lease.Missed++;
                 if (lease.Missed >= lease.MaxMissed)
                 {
                     lease.Active = false;
