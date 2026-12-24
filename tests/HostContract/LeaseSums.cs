@@ -36,6 +36,14 @@ internal static partial class SavedTradeStateContract
                     Require(town.Save() == book, $"{at}: it must be the same once it's opened.");
                 }
 
+        // Whoever pays has missed nothing any more.
+        var late = new Town("late");
+        foreach (var (who, coins) in new[] { ("p1", 100), ("p2", 0) }) late.Bank.Open(new(who, "coin", coins));
+        long Missed(string answer) => answer == "True" ? late.Book.View().Leases!.Single().Missed : throw new Exception(answer);
+        Require(Missed(late.Do(Lease(3, new(7, 5, MaxMissed: 3)))) == 0, "Setup: a new lease.");
+        Require(Missed(late.Do(new("one", "defaultLease", "p1", 9, "lease"))) == 1 && Missed(late.Do(new("two", "defaultLease", "p1", 14, "lease"))) == 2, "Setup: two payments must be missed.");
+        Require(Missed(late.Do(new("lend", "wage", "p1", 14, Other: "p2", Price: 7))) == 2 && Missed(late.Do(new("paid", "payRent", "p2", 14, "lease"))) == 0, "They have paid.");
+
         static Trade Lease(long tick, LeaseTerms terms, string id = "lease") => new(id, "grantLease", "p1", tick, Other: "p2", Site: id == "lease" ? "s0" : "s1", Due: Most) { Lease = terms };
         static Trade Rent(string id, string lease = "lease") => new(id, "payRent", "p2", 5, lease);
         static Trade Repair(string id, long price, string lease = "lease") => new(id, "payRepair", "p2", 5, lease, "p1", Price: price);

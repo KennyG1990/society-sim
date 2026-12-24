@@ -63,6 +63,7 @@ internal static partial class SavedTradeStateContract
         OrdersOnTheirWay();
         BalancesNeedNoSaving(root);
         GoodsWithATakenName();
+        AWholeShareKeepsItsName();
         TheSameEstateAgain();
         TakenNameInAGame(root);
         SumsOfALease();

@@ -204,6 +204,15 @@ internal sealed partial class Commerce(string world)
     private static bool MakesGoods(Trade t) => t.Kind is "stock" or "give" or "marketLot" or "contestLot" or "produce" or "makeBatch" or
         "deliver" or "cancel" or "supplierFailed" or "crewRefund" or "caravanDeliver" or "caravanReturn";
 
+    /// <summary>Whoever hands on or works up all of some goods can call what comes out of it the same.</summary>
+    private bool UsesUp(Trade t, Lot lot) => t.Kind switch
+    {
+        "give" or "marketLot" or "contestLot" => t.Reference == lot.Id && t.Units == lot.Units,
+        "produce" => t.Reference == lot.Id && t.Units == lot.Units || t.Conversion?.Additive?.Id == lot.Id && lot.Units == 1,
+        "makeBatch" => shops.TryGetValue(t.Reference ?? "", out var shop) && TakeInputs(Inputs(shop), t.Units + t.Waste).Any(p => p.LotId == lot.Id && p.Units == lot.Units),
+        _ => false
+    };
+
     public bool Execute(Trade t, AccountLedger? ledger, Social? social, bool restore = false, string? choice = null,
         Dispatch? dispatch=null,Func<string,string,string?,bool>? eligible=null,Func<string,bool>? absent=null,
         int maxSiteConcessions = 1,
@@ -216,7 +225,7 @@ internal sealed partial class Commerce(string world)
         ModuleCatalog.CheckId(t.EventId,"eventId");
         if (log.TryGetValue(t.EventId, out var prior)) { Check(SameTrade(t, prior.Input)); return false; }
         // An heir's share has a name that never was a trade's. Found out later, the trade would be half done.
-        if (dropped > 0 && Named(t.EventId) || MakesGoods(t) && lots.ContainsKey(t.EventId)) throw new ArgumentException("Something from an earlier trade still has this ID.");
+        if (dropped > 0 && Named(t.EventId) || MakesGoods(t) && lots.TryGetValue(t.EventId, out var same) && !UsesUp(t, same)) throw new ArgumentException("Something from an earlier trade still has this ID.");
         CheckFields(t);
         string id = t.EventId, a = t.ActorId, b = t.Other ?? "", source = t.Reference ?? "";
         Check(restore || ledger == null || !ledger.Protected(a) &&
