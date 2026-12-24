@@ -80,8 +80,18 @@ internal static partial class SavedTradeStateContract
         m.Refused(Bid("haul", "p6", 1) with { Tick = m.At }, "still has this ID");
         m.Town.Open(m.Town.Save());
 
-        // Whom a settlement paid shows only in its payment, and a loan says which settlement ended it.
-        foreach (bool keepLoan in new[] { false, true })
+        // A workshop buys goods for a worker who applied. That they've left since doesn't make them somebody else.
+        var w = new Stall();
+        w.Do(new("flour", "stock", "p1", 0, Site: "s0", Good: "flour", Units: 1), new("saw", "stock", "p1", 0, Site: "s0", Good: "saw", Units: 1), Bakery("soaking", waste: 2),
+            new("apply", "applyWork", "p2", 0, Site: "s0", Good: "bread", Units: 5, Wage: 1, Due: 9_999), new("n1", "shortage", "p3", 0, Site: "s0", Good: "bread"), new("n2", "shortage", "p4", 0, Site: "s0", Good: "bread"));
+        Trade restock = w.Town.Book.Review(new("restock", "shop", w.At), w.Town.Bank, forecast: (permit, _) => (permit.Waste, null)).Next!;
+        Require(restock is { Kind: "restock", Study: null, BidId: "apply" }, $"Setup: {restock}.");
+        w.Do(restock, new Trade("leave", "withdrawWork", "p2", 0, "apply"));
+        w.Gone("apply", "leave");
+        w.Kept("The workshop still waits for its goods", "restock", "shop");
+        w.Refused(new("apply", "applyWork", "p5", w.At, Site: "s0", Good: "bread", Units: 5, Wage: 1, Due: 9_999), "still has this ID");
+
+        // Whom a settlement paid shows only in its payment.
         {
             var s = new Stall();
             s.Do(new Trade("debt", "deposit", "p3", 0, Other: "p0", Price: 10, Due: 2));
@@ -187,11 +197,22 @@ internal static partial class SavedTradeStateContract
         s.Round();
         s.Do(new("wood", "stock", "p1", 0, Site: "s0", Good: "wood", Units: 50), new("saw", "stock", "p1", 0, Site: "s0", Good: "saw", Units: 1), new("gift", "give", "p1", 0, "wood", "p3", Units: 7),
             new("planks", "produce", "p1", 0, "wood", "p5", Good: "planks", Units: 9, Wage: 1, Tool: "saw", Waste: 2), new("sale", "offer", "p1", 0, "wood", Units: 30, Price: 1),
+            new("clay", "stock", "p5", 0, Site: "s0", Good: "clay", Units: 6), new("loam", "stock", "p5", 0, Site: "s0", Good: "clay", Units: 6), new("sand", "stock", "p5", 0, Site: "s0", Good: "sand", Units: 1),
+            new("kiln", "stock", "p5", 0, Site: "s0", Good: "kiln", Units: 1), new("oven", "stock", "p4", 0, Site: "s0", Good: "kiln", Units: 1), new("dough", "stock", "p4", 0, Site: "s0", Good: "clay", Units: 6),
             new("order", "buy", "p2", 0, "sale", "p6", "s1", "wood", 5, 1, 1, 9_999), new("never", "buy", "p2", 0, "sale", "p4", "s1", "wood", 3, 1, 1, 9_999), new("up", "pickup", "p6", 0, "order", Site: "s0"));
         s.At++;
         s.Do(new Trade("on", "move", "p6", 0, "order", Site: "s1"));
         s.At++;
         s.Do(new Trade("there", "deliver", "p6", 0, "order", Units: 4), new("off", "cancel", "p2", 0, "never"));
+        // What is added to a process makes one more.
+        void Fire(string name, string who, string what, string kiln, string? added)
+        {
+            Lot Now(string id) => s.Town.Book.View().Lots.Single(l => l.Id == id);
+            var t = new Trade(name, "produce", who, s.At, what, Site: "s0", Good: "pot", Units: 6, Tool: kiln, Waste: 1) { Conversion = new("fire", Now(what), Now(kiln), added == null ? null : Now(added)) };
+            s.Do(t with { Proof = s.Town.Book.ConversionProof(t) });
+        }
+        Fire("pots", "p5", "clay", "kiln", "sand");
+        Fire("bricks", "p4", "dough", "oven", null);
         Require(s.Town.Book.DroppedCount > 0, "Setup: some trades must be gone.");
         var save = JsonNode.Parse(s.Town.Save())!;
         string bank = s.Town.SaveBank();
@@ -204,13 +225,13 @@ internal static partial class SavedTradeStateContract
         }
         Require(Opens(_ => { }) == null, $"Setup: it must open unchanged. {Opens(_ => { })}");
         JsonNode Lot(JsonNode lots, string id) => lots.AsArray().Single(l => (string?)l!["id"] == id)!;
-        foreach (var (lot, units, good, site) in new[] { ("wood", 50, true, true), ("gift", 7, false, false), ("planks", 7, true, false), ("there", 4, true, true), ("off", 3, true, false) })
+        foreach (var (lot, units, good, site) in new[] { ("wood", 50, true, true), ("gift", 7, false, false), ("planks", 7, true, false), ("pots", 6, true, false), ("bricks", 5, true, false), ("there", 4, true, true), ("off", 3, true, false) })
         {
             Require(Opens(l => Lot(l, lot)["units"] = units) == null, $"{lot}: {units} units are what the trade says.");
             Require(Opens(l => Lot(l, lot)["units"] = units + 1) != null, $"{lot}: {units + 1} units are more than the trade says.");
             Require(!good || Opens(l => Lot(l, lot)["good"] = "gold") != null, $"{lot} can't turn to gold.");
             Require(!site || Opens(l => Lot(l, lot)["site"] = "s7") != null, $"{lot} can't be somewhere else.");
-            if (lot != "wood") Require((Opens(l => Lot(l, lot)["holder"] = "p5") == null) == (lot == "off"), $"{lot}: who can hold somebody else's goods?");
+            if (lot != "wood") Require((Opens(l => Lot(l, lot)["holder"] = "p7") == null) == (lot == "off"), $"{lot}: who can hold somebody else's goods?");
         }
         Require(Opens(l => Lot(l, "gift")["id"] = "sale") != null, "An offer makes no goods.");
     }

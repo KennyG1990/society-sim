@@ -118,14 +118,13 @@ internal sealed partial class Commerce
         MentionAll(bank);
     }
 
-    // The names of trades that are gone, but that one still here goes back to. If a new trade had such a name, the old one would mean that.
+    // The names that a trade still here goes back to. If a new trade had one of those that are gone, the old one would mean that.
     private readonly HashSet<string> mentioned = new(StringComparer.Ordinal);
 
     private void MentionAll(AccountLedger? bank)
     {
         mentioned.Clear();
         foreach (var e in log.Values) Mention(e, bank);
-        foreach (var l in loans.Values) Mention(l.Settlement?.EventId);
     }
     private void Mention(Exchange e, AccountLedger? bank)
     {
@@ -134,13 +133,12 @@ internal sealed partial class Commerce
         if (t.Kind is not ("stock" or "loan" or "deposit" or "equity" or "wage" or "tax" or "shortage" or "satisfied" or "openFirm" or "addBranch" or "grantLease")) Mention(t.Reference);
         Mention(t.BidId);
         Mention(e.Selected);
-        Mention(e.Dispatch?.Offer);
         Mention(e.Dispatch?.Bid);
         if (t.Kind == "settleDebts") foreach (var claim in bank!.Settlement(t.EventId).Claims) Mention(claim.Id);
     }
     private void Mention(string? name)
     {
-        if (name != null && !log.ContainsKey(name)) mentioned.Add(name);
+        if (name != null) mentioned.Add(name);
     }
 
     // Whatever a trade started and is over goes with it.

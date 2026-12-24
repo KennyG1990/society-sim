@@ -45,7 +45,7 @@ internal sealed partial class Commerce
         switch (t.Kind)
         {
             case "stock" or "makeBatch" or "crewRefund" or "caravanDeliver" or "caravanReturn": return (t.Units, t.Good, t.Site, false);
-            case "produce": return ((long)t.Units + (t.Conversion == null ? 0 : 1) - t.Waste, t.Good, null, false);
+            case "produce": return ((long)t.Units + (t.Conversion?.Additive == null ? 0 : 1) - t.Waste, t.Good, null, false);
             case "give" or "marketLot" or "contestLot": return (t.Units, null, null, false);
             case "deliver" or "cancel" or "supplierFailed":
                 bool back = t.Kind != "deliver";
