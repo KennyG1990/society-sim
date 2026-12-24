@@ -35,7 +35,7 @@ internal static class InTimeForLaterContract
         /// <summary>In host execution: nothing they do works out.</summary>
         internal bool Fails;
 
-        internal Land(string slot, string roads, string execution = "sim", bool social = false, bool learnsRoutes = false, string? twoDesks = null, int pay = 100, int retention = 5_000, bool ponders = false)
+        internal Land(string slot, string roads, string execution = "sim", bool social = false, bool learnsRoutes = false, string? twoDesks = null, int pay = 100, int retention = 5_000, bool ponders = false, string bench = "shift")
         {
             host = execution == "host";
             var ways = roads.Split(' ').SelectMany(road =>
@@ -59,7 +59,7 @@ internal static class InTimeForLaterContract
                 Game.SupplyTarget(new("see-" + place, "sign", 90_000, 1));
                 Game.SupplyTarget(new("desk-" + place, "shift", 90_000, 1));
             }
-            if (twoDesks != null) Game.SupplyTarget(new("bench", "shift", 90_000, 1));
+            if (twoDesks != null) Game.SupplyTarget(new("bench", bench, 90_000, 1));
             Game.SetupAutonomy(new([.. places.Select(p => new Site(p, [.. ways.Where(w => w.From == p).Select(w => w.To)], ["see-" + p, .. twoDesks == null ? new[] { "desk-" + p } : twoDesks == p ? ["desk-" + p, "bench"] : []]))], Execution: execution, Retention: retention));
             int revision = 0;
             foreach (var (from, to, ticks) in ways.Where(w => w.Ticks > 1))
@@ -96,7 +96,7 @@ internal static class InTimeForLaterContract
 
         internal void Commit(string id, long start, long end, int importance, string? place, bool lead = false, string action = "work", int period = 0)
         {
-            string target = place == null ? "ghost" : (action == "look" ? "see-" : "desk-") + place;
+            string target = place == null ? "ghost" : action is "serve" or "dig" ? "bench" : (action == "look" ? "see-" : "desk-") + place;
             Require(Game.SetCommitment(new(Me, id, "guild", 1, action, start, end, importance, target, period)), $"Setup: {id}.");
             if (lead) Require(Game.ReportDirection(new(Me, id, 1, 1, Now, end + 1_000, place!, target, "guild", "observed")), $"Setup: the way to {id}.");
         }
@@ -159,7 +159,7 @@ internal static class InTimeForLaterContract
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
         ("way back", WayBack), ("only told", OnlyTold), ("two sides", TwoSides), ("halfway", Halfway), ("farther place", FartherPlace), ("smaller lead", SmallerLead), ("sooner job", SoonerJob),
-        ("no use", NoUse), ("learned roads", LearnedRoads), ("no strength", NoStrength), ("going home", GoingHome), ("lead they won't follow", LeadTheyWontFollow), ("lead that ends", LeadThatEnds), ("told or remembered", ToldOrRemembered), ("need before a lead", NeedBeforeALead), ("need in danger", NeedInDanger), ("something else instead", SomethingElseInstead), ("turning back", TurningBack), ("order in hand", OrderInHand), ("failed before", FailedBefore), ("tried before", TriedBefore), ("favorite road", FavoriteRoad), ("danger elsewhere", DangerElsewhere), ("danger on the way", DangerOnTheWay),
+        ("no use", NoUse), ("learned roads", LearnedRoads), ("no strength", NoStrength), ("going home", GoingHome), ("lead they won't follow", LeadTheyWontFollow), ("lead that ends", LeadThatEnds), ("told or remembered", ToldOrRemembered), ("need before a lead", NeedBeforeALead), ("lead to what they need", LeadToWhatTheyNeed), ("need in danger", NeedInDanger), ("something else instead", SomethingElseInstead), ("turning back", TurningBack), ("order in hand", OrderInHand), ("failed before", FailedBefore), ("tried before", TriedBefore), ("favorite road", FavoriteRoad), ("danger elsewhere", DangerElsewhere), ("danger on the way", DangerOnTheWay),
         ("back and forth", BackAndForth), ("hungry", Hungry), ("starving", Starving), ("worth the same", WorthTheSame), ("home first", HomeFirst), ("random maps", RandomMaps)
     ];
 
@@ -648,6 +648,48 @@ internal static class InTimeForLaterContract
         known.Commit("job", day, day + 60, 20, "yard", lead: true);
         known.To(day + 10);
         Require(known.Log.First(e => e.Step != null).Step!.Destination == "yard" && known.Done("job") == day, $"Nowhere left to look: {known}");
+    }
+
+    private static void LeadToWhatTheyNeed(string root)
+    {
+        // They have no food left and know nowhere to get any. Someone told them about work in the kitchen at the yard, where they can eat. So they don't look around for food.
+        // They'd still look around for tea first, if that's worth more. The work is worth 2,196, tea 2,499 with 50 left and 2,024 with 55 left.
+        foreach (string order in new[] { "none", "can't start" })
+            foreach (var (tea, first) in new[] { (100, "yard"), (55, "yard"), (50, "hut"), (0, "hut") })
+            {
+                using var land = Kitchen($"told-{order}-{tea}");
+                land.Game.DefineProcedure(new("carve", 1, [new("cut", "raw", "done", 2, Start: 50)]));
+                if (order != "none") Require(land.Game.OpenOrder(new("coat-order", Me, "coat", 1, "raw", "carve", 1, "done", "home", "guild", 200, 5)), "Setup: order.");
+                land.Game.DefineNeed(new("rest", 100, 0));
+                land.Game.AddNeed(new(Me, "rest", 60));
+                land.Game.DefineSustainedActivity(new("nap", 1, "home", 1, 1, 20, [new("rest", 12)], StopThreshold: 90));
+                land.Game.AddNeed(new(Me, "food", 0));
+                land.Game.AddNeed(new(Me, "green tea", tea));
+                land.Commit("job", 0, 60, 20, "yard", lead: true, action: "serve");
+                Goes(land, first, $"Order {order}, {tea} tea");
+            }
+        // Work that costs food is no way to get food.
+        using var costs = Kitchen("costs");
+        costs.Game.AddNeed(new(Me, "food", 40));
+        costs.Game.AddNeed(new(Me, "green tea", 100));
+        costs.Commit("job", 0, 60, 20, "yard", lead: true, action: "dig");
+        Goes(costs, "hut", "The work costs food");
+
+        Land Kitchen(string name)
+        {
+            var land = new Land(Path.Combine(root, name + ".sim"), "home-hut:1 home-yard:3", execution: "host", twoDesks: "yard", bench: "bread");
+            land.Game.DefineNeed(new("green tea", 100, 0));
+            land.Game.DefineAction(new("serve", 1, "bread", 1, 2, [new("food", 1)]));
+            land.Game.DefineAction(new("dig", 1, "bread", 1, 2, [new("pay", 1), new("food", -10)]));
+            land.Game.DefineAction(new("steep", 1, "bread", 1, 2, [new("green tea", 1)]));
+            return land;
+        }
+
+        static void Goes(Land land, string first, string name)
+        {
+            land.To(1);
+            Require((land.Log.FirstOrDefault(e => e.Step != null)?.Step ?? land.Mind.Step)?.Destination == first, $"{name}: {land.Mind.Choice} {land}");
+        }
     }
 
     private static void NeedInDanger(string root)

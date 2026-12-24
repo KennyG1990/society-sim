@@ -158,10 +158,9 @@ internal sealed partial class Behavior
 
     private Route? Investigate(ref Mind m,ActorIdentity identity,Participant actor,
         Dictionary<string,Sighting> known,List<Route> routes,long best,ref long depart,Route? detour=null,
-        bool hazardActive=false,long hereHazardScore=0,Func<List<Appointment>>? ahead=null,Func<long>? unmet=null)
+        bool hazardActive=false,long hereHazardScore=0,Func<List<Appointment>>? ahead=null,Func<ActionRule,long>? unmet=null)
     {
         Route? chosen=null;
-        long? need=null;
         foreach (var row in m.Directions!)
         {
             var d=row.Report;
@@ -172,7 +171,7 @@ internal sealed partial class Behavior
             }
             var (_,route,start,_,value,_)=lead;
             if (hazardActive && !HazardAllows(route.Place,value,known,hereHazardScore)) continue;
-            if (value<=best || value<=(need??=unmet?.Invoke()??0)) continue;
+            if (value<=best || unmet?.Invoke(actions[lead.Rule.ActionId])>=value) continue;
             if (tick+route.Distance<start)
             {
                 // A short leg can still strand the worker on the wrong side of the map.
