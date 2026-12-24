@@ -12,7 +12,7 @@ When remote sightings expire (`tick - sighting.Tick >= Habitat.Retention`), an a
 
 The planner (`AutonomyPlanning`) resolves this automatically without host polling:
 1. If an unknown or retention-expired exit is safely explorable from `known`, the planner checks all below-threshold (or active `WatchBelow`) needs that currently lack any viable known relief (`Options`, active pair-enablement `plan`, or viable known `SustainedActivityRule`) yet have at least one defined non-discretionary relief candidate in `behavior`.
-2. It scores the highest-urgency uncovered need (`Weight * missing^2 - distance`) and allows frontier exploration to outrank lower-scoring need maintenance or sustained activities while preserving held work orders, borrowed asset obligations, ongoing deliberation studies, active shelter-seeking against severe hazards, and active commitments or agreement rights.
+2. It scores the highest-urgency uncovered need (`Weight * missing^2 - distance`), leaves time for [a commitment that is worth more](commitments.md#being-on-time), and allows frontier exploration to outrank lower-scoring need maintenance or sustained activities while preserving held work orders, borrowed asset obligations, ongoing deliberation studies, active shelter-seeking against severe hazards, and active commitments or agreement rights.
 3. When `Habitat.AttributeCauses` is `true`, exploration driven by an uncovered need emits primary step attribution `("explore", targetSite)` with a contributing cause `("need", needId)`.
 
 ---
