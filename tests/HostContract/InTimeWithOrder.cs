@@ -91,7 +91,7 @@ internal static partial class InTimeForLaterContract
                 string at = $"From {from}, worth {importance}: {land}";
                 Require(land.Done("job") == (importance == 20 ? now + 10 : null), $"The job. {at}");
                 Require(OrderDone(land), $"In the end the order is done. {at}");
-                Require(importance != 95 || !land.Visited("attic"), $"They turn back at once. {at}");
+                Require(importance != 95 || land.Log.All(e => e.Step?.Destination != "attic"), $"They turn back at once. {at}");
                 Require(importance != 20 || land.Log.Count(e => e.Kind is "seek" or "return" && e.Step!.Destination == "hall" && e.Tick < now + 12) == 1, $"They don't turn around. {at}");
             }
     }
@@ -100,15 +100,15 @@ internal static partial class InTimeForLaterContract
     private static void StuckOrderInDanger(string root)
     {
         foreach (int from in new[] { 3, 5, 12 })
-            foreach (bool danger in new[] { false, true })
+            foreach (string danger in new[] { "", "attic", "home hall lane attic" })
             {
-                using var land = new Land(Path.Combine(root, $"danger-{from}-{danger}.sim"), Lane, execution: "host");
+                using var land = new Land(Path.Combine(root, $"danger-{from}-{danger.Length}.sim"), Lane, execution: "host");
                 land.Learn("attic");
                 long now = land.Now;
-                if (danger) land.Game.ReportHazard(new("fire", "site", 5, "fire", now, now + 500, 1, "guild", ["attic"]));
+                if (danger != "") land.Game.ReportHazard(new("fire", "site", 5, "fire", now, now + 500, 1, "guild", danger.Split(' ')));
                 Give(land, "too early", from: now + from);
                 land.To(now + 30);
-                Require(land.Log.First(e => e.Step?.Work != null).Tick == now + from, $"They start as soon as they can, at {from}, {(danger ? "with" : "without")} a danger in the attic: {land}");
+                Require(land.Log.First(e => e.Step?.Work != null).Tick == now + from, $"They start as soon as they can, at {from}, danger at '{danger}': {land}");
             }
         // Nobody can get to the isle. So a danger there changes nothing, wherever they are and whatever keeps them from the order.
         foreach (string order in Blocked.Where(o => o != "handed in"))
@@ -130,6 +130,38 @@ internal static partial class InTimeForLaterContract
                     Require(life == (calm ??= life), $"{order}, {jobs}: a danger on the isle changes something.\n{calm}\n{life}");
                 }
             }
+    }
+
+    // They are hungry and tired, and there is something they promised to do but know no place for. A nap helps against one, looking around against the other.
+    // An order they can't go on with is a reason to stay, and it doesn't matter whether that's because it's closed or because it's too dangerous there.
+    private static void NapWithOrder(string root)
+    {
+        string Life(string order, string where, string danger, int severity)
+        {
+            using var land = new Land(Path.Combine(root, $"nap-{order}-{where}-{danger}.sim"), "home-hut:1 home-attic:3 isle-rock:1", execution: "host");
+            land.Learn("attic");
+            land.Game.DefineNeed(new("rest", 100, 0));
+            land.Game.AddNeed(new(Me, "rest", 20));
+            land.Game.AddNeed(new(Me, "food", 0));
+            land.Game.DefineSustainedActivity(new("nap", 1, "home", 1, 1, 20, [new("rest", 12)], StopThreshold: 90));
+            long now = land.Now;
+            Give(land, order, 50, where: where);
+            land.Commit("ghost", now, now + 60, 95, null);
+            if (danger != "") Require(land.Game.ReportHazard(new("fire", "site", severity, "fire", now, now + 500, 1, "watch", [danger])), "Setup: danger.");
+            land.To(now + 3);
+            return $"{land.Mind.Choice?.Reason} {string.Join(" ", land.Log.Select(e => $"{e.Tick - now} {e.Kind} {e.SiteId} {e.Step?.Destination}"))}";
+        }
+        foreach (string order in Blocked)
+        {
+            string calm = Life(order, "home", "", 0), isle = Life(order, "home", "isle", 5), here = Life(order, "home", "home", 1);
+            // Nobody can lie down at home while it's closed.
+            Require(calm.EndsWith("sustainedStart home ") == (order != "closed"), $"{order}: {calm}");
+            Require(isle == calm, $"{order}: a danger on the isle changes something.\n{calm}\n{isle}");
+            Require(here.Contains("0 explore home hut"), $"{order}: they don't stay in danger. {here}");
+        }
+        string closed = Life("closed", "attic", "", 0), burns = Life("free", "attic", "attic", 100);
+        Require(closed == burns && closed.EndsWith("sustainedStart home "), $"Too dangerous is like closed.\n{closed}\n{burns}");
+        Require(Life("free", "attic", "", 0).StartsWith("order 0 seek home attic"), "They work on it if they can.");
     }
 
     // They want to get their food up, and nothing they know of gives them any. With so few steps for each tick they never stop thinking about it.

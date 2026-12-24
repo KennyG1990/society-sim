@@ -9,17 +9,18 @@ using SocietySim.Hosting;
 
 /// <summary>
 /// Without danger nothing changes. Someone who remembers roads doesn't always take the shortest way, and that's where the search for
-/// other ways could give a different answer. So these random worlds have to go exactly as they did in v6.0.0.
+/// other ways could give a different answer. So these random worlds have to go exactly as they did in v6.0.0, apart from what later fixes changed on purpose.
 /// </summary>
 internal static partial class DangerOnTheWayContract
 {
-    // The results are from v6.0.0. If a change to orders or to remembered roads is meant to alter them, look at a few by hand first.
+    // The results are from v6.0.0. In 100112, 100280, 100814 and 101714 somebody with an order they can't go on with now leaves in time for a job (#464).
+    // If a change to orders or to remembered roads is meant to alter them, look at a few by hand first.
     private static readonly (int Seed, string Before)[] Habits =
     [
-        (100112, "E74E0E6D7898"), (100169, "549D4FB16A6B"), (100185, "8C8B7C3403CE"), (100191, "4D4C66D88F48"), (100280, "4008BD11E2C0"),
-        (100315, "776A3FCDB3C1"), (100330, "4F7623308BB8"), (100541, "9250A6441C1A"), (100814, "CE80AE0B6515"), (100897, "CDBD9C950AE1"),
+        (100112, "1E59B5227312"), (100169, "549D4FB16A6B"), (100185, "8C8B7C3403CE"), (100191, "4D4C66D88F48"), (100280, "9B8EF1C423E7"),
+        (100315, "776A3FCDB3C1"), (100330, "4F7623308BB8"), (100541, "9250A6441C1A"), (100814, "FC6DA4E0844A"), (100897, "CDBD9C950AE1"),
         (100987, "AC7D1A2799AF"), (101211, "B66404C3E5EA"), (101399, "F07DB1AD846A"), (101558, "3F5357ED188B"), (101643, "B12C65D9FC61"),
-        (101661, "1F695AF0317B"), (101714, "A054B47DE64A"), (101857, "B5256030C930"), (102092, "13BDB2DA3DC7"), (102331, "4ED080380C1B"),
+        (101661, "1F695AF0317B"), (101714, "358F422FDA18"), (101857, "B5256030C930"), (102092, "13BDB2DA3DC7"), (102331, "4ED080380C1B"),
         (102353, "5A97630916EE"), (102659, "ED152C7F64B5")
     ];
 

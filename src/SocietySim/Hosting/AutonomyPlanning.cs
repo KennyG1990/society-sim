@@ -336,7 +336,7 @@ internal sealed partial class Behavior
 
     // Whether there is an unseen place they'd go to now, for a need or for an open commitment they know no place for.
     // A later commitment worth more can rule out all of them. Then it's no reason to get up, or to stay up. Someone with an
-    // order in hand works on that instead, and waits if they can't, unless they've handed it in.
+    // order in hand works on that instead, and waits if they can't, unless they've handed it in or it's dangerous where they are.
     private bool WouldExplore(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known,
         List<Route> routes, Func<List<Appointment>> later, bool hazardActive, long hereHazardScore)
     {
