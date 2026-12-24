@@ -53,6 +53,12 @@ internal static partial class SavedTradeStateContract
         NothingToDrop();
         GoodsFitTheirTrade();
         BalancesAreThere(root);
+        WhatAWorkshopWorksWith();
+        UsedBeforeAnEstate();
+        InheritedNames();
+        HeldForOpenOrders();
+        OrdersOnTheirWay();
+        BalancesNeedNoSaving(root);
         Console.WriteLine("PASS: #413 a saved trade state is the same as replaying every trade");
     }
 

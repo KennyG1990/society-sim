@@ -19,7 +19,8 @@ internal sealed partial class Commerce
     {
         // The terms of a trade stay sound, also when it's over.
         Check(log.Values.All(e => e.Input is var t && (t.Kind != "buy" || t.Due >= t.Tick) && (t.Kind != "supplyPolicy" || t.UnitCost >= 0 && t.UnitCost < t.Price)));
-        Check(lots.Values.All(l => !log.TryGetValue(l.Id, out var e) || Made(e.Input) is var made && l.Units <= made.Units &&
+        int heirs = log.Values.Max(e => e.Input.Allocations?.Length) ?? 0;
+        Check(lots.Values.All(l => !log.TryGetValue(l.Id, out var e) || MayBeShare(l.Id, heirs) || Made(e.Input) is var made && l.Units <= made.Units &&
             (made.Good ?? l.Good) == l.Good && (made.Site ?? l.Site) == l.Site && (l.Owner == l.Holder || made.Returned || apprenticeTools.ContainsKey(l.Id))));
         Check(offers.Values.All(o => log[o.Id].Input is var t && t.ActorId == o.Seller && o.LotId == (t.Kind == "makeBatch" ? t.EventId : t.Reference) &&
             (t.Kind == "supplyPolicy" ? policies.ContainsKey(o.Id) : t.Kind is "offer" or "venture" or "makeBatch" && o.Price == t.Price && o.Units <= t.Units)));
@@ -87,14 +88,22 @@ internal sealed partial class Commerce
 
     private void CheckOrders()
     {
+        // Where the trades that are left say an open order is, with whom, and how much of it was delivered.
+        var trips = new Dictionary<string, (string Carrier, string? Site, int Delivered)>(StringComparer.Ordinal);
+        foreach (var t in log.Values.Select(e => e.Input))
+            if (t.Kind is "pickup" or "move" or "handover" or "deliver" && deliveries.TryGetValue(t.Reference!, out var of))
+                trips[of.Id] = (t.Kind == "handover" ? t.Other! : t.ActorId, t.Kind == "deliver" ? of.Destination : t.Site,
+                    checked(trips.GetValueOrDefault(of.Id).Delivered + (t.Kind == "deliver" ? t.Units : 0)));
         foreach (var d in deliveries.Values)
         {
             var e = log[d.Id];
+            bool started = trips.TryGetValue(d.Id, out var trip);
+            Check(started ? d.Picked && (d.Carrier, d.Site) == (trip.Carrier, trip.Site) : d.Picked || managedOrders.ContainsKey(d.Id) || d.Carrier == e.Input.Other);
             var plan = managedOrders.GetValueOrDefault(d.Id);
             Check(plan == null || plan.Policy.EventId == e.Input.Reference);
             var t = plan?.Policy ?? e.Input;
             Check(d.Condition is > 0 and <= 100 && (d.Buyer, d.Good, d.Destination, d.Wage, d.Due) == (t.ActorId, t.Good, t.Site, t.Wage, t.Due) && d.Seller == log[e.Selected!].Input.ActorId &&
-                (plan == null ? d.Units <= t.Units : d.Units == plan.Remaining && d.Carrier == plan.Hire!.ActorId && d.Picked == (plan.Pickup != null) && (d.Picked || d.Site == plan.Hire.Site)));
+                (plan == null ? d.Units <= t.Units - trip.Delivered : d.Units == plan.Remaining && d.Carrier == plan.Hire!.ActorId && d.Picked == (plan.Pickup != null) && (d.Picked || d.Site == plan.Hire.Site)));
             Check(plan?.Pickup is not { } at || at >= e.Input.Tick && at <= Tick);
             Check(shipments.GetValueOrDefault(d.Id)?.Permit is not { } maker || maker.ActorId == d.Seller && maker.Good == d.Good);
         }
@@ -157,7 +166,7 @@ internal sealed partial class Commerce
     // Every payment belongs to a trade, every trade that pays has paid just that, and what is held is what open orders still cost.
     private void CheckPayments(AccountLedger? bank)
     {
-        int rows = 0;
+        int rows = 0, orders = 0;
         foreach (var e in log.Values)
         {
             var t = e.Input;
@@ -176,8 +185,12 @@ internal sealed partial class Commerce
                 _ => Pays(t.Other, t.Price)
             })) throw new InvalidDataException("Unmatched payment.");
             rows += wage == null ? 1 : 2;
-            if (bank!.HeldOrZero(t.EventId) != (deliveries.TryGetValue(t.EventId, out var open) ? checked(open.Units * (open.Price + open.Wage)) : 0))
-                throw new InvalidDataException("Escrow mismatch.");
+            if (order)
+            {
+                if (bank!.HeldForOrder(t.EventId) != (t.ActorId, deliveries.TryGetValue(t.EventId, out var open) ? checked(open.Units * (open.Price + open.Wage)) : 0))
+                    throw new InvalidDataException("Escrow mismatch.");
+                orders++;
+            }
 
             // Whoever or whatever isn't known any more can be anything.
             bool Moves(string? from, string? to, long? amount, string? of, bool? hold) => paid.Order == of && paid.Hold == hold &&
@@ -206,7 +219,8 @@ internal sealed partial class Commerce
                 return Unit(t.Reference!) is { } unit ? each == unit : bank!.TradePayment(t.Reference!).Paid is { } held && held.Amount % each == 0;
             }
         }
-        if (rows != (bank?.TradePaymentCount ?? 0)) throw new InvalidDataException("Unmatched market payment.");
+        if (rows != (bank?.TradePaymentCount ?? 0) || rows > 0 && !UsesAccounts) throw new InvalidDataException("Unmatched market payment.");
+        if (orders != (bank?.OrdersHeld ?? 0)) throw new InvalidDataException("Escrow mismatch.");
 
         // What one unit of an order costs, with the carrier.
         long? Unit(string id) => deliveries.TryGetValue(id, out var d) ? d.Price + d.Wage :

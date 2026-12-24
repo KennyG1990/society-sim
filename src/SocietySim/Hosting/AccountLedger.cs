@@ -66,6 +66,10 @@ internal sealed partial class AccountLedger
     internal int MarketPaymentCount => ordered.Count(p => p.Port is "market" or "marketTax");
     internal int ApprenticeshipPaymentCount => ordered.Count(p => p.Port == "apprenticeship");
     internal int CaravanPaymentCount => ordered.Count(p => p.Port == "caravan");
+    // Every order has its coins here until its trade is gone, also when none are left.
+    internal (string Buyer, long Funds)? HeldForOrder(string order) => escrow.TryGetValue(order, out var pool) ? pool : null;
+    // A caravan holds coins under a name like this. An order can have such a name, too, but then it has paid for something.
+    internal int OrdersHeld => escrow.Keys.Count(id => !id.StartsWith("caravan/", StringComparison.Ordinal) || TradePayment(id).Paid?.Order == id);
     internal long HeldOrZero(string order) => escrow.TryGetValue(order, out var pool) ? pool.Funds : 0;
     internal IEnumerable<(string Order, string Buyer, long Funds)> CaravanEscrows =>
         escrow.Where(kv => kv.Key.StartsWith("caravan/", StringComparison.Ordinal) && kv.Value.Funds > 0)

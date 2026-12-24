@@ -27,6 +27,10 @@ internal static partial class SavedTradeStateContract
             ("an order and its delivery", [.. order, up], [there], ["order"]),
             ("a mandate and its last look", mandate[..3], [new("look", "source", "p4", 0, "plan"), new("stop", "stopProcurement", "p4", 0, "plan")], ["plan"]),
             ("goods that are used up", [sale[0]], [new("drunk", "consume", "p2", 0, "ale", Units: 4)], ["ale"]),
+            ("a tool that broke", [new("wood", "stock", "p1", 0, Site: "s0", Good: "wood", Units: 2), new("saw", "stock", "p1", 0, Site: "s0", Good: "saw", Units: 1)],
+                [new("planks", "produce", "p1", 0, "wood", "p5", Good: "planks", Units: 2, Wage: 1, Tool: "saw"), new("broke", "give", "p1", 0, "saw", "p4", Units: 1)], ["wood", "saw"]),
+            ("what two swapped", [sale[0], new("salt", "stock", "p4", 0, Site: "s0", Good: "salt", Units: 3)],
+                [new("swap", "barter", "p2", 0, "ale", "p4", Tool: "salt"), new("a", "give", "p4", 0, "ale", "p5", Units: 4), new("b", "give", "p2", 0, "salt", "p5", Units: 3)], ["ale", "salt"]),
         })
         {
             var s = new Stall();
@@ -128,7 +132,7 @@ internal static partial class SavedTradeStateContract
     /// <summary>Random towns that give new trades old names wherever that's allowed. They must always open, and answer the same when they were just opened.</summary>
     private static void RandomNames()
     {
-        int used = 0, taken = 0;
+        int used = 0, taken = 0, shares = 0;
         Parallel.ForEach(Enumerable.Range(0, 24), seed =>
         {
             var (running, opened) = (new Town($"names{seed}"), new Town($"names{seed}"));
@@ -141,11 +145,14 @@ internal static partial class SavedTradeStateContract
             var r = new Random(seed);
             var names = new List<string>();
             for (int step = 0; step < 900; step++)
-                foreach (var next in trader.Next(running))
+                foreach (var next in trader.Next(running).Concat(step % 20 == 7 ? Estate(step, running.Book.Capture().State!.Tick, r) : []))
                 {
                     var trade = next;
-                    if (running.Book.DroppedCount > 0 && r.Next(2) == 0 && names[r.Next(names.Count)] is var name && !running.Book.TryGetTrade(name, out _)) trade = next with { EventId = name };
+                    if (running.Book.DroppedCount > 0 && !next.EventId.StartsWith("old", StringComparison.Ordinal) && r.Next(2) == 0 && names[r.Next(names.Count)] is var name && !running.Book.TryGetTrade(name, out _)) trade = next with { EventId = name };
+                    string before = trade.EventId == next.EventId ? "" : running.Save();
                     string expected = running.Do(trade), got = opened.Do(trade);
+                    Require(expected != "True" || before.Length == 0 || running.Book.DroppedCount == 0 || !Mentions(JsonNode.Parse(before), trade.EventId), $"names{seed}, step {step}: {trade} got a name that the book still uses.");
+                    if (trade.Allocations != null && expected == "True") Interlocked.Add(ref shares, running.Book.View().Lots.Count(l => running.Book.TryGetTrade(l.Id, out var t) && t.Good != l.Good));
                     Require(expected == got, $"names{seed}, step {step}: {trade} is '{expected}', but '{got}' when it was just opened.");
                     if (expected.Contains("still has this ID", StringComparison.Ordinal)) Interlocked.Increment(ref taken);
                     if (expected != "True") continue;
@@ -157,8 +164,31 @@ internal static partial class SavedTradeStateContract
                 }
             Require(running.Save() == opened.Save() && running.SaveBank() == opened.SaveBank(), $"names{seed}: a running world and a reopened one save differently.");
         });
-        Require(used > 1_000 && taken > 100, $"Setup: {used} names were used again, {taken} were still taken.");
+        Require(used > 1_000 && taken > 100 && shares > 0, $"Setup: {used} names were used again, {taken} were still taken, and {shares} shares have the name of a trade.");
     }
+
+    // Somebody dies who has nothing but goods. Others trade under the names that the heirs' shares get.
+    private static Trade[] Estate(int step, long tick, Random r)
+    {
+        string wood = $"old{step}";
+        Trade Named(int heir) => r.Next(3) switch
+        {
+            0 => new($"{wood}/h{heir}", "shortage", "p6", tick, Site: "s0", Good: "salt"),
+            1 => new($"{wood}/h{heir}", "wage", "p6", tick, Other: "p5", Price: 1),
+            _ => new($"{wood}/h{heir}", "stock", "p6", tick, Site: "s1", Good: "salt", Units: 2)
+        };
+        return [new(wood, "stock", "gran", tick, Site: "s0", Good: "wheat", Units: 12), Named(0), Named(1), new($"{wood}/will", "inherit", "gran", tick) { Allocations = [new("p1", 6_000), new("p2", 4_000)] }];
+    }
+
+    // Whether a book says a name anywhere, except where a host notes what it wants.
+    private static bool Mentions(JsonNode? node, string name) => node switch
+    {
+        JsonArray rows => rows.Any(row => Mentions(row, name)),
+        JsonObject row => row.Any(v => v.Key == name || !(v.Key == "reference" && Notes.Contains((string?)row["kind"])) && Mentions(v.Value, name)),
+        JsonValue v => v.GetValueKind() == System.Text.Json.JsonValueKind.String && (string?)v == name,
+        _ => false
+    };
+    private static readonly string?[] Notes = ["stock", "loan", "deposit", "equity", "wage", "tax", "shortage", "satisfied", "openFirm", "addBranch", "grantLease"];
 
     /// <summary>When it's time to drop trades but every one is needed, the book has to stay what they made it.</summary>
     private static void NothingToDrop()

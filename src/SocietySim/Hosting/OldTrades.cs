@@ -131,6 +131,9 @@ internal sealed partial class Commerce
         var t = e.Input;
         // These don't go back to anything, so a host can note there what it wants.
         if (t.Kind is not ("stock" or "loan" or "deposit" or "equity" or "wage" or "tax" or "shortage" or "satisfied" or "openFirm" or "addBranch" or "grantLease")) Mention(t.Reference);
+        // For some trades this is a contract or a project instead of goods.
+        if (t.Kind is "workshop" or "makeBatch" or "produce" or "barter") Mention(t.Tool);
+        Mention(t.Conversion?.Additive?.Id);
         Mention(t.BidId);
         Mention(e.Selected);
         Mention(e.Dispatch?.Bid);
@@ -150,6 +153,7 @@ internal sealed partial class Commerce
         if (leaseRecords.Remove(id, out var lease) && lease.FirmId != null) firmRecords[lease.FirmId].LeaseIds.Remove(id);
     }
 
-    // Goods outlast the trade that named them.
-    private bool Named(string id) => lots.ContainsKey(id) || production.ContainsKey(id) || mentioned.Contains(id);
+    // Goods outlast the trade that named them. A workshop goes by the names of what was delivered to it, also when that is used up.
+    private bool Named(string id) => lots.ContainsKey(id) || production.ContainsKey(id) || mentioned.Contains(id) ||
+        shops.Values.Any(s => s.Company is { } b && (b.Tool == id || b.Costs.ContainsKey(id)));
 }
