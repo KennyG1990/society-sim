@@ -83,6 +83,7 @@ internal sealed partial class Behavior
         // Only the recipient is outside the wake queue. Preserve the donor's turn and update its urgency.
         void Adjust(string actor,int delta)
         {
+            BeforeNeedMutation?.Invoke(actor, tick);
             var prior = actors[actor];
             var copy = (LevelState[])prior.Levels.Clone();
             int i = Array.FindIndex(copy,l=>l.NeedId==need);
@@ -189,7 +190,7 @@ public sealed partial class EngineSession
         {
             string id;
             do id=FormattableString.Invariant($"mutual-event/{network.Count}/{council.Count}/{sequence++}");
-            while (network.HasEvent(id) || council.HasEvent(id));
+            while (network.HasEventOrAnnouncement(id) || council.HasEvent(id));
             return id;
         }
         void SocialAct(string actor,string kind,string? other=null) =>

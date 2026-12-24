@@ -226,6 +226,7 @@ internal sealed partial class Behavior
     private readonly Dictionary<string, SustainedEventRecord> usedSustainedEvents = new(StringComparer.Ordinal);
     private readonly Dictionary<(string ActorId, string ActivityId), long> sustainedDeniedUntil = new();
     internal int? RuntimeRetainSustainedEvents { get; set; }
+    internal Action<long, string, string>? SustainedReleasedDelta { get; set; }
 
     private sealed record SustainedCandidate(
         SustainedActivityRule Rule,
@@ -439,7 +440,8 @@ internal sealed partial class Behavior
         Dictionary<string, Sighting> known,
         List<Route> routes,
         bool hazardActive,
-        long hereHazardScore)
+        long hereHazardScore,
+        Func<long> waiting)
     {
         if (!carrying.TryGetValue(m.Profile.ActorId, out var oid) || !batches.TryGetValue(oid, out var batch))
             return false;
@@ -449,7 +451,7 @@ internal sealed partial class Behavior
         long orderScore = batch.ShortageTicketId is string tid && shortages.TryGetValue(tid, out var shortageState)
             ? ShortageOrderScore(m, identity, shortageState, batch.Order.Importance * 100L)
             : batch.Order.Importance * 100L;
-        return !hazardActive || HazardAllows(offer.Path.Place, orderScore, known, hereHazardScore);
+        return (!hazardActive || HazardAllows(offer.Path.Place, orderScore, known, hereHazardScore)) && orderScore > waiting();
     }
 
     private string? FindDueSustainedObligation(Mind m, int ruleImportance, ActorIdentity? identity)
@@ -494,18 +496,22 @@ internal sealed partial class Behavior
         var probe = m;
         bool wants = actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * probe.Profile.Threshold)
             || HasActiveNeedWatchBelow(probe, actor, tick);
-        Plan? plan = wants ? Search(probe, actor, Options(probe, identity, known, routes, includeRights: agreements.Count > 0), known, hazardActive, hereHazardScore) : null;
+        List<Appointment>? later = null;
+        List<Appointment> Later() => later ??= Ahead(m, actor, identity, known, routes, hazardActive, hereHazardScore);
+        var (bestForNeeds, plan) = wants ? PlanForNeeds(probe, actor, identity, known, routes, Later, hazardActive, hereHazardScore) : default;
+        // If the best thing for a need waits for a later commitment, there is something to wait for. That's no reason to get up.
+        bool waits = !ReferenceEquals(bestForNeeds, plan);
         if (Planner != null)
         {
             var project = Planner.Goal(id);
             bool active = Outstanding(actor, project);
             if (wants || active || project?.Rivals != null)
-                plan = Extend(ref probe, actor, identity, known, routes, plan);
+                plan = Extend(ref probe, actor, identity, known, routes, plan, Later);
             if (hazardActive && plan != null && !HazardAllows(plan.First.Route.Place, plan.Value, known, hereHazardScore))
                 plan = null;
             wants |= active;
         }
-        plan = Arbitrate(ref probe, actor, Options(probe, identity, known, routes, true), plan, known, hazardActive, hereHazardScore, identity);
+        plan = Arbitrate(ref probe, actor, Options(probe, identity, known, routes, true), plan, known, hazardActive, hereHazardScore, identity, Later);
         if (plan != null && probe.Choice?.Reason == "commitment" &&
             probe.Choice.GoalId is string cgId &&
             probe.Goals?.FirstOrDefault(g => g.Rule.GoalId == cgId)?.Rule is { } cgRule &&
@@ -513,7 +519,7 @@ internal sealed partial class Behavior
         {
             return cgId;
         }
-        if (plan == null && carrying.TryGetValue(id, out var key) && batches.TryGetValue(key, out var b))
+        if (plan == null && !waits && carrying.TryGetValue(id, out var key) && batches.TryGetValue(key, out var b))
         {
             var required = new HashSet<string>(StringComparer.Ordinal);
             var choice = FindWork(probe, b, identity, known, routes, out _, shortages: required);
@@ -523,8 +529,7 @@ internal sealed partial class Behavior
                     .Where(o => o.Rule.Effects.Any(e => e.Delta > 0 && required.Contains(e.NeedId))), known, hazardActive, hereHazardScore);
             }
         }
-        if (wants && plan == null &&
-            routes.Any(r => !known.ContainsKey(r.Place) && (!hazardActive || SafeToExplore(r.Place, known))))
+        if (wants && plan == null && !waits && WouldExplore(probe, actor, identity, known, routes, Later, hazardActive, hereHazardScore))
         {
             return dueGoal;
         }
@@ -552,12 +557,13 @@ internal sealed partial class Behavior
         List<Route> routes,
         int ruleImportance,
         bool hazardActive,
-        long hereHazardScore)
+        long hereHazardScore,
+        Func<long> waiting)
     {
         if (ids == null || !HasBorrowedAsset(m.Profile.ActorId)) return null;
         var offer = PlanDueAssetReturn(m, ids, known, routes, hazardActive, hereHazardScore).Offer;
         return offer != null && offer.Asset.ActiveLoan is { } loan &&
-            (loan.Importance >= ruleImportance || loan.DueTick <= tick)
+            (loan.Importance >= ruleImportance || loan.DueTick <= tick) && offer.Score > waiting()
             ? offer.AssetId
             : null;
     }
@@ -688,12 +694,14 @@ internal sealed partial class Behavior
         if (FindHardSustainedOverride(occ, rule, m, identity, known, elapsed, needDepleted) is string hardReason)
             return ("endEarly", hardReason, null);
 
+        long? waits = null;
+        long Waiting() => waits ??= WaitingNeed(m, actor, identity, known, routes, hazardActive, hereHazardScore);
         string? softReason = null;
         if (FindActionableSustainedObligation(m, actor, identity, known, routes, rule.Importance, hazardActive, hereHazardScore) != null)
             softReason = "obligation";
-        else if (FindActionableSustainedAsset(m, ids, known, routes, rule.Importance, hazardActive, hereHazardScore) != null)
+        else if (FindActionableSustainedAsset(m, ids, known, routes, rule.Importance, hazardActive, hereHazardScore, Waiting) != null)
             softReason = "borrowedAsset";
-        else if (HasActionableSustainedOrder(m, rule.Importance, identity, known, routes, hazardActive, hereHazardScore))
+        else if (HasActionableSustainedOrder(m, rule.Importance, identity, known, routes, hazardActive, hereHazardScore, Waiting))
             softReason = "order";
         else if (elapsed >= rule.MinDuration && IsSustainedRecovered(rule, actor, tick))
             softReason = "recovered";
@@ -725,30 +733,35 @@ internal sealed partial class Behavior
         bool depleted = false;
         for (int i = occ.CreditedIntervals + 1; i <= targetIntervals; i++)
         {
-            long stepTick = occ.StartedAt + (long)i * rule.IntervalTicks;
+            long stepTick = Math.Min(tick, occ.StartedAt + (long)i * rule.IntervalTicks);
+            if (rule.EffectsPerInterval.Length > 0)
+                BeforeNeedMutation?.Invoke(actor.ActorId, stepTick);
             foreach (var e in rule.EffectsPerInterval)
             {
                 int idx = Array.FindIndex(levels, l => l.NeedId == e.NeedId);
                 if (idx < 0) continue;
                 var cur = levels[idx];
-                long evalTick = Math.Max(cur.At, Math.Min(tick, stepTick));
+                long evalTick = Math.Max(cur.At, stepTick);
                 int currentVal = Level(cur, evalTick);
                 int raw = currentVal + e.Delta;
                 int clamped = Math.Clamp(raw, 0, needs[e.NeedId].Capacity);
                 if (e.Delta < 0 && raw <= 0) depleted = true;
                 levels[idx] = cur with { Level = clamped, At = evalTick };
             }
+            if (rule.EffectsPerInterval.Length > 0)
+            {
+                actor = actor with { Levels = (LevelState[])levels.Clone() };
+                actors[actor.ActorId] = actor;
+            }
             credited = i;
             if (depleted) break;
         }
-        var nextActor = actor with { Levels = levels };
-        actors[actor.ActorId] = nextActor;
         return (occ with
         {
             ObservedElapsed = nextElapsed,
             LastReportTick = tick,
             CreditedIntervals = credited
-        }, nextActor, depleted);
+        }, actor, depleted);
     }
 
     private (SustainedOccurrenceState Released, Participant UpdatedActor) CompleteSustainedRelease(
@@ -831,6 +844,8 @@ internal sealed partial class Behavior
         if (sustainedHistory.Count >= MaxSustainedHistory)
             sustainedHistory.RemoveAt(0);
         sustainedHistory.Add(ended);
+        if (minds.TryGetValue(ended.ActorId, out var m) && m.RetiredAt == null && m.Step is not { ActionId: null })
+            SustainedReleasedDelta?.Invoke(tick, ended.ActorId, m.Place);
     }
 
     internal SustainedActivityDecision ReportSustainedActivity(
