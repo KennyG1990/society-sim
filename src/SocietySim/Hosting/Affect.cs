@@ -122,7 +122,7 @@ internal sealed partial class AffectBook
     private readonly Dictionary<(string SupporterId, string RecipientId), long> lastSupportTick = [];
     private readonly Dictionary<string, int> retiredAfterCount = new(StringComparer.Ordinal);
     private AffectDailyBook? daily;
-    private long legacyTick;
+    private long legacyTick, publicTick;
     private Behavior? contextBehavior;
     private ActorIdentities? contextIdentities;
     private Social? contextSocial;
@@ -488,6 +488,7 @@ internal sealed partial class AffectBook
         byEventId.Add(input.EventId, entry);
         ordered.Add(entry);
         legacyTick = input.Tick;
+        if (!input.Private) publicTick = input.Tick;
         if (syncDaily)
             daily!.RefreshActorAfterAffectChange(input.ActorId, input.Tick, contextBehavior, contextIdentities!, contextSocial, this, contextEmitDailyDelta, isPrivate: input.Private);
         return true;
@@ -563,7 +564,7 @@ internal sealed partial class AffectBook
 
         byEventId.Add(input.EventId, entry);
         ordered.Add(entry);
-        legacyTick = input.Tick;
+        legacyTick = publicTick = input.Tick;
         if (syncDaily)
             daily!.RefreshActorAfterAffectChange(input.RecipientId, input.Tick, contextBehavior, contextIdentities!, contextSocial, this, contextEmitDailyDelta);
         return true;
@@ -789,7 +790,11 @@ internal sealed partial class AffectBook
         if (q.ListenerId != null) ModuleCatalog.CheckId(q.ListenerId, "listenerId");
         if (q.AsOfTick is < 0 or > MaxTick)
             throw new ArgumentException("Supply a nonnegative asOfTick within bounds.");
-        long asOf = q.AsOfTick ?? Tick;
+        // The latest private event must not show in when a listener's answer is for. The daily clock moves with those too.
+        if (q.ListenerId != null && q.AsOfTick == null && daily?.HasPolicy == true)
+            throw new ArgumentException("Supply asOfTick for a listener's daily mood status.");
+        long asOf = q.AsOfTick ?? (q.ListenerId == null ? Tick
+            : Math.Max(publicTick, states.TryGetValue(q.ListenerId, out var self) ? self.LastTick : 0));
         if (daily?.HasPolicy == true && asOf < daily.Tick)
             throw new ArgumentException("Daily mood status cannot query before the latest daily mood tick.");
 
@@ -823,7 +828,7 @@ internal sealed partial class AffectBook
                 };
             })
             .ToArray();
-        return new(Tick, views);
+        return new(q.ListenerId == null ? Tick : asOf, views);
     }
 
     public IEnumerable<Evidence> Visible(

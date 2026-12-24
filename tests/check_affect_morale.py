@@ -533,8 +533,8 @@ def test_daily_mood_and_stages(root: Path, GameConnection) -> None:
         g.call("observe", eventId="o-v2", tick=0, text="Bad news for v2.", witnesses=["v2"], kind="hardship")
         assert g.call("recordAffect", eventId="af-v2", tick=0, actorId="v2", kind="hardship", evidenceId="o-v2", intensity=1)["applied"]
         # Immediately at tick 0, legacy recordAffect (-6) adds to v2 own target (14) and public target (44):
-        assert g.call("affectStatus", actorId="v2", listenerId="v2")["actors"][0]["targetMorale"] == 14
-        assert g.call("affectStatus", actorId="v2", listenerId="v1")["actors"][0]["targetMorale"] == 44
+        assert g.call("affectStatus", actorId="v2", asOfTick=0, listenerId="v2")["actors"][0]["targetMorale"] == 14
+        assert g.call("affectStatus", actorId="v2", asOfTick=0, listenerId="v1")["actors"][0]["targetMorale"] == 44
 
         g.call("setupAutonomy", sites=[{"siteId": "camp", "neighbors": [], "targets": []}], execution="host")
         g.call("enrollActor", actorId="v1", home="camp")
@@ -552,13 +552,13 @@ def test_daily_mood_and_stages(root: Path, GameConnection) -> None:
                 st24 = g.call("affectStatus", actorId="v1")["actors"][0]
                 assert st24["morale"] == 40 and st24["targetMorale"] == 15 and st24["stages"][0]["state"] == "warning"
                 # v2 had private -30 cause + public recordAffect(-6 decayed by 24 => 0): listener sees baseline 50 & inactive breakdown!
-                st_v2_own = g.call("affectStatus", actorId="v2", listenerId="v2")["actors"][0]
-                st_v2_peer = g.call("affectStatus", actorId="v2", listenerId="v1")["actors"][0]
+                st_v2_own = g.call("affectStatus", actorId="v2", asOfTick=t, listenerId="v2")["actors"][0]
+                st_v2_peer = g.call("affectStatus", actorId="v2", asOfTick=t, listenerId="v1")["actors"][0]
                 assert st_v2_own["morale"] == 40 and st_v2_own["targetMorale"] == 20
                 assert st_v2_peer["morale"] == 50 and st_v2_peer["targetMorale"] == 50
             if t == 48:
-                st_v2_own = g.call("affectStatus", actorId="v2", listenerId="v2")["actors"][0]
-                st_v2_peer = g.call("affectStatus", actorId="v2", listenerId="v1")["actors"][0]
+                st_v2_own = g.call("affectStatus", actorId="v2", asOfTick=t, listenerId="v2")["actors"][0]
+                st_v2_peer = g.call("affectStatus", actorId="v2", asOfTick=t, listenerId="v1")["actors"][0]
                 assert st_v2_own["morale"] == 30 and st_v2_own["stages"][1]["state"] == "active"
                 assert st_v2_peer["morale"] == 50 and st_v2_peer["stages"][1]["state"] == "inactive"
 

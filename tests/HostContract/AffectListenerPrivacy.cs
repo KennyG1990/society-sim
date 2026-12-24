@@ -91,6 +91,8 @@ internal static class AffectListenerPrivacyContract
             var aSingle = withPrivate.AffectStatus(new(subjectId, t, listenerId)).Actors.Single();
             var bSingle = withoutPrivate.AffectStatus(new(subjectId, t, listenerId)).Actors.Single();
             AssertSameAffectView(aSingle, bSingle, $"{label} single tick={t}");
+            Require(withPrivate.AffectStatus(new(subjectId, t, listenerId)).Tick == withoutPrivate.AffectStatus(new(subjectId, t, listenerId)).Tick,
+                $"{label} answer dated differently at tick={t}.");
 
             var aBulk = withPrivate.AffectStatus(new(AsOfTick: t, ListenerId: listenerId)).Actors;
             var bBulk = withoutPrivate.AffectStatus(new(AsOfTick: t, ListenerId: listenerId)).Actors;
