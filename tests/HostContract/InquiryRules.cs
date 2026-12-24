@@ -317,6 +317,15 @@ internal static partial class InquiryContract
         const string BadQuestion = "Invalid saved question.", BadTrial = "Invalid saved trial.", Limits = "Invalid saved inquiry limits.";
         Refuse(Limits, b => { var many = b["questions"]!.AsArray(); while (many.Count < 9) many.Add(Copy(many[question])); });
         Refuse(BadQuestion, b => b["questions"]!.AsArray().Add(Copy(b["questions"]![question])));
+        n++;
+        SaveEdits.Refuse(manifest, slot, BadQuestion, save =>
+        {
+            // There's enough of it, so there's nothing to wonder about.
+            var mind = save["behavior"]!["autonomy"]!["minds"]![0]!;
+            var q = mind["inquiry"]!["questions"]![question]!;
+            foreach (var t in mind["sightings"]!.AsArray().SelectMany(s => s!["targets"]!.AsArray()).Where(t => (string)t!["targetId"]! == (string)q["targetId"]!)) t!["available"] = (int)q["needed"]!;
+            q["seen"] = (int)q["needed"]!;
+        });
         foreach (var (field, value) in new (string, JsonNode?)[] { ("condition", "short:gold"), ("condition", "tag:cold"), ("condition", "short:"), ("condition", "low:food"), ("condition", "meal"),
             ("siteId", "nowhere"), ("siteId", null), ("targetId", "nothing"), ("targetId", null), ("needed", 0), ("needed", 1_000_001), ("seen", 7_777), ("seen", -1),
             ("seenAt", now + 1), ("seenAt", -1), ("since", now + 1), ("since", -1) })

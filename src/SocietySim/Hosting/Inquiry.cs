@@ -347,7 +347,7 @@ internal sealed partial class Behavior
             // If it would help another need as well, they still look for something else that does. If there's no such thing, one of them is enough.
             if (helpful.Add(o.Rule.ActionId))
                 foreach (var e in o.Rule.Effects)
-                    if (e.Delta > 0 && !HasDefinedReliefForNeed(e.NeedId, actor, identity, o.Target.ResourceId)) elsewhere.TryAdd(e.NeedId, 0);
+                    if (!HasDefinedReliefForNeed(e.NeedId, actor, identity, o.Target.ResourceId)) elsewhere.TryAdd(e.NeedId, 0);
         }
         if (book.Failures.Length > 0)
             foreach (var o in able)
