@@ -238,10 +238,11 @@ internal sealed partial class Behavior
         return known;
     }
 
-    private bool HasDefinedReliefForNeed(string needId, Participant actor, ActorIdentity identity)
+    private bool HasDefinedReliefForNeed(string needId, Participant actor, ActorIdentity identity, string? without = null)
     {
         foreach (var rule in actions.Values)
         {
+            if (rule.ResourceId == without) continue;
             if (rule.Discretionary == true) continue;
             if (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag)) continue;
             if (rule.AgreementOnly == true && agreements.Count == 0) continue;

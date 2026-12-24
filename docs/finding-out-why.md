@@ -12,7 +12,7 @@ Normally an actor only knows which actions raise a need. If the shelf with their
 | --- | --- |
 | `revision` | Start with 1 and raise it by 1 for each change. Repeating the current call returns `applied: false`. |
 | `maxFindings` | How many findings of each kind an actor keeps, 1 to 64. The ones with the least evidence go first. |
-| `withinTicks` | How long an effect may take to show at most, 1 to 1,000,000 ticks. After that a try counts as "didn't help". |
+| `withinTicks` | How long an effect may take to show at most, 1 to 1,000,000 ticks. If nothing is better after that, a try counts as "didn't help". An actor who can only look later and finds it better counts it as having helped, because they can't know when it happened. |
 
 It works in existing worlds and holds for everybody. `behaviorStatus` shows the setting as `inquiry`. Once it's on, a new action may have no positive effect on any need, such as carrying a crate: `effects` only needs its cost. Make the call before you define such actions.
 
@@ -39,13 +39,13 @@ They only know what they saw themselves. A place they've never been to, or have 
 
 ## How they decide
 
-- **What it's worth:** doing something about a problem is worth part of what they want. The part is how often it helped before, less how often things get better by themselves in the same time, and less what the effort costs. So it's never worth more than what it's for. Something they never tried has even odds.
+- **What it's worth:** doing something about a problem is worth part of what they want. The part is how often it helped before, less how often things get better by themselves in the same time, and less what the effort costs. If the action itself often fails, that lowers it as well. So it's never worth more than what it's for. Something they never tried has even odds.
 - **Looking for another place** has even odds at first too, and gets better or worse with what they find. They go if that's worth more than anything they know of, including their needs, jobs and long activities. Only an open [commitment](commitments.md) at a place they know comes first, if it's the best of what they can do now.
-- **One change at a time:** after a try they go and look before they try something else for the same problem. Meanwhile they can look around for another place, because that changes nothing about what they did. They don't go home until then.
+- **One change at a time:** after a try they go and look before they try something else for the same problem. Meanwhile they can look around for another place, because that changes nothing about what they did. While they wait at the place it's about, they don't go home.
 - **How long they wait:** they remember how long it took until something showed, and next time they wait twice that. For something that has never helped they wait `withinTicks`.
-- **Coincidence:** what they do for another reason counts too, also when nothing got better after it. If they keep doing it, that's one case, from the first time until something shows or should have. They can still believe in something that doesn't help, if things happen to get better after it. More cases correct that, and so does how often things get better by themselves.
+- **Coincidence:** what they do for another reason counts too, also when nothing got better after it. Work on an order and an action that was broken off halfway don't. If they keep doing it, that's one case, from the first time until something shows or should have. They can still believe in something that doesn't help, if things happen to get better after it. More cases correct that, and so does how often things get better by themselves.
 - **Danger and duties:** a guess is never as urgent as the need itself. It has to leave time for a commitment that's worth more, and hazards count as for any other action. While a place is too dangerous to go to, they do nothing about what's missing there.
-- **Failed actions:** they also count how often an action failed or worked with something present and without it, such as a tag of the place or a need that was low (`low:NEED`). Once it makes a clear difference, they avoid the bad case.
+- **Failed actions:** they also count how often an action failed or worked with something present and without it, such as a tag of the place or a need that was low (`low:NEED`). Once it makes a clear difference, they avoid the bad case. What happened with one target counts twice there, as far as it fits the situation they'd find. So they take the good tree and not the rotten one next to it, and a target that only failed in the cold gets another chance when it's warm.
 
 ## What the host sees
 
