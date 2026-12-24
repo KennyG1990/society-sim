@@ -328,7 +328,8 @@ internal sealed partial class Behavior
         out long exploreScore,
         out string? exploreNeedId,
         out bool nothingLeft,
-        ActionRule? told = null)
+        ActionRule? told = null,
+        Dictionary<string, long>? elsewhere = null)
     {
         nothingLeft = false;
         exploreScore = 0;
@@ -370,15 +371,19 @@ internal sealed partial class Behavior
         string? bestNeed = null;
         foreach (var l in actor.Levels)
         {
-            if (coveredNeeds.Contains(l.NeedId)) continue;
+            // If they know what they lack, they have an idea what looking for it elsewhere is worth, even if something else helps, too.
+            bool guess = false, covered = coveredNeeds.Contains(l.NeedId);
+            long expected = 0;
+            if (elsewhere != null && told?.Effects.Any(e => e.Delta > 0 && e.NeedId == l.NeedId) != true) guess = elsewhere.TryGetValue(l.NeedId, out expected);
+            if (covered && !guess) continue;
             var nRule = needs[l.NeedId];
             int level = Level(l, tick);
             bool belowNeed = (long)level * 100L < (long)nRule.Capacity * mind.Profile.Threshold || level < WatchBelow(mind, l.NeedId, tick);
-            if (!belowNeed) continue;
+            if (!belowNeed && !guess) continue;
             if (!HasDefinedReliefForNeed(l.NeedId, actor, identity)) continue;
-            nothingLeft |= level == 0;
+            nothingLeft |= level == 0 && !covered;
             long missing = Math.Max(0, nRule.Capacity - level);
-            long score = (long)nRule.Weight * missing * missing - exploreRoute.Distance;
+            long score = (guess ? expected : (long)nRule.Weight * missing * missing) - exploreRoute.Distance;
             if (score > 0 && (bestNeed == null || score > bestScore || (score == bestScore && string.CompareOrdinal(l.NeedId, bestNeed) < 0)))
             {
                 bestScore = score;
@@ -418,7 +423,7 @@ internal sealed partial class Behavior
         if (society?.Attending(id,tick)==true || ProductionShift?.Invoke(id,tick)==true ||
             SkillsShift?.Invoke(id,tick)==true || NetworkTransit?.Invoke(id)==true ||
             (previous.Goals!=null || carrying.ContainsKey(id) || HasBorrowedAsset(id)) && previous.BusyAt==tick)
-            return ClearDiscretionaryForPreemption(previous, "otherWork") with { Due=tick+1,Priority=Urgency(previous.Profile,tick+1),Choice=new(tick,"otherWork") };
+            return ClearDiscretionaryForPreemption(ForgetTrial(previous, null), "otherWork") with { Due=tick+1,Priority=Urgency(previous.Profile,tick+1),Choice=new(tick,"otherWork") };
         var actor = actors[id];
         var identity = directory.Resolve(new(ActorId: id))!;
         var mind = PruneInactiveSuppressions(
@@ -488,11 +493,10 @@ internal sealed partial class Behavior
                 plan = null;
             wants|=active;
         }
-        Unseen? elsewhere = null;
+        // What it's worth to look for another place, for each need they lack something for.
+        Dictionary<string, long>? elsewhere = null;
         if (outOfReach != null && (outOfReach.Count > 0 || mind.Inquiry is { Failures.Length: > 0 }))
             plan = FindRemedy(ref mind, actor, identity, known, routes, outOfReach, plan, Math.Max(plan?.Value ?? 0, waiting), Later, hazardActive, hereHazardScore, out elsewhere);
-        // What they can't do yet may be worth waiting for.
-        if (elsewhere?.Worth <= waiting) elsewhere = null;
         // What they planned before only counts if they still do it now.
         mind = ForgetTrial(mind, null);
         if (mind.Goals!=null)
@@ -560,9 +564,9 @@ internal sealed partial class Behavior
         Unseen? Exploring(bool idle, ActionRule? told = null)
         {
             if (plan == null && bestSus == null && !(idle && hereSeverity == 0)) return null;
-            var other = elsewhere != null && told?.Effects.Any(e => e.Delta > 0 && e.NeedId == elsewhere.NeedId) != true ? elsewhere : null;
+            // What they can't do yet may be worth waiting for.
             return FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later, hazardActive, hereHazardScore, hereSeverity,
-                out var way, out long worth, out string? need, out _, told) && !(other?.Worth >= worth) ? new(way!, worth, need!) : other;
+                out var way, out long worth, out string? need, out _, told, elsewhere) && (elsewhere == null || worth > waiting) ? new(way!, worth, need!) : null;
         }
         // That can be worth more than a search or a lead. It's 0 if they wouldn't do it now.
         long Unmet(bool idle, bool kept, ActionRule? told = null) => wants && assetOffer == null && !thinking && !kept ? Exploring(idle, told)?.Worth ?? 0 : 0;
