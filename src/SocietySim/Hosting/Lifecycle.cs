@@ -105,6 +105,10 @@ internal sealed class LifecycleBook
         deceasedActor = "";
         return false;
     }
+    internal long CurrentTick => lastTick;
+    internal (bool Active, string? HomeSite) ActiveActorInfo(string actorId) =>
+        states.TryGetValue(actorId, out var s) && s.Status == "active" ? (true, s.HomeSite) : (false, null);
+    internal bool IsMigrated(string actorId) => states.TryGetValue(actorId, out var s) && s.Status == "migrated";
     internal string? DeathHomeSite(string deathEventId) =>
         deathLinks.TryGetValue(deathEventId, out var info) ? info.HomeSite : null;
     internal bool CanWork(string actorId) => !states.TryGetValue(actorId, out var s) || (s.Status == "active" && s.CanWork);

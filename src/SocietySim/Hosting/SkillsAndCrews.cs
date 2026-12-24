@@ -15,6 +15,43 @@ public sealed record SkillGainRequest(
 
 public sealed record SkillQuery(string? ActorId = null, string? SkillDomain = null, long? AsOfTick = null);
 
+public sealed record SkillRustPolicyRequest(
+    string EventId,
+    long Tick,
+    string? SkillDomain = null,
+    int GraceTicks = 10,
+    int TicksPerDecay = 4,
+    string FloorMode = "none",
+    int FloorLevel = 0,
+    int[]? Milestones = null);
+
+public sealed record SkillRustPolicyView(
+    int GraceTicks,
+    int TicksPerDecay,
+    string FloorMode,
+    int FloorLevel,
+    long UpdatedTick)
+{
+    public string? SkillDomain { get; init; }
+    public int[]? Milestones { get; init; }
+}
+
+public sealed record SkillTalentRequest(
+    string EventId,
+    long Tick,
+    string ActorId,
+    string SkillDomain,
+    int TalentBps,
+    string? Source = null);
+
+public sealed record StartingSkillRequest(
+    string EventId,
+    long Tick,
+    string ActorId,
+    string SkillDomain,
+    int Level,
+    string Source);
+
 public sealed record ActorSkillView(
     string ActorId,
     string SkillDomain,
@@ -22,9 +59,20 @@ public sealed record ActorSkillView(
     string Tier,
     int EfficiencyBps,
     long LastPracticeTick,
-    int Completions);
+    int Completions)
+{
+    public int? TalentBps { get; init; }
+    public string? TalentSource { get; init; }
+    public int? StartingLevel { get; init; }
+    public string? StartingSource { get; init; }
+    public int? PeakLevel { get; init; }
+    public int? FloorLevel { get; init; }
+}
 
-public sealed record SkillStatusView(long Tick, ActorSkillView[] Skills);
+public sealed record SkillStatusView(long Tick, ActorSkillView[] Skills)
+{
+    public SkillRustPolicyView[]? RustPolicies { get; init; }
+}
 
 public sealed record ApprenticeshipStartRequest(
     string EventId,
@@ -176,7 +224,15 @@ internal sealed record SkillBounds(
     string SkillDomain,
     int Level,
     long LastPracticeTick,
-    int Completions);
+    int Completions)
+{
+    public int? TalentBps { get; init; }
+    public string? TalentSource { get; init; }
+    public int? StartingLevel { get; init; }
+    public string? StartingSource { get; init; }
+    public long? StartingTick { get; init; }
+    public int? PeakLevel { get; init; }
+}
 
 internal sealed record SkillsJournalEntry(
     SkillGainRequest? Gain = null,
@@ -189,26 +245,52 @@ internal sealed record SkillsJournalEntry(
     CrewStageCompleteRequest? CompleteStage = null,
     CrewProjectManageRequest? ManageProject = null,
     int? SocialCount = null,
-    int? LifecycleCount = null);
+    int? LifecycleCount = null,
+    SkillRustPolicyRequest? RustPolicy = null,
+    SkillTalentRequest? Talent = null,
+    StartingSkillRequest? StartingSkill = null);
 
 internal sealed record SkillsImage(
     SkillsJournalEntry[] Events,
     SkillBounds[] Skills,
-    Dictionary<string, int>? RetiredCounts = null);
+    Dictionary<string, int>? RetiredCounts = null,
+    SkillRustPolicyView[]? RustPolicies = null);
 
 internal sealed class SkillsBook
 {
     private const long MaxTick = 1_000_000_000_000;
+    private const int MinTalentBps = 1_000;
+    private const int DefaultTalentBps = 10_000;
+    private const int MaxTalentBps = 30_000;
+    private const int MaxRustPolicyEvents = 1024;
+    private const int MaxTalentUpdatesPerSkill = 256;
 
-    private sealed record SkillGainDelta(long Tick, int BaseGain, bool TierScaled);
+    private sealed record RustPolicyEntry(
+        long Tick,
+        int GraceTicks,
+        int TicksPerDecay,
+        string FloorMode,
+        int FloorLevel,
+        int[]? Milestones);
+
+    private static readonly RustPolicyEntry DefaultPolicy = new(0, 10, 4, "none", 0, null);
+
+    private sealed record SkillGainDelta(long Tick, int BaseGain, bool TierScaled, int TalentBps);
 
     private sealed class SkillState(string actorId, string domain)
     {
         public string ActorId { get; } = actorId;
         public string SkillDomain { get; } = domain;
         public int Level { get; set; }
+        public int PeakLevel { get; set; }
         public long LastPracticeTick { get; set; }
         public int Completions { get; set; }
+        public int? StartingLevel { get; set; }
+        public string? StartingSource { get; set; }
+        public long? StartingTick { get; set; }
+        public int CurrentTalentBps { get; set; } = DefaultTalentBps;
+        public string? CurrentTalentSource { get; set; }
+        public List<(long Tick, int TalentBps, string? Source)> TalentHistory { get; } = [];
         public List<SkillGainDelta> History { get; } = [];
     }
 
@@ -281,6 +363,9 @@ internal sealed class SkillsBook
     private readonly List<SkillsJournalEntry> ordered = [];
     private readonly Dictionary<string, SkillsJournalEntry> byEventId = new(StringComparer.Ordinal);
     private readonly Dictionary<(string ActorId, string SkillDomain), SkillState> skills = [];
+    private readonly List<RustPolicyEntry> defaultPolicies = [];
+    private readonly Dictionary<string, List<RustPolicyEntry>> domainPolicies = new(StringComparer.Ordinal);
+    private int rustPolicyEventCount;
     private readonly HashSet<(string SourceKind, string CanonicalReceipt)> usedReceipts = [];
     private readonly Dictionary<string, ContractState> contracts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ProjectState> projects = new(StringComparer.Ordinal);
@@ -376,6 +461,168 @@ internal sealed class SkillsBook
 
     private static int EfficiencyOf(int level) => 10_000 + Math.Clamp(level, 0, 1000) * 2;
 
+    private static bool ValidSingleLineSource(string? value, int maxLength = 128)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Length > maxLength) return false;
+        foreach (char c in value)
+            if (char.IsControl(c)) return false;
+        return true;
+    }
+
+    private static string? ValidateRustPolicy(
+        int graceTicks,
+        int ticksPerDecay,
+        string? floorMode,
+        int floorLevel,
+        int[]? milestones)
+    {
+        if (graceTicks is < 0 or > 1_000_000)
+            return "Supply graceTicks in 0..1000000.";
+        if (ticksPerDecay is < 0 or > 1_000_000)
+            return "Supply ticksPerDecay in 0..1000000.";
+        if (floorMode is not ("none" or "fixed" or "tier" or "milestones"))
+            return "Select floorMode 'none', 'fixed', 'tier', or 'milestones'.";
+        if (floorMode == "fixed")
+        {
+            if (floorLevel is < 1 or > 1000 || milestones != null)
+                return "Fixed floorMode requires floorLevel in 1..1000 and no milestones.";
+            return null;
+        }
+        if (floorMode == "milestones")
+        {
+            if (floorLevel != 0 || milestones == null || milestones.Length is < 1 or > 16)
+                return "Milestones floorMode requires 1..16 milestones and floorLevel 0.";
+            int prev = 0;
+            foreach (int m in milestones)
+            {
+                if (m is < 1 or > 1000 || m <= prev)
+                    return "Supply strictly ascending milestones in 1..1000.";
+                prev = m;
+            }
+            return null;
+        }
+        if (floorLevel != 0 || milestones != null)
+            return $"FloorMode '{floorMode}' requires floorLevel 0 and no milestones.";
+        return null;
+    }
+
+    private static int LatestIndexAt(List<RustPolicyEntry>? list, long tick)
+    {
+        if (list == null || list.Count == 0) return -1;
+        int lo = 0, hi = list.Count - 1, ans = -1;
+        while (lo <= hi)
+        {
+            int mid = lo + ((hi - lo) >> 1);
+            if (list[mid].Tick <= tick) { ans = mid; lo = mid + 1; }
+            else hi = mid - 1;
+        }
+        return ans;
+    }
+
+    private static RustPolicyEntry? LatestAt(List<RustPolicyEntry>? list, long tick) =>
+        LatestIndexAt(list, tick) is int idx && idx >= 0 ? list![idx] : null;
+
+    private RustPolicyEntry EffectivePolicyAt(string domain, long tick)
+    {
+        if (domainPolicies.TryGetValue(domain, out var domList) && LatestAt(domList, tick) is { } domPolicy)
+            return domPolicy;
+        if (LatestAt(defaultPolicies, tick) is { } globalPolicy)
+            return globalPolicy;
+        return DefaultPolicy;
+    }
+
+    private bool HasCustomPolicyAt(string domain, long tick) =>
+        (domainPolicies.TryGetValue(domain, out var domList) && LatestAt(domList, tick) != null) ||
+        LatestAt(defaultPolicies, tick) != null;
+
+    private static int PolicyFloor(RustPolicyEntry policy, int peakLevel) => policy.FloorMode switch
+    {
+        "fixed" => policy.FloorLevel,
+        "tier" => peakLevel switch
+        {
+            >= 800 => 800,
+            >= 500 => 500,
+            >= 200 => 200,
+            _ => 0
+        },
+        "milestones" => MaxMilestoneReached(policy.Milestones!, peakLevel),
+        _ => 0
+    };
+
+    private static int MaxMilestoneReached(int[] milestones, int peakLevel)
+    {
+        int best = 0;
+        foreach (int m in milestones)
+            if (m <= peakLevel) best = m;
+        return best;
+    }
+
+    private int EvaluateDecay(int level, int peakLevel, long fromTick, long toTick, string domain)
+    {
+        if (level <= 0 || toTick <= fromTick) return Math.Clamp(level, 0, 1000);
+        if (rustPolicyEventCount == 0)
+            return RustDecay(level, fromTick, toTick);
+
+        domainPolicies.TryGetValue(domain, out var domList);
+        int gIdx = LatestIndexAt(defaultPolicies, fromTick);
+        int dIdx = LatestIndexAt(domList, fromTick);
+        int gNext = gIdx + 1;
+        int dNext = dIdx + 1;
+        int gCount = defaultPolicies.Count;
+        int dCount = domList?.Count ?? 0;
+
+        int cur = level;
+        long segStart = fromTick;
+        while (true)
+        {
+            // Once any domain policy is active (dIdx >= 0), it overrides global policies forever; skip global transitions.
+            long gTick = (dIdx < 0 && gNext < gCount) ? defaultPolicies[gNext].Tick : long.MaxValue;
+            long dTick = dNext < dCount ? domList![dNext].Tick : long.MaxValue;
+            long nextTick = Math.Min(gTick, dTick);
+            if (nextTick >= toTick)
+                break;
+
+            var active = dIdx >= 0 ? domList![dIdx] : (gIdx >= 0 ? defaultPolicies[gIdx] : DefaultPolicy);
+            cur = DecaySegment(cur, peakLevel, fromTick, segStart, nextTick, active);
+            if (cur <= 0) return 0;
+
+            if (dIdx < 0)
+            {
+                while (gNext < gCount && defaultPolicies[gNext].Tick == nextTick) { gIdx = gNext; gNext++; }
+            }
+            while (dNext < dCount && domList![dNext].Tick == nextTick) { dIdx = dNext; dNext++; }
+            segStart = nextTick;
+        }
+
+        var finalPolicy = dIdx >= 0 ? domList![dIdx] : (gIdx >= 0 ? defaultPolicies[gIdx] : DefaultPolicy);
+        return DecaySegment(cur, peakLevel, fromTick, segStart, toTick, finalPolicy);
+    }
+
+    private static int DecaySegment(
+        int cur,
+        int peakLevel,
+        long fromTick,
+        long segStart,
+        long segEnd,
+        RustPolicyEntry policy)
+    {
+        if (cur <= 0 || segEnd <= segStart || policy.TicksPerDecay <= 0)
+            return cur;
+        long idleStart = segStart - fromTick;
+        long idleEnd = segEnd - fromTick;
+        long rustStart = Math.Max(idleStart, policy.GraceTicks);
+        long rustEnd = Math.Max(idleEnd, policy.GraceTicks);
+        if (rustEnd <= rustStart)
+            return cur;
+        long segLost = (rustEnd - policy.GraceTicks) / policy.TicksPerDecay
+                     - (rustStart - policy.GraceTicks) / policy.TicksPerDecay;
+        if (segLost <= 0)
+            return cur;
+        int rawFloor = PolicyFloor(policy, peakLevel);
+        int effectiveFloor = Math.Min(cur, rawFloor);
+        return Math.Max(effectiveFloor, cur - (int)Math.Min(segLost, 1000L));
+    }
+
     private static int RustDecay(int level, long fromTick, long toTick)
     {
         if (level <= 0 || toTick <= fromTick) return Math.Clamp(level, 0, 1000);
@@ -386,56 +633,129 @@ internal sealed class SkillsBook
         return (int)Math.Max(0L, level - lost);
     }
 
-    private static int ApplyMasteryGain(int currentLevel, int baseGain, bool tierScaled)
+    private static int ApplyMasteryGain(int currentLevel, int baseGain, bool tierScaled, int talentBps = DefaultTalentBps)
     {
-        if (!tierScaled)
-            return Math.Clamp(currentLevel + baseGain, 0, 1000);
-        int pct = currentLevel switch
+        int pct = !tierScaled ? 100 : currentLevel switch
         {
             < 200 => 100,
             < 500 => 75,
             < 800 => 50,
             _ => 25
         };
-        int delta = Math.Max(1, baseGain * pct / 100);
+        long scaled = (long)baseGain * pct * talentBps / 1_000_000L;
+        int delta = Math.Max(1, (int)Math.Min(1000L, scaled));
         return Math.Clamp(currentLevel + delta, 0, 1000);
     }
 
-    private (int Level, long LastPractice, int Completions) EvaluateSkillAt(string actorId, string domain, long atTick)
+    private ActorSkillView EvaluateSkillView(SkillState st, long atTick)
     {
-        if (!skills.TryGetValue((actorId, domain), out var st))
-            return (0, 0, 0);
-        if (atTick >= st.LastPracticeTick)
-            return (RustDecay(st.Level, st.LastPracticeTick, atTick), st.LastPracticeTick, st.Completions);
-
-        int lvl = 0;
-        long last = 0;
-        int count = 0;
-        foreach (var h in st.History)
+        int lvl;
+        int peak;
+        long last;
+        int count;
+        if (atTick >= st.LastPracticeTick && (st.Completions > 0 || st.StartingLevel != null))
         {
-            if (h.Tick > atTick) break;
-            if (count > 0) lvl = RustDecay(lvl, last, h.Tick);
-            lvl = ApplyMasteryGain(lvl, h.BaseGain, h.TierScaled);
-            last = h.Tick;
-            count++;
+            lvl = EvaluateDecay(st.Level, st.PeakLevel, st.LastPracticeTick, atTick, st.SkillDomain);
+            peak = st.PeakLevel;
+            last = st.LastPracticeTick;
+            count = st.Completions;
         }
-        return count == 0 ? (0, 0, 0) : (RustDecay(lvl, last, atTick), last, count);
+        else if (st.Completions == 0 && st.StartingLevel == null)
+        {
+            lvl = 0;
+            peak = 0;
+            last = 0;
+            count = 0;
+        }
+        else
+        {
+            bool active = st.StartingLevel != null && st.StartingTick is long sTick && sTick <= atTick;
+            lvl = active ? st.StartingLevel!.Value : 0;
+            peak = lvl;
+            last = active ? st.StartingTick!.Value : 0;
+            count = 0;
+            foreach (var h in st.History)
+            {
+                if (h.Tick > atTick) break;
+                if (active) lvl = EvaluateDecay(lvl, peak, last, h.Tick, st.SkillDomain);
+                lvl = ApplyMasteryGain(lvl, h.BaseGain, h.TierScaled, h.TalentBps);
+                if (lvl > peak) peak = lvl;
+                last = h.Tick;
+                count++;
+                active = true;
+            }
+            if (active)
+                lvl = EvaluateDecay(lvl, peak, last, atTick, st.SkillDomain);
+        }
+
+        int? talentBps = null;
+        string? talentSource = null;
+        for (int i = st.TalentHistory.Count - 1; i >= 0; i--)
+        {
+            var th = st.TalentHistory[i];
+            if (th.Tick <= atTick)
+            {
+                talentBps = th.TalentBps;
+                talentSource = th.Source;
+                break;
+            }
+        }
+
+        bool hasStartingAt = st.StartingLevel != null && st.StartingTick is long startTick && startTick <= atTick;
+        int? startingLevel = hasStartingAt ? st.StartingLevel : null;
+        string? startingSource = hasStartingAt ? st.StartingSource : null;
+        bool hasProfile = talentBps != null || startingLevel != null || HasCustomPolicyAt(st.SkillDomain, atTick);
+        int? peakOut = hasProfile ? peak : null;
+        int? floorOut = hasProfile ? Math.Min(lvl, PolicyFloor(EffectivePolicyAt(st.SkillDomain, atTick), peak)) : null;
+
+        return new ActorSkillView(st.ActorId, st.SkillDomain, lvl, TierLabel(lvl), EfficiencyOf(lvl), last, count)
+        {
+            TalentBps = talentBps,
+            TalentSource = talentSource,
+            StartingLevel = startingLevel,
+            StartingSource = startingSource,
+            PeakLevel = peakOut,
+            FloorLevel = floorOut
+        };
     }
 
-    private int DecayedLevel(string actorId, string domain, long tick) =>
-        skills.TryGetValue((actorId, domain), out var st) ? RustDecay(st.Level, st.LastPracticeTick, tick) : 0;
+    private int DecayedLevel(string actorId, string domain, long tick)
+    {
+        if (!skills.TryGetValue((actorId, domain), out var st) || (st.Completions == 0 && st.StartingLevel == null))
+            return 0;
+        return EvaluateDecay(st.Level, st.PeakLevel, st.LastPracticeTick, tick, domain);
+    }
 
     private void GrantMastery(string actorId, string domain, long tick, int baseGain, bool tierScaled)
     {
         var key = (actorId, domain);
         if (!skills.TryGetValue(key, out var st))
             skills[key] = st = new(actorId, domain);
-        int decayed = st.Completions == 0 ? 0 : RustDecay(st.Level, st.LastPracticeTick, tick);
-        st.Level = ApplyMasteryGain(decayed, baseGain, tierScaled);
+        bool hasPrior = st.Completions > 0 || st.StartingLevel != null;
+        int decayed = hasPrior ? EvaluateDecay(st.Level, st.PeakLevel, st.LastPracticeTick, tick, domain) : 0;
+        st.Level = ApplyMasteryGain(decayed, baseGain, tierScaled, st.CurrentTalentBps);
+        if (st.Level > st.PeakLevel) st.PeakLevel = st.Level;
         st.LastPracticeTick = tick;
         st.Completions++;
-        st.History.Add(new(tick, baseGain, tierScaled));
+        st.History.Add(new(tick, baseGain, tierScaled, st.CurrentTalentBps));
     }
+
+    internal static long? TryEntryTick(SkillsJournalEntry? row) => row switch
+    {
+        { Gain: { } x } => x.Tick,
+        { StartApprentice: { } x } => x.Tick,
+        { ApprenticeShift: { } x } => x.Tick,
+        { ManageApprentice: { } x } => x.Tick,
+        { CreateProject: { } x } => x.Tick,
+        { AssignCrew: { } x } => x.Tick,
+        { CommitPool: { } x } => x.Tick,
+        { CompleteStage: { } x } => x.Tick,
+        { ManageProject: { } x } => x.Tick,
+        { RustPolicy: { } x } => x.Tick,
+        { Talent: { } x } => x.Tick,
+        { StartingSkill: { } x } => x.Tick,
+        _ => null
+    };
 
     private bool CheckIdempotent(string eventId, SkillsJournalEntry desired)
     {
@@ -447,6 +767,24 @@ internal sealed class SkillsBook
 
     private static bool SameArr<T>(T[]? a, T[]? b) =>
         a == null ? b == null : b != null && a.SequenceEqual(b);
+
+    private static bool SameRustPolicyView(SkillRustPolicyView a, SkillRustPolicyView b) =>
+        a.SkillDomain == b.SkillDomain &&
+        a.GraceTicks == b.GraceTicks &&
+        a.TicksPerDecay == b.TicksPerDecay &&
+        a.FloorMode == b.FloorMode &&
+        a.FloorLevel == b.FloorLevel &&
+        a.UpdatedTick == b.UpdatedTick &&
+        SameArr(a.Milestones, b.Milestones);
+
+    private static bool SameRustPolicies(SkillRustPolicyView[]? a, SkillRustPolicyView[]? b)
+    {
+        if (a == null) return b == null;
+        if (b == null || a.Length != b.Length) return false;
+        for (int i = 0; i < a.Length; i++)
+            if (!SameRustPolicyView(a[i], b[i])) return false;
+        return true;
+    }
 
     private static bool EntryEquivalent(SkillsJournalEntry a, SkillsJournalEntry b)
     {
@@ -465,6 +803,13 @@ internal sealed class SkillsBook
                     return false;
             }
             return true;
+        }
+        if (a.RustPolicy is { } rpa && b.RustPolicy is { } rpb)
+        {
+            return rpa.EventId == rpb.EventId && rpa.Tick == rpb.Tick &&
+                   rpa.SkillDomain == rpb.SkillDomain && rpa.GraceTicks == rpb.GraceTicks &&
+                   rpa.TicksPerDecay == rpb.TicksPerDecay && rpa.FloorMode == rpb.FloorMode &&
+                   rpa.FloorLevel == rpb.FloorLevel && SameArr(rpa.Milestones, rpb.Milestones);
         }
         return (a with { SocialCount = null, LifecycleCount = null }) == (b with { SocialCount = null, LifecycleCount = null });
     }
@@ -1276,6 +1621,167 @@ internal sealed class SkillsBook
         return true;
     }
 
+    public bool SetSkillRustPolicy(
+        SkillRustPolicyRequest input,
+        long socialTick = 0,
+        long lifecycleTick = 0,
+        int socialCount = 0,
+        int lifecycleCount = 0,
+        bool restore = false)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ModuleCatalog.CheckId(input.EventId, "eventId");
+        if (input.SkillDomain != null) ModuleCatalog.CheckId(input.SkillDomain, "skillDomain");
+        CheckTick(input.Tick);
+        if (ValidateRustPolicy(input.GraceTicks, input.TicksPerDecay, input.FloorMode, input.FloorLevel, input.Milestones) is { } err)
+            throw new ArgumentException(err);
+
+        var normalized = input with { Milestones = input.Milestones?.ToArray() };
+        var entry = new SkillsJournalEntry(RustPolicy: normalized, SocialCount: socialCount, LifecycleCount: lifecycleCount);
+        if (!CheckIdempotent(normalized.EventId, entry)) return false;
+        if (normalized.Tick < Tick) throw new ArgumentException("Skills tick cannot move backward.");
+        if (!restore && (normalized.Tick < socialTick || normalized.Tick < lifecycleTick))
+            throw new ArgumentException("Skills event precedes social or lifecycle clock.");
+        if (rustPolicyEventCount >= MaxRustPolicyEvents)
+            throw new InvalidOperationException($"Skill rust policy update count exceeds cap ({MaxRustPolicyEvents}).");
+
+        var policy = new RustPolicyEntry(normalized.Tick, normalized.GraceTicks, normalized.TicksPerDecay,
+            normalized.FloorMode, normalized.FloorLevel, normalized.Milestones);
+        if (normalized.SkillDomain == null)
+        {
+            defaultPolicies.Add(policy);
+        }
+        else
+        {
+            if (!domainPolicies.TryGetValue(normalized.SkillDomain, out var list))
+                domainPolicies[normalized.SkillDomain] = list = [];
+            list.Add(policy);
+        }
+        rustPolicyEventCount++;
+        CommitEntry(normalized.EventId, entry, normalized.Tick);
+        return true;
+    }
+
+    public bool SetSkillTalent(
+        SkillTalentRequest input,
+        Func<string, bool> isKnownActor,
+        Func<string, int?> activeDepSeq,
+        long socialTick = 0,
+        long lifecycleTick = 0,
+        int socialCount = 0,
+        int lifecycleCount = 0,
+        bool restore = false)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ModuleCatalog.CheckId(input.EventId, "eventId");
+        ModuleCatalog.CheckId(input.ActorId, "actorId");
+        ModuleCatalog.CheckId(input.SkillDomain, "skillDomain");
+        if (input.TalentBps is < MinTalentBps or > MaxTalentBps)
+            throw new ArgumentException($"Supply talentBps in {MinTalentBps}..{MaxTalentBps}.");
+        if (input.Source != null && !ValidSingleLineSource(input.Source))
+            throw new ArgumentException("Supply a nonblank single-line source up to 128 characters.");
+        CheckTick(input.Tick);
+
+        var entry = new SkillsJournalEntry(Talent: input, SocialCount: socialCount, LifecycleCount: lifecycleCount);
+        if (!CheckIdempotent(input.EventId, entry)) return false;
+        if (input.Tick < Tick) throw new ArgumentException("Skills tick cannot move backward.");
+        if (!restore && (input.Tick < socialTick || input.Tick < lifecycleTick))
+            throw new ArgumentException("Skills event precedes social or lifecycle clock.");
+
+        RequireKnownActive(input.ActorId, "actorId", isKnownActor, activeDepSeq);
+        var key = (input.ActorId, input.SkillDomain);
+        if (!skills.TryGetValue(key, out var st))
+            skills[key] = st = new(input.ActorId, input.SkillDomain);
+        if (st.TalentHistory.Count >= MaxTalentUpdatesPerSkill)
+            throw new InvalidOperationException($"Skill talent updates for '{input.ActorId}' in '{input.SkillDomain}' exceed cap ({MaxTalentUpdatesPerSkill}).");
+
+        st.CurrentTalentBps = input.TalentBps;
+        st.CurrentTalentSource = input.Source;
+        st.TalentHistory.Add((input.Tick, input.TalentBps, input.Source));
+        CommitEntry(input.EventId, entry, input.Tick);
+        return true;
+    }
+
+    public bool SetStartingSkill(
+        StartingSkillRequest input,
+        Func<string, bool> isKnownActor,
+        Func<string, int?> activeDepSeq,
+        long socialTick = 0,
+        long lifecycleTick = 0,
+        int socialCount = 0,
+        int lifecycleCount = 0,
+        bool restore = false)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ModuleCatalog.CheckId(input.EventId, "eventId");
+        ModuleCatalog.CheckId(input.ActorId, "actorId");
+        ModuleCatalog.CheckId(input.SkillDomain, "skillDomain");
+        if (input.Level is < 1 or > 1000)
+            throw new ArgumentException("Supply starting skill level in 1..1000.");
+        if (!ValidSingleLineSource(input.Source))
+            throw new ArgumentException("Supply a nonblank single-line starting skill source up to 128 characters.");
+        CheckTick(input.Tick);
+
+        var entry = new SkillsJournalEntry(StartingSkill: input, SocialCount: socialCount, LifecycleCount: lifecycleCount);
+        if (!CheckIdempotent(input.EventId, entry)) return false;
+        if (input.Tick < Tick) throw new ArgumentException("Skills tick cannot move backward.");
+        if (!restore && (input.Tick < socialTick || input.Tick < lifecycleTick))
+            throw new ArgumentException("Skills event precedes social or lifecycle clock.");
+
+        RequireKnownActive(input.ActorId, "actorId", isKnownActor, activeDepSeq);
+        var key = (input.ActorId, input.SkillDomain);
+        if (skills.TryGetValue(key, out var existing))
+        {
+            if (existing.StartingLevel != null)
+                throw new InvalidOperationException($"Starting skill for actor '{input.ActorId}' in domain '{input.SkillDomain}' has already been stated.");
+            if (existing.Completions > 0)
+                throw new InvalidOperationException($"Cannot state a starting skill after mastery has already been practiced for actor '{input.ActorId}' in domain '{input.SkillDomain}'.");
+        }
+        else
+        {
+            skills[key] = existing = new(input.ActorId, input.SkillDomain);
+        }
+
+        existing.StartingLevel = input.Level;
+        existing.StartingSource = input.Source;
+        existing.StartingTick = input.Tick;
+        existing.Level = input.Level;
+        existing.PeakLevel = input.Level;
+        existing.LastPracticeTick = input.Tick;
+        CommitEntry(input.EventId, entry, input.Tick);
+        return true;
+    }
+
+    private SkillRustPolicyView[]? BuildActivePoliciesView(long asOf, string? domainFilter = null)
+    {
+        if (rustPolicyEventCount == 0) return null;
+        List<SkillRustPolicyView>? list = null;
+        if (LatestAt(defaultPolicies, asOf) is { } globalPolicy)
+        {
+            (list ??= []).Add(new SkillRustPolicyView(
+                globalPolicy.GraceTicks, globalPolicy.TicksPerDecay, globalPolicy.FloorMode,
+                globalPolicy.FloorLevel, globalPolicy.Tick)
+            {
+                Milestones = globalPolicy.Milestones?.ToArray()
+            });
+        }
+        foreach (var dom in domainPolicies.Keys.OrderBy(k => k, StringComparer.Ordinal))
+        {
+            if (domainFilter != null && dom != domainFilter) continue;
+            if (LatestAt(domainPolicies[dom], asOf) is { } domPolicy)
+            {
+                (list ??= []).Add(new SkillRustPolicyView(
+                    domPolicy.GraceTicks, domPolicy.TicksPerDecay, domPolicy.FloorMode,
+                    domPolicy.FloorLevel, domPolicy.Tick)
+                {
+                    SkillDomain = dom,
+                    Milestones = domPolicy.Milestones?.ToArray()
+                });
+            }
+        }
+        return list?.ToArray();
+    }
+
     public SkillStatusView SkillStatus(SkillQuery? query)
     {
         var q = query ?? new();
@@ -1290,13 +1796,10 @@ internal sealed class SkillsBook
                         (q.SkillDomain == null || s.SkillDomain == q.SkillDomain))
             .OrderBy(s => s.ActorId, StringComparer.Ordinal)
             .ThenBy(s => s.SkillDomain, StringComparer.Ordinal)
-            .Select(s =>
-            {
-                var (lvl, last, count) = EvaluateSkillAt(s.ActorId, s.SkillDomain, asOf);
-                return new ActorSkillView(s.ActorId, s.SkillDomain, lvl, TierLabel(lvl), EfficiencyOf(lvl), last, count);
-            })
+            .Select(s => EvaluateSkillView(s, asOf))
             .ToArray();
-        return new(Tick, rows);
+        var policies = BuildActivePoliciesView(asOf, q.SkillDomain);
+        return new(Tick, rows) { RustPolicies = policies };
     }
 
     public ApprenticeshipStatusView ApprenticeshipStatus(ApprenticeshipQuery? query)
@@ -1368,9 +1871,24 @@ internal sealed class SkillsBook
         skills.Values
             .OrderBy(s => s.ActorId, StringComparer.Ordinal)
             .ThenBy(s => s.SkillDomain, StringComparer.Ordinal)
-            .Select(s => new SkillBounds(s.ActorId, s.SkillDomain, s.Level, s.LastPracticeTick, s.Completions))
+            .Select(s =>
+            {
+                bool emitProfile = s.TalentHistory.Count > 0 || s.StartingLevel != null || rustPolicyEventCount > 0;
+                return emitProfile
+                    ? new SkillBounds(s.ActorId, s.SkillDomain, s.Level, s.LastPracticeTick, s.Completions)
+                    {
+                        TalentBps = s.TalentHistory.Count > 0 ? s.CurrentTalentBps : null,
+                        TalentSource = s.CurrentTalentSource,
+                        StartingLevel = s.StartingLevel,
+                        StartingSource = s.StartingSource,
+                        StartingTick = s.StartingTick,
+                        PeakLevel = s.PeakLevel
+                    }
+                    : new SkillBounds(s.ActorId, s.SkillDomain, s.Level, s.LastPracticeTick, s.Completions);
+            })
             .ToArray(),
-        retiredAfterCount.Count == 0 ? null : new Dictionary<string, int>(retiredAfterCount, StringComparer.Ordinal));
+        retiredAfterCount.Count == 0 ? null : new Dictionary<string, int>(retiredAfterCount, StringComparer.Ordinal),
+        BuildActivePoliciesView(Tick));
 
     public static SkillsBook Restore(
         SkillsImage image,
@@ -1389,9 +1907,43 @@ internal sealed class SkillsBook
         foreach (var bs in image.Skills)
         {
             if (bs == null || !ModuleCatalog.ValidId(bs.ActorId) || !ModuleCatalog.ValidId(bs.SkillDomain) ||
-                !ids.Known(bs.ActorId) || bs.Level is < 0 or > 1000 || bs.Completions < 1 ||
-                bs.LastPracticeTick is < 0 or > MaxTick)
+                !ids.Known(bs.ActorId) || bs.Level is < 0 or > 1000 || bs.Completions < 0 ||
+                (bs.Completions == 0 && bs.StartingLevel == null && bs.TalentBps == null) ||
+                bs.LastPracticeTick is < 0 or > MaxTick ||
+                bs.TalentBps is not (null or (>= MinTalentBps and <= MaxTalentBps)) ||
+                (bs.TalentSource != null && (!ValidSingleLineSource(bs.TalentSource) || bs.TalentBps == null)) ||
+                bs.StartingLevel is not (null or (>= 1 and <= 1000)) ||
+                (bs.StartingLevel != null
+                    ? (!ValidSingleLineSource(bs.StartingSource) || bs.StartingTick is not (>= 0 and <= MaxTick))
+                    : (bs.StartingSource != null || bs.StartingTick != null)) ||
+                bs.PeakLevel is not (null or (>= 0 and <= 1000)))
                 throw new InvalidDataException("Invalid or out-of-range skill bounds in checkpoint.");
+        }
+        if (image.RustPolicies != null)
+        {
+            if (image.RustPolicies.Length == 0)
+                throw new InvalidDataException("Invalid empty skills rustPolicies array in checkpoint.");
+            bool sawGlobal = false;
+            string? prevDom = null;
+            foreach (var rp in image.RustPolicies)
+            {
+                if (rp == null || rp.UpdatedTick is < 0 or > MaxTick ||
+                    ValidateRustPolicy(rp.GraceTicks, rp.TicksPerDecay, rp.FloorMode, rp.FloorLevel, rp.Milestones) != null)
+                    throw new InvalidDataException("Invalid skills rust policy entry in checkpoint.");
+                if (rp.SkillDomain == null)
+                {
+                    if (sawGlobal || prevDom != null)
+                        throw new InvalidDataException("Invalid skills rust policy ordering in checkpoint.");
+                    sawGlobal = true;
+                }
+                else
+                {
+                    if (!ModuleCatalog.ValidId(rp.SkillDomain) ||
+                        (prevDom != null && StringComparer.Ordinal.Compare(prevDom, rp.SkillDomain) >= 0))
+                        throw new InvalidDataException("Invalid skills rust policy domain ordering in checkpoint.");
+                    prevDom = rp.SkillDomain;
+                }
+            }
         }
 
         var book = new SkillsBook();
@@ -1469,7 +2021,10 @@ internal sealed class SkillsBook
                     (row.AssignCrew != null ? 1 : 0) +
                     (row.CommitPool != null ? 1 : 0) +
                     (row.CompleteStage != null ? 1 : 0) +
-                    (row.ManageProject != null ? 1 : 0);
+                    (row.ManageProject != null ? 1 : 0) +
+                    (row.RustPolicy != null ? 1 : 0) +
+                    (row.Talent != null ? 1 : 0) +
+                    (row.StartingSkill != null ? 1 : 0);
                 if (populated != 1)
                     throw new InvalidDataException("Skills journal entry must carry exactly one operation.");
                 if (row.SocialCount is not int sc || row.LifecycleCount is not int lc)
@@ -1477,16 +2032,7 @@ internal sealed class SkillsBook
                 if (sc < socCursor || sc > socEvents.Length || lc < lcCursor || lc > lcEvents.Length)
                     throw new InvalidDataException("Skills checkpoint module counters are out of order.");
 
-                long entryTick =
-                    row.Gain?.Tick ??
-                    row.StartApprentice?.Tick ??
-                    row.ApprenticeShift?.Tick ??
-                    row.ManageApprentice?.Tick ??
-                    row.CreateProject?.Tick ??
-                    row.AssignCrew?.Tick ??
-                    row.CommitPool?.Tick ??
-                    row.CompleteStage?.Tick ??
-                    row.ManageProject!.Tick;
+                long entryTick = TryEntryTick(row)!.Value;
 
                 while (socCursor < sc)
                 {
@@ -1606,6 +2152,9 @@ internal sealed class SkillsBook
                     { ManageProject: { } mp } => book.ManageCrewProject(
                         mp, commerce, ids.Known, DepSeq, 0, 0, sc, lc, restore: true,
                         t => expectedTrades.Add(t)),
+                    { RustPolicy: { } rp } => book.SetSkillRustPolicy(rp, 0, 0, sc, lc, restore: true),
+                    { Talent: { } tl } => book.SetSkillTalent(tl, ids.Known, DepSeq, 0, 0, sc, lc, restore: true),
+                    { StartingSkill: { } ss } => book.SetStartingSkill(ss, ids.Known, DepSeq, 0, 0, sc, lc, restore: true),
                     _ => false
                 };
                 if (!applied)
@@ -1649,9 +2198,11 @@ internal sealed class SkillsBook
                 throw new InvalidDataException("Active crew project coordinator has departed in checkpoint.");
         }
 
-        var rebuilt = book.Capture().Skills;
-        if (!rebuilt.SequenceEqual(image.Skills))
+        var rebuilt = book.Capture();
+        if (!rebuilt.Skills.SequenceEqual(image.Skills))
             throw new InvalidDataException("Tampered or mismatched skill mastery summary in checkpoint.");
+        if (!SameRustPolicies(rebuilt.RustPolicies, image.RustPolicies))
+            throw new InvalidDataException("Tampered or mismatched skill rust policy summary in checkpoint.");
         return book;
     }
 }

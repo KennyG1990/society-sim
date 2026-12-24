@@ -84,6 +84,7 @@ public sealed partial class EngineSession : IDisposable
     private readonly string? slot;
     private FileStream? lease;
     private Image image;
+    private long parkedImageMaxTick;
     private PersonalMemory? memory;
     private AccountLedger? economy;
     private CivicServices? civic;
@@ -132,7 +133,7 @@ public sealed partial class EngineSession : IDisposable
                 slot = Path.GetFullPath(checkpoint);
                 lease = new FileStream(slot + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                 if (expectedHash != null || File.Exists(slot)) image = Read(slot, expectedHash);
-                ValidateLoadedImage(image);
+                ValidateLoadedImage(image, plan);
             }
             Apply(plan, manifest.RetrievalDomains);
         }
@@ -153,12 +154,16 @@ public sealed partial class EngineSession : IDisposable
         checkpointEncoding = manifest.CheckpointEncoding ?? "plain";
         compactionPolicy = manifest.Compaction ?? new CompactionPolicy();
         image = ReadFromStream(checkpointStream, expectedHash);
-        ValidateLoadedImage(image);
+        ValidateLoadedImage(image, plan);
         Apply(plan, manifest.RetrievalDomains);
     }
 
-    private void ValidateLoadedImage(Image loaded)
+    private void ValidateLoadedImage(Image loaded, HostPlan plan)
     {
+        // Memory is checked before anything reads it, also when it stays switched off, because then it's written back as it is.
+        // Apply takes this one over, so nothing is restored twice.
+        var checkedMemory = loaded.Memory == null ? null : PersonalMemory.Restore(loaded.Memory);
+        if (plan.Enabled.Contains("memory")) memory = checkedMemory;
         ValidateEstates(loaded);
         LoadTerminalActors(loaded);
         ValidateInstructions(loaded);
@@ -202,6 +207,15 @@ public sealed partial class EngineSession : IDisposable
             if (loaded.Identities == null)
                 throw new InvalidDataException("Missing identity state for stored diplomacy history.");
             DiplomacyBook.Restore(loaded.Diplomacy, ActorIdentities.Restore(loaded.Identities));
+        }
+        if (loaded.Social != null)
+        {
+            if (loaded.Identities == null)
+                throw new InvalidDataException("Missing identity state for stored social history.");
+            var checkedIds = identities ?? ActorIdentities.Restore(loaded.Identities);
+            if (plan.Enabled.Contains("identity")) identities = checkedIds;
+            var checkedSocial = Social.Restore(loaded.Social, checkedIds);
+            if (plan.Enabled.Contains("social")) social = checkedSocial;
         }
         if (loaded.Workday != null)
         {
@@ -578,13 +592,20 @@ public sealed partial class EngineSession : IDisposable
             behavior.DiscretionaryDelta=(atTick,kind,actorId,siteId,subjectId,refId,score)=>
                 EmitDelta(atTick,"behavior",kind,actorId:actorId,siteId:siteId,subjectId:subjectId,referenceId:refId,amount:score);
             behavior.PlacementDelta=(atTick,actorId,fromSite,toSite,reason)=>
+            {
                 EmitDelta(atTick,"behavior","actorMoved",actorId:actorId,siteId:toSite,subjectId:fromSite,referenceId:reason);
+                LearnAnnouncementsOnArrival(actorId, toSite, atTick, reason);
+            };
+            behavior.SustainedReleasedDelta=(atTick,actorId,siteId)=>
+                LearnAnnouncementsOnArrival(actorId, siteId, atTick, "sustainedReleased");
             behavior.SocialBlocked=coalitions==null ? null : (actorId,otherId,siteId,atTick)=>
                 coalitions.BlocksUnrestricted(actorId,otherId,siteId,atTick,ActiveDepSeq);
             behavior.SiteBlocked=coalitions==null ? null : (actorId,siteId,atTick)=>
                 coalitions.BlocksSite(actorId,siteId,atTick,ActiveDepSeq);
             behavior.AffectState=affect==null ? null : affect.QuickState;
             behavior.AffectPeerResentment=affect==null ? null : affect.PeerResentment;
+            behavior.BeforeNeedMutation=affect==null ? null : (actorId, atTick) =>
+                affect.SyncActorBeforeNeedChange(actorId, atTick, behavior, identities, social, EmitDailyMoodDelta);
             behavior.SocialExchangeActive=()=>IsDeltaFeedActive("social","socialExchange");
             behavior.SocialExchangeDelta=(atTick,speakerId,listenerId,siteId,exchangeKind,subjectId)=>
                 EmitSocialExchange(atTick,speakerId,listenerId,siteId,exchangeKind,subjectId,isPrivate:false);
@@ -629,8 +650,10 @@ public sealed partial class EngineSession : IDisposable
             memory.Sensors = sensors;
             memory.Identities = identities;
         }
+        affect?.AttachDailyContext(behavior, identities, social, ActiveDepSeq, EmitDailyMoodDelta);
         if (memory != null && identities != null)
             foreach (var actor in identities.ActorIds) memory.Register(actor);
+        parkedImageMaxTick = ComputeParkedImageMaxTick(image);
     }
 
     private Image Capture() => new(world, memory?.Capture() ?? image.Memory, economy?.Capture() ?? image.Economy,
@@ -679,7 +702,7 @@ public sealed partial class EngineSession : IDisposable
             ?? image.Affect?.Events.Select(e => e.Event?.EvidenceId ?? e.Support?.EvidenceId).Where(id => id != null).Select(id => id!)
             ?? [])
             protectedObs.Add(id);
-        var memImg = memory != null ? memory.CaptureCompacted(compactionPolicy, protectedObs) : image.Memory;
+        var memImg = memory != null ? memory.CaptureCompacted(compactionPolicy, protectedObs, CurrentMaxTick()) : image.Memory;
         var ledImg = economy != null ? economy.CaptureCompacted(compactionPolicy) : image.Economy;
         var workImg = workday != null ? workday.CaptureCompacted(compactionPolicy) : image.Workday;
         var behImg = behavior != null ? behavior.CaptureCompacted(compactionPolicy.RetainHabitatChanges, compactionPolicy.RetainNeedDeltas, compactionPolicy.RetainSustainedEvents) : image.Behavior;
@@ -726,7 +749,13 @@ public sealed partial class EngineSession : IDisposable
         };
     }
 
-    private Image CaptureForEncoding() => checkpointEncoding == "br2" ? CaptureCompacted() : Capture();
+    private Image CaptureForEncoding()
+    {
+        if (checkpointEncoding == "br2") return CaptureCompacted();
+        // Other formats drop nothing, so they needn't say whose outcomes these are.
+        var full = Capture();
+        return full.Memory?.OwnOutcomes == null ? full : full with { Memory = full.Memory with { OwnOutcomes = null } };
+    }
 
     private static IEnumerable<string> WorkAccounts(WorkdaySetup roster) =>
         roster.Residents.Select(x=>x.Account).Concat(roster.Routes.Select(x=>x.Employer))
@@ -818,16 +847,17 @@ public sealed partial class EngineSession : IDisposable
                 _ => 0
             }
             : 0;
-    private static long AffectImageTick(AffectImage? img) =>
-        img?.Events is { Length: > 0 } ev
-            ? ev[^1].Event?.Tick ?? ev[^1].Support!.Tick
-            : 0;
+    private static long AffectImageTick(AffectImage? img)
+    {
+        long t = img?.Events is { Length: > 0 } ev ? ev[^1].Event?.Tick ?? ev[^1].Support!.Tick : 0L;
+        return Math.Max(t, img?.Daily?.Tick ?? 0L);
+    }
     private static long SkillsImageTick(SkillsImage? img) =>
-        img?.Events is { Length: > 0 } ev
-            ? ev[^1].Gain?.Tick ?? ev[^1].StartApprentice?.Tick ?? ev[^1].ApprenticeShift?.Tick ??
-              ev[^1].ManageApprentice?.Tick ?? ev[^1].CreateProject?.Tick ?? ev[^1].AssignCrew?.Tick ??
-              ev[^1].CommitPool?.Tick ?? ev[^1].CompleteStage?.Tick ?? ev[^1].ManageProject!.Tick
-            : 0;
+        img?.Events is { Length: > 0 } ev ? SkillsBook.TryEntryTick(ev[^1]) ?? 0 : 0;
+    private static long SocialImageTick(SocialImage? img) =>
+        img == null ? 0 : Math.Max(
+            MaxTickOrZero(img.Events, e => e.Tick),
+            MaxTickOrZero(img.Announcements, a => a.Tick));
     private long SocialNow => Math.Max(Math.Max(behavior?.Now ?? image.Behavior?.Tick ?? 0, social?.Tick ?? 0),
         Math.Max(
             Math.Max(institution?.Tick ?? image.Institution?.Entries.LastOrDefault()?.Act.Tick ?? 0,
@@ -870,16 +900,27 @@ public sealed partial class EngineSession : IDisposable
         return t;
     }
 
+    private static long ComputeParkedImageMaxTick(Image img)
+    {
+        long t = SocialImageTick(img.Social);
+        t = Math.Max(t, MemoryImageTick(img.Memory));
+        t = Math.Max(t, MaxTickOrZero(img.Households?.Events, e => e.Tick));
+        t = Math.Max(t, MaxTickOrZero(img.Chronicle?.Entries, e => e.Tick));
+        t = Math.Max(t, MaxTickOrZero(img.Contests?.Outcomes, o => o.Tick));
+        t = Math.Max(t, CivicImageTick(img.Civic));
+        return t;
+    }
+
     internal long CurrentMaxTick()
     {
-        long t = Math.Max(SocialNow, MaxTickOrZero(image.Social?.Events, e => e.Tick));
-        t = Math.Max(t, memory?.LastTick ?? MemoryImageTick(image.Memory));
+        long t = Math.Max(SocialNow, parkedImageMaxTick);
+        t = Math.Max(t, memory?.LastTick ?? 0L);
         t = Math.Max(t, LifecycleTick);
-        t = Math.Max(t, households?.LastTick ?? MaxTickOrZero(image.Households?.Events, e => e.Tick));
+        t = Math.Max(t, households?.LastTick ?? 0L);
         t = Math.Max(t, workday?.Tick ?? image.Workday?.View.Tick ?? 0);
-        t = Math.Max(t, chronicle?.LastTick ?? MaxTickOrZero(image.Chronicle?.Entries, e => e.Tick));
-        t = Math.Max(t, contests?.LastTick ?? MaxTickOrZero(image.Contests?.Outcomes, o => o.Tick));
-        t = Math.Max(t, civic?.LastTick ?? CivicImageTick(image.Civic));
+        t = Math.Max(t, chronicle?.LastTick ?? 0L);
+        t = Math.Max(t, contests?.LastTick ?? 0L);
+        t = Math.Max(t, civic?.LastTick ?? 0L);
         t = Math.Max(t, command?.Tick ?? (image.Command?.Tick ?? 0));
         t = Math.Max(t, regions?.Tick ?? (image.Regions?.Tick ?? 0));
         t = Math.Max(t, sensors?.Tick ?? (image.Sensors?.Tick ?? 0));
@@ -1109,7 +1150,10 @@ public sealed partial class EngineSession : IDisposable
         bool recorded = RecordApplied(applied, e.Tick, "social", e.Kind, eventId: e.EventId, actorId: e.ActorId,
             otherActorId: e.Other, subjectId: e.Subject, referenceId: e.Reference, isPrivate: isPrivate);
         if (applied && e.Kind == "exit")
+        {
+            affect?.FreezeActorAt(e.ActorId, e.Tick, behavior, identities, social, EmitDailyMoodDelta);
             NotifyCommandActorLost(e.ActorId, e.Tick, "exit");
+        }
         if (recorded && deltaFeed != null && e.Other != null && behavior != null &&
             !NetworkInTransit(e.ActorId) && !NetworkInTransit(e.Other) &&
             behavior.CoLocatedSite(e.ActorId, e.Other) is string exSite &&
@@ -1277,7 +1321,7 @@ public sealed partial class EngineSession : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         ArgumentNullException.ThrowIfNull(request);
         CheckCurrent(replies.QueryFor(request.Turn));
-        return replies.Resolve(request);
+        return replies.Resolve(request, identities);
     }
 
     public FactualReply ConfirmReply(ResolveReplyRequest request)
@@ -1285,7 +1329,7 @@ public sealed partial class EngineSession : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         ArgumentNullException.ThrowIfNull(request);
         CheckCurrent(replies.QueryFor(request.Turn));
-        return replies.Confirm(request);
+        return replies.Confirm(request, identities);
     }
 
     public bool BindActor(ActorBinding request)
@@ -1295,9 +1339,9 @@ public sealed partial class EngineSession : IDisposable
         if (economy?.Protected(request.ActorId)==true) throw new ArgumentException("Reserved treasury identity.");
         if (terminalActors.Contains(request.ActorId)) throw new ArgumentException("Retired identity.");
         var directory = Enabled(identities, "identity");
-        bool changed = directory.Bind(request, workday == null ? null : workday.CheckBinding);
+        bool changed = directory.Bind(request, workday == null ? null : workday.CheckBinding, out bool coreChanged);
         memory?.Register(request.ActorId);
-        if (changed) behavior?.OnActorIdentityChanged(request.ActorId, directory);
+        if (changed && coreChanged) behavior?.OnActorIdentityChanged(request.ActorId, directory);
         return RecordApplied(changed, CurrentMaxTick(), "identity", "bindActor", actorId: request.ActorId, subjectId: request.Kind);
     }
 
@@ -1488,7 +1532,7 @@ public sealed partial class EngineSession : IDisposable
         skills?.BusyAt(actor, atTick) == true || parkedSkillsBusy?.Contains((actor, atTick)) == true;
     private bool ActiveCrewCoordinator(string actor) =>
         skills?.IsActiveCrewCoordinator(actor) == true || parkedSkillsCoordinators?.Contains(actor) == true;
-    private long SocialTick => social?.Tick ?? image.Social?.Events.LastOrDefault()?.Tick ?? 0;
+    private long SocialTick => social?.Tick ?? SocialImageTick(image.Social);
     private int SocialEventCount => social?.Count ?? image.Social?.Events.Length ?? 0;
     private long LifecycleTick => lifecycle?.LastTick ?? image.Lifecycle?.Events.LastOrDefault()?.Tick ?? 0;
     private int LifecycleEventCount => lifecycle?.EventCount ?? image.Lifecycle?.Events.Length ?? 0;
@@ -1995,6 +2039,8 @@ public sealed partial class EngineSession : IDisposable
             CheckSharedClock(request.Tick);
             if (request.CoinAccount != null && households?.HasActiveAccount(request.CoinAccount) == true)
                 throw new ArgumentException("Cannot bind an active household account as a caravan coin account.");
+            if (affect?.HasDailyPolicy == true && request.MigrantIds is { Length: > 0 } && request.Tick < AffectTick)
+                throw new ArgumentException("Caravan migration predates existing daily mood history.");
         }
         bool applied = book.DispatchCaravan(request, identities!, ActiveDepSeq, CheckCaravanParticipantFree, CheckMigrantEligible,
             economy, commerce, lifecycle, chronicle, SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
@@ -2005,7 +2051,10 @@ public sealed partial class EngineSession : IDisposable
         if (applied && request.MigrantIds is { Length: > 0 })
         {
             foreach (string m in request.MigrantIds.OrderBy(id => id, StringComparer.Ordinal))
+            {
+                affect?.FreezeActorAt(m, request.Tick, behavior, identities, social, EmitDailyMoodDelta);
                 NotifyCommandActorLost(m, request.Tick, "migrate");
+            }
         }
         return recorded;
     }
@@ -2015,12 +2064,25 @@ public sealed partial class EngineSession : IDisposable
         ArgumentNullException.ThrowIfNull(request);
         CheckForkMutation(request.Tick);
         var book = Enabled(settlementNetwork, "network");
-        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
-        return RecordApplied(
-            book.ReportCaravanEvent(request, identities!, ActiveDepSeq, economy, commerce, lifecycle, chronicle,
-                SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount),
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (affect?.HasDailyPolicy == true && request.Kind == "abort" &&
+                book.CaravanMigrants(request.CaravanId).Length > 0 && request.Tick < AffectTick)
+                throw new ArgumentException("Caravan abort return predates existing daily mood history.");
+        }
+        bool applied = book.ReportCaravanEvent(request, identities!, ActiveDepSeq, economy, commerce, lifecycle, chronicle,
+            SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
+        bool recorded = RecordApplied(
+            applied,
             request.Tick, "network", "caravan_" + request.Kind, eventId: request.EventId,
             referenceId: request.CaravanId, amount: request.CoinLost == 0 ? null : request.CoinLost);
+        if (applied && request.Kind == "abort")
+        {
+            foreach (string m in book.CaravanMigrants(request.CaravanId))
+                affect?.ReanchorActorAt(m, request.Tick, behavior, identities, social, EmitDailyMoodDelta);
+        }
+        return recorded;
     }
 
     public bool ArriveCaravan(CaravanArriveRequest request)
@@ -2028,12 +2090,24 @@ public sealed partial class EngineSession : IDisposable
         ArgumentNullException.ThrowIfNull(request);
         CheckForkMutation(request.Tick);
         var book = Enabled(settlementNetwork, "network");
-        if (!book.HasEvent(request.EventId)) CheckSharedClock(request.Tick);
-        return RecordApplied(
-            book.ArriveCaravan(request, identities!, ActiveDepSeq, economy, commerce, lifecycle, chronicle,
-                SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount),
+        if (!book.HasEvent(request.EventId))
+        {
+            CheckSharedClock(request.Tick);
+            if (affect?.HasDailyPolicy == true && book.CaravanMigrants(request.CaravanId).Length > 0 && request.Tick < AffectTick)
+                throw new ArgumentException("Caravan arrival predates existing daily mood history.");
+        }
+        bool applied = book.ArriveCaravan(request, identities!, ActiveDepSeq, economy, commerce, lifecycle, chronicle,
+            SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
+        bool recorded = RecordApplied(
+            applied,
             request.Tick, "network", "arriveCaravan", eventId: request.EventId,
             referenceId: request.CaravanId);
+        if (applied)
+        {
+            foreach (string m in book.CaravanMigrants(request.CaravanId))
+                affect?.ReanchorActorAt(m, request.Tick, behavior, identities, social, EmitDailyMoodDelta);
+        }
+        return recorded;
     }
 
     public bool SendDelayedMessage(DelayedMessageRequest request)
@@ -3408,8 +3482,22 @@ public sealed partial class EngineSession : IDisposable
         return RecordApplied(applied, value.Tick, "memory", "observe", eventId: value.EventId,
             actorId: value.Witnesses?.FirstOrDefault(), siteId: value.Site, subjectId: value.Subject, isPrivate: true);
     }
-    public Recollection[] Recall(string actor, int limit = 16, string? subject = null, string? kind = null) =>
-        Enabled(memory, "memory").Recall(actor, limit, subject, kind);
+    public bool SetMemoryPolicy(MemoryPolicy rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        CheckForkMutation();
+        var store = Enabled(memory, "memory");
+        return RecordApplied(store.SetMemoryPolicy(rule), CurrentMaxTick(), "memory", "memoryPolicy",
+            referenceId: rule.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+    public Recollection[] Recall(string actor, int limit = 16, string? subject = null, string? kind = null, string? orderBy = null, long? asOfTick = null)
+    {
+        var store = Enabled(memory, "memory");
+        long nowTick = store.HasMemoryPolicy && asOfTick == null ? CurrentMaxTick() : 0L;
+        return store.Recall(actor, limit, subject, kind, orderBy, asOfTick, nowTick);
+    }
+    public RoutineMemorySummary[] RecallSummaries(string actor, int limit = 32, string? subject = null, string? kind = null, long? asOfTick = null) =>
+        Enabled(memory, "memory").RecallSummaries(actor, limit, subject, kind, asOfTick);
     public bool OpenAccount(OpeningBalance value)
     {
         ArgumentNullException.ThrowIfNull(value);
@@ -4060,7 +4148,8 @@ public sealed partial class EngineSession : IDisposable
                     throw new InvalidDataException("Invalid br2 epoch metadata.");
                 PublishEpochIfBr2(true, restored);
             }
-            else if (restored.Epoch != null || restored.Memory?.Compacted != null ||
+            else if (restored.Epoch != null || restored.Memory?.Compacted != null || restored.Memory?.OwnOutcomes != null ||
+                     restored.Memory?.RoutineSummaries != null ||
                      restored.Economy?.Compacted != null || restored.Workday?.Compacted != null ||
                      restored.Behavior?.Autonomy?.FoldedMap != null || restored.Markets?.Folded != null ||
                      restored.Behavior?.CompactedNeedDeltas != null || restored.Commerce?.State != null ||

@@ -66,7 +66,11 @@ internal sealed class ContextRetrieval
     private readonly Evidence[] anchors;
 
     private static HashSet<string> Identifiers(Evidence e) =>
-        Identifiers(string.Join(' ', e.Id, e.Subject, e.Site, e.Kind, e.Text));
+        e.Basis == "witnessed" || (e.SourceName == null && e.RelayObserverName == null)
+            ? Identifiers(string.Join(' ', e.Id, e.Subject, e.Site, e.Kind, e.Text))
+            : Identifiers(string.Join(' ', e.Id, e.Subject, e.Site, e.Kind,
+                e.SourceName != null ? e.Source : null, e.SourceName,
+                e.RelayObserverName != null ? e.RelayObserver : null, e.Text));
 
     internal static bool CoversQuestion(ContextQuery query, IEnumerable<Evidence> evidence)
     {
@@ -122,7 +126,7 @@ internal sealed class ContextRetrieval
         IEnumerable<Evidence> Read(ContextQuery q)
         {
             if (memory != null) return memory.Visible(q);
-            IEnumerable<Evidence> raw = social?.Visible(q) ?? [];
+            IEnumerable<Evidence> raw = social?.Visible(q, identities) ?? [];
             if (sensors != null && identities != null)
                 raw = raw.Concat(sensors.Visible(q, identities));
             return raw;
@@ -187,6 +191,11 @@ internal sealed class ContextRetrieval
             ScanField(e.Kind, ref length, posLookup, counts, frequencies, touched);
             ScanField(e.Subject, ref length, posLookup, counts, frequencies, touched);
             ScanField(attribution, ref length, posLookup, counts, frequencies, touched);
+            if (e.Basis != "witnessed")
+            {
+                if (e.SourceName != null) ScanField(e.SourceName, ref length, posLookup, counts, frequencies, touched);
+                if (e.RelayObserverName != null && e.RelayObserver != null) ScanField(e.RelayObserver, ref length, posLookup, counts, frequencies, touched);
+            }
             if (includeIds) ScanField(e.Id, ref length, posLookup, counts, frequencies, touched);
             totalLength += length;
             (int Key, int Frequency)[]? matches = null;
@@ -455,7 +464,13 @@ internal sealed class ContextRetrieval
         }
         string Serialize() => JsonSerializer.Serialize(new { world, speaker = Query.ActorId, listener = Query.ListenerId,
             asOfTick = Query.AsOfTick, precedingTopic = Query.Topic, lastQuestion = Query.PreviousQuestion,
-            question = Query.Question, evidence = kept, links = IncludedLinks() }, EngineSession.Json);
+            question = Query.Question,
+            evidence = kept.Select(e => new { e.Id, e.Domain, e.Basis, e.Source, e.Tick, e.Text,
+                e.Site, e.Kind, e.Subject, e.OriginId, e.LessonDepth, e.Practice, e.ChronicleId,
+                e.CauseOf, e.SnapshotRevision, e.SourceName,
+                relayObserver = e.Basis == "witnessed" ? null : e.RelayObserver,
+                relayObserverName = e.Basis == "witnessed" ? null : e.RelayObserverName }),
+            links = IncludedLinks() }, EngineSession.Json);
         string content = Serialize();
         int Size(string json) => Encoding.UTF8.GetByteCount(Instruction) + Encoding.UTF8.GetByteCount(json);
         if (Size(content) > Query.MaxBytes) throw new ArgumentException("Budget too small for the question and fixed messages.");

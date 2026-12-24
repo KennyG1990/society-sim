@@ -7,7 +7,7 @@ public sealed partial class EngineSession
         if (social?.IsDeception(evId) == true || social?.IsHearsay(evId) == true) return false;
         if (social == null && image.Social != null)
         {
-            if (image.Social.Events.Any(e => e.EventId == evId && e.Kind is "tell" or "reading" or "lie" or "courier") ||
+            if (image.Social.Events.Any(e => e.EventId == evId && e.Kind is "tell" or "reading" or "lie" or "courier" or "announceDelivery") ||
                 image.Social.Events.Any(e => e.Kind == "withdraw" && e.Reference == evId))
                 return false;
         }
@@ -113,6 +113,7 @@ public sealed partial class EngineSession
         ArgumentNullException.ThrowIfNull(input);
         CheckForkMutation(input.Tick);
         var book = Enabled(lifecycle, "identity");
+        bool returningFromMigration = input.Kind == "arrive" && book.IsMigrated(input.ActorId);
         if (!book.HasEvent(input.EventId))
         {
             if (input.Reason != null && (input.Reason.StartsWith("caravan:", StringComparison.Ordinal) ||
@@ -134,11 +135,12 @@ public sealed partial class EngineSession
                 throw new ArgumentException("In-transit actor cannot undergo local lifecycle arrival, migration, death, stage, or care transitions.");
             if (input.Kind is "death" or "migrate" && !book.HasEvent(input.EventId) && parkedCommandActors?.Contains(input.ActorId) == true)
                 throw new InvalidOperationException("Restore command context before lifecycle departure.");
-            if (input.Kind == "death" && affect != null)
+            if (affect != null && (input.Kind == "death" ||
+                (affect.HasDailyPolicy && (input.Kind == "migrate" || returningFromMigration))))
             {
                 CheckParkedClock(input.Tick);
                 if (input.Tick < SocialTick || input.Tick < LifecycleTick || (behavior != null && input.Tick > behavior.Now))
-                    throw new ArgumentException("Lifecycle death clock conflicts with active affect, social, lifecycle, or behavior clock.");
+                    throw new ArgumentException($"Lifecycle {input.Kind} clock conflicts with active affect, social, lifecycle, or behavior clock.");
             }
             if (terminalActors.Contains(input.ActorId) ||
                 (social != null ? !social.Present(input.ActorId) : parkedExits?.Contains(input.ActorId) == true))
@@ -160,36 +162,58 @@ public sealed partial class EngineSession
         string[]? grieving = input.Kind == "death" && affect != null && !book.HasEvent(input.EventId)
             ? book.GuardianAndWardsOf(input.ActorId)
             : null;
+        HashSet<string>? deathHouseholdPeers = input.Kind == "death" && affect?.HasLossSpread == true && !book.HasEvent(input.EventId)
+            ? households?.CoMembersOf(input.ActorId)
+            : null;
+        if (input.Kind == "death" && affect?.HasLossSpread == true && !book.HasEvent(input.EventId))
+        {
+            var (activeForDeath, existingHome) = book.ActiveActorInfo(input.ActorId);
+            if (activeForDeath && input.Tick >= book.CurrentTick && !HasBlockingCommitments(input.ActorId, input.Tick))
+                ValidateDeathLossSpread(input, grieving, deathHouseholdPeers, input.HomeSite ?? existingHome);
+        }
         bool applied = book.Record(input, identities!, a => HasBlockingCommitments(a, input.Tick),
             hasWorkBlockers: a => HasWorkEligibilityBlockers(a, input.Tick));
         if (applied && input.Kind == "death")
         {
             terminalActors.Add(input.ActorId);
             cooperation?.People.Remove(input.ActorId);
+            affect?.FreezeActorAt(input.ActorId, input.Tick, behavior, identities, social, EmitDailyMoodDelta);
             behavior?.Retire(input.ActorId, input.Tick);
-            if (affect != null && grieving is { Length: > 0 })
+            if (affect != null)
             {
                 string? site = input.HomeSite ?? book.DeathHomeSite(input.EventId);
-                foreach (string related in grieving)
+                if (grieving is { Length: > 0 })
                 {
-                    if (Departed(related)) continue;
-                    bool autoApplied = affect.Record(
-                        new(AffectHookId("auto/death/" + input.EventId + "/" + related), input.Tick, related,
-                            "bereavement", input.EventId, OtherActorId: input.ActorId, Site: site, Intensity: 2, Private: false),
-                        identities!.Known,
-                        ActiveDepSeq,
-                        (obs, kind, ev, other, evSite, at) => AffectEvidenceBasis(obs, kind, ev, other, evSite, at, memory, social, lifecycle),
-                        SocialTick,
-                        LifecycleTick,
-                        SocialEventCount,
-                        LifecycleEventCount,
-                        autoHook: true);
-                    if (autoApplied)
-                        EmitDelta(input.Tick, "affect", "bereavement",
-                            eventId: AffectHookId("auto/death/" + input.EventId + "/" + related),
-                            actorId: related, otherActorId: input.ActorId, siteId: site, referenceId: input.EventId);
+                    foreach (string related in grieving)
+                    {
+                        if (Departed(related)) continue;
+                        bool autoApplied = affect.Record(
+                            new(AffectHookId("auto/death/" + input.EventId + "/" + related), input.Tick, related,
+                                "bereavement", input.EventId, OtherActorId: input.ActorId, Site: site, Intensity: 2, Private: false),
+                            identities!.Known,
+                            ActiveDepSeq,
+                            (obs, kind, ev, other, evSite, at) => AffectEvidenceBasis(obs, kind, ev, other, evSite, at, memory, social, lifecycle),
+                            SocialTick,
+                            LifecycleTick,
+                            SocialEventCount,
+                            LifecycleEventCount,
+                            autoHook: true);
+                        if (autoApplied)
+                            EmitDelta(input.Tick, "affect", "bereavement",
+                                eventId: AffectHookId("auto/death/" + input.EventId + "/" + related),
+                                actorId: related, otherActorId: input.ActorId, siteId: site, referenceId: input.EventId);
+                    }
                 }
+                ApplyDeathLossSpread(input, grieving, deathHouseholdPeers, site);
             }
+        }
+        else if (applied && input.Kind == "migrate")
+        {
+            affect?.FreezeActorAt(input.ActorId, input.Tick, behavior, identities, social, EmitDailyMoodDelta);
+        }
+        else if (applied && returningFromMigration)
+        {
+            affect?.ReanchorActorAt(input.ActorId, input.Tick, behavior, identities, social, EmitDailyMoodDelta);
         }
         bool recorded = RecordApplied(applied, input.Tick, "lifecycle", input.Kind, eventId: input.EventId,
             actorId: input.ActorId, otherActorId: input.GuardianId, siteId: input.HomeSite,

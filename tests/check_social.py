@@ -190,6 +190,50 @@ def succession(root):
     print("PASS group contest, founder exit and successor without inherited private knowledge")
 
 
+def announcements(root):
+    path = root / "announcements.json"
+    slot = path.with_suffix(".sim")
+    config = dict(version=1, world="ann-public", enable=["identity", "memory", "behavior", "retrieval", "social"],
+                  provides=["actorIds", "opportunities", "actionOutcomes", "witnesses"])
+    path.write_text(json.dumps(config))
+    with GameConnection(path, slot) as g:
+        for who in ("ada", "bob", "carl", "player"):
+            g.call("bindActor", actorId=who, hostKey=who, kind="unit", capabilities=["witness"])
+        g.call("defineNeed", needId="rest", capacity=100, decay=0)
+        g.call("defineResource", resourceId="bed", capacity=2)
+        g.call("defineAction", actionId="sleep", version=1, resourceId="bed", units=1, duration=2,
+               effects=[dict(needId="rest", delta=50)])
+        g.call("addNeed", actorId="ada", needId="rest", level=100)
+        g.call("addNeed", actorId="bob", needId="rest", level=100)
+        g.call("addNeed", actorId="carl", needId="rest", level=100)
+        g.call("setupAutonomy", sites=[site("square", ["inn"]), site("inn", ["square"])])
+        g.call("enrollActor", actorId="ada", home="square")
+        g.call("enrollActor", actorId="bob", home="inn")
+        g.call("enrollActor", actorId="carl", home="inn")
+        # Non-enrolled bound actor ("player") fails if wrong name is also present, succeeds when all valid.
+        denied(g, "announceSocial", announcementId="bad-1", tick=0, siteId="square",
+               subject="gate", predicate="state", value="closed", learnUntil=10,
+               presentActors=["ada", "missing-actor"])
+        assert g.call("socialStatus", actorId="ada")["reports"] == []
+        res = g.call("announceSocial", announcementId="ann-gate", tick=0, siteId="square",
+                     subject="gate", predicate="state", value="closed", learnUntil=10, until=20,
+                     text="the north gate is closed", presentActors=["ada", "player"])
+        assert res["applied"] and set(res["recipients"]) == {"ada", "player"}
+        # Shared occurrence allows matching witness reports and relay while rejecting disagreeing claims.
+        g.call("recordSocial", eventId="see-a", tick=0, actorId="ada", kind="see",
+               subject="bridge", predicate="span", value="intact", until=20, occurrence="occ-br")
+        g.call("recordSocial", eventId="see-b", tick=0, actorId="bob", kind="see",
+               subject="bridge", predicate="span", value="intact", until=20, occurrence="occ-br")
+        assert g.call("recordSocial", eventId="ab-tell", tick=0, actorId="bob", kind="tell", other="carl", reference="see-b")["applied"]
+        denied(g, "recordSocial", eventId="occ-bad", tick=0, actorId="carl", kind="see",
+               subject="bridge", predicate="span", value="broken", occurrence="occ-br")
+        prompt = g.call("compileContext", actorId="ada", question="north gate closed", asOfTick=0)
+        assert any(e["basis"] == "reported" and e["source"] == "square" and "I heard at square: " in e["text"]
+                   for e in prompt["evidence"]), prompt
+        g.call("save")
+    print("PASS site announcements and shared occurrences via public CLI/starter API")
+
+
 if __name__=="__main__":
     if not __debug__:raise RuntimeError("Enable assertions")
     with TemporaryDirectory() as tmp:
@@ -204,3 +248,4 @@ if __name__=="__main__":
         succession(folder)
         print("PASS 14 route cases, 1000 repeats, provenance, disclosure, correction, obligations and reload")
         crowded(folder)
+        announcements(folder)
