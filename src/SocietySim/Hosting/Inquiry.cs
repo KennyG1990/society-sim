@@ -631,7 +631,7 @@ internal sealed partial class Behavior
         Require(book.Waits.All(w => w != null && Any(w.Condition) && w.Better is >= 0 and <= MaxCount && w.Ticks >= 0 && w.Ticks <= 16L * MaxCost && w.Better + w.Ticks > 0 && Past(w.Tick)) &&
             book.Waits.Select(w => w.Condition).Distinct(StringComparer.Ordinal).Count() == book.Waits.Length, "Invalid saved wait finding.");
         Require(book.Heard == null || book.Heard.Length > 0 && book.Heard.Length <= inquiry!.MaxFindings && book.Heard.All(h => h != null && h.ActionId != null && actions.ContainsKey(h.ActionId) &&
-                Any(h.Condition) && h.Elsewhere != false && Count(h.Better, h.Same) && h.Better > 0 && Past(h.Tick) && h.Ticks >= 0 && h.Ticks <= h.Better * h.Tick && h.Hops > 0 && h.Hops <= inquiry.TellHops &&
+                Any(h.Condition) && h.Elsewhere != false && Count(MaxTries, h.Better, h.Same) && h.Better > 0 && Past(h.Tick) && h.Ticks >= 0 && h.Ticks <= h.Better * h.Tick && h.Hops > 0 && h.Hops <= inquiry.TellHops &&
                 ModuleCatalog.ValidId(h.From) && ModuleCatalog.ValidId(h.Source) && h.From != mind.Profile.ActorId && h.Source != mind.Profile.ActorId && h.Hops == 1 == (h.From == h.Source)) &&
             book.Heard.Select(h => (h.ActionId, h.Condition, h.Elsewhere)).Distinct().Count() == book.Heard.Length, "Invalid saved hearsay.");
         Require(book.Asked == null || inquiry!.TellHops != null && book.Asked.Length is > 0 and <= MaxAsked && book.Asked.All(a => a != null && ModuleCatalog.ValidId(a.ActorId) && a.ActorId != mind.Profile.ActorId && Past(a.Tick)) &&

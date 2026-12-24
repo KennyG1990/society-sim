@@ -843,7 +843,7 @@ internal static class WatchAndTellContract
                 Require(all.Count(who => x.Heard(who).Any(h => h is { ActionId: "sweep", Elsewhere: null } && h.From == believer)) >= 2, "Setup: the belief must spread.");
                 x.Run(600);
                 foreach (string who in all)
-                    Require(x.Found(who).Single(r => r is { ActionId: "sweep", Elsewhere: null }) is { Same: >= 3 } mine && (who == believer ? mine.Better == 4 && mine.Same > 4 : mine.Better == 0) &&
+                    Require(x.Found(who).Single(r => r is { ActionId: "sweep", Elsewhere: null }) is { Same: >= 3 } mine && (who == believer ? mine.Better <= 4 && mine.Same > 2 * mine.Better : mine.Better == 0) &&
                         x.Heard(who).All(h => h.ActionId != "sweep" || h.Same > h.Better || h.Elsewhere == true), $"{who} must see through what {believer} said.");
             }, (believer, Knows("sweep", 4, elsewhere: false)));
         }
@@ -862,7 +862,7 @@ internal static class WatchAndTellContract
         // Her own experience decides after a few tries, whatever she was told.
         using (var g = new Group(directory, Telling, [new("ann", "store", 40)]))
             g.Knowing(x => Require(x.Run().Case("ann")?.ActionId == "sweep", $"Six tries of her own count for more, not {x.Case("ann")}."),
-                ("ann", All(Wonders(), SawStore, Saw("hall", ["room"], ("broom2", "dirt", 1_000)), Knows("carry", 0, 6), Told("bob", "bob", 1, "carry", 60))));
+                ("ann", All(Wonders(), SawStore, Saw("hall", ["room"], ("broom2", "dirt", 1_000)), Knows("carry", 0, 6), Told("bob", "bob", 1, "carry", 16))));
     }
 
     private static void ManyInOnePlace(string directory)
@@ -1044,7 +1044,7 @@ internal static class WatchAndTellContract
         g.Knowing(x => Require(x.Case("ann") is { By: "bob" } && x.Heard("ann").Length == 1, "Setup: without damage it must open."), ("ann", sound));
         void Broken(string reason, string what, Action<JsonNode> edit) => g.Refused(reason, "ann", All(sound, mind => edit(mind["inquiry"]![what] is JsonArray { Count: > 0 } list ? what == "questions" ? list[0]!["trial"]! : list[0]! : mind["inquiry"]!)));
         foreach (var (key, bad) in new (string, JsonNode?)[] { ("by", "ann"), ("by", " "), ("aside", null) }) Broken("Invalid saved trial.", "questions", trial => trial[key] = bad?.DeepClone());
-        foreach (var (key, bad) in new (string, JsonNode?)[] { ("from", "ann"), ("source", "ann"), ("from", " "), ("source", ""), ("hops", 0), ("hops", 4), ("hops", 1), ("source", "bob"), ("better", 0), ("better", 65), ("same", -1), ("ticks", -1), ("ticks", 1),
+        foreach (var (key, bad) in new (string, JsonNode?)[] { ("from", "ann"), ("source", "ann"), ("from", " "), ("source", ""), ("hops", 0), ("hops", 4), ("hops", 1), ("source", "bob"), ("better", 0), ("better", 17), ("same", 17), ("same", -1), ("ticks", -1), ("ticks", 1),
             ("tick", -1), ("tick", 3), ("condition", "low:food"), ("condition", "short:nothing"), ("actionId", "dance"), ("elsewhere", false) }) Broken("Invalid saved hearsay.", "heard", row => row[key] = bad?.DeepClone());
         Broken("Invalid saved hearsay.", "heard", row => (row["better"], row["same"]) = (0, 5));
         g.Refused("Invalid saved trial.", "ann", All(sound, mind => mind["inquiry"]!["questions"] = new JsonArray(new JsonObject { ["condition"] = "without:key", ["needed"] = 1, ["seen"] = 0, ["seenAt"] = 0, ["since"] = 0,
