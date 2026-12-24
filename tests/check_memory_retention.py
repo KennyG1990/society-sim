@@ -84,12 +84,16 @@ def check_memory_retention(starter_zip: Path) -> None:
 
             sums = g.call("recallSummaries", actorId="ada")
             assert len(sums) == 1 and sums[0]["count"] == 22 and sums[0]["firstTick"] == 2 and sums[0]["lastTick"] == 23 and sums[0]["latestText"] == "Routine step 21.", sums
+            assert g.call("recallSummaries", actorId="ada", asOfTick=15) == []
+            assert g.call("recallSummaries", actorId="ada", asOfTick=23) == sums
             assert len(g.call("recallSummaries", actorId="ada", subject="logs", kind="chore", limit=1)) == 1
             assert g.call("recallSummaries", actorId="ada", subject="other") == []
 
             insp = g.call("inspectActor", actorId="ada", view="actor", memoryOrderBy="weight", memoryLimit=6)
             assert insp["epistemic"]["memories"][0]["eventId"] == "heavy", insp["epistemic"]["memories"]
             assert len(insp["epistemic"]["routineSummaries"]) == 1, insp["epistemic"]["routineSummaries"]
+            insp_15 = g.call("inspectActor", actorId="ada", view="actor", asOfTick=15, memoryLimit=6)
+            assert insp_15["epistemic"]["routineSummaries"] == [], insp_15["epistemic"]
             insp_peer = g.call("inspectActor", actorId="ada", view="actor", observerId="bob", memoryLimit=6)
             assert insp_peer["epistemic"].get("routineSummaries") is None, insp_peer["epistemic"]
 

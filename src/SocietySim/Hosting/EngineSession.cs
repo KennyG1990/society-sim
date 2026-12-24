@@ -84,6 +84,7 @@ public sealed partial class EngineSession : IDisposable
     private readonly string? slot;
     private FileStream? lease;
     private Image image;
+    private long parkedImageMaxTick;
     private PersonalMemory? memory;
     private AccountLedger? economy;
     private CivicServices? civic;
@@ -651,6 +652,7 @@ public sealed partial class EngineSession : IDisposable
         affect?.AttachDailyContext(behavior, identities, social, ActiveDepSeq, EmitDailyMoodDelta);
         if (memory != null && identities != null)
             foreach (var actor in identities.ActorIds) memory.Register(actor);
+        parkedImageMaxTick = ComputeParkedImageMaxTick(image);
     }
 
     private Image Capture() => new(world, memory?.Capture() ?? image.Memory, economy?.Capture() ?? image.Economy,
@@ -897,16 +899,27 @@ public sealed partial class EngineSession : IDisposable
         return t;
     }
 
+    private static long ComputeParkedImageMaxTick(Image img)
+    {
+        long t = SocialImageTick(img.Social);
+        t = Math.Max(t, MemoryImageTick(img.Memory));
+        t = Math.Max(t, MaxTickOrZero(img.Households?.Events, e => e.Tick));
+        t = Math.Max(t, MaxTickOrZero(img.Chronicle?.Entries, e => e.Tick));
+        t = Math.Max(t, MaxTickOrZero(img.Contests?.Outcomes, o => o.Tick));
+        t = Math.Max(t, CivicImageTick(img.Civic));
+        return t;
+    }
+
     internal long CurrentMaxTick()
     {
-        long t = Math.Max(SocialNow, SocialImageTick(image.Social));
-        t = Math.Max(t, memory?.LastTick ?? MemoryImageTick(image.Memory));
+        long t = Math.Max(SocialNow, parkedImageMaxTick);
+        t = Math.Max(t, memory?.LastTick ?? 0L);
         t = Math.Max(t, LifecycleTick);
-        t = Math.Max(t, households?.LastTick ?? MaxTickOrZero(image.Households?.Events, e => e.Tick));
+        t = Math.Max(t, households?.LastTick ?? 0L);
         t = Math.Max(t, workday?.Tick ?? image.Workday?.View.Tick ?? 0);
-        t = Math.Max(t, chronicle?.LastTick ?? MaxTickOrZero(image.Chronicle?.Entries, e => e.Tick));
-        t = Math.Max(t, contests?.LastTick ?? MaxTickOrZero(image.Contests?.Outcomes, o => o.Tick));
-        t = Math.Max(t, civic?.LastTick ?? CivicImageTick(image.Civic));
+        t = Math.Max(t, chronicle?.LastTick ?? 0L);
+        t = Math.Max(t, contests?.LastTick ?? 0L);
+        t = Math.Max(t, civic?.LastTick ?? 0L);
         t = Math.Max(t, command?.Tick ?? (image.Command?.Tick ?? 0));
         t = Math.Max(t, regions?.Tick ?? (image.Regions?.Tick ?? 0));
         t = Math.Max(t, sensors?.Tick ?? (image.Sensors?.Tick ?? 0));
@@ -3476,10 +3489,14 @@ public sealed partial class EngineSession : IDisposable
         return RecordApplied(store.SetMemoryPolicy(rule), CurrentMaxTick(), "memory", "memoryPolicy",
             referenceId: rule.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
-    public Recollection[] Recall(string actor, int limit = 16, string? subject = null, string? kind = null, string? orderBy = null, long? asOfTick = null) =>
-        Enabled(memory, "memory").Recall(actor, limit, subject, kind, orderBy, asOfTick, CurrentMaxTick());
-    public RoutineMemorySummary[] RecallSummaries(string actor, int limit = 32, string? subject = null, string? kind = null) =>
-        Enabled(memory, "memory").RecallSummaries(actor, limit, subject, kind);
+    public Recollection[] Recall(string actor, int limit = 16, string? subject = null, string? kind = null, string? orderBy = null, long? asOfTick = null)
+    {
+        var store = Enabled(memory, "memory");
+        long nowTick = store.HasMemoryPolicy && asOfTick == null ? CurrentMaxTick() : 0L;
+        return store.Recall(actor, limit, subject, kind, orderBy, asOfTick, nowTick);
+    }
+    public RoutineMemorySummary[] RecallSummaries(string actor, int limit = 32, string? subject = null, string? kind = null, long? asOfTick = null) =>
+        Enabled(memory, "memory").RecallSummaries(actor, limit, subject, kind, asOfTick);
     public bool OpenAccount(OpeningBalance value)
     {
         ArgumentNullException.ThrowIfNull(value);

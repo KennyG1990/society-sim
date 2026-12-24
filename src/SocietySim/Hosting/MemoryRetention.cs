@@ -67,18 +67,20 @@ internal sealed partial class PersonalMemory
         return (int)Math.Max(0L, baseW - loss);
     }
 
-    public RoutineMemorySummary[] RecallSummaries(string actor, int limit = 32, string? subject = null, string? kind = null)
+    public RoutineMemorySummary[] RecallSummaries(string actor, int limit = 32, string? subject = null, string? kind = null, long? asOfTick = null)
     {
         ModuleCatalog.CheckId(actor, nameof(actor));
         if (limit is < 1 or > 256) throw new ArgumentOutOfRangeException(nameof(limit));
         if (subject != null) ModuleCatalog.CheckId(subject, nameof(subject));
         if (kind != null) ModuleCatalog.CheckId(kind, nameof(kind));
+        if (asOfTick is < 0) throw new ArgumentException("Supply a nonnegative asOfTick.");
         if (!actors.ContainsKey(actor)) throw new ArgumentException("Unknown actor.");
         if (!routineSummaries.TryGetValue(actor, out var dict) || dict.Count == 0) return [];
 
         var list = new List<RoutineMemorySummary>(dict.Count);
         foreach (var s in dict.Values)
         {
+            if (asOfTick != null && s.LastTick > asOfTick.Value) continue;
             if ((subject == null || s.Subject == subject) && (kind == null || s.Kind == kind))
                 list.Add(s);
         }
@@ -269,6 +271,7 @@ internal sealed partial class PersonalMemory
 
             var dict = new Dictionary<SummaryKey, RoutineMemorySummary>(items.Length);
             SummaryKey? prevKey = null;
+            long actorTotal = 0;
             foreach (var s in items)
             {
                 if (s == null ||
@@ -283,8 +286,11 @@ internal sealed partial class PersonalMemory
                 if (prevKey != null && CompareKeys(prevKey.Value, key) >= 0)
                     throw new InvalidDataException("Unsorted or duplicate routine summary key in checkpoint.");
                 prevKey = key;
+                actorTotal += s.Count;
                 dict.Add(key, s);
             }
+            if (compacted.FoldedCount < int.MaxValue && actorTotal > compacted.FoldedCount)
+                throw new InvalidDataException("Invalid routine summary count sum in checkpoint.");
             book.routineSummaries.Add(group.ActorId, dict);
         }
     }
@@ -311,20 +317,14 @@ internal sealed partial class PersonalMemory
             dict.Clear();
             return;
         }
-        while (dict.Count > maxCount)
-        {
-            SummaryKey? victimKey = null;
-            RoutineMemorySummary? victim = null;
-            foreach (var (key, val) in dict)
-            {
-                if (victim == null || CompareVictim(val, key, victim, victimKey!.Value) < 0)
-                {
-                    victimKey = key;
-                    victim = val;
-                }
-            }
-            dict.Remove(victimKey!.Value);
-        }
+        int drop = dict.Count - maxCount;
+        if (drop <= 0) return;
+        var entries = new List<(SummaryKey Key, RoutineMemorySummary Value)>(dict.Count);
+        foreach (var (key, val) in dict)
+            entries.Add((key, val));
+        entries.Sort(static (a, b) => CompareVictim(a.Value, a.Key, b.Value, b.Key));
+        for (int i = 0; i < drop; i++)
+            dict.Remove(entries[i].Key);
     }
 
     private static int CompareVictim(RoutineMemorySummary a, SummaryKey ak, RoutineMemorySummary b, SummaryKey bk)

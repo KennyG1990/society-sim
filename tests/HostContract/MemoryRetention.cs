@@ -55,6 +55,7 @@ internal static class MemoryRetentionContract
         CheckValidationTamperForkAndParkedMemory(directory);
         CheckOwnOutcomesAndSaturationAndTieBreaks(directory);
         CheckPolicyEdgeCasesFiltersBr1AndEconomyOnlyActor(directory);
+        CheckRemainingMutationAndValidationGaps(directory);
         CheckTwoHundredRandomWorldsZeroDiffWithoutPolicy(directory);
         Console.WriteLine("PASS MemoryRetention (#442 Part 1): weighty survival, recent-slot isolation, world-clock fade, routine summaries, idempotency, saturation/ties/edge-cases, tamper guards, and 200-world zero-diff parity.");
     }
@@ -603,6 +604,38 @@ internal static class MemoryRetentionContract
                 $"Expected saturation at int.MaxValue, got summary={sum.Count}, epoch={reSat.ReadStats().Epoch!.FoldedObservations}.");
         });
 
+        // (b2) Multi-bucket saturation: FoldedCount saturates at int.MaxValue while per-actor summary counts sum > int.MaxValue.
+        string satMultiSlot = Path.Combine(root, "sat-multi.sim");
+        var satMultiMf = Manifest("w-satm", ["identity"], [], "br2",
+            new CompactionPolicy(RetainObservations: 0, RetainTransfers: 0, RetainUses: 0));
+        using (var s = EngineSession.Connect(satMultiMf, satMultiSlot))
+        {
+            s.BindActor(new("ada", "ada", "person", Capabilities: ["witness"]));
+            s.SetMemoryPolicy(new(1, RetainWeighty: 0, MaxRoutineSummaries: 8));
+            s.Observe(new("m-a", 1, "Mill 0.", ["ada"], Site: "mill", Kind: "chore", Subject: "flour"));
+            s.Observe(new("m-b", 2, "Bake 0.", ["ada"], Site: "oven", Kind: "chore", Subject: "bread"));
+            s.Save();
+        }
+        SaveEdits.Open(satMultiMf, satMultiSlot, d =>
+        {
+            d["memory"]!["compacted"]!["foldedCount"] = int.MaxValue - 1;
+            d["epoch"]!["foldedObservations"] = int.MaxValue - 1;
+            var arr = d["memory"]!["routineSummaries"]![0]!["summaries"]!.AsArray();
+            arr[0]!["count"] = 1_500_000_000;
+            arr[1]!["count"] = 647_483_646; // 1_500_000_000 + 647_483_646 == int.MaxValue - 1
+        }, opened =>
+        {
+            opened.Observe(new("m-a2", 3, "Mill 1.", ["ada"], Site: "mill", Kind: "chore", Subject: "flour"));
+            opened.Observe(new("m-b2", 4, "Bake 1.", ["ada"], Site: "oven", Kind: "chore", Subject: "bread"));
+            opened.Save();
+            byte[] satBytes = opened.ExportCheckpointBytes(out string satSha);
+            using var reMulti = EngineSession.OpenFromBytes(satMultiMf, satBytes, satSha);
+            var sums = reMulti.RecallSummaries("ada");
+            long total = sums.Sum(x => x.Count);
+            Require(reMulti.ReadStats().Epoch!.FoldedObservations == int.MaxValue && total == (long)int.MaxValue + 1,
+                $"Multi-bucket saturation failed reopen: folded={reMulti.ReadStats().Epoch!.FoldedObservations}, sum={total}.");
+        });
+
         // (c) Eviction tie-breakers: equal LastTick -> smaller Count evicted first; equal (LastTick, Count) -> smaller (Kind, Site, Subject) incl. null evicted first.
         string tieCountSlot = Path.Combine(root, "tie-count.sim");
         var tieMf = Manifest("w-tie-cnt", ["identity"], [], "br2",
@@ -742,6 +775,182 @@ internal static class MemoryRetentionContract
         {
             d["memory"]!["routineSummaries"] = new JsonArray();
         }, seal: false);
+    }
+
+    // Covers the 26 mutation gaps identified in PR #474 review: non-memory world clock, witnessless (empty) retention,
+    // no-filter asOfTick, weight+subject filter, no-policy EffectiveWeight==null, top-N summary limit, inspector limits,
+    // damaged summary fields, large windows*fadePerWindow overflow, kept OwnOutcomes listing, and exhausted fork budgets.
+    private static void CheckRemainingMutationAndValidationGaps(string root)
+    {
+        // 1. Non-memory world clock (chronicle/social) governs fade on BOTH Recall and br2 Save; future o.Tick never fades negatively.
+        string clkSlot = Path.Combine(root, "nonmem-clock.sim");
+        var clkMf = Manifest("w-nmc", ["identity", "chronicle"], [], "br2",
+            new CompactionPolicy(RetainObservations: 0, RetainTransfers: 0, RetainUses: 0));
+        using (var s = EngineSession.Connect(clkMf, clkSlot))
+        {
+            s.BindActor(new("ada", "ada", "person", Capabilities: ["witness"]));
+            s.SetMemoryPolicy(new(1, RetainWeighty: 2, FadePerWindow: 10, FadeWindowTicks: 1, LifetimeFloorWeight: 900, MaxRoutineSummaries: 8));
+            s.Observe(new("w100", 1, "At tick 1.", ["ada"], Kind: "k", Subject: "sub") { Weight = 150 });
+            s.RecordChronicle(new("chr-11", 11, "fact", 50, "World moved to 11."));
+            Require(s.Recall("ada", orderBy: "weight").Single().EffectiveWeight == 50,
+                "Recall without asOfTick did not use Chronicle world clock.");
+            s.RecordChronicle(new("chr-16", 16, "fact", 50, "World moved to 16."));
+            Require(s.Recall("ada", orderBy: "weight").Single().EffectiveWeight == 0,
+                "Recall did not fade to 0 at world clock 16.");
+            s.Save();
+        }
+        using (var reClk = EngineSession.OpenVerified(clkMf, clkSlot, DigestHex(clkSlot)))
+            Require(reClk.Recall("ada").Length == 0 && reClk.RecallSummaries("ada").Single().Count == 1,
+                "Save did not fade against Chronicle world clock.");
+
+        // 2. Witnessless (Witnesses: []) observations obey RetainObservations + RetainWeighty without polluting actor summaries.
+        string wlSlot = Path.Combine(root, "witnessless.sim");
+        var wlMf = Manifest("w-wl", ["identity"], [], "br2",
+            new CompactionPolicy(RetainObservations: 2, RetainTransfers: 0, RetainUses: 0));
+        using (var s = EngineSession.Connect(wlMf, wlSlot))
+        {
+            s.BindActor(new("ada", "ada", "person", Capabilities: ["witness"]));
+            s.SetMemoryPolicy(new(1, RetainWeighty: 1, MaxRoutineSummaries: 8));
+            s.Observe(new("wl-h1", 1, "Witnessless heavy.", [], Kind: "k", Subject: "wl") { Weight = 900 });
+            s.Observe(new("wl-h2", 2, "Witnessless lighter.", [], Kind: "k", Subject: "wl") { Weight = 500 });
+            s.Observe(new("wl-r1", 3, "Witnessless mid.", [], Kind: "k", Subject: "wl"));
+            s.Observe(new("wl-r2", 4, "Witnessless rec1.", [], Kind: "k", Subject: "wl"));
+            s.Observe(new("wl-r3", 5, "Witnessless rec2.", [], Kind: "k", Subject: "wl"));
+            s.Observe(new("ada-1", 6, "Ada obs.", ["ada"], Kind: "k"));
+            s.Save();
+        }
+        var wlMem = SaveEdits.Read(wlSlot)["memory"]!;
+        var wlKeptIds = wlMem["events"]!.AsArray().Select(e => e!["eventId"]!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
+        Require(wlKeptIds.SetEquals(["wl-h1", "wl-r2", "wl-r3", "ada-1"]),
+            $"Unexpected witnessless retention set: {string.Join(",", wlKeptIds)}.");
+        var wlHashes = wlMem["compacted"]!["foldedHashes"]!.AsObject();
+        Require((int)wlMem["compacted"]!["foldedCount"]! == 2 && wlHashes.ContainsKey("wl-h2") && wlHashes.ContainsKey("wl-r1") && !wlMem.AsObject().ContainsKey("routineSummaries"),
+            "Witnessless folded obs wrong count/hashes or leaked into routineSummaries.");
+
+        // 3. Weight+subject filter, no-filter asOfTick, no-policy EffectiveWeight==null, top-N summaries, and inspector controls.
+        string rdSlot = Path.Combine(root, "reading-inspector.sim");
+        var rdMf = Manifest("w-rd", ["identity"], [], "br2",
+            new CompactionPolicy(RetainObservations: 0, RetainTransfers: 0, RetainUses: 0));
+        using (var s = EngineSession.Connect(rdMf, rdSlot))
+        {
+            s.BindActor(new("ada", "ada", "person", Capabilities: ["witness"]));
+            s.Observe(new("sub-b-hi", 1, "B heavy.", ["ada"], Kind: "k", Subject: "subB") { Weight = 900 });
+            s.Observe(new("sub-a-lo", 2, "A light.", ["ada"], Kind: "k", Subject: "subA") { Weight = 100 });
+            s.Observe(new("later-10", 10, "At ten.", ["ada"], Kind: "k"));
+            Require(s.Recall("ada", limit: 8, orderBy: "recent").All(r => r.EffectiveWeight == null) &&
+                    s.Recall("ada", limit: 8, orderBy: "weight").All(r => r.EffectiveWeight == null) &&
+                    s.Recall("ada", limit: 8, asOfTick: 5).All(r => r.EffectiveWeight == null && r.Tick <= 5),
+                "Expected EffectiveWeight == null without policy and cutoff with no subject/kind filter.");
+            Require(s.Recall("ada", limit: 8, subject: "subA", orderBy: "weight").Single().EventId == "sub-a-lo",
+                "Recall(orderBy: 'weight', subject) ignored subject filter.");
+        }
+
+        string sumOrdSlot = Path.Combine(root, "sum-order.sim");
+        using (var s = EngineSession.Connect(rdMf with { World = "w-sum-ord" }, sumOrdSlot))
+        {
+            s.BindActor(new("ada", "ada", "person", Capabilities: ["witness"]));
+            s.SetMemoryPolicy(new(1, RetainWeighty: 0, FadePerWindow: 10, FadeWindowTicks: 5, LifetimeFloorWeight: 900, MaxRoutineSummaries: 8));
+            for (int t = 10; t <= 40; t += 10)
+                s.Observe(new($"s-{t}", t, $"Step {t}.", ["ada"], Kind: "k", Subject: $"subj{t}"));
+            s.Save();
+        }
+        using (var re = EngineSession.OpenVerified(rdMf with { World = "w-sum-ord" }, sumOrdSlot, DigestHex(sumOrdSlot)))
+        {
+            var top2 = re.RecallSummaries("ada", limit: 2);
+            Require(top2.Select(x => x.Subject).SequenceEqual(["subj40", "subj30"]),
+                $"RecallSummaries limit=2 returned wrong slice: {string.Join(",", top2.Select(x => x.Subject))}.");
+            Reject<ArgumentException>(() => re.RecallSummaries("ada", asOfTick: -1), "asOfTick");
+        }
+
+        // Inspector limit, order, and EffectiveWeight checks + partial summary window (FirstTick=10, LastTick=20 -> omitted at 15).
+        string inspSlot = Path.Combine(root, "insp-gaps.sim");
+        using (var s = EngineSession.Connect(rdMf with { World = "w-insp" }, inspSlot))
+        {
+            s.BindActor(new("ada", "ada", "person", Capabilities: ["witness"]));
+            s.SetMemoryPolicy(new(1, RetainWeighty: 2, FadePerWindow: 10, FadeWindowTicks: 5, LifetimeFloorWeight: 900, MaxRoutineSummaries: 8));
+            s.Observe(new("f10", 10, "Fold 10.", ["ada"], Kind: "fold"));
+            s.Observe(new("f20", 20, "Fold 20.", ["ada"], Kind: "fold"));
+            s.Observe(new("w-hi", 25, "High.", ["ada"], Kind: "k") { Weight = 500 });
+            s.Observe(new("w-lo", 30, "Low.", ["ada"], Kind: "k") { Weight = 200 });
+            s.Save();
+        }
+        using (var re = EngineSession.OpenVerified(rdMf with { World = "w-insp" }, inspSlot, DigestHex(inspSlot)))
+        {
+            var lim0 = re.InspectActor(new("ada", "actor", MemoryLimit: 0));
+            Require(lim0.Epistemic.Memories.Length == 0 && lim0.Epistemic.RoutineSummaries!.Length == 0, "MemoryLimit=0 leaked items.");
+            var lim1W = re.InspectActor(new("ada", "actor", MemoryLimit: 1) { MemoryOrderBy = "weight" });
+            Require(lim1W.Epistemic.Memories.Single().EventId == "w-hi" && lim1W.Epistemic.Memories[0].EffectiveWeight == 490,
+                $"InspectActor weight order/value mismatch: {lim1W.Epistemic.Memories.FirstOrDefault()}.");
+            var lim1R = re.InspectActor(new("ada", "actor", MemoryLimit: 1) { MemoryOrderBy = "recent" });
+            Require(lim1R.Epistemic.Memories.Single().EventId == "w-lo", "InspectActor recent order/limit mismatch.");
+            Require(re.InspectActor(new("ada", "actor", AsOfTick: 15)).Epistemic.RoutineSummaries!.Length == 0,
+                "InspectActor leaked partial future summary at AsOfTick=15.");
+        }
+
+        // 4. All damaged save summary fields via SaveEdits.Refuse (including actor summary count sum > foldedCount).
+        string dmgSlot = Path.Combine(root, "dmg-gaps.sim");
+        var dmgMf = Manifest("w-dmg", ["identity"], [], "br2",
+            new CompactionPolicy(RetainObservations: 0, RetainTransfers: 0, RetainUses: 0));
+        using (var s = EngineSession.Connect(dmgMf, dmgSlot))
+        {
+            s.BindActor(new("ada", "ada", "person", Capabilities: ["witness"]));
+            s.SetMemoryPolicy(new(1, RetainWeighty: 0, MaxRoutineSummaries: 8));
+            s.Observe(new("d1", 1, "One.", ["ada"], Kind: "k1", Site: "s1", Subject: "sub1"));
+            s.Observe(new("d2", 2, "Two.", ["ada"], Kind: "k2", Site: "s2", Subject: "sub2"));
+            s.Save();
+        }
+        JsonObject DmgSummary(JsonObject d, int i = 0) => d["memory"]!["routineSummaries"]!.AsArray()[0]!["summaries"]!.AsArray()[i]!.AsObject();
+        SaveEdits.Refuse(dmgMf, dmgSlot, "routine memory summary", d => DmgSummary(d)["firstTick"] = -1);
+        SaveEdits.Refuse(dmgMf, dmgSlot, "routine memory summary", d => DmgSummary(d)["latestText"] = new string('x', 4097));
+        SaveEdits.Refuse(dmgMf, dmgSlot, "routine memory summary", d => DmgSummary(d)["kind"] = "   ");
+        SaveEdits.Refuse(dmgMf, dmgSlot, "routine memory summary", d => DmgSummary(d)["site"] = "");
+        SaveEdits.Refuse(dmgMf, dmgSlot, "routine memory summary", d => DmgSummary(d)["subject"] = new string('s', 257));
+        SaveEdits.Refuse(dmgMf, dmgSlot, "routine memory summaries", d => d["memory"]!["routineSummaries"] = new JsonArray());
+        SaveEdits.Refuse(dmgMf, dmgSlot, "routine summary bucket count", d => d["memory"]!["routineSummaries"]![0]!["summaries"] = new JsonArray());
+        SaveEdits.Refuse(dmgMf, dmgSlot, "routine summary actor", d => d["memory"]!["routineSummaries"]![0]!["actorId"] = "unregistered");
+        SaveEdits.Refuse(dmgMf, dmgSlot, "summary count sum", d =>
+        {
+            DmgSummary(d, 0)["count"] = 2; // individually <= FoldedCount(2), but 2 + 1 = 3 > 2!
+        });
+
+        // 5. Large windows*fadePerWindow overflow safety + kept OwnOutcomes listing + fork budget exhaustion.
+        string ownKeepSlot = Path.Combine(root, "own-keep.sim");
+        var ownKeepMf = Manifest("w-own-keep", ["identity", "behavior"], ["opportunities", "actionOutcomes", "significantEvents"], "br2",
+            new CompactionPolicy(RetainObservations: 1, RetainTransfers: 0, RetainUses: 0));
+        using (var s = EngineSession.Connect(ownKeepMf, ownKeepSlot))
+        {
+            s.DefineNeed(new("food", 100, 0));
+            s.DefineResource(new("bread", 1_000));
+            s.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 1)]));
+            s.SupplyTarget(new("table", "bread", 1_000, 1));
+            s.BindActor(new("p0", "p0", "person", Capabilities: ["witness"]));
+            s.AddNeed(new("p0", "food", 0));
+            s.SetMemoryPolicy(new(1, RetainWeighty: 0, FadePerWindow: 1000, FadeWindowTicks: 1, MaxRoutineSummaries: 8));
+            s.Observe(new("max-fade", 0, "Old weighty.", ["p0"], Kind: "k") { Weight = 1000 });
+            for (int turn = 1; turn <= 2; turn++)
+            {
+                string intentId = s.ChooseAction(new("p0", turn, 2 * turn, [new("table", 0)])).Intent!.IntentId;
+                s.ResolveAction(new("p0", intentId, 2 * turn + 1, false));
+            }
+            Require(s.Recall("p0", asOfTick: 900_000_000_000L).Single(r => r.EventId == "max-fade").EffectiveWeight == 0,
+                "Huge window fade overflowed instead of clamping to 0.");
+
+            var fkRo = s.OpenFork(new ForkOptions(MaxOperations: 4, MaxTickAdvance: 10, ReadOnly: true));
+            Reject<InvalidOperationException>(() => s.RequireFork(fkRo.ForkId).SetMemoryPolicy(new(2)), "read-only");
+            s.CloseFork(fkRo.ForkId);
+
+            var fkOne = s.OpenFork(new ForkOptions(MaxOperations: 1, MaxTickAdvance: 10));
+            var f1 = s.RequireFork(fkOne.ForkId);
+            _ = f1.SetMemoryPolicy(new(2)); // uses 1/1 op budget
+            Reject<InvalidOperationException>(() => f1.SetMemoryPolicy(new(3)), "budget");
+            s.CloseFork(fkOne.ForkId);
+
+            s.Save();
+        }
+        var okMem = SaveEdits.Read(ownKeepSlot)["memory"]!;
+        var okIds = okMem["ownOutcomes"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray();
+        Require(okIds.Length == 1 && !okMem["compacted"]!["foldedHashes"]!.AsObject().ContainsKey(okIds[0]),
+            "Kept OwnOutcomes missing from ownOutcomes list or leaked into foldedHashes.");
     }
 
     // 200 seeded random worlds without SetMemoryPolicy keep exact byte-for-byte legacy MemoryImage & Recollection shapes across multiple modules.

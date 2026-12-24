@@ -171,7 +171,7 @@ Other hosts can launch `dotnet SocietySim.Cli.dll connect memory.json slot-a.sim
 
 | Operation | Fields in `data` | Effect |
 | --- | --- | --- |
-| `registerActor`, `recall`, `recallSummaries` | `actorId`; optional `limit`, `subject`, `kind`, plus `orderBy` (`"recent"` or `"weight"`) and `asOfTick` on `recall` | Bind a character, return up to `limit` (max 256) matching observations (chronological recent slice or weighted highest-first), or read folded routine summaries (`memoryRetentionVersion: 1`). |
+| `registerActor`, `recall`, `recallSummaries` | `actorId`; optional `limit`, `subject`, `kind`, plus `orderBy` (`"recent"` or `"weight"`) on `recall`, and `asOfTick` on both | Bind a character, return up to `limit` (max 256) matching observations (chronological recent slice or weighted highest-first), or read folded routine summaries whose `lastTick <= asOfTick` (`memoryRetentionVersion: 1`). |
 | `observe`, `setMemoryPolicy` | `observe`: `eventId, tick, text, witnesses[]`, optional `site, kind, subject, weight`. `setMemoryPolicy`: `revision, retainWeighty, fadePerWindow, fadeWindowTicks, lifetimeFloorWeight, maxRoutineSummaries` | Record only what listed characters observed (with optional `0..1000` weight), or opt into closed-form age fade, 3-pass `br2` weighty retention, and folded routine summaries. |
 | `reportFromMemory` | `reportId, actorId, eventId` | File a report from this actor’s observation. Requires a recorded site and kind. Carries over the event tick, subject if known, and witness event ID. |
 | `openAccount`, `balance` | Opening uses `account, currency, amount`. Balance uses `accountId`. | Establish the initial integer balance once, or read the current amount. |

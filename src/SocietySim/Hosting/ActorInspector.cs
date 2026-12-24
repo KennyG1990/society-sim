@@ -256,7 +256,7 @@ public sealed partial class EngineSession
         RoutineMemorySummary[]? routineSummaries = !externalObserver && memory is { HasMemoryPolicy: true }
             ? (!memory.Registered(request.ActorId) || request.MemoryLimit <= 0
                 ? []
-                : memory.RecallSummaries(request.ActorId, Math.Min(256, request.MemoryLimit)))
+                : memory.RecallSummaries(request.ActorId, Math.Min(256, request.MemoryLimit), asOfTick: asOf))
             : null;
 
         string? incListener = externalObserver
