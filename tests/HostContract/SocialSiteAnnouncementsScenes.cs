@@ -1,4 +1,5 @@
 #nullable enable
+using System.Text.Json.Nodes;
 using SocietySim.Hosting;
 
 /// <summary>Small scenes for rules of site announcements that no other test notices when they're gone (#371).</summary>
@@ -9,6 +10,8 @@ internal static class SocialSiteAnnouncementScenesContract
         string root = Path.Combine(directory, "announcement-scenes");
         Directory.CreateDirectory(root);
         ClaimsLastAsLongAsNeeded(root);
+        FreeAtTheEnd(root);
+        DamagedSaves(root);
         NamesOfWhatNobodyHeard(root);
         TakenBackOnce(root);
         TakenBackLater(root);
@@ -72,7 +75,6 @@ internal static class SocialSiteAnnouncementScenesContract
             game.AnnounceSocial(Says("a1", 1, "open", 5, "gate-1"));
             Refused(() => game.AnnounceSocial(Says("a2", 4, "shut", 50, "gate-1")), "Another meaning while the first can be learned");
             Refused(() => game.AnnounceSocial(new("a3", 4, "square", "gate", "colour", "open", 50, 100, PresentActors: []) { Occurrence = "gate-1" }), "The same value for another question");
-            game.RecordSocial(new("saw", 5, "ada", "see", Subject: "sky", Predicate: "is", Value: "blue"));
             Require(game.AnnounceSocial(Says("a4", 5, "shut", 50, "gate-1")).Applied, "Nobody can know of the first one any more, so its occurrence is free.");
         }
         using (var game = Town(root, "two", "ada", "bob"))
@@ -80,7 +82,78 @@ internal static class SocialSiteAnnouncementScenesContract
             game.AnnounceSocial(Says("a1", 1, "open", 5, "gate-1"));
             game.AnnounceSocial(Says("a2", 1, "open", 20, "gate-1"));
             Refused(() => game.AnnounceSocial(Says("a3", 6, "shut", 50, "gate-1")), "Another meaning while the second can still be learned");
+            game.RecordSocial(new("sky", 6, "ada", "see", Subject: "sky", Predicate: "is", Value: "blue"));
+            Refused(() => game.AnnounceSocial(Says("a4", 7, "shut", 50, "gate-1")), "The same after the first has been cleared away");
         }
+    }
+
+    // At the tick when the last announcement ends, its occurrence is free, whether anything else has happened since or not (#476).
+    private static void FreeAtTheEnd(string root)
+    {
+        foreach (bool news in new[] { false, true })
+            foreach (bool reopen in new[] { false, true })
+                foreach (long at in new long[] { 4, 5, 9 })
+                    foreach (bool seen in new[] { false, true })
+                    {
+                        string name = $"end-{news}-{reopen}-{at}-{seen}", what = $"at {at}, other news: {news}, reopened: {reopen}, seen: {seen}";
+                        var game = Town(root, name, "ada", "bob");
+                        game.AnnounceSocial(Says("a1", 1, "open", 5, "gate-1"));
+                        game.AnnounceSocial(new("mill", 1, "mill", "mill", "state", "open", 90, 100, PresentActors: []) { Occurrence = "mill-1" });
+                        if (news) game.RecordSocial(new("sky", at, "bob", "see", Subject: "sky", Predicate: "is", Value: "blue"));
+                        if (reopen) game = Reopened(game, root, name);
+                        using (game)
+                        {
+                            void Shut()
+                            {
+                                if (seen) game.RecordSocial(new("saw", at, "ada", "see", Subject: "gate", Predicate: "state", Value: "shut", Until: 100) { Occurrence = "gate-1" });
+                                else game.AnnounceSocial(Says("a2", at, "shut", 50, "gate-1"));
+                            }
+                            if (at < 5)
+                            {
+                                Refused(Shut, $"Another meaning while the first can be learned ({what})");
+                                continue;
+                            }
+                            Shut();
+                            // Now it means the new thing, and the old one is gone for good.
+                            Refused(() => game.AnnounceSocial(Says("a3", at, "open", 50, "gate-1")), $"The old meaning ({what})");
+                            Require(game.LearnAnnouncements(new("bob", "square", at)).Delivered == (seen ? 0 : 1), $"Bob can only learn the new one ({what}).");
+                            Require(game.ReadSocial(new("bob")).Reports.Where(r => r.Subject == "gate").All(r => r.Value == "shut"), $"Bob learned the old one ({what}).");
+                            game.AnnounceSocial(Says("a4", 60, "shut", 70, "gate-1"));
+                            Refused(() => game.AnnounceSocial(Says("a5", 60, "open", 70, "gate-1")), $"The old meaning, later ({what})");
+                        }
+                    }
+        // A refused call changes nothing: what has ended by then can still be learned before.
+        using var town = Town(root, "end-refused", "ada", "bob");
+        town.AnnounceSocial(Says("a1", 1, "open", 5, "gate-1"));
+        town.AnnounceSocial(Says("a2", 1, "open", 20, "gate-1"));
+        Refused(() => town.AnnounceSocial(Says("a3", 6, "shut", 50, "gate-1")), "Another meaning while the second can still be learned");
+        Refused(() => town.RecordSocial(new("saw", 6, "ada", "see", Subject: "gate", Predicate: "state", Value: "shut", Until: 100) { Occurrence = "gate-1" }), "The same for something seen");
+        Require(town.LearnAnnouncements(new("bob", "square", 4)).AnnouncementIds.SequenceEqual(["a1"]), "Bob is still in time for the first one.");
+    }
+
+    private static void DamagedSaves(string root)
+    {
+        using (var game = Town(root, "damaged", "ada", "bob"))
+        {
+            game.AnnounceSocial(Says("a1", 1, "open", 20));
+            game.AnnounceSocial(Says("a2", 2, "shut", 20));
+            game.RecordSocial(new("sky", 5, "bob", "see", Subject: "sky", Predicate: "is", Value: "blue"));
+            game.Save();
+        }
+        string slot = Path.Combine(root, "damaged.sim");
+        static JsonArray Rows(JsonObject save) => save["social"]!["announcements"]!.AsArray();
+        void Refuse(Action<JsonObject> edit) => SaveEdits.Refuse(Manifest, slot, "Invalid social event, provenance, time or audience.", edit);
+        Refuse(save =>
+        {
+            var first = Rows(save)[0]!;
+            Rows(save).RemoveAt(0);
+            Rows(save).Add(first);
+        });
+        foreach (int confidence in new[] { 0, -1, 101 }) Refuse(save => Rows(save)[0]!["confidence"] = confidence);
+        foreach (int confidence in new[] { 1, 100 }) SaveEdits.Open(Manifest, slot, save => Rows(save)[0]!["confidence"] = confidence);
+        // It's tick 5. What ends now has ended.
+        foreach (int until in new[] { 3, 5 }) Refuse(save => Rows(save)[0]!["learnUntil"] = until);
+        SaveEdits.Open(Manifest, slot, save => Rows(save)[0]!["learnUntil"] = 6);
     }
 
     // What nobody heard leaves nothing behind. What someone heard keeps its name.
