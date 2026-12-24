@@ -646,7 +646,9 @@ internal sealed partial class Behavior
         foreach (string id in minds.Keys.Order(StringComparer.Ordinal).ToArray())
         {
             var m = minds[id];
+            // Whoever is already getting up decides again once the host says that they're up.
             if (m.Step != null || m.Due <= tick || NetworkTransit?.Invoke(id) == true ||
+                activeSustainedByActor.TryGetValue(id, out var nap) && nap.State == "releasing" ||
                 !everywhere && !m.Sightings.Any(s => places.Contains(s.SiteId) || s.Exits.Any(places.Contains))) continue;
             if (!tickets && !carrying.ContainsKey(id) && !(borrowedByHolder.GetValueOrDefault(id)?.Count > 0) &&
                 m.Goals?.Any(g => NextCall(g, tick, null) < MaxTick) != true) continue;

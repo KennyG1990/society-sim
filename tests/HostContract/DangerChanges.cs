@@ -174,6 +174,43 @@ internal static partial class DangerOnTheWayContract
             }
     }
 
+    // Danger gets them up from a nap, and the host hasn't said yet that they're up. When the danger changes meanwhile, nobody tells them again.
+    private static void GettingUp(string root)
+    {
+        foreach (string execution in new[] { "sim", "host" })
+        {
+            (int? Told, bool Done) Up(string what)
+            {
+                using var land = new Land(Path.Combine(root, $"up-{execution}-{what}.sim".Replace(' ', '-')), Row, execution: execution);
+                land.Learn("hall", "attic");
+                Nap(land);
+                long from = land.Now, asleep = 0;
+                int slept = 0, left = 0;
+                int? told = null;
+                land.Commit("job", 100, "home", ticks: 60, wait: 30);
+                for (int i = 1; i <= 110; i++)
+                {
+                    land.To(from + i);
+                    var nap = land.Game.SustainedActivityStatus(new(Me)).Active.SingleOrDefault();
+                    void Say(string phase) => land.Game.ReportSustainedActivity(new("danger", $"{phase}-{i}", Me, nap!.OccurrenceId, "nap", phase, land.Now, slept));
+                    if (nap?.State == "entering") { (slept, left) = (0, 12); Say("entered"); asleep = land.Now; }
+                    else if (nap?.State == "occupied") { slept = (int)(land.Now - asleep); Say("occupied"); }
+                    else if (nap?.State == "releasing" && left-- == 0)
+                    {
+                        Say("released");
+                        told ??= land.Log.Count(e => e.Kind == "sustainedRelease" && e.Tick > from);
+                    }
+                    if (i == 14 || what != "once" && told == null && nap?.State == "releasing")
+                        Require(land.Game.ReportHazard(new("fire", "site", 90 + i % 2, "fire", land.Now, what == "running out" && i > 14 ? land.Now + 1 : null, i, "watch", ["attic"])), "Setup: danger.");
+                }
+                return (told, land.Done("job") != null);
+            }
+            var once = Up("once");
+            Require(once is { Told: 1, Done: true }, $"Setup: told once, and the job gets done: {once}.");
+            foreach (string what in new[] { "changing", "running out" }) Require(Up(what) is var now && now == once, $"{execution}, {what}: {now} instead of {once}.");
+        }
+    }
+
     // They don't decide again for a danger that stays the same or that isn't anywhere they know, or if they have nothing to be late for.
     private static void NothingNew(string root)
     {
