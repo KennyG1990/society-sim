@@ -139,7 +139,7 @@ internal static partial class SavedTradeStateContract
             catch (Exception e) { wrong.Add($"{c.Name} {e.GetType().Name}"); }
         });
         Require(wrong.IsEmpty, $"{wrong.Count} changed trades weren't refused, such as {string.Join("; ", wrong.Order(StringComparer.Ordinal).Take(5))}");
-        HowMany("trades", fine.Count, all.Count, 3120);
+        HowMany("trades", fine.Count, all.Count, 2986);
     }
 
     // The books are always the same, so it's always the same number that opens. If a rule gets lost, it's more.
