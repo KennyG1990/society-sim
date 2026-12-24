@@ -37,7 +37,7 @@ internal static partial class InTimeForLaterContract
         /// <summary>In host execution: how many ticks later than planned they arrive.</summary>
         internal int Late;
 
-        internal Land(string slot, string roads, string execution = "sim", bool social = false, bool learnsRoutes = false, string? twoDesks = null, int pay = 100, int retention = 5_000, bool ponders = false, string bench = "shift")
+        internal Land(string slot, string roads, string execution = "sim", bool social = false, bool learnsRoutes = false, string? twoDesks = null, int pay = 100, int retention = 5_000, bool ponders = false, string bench = "shift", bool allDesks = false)
         {
             host = execution == "host";
             var ways = roads.Split(' ').SelectMany(road =>
@@ -62,7 +62,7 @@ internal static partial class InTimeForLaterContract
                 Game.SupplyTarget(new("desk-" + place, "shift", 90_000, 1));
             }
             if (twoDesks != null) Game.SupplyTarget(new("bench", bench, 90_000, 1));
-            Game.SetupAutonomy(new([.. places.Select(p => new Site(p, [.. ways.Where(w => w.From == p).Select(w => w.To)], ["see-" + p, .. twoDesks == null ? new[] { "desk-" + p } : twoDesks == p ? ["desk-" + p, "bench"] : []]))], Execution: execution, Retention: retention));
+            Game.SetupAutonomy(new([.. places.Select(p => new Site(p, [.. ways.Where(w => w.From == p).Select(w => w.To)], ["see-" + p, .. twoDesks == null ? new[] { "desk-" + p } : twoDesks == p ? ["desk-" + p, "bench"] : allDesks ? ["desk-" + p] : []]))], Execution: execution, Retention: retention));
             int revision = 0;
             foreach (var (from, to, ticks) in ways.Where(w => w.Ticks > 1))
                 Require(Game.ReviseHabitat(new(++revision, "connect", from, to, ticks)), "Setup: a long road.");
@@ -165,7 +165,7 @@ internal static partial class InTimeForLaterContract
         ("no use", NoUse), ("learned roads", LearnedRoads), ("no strength", NoStrength), ("going home", GoingHome), ("lead they won't follow", LeadTheyWontFollow), ("lead that ends", LeadThatEnds), ("told or remembered", ToldOrRemembered), ("need before a lead", NeedBeforeALead), ("lead to what they need", LeadToWhatTheyNeed), ("need in danger", NeedInDanger), ("something else instead", SomethingElseInstead), ("turning back", TurningBack), ("order in hand", OrderInHand), ("stays with the order", StaysWithTheOrder), ("failed before", FailedBefore), ("tried before", TriedBefore), ("favorite road", FavoriteRoad), ("danger elsewhere", DangerElsewhere), ("danger on the way", DangerOnTheWay),
         ("back and forth", BackAndForth), ("hungry", Hungry), ("starving", Starving), ("worth the same", WorthTheSame), ("home first", HomeFirst), ("random maps", RandomMaps),
         ("blocked order", BlockedOrder), ("order comes first", OrderComesFirst), ("stuck order in danger", StuckOrderInDanger), ("nap with order", NapWithOrder), ("hungry with order", HungryWithOrder), ("small job first", SmallJobFirst), ("small job, then a big one", SmallJobThenBigOne), ("just as much", JustAsMuch), ("home on the way", HomeOnTheWay), ("way gets shorter", WayGetsShorter),
-        ("too late this time", TooLateThisTime), ("order on the way", OrderOnTheWay), ("job takes long", JobTakesLong), ("waits at the workshop", WaitsAtTheWorkshop), ("trapped with order", TrappedWithOrder), ("ticket on the way", TicketOnTheWay), ("still thinking", StillThinking), ("goal or job", GoalOrJob)
+        ("too late this time", TooLateThisTime), ("order on the way", OrderOnTheWay), ("job takes long", JobTakesLong), ("handing it in on the way", HandingItInOnTheWay), ("both end together", BothEndTogether), ("takes them longer", TakesThemLonger), ("meal on the way", MealOnTheWay), ("two workshops", TwoWorkshops), ("waits at the workshop", WaitsAtTheWorkshop), ("trapped with order", TrappedWithOrder), ("ticket on the way", TicketOnTheWay), ("still thinking", StillThinking), ("goal or job", GoalOrJob)
     ];
 
     public static void Check(string directory)

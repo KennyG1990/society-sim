@@ -35,6 +35,8 @@ internal sealed partial class Behavior
         List<Route> routes,out string blocker,HashSet<string>? shortages=null,Func<Route,bool>? dares=null,OrderTimes? times=null)
     {
         var offer=FindWork(m,state,actor,known,routes,false,out blocker,out bool finishes,out bool late,shortages,dares,times);
+        // Only handing it in is left.
+        if (times!=null && state.Deposit==null && offer is { Op: null }) times.Done=(offer.Path.Place,tick+offer.Path.Distance+1);
         // A preferred first leg can fit its own window but leave no time for the last mile.
         // Retry the whole chain before selecting partial work for a different specialist.
         if (finishes || !late || !CanHurry(state.Holder)) return offer;
@@ -389,13 +391,7 @@ internal sealed partial class Behavior
                     Offer first=node.First??new(route,op,f,target,units,inputReservations,capOffer);
                     if (op==null)
                     {
-                        if (o.Endpoints==null)
-                        {
-                            blocker="";
-                            finishes=true;
-                            if (times!=null) times.Done=(site,finish);
-                            return first;
-                        }
+                        if (o.Endpoints==null) { blocker="";finishes=true;return first; }
                         if (bestDeliverEp==null || depEp!.Preference>bestDeliverEp.Preference ||
                             (depEp.Preference==bestDeliverEp.Preference &&
                              (finish<bestDeliverFinish || (finish==bestDeliverFinish && StringComparer.Ordinal.Compare(site,bestDeliverSite)<0))))
@@ -422,13 +418,7 @@ internal sealed partial class Behavior
                     var visited=new HashSet<string>(node.Visited,StringComparer.Ordinal) { op.Output };
                     queue.Enqueue(new(site,op.Output,finish,first,visited,used,levels,nextPref),(finish,++serial));
                 }
-                if (bestDeliverOffer!=null)
-                {
-                    blocker="";
-                    finishes=true;
-                    if (times!=null) times.Done=(bestDeliverSite!,bestDeliverFinish);
-                    return bestDeliverOffer;
-                }
+                if (bestDeliverOffer!=null) { blocker=""; finishes=true; return bestDeliverOffer; }
             }
         }
         bool stopped=answer==null && (danger || prefix==null && nearDanger);

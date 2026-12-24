@@ -644,10 +644,10 @@ internal sealed partial class Behavior
             long threshold=Math.Max(Math.Max(Math.Max(Math.Max(plan?.Value??0, waiting), assetValue), choice==null ? 0 : value), bestSus?.Score ?? 0);
             // Whoever has left for a commitment goes on, even if they could work on their order again by now. They only turn back if the order
             // is worth more than whatever they'd have to leave for now. If they can start right here and there's time for all of the order, they do that first.
-            bool underWay=choice!=null && previous.Choice?.Reason=="investigate" && ToLeaveFor() is {} next && next.Value>=value &&
-                !(choice.Path.Distance==0 && times.Done is {} done && LeavesTimeFor(next,done.Site,tick,known,value,(int)(done.At-tick)));
-            // They don't stop for anything that's worth less than the order either.
-            if (underWay && plan?.Value<value) plan=null;
+            var goingTo=choice!=null && previous.Choice?.Reason=="investigate" && ToLeaveFor() is {} next && next.Value>=value ? next : null;
+            bool underWay=goingTo!=null && !(choice!.Path.Distance==0 && times.Done is {} done && LeavesTimeFor(goingTo,done.Site,tick,known,value,(int)(done.At-tick)));
+            // They don't stop for anything else that's worth less. They'd do the order after it and come too late. Only a need at 0 doesn't wait.
+            if (plan!=null && plan.Value<=goingTo?.Value && !HelpsAtZero(actor,plan.First.Rule.Effects)) plan=null;
             bool works=choice!=null && !underWay && value>Math.Max(Math.Max(plan?.Value??0, waiting), assetValue);
             // Where it's too dangerous for the order, they don't have to look every tick whether they could go on.
             stuck=choice==null && b.Deposit==null && value>hereHazardScore;
@@ -777,14 +777,13 @@ internal sealed partial class Behavior
             (holds || hereSeverity > 0 && a.Route.Distance > 0) && HasLeftFor(a) ? tick
                 : LeaveAt(a, mind.Place, a.Route.Distance, holds || mind.Shelter != null ? mind.Place : mind.Profile.Home);
         // For an order that's worth more they'd turn back as soon as they can go on with it. If they know that this is before they could start there, they don't leave.
-        // They don't either if they'd only be back when it's too late for the order.
+        // They don't either if they'd only be back when it's too late for the order. One place where they can go on with it is enough.
         bool InTimeForOrder(Appointment a)
         {
             if (a.Value >= orderWorth || times.Opens.Count == 0) return true;
             long start = Math.Max(a.Start, tick + a.Route.Distance);
-            var back = times.Opens.Select(o => (o.Start, o.Latest, Ways: WaysTo(o.Site, known, id).GetValueOrDefault(a.Route.Place))).Where(o => o.Ways != null).ToArray();
-            return back.All(o => start + o.Ways![0].Distance < o.Start) &&
-                back.Any(o => start + actions[a.Rule.ActionId].Duration + o.Ways![0].Distance <= o.Latest);
+            return times.Opens.Any(o => WaysTo(o.Site, known, id).GetValueOrDefault(a.Route.Place) is { } ways &&
+                start + ways[0].Distance < o.Start && start + actions[a.Rule.ActionId].Duration + ways[0].Distance <= o.Latest);
         }
         // The later commitment it's time to leave for. One that starts sooner must not make them miss one worth more.
         Appointment? ToLeaveFor() => Later().OrderByDescending(a => a.Value).FirstOrDefault(a => LeavesAt(a) <= tick && InTimeForOrder(a) &&
