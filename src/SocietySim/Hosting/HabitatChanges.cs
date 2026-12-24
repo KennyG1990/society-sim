@@ -244,7 +244,7 @@ internal sealed partial class Behavior
     // so whoever takes one step of a way still finds the rest of it best.
     private List<Route> WeightedRoutes(string origin,Dictionary<string,Sighting> known,RouteBook? book,string? actorId=null,bool careful=false)
     {
-        var dangers=hazards.Count>0 && AnyActiveHazards() ? new Dictionary<string,long>(StringComparer.Ordinal) : null;
+        bool dangerous=hazards.Count>0 && AnyActiveHazards();
         // Of ways that are as good, the one with the least dangerous worst place. DistancesTo has to agree.
         var order=new PriorityQueue<Route,(long,long,int)>();
         var result=new List<Route>();
@@ -262,9 +262,7 @@ internal sealed partial class Behavior
                 if (visited.Contains(next) || removed.Contains(next)) continue;
                 if (actorId != null && RegionTransitBlocked?.Invoke(actorId, here.Place, next) == true) continue;
                 int cost=Travel(map,next);
-                long rank=here.Preference+Rank(book,here.Place,next,cost), danger=0;
-                if (dangers!=null && !dangers.TryGetValue(next,out danger))
-                    dangers[next]=danger=HazardScore(PerceivedHazardSeverity(next,known,out _));
+                long rank=here.Preference+Rank(book,here.Place,next,cost), danger=dangerous ? DangerAt(next,known) : 0;
                 if (careful) rank+=100L*danger;
                 order.Enqueue(new(next,here.Distance==0?next:here.First,here.Distance+cost,rank,danger=Math.Max(here.Danger,danger)),(rank,danger,++sequence));
             }

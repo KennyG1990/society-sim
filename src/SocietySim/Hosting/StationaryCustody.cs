@@ -155,7 +155,7 @@ internal sealed partial class Behavior
         return null;
     }
 
-    private Offer? FindPickup(Mind m,BatchState b,List<Route> routes,Dictionary<string,Sighting> known,out string blocker)
+    private Offer? FindPickup(Mind m,BatchState b,List<Route> routes,Dictionary<string,Sighting> known,bool fastest,Func<Route,bool>? dares,out string blocker)
     {
         var o=b.Order;
         var proc=procedures[(o.ProcedureId,o.Version)];
@@ -218,20 +218,26 @@ internal sealed partial class Behavior
             }
             return (bestDist??1)+1;
         }
-        long collectEnd=tick+route.Distance+1;
-        long minFirstStep=MinFirstStep(false);
-        bool deadlineFail=collectEnd>effDeadline;
-        bool expiryFail=b.ConditionExpiresAt is long exp && (collectEnd>=exp || collectEnd+minFirstStep>=exp);
-        if ((deadlineFail || expiryFail) && CanHurry(b.Holder))
+        string? Against(Route way,bool fast)
         {
-            route=WeightedRoutes(m.Place,known,null,b.Holder).First(r=>r.Place==site);
-            collectEnd=tick+route.Distance+1;
-            minFirstStep=MinFirstStep(true);
-            deadlineFail=collectEnd>effDeadline;
-            expiryFail=b.ConditionExpiresAt is long expFast && (collectEnd>=expFast || collectEnd+minFirstStep>=expFast);
+            long collectEnd=tick+way.Distance+1;
+            if (collectEnd>effDeadline) return "deadline";
+            if (b.ConditionExpiresAt is long exp && (collectEnd>=exp || collectEnd+MinFirstStep(fast)>=exp)) return "expired";
+            return dares?.Invoke(way)==false ? "danger" : null;
         }
-        if (deadlineFail) { blocker="deadline"; return null; }
-        if (expiryFail) { blocker="expired"; return null; }
+        string? against=fastest ? "deadline" : Against(route,false);
+        if (against!=null && CanHurry(b.Holder))
+        {
+            var ways=AllWays(m.Place,known,b.Holder)[site];
+            if (fastest) ways=[..ways.OrderBy(w=>w.Distance)];
+            foreach (var way in ways)
+            {
+                string? now=Against(way,true);
+                if (now==null) { (route,against)=(way,null); break; }
+                if (against!="danger" || now=="danger") against=now;
+            }
+        }
+        if (against!=null) { blocker=against; return null; }
         return new(route,null,reports[(b.Holder,site)],null,0);
     }
 }

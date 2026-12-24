@@ -428,10 +428,10 @@ internal sealed partial class Behavior
         var onward = routes;
         if (b.Deposit?.SiteId is string pickup)
         {
-            if (!HazardAllows(pickup, worth, known, hereHazardScore, routes)) return false;
+            if (!HazardAllows(pickup, worth, known, hereHazardScore, routes, who)) return false;
             onward = Routes(pickup, known, who);
         }
-        return ActiveShortageEndpoints(st).Any(ep => !retiredSites.Contains(ep.SiteId) && HazardAllows(ep.SiteId, worth, known, hereHazardScore, onward));
+        return ActiveShortageEndpoints(st).Any(ep => !retiredSites.Contains(ep.SiteId) && HazardAllows(ep.SiteId, worth, known, hereHazardScore, onward, who));
     }
 
     private void ApplyShortageClaim(ShortageTicketState st, string actorId, long nextClaimRev, ShortageClaim? claim)

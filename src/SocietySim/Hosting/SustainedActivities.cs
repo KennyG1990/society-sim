@@ -1246,22 +1246,29 @@ internal sealed partial class Behavior
             if (sustainedDeniedUntil.TryGetValue((mind.Profile.ActorId, r.ActivityId), out long denyUntil) && tick < denyUntil) continue;
             if (retiredSites.Contains(r.SiteId) || (r.TargetId != null && detached.Contains(r.TargetId))) continue;
             if (FacilityDeniedForSustained(mind.Profile.ActorId, r.SiteId)) continue;
-            var route = routes.FirstOrDefault(rt => rt.Place == r.SiteId);
-            if (route == null || !known.ContainsKey(r.SiteId)) continue;
-            if (route.Distance > 0 && society?.Avoid(mind.Profile.ActorId, r.SiteId, tick) == true) continue;
-            long arrival = tick + route.Distance;
-            if (arrival >= MaxTick) continue;
-            var (_, winEnd, open) = SustainedWindowAt(r, arrival);
-            if (!open || winEnd <= arrival) continue;
-            int minReq = r.SafeToInterruptBeforeMin ? r.IntervalTicks : r.MinDuration;
-            if (winEnd - arrival < minReq) continue;
+            var liked = routes.FirstOrDefault(rt => rt.Place == r.SiteId);
+            if (liked == null || !known.ContainsKey(r.SiteId)) continue;
+            if (liked.Distance > 0 && society?.Avoid(mind.Profile.ActorId, r.SiteId, tick) == true) continue;
             if (!r.EffectsPerInterval.All(e => actor.Levels.Any(l => l.NeedId == e.NeedId))) continue;
             if (IsSustainedRecovered(r, actor, tick)) continue;
+            if (Ways(liked, mind.Place, known, mind.Profile.ActorId, hazardActive).Select(way => By(r, way)).FirstOrDefault(c => c != null) is { } candidate)
+                yield return candidate;
+        }
+
+        // Nothing if they can't do it, or it isn't worth it, this way.
+        SustainedCandidate? By(SustainedActivityRule r, Route route)
+        {
+            long arrival = tick + route.Distance;
+            if (arrival >= MaxTick) return null;
+            var (_, winEnd, open) = SustainedWindowAt(r, arrival);
+            if (!open || winEnd <= arrival) return null;
+            int minReq = r.SafeToInterruptBeforeMin ? r.IntervalTicks : r.MinDuration;
+            if (winEnd - arrival < minReq) return null;
 
             bool motivates = false;
             long gain = 0;
             int maxAvailIntervals = (int)Math.Min(r.MaxDuration, Math.Min(MaxCost, winEnd - arrival)) / r.IntervalTicks;
-            if (maxAvailIntervals <= 0) continue;
+            if (maxAvailIntervals <= 0) return null;
             foreach (var e in r.EffectsPerInterval)
             {
                 var ls = actor.Levels.First(l => l.NeedId == e.NeedId);
@@ -1283,7 +1290,7 @@ internal sealed partial class Behavior
                 long afterDef = Math.Max(0, nRule.Capacity - after);
                 gain += nRule.Weight * (before * before - afterDef * afterDef);
             }
-            if (!motivates || gain <= 0) continue;
+            if (!motivates || gain <= 0) return null;
             long score = Math.Max(1L, gain - route.Distance);
             if (r.Family != null)
             {
@@ -1293,8 +1300,8 @@ internal sealed partial class Behavior
             }
             if (hazardActive && (HazardBlocksSustained(mind.Profile.ActorId, r.SiteId, known) ||
                 !HazardAllows(route, score, hereHazardScore)))
-                continue;
-            yield return new(r, route, score, winEnd);
+                return null;
+            return new(r, route, score, winEnd);
         }
     }
 

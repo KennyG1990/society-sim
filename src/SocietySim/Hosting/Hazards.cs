@@ -199,13 +199,7 @@ internal sealed partial class Behavior
         return earliest;
     }
 
-    private bool IsSiteTargetedBySiteHazard(string siteId)
-    {
-        foreach (var h in hazards.Values)
-            if (IsHazardEffective(h) && h.Scope == "site" && h.SiteIds.Contains(siteId, StringComparer.Ordinal))
-                return true;
-        return false;
-    }
+    private bool IsSiteTargetedBySiteHazard(string siteId) => DangersNow().At.ContainsKey(siteId);
 
     private int MaxHazardSeverityAt(string siteId, bool siteIsSheltered, out HazardRecord? dominant)
     {
@@ -275,9 +269,10 @@ internal sealed partial class Behavior
     }
 
     // For a place that may not be on any way they know.
-    private bool HazardAllows(string dest, long candidateValue, Dictionary<string, Sighting> known, long hereHazardScore, List<Route> routes) =>
-        HazardAllows(routes.FirstOrDefault(r => r.Place == dest) ??
-            new(dest, dest, 0, Danger: HazardScore(PerceivedHazardSeverity(dest, known, out _))), candidateValue, hereHazardScore);
+    private bool HazardAllows(string dest, long candidateValue, Dictionary<string, Sighting> known, long hereHazardScore, List<Route> routes, string actor) =>
+        routes.FirstOrDefault(r => r.Place == dest) is { } liked
+            ? Ways(liked, routes[0].Place, known, actor, true).Any(way => HazardAllows(way, candidateValue, hereHazardScore))
+            : HazardAllows(new Route(dest, dest, 0, Danger: DangerAt(dest, known)), candidateValue, hereHazardScore);
 
     // The way they prefer can be longer than the fastest one, because of what they remember about roads or because of danger.
     private bool CanHurry(string actor) => Journey(actor) != null || hazards.Count > 0 && AnyActiveHazards();
@@ -373,6 +368,7 @@ internal sealed partial class Behavior
             Until = input.Until
         };
         hazards[input.ConditionId] = nextRecord;
+        hazardChanges++;
 
         string? singleSite = normalizedSites.Length == 1 ? normalizedSites[0] : null;
         HazardDelta?.Invoke(tick, input.Active ? "hazardReported" : "hazardCleared", null, singleSite,
@@ -754,9 +750,10 @@ internal sealed partial class Behavior
     {
         string id = mind.Profile.ActorId;
         var checkedSet = new HashSet<string>(StringComparer.Ordinal);
+        // On the way another danger can be the worst one. As long as the one they set off for goes on, they remember where they have looked (#458).
         if (mind.Shelter is { } prev &&
-            prev.ConditionId == dom.ConditionId &&
-            prev.Revision == dom.Revision &&
+            hazards.TryGetValue(prev.ConditionId, out var since) && IsHazardEffective(since) &&
+            prev.Revision == since.Revision &&
             prev.MapRevision == CurrentMapRevision &&
             prev.CheckedSites != null)
         {
@@ -799,9 +796,11 @@ internal sealed partial class Behavior
             .ThenBy(r => r.Place, StringComparer.Ordinal)
             .FirstOrDefault();
 
-        Route? target = SelectSafe(safeRoutes) ?? SelectSafe(allRoutes);
+        // The way they like best can be too slow.
+        IEnumerable<Route> Others() => AllWays(mind.Place, known, id).Values.Select(ways => ways.FirstOrDefault(inTime)).OfType<Route>();
+        Route? target = SelectSafe(safeRoutes) ?? SelectSafe(allRoutes) ?? SelectSafe(Others());
         if (target == null && hasGlobal && checkedSet.Count < MaxCheckedShelterSites)
-            target = SelectUnchecked(safeRoutes) ?? SelectUnchecked(allRoutes);
+            target = SelectUnchecked(safeRoutes) ?? SelectUnchecked(allRoutes) ?? SelectUnchecked(Others());
 
         if (target != null && tick <= MaxTick - Travel(known[mind.Place], target.First))
         {

@@ -24,8 +24,23 @@ internal sealed partial class Behavior
     // In danger they only take ways that are worth it (dares), all the way to the end. If danger is all that keeps them from finishing,
     // they don't start, and the blocker is "danger".
     private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,
-        List<Route> routes,out string blocker,bool fastest=false,HashSet<string>? shortages=null,Func<Route,bool>? dares=null)
+        List<Route> routes,out string blocker,HashSet<string>? shortages=null,Func<Route,bool>? dares=null)
     {
+        var offer=FindWork(m,state,actor,known,routes,false,out blocker,out bool finishes,out bool late,shortages,dares);
+        // A preferred first leg can fit its own window but leave no time for the last mile.
+        // Retry the whole chain before selecting partial work for a different specialist.
+        if (finishes || !late || !CanHurry(state.Holder)) return offer;
+        var quick=FindWork(m,state,actor,known,routes,true,out string why,out finishes,out _,shortages,dares);
+        // If they can't finish it either way, there's no reason to go through more danger for the first step.
+        if (dares!=null && offer!=null && !finishes && (quick==null || quick.Path.Danger>offer.Path.Danger)) return offer;
+        blocker=why;
+        return quick;
+    }
+
+    private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,List<Route> routes,bool fastest,
+        out string blocker,out bool finishes,out bool late,HashSet<string>? shortages,Func<Route,bool>? dares)
+    {
+        finishes=late=false;
         var o=state.Order;
         var rules=procedures[(o.ProcedureId,o.Version)].Operations;
         string who=state.Holder;
@@ -37,9 +52,8 @@ internal sealed partial class Behavior
         Offer? pickup=null;
         if (state.Deposit!=null)
         {
-            pickup=FindPickup(m,state,routes,known,out blocker);
+            pickup=FindPickup(m,state,routes,known,fastest,dares,out blocker);
             if (pickup==null || dares==null) return pickup;
-            if (!dares(pickup.Path)) { blocker="danger"; return null; }
         }
         if (state.ConditionTerminal==true) { blocker="unrecoverable"; return null; }
         if (state.ConditionExpiresAt is long expNow && tick>=expNow) { blocker="expired"; return null; }
@@ -84,6 +98,20 @@ internal sealed partial class Behavior
         string failure=reportsHere.Length==0?"observation":"procedure";
         int deepest=-1;
         bool missedDeadline=false;
+        // The way they like best if nothing is against it, otherwise the first of the others. If there's something against all of them, that's the reason.
+        (Route? Way,string? Reason) Choose(string from,List<Route> exits,string to,Func<Route,string?> against)
+        {
+            if (exits.FirstOrDefault(r=>r.Place==to) is not {} liked) return (null,"route");
+            string? reason=null;
+            foreach (var way in fastest && AllWays(from,known,who).TryGetValue(to,out var all) ? all.OrderBy(w=>w.Distance) : Ways(liked,from,known,who,CanHurry(who)))
+            {
+                string? now=against(way);
+                if (now==null) return (way,null);
+                if (dares==null && now is not ("deadline" or "expired")) return (null,now);
+                if (reason!="danger") reason=now;
+            }
+            return (null,reason);
+        }
         void Missing(string reason,int depth)
         {
             if (reason is "deadline" or "expired") missedDeadline=true;
@@ -100,7 +128,7 @@ internal sealed partial class Behavior
         while (queue.TryDequeue(out var node,out _) && (hasFamilyPref ? best==long.MaxValue || node.At<=best+8 : node.At<best))
         {
             if (!paths.TryGetValue(node.Place,out var exits))
-                paths[node.Place]=exits=fastest ? WeightedRoutes(node.Place,known,null,who) : Routes(node.Place,known,who);
+                paths[node.Place]=exits=Routes(node.Place,known,who);
             int depth=node.Visited.Count;
             bool deliver=node.Condition==o.Final;
             // The first piece of work, also if they have to pick it up before.
@@ -118,13 +146,15 @@ internal sealed partial class Behavior
                     if (retiredSites.Contains(ep.SiteId)) { depMiss??="route"; continue; }
                     if (ep.Capacity is {} depCap && RequiredCapacitySlots(depCap,o.Quantity)==int.MaxValue)
                     { depMiss??="capacity"; continue; }
-                    var last=exits.FirstOrDefault(r=>r.Place==ep.SiteId);
-                    if (last==null) { depMiss??="route"; continue; }
-                    if (node.At+last.Distance+1>effDeadline && CanHurry(who))
-                        last=WeightedRoutes(node.Place,known,null,who).First(r=>r.Place==ep.SiteId);
+                    var (last,against)=Choose(node.Place,exits,ep.SiteId,way=>
+                        node.At+way.Distance+1>effDeadline ? "deadline" : dares?.Invoke(way)==false ? "danger" : null);
+                    if (last==null)
+                    {
+                        if (against=="deadline") depMiss=against; else depMiss??="route";
+                        danger|=against=="danger";
+                        continue;
+                    }
                     long epEnd=node.At+last.Distance+1;
-                    if (epEnd>effDeadline) { depMiss="deadline"; continue; }
-                    if (dares?.Invoke(last)==false) { danger=true; depMiss??="route"; continue; }
                     if (chosenAny==null || ep.Preference>chosenAny.Preference ||
                         (ep.Preference==chosenAny.Preference &&
                          (epEnd<chosenAnyEnd || (epEnd==chosenAnyEnd && StringComparer.Ordinal.Compare(ep.SiteId,chosenAny.SiteId)<0))))
@@ -265,35 +295,37 @@ internal sealed partial class Behavior
                         }
                         capOffer=new(site,chosenCap.CapacityId,chosenCap.Kind,chosenCap.Revision,reqSlots,chosenCap.Scope);
                     }
-                    var route=exits.FirstOrDefault(r=>r.Place==site);
-                    if (route==null) { Missing("route",depth); continue; }
                     int duration=isResuming ? resumingProg!.View.RemainingDuration : (op?.Duration??1);
                     long until=Math.Min(effDeadline-(op==null?0:remaining[op.Output]),op?.End??MaxTick);
                     long maxFinish=firstWork && state.ConditionExpiresAt is long condExp
                         ? Math.Min(until,condExp-1)
                         : until;
-                    if (node.At+route.Distance+duration>maxFinish && CanHurry(who))
-                        route=WeightedRoutes(node.Place,known,null,who).First(r=>r.Place==site);
-                    long start=node.At+route.Distance;
-                    if (start<(op?.Start??0)) { Missing("window",depth); continue; }
-                    long finish=start+duration;
-                    if (finish>maxFinish)
-                    {
-                        Missing(firstWork && state.ConditionExpiresAt is long ce && finish>=ce && finish<=until
-                            ? "expired" : "deadline",depth);
-                        continue;
-                    }
                     var stepEffects=isResuming ? resumingProg!.View.RemainingEffects : op?.Effects;
-                    var levels=ApplyNeedEffects(node.Levels,stepEffects,finish);
-                    if (levels==null)
+                    long finish=0;
+                    LevelState[]? levels=null;
+                    var (route,no)=Choose(node.Place,exits,site,way=>
                     {
-                        foreach (var e in stepEffects??[])
-                            if (e.Delta<0 && node.Levels.FirstOrDefault(l=>l.NeedId==e.NeedId) is {} l &&
-                                Level(l,finish)+e.Delta<0) shortages?.Add(e.NeedId);
-                        Missing("reserve",depth);
+                        long start=node.At+way.Distance;
+                        if (start<(op?.Start??0)) return "window";
+                        finish=start+duration;
+                        if (finish>maxFinish)
+                            return firstWork && state.ConditionExpiresAt is long ce && finish>=ce && finish<=until ? "expired" : "deadline";
+                        levels=ApplyNeedEffects(node.Levels,stepEffects,finish);
+                        if (levels==null)
+                        {
+                            foreach (var e in stepEffects??[])
+                                if (e.Delta<0 && node.Levels.FirstOrDefault(l=>l.NeedId==e.NeedId) is {} l &&
+                                    Level(l,finish)+e.Delta<0) shortages?.Add(e.NeedId);
+                            return "reserve";
+                        }
+                        return dares?.Invoke(way)==false ? "danger" : null;
+                    });
+                    if (route==null || levels==null)
+                    {
+                        if (no=="danger") { nearDanger=true; danger|=!firstWork; }
+                        else Missing(no!,depth);
                         continue;
                     }
-                    if (dares?.Invoke(route)==false) { nearDanger=true; danger|=!firstWork; continue; }
                     int units=isResuming ? resumingProg!.View.RemainingUnits : (op?.Units??0)*o.Quantity;
                     string? target=null;
                     WorkInputReservation[]? inputReservations=null;
@@ -340,7 +372,7 @@ internal sealed partial class Behavior
                     Offer first=node.First??new(route,op,f,target,units,inputReservations,capOffer);
                     if (op==null)
                     {
-                        if (o.Endpoints==null) { blocker="";return first; }
+                        if (o.Endpoints==null) { blocker="";finishes=true;return first; }
                         if (bestDeliverEp==null || depEp!.Preference>bestDeliverEp.Preference ||
                             (depEp.Preference==bestDeliverEp.Preference &&
                              (finish<bestDeliverFinish || (finish==bestDeliverFinish && StringComparer.Ordinal.Compare(site,bestDeliverSite)<0))))
@@ -367,15 +399,13 @@ internal sealed partial class Behavior
                     var visited=new HashSet<string>(node.Visited,StringComparer.Ordinal) { op.Output };
                     queue.Enqueue(new(site,op.Output,finish,first,visited,used,levels,nextPref),(finish,++serial));
                 }
-                if (bestDeliverOffer!=null) { blocker=""; return bestDeliverOffer; }
+                if (bestDeliverOffer!=null) { blocker=""; finishes=true; return bestDeliverOffer; }
             }
         }
         bool stopped=answer==null && (danger || prefix==null && nearDanger);
+        finishes=answer!=null;
+        late=missedDeadline || prefix!=null && Journey(who)!=null;
         if (pickup!=null && !stopped) return pickup;
-        // A preferred first leg can fit its own window but leave no time for the last mile.
-        // Retry the whole chain before selecting partial work for a different specialist.
-        if (answer==null && !fastest && CanHurry(who) && (prefix!=null || missedDeadline))
-            return FindWork(m,state,actor,known,WeightedRoutes(m.Place,known,null,who),out blocker,true,shortages,dares);
         if (stopped) { blocker="danger"; return null; }
         if (failure=="noCapacity") failure="capacity";
         blocker=answer==null && prefix==null?failure:"";

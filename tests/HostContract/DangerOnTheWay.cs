@@ -1523,8 +1523,8 @@ internal static partial class DangerOnTheWayContract
                 if (wait == 100) land.To(opens + 60);
             }
         }
-        // They've never been to the shop where they have an order. They can still come back the way they went.
-        foreach (var (wait, first) in new[] { (7, "attic"), (8, "shop") })
+        // They've never been to the shop where they have an order, so they don't know how long it takes to come back from there. Without danger that's no different from before.
+        foreach (var (wait, first) in new[] { (7, "attic"), (8, "attic") })
         {
             using var land = new Land(Path.Combine(root, $"back-new-{wait}.sim"), "home-attic:2 home-shop:3", "", execution: "host");
             land.Learn("attic");
