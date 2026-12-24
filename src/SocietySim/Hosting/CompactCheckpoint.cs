@@ -20,12 +20,14 @@ public sealed record EpochSummary(string Encoding, long Sequence, int FoldedObse
     public int? FoldedHabitatChanges { get; init; }
     public int? FoldedNeedDeltas { get; init; }
     public long? FoldedMarketSignals { get; init; }
+    public long? FoldedTrades { get; init; }
 }
 internal sealed record EpochMetadata(int Version, long Sequence, int FoldedObservations, int FoldedTransfers, int FoldedUses)
 {
     public int? FoldedHabitatChanges { get; init; }
     public int? FoldedNeedDeltas { get; init; }
     public long? FoldedMarketSignals { get; init; }
+    public long? FoldedTrades { get; init; }
 }
 
 public sealed partial class EngineSession

@@ -113,5 +113,6 @@ internal static partial class InquiryContract
         WhatHelpsIsBehindADanger(directory);
         WhatTheyLackIsBehindADanger(directory);
         OnlyTheFastWayIsInTime(directory);
+        OnTheWayWithAnOrder(directory);
     }
 }

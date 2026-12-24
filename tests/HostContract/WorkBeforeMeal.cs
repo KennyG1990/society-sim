@@ -579,11 +579,11 @@ internal static class WorkBeforeMealContract
     }
 
     // A job is open, but they don't know where, and nothing helps their faith. Without an order they get up to look in the attic, or don't
-    // lie down. The same if they can start on their order. An order that can't go on keeps them here, so they lie down. Once they've handed it in, or while it's
-    // dangerous somewhere, they don't stand and wait for it. But nobody with an order looks for a place to work, so then the attic must leave time for the later job.
+    // lie down. The same if they can start on their order. An order that can't go on keeps them here, so they lie down, also while it's
+    // dangerous somewhere else. Once they've handed it in, they don't stand and wait for it. But nobody with an order looks for a place to work, so then the attic must leave time for the later job.
     private static void OrderStuck(string root)
     {
-        foreach (var (order, attic, goes) in new[] { ("", 1, true), ("stuck", 1, false), ("stuck, danger", 1, true), ("can start", 1, true), ("handed in", 1, true), ("", 5, true), ("handed in", 5, false) })
+        foreach (var (order, attic, goes) in new[] { ("", 1, true), ("stuck", 1, false), ("stuck, danger", 1, false), ("can start", 1, true), ("handed in", 1, true), ("", 5, true), ("handed in", 5, false) })
             foreach (bool asleep in new[] { true, false })
             {
                 string all = $"order {order}, attic {attic}, asleep {asleep}";

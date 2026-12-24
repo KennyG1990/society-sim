@@ -163,17 +163,62 @@ internal static partial class InquiryContract
         }
     }
 
-    // There are more useless things to try than they can remember. They pick at random, so they get to the right one in the end.
+    // There are more useless things to try than they can remember. They pick at random, so they get to the right one in the end,
+    // also if it costs more than all the others, if it's further away, or if they need two things one after the other.
     private static void TheyDontGoRoundInCircles()
     {
-        foreach (string name in new[] { "ann", "bob", "cat" })
+        foreach (var (what, max, count, cost, way, chain) in new[]
         {
-            var useless = Enumerable.Range(0, 20).Select(i => new ActionRule($"work{i}", 1, $"stuff{i}", 1, 1, [new("rest", -1)])).ToArray();
-            using var life = new Life(new(1, 8, 4), [new("room", [], ["shelf", "crates", "bed", .. useless.Select(a => a.ResourceId + "-place")])], [new("food", 100, 1), new("rest", 100, 1)], [Supper, Night, Haul, .. useless],
-                [("shelf", "meal", 0), ("crates", "crate", 1_000_000), ("bed", "bed", 1_000_000), .. useless.Select(a => (a.ResourceId + "-place", a.ResourceId, 1_000_000))], name)
-                { After = (l, what) => { if (what == "carry") l.Give("shelf", 5); } };
-            life.Hungry(3_000);
-            Require(life.Hungry(5_000) == 0, $"{name} must find the crates: {string.Join(" ", life.Done)}.");
+            ("all the same", 8, 20, 0, 0, false),
+            ("it costs most", 8, 20, 1, 0, false),
+            ("it costs far more", 16, 20, 5, 0, false),
+            ("it's further away", 8, 20, 0, 2, false),
+            ("two steps", 32, 22, 1, 0, true),
+            ("as much as a host can allow", 64, 60, 1, 0, true),
+        })
+            foreach (string name in new[] { "ann", "bob" })
+            {
+                var useless = Enumerable.Range(0, count).Select(i => new ActionRule($"work{i}", 1, $"stuff{i}", 1, 1, [new("rest", -1)], Cost: i * cost)).ToArray();
+                string[] here = ["shelf", "bed", "field", .. useless.Select(a => a.ResourceId + "-place"), .. way == 0 ? ["crates"] : Array.Empty<string>()];
+                Site[] sites = [new("s0", way == 0 ? [] : ["s1"], here), .. Enumerable.Range(1, way).Select(i => new Site($"s{i}", [.. new[] { i - 1, i + 1 }.Where(k => k <= way).Select(k => $"s{k}")], i == way ? ["crates"] : []))];
+                using var life = new Life(new(1, max, 4), sites, [new("food", 100, 1), new("rest", 100, 1)],
+                    [Supper, Night, Haul with { Cost = count * cost }, .. chain ? [new ActionRule("harvest", 1, "corn", 1, 1, [new("rest", -1)], Cost: count * cost)] : Array.Empty<ActionRule>(), .. useless],
+                    [("shelf", "meal", 0), ("crates", "crate", chain ? 0 : 1_000_000), ("field", "corn", 1_000_000), ("bed", "bed", 1_000_000), .. useless.Select(a => (a.ResourceId + "-place", a.ResourceId, 1_000_000))], name)
+                    { After = (l, did) => { if (did == "carry") l.Give("shelf", 5); if (did == "harvest") l.Give("crates", 2); } };
+                life.Hungry(5_000);
+                Require(life.Hungry(9_000) == 0, $"{what}: {name} must find the crates: {string.Join(" ", life.Done)}.");
+            }
+    }
+
+    // Their list is full, and they don't remember trying either of two things. The one that's worth three times as much is picked three times as often.
+    // As long as there's room on the list, they know that they never tried them, and take the better one. A place more to do the same thing doesn't matter.
+    // They don't pick something that's worth less than what they could do instead.
+    private static void HowOftenTheyPick(string directory)
+    {
+        foreach (var (max, places, nap, least, most) in new[] { (1, 1, 5, 65, 85), (1, 3, 5, 65, 85), (2, 1, 5, 100, 100), (1, 1, 15, 100, 100) })
+        {
+            int better = 0, tries = 200;
+            for (int i = 0; i < tries; i++)
+            {
+                string[] piles = [.. Enumerable.Range(0, places).Select(k => $"pile{k}")];
+                using var s = new Scene(directory, [At("room", [], ["shelf", "heap", "bed", .. piles])], [Eat, new($"good{i}", 1, "sand", 1, 1, [new("rest", -1)]), new($"poor{i}", 1, "clay", 1, 1, [new("rest", -1)], Cost: 1_053), new("nap", 1, "bed", 1, 3, [new("rest", nap)])],
+                    [Shelf, ("heap", "sand", 50), ("bed", "bed", 50), .. piles.Select(p => (p, "clay", 50))], rest: nap == 5 ? 90 : 60, rule: new(1, max, 12));
+                s.Knowing(Has("remedies", Helped("nap", "short:meal", 0, 16)), x =>
+                {
+                    var step = x.Run().Events[0].Step!;
+                    if (step.ActionId!.StartsWith("good")) better++;
+                    Require(x.Ann.Choice?.Value == (step.ActionId.StartsWith("good") ? nap == 5 ? 1_579 : 1_519 : 526), $"One must be worth three times as much as the other: {step.ActionId} {x.Ann.Choice}.");
+                });
+            }
+            Require(100 * better / tries >= least && 100 * better / tries <= most, $"Room for {max}, {places} places, a nap gives {nap}: the better one {better} times out of {tries}.");
+        }
+        // Whoever has tried something goes to look whether it helped, instead of picking something for another problem.
+        for (int i = 0; i < 40; i++)
+        {
+            using var s = new Scene(directory, [At("yard", ["room"], ["heap", "bed"]), At("room", ["yard"], ["shelf"])], [Eat, new($"good{i}", 1, "sand", 1, 1, [new("rest", -1)]), new("nap", 1, "bed", 1, 3, [new("rest", 40)])],
+                [Shelf, ("heap", "sand", 50), ("bed", "bed", 0)], rest: 60, rule: new(1, 1, 12), home: "yard", start: 5);
+            s.Knowing(book => { Has("remedies", Helped("nap", "short:meal", 0, 16))(book); Has("questions", Asks("meal", "room", $"good{i}", "heap", 5_000, 1))(book); }, x =>
+                Require(x.Run().Events[0].Step is { Destination: "room", TargetId: "shelf" }, $"They must go and look first, not {x.Events[0].Step}."), Saw(At("room", ["yard"], ["shelf:meal:0"])));
         }
     }
 
@@ -240,6 +285,7 @@ internal static partial class InquiryContract
             s.Knowing(Has("failures", fine, rare), x => Require(Rows(x.Until(y => y.Times("eat") == 1, "they must eat")) == "sweep low:food 0:60 0:0, sweep low:rest 1:0 0:0", $"There's no room for something that works: {Rows(x)}."));
             s.Knowing(Has("failures", rare, fine), x => Require(x.Game.SetInquiry(new(2, 1, 12)) && Rows(x) == "sweep low:rest 1:0 0:0", $"What went wrong stays: {Rows(x)}."));
             // They count up to 64 cases.
+            s.Knowing(Has("failures", Failed("eat", "low:food", 3, 60, 0, 0)), x => Require(Rows(x.Until(y => y.Times("eat") == 1, "they must eat")).StartsWith("eat low:food 3:61 0:0"), $"There's room for one more: {Rows(x)}."));
             s.Knowing(Has("failures", Failed("eat", "low:food", 3, 61, 0, 0)), x => Require(Rows(x.Until(y => y.Times("eat") == 1, "they must eat")) == "eat low:food 1:31 0:0, eat tag:cold 0:1 1:30", $"Old cases count half: {Rows(x)}."));
         }
     }
@@ -295,6 +341,7 @@ internal static partial class InquiryContract
         OneActCountsOnce();
         WhereverItHelps(directory);
         TheyDontGoRoundInCircles();
+        HowOftenTheyPick(directory);
         WhatHelpedStays();
         NoteScenes(directory);
     }
