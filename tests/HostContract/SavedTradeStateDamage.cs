@@ -47,15 +47,13 @@ internal static partial class SavedTradeStateContract
         "applications -", "authorizations -", "bases", "batchTicks", "batchTools", "bids -", "caravanCargo.condition", "carriers -", "crewPool.condition",
         "deliveries.carrier", "deliveries.condition", "deliveries.picked", "deliveries.site", "firmRecords", "firms -", "freightTicks", "lastWork",
         "leases.active", "leases.repairsPaid", "loans.balance", "loans.defaulted", "lots", "nextDrop", "offers -", "offers.units", "plans.failed",
-        "plans.hire.due", "plans.hire.eventId", "plans.hire.site", "plans.hire.tick", "plans.hire.transit", "plans.hire.units", "plans.hire.wage",
-        "plans.relief.actorId", "plans.relief.due", "plans.relief.eventId", "plans.relief.site", "plans.relief.tick", "plans.relief.transit", "plans.relief.units", "plans.relief.wage",
         "plans.pickup +1", "plans.pickup -1", "plans.remaining", "plans.state of another row", "policies -", "policies.units", "production -", "production of another row", "recognized -", "selling", "served", "shiftsLeft",
         "shipments -", "shops.closed", "shops.company", "shops.expenses", "shops.produced", "shops.revenue", "shortages -", "shortages.buyers -", "usedTools"];
 
     // These add up over time, so only the old trades knew how much is too much.
     private static readonly string[] NoLimit = [
         "bases", "firmRecords.rentPaid", "firmRecords.repairsPaid", "leases.repairsPaid", "lots.units", "selling",
-        "plans.hire.due", "plans.hire.units", "plans.relief.due", "plans.relief.units", "shops.company.costs", "shops.company.losses", "shops.company.spent", "shops.expenses", "shops.revenue"];
+        "shops.company.costs", "shops.company.losses", "shops.company.spent", "shops.expenses", "shops.revenue"];
 
     private static bool MayOpen(string change) => change.EndsWith(" below 0", StringComparison.Ordinal) ? false :
         change.EndsWith(" far too much", StringComparison.Ordinal) ? NoLimit.Contains(change[..^" far too much".Length]) :
@@ -68,7 +66,7 @@ internal static partial class SavedTradeStateContract
         var tried = Tried(samples, 200);
         var opened = tried.Where(o => o.Opened && !MayOpen(o.Name)).ToArray();
         Require(opened.Length == 0, $"{opened.Length} changed states opened without old trades, such as {string.Join("; ", opened.Take(5).Select(o => o.Where))}");
-        HowMany("states", tried.Count(o => o.Opened), tried.Length, 305);
+        HowMany("states", tried.Count(o => o.Opened), tried.Length, 285);
     }
 
     private static readonly Lazy<List<Sample>> WithoutOldTrades = new(BooksWithoutOldTrades);
@@ -141,7 +139,7 @@ internal static partial class SavedTradeStateContract
             catch (Exception e) { wrong.Add($"{c.Name} {e.GetType().Name}"); }
         });
         Require(wrong.IsEmpty, $"{wrong.Count} changed trades weren't refused, such as {string.Join("; ", wrong.Order(StringComparer.Ordinal).Take(5))}");
-        HowMany("trades", fine.Count, all.Count, 3120);
+        HowMany("trades", fine.Count, all.Count, 2986);
     }
 
     // The books are always the same, so it's always the same number that opens. If a rule gets lost, it's more.

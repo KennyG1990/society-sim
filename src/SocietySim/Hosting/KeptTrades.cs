@@ -19,6 +19,8 @@ internal sealed partial class Commerce
     {
         // The terms of a trade stay sound, also when it's over.
         Check(log.Values.All(e => e.Input is var t && (t.Kind != "buy" || t.Due >= t.Tick) && (t.Kind != "supplyPolicy" || t.UnitCost >= 0 && t.UnitCost < t.Price)));
+        Check(lots.Values.All(l => !log.TryGetValue(l.Id, out var e) || Made(e.Input) is var made && l.Units <= made.Units &&
+            (made.Good ?? l.Good) == l.Good && (made.Site ?? l.Site) == l.Site && (l.Owner == l.Holder || made.Returned || apprenticeTools.ContainsKey(l.Id))));
         Check(offers.Values.All(o => log[o.Id].Input is var t && t.ActorId == o.Seller && o.LotId == (t.Kind == "makeBatch" ? t.EventId : t.Reference) &&
             (t.Kind == "supplyPolicy" ? policies.ContainsKey(o.Id) : t.Kind is "offer" or "venture" or "makeBatch" && o.Price == t.Price && o.Units <= t.Units)));
         Check(policies.Values.All(p => log[p.EventId].Input is var t && p.Units <= t.Units && p with { Units = t.Units } == t));
@@ -35,6 +37,24 @@ internal sealed partial class Commerce
         // An open shortage keeps its newest report.
         var reports = log.Values.Where(e => e.Input.Kind == "shortage").Select(e => (e.Input.Good, e.Input.Site, e.Input.ActorId)).ToHashSet();
         Check(shortages.All(s => s.Value.All(buyer => reports.Contains((s.Key.Item1, s.Key.Item2, buyer)))));
+    }
+
+    // The goods a trade made or handed on, as far as it says. They stay where they are and only get fewer.
+    private (long Units, string? Good, string? Site, bool Returned) Made(Trade t)
+    {
+        switch (t.Kind)
+        {
+            case "stock" or "makeBatch" or "crewRefund" or "caravanDeliver" or "caravanReturn": return (t.Units, t.Good, t.Site, false);
+            case "produce": return ((long)t.Units + (t.Conversion == null ? 0 : 1) - t.Waste, t.Good, null, false);
+            case "give" or "marketLot" or "contestLot": return (t.Units, null, null, false);
+            case "deliver" or "cancel" or "supplierFailed":
+                bool back = t.Kind != "deliver";
+                var terms = log.GetValueOrDefault(t.Reference!)?.Input;
+                if (terms is { Kind: "source" }) terms = log.GetValueOrDefault(terms.Reference!)?.Input;
+                // Whoever carried them when an order was cancelled still has them, wherever that was.
+                return (back ? terms?.Units ?? int.MaxValue : t.Units, terms?.Good, back ? null : terms?.Site, back);
+            default: return default;
+        }
     }
 
     // Crews, caravans and lent tools. Other modules need their trades, so these are all still here.
@@ -84,7 +104,7 @@ internal sealed partial class Commerce
                 p.State is "ordered" or "stranded" or "handover" or "expired");
             Check((p.State != "handover" || p.Relief != null) && (p.Relief == null || p.State is "handover" or "expired") && (p.State == "fulfilled") == (p.Remaining == 0));
             foreach (var bid in new[] { p.Hire, p.Relief })
-                Check(bid == null || Suits(bid, p) && (!log.TryGetValue(bid.EventId, out var e) || e.Input == bid));
+                Check(bid == null || Suits(bid, p) && log[bid.EventId].Input == bid);
         }
     }
 

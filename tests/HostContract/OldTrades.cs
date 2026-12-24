@@ -10,7 +10,7 @@ using SocietySim.Hosting;
 internal static partial class SavedTradeStateContract
 {
     // Fields that differ when old trades are gone. Everything else has to be the same.
-    private static readonly string[] OfOldTrades = ["compact", "verifiedPayments", "log", "retain", "dropped", "nextDrop", "carriers"];
+    private static readonly string[] OfOldTrades = ["compact", "verifiedPayments", "log", "retain", "dropped", "nextDrop", "mentioned", "carriers"];
     // What a trade started goes with it when it's over. It may be missing, but not be different.
     private static readonly string[] MayBeOver = ["loans", "plans", "restocks", "shops", "leaseRecords", "production", "bases", "usedTools", "batchTools"];
 

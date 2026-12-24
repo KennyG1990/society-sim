@@ -67,6 +67,7 @@ internal sealed partial class Commerce
         needed.UnionWith(loans.Values.Where(l => l.Balance > 0).Select(l => l.Id));
         needed.UnionWith(leaseRecords.Values.Where(l => l.Active).Select(l => l.LeaseId));
         needed.UnionWith(plans.Where(p => p.Value.State is not ("stopped" or "fulfilled")).Select(p => p.Key));
+        needed.UnionWith(plans.Values.SelectMany(p => new[] { p.Hire, p.Relief }).OfType<Trade>().Select(bid => bid.EventId));
         // A closed workshop still earns from what it made.
         needed.UnionWith(shops.Values.Where(s => !s.Closed).Concat(shipments.Values)
             .Concat(production.Where(p => lots.ContainsKey(p.Key)).Select(p => p.Value)).Select(s => s.Permit.EventId));
@@ -87,6 +88,12 @@ internal sealed partial class Commerce
 
     private void Drop(List<Trade> old, AccountLedger? bank)
     {
+        if (old.Count == 0)
+        {
+            // As long as every trade is there, the book has to stay what they made it. Only the next look has to wait.
+            nextDrop = NextDrop(log.Count);
+            return;
+        }
         var gone = old.Select(t => t.EventId).ToHashSet(StringComparer.Ordinal);
         // Filled anew, because a dictionary puts later rows into the gaps.
         var kept = log.Where(e => !gone.Contains(e.Key)).ToArray();
@@ -108,6 +115,32 @@ internal sealed partial class Commerce
         foreach (var ticks in new[] { usedTools, batchTools })
             foreach (string tool in ticks.Where(t => t.Value < Tick).Select(t => t.Key).ToArray()) ticks.Remove(tool);
         bank?.Forget(gone);
+        MentionAll(bank);
+    }
+
+    // The names of trades that are gone, but that one still here goes back to. If a new trade had such a name, the old one would mean that.
+    private readonly HashSet<string> mentioned = new(StringComparer.Ordinal);
+
+    private void MentionAll(AccountLedger? bank)
+    {
+        mentioned.Clear();
+        foreach (var e in log.Values) Mention(e, bank);
+        foreach (var l in loans.Values) Mention(l.Settlement?.EventId);
+    }
+    private void Mention(Exchange e, AccountLedger? bank)
+    {
+        var t = e.Input;
+        // These don't go back to anything, so a host can note there what it wants.
+        if (t.Kind is not ("stock" or "loan" or "deposit" or "equity" or "wage" or "tax" or "shortage" or "satisfied" or "openFirm" or "addBranch" or "grantLease")) Mention(t.Reference);
+        Mention(t.BidId);
+        Mention(e.Selected);
+        Mention(e.Dispatch?.Offer);
+        Mention(e.Dispatch?.Bid);
+        if (t.Kind == "settleDebts") foreach (var claim in bank!.Settlement(t.EventId).Claims) Mention(claim.Id);
+    }
+    private void Mention(string? name)
+    {
+        if (name != null && !log.ContainsKey(name)) mentioned.Add(name);
     }
 
     // Whatever a trade started and is over goes with it.
@@ -120,5 +153,5 @@ internal sealed partial class Commerce
     }
 
     // Goods outlast the trade that named them.
-    private bool Named(string id) => lots.ContainsKey(id) || production.ContainsKey(id);
+    private bool Named(string id) => lots.ContainsKey(id) || production.ContainsKey(id) || mentioned.Contains(id);
 }

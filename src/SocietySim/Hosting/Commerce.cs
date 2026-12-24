@@ -76,7 +76,7 @@ internal sealed partial class Commerce(string world)
     internal bool UsesAccounts { get; private set; }
     internal string Location(Trade t) => t.Kind=="deliver" ? deliveries[t.Reference!].Destination : t.Site??"";
     internal bool Repeated(Trade t) => log.TryGetValue(t.EventId,out var prior) && SameTrade(prior.Input,t);
-    internal bool HasEvent(string id) => log.ContainsKey(id);
+    internal bool HasEvent(string id) => log.ContainsKey(id) || dropped > 0 && Named(id);
     internal bool HasOpenShortage(string referenceId)
     {
         if (plans.TryGetValue(referenceId, out var plan))
@@ -603,7 +603,9 @@ internal sealed partial class Commerce(string world)
             default: throw new ArgumentException("Unknown trade.");
         }
         if (policies.Count!=0 || suppliers.Count!=0) Quote();
-        log.Add(id,new(inputTrade,choice,dispatch));
+        var done=new Exchange(inputTrade,choice,dispatch);
+        log.Add(id,done);
+        if (dropped>0) Mention(done,ledger);
         if (Worker(t) is string worker) lastWork[worker]=t.Tick;
         if (t.Kind=="handover") lastWork[t.Other!]=t.Tick;
         if (managed!=null && Worker(t) is {} freight)

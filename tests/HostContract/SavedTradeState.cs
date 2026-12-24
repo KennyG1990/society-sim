@@ -48,6 +48,11 @@ internal static partial class SavedTradeStateContract
         LateShifts(root);
         OldBridges(root);
         EveryBridgeHasItsTrade(root);
+        NamesInUse();
+        RandomNames();
+        NothingToDrop();
+        GoodsFitTheirTrade();
+        BalancesAreThere(root);
         Console.WriteLine("PASS: #413 a saved trade state is the same as replaying every trade");
     }
 
@@ -57,7 +62,7 @@ internal static partial class SavedTradeStateContract
         var known = new Dictionary<Type, string>
         {
             [typeof(Commerce)] = "world log lots offers deliveries loans crewPool caravanCargo apprenticeTools shortages firms policies tick usesAccounts bases selling recognized restocks shiftsLeft plans freightTicks bids shops batchTicks usedTools batchTools applications production shipments served firmRecords leaseRecords authorizations lastWork "
-                + "retain dropped nextDrop carriers suppliers managedOrders activeSiteLeases compact verifiedPayments",
+                + "retain dropped nextDrop mentioned carriers suppliers managedOrders activeSiteLeases compact verifiedPayments",
             [Inner("Shop")] = "permit company produced expenses revenue closed",
             [Inner("Business")] = "input equipment tool costs spent losses reason supply",
             [Inner("Sale")] = "units cost",
@@ -136,7 +141,7 @@ internal static partial class SavedTradeStateContract
         internal void Open(string save, string? bank = null)
         {
             // A save names every caravan that left.
-            var caravans = Bank.CaravanEscrows.Select(c => new NetworkJournalEntry(DispatchCaravan: new("go", 0, c.Order["caravan/".Length..], "road", "hub", "mill", "leader"))).ToArray();
+            var caravans = Bank.CaravanEscrows.Select(c => new NetworkJournalEntry(DispatchCaravan: new("go", 0, c.Order["caravan/".Length..], "road", "hub", "mill", "leader", CoinEscrow: 1))).ToArray();
             Bank = AccountLedger.Restore(JsonSerializer.Deserialize<LedgerImage>(bank ?? SaveBank(), EngineSession.Json)!, new(caravans, null!));
             Book = Commerce.Restore(JsonSerializer.Deserialize<CommerceImage>(save, EngineSession.Json)!, Bank, world);
         }

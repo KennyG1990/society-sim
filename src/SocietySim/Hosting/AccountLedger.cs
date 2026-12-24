@@ -19,9 +19,11 @@ internal sealed record EpochLedger(EpochAccountBalance[] AnchoredBalances, int F
     Dictionary<string, long>? FoldedWorkdayTrips = null,
     Dictionary<string, string>? FoldedWorkdayGoodsHashes = null)
 {
-    /// <summary>Set once payments of dropped trades are gone. The balances are then those of now, and the payments that are left aren't made again.</summary>
-    public HeldFunds[]? Held { get; init; }
+    /// <summary>Set once payments of dropped trades are gone. The payments that are left aren't made again then, and there are no anchored balances.</summary>
+    public CurrentFunds? Current { get; init; }
 }
+/// <summary>What everybody has now, and what is set aside for open orders. Without either, a save would open with the wrong balances.</summary>
+internal sealed record CurrentFunds(EpochAccountBalance[] Balances, HeldFunds[] Held);
 internal sealed record HeldFunds(string Order, string Buyer, long Funds)
 {
     /// <summary>True for an order that is named like a caravan. Without it, the coins belong to the caravan of that name if there is one.</summary>
@@ -265,19 +267,21 @@ internal sealed partial class AccountLedger
     {
         if (foldedTransfers == 0) return null;
         return new(
-            (balancesOnly ? balances : anchoredOpening).OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => new EpochAccountBalance(kv.Key, kv.Value)).ToArray(),
+            balancesOnly ? [] : SavedBalances(anchoredOpening),
             foldedTransfers,
             foldedHostHashes.Count == 0 ? null : new(foldedHostHashes, StringComparer.Ordinal),
             foldedWorkdayTrips.Count == 0 ? null : new(foldedWorkdayTrips, StringComparer.Ordinal),
             foldedWorkdayGoodsHashes.Count == 0 ? null : new(foldedWorkdayGoodsHashes, StringComparer.Ordinal))
         {
-            Held = SavedHolds()
+            Current = SavedCurrent()
         };
     }
 
-    private HeldFunds[]? SavedHolds() => !balancesOnly ? null :
+    private static EpochAccountBalance[] SavedBalances(Dictionary<string, long> of) =>
+        of.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => new EpochAccountBalance(kv.Key, kv.Value)).ToArray();
+    private CurrentFunds? SavedCurrent() => !balancesOnly ? null : new(SavedBalances(balances),
         escrow.OrderBy(kv => kv.Key.Order, StringComparer.Ordinal).ThenBy(kv => kv.Key.Caravan).Select(kv => new HeldFunds(kv.Key.Order, kv.Value.Buyer, kv.Value.Funds)
-            { Trade = !kv.Key.Caravan && NamedLikeCaravan(kv.Key.Order) ? true : null }).ToArray();
+            { Trade = !kv.Key.Caravan && NamedLikeCaravan(kv.Key.Order) ? true : null }).ToArray());
 
     private static bool NamedLikeCaravan(string order) => order.StartsWith(CaravanName, StringComparison.Ordinal);
 
@@ -304,7 +308,7 @@ internal sealed partial class AccountLedger
         LedgerImage? BuildCandidate(int count)
         {
             var foldSet = foldableIndices.Take(count).ToHashSet();
-            var nextAnchor = new Dictionary<string, long>(balancesOnly ? balances : anchoredOpening, StringComparer.Ordinal);
+            var nextAnchor = new Dictionary<string, long>(anchoredOpening, StringComparer.Ordinal);
             var nextHost = new Dictionary<string, string>(foldedHostHashes, StringComparer.Ordinal);
             var nextTrips = new Dictionary<string, long>(foldedWorkdayTrips, StringComparer.Ordinal);
             var nextGoods = new Dictionary<string, string>(foldedWorkdayGoodsHashes, StringComparer.Ordinal);
@@ -333,11 +337,11 @@ internal sealed partial class AccountLedger
             }
 
             var epoch = new EpochLedger(
-                nextAnchor.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => new EpochAccountBalance(kv.Key, kv.Value)).ToArray(),
+                balancesOnly ? [] : SavedBalances(nextAnchor),
                 nextFoldedCount,
                 nextHost.Count == 0 ? null : nextHost,
                 nextTrips.Count == 0 ? null : nextTrips,
-                nextGoods.Count == 0 ? null : nextGoods) { Held = SavedHolds() };
+                nextGoods.Count == 0 ? null : nextGoods) { Current = SavedCurrent() };
             var candidate = new LedgerImage(openings, retained.ToArray()) { Compacted = epoch };
             // Nothing is made again, so nothing can go wrong on the way.
             if (balancesOnly) return candidate;
@@ -375,7 +379,8 @@ internal sealed partial class AccountLedger
 
         if (image.Compacted is { } epoch)
         {
-            if (epoch.FoldedTransfers < 1 || epoch.AnchoredBalances == null || epoch.AnchoredBalances.Length != image.Accounts.Length)
+            var rows = epoch.Current?.Balances ?? epoch.AnchoredBalances;
+            if (epoch.FoldedTransfers < 1 || rows == null || rows.Length != image.Accounts.Length || epoch.Current != null && epoch.AnchoredBalances.Length != 0)
                 throw new InvalidDataException("Invalid ledger epoch compaction metadata.");
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var expectedSums = new Dictionary<string, BigInteger>(StringComparer.Ordinal);
@@ -383,7 +388,7 @@ internal sealed partial class AccountLedger
             foreach (var acc in image.Accounts)
                 expectedSums[acc.Currency] = expectedSums.GetValueOrDefault(acc.Currency, BigInteger.Zero) + acc.Amount;
 
-            foreach (var row in epoch.AnchoredBalances)
+            foreach (var row in rows)
             {
                 if (row == null || !ledger.accounts.TryGetValue(row.Account, out var def) || row.Amount < 0 || !seen.Add(row.Account))
                     throw new InvalidDataException("Invalid epoch anchored balance.");
@@ -391,12 +396,12 @@ internal sealed partial class AccountLedger
                 ledger.anchoredOpening[row.Account] = row.Amount;
                 anchoredSums[def.Currency] = anchoredSums.GetValueOrDefault(def.Currency, BigInteger.Zero) + row.Amount;
             }
-            ledger.balancesOnly = epoch.Held != null;
+            ledger.balancesOnly = epoch.Current != null;
             HashSet<string>? caravans = null;
-            // The first saves with this list didn't mark orders. Only a caravan that exists can hold coins.
+            // The first saves with this list didn't mark orders. Only a caravan that was sent with coins can hold some.
             bool ForCaravan(HeldFunds held) => held.Trade == null && NamedLikeCaravan(held.Order) &&
-                (caravans ??= (network?.Events ?? []).Where(e => e?.DispatchCaravan != null).Select(e => CaravanName + e.DispatchCaravan!.CaravanId).ToHashSet(StringComparer.Ordinal)).Contains(held.Order);
-            foreach (var held in epoch.Held ?? [])
+                (caravans ??= (network?.Events ?? []).Where(e => e?.DispatchCaravan?.CoinEscrow > 0).Select(e => CaravanName + e.DispatchCaravan!.CaravanId).ToHashSet(StringComparer.Ordinal)).Contains(held.Order);
+            foreach (var held in epoch.Current?.Held ?? [])
             {
                 if (held == null || held.Funds < 0 || !ledger.accounts.TryGetValue(held.Buyer, out var def) || held.Trade != null && (held.Trade == false || !NamedLikeCaravan(held.Order)) ||
                     !ledger.escrow.TryAdd((ForCaravan(held), held.Order), (held.Buyer, held.Funds)))

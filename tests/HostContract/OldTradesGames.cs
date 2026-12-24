@@ -209,7 +209,11 @@ internal static partial class SavedTradeStateContract
         Require(s.Town.Bank.Balance("p1").Amount == had, "A repeat paid again.");
         s.Refused(new("bread", "stock", "p2", now, Site: "s1", Good: "salt", Units: 1), StillUsed);
         s.Refused(new("bread", "loan", "p3", now, Other: "p2", Price: 1, Due: now + 9), StillUsed);
-        s.Do(new Trade("eaten", "consume", "p1", 0, "bread", Units: 5), new Trade("bread", "stock", "p2", 0, Site: "s1", Good: "salt", Units: 1), new Trade("pay", "wage", "p1", 0, Other: "p2", Price: 7));
+        s.Do(new Trade("eaten", "consume", "p1", 0, "bread", Units: 5), new Trade("pay", "wage", "p1", 0, Other: "p2", Price: 7));
+        // As long as the book says who ate the bread, nothing else is called that.
+        s.Refused(new("bread", "stock", "p2", now, Site: "s1", Good: "salt", Units: 1), StillUsed);
+        s.Gone("eaten");
+        s.Do(new Trade("bread", "stock", "p2", 0, Site: "s1", Good: "salt", Units: 1));
         Require(s.Town.Bank.Balance("p1").Amount == had - 7, "A name that is free again must work.");
         s.Town.Open(s.Town.Save());
 
@@ -340,10 +344,10 @@ internal static partial class SavedTradeStateContract
             game.Save();
         }
         static JsonObject Kept(JsonObject save) => save["economy"]!["compacted"]!.AsObject();
-        static JsonObject Balance(JsonObject save, string who) => Kept(save)["anchoredBalances"]!.AsArray().Single(b => (string?)b!["account"] == who)!.AsObject();
+        static JsonObject Balance(JsonObject save, string who) => Kept(save)["current"]!["balances"]!.AsArray().Single(b => (string?)b!["account"] == who)!.AsObject();
         static JsonObject Payment(JsonObject save, Func<JsonNode, bool> which) => save["economy"]!["transfers"]!.AsArray().First(p => which(p!))!.AsObject();
         static void More(JsonObject row, string field, long by) => row[field] = (long)row[field]! + by;
-        Require(Payload(slot) is var fine && Kept(fine)["held"]!.AsArray().Single()!["funds"] is { } held && (long)held == 14, "Setup: the order holds 14.");
+        Require(Payload(slot) is var fine && Kept(fine)["current"]!["held"]!.AsArray().Single()!["funds"] is { } held && (long)held == 14, "Setup: the order holds 14.");
         SaveEdits.Open(manifest, slot, save =>
         {
             save["economy"]!["compacted"]!["foldedTransfers"] = int.MaxValue - 3;
@@ -360,16 +364,14 @@ internal static partial class SavedTradeStateContract
             ("money from nowhere", "conservation", s => More(Balance(s, "olga"), "amount", 1)),
             ("money that went missing", "conservation", s => More(Balance(s, "olga"), "amount", -1)),
             ("debt", "anchored balance", s => { More(Balance(s, "mara"), "amount", (long)Balance(s, "olga")["amount"]! + 1); Balance(s, "olga")["amount"] = -1; }),
-            ("an account without a balance", "epoch compaction metadata", s => Kept(s)["anchoredBalances"]!.AsArray().RemoveAt(0)),
-            ("held funds that are only claimed", "conservation", s => More(Kept(s)["held"]![0]!.AsObject(), "funds", 1)),
-            ("more held than the order costs", "Escrow mismatch", s => { More(Kept(s)["held"]![0]!.AsObject(), "funds", 1); More(Balance(s, "olga"), "amount", -1); }),
-            ("nothing held for the order", "Escrow mismatch", s => { Kept(s)["held"]!.AsArray().Clear(); More(Balance(s, "hein"), "amount", 14); }),
-            ("less than nothing held", "held funds", s => { Kept(s)["held"]![0]!["funds"] = -1; More(Balance(s, "olga"), "amount", 15); }),
-            ("funds held for nobody", "held funds", s => Kept(s)["held"]![0]!["buyer"] = "nobody"),
-            ("funds held twice", "held funds", s => Kept(s)["held"]!.AsArray().Add(Kept(s)["held"]![0]!.DeepClone())),
-            ("a hole among the held funds", "held funds", s => Kept(s)["held"]!.AsArray().Add(null)),
-            // Without held funds these would be the balances before the payments that are left.
-            ("no list of held funds", "conservation", s => Kept(s).Remove("held")),
+            ("an account without a balance", "epoch compaction metadata", s => Kept(s)["current"]!["balances"]!.AsArray().RemoveAt(0)),
+            ("held funds that are only claimed", "conservation", s => More(Kept(s)["current"]!["held"]![0]!.AsObject(), "funds", 1)),
+            ("more held than the order costs", "Escrow mismatch", s => { More(Kept(s)["current"]!["held"]![0]!.AsObject(), "funds", 1); More(Balance(s, "olga"), "amount", -1); }),
+            ("nothing held for the order", "Escrow mismatch", s => { Kept(s)["current"]!["held"]!.AsArray().Clear(); More(Balance(s, "hein"), "amount", 14); }),
+            ("less than nothing held", "held funds", s => { Kept(s)["current"]!["held"]![0]!["funds"] = -1; More(Balance(s, "olga"), "amount", 15); }),
+            ("funds held for nobody", "held funds", s => Kept(s)["current"]!["held"]![0]!["buyer"] = "nobody"),
+            ("funds held twice", "held funds", s => Kept(s)["current"]!["held"]!.AsArray().Add(Kept(s)["current"]!["held"]![0]!.DeepClone())),
+            ("a hole among the held funds", "held funds", s => Kept(s)["current"]!["held"]!.AsArray().Add(null)),
             ("a payment to nobody", "Invalid payment", s => Payment(s, p => p["port"] == null)["to"] = "nobody"),
             ("a payment from nobody", "Invalid payment", s => Payment(s, p => p["port"] == null)["from"] = "nobody"),
             ("a payment of nothing", "Invalid payment", s => Payment(s, p => p["port"] == null)["amount"] = 0),
@@ -613,7 +615,21 @@ internal static partial class SavedTradeStateContract
         SaveEdits.Refuse(manifest, slot, "Workday bridge disagrees", save =>
         {
             var row = save["workday"]!["bridges"]!.AsArray().Single(b => (string?)b!["eventId"] == "last")!;
-            row["tick"] = 3;
+            row["units"] = 3;
         });
+        // The name of an old one can belong to a later trade. That isn't its trade, and it's no reason to move goods again.
+        using (var game = EngineSession.Connect(manifest, slot))
+        {
+            Require(game.Trade(new("back", "stock", "mara", 61, Site: "farm", Good: "ore", Units: 2)), "The name must be free.");
+            game.Save();
+        }
+        using (var game = EngineSession.Connect(manifest, slot))
+        {
+            Require(!game.TransferWorkdayStock(there) && !game.TransferWorkdayStock(back) && game.ReadTrade().Lots.Sum(l => l.Units) == 6, "A repeat moved goods again.");
+            Require(game.TransferWorkdayStock(new("home", "toWorkday", "mara", 62, "farm", "ore", 1, "last")), "Setup: goods go back to the shelf.");
+            game.Save();
+        }
+        // Goods can't go to the shelf without a bridge.
+        SaveEdits.Refuse(manifest, slot, "Orphaned workday export", save => save["workday"]!["bridges"]!.AsArray().Single(b => (string?)b!["eventId"] == "home")!["tick"] = 60);
     }
 }
