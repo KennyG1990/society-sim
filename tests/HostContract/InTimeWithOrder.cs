@@ -53,15 +53,30 @@ internal static partial class InTimeForLaterContract
     private static void OrderComesFirst(string root)
     {
         // They can start on the order a while before they'd have to leave at 7, and it takes six ticks. Orders don't give way to a later commitment.
-        foreach (int importance in new[] { 5, 95 })
+        // It's the same if they can start on it just when they'd have to leave. They haven't left before then, also not if the job has the same name as the order.
+        foreach (int from in new[] { 5, 7 })
+            foreach (int importance in new[] { 5, 95 })
+                foreach (string job in new[] { "job", "coat-order" })
+                {
+                    using var land = new Land(Path.Combine(root, $"first-{from}-{importance}-{job}.sim"), Lane, execution: "host");
+                    land.Learn("attic");
+                    long now = land.Now;
+                    Give(land, "too early", importance, now + from, 6);
+                    land.Commit(job, now + 10, now + 12, 90, "attic");
+                    land.To(now + 30);
+                    Require(OrderDone(land) && land.Done(job) == null, $"The order comes first, from {from}, {job}: {land}");
+                }
+        // They have left for the small job when they get another one there that's worth more than the order. So they don't turn back for the order.
+        using (var land = new Land(Path.Combine(root, "two.sim"), Lane, execution: "host"))
         {
-            using var land = new Land(Path.Combine(root, $"first-{importance}.sim"), Lane, execution: "host");
             land.Learn("attic");
             long now = land.Now;
-            Give(land, "too early", importance, now + 5, 6);
-            land.Commit("job", now + 10, now + 12, 90, "attic");
-            land.To(now + 30);
-            Require(OrderDone(land) && land.Done("job") == null, $"The order comes first: {land}");
+            Give(land, "too early", 50, now + 9);
+            land.Commit("small", now + 10, now + 12, 20, "attic", action: "look");
+            land.To(now + 7);
+            land.Commit("big", now + 10, now + 12, 90, "attic");
+            land.To(now + 40);
+            Require(land.Done("big") == now + 10 && OrderDone(land), $"They do the big job, and the order after that: {land}");
         }
         // They left at 7, and from 8 or 9 on they could work on the order at home. They only go back if it's worth more.
         foreach (int from in new[] { 8, 9 })
@@ -80,6 +95,22 @@ internal static partial class InTimeForLaterContract
             }
     }
 
+    // Whether they can go on with an order doesn't depend on what's dangerous somewhere else.
+    private static void StuckOrderInDanger(string root)
+    {
+        foreach (int from in new[] { 3, 5, 12 })
+            foreach (bool danger in new[] { false, true })
+            {
+                using var land = new Land(Path.Combine(root, $"danger-{from}-{danger}.sim"), Lane, execution: "host");
+                land.Learn("attic");
+                long now = land.Now;
+                if (danger) land.Game.ReportHazard(new("fire", "site", 5, "fire", now, now + 500, 1, "guild", ["attic"]));
+                Give(land, "too early", from: now + from);
+                land.To(now + 30);
+                Require(land.Log.First(e => e.Step?.Work != null).Tick == now + from, $"They start as soon as they can, at {from}, {(danger ? "with" : "without")} a danger in the attic: {land}");
+            }
+    }
+
     // They want to get their food up, and nothing they know of gives them any. With so few steps for each tick they never stop thinking about it.
     private static void StillThinking(string root)
     {
@@ -92,7 +123,11 @@ internal static partial class InTimeForLaterContract
                 land.Game.AddNeed(new(Me, "food", 80));
                 Require(land.Game.SetAmbition(new(Me, "food", 1, now + 4_000, Depth: 3, Budget: budget) { Rivals = [new("fame", now + 4_000)] }), "Setup: a goal.");
                 land.Commit("job", now + 10, now + 12, 90, "attic");
-                land.To(now + 40);
+                for (long t = now + 1; t <= now + 40; t++)
+                {
+                    land.To(t);
+                    Require(land.Mind.Step?.Purpose != "return" || land.Mind.Search?.Cursor == null, $"Budget {budget}: they finish thinking before they go home. {land}");
+                }
                 Require(land.Done("job") == now + 10, $"Budget {budget}: they are on time. {land}");
             }
     }

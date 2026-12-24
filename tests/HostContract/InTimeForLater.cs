@@ -162,7 +162,7 @@ internal static partial class InTimeForLaterContract
         ("way back", WayBack), ("only told", OnlyTold), ("two sides", TwoSides), ("halfway", Halfway), ("farther place", FartherPlace), ("smaller lead", SmallerLead), ("sooner job", SoonerJob),
         ("no use", NoUse), ("learned roads", LearnedRoads), ("no strength", NoStrength), ("going home", GoingHome), ("lead they won't follow", LeadTheyWontFollow), ("lead that ends", LeadThatEnds), ("told or remembered", ToldOrRemembered), ("need before a lead", NeedBeforeALead), ("lead to what they need", LeadToWhatTheyNeed), ("need in danger", NeedInDanger), ("something else instead", SomethingElseInstead), ("turning back", TurningBack), ("order in hand", OrderInHand), ("stays with the order", StaysWithTheOrder), ("failed before", FailedBefore), ("tried before", TriedBefore), ("favorite road", FavoriteRoad), ("danger elsewhere", DangerElsewhere), ("danger on the way", DangerOnTheWay),
         ("back and forth", BackAndForth), ("hungry", Hungry), ("starving", Starving), ("worth the same", WorthTheSame), ("home first", HomeFirst), ("random maps", RandomMaps),
-        ("blocked order", BlockedOrder), ("order comes first", OrderComesFirst), ("still thinking", StillThinking), ("goal or job", GoalOrJob)
+        ("blocked order", BlockedOrder), ("order comes first", OrderComesFirst), ("stuck order in danger", StuckOrderInDanger), ("still thinking", StillThinking), ("goal or job", GoalOrJob)
     ];
 
     public static void Check(string directory)

@@ -592,6 +592,7 @@ internal sealed partial class Behavior
             FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
                 hazardActive, hereHazardScore, hereSeverity, out _, out long worth, out _, out _, told) ? worth : 0;
         bool assigned=carrying.TryGetValue(id,out var key);
+        bool stuck=false;
         if (assigned)
         {
             var b=batches[key!];
@@ -630,10 +631,11 @@ internal sealed partial class Behavior
             // Compare before starting work. Investigating reserves neither the operation
             // nor the rumored target. TripToken binds the actual cargo across the detour.
             long threshold=Math.Max(Math.Max(Math.Max(Math.Max(plan?.Value??0, waiting), assetValue), choice==null ? 0 : value), bestSus?.Score ?? 0);
-            // Whoever has left for a commitment worth more goes on, even if they could work on their order again by now.
-            bool underWay=choice!=null && previous.Choice is { Reason: "investigate" } going && ToLeaveFor() is {} next &&
-                next.Rule.GoalId==going.GoalId && next.Value>value;
+            // Whoever has left for a commitment goes on, even if they could work on their order again by now. They only turn back if the order
+            // is worth more than whatever they'd have to leave for now.
+            bool underWay=choice!=null && previous.Choice?.Reason=="investigate" && ToLeaveFor() is {} next && next.Value>value;
             bool works=choice!=null && !underWay && value>Math.Max(Math.Max(plan?.Value??0, waiting), assetValue);
+            stuck=choice==null && b.Deposit==null;
             bool kept=Protected();
             if (mind.Directions!=null &&
                 Investigate(ref mind,identity,actor,known,routes,threshold,ref depart,choice?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,
@@ -921,7 +923,8 @@ internal sealed partial class Behavior
         }
 
         // Sleep until a need will cross its threshold, with a bounded recheck for environmental changes.
-        long delay = ComputeSleepDelay(mind, actor, wants, blockedForShelter, depart, identity, directory);
+        // Nothing else tells them when they can go on with an order.
+        long delay = stuck ? 1 : ComputeSleepDelay(mind, actor, wants, blockedForShelter, depart, identity, directory);
         long nextAssetDue = NextActorAssetDueTick(id);
         if (nextAssetDue > tick && nextAssetDue - tick < delay)
             delay = nextAssetDue - tick;
