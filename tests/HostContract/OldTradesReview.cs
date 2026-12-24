@@ -218,6 +218,52 @@ internal static partial class SavedTradeStateContract
         }
     }
 
+    /// <summary>Flour from their own field costs a business nothing. That's the smallest a cost can be, and such a book has to open.</summary>
+    private static void MaterialForNothing()
+    {
+        foreach (long cost in new[] { 0, 1 })
+        {
+            var s = new Stall();
+            s.Do(new("flour", "stock", "p1", 0, Site: "s0", Good: "flour", Units: 9), new("saw", "stock", "p1", 0, Site: "s0", Good: "saw", Units: 1), Bakery("soaking", waste: 1) with { UnitCost = cost },
+                new("apply", "applyWork", "p2", 0, Site: "s0", Good: "bread", Units: 5, Wage: 1, Due: 9_999), new("n1", "shortage", "p3", 0, Site: "s0", Good: "bread"), new("n2", "shortage", "p4", 0, Site: "s0", Good: "bread"));
+            s.Kept("It's open", "shop");
+            s.Do(s.Town.Book.Plan(new("batch", s.At, "s0", "bread"), s.Town.Bank, null, _ => true, _ => true, (p, _) => (p.Waste, null)).Batch!);
+            s.Kept("Its bread isn't sold", "shop");
+            var shop = s.Town.Book.Capture().State!.Shops!.Single();
+            int made = shop.Produced;
+            Require(made > 0 && shop.Company!.Costs["flour"] == cost && shop.Expenses == made * (1 + 2 * cost), $"Material for {cost}: {made} made for {shop.Expenses}.");
+        }
+    }
+
+    /// <summary>What only shows long after opening: a value that a later trade can't cope with, or one that contradicts what's still there.</summary>
+    private static void BreaksLater()
+    {
+        var s = new Stall(9);
+        s.Do(new Trade("firm", "openFirm", "p1", 0, Site: "s0") { FirmId = "f" }, new("ale", "stock", "p2", 0, Site: "s0", Good: "ale", Units: 9), new("sale", "offer", "p2", 0, "ale", Units: 9, Price: 3));
+        s.Do(new Trade("open", "grantLease", "p2", 0, Other: "p1", Site: "s0", Due: 9_999) { Lease = new(1, 500, FirmId: "f") }, new Trade("ended", "grantLease", "p2", 0, Other: "p3", Site: "s1", Due: 9_999) { Lease = new(1, 500) });
+        s.Round();
+        s.Round();
+        s.Do(new("order", "buy", "p4", 0, "sale", "p6", "s1", "ale", 4, 3, 1, 9_999), new("never", "cancel", "p4", 0, "order"), new("over", "endLease", "p2", 0, "ended"));
+        Require(s.Town.Book.DroppedCount > 0 && s.Has("order") && s.Has("over"), "Setup: some trades are gone, but none of these.");
+        var sample = new Sample("stall", s.Town.Save(), s.Town.SaveBank());
+        Require(Try(sample, sample.Book) == null, $"Setup: it opens unchanged. {Try(sample, sample.Book)}");
+        JsonObject Row(JsonNode book, string rows, string id, string name) => book["state"]![rows]!.AsArray().Single(r => (string?)r![id] == name)!.AsObject();
+        foreach (var (what, edit) in new (string, Action<JsonNode>)[]
+        {
+            ("an order that is over, without a carrier", b => b["events"]!.AsArray().Select(e => e!["input"]!).Single(t => (string?)t["eventId"] == "order")["other"] = null),
+            ("as many trades as there are numbers", b => b["state"]!["trades"] = long.MaxValue),
+            ("an ended lease that goes on", b => Row(b, "leases", "leaseId", "ended")["active"] = true),
+            ("a lease of somebody else's firm", b => Row(b, "firmRecords", "firmId", "f")["owner"] = "p3"),
+            ("a lease where its firm isn't", b => Row(b, "firmRecords", "firmId", "f")["sites"] = new JsonArray("s1"))
+        })
+        {
+            var book = JsonNode.Parse(sample.Book)!.AsObject();
+            edit(book);
+            // The trade that opened the firm would say who it belongs to.
+            Require(!s.Has("firm") && Try(sample, Sealed(sample, book)!) != null, $"A save with {what} opened.");
+        }
+    }
+
     /// <summary>Every coin that is held is for an order that is open, and belongs to whoever gave it.</summary>
     private static void HeldForOpenOrders()
     {

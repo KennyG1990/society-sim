@@ -32,6 +32,7 @@ internal static partial class SavedTradeStateContract
         Options(root);
         Estate(root);
         DropsNothingNeeded();
+        SmallestAmounts();
         WhatStays();
         Workshops();
         Repeats();
@@ -56,6 +57,8 @@ internal static partial class SavedTradeStateContract
         WhatAWorkshopWorksWith();
         UsedBeforeAnEstate();
         InheritedNames();
+        MaterialForNothing();
+        BreaksLater();
         HeldForOpenOrders();
         OrdersOnTheirWay();
         BalancesNeedNoSaving(root);
@@ -231,7 +234,7 @@ internal static partial class SavedTradeStateContract
     }
 
     /// <summary>Picks trades that mostly make sense, of every kind there is. A few are wrong on purpose.</summary>
-    private sealed class Trader(int seed)
+    private sealed class Trader(int seed, bool small = false)
     {
         private readonly Random r = new(seed);
         private static readonly int[] Workshop = [0, 2, 5, 14, 14, 16, 16, 16, 25, 26, 28, 28];
@@ -241,6 +244,8 @@ internal static partial class SavedTradeStateContract
 
         private T One<T>(IReadOnlyList<T> rows) => rows[r.Next(rows.Count)];
         private string Id() => $"e{ids++}";
+        // The smallest amount there may be, every other time.
+        private int Or(int least, int usual) => small && r.Next(2) == 0 ? least : usual;
         private int Some(int max) => r.Next(12) == 0 ? max + 1 : r.Next(1, max + 1);
 
         internal Trade[] Next(Town town)
@@ -271,19 +276,19 @@ internal static partial class SavedTradeStateContract
                 4 when lot != null => [new(Id(), "produce", lot.Owner, t, lot.Id, b, Good: good, Units: Some(lot.Units), Wage: r.Next(3), Tool: saw?.Id)],
                 5 or 6 or 7 => [.. People.Where(_ => r.Next(2) == 0).Select(p => new Trade(Id(), "shortage", p, t, Site: shop?.Site ?? site, Good: shop?.Good ?? good))],
                 8 => [new(Id(), "satisfied", a, t, Site: site, Good: good)],
-                9 when lot != null => [new(Id(), "supplyPolicy", lot.Owner, t, lot.Id, Units: Some(lot.Units), Price: r.Next(6, 12)) { UnitCost = r.Next(1, 6) }],
+                9 when lot != null => [new(Id(), "supplyPolicy", lot.Owner, t, lot.Id, Units: Some(lot.Units), Price: r.Next(6, 12)) { UnitCost = Or(0, r.Next(1, 6)) }],
                 10 when v.SupplyPolicies != null => [One(v.SupplyPolicies) is var p ? new(Id(), "retirePolicy", p.ActorId, t, p.EventId) : null],
-                11 or 12 when lot != null => [new(Id(), r.Next(4) == 0 ? "venture" : "offer", lot.Owner, t, lot.Id, Units: Some(lot.Units), Price: r.Next(2, 9), Wage: 1)],
+                11 or 12 when lot != null => [new(Id(), r.Next(4) == 0 ? "venture" : "offer", lot.Owner, t, lot.Id, Units: Some(lot.Units), Price: Or(1, r.Next(2, 9)), Wage: Or(0, 1))],
                 13 when offer != null => [new(Id(), "close", offer.Seller, t, offer.Id)],
-                14 or 15 when offer != null => [new(Id(), "buy", a, t, offer.Id, b, site, v.Lots.First(l => l.Id == offer.LotId).Good, Some(offer.Units), offer.Price, r.Next(3), t + r.Next(1, 60))],
+                14 or 15 when offer != null => [new(Id(), "buy", a, t, offer.Id, b, site, v.Lots.First(l => l.Id == offer.LotId).Good, Some(offer.Units), offer.Price, r.Next(3), t + Or(0, r.Next(1, 60)))],
                 16 or 17 or 18 or 19 or 20 when v.Orders.Length > 0 => Move(v.Orders.FirstOrDefault(o => open.Any(w => w.Business != null && w.ActorId == o.Seller) && r.Next(3) > 0) ?? One(v.Orders), v, b),
                 21 when v.Lots.FirstOrDefault(l => l.Holder != l.Owner) is { } held => [new(Id(), "return", held.Holder, t, held.Id, Site: held.Site)],
-                22 => [One(new[] { "loan", "deposit", "equity" }) is var kind ? new(Id(), kind, a, t, Other: b, Price: r.Next(1, 60), Due: t + r.Next(1, 20), InterestBps: kind == "equity" ? 0 : 500) : null],
+                22 => [One(new[] { "loan", "deposit", "equity" }) is var kind ? new(Id(), kind, a, t, Other: b, Price: r.Next(1, 60), Due: t + Or(1, r.Next(1, 20)), InterestBps: kind == "equity" ? 0 : small ? One([0, 1, 10_000]) : 500) : null],
                 23 when debts.Length > 0 => [Pay(debts.FirstOrDefault(d => d.Kind != "equity" && d.Due < t && d.Balance > town.Bank.Balance(d.Debtor).Amount) ?? One(debts), town, Try)],
                 24 => [new(Id(), One(new[] { "wage", "tax" }), a, t, Other: b, Price: r.Next(1, 20))],
-                25 when lot != null && saw != null => [new(Id(), "workshop", lot.Owner, t, lot.Id, Site: lot.Site, Good: lot.Good == "bread" ? "flour" : "bread", Units: r.Next(2, 40), Price: r.Next(14, 30), Wage: r.Next(1, 4), Due: t + r.Next(60, 220), Tool: saw.Id, Waste: r.Next(4) / 3)
-                    { UnitCost = r.Next(1, 3), Business = r.Next(3) == 0 ? null : new(4, 9, 2, r.Next(20, 400), r.Next(1, 3), r.Next(3, 12)) }],
-                26 when shop != null => [new(Id(), "applyWork", a, t, Site: shop.Site, Good: shop.Good, Units: r.Next(1, 9), Wage: r.Next(1, (int)shop.Wage + 1), Due: shop.Due) { Term = shop.Business != null && r.Next(2) == 0 ? new(shop.EventId, r.Next(1, 5)) : null }],
+                25 when lot != null && saw != null => [new(Id(), "workshop", lot.Owner, t, lot.Id, Site: lot.Site, Good: lot.Good == "bread" ? "flour" : "bread", Units: Or(1, r.Next(2, 40)), Price: r.Next(14, 30), Wage: Or(1, r.Next(1, 4)), Due: t + r.Next(60, 220), Tool: saw.Id, Waste: r.Next(4) / 3)
+                    { UnitCost = Or(0, r.Next(1, 3)), Business = r.Next(3) == 0 ? null : new(Or(1, 4), Or(1, 9), Or(1, 2), r.Next(20, 400), Or(1, r.Next(1, 3)), r.Next(3, 12)) }],
+                26 when shop != null => [new(Id(), "applyWork", a, t, Site: shop.Site, Good: shop.Good, Units: Or(1, r.Next(1, 9)), Wage: r.Next(1, (int)shop.Wage + 1), Due: shop.Due) { Term = shop.Business != null && r.Next(2) == 0 ? new(shop.EventId, Or(1, r.Next(1, 5))) : null }],
                 27 => [r.Next(9) == 0 && shop != null ? new(Id(), "shutWorkshop", shop.ActorId, t, shop.EventId) : r.Next(9) == 0 && v.Applications != null ? One(v.Applications) is var work ? new(Id(), "withdrawWork", work.ActorId, t, work.EventId) : null : null],
                 28 or 29 or 30 when shop != null => [Try(() => shop.Business != null && r.Next(2) == 0
                     ? town.Book.Review(new(Id(), shop.EventId, t), town.Bank, forecast: (permit, _) => (permit.Waste, null)).Next
@@ -333,7 +338,7 @@ internal static partial class SavedTradeStateContract
             if (offer != null) (good, site) = v.Lots.First(l => l.Id == offer.LotId) is var l ? (l.Good, l.Site) : (good, site);
             string to = Places.First(p => p != site);
             if (plans.Length == 0 || r.Next(4) == 0)
-                return [new(Id(), "procure", a, t, Site: to, Good: good, Units: r.Next(1, 1 + Math.Min(7, offer?.Units ?? 7)), Price: (offer?.Price ?? 2) + r.Next(5), Wage: r.Next(2, 4), Due: t + r.Next(20, 90))];
+                return [new(Id(), "procure", a, t, Site: to, Good: good, Units: r.Next(1, 1 + Math.Min(7, offer?.Units ?? 7)), Price: (offer?.Price ?? 2) + Or(0, r.Next(5)), Wage: Or(1, r.Next(2, 4)), Due: t + Or(6, r.Next(20, 90)))];
             var plan = plans.FirstOrDefault(p => p.State == "stranded") ?? One(plans);
             if (r.Next(15) == 0) return [new(Id(), "stopProcurement", plan.Buyer, t, plan.Id)];
             if (r.Next(15) == 0 && v.FreightBids != null) return [One(v.FreightBids) is var bid ? new(Id(), "withdrawBid", bid.ActorId, t, bid.EventId) : null];
@@ -350,7 +355,7 @@ internal static partial class SavedTradeStateContract
             {
                 0 => new(Id(), "openFirm", a, t, Site: site) { FirmId = $"f{r.Next(40)}" },
                 1 when firm != null => new(Id(), "addBranch", firm.Owner, t, Site: site) { FirmId = firm.FirmId },
-                2 or 3 => new(Id(), "grantLease", a, t, Other: firm?.Owner ?? b, Site: firm?.Sites[0] ?? site, Due: t + r.Next(5, 60)) { Lease = new(r.Next(1, 40), r.Next(2, 8), 1, r.Next(1, 3), r.Next(2) == 0 ? firm?.FirmId : null) },
+                2 or 3 => new(Id(), "grantLease", a, t, Other: firm?.Owner ?? b, Site: firm?.Sites[0] ?? site, Due: t + Or(1, r.Next(5, 60))) { Lease = new(Or(1, r.Next(1, 40)), Or(1, r.Next(2, 8)), Or(0, 1), Or(1, r.Next(1, 3)), r.Next(2) == 0 ? firm?.FirmId : null) },
                 4 or 5 when lease != null => new(Id(), r.Next(3) == 0 ? "endLease" : "defaultLease", lease.Landlord, t, lease.LeaseId),
                 6 when lease != null => new(Id(), "payRepair", lease.Tenant, t, lease.LeaseId, b, Price: r.Next(1, 5)),
                 7 when lease != null => new(Id(), "payRent", lease.Tenant, t, lease.LeaseId),
