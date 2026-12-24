@@ -386,6 +386,63 @@ internal static partial class InTimeForLaterContract
             }
     }
 
+    // The order opens at 9 and is worth more than the job. They'd have to leave at 7. If something else will still keep them from the order at 9, that's no reason to stay.
+    private static void OpeningWithoutUse(string root)
+    {
+        (string What, Operation Carve, bool Useful)[] all =
+        [
+            ("nothing else", Cut(), true),
+            ("material that's there", Cut("sign", 5), true), ("material that isn't there", Cut("bread", 5), false),
+            ("two materials", Cut() with { Inputs = [new("shift", 5), new("sign", 3)] }, true), ("one of two materials", Cut() with { Inputs = [new("bread", 3), new("sign", 5)] }, false),
+            ("enough strength", Cut() with { Effects = [new("tea", -3)] }, true), ("too little strength", Cut() with { Effects = [new("tea", -4)] }, false),
+            // They have 20 now, but it goes down by one each tick. When they are done at 11, it's 9.
+            ("enough left by then", Cut() with { Effects = [new("grit", -9)] }, true), ("too little left by then", Cut() with { Effects = [new("grit", -10)] }, false)
+        ];
+        foreach (var (what, carve, useful) in all)
+            foreach (bool worthMore in new[] { true, false })
+            {
+                using var land = new Land(Path.Combine(root, $"no-use-{what.Replace("'", "")}-{worthMore}.sim"), "home-attic:3", execution: "host");
+                land.Learn("attic");
+                long now = land.Now;
+                land.Game.AddNeed(new(Me, "tea", 3));
+                land.Game.DefineNeed(new("grit", 100, 1));
+                land.Game.AddNeed(new(Me, "grit", 20));
+                land.Game.DefineProcedure(new("carve", 1, [carve with { Start = now + 9 }]));
+                land.Game.ReportFacility(new(Me, "home", "guild", 1, now, true, true, []));
+                Require(land.Game.OpenOrder(new("coat-order", Me, "coat", 1, "raw", "carve", 1, "done", "home", "guild", now + 100, worthMore ? 90 : 10)), $"Setup: {what}.");
+                land.Commit("job", now + 10, now + 12, 20, "attic");
+                land.To(now + 40);
+                string at = $"{what}, the order is worth more: {worthMore}. {land}";
+                Require(land.Done("job") == (useful && worthMore ? null : now + 10), $"They only stay for an order they can go on with. {at}");
+                // After the job there wouldn't be enough left.
+                Require(OrderDone(land) == (useful && (worthMore || what != "enough left by then")), $"The order. {at}");
+            }
+        static Operation Cut(string? resource = null, int units = 0) => new("cut", "raw", "done", 2, Resource: resource, Units: units);
+    }
+
+    // The order is worth more than the job in the attic. Through the bog they'd be back from there in two ticks, around it in six. They do the job if they can finish it
+    // before it's time to go back by any way they'd take, and if they are back in time for the order by the fastest one they'd take. If there's no way around the bog, they may not get back at all.
+    private static void WayBackInDanger(string root)
+    {
+        foreach (bool around in new[] { true, false })
+        foreach (int severity in new[] { 0, 5, 44, 45, 80 })
+            foreach (var (opens, slack) in new[] { (12, 9), (13, 9), (16, 9), (17, 9), (17, 0), (17, 1) })
+            {
+                using var land = new Land(Path.Combine(root, $"bog-{around}-{severity}-{opens}-{slack}.sim"), "home-bog:1 bog-attic:1 " + (around ? "home-hall:3 hall-attic:3" : "home>attic:3"), execution: "host");
+                land.Learn([.. new[] { "bog", "attic" }, .. around ? new[] { "hall" } : []]);
+                long now = land.Now;
+                if (severity > 0) land.Game.ReportHazard(new("mud", "site", severity, "mud", now, now + 500, 1, "guild", ["bog"]));
+                Give(land, Early, 90, now + opens, within: opens + 3 + slack);
+                land.Commit("job", now + 10, now + 12, 20, "attic");
+                land.To(now + 40);
+                // The order is worth 9,000, and so is keeping away from a danger of 45.
+                bool time = around ? opens > 10 + (severity == 0 ? 2 : 6) && 12 + (severity < 45 ? 2 : 6) <= opens + slack : severity < 45 && opens > 12 && 12 + 2 <= opens + slack;
+                string at = $"Danger {severity} in the bog, a way around {around}, the order opens at {opens}, slack {slack}: {land}";
+                Require(land.Done("job") == (time ? now + 10 : null) && OrderDone(land), $"They do the job if they are back in time. {at}");
+                Require(time || land.Log.All(e => e.Kind != "seek"), $"They don't set off for nothing. {at}");
+            }
+    }
+
     // They wait at the workshop. The way to the job leads through their home, and on the way the order can go on. That's no reason to turn back there.
     private static void HomeOnTheWay(string root)
     {

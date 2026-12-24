@@ -778,12 +778,13 @@ internal sealed partial class Behavior
                 : LeaveAt(a, mind.Place, a.Route.Distance, holds || mind.Shelter != null ? mind.Place : mind.Profile.Home);
         // For an order that's worth more they'd turn back as soon as they can go on with it. If they know that this is before they could start there, they don't leave.
         // They don't either if they'd only be back when it's too late for the order. One place where they can go on with it is enough.
+        // In danger there can be several ways back that they'd take. They turn back as soon as one of them is long enough for the order, so the longest one counts.
         bool InTimeForOrder(Appointment a)
         {
             if (a.Value >= orderWorth || times.Opens.Count == 0) return true;
             long start = Math.Max(a.Start, tick + a.Route.Distance);
-            return times.Opens.Any(o => WaysTo(o.Site, known, id).GetValueOrDefault(a.Route.Place) is { } ways &&
-                start + ways[0].Distance < o.Start && start + actions[a.Rule.ActionId].Duration + ways[0].Distance <= o.Latest);
+            return times.Opens.Any(o => WaysTo(o.Site, known, id).GetValueOrDefault(a.Route.Place)?.FindAll(w => w.Danger < orderWorth) is { Count: > 0 } ways &&
+                start + ways[^1].Distance < o.Start && start + actions[a.Rule.ActionId].Duration + ways[0].Distance <= o.Latest);
         }
         // The later commitment it's time to leave for. One that starts sooner must not make them miss one worth more.
         Appointment? ToLeaveFor() => Later().OrderByDescending(a => a.Value).FirstOrDefault(a => LeavesAt(a) <= tick && InTimeForOrder(a) &&

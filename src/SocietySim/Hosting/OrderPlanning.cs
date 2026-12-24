@@ -317,13 +317,15 @@ internal sealed partial class Behavior
                         : until;
                     var stepEffects=isResuming ? resumingProg!.View.RemainingEffects : op?.Effects;
                     long finish=0;
+                    bool opens=false;
                     LevelState[]? levels=null;
                     var (route,no)=Choose(node.Place,exits,site,way=>
                     {
                         long start=node.At+way.Distance;
                         if (start<(op?.Start??0))
                         {
-                            if (op!.Start+duration<=maxFinish && dares?.Invoke(way)!=false) times?.Opens.Add((site,op.Start,maxFinish-duration));
+                            opens|=times!=null && op!.Start+duration<=maxFinish && dares?.Invoke(way)!=false &&
+                                ApplyNeedEffects(node.Levels,stepEffects,op.Start+duration)!=null;
                             return "window";
                         }
                         finish=start+duration;
@@ -339,55 +341,52 @@ internal sealed partial class Behavior
                         }
                         return dares?.Invoke(way)==false ? "danger" : null;
                     });
+                    int units=isResuming ? resumingProg!.View.RemainingUnits : (op?.Units??0)*o.Quantity;
+                    // What they'd use there, or nothing if they know that it isn't there.
+                    (string? Target,WorkInputReservation[]? Inputs,Dictionary<string,int>? Used)? Stock()
+                    {
+                        if (op?.Inputs is { } bomInputs)
+                        {
+                            var stepUsed=new Dictionary<string,int>(node.Used,StringComparer.Ordinal);
+                            var resolved=new List<WorkInputReservation>(bomInputs.Length);
+                            bool needsInspection=false;
+                            for (int idx=0;idx<bomInputs.Length;idx++)
+                            {
+                                var inp=bomInputs[idx];
+                                int reqUnits=isResuming ? resumingProg!.View.RemainingInputs![idx].Units : inp.Units*o.Quantity;
+                                if (reqUnits==0) continue;
+                                var chosen=sight.Targets.FirstOrDefault(t=>t.ResourceId==inp.ResourceId &&
+                                    t.Available-stepUsed.GetValueOrDefault(t.TargetId)>=reqUnits &&
+                                    (site==m.Place || SensorSightingDisproven?.Invoke(who,t.TargetId,site,sight.Tick,tick)!=true));
+                                if (chosen!=null)
+                                {
+                                    stepUsed[chosen.TargetId]=stepUsed.GetValueOrDefault(chosen.TargetId)+reqUnits;
+                                    resolved.Add(new(inp.ResourceId,chosen.TargetId,reqUnits));
+                                }
+                                else if (site==m.Place || f.Resources?.Contains(inp.ResourceId)!=true ||
+                                    known.ContainsKey(site) && f.Tick<=sight.Tick) return null;
+                                else needsInspection=true;
+                            }
+                            return (null,!needsInspection && resolved.Count>0 ? resolved.ToArray() : null,stepUsed);
+                        }
+                        if (op?.Resource==null || units<=0) return (null,null,null);
+                        string? target=sight.Targets.FirstOrDefault(t=>t.ResourceId==op.Resource &&
+                            t.Available-node.Used.GetValueOrDefault(t.TargetId)>=units &&
+                            (site==m.Place || SensorSightingDisproven?.Invoke(who,t.TargetId,site,sight.Tick,tick)!=true))?.TargetId;
+                        // A report may justify inspecting a remote supply. Arrival must observe real units.
+                        if (target==null && (site==m.Place || f.Resources?.Contains(op.Resource)!=true ||
+                            known.ContainsKey(site) && f.Tick<=sight.Tick)) return null;
+                        return (target,null,null);
+                    }
+                    // It only opens for them if they have everything else they need by then.
+                    if (opens && Stock()!=null) times!.Opens.Add((site,op!.Start,maxFinish-duration));
                     if (route==null || levels==null)
                     {
                         if (no=="danger") { nearDanger=true; danger|=!firstWork; }
                         else Missing(no!,depth);
                         continue;
                     }
-                    int units=isResuming ? resumingProg!.View.RemainingUnits : (op?.Units??0)*o.Quantity;
-                    string? target=null;
-                    WorkInputReservation[]? inputReservations=null;
-                    Dictionary<string,int>? stepUsed=null;
-                    if (op?.Inputs is { } bomInputs)
-                    {
-                        stepUsed=new Dictionary<string,int>(node.Used,StringComparer.Ordinal);
-                        var resolved=new List<WorkInputReservation>(bomInputs.Length);
-                        bool missingStock=false;
-                        bool needsInspection=false;
-                        for (int idx=0;idx<bomInputs.Length;idx++)
-                        {
-                            var inp=bomInputs[idx];
-                            int reqUnits=isResuming ? resumingProg!.View.RemainingInputs![idx].Units : inp.Units*o.Quantity;
-                            if (reqUnits==0) continue;
-                            var chosen=sight.Targets.FirstOrDefault(t=>t.ResourceId==inp.ResourceId &&
-                                t.Available-stepUsed.GetValueOrDefault(t.TargetId)>=reqUnits &&
-                                (site==m.Place || SensorSightingDisproven?.Invoke(who,t.TargetId,site,sight.Tick,tick)!=true));
-                            if (chosen!=null)
-                            {
-                                stepUsed[chosen.TargetId]=stepUsed.GetValueOrDefault(chosen.TargetId)+reqUnits;
-                                resolved.Add(new(inp.ResourceId,chosen.TargetId,reqUnits));
-                            }
-                            else if (site==m.Place || f.Resources?.Contains(inp.ResourceId)!=true ||
-                                known.ContainsKey(site) && f.Tick<=sight.Tick)
-                            {
-                                missingStock=true;
-                                break;
-                            }
-                            else needsInspection=true;
-                        }
-                        if (missingStock) { Missing("stock",depth); continue; }
-                        if (!needsInspection && resolved.Count>0) inputReservations=resolved.ToArray();
-                    }
-                    else if (op?.Resource!=null && units>0)
-                    {
-                        target=sight.Targets.FirstOrDefault(t=>t.ResourceId==op.Resource &&
-                            t.Available-node.Used.GetValueOrDefault(t.TargetId)>=units &&
-                            (site==m.Place || SensorSightingDisproven?.Invoke(who,t.TargetId,site,sight.Tick,tick)!=true))?.TargetId;
-                        // A report may justify inspecting a remote supply. Arrival must observe real units.
-                        if (target==null && (site==m.Place || f.Resources?.Contains(op.Resource)!=true ||
-                            known.ContainsKey(site) && f.Tick<=sight.Tick)) { Missing("stock",depth); continue; }
-                    }
+                    if (Stock() is not var (target,inputReservations,stepUsed)) { Missing("stock",depth); continue; }
                     Offer first=node.First??new(route,op,f,target,units,inputReservations,capOffer);
                     if (op==null)
                     {
