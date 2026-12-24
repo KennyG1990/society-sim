@@ -128,16 +128,17 @@ internal static partial class InTimeForLaterContract
     private static void SmallJobFirst(string root)
     {
         // Someone who knows that it won't be possible to go on with the order at that time does the job. It's too dangerous there, or too late by then.
-        foreach (string what in new[] { "fire", "late", "nothing" })
+        foreach (string what in new[] { "fire", "late", "just in time", "nothing" })
         {
             using var land = new Land(Path.Combine(root, $"small-{what}.sim"), "home-shop:1 home-attic:3", execution: "host");
             land.Learn("shop", "attic");
             long now = land.Now;
             if (what == "fire") land.Game.ReportHazard(new("fire", "site", 90, "fire", now, now + 500, 1, "guild", ["shop"]));
-            Give(land, Early, 80, now + 12, where: "shop", within: what == "late" ? 13 : 100);
+            Give(land, Early, 80, now + 12, where: "shop", within: what == "late" ? 14 : what == "just in time" ? 15 : 100);
             land.Commit("job", now + 10, now + 12, 20, "attic");
             land.To(now + 40);
-            Require(land.Done("job") == (what == "nothing" ? null : now + 10) && OrderDone(land) == (what == "nothing"), $"{what}: {land}");
+            bool can = what is "just in time" or "nothing";
+            Require(land.Done("job") == (can ? null : now + 10) && OrderDone(land) == can, $"{what}: {land}");
         }
         foreach (string where in new[] { "home", "lane" })
             foreach (int from in new[] { 5, 11, 12, 13, 14, 15, 16, 30 })
