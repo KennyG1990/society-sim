@@ -111,7 +111,7 @@ internal static partial class DangerOnTheWayContract
                 bool caughtUp;
                 do
                 {
-                    var now = Game.AdvanceAutonomy(new(jump ? tick : Now + 1, 512, Game.ReadAutonomy(new()).Batch + 1));
+                    var now = Game.AdvanceAutonomy(new(jump ? tick : Math.Min(tick, Now + 1), 512, Game.ReadAutonomy(new()).Batch + 1));
                     Log.AddRange(now.Events);
                     caughtUp = now.CaughtUp;
                     if (!host || Mind is not { Waiting: true, Step: { } step } m) continue;
@@ -1812,6 +1812,7 @@ internal static partial class DangerOnTheWayContract
         ("smaller first", SmallerFirst), ("work farther on", WorkFartherOn), ("two desks", TwoDesks), ("early", Early), ("nowhere near", NowhereNear), ("way back", WayBack),
         ("not any more", NotAnyMore), ("left unfinished", LeftUnfinished), ("saved", Saved),
         ("worst place", WorstPlace), ("only the fast", OnlyTheFast), ("other choices", OtherChoices), ("rights", Rights), ("any map", AnyMap), ("which other", WhichOther), ("roof in time", RoofInTime), ("still in time", StillInTime), ("leads and rights", LeadsAndRights), ("goal ways", GoalWays), ("order ways", OrderWays), ("without danger", WithoutDanger),
+        ("called off", CalledOff), ("before a job opens", BeforeAJobOpens), ("from afar", FromAfar), ("nothing new", NothingNew), ("another end", AnotherEnd), ("back again", BackAgain), ("home again", HomeAgain), ("getting up", GettingUp),
     ];
 
     public static void Check(string directory)

@@ -259,10 +259,10 @@ internal static partial class InquiryContract
     private static void TheyDontKnowWhatTheyDidntSee()
     {
         using var town = new Town(3, rule: Usual) { After = null };
-        while (!(town.Mind() is { Inquiry.Questions: { Length: > 0 } open } m && m.Place != town.Shop && open.Any(q => q.TargetId == town.Shelf && q.Trial?.DoneAt == null)) && town.Tick < 400)
+        while (!(town.Mind() is { Inquiry.Questions: { Length: > 0 } open } m && m.Place != town.Shop && open.Any(q => q.SiteId == town.Shop && q.Trial?.DoneAt == null)) && town.Tick < 400)
             town.Run(town.Tick + 1);
         int Better() => town.Book()!.Waits.Where(w => w.Condition == "short:meal").Sum(w => w.Better) + town.Book()!.Remedies.Where(r => r.Condition == "short:meal").Sum(r => r.Better);
-        var asked = town.Book()!.Questions.Single(q => q.TargetId == town.Shelf);
+        var asked = town.Book()!.Questions.Single(q => q.SiteId == town.Shop && q.Condition == "short:meal");
         Require(asked is { Condition: "short:meal", Seen: 0, Needed: 1 } && asked.SiteId == town.Shop && Better() == 0, $"Setup: they must wonder about the shelf, not {asked}.");
         town.Give(town.Shelf, "meal", 1_000);
         for (int away = 0; ; away++)
@@ -273,9 +273,9 @@ internal static partial class InquiryContract
                 Require(away > 0, "Setup: they must have been away for a while.");
                 break;
             }
-            Require(Better() == 0 && town.Book()!.Questions.Single(q => q.TargetId == town.Shelf).Seen == 0 && town.Tick < 800, "Nobody can know about the shelf before they see it.");
+            Require(Better() == 0 && town.Book()!.Questions.Single(q => q.SiteId == town.Shop && q.Condition == "short:meal").Seen == 0 && town.Tick < 800, "Nobody can know about the shelf before they see it.");
         }
-        Require(Better() == 1 && !town.Book()!.Questions.Any(q => q.TargetId == town.Shelf), "Once they see it, they know it got better.");
+        Require(Better() == 1 && !town.Book()!.Questions.Any(q => q.SiteId == town.Shop && q.Condition == "short:meal"), "Once they see it, they know it got better.");
     }
 
     internal static void Check(string directory)
@@ -303,6 +303,7 @@ internal static partial class InquiryContract
         Scenes(directory);
         WaitingScenes(directory);
         JudgingScenes(directory);
+        LivesScenes(directory);
         Console.WriteLine("PASS: #443 people find out why they fail and what helps");
     }
 }

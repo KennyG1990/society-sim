@@ -47,18 +47,18 @@ internal static partial class InquiryContract
 
     private static void TheLimitsHold()
     {
-        using var town = new Town(2, 8, new(1, 6, 12));
+        using var town = new Town(2, 8, new(1, 7, 12));
         while (town.Tick < 1_500)
         {
             town.Run(town.Tick + 1);
             if (town.Book() is { } b)
-                Require(b.Remedies.Length <= 6 && b.Failures.Length <= 6 && b.Waits.Length <= 6 && b.Questions.Length <= 8, $"Too many findings at tick {town.Tick}.");
+                Require(b.Remedies.Length <= 7 && b.Failures.Length <= 7 && b.Waits.Length <= 7 && b.Questions.Length <= 8, $"Too many findings at tick {town.Tick}.");
         }
         Require(Remedy(town.Book(), town.Carry, "short:meal") is { Better: >= 5 }, "What was proven most often must stay.");
         Require(town.Starving(700) < 10, "A few findings are enough for two steps.");
-        var kept = town.Book()!.Remedies.MaxBy(r => r.Better + r.Same)!;
+        var kept = town.Book()!.Remedies.Where(r => r.Better > 0).MaxBy(r => r.Better + r.Same)!;
         Require(town.Game.SetInquiry(new(2, 1, 12)), "A lower limit must apply.");
-        Require(town.Book() is { Remedies.Length: 1, Waits.Length: <= 1, Failures.Length: <= 1 } less && less.Remedies[0] == kept, "The finding with the most evidence stays.");
+        Require(town.Book() is { Remedies.Length: 1, Waits.Length: <= 1, Failures.Length: <= 1 } less && less.Remedies[0] == kept, "Of what helped, the finding with the most evidence stays.");
         Require(town.Game.SetInquiry(new(3, 64, 12)) && town.Book()!.Remedies.Length == 1, "A higher limit brings nothing back.");
         town.Run(3_000);
         Require(town.Book()!.Remedies.All(r => r.Better + r.Same <= 64) && town.Book()!.Failures.All(f => f.FailedWith + f.WorkedWith + f.FailedWithout + f.WorkedWithout <= 64) &&
@@ -284,10 +284,10 @@ internal static partial class InquiryContract
         var town = new Town(9, 8, new(1, 8, 12), slot: slot, host: true);
         town.Works = (t, what) => what != t.Eat || t.Tick % 5 != 0;
         town.Mark(town.Shop, "cold", true);
-        bool Ready(InquiryState? b) => b is { Failures.Length: > 1, Remedies.Length: > 1, Waits.Length: > 0, Last: not null } && b.Questions.Any(q => q.Trial?.DoneAt != null && q.TargetId != null) && town.Tick > 300;
+        bool Ready(InquiryState? b) => b is { Failures.Length: > 1, Remedies.Length: > 1, Waits.Length: > 0, Last: not null } && b.Questions.Any(q => q.Trial?.DoneAt != null && q.Condition.StartsWith("short:", StringComparison.Ordinal)) && town.Tick > 300;
         while (!Ready(town.Book()) && town.Tick < 3_000) town.Run(town.Tick + 1);
         Require(Ready(town.Book()), "Setup: every kind of finding must be there.");
-        int question = Array.FindIndex(town.Book()!.Questions, q => q.Trial?.DoneAt != null && q.TargetId != null);
+        int question = Array.FindIndex(town.Book()!.Questions, q => q.Trial?.DoneAt != null && q.Condition.StartsWith("short:", StringComparison.Ordinal));
         var manifest = town.Manifest;
         long now = town.Tick;
         string eat = town.Eat;
@@ -323,13 +323,14 @@ internal static partial class InquiryContract
             // There's enough of it, so there's nothing to wonder about.
             var mind = save["behavior"]!["autonomy"]!["minds"]![0]!;
             var q = mind["inquiry"]!["questions"]![question]!;
-            foreach (var t in mind["sightings"]!.AsArray().SelectMany(s => s!["targets"]!.AsArray()).Where(t => (string)t!["targetId"]! == (string)q["targetId"]!)) t!["available"] = (int)q["needed"]!;
+            foreach (var t in mind["sightings"]!.AsArray().SelectMany(s => s!["targets"]!.AsArray()).Where(t => "short:" + (string)t!["resourceId"]! == (string)q["condition"]!)) t!["available"] = (int)q["needed"]!;
             q["seen"] = (int)q["needed"]!;
         });
-        foreach (var (field, value) in new (string, JsonNode?)[] { ("condition", "short:gold"), ("condition", "tag:cold"), ("condition", "short:"), ("condition", "low:food"), ("condition", "meal"),
-            ("siteId", "nowhere"), ("siteId", null), ("targetId", "nothing"), ("targetId", null), ("needed", 0), ("needed", 1_000_001), ("seen", 7_777), ("seen", -1),
+        foreach (var (field, value) in new (string, JsonNode?)[] { ("condition", "short:gold"), ("condition", "tag:wet"), ("condition", "short:"), ("condition", "low:food"), ("condition", "meal"),
+            ("siteId", "nowhere"), ("siteId", null), ("needed", 0), ("needed", 1_000_001), ("seen", 7_777), ("seen", -1),
             ("seenAt", now + 1), ("seenAt", -1), ("since", now + 1), ("since", -1) })
-            Refuse(BadQuestion, b => Q(b)[field] = value?.DeepClone());
+            try { Refuse(BadQuestion, b => Q(b)[field] = value?.DeepClone()); }
+            catch (Exception ex) { throw new Exception($"{field} = {value}: {ex.Message}", ex); }
         foreach (var (field, value) in new (string, JsonNode?)[] { ("actionId", "fly"), ("targetId", "nothing"), ("expectedBps", 0), ("expectedBps", 10_000), ("chosenAt", now + 1), ("chosenAt", -1),
             ("elsewhere", false), ("doneAt", now + 1), ("doneAt", 0), ("doneAt", null), ("seenAt", null), ("seenAt", -1) })
             Refuse(BadTrial, b => T(b)[field] = value?.DeepClone());
@@ -337,8 +338,8 @@ internal static partial class InquiryContract
         // Once there's enough, there's nothing to wonder about. And nobody tries something before they wonder about it.
         Refuse(BadQuestion, b => Q(b)["seen"] = Copy(Q(b)["needed"]));
         Refuse(BadTrial, b => Q(b)["since"] = (long)T(b)["chosenAt"]! + 1);
-        // Nothing can be a remedy for itself.
-        Refuse(BadTrial, b => T(b)["targetId"] = Copy(Q(b)["targetId"]));
+        // It can't have helped elsewhere before they did it.
+        Refuse(BadTrial, b => { foreach (string field in new[] { "doneAt", "seenAt", "aside" }) T(b).Remove(field); T(b)["helped"] = false; });
         // Whatever they lack is with them everywhere. So a remedy for that can't be elsewhere.
         foreach (bool elsewhere in new[] { false, true })
         {

@@ -53,7 +53,7 @@ internal sealed partial class Behavior
         for (int i = 0; i < book.Questions.Length; i++)
         {
             var q = book.Questions[i];
-            if (!Follows(book, q, who, action, target, mind.Place)) continue;
+            if (!Follows(book, q, who, action, mind.Place)) continue;
             bool? elsewhere = Elsewhere(q.SiteId, mind.Place);
             questions ??= [.. book.Questions];
             questions[i] = q with { Trial = new(action, target, Odds(mind.Profile.ActorId, book, action, q.Condition, elsewhere), tick)
@@ -62,10 +62,10 @@ internal sealed partial class Behavior
         return questions == null ? mind : mind with { Inquiry = book with { Questions = questions } };
     }
 
-    private bool Follows(InquiryState book, Question q, string who, string action, string target, string place)
+    private bool Follows(InquiryState book, Question q, string who, string action, string place)
     {
         // What others do doesn't change what they have themselves.
-        if (q.SiteId == null || q.TargetId == target) return false;
+        if (q.SiteId == null || Takes(actions[action], place, q.Condition, q.SiteId)) return false;
         if (q.Trial is not { } now) return true;
         if (now is not { DoneAt: { } done, Aside: true }) return false;
         if (tick - done >= Patience(book, now, q.Condition)) return true;

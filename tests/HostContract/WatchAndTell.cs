@@ -195,7 +195,7 @@ internal static class WatchAndTellContract
     /// <summary>They have seen the empty shelf in the room and wonder about it.</summary>
     private static Action<JsonObject> Wonders(string? action = null, string? on = null, long? done = null, bool aside = false, string? by = null, bool elsewhere = false) => mind =>
     {
-        var q = new JsonObject { ["condition"] = "short:meal", ["needed"] = 1, ["seen"] = 0, ["seenAt"] = 0, ["since"] = 0, ["siteId"] = "room", ["targetId"] = "shelf" };
+        var q = new JsonObject { ["condition"] = "short:meal", ["needed"] = 1, ["seen"] = 0, ["seenAt"] = 0, ["since"] = 0, ["siteId"] = "room" };
         if (action != null)
         {
             var trial = new JsonObject { ["actionId"] = action, ["targetId"] = on, ["expectedBps"] = 5_000, ["chosenAt"] = 0 };

@@ -2,7 +2,7 @@
 
 Normally an actor only knows which actions raise a need. If the shelf with their meals is empty, they go on wanting a meal. With this setting they ask what's keeping them from it, try things, and remember what helped. The engine never tells them the answer, and neither should the host. They can be wrong, and they notice when they are.
 
-`behavior` shows `inquiryVersion` in `modules` when an engine has it. Version 2 adds `watch` and `tellHops`. It's off until the host turns it on:
+`behavior` shows `inquiryVersion: 1` in `modules` when an engine has it. It's off until the host turns it on:
 
 ```json
 {"id":1,"op":"setInquiry","data":{"revision":1,"maxFindings":32,"withinTicks":12}}
@@ -11,7 +11,7 @@ Normally an actor only knows which actions raise a need. If the shelf with their
 | Field | Meaning |
 | --- | --- |
 | `revision` | Start with 1 and raise it by 1 for each change. Repeating the current call returns `applied: false`. |
-| `maxFindings` | How many findings of each kind an actor keeps, 1 to 64. The ones with the least evidence go first. |
+| `maxFindings` | How many findings of each kind an actor keeps, 1 to 64. Remedies that never helped and failures that never happened go first, then whatever has the least evidence. Make it larger than the number of things an actor can do. If they forget what they've tried, they try it again, and take longer to find what helps. |
 | `withinTicks` | How long an effect may take to show at most, 1 to 1,000,000 ticks. If nothing is better after that, a try counts as "didn't help". An actor who can only look later and finds it better counts it as having helped, because they can't know when it happened. |
 | `watch` | Optional. With `true` they also learn from what they see others do. |
 | `tellHops` | Optional, 1 to 3. They ask others what helps, and an answer can be passed on that many times. |
@@ -33,7 +33,7 @@ If carrying stops helping, they count that too, and start trying other things ag
 
 | Condition | What keeps them from it |
 | --- | --- |
-| `short:RESOURCE` | A target they know has too few units. |
+| `short:RESOURCE` | A target at a place they know has too few units. It's one question for the whole place, however many of its targets are short. |
 | `without:TAG` | The action needs a tag they don't have. |
 | `tag:TAG` | The place has a tag, and the action has mostly failed at places with it. |
 
@@ -41,13 +41,14 @@ They only know what they saw themselves. A place they've never been to, or have 
 
 ## How they decide
 
-- **What it's worth:** doing something about a problem is worth part of what they want. The part is how often it helped before, less how often things get better by themselves in the same time, and less what the effort costs. If the action itself often fails, that lowers it as well. So it's never worth more than what it's for. Something they never tried has even odds.
+- **What it's worth:** doing something about a problem is worth part of what they want. The part is how often it helped before, less how often things get better by themselves in the same time, and less what the effort costs. If the action itself often fails, that lowers it as well. So it's never worth more than what it's for. Something they never tried has even odds. If they know several things that are equally likely to help, they pick at random.
+- **When a need is at 0,** the best idea they have about it counts at least as if it had even odds, however often they've been let down. Their other ideas count in proportion. Otherwise a small wish for something else would always come first in the end, and they'd never find out. This doesn't apply if something they can do now raises that need.
 - **Looking for another place** has even odds at first too, and gets better or worse with what they find. It was worth it if there's enough of what they lack, or something that has helped with it before, or was said to. They go if that's worth more than anything they know of, including their needs, jobs and long activities. Only an open [commitment](commitments.md) at a place they know comes first, if it's the best of what they can do now.
 - **One change at a time:** after a try they go and look before they try something else for the same problem. Meanwhile they can look around for another place, because that changes nothing about what they did. While they wait at the place it's about, they don't go home.
 - **How long they wait:** they remember how long it took until something showed, and next time they wait twice that. For something that has never helped they wait `withinTicks`.
-- **Coincidence:** what they do for another reason counts too, also when nothing got better after it. Work on an order and an action that was broken off halfway don't. If they keep doing it, that's one case, from the first time until something shows or should have. They can still believe in something that doesn't help, if things happen to get better after it. More cases correct that, and so does how often things get better by themselves.
+- **Coincidence:** what they do for another reason counts too, also when nothing got better after it. Work on an order and an action that was broken off halfway don't. If they keep doing it, that's one case, from the first time until something shows or should have. It's also one case if they lack the same at several places: it helped if things got better at any of them. They can still believe in something that doesn't help, if things happen to get better after it. More cases correct that, and so does how often things get better by themselves.
 - **Danger and duties:** a guess is never as urgent as the need itself. It has to leave time for a commitment that's worth more, and hazards count as for any other action. While a place is too dangerous to go to, they do nothing about what's missing there.
-- **Failed actions:** they also count how often an action failed or worked with something present and without it, such as a tag of the place or a need that was low (`low:NEED`). Once it makes a clear difference, they avoid the bad case. What happened with one target counts twice there, as far as it fits the situation they'd find. So they take the good tree and not the rotten one next to it, and a target that only failed in the cold gets another chance when it's warm.
+- **Failed actions:** they also count how often an action failed or worked with something present and without it, such as a tag of the place or a need that was low (`low:NEED`). Once it makes a clear difference, they avoid the bad case. They start with how often the action worked at this very target, and then ask how much better or worse it goes in this situation than usual. So they take the good tree and not the rotten one next to it, and a target that only failed in the cold gets another chance when it's warm. If the situation has never been different, they can't blame it.
 
 ## Learning from others
 
@@ -78,9 +79,9 @@ They can pass on things that aren't true. Those who try them notice, unless some
 
 | Field | Content |
 | --- | --- |
-| `questions` | What they wonder about now, how much they need, what they last saw, and the try under way with `expectedBps`: how likely they think it is to help, out of 10,000. It's noted before they start. If they do something else first, it's gone until they choose again. With `by`, they saw somebody else do it. |
+| `questions` | What they wonder about now and where, how much they need, the most they last saw at any one target with too little (`seen`), and the try under way with `expectedBps`: how likely they think it is to help, out of 10,000. It's noted before they start. If they do something else first, it's gone until they choose again. `aside` means they did it for another reason, and `helped` tells how it turned out at another place where they lack the same. With `by`, they saw somebody else do it. |
 | `remedies` | How often a condition got better after an action, and how often not. `ticks` is how long all the times it got better took together, from when they had last looked before the action. `elsewhere` means they did it at another place. Without `actionId` it's about looking for a new place. |
-| `failures` | How often an action failed and worked, with a condition and without it. |
+| `failures` | How often an action failed and worked, with a condition and without it. They count from the first time they notice the condition, so there are also entries without any failure as long as there's room. |
 | `waits` | How often a condition got better while they weren't waiting for a try of their own, and for how many ticks they watched it. What they do for another reason doesn't interrupt that. |
 | `last` | How the last try went, next to what they expected. |
 | `heard` | What others told them: `from` told them, `source` found it out, and `hops` is how many times it was told. |
@@ -94,10 +95,9 @@ Use this to show what somebody believes, or why they do something odd. Don't use
 
 - **Report what really happens.** A host that refills the shelf by itself teaches them that waiting helps.
 - **Set `withinTicks` to the longest time an effect may take.** It should cover the time between an action and the change they can see. If it's too short, they learn that nothing helps. If it's longer than needed, each useless try costs them more time, until they know what helps.
-- **If the outcome of an action comes later** (`outcomePending`), it counts as done until you report that it failed. Then they forget that try. If they have done the same again since, they forget that as well. What they have already counted by then stays, whether things got better or not. Only the one who did it hears that. Whoever watched goes on believing that it was done.
+- **If the outcome of an action comes later** (`outcomePending`), it counts as done until you report that it failed. Then they forget that try. If they have done the same again since, they forget that as well. What they have already counted by then stays, whether things got better or not.
 - **Where many take from the same shelf,** somebody else may empty it before they see that their work helped, or fill it when theirs did nothing. They count what they see. So they learn more slowly there, and believe more things that aren't true.
 - **Give them time to learn.** Somebody who starts out hungry with no spare meals may not find the answer in time. That's up to the game, as is how filling a meal is.
-- An actor who retires loses their findings. What others heard from them stays.
-- What somebody found out or heard is only in `autonomyStatus`, for the host. Other actors can't look it up.
+- Findings stay with the actor. They don't pass them on to others yet. An actor who retires loses them.
 - They count up to 64 cases for each finding. Then both sides are halved, so newer cases weigh more and they can change their mind.
-- Saves: see [Save a larger world](checkpoint-encoding.md). Without the call nothing changes, neither saves nor choices. The same goes for `watch` and `tellHops`.
+- Saves: see [Save a larger world](checkpoint-encoding.md). Without the call nothing changes, neither saves nor choices.

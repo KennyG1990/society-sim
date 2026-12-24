@@ -388,6 +388,10 @@ internal sealed partial class Behavior
                 !prev.SiteIds.SequenceEqual(nextRecord.SiteIds, StringComparer.Ordinal)))
                 WakeDueAssetHoldersForHazardRecord(prev);
         }
+        // One that has run out isn't there any more. So it's a change if it comes back the same.
+        static int Now(HazardRecord? h) => h is { ExpiryEmitted: false } ? h.Severity : 0;
+        if (Now(prev) != Now(nextRecord) || Now(nextRecord) > 0 && !prev!.SiteIds.SequenceEqual(nextRecord.SiteIds, StringComparer.Ordinal))
+            WakeWhoCouldBeLate(nextRecord, prev);
         WakeAllSustained();
         return true;
     }
@@ -632,6 +636,29 @@ internal sealed partial class Behavior
         return changed;
     }
 
+    // A danger on the way can keep them from an order, a ticket, a return or a job. When it changes, they decide again at once. Otherwise
+    // they could notice too late (#458).
+    private void WakeWhoCouldBeLate(HazardRecord hazard, HazardRecord? before = null)
+    {
+        bool everywhere = hazard.Scope == "global" || before?.Scope == "global";
+        var places = hazard.SiteIds.Concat(before?.SiteIds ?? []).ToHashSet(StringComparer.Ordinal);
+        bool tickets = shortages.Values.Any(t => t.Status == "open");
+        foreach (string id in minds.Keys.Order(StringComparer.Ordinal).ToArray())
+        {
+            var m = minds[id];
+            // Whoever is already getting up decides again once the host says that they're up.
+            if (m.Step != null || m.Due <= tick || NetworkTransit?.Invoke(id) == true ||
+                activeSustainedByActor.TryGetValue(id, out var nap) && nap.State == "releasing" ||
+                !everywhere && !m.Sightings.Any(s => places.Contains(s.SiteId) || s.Exits.Any(places.Contains))) continue;
+            if (!tickets && !carrying.ContainsKey(id) && !(borrowedByHolder.GetValueOrDefault(id)?.Count > 0) &&
+                m.Goals?.Any(g => NextCall(g, tick, null) < MaxTick) != true) continue;
+            if (!queue.Remove(Key(m))) continue;
+            var woken = m with { Due = tick, Priority = Urgency(m.Profile, tick) };
+            minds[id] = woken;
+            queue.Add(Key(woken));
+        }
+    }
+
     private bool IsExposedAndIdle(Mind m) =>
         m.Step == null && NetworkTransit?.Invoke(m.Profile.ActorId) != true &&
         !(activeSustainedByActor.TryGetValue(m.Profile.ActorId, out var occupancy) && occupancy.State == "releasing") &&
@@ -688,6 +715,7 @@ internal sealed partial class Behavior
                 string? singleSite = h.SiteIds.Length == 1 ? h.SiteIds[0] : null;
                 HazardDelta?.Invoke(tick, "hazardExpired", null, singleSite, h.Kind, cid, h.Severity);
                 changed |= WakeAfterHazardClear(cid);
+                WakeWhoCouldBeLate(h);
                 changed = true;
             }
         }
