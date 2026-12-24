@@ -53,6 +53,12 @@ internal static partial class SavedTradeStateContract
         NothingToDrop();
         GoodsFitTheirTrade();
         BalancesAreThere(root);
+        WhatAWorkshopWorksWith();
+        UsedBeforeAnEstate();
+        InheritedNames();
+        HeldForOpenOrders();
+        OrdersOnTheirWay();
+        BalancesNeedNoSaving(root);
         Console.WriteLine("PASS: #413 a saved trade state is the same as replaying every trade");
     }
 
@@ -140,8 +146,9 @@ internal static partial class SavedTradeStateContract
 
         internal void Open(string save, string? bank = null)
         {
-            // A save names every caravan that left.
-            var caravans = Bank.CaravanEscrows.Select(c => new NetworkJournalEntry(DispatchCaravan: new("go", 0, c.Order["caravan/".Length..], "road", "hub", "mill", "leader", CoinEscrow: 1))).ToArray();
+            // A save names every caravan that left, also when its coins are all paid out.
+            var caravans = (Bank.Capture().Compacted?.Current?.Held ?? []).Where(h => h.Trade == null && h.Order.StartsWith("caravan/", StringComparison.Ordinal))
+                .Select(h => new NetworkJournalEntry(DispatchCaravan: new("go", 0, h.Order["caravan/".Length..], "road", "hub", "mill", "leader", CoinEscrow: 1))).ToArray();
             Bank = AccountLedger.Restore(JsonSerializer.Deserialize<LedgerImage>(bank ?? SaveBank(), EngineSession.Json)!, new(caravans, null!));
             Book = Commerce.Restore(JsonSerializer.Deserialize<CommerceImage>(save, EngineSession.Json)!, Bank, world);
         }

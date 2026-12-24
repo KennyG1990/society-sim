@@ -351,7 +351,8 @@ internal sealed partial class Behavior
             return Decide(p,tick,"defer","unavailable");
         var identity=ids.Resolve(new(ActorId:p.ActorId))!;
         var known=Look(m).Sightings.ToDictionary(s=>s.SiteId);
-        var routes=Routes(m.Place,known,p.ActorId);
+        // A danger today says nothing about the way on the day of the job.
+        var routes=Routes(m.Place,known,p.ActorId,careful:false);
         var neededPairs=new HashSet<(string ActionId,string TargetId)>();
         foreach (var t in p.Terms)
         {

@@ -4158,7 +4158,8 @@ public sealed partial class EngineSession : IDisposable
                     (restored.Epoch.FoldedHabitatChanges ?? 0) != (restored.Behavior?.Autonomy?.FoldedMap?.FoldedThroughRevision ?? 0) ||
                     (restored.Epoch.FoldedNeedDeltas ?? 0) != (restored.Behavior?.CompactedNeedDeltas?.FoldedCount ?? 0) ||
                     (restored.Epoch.FoldedMarketSignals ?? 0) != MarketsBook.DroppedSignals(restored.Markets) ||
-                    (restored.Epoch.FoldedTrades ?? 0) != Commerce.DroppedTrades(restored.Commerce))
+                    (restored.Epoch.FoldedTrades ?? 0) != Commerce.DroppedTrades(restored.Commerce) ||
+                    restored.Economy?.Compacted?.Current != null && Commerce.DroppedTrades(restored.Commerce) == 0)
                     throw new InvalidDataException("Invalid br2 epoch metadata.");
                 PublishEpochIfBr2(true, restored);
             }

@@ -108,6 +108,18 @@ internal static class CaravanCoinsContract
             Refuse("Invalid held funds.", h => h[0]!.AsObject().Remove("trade"));
             Refuse("Invalid held funds.", h => h[1]!["trade"] = true);
             Refuse("Escrow mismatch.", h => { h[0]!.AsObject().Remove("trade"); h[1]!["trade"] = true; });
+
+            // Coins that neither an order nor a caravan holds, taken from someone's account so that the sums still agree.
+            foreach (var (name, funds, marked) in new[] { ("caravan/ghost", 5, false), ("caravan/ghost", 5, true), ("caravan/ghost", 0, false), ("ghost", 5, false), ("tip", 5, false) })
+                SaveEdits.Refuse(manifest, slot, "Escrow mismatch.", save =>
+                {
+                    var current = save["economy"]!["compacted"]!["current"]!;
+                    var carrier = current["balances"]!.AsArray().Single(b => (string?)b!["account"] == "carrier")!;
+                    carrier["amount"] = (long)carrier["amount"]! - funds;
+                    var row = new JsonObject { ["order"] = name, ["buyer"] = "carrier", ["funds"] = funds };
+                    if (marked) row["trade"] = true;
+                    Held(save).Add(row);
+                });
         }
         foreach (bool first in new[] { false, true }) Story(directory, Manifest("br2", 0), "caravan/c1", first, false, Damage);
         Require(found == 2, "Setup: both saves must say what is held.");

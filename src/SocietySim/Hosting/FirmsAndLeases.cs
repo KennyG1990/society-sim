@@ -80,6 +80,13 @@ internal sealed partial class Commerce
         lots.Add(id, lot with { Id = id, Owner = to, Holder = to, Units = units });
     }
 
+    // An heir's share is named after its lot, or after a hash of that name if it's too long or some other goods have it.
+    // It doesn't matter whether a trade has the same name.
+    private const string HashedShare = "inh/";
+    private static string ShareName(string lot, int heir) => FormattableString.Invariant($"{lot}/h{heir}");
+    private static bool MayBeShare(string lot, int heirs) => Enumerable.Range(0, heirs).Any(i => lot.EndsWith(ShareName("", i), StringComparison.Ordinal) ||
+        lot.StartsWith(HashedShare, StringComparison.Ordinal) && lot.EndsWith(FormattableString.Invariant($"/{i}"), StringComparison.Ordinal));
+
     private void InheritLots(Trade t, string a, string b)
     {
         bool noFirmOrLease = !HasActiveLease(a) && !ProcurementOwners().Contains(a) && !WorkshopOwners().Contains(a) &&
@@ -126,10 +133,10 @@ internal sealed partial class Commerce
             for (int i = 0; i < allocs.Length; i++)
             {
                 if (shares[i] <= 0) continue;
-                string rawId = $"{item.Id}/h{i}";
+                string rawId = ShareName(item.Id, i);
                 string nextId = rawId.Length <= 256 && !lots.ContainsKey(rawId)
                     ? rawId
-                    : FormattableString.Invariant($"inh/{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(rawId)))[..16]}/{i}");
+                    : FormattableString.Invariant($"{HashedShare}{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(rawId)))[..16]}/{i}");
                 lots.Add(nextId, item with { Id = nextId, Owner = allocs[i].HeirId, Holder = allocs[i].HeirId, Units = shares[i] });
             }
         }
