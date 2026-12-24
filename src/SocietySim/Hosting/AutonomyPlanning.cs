@@ -630,7 +630,10 @@ internal sealed partial class Behavior
             // Compare before starting work. Investigating reserves neither the operation
             // nor the rumored target. TripToken binds the actual cargo across the detour.
             long threshold=Math.Max(Math.Max(Math.Max(Math.Max(plan?.Value??0, waiting), assetValue), choice==null ? 0 : value), bestSus?.Score ?? 0);
-            bool works=choice!=null && value>Math.Max(Math.Max(plan?.Value??0, waiting), assetValue);
+            // Whoever has left for a commitment worth more goes on, even if they could work on their order again by now.
+            bool underWay=choice!=null && previous.Choice is { Reason: "investigate" } going && ToLeaveFor() is {} next &&
+                next.Rule.GoalId==going.GoalId && next.Value>value;
+            bool works=choice!=null && !underWay && value>Math.Max(Math.Max(plan?.Value??0, waiting), assetValue);
             bool kept=Protected();
             if (mind.Directions!=null &&
                 Investigate(ref mind,identity,actor,known,routes,threshold,ref depart,choice?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,
@@ -672,7 +675,7 @@ internal sealed partial class Behavior
             }
             else if (plan!=null && mind.Goals==null && assetOffer==null)
                 mind=mind with { Choice=new(tick,"need",Value:plan.Value) };
-            else if (!hazardActive && plan==null && waiting==0 && b.Deposit==null && assetOffer==null && bestSus == null)
+            else if (!hazardActive && plan==null && waiting==0 && b.Deposit==null && assetOffer==null && bestSus == null && ToLeaveFor()==null)
                 return ClearDiscretionaryForPreemption(mind,workReason) with { Due=tick+1,Priority=Urgency(mind.Profile,tick+1),
                     Choice=new(tick,blocker,key,bDeadline) };
         }
@@ -748,25 +751,23 @@ internal sealed partial class Behavior
         }
         bool blockedForShelter = false;
         Route? route = carryingRoute ?? plan?.First.Route ?? exploreOverrideRoute;
-        // The way to a later commitment, when it's time to leave for it.
+        // In a shelter they wait as they would at home. Whoever has set off in danger goes on, even if there would still be time to wait. Once
+        // they are there, they wait somewhere safe.
+        long LeavesAt(Appointment a) =>
+            hereSeverity > 0 && a.Route.Distance > 0 && previous.Choice is { Reason: "investigate" } going && going.GoalId == a.Rule.GoalId ? tick
+                : LeaveAt(a, mind.Place, a.Route.Distance, mind.Shelter != null ? mind.Place : mind.Profile.Home);
+        // The later commitment it's time to leave for. One that starts sooner must not make them miss one worth more.
+        Appointment? ToLeaveFor() => Later().OrderByDescending(a => a.Value).FirstOrDefault(a => LeavesAt(a) <= tick &&
+            !Later().Any(b => b.Value > a.Value && b.Rule.GoalId != a.Rule.GoalId && !LeavesTimeFor(b, a.Route, known, a.Value, actions[a.Rule.ActionId].Duration)));
         Route? LeaveForLater()
         {
-            foreach (var a in Later().OrderByDescending(a => a.Value))
+            if (ToLeaveFor() is { } a)
             {
-                // In a shelter they wait as they would at home. Whoever has set off goes on, even if there would still be time to wait. Once they
-                // are there, they wait somewhere safe.
-                bool underWay = hereSeverity > 0 && a.Route.Distance > 0 && previous.Choice is { Reason: "investigate" } going && going.GoalId == a.Rule.GoalId;
-                long leave = underWay ? tick : LeaveAt(a, mind.Place, a.Route.Distance, mind.Shelter != null ? mind.Place : mind.Profile.Home);
-                if (leave > tick)
-                {
-                    if (leave < a.Start) depart = Math.Min(depart, leave);
-                    continue;
-                }
-                // One that starts sooner must not make them miss one worth more.
-                if (Later().Any(b => b.Value > a.Value && b.Rule.GoalId != a.Rule.GoalId && !LeavesTimeFor(b, a.Route, known, a.Value, actions[a.Rule.ActionId].Duration))) continue;
                 mind = mind with { Choice = new(tick, "investigate", a.Rule.GoalId, Math.Min(a.Start + a.Rule.End - a.Rule.Start, GoalHorizonEnd(a.Rule)), a.Value) };
                 return carryingRoute = a.Route;
             }
+            foreach (var later in Later())
+                if (LeavesAt(later) is var leave && leave > tick && leave < later.Start) depart = Math.Min(depart, leave);
             return null;
         }
         // Whoever goes through danger to be on time goes on instead of looking for shelter, even with something left to think about.
@@ -834,16 +835,13 @@ internal sealed partial class Behavior
         {
             mind = ClearDiscretionaryForPreemption(mind, !IsDiscretionaryEnabled(mind) ? "policy" : "priority");
         }
-        if (route == null && plan == null && !thinking && !blockedForShelter)
+        if (route == null && plan == null && !blockedForShelter)
         {
-            if (mind.Place != mind.Profile.Home && !staysPut)
+            if (mind.Place != mind.Profile.Home && !staysPut && !thinking)
                 route = routes.Where(r => r.Place == mind.Profile.Home).SelectMany(r => Ways(r, mind.Place, known, id, hazardActive)).FirstOrDefault(r => r.Danger == 0);
             // They can be far from home, or close to where they have to be next. Going home first could make them late.
-            if (!assigned || staysPut || hazardActive)
-            {
-                if (route != null && Later().Any(a => !CanGoHome(a, route, known))) route = null;
-                if (route == null) route = LeaveForLater();
-            }
+            if (route != null && Later().Any(a => !CanGoHome(a, route, known))) route = null;
+            route ??= LeaveForLater();
         }
         if (route is { Distance: > 0 } && tick <= MaxTick-Travel(known[mind.Place],route.First))
         {
