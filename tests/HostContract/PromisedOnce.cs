@@ -15,9 +15,11 @@ internal static class PromisedOnceContract
         Afterwards(directory);
         Beforehand(directory);
         EveryDay(directory);
+        JustBefore(directory);
         Agreed(directory);
         OtherThingsStay(directory);
         AsksForHelp(directory);
+        CarriesOutChoices(directory);
         Console.WriteLine("PASS: #579 a promise that's over keeps nobody from doing the same for themselves");
     }
 
@@ -34,17 +36,18 @@ internal static class PromisedOnceContract
         internal long Now => Game.ReadAutonomy(new()).Tick;
         internal int Level => Game.ReadBehavior(new("ada")).Levels!.Single(l => l.NeedId == "food").Level;
 
-        internal House(string directory, int level, int decay = 5, bool bread = false, string? encoding = null)
+        internal House(string directory, int level, int decay = 5, bool bread = false, string? encoding = null, int duration = 1, bool away = false)
         {
             slot = Path.Combine(directory, $"house-{Guid.NewGuid():N}.sim");
             manifest = new(1, "house", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { CheckpointEncoding = encoding };
             Game = EngineSession.Connect(manifest, slot);
             Game.DefineNeed(new("food", 100, decay));
             Game.DefineResource(new("meal", 1_000));
-            Game.DefineAction(new("eat", 1, "meal", 1, 1, [new("food", 50)]));
+            Game.DefineAction(new("eat", 1, "meal", 1, duration, [new("food", 50)]));
             Game.SupplyTarget(new("stew", "meal", 900, 1));
             Game.SupplyTarget(new("bread", "meal", 900, 1));
-            Game.SetupAutonomy(new([new("home", [], bread ? ["bread", "stew"] : ["stew"])]));
+            string[] food = bread ? ["bread", "stew"] : ["stew"];
+            Game.SetupAutonomy(new(away ? [new("home", ["hall"], []), new("hall", ["home"], food)] : [new("home", [], food)]));
             Game.BindActor(new("ada", "ada", "person"));
             Game.AddNeed(new("ada", "food", level));
             Game.EnrollActor(new("ada", "home"));
@@ -130,6 +133,48 @@ internal static class PromisedOnceContract
         }
     }
 
+    // They run out just before lunch. A meal takes longer than that, so whoever began at once would still be eating when lunch begins, and miss it every time.
+    private static void JustBefore(string directory)
+    {
+        foreach (var (duration, start, length, period, keep) in new[] { (2, 9, 2, 12, true), (3, 9, 3, 13, true), (3, 10, 4, 13, true), (2, 10, 2, 12, false), (3, 9, 2, 13, false) })
+        {
+            using var house = new House(directory, 40, duration: duration);
+            Require(house.Promise(start, start + length, period), "Setup: lunch.");
+            long[] meals = house.Meals(start + 10 * period);
+            long[] lunches = [.. Enumerable.Range(0, 10).Select(i => (long)start + i * period)];
+            // They have nothing left from 8 on. Two ticks before lunch they still have time for a short meal, and a lunch that's over too soon isn't worth waiting for.
+            Require(keep ? lunches.All(meals.Contains) && meals[0] == start : meals[0] == 8,
+                $"A meal of {duration}, lunch at {start} for {length}, every {period}: they eat at {string.Join(" ", meals)}.");
+            Require(house.Least(0) == 0, "Setup: they run out.");
+        }
+        // One lunch with too little time and one with enough, at the next two ticks. They wait for the second.
+        using var two = new House(directory, 40, duration: 3);
+        Require(two.Game.SetCommitment(new("ada", "short", "guild", 1, "eat", 9, 11, 50, "stew")) && two.Promise(10, 13), "Setup: two lunches.");
+        Require(two.Meals(12)[0] == 10, $"They eat at {string.Join(" ", two.Meals(12))}.");
+        // The first lunch is missed, because there's no stew until it's over. That's no reason to miss the next one, two ticks later.
+        using var empty = new House(directory, 40, duration: 3);
+        empty.Game.ReconcileTarget(new("house", "stew", 0, 1, empty.Now, "guild", "eaten up"));
+        Require(empty.Promise(9, 12, period: 5), "Setup: lunch every five ticks.");
+        Require(empty.Meals(11).Length == 0, "Setup: they miss it.");
+        empty.Game.ReconcileTarget(new("house", "stew", 900, 2, empty.Now, "guild", "cooked"));
+        Require(empty.Meals(20)[0] == 14, $"They wait for the next one: {string.Join(" ", empty.Meals(20))}.");
+        // They've had lunch early in its window, and run out again before it's over. The next one is two ticks away.
+        using var early = new House(directory, 100, decay: 25, duration: 3);
+        Require(early.Promise(4, 10, period: 7) && early.Meals(12) is [4, 11], $"They eat at {string.Join(" ", early.Meals(12))}.");
+        // Two lunches, and there's time for both, one after the other. They don't wait for the second, before the first and not while it's on either.
+        foreach (int first in new[] { 8, 9 })
+        {
+            using var both = new House(directory, 40, duration: 3);
+            Require(both.Game.SetCommitment(new("ada", "early", "guild", 1, "eat", first, first + 3, 50, "stew")) && both.Promise(first + 1, first + 6), "Setup: two lunches.");
+            Require(both.Meals(20).Take(2).SequenceEqual([first, first + 3L]), $"Lunch at {first}: they eat at {string.Join(" ", both.Meals(20))}.");
+        }
+        // The table is in the next room. They go there at once, and wait there until lunch.
+        using var far = new House(directory, 45, duration: 3, away: true);
+        Require(far.Promise(10, 13, 14), "Setup: lunch next door.");
+        far.Meals(10);
+        Require(far.Meals(10 + 14 * 9).Skip(1).SequenceEqual(Enumerable.Range(1, 9).Select(i => 10L + 14 * i)), $"Next door they eat at {string.Join(" ", far.Meals(0))}. {string.Join(" ", far.Log.Select(e => $"{e.Tick}:{e.Kind}@{e.SiteId}"))}");
+    }
+
     // Something people only do by agreement stays that way, also with nothing left.
     private static void Agreed(string directory)
     {
@@ -155,6 +200,67 @@ internal static class PromisedOnceContract
         Require(house.Game.ReadHelpIntent(new("ada")) is { Recipient: "bob" }, "Until lunch she asks for help.");
         Require(house.Promise(50, 60, revision: 2, active: false), "Setup: no lunch.");
         Require(house.Game.ReadHelpIntent(new("ada")) == null, "Now she can eat the stew herself.");
+    }
+
+    // The recipe in docs/decision-packet.md: a one-off commitment to the chosen action itself.
+    private static void CarriesOutChoices(string directory)
+    {
+        using var game = EngineSession.Connect(new(1, "choices", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"]), Path.Combine(directory, "choices.sim"));
+        foreach (string need in new[] { "food", "fun" }) game.DefineNeed(new(need, 100, need == "food" ? 10 : 15));
+        game.DefineResource(new("stew", 1_000)); game.DefineResource(new("ball", 1_000));
+        game.DefineAction(new("eat", 1, "stew", 1, 1, [new("food", 50)])); game.DefineAction(new("play", 1, "ball", 1, 1, [new("fun", 30)]));
+        game.SupplyTarget(new("pot", "stew", 900, 1)); game.SupplyTarget(new("yard", "ball", 900, 1));
+        game.SetupAutonomy(new([new("home", [], ["pot", "yard"])]));
+        game.BindActor(new("ada", "ada", "person"));
+        game.AddNeed(new("ada", "food", 40)); game.AddNeed(new("ada", "fun", 50));
+        game.EnrollActor(new("ada", "home"));
+        long Now() => game.ReadAutonomy(new()).Tick;
+        List<LifeEvent> To(long until)
+        {
+            var log = new List<LifeEvent>();
+            while (Now() < until) log.AddRange(game.AdvanceAutonomy(new(Now() + 1, 512, game.ReadAutonomy(new()).Batch + 1)).Events);
+            return [.. log.Where(e => e.Kind == "act")];
+        }
+        DecisionPacket Menu() => game.PrepareDecision(new("ada", Now()));
+        bool Offers(string action) => Menu().LegalMoves.Any(m => m.ActionId == action);
+        To(1);
+        // More choices than an actor can hold commitments. Often they'd rather eat, but they play, because that was chosen.
+        int rather = 0;
+        for (int i = 0; i < 40; i++)
+        {
+            var menu = Menu();
+            if (menu.LegalMoves[0].ActionId == "eat") rather++;
+            if (menu.LegalMoves.FirstOrDefault(m => m.ActionId == "play") is not { } play) throw new Exception($"Choice {i}: playing isn't on the menu.");
+            var receipt = game.ResolveDecision(new(menu.PacketId, $"{{\"choice\":{play.Choice}}}"));
+            Require(receipt.Status == "accepted" && receipt.Selected!.ActionId == "play", "Setup: they choose to play.");
+            Require(game.SetCommitment(new("ada", menu.PacketId, "host", 1, play.ActionId, Now(), Now() + 5, 100, play.TargetId)), $"Choice {i}: a commitment.");
+            Require(!Offers("play") && Offers("eat"), $"Choice {i}: it's kept until they've done it.");
+            Require(To(Now() + 1) is [{ Step.ActionId: "play" }], $"Choice {i}: they do it at once.");
+            To(Now() + 1);
+        }
+        Require(rather > 5, $"Setup: they'd rather eat {rather} times.");
+        // Without a choice they do what their needs say. One that's taken back is on the menu again, and so is one that's too late.
+        To(Now() + 20);
+        Require(Offers("play"), "Setup: they could play.");
+        Require(game.SetCommitment(new("ada", "later", "host", 1, "play", Now() + 50, Now() + 55, 100, "yard")) && !Offers("play"), "Setup: they'll play later.");
+        Require(game.SetCommitment(new("ada", "later", "host", 2, "play", Now() + 50, Now() + 55, 100, "yard") { Active = false }) && Offers("play"), "Taken back.");
+        game.ReconcileTarget(new("choices", "yard", 0, 1, Now(), "host", "rain"));
+        To(Now() + 1);
+        Require(game.SetCommitment(new("ada", "rain", "host", 1, "play", Now(), Now() + 5, 100, "yard")), "Setup: it rains.");
+        To(Now() + 5);
+        game.ReconcileTarget(new("choices", "yard", 900, 2, Now(), "host", "sun"));
+        To(Now() + 2);
+        Require(Offers("play") || To(Now() + 1).Any(e => e.Step!.ActionId == "play"), "Too late, so they can choose it again.");
+        // With nothing left of a need, the menu offers what helps it, also if it's kept for later. Then they do it by themselves.
+        Require(game.SetCommitment(new("ada", "dinner", "host", 1, "eat", Now() + 50, Now() + 55, 100, "pot")), "Setup: dinner.");
+        int Food() => game.ReadBehavior(new("ada")).Levels!.Single(l => l.NeedId == "food").Level;
+        bool eats = false;
+        while (!eats && Food() > 0)
+        {
+            eats = To(Now() + 1).Any(e => e.Step!.ActionId == "eat");
+            Require(Food() > 0 ? !eats && !Offers("eat") : Offers("eat"), $"With {Food()} left.");
+        }
+        Require(eats || To(Now() + 1).Any(e => e.Step!.ActionId == "eat"), "They eat now.");
     }
 
     // Whoever has promised nothing, or something else, lives as before.

@@ -6,7 +6,7 @@ Enable identity and behavior and check commitmentVersion 1. After [enrollment](a
 {"actorId":"a","goalId":"route","authority":"dispatch","revision":1,"actionId":"carry","targetId":"bin","start":2,"end":10,"period":20,"importance":40,"urgency":10,"estimatedCost":5,"interruptible":true}
 ```
 
-Start is inclusive. Finish by end, with travel included. Period zero means once. A positive period must cover the full window. Target is optional. Use consecutive revisions by the same authority. The trusted adapter authenticates who can use each authority. Keep the actor, authority, goal ID, action, target and window fixed. Use active=false to revoke future starts. Keep pending physical outcomes under their current executor. An actor holds up to 32 commitments and [forgets old ones](#a-full-list) when it needs room. Enabling a goal takes its matching action and target out of unrestricted planning for this actor. Use a separate action ID for unrelated discretionary work.
+Start is inclusive. Finish by end, with travel included. Period zero means once. A positive period must cover the full window. Target is optional. Use consecutive revisions by the same authority. The trusted adapter authenticates who can use each authority. Keep the actor, authority, goal ID, action, target and window fixed. Use active=false to revoke future starts. Keep pending physical outcomes under their current executor. An actor holds up to 32 commitments and [forgets old ones](#a-full-list) when it needs room. Until a commitment is over, the actor [keeps its action and target for it](#what-theyve-promised-they-keep-for-it). Use a separate action ID for unrelated work that shouldn't wait for that.
 
 ## A full list
 
@@ -32,7 +32,7 @@ Late calls:
 
 As long as a commitment is still to come, the actor doesn't do its action at its target for a need. Without a `targetId`, that goes for every target. The next window of a recurring commitment counts as still to come. There are two exceptions:
 
-- **A need at 0 doesn't wait.** If the action helps it, they do it right away.
+- **A need at 0 doesn't wait.** If the action helps it, they do it without waiting for the commitment, even if nothing is left for it then. But if they're there and the window opens before they'd be done, they wait for it, as long as there's time for the action then. Otherwise they would miss it.
 - **A commitment that's over no longer matters:** its window has passed, it has been fulfilled and doesn't come up again, or you have revoked it.
 
 If they should only ever do something because it was agreed on, use [`agreementOnly`](agreements.md).

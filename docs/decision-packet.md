@@ -73,10 +73,13 @@ Outcomes (`DecisionReceipt`):
 
 ### Carry out an accepted choice
 
-`resolveDecision` records the choice and starts nothing. The actor goes on with what its needs and duties say. To have it act on the choice, use a [commitment](commitments.md) with an `importance` that beats the needs it should beat.
+`resolveDecision` records the choice and starts nothing. The actor goes on with what its needs and duties say. To have it act on the choice, give it a one-off [commitment](commitments.md) with the chosen `actionId` and `targetId`:
 
-- **Don't commit to the chosen `actionId` itself.** A commitment takes its action and target out of the actor's ordinary planning and out of later `prepareDecision` menus, even when it's over or revoked. The actor would never be offered that move again.
-- **Define a second action for it,** for example `play-wish` next to `play`, with the same duration, cost and effects, and map the accepted move to that one.
-- **Give each actor one standing commitment per second action,** with a `period`, and revoke it right away. That keeps the second action off the menu. To carry out a choice, send the next revision with `active` true. Afterwards revoke it again. It counts once per `period`.
+- **`importance`** has to beat the needs it should beat.
+- **The window** starts now and ends when the choice is no longer worth carrying out. It has to be long enough for the way and the action.
+- **Each choice gets a `goalId` of its own,** for example the `packetId`. You don't have to clean up: once an actor holds 32 commitments, new ones [take the place of those that have ended](commitments.md#a-full-list).
+- **Until it has done it or the window is over,** the actor keeps that move for the commitment, and later `prepareDecision` menus don't offer it. If the move helps a need that is at 0, they do. Afterwards it's back on the menu.
+- **To take a choice back,** send revision 2 of the commitment with `active` false.
 - `setAmbition` with `suggestAction` is not a substitute. It is weighed by how much of its need is missing, so a full need ignores the suggestion, and a nearly full one usually loses to any other.
-- **An actor holds 32 commitments, so don't make a new one per choice.** In a full list, a revoked one [makes room for a new one](commitments.md#a-full-list). Then the actor may choose that second action by itself, and the next revision fails until you start again at revision 1. A revision can change `importance`, `urgency`, `estimatedCost`, `interruptible` and `active`, but never the action, `targetId`, `family` or window. Leave out `targetId` if any place will do. Otherwise you need one standing commitment per place.
+
+Up to v6.0.0 a commitment took its move off the menu for good, and this guide described a second action with a revoked commitment as a way around that. Such a second action is on the menu now, and actors choose it by themselves. Remove it and commit to the action itself.

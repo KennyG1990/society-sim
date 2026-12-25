@@ -273,10 +273,24 @@ internal sealed partial class Behavior
     private static bool Matches(Commitment c,string action,string target) =>
         c.ActionId==action && (c.TargetId==null || c.TargetId==target);
 
+    // The window that's open or comes next, in which they haven't kept the commitment yet. None if it's over.
+    private long? StillToCome(GoalState g)
+    {
+        var c=g.Rule;
+        if (!c.Active || c.Period==0 && (g.Fulfilled!=null || tick>=c.End)) return null;
+        long window=Window(c,tick);
+        return c.Period>0 && (g.Fulfilled==window || tick>=window+(c.End-c.Start)) ? window+c.Period : window;
+    }
+
     // What somebody has promised to do later, they don't do for a need before. But once it's over it no longer matters, and a need at 0 doesn't wait (#579).
     private bool KeptForPromise(Mind m,Participant actor,ActionRule rule,string target) =>
-        m.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target) && g.Rule.Active && (g.Rule.Period>0 || g.Fulfilled==null && tick<g.Rule.End))==true &&
-        !HelpsAtZero(actor,rule.Effects);
+        m.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target) && StillToCome(g)!=null)==true && !HelpsAtZero(actor,rule.Effects);
+
+    // When the window of the same thing they've promised opens, if that's before they'd be done with it now and there's time for it then. Whoever
+    // didn't wait for that would still be busy when it opens, and could miss it every time.
+    private long? OpensMeanwhile(Mind m,ActionRule rule,string target,ActorIdentity identity) =>
+        m.Goals?.Where(g=>Matches(g.Rule,rule.ActionId,target) && StillToCome(g) is {} opens && opens>tick && opens<tick+rule.Duration &&
+            Fits(g,opens,opens+rule.Duration,identity)).Min(StillToCome);
 
     private bool Fits(GoalState g,long start,long finish,ActorIdentity? identity=null)
     {

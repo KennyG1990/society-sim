@@ -966,6 +966,9 @@ internal sealed partial class Behavior
                 mind = StopLooking(mind, stays: true);
             var rule = plan.First.Rule;
             string target = plan.First.Target.TargetId;
+            // With nothing left they don't keep it for later, but they wait for the moment they've promised it for.
+            if (!commitmentProtected && OpensMeanwhile(mind, rule, target, identity) is { } opens)
+                return mind with { Due = opens, Priority = Urgency(mind.Profile, opens) };
             int? setting = TrialSetting(mind, rule.ResourceId);
             long due = tick + rule.Duration;
             string input = Hash(new { world, id, mind.Turns, tick, context, mind.Place, target, setting });
