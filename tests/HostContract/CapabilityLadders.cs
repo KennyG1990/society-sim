@@ -41,6 +41,12 @@ internal static class CapabilityLaddersContract
         CheckNewest(directory);
         CheckNearest(directory);
         CheckAccess(directory);
+        CheckBorders(directory);
+        int[] kinds = new int[4];
+        for (int seed = 1; seed <= 6; seed++) CheckRandomBorders(directory, seed, kinds);
+        Require(kinds[..3].All(k => k >= 30) && kinds[3] >= 5, $"Setup: {kinds[0]} closed, {kinds[1]} longer, {kinds[2]} sent and {kinds[3]} not.");
+        CheckStuck(directory);
+        foreach (bool visitor in new[] { false, true }) CheckGonePlaces(directory, visitor);
         CheckTravellers(directory);
         CheckAdvice(directory);
         CheckWorth(directory);
@@ -60,7 +66,7 @@ internal static class CapabilityLaddersContract
         internal readonly string Slot;
         internal EngineSession Game;
         internal long Now;
-        internal int Map;
+        internal int Map, Policies;
         private int events;
 
         internal Land(string directory, string name, (string Site, int Ticks)[] places, string[] capabilities, string? encoding = null, int retention = 100_000, int decay = 0, bool sim = false)
@@ -381,7 +387,7 @@ internal static class CapabilityLaddersContract
         using var land = new Land(directory, "newest", [("hills", 2), ("moor", 9), ("shore", 1)], ["tools"], retention: 5, sim: true);
         string[] places = ["camp", "hills", "moor", "shore"], people = ["ada", "bob", "cid"];
         land.Game.DefineLadder(new("tools", 1) { Use = 1, Ways = [new("forge") { Supplies = [new("ore", 1_000_000)] }] });
-        for (int i = 0; i < people.Length; i++) land.Join(people[i], places[i], food: 10, wake: 80);
+        for (int i = 0; i < people.Length; i++) land.Join(people[i], places[i], i == 2 ? "north+guild" : "north", food: 10, wake: 80);
         var now = new Dictionary<string, int>();
         var then = new Dictionary<(string Site, long Tick), int>();
         // Every place has another amount in every tick, so the sum says what they know from when.
@@ -465,6 +471,227 @@ internal static class CapabilityLaddersContract
         land.Join("zoe", "mine", "north+westfolk");
         land.Advance();
         Require(land.Plan().Choice == "tools" && land.Step("gems").Advice is { ActorId: "zoe", SiteId: "cave" }, $"Zoe may: {Text(land.Plan())}.");
+    }
+
+    /// <summary>A place counts only if one of them can go all the way and work there, and so does whoever is sent.</summary>
+    private static void CheckBorders(string directory)
+    {
+        using var land = new Land(directory, "borders", [("pass", 2), ("mine", 20), ("cave", 3), ("bog", 30), ("moor", 40)], ["tools", "gems"]);
+        var game = land.Game;
+        Require(game.ReviseHabitat(new(++land.Map, "connect", "pass", "mine", 1)), "Setup");
+        land.Put("mine", "ore", 60);
+        game.DefineLadder(new("tools", 1) { Use = 90, Ways = [new("forge") { Supplies = [new("ore", 10)], Distance = 1 }] });
+        game.DefineLadder(new("gems", 1) { Use = 90, Ways = [new("cut") { Supplies = [new("gem", 10)] }] });
+        foreach (string site in new[] { "pass", "mine" }) land.Join($"{site} watch", site);
+        land.Join("ada");
+        land.Advance();
+        void Tools(long? score, string why) => Require(land.Step("tools") is var s && (score == null ? s.State == "blocked" && s.Missing is [{ Have: 0 }] : s.State == "now" && s.Score == score), $"{why}: {Text(land.Step("tools"))}.");
+        void Gate(string region, bool operations, bool transit, params string[] allowed) =>
+            game.SetRegionPolicy(new($"pol{++land.Policies}", land.Now, region, GateOperations: operations, GateTransit: transit, AllowNeutralAccess: false, AllowedAffiliations: allowed));
+        Tools(90 - 3, "Over the pass it's 3 ticks");
+        foreach (string site in new[] { "pass", "mine", "cave" }) game.DefineRegion(new($"def-{site}", land.Now, $"{site} land", SiteIds: [site]));
+        Tools(90 - 3, "The borders are open");
+        Gate("pass land", false, true, "guild");
+        Tools(90 - 20, "Nobody of them may use the pass, so they go around");
+        Gate("mine land", false, true, "smiths");
+        Tools(null, "They may work in the mine, but nobody gets in");
+        // Gus may use the pass and Sam may enter the mine, but neither of them can do both.
+        land.Join("gus", group: "north+guild");
+        land.Join("sam", group: "north+smiths");
+        land.Advance();
+        Tools(90 - 20, "Sam has to go around");
+        Require(game.ReviseHabitat(new(++land.Map, "disconnect", "camp", "mine")), "Setup");
+        Tools(null, "Neither of them gets there alone");
+        // At the pass, Zoe sees the way into the mine. The watch there doesn't, because it's closed to them.
+        land.Join("zoe", "pass", "north+guild+smiths");
+        land.Advance();
+        Tools(90 - 3, "Zoe can go all the way");
+        Gate("mine land", true, false, "miners");
+        Tools(null, "Everybody gets in, but nobody may work there");
+
+        // Whoever is sent has to get there from where they are.
+        string Advice() => land.Step("gems").Advice is { } a ? $"{a.Kind} {a.ActorId} {a.SiteId}".Trim() : "none";
+        Require(Advice() == "look ada cave", $"The cave is open: {Advice()}.");
+        Gate("cave land", false, true, "guild");
+        Require(Advice() == "look gus cave", $"Ada can't enter the cave: {Advice()}.");
+        Gate("cave land", false, true, "divers");
+        Require(Advice() == "look ada bog", $"Nobody gets into the cave, so the bog is next: {Advice()}.");
+        // Dee may, but there's no way out of the place where she is.
+        Require(game.ReviseHabitat(new(++land.Map, "add", "island")), "Setup");
+        land.Join("dee", "island", "north+divers");
+        land.Advance();
+        Require(Advice() == "look ada bog", $"Dee can't leave the island: {Advice()}.");
+        land.Hear("ada", "cave", "gem", "9", 20);
+        land.Hear("ada", "moor", "gem", "9", 20);
+        Require(Advice() == "look ada moor", $"Of two rumors, they check the one that somebody can get to: {Advice()}.");
+        // A closed way between two lands stops everybody.
+        game.DefineRegion(new("def-moor", land.Now, "moor land", SiteIds: ["moor"]));
+        game.DefineRegion(new("def-camp", land.Now, "camp land", SiteIds: ["camp"]));
+        game.DefineRegionEdge(new("road", land.Now, "road", "camp land", "moor land"));
+        Require(Advice() == "look ada moor", $"The road to the moor is open: {Advice()}.");
+        game.UpdateRegionEdge(new("storm", land.Now, "road", Open: false));
+        Require(Advice() == "look ada bog", $"The road to the moor is closed: {Advice()}.");
+
+        // Nobody has seen the camp, so all they have is news about it. One of the two may work there.
+        using var far = new Land(directory, "far", [], ["tools"]);
+        Require(far.Game.ReviseHabitat(new(++far.Map, "add", "island")), "Setup");
+        far.Game.DefineLadder(new("tools", 1) { Use = 90, Ways = [new("forge") { Supplies = [new("ore", 10)] }] });
+        far.Join("ada", "island");
+        far.Join("zoe", "island", "north+guild");
+        far.Advance();
+        far.Hear("ada", "camp", "ore", "60", 90);
+        far.Game.DefineRegion(new("def", far.Now, "camp land", SiteIds: ["camp"], GateOperations: true, AllowNeutralAccess: false, AllowedAffiliations: ["guild"]));
+        Require(far.Plan().Choice == "tools", $"Zoe may work in the camp: {Text(far.Plan())}.");
+    }
+
+    /// <summary>However the borders change, the plan matches a separate calculation, person by person.</summary>
+    private static void CheckRandomBorders(string directory, int seed, int[] kinds)
+    {
+        var random = new Random(seed);
+        string[] places = ["camp", "p1", "p2", "p3", "p4", "p5", "p6", "p7"], guilds = ["red", "green", "blue"], people = ["ada", "bob", "cid", "dee", "eve", "fay"];
+        using var land = new Land(directory, $"random{seed}", [.. places.Skip(1).Select(p => (p, random.Next(5, 30)))], [.. places.Append("gems")]);
+        var game = land.Game;
+        var ways = new Dictionary<(string From, string To), int>();
+        void Way(string from, string to, int ticks)
+        {
+            Require(game.ReviseHabitat(new(++land.Map, "connect", from, to, ticks)), "Setup");
+            ways[(from, to)] = ticks;
+        }
+        foreach (string p in places.Skip(1)) Way("camp", p, random.Next(5, 30));
+        foreach (string p in places.Skip(1)) Way(p, "camp", random.Next(1, 9));
+        for (int i = 0; i < 14; i++)
+            if (random.Next(1, 8) is var a && random.Next(1, 8) is var b && a != b) Way(places[a], places[b], random.Next(1, 9));
+        foreach (string p in places)
+        {
+            land.Put(p, $"ore of {p}", 1);
+            game.DefineLadder(new(p, 1) { Use = 1_000, Ways = [new("dig") { Supplies = [new($"ore of {p}", 1)], Distance = 1 }] });
+            game.DefineRegion(new($"def-{p}", land.Now, $"{p} land", SiteIds: [p]));
+        }
+        game.DefineLadder(new("gems", 1) { Use = 1_000, Ways = [new("cut") { Supplies = [new("gem", 1)] }] });
+        // Two of them are in the camp and two at the first place. Nobody has seen the last three.
+        string[] homes = ["camp", "camp", "p1", "p1", "p2", "p3"];
+        var member = new Dictionary<string, string[]>();
+        for (int i = 0; i < people.Length; i++)
+        {
+            member[people[i]] = [.. guilds.Where(_ => random.Next(2) == 0)];
+            land.Join(people[i], homes[i], string.Join('+', member[people[i]].Prepend("north")));
+        }
+        land.Advance();
+        var rules = places.ToDictionary(p => p, _ => (Work: false, Enter: false, Allowed: guilds));
+        bool Works(string who, string place) => !rules[place].Work || rules[place].Allowed.Intersect(member[who]).Any();
+        bool Enters(string who, string place) => !rules[place].Enter || rules[place].Allowed.Intersect(member[who]).Any();
+        for (int round = 0; round < 200; round++)
+        {
+            string p = places[random.Next(places.Length)];
+            string[] allowed = [.. guilds.Where(_ => random.Next(3) == 0)];
+            rules[p] = (random.Next(2) == 0, random.Next(3) > 0, allowed);
+            game.SetRegionPolicy(new($"pol{round}", land.Now, $"{p} land", GateOperations: rules[p].Work, GateTransit: rules[p].Enter, AllowNeutralAccess: false, AllowedAffiliations: [.. allowed, "nobody"]));
+            // A way is known if somebody who stands there may use it.
+            var known = ways.Where(w => people.Where((_, i) => homes[i] == w.Key.From).Any(m => Enters(m, w.Key.To))).ToArray();
+            Dictionary<string, int> From(string who, string start)
+            {
+                var far = new Dictionary<string, int> { [start] = 0 };
+                for (bool more = true; more;)
+                {
+                    more = false;
+                    foreach (var ((from, to), ticks) in known)
+                        if (Enters(who, to) && far.TryGetValue(from, out int here) && here + ticks < far.GetValueOrDefault(to, int.MaxValue)) (far[to], more) = (here + ticks, true);
+                }
+                return far;
+            }
+            var reach = people.ToDictionary(m => m, m => From(m, "camp"));
+            var near = places.ToDictionary(x => x, x => people.Where(m => Works(m, x) && reach[m].ContainsKey(x)).Select(m => (int?)reach[m][x]).Min());
+            var plan = land.Plan();
+            foreach (string x in places)
+            {
+                var step = plan.Steps.Single(s => s.CapabilityId == x);
+                bool there = homes.Contains(x) && near[x] != null;
+                Require(there ? step.State == "now" && step.Score == 1_000 - near[x] : step.State == "blocked", $"World {seed}, round {round}: {x} is {near[x]} ticks away: {Text(step)}.");
+                if (homes.Contains(x) && !there) kinds[0]++;
+                if (there && near[x] > ways.GetValueOrDefault(("camp", x))) kinds[1]++;
+            }
+            string expected = "without";
+            foreach (string x in places.Where(x => !homes.Contains(x) && near[x] != null).OrderBy(x => near[x]).ThenBy(x => x, StringComparer.Ordinal))
+            {
+                var able = people.Select((m, i) => (Who: m, Far: Works(m, x) && From(m, homes[i]).TryGetValue(x, out int t) ? t : (int?)null)).Where(m => m.Far != null).OrderBy(m => m.Far).ThenBy(m => m.Who, StringComparer.Ordinal).ToArray();
+                if (able.Length == 0) continue;
+                expected = $"look {able[0].Who} {x}";
+                break;
+            }
+            kinds[expected == "without" ? 3 : 2]++;
+            var advice = plan.Steps.Single(s => s.CapabilityId == "gems").Advice!;
+            Require($"{advice.Kind} {advice.ActorId} {advice.SiteId}".Trim() == expected, $"World {seed}, round {round}: expected {expected}, not {Text(advice)}.");
+        }
+    }
+
+    /// <summary>If nobody can get to the place of the first rumor, they check the next one.</summary>
+    private static void CheckStuck(string directory)
+    {
+        using var land = new Land(directory, "stuck", [("bog", 30), ("cave", 3), ("hills", 50), ("moor", 40)], ["gems"], sim: true);
+        var game = land.Game;
+        void Map(string kind, string from, string? to = null, int ticks = 1) => Require(game.ReviseHabitat(new(++land.Map, kind, from, to, ticks)), "Setup");
+        Map("add", "island");
+        Map("connect", "camp", "island");
+        Map("disconnect", "hills", "camp");
+        Map("connect", "hills", "bog", 2);
+        Map("connect", "hills", "moor", 2);
+        game.DefineLadder(new("gems", 1) { Use = 90, Ways = [new("cut") { Supplies = [new("gem", 10)] }] });
+        land.Join("ada", "hills");
+        // Roy is hungry and leaves the camp. There's no way back from the island.
+        land.Join("roy", food: 10, wake: 80);
+        for (int i = 0; i < 9 && game.KnownSite(new("roy", "island")).State != "here"; i++) land.Advance();
+        string Advice() => land.Step("gems").Advice is { } a ? $"{a.Kind} {a.ActorId} {a.SiteId}".Trim() : "none";
+        Require(Advice() == "look ada bog", $"Setup. Of the places that nobody has seen, Ada can get to the bog: {Advice()}.");
+        foreach (string site in new[] { "cave", "moor" }) land.Hear("ada", site, "gem", "9", 20);
+        Require(Advice() == "look ada moor", $"Nobody can get to the cave, so they check the rumor about the moor: {Advice()}.");
+    }
+
+    /// <summary>A way that they only remember counts until somebody knows better, or a border closes it.</summary>
+    private static void CheckGonePlaces(string directory, bool visitor)
+    {
+        using var land = new Land(directory, $"gone{visitor}", [("den", 9), ("hills", 2), ("ruin", 50), ("tower", 30)], ["view", "trade"], sim: true);
+        var game = land.Game;
+        void Way(string from, string to, int ticks) => Require(game.ReviseHabitat(new(++land.Map, "connect", from, to, ticks)), "Setup");
+        Way("hills", "den", 1);
+        Way("den", "ruin", 1);
+        Way("ruin", "tower", 5);
+        Require(game.ReviseHabitat(new(++land.Map, "disconnect", "den", "camp")), "Setup");
+        game.DefineLadder(new("view", 1) { Use = 90, Ways = [new("look") { Supplies = [new("sky", 1)] }] });
+        land.Join("ada");
+        land.Join("bob", "hills");
+        // Roy is hungry and walks from the den through the ruin to the camp.
+        land.Join("roy", "den", food: 10, wake: 80);
+        for (int i = 0; i < 9 && game.KnownSite(new("roy", "camp")).State != "here"; i++) land.Advance();
+        string Advice() => land.Step("view").Advice is { } a ? $"{a.Kind} {a.ActorId} {a.SiteId}".Trim() : "none";
+        Require(game.KnownSite(new("roy", "ruin")).LastVisit != null && Advice() == "look bob tower", $"Setup. Through the ruin, Bob is 7 ticks from the tower: {Advice()}.");
+        // They only remember the way through the ruin, because nobody is at the den. A border that closes later counts all the same.
+        game.DefineLadder(new("trade", 1) { Use = 90, Ways = [new("sell") { Supplies = [new("silk", 1)], Distance = 1 }] });
+        land.Hear("ada", "tower", "silk", "9", 90);
+        void Trade(int ticks, string why) => Require(land.Step("trade") is { State: "now" } s && s.Score == 90 - ticks, $"{why}: {Text(land.Step("trade"))}.");
+        Trade(2 + 1 + 1 + 5, "By the hills, the den and the ruin");
+        game.DefineRegion(new("def", land.Now, "ruin land", SiteIds: ["ruin"]));
+        void Gate(string id, bool closed) => game.SetRegionPolicy(new(id, land.Now, "ruin land", GateTransit: closed, AllowNeutralAccess: false));
+        Gate("close", true);
+        Trade(30, "Nobody gets through the ruin");
+        Require(Advice() == "look ada tower", $"Bob can't get through the ruin: {Advice()}.");
+        Gate("open", false);
+        Trade(9, "The ruin is open again");
+        if (visitor)
+        {
+            // Gil belongs to others, too, and is at the den now. What Gil sees there is newer than what Roy remembers.
+            Way("den", "ruin", 4);
+            Trade(9, "Nobody knows yet that the way got longer");
+            land.Join("gil", "den", "north+guild");
+            Trade(2 + 1 + 4 + 5, "Gil sees that the way got longer");
+            Require(game.ReviseHabitat(new(++land.Map, "disconnect", "den", "ruin")), "Setup");
+            Trade(30, "Gil sees that the way is gone");
+            return;
+        }
+        Require(game.ReviseHabitat(new(++land.Map, "retire", "ruin")), "Setup");
+        Require(Advice() == "look ada tower", $"The ruin is gone, and Ada sees that. She has the shortest way now: {Advice()}.");
+        // Abe comes later and never knew the ruin, but Ada tells them.
+        land.Join("abe");
+        Require(Advice() == "look abe tower", $"Abe is as close as Ada: {Advice()}.");
     }
 
     /// <summary>The shortest way counts in the direction that they go, and somebody on a journey is out of reach.</summary>

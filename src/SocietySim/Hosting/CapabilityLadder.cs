@@ -160,10 +160,13 @@ internal sealed partial class Behavior
     /// <summary>What a group knows about one kind of supply: how much it can count on, and what it has only heard of.</summary>
     private sealed record Stock(string Site, long Amount, long Ticks, bool Sure);
 
+    /// <summary>Members whom borders treat the same, and the ways they may use, by where each one leads. The first member stands for all.</summary>
+    private sealed record Party(string[] Members, ILookup<string, (string From, long Ticks)> Into);
+
     /// <summary>The members, what they know together, and the ways from where the group starts.</summary>
     private sealed class GroupView
     {
-        internal required string[] Members { get; init; }
+        internal required Party[] Parties { get; init; }
         internal required Dictionary<string, Sighting> Seen { get; init; }
         internal required Dictionary<string, long> Ticks { get; init; }
         internal required Dictionary<string, List<Stock>> Stocks { get; init; }
@@ -182,20 +185,32 @@ internal sealed partial class Behavior
         var kinds = ways.SelectMany(w => w.Supplies ?? []).Select(s => s.Kind).ToHashSet(StringComparer.Ordinal);
         string[] members = [.. ids.ActorIds.Where(a => ids.AffiliationsUnsafe(a)!.Contains(q.AffiliationId, StringComparer.Ordinal) && !Gone(a) && NetworkTransit?.Invoke(a) != true)
             .Order(StringComparer.Ordinal)];
-        var seen = new Dictionary<string, Sighting>(StringComparer.Ordinal);
+        // What borders allow depends only on what somebody belongs to.
+        var kin = members.ToLookup(m => RegionTransitBlocked == null ? "" : string.Join('\n', ids.AffiliationsUnsafe(m)!), StringComparer.Ordinal);
+        var looks = new Dictionary<string, Dictionary<string, Sighting>>(StringComparer.Ordinal);
+        var gone = new HashSet<string>(StringComparer.Ordinal);
         var heard = new Dictionary<(string Site, string Kind), (long Observed, int Certain, int Amount)>();
-        foreach (string who in members)
+        foreach (var (first, who) in kin.SelectMany(k => k.Select(m => (k.First(), m))))
         {
             // Everybody sees the place that they are in, but a question isn't a visit, so nobody keeps it.
             foreach (var s in minds.TryGetValue(who, out var mind) ? Look(mind).Sightings : [])
-                if (!seen.TryGetValue(s.SiteId, out var other) || s.Tick > other.Tick) seen[s.SiteId] = s;
+            {
+                if (!looks.TryGetValue(s.SiteId, out var same)) looks[s.SiteId] = same = new(StringComparer.Ordinal);
+                if (!same.TryGetValue(first, out var other) || s.Tick > other.Tick) same[first] = s;
+                gone.UnionWith(s.Removed ?? []);
+            }
             if (society == null) continue;
             foreach (var (site, kind, amount, certain, observed) in society.Amounts(who, tick, kinds))
                 if (!heard.TryGetValue((site, kind), out var other) || (observed, certain, -amount).CompareTo((other.Observed, other.Certain, -other.Amount)) > 0)
                     heard[(site, kind)] = (observed, certain, amount);
         }
-        var ticks = WeightedRoutes(q.SiteId, seen, null).Where(r => members.Any(m => RegionOperationBlocked?.Invoke(m, r.Place) != true))
-            .ToDictionary(r => r.Place, r => (long)r.Distance, StringComparer.Ordinal);
+        var seen = looks.ToDictionary(l => l.Key, l => Together(l.Value, gone), StringComparer.Ordinal);
+        var parties = Parties(q.SiteId, kin, seen);
+        // One of them has to go all the way and do something there.
+        var ticks = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (string who in parties.Select(p => p.Members[0]))
+            foreach (var r in WeightedRoutes(q.SiteId, seen, null, who))
+                if (RegionOperationBlocked?.Invoke(who, r.Place) != true && !(ticks.TryGetValue(r.Place, out long other) && other <= r.Distance)) ticks[r.Place] = r.Distance;
         var stocks = new Dictionary<string, List<Stock>>(StringComparer.Ordinal);
         foreach (string kind in kinds)
         {
@@ -214,13 +229,34 @@ internal sealed partial class Behavior
             leanings[id] = members.Length == 0 ? 0 : members.Sum(m => characters.GetValueOrDefault(m)?.Given.Leanings?.GetValueOrDefault(id) ?? 0) / members.Length;
         var group = new GroupView
         {
-            Members = members, Seen = seen, Ticks = ticks, Stocks = stocks, Leanings = leanings,
+            Parties = parties, Seen = seen, Ticks = ticks, Stocks = stocks, Leanings = leanings,
             Skills = ways.SelectMany(w => w.Skills ?? []).Select(s => s.Domain).Distinct(StringComparer.Ordinal)
                 .ToDictionary(d => d, d => members.Select(m => facts.Skill(m, d)).DefaultIfEmpty(0).Max(), StringComparer.Ordinal),
             Needs = open.SelectMany(l => l.Serves?.Keys ?? Enumerable.Empty<string>()).Distinct(StringComparer.Ordinal).ToDictionary(n => n, n => Pressure(n, members), StringComparer.Ordinal)
         };
         group.Unseen = new(() => ticks.Where(t => !seen.ContainsKey(t.Key)).OrderBy(t => t.Value).ThenBy(t => t.Key, StringComparer.Ordinal).Select(t => LookAt(t.Key, group)).FirstOrDefault(a => a != null));
         return group;
+    }
+
+    // The newest look at a place counts. But nobody sees a way that a border closes to them, so about that one, the others know more.
+    private Sighting Together(Dictionary<string, Sighting> looks, HashSet<string> gone)
+    {
+        var sorted = looks.OrderByDescending(l => l.Value.Tick).ThenBy(l => l.Key, StringComparer.Ordinal).ToArray();
+        var newest = sorted[0].Value;
+        var ways = sorted.SelectMany(l => l.Value.Exits).Distinct(StringComparer.Ordinal).Where(to => !gone.Contains(to))
+            .Select(to => (To: to, Look: sorted.First(l => l.Value.Exits.Contains(to, StringComparer.Ordinal) || RegionTransitBlocked?.Invoke(l.Key, newest.SiteId, to) != true).Value))
+            .Where(w => w.Look.Exits.Contains(w.To, StringComparer.Ordinal)).ToArray();
+        return newest with { Exits = [.. ways.Select(w => w.To)], Costs = [.. ways.Select(w => new RouteCost(w.To, Travel(w.Look, w.To)))] };
+    }
+
+    private Party[] Parties(string start, ILookup<string, string> kin, Dictionary<string, Sighting> seen)
+    {
+        var ways = seen.Values.SelectMany(s => s.Exits.Select(e => (From: s.SiteId, To: e, Ticks: (long)Travel(s, e)))).ToArray();
+        string[] places = [.. ways.Select(w => w.To).Union(seen.Keys, StringComparer.Ordinal).Append(start)];
+        bool Free(string who, string from, string to) => RegionTransitBlocked?.Invoke(who, from, to) != true;
+        return [.. kin.GroupBy(k => string.Concat(ways.Select(w => Free(k.First(), w.From, w.To)).Concat(places.Select(p => RegionOperationBlocked?.Invoke(k.First(), p) != true)).Select(may => may ? '1' : '0')), StringComparer.Ordinal)
+            .Select(same => same.SelectMany(k => k).ToArray())
+            .Select(m => new Party(m, ways.Where(w => Free(m[0], w.From, w.To)).ToLookup(w => w.To, w => (w.From, w.Ticks), StringComparer.Ordinal)))];
     }
 
     // How pressing a need is for those who have it, from 0 to 100.
@@ -330,8 +366,8 @@ internal sealed partial class Behavior
         var supplies = view.Missing.Where(g => g.Kind == "supply").ToArray();
         if (score > 0 && supplies.Length > 0)
         {
-            var rumor = supplies.SelectMany(g => group.Stocks[g.Id].Where(s => !s.Sure)).OrderBy(s => s.Ticks).ThenBy(s => s.Site, StringComparer.Ordinal).FirstOrDefault();
-            if (rumor != null && LookAt(rumor.Site, group) is { } check) return check;
+            var rumors = supplies.SelectMany(g => group.Stocks[g.Id].Where(s => !s.Sure)).OrderBy(s => s.Ticks).ThenBy(s => s.Site, StringComparer.Ordinal);
+            if (rumors.Select(s => LookAt(s.Site, group)).FirstOrDefault(a => a != null) is { } check) return check;
             var prices = view.Way.Supplies!.Where(s => supplies.Any(g => g.Id == s.Kind)).Select(s => s.Trade).ToArray();
             if (supplies.Length == view.Missing.Length && prices.All(p => p != null) && prices.Sum(p => (long)p!.Value) < score) return new("trade");
             if (group.Unseen!.Value is { } explore) return explore;
@@ -345,18 +381,22 @@ internal sealed partial class Behavior
         return who == null ? null : new("look") { ActorId = who, SiteId = site };
     }
 
-    // Counts backward from the place, so one search is enough for everybody.
+    // Counts backward from the place, so one search is enough for everybody whom borders treat the same.
     private string? Scout(string site, GroupView group)
     {
-        var into = group.Seen.Values.SelectMany(s => s.Exits.Select(e => (To: e, From: s.SiteId, Ticks: Travel(s, e)))).ToLookup(e => e.To, StringComparer.Ordinal);
-        var far = new Dictionary<string, long>(StringComparer.Ordinal);
-        var order = new PriorityQueue<string, long>();
-        order.Enqueue(site, 0);
-        while (order.TryDequeue(out string? here, out long ticks))
-            if (far.TryAdd(here, ticks))
-                foreach (var way in into[here]) order.Enqueue(way.From, ticks + way.Ticks);
-        return group.Members.Where(m => minds.TryGetValue(m, out var mind) && far.ContainsKey(mind.Place) && RegionOperationBlocked?.Invoke(m, site) != true)
-            .OrderBy(m => far[minds[m].Place]).ThenBy(m => m, StringComparer.Ordinal).FirstOrDefault();
+        var near = new List<(long Ticks, string Who)>();
+        foreach (var party in group.Parties.Where(p => RegionOperationBlocked?.Invoke(p.Members[0], site) != true))
+        {
+            var far = new Dictionary<string, long>(StringComparer.Ordinal);
+            var order = new PriorityQueue<string, long>();
+            order.Enqueue(site, 0);
+            while (order.TryDequeue(out string? here, out long ticks))
+                if (far.TryAdd(here, ticks))
+                    foreach (var way in party.Into[here]) order.Enqueue(way.From, ticks + way.Ticks);
+            foreach (string who in party.Members)
+                if (minds.TryGetValue(who, out var mind) && far.TryGetValue(mind.Place, out long ticks)) near.Add((ticks, who));
+        }
+        return near.OrderBy(n => n.Ticks).ThenBy(n => n.Who, StringComparer.Ordinal).Select(n => n.Who).FirstOrDefault();
     }
 
     private Ladder[]? CaptureLadders() => ladders.Count == 0 ? null : [.. ladders.Values];

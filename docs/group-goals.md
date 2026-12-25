@@ -55,7 +55,7 @@ Supplies are [attributes of a site](place-choices.md#what-a-place-is-like). Give
 
 The group builds on a report only if its confidence is at least `sure`. Something less certain is worth a look, no more.
 
-Members are the actors with this `affiliationId`. Somebody who leaves or dies takes along what only they knew. A place counts only if the members know a way to it from the group's `siteId` and at least one of them may do something there.
+Members are the actors with this `affiliationId`. Somebody who leaves or dies takes along what only they knew. A place counts only if the members know a way to it from the group's `siteId`, and at least one of them can go all that way and may do something there. That depends on the [regions](regions.md) on the way and on what each member belongs to. If a border closes the short way to everybody who may work there, the group counts the longer one. Nobody sees a way that a border closes to them, so the group knows it only from somebody who could use it when they looked.
 
 ## The ladder
 
@@ -104,7 +104,7 @@ Everything in a way is needed:
 | `missing` | What that way lacks: a `supply`, `capability`, `facility` or `skill`, with what they `have` and what they `need`. |
 | `advice` | Only for `blocked`, see below. |
 
-- `look`: `actorId` has the shortest way to `siteId`. Either there's a report about a missing supply there that isn't certain enough, or it's the nearest place that nobody has seen.
+- `look`: of those who can get to `siteId` and may do something there, `actorId` has the shortest way. Either there's a report about a missing supply there that isn't certain enough, or it's the nearest place that nobody has seen.
 - `trade`: only supplies are missing, all of them can be traded for, and it's still worth it.
 - `without`: work toward something else.
 
