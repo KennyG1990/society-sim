@@ -95,14 +95,14 @@ internal static partial class InTimeForLaterContract
         Give(land, "closed", where: "shop", within: 5_000);
         long now = land.Now;
         land.To(now + 1);
-        Require(land.Mind is { WaitsAt: "home", Step.Destination: "lane" }, $"Setup: they've left to look around. {land}");
+        Require(land.Mind is { WaitsAt.SiteId: "home", Step.Destination: "lane" }, $"Setup: they've left to look around. {land}");
         Shop(land, "shop", 2, true);
         land.To(now + 3);
         Require(land.Mind is { WaitsAt: null, Step.Destination: "shop" }, $"Setup: they go to the shop. {land}");
         Shop(land, "shop", 3, false);
-        land.To(now + 4 + 40 + 1);
-        Require(land.Mind is { WaitsAt: "shop", Step.Destination: "lane" }, $"They've waited long enough, and look around. {land}");
-        land.To(now + 75);
+        land.To(now + 4 + 20 + 1);
+        Require(land.Mind is { WaitsAt.SiteId: "shop", Step.Destination: "lane" }, $"They've waited long enough, and look around. {land}");
+        land.To(now + 55);
         Require(land.Mind.Place == "shop", $"They come back to the shop, not home. They're at {land.Mind.Place}. {land}");
     }
 
@@ -163,6 +163,87 @@ internal static partial class InTimeForLaterContract
         Require(OrderDone(land), $"With the next news they go on. {land}");
     }
 
+    // They wait in the shop and leave for a job in the hall. Afterwards they come back to the shop, and don't stay in the hall or go home.
+    private static void BackFromAJob(string root)
+    {
+        using var land = new Land(Path.Combine(root, "job.sim"), "home-lane:3 lane-hall:4 lane-shop:1", execution: "host", allDesks: false);
+        land.Learn("lane", "shop", "hall");
+        Give(land, "open", 60, where: "shop", within: 5_000);
+        long now = land.Now;
+        land.To(now + 1);
+        Shop(land, "shop", 2, false);
+        land.To(now + 10);
+        string waits = land.Mind.Place;
+        land.Commit("job", now + 30, now + 32, 90, "hall", action: "look");
+        land.To(now + 70);
+        Require(land.Done("job") != null && waits != "home" && land.Mind is { WaitsAt: null, Step: null } && land.Mind.Place == waits, $"They waited at {waits}, and are at {land.Mind.Place}. {land}");
+    }
+
+    // Four long roads lead to the bread, and by the time they've eaten they've forgotten the first ones. They find their way back all the same.
+    private static void LongWayBack(string root)
+    {
+        foreach (int road in new[] { 20, 35 })
+        {
+            string slot = Path.Combine(root, $"long-{road}.sim");
+            using var land = new Land(slot, $"home-aa:{road} aa-bb:{road} bb-cc:{road} cc-dd:{road}", execution: "host", twoDesks: "dd", bench: "bread", retention: 50);
+            land.Game.AddNeed(new(Me, "food", 0));
+            Give(land, "closed", within: 5_000);
+            bool kept = false;
+            for (long back = 8 * road + 20; land.Now < back; )
+            {
+                land.To(land.Now + 5);
+                if (land.Mind.WaitsAt?.Roads is not { Length: > 1 } || kept) continue;
+                kept = true;
+                land.Game.Save();
+                land.Dispose();
+                static System.Text.Json.Nodes.JsonNode Road(System.Text.Json.Nodes.JsonObject save) => save["behavior"]!["autonomy"]!["minds"]![0]!["waitsAt"]!["roads"]!;
+                const string wrong = "Invalid roads on the way back to an order.";
+                SaveEdits.Refuse(Manifest(), slot, wrong, save => Road(save).AsArray().Add(Road(save)[0]!.DeepClone()));
+                SaveEdits.Refuse(Manifest(), slot, wrong, save => Road(save)[0]!["sheltered"] = false);
+                land.Open(Manifest(), slot);
+            }
+            Require(kept && Ate(land) != null && land.Mind is { Place: "home", WaitsAt: null }, $"Roads of {road}: they're at {land.Mind.Place}. {land}");
+        }
+    }
+
+    // They've borrowed something that's due where they've just eaten. They give it back before they go home to wait for the order.
+    private static void LoanBeforeGoingBack(string root)
+    {
+        using var land = Away(root, "home-hut:6", "hut", "hut");
+        long now = land.Now;
+        land.Game.AddNeed(new(Me, "food", 0));
+        land.Game.BindActor(new("house", "house", "institution"));
+        land.Game.BindActor(new("keeper", "keeper", "person"));
+        land.Game.AddNeed(new("keeper", "pay", 100));
+        land.Game.EnrollActor(new("keeper", "hut"));
+        Give(land, "no tool", within: 5_000);
+        land.Game.ReportFacility(new(Me, "hut", "guild", 1, now, true, true, []));
+        Require(land.Game.BorrowAsset(new("kit", "tool", "house", "house", Me, "guild", "lent", now, "home", "good", now + 8, [new("hut")], ["keeper"], Importance: 40)), "Setup: a loan.");
+        // Giving it back takes another receipt than the one that Land sends.
+        try { land.To(now + 40); }
+        catch (ArgumentException e) when (e.Message.StartsWith("Asset receipt", StringComparison.Ordinal)) { }
+        // They get to the hut at 6 and have eaten at 7. It's due at 8.
+        Require(land.Mind is { Place: "hut", Step.Purpose: "returnAsset" } && land.Now <= now + 9, $"At {land.Now - now} they're at {land.Mind.Place}. {land}");
+    }
+
+    // The host takes the order back while they're away and gives them another one. They don't go to where they waited for the first.
+    private static void AnotherOrder(string root)
+    {
+        using var land = Away(root, "home-lane:3 lane-hall:4", "lane hall");
+        land.Game.AddNeed(new(Me, "food", 0));
+        Give(land, "closed", within: 5_000);
+        long now = land.Now;
+        land.To(now + 8);
+        Require(land.Mind is { WaitsAt.SiteId: "home", Place: "hall", Step: null } || land.Mind.WaitsAt?.SiteId == "home", $"Setup: they've eaten. {land}");
+        for (int i = 0; i < 9 && land.Mind.Step != null; i++) land.To(land.Now + 1);
+        string at = land.Mind.Place;
+        Require(land.Game.ReturnOrder(new("coat-order", Me, "guild", 0, at, "coat", 1, "raw")), "Setup: they give it back.");
+        land.Game.ReportFacility(new(Me, at, "guild", 1, land.Now, false, true, []));
+        Require(land.Game.OpenOrder(new("hat-order", Me, "hat", 1, "raw", "carve", 1, "done", at, "guild", land.Now + 5_000, 50)), "Setup: another order.");
+        land.To(land.Now + 40);
+        Require(land.Mind.Place == at, $"They wait at {land.Mind.Place}, not at {at}. {land}");
+    }
+
     // Somebody who's gone for good waits nowhere.
     private static void GoneWhileAway(string root)
     {
@@ -170,10 +251,10 @@ internal static partial class InTimeForLaterContract
         land.Game.AddNeed(new(Me, "food", 0));
         Give(land, "closed", within: 5_000);
         for (int i = 0; i < 20 && land.Mind is not { Place: "hall", Step: null }; i++) land.To(land.Now + 1);
-        Require(land.Mind is { WaitsAt: "home", Place: "hall" }, $"Setup: they're away. {land}");
+        Require(land.Mind is { WaitsAt.SiteId: "home", Place: "hall" }, $"Setup: they're away. {land}");
         for (int i = 0; i < 9 && land.Mind.Step != null; i++) land.To(land.Now + 1);
         Require(land.Game.ReturnOrder(new("coat-order", Me, "guild", 0, land.Mind.Place, "coat", 1, "raw")), "Setup: they give it back.");
         Require(land.Game.RetireActor(new(Manifest().World, "gone", Me, 1, 0, land.Now, "left")), "Setup: they leave for good.");
-        Require(land.Mind.WaitsAt == null, $"They wait at {land.Mind.WaitsAt}.");
+        Require(land.Mind.WaitsAt == null, $"They wait at {land.Mind.WaitsAt?.SiteId}.");
     }
 }

@@ -354,7 +354,7 @@ internal static partial class InTimeForLaterContract
         }
     }
 
-    // They've come back for the order, and the workshop is closed again. They wait for it there as long as they remember a place, and only then look on.
+    // They've come back for the order, and the workshop is closed again. They wait for it there half as long as they remember a place, and only then look on.
     private static void WaitsButNotForever(string root)
     {
         foreach (int retention in new[] { 30, 100 })
@@ -370,12 +370,12 @@ internal static partial class InTimeForLaterContract
                 land.Game.ReportFacility(new(Me, "home", "guild", 3, land.Now, false, true, []));
                 if (again)
                 {
-                    land.To(6 + retention - 2);
+                    land.To(6 + retention / 2 - 2);
                     land.Game.ReportFacility(new(Me, "home", "guild", 4, land.Now, true, true, []));
                 }
-                land.To(6 + retention + 60);
+                land.To(6 + retention / 2 + 60);
                 long left = land.Log.First(e => e.Kind == "explore" && e.Tick > 6).Tick;
-                Require(again ? OrderDone(land) && land.Log.First(e => e.Kind == "operate").Tick == 6 + retention - 2 : left == 6 + retention && Ate(land) == left + 7, $"Retention {retention}, it opens again {again}: they leave at {left}. {land}");
+                Require(again ? OrderDone(land) && land.Log.First(e => e.Kind == "operate").Tick == 6 + retention / 2 - 2 : left == 6 + retention / 2 && Ate(land) == left + 7, $"Retention {retention}, it opens again {again}: they leave at {left}. {land}");
             }
     }
 
@@ -396,7 +396,7 @@ internal static partial class InTimeForLaterContract
             {
                 Loses(land, "food", 100);
                 for (int i = 0; i < 40 && land.Mind.Place != "hall"; i++) land.To(land.Now + 1);
-                Require(land.Mind.Place == "hall" && land.Mind.WaitsAt == waits, $"Setup: they've left. At {land.Mind.Place}, they wait at {land.Mind.WaitsAt}. {land}");
+                Require(land.Mind.Place == "hall" && land.Mind.WaitsAt?.SiteId == waits, $"Setup: they've left. At {land.Mind.Place}, they wait at {land.Mind.WaitsAt?.SiteId}. {land}");
                 if (ends)
                 {
                     for (int i = 0; i < 9 && land.Mind.Step != null; i++) land.To(land.Now + 1);
@@ -445,8 +445,9 @@ internal static partial class InTimeForLaterContract
     // meal do they eat first.
     private static void EatsIfThereIsTime(string root)
     {
-        foreach (int retention in new[] { 10, 28 })
+        foreach (int retention in new[] { 10, 12, 13, 28 })
         {
+            // They'd have eaten at 6, be back at 11, and hand it in at 13. The news is from 1.
             using var land = new Land(Path.Combine(root, $"news-{retention}.sim"), "home-lane:1 lane-hall:4", execution: "host", twoDesks: "hall", bench: "bread", retention: retention);
             land.Learn("lane", "hall");
             land.Game.AddNeed(new(Me, "food", 0));
@@ -454,8 +455,29 @@ internal static partial class InTimeForLaterContract
             land.To(land.Now + 1);
             land.Game.ReportFacility(new(Me, "home", "guild", 2, land.Now, true, true, []));
             land.To(land.Now + 80);
-            Require(OrderDone(land) && Ate(land) < land.Log.First(e => e.Kind == "operate").Tick == (retention == 28), $"They remember it for {retention} ticks: they eat at {Ate(land)}. {land}");
+            Require(OrderDone(land) && Ate(land) < land.Log.First(e => e.Kind == "operate").Tick == (retention > 12), $"They remember it for {retention} ticks: they eat at {Ate(land)}. {land}");
         }
+        // They work in the lane and hand it in at home. Both open while they're on the way to the bread, one of them at 1 and the other at 4. If they ate first, they'd
+        // get to the lane at 18, and home with it at 20.
+        foreach (var (first, second, enough) in new[] { ("lane", "home", 18), ("home", "lane", 20) })
+            foreach (int retention in new[] { enough - 1, enough })
+            {
+                using var land = new Land(Path.Combine(root, $"{first}-first-{retention}.sim"), "home-mid:5 mid-hall:3 home-lane:1", execution: "host", twoDesks: "hall", bench: "bread", retention: retention);
+                land.Learn("mid", "hall", "lane");
+                land.Game.AddNeed(new(Me, "food", 0));
+                long now = land.Now;
+                land.Game.DefineProcedure(new("carve", 1, [new("cut", "raw", "done", 1, Tool: "knife")]));
+                foreach (string place in new[] { "lane", "home" }) land.Game.ReportFacility(new(Me, place, "guild", 1, now, false, false, []));
+                Require(land.Game.OpenOrder(new("coat-order", Me, "coat", 1, "raw", "carve", 1, "done", "home", "guild", now + 1_000, 100)), "Setup: an order.");
+                land.To(now + 1);
+                Require(land.Mind.Step?.Destination == "mid", $"Setup: on the way to the bread. {land}");
+                land.Game.ReportFacility(new(Me, first, "guild", 2, land.Now, true, true, first == "lane" ? ["knife"] : []));
+                land.To(now + 4);
+                land.Game.ReportFacility(new(Me, second, "guild", 2, land.Now, true, true, second == "lane" ? ["knife"] : []));
+                Require(land.Mind.Sightings.Any(s => s.SiteId == "hall" && now + 5 - s.Tick < retention), $"Setup: they still know where the bread is. {land}");
+                land.To(now + 80);
+                Require(OrderDone(land) && Ate(land) < land.Log.First(e => e.Kind == "operate").Tick == (retention == enough), $"News from the {first} first, remembered for {retention} ticks: they eat at {Ate(land) - now}. {land}");
+            }
     }
 
     // It's saved and opened again in every tick while they're away, and it goes on the same way. A save can't name a place that isn't there.
@@ -482,7 +504,10 @@ internal static partial class InTimeForLaterContract
                 }
                 broken = true;
                 static JsonNode Me0(JsonObject save) => save["behavior"]!["autonomy"]!["minds"]![0]!;
-                foreach (string nowhere in new[] { "", "nowhere" }) SaveEdits.Refuse(manifest, slot, "Unknown place to wait for an order.", save => Me0(save)["waitsAt"] = nowhere);
+                foreach (string? nowhere in new[] { "", "nowhere", null }) SaveEdits.Refuse(manifest, slot, nowhere == null ? "null" : "Unknown place to wait for an order.", save => Me0(save)["waitsAt"]!["siteId"] = nowhere);
+                SaveEdits.Refuse(manifest, slot, "orderId", save => Me0(save)["waitsAt"]!["orderId"] = " ");
+                SaveEdits.Refuse(manifest, slot, "Invalid roads on the way back to an order.", save => Me0(save)["waitsAt"]!["roads"] = new JsonArray());
+                SaveEdits.Refuse(manifest, slot, "Invalid roads on the way back to an order.", save => Me0(save)["waitsAt"]!["roads"] = new JsonArray(new JsonObject { ["siteId"] = "lane", ["exits"] = new JsonArray("nowhere") }));
                 SaveEdits.Open(manifest, slot, save => Me0(save)["waitsAt"] = null);
                 land.Open(manifest, slot);
             }

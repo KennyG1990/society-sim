@@ -630,7 +630,7 @@ internal sealed partial class Behavior
         Route? back=null;
         // What their order is worth, and when they'd be done with it.
         long orderWorth=0;
-        if (!assigned && mind.WaitsAt!=null) mind=mind with { WaitsAt=null };
+        if (mind.WaitsAt!=null && mind.WaitsAt.OrderId!=key) mind=mind with { WaitsAt=null };
         var times=new OrderTimes();
         Func<Route,bool>? worthTheWay=null;
         int? staying=null;
@@ -692,10 +692,10 @@ internal sealed partial class Behavior
                 Done(meal.Route.Place,fed,after)>=Done(mind.Place,tick,actor.Levels))
                 works=false;
             int Done(string place,long at,LevelState[] levels) => GetsTo(mind,b,identity,known,worthTheWay,new(place,at,levels,[],false));
-            // Whoever has come for the order waits for it here, no longer than they remember a place. If they left for something they don't know of, or for
-            // something that has never worked, they'd have to turn around once more when the workshop opens.
+            // Whoever has come for the order waits for it here. If they left for something they don't know of, or for something that has never worked, they'd
+            // have to turn around once more when the workshop opens. But they only wait half as long as they remember a place, so that they still know others.
             bool came=choice==null && required.Count==0 && previous.Choice?.GoalId==key && mind.LastResult is { Kind: "arrived", Step.Purpose: "seek" } last &&
-                tick-last.Tick<World.Retention;
+                2*(tick-last.Tick)<World.Retention;
             if (came && plan!=null && NeverWorked(mind,plan.First.Rule,plan.First.Target)) plan=null;
             if (came && bestSus?.Score<=value) bestSus=null;
             if (!works && !came)
@@ -703,17 +703,27 @@ internal sealed partial class Behavior
                 bool worthIt=Looks(kept,null,out _,out bool nothingLeft);
                 lacks=nothingLeft && (worthIt || LookAnywhere(mind,known,routes,Later,true,hazardActive)!=null);
             }
-            if (works || mind.Place==mind.WaitsAt) mind=mind with { WaitsAt=null };
+            if (works || mind.Place==mind.WaitsAt?.SiteId) mind=mind with { WaitsAt=null };
             // If a road is closed here that they'd need for the order, this is where they'd see it open again, so they wait here.
             else if (stuck && mind.WaitsAt!=null && known[mind.Place] is { Closed: { } shut } look)
             {
                 var open=new Dictionary<string,Sighting>(known,StringComparer.Ordinal) { [mind.Place]=look with { Exits=[..look.Exits,..shut] } };
-                if (FindWork(mind,b,identity,open,WeightedRoutes(mind.Place,open,null),out _)!=null) mind=mind with { WaitsAt=mind.Place };
+                if (FindWork(mind,b,identity,open,WeightedRoutes(mind.Place,open,null),out _)!=null) mind=mind with { WaitsAt=new(mind.Place,key!) };
             }
             if (lacks) holds=false;
-            // Whoever has left meanwhile comes back to where they waited.
-            else if (stuck && plan==null && mind.WaitsAt is {} there)
-                back=routes.Where(r=>r.Place==there).SelectMany(r=>Ways(r,mind.Place,known,id,hazardActive)).FirstOrDefault(r=>r.Danger==0 && Later().All(a=>CanGoHome(a,r,known)));
+            // Whoever has left meanwhile comes back to where they waited. If they know when the order can go on, that mustn't make it any later.
+            else if (stuck && plan==null && assetOffer==null && mind.WaitsAt is {} there)
+            {
+                var way=there.Roads==null ? known : With(known,there.Roads);
+                back=(there.Roads==null ? routes : Routes(mind.Place,way,id)).Where(r=>r.Place==there.SiteId).SelectMany(r=>Ways(r,mind.Place,way,id,hazardActive))
+                    .FirstOrDefault(r=>r.Danger==0 && Later().All(a=>CanGoHome(a,r,way)) && (Finished(mind.Place,tick) is not {} soonest || Finished(r.Place,tick+r.Distance)<=soonest));
+                long? Finished(string place,long at)
+                {
+                    var when=new OrderTimes();
+                    FindWork(mind,b,identity,known,Routes(place,known,id),out _,dares:worthTheWay,times:when,then:new(place,at,actor.Levels,[],true));
+                    return when.Done?.At;
+                }
+            }
             if (mind.Directions!=null &&
                 Investigate(ref mind,identity,actor,known,routes,threshold,ref depart,choice?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,
                     told => works ? 0 : Unmet(lacks || waiting==0 && b.Deposit!=null, kept, told),plan) is {} lead)
@@ -992,7 +1002,7 @@ internal sealed partial class Behavior
                 : exploreNeedId != null ? "explore"
                 : route.Place == mind.Profile.Home ? "return"
                 : "explore";
-            if (stuck && (lacks || mind.Choice?.Reason == "need")) mind = mind with { WaitsAt = mind.WaitsAt ?? mind.Place };
+            if (stuck) mind = mind with { WaitsAt = mind.WaitsAt ?? new(mind.Place, key!) };
             var walk = new PendingStep("", purpose, route.First, tick + Travel(known[mind.Place],route.First), plan?.First.Target.TargetId,
                 NextAction: plan?.First.Rule.ActionId, ContextId: context) { MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,
                     TravelTicks=Journey(id)==null?null:Travel(known[mind.Place],route.First),

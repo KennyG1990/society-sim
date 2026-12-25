@@ -46,7 +46,7 @@ internal static partial class InTimeForLaterContract
                     string at = $"{order}, open for {length}: {land} {land.Mind.Choice}";
                     Require(land.Done("job") == now + 10, $"They are on time. {at}");
                     Require(land.Log.First(e => e.Step != null).Tick == now + (length == 2 ? 7 : 10), $"They leave when they have to, as they would without the order. {at}");
-                    Require(land.Log.Count(e => e.Kind == "seek" && e.Step!.Destination == "hall") == 1 && land.Log.All(e => e.Kind != "return" || e.Tick > now + 10), $"They go once. {at}");
+                    Require(land.Log.Count(e => e.Kind == "seek" && e.Step!.Destination == "hall" && e.Tick <= now + 10) == 1 && land.Log.All(e => e.Kind != "return" || e.Tick > now + 10), $"They go once. {at}");
                 }
     }
 

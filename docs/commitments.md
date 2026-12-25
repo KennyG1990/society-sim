@@ -61,10 +61,10 @@ Whoever can't go on with their work order right now waits where they are. As alw
 
 - **The order comes first.** As soon as they can go on with it, they turn around at the next place they get to, unless something they know is worth more.
 - **A meal they've set off for comes before that,** unless they'd get less of the order done that way. It doesn't if it has [never worked](persistent-world-resilience.md#1-multi-hop-exploration-across-retention-expiry-284) for them.
-- **Whoever has come for the order waits for it there,** also if the workshop has closed again meanwhile. Until then they don't look around, and they don't leave for a long activity that's worth less, or for something that has never worked for them. After `retention` ticks they've waited long enough.
-- **Whoever has left comes back** to where they waited, if the way is safe and they don't miss anything they've promised. If they pass a closed road on the way that they'd need for the order, they wait there from then on, because that's where they'd see it open again.
+- **Whoever has walked to where they wanted to go on waits there,** if the workshop has closed again meanwhile, for example. They don't look around, and they don't leave for a long activity that's worth less, or for something that has never worked for them. After half of `retention` they've waited long enough. If it closes while they're working there, they don't wait.
+- **Whoever has left comes back** to where they waited as soon as they have nothing else to do, whatever they left for, if the way is safe and costs them neither the order nor anything they've promised. They don't forget the roads on the way there. If they pass a closed road on the way that they'd need for the order, they wait there from then on, because that's where they'd see it open again.
 
-While they're away, `autonomyStatus` shows where they wait as `waitsAt`. It's in the save, too, so an older engine can't open a save that has it.
+While they're away, `autonomyStatus` shows where they wait as `waitsAt`, with the order it belongs to. It's in the save, too, so an older engine can't open a save that has it.
 
 ### An order that's worth more
 
