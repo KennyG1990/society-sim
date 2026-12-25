@@ -46,7 +46,15 @@ internal static class NewerSavesContract
             Newer("behavior.autonomy.minds[1].step.pace", save => Bob(save)["step"]!["pace"] = 2);
             Newer("behavior.autonomy.seasons", save => { Autonomy(save)["seasons"] = 1; save["weather"] = "rain"; });
 
-            // What this engine does know is wrong.
+            // A name from the file can't fill the terminal or give it commands. A name that starts with $ keeps it.
+            Newer("$season", save => save["$season"] = 1);
+            Newer("['two?lines?[2J']", save => save["two\nlines\u001b[2J"] = 1);
+            Newer("['a" + new string('b', 197) + "...", save => save["a" + new string('b', 100_000) + " "] = 1);
+
+            // It can read the rest, but the rest breaks one of its rules. A newer engine can have other rules, so this isn't called broken.
+            Newer("weather", save => { save["weather"] = "rain"; Bob(save)["turns"] = -1; });
+
+            // What this engine does know can't be read.
             Wrong(save => save["behavior"] = "text");
             Wrong(save => save["world"] = null);
             Wrong(save => save.Remove("world"));

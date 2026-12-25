@@ -4182,16 +4182,24 @@ public sealed partial class EngineSession : IDisposable
         catch (JsonException ex)
         {
             throw new InvalidDataException(OnlyUnknownFields(data, packed: epochFormat || compactFormat)
-                ? $"This save needs a newer engine (unknown field: {ex.Path?.TrimStart('$', '.')})."
+                ? $"This save needs a newer engine (unknown field: {FieldName(ex.Path ?? "")})."
                 : "Invalid checkpoint content or encoding.", ex);
         }
     }
 
-    // The checksum is right, so this is what some engine wrote. If all that this engine knows of it is fine, that was a newer one.
+    // The checksum is right, so some engine wrote this. If the rest can be read, that was a newer one.
+    // The rest may still break a rule of this engine, because a newer one can have other rules. That doesn't make the save a broken one.
     private static bool OnlyUnknownFields(byte[] data, bool packed)
     {
         try { return (packed ? ReadCompact(data, Tolerant) : JsonSerializer.Deserialize<Image>(data, Tolerant)) != null; }
-        catch (Exception) { return false; }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { return false; }
+    }
+
+    // The name comes from the file and may end up in a terminal.
+    private static string FieldName(string path)
+    {
+        path = path[(path.StartsWith("$.", StringComparison.Ordinal) ? 2 : path.StartsWith('$') ? 1 : 0)..];
+        return string.Concat(path.Take(200).Select(c => char.IsControl(c) ? '?' : c)) + (path.Length > 200 ? "..." : "");
     }
 
     public void Dispose()
