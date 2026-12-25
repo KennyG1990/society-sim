@@ -132,6 +132,7 @@ internal sealed partial class Behavior
         yield return ExitLimit.Fullest(open.Select(id => (id, Map.ExitsInUse(id))));
         yield return TargetLimit.Fullest(open.Select(id => (id, Map.TargetsInUse(id))));
         yield return TagLimit.Fullest(open.Select(id => (id, sites[id].Tags?.Length ?? 0)));
+        yield return SiteAttributeLimit.Fullest(open.Select(id => (id, sites[id].Attributes?.Count ?? 0)));
         yield return HabitatChangeLimit.Use(HabitatChangeLimit.On(RuntimeRetainHabitatChanges) ? 0 : changes.Count, null, RuntimeRetainHabitatChanges);
         yield return ProcedureLimit.Use(procedures.Count);
         yield return FacilityReportLimit.Use(reports.Count);
@@ -154,6 +155,8 @@ internal sealed partial class Behavior
         yield return InclinationLimit.Use(latestInclinations.Count);
         yield return InclinationFamilyLimit.Fullest(actorInclinationFamilies.Select(a => (a.Key, a.Value.Count)));
         yield return ExperienceFamilyLimit.Fullest(actorExperienceFamilies.Select(a => (a.Key, a.Value.Count)));
+        yield return RubricLimits.Use(rubrics.Count);
+        yield return LikingLimit.Fullest(characters.Select(c => (c.Key, (c.Value.Start?.Keys ?? Enumerable.Empty<string>()).Union(c.Value.LivedIn?.Keys ?? Enumerable.Empty<string>(), StringComparer.Ordinal).Count())));
         yield return ExternalObservationLimit.Use(floors.Values.Count(f => !(FloorEnd(f) < tick)));
     }
 }

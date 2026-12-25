@@ -126,11 +126,13 @@ internal sealed partial class Behavior
                     "Invalid or missing folded target.");
             }
             var foldedTags = NormalizeSiteTags(raw.Tags, restoring: true);
+            Require(Same(Levels(raw.Attributes, MaxSiteAttributes, MaxPoints, "attributes"), raw.Attributes), "Invalid folded site attributes.");
             sites.Add(raw.SiteId, new(raw.SiteId, raw.Neighbors.Order(StringComparer.Ordinal).ToArray(),
                 raw.Targets.Order(StringComparer.Ordinal).ToArray())
             {
                 Sheltered = raw.Sheltered == true ? true : null,
-                Tags = foldedTags
+                Tags = foldedTags,
+                Attributes = raw.Attributes
             });
             foldedSets.Add(raw.SiteId, (nSet, tSet));
         }
@@ -368,6 +370,7 @@ internal sealed partial class Behavior
             ArgumentNullException.ThrowIfNull(sight);
             Require(sight.Sheltered != false, "Invalid saved sighting shelter flag.");
             NormalizeSiteTags(sight.Tags, restoring: true);
+            Require(Same(Levels(sight.Attributes, MaxSiteAttributes, MaxPoints, "attributes"), sight.Attributes), "Invalid saved sighting attributes.");
             var site = sites[sight.SiteId];
             Require(sight.Exits.Length <= MaxNeighborsPerSite && sight.Targets.Length <= MaxTargetsPerSite,
                 "A saved sighting holds more than a site can have in use.");

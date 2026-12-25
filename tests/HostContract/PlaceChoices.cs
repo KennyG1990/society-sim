@@ -1,0 +1,631 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using SocietySim.Hosting;
+
+/// <summary>Everybody weighs places by their own character and takes one that's good enough for them (#471, #307).</summary>
+internal static class PlaceChoicesContract
+{
+    private static void Require(bool ok, string message)
+    {
+        if (!ok) throw new Exception(message);
+    }
+
+    private static void Refused(string expected, Action act)
+    {
+        string answer = "accepted";
+        try { act(); }
+        catch (ArgumentException ex) { answer = ex.Message; }
+        Require(answer.Contains(expected, StringComparison.Ordinal), $"Expected '{expected}', got '{answer}'.");
+    }
+
+    private static string Text(object value) => JsonSerializer.Serialize(value);
+
+    internal static void Check(string directory)
+    {
+        CheckCrowd(directory);
+        CheckTwins(directory);
+        CheckLeaning(directory);
+        CheckChildhood(directory);
+        CheckBeginnings(directory);
+        CheckPlain(directory);
+        CheckEnough(directory);
+        CheckKnowledge(directory);
+        CheckNeighbours(directory);
+        CheckFamily(directory);
+        CheckReasons(directory);
+        CheckNesting(directory);
+        CheckTables(directory);
+        CheckRefusals(directory);
+        foreach (string? encoding in new[] { null, "br1", "br2" }) CheckSaves(directory, encoding);
+        CheckUnused(directory);
+        Console.WriteLine("PASS: PlaceChoices (#471)");
+    }
+
+    private static HostManifest Manifest(string? encoding = null, int? retain = null) =>
+        new(1, "places", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"])
+        {
+            CheckpointEncoding = encoding,
+            Compaction = encoding == "br2" ? new CompactionPolicy(8, 8, 8) { RetainHabitatChanges = retain } : null
+        };
+
+    /// <summary>A town whose people wander everywhere, because nobody ever finds anything to eat.</summary>
+    private sealed class Town : IDisposable
+    {
+        private readonly HostManifest manifest;
+        internal readonly string Slot;
+        internal EngineSession Game;
+        internal long Now;
+        internal int Map;
+
+        internal Town(string directory, string name, string[] places, string? encoding = null, int? retain = null, string[]? people = null)
+        {
+            manifest = Manifest(encoding, retain);
+            Slot = Path.Combine(directory, $"choice-{name}-{encoding ?? "plain"}.sim");
+            Game = EngineSession.Connect(manifest, Slot);
+            Game.DefineNeed(new("food", 100, 1));
+            Game.DefineResource(new("bread", 100));
+            Game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 60)]));
+            Game.SetupAutonomy(new([new("hub", places, []), .. places.Select(p => new Site(p, ["hub"], []))], Retention: 100_000));
+            foreach (string who in people ?? ["ada", "bob"]) Join(who);
+        }
+
+        internal void Join(string who, string home = "hub")
+        {
+            Game.BindActor(new(who, who, "worker"));
+            Game.AddNeed(new(who, "food", 10));
+            Game.EnrollActor(new(who, home, 80));
+        }
+
+        internal void Change(string kind, string site, string? other = null, int? value = null) =>
+            Require(Game.ReviseHabitat(new(++Map, kind, site, other) { Value = value }), $"{kind} {site} {other} was not applied.");
+
+        internal void Advance(int ticks)
+        {
+            for (int i = 0; i < ticks; i++) Game.AdvanceAutonomy(new(++Now, 512, Game.ReadAutonomy(new()).Batch + 1));
+        }
+
+        internal void Reopen()
+        {
+            Game.Save();
+            Game.Dispose();
+            Game = EngineSession.Connect(manifest, Slot);
+        }
+
+        internal void Edited(string reason, Action<JsonObject> edit) => SaveEdits.Refuse(manifest, Slot, reason, edit);
+
+        public void Dispose() => Game.Dispose();
+    }
+
+    private static Dictionary<string, int> Of(params (string Id, int Value)[] values) => values.ToDictionary(v => v.Id, v => v.Value);
+
+    /// <summary>A session with people but without a map, for choices among offers.</summary>
+    private static EngineSession People(string directory, string name, IEnumerable<string> people)
+    {
+        var game = EngineSession.Connect(Manifest(), Path.Combine(directory, $"choice-{name}.sim"));
+        foreach (string who in people) game.BindActor(new(who, who, "worker"));
+        return game;
+    }
+
+    // Ordinary differences, the same on every computer.
+    private static int Spread(int seed, int range) => (int)((uint)seed * 2_654_435_761u >> 8) % (2 * range + 1) - range;
+
+    private static PlaceOption[] Thirty() => [.. Enumerable.Range(0, 30).Select(i => new PlaceOption($"place{i:00}")
+    {
+        // The two best ones lack water. Everybody needs water.
+        Attributes = Of(("water", i < 2 ? 0 : 3 + i % 4), ("quiet", i < 2 ? 100 : 50 + Spread(i + 1, 40)), ("view", i < 2 ? 100 : 50 + Spread(i + 101, 40)), ("space", 50 + Spread(i + 201, 40))),
+        Ticks = 1 + i % 7
+    })];
+
+    private static readonly Rubric Settle = new("settle", 1)
+    {
+        Limits = [new("water", Min: 2)],
+        Weights = [new("quiet", 10) { Leanings = Of(("calm", 150)) }, new("view", 10) { Leanings = Of(("dreamy", 150)) }, new("space", 10) { Leanings = Of(("frugal", -150)) }],
+        Distance = -20, Chance = 200, Enough = new(1_200, 2_600, 3, 30) { Patience = "patient" }
+    };
+
+    private static void Character(EngineSession game, string who, int seed) => Require(game.SetCharacter(new(who, 1)
+    {
+        Leanings = Of(("calm", Spread(seed * 4 + 1, 100)), ("dreamy", Spread(seed * 4 + 2, 100)), ("frugal", Spread(seed * 4 + 3, 100)), ("patient", Spread(seed * 4 + 4, 100)))
+    }), "A character was not taken.");
+
+    /// <summary>200 people with ordinary differences don't all want the same place, and nobody breaks a limit.</summary>
+    private static void CheckCrowd(string directory)
+    {
+        string[] people = [.. Enumerable.Range(0, 200).Select(i => $"p{i}")];
+        using var game = People(directory, "crowd", people);
+        game.DefineRubric(Settle);
+        for (int i = 0; i < people.Length; i++) Character(game, people[i], i);
+        var places = Thirty();
+        var picks = people.Select(p => game.ChoosePlace(new(p, "settle") { Options = places })).ToArray();
+        Require(picks.All(p => p.Choice != null && p.Known == 30 && p.Allowed == 28 && places.Single(x => x.OptionId == p.Choice).Attributes!["water"] >= 2), "Somebody took a place without water.");
+        // What a rubric without anything personal calls the best one.
+        string best = places.Where(p => p.Attributes!["water"] >= 2).OrderByDescending(p => 10 * (p.Attributes!["quiet"] + p.Attributes["view"] + p.Attributes["space"]) - 20 * p.Ticks!.Value).First().OptionId;
+        Require(picks.Count(p => p.Choice == best) is > 0 and < 40, $"{picks.Count(p => p.Choice == best)} of 200 took the best place.");
+        Require(picks.Select(p => p.Choice).Distinct().Count() >= 10, "Everybody ended up in the same few places.");
+        Require(picks.Select(p => p.Looked).Distinct().Count() >= 5, "Everybody looked at the same number of places.");
+        Require(people.Select((p, i) => Text(game.ChoosePlace(new(p, "settle") { Options = places })) == Text(picks[i])).All(x => x), "Asking again gave another answer.");
+        Require(people.Select((p, i) => Text(game.ChoosePlace(new(p, "settle") { Options = [.. places.Reverse()] })) == Text(picks[i])).All(x => x), "The order of the offers changed the answer.");
+    }
+
+    /// <summary>Two people with the same leanings differ by their own chance and nothing else.</summary>
+    private static void CheckTwins(string directory)
+    {
+        string[] twins = [.. Enumerable.Range(0, 40).Select(i => $"twin{i}")];
+        using var game = People(directory, "twins", twins);
+        game.DefineRubric(Settle);
+        game.DefineRubric(Settle with { RubricId = "sober", Chance = null });
+        foreach (string who in twins) Character(game, who, 7);
+        var places = Thirty();
+        PlaceChoice Ask(string who, string rubric) => game.ChoosePlace(new(who, rubric) { Options = places, Explain = true });
+        var sober = twins.Select(t => Ask(t, "sober") with { ActorId = "twin" }).Select(Text).Distinct().Count();
+        Require(sober == 1, "Twins without chance gave different answers.");
+        var lucky = twins.Select(t => Ask(t, "settle")).ToArray();
+        Require(lucky.Select(l => l.Choice).Distinct().Count() > 1, "Chance never made a difference.");
+        var plain = game.ChoosePlace(new(twins[0], "sober") { Options = places, Explain = true, Urgency = 0 }).Places!.ToDictionary(p => p.Id, p => p.Score);
+        var luck = new List<long>();
+        foreach (var place in lucky.SelectMany(l => l.Places!))
+        {
+            long own = place.Parts.Where(p => p.Kind == "chance").Sum(p => p.Points);
+            luck.Add(own);
+            Require(Math.Abs(own) <= 200 && (!plain.TryGetValue(place.Id, out long score) || place.Score - own == score), $"Chance counted {own} at {place.Id}, or something else differed.");
+        }
+        Require(luck.Min() < -150 && luck.Max() > 150 && Math.Abs(luck.Average()) < 25, $"Chance is lopsided: from {luck.Min()} to {luck.Max()}, on average {luck.Average()}.");
+        Require(lucky.Select(l => string.Join(' ', l.Places!.Select(p => p.Id))).Distinct().Count() > 1, "Everybody looked at the same places.");
+    }
+
+    /// <summary>Turning one leaning around moves the average choice, up to wanting the opposite.</summary>
+    private static void CheckLeaning(string directory)
+    {
+        string[] people = [.. Enumerable.Range(0, 100).Select(i => $"p{i}")];
+        using var game = People(directory, "leaning", people);
+        game.DefineRubric(new("rest", 1) { Weights = [new("quiet", 10) { Leanings = Of(("calm", 200)) }], Chance = 100 });
+        var places = Thirty()[2..];
+        double Average(int calm, int revision)
+        {
+            foreach (string who in people) game.SetCharacter(new(who, revision) { Leanings = Of(("calm", calm)) });
+            return people.Average(p => places.Single(x => x.OptionId == game.ChoosePlace(new(p, "rest") { Options = places }).Choice).Attributes!["quiet"]);
+        }
+        double calm = Average(100, 1), even = Average(0, 2), blank = Average(-50, 3), lively = Average(-100, 4);
+        Require(calm > 80 && even > 70 && blank is > 35 and < 65 && lively < 20, $"Quiet: {calm} for calm people, {even} for ordinary ones, {blank} for those who don't mind, {lively} for lively ones.");
+    }
+
+    /// <summary>People like the kind of place they grew up in, and it doesn't matter how often anybody asks.</summary>
+    private static void CheckChildhood(string directory)
+    {
+        using var asked = new Town(directory, "asked", ["wood", "shore"], people: ["stayed", "early", "late", "never"]);
+        using var quiet = new Town(directory, "quiet", ["wood", "shore"], people: ["stayed", "early", "late", "never"]);
+        var childhood = new Upbringing(16, 4, 20);
+        foreach (var town in new[] { asked, quiet })
+        {
+            town.Game.DefineRubric(new("home", 1) { Kinds = 100 });
+            foreach (string who in new[] { "stayed", "early", "late", "never" })
+            {
+                town.Game.SetCharacter(new(who, 1) { Upbringing = childhood });
+                town.Game.ReportHome(new(who, 1, 0, who == "never" ? "shore" : "wood", who == "never" ? ["open"] : ["wooded", "damp"]));
+            }
+            for (int t = 1; t <= 40; t++)
+            {
+                town.Advance(1);
+                if (t == 4) town.Game.ReportHome(new("early", 2, t, "shore", ["open", "damp"]));
+                if (t == 30) town.Game.ReportHome(new("late", 2, t, "shore", ["open", "damp"]));
+                if (town == asked)
+                    foreach (string who in new[] { "stayed", "early", "late", "never" })
+                    {
+                        town.Game.CharacterStatus(new(who));
+                        town.Game.ChoosePlace(new(who, "home") { Options = [] });
+                    }
+                if (town == asked && t == 20) town.Reopen();
+            }
+        }
+        Dictionary<string, int> Likings(Town town, string who) => town.Game.CharacterStatus(new(who)).Likings;
+        foreach (string who in new[] { "stayed", "early", "late", "never" })
+            Require(Text(Likings(asked, who)) == Text(Likings(quiet, who)), $"Asking changed what {who} likes.");
+        // Everybody counts 16 formative ticks fourfold and 24 plain ones: 88. The first likings weigh 20.
+        Require(Text(Likings(quiet, "stayed")) == Text(Of(("damp", 100 * 88 / 108), ("wooded", 100 * 88 / 108))), $"Stayed: {Text(Likings(quiet, "stayed"))}.");
+        Require(Text(Likings(quiet, "early")) == Text(Of(("damp", 81), ("open", 100 * (12 * 4 + 24) / 108), ("wooded", 100 * 16 / 108))), $"Moved early: {Text(Likings(quiet, "early"))}.");
+        Require(Text(Likings(quiet, "late")) == Text(Of(("damp", 81), ("open", 100 * 10 / 108), ("wooded", 100 * (64 + 14) / 108))), $"Moved late: {Text(Likings(quiet, "late"))}.");
+        Require(!Likings(quiet, "never").ContainsKey("wooded"), "Somebody likes what they never saw.");
+        // The choice follows.
+        PlaceOption[] homes = [new("cabin") { Kinds = ["wooded"] }, new("dune") { Kinds = ["open"] }];
+        foreach (var (who, home, points) in new[] { ("stayed", "cabin", 81), ("late", "cabin", 72), ("early", "dune", 66), ("never", "dune", 81) })
+        {
+            var pick = quiet.Game.ChoosePlace(new(who, "home") { Options = homes });
+            Require(pick.Choice == home && pick.Score == points, $"{who} chose {pick}.");
+        }
+    }
+
+    /// <summary>First likings come from the parents, and what the host says about the child goes first.</summary>
+    private static void CheckBeginnings(string directory)
+    {
+        using var game = People(directory, "parents", ["ada", "bob", "cid", "dee", "eve"]);
+        game.SetCharacter(new("ada", 1) { Likings = Of(("wooded", 90), ("damp", -30)) });
+        game.SetCharacter(new("bob", 1) { Likings = Of(("wooded", 40), ("open", 61)) });
+        game.SetCharacter(new("cid", 1) { Parents = ["bob", "ada"] });
+        game.SetCharacter(new("dee", 1) { Parents = ["ada"], Likings = Of(("damp", 10)) });
+        Require(Text(game.CharacterStatus(new("cid")).Likings) == Text(Of(("damp", -15), ("open", 30), ("wooded", 65))), $"Of two parents: {Text(game.CharacterStatus(new("cid")).Likings)}.");
+        Require(Text(game.CharacterStatus(new("dee")).Likings) == Text(Of(("damp", 10), ("wooded", 90))), $"Of one parent: {Text(game.CharacterStatus(new("dee")).Likings)}.");
+    }
+
+    /// <summary>Without anything personal, the highest score wins and the lower ID breaks a tie (#307).</summary>
+    private static void CheckPlain(string directory)
+    {
+        using var game = People(directory, "plain", ["ada", "bob"]);
+        Rubric rubric = new("plain", 1) { Limits = [new("depth", Max: 5), new("width", 2, 8)], Weights = [new("light", 3), new("depth", -2)], Distance = -1 };
+        game.DefineRubric(rubric);
+        game.DefineRubric(rubric with { RubricId = "endless", Enough = new(0, 1_000_000_000_000, 1, 2_048) { Patience = "patient" } });
+        game.SetCharacter(new("ada", 1) { Leanings = Of(("patient", 100)) });
+        int ties = 0;
+        for (int round = 0; round < 1_000; round++)
+        {
+            var places = Enumerable.Range(0, 12).Select(i => new PlaceOption($"o{(i * 7 + round) % 12:00}")
+                { Attributes = Of(("light", 4 + Spread(round * 31 + i, 4)), ("depth", 4 + Spread(round * 37 + i, 3)), ("width", 5 + Spread(round * 41 + i, 5))), Ticks = 2 + Spread(round * 43 + i, 2) }).ToArray();
+            long Score(PlaceOption p) => 3 * p.Attributes!["light"] - 2 * p.Attributes["depth"] - p.Ticks!.Value;
+            var fit = places.Where(p => p.Attributes!["depth"] <= 5 && p.Attributes["width"] is >= 2 and <= 8).OrderByDescending(Score).ThenBy(p => p.OptionId, StringComparer.Ordinal).ToArray();
+            if (fit.Length > 1 && Score(fit[0]) == Score(fit[1])) ties++;
+            foreach (string id in new[] { "plain", "endless" })
+            {
+                var pick = game.ChoosePlace(new("ada", id) { Options = places });
+                Require(pick.Choice == fit.FirstOrDefault()?.OptionId && pick.Allowed == fit.Length && pick.Looked == fit.Length &&
+                    (fit.Length == 0 ? pick.Blocker == "limits" && pick.Score == null : pick.Score == Score(fit[0]) && pick.Blocker == null), $"Round {round}, {id}: {pick}.");
+            }
+        }
+        Require(ties > 20, $"Only {ties} rounds had a tie.");
+        Require(game.ChoosePlace(new("bob", "plain") { Options = [] }) is { Choice: null, Score: null, Blocker: "unknown", Known: 0, Reasons.Length: 0 }, "Nothing to choose from is unknown.");
+        // An attribute that nobody knows never passes a limit, and counts nothing otherwise.
+        Require(game.ChoosePlace(new("bob", "plain") { Options = [new("a") { Attributes = Of(("light", 9)) }] }) is { Choice: null, Blocker: "limits", Known: 1, Allowed: 0 }, "An unknown attribute passed a limit.");
+        Require(game.ChoosePlace(new("bob", "plain") { Options = [new("a") { Attributes = Of(("depth", 5), ("width", 2)) }, new("b") { Attributes = Of(("depth", 6), ("width", 5), ("light", 90)) }, new("c") { Attributes = Of(("depth", 0), ("width", 9), ("light", 90)) }, new("d") { Attributes = Of(("depth", 0), ("width", 1), ("light", 90)) }] })
+            is { Choice: "a", Score: -10, Allowed: 1 }, "The bounds of a limit are allowed, and nothing beyond them.");
+    }
+
+    /// <summary>Patience and urgency decide what's good enough and how many places somebody looks at.</summary>
+    private static void CheckEnough(string directory)
+    {
+        using var game = People(directory, "enough", ["hasty", "even", "patient"]);
+        game.DefineRubric(new("pick", 1) { Weights = [new("worth", 1)], Enough = new(10, 90, 2, 10) { Patience = "patient" } });
+        game.SetCharacter(new("hasty", 1) { Leanings = Of(("patient", -100)) });
+        game.SetCharacter(new("patient", 1) { Leanings = Of(("patient", 100)) });
+        // The further away, the better.
+        PlaceOption[] places = [.. Enumerable.Range(0, 20).Select(i => new PlaceOption($"o{i:00}") { Attributes = Of(("worth", 5 + 4 * i)), Ticks = i })];
+        void Expect(string who, int urgency, long mark, int looked, string choice)
+        {
+            var pick = game.ChoosePlace(new(who, "pick", urgency) { Options = places });
+            Require(pick.Mark == mark && pick.Looked == looked && pick.Choice == choice, $"{who} at urgency {urgency}: {pick}.");
+        }
+        Expect("hasty", 0, 10, 2, "o01");
+        Expect("hasty", 100, 10, 2, "o01");
+        Expect("even", 0, 50, 6, "o05");
+        Expect("even", 50, 30, 4, "o03");
+        Expect("patient", 0, 90, 10, "o09");
+        Expect("patient", 50, 50, 6, "o05");
+        Expect("patient", 100, 10, 2, "o01");
+        // The first one that passes the mark ends it, even if a better one is next.
+        places = [new("near") { Attributes = Of(("worth", 50)), Ticks = 1 }, new("next") { Attributes = Of(("worth", 80)), Ticks = 2 }];
+        Expect("even", 0, 50, 1, "near");
+        Expect("patient", 0, 90, 2, "next");
+        // If nothing passes, it's the best of those they looked at.
+        places = [new("near") { Attributes = Of(("worth", 9)), Ticks = 1 }, new("next") { Attributes = Of(("worth", 8)), Ticks = 2 }, new("last") { Attributes = Of(("worth", 9)), Ticks = 3 }];
+        Expect("hasty", 0, 10, 2, "near");
+        Expect("even", 0, 50, 3, "last");
+    }
+
+    /// <summary>People only know the places they saw, and what was there when they looked.</summary>
+    private static void CheckKnowledge(string directory)
+    {
+        using var town = new Town(directory, "known", ["north", "south", "west"], people: ["ada"]);
+        var game = town.Game;
+        town.Change("measure", "hub", "quiet", 10);
+        town.Change("measure", "north", "quiet", 50);
+        town.Change("measure", "south", "quiet", 90);
+        game.DefineRubric(new("rest", 1) { Weights = [new("quiet", 1)], Distance = -1 });
+        game.DefineRubric(new("strict", 1) { Limits = [new("quiet", Min: 1)] });
+        PlaceChoice Ask(string who = "ada", string rubric = "rest", params string[] only) => game.ChoosePlace(new(who, rubric) { SiteIds = only.Length == 0 ? null : only, Explain = true });
+        Require(Ask().Blocker == "unknown", "Nobody has looked around yet.");
+        town.Advance(1);
+        Require(Ask() is { Choice: "north", Score: 50, Known: 2 }, $"Somebody chose a place that they haven't seen: {Ask()}.");
+        Require(Ask(only: "south") is { Choice: null, Blocker: "unknown", Known: 0 }, "Naming a place doesn't make it known.");
+        town.Advance(12);
+        Require(Ask() is { Choice: "south", Score: >= 88, Known: 4 }, $"After looking around: {Ask()}.");
+        Require(Ask(rubric: "strict") is { Known: 4, Allowed: 3 }, "West has no such attribute.");
+        Require(Ask(only: ["south", "west"]) is { Choice: "south", Known: 2 }, "Only the named places count.");
+        // The host gives the same answer when it names the same places itself.
+        var seen = Ask();
+        var offers = seen.Places!.Select(p => new PlaceOption(p.Id) { Attributes = p.Parts.Any(x => x.Kind == "attribute") ? Of(("quiet", (int)p.Parts.Single(x => x.Kind == "attribute").Points)) : null, Ticks = -(int)p.Parts.Where(x => x.Kind == "distance").Sum(x => x.Points) }).ToArray();
+        Require(Text(game.ChoosePlace(new("ada", "rest") { Options = offers, Explain = true })) == Text(seen), "The same places as offers gave another answer.");
+
+        // Nobody tells them what changed while they were away.
+        string here = game.ReadAutonomy(new("ada")).Actor!.Place;
+        string away = here == "north" ? "south" : "north";
+        int before = away == "north" ? 50 : 90;
+        town.Change("measure", away, "quiet", 1);
+        long Quiet(string who, string site) => Ask(who).Places!.Single(p => p.Id == site).Parts.Where(p => p.Kind == "attribute").Sum(p => p.Points);
+        Require(Quiet("ada", away) == before, "Somebody knew about a change that they didn't see.");
+        town.Join("new", away);
+        town.Advance(1);
+        Require(Quiet("ada", away) == before && Quiet("new", away) == 1, "Somebody who is there sees it.");
+        game.SupplyTarget(new("gate", "bread", 100, 1));
+        town.Change("attach", away, "gate");
+        town.Change("unmeasure", "hub", "quiet");
+        town.Reopen();
+        game = town.Game;
+        Require(Quiet("ada", away) == before && Quiet("new", away) == 1, "Reopening changed what people know.");
+
+        // A closed road and a place that's gone.
+        string left = away == "north" ? "south" : "north";
+        town.Change("connect", away, "west");
+        town.Change("disconnect", "hub", left);
+        town.Advance(1);
+        Require(Ask("new", only: left).Blocker == "unknown", "A place without a known way isn't reachable.");
+    }
+
+    /// <summary>Somebody they like draws them, somebody they don't like keeps them away, and nobody follows the dead.</summary>
+    private static void CheckNeighbours(string directory)
+    {
+        using var town = new Town(directory, "near", ["east", "west"], people: []);
+        var game = town.Game;
+        // Without a report, people live where they were enrolled.
+        foreach (string who in new[] { "ada", "friend", "foe" }) town.Join(who, "east");
+        game.SetCharacter(new("foe", 1));
+        game.ReportHome(new("foe", 1, 0, "west"));
+        game.RecordLifecycle(new("start", 0, "friend", "arrive"));
+        game.DefineRubric(new("near", 1) { Peers = 1_000 });
+        for (int i = 0; i < 3; i++) game.RecordSocial(new($"help{i}", 0, "friend", "help", "ada"));
+        game.RecordSocial(new("lie", 0, "foe", "deception", "ada"));
+        town.Advance(10);
+        long At(string site) => game.ChoosePlace(new("ada", "near") { Explain = true }).Places!.Single(p => p.Id == site).Score;
+        long east = At("east"), west = At("west");
+        var pick = game.ChoosePlace(new("ada", "near"));
+        Require(east > 0 && west < 0 && At("hub") == 0 && pick.Choice == "east", $"East {east}, west {west}.");
+        // That the foe lives elsewhere speaks for the place, too.
+        Require(Text(pick.Reasons) == Text(new PlaceReason[] { new("peer", "friend", east - east / 3), new("peer", "foe", -west / 3) }), $"The reasons are {Text(pick.Reasons)}.");
+        // Offers name who's there, whether or not they have a home.
+        var table = game.ChoosePlace(new("ada", "near") { Options = [new("t1") { Peers = ["foe"] }, new("t2") { Peers = ["friend", "foe"] }, new("t3")] });
+        Require(table.Choice == (east + west > 0 ? "t2" : "t3"), $"At the tables: {table}.");
+        // They move.
+        game.SetCharacter(new("friend", 1));
+        game.ReportHome(new("friend", 1, town.Now, "west"));
+        Require(At("east") == 0 && At("west") == east + west, "A friend who moved still counts where they were.");
+        game.ReportHome(new("friend", 2, town.Now));
+        Require(At("west") == west, "A friend without a home counts somewhere.");
+        game.ReportHome(new("friend", 3, town.Now, "east"));
+        Require(At("east") == east, "A friend who came back doesn't count.");
+        game.RecordLifecycle(new("end", town.Now, "friend", "death"));
+        Require(At("east") == 0, "The home of somebody who died still draws people.");
+        Refused("Unknown, departed, in-transit or retired actor.", () => game.ChoosePlace(new("friend", "near")));
+        Refused("Unknown, departed, in-transit or retired actor.", () => game.ReportHome(new("friend", 4, town.Now)));
+    }
+
+    /// <summary>A weight can follow the likings and experiences with a kind of activity.</summary>
+    private static void CheckFamily(string directory)
+    {
+        using var town = new Town(directory, "family", ["east"], people: ["ada", "bob"]);
+        var game = town.Game;
+        game.DefineAction(new("cast", 1, "bread", 1, 1, [new("food", 60)]) { Family = "fishing" });
+        game.DefineRubric(new("spot", 1) { Weights = [new("water", 100) { Family = "fishing" }, new("view", 100)] });
+        game.SetInclination(new("ada", "fishing", 100, 1, 0, "host"));
+        PlaceOption[] spots = [new("pond") { Attributes = Of(("water", 10)) }, new("hill") { Attributes = Of(("view", 12)) }];
+        Require(game.ChoosePlace(new("ada", "spot") { Options = spots }).Choice == "pond" && game.ChoosePlace(new("bob", "spot") { Options = spots }) is { Choice: "hill", Score: 1_200 }, "Somebody who likes fishing takes the pond.");
+    }
+
+    /// <summary>The reasons say what sets the place apart, strongest first, and never name chance.</summary>
+    private static void CheckReasons(string directory)
+    {
+        using var game = People(directory, "reasons", ["ada"]);
+        game.DefineRubric(new("why", 1) { Weights = [new("a", 1), new("b", 1), new("c", 1), new("d", 1), new("e", 1)], Distance = -1, Chance = 500 });
+        game.DefineRubric(new("calm", 1) { Weights = [new("a", 1), new("b", 1), new("c", 1), new("d", 1), new("e", 1)], Distance = -1 });
+        PlaceOption[] places =
+        [
+            new("one") { Attributes = Of(("a", 900), ("b", 500), ("c", 300), ("d", 700), ("e", 20)), Ticks = 10 },
+            new("two") { Attributes = Of(("a", 900), ("b", 100), ("c", 0), ("d", 100), ("e", 80)), Ticks = 110 },
+        ];
+        var pick = game.ChoosePlace(new("ada", "calm") { Options = places });
+        // "a" is the largest number, but it's the same everywhere. "e" speaks against it.
+        Require(Text(pick.Reasons) == Text(new PlaceReason[] { new("attribute", "d", 300), new("attribute", "b", 200), new("attribute", "c", 150) }), $"The reasons are {Text(pick.Reasons)}.");
+        Require(pick is { Choice: "one", Score: 2_410, Places: null, Mark: null }, $"The choice is {pick}.");
+        places[0] = places[0] with { Attributes = Of(("a", 900), ("d", 700)) };
+        places[1] = places[1] with { Attributes = Of(("a", 900), ("d", 100)) };
+        Require(Text(game.ChoosePlace(new("ada", "calm") { Options = places }).Reasons) == Text(new PlaceReason[] { new("attribute", "d", 300), new("distance", "ticks", 50) }), "A short way is a reason too.");
+        // With one place, it's what speaks for the place itself.
+        Require(Text(game.ChoosePlace(new("ada", "calm") { Options = places[..1] }).Reasons) == Text(new PlaceReason[] { new("attribute", "a", 900), new("attribute", "d", 700) }), "One place has its own reasons.");
+        var lucky = game.ChoosePlace(new("ada", "why") { Options = [new("x"), new("y")], Explain = true });
+        Require(lucky.Reasons.Length == 0 && lucky.Places!.All(p => p.Parts is [{ Kind: "chance" }]), "Chance is no reason.");
+    }
+
+    /// <summary>Example: birds look for a place to nest.</summary>
+    private static void CheckNesting(string directory)
+    {
+        using var town = new Town(directory, "nest", ["oak", "barn", "reed"], people: ["wren", "swift"]);
+        var game = town.Game;
+        foreach (var (site, height, cover, cats) in new[] { ("oak", 9, 6, 1), ("barn", 6, 9, 3), ("reed", 1, 8, 0) })
+        {
+            town.Change("measure", site, "height", height);
+            town.Change("measure", site, "cover", cover);
+            town.Change("measure", site, "cats", cats);
+        }
+        game.DefineRubric(new("nest", 1) { Limits = [new("cats", Max: 2)], Weights = [new("height", 10) { Leanings = Of(("bold", 150)) }, new("cover", 12)] });
+        game.SetCharacter(new("wren", 1) { Leanings = Of(("bold", -100)) });
+        game.SetCharacter(new("swift", 1) { Leanings = Of(("bold", 100)) });
+        town.Advance(12);
+        var wren = game.ChoosePlace(new("wren", "nest"));
+        var swift = game.ChoosePlace(new("swift", "nest"));
+        // 1·10·-50 % + 8·12 = 91, and 9·10·250 % + 6·12 = 297. The hub has no number for cats.
+        Require(wren is { Choice: "reed", Score: 91, Known: 4, Allowed: 2 } && swift is { Choice: "oak", Score: 297 } && swift.Reasons[0].Id == "height", $"Wren: {wren}. Swift: {swift}.");
+    }
+
+    /// <summary>Example: a guest looks for a table.</summary>
+    private static void CheckTables(string directory)
+    {
+        using var game = People(directory, "tables", ["guest", "singer"]);
+        game.DefineRubric(new("table", 1) { Limits = [new("free", Min: 1)], Weights = [new("noise", -4) { Leanings = Of(("lively", -200)) }], Peers = 100, Distance = -5 });
+        game.SetCharacter(new("singer", 1) { Leanings = Of(("lively", 100)) });
+        PlaceOption[] tables =
+        [
+            new("bar") { Attributes = Of(("free", 1), ("noise", 9)), Ticks = 1 }, new("corner") { Attributes = Of(("free", 2), ("noise", 1)), Ticks = 3 }, new("fireside") { Attributes = Of(("free", 0), ("noise", 0)), Ticks = 1 }
+        ];
+        Require(game.ChoosePlace(new("guest", "table") { Options = tables }) is { Choice: "corner", Score: -19 } && game.ChoosePlace(new("singer", "table") { Options = tables }) is { Choice: "bar", Score: 31 }, "The guest wants quiet and the singer doesn't.");
+    }
+
+    /// <summary>A refused call says why and changes nothing. Repeating one that worked is fine.</summary>
+    private static void CheckRefusals(string directory)
+    {
+        using var town = new Town(directory, "refused", ["east"]);
+        var game = town.Game;
+        Rubric good = new("r", 1) { Limits = [new("a", 1)], Weights = [new("b", 2) { Leanings = Of(("calm", 5), ("bold", 6)) }], Enough = new(1, 2) };
+        Character ada = new("ada", 1) { Leanings = Of(("calm", 5), ("bold", 6)), Likings = Of(("wooded", 1)), Upbringing = new(5, 2, 3) };
+        HomeReport home = new("ada", 1, 0, "east", ["wooded", "damp"]);
+        Refused("Set the character of this actor first.", () => game.ReportHome(home));
+        Refused("Unknown rubric 'r'.", () => game.ChoosePlace(new("ada", "r")));
+        Refused("This actor has no character.", () => game.CharacterStatus(new("ada")));
+        Require(game.DefineRubric(good) && game.SetCharacter(ada) && game.ReportHome(home), "Setup");
+        town.Change("measure", "east", "quiet", 5);
+        Require(!game.DefineRubric(good with { Weights = [good.Weights![0] with { Leanings = Of(("bold", 6), ("calm", 5)) }] }) && !game.SetCharacter(ada with { Leanings = Of(("bold", 6), ("calm", 5)) }) &&
+            !game.ReportHome(home with { Kinds = ["damp", "wooded"] }), "Repeating a call in another order isn't a conflict.");
+        string Capture() { game.Save(); return SaveEdits.Read(town.Slot).ToJsonString(); }
+        string before = Capture();
+        void Rubrics(string expected, Rubric next) => Refused(expected, () => game.DefineRubric(next));
+        Rubrics("Conflicting rubric version.", good with { Distance = 4 });
+        Rubrics("Expected the next rubric version.", good with { Version = 3 });
+        Rubrics("Expected the next rubric version.", good with { RubricId = "s", Version = 2 });
+        var next = good with { Version = 2 };
+        Rubrics("A limit needs a min or a max", next with { Limits = [new("a")] });
+        Rubrics("A limit needs a min or a max", next with { Limits = [new("a", 2, 1)] });
+        Rubrics("each for another attribute", next with { Limits = [new("a", 1), new("a", 2)] });
+        Rubrics("each for another attribute", next with { Weights = [new("a", 1), new("a", 2)] });
+        Rubrics("up to 32 limits and weights", next with { Weights = [.. Enumerable.Range(0, 33).Select(i => new RubricWeight($"a{i}", 1))] });
+        Rubrics("Points go up to 1000000.", next with { Weights = [new("a", 1_000_001)] });
+        Rubrics("Points go up to 1000000.", next with { Peers = -1_000_001 });
+        Rubrics("Chance can't be negative.", next with { Chance = -1 });
+        Rubrics("The effects of leanings go from -1000 to 1000.", next with { Weights = [new("a", 1) { Leanings = Of(("calm", 1_001)) }] });
+        foreach (var bad in new EnoughRule[] { new(2, 1), new(1, 2, 0), new(1, 2, 3, 2), new(1, 2, 1, 2_049), new(1, long.MaxValue), new(long.MinValue + 1, 1) }) Rubrics("Invalid rule for enough.", next with { Enough = bad });
+
+        void Characters(string expected, Character c) => Refused(expected, () => game.SetCharacter(c));
+        Characters("Conflicting character revision.", ada with { Leanings = null });
+        Characters("Expected the next character revision.", ada with { Revision = 3 });
+        Characters("Only leanings can change after the first revision.", new("ada", 2) { Likings = Of(("open", 1)) });
+        Characters("Only leanings can change after the first revision.", new("ada", 2) { Parents = ["bob"] });
+        Characters("Only leanings can change after the first revision.", new("ada", 2) { Upbringing = new(5, 2, 4) });
+        Characters("The leanings go from -100 to 100.", new("bob", 1) { Leanings = Of(("calm", 101)) });
+        Characters("The likings go from -100 to 100.", new("bob", 1) { Likings = Of(("calm", -101)) });
+        Characters("Up to 32 leanings are allowed.", new("bob", 1) { Leanings = Enumerable.Range(0, 33).ToDictionary(i => $"l{i}", _ => 1) });
+        Characters("Invalid character.", new("bob", 1) { Parents = ["bob"] });
+        Characters("Set the character of parent 'dan' first.", new("bob", 1) { Parents = ["dan"] });
+        Characters("Unknown, departed, in-transit or retired actor.", new("cid", 1));
+        foreach (var bad in new Upbringing[] { new(-1, 1, 1), new(1, 0, 1), new(1, 101, 1), new(1, 1, 0) }) Characters("Invalid upbringing.", new("bob", 1) { Upbringing = bad });
+
+        void Homes(string expected, HomeReport h) => Refused(expected, () => game.ReportHome(h));
+        Homes("Conflicting home revision.", home with { SiteId = "hub" });
+        Homes("Expected the next home revision.", home with { Revision = 3 });
+        Homes("Home report tick must match the behavior clock.", home with { Revision = 2, Tick = 1 });
+        Homes("Unknown or retired site.", home with { Revision = 2, SiteId = "moon" });
+        Homes("Up to 16 different kinds are allowed.", home with { Revision = 2, Kinds = ["damp", "damp"] });
+
+        void Asks(string expected, PlaceQuery q) => Refused(expected, () => game.ChoosePlace(q));
+        Asks("Urgency goes from 0 to 100.", new("ada", "r", 101));
+        Asks("Urgency goes from 0 to 100.", new("ada", "r", -1));
+        Asks("Name sites or options, not both.", new("ada", "r") { SiteIds = ["east"], Options = [] });
+        Asks("Each option needs its own ID.", new("ada", "r") { Options = [new("a"), new("a")] });
+        Asks("Up to 256 options are allowed.", new("ada", "r") { Options = [.. Enumerable.Range(0, 257).Select(i => new PlaceOption($"o{i}"))] });
+        Asks("Invalid ticks.", new("ada", "r") { Options = [new("a") { Ticks = -1 }] });
+        Asks("The attributes go from -1000000 to 1000000.", new("ada", "r") { Options = [new("a") { Attributes = Of(("x", 1_000_001)) }] });
+        Asks("Unknown, departed, in-transit or retired actor.", new("cid", "r"));
+        game.BindActor(new("cid", "cid", "worker"));
+        Asks("Only an enrolled actor knows sites. Name the options.", new("cid", "r"));
+        string bound = Capture();
+
+        void Maps(string expected, string kind, string site, string? other, int? value) => Refused(expected, () => game.ReviseHabitat(new(town.Map + 1, kind, site, other) { Value = value }));
+        Maps("Missing site attribute.", "unmeasure", "east", "loud", null);
+        Maps("", "measure", "east", "quiet", null);
+        Maps("", "measure", "east", null, 5);
+        Maps("", "measure", "east", "quiet", 1_000_001);
+        Maps("", "measure", "east", "quiet", -1_000_001);
+        Maps("", "tag", "east", "quiet", 5);
+        Maps("", "measure", "moon", "quiet", 5);
+        Require(Capture() == bound && before != bound, "A refused call changed the world.");
+        // Repeating a later revision of a character is fine too.
+        Character later = new("ada", 2) { Leanings = Of(("calm", 7)) };
+        Require(game.SetCharacter(later) && !game.SetCharacter(later) && !game.SetCharacter(later with { Upbringing = ada.Upbringing }), "Repeating the second revision is a conflict.");
+        Require(game.CharacterStatus(new("ada")) is { Revision: 2, Home.SiteId: "east" } view && Text(view.Leanings) == Text(Of(("calm", 7))) && view.Likings["wooded"] == 1, "Changing leanings lost something else.");
+        Require(ModuleCatalog.Describe().Single(m => m.Id == "behavior").PlaceChoiceVersion == 1, "Hosts can't tell that the engine has this.");
+    }
+
+    /// <summary>The same save gives the same answers, and an edited one is refused.</summary>
+    private static void CheckSaves(string directory, string? encoding)
+    {
+        using var town = new Town(directory, "saved", ["east", "west"], encoding, encoding == "br2" ? 2 : null, ["ada", "bob"]);
+        var game = town.Game;
+        for (int i = 0; i < 6; i++) town.Change("measure", i % 2 == 0 ? "east" : "west", $"a{i / 2}", 10 * i - 20);
+        town.Change("unmeasure", "west", "a2");
+        town.Change("tag", "west", "damp");
+        game.DefineRubric(new("r", 1) { Limits = [new("a0", -100, 100), new("a1", -100)], Weights = [new("a0", 3) { Leanings = Of(("bold", 50), ("calm", -150)) }, new("a1", 2)], Kinds = 40, Peers = 5, Chance = 9, Distance = -2, Enough = new(5, 90, 1, 9) { Patience = "calm" } });
+        game.SetCharacter(new("ada", 1) { Leanings = Of(("bold", 20), ("calm", 60)), Likings = Of(("damp", 30), ("wooded", -10)), Upbringing = new(5, 3, 7) });
+        game.SetCharacter(new("bob", 1) { Parents = ["ada"], Upbringing = new(50, 3, 7) });
+        game.ReportHome(new("ada", 1, 0, "west", ["damp"]));
+        town.Advance(9);
+        game.ReportHome(new("bob", 1, town.Now, "east", ["open", "wooded"]));
+        town.Advance(3);
+        string Answers() => Text(new[] { "ada", "bob" }.Select(w => new { Choice = town.Game.ChoosePlace(new(w, "r") { Explain = true }), Character = town.Game.CharacterStatus(new(w)) }));
+        string before = Answers();
+        Require(before.Contains("\"a0\"", StringComparison.Ordinal) && before.Contains("\"chance\"", StringComparison.Ordinal), $"Setup: {before}.");
+        town.Reopen();
+        Require(Answers() == before, $"Reopening changed the answers from {before} to {Answers()}.");
+        town.Game.Save();
+        string once = SaveEdits.Read(town.Slot)["behavior"]!.ToJsonString();
+        town.Reopen();
+        town.Game.Save();
+        Require(SaveEdits.Read(town.Slot)["behavior"]!.ToJsonString() == once, "Reopening changed the save.");
+
+        static JsonObject Choice(JsonObject x) => x["behavior"]!["placeChoice"]!.AsObject();
+        static JsonObject Ada(JsonObject x) => Choice(x)["characters"]![0]!.AsObject();
+        static JsonObject Of1(JsonObject x) => Choice(x)["rubrics"]![0]!.AsObject();
+        void Edit(Action<JsonObject> edit) => town.Edited("Invalid behavior checkpoint.", edit);
+        Edit(x => Choice(x)["rubrics"] = new JsonArray());
+        Edit(x => Choice(x)["characters"] = new JsonArray());
+        Edit(x => x["behavior"]!["placeChoice"] = new JsonObject());
+        Edit(x => Choice(x)["rubrics"]!.AsArray().Add(Of1(x).DeepClone()));
+        Edit(x => Choice(x)["characters"]!.AsArray().Add(Ada(x).DeepClone()));
+        Edit(x => Of1(x)["version"] = 0);
+        Edit(x => Of1(x)["chance"] = -1);
+        Edit(x => Of1(x)["limits"]!.AsArray().Add(new JsonObject { ["attribute"] = "a0", ["min"] = 1 }));
+        Edit(x => { var limits = Of1(x)["limits"]!.AsArray(); var first = limits[0]!.DeepClone(); limits.RemoveAt(0); limits.Add(first); });
+        Edit(x => Ada(x)["given"]!["revision"] = 2);
+        Edit(x => Ada(x)["given"]!["actorId"] = "nobody");
+        Edit(x => Ada(x)["given"]!["leanings"]!["calm"] = 101);
+        Edit(x => Ada(x)["given"]!["leanings"] = new JsonObject { ["calm"] = 60, ["bold"] = 20 });
+        Edit(x => Ada(x)["given"]!["upbringing"]!["settle"] = 0);
+        Edit(x => Ada(x)["start"]!["damp"] = 101);
+        Edit(x => Ada(x)["lived"] = -1);
+        Edit(x => Ada(x)["lived"] = 100_000_000_000_001);
+        Edit(x => Ada(x).Remove("lived"));
+        Edit(x => Ada(x).Remove("home"));
+        Edit(x => Ada(x).Remove("livedIn"));
+        Edit(x => Ada(x)["livedIn"]!["damp"] = -1);
+        Edit(x => Ada(x)["livedIn"]!["damp"] = 1);
+        Edit(x => Ada(x)["home"]!["tick"] = 99);
+        Edit(x => Ada(x)["home"]!["siteId"] = "moon");
+        Edit(x => Ada(x)["home"]!["actorId"] = "bob");
+        Edit(x => Ada(x)["home"]!["revision"] = 0);
+        static JsonObject Seen(JsonObject x, string site) => x["behavior"]!["autonomy"]!["minds"]!.AsArray().SelectMany(m => m!["sightings"]!.AsArray()).First(s => (string?)s!["siteId"] == site)!.AsObject();
+        Edit(x => Seen(x, "east")["attributes"] = new JsonObject());
+        Edit(x => Seen(x, "east")["attributes"]!["a0"] = 1_000_001);
+        Edit(x => Seen(x, "east")["attributes"] = new JsonObject { ["b"] = 1, ["a"] = 1 });
+        if (encoding != "br2") return;
+        var folded = (JsonObject x) => x["behavior"]!["autonomy"]!["foldedMap"]!["sites"]!.AsArray().First(s => (string?)s!["siteId"] == "east")!;
+        Edit(x => folded(x)["attributes"] = new JsonObject());
+        Edit(x => folded(x)["attributes"]!["a0"] = -1_000_001);
+    }
+
+    /// <summary>A world that uses none of this saves nothing of it.</summary>
+    private static void CheckUnused(string directory)
+    {
+        using var town = new Town(directory, "unused", ["east"]);
+        town.Advance(5);
+        town.Game.Save();
+        string save = SaveEdits.Read(town.Slot).ToJsonString();
+        foreach (string word in new[] { "placeChoice", "attributes", "rubric", "\"value\"" })
+            Require(!save.Contains(word, StringComparison.OrdinalIgnoreCase), $"A world that doesn't use it saves '{word}'.");
+    }
+}
