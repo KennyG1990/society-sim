@@ -31,11 +31,16 @@ public sealed record Evidence(string Id, string Domain, string Basis, string Sou
     public string? CauseOf { get; init; }
     public long? SnapshotRevision { get; init; }
     public string? SourceName { get; init; }
+    /// <summary>Only if the question asked for reportFields.</summary>
+    public ReportFields? Report { get; init; }
     internal int? RelayHops { get; init; }
     internal string? RelayObserver { get; init; }
     internal string? RelayObserverName { get; init; }
     internal string? RelayBody { get; init; }
 }
+
+/// <summary>What a report says, without the sentence around it. The subject, the tick and the place are fields of the evidence itself.</summary>
+public sealed record ReportFields(string Predicate, string Value, int Confidence, int Hops, string? Speaker = null, string? Observer = null, string? Text = null);
 
 internal sealed class ContextKnowledge
 {

@@ -35,7 +35,7 @@ public sealed partial class EngineSession
 
         if (network.IsExactAnnouncementReplay(request))
             return new(false, request.AnnouncementId, 0, []);
-        if (network.HasAnnouncementId(request.AnnouncementId))
+        if (network.CanBeLearned(request.AnnouncementId, request.Tick))
             throw new ArgumentException("Conflicting site announcement replay.");
 
         CheckParkedClock(request.Tick);

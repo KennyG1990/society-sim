@@ -118,6 +118,71 @@ internal static partial class SavedTradeStateContract
                 }
     }
 
+    /// <summary>A business keeps a whole share's name too, even when combined with a delivered lot sorting before or after it (#509).</summary>
+    private static void BusinessAndManyLotsKeepTheirName()
+    {
+        const string Flour = "flour/h1";
+        Require(string.CompareOrdinal("bag", Flour) < 0 && string.CompareOrdinal("sack", Flour) > 0, "Setup: sort order.");
+        foreach (int? keep in new int?[] { null, 1_000 })
+            foreach (string delivered in new[] { "bag", "sack" })
+            {
+                var town = new Town($"biz-{keep}-{delivered}");
+                Settle(town.Bank);
+                if (keep is { } n) town.Book.KeepState(n);
+                void Do(params Trade[] trades)
+                {
+                    foreach (var t in trades)
+                    {
+                        string res = town.Do(t);
+                        Require(res == "True", $"{delivered}: {t.EventId}: {res}");
+                    }
+                }
+                Do(new Trade("flour", "stock", "p1", 0, Site: "s0", Good: "flour", Units: 4),
+                    new Trade("will", "inherit", "p1", 0) { Allocations = [new("p2", 7_500), new("p5", 2_500)] },
+                    new Trade("saw", "stock", "p5", 0, Site: "s0", Good: "saw", Units: 1),
+                    new Trade("sacks", "stock", "p3", 0, Site: "s1", Good: "flour", Units: 1),
+                    new Trade("o2", "offer", "p3", 0, "sacks", Units: 1, Price: 2),
+                    Bakery("soaking", waste: 1) with { ActorId = "p5", Tick = 1, Reference = Flour },
+                    new("apply", "applyWork", "p4", 1, Site: "s0", Good: "bread", Units: 5, Wage: 1, Due: 999),
+                    new("n1", "shortage", "p0", 1, Site: "s0", Good: "bread"),
+                    new("n2", "shortage", "p6", 1, Site: "s0", Good: "bread"),
+                    new("n3", "shortage", "p2", 1, Site: "s0", Good: "bread"));
+                Trade Next(string id, long tick) => town.Book.Review(new(id, "shop", tick), town.Bank, forecast: (p, _) => (p.Waste, null)).Next!;
+                var order = Next("restock-plan", 1);
+                Require(order.Kind == "restock" && order.Units == 1 && order.Good == "flour", $"Setup: restock {order}");
+                Do(order,
+                    new("haul", "freightBid", "p6", 1, Site: "s1", Good: "flour", Units: 1, Wage: 1, Due: 999) { Destination = "s0", Transit = 1 });
+                Do(Next("restock-order", 1),
+                    new("up", "pickup", "p6", 1, "restock-order", Site: "s1"),
+                    new("on", "move", "p6", 2, "restock-order", Site: "s0"),
+                    new(delivered, "deliver", "p6", 3, "restock-order", Units: 1));
+                var batch = town.Book.Plan(new(Flour, 3, "s0", "bread"), town.Bank, null, _ => true, _ => true, (p, _) => (p.Waste, null)).Batch!;
+                Do(batch);
+                var made = town.Book.View().Lots.Single(l => l.Id == Flour);
+                Require(made is { Good: "bread", Units: 1 } && town.Book.View().Lots.All(l => l.Id != delivered), $"{delivered}: {made}");
+                string book = town.Save();
+                town.Open(book);
+                Require(town.Save() == book, $"{delivered}: reopened must match.");
+            }
+        // With leftovers on a single-lot business, reusing the share's name is refused.
+        var left = new Town("biz-left");
+        Settle(left.Bank);
+        foreach (var t in new[]
+        {
+            new Trade("flour", "stock", "p1", 0, Site: "s0", Good: "flour", Units: 12),
+            new Trade("will", "inherit", "p1", 0) { Allocations = [new("p2", 7_500), new("p5", 2_500)] },
+            new Trade("saw", "stock", "p5", 0, Site: "s0", Good: "saw", Units: 1),
+            Bakery("soaking", waste: 1) with { ActorId = "p5", Tick = 1, Reference = Flour },
+            new Trade("apply", "applyWork", "p4", 1, Site: "s0", Good: "bread", Units: 5, Wage: 1, Due: 999),
+            new Trade("n1", "shortage", "p0", 1, Site: "s0", Good: "bread"),
+            new Trade("n2", "shortage", "p6", 1, Site: "s0", Good: "bread")
+        })
+            Require(left.Do(t) == "True", $"Setup left: {t.EventId}: {left.Do(t)}");
+        var batchLeft = left.Book.Plan(new(Flour, 1, "s0", "bread"), left.Bank, null, _ => true, _ => true, (p, _) => (p.Waste, null)).Batch!;
+        string beforeBook = left.Save(), beforeBank = left.SaveBank();
+        Require(left.Do(batchLeft).EndsWith(StillUsed, StringComparison.Ordinal) && left.Save() == beforeBook && left.SaveBank() == beforeBank, "Leftover share name must be refused on a business.");
+    }
+
     /// <summary>Goods called the same again and again, each time left to heirs who keep them.</summary>
     private static void TheSameEstateAgain()
     {

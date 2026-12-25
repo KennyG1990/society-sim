@@ -31,11 +31,14 @@ internal sealed partial class Behavior
         {
             Sheltered = site.Sheltered == true ? true : null,
             Tags = site.Tags?.ToArray(),
-            Attributes = site.Attributes
+            Attributes = site.Attributes,
+            // Only groups ask for it, and only borders hide something.
+            Hidden = ladders.Count == 0 || RegionSites?.Invoke() is not { Count: > 0 } bound ? null
+                : [.. Map.ExitsAmong(site.SiteId, bound).Where(to => HiddenFrom(mind.Profile.ActorId, site.SiteId, to)).Order(StringComparer.Ordinal)]
         };
         var retained = mind.Sightings.Where(s => s.SiteId != mind.Place && tick - s.Tick < World.Retention);
         if (CurrentMapRevision > 0 || passages.Count > 0)
-            current=ObserveMap(current,site,mind.Sightings.FirstOrDefault(s=>s.SiteId==mind.Place && tick-s.Tick<World.Retention),retained);
+            current=ObserveMap(mind.Profile.ActorId,current,site,mind.Sightings.FirstOrDefault(s=>s.SiteId==mind.Place && tick-s.Tick<World.Retention),retained);
         var updated = CheckDirections(mind with { Sightings = [.. retained, current] },current);
         if (discretionaryActors.Count > 0) updated = UpdateSeenPeers(updated);
         return updated;
@@ -145,6 +148,12 @@ internal sealed partial class Behavior
             e.ActionId == option.Rule.ActionId && e.Version == option.Rule.Version);
         return record == null ? utility : utility * 2 * (record.Wins + 1) / (record.Wins + record.Losses + 2);
     }
+
+    // They have tried it a few times, it hasn't worked once, and by now they'd give it less than even odds. That fades like what they've seen
+    // of places. Otherwise whoever forgets places faster than they can look at all of them would walk around for good, past something that
+    // works by now.
+    private bool NeverWorked(Mind mind, ActionRule rule, SeenTarget target) => mind.Experience.Any(e => e.TargetId == target.TargetId &&
+        e.ActionId == rule.ActionId && e.Version == rule.Version && e.Losses > 2 && e.FailedAt is long at && tick - at < World.Retention);
 
     private Plan? Search(Mind mind, Participant actor, IEnumerable<Option> options, Dictionary<string, Sighting> known,
         bool hazardActive = false, long hereHazardScore = 0) =>
@@ -381,20 +390,25 @@ internal sealed partial class Behavior
         if (exploreRoute == null) return false;
 
         var coveredNeeds = new HashSet<string>(StringComparer.Ordinal);
+        // What has never worked for them doesn't keep them from looking for something else (#501). It stays in the running, by what they expect of it.
+        bool second = false;
         foreach (var opt in Options(mind, identity, known, routes, includeRights: agreements.Count > 0))
         {
+            bool failed = NeverWorked(mind, opt.Rule, opt.Target);
+            second |= opt.Rule.ActionId == plan?.FollowUp && !failed;
+            if (failed) continue;
             if (!Ways(opt.Route, mind.Place, known, id, hazardActive).Any(way =>
                 Score(actor, opt.Rule, tick + way.Distance, way.Distance, opt.FamilyOverride) is > 0 and var s && (!hazardActive || HazardAllows(way, s, hereHazardScore)))) continue;
             foreach (var e in opt.Rule.Effects)
                 if (e.Delta > 0)
                     coveredNeeds.Add(e.NeedId);
         }
-        if (plan != null)
+        if (plan != null && !NeverWorked(mind, plan.First.Rule, plan.First.Target))
         {
             foreach (var e in plan.First.Rule.Effects)
                 if (e.Delta > 0)
                     coveredNeeds.Add(e.NeedId);
-            if (plan.FollowUp != null && actions.TryGetValue(plan.FollowUp, out var followRule))
+            if (second && plan.FollowUp != null && actions.TryGetValue(plan.FollowUp, out var followRule))
             {
                 foreach (var e in followRule.Effects)
                     if (e.Delta > 0)
