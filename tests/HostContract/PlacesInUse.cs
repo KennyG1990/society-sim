@@ -783,7 +783,7 @@ internal static class PlacesInUseContract
             }
         }
         world.Reopen();
-        // When such a place is gone for good, one look is enough, although only the other memory may still name it.
+        // When such a place is gone for good, she notices at the next look.
         world.Change("retire", last[0]);
         world.LookAround("p0");
         Require(world.Game.KnownSite(new("p0", last[0])).State == "removed", "She must notice that it's gone.");

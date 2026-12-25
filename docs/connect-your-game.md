@@ -57,6 +57,64 @@ The lines above illustrate the operations. After `advance`, repeat that same abs
 
 **A world with its own logistics.** If the host owns inventory, submit observations only after it confirms a handover. If Society Sim owns the delivery, project the returned cargo and balances into the scene. Interrupt a shipment and check which worker has the goods, whether the destination received anything and whether anyone got paid. [Portable workday](portable-workday.md)
 
+## Worlds that run for a long time
+
+Out of the box, a world keeps every map change, every order and every danger for good, so that it can answer any repeat. After months of play such a list can be full, and then the world refuses new orders, for example. If your world may run for long, let go of what is settled from the start:
+
+```json
+{
+  "version": 1,
+  "world": "village/slot-a",
+  "provides": ["actorIds", "witnesses", "opportunities", "actionOutcomes"],
+  "enable": ["identity", "memory", "behavior"],
+  "checkpointEncoding": "br2",
+  "compaction": {
+    "retainObservations": 256,
+    "retainTransfers": 64,
+    "retainUses": 64,
+    "retainHabitatChanges": 256,
+    "retainNeedDeltas": 256,
+    "retainSettledOrders": 256,
+    "retainSettledHazards": 32,
+    "retainSustainedEvents": 1024
+  }
+}
+```
+
+`world`, `provides` and `enable` are [those of your game](module-api.md#select-the-modules). The last two fields can stay as they are for most games. They don't depend on which modules are on. Saves get much smaller, too.
+
+| Setting | What stays | What it costs |
+| --- | --- | --- |
+| `retainHabitatChanges` | The map itself and the newest 256 changes. | If your game sends an older change again, it's refused instead of answered with `applied: false`. |
+| `retainNeedDeltas` | All levels, and the newest 256 changes that your game reported. | The same. |
+| `retainSettledOrders` | Every open order, and at least the newest 256 that are settled. | `orderStatus` doesn't know older ones any more. **An `openOrder` that is sent again that late opens the order a second time.** With `skills`, report what somebody learned from an order before it goes. |
+| `retainSettledHazards` | Every active danger, and at least the newest 32 that are over. | `hazardStatus` doesn't show older ones any more. |
+| `retainSustainedEvents` | The reports of everybody who is still asleep or at it, and at least the newest 1,024 of those who are done. | If your game sends an older report again, it's refused instead of answered with `applied: false`. |
+| `retainObservations` | The newest 256 memories of each actor, and all that are cited as evidence. | Actors forget older ones when the world is opened again after a save. The results of their own actions count too, unless you [leave them out](runtime-behavior.md#what-people-remember-of-their-actions). [A memory policy](checkpoint-encoding.md#epoch-compaction-rules-br2) can keep the important ones for longer. |
+| `retainTransfers`, `retainUses` | All balances and stocks, the newest 64 payments and the newest 64 uses of stock in the [workday](portable-workday.md). | The older ones only show in the totals. |
+
+- **How high?** After a crash your game may send its last requests again. Set each number to at least as many as it could repeat. Higher numbers cost memory and larger saves.
+- **With `markets` or `commerce`,** also look at `retainMarketSignals` and `retainTrades` in the [rules for `br2`](checkpoint-encoding.md#epoch-compaction-rules-br2). They change what `tradeStatus` shows, so they aren't in this manifest.
+
+### Keep the map small
+
+A world has room for 2,048 places at a time, and a place for 64 exits. Those that are gone don't count, so clean up:
+
+- **Gone for good:** Send `retire` for the place. Everybody has to leave first. Its ID can't be used again, and the save keeps it.
+- **Comes back,** like a market stall: Keep the place and send `disconnect` and `connect`. Then the save doesn't grow with every market day.
+
+### Look at the limits now and then
+
+Some limits have nothing that makes room, such as the 100,000 actors a world can ever have. `limitStatus` shows how full each one is. Ask once in a while, such as when the player saves, and warn yourself early. [All limits, and what makes room](limits.md)
+
+### Switch a world that already runs
+
+1. Save, close the world, and keep a copy of the slot together with its game save.
+2. Add `checkpointEncoding` and `compaction` to the manifest and open the slot with it. Nothing else has to be converted. This also works when a list is full already.
+3. Save. From then on the slot has the new format.
+
+There is no way back for that slot: without `checkpointEncoding` `br2` it's refused, and an older engine may refuse it, too. That's what the copy is for. [All steps, with checksums](checkpoint-encoding.md#migrate-a-copy)
+
 ## Acceptance test for your first port
 
 Pick one actor and one place. Bind the actor, advance time offscreen, interact, save, quit both processes, and reload. Check that their identity, time and evidence match the checkpoint. Repeat with the character unloaded and with the wrong checkpoint or a rejected action. The game should keep the last confirmed state and give an explicit unavailable or rejected response. For any financial or inventory feature, add interruption and duplicate-event cases before enabling it.

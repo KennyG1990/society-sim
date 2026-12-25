@@ -218,12 +218,16 @@ internal sealed partial class Behavior
     private const int MaxSustainedRules = 256;
     private const int MaxSustainedHistory = 16384;
     private const int MaxSustainedEvents = 32768;
+    private const int SustainedEventsAfterTrim = MaxSustainedEvents / 4 * 3;
 
     private readonly Dictionary<(string ActivityId, int Version), SustainedActivityRule> sustainedRulesByVersion = new();
     private readonly Dictionary<string, int> latestSustainedVersion = new(StringComparer.Ordinal);
     private readonly ActorTable<SustainedOccurrenceState> activeSustainedByActor = new();
     private readonly List<SustainedOccurrenceState> sustainedHistory = [];
     private readonly Dictionary<string, SustainedEventRecord> usedSustainedEvents = new(StringComparer.Ordinal);
+    // How many of them belong to each actor's running activity. The others belong to activities that are over.
+    private readonly Dictionary<string, int> runningSustainedEvents = new(StringComparer.Ordinal);
+    private int settledSustainedEvents;
     private readonly Dictionary<(string ActorId, string ActivityId), long> sustainedDeniedUntil = new();
     internal int? RuntimeRetainSustainedEvents { get; set; }
     internal Action<long, string, string>? SustainedReleasedDelta { get; set; }
@@ -837,6 +841,7 @@ internal sealed partial class Behavior
     private void ArchiveSustainedOccurrence(SustainedOccurrenceState ended)
     {
         activeSustainedByActor.Remove(ended.ActorId);
+        if (runningSustainedEvents.Remove(ended.ActorId, out int events)) settledSustainedEvents += events;
         if (sustainedHistory.Count >= MaxSustainedHistory)
             sustainedHistory.RemoveAt(0);
         sustainedHistory.Add(ended);
@@ -936,8 +941,9 @@ internal sealed partial class Behavior
 
         if (RuntimeRetainSustainedEvents is int retainEvents && retainEvents < MaxSustainedEvents)
         {
+            // Only those of activities that are over can go here. Counting the others too would search the list again at every report.
             int trigger = Math.Min(MaxSustainedEvents, Math.Max(retainEvents * 2, retainEvents + 256));
-            if (usedSustainedEvents.Count >= trigger)
+            if (settledSustainedEvents >= trigger)
                 CompactSustainedEventsInMemory(retainEvents, emergencyTrimActive: false);
             if (usedSustainedEvents.Count >= MaxSustainedEvents)
             {
@@ -1075,7 +1081,9 @@ internal sealed partial class Behavior
         }
 
         var resultDecision = ToSustainedDecision(true, nextOcc, minds[report.ActorId], actor, identity, rule);
-        usedSustainedEvents[durable.EventId] = new(durable, resultDecision);
+        var stored = new SustainedEventRecord(durable, resultDecision);
+        usedSustainedEvents[durable.EventId] = stored;
+        CountSustainedEvent(stored);
         return resultDecision;
     }
 
@@ -1455,6 +1463,22 @@ internal sealed partial class Behavior
         occ.OccurrenceId == rec.Report.OccurrenceId &&
         rec.Report.Elapsed < occ.ObservedElapsed;
 
+    private void CountSustainedEvent(SustainedEventRecord rec)
+    {
+        string actor = rec.Report.ActorId;
+        if (activeSustainedByActor.TryGetValue(actor, out var occ) && occ.OccurrenceId == rec.Report.OccurrenceId)
+            runningSustainedEvents[actor] = runningSustainedEvents.GetValueOrDefault(actor) + 1;
+        else
+            settledSustainedEvents++;
+    }
+
+    private void CountSustainedEvents()
+    {
+        runningSustainedEvents.Clear();
+        settledSustainedEvents = 0;
+        foreach (var rec in usedSustainedEvents.Values) CountSustainedEvent(rec);
+    }
+
     // The events that must stay. With the setting off all do.
     private int SustainedEventsInUse
     {
@@ -1516,7 +1540,8 @@ internal sealed partial class Behavior
                     trimmed.Add(rec);
                 }
             }
-            int roomNeeded = result.Count - (MaxSustainedEvents - 1);
+            // Room for just one more would mean the same search again at the next report.
+            int roomNeeded = result.Count - SustainedEventsAfterTrim;
             if (supersededOccupied.Count > roomNeeded)
             {
                 supersededOccupied.Sort(static (a, b) =>
@@ -1538,6 +1563,7 @@ internal sealed partial class Behavior
         usedSustainedEvents.Clear();
         foreach (var rec in kept)
             usedSustainedEvents[rec.Report.EventId] = rec;
+        CountSustainedEvents();
     }
 
     private SustainedActivityImage? CaptureSustained(int? retainSustainedEvents = null)
@@ -1708,6 +1734,7 @@ internal sealed partial class Behavior
                 prevDenial = d;
             }
         }
+        CountSustainedEvents();
         Require(CaptureSustained()?.Digest == image.Digest, "Invalid sustained activity checkpoint.");
     }
 }
