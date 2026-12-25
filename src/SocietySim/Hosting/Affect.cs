@@ -129,6 +129,8 @@ internal sealed partial class AffectBook
     private Social? contextSocial;
     private Func<string, int?>? contextActiveDepSeq;
     private Action<AffectDailyBook.DailyDelta>? contextEmitDailyDelta;
+    /// <summary>Gets who is moved, by which evidence, when, and by how much in all.</summary>
+    internal Action<string, string, long, int>? Felt { get; set; }
 
     public long Tick => Math.Max(legacyTick, daily?.Tick ?? 0L);
     internal int EvidenceVersion => ordered.Count + (daily?.Version ?? 0);
@@ -492,6 +494,7 @@ internal sealed partial class AffectBook
         if (!input.Private) publicTick = input.Tick;
         if (syncDaily)
             daily!.RefreshActorAfterAffectChange(input.ActorId, input.Tick, contextBehavior, contextIdentities!, contextSocial, this, contextEmitDailyDelta, isPrivate: input.Private);
+        Felt?.Invoke(input.ActorId, input.EvidenceId, input.Tick, Math.Abs(bs) + Math.Abs(bg) + Math.Abs(br) + Math.Abs(bm));
         return true;
     }
 
@@ -568,6 +571,7 @@ internal sealed partial class AffectBook
         legacyTick = publicTick = input.Tick;
         if (syncDaily)
             daily!.RefreshActorAfterAffectChange(input.RecipientId, input.Tick, contextBehavior, contextIdentities!, contextSocial, this, contextEmitDailyDelta);
+        if (input.EvidenceId != null) Felt?.Invoke(input.RecipientId, input.EvidenceId, input.Tick, (6 + 5 + 4 + 6) * s);
         return true;
     }
 

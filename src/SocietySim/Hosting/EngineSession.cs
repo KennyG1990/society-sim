@@ -86,6 +86,7 @@ public sealed partial class EngineSession : IDisposable
     private FileStream? lease;
     private Image image;
     private long parkedImageMaxTick;
+    private long parkedCardTick;
     private PersonalMemory? memory;
     private AccountLedger? economy;
     private CivicServices? civic;
@@ -656,9 +657,11 @@ public sealed partial class EngineSession : IDisposable
             memory.Identities = identities;
         }
         affect?.AttachDailyContext(behavior, identities, social, ActiveDepSeq, EmitDailyMoodDelta);
+        if (affect != null) affect.Felt = memory == null ? null : memory.Feel;
         if (memory != null && identities != null)
             foreach (var actor in identities.ActorIds) memory.Register(actor);
         parkedImageMaxTick = ComputeParkedImageMaxTick(image);
+        parkedCardTick = MaxTickOrZero(image.Memory?.Cards, c => c.Tick);
     }
 
     private Image Capture() => new(world, memory?.Capture() ?? image.Memory, economy?.Capture() ?? image.Economy,
@@ -707,7 +710,7 @@ public sealed partial class EngineSession : IDisposable
             ?? image.Affect?.Events.Select(e => e.Event?.EvidenceId ?? e.Support?.EvidenceId).Where(id => id != null).Select(id => id!)
             ?? [])
             protectedObs.Add(id);
-        var memImg = memory != null ? memory.CaptureCompacted(compactionPolicy, protectedObs, CurrentMaxTick()) : image.Memory;
+        var memImg = memory != null ? memory.CaptureCompacted(compactionPolicy, protectedObs, LastEventTick()) : image.Memory;
         var ledImg = economy != null ? economy.CaptureCompacted(compactionPolicy) : image.Economy;
         var workImg = workday != null ? workday.CaptureCompacted(compactionPolicy) : image.Workday;
         var behImg = behavior != null ? behavior.CaptureCompacted(compactionPolicy.RetainHabitatChanges, compactionPolicy.RetainNeedDeltas, compactionPolicy.RetainSustainedEvents) : image.Behavior;
@@ -880,7 +883,7 @@ public sealed partial class EngineSession : IDisposable
         if (img == null) return 0;
         long t = img.Compacted?.FoldedThroughTick ?? 0;
         foreach (var e in img.Events) if (e.Tick > t) t = e.Tick;
-        if (img.Cards != null) foreach (var c in img.Cards) if (c.Tick > t) t = c.Tick;
+        if (img.Cards != null) foreach (var c in img.Cards) if (c.LessonDepth != null && c.Tick > t) t = c.Tick;
         return t;
     }
 
@@ -919,10 +922,13 @@ public sealed partial class EngineSession : IDisposable
         return t;
     }
 
-    internal long CurrentMaxTick()
+    internal long CurrentMaxTick() => Math.Max(LastEventTick(), Math.Max(parkedCardTick, memory?.LastCardTick ?? 0L));
+
+    // Memories fade by what has happened. Knowledge cards don't count: they say from when something is known, and that may lie ahead (#491).
+    private long LastEventTick()
     {
         long t = Math.Max(SocialNow, parkedImageMaxTick);
-        t = Math.Max(t, memory?.LastTick ?? 0L);
+        t = Math.Max(t, memory?.LastEventTick ?? 0L);
         t = Math.Max(t, LifecycleTick);
         t = Math.Max(t, households?.LastTick ?? 0L);
         t = Math.Max(t, workday?.Tick ?? image.Workday?.View.Tick ?? 0);
@@ -3512,7 +3518,7 @@ public sealed partial class EngineSession : IDisposable
     public Recollection[] Recall(string actor, int limit = 16, string? subject = null, string? kind = null, string? orderBy = null, long? asOfTick = null)
     {
         var store = Enabled(memory, "memory");
-        long nowTick = store.HasMemoryPolicy && asOfTick == null ? CurrentMaxTick() : 0L;
+        long nowTick = store.HasMemoryPolicy && asOfTick == null ? LastEventTick() : 0L;
         return store.Recall(actor, limit, subject, kind, orderBy, asOfTick, nowTick);
     }
     public RoutineMemorySummary[] RecallSummaries(string actor, int limit = 32, string? subject = null, string? kind = null, long? asOfTick = null) =>
@@ -4170,7 +4176,7 @@ public sealed partial class EngineSession : IDisposable
                 PublishEpochIfBr2(true, restored);
             }
             else if (restored.Epoch != null || restored.Memory?.Compacted != null || restored.Memory?.OwnOutcomes != null ||
-                     restored.Memory?.RoutineSummaries != null ||
+                     restored.Memory?.RoutineSummaries != null || restored.Memory?.KeptFor != null ||
                      restored.Economy?.Compacted != null || restored.Workday?.Compacted != null ||
                      restored.Behavior?.Autonomy?.FoldedMap != null || restored.Markets?.Folded != null ||
                      restored.Behavior?.CompactedNeedDeltas != null || restored.Commerce?.State != null ||

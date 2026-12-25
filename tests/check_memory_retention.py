@@ -58,7 +58,7 @@ def check_memory_retention(starter_zip: Path) -> None:
             ).stdout
         )
         mem_mod = next(m for m in mods["modules"] if m["id"] == "memory")
-        assert mem_mod.get("memoryRetentionVersion") == 1, mem_mod
+        assert mem_mod.get("memoryRetentionVersion") == 2, mem_mod
         assert "setMemoryPolicy" in mem_mod["operations"] and "recallSummaries" in mem_mod["operations"], mem_mod
 
         with GameConnection(cfg, slot) as g:

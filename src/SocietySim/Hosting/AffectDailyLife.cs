@@ -789,7 +789,8 @@ internal sealed class AffectDailyBook
                 identities,
                 social,
                 legacyAffect,
-                emitDelta);
+                emitDelta,
+                request.EvidenceId);
             RecordRecentHash(request.EventId, payloadHash);
             Tick = Math.Max(Tick, request.Tick);
             Version++;
@@ -814,6 +815,7 @@ internal sealed class AffectDailyBook
         EvaluateSnapshotAt(st, request.Tick, policy, resolvedNeedRules, resolvedNeedCodes, resolvedStages,
             behavior, identities, social, legacyAffect, deltas, counters);
         foreach (var d in deltas) emitDelta(d);
+        if (request.EvidenceId != null) legacyAffect?.Felt?.Invoke(request.ActorId, request.EvidenceId, request.Tick, Math.Abs(baseStrength));
 
         RecordRecentHash(request.EventId, payloadHash);
         Tick = Math.Max(Tick, request.Tick);
@@ -1469,7 +1471,8 @@ internal sealed class AffectDailyBook
         ActorIdentities identities,
         Social? social,
         AffectBook? legacyAffect,
-        Action<DailyDelta> emitDelta)
+        Action<DailyDelta> emitDelta,
+        string? evidenceId = null)
     {
         var weighted = SelectLossSpreadTargets(lostActorId, baseStrength, spreadPolicy, activeKnownActors, kinAndHousehold, social);
         int limit = Math.Min(weighted.Count, spreadPolicy.MaxAffectedActors);
@@ -1490,6 +1493,7 @@ internal sealed class AffectDailyBook
             EvaluateSnapshotAt(st, tick, policy, resolvedNeedRules, resolvedNeedCodes, resolvedStages,
                 behavior, identities, social, legacyAffect, deltas, counters);
             deltas.Add(new(tick, "moodLossSpread", targetActor, lostActorId, site, def.Code, referenceId, scaledStrength, isPrivate));
+            if (evidenceId != null) legacyAffect?.Felt?.Invoke(targetActor, evidenceId, tick, Math.Abs(scaledStrength));
         }
         foreach (var d in deltas) emitDelta(d);
     }

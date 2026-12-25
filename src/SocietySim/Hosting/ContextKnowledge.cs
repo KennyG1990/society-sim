@@ -44,6 +44,8 @@ internal sealed class ContextKnowledge
     private readonly List<KnowledgeCard> publicCards = [];
     private readonly Dictionary<string, long> actorVersions = new(StringComparer.Ordinal);
     internal long LastTick { get; private set; }
+    // A lesson takes place at its tick. Any other card only says from when it's known, and that may still lie ahead.
+    internal long LastLessonTick { get; private set; }
     internal long PublicVersion { get; private set; }
     internal long ActorVersion(string actorId) => actorVersions.GetValueOrDefault(actorId);
     internal bool HasRecord(string id) => records.ContainsKey(id);
@@ -94,6 +96,7 @@ internal sealed class ContextKnowledge
         }
         records.Add(saved.RecordId, saved);
         if (saved.Tick > LastTick) LastTick = saved.Tick;
+        if (saved.LessonDepth != null && saved.Tick > LastLessonTick) LastLessonTick = saved.Tick;
         if (saved.Public)
         {
             publicCards.Add(saved);

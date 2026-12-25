@@ -10,6 +10,8 @@ internal static class MemoryClockContract
     {
         TheNewestEntryCounts(directory);
         WhatTheInspectorShows(directory);
+        CardsDontCount(directory);
+        AFrameCounts(directory);
         Console.WriteLine("PASS: #442 memories fade by the world's clock");
     }
 
@@ -17,18 +19,20 @@ internal static class MemoryClockContract
     public static void TheNewestEntryCounts(string directory)
     {
         foreach (string? encoding in new[] { null, "br1", "br2" })
-            foreach (string ahead in new[] { "chronicle", "social" })
+            foreach (string ahead in new[] { "chronicle", "social", "contest", "household", "report" })
             {
                 string slot = Path.Combine(directory, $"clock-{encoding}-{ahead}.sim"), world = "clock";
-                HostManifest With(params string[] more) => new(1, world, ["actorIds", "witnesses", "significantEvents"], ["identity", "memory", .. more]) { CheckpointEncoding = encoding };
+                string[] rest = ["social", "chronicle", "law"];
+                HostManifest With(params string[] more) => new(1, world, ["actorIds", "witnesses", "significantEvents", "incidentReports", "ruleDefinitions"], ["identity", "memory", .. more]) { CheckpointEncoding = encoding };
                 void Faded(EngineSession game, string when)
                 {
                     int? left = game.Recall("ada", 1).Single().EffectiveWeight;
-                    Require(left == 90, $"{encoding ?? "plain"}, {ahead} ahead, {when}: {left}, not 90.");
+                    int? seen = game.InspectActor(new("ada", "actor")).Epistemic.Memories.Single().EffectiveWeight;
+                    Require(left == 90 && seen == 90, $"{encoding ?? "plain"}, {ahead} ahead, {when}: {left}, the inspector shows {seen}, not 90.");
                 }
-                using (var game = EngineSession.Connect(With("social", "chronicle"), slot))
+                using (var game = EngineSession.Connect(With(rest), slot))
                 {
-                    game.BindActor(new("ada", "ada", "person", Capabilities: ["witness"]));
+                    foreach (string who in new[] { "ada", "bob" }) game.BindActor(new(who, who, "person", Capabilities: ["witness"]));
                     game.SetMemoryPolicy(new(1, RetainWeighty: 4, FadePerWindow: 1, FadeWindowTicks: 10));
                     game.Observe(new("one", 0, "Seen.", ["ada"]) { Weight = 100 });
                     if (ahead == "chronicle")
@@ -37,11 +41,14 @@ internal static class MemoryClockContract
                         // This one is only written down later.
                         game.RecordChronicle(new("c2", 40, "fact", 50, "Something had happened before."));
                     }
+                    else if (ahead == "contest") game.RecordContest(new("k1", 100, "race", "yard", ["ada", "bob"], ["ada"]));
+                    else if (ahead == "household") game.RecordHousehold(new("h1", 100, "home", "form", "ada", "yard"));
+                    else if (ahead == "report") game.Report(new("r1", "ada", "yard", "noise", 100));
                     else game.RecordSocial(new("s1", 100, "ada", "talk", Value: "on"));
                     Faded(game, "at once");
                     game.Save();
                 }
-                using (var again = EngineSession.Connect(With("social", "chronicle"), slot))
+                using (var again = EngineSession.Connect(With(rest), slot))
                 {
                     Faded(again, "opened again");
                     again.Configure(With());
@@ -51,7 +58,7 @@ internal static class MemoryClockContract
                 using (var parked = EngineSession.Connect(With(), slot))
                 {
                     Faded(parked, "opened without the other modules");
-                    parked.Configure(With("social", "chronicle"));
+                    parked.Configure(With(rest));
                     Faded(parked, "with them again");
                 }
             }
@@ -76,6 +83,61 @@ internal static class MemoryClockContract
             var all = again.InspectActor(new("ada", view)).Epistemic;
             Require(all.Memories.Single() is { EventId: "big", Weight: 100 } && all.RoutineSummaries!.Length == 2, $"{view}: {all.Memories.Length} memories, weight {all.Memories.FirstOrDefault()?.Weight}, {all.RoutineSummaries!.Length} summaries.");
             Require(again.InspectActor(new("ada", view, MemoryLimit: 1)).Epistemic.RoutineSummaries!.Length == 1, $"{view}: a limit of 1 shows more than one summary.");
+            // It can show more memories than a character has summaries.
+            Require(Same(again.InspectActor(new("ada", view, MemoryLimit: 512)).Epistemic.RoutineSummaries!, all.RoutineSummaries), $"{view}: the largest limit shows something else.");
         }
+    }
+
+    private static bool Same<T>(T[] a, T[] b) => a.SequenceEqual(b);
+
+    // A card can hold for a day that hasn't come yet. A lesson is something that happens.
+    public static void CardsDontCount(string directory)
+    {
+        foreach (string? encoding in new[] { null, "br1", "br2" })
+        {
+            HostManifest With(params string[] more) => new(1, "cards", ["actorIds", "witnesses"], ["identity", .. more]) { CheckpointEncoding = encoding, Compaction = encoding == "br2" ? new(0, 0, 0) : null };
+            string slot = Path.Combine(directory, $"cards-{encoding}.sim");
+            void Is(EngineSession game, int weight, string when)
+            {
+                int? left = game.Recall("ada", 1, orderBy: "weight").Single().EffectiveWeight, seen = game.InspectActor(new("ada", "actor")).Epistemic.Memories.Single(m => m.EventId == "one").EffectiveWeight;
+                Require(left == weight && seen == weight, $"{encoding ?? "plain"}, {when}: {left}, the inspector shows {seen}, not {weight}.");
+            }
+            using (var game = EngineSession.Connect(With("memory", "retrieval"), slot))
+            {
+                foreach (string who in new[] { "ada", "bob" }) game.BindActor(new(who, who, "person", Capabilities: ["witness"]));
+                game.SetMemoryPolicy(new(1, RetainWeighty: 4, FadePerWindow: 1, FadeWindowTicks: 10));
+                game.Observe(new("one", 0, "Seen.", ["ada"]) { Weight = 100 });
+                game.Learn(new("feast", "lore", "canon", "calendar", 10_000, "The feast is on the last day.", ["bob"]));
+                Is(game, 100, "a card for a later day");
+                Require(game.InspectActor(new("ada", "world")).AsOfTick == 10_000, "The world's own clock still knows the card.");
+                game.Save();
+            }
+            using (var again = EngineSession.Connect(With("memory", "retrieval"), slot))
+            {
+                Is(again, 100, "opened again");
+                again.Save();
+            }
+            using (var parked = EngineSession.Connect(With(), slot))
+            {
+                Require(parked.InspectActor(new("ada", "world")).AsOfTick == 10_000, $"{encoding ?? "plain"}: without memories the clock is {parked.InspectActor(new("ada", "world")).AsOfTick}.");
+                parked.Configure(With("memory", "retrieval"));
+                Is(parked, 100, "with the memories again");
+                parked.Learn(new("knot", "lore", "canon", "handbook", 0, "How to tie a knot.", ["bob"]));
+                parked.Teach(new("lesson", "bob", "ada", 200, new("lore", "knot")));
+                Is(parked, 80, "a lesson");
+                parked.Save();
+            }
+            using (var again = EngineSession.Connect(With("memory", "retrieval"), slot)) Is(again, 80, "a lesson, opened again");
+        }
+    }
+
+    public static void AFrameCounts(string directory)
+    {
+        using var game = EngineSession.Connect(new(1, "frame", ["actorIds", "witnesses"], ["identity", "memory"]), Path.Combine(directory, "frame.sim"));
+        foreach (string who in new[] { "ada", "bob" }) game.BindActor(new(who, who, "person", Capabilities: ["witness"]));
+        game.SetMemoryPolicy(new(1, FadePerWindow: 1, FadeWindowTicks: 10));
+        game.Observe(new("one", 0, "Seen.", ["ada"]) { Weight = 100 });
+        game.ApplyHostFrame(new(50, Observations: [new("two", 50, "Seen.", ["bob"])]));
+        Require(game.Recall("ada", 1).Single().EffectiveWeight == 95, $"What a frame brings counts, too: {game.Recall("ada", 1).Single().EffectiveWeight}, not 95.");
     }
 }
