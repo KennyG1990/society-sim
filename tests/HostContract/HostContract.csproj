@@ -12,5 +12,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/SocietySim/SocietySim.csproj" />
+    <!-- Story.cs plays random stories as the same lines that a game sends. -->
+    <ProjectReference Include="../../src/SocietySim.Cli/SocietySim.Cli.csproj" />
   </ItemGroup>
 </Project>
