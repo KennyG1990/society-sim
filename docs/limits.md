@@ -104,7 +104,7 @@ The last sentence only appears when a setting would help and is off. To turn it 
 | `treaties` | 2,048 | Those that have ended go by themselves. |
 | `postureRules` | 2,048 | Those that have ended go by themselves. |
 | **Queues** | | |
-| `capabilities` | 512 | Nothing. |
+| `capabilities` | 512 | Nothing. A ladder takes no place of its own. |
 | `capabilityGrants` | 4,096 | Those that were revoked or have run out go by themselves. Queued work that will unlock something already takes its place. |
 | `facilities` | 1,024 | Disabled ones without open work go by themselves. |
 | `facilityRates` | 256 | Those that were switched off or have run out go by themselves. |

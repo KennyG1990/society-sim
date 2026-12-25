@@ -33,6 +33,7 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 | behavior | [Partial work](progress.md) | interruptActivity, continueActivity |
 | behavior | [Changing environments](habitat.md) | reviseHabitat, knownSite, reportHazard, hazardStatus, setDiscretionaryPolicy, discretionaryStatus |
 | behavior | [Choose a place](place-choices.md) | defineRubric, setCharacter, reportHome, characterStatus, choosePlace |
+| behavior | [What a group works toward](group-goals.md) | defineLadder, planCapabilities |
 | behavior | [Personal route learning](route-learning.md) | setRouteLearning, routeStatus, elapsed on travel receipts |
 | behavior | [Multi-stage orders](procedures.md) | defineProcedure, openOrder, reportFacility, orderStatus, transferOrder, returnOrder, orderFact, cancelOperation, postShortageOrder, claimShortageOrder, releaseShortageOrder, cancelShortageOrder, shortageStatus, work on execution receipts |
 | behavior | [Stationary custody](stationary-custody.md) | depositOrder, reportPickup, collect on execution receipts |
