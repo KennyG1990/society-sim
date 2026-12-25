@@ -35,10 +35,13 @@ internal static partial class DangerOnTheWayContract
         private readonly string slot;
         private readonly bool host;
 
-        internal Land(string slot, string roads, string pantries = "attic", string start = "home", int food = 100, int decay = 0, string execution = "sim", string? encoding = null, string more = "")
+        internal Land(string slot, string roads, string pantries = "attic", string start = "home", int food = 100, int decay = 0, string execution = "sim", string? encoding = null, string more = "", int retention = 5_000, bool forgetsStorms = false)
         {
             (this.slot, host) = (slot, execution == "host");
-            manifest = new(1, "danger", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"]) { CheckpointEncoding = encoding };
+            manifest = new(1, "danger", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"])
+            {
+                CheckpointEncoding = forgetsStorms ? "br2" : encoding, Compaction = forgetsStorms ? new CompactionPolicy(8, 8, 8) { RetainSettledHazards = 0 } : null
+            };
             var ways = roads.Split(' ').SelectMany(road =>
             {
                 string[] parts = road.Split(':', '-', '>');
@@ -69,7 +72,7 @@ internal static partial class DangerOnTheWayContract
             }
             foreach (string target in others) Game.SupplyTarget(new(target, target.Split('-')[0], 90_000, 1));
             Game.SetupAutonomy(new([.. places.Select(p => new Site(p, [.. ways.Where(w => w.From == p).Select(w => w.To)],
-                ["see-" + p, "desk-" + p, .. stocked.Contains(p) ? new[] { "bread-" + p } : [], .. others.Where(t => t.EndsWith("-" + p))]))], Execution: execution, Retention: 5_000));
+                ["see-" + p, "desk-" + p, .. stocked.Contains(p) ? new[] { "bread-" + p } : [], .. others.Where(t => t.EndsWith("-" + p))]))], Execution: execution, Retention: retention));
             foreach (var (from, to, ticks) in ways.Where(w => w.Ticks > 1)) Change("connect", from, to, ticks);
             Game.BindActor(new(Me, Me, "person"));
             Game.AddNeed(new(Me, "pay", 100));
@@ -98,6 +101,13 @@ internal static partial class DangerOnTheWayContract
             SaveEdits.Refuse(manifest, slot, reason, save => edit(save["behavior"]!["autonomy"]!["minds"]!.AsArray().Single(m => (string)m!["profile"]!["actorId"]! == Me)!));
         }
 
+        /// <summary>Opens a copy of their save as an older version could have written it.</summary>
+        internal void Older(Action<JsonNode> edit, Action<EngineSession> use)
+        {
+            Game.Save();
+            SaveEdits.Open(manifest, slot, save => edit(save["behavior"]!["autonomy"]!["minds"]!.AsArray().Single(m => (string)m!["profile"]!["actorId"]! == Me)!), use);
+        }
+
         /// <summary>They keep working on orders until the scene says otherwise.</summary>
         internal bool HoldWork;
 
@@ -108,25 +118,36 @@ internal static partial class DangerOnTheWayContract
         {
             while (Now < tick)
             {
-                bool caughtUp;
-                do
-                {
-                    var now = Game.AdvanceAutonomy(new(jump ? tick : Math.Min(tick, Now + 1), 512, Game.ReadAutonomy(new()).Batch + 1));
-                    Log.AddRange(now.Events);
-                    caughtUp = now.CaughtUp;
-                    if (!host || Mind is not { Waiting: true, Step: { } step } m) continue;
-                    if (HoldWork && step.Work != null && step.Destination == m.Place) return;
-                    if (m.Place == Broken && step.Destination == Broken) { Game.RespondAutonomy(new(Me, step.Token, false)); continue; }
-                    if (m.Place == Danger && step.Destination == Refuse) { Game.RespondAutonomy(new(Me, step.Token, false)); Change("disconnect", Danger, Refuse); continue; }
-                    Game.RespondAutonomy(new(Me, step.Token, true) { Work = step.Work is not { } work ? null : new(work.OrderId, work.SubjectId, work.Quantity, work.Output, m.Place, "guild"),
-                        Asset = step.Asset == null ? null : new("kit", Me, "keeper", "attic", "good", "guild", 1, PossessionConfirmed: true) });
-                    if (step.Destination != m.Place) Log.Add(new(Me, Now, "arrived", step.Destination));
-                } while (!caughtUp);
-                if (!reopen) continue;
-                Game.Save();
-                Game.Dispose();
-                Game = EngineSession.Connect(manifest, slot);
+                if (!Once(jump ? tick : Math.Min(tick, Now + 1))) return;
+                if (reopen) Reopen();
             }
+        }
+
+        internal void Reopen()
+        {
+            Game.Save();
+            Game.Dispose();
+            Game = EngineSession.Connect(manifest, slot);
+        }
+
+        /// <summary>Everything until this tick, which can be the current one. False if they're holding their work.</summary>
+        internal bool Once(long until)
+        {
+            bool caughtUp;
+            do
+            {
+                var now = Game.AdvanceAutonomy(new(until, 512, Game.ReadAutonomy(new()).Batch + 1));
+                Log.AddRange(now.Events);
+                caughtUp = now.CaughtUp;
+                if (!host || Mind is not { Waiting: true, Step: { } step } m) continue;
+                if (HoldWork && step.Work != null && step.Destination == m.Place) return false;
+                if (m.Place == Broken && step.Destination == Broken) { Game.RespondAutonomy(new(Me, step.Token, false)); continue; }
+                if (m.Place == Danger && step.Destination == Refuse) { Game.RespondAutonomy(new(Me, step.Token, false)); Change("disconnect", Danger, Refuse); continue; }
+                Game.RespondAutonomy(new(Me, step.Token, true) { Work = step.Work is not { } work ? null : new(work.OrderId, work.SubjectId, work.Quantity, work.Output, m.Place, "guild"),
+                    Asset = step.Asset == null ? null : new("kit", Me, "keeper", "attic", "good", "guild", 1, PossessionConfirmed: true) });
+                if (step.Destination != m.Place) Log.Add(new(Me, Now, "arrived", step.Destination));
+            } while (!caughtUp);
+            return true;
         }
 
         internal void Commit(string id, int importance, string? place, bool lead = false, string action = "work", int ticks = 5_000, long wait = 0)
@@ -237,7 +258,7 @@ internal static partial class DangerOnTheWayContract
         w.Game.AddNeed(new("keeper", "pay", 100));
         w.Game.EnrollActor(new("keeper", "attic"));
         w.Game.ReportFacility(new(Me, "attic", "guild", 1, w.Now, true, true, []));
-        Require(w.Game.BorrowAsset(new("kit", "tool", "house", "house", Me, "guild", "lent", w.Now, "home", "good", w.Now + 1, [new AssetReturnSite("attic")], ["keeper"], Importance: 50)), "Setup: loan.");
+        Require(w.Game.BorrowAsset(new("kit", "tool", "house", "house", Me, "guild", "lent", w.Now, w.Mind.Place, "good", w.Now + 1, [new AssetReturnSite("attic")], ["keeper"], Importance: 50)), "Setup: loan.");
     }
 
     /// <summary>They want more joy than they need.</summary>
@@ -1808,11 +1829,11 @@ internal static partial class DangerOnTheWayContract
 
     internal static readonly (string Name, Action<string> Run)[] Sections =
     [
-        ("every reason", EveryReason), ("around", Around), ("too slow", TooSlow), ("no reason", NoReason), ("edge", Edge), ("inside", Inside), ("two steps", TwoSteps), ("elsewhere", Elsewhere), ("later", Later), ("goals", Goals), ("slowly", Slowly), ("orders", Orders), ("tickets", Tickets), ("naps", Naps), ("in the middle", InTheMiddle), ("hungrier", Hungrier), ("random maps", RandomMaps), ("same", Same),
+        ("every reason", EveryReason), ("on the way to a roof", OnTheWayToARoof), ("only fires", OnlyFires), ("around", Around), ("too slow", TooSlow), ("no reason", NoReason), ("edge", Edge), ("inside", Inside), ("two steps", TwoSteps), ("elsewhere", Elsewhere), ("later", Later), ("goals", Goals), ("slowly", Slowly), ("orders", Orders), ("tickets", Tickets), ("naps", Naps), ("in the middle", InTheMiddle), ("hungrier", Hungrier), ("random maps", RandomMaps), ("same", Same),
         ("smaller first", SmallerFirst), ("work farther on", WorkFartherOn), ("two desks", TwoDesks), ("early", Early), ("nowhere near", NowhereNear), ("way back", WayBack),
         ("not any more", NotAnyMore), ("left unfinished", LeftUnfinished), ("saved", Saved),
         ("worst place", WorstPlace), ("only the fast", OnlyTheFast), ("other choices", OtherChoices), ("rights", Rights), ("any map", AnyMap), ("which other", WhichOther), ("roof in time", RoofInTime), ("still in time", StillInTime), ("leads and rights", LeadsAndRights), ("goal ways", GoalWays), ("order ways", OrderWays), ("without danger", WithoutDanger),
-        ("called off", CalledOff), ("before a job opens", BeforeAJobOpens), ("from afar", FromAfar), ("nothing new", NothingNew), ("another end", AnotherEnd), ("back again", BackAgain), ("home again", HomeAgain), ("getting up", GettingUp), ("changing storm", ChangingStorm), ("another storm", AnotherStorm), ("any map in a storm", AnyMapInAStorm),
+        ("called off", CalledOff), ("before a job opens", BeforeAJobOpens), ("from afar", FromAfar), ("nothing new", NothingNew), ("another end", AnotherEnd), ("back again", BackAgain), ("home again", HomeAgain), ("getting up", GettingUp), ("changing storm", ChangingStorm), ("another storm", AnotherStorm), ("any map in a storm", AnyMapInAStorm), ("long storm", LongStorm), ("any map in a long storm", AnyMapInALongStorm), ("where they looked", WhereTheyLooked), ("when a storm pauses", WhenAStormPauses), ("broken storm saves", BrokenStormSaves), ("storm and fire", StormAndFire),
     ];
 
     public static void Check(string directory)

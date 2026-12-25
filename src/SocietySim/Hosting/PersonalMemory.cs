@@ -22,6 +22,8 @@ internal sealed record MemoryImage(string[] Actors, Observation[] Events, Knowle
     public string[]? OwnOutcomes { get; init; }
     public MemoryPolicy? Policy { get; init; }
     public ActorRoutineSummariesImage[]? RoutineSummaries { get; init; }
+    public KeptForImage[]? KeptFor { get; init; }
+    public ActorFeltWeightsImage[]? Felt { get; init; }
 }
 
 internal sealed partial class PersonalMemory
@@ -44,42 +46,42 @@ internal sealed partial class PersonalMemory
     internal long PublicKnowledgeVersion => knowledge.PublicVersion;
     internal long KnowledgeVersion(string actorId) => knowledge.ActorVersion(actorId);
     private long lastObsTick;
-    internal long LastTick => Math.Max(lastObsTick, Math.Max(foldedThroughTick, knowledge.LastTick));
+    internal long LastEventTick => Math.Max(lastObsTick, Math.Max(foldedThroughTick, knowledge.LastLessonTick));
+    internal long LastCardTick => knowledge.LastTick;
     internal void NoteObservationTick(long tick) { if (tick > lastObsTick) lastObsTick = tick; }
 
     internal int ActorMemoryCount(string actor, long? asOfTick = null)
     {
         if (!actors.TryGetValue(actor, out var list)) return 0;
-        if (asOfTick == null) return list.Count;
-        int count = 0;
-        foreach (var o in ordered)
-            if (o.Tick <= asOfTick.Value && Array.BinarySearch(o.Witnesses, actor, StringComparer.Ordinal) >= 0)
-                count++;
-        return count;
+        return asOfTick == null ? list.Count : list.Count(m => m.Tick <= asOfTick.Value);
     }
 
-    internal Recollection[] RecallAsOf(string actor, long asOfTick, int limit, string? orderBy = null)
+    /// <param name="fadedBy">The tick they fade by, if it isn't <paramref name="asOfTick"/>.</param>
+    internal Recollection[] RecallAsOf(string actor, long asOfTick, int limit, string? orderBy = null, long? fadedBy = null)
     {
         if (orderBy is not (null or "recent" or "weight"))
             throw new ArgumentException("Select memory order 'recent' or 'weight'.");
-        if (limit <= 0 || !actors.ContainsKey(actor)) return [];
-        var matches = new List<Recollection>();
-        foreach (var o in ordered)
-            if (o.Tick <= asOfTick && Array.BinarySearch(o.Witnesses, actor, StringComparer.Ordinal) >= 0)
-                matches.Add(AttachEffectiveWeight(new(o.EventId, o.Tick, o.Text, o.Site, o.Kind, o.Subject) { Weight = o.Weight }, asOfTick));
-        if (orderBy == "weight") return SortRecallByWeight(matches, asOfTick, limit);
-        if (matches.Count > limit) matches.RemoveRange(0, matches.Count - limit);
-        return [.. matches];
+        if (limit <= 0 || !actors.TryGetValue(actor, out var entries)) return [];
+        return orderBy == "weight"
+            ? SortRecallByWeight(actor, entries.FindAll(m => m.Tick <= asOfTick), fadedBy ?? asOfTick, limit)
+            : Newest(actor, entries, limit, m => m.Tick <= asOfTick, fadedBy ?? asOfTick);
+    }
+    // Only what's returned is weighed.
+    private Recollection[] Newest(string actor, List<Recollection> entries, int limit, Func<Recollection, bool> matches, long refTick)
+    {
+        var found = new List<Recollection>(Math.Min(limit, entries.Count));
+        for (int i = entries.Count - 1; i >= 0 && found.Count < limit; i--)
+            if (matches(entries[i])) found.Add(AttachEffectiveWeight(actor, entries[i], refTick));
+        found.Reverse();
+        return [.. found];
     }
     internal int FoldedCount => foldedCount;
     internal bool HasObservation(string id) => events.ContainsKey(id) || foldedHashes.ContainsKey(id);
     internal bool WitnessedAtOrBefore(string actor, string eventId, long asOfTick) =>
-        events.TryGetValue(eventId, out var e) && e.Tick <= asOfTick &&
-        Array.BinarySearch(e.Witnesses, actor, StringComparer.Ordinal) >= 0;
+        TryGetWitnessedAtOrBefore(actor, eventId, asOfTick, out _);
     internal bool TryGetWitnessedAtOrBefore(string actor, string eventId, long asOfTick, out Observation? observation)
     {
-        if (events.TryGetValue(eventId, out var e) && e.Tick <= asOfTick &&
-            Array.BinarySearch(e.Witnesses, actor, StringComparer.Ordinal) >= 0)
+        if (events.TryGetValue(eventId, out var e) && e.Tick <= asOfTick && Remembers(e, actor))
         {
             observation = e;
             return true;
@@ -238,29 +240,13 @@ internal sealed partial class PersonalMemory
         long refTick = asOfTick ?? nowTick;
         if (orderBy == "weight")
         {
-            var pool = new List<Recollection>(entries.Count);
-            foreach (var e in entries)
-            {
-                if ((subject == null || e.Subject == subject) &&
-                    (kind == null || e.Kind == kind) &&
-                    (asOfTick == null || e.Tick <= asOfTick.Value))
-                    pool.Add(e);
-            }
-            return SortRecallByWeight(pool, refTick, limit);
+            return SortRecallByWeight(actor, entries.FindAll(Asked), refTick, limit);
         }
         if (subject == null && kind == null && asOfTick == null && memoryPolicy == null)
             return entries.GetRange(Math.Max(0, entries.Count - limit), Math.Min(limit, entries.Count)).ToArray();
-        var matched = new List<Recollection>(Math.Min(limit, entries.Count));
-        for (int i = entries.Count - 1; i >= 0 && matched.Count < limit; i--)
-        {
-            var e = entries[i];
-            if ((subject == null || e.Subject == subject) &&
-                (kind == null || e.Kind == kind) &&
-                (asOfTick == null || e.Tick <= asOfTick.Value))
-                matched.Add(AttachEffectiveWeight(e, refTick));
-        }
-        matched.Reverse();
-        return [.. matched];
+        return Newest(actor, entries, limit, Asked, refTick);
+
+        bool Asked(Recollection m) => (subject == null || m.Subject == subject) && (kind == null || m.Kind == kind) && (asOfTick == null || m.Tick <= asOfTick.Value);
     }
 
     private readonly ContextKnowledge knowledge = new();
@@ -336,8 +322,7 @@ internal sealed partial class PersonalMemory
             return Sensors.ReadAccount(request, Identities);
         }
         if (request.Record.Domain != "memory") return knowledge.ReadAccount(request);
-        if (!events.TryGetValue(request.Record.Id, out var e) || e.Tick > request.AsOfTick ||
-            Array.BinarySearch(e.Witnesses, request.ActorId, StringComparer.Ordinal) < 0) return null;
+        if (!TryGetWitnessedAtOrBefore(request.ActorId, request.Record.Id, request.AsOfTick, out var e) || e == null) return null;
         return new(e.EventId, "memory", "witnessed", e.EventId, e.Tick, e.Text, e.Site, e.Kind, e.Subject);
     }
 
@@ -347,7 +332,9 @@ internal sealed partial class PersonalMemory
             Compacted = foldedCount > 0 ? new(foldedCount, foldedThroughTick, new(foldedHashes, StringComparer.Ordinal)) : null,
             OwnOutcomes = ownOutcomes.Count > 0 ? [.. ordered.Select(o => o.EventId).Where(ownOutcomes.Contains)] : null,
             Policy = memoryPolicy,
-            RoutineSummaries = CaptureRoutineSummaries()
+            RoutineSummaries = CaptureRoutineSummaries(),
+            KeptFor = CaptureKeptFor(keptFor),
+            Felt = CaptureFelt()
         };
 
     public MemoryImage CaptureCompacted(CompactionPolicy policy, HashSet<string>? protectedIds, long nowTick = 0)
@@ -410,8 +397,7 @@ internal sealed partial class PersonalMemory
         ModuleCatalog.CheckId(intent.ActorId, "actorId");
         ModuleCatalog.CheckId(intent.EventId, "eventId");
         ModuleCatalog.CheckId(intent.ReportId, "reportId");
-        if (!events.TryGetValue(intent.EventId, out var observed) ||
-            Array.BinarySearch(observed.Witnesses, intent.ActorId, StringComparer.Ordinal) < 0)
+        if (!events.TryGetValue(intent.EventId, out var observed) || !Remembers(observed, intent.ActorId))
             throw new InvalidOperationException("No witnessed observation for this actor and event.");
         if (observed.Site == null || observed.Kind == null)
             throw new InvalidOperationException("The observation has no recorded site or incident kind.");

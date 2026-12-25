@@ -30,6 +30,13 @@ internal sealed partial class Behavior
         return (now.Open, now.At);
     }
 
+    // What the danger where somebody is right now is worth avoiding. There they see whether it has a roof.
+    private long DangerNow(string place)
+    {
+        var (open, at) = DangersNow();
+        return HazardScore(Math.Max(at.GetValueOrDefault(place), sites[place].Sheltered == true ? 0 : open));
+    }
+
     // What the danger at a place is worth avoiding, as far as they know whether it has a roof.
     private long DangerAt(string place, Dictionary<string, Sighting> known)
     {

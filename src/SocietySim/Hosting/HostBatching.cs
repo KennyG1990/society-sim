@@ -524,9 +524,7 @@ internal sealed partial class Behavior
             var mind = selected[i];
             string aid = mind.Profile.ActorId;
             string executor = mind.Owner?.Executor ?? World.Execution;
-            ShelterState? shelter = mind.Shelter is { } sh
-                ? sh with { CheckedSites = sh.CheckedSites?.ToArray() }
-                : null;
+            ShelterState? shelter = CopyShelter(mind.Shelter);
             PendingStep? step = mind.Step is { } st
                 ? st with
                 {

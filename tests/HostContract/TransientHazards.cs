@@ -421,7 +421,7 @@ internal static class TransientHazardsContract
             Require(s.ReadAutonomy(new("w1")).Actor!.Place == "shed2", "Safe-to-safe arrival checkpoint failed to reopen.");
         }
 
-        // 9B. MaxCheckedShelterSites=64 on 66-site linear unsheltered chain -> blocked without ping-pong (Finding 2)
+        // 9B. A road with 66 places and no roof: they look at each of them once and then stay (Finding 2, #495)
         string chainSlot = Path.Combine(directory, "v4s4-chain66.sim");
         using (var s = EngineSession.Connect(simManifest, chainSlot))
         {
@@ -441,9 +441,9 @@ internal static class TransientHazardsContract
             var res = s.AdvanceAutonomy(new(150, 512, 1));
             int walks = res.Events.Count(e => e.Kind == "shelter");
             var actor66 = s.ReadAutonomy(new("w1")).Actor!;
-            Require(walks == 63 && actor66.Shelter is { Status: "blocked", CheckedSites.Length: 64 } &&
+            Require(walks == 65 && actor66.Shelter is { Status: "blocked", CheckedSites.Length: 66 } &&
                     actor66.Choice?.Reason == "shelterBlocked",
-                $"Expected 63 walks and blocked at 64 CheckedSites (got walks={walks}, status={actor66.Shelter?.Status}, count={actor66.Shelter?.CheckedSites?.Length}).");
+                $"Expected 65 walks and blocked at 66 CheckedSites (got walks={walks}, status={actor66.Shelter?.Status}, count={actor66.Shelter?.CheckedSites?.Length}).");
         }
 
         // 9C. ForkSession ReportHazard budget enforcement + HazardStatus query filters + Investigate lead + detachedAt (Findings 3, 4, 6)
