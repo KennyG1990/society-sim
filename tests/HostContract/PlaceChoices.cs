@@ -342,6 +342,7 @@ internal static class PlaceChoicesContract
         PlaceOption silent = new("silent") { Attributes = Of(("noise", 0)) }, unsaid = new("unsaid") { Attributes = Of(("quiet", 9)) };
         Require(game.ChoosePlace(new("ada", "low") { Options = [unsaid, silent, new("bare")] }) is { Choice: "silent", Allowed: 1 }, "An unknown attribute passed a limit.");
         Require(Ask(only: ["south", "west"]) is { Choice: "south", Known: 2 }, "Only the named places count.");
+        Require(game.ChoosePlace(new("ada", "rest") { SiteIds = [] }) is { Choice: null, Blocker: "unknown", Known: 0 }, "An empty list of places stood for all of them.");
         // The host gives the same answer when it names the same places itself.
         var seen = Ask();
         var offers = seen.Places!.Select(p => new PlaceOption(p.Id) { Attributes = p.Parts.Any(x => x.Kind == "attribute") ? Of(("quiet", (int)p.Parts.Single(x => x.Kind == "attribute").Points)) : null, Ticks = -(int)p.Parts.Where(x => x.Kind == "distance").Sum(x => x.Points) }).ToArray();

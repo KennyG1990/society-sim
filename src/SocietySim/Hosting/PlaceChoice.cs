@@ -399,7 +399,12 @@ internal sealed partial class Behavior
             known = [.. options.Select(Checked)];
             Require(known.Select(k => k.Id).Distinct(StringComparer.Ordinal).Count() == known.Length, "Each option needs its own ID.");
         }
-        else known = [.. KnownPlaces(minds.GetValueOrDefault(who) ?? throw new ArgumentException("Only an enrolled actor knows sites. Name the options."), Names(query.SiteIds, MaxSites, "sites"), society)];
+        else
+        {
+            var mind = minds.GetValueOrDefault(who) ?? throw new ArgumentException("Only an enrolled actor knows sites. Name the options.");
+            // An empty list leaves nothing to choose from. Only a missing one stands for every known site.
+            known = query.SiteIds is { Length: 0 } ? [] : [.. KnownPlaces(mind, Names(query.SiteIds, MaxSites, "sites"), society)];
+        }
 
         var allowed = known.Where(k => Within(rubric, k)).ToArray();
         var state = characters.GetValueOrDefault(who);
