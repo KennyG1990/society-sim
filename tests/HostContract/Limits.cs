@@ -30,7 +30,7 @@ internal static class LimitProbe
 /// <summary>The engine tells how full each limit is, and a refused call names the same limit (#480).</summary>
 internal static class LimitsContract
 {
-    private static void Require(bool ok, string message)
+    internal static void Require(bool ok, string message)
     {
         if (!ok) throw new Exception(message);
     }
@@ -68,7 +68,7 @@ internal static class LimitsContract
         public override string ToString() => Limit + (Retain == null ? "" : " with its setting on");
     }
 
-    private static HostManifest Manifest(string modules, string? encoding = null, string? setting = null, int retain = 0)
+    internal static HostManifest Manifest(string modules, string? encoding = null, string? setting = null, int retain = 0)
     {
         string[] enable = modules.Split(' ');
         var provides = new List<string> { "actorIds" };
@@ -408,7 +408,6 @@ internal static class LimitsContract
     {
         Directory.CreateDirectory(root);
         Parallel.Invoke(() => CheckOrder(root), () => CheckSizes(root), () => CheckNobody(root), () => CheckCounts(root), () => CheckScenes(root));
-        CheckTooLarge(root);
         Console.WriteLine($"PASS: Limits (#480) {Scenes.Select(s => s.Limit).Distinct().Count()} limits show nearly full before and after a save, and the refused call names the same one.");
     }
 
@@ -423,7 +422,7 @@ internal static class LimitsContract
         Require(wrong.Count == 0, $"{wrong.Count} wrong. " + string.Join(" | ", wrong));
     }
 
-    private static string Text(object value) => JsonSerializer.Serialize(value, EngineSession.Json);
+    internal static string Text(object value) => JsonSerializer.Serialize(value, EngineSession.Json);
 
     /// <summary>Everything a save says, without the number that goes up with each br2 save.</summary>
     private static string State(EngineSession game, string path)
@@ -666,37 +665,6 @@ internal static class LimitsContract
             }, "retainSustainedEvents", retain);
     }
 
-    /// <summary>A save that is too large counts as full, and only the limit that refused it does.</summary>
-    private static void CheckTooLarge(string root)
-    {
-        // Real ones are 128 and 256 MiB. This runs alone, because it makes them smaller for every world.
-        foreach (string name in new[] { "SaveLimit", "UnpackedSaveLimit" })
-        {
-            var limit = typeof(EngineSession).GetField(name, BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
-            var allowed = limit.GetType().GetProperty("Allowed", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!;
-            int real = (int)allowed.GetValue(limit)!;
-            string row = name == "SaveLimit" ? "saveBytes" : "unpackedSaveBytes", slot = Path.Combine(root, $"large-{row}.sim");
-            using var game = EngineSession.Connect(Manifest("memory", "br1"), slot);
-            game.RegisterActor("ann");
-            var random = new Random(1);
-            for (int i = 0; i < 300; i++) game.Observe(new($"seen{i}", i, Convert.ToHexString(BitConverter.GetBytes(random.NextInt64())), ["ann"]));
-            game.Save();
-            var before = game.ReadLimits().Limits;
-            try
-            {
-                allowed.SetValue(limit, 3_000);
-                string answer = "";
-                try { game.Save(); }
-                catch (InvalidDataException ex) { answer = ex.Message; }
-                Require(answer.StartsWith($"The limit '{row}' is reached: ", StringComparison.Ordinal), $"{row}: the save must be refused, got '{answer}'.");
-                Require(game.ReadLimits().Limits.All(x => x.Limit == row ? x.Used == 3_000 && x.Allowed == 3_000 : before.Contains(x)), $"{row}: only this one is full: {Text(game.ReadLimits())}");
-            }
-            finally { allowed.SetValue(limit, real); }
-            game.Save();
-            Require(game.ReadLimits().Limits.SequenceEqual(before), $"{row}: a save that fits counts again.");
-        }
-    }
-
     /// <summary>The size of the last save, or of the file that was opened.</summary>
     private static void CheckSizes(string root)
     {
@@ -761,5 +729,41 @@ internal static class LimitsContract
             Require(play.Place(kind, "home", other) && LimitProbe.Row(game, limit).Used == 1, $"{other} must come back: {LimitProbe.Row(game, limit)}");
         }
         game.Dispose();
+    }
+}
+
+/// <summary>A save that is too large counts as full, and only the limit that refused it does. It makes the limits smaller for every world, so nothing else may run.</summary>
+[RunsAlone]
+internal static class SaveSizeLimitsContract
+{
+    internal static void Check(string root)
+    {
+        // The real ones are 128 and 256 MiB.
+        foreach (string name in new[] { "SaveLimit", "UnpackedSaveLimit" })
+        {
+            var limit = typeof(EngineSession).GetField(name, BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+            var allowed = limit.GetType().GetProperty("Allowed", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!;
+            int real = (int)allowed.GetValue(limit)!;
+            string row = name == "SaveLimit" ? "saveBytes" : "unpackedSaveBytes", slot = Path.Combine(root, $"large-{row}.sim");
+            using var game = EngineSession.Connect(LimitsContract.Manifest("memory", "br1"), slot);
+            game.RegisterActor("ann");
+            var random = new Random(1);
+            for (int i = 0; i < 300; i++) game.Observe(new($"seen{i}", i, Convert.ToHexString(BitConverter.GetBytes(random.NextInt64())), ["ann"]));
+            game.Save();
+            var before = game.ReadLimits().Limits;
+            try
+            {
+                allowed.SetValue(limit, 3_000);
+                string answer = "";
+                try { game.Save(); }
+                catch (InvalidDataException ex) { answer = ex.Message; }
+                LimitsContract.Require(answer.StartsWith($"The limit '{row}' is reached: ", StringComparison.Ordinal), $"{row}: the save must be refused, got '{answer}'.");
+                LimitsContract.Require(game.ReadLimits().Limits.All(x => x.Limit == row ? x.Used == 3_000 && x.Allowed == 3_000 : before.Contains(x)), $"{row}: only this one is full: {LimitsContract.Text(game.ReadLimits())}");
+            }
+            finally { allowed.SetValue(limit, real); }
+            game.Save();
+            LimitsContract.Require(game.ReadLimits().Limits.SequenceEqual(before), $"{row}: a save that fits counts again.");
+        }
+        Console.WriteLine("PASS: SaveSizeLimits (#480) a save that is too large is refused and counts as full until one fits again.");
     }
 }
