@@ -376,13 +376,19 @@ internal static class PlaceChoicesContract
         town.Change("retire", "west");
         town.Advance(1);
         Require(Ask(only: left).Blocker == "unknown" && Ask(only: "west").Blocker == "unknown" && Ask().Known == 2, "Somebody chose a place that they can't get to.");
-        // Memories of places fade like everywhere else.
+        // Memories of places fade like everywhere else, also on a long way. The place where they are is always as it is now.
         using var brief = new Town(directory, "brief", ["north", "south", "west"], people: ["ada"], retention: 5);
         brief.Game.DefineRubric(new("rest", 1));
+        brief.Game.DefineRubric(new("noted", 1) { Weights = [new("quiet", 1)] });
+        brief.Change("disconnect", "hub", "south");
+        Require(brief.Game.ReviseHabitat(new(++brief.Map, "connect", "hub", "south", 9)), "Setup: a long way.");
         int forgotten = 0;
-        for (int t = 1; t <= 12; t++)
+        for (int t = 1; t <= 40; t++)
         {
             brief.Advance(1);
+            string place = brief.Game.ReadAutonomy(new("ada")).Actor!.Place;
+            brief.Change("measure", place, "quiet", t);
+            Require(brief.Game.ChoosePlace(new("ada", "noted") { SiteIds = [place] }).Score == t, $"Tick {t}: she doesn't see how {place} is now.");
             foreach (string site in new[] { "hub", "north", "south", "west" })
             {
                 var note = brief.Game.KnownSite(new("ada", site));
@@ -391,7 +397,7 @@ internal static class PlaceChoicesContract
                 if (t > 7 && !known) forgotten++;
             }
         }
-        Require(forgotten >= 3, $"Setup: they only forgot {forgotten} times.");
+        Require(forgotten >= 20, $"Setup: they only forgot {forgotten} times.");
     }
 
     /// <summary>Nobody picks a place in a region where they may not do anything.</summary>
