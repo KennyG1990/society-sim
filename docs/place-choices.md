@@ -38,7 +38,7 @@ A site can have 32. **People know only what they saw.** They choose among the si
 
 The [tags](autonomy-rules.md) of a site say which kinds of place it is.
 
-If the places aren't on the map, or the person doesn't need to have seen them, name them as `options`. Each one has an `optionId` and can have `attributes`, `kinds`, `peers` (who is there) and `ticks` (how far it is). With `siteIds`, the person looks only at those sites, but they still have to know them.
+If the places aren't on the map, or the person doesn't need to have seen them, name them as `options`. Each one has an `optionId` and can have `attributes`, `kinds`, `peers` (who is there) and `ticks` (how far it is). With `siteIds`, the person looks only at those sites, but they still have to know them. An empty list, of sites or options, leaves nothing to choose from.
 
 ## The rubric
 
