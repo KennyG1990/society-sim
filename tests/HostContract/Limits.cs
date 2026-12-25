@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
@@ -355,6 +356,13 @@ internal static class LimitsContract
                 Require(LimitProbe.Row(p.Game, "capabilityGrants").Used == 10, "Work that will unlock something has its place already.");
             }, (p, i) => p.Game.SetCapabilityGrant(new($"give{i}", p.Now, $"g{i}", "actor", $"p{i}", "know")))
             { End = (p, i) => p.Game.SetCapabilityGrant(new($"end{i}", p.Now, $"g{i}", "actor", $"p{i}", "know", false)) },
+        // With nothing in the queue, a grant that ended keeps its place for the rest of the tick.
+        new("capabilityGrants", 4_096, "identity queues supply", p =>
+            {
+                p.Game.DefineCapability(new("know", 0, "know"));
+                for (int i = 0; i < 4_110; i++) p.Game.BindActor(new($"p{i}", $"p{i}", "unit"));
+            }, (p, i) => p.Game.SetCapabilityGrant(new($"give{i}", p.Now, $"g{i}", "actor", $"p{i}", "know")))
+            { End = (p, i) => p.Game.SetCapabilityGrant(new($"end{i}", p.Now, $"g{i}", "actor", $"p{i}", "know", false)), Next = Queues },
         new("facilities", 1_024, "identity queues", Nothing, (p, i) => p.Game.DefineFacility(new($"def{i}", p.Now, $"f{i}", "mill")))
             { End = (p, i) => p.Game.DefineFacility(new($"end{i}", p.Now, $"f{i}", "mill", Enabled: false)), Next = Queues },
         new("facilityRates", 256, "identity queues", Nothing, (p, i) => p.Game.SetFacilityRate(new($"set{i}", p.Now, $"m{i}", "global")))
@@ -399,7 +407,8 @@ internal static class LimitsContract
     public static void Check(string root)
     {
         Directory.CreateDirectory(root);
-        Parallel.Invoke(() => CheckOrder(root), () => CheckSizes(root), () => CheckNobody(root), () => CheckScenes(root));
+        Parallel.Invoke(() => CheckOrder(root), () => CheckSizes(root), () => CheckNobody(root), () => CheckCounts(root), () => CheckScenes(root));
+        CheckTooLarge(root);
         Console.WriteLine($"PASS: Limits (#480) {Scenes.Select(s => s.Limit).Distinct().Count()} limits show nearly full before and after a save, and the refused call names the same one.");
     }
 
@@ -532,7 +541,8 @@ internal static class LimitsContract
         // The message says how to go on. Then it has to work.
         if (scene.Setting == null || scene.Retain != null) return;
         Reopen(Manifest(scene.Modules, "br2", scene.Setting));
-        Require(Row() is { SettingOn: true } on && on.Allowed >= scene.Allowed, $"{name}: the setting is on, got {Row()}.");
+        // Nothing here is settled except the map changes, which stand in the map itself.
+        Require(Row() is { SettingOn: true } on && on.Allowed >= scene.Allowed && (scene.Limit != "habitatChanges" || on.Used == 0), $"{name}: the setting is on, got {Row()}.");
         if (scene.Limit is "habitatChanges" or "needDeltas") for (int i = 0; i < 1_000; i++) Add();
     }
 
@@ -564,6 +574,127 @@ internal static class LimitsContract
         closed.Dispose();
         try { closed.ReadLimits(); throw new Exception("A closed session can't be read."); }
         catch (ObjectDisposedException) { }
+    }
+
+    /// <summary>What counts and what doesn't, where the scenes that fill a list can't tell.</summary>
+    private static void CheckCounts(string root)
+    {
+        void In(string modules, string name, Action<Play> scene, string? setting = null, int retain = 0)
+        {
+            var play = new Play(EngineSession.Connect(Manifest(modules, setting == null ? null : "br2", setting, retain), Path.Combine(root, $"counts-{name}.sim")));
+            try { scene(play); }
+            finally { play.Game.Dispose(); }
+        }
+        void Uses(Play p, string limit, long used, string when, string? owner = null)
+        {
+            var row = LimitProbe.Row(p.Game, limit);
+            Require(row.Used == used && (owner == null || row.OwnerId == owner), $"{when}: expected {used} of '{limit}', got {row}.");
+        }
+
+        In(Behavior, "inclination", p =>
+        {
+            Village(p);
+            for (int i = 1; i <= 5; i++) p.Game.SetInclination(new("bob", "tea", i, i, 0, "host"));
+            Uses(p, "inclinations", 1, "Only the latest revision stays");
+        });
+        In(Behavior, "deposit", p =>
+        {
+            Workshop(p, new Operation("make", "raw", "done", 1));
+            Store(p, "o1");
+            for (int i = 0; i < 2; i++) Weather(p, "o1", i);
+            Uses(p, "depositPassiveChanges", 2, "Two changes", "o1");
+            Require(p.Game.ReportPickup(new("o1", "for-o1", "item-o1", 1, "raw", "home", "boss", 0, 1, 1, 0, 1, "ready")), "Setup: it's ready.");
+            for (int i = 0; p.Game.OrderStatus(new("o1")).Holder == null; i++)
+            {
+                Require(i < 8, $"Setup: nobody takes it. {p.Game.OrderStatus(new("o1"))}");
+                p.Advance();
+                if (p.Game.ReadAutonomy(new("for-o1")).Actor is { Waiting: true, Step: { Work: { } work } step })
+                    p.Game.RespondAutonomy(new("for-o1", step.Token, true) { Work = new(work.OrderId, work.SubjectId, work.Quantity, work.Output, "home", work.Source) });
+            }
+            Uses(p, "depositPassiveChanges", 0, "Nothing lies around");
+            Require(p.Game.DepositOrder(new("o1", "for-o1", "item-o1", 1, "raw", "home", "boss", 0, 2, p.Now, 90_000, 1)), "Setup: put down again.");
+            Uses(p, "depositPassiveChanges", 0, "Put down again, and nothing has happened to it since");
+            Uses(p, "passiveChanges", 2, "The world keeps both");
+        });
+        In(Behavior + " affect", "mood", p =>
+        {
+            Village(p);
+            p.Game.SetMoodPolicy(new(0));
+            p.Game.DefineMoodCause(new("song", 1, 2));
+            p.Game.DefineMoodCause(new("feast", 1, 50));
+            foreach (string cause in new[] { "song", "feast" }) p.Game.RecordMoodCause(new(cause, 0, "bob", cause));
+            Uses(p, "activeMoodCauses", 2, "Both", "bob");
+            // Each module goes by the latest tick it has heard of.
+            for (int i = 0; i < 3; i++) p.Advance();
+            Uses(p, "activeMoodCauses", 2, "Nothing new yet", "bob");
+            p.Game.RecordMoodCause(new("late", 3, "ada", "feast"));
+            Uses(p, "activeMoodCauses", 1, "The song is over", "ada");
+        });
+        In(Behavior + " skills", "talent", p =>
+        {
+            Village(p);
+            foreach (string who in new[] { "bob", "ada" }) p.Game.SetSkillTalent(new(who, 0, who, "baking", 12_000, "born"));
+            Uses(p, "skillTalentUpdates", 1, "The first by ID", "ada");
+        });
+        In("identity economy commerce", "mandate", p =>
+        {
+            Market(p);
+            p.Game.Trade(new("plan", "procure", "ben", 0, Site: "s1", Good: "wheat", Units: 2, Price: 5, Wage: 2, Due: 1));
+            p.Game.Trade(new("look", "source", "ben", 2, "plan"));
+            Uses(p, "procurementMandates", 1, "Expired, but not stopped");
+            p.Game.Trade(new("stop", "stopProcurement", "ben", 2, "plan"));
+            Uses(p, "procurementMandates", 0, "Stopped");
+        });
+        In("identity sensors", "track", p =>
+        {
+            for (int i = 0; i < 3; i++) p.Game.ReportSensorDetection(new($"see{i}", 0, $"t{i}", "clan", "contact", 90, SiteId: "hill"));
+            p.Game.ReportSensorDetection(new("later", 5, "t9", "other", "contact", 90, SiteId: "hill"));
+            Uses(p, "sensorTracks", 4, "All are known");
+            p.Game.SetSensorPolicy(new("brief", 5, "clan", StaleAfterTicks: 1, LostAfterTicks: 2));
+            Uses(p, "sensorTracks", 1, "Three are lost");
+        });
+        // Everyone who is still at it keeps two reports: when it began, and the latest.
+        foreach (int retain in new[] { 2, 100 })
+            In(Behavior, $"nap{retain}", p =>
+            {
+                Naps(p);
+                for (int i = 0; i < 5 * Sleepers; i++) NextNap(p, i);
+                Uses(p, "sustainedEvents", 2 * Sleepers, "All are at it");
+                string nap = p.Game.SustainedActivityStatus(new("p0")).Active.Single().OccurrenceId;
+                p.Game.ReportSustainedActivity(new("limits", "up", "p0", nap, "nap", "released", p.Now, Elapsed: 5));
+                Uses(p, "sustainedEvents", 2 * (Sleepers - 1) + Math.Min(retain, 6), "One of them has six reports and is up");
+            }, "retainSustainedEvents", retain);
+    }
+
+    /// <summary>A save that is too large counts as full, and only the limit that refused it does.</summary>
+    private static void CheckTooLarge(string root)
+    {
+        // Real ones are 128 and 256 MiB. This runs alone, because it makes them smaller for every world.
+        foreach (string name in new[] { "SaveLimit", "UnpackedSaveLimit" })
+        {
+            var limit = typeof(EngineSession).GetField(name, BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+            var allowed = limit.GetType().GetProperty("Allowed", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!;
+            int real = (int)allowed.GetValue(limit)!;
+            string row = name == "SaveLimit" ? "saveBytes" : "unpackedSaveBytes", slot = Path.Combine(root, $"large-{row}.sim");
+            using var game = EngineSession.Connect(Manifest("memory", "br1"), slot);
+            game.RegisterActor("ann");
+            var random = new Random(1);
+            for (int i = 0; i < 300; i++) game.Observe(new($"seen{i}", i, Convert.ToHexString(BitConverter.GetBytes(random.NextInt64())), ["ann"]));
+            game.Save();
+            var before = game.ReadLimits().Limits;
+            try
+            {
+                allowed.SetValue(limit, 3_000);
+                string answer = "";
+                try { game.Save(); }
+                catch (InvalidDataException ex) { answer = ex.Message; }
+                Require(answer.StartsWith($"The limit '{row}' is reached: ", StringComparison.Ordinal), $"{row}: the save must be refused, got '{answer}'.");
+                Require(game.ReadLimits().Limits.All(x => x.Limit == row ? x.Used == 3_000 && x.Allowed == 3_000 : before.Contains(x)), $"{row}: only this one is full: {Text(game.ReadLimits())}");
+            }
+            finally { allowed.SetValue(limit, real); }
+            game.Save();
+            Require(game.ReadLimits().Limits.SequenceEqual(before), $"{row}: a save that fits counts again.");
+        }
     }
 
     /// <summary>The size of the last save, or of the file that was opened.</summary>

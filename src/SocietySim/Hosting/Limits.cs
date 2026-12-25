@@ -40,9 +40,9 @@ internal sealed record Limit(string Name, int Allowed, string? Owner = null, str
         return Use(most.Used, most.Id, retain);
     }
 
-    internal string Reached(string? id = null, int? retain = null, string? part = null, int? allowed = null, int places = 1) =>
+    internal string Reached(string? id = null, int? retain = null, string? part = null, int? allowed = null) =>
         $"The limit '{Name}'{(id == null ? "" : $" of {Owner} '{id}'")}{(part == null ? "" : $" ('{part}')")} is reached: " +
-        (Bytes ? $"{Allowed >> 20} MiB." : $"{allowed ?? Allowed}.") + (places == 1 ? "" : $" This call needs {places} places.") +
+        (Bytes ? $"{Allowed >> 20} MiB." : $"{allowed ?? Allowed}.") +
         (Setting == null || On(retain) ? "" : $" Set compaction.{Setting} below {SettingBelow} to go on.");
 
     internal void Require(long used, string? id = null, int? retain = null)

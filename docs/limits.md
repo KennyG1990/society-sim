@@ -38,8 +38,6 @@ The call is refused, changes nothing, and names the limit, its owner and the num
 
 The last sentence only appears when a setting would help and is off. To turn it on, save the world, close it and open it with the new manifest. The settings only work with `checkpointEncoding` `br2`. An existing world in another format can [change to it](checkpoint-encoding.md#migrate-a-copy), best tried on a copy first.
 
-If a call needs several places at once, the message also says how many: `This call needs 3 places.`
-
 ## All limits
 
 "Nothing" means that a place stays taken for the life of the world.

@@ -343,6 +343,9 @@ internal static class PlacesInUseContract
             world.Change("disconnect", "hub", world.Place($"tree{i}"));
             if (i is 63 or 64 or 500) world.Reopen();
         }
+        // Nobody has to look through the ones that are gone for good.
+        for (int i = 0; i < 2 * Exits; i++) world.Change("retire", world.Place($"stump{i}"));
+        world.Map();
         // The hub still leads to the kitchen, so there's room for 63 of them at a time.
         for (int i = 0; i < Exits - 1; i++) world.Change("connect", "hub", $"tree{i * 10}");
         world.Refused(TooManyExits, "connect", "hub", "tree999");

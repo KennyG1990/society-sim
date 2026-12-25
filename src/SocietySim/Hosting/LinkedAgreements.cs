@@ -1223,7 +1223,7 @@ internal sealed partial class Behavior
         Require(NetworkTransit?.Invoke(p.ActorId) != true && m.RetiredAt == null, "Unavailable party.");
 
         var liveGoals = MakeRoom(m, (m.Goals ?? []).Where(g => IsGoalLiveForCap(g.Rule, tick)).ToArray(), duties.Length)
-            ?? throw new ArgumentException(CommitmentLimit.Reached(p.ActorId, places: duties.Length));
+            ?? throw new ArgumentException("Circumstances changed.");
 
         foreach (var r in rights)
         {

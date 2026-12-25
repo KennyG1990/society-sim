@@ -172,7 +172,7 @@ internal sealed partial class Behavior
 
     private bool CommitmentCanGo(Mind m,GoalState g) => CommitmentOver(g)<tick && !CommitmentInUse(m,g);
 
-    private int CommitmentsInUse(Mind m) => m.Goals?.Count(g=>g.FulfilledAt==null && IsGoalLiveForCap(g.Rule,tick) && !CommitmentCanGo(m,g)) ?? 0;
+    private int CommitmentsInUse(Mind m) => m.Goals?.Count(g=>IsGoalLiveForCap(g.Rule,tick) && !CommitmentCanGo(m,g)) ?? 0;
 
     // A full agenda gives up the commitments that ended longest ago. Returns null if too few can go.
     // Any commitment keeps its action out of free choice, so the last one for an action goes only when no other can.

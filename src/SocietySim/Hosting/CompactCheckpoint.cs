@@ -58,8 +58,8 @@ public sealed partial class EngineSession
         catch (InvalidDataException)
         {
             // How much the rest would have taken isn't known, so only the limit that refused the save counts as full.
-            if (plain?.Refused == true) Interlocked.Exchange(ref unpackedSaveBytes, DecodedLimit);
-            else if (stored.Refused) Interlocked.Exchange(ref saveBytes, MaxCheckpointBytes);
+            if (plain?.Refused == true) Interlocked.Exchange(ref unpackedSaveBytes, UnpackedSaveLimit.Allowed);
+            else if (stored.Refused) Interlocked.Exchange(ref saveBytes, SaveLimit.Allowed);
             throw;
         }
         Interlocked.Exchange(ref saveBytes, stored.Written);
