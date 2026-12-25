@@ -399,22 +399,19 @@ internal static class LimitsContract
     public static void Check(string root)
     {
         Directory.CreateDirectory(root);
-        Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 4 }, () => CheckOrder(root), () => CheckSizes(root), () => CheckNobody(root),
-            () => Parallel.ForEach(Scenes, new ParallelOptions { MaxDegreeOfParallelism = 4 }, scene => Fill(root, scene)));
+        Parallel.Invoke(() => CheckOrder(root), () => CheckSizes(root), () => CheckNobody(root), () => CheckScenes(root));
         Console.WriteLine($"PASS: Limits (#480) {Scenes.Select(s => s.Limit).Distinct().Count()} limits show nearly full before and after a save, and the refused call names the same one.");
     }
 
     private static void CheckScenes(string root)
     {
         var wrong = new List<string>();
-        Parallel.ForEach(Scenes, new ParallelOptions { MaxDegreeOfParallelism = 6 }, scene =>
+        Parallel.ForEach(Scenes, new ParallelOptions { MaxDegreeOfParallelism = 4 }, scene =>
         {
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            string answer = "ok";
-            try { Fill(root, scene); } catch (Exception ex) { answer = ex.Message.Split('\n')[0]; }
-            if (answer != "ok" || clock.Elapsed.TotalSeconds > 20) lock (wrong) wrong.Add($"{scene} ({clock.Elapsed.TotalSeconds:F0} s): {answer}");
+            try { Fill(root, scene); }
+            catch (Exception ex) { lock (wrong) wrong.Add($"{scene}: {ex.Message}"); }
         });
-        if (wrong.Count > 0) throw new Exception($"{wrong.Count} wrong\n" + string.Join('\n', wrong));
+        Require(wrong.Count == 0, $"{wrong.Count} wrong. " + string.Join(" | ", wrong));
     }
 
     private static string Text(object value) => JsonSerializer.Serialize(value, EngineSession.Json);
