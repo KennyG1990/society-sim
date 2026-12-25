@@ -332,8 +332,10 @@ internal sealed partial class Behavior
 
     private sealed record Candidate(string Id, Dictionary<string, int>? Attributes, string[]? Kinds, string[]? Peers, long Ticks);
 
+    private static bool OnTheWay(Mind m) => m.Step is { } step && step.Destination != m.Place;
+
     // They look around where they are, but a question isn't a visit, so nobody keeps it. On the way, they know the place they left as it was.
-    private IEnumerable<Sighting> Seen(Mind m) => m.Step is { } step && step.Destination != m.Place
+    private IEnumerable<Sighting> Seen(Mind m) => OnTheWay(m)
         ? m.Sightings.Where(s => s.SiteId == m.Place || tick - s.Tick < World.Retention) : Look(m).Sightings;
 
     // Only what the actor sees and remembers. A place that nobody showed them doesn't exist for them.

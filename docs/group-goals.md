@@ -50,10 +50,10 @@ Supplies are [attributes of a site](place-choices.md#what-a-place-is-like). Give
 
 **A group knows only what its members know**, and takes the newest of it for each place:
 
-- What a member who is there sees now, and what others saw there at their last visit, as long as they remember it. Somebody on their way knows the place that they left as it was.
+- What a member who is there sees now, and what others saw there at their last visit, as long as they remember it. Somebody on their way knows the place that they left as it was. If it changes in the tick in which they set off, what a member who is still there sees counts. Of two who set off in the same tick, the one with the lower ID counts.
 - What a member believes from [reports](social.md): the `subject` is the site, the `predicate` is the supply and the `value` is a whole number, such as `"30"`. A report counts only if it's newer than the last visit.
 
-The group builds on a report only if its confidence is at least `sure`. Something less certain takes nothing away from what the group is sure of. If it's newer and speaks of more, it's worth a look, no more.
+The group builds on a report only if its confidence is at least `sure`. Something less certain takes nothing away from what the group is sure of. If it's newer and speaks of more, it's worth a look, no more. That holds even if another uncertain report speaks of less later.
 
 Members are the actors with this `affiliationId`. Somebody who leaves or dies takes along what only they knew. Somebody who is away with a [caravan](network.md) doesn't count until they're back.
 

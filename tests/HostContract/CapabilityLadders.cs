@@ -36,6 +36,7 @@ internal static class CapabilityLaddersContract
         CheckDoubts(directory);
         CheckOnTheWay(directory);
         CheckTwoLooks(directory);
+        foreach (bool borders in new[] { false, true }) CheckSameTick(directory, borders);
         CheckBestBlocked(directory);
         CheckAmounts(directory);
         CheckLeaving(directory);
@@ -307,6 +308,20 @@ internal static class CapabilityLaddersContract
         land.Advance();
         land.Hear("ada", "moor", "reed", "8", 50);
         Expect(8, "look ada hills", "Ada is as sure, and newer");
+        land.Join("cid");
+        land.Advance();
+        land.Hear("bob", "moor", "reed", "20", 40);
+        Expect(8, "look ada moor", "Bob speaks of more again");
+        land.Advance();
+        land.Hear("cid", "moor", "reed", "0", 1);
+        Expect(8, "look ada moor", "Cid isn't sure, so what Bob said is still worth a look");
+        land.Advance();
+        land.Hear("ada", "moor", "reed", "9", 90);
+        Expect(9, "look ada hills", "Ada is sure, and newer than both");
+        land.Advance();
+        land.Hear("bob", "moor", "reed", "1", 40);
+        land.Hear("cid", "moor", "reed", "30", 10);
+        Expect(9, "look ada moor", "Now it's Cid who speaks of more");
 
         // News from the very first tick counts for a place that nobody has seen.
         using var early = new Land(directory, "early", [("moor", 4)], ["sailing"]);
@@ -381,6 +396,52 @@ internal static class CapabilityLaddersContract
         land.Advance();
         Require(land.Step("pots").Missing is [{ Have: 0 }], $"Bob sees that the clay is gone: {Text(land.Step("pots"))}.");
         Require(land.Step("tools").Missing is [{ Have: 0 }], $"Bob sees that the way to the hills is gone: {Text(land.Step("tools"))}.");
+    }
+
+    /// <summary>Somebody sets off in the tick in which the place changes. Whoever is still there knows better, whatever they're called.</summary>
+    private static void CheckSameTick(string directory, bool borders)
+    {
+        Land Camp(string name, int clay)
+        {
+            var land = new Land(directory, $"same-{name}-{clay}-{borders}", [("hills", 1), ("moor", 9)], ["pots"], sim: true);
+            land.Put("camp", "clay", clay);
+            land.Game.DefineLadder(new("pots", 1) { Use = 90, Ways = [new("fired") { Supplies = [new("clay", 10)] }] });
+            // With that, borders could treat the guild differently.
+            if (borders) land.Game.DefineRegion(new("def-else", 0, "elsewhere", AllowedAffiliations: ["guild"]));
+            return land;
+        }
+        foreach (string walker in new[] { "ada", "zed" })
+        {
+            foreach (var (first, then) in new[] { (20, 0), (0, 20) })
+            {
+                using var land = Camp(walker, first);
+                land.Join("bob");
+                land.Join(walker, "hills", "north+guild", food: 10, wake: 80);
+                land.Advance();
+                Require(land.Game.ReadAutonomy(new(walker)).Actor is { Place: "camp", Step.Destination: "moor" } a && a.Sightings.Single(s => s.SiteId == "camp").Tick == land.Now, $"Setup: {walker} came by and went on in one tick.");
+                land.Put("camp", "clay", then);
+                string? expected = then == 20 ? "pots" : null;
+                Require(land.Plan().Choice == expected, $"Bob sees {then}, and {walker} left with {first}: {Text(land.Plan())}.");
+                land.Reopen();
+                Require(land.Plan().Choice == expected, $"After reopening, Bob sees {then}: {Text(land.Plan())}.");
+            }
+            // Cat came by in the same tick, after the change. Nobody knows who was first, so the lower ID counts, whoever else is in the guild.
+            using var two = Camp($"{walker}-cat", 20);
+            two.Join("abe", "moor", "north+guild");
+            two.Join(walker, "hills", "north+guild", food: 10, wake: 80);
+            two.Advance();
+            two.Put("camp", "clay", 0);
+            // Nobody gets out of the cove, so that's where Cat's way ends.
+            Require(two.Game.ReviseHabitat(new(++two.Map, "add", "cove")) && two.Game.ReviseHabitat(new(++two.Map, "connect", "camp", "cove")), "Setup");
+            two.Join("cat", food: 10, wake: 80);
+            two.Game.AdvanceAutonomy(new(two.Now, 512, two.Game.ReadAutonomy(new()).Batch + 1));
+            foreach (string who in new[] { walker, "cat" })
+                Require(two.Game.ReadAutonomy(new(who)).Actor is { Place: "camp", Step: { Destination: not "camp" } } a && a.Sightings.Single(s => s.SiteId == "camp").Tick == two.Now, $"Setup: {who} is on the way.");
+            Require(two.Plan().Choice == (walker == "ada" ? "pots" : null), $"Of {walker} and Cat, the lower ID counts: {Text(two.Plan())}.");
+            two.Advance();
+            Require(two.Game.ReadAutonomy(new("cat")).Actor is { Place: "cove", Step: null } && two.Game.ReadAutonomy(new(walker)).Actor!.Step != null, $"Setup: Cat has arrived and {walker} hasn't.");
+            Require(two.Plan().Choice == (walker == "ada" ? "pots" : null), $"That Cat has arrived somewhere else changes nothing: {Text(two.Plan())}.");
+        }
     }
 
     /// <summary>Of several blocked ways, the answer shows the one that they can do most about.</summary>
@@ -1159,6 +1220,16 @@ internal static class CapabilityLaddersContract
         land.Edited("A saved ladder needs capability 'moon', which isn't defined.", x => All(x)[0]!["capabilityId"] = "moon");
         land.Edited("A saved ladder needs capability 'moon', which isn't defined.", x => All(x)[1]!["ways"]![0]!["capabilities"] = new JsonArray("moon"));
         Edit(x => { var ways = All(x)[0]!["ways"]!.AsArray(); var first = ways[0]!.DeepClone(); ways.RemoveAt(0); ways.Add(first); });
+        // A capability can be switched off. The ladders that name it stay.
+        using var off = new Land(directory, "off", [], ["a", "b", "c"], encoding);
+        off.Join("ada");
+        off.Game.DefineLadder(new("a", 1) { Use = 50, Ways = [new("w") { Capabilities = ["b"] }] });
+        off.Game.DefineLadder(new("c", 1) { Use = 7, Ways = [new("w")] });
+        off.Advance();
+        foreach (string id in new[] { "b", "c" }) off.Game.DefineCapability(new($"off-{id}", off.Now, id, Active: false));
+        before = Text(off.Plan());
+        off.Reopen();
+        Require(Text(off.Plan()) == before, $"With two switched off, reopening changed the plan from {before} to {Text(off.Plan())}.");
     }
 
     /// <summary>Without skills and network, nothing else reads the ladders before their own check does.</summary>

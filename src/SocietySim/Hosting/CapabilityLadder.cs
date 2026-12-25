@@ -166,6 +166,14 @@ internal sealed partial class Behavior
         return true;
     }
 
+    /// <summary>What a member knows about a place, and whether they are still there.</summary>
+    private sealed record Glance(Sighting Look, bool There, string Who) : IComparable<Glance>
+    {
+        // The newer one counts more. Within one tick, that's whoever is still there, and then the lower ID.
+        public int CompareTo(Glance? other) => other == null ? 1
+            : (Look.Tick, There).CompareTo((other.Look.Tick, other.There)) is not 0 and var by ? by : string.CompareOrdinal(other.Who, Who);
+    }
+
     /// <summary>What a group knows about one kind of supply: how much it can count on, and what it has only heard of.</summary>
     private sealed record Stock(string Site, long Amount, long Ticks, bool Sure);
 
@@ -199,22 +207,29 @@ internal sealed partial class Behavior
         // What borders allow depends only on what somebody belongs to, and of that only on what a region names.
         var named = RegionNames?.Invoke();
         var kin = members.ToLookup(m => named == null ? "" : string.Concat(ids.AffiliationsUnsafe(m)!.Where(named.Contains).Select(a => $"{a.Length}:{a}")), StringComparer.Ordinal);
-        var looks = new Dictionary<string, Dictionary<string, Sighting>>(StringComparer.Ordinal);
+        var looks = new Dictionary<string, Dictionary<string, Glance>>(StringComparer.Ordinal);
         var gone = new HashSet<string>(StringComparer.Ordinal);
-        var heard = new Dictionary<(string Site, string Kind, bool Sure), (long Observed, int Certain, int Amount)>();
+        var heard = new Dictionary<(string Site, string Kind), (long Observed, int Certain, int Amount)>();
+        var doubts = new Dictionary<(string Site, string Kind), List<(long Observed, int Amount)>>();
         foreach (var (first, who) in kin.SelectMany(k => k.Select(m => (k.First(), m))))
         {
             // Everybody sees the place that they are in, but a question isn't a visit, so nobody keeps it.
             foreach (var s in minds.TryGetValue(who, out var mind) ? Seen(mind) : [])
             {
                 if (!looks.TryGetValue(s.SiteId, out var same)) looks[s.SiteId] = same = new(StringComparer.Ordinal);
-                if (!same.TryGetValue(first, out var other) || s.Tick > other.Tick) same[first] = s;
+                var glance = new Glance(s, s.SiteId == mind!.Place && !OnTheWay(mind), who);
+                if (!same.TryGetValue(first, out var other) || glance.CompareTo(other) > 0) same[first] = glance;
                 gone.UnionWith(s.Removed ?? []);
             }
             if (society == null) continue;
             foreach (var (site, kind, amount, certain, observed) in society.Amounts(who, tick, kinds))
-                if (!heard.TryGetValue((site, kind, certain >= q.Sure), out var other) || (observed, certain, -amount).CompareTo((other.Observed, other.Certain, -other.Amount)) > 0)
-                    heard[(site, kind, certain >= q.Sure)] = (observed, certain, amount);
+                if (certain < q.Sure)
+                {
+                    if (!doubts.TryGetValue((site, kind), out var all)) doubts[(site, kind)] = all = [];
+                    all.Add((observed, amount));
+                }
+                else if (!heard.TryGetValue((site, kind), out var other) || (observed, certain, -amount).CompareTo((other.Observed, other.Certain, -other.Amount)) > 0)
+                    heard[(site, kind)] = (observed, certain, amount);
         }
         var seen = looks.ToDictionary(l => l.Key, l => Together(l.Value, gone), StringComparer.Ordinal);
         var parties = Parties(q.SiteId, kin, seen);
@@ -231,10 +246,10 @@ internal sealed partial class Behavior
             {
                 (long since, int have) = seen.TryGetValue(site, out var visit) ? (visit.Tick, visit.Attributes?.GetValueOrDefault(kind) ?? 0) : (-1, 0);
                 // News counts only if it's newer than the last visit.
-                if (heard.TryGetValue((site, kind, true), out var news) && news.Observed > since) (since, have) = (news.Observed, news.Amount);
+                if (heard.TryGetValue((site, kind), out var news) && news.Observed > since) (since, have) = (news.Observed, news.Amount);
                 known.Add(new(site, have, way, true));
-                // Uncertain news takes nothing away from that. If it's newer and speaks of more, it's worth a look.
-                if (heard.TryGetValue((site, kind, false), out var rumor) && rumor.Observed > since && rumor.Amount > have) known.Add(new(site, rumor.Amount, way, false));
+                // Uncertain news takes nothing away from that, or from other uncertain news. If it's newer and speaks of more, it's worth a look.
+                if (doubts.TryGetValue((site, kind), out var rumors) && rumors.Where(r => r.Observed > since && r.Amount > have).Max(r => (int?)r.Amount) is int more) known.Add(new(site, more, way, false));
             }
             stocks[kind] = [.. known.Where(s => s.Amount > 0).OrderBy(s => s.Ticks).ThenBy(s => s.Site, StringComparer.Ordinal)];
         }
@@ -253,9 +268,9 @@ internal sealed partial class Behavior
     }
 
     // The newest look at a place counts. But nobody sees a way that a border closes to them, so about that one, the others know more.
-    private Sighting Together(Dictionary<string, Sighting> looks, HashSet<string> gone)
+    private Sighting Together(Dictionary<string, Glance> looks, HashSet<string> gone)
     {
-        var sorted = looks.OrderByDescending(l => l.Value.Tick).ThenBy(l => l.Key, StringComparer.Ordinal).ToArray();
+        var sorted = looks.OrderByDescending(l => l.Value).Select(l => (l.Key, Value: l.Value.Look)).ToArray();
         var newest = sorted[0].Value;
         var ways = sorted.SelectMany(l => l.Value.Exits).Distinct(StringComparer.Ordinal).Where(to => !gone.Contains(to))
             .Select(to => (To: to, Look: sorted.First(l => l.Value.Exits.Contains(to, StringComparer.Ordinal) || RegionTransitBlocked?.Invoke(l.Key, newest.SiteId, to) != true).Value))
