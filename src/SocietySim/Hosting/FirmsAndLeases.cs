@@ -71,12 +71,13 @@ internal sealed partial class Commerce
         lots.TryGetValue(lotId, out var lot) && lot.Owner == owner && lot.Holder == owner &&
         !Listed(lotId) && lot.Condition > 0 && units > 0 && lot.Units >= units;
 
-    private void TransferContestLot(string id, string from, string to, string lotId, int units)
+    private void TransferContestLot(string id, string from, string to, string lotId, int units, long now)
     {
         Check(units > 0 && from != to && to.Length > 0);
         var lot = Free(lotId, from);
         Check(units <= lot.Units);
         Remove(lot, units);
+        CarryUse(lotId, id, now);
         lots.Add(id, lot with { Id = id, Owner = to, Holder = to, Units = units });
     }
 
@@ -102,14 +103,9 @@ internal sealed partial class Commerce
         if (t.Allocations is not { } allocs)
         {
             Check(b.Length > 0 && a != b);
-            foreach (var f in firmRecords.Values.Where(f => f.Owner == a)) f.Defaulted = true;
-            firms.Remove(a);
+            CloseFirms(a);
             foreach (var item in lots.Values.Where(l => l.Owner == a).ToArray())
-            {
                 lots[item.Id] = item with { Owner = b, Holder = b };
-                production.Remove(item.Id);
-                bases.Remove(item.Id);
-            }
             return;
         }
 
@@ -122,15 +118,11 @@ internal sealed partial class Commerce
             bpsSum += h!.ShareBps;
         }
         Check(bpsSum == 10000);
-
-        foreach (var f in firmRecords.Values.Where(f => f.Owner == a)) f.Defaulted = true;
-        firms.Remove(a);
+        CloseFirms(a);
 
         foreach (var item in lots.Values.Where(l => l.Owner == a).OrderBy(l => l.Id, StringComparer.Ordinal).ToArray())
         {
             lots.Remove(item.Id);
-            production.Remove(item.Id);
-            bases.Remove(item.Id);
             int[] shares = new int[allocs.Length];
             long distributed = 0;
             for (int i = 0; i < allocs.Length; i++)
@@ -146,11 +138,23 @@ internal sealed partial class Commerce
                 string nextId = ShareName(item.Id, i);
                 while (nextId.Length > 256 || lots.ContainsKey(nextId))
                     nextId = FormattableString.Invariant($"{HashedShare}{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(nextId)))[..16]}/{i}");
-                production.Remove(nextId);
-                bases.Remove(nextId);
+                // A batch that's sold out can have had the name. What the workshop earned with it has nothing to do with these goods.
+                if (newRules && production.Remove(nextId))
+                {
+                    bases.Remove(nextId);
+                    newRuleApplied = true;
+                }
+                // The first share is never empty. If a tool has worked this tick, that's the one the first heir gets.
+                if (i == 0) CarryUse(item.Id, nextId, t.Tick);
                 lots.Add(nextId, item with { Id = nextId, Owner = allocs[i].HeirId, Holder = allocs[i].HeirId, Units = shares[i] });
             }
         }
+    }
+
+    private void CloseFirms(string owner)
+    {
+        foreach (var f in firmRecords.Values.Where(f => f.Owner == owner)) f.Defaulted = true;
+        firms.Remove(owner);
     }
 
     private void ApplyFirmOrLease(Trade t, AccountLedger bank, bool restore, int maxSiteConcessions = 1)

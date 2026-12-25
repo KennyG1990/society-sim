@@ -119,10 +119,11 @@ public sealed partial class EngineSession
 
 internal sealed partial class Commerce
 {
-    private sealed class Shop(Trade permit, string? input = null)
+    private sealed class Shop(Trade permit)
     {
         public readonly Trade Permit=permit;
-        public readonly string? Input=input;
+        // What its material and its tool were when it opened. Other goods can have their names since then.
+        public string? Input,Equipment;
         public Business? Company;
         public string Tool=>Company?.Tool??Permit.Tool!;
         public int Produced;
@@ -182,14 +183,22 @@ internal sealed partial class Commerce
         var input=Free(t.Reference!,who);
         Check(input.Site==t.Site && input.Good!=t.Good && Free(t.Tool!,who).Site==t.Site);
         WorkshopLimit.Require(OpenShops);
-        var created=new Shop(t, input.Good);
+        var created=new Shop(t) { Input=input.Good,Equipment=lots[t.Tool!].Good };
         StartCompany(created,input,lots[t.Tool!]);
         shops.Add(t.EventId,created);
     }
 
-    private bool Ready(string id,Trade p,string? good=null)=>lots.TryGetValue(id,out var l) && l.Site==p.Site &&
-        (good==null || l.Good==good) && l.Owner==p.ActorId && l.Holder==p.ActorId && l.Condition>0 && !Listed(id) &&
-        !policies.Values.Any(x=>x.Reference==id);
+    private bool Ready(string id,Trade p,string? good)=>lots.TryGetValue(id,out var l) && l.Site==p.Site &&
+        l.Owner==p.ActorId && l.Holder==p.ActorId && l.Condition>0 && !Listed(id) &&
+        !policies.Values.Any(x=>x.Reference==id) && Still(l,good);
+
+    // Whoever works up all of some goods can call what comes out of it the same.
+    private bool Still(Lot lot,string? good)
+    {
+        if (!newRules || good==null || lot.Good==good) return true;
+        newRuleApplied=true;
+        return false;
+    }
 
     // A report grants at most one opportunity until satisfied. Outstanding quotes and
     // incoming orders also compete for demand, even when they came from a manual seller.
@@ -230,7 +239,7 @@ internal sealed partial class Commerce
             var p=s.Permit;
             if (s.Closed || p.Site!=q.Site || p.Good!=q.Good || p.Due<q.Tick || p.Units<=s.Produced ||
                 usedTools.GetValueOrDefault(s.Tool,-1)>=q.Tick ||
-                !active(p.ActorId) || bank.Protected(p.ActorId) || !Ready(s.Tool,p)) continue;
+                !active(p.ActorId) || bank.Protected(p.ActorId) || !Ready(s.Tool,p,s.Equipment)) continue;
             var inputs=Inputs(s);
             if (inputs.Length==0) continue;
             var gap=Demand(q.Good,q.Site,p.ActorId);
@@ -281,7 +290,7 @@ internal sealed partial class Commerce
             (t.Study==null)==(t.Evidence==null) && p.ActorId==t.ActorId && s.Tool==t.Tool && bid.ActorId==t.Other &&
             t.Other!=t.ActorId && t.Site==p.Site && t.Site==bid.Site && t.Good==p.Good && t.Good==bid.Good &&
             t.Price==p.Price && t.Tick<=bid.Due && t.Tick<=p.Due && t.Units is >0 and <=10000 &&
-            t.Wage==t.Units*bid.Wage && t.Waste%t.Units==0 && Ready(s.Tool,p) &&
+            t.Wage==t.Units*bid.Wage && t.Waste%t.Units==0 && Ready(s.Tool,p,s.Equipment) &&
             LastWork(bid.ActorId)<t.Tick && !Hired(bid.ActorId) && !deliveries.Values.Any(d=>d.Carrier==bid.ActorId));
         int loss=t.Waste/t.Units;
         Check((loss==p.Waste && t.Study==null || loss<p.Waste && t.Study!=null && t.Study==p.Study) &&

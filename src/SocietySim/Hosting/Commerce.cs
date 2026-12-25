@@ -38,7 +38,11 @@ public sealed record TradeView(long Tick, Lot[] Lots, Offer[] Offers, Cargo[] Or
     public FirmView[]? Firms { get; init; }
     public LeaseView[]? Leases { get; init; }
 }
-internal sealed record Exchange(Trade Input, string? Selected = null, Dispatch? Dispatch = null);
+internal sealed record Exchange(Trade Input, string? Selected = null, Dispatch? Dispatch = null)
+{
+    // Only there if a rule newer than v6.0.0 changed what the trade did. Without it, the trade is replayed the way it was made.
+    public int? Rules { get; init; }
+}
 internal sealed record CommerceImage(Exchange[] Events)
 {
     public TradeState? State { get; init; }
@@ -160,13 +164,24 @@ internal sealed partial class Commerce(string world)
         lot.Site == site && lot.Good == good && lot.Condition == 100 && !Listed(lotId) && units > 0 && lot.Units >= units;
     private void Remove(Lot lot, int n)
     {
-        if (n == lot.Units)
-        {
-            lots.Remove(lot.Id);
-            production.Remove(lot.Id);
-            bases.Remove(lot.Id);
-        }
+        if (n == lot.Units) lots.Remove(lot.Id);
         else lots[lot.Id] = lot with { Units = lot.Units - n };
+    }
+
+    // Trades from before a rule was there are replayed without it, or older saves wouldn't open.
+    private bool newRules=true, newRuleApplied;
+
+    // A tool makes one batch per tick, whoever has it. Goods that move on get a new name, so what's known about the tool has to go along.
+    // If only some of the goods go, the used one stays behind.
+    private void CarryUse(string from, string to, long now)
+    {
+        if (!newRules || from == to || lots.ContainsKey(from)) return;
+        foreach (var ticks in new[] { usedTools, batchTools })
+            if (ticks.TryGetValue(from, out long used) && used == now)
+            {
+                ticks[to] = used;
+                newRuleApplied = true;
+            }
     }
 
     // Rebuild only the small, opt-in book. The same accepted trade stream drives restore.
@@ -239,6 +254,7 @@ internal sealed partial class Commerce(string world)
         ModuleCatalog.CheckId(t.ActorId,"actorId");
         ModuleCatalog.CheckId(t.EventId,"eventId");
         if (log.TryGetValue(t.EventId, out var prior)) { Check(SameTrade(t, prior.Input)); return false; }
+        newRuleApplied = false;
         // An heir's share has a name that never was a trade's. Found out later, the trade would be half done.
         if (dropped > 0 && Named(t.EventId) || MakesGoods(t) && lots.TryGetValue(t.EventId, out var same) && !UsesUp(t, same)) throw new ArgumentException("Something from an earlier trade still has this ID.");
         CheckFields(t);
@@ -324,7 +340,7 @@ internal sealed partial class Commerce(string world)
                 Check(back.Site == t.Site && back.Good == t.Good && back.Condition == 100 && n <= back.Units);
                 Remove(back, n); break;
             case "contestLot": case "marketLot":
-                TransferContestLot(id, a, b, source, n);
+                TransferContestLot(id, a, b, source, n, t.Tick);
                 break;
             case "crewCommit":
             {
@@ -332,6 +348,7 @@ internal sealed partial class Commerce(string world)
                 Check(n > 0 && n <= poolSrc.Units && t.Site != null && poolSrc.Site == t.Site &&
                     t.Good != null && poolSrc.Good == t.Good && !string.IsNullOrEmpty(t.Tool) && b.Length > 0);
                 Remove(poolSrc, n);
+                CarryUse(source, id, t.Tick);
                 crewPool.Add(id, new(id, t.Tool!, b, a, poolSrc.Site, poolSrc.Good, n, poolSrc.Condition));
                 break;
             }
@@ -349,6 +366,7 @@ internal sealed partial class Commerce(string world)
                     pooled.StageId != b || pooled.Site != t.Site || pooled.Good != t.Good || pooled.Units != n)
                     throw new ArgumentException("Invalid crew pool refund request.");
                 crewPool.Remove(source);
+                CarryUse(source, id, t.Tick);
                 lots.Add(id, new(id, a, a, pooled.Site, pooled.Good, pooled.Units, pooled.Condition));
                 break;
             }
@@ -377,6 +395,7 @@ internal sealed partial class Commerce(string world)
                 Check(n > 0 && n <= cargoSrc.Units && t.Site != null && cargoSrc.Site == t.Site &&
                     t.Good != null && cargoSrc.Good == t.Good && !string.IsNullOrEmpty(t.Tool) && b.Length > 0);
                 Remove(cargoSrc, n);
+                CarryUse(source, id, t.Tick);
                 caravanCargo.Add(id, new(id, t.Tool!, source, a, cargoSrc.Site, b, cargoSrc.Good, n, cargoSrc.Condition));
                 break;
             }
@@ -395,6 +414,7 @@ internal sealed partial class Commerce(string world)
                     cargo.Owner != a || cargo.Good != t.Good || cargo.DestinationSite != t.Site || n <= 0 || n != cargo.RemainingUnits)
                     throw new ArgumentException("Invalid caravan cargo delivery request.");
                 caravanCargo.Remove(source);
+                CarryUse(source, id, t.Tick);
                 lots.Add(id, new(id, a, a, cargo.DestinationSite, cargo.Good, n, cargo.Condition));
                 break;
             }
@@ -404,6 +424,7 @@ internal sealed partial class Commerce(string world)
                     cargo.Owner != a || cargo.Good != t.Good || cargo.OriginSite != t.Site || n <= 0 || n != cargo.RemainingUnits)
                     throw new ArgumentException("Invalid caravan cargo return request.");
                 caravanCargo.Remove(source);
+                CarryUse(source, id, t.Tick);
                 lots.Add(id, new(id, a, a, cargo.OriginSite, cargo.Good, n, cargo.Condition));
                 break;
             }
@@ -428,6 +449,7 @@ internal sealed partial class Commerce(string world)
                 var gift = Free(source, a);
                 Check(a != b && b.Length > 0 && n > 0 && n <= gift.Units);
                 Remove(gift,n);
+                CarryUse(source,id,t.Tick);
                 lots.Add(id, gift with { Id=id, Owner=b, Holder=b, Units=n }); break;
             case "consume":
                 // Free would refuse worn-out goods. They can be thrown away, or they would stay for good.
@@ -524,9 +546,8 @@ internal sealed partial class Commerce(string world)
                 Check(Bank().Balance(a).Currency == Bank().Balance(selected.Seller).Currency &&
                     (t.Wage == 0 || Bank().Balance(a).Currency == Bank().Balance(b).Currency));
                 Pay(a,a,checked((selected.Price+t.Wage)*n),id,true);
-                var origin = production.GetValueOrDefault(goods.Id);
-                var basis = bases.GetValueOrDefault(goods.Id);
                 Remove(goods,n);
+                CarryUse(goods.Id,id,t.Tick);
                 if (policies.TryGetValue(choice,out var consent))
                 {
                     // Capacity is cumulative. Refreshing a quote must never refill a seller's mandate.
@@ -536,10 +557,10 @@ internal sealed partial class Commerce(string world)
                 if (selected.Units == n) offers.Remove(choice);
                 else offers[choice] = selected with { Units=selected.Units-n };
                 deliveries.Add(id,new(id,a,selected.Seller,goods.Good,n,goods.Site,t.Site!,b,selected.Price,t.Wage,t.Due!.Value,goods.Condition));
-                if (origin != null && origin.Permit.ActorId == goods.Owner)
+                if (production.TryGetValue(goods.Id,out var origin) && origin.Permit.ActorId==goods.Owner)
                 {
                     shipments.Add(id,origin);
-                    if (basis != null) selling.Add(id,basis);
+                    if (bases.TryGetValue(goods.Id,out var basis)) selling.Add(id,basis);
                 }
                 if (dispatch!=null) Book(plans[inputTrade.Reference!],id,dispatch);
                 break;
@@ -549,6 +570,7 @@ internal sealed partial class Commerce(string world)
                 {
                     Check(a == job.Buyer && (!job.Picked || t.Tick > job.Due));
                     Pay(a,a,checked((job.Price+job.Wage)*job.Units),source);
+                    CarryUse(source,id,t.Tick);
                     lots.Add(id,new(id,job.Seller,job.Picked ? job.Carrier : job.Seller,job.Site,job.Good,job.Units,job.Condition));
                     deliveries.Remove(source);
                     if (shipments.Remove(source,out var cancelled)) production[id]=cancelled;
@@ -597,7 +619,11 @@ internal sealed partial class Commerce(string world)
                         ReleaseDemand(job.Good,job.Destination,job.Buyer);
                     }
                     lots.Add(id,new(id,job.Buyer,job.Buyer,job.Site,job.Good,n,job.Condition));
-                    if (n == job.Units) deliveries.Remove(source);
+                    if (n == job.Units)
+                    {
+                        deliveries.Remove(source);
+                        CarryUse(source,id,t.Tick);
+                    }
                     else deliveries[source] = job with { Units=job.Units-n };
                     if (managed!=null)
                     {
@@ -635,7 +661,7 @@ internal sealed partial class Commerce(string world)
             default: throw new ArgumentException("Unknown trade.");
         }
         if (policies.Count!=0 || suppliers.Count!=0) Quote();
-        var done=new Exchange(inputTrade,choice,dispatch);
+        var done=new Exchange(inputTrade,choice,dispatch) { Rules=newRuleApplied ? 1 : null };
         log.Add(id,done);
         if (dropped>0) Mention(done,ledger);
         if (Worker(t) is string worker) lastWork[worker]=t.Tick;
@@ -678,7 +704,12 @@ internal sealed partial class Commerce(string world)
     {
         var book = new Commerce(world);
         foreach (var e in events)
+        {
+            book.newRules=e.Rules!=null;
             if (!book.Execute(e.Input,bank,null,true,e.Selected,e.Dispatch)) throw new InvalidDataException("Duplicate trade.");
+            if (book.log[e.Input.EventId].Rules!=e.Rules) throw new InvalidDataException("A trade names rules that changed nothing.");
+        }
+        book.newRules=true;
         // Settle verified each expected leg by identity and amount. A surplus row has no cause.
         if (book.verifiedPayments!=(bank?.TradePaymentCount??0))
             throw new InvalidDataException("Unmatched market payment.");

@@ -60,8 +60,10 @@ internal sealed record MandateState(Trade Policy, int Remaining, string State)
 }
 internal sealed record ShopState(Trade Permit, int Produced, decimal Expenses, decimal Revenue, bool Closed)
 {
-    public string? Input { get; init; }
     public CompanyState? Company { get; init; }
+    // Only there if the goods don't tell any more, and the trades that would are gone.
+    public string? Input { get; init; }
+    public string? Equipment { get; init; }
 }
 internal sealed record CompanyState(string Input, string Equipment, string Tool, Dictionary<string, long> Costs, long Spent, int Losses)
 {
@@ -126,11 +128,12 @@ internal sealed partial class Commerce
             Bids = Saved(bids),
             Shops = Saved(shops, (_, s) => new ShopState(s.Permit, s.Produced, s.Expenses, s.Revenue, s.Closed)
             {
-                Input = s.Company == null ? s.Input : null,
                 Company = s.Company is not { } b ? null : new(b.Input, b.Equipment, b.Tool, SavedMap(b.Costs, c => c) ?? [], b.Spent, b.Losses)
                 {
                     Reason = b.Reason, Supply = b.Supply?.Policy.EventId
-                }
+                },
+                Input = Unclear(s, s.Permit.Reference!, s.Input),
+                Equipment = Unclear(s, s.Permit.Tool!, s.Equipment)
             }),
             Applications = Saved(applications),
             ShiftsLeft = SavedMap(shiftsLeft, n => n),
@@ -154,6 +157,9 @@ internal sealed partial class Commerce
             BatchTools = SavedMap(batchTools, n => n)
         };
     }
+
+    private string? Unclear(Shop s, string lot, string? good) =>
+        dropped > 0 && !s.Closed && s.Company == null && lots.GetValueOrDefault(lot)?.Good != good ? good : null;
 
     // JSON can hold null where a row belongs.
     private static IEnumerable<T> Each<T>(T[]? rows)
@@ -192,7 +198,7 @@ internal sealed partial class Commerce
             ModuleCatalog.CheckId(e.Input.EventId, "eventId");
             CheckFields(e.Input);
             if (!log.TryAdd(e.Input.EventId, e)) throw new InvalidDataException("Duplicate trade.");
-            Check(e.Input.Tick >= last);
+            Check(e.Input.Tick >= last && e.Rules is null or 1);
             last = e.Input.Tick;
         }
         Tick = state.Tick;
@@ -229,16 +235,18 @@ internal sealed partial class Commerce
         Load(state.Bids, bids, b => b.EventId);
         foreach (var row in Each(state.Shops))
         {
-            if (row.Input != null) ModuleCatalog.CheckId(row.Input, "good");
+            var shop = new Shop(row.Permit) { Produced = row.Produced, Expenses = row.Expenses, Revenue = row.Revenue, Closed = row.Closed };
             Check((row.Company == null) == (row.Permit.Business == null));
-            Check(row.Company == null || row.Input == null);
-            var shop = new Shop(row.Permit, row.Company?.Input ?? row.Input) { Produced = row.Produced, Expenses = row.Expenses, Revenue = row.Revenue, Closed = row.Closed };
             if (row.Company is { } c)
             {
                 shop.Company = new(row.Permit, c.Input, c.Equipment) { Tool = c.Tool, Spent = c.Spent, Losses = c.Losses, Reason = c.Reason, Supply = c.Supply == null ? null : plans[c.Supply] };
                 shop.Company.Costs.Clear();
                 Load(c.Costs, shop.Company.Costs, n => n);
             }
+            foreach (string? good in new[] { row.Input, row.Equipment }) if (good != null) ModuleCatalog.CheckId(good, "good");
+            shop.Input = row.Company?.Input ?? row.Input ?? lots.GetValueOrDefault(row.Permit.Reference!)?.Good;
+            shop.Equipment = row.Company?.Equipment ?? row.Equipment ?? lots.GetValueOrDefault(row.Permit.Tool!)?.Good;
+            Check(row.Input == null || row.Input != row.Permit.Good);
             shops.Add(row.Permit.EventId, shop);
         }
         Load(state.Applications, applications, a => a.EventId);
@@ -288,6 +296,7 @@ internal sealed partial class Commerce
         var replayed = Replay(events, bank, world);
         (replayed.retain, replayed.nextDrop) = (retain, nextDrop);
         if (!Text(replayed.CaptureState()).AsSpan().SequenceEqual(Text(CaptureState()))) throw new InvalidDataException("The saved trade state doesn't match its trades.");
+        foreach (var (id, shop) in shops) (shop.Input, shop.Equipment) = (replayed.shops[id].Input, replayed.shops[id].Equipment);
     }
 
     private static byte[] Text(TradeState state) => JsonSerializer.SerializeToUtf8Bytes(state, EngineSession.Json);
@@ -316,9 +325,7 @@ internal sealed partial class Commerce
         Check(bids.Values.All(b => b is { Kind: "freightBid", Transit: not null, Due: not null }));
         Check(applications.Values.All(a => a is { Kind: "applyWork", Due: not null } && (a.Term != null) == shiftsLeft.ContainsKey(a.EventId)));
         Check(shiftsLeft.All(s => s.Value > 0 && applications.ContainsKey(s.Key)));
-        Check(shops.Values.All(s => s is { Permit.Kind: "workshop", Permit.Due: not null, Permit.UnitCost: not null } &&
-            (s.Input == null || s.Input != s.Permit.Good) && (s.Company == null || s.Input == s.Company.Input) &&
-            s.Produced >= 0 && s.Produced <= s.Permit.Units));
+        Check(shops.Values.All(s => s is { Permit.Kind: "workshop", Permit.Due: not null, Permit.UnitCost: not null } && s.Produced >= 0 && s.Produced <= s.Permit.Units));
         Check(restocks.All(r => plans.ContainsKey(r.Key) && r.Value.Company != null));
         Check(shops.Values.All(s => s.Company?.Supply is not { } plan || restocks.GetValueOrDefault(plan.Policy.EventId) == s));
         Check(shipments.Keys.All(deliveries.ContainsKey) && selling.Keys.All(shipments.ContainsKey) && recognized.All(selling.ContainsKey));
