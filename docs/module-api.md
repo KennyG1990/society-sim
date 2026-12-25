@@ -32,6 +32,7 @@ Optional capabilities share the same session and checkpoint. Read the module cat
 | behavior | [Asking for help](help-seeking.md) | setHelpPolicy, helpIntent, respondHelp |
 | behavior | [Partial work](progress.md) | interruptActivity, continueActivity |
 | behavior | [Changing environments](habitat.md) | reviseHabitat, knownSite, reportHazard, hazardStatus, setDiscretionaryPolicy, discretionaryStatus |
+| behavior | [Choose a place](place-choices.md) | defineRubric, setCharacter, reportHome, characterStatus, choosePlace |
 | behavior | [Personal route learning](route-learning.md) | setRouteLearning, routeStatus, elapsed on travel receipts |
 | behavior | [Multi-stage orders](procedures.md) | defineProcedure, openOrder, reportFacility, orderStatus, transferOrder, returnOrder, orderFact, cancelOperation, postShortageOrder, claimShortageOrder, releaseShortageOrder, cancelShortageOrder, shortageStatus, work on execution receipts |
 | behavior | [Stationary custody](stationary-custody.md) | depositOrder, reportPickup, collect on execution receipts |
@@ -119,7 +120,7 @@ A valid setup returns a `providers` map. For `incidentReports`, choose the host 
 
 ## Change the selection while playing
 
-The CLI's `modules` response lists each module's inputs and operations. Its top-level `sessionOperations` lists `configure`, `sessionStats`, `beginDeltaFeed`, `pollDeltas`, `endDeltaFeed`, `deltaFeedStatus`, `forkSession`, `forkCall`, `forkStatus`, `closeFork`, `inspectActor`, `applyHostFrame`, `save`, `beginSave`, `saveStatus` and `exportCheckpoint`. Call `sessionStats` without data to read the current world, enabled modules and entity counts. See [host ergonomics](host-ergonomics.md) for opt-in delta streaming, counterfactual forks and epistemic inspection. Checkpoint writes require a slot path, a save status lookup requires a ticket, and `exportCheckpoint` writes a lockless atomic snapshot to a specified destination path (`locklessCheckpointExport: 1`; see [runtime longevity](runtime-longevity.md)). The [operator console](operator-console.md) hosts the same session behind a local named pipe.
+The CLI's `modules` response lists each module's inputs and operations. Its top-level `sessionOperations` lists `configure`, `sessionStats`, `limitStatus`, `beginDeltaFeed`, `pollDeltas`, `endDeltaFeed`, `deltaFeedStatus`, `forkSession`, `forkCall`, `forkStatus`, `closeFork`, `inspectActor`, `applyHostFrame`, `save`, `beginSave`, `saveStatus` and `exportCheckpoint`. Call `sessionStats` without data to read the current world, enabled modules and entity counts, and `limitStatus` to read [how full each limit is](limits.md). See [host ergonomics](host-ergonomics.md) for opt-in delta streaming, counterfactual forks and epistemic inspection. Checkpoint writes require a slot path, a save status lookup requires a ticket, and `exportCheckpoint` writes a lockless atomic snapshot to a specified destination path (`locklessCheckpointExport: 1`; see [runtime longevity](runtime-longevity.md)). The [operator console](operator-console.md) hosts the same session behind a local named pipe.
 
 For a game with zero NPCs, this is a complete opening manifest:
 

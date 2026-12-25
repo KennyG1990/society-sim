@@ -215,6 +215,8 @@ internal sealed partial class Behavior
 {
     internal Func<string, bool>? WorkdayOwned { get; set; }
     internal Func<string, bool>? ActorDeparted { get; set; }
+    /// <summary>The tick at which an actor died or left for good.</summary>
+    internal Func<string, long?>? ActorEnded { get; set; }
     internal Func<string, bool>? ActorCanWork { get; set; }
     internal Action<long, string, string?, string?, string?>? ShortageDelta { get; set; }
 
@@ -301,14 +303,15 @@ internal sealed partial class Behavior
             !subjects.Contains(stored.SubjectId),
             "Duplicate shortage order or subject.");
         Require(!keptCompletionOrders.Contains(stored.OrderId),"Order ID belongs to finished work that granted skill.");
-        if (RuntimeRetainSettledOrders is int retainOrders && retainOrders < 4096)
+        if (RuntimeRetainSettledOrders is int retainOrders && retainOrders < MaxOrders)
         {
-            int trigger = Math.Min(4096, Math.Max(retainOrders * 2, retainOrders + 64));
-            if (shortages.Count >= 4096) PruneSettledWorkSlots(retainOrders, requireShortageSlot: true);
+            int trigger = Math.Min(MaxOrders, Math.Max(retainOrders * 2, retainOrders + 64));
+            if (shortages.Count >= MaxOrders) PruneSettledWorkSlots(retainOrders, requireShortageSlot: true);
             if (ReservedBatchSlots >= trigger) PruneSettledWorkSlots(retainOrders, requireShortageSlot: false);
         }
-        Require(shortages.Count < 4096 && ReservedBatchSlots < 4096 && subjects.Add(stored.SubjectId),
-            "Order limit reached.");
+        // Every ticket has its own slot, so this covers the tickets as well.
+        OrderLimit.Require(ReservedBatchSlots, null, RuntimeRetainSettledOrders);
+        subjects.Add(stored.SubjectId);
 
         string initialStatus = "open";
         if (stored.ShortageTargetId is string tid &&
@@ -446,9 +449,9 @@ internal sealed partial class Behavior
         }
         else
         {
-            if (RuntimeRetainSettledOrders is int retainOrders && retainOrders < 4096 && batches.Count >= 4096)
+            if (RuntimeRetainSettledOrders is int retainOrders && retainOrders < MaxOrders && batches.Count >= MaxOrders)
                 PruneSettledWorkSlots(retainOrders, requireShortageSlot: false);
-            Require(batches.Count < 4096, "Order limit reached.");
+            OrderLimit.Require(batches.Count, null, RuntimeRetainSettledOrders);
             batches.Add(o.OrderId, Claimed(st, actorId));
         }
         carrying.Add(actorId, o.OrderId);

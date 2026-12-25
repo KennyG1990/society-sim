@@ -164,15 +164,16 @@ internal sealed partial class Commerce
             t.Wage is >0 and <=1000000000 && t.Other==null && t.InterestBps==0 && t.Due>=t.Tick);
         if (t.Kind=="applyWork")
         {
-            Check(applications.Count<256 && t.Reference==null && t.Price==0 && t.Waste==0 &&
+            Check(t.Reference==null && t.Price==0 && t.Waste==0 &&
                 t.Tool==null && !applications.Values.Any(x=>x.ActorId==who && x.Site==t.Site && x.Good==t.Good));
+            ApplicationLimit.Require(applications.Count);
             Enlist(t);
             applications.Add(t.EventId,t);
             return;
         }
         Check(t.Reference!=null && t.Tool!=null && t.Tool!=t.Reference && t.Price is >0 and <=1000000000 &&
             t.UnitCost is >=0 and <=1000000000 && t.Waste<=1000 &&
-            shops.Values.Count(s=>!s.Closed)<64 && !shops.Values.Any(s=>!s.Closed &&
+            !shops.Values.Any(s=>!s.Closed &&
                 (s.Permit.Reference==t.Reference || s.Permit.Tool==t.Tool)));
         if (t.Business!=null) Check(!Assigned(t.Reference!) && !Assigned(t.Tool!));
         else Check(!shops.Values.Any(s=>!s.Closed && s.Company is {} b &&
@@ -180,6 +181,7 @@ internal sealed partial class Commerce
         if (t.Study!=null) ModuleCatalog.CheckId(t.Study,"study");
         var input=Free(t.Reference!,who);
         Check(input.Site==t.Site && input.Good!=t.Good && Free(t.Tool!,who).Site==t.Site);
+        WorkshopLimit.Require(OpenShops);
         var created=new Shop(t, input.Good);
         StartCompany(created,input,lots[t.Tool!]);
         shops.Add(t.EventId,created);

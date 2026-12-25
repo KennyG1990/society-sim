@@ -30,7 +30,8 @@ internal sealed partial class Behavior
         var current = new Sighting(mind.Place, tick, exits, seen)
         {
             Sheltered = site.Sheltered == true ? true : null,
-            Tags = site.Tags?.ToArray()
+            Tags = site.Tags?.ToArray(),
+            Attributes = site.Attributes
         };
         var retained = mind.Sightings.Where(s => s.SiteId != mind.Place && tick - s.Tick < World.Retention);
         if (CurrentMapRevision > 0 || passages.Count > 0)

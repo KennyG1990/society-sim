@@ -41,11 +41,14 @@ internal sealed partial class Behavior
                 Require(placed.Add(id), "A target may occupy only one site.");
             }
             var tags = NormalizeSiteTags(site.Tags, restoring);
+            var attributes = Levels(site.Attributes, MaxSiteAttributes, MaxPoints, "attributes");
+            Require(!restoring || Same(attributes, site.Attributes), "Invalid saved site attributes.");
             map.Add(new(site.SiteId, site.Neighbors.Order(StringComparer.Ordinal).ToArray(),
                 site.Targets.Order(StringComparer.Ordinal).ToArray())
             {
                 Sheltered = site.Sheltered == true ? true : null,
-                Tags = tags
+                Tags = tags,
+                Attributes = attributes
             });
         }
         foreach (var site in map)
@@ -110,7 +113,7 @@ internal sealed partial class Behavior
             Require(prior.Profile == profile, "Conflicting enrollment.");
             return false;
         }
-        Require(minds.Count < 100000, "Population limit reached.");
+        ActorLimit.Require(minds.Count);
         Require(!retiredSites.Contains(profile.Home),"Cannot start at a retired site.");
         var actor = actors[profile.ActorId];
         Require(actor.Last?.State != "pending" && (actor.Last?.Turn ?? 0) < long.MaxValue - MaxTick,
@@ -369,6 +372,13 @@ internal sealed partial class Behavior
         }
     }
 
+    // What a host reads is its own. The engine shares these lists between a site and everybody who has seen it.
+    private static Sighting CopySighting(Sighting s) => s with
+    {
+        Exits = [.. s.Exits], Targets = [.. s.Targets], Costs = s.Costs?.ToArray(), Closed = s.Closed?.ToArray(), Removed = s.Removed?.ToArray(),
+        Tags = s.Tags?.ToArray(), Attributes = s.Attributes == null ? null : new(s.Attributes, StringComparer.Ordinal)
+    };
+
     public AutonomyView Status(MindQuery query)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -377,9 +387,7 @@ internal sealed partial class Behavior
         return new(tick, lastRequest?.Batch ?? 0, minds.Count, waiting, queue.Count == 0 ? null : queue.Min.Due,
             actor == null ? null : actor with
             {
-                Sightings = actor.Sightings.Select(s => s with { Exits = [.. s.Exits], Targets = [.. s.Targets],
-                    Costs=s.Costs?.ToArray(),Closed=s.Closed?.ToArray(),Removed=s.Removed?.ToArray(),
-                    Tags=s.Tags?.ToArray() }).ToArray(),
+                Sightings = actor.Sightings.Select(CopySighting).ToArray(),
                 Techniques = [.. actor.Techniques], Experience = [.. actor.Experience],
                 Goals=actor.Goals?.ToArray(), Directions=actor.Directions?.ToArray(),
                 Help=actor.Help is {} h ? h with { Policy=CopyHelp(h.Policy) } : null,

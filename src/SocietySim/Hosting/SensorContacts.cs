@@ -306,6 +306,14 @@ internal sealed class SensorsBook
     internal const int MaxSweepCoverage = 4_096;
     internal const int MaxSweepTicksPerLocation = 256;
     internal const int MaxPolicySpans = 128;
+    private static readonly Limit PolicyLimit = new("sensorPolicies", MaxPolicies);
+    private static readonly Limit TrackLimit = new("sensorTracks", MaxTracks);
+    private static readonly Limit PolicySpanLimit = new("sensorPolicyChanges", MaxPolicySpans, "track");
+    internal LimitUse[] Limits() =>
+    [
+        PolicyLimit.Use(affiliationPolicies.Count), TrackLimit.Use(activeTracks.Count(t => !IsLostAt(t, Tick))),
+        PolicySpanLimit.Fullest(activeTracks.Select(t => (t.TrackId, t.PriorSpans?.Count ?? 0)))
+    ];
     internal const int MaxTransitionHistory = 1_024;
     internal const int MaxEvents = 65_536;
     internal const long MaxFoldedSensors = long.MaxValue / 2;
@@ -466,6 +474,9 @@ internal sealed class SensorsBook
         UnindexSecondary(t);
     }
 
+    private bool IsLostAt(TrackRuntime t, long atTick) =>
+        ComputeTransitions(t.LastObservedTick, t.AnchorTick, t.AnchorConfidence, PolicyFor(t.AffiliationId)).Item2 <= atTick;
+
     private bool HasEvictableTrackAt(long atTick, string? protectedTrackId = null)
     {
         int protectedTerminal = protectedTrackId != null &&
@@ -477,9 +488,7 @@ internal sealed class SensorsBook
         foreach (var t in activeTracks)
         {
             if (t.TrackId == protectedTrackId) continue;
-            var (_, tLost, _, _) = ComputeTransitions(
-                t.LastObservedTick, t.AnchorTick, t.AnchorConfidence, PolicyFor(t.AffiliationId));
-            if (tLost <= atTick) return true;
+            if (IsLostAt(t, atTick)) return true;
         }
         return false;
     }
@@ -938,7 +947,7 @@ internal sealed class SensorsBook
                 req.SweepDisprovesUntrackedSightings ?? basePolicy.SweepDisprovesUntrackedSightings);
             ValidatePolicy(candidate);
             if (req.AffiliationId != null && !affiliationPolicies.ContainsKey(req.AffiliationId))
-                Require(affiliationPolicies.Count < MaxPolicies, "Maximum affiliation sensor policy limit exceeded.");
+                PolicyLimit.Require(affiliationPolicies.Count);
         }
 
         foreach (var t in activeTracks)
@@ -950,8 +959,7 @@ internal sealed class SensorsBook
             var curPol = PolicyFor(t.AffiliationId);
             var (_, curLost, _, _) = ComputeTransitions(t.LastObservedTick, t.AnchorTick, t.AnchorConfidence, curPol);
             if (curLost <= req.Tick) continue;
-            Require((t.PriorSpans?.Count ?? 0) < MaxPolicySpans,
-                $"Maximum sensor policy history spans ({MaxPolicySpans}) reached on track '{t.TrackId}'.");
+            PolicySpanLimit.Require(t.PriorSpans?.Count ?? 0, t.TrackId);
         }
 
         var prevDefaultPolicy = defaultPolicy;
@@ -1124,8 +1132,7 @@ internal sealed class SensorsBook
         }
         else if (tracks.Count >= MaxTracks)
         {
-            Require(foldedTracks < MaxFoldedSensors && HasEvictableTrackAt(req.Tick),
-                "Maximum sensor track count reached.");
+            if (foldedTracks >= MaxFoldedSensors || !HasEvictableTrackAt(req.Tick)) TrackLimit.Require(tracks.Count);
         }
 
         transitions = AdvanceTo(req.Tick, affectedAffiliations, wakeSites, ref wakeAllSites, sitesInRegion);
@@ -1454,8 +1461,7 @@ internal sealed class SensorsBook
         Require(tracks.TryGetValue(req.SourceTrackId, out var src) && src.AffiliationId == req.FromAffiliationId,
             "Unknown source track for fromAffiliationId.");
         if (tracks.Count >= MaxTracks)
-            Require(foldedTracks < MaxFoldedSensors && HasEvictableTrackAt(req.Tick, req.SourceTrackId),
-                "Maximum sensor track count reached.");
+            if (foldedTracks >= MaxFoldedSensors || !HasEvictableTrackAt(req.Tick, req.SourceTrackId)) TrackLimit.Require(tracks.Count);
         Require(src.Hops < MaxHops, "Maximum sensor sharing hop limit exceeded.");
 
         ValidateActorWithAffiliation(req.SenderActorId, req.FromAffiliationId, "senderActorId", ids, isDeparted);

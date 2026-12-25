@@ -358,7 +358,7 @@ internal sealed partial class Behavior
                 int trigger = Math.Min(MaxHazards, Math.Max(retainHazards * 2, retainHazards + 16));
                 if (hazards.Count >= trigger) PruneSettledHazards(retainHazards);
             }
-            Require(hazards.Count < MaxHazards, "Hazard limit reached.");
+            HazardLimit.Require(hazards.Count, null, RuntimeRetainSettledHazards);
         }
 
         var nextRecord = new HazardRecord(
@@ -867,10 +867,13 @@ internal sealed partial class Behavior
         };
     }
 
-    private void PruneSettledHazards(int retain)
+    // The hazards that must stay. With the setting off all do.
+    private int HazardsInUse => hazards.Count - (HazardLimit.On(RuntimeRetainSettledHazards) ? SettledHazards().Count : 0);
+
+    private List<(long SettledAt, long Tick, string ConditionId)> SettledHazards()
     {
         HashSet<string>? pinned = null;
-        List<(long SettledAt, long Tick, string ConditionId)>? candidates = null;
+        List<(long SettledAt, long Tick, string ConditionId)> candidates = [];
         foreach (var h in hazards.Values)
         {
             if (h.Active && (!h.ExpiryEmitted || h.Until is not long hu || tick < hu))
@@ -884,11 +887,16 @@ internal sealed partial class Behavior
             }
             if (pinned.Contains(h.ConditionId))
                 continue;
-            candidates ??= [];
             long settledAt = !h.Active ? h.Tick : (h.Until ?? h.Tick);
             candidates.Add((settledAt, h.Tick, h.ConditionId));
         }
-        if (candidates == null || candidates.Count == 0) return;
+        return candidates;
+    }
+
+    private void PruneSettledHazards(int retain)
+    {
+        var candidates = SettledHazards();
+        if (candidates.Count == 0) return;
         int overCap = Math.Max(0, hazards.Count - (MaxHazards - 1));
         int toRemove = Math.Min(candidates.Count, Math.Max(Math.Max(0, candidates.Count - retain), overCap));
         if (toRemove == 0) return;

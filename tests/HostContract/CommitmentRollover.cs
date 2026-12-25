@@ -11,7 +11,7 @@ using SocietySim.Hosting;
 internal static class CommitmentRolloverContract
 {
     private const int Max = 32;
-    private const string Full = "Commitment limit reached.", Over = "The window of this commitment is already over.",
+    private const string Full = "The limit 'commitments' of actor 'ada' is reached: 32.", Over = "The window of this commitment is already over.",
         Unknown = "Unknown commitment. A new one starts at revision 1.";
     private static readonly string?[] Formats = [null, "br1", "br2"];
 
@@ -700,7 +700,11 @@ internal static class CommitmentRolloverContract
             }
             // A different window under a known ID is refused before anything this test is about.
             if (said.LastOrDefault(x => x.GoalId == c.GoalId) is { } known && (known.Start, known.End, known.Period, known.TargetId) != (c.Start, c.End, c.Period, c.TargetId) && model.List.Split(' ').Any(x => x.StartsWith(c.GoalId + ":", StringComparison.Ordinal))) continue;
+            bool fresh = !model.List.Split(' ').Any(x => x.StartsWith(c.GoalId + ":", StringComparison.Ordinal));
+            LimitUse[] rows = [LimitProbe.Row(steady, "commitments"), LimitProbe.Row(moved, "commitments")];
             string expected = model.Set(c), one = Set(steady, c), two = Set(moved, c);
+            if (fresh && expected is "true" or Full)
+                Require(rows.All(r => r.OwnerId == "ada" && r.Used < Max == (expected == "true")), $"Seed {Seed}, call {call}, tick {model.Tick}, {c.GoalId}: {expected}, but the overview was {rows[0]} and {rows[1]}.");
             Require(one == expected && two == expected, $"Seed {Seed}, call {call}, tick {model.Tick}, {c.GoalId}: expected {expected}, got {one} and {two}.");
             if (expected == "true") { accepted++; said.Add(c); } else if (expected != "false") refused++;
             foreach (var game in new[] { steady, moved })
