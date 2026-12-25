@@ -156,7 +156,10 @@ internal sealed partial class Behavior
         (passages.GetValueOrDefault((from, to))?.Open ?? true);
 
     private bool OpenFor(string actorId, string from, string to) =>
-        Open(from, to) && RegionTransitBlocked?.Invoke(actorId, from, to) != true;
+        Open(from, to) && !HiddenFrom(actorId, from, to);
+
+    // Nobody sees a way that a border closes to them, or whether it's still there.
+    private bool HiddenFrom(string actorId, string from, string to) => RegionTransitBlocked?.Invoke(actorId, from, to) == true;
 
     internal void WakeForRegionSites(HashSet<string> affectedSites, long wakeTick)
     {
@@ -376,7 +379,7 @@ internal sealed partial class Behavior
     // What a host reads is its own. The engine shares these lists between a site and everybody who has seen it.
     private static Sighting CopySighting(Sighting s) => s with
     {
-        Exits = [.. s.Exits], Targets = [.. s.Targets], Costs = s.Costs?.ToArray(), Closed = s.Closed?.ToArray(), Removed = s.Removed?.ToArray(),
+        Hidden = null, Exits = [.. s.Exits], Targets = [.. s.Targets], Costs = s.Costs?.ToArray(), Closed = s.Closed?.ToArray(), Removed = s.Removed?.ToArray(),
         Tags = s.Tags?.ToArray(), Attributes = s.Attributes == null ? null : new(s.Attributes, StringComparer.Ordinal)
     };
 

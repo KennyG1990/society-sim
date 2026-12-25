@@ -378,7 +378,9 @@ internal sealed partial class Behavior
             Require(exits.All(x=>Map.HasExit(site.SiteId,x)) && exits.Distinct().Count()==exits.Length &&
                 (sight.Removed??[]).All(retiredSites.Contains) &&
                 (sight.Costs??[]).All(c=>c!=null && sight.Exits.Contains(c.To) && c.Ticks is >1 and <=10000) &&
-                (sight.Costs??[]).Select(c=>c.To).Distinct().Count()==(sight.Costs?.Length??0),"Invalid remembered map.");
+                (sight.Costs??[]).Select(c=>c.To).Distinct().Count()==(sight.Costs?.Length??0) &&
+                (sight.Hidden??[]).All(x=>x!=null && Map.HasExit(site.SiteId,x) && !sight.Exits.Contains(x)) &&
+                (sight.Hidden??[]).Zip((sight.Hidden??[]).Skip(1)).All(p=>string.CompareOrdinal(p.First,p.Second)<0),"Invalid remembered map.");
             Require(visited.Add(site.SiteId) && sight.Tick >= 0 && sight.Tick <= tick,
                 "Invalid saved sighting.");
             var seen = new HashSet<string>(StringComparer.Ordinal);
