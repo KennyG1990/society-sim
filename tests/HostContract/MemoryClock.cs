@@ -67,6 +67,7 @@ internal static class MemoryClockContract
     }
 
     // One module at a time is ahead of everything else. Later the world is opened with nothing but memories.
+    // Institutions aren't here, because nobody can switch them off once they have records.
     public static void EveryModuleCounts(string directory)
     {
         var ahead = new (string Module, Action<EngineSession> Act)[]
@@ -79,6 +80,21 @@ internal static class MemoryClockContract
             ("supply", g => g.DefineSupplyNode(new("e", 100, "barn", "depot", "fuel", 0, AffiliationId: "north"))),
             ("queues", g => g.DefineQueueRecipe(new("e", 100, "cloth", "loom", WorkRequired: 2))),
             ("diplomacy", g => g.DefineDiplomaticTreaty(new("e", 100, "peace", "establish", "truce", ["north", "south"]))),
+            ("behavior", g =>
+            {
+                g.SetupAutonomy(new([new("yard", [], [])]));
+                g.AdvanceAutonomy(new(100, 512, 1));
+            }),
+            ("commerce", g => g.Trade(new("e", "stock", "ada", 100, Site: "yard", Good: "flour", Units: 1))),
+            ("markets", g => g.ConfigureMarket(new("e", 100, "yard", "flour", 5, 1, 10, 500, 10))),
+            ("coalitions", g => g.FormCoalition(new("e", 100, "union", "ada", "guild"))),
+            ("affect", g =>
+            {
+                g.SetMoodPolicy(new(0, BaselineMorale: 50));
+                g.AdvanceMood(new(100));
+            }),
+            ("skills", g => g.SetStartingSkill(new("e", 100, "ada", "sewing", 1, "host"))),
+            ("network", g => g.DefineSettlement(new("e", 100, "town"))),
             ("workday", g =>
             {
                 foreach (string who in new[] { "ada", "bob" }) g.OpenAccount(new(who, "coin", 50));

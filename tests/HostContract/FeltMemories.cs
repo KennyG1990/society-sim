@@ -21,6 +21,7 @@ internal static class FeltMemoriesContract
         EvenIfNothingChanges(directory);
         StillAmongTheNewest(directory);
         NewestLeavesRoom(directory);
+        NewestStaysOnesOwn(directory);
         RandomWorlds(directory);
         BrokenSaves(directory);
         Console.WriteLine("PASS: FeltMemories (#442)");
@@ -236,6 +237,38 @@ internal static class FeltMemoriesContract
         ann = Again(2);
         Require(ann == "fall song walk", $"The fall is among her newest two, so the song is the one she keeps for its weight. She knows {ann}.");
         s.Dispose();
+    }
+
+    /// <summary>What's still among somebody's newest stays for them alone, and only what they still remember counts. So Bob can't tell whether the fall moved Ann, too.</summary>
+    private static void NewestStaysOnesOwn(string directory)
+    {
+        foreach (bool annToo in new[] { false, true })
+            foreach (bool forgotten in new[] { false, true })
+            {
+                string slot = Slot(directory);
+                int keep = forgotten ? 0 : 1;
+                var s = Start(World(keep), slot);
+                s.SetMemoryPolicy(new(1, RetainWeighty: 1, FadePerWindow: 1_000, FadeWindowTicks: 100) { DeriveFromAffect = true });
+                // Either the fall moves both of them, or Bob only keeps the walk before it.
+                s.Observe(new(forgotten ? "walk" : "fall", 5, "It happened.", ["ann", "bob"]));
+                s.Observe(new(forgotten ? "fall" : "feast", 6, "It happened.", ["ann", "bob"]));
+                s.RecordMoodCause(new("m1", 7, "bob", "shock", EvidenceId: forgotten ? "walk" : "fall"));
+                s.RecordMoodCause(new("m2", 7, "ann", "shock", EvidenceId: annToo ? "fall" : null, Private: true));
+                void Again()
+                {
+                    s.Save();
+                    s.Dispose();
+                    s = EngineSession.Connect(World(keep + 1), slot);
+                }
+                Again();
+                s.Observe(new("song", 500, "They sang.", forgotten ? ["cleo"] : ["bob", "cleo"]));
+                Again();
+                string Knows(string who) => string.Join(" ", s.Recall(who, 256).Select(m => m.EventId).Order(StringComparer.Ordinal));
+                string bob = forgotten ? "walk" : "feast song", ann = forgotten ? annToo ? "fall" : "" : annToo ? "fall feast" : "feast";
+                Require(Knows("bob") == bob, $"The fall moved Ann {annToo}, forgotten {forgotten}: Bob knows '{Knows("bob")}', not '{bob}'.");
+                Require(Knows("ann") == ann, $"The fall moved Ann {annToo}, forgotten {forgotten}: Ann knows '{Knows("ann")}', not '{ann}'.");
+                s.Dispose();
+            }
     }
 
     /// <summary>What counts is what the event says, not what it changes: nobody can feel better than well, and a cause of which there can be only so many counts no further.</summary>
