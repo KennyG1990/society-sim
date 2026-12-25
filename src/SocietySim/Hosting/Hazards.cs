@@ -805,7 +805,7 @@ internal sealed partial class Behavior
     private static long DangerScore(Mind mind, int severity)
     {
         long now = HazardScore(severity);
-        return severity > 0 && mind.Shelter is { Status: "seeking", TargetSiteId: { } aim } && aim != mind.Place && mind.Choice is { Reason: "shelter", Value: { } left }
+        return severity > 0 && mind.Shelter?.TargetSiteId is { } aim && aim != mind.Place && mind.Choice is { Reason: "shelter", Value: { } left }
             ? Math.Max(now, left) : now;
     }
 

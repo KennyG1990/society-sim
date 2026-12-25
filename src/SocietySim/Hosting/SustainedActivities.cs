@@ -1404,7 +1404,7 @@ internal sealed partial class Behavior
         activeSustainedByActor[id] = occ;
         mind = ClearDiscretionaryForPreemption(mind, "sustained");
         if (mind.Shelter != null && sites[mind.Place].Sheltered != true)
-            mind = StopLooking(mind);
+            mind = mind with { Shelter = null };
         return mind with
         {
             Step = null,

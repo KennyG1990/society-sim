@@ -35,10 +35,13 @@ internal static partial class DangerOnTheWayContract
         private readonly string slot;
         private readonly bool host;
 
-        internal Land(string slot, string roads, string pantries = "attic", string start = "home", int food = 100, int decay = 0, string execution = "sim", string? encoding = null, string more = "", int retention = 5_000)
+        internal Land(string slot, string roads, string pantries = "attic", string start = "home", int food = 100, int decay = 0, string execution = "sim", string? encoding = null, string more = "", int retention = 5_000, bool forgetsStorms = false)
         {
             (this.slot, host) = (slot, execution == "host");
-            manifest = new(1, "danger", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"]) { CheckpointEncoding = encoding };
+            manifest = new(1, "danger", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"])
+            {
+                CheckpointEncoding = forgetsStorms ? "br2" : encoding, Compaction = forgetsStorms ? new CompactionPolicy(8, 8, 8) { RetainSettledHazards = 0 } : null
+            };
             var ways = roads.Split(' ').SelectMany(road =>
             {
                 string[] parts = road.Split(':', '-', '>');
@@ -108,25 +111,36 @@ internal static partial class DangerOnTheWayContract
         {
             while (Now < tick)
             {
-                bool caughtUp;
-                do
-                {
-                    var now = Game.AdvanceAutonomy(new(jump ? tick : Math.Min(tick, Now + 1), 512, Game.ReadAutonomy(new()).Batch + 1));
-                    Log.AddRange(now.Events);
-                    caughtUp = now.CaughtUp;
-                    if (!host || Mind is not { Waiting: true, Step: { } step } m) continue;
-                    if (HoldWork && step.Work != null && step.Destination == m.Place) return;
-                    if (m.Place == Broken && step.Destination == Broken) { Game.RespondAutonomy(new(Me, step.Token, false)); continue; }
-                    if (m.Place == Danger && step.Destination == Refuse) { Game.RespondAutonomy(new(Me, step.Token, false)); Change("disconnect", Danger, Refuse); continue; }
-                    Game.RespondAutonomy(new(Me, step.Token, true) { Work = step.Work is not { } work ? null : new(work.OrderId, work.SubjectId, work.Quantity, work.Output, m.Place, "guild"),
-                        Asset = step.Asset == null ? null : new("kit", Me, "keeper", "attic", "good", "guild", 1, PossessionConfirmed: true) });
-                    if (step.Destination != m.Place) Log.Add(new(Me, Now, "arrived", step.Destination));
-                } while (!caughtUp);
-                if (!reopen) continue;
-                Game.Save();
-                Game.Dispose();
-                Game = EngineSession.Connect(manifest, slot);
+                if (!Once(jump ? tick : Math.Min(tick, Now + 1))) return;
+                if (reopen) Reopen();
             }
+        }
+
+        internal void Reopen()
+        {
+            Game.Save();
+            Game.Dispose();
+            Game = EngineSession.Connect(manifest, slot);
+        }
+
+        /// <summary>Everything until this tick, which can be the current one. False if they're holding their work.</summary>
+        internal bool Once(long until)
+        {
+            bool caughtUp;
+            do
+            {
+                var now = Game.AdvanceAutonomy(new(until, 512, Game.ReadAutonomy(new()).Batch + 1));
+                Log.AddRange(now.Events);
+                caughtUp = now.CaughtUp;
+                if (!host || Mind is not { Waiting: true, Step: { } step } m) continue;
+                if (HoldWork && step.Work != null && step.Destination == m.Place) return false;
+                if (m.Place == Broken && step.Destination == Broken) { Game.RespondAutonomy(new(Me, step.Token, false)); continue; }
+                if (m.Place == Danger && step.Destination == Refuse) { Game.RespondAutonomy(new(Me, step.Token, false)); Change("disconnect", Danger, Refuse); continue; }
+                Game.RespondAutonomy(new(Me, step.Token, true) { Work = step.Work is not { } work ? null : new(work.OrderId, work.SubjectId, work.Quantity, work.Output, m.Place, "guild"),
+                    Asset = step.Asset == null ? null : new("kit", Me, "keeper", "attic", "good", "guild", 1, PossessionConfirmed: true) });
+                if (step.Destination != m.Place) Log.Add(new(Me, Now, "arrived", step.Destination));
+            } while (!caughtUp);
+            return true;
         }
 
         internal void Commit(string id, int importance, string? place, bool lead = false, string action = "work", int ticks = 5_000, long wait = 0)
@@ -1812,7 +1826,7 @@ internal static partial class DangerOnTheWayContract
         ("smaller first", SmallerFirst), ("work farther on", WorkFartherOn), ("two desks", TwoDesks), ("early", Early), ("nowhere near", NowhereNear), ("way back", WayBack),
         ("not any more", NotAnyMore), ("left unfinished", LeftUnfinished), ("saved", Saved),
         ("worst place", WorstPlace), ("only the fast", OnlyTheFast), ("other choices", OtherChoices), ("rights", Rights), ("any map", AnyMap), ("which other", WhichOther), ("roof in time", RoofInTime), ("still in time", StillInTime), ("leads and rights", LeadsAndRights), ("goal ways", GoalWays), ("order ways", OrderWays), ("without danger", WithoutDanger),
-        ("called off", CalledOff), ("before a job opens", BeforeAJobOpens), ("from afar", FromAfar), ("nothing new", NothingNew), ("another end", AnotherEnd), ("back again", BackAgain), ("home again", HomeAgain), ("getting up", GettingUp), ("changing storm", ChangingStorm), ("another storm", AnotherStorm), ("any map in a storm", AnyMapInAStorm), ("long storm", LongStorm), ("any map in a long storm", AnyMapInALongStorm), ("broken storm saves", BrokenStormSaves),
+        ("called off", CalledOff), ("before a job opens", BeforeAJobOpens), ("from afar", FromAfar), ("nothing new", NothingNew), ("another end", AnotherEnd), ("back again", BackAgain), ("home again", HomeAgain), ("getting up", GettingUp), ("changing storm", ChangingStorm), ("another storm", AnotherStorm), ("any map in a storm", AnyMapInAStorm), ("long storm", LongStorm), ("any map in a long storm", AnyMapInALongStorm), ("where they looked", WhereTheyLooked), ("when a storm pauses", WhenAStormPauses), ("broken storm saves", BrokenStormSaves),
     ];
 
     public static void Check(string directory)

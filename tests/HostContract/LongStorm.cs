@@ -192,6 +192,179 @@ internal static partial class DangerOnTheWayContract
         Require(found > worlds / 4 && found < worlds && forgot > worlds / 8, $"Setup: {found} of {worlds} have a roof, in {forgot} they'd forget something.");
     }
 
+    /// <summary>A plain second record of where they have looked, next to the one in the engine. They're compared after every tick.</summary>
+    private static void WhereTheyLooked(string root)
+    {
+        int worlds = int.Parse(Environment.GetEnvironmentVariable("STORMS") ?? "160"), first = int.Parse(Environment.GetEnvironmentVariable("FIRSTSTORM") ?? "0");
+        int kept = 0, forgot = 0, wentOut = 0, unclear = 0;
+        Parallel.For(first, first + worlds, seed =>
+        {
+            var random = new Random(seed);
+            string[] places = ["home", .. Enumerable.Range(1, 3 + random.Next(6)).Select(i => $"p{i}")];
+            int longest = random.Next(3) switch { 0 => 2, 1 => 6, _ => 25 };
+            var roads = Enumerable.Range(1, places.Length - 1).Select(i => (From: places[i], To: places[random.Next(i)], Ticks: 1 + random.Next(longest))).ToArray();
+            string[] pantries = [.. places.Where(_ => random.Next(3) == 0)];
+            using var land = new Land(Path.Combine(root, $"looked-{seed}.sim"), string.Join(' ', roads.Select(r => $"{r.From}-{r.To}:{r.Ticks}")), pantries: string.Join(' ', pantries),
+                food: 30 + random.Next(71), decay: random.Next(3), execution: random.Next(2) == 0 ? "sim" : "host", retention: random.Next(3) == 0 ? 200 : 20 + random.Next(40), forgetsStorms: random.Next(2) == 0);
+            var exits = places.ToDictionary(p => p, p => roads.Where(r => r.From == p || r.To == p).Select(r => (To: r.From == p ? r.To : r.From, r.Ticks)).OrderBy(e => e.To, StringComparer.Ordinal).ToArray());
+            var roofs = new HashSet<string>();
+            var storms = new Dictionary<string, (int Revision, long? Until, bool On)>();
+            var looked = new SortedSet<string>(StringComparer.Ordinal);
+            long fire = 0, turns = -1;
+            string last = "", burning = "";
+            bool Storming() => storms.Values.Any(s => s.On && (s.Until == null || land.Now < s.Until));
+            void Compare(string what)
+            {
+                var m = land.Mind;
+                long now = land.Now;
+                if (m.Turns != turns)
+                {
+                    // They've thought about it. More than once in one tick, only the last time is known.
+                    bool sure = m.Turns <= turns + 1;
+                    bool shelter = m.Choice?.Tick == now && m.Choice.Reason is "shelter" or "shelterBlocked";
+                    // Under a roof they know enough.
+                    if (m.Shelter?.Status == "sheltered" || Storming() && roofs.Contains(m.Place) && !(now < fire && burning == m.Place)) looked.Clear();
+                    else if (shelter && !roofs.Contains(m.Place)) looked.Add(m.Place);
+                    else if (!sure && Storming() && (m.Shelter ?? m.Looked)?.CheckedSites?.Contains(m.Place) == true && looked.Add(m.Place)) Interlocked.Increment(ref unclear);
+                    if (!Storming()) Require(m.Looked == null && (m.Shelter == null || now < fire), $"World {seed}, tick {now}, {what}: the storm is over. {Now()}");
+                    turns = m.Turns;
+                }
+                string Now() => $"{JsonSerializer.Serialize(new { m.Place, m.Shelter, m.Looked, m.Choice, Step = m.Step?.Purpose, Seen = m.Sightings.Select(s => $"{s.SiteId} {s.Tick}") })}, my list {string.Join(' ', looked)}. {last} | {land}";
+                Require(m.Shelter == null || m.Looked == null, $"World {seed}, tick {now}, {what}: two lists. {Now()}");
+                if (!Storming()) return;
+                var list = m.Shelter ?? m.Looked;
+                Require((list?.CheckedSites ?? []).SequenceEqual(looked), $"World {seed}, tick {now}, {what}: another list of places. {Now()}");
+                var known = list?.Roads ?? [];
+                Require(known.All(r => r.SiteId != m.Place && looked.Contains(r.SiteId) && m.Sightings.All(s => s.SiteId != r.SiteId)), $"World {seed}, tick {now}, {what}: roads they don't need. {Now()}");
+                Require(looked.All(p => p == m.Place || m.Sightings.Any(s => s.SiteId == p) || known.Any(r => r.SiteId == p)), $"World {seed}, tick {now}, {what}: they've forgotten the roads at a place on their list. {Now()}");
+                foreach (var r in known)
+                    Require(r.Exits.Order(StringComparer.Ordinal).Select(x => (x, r.Costs?.FirstOrDefault(c => c.To == x)?.Ticks ?? 1)).SequenceEqual(exits[r.SiteId]), $"World {seed}, tick {now}, {what}: other roads at {r.SiteId}. {Now()}");
+                if (known.Length > 0) Interlocked.Increment(ref forgot);
+                if (m.Looked != null) Interlocked.Increment(ref kept);
+                if (m.Looked != null && known.Length > 0) Interlocked.Increment(ref wentOut);
+            }
+            void Do(string what, Action act)
+            {
+                last = $"{last} {land.Now}:{what}";
+                if (last.Length > 400) last = last[^400..];
+                act();
+                Compare(what);
+                Settle();
+            }
+            // Once the host has said that they've arrived, they think about it in the same tick.
+            void Settle()
+            {
+                long before;
+                do
+                {
+                    before = land.Mind.Turns;
+                    land.Once(land.Now);
+                    Compare("then");
+                } while (land.Mind.Turns != before);
+            }
+            Compare("start");
+            for (int i = 0; i < 400; i++)
+            {
+                if (random.Next(20) == 0)
+                {
+                    string id = random.Next(3) == 0 ? "hail" : "storm";
+                    storms.TryGetValue(id, out var before);
+                    bool on = !before.On || random.Next(3) > 0;
+                    int? lasts = random.Next(3) == 0 ? 1 + random.Next(40) : null;
+                    int severity = new[] { 1, 5, 10, 17, 20, 30, 50 }[random.Next(7)];
+                    bool stormed = Storming();
+                    Do($"{id} {(on ? severity : 0)} for {lasts}", () =>
+                    {
+                        Storm(land, id, severity, before.Revision + 1, lasts, on);
+                        storms[id] = (before.Revision + 1, land.Now + lasts, on);
+                        if (!stormed) looked.Clear();
+                    });
+                }
+                if (random.Next(60) == 0 && land.Now >= fire)
+                {
+                    int lasts = 1 + random.Next(40), heat = random.Next(2) == 0 ? 60 : 1 + random.Next(10);
+                    string place = random.Next(2) == 0 ? land.Mind.Place : places[random.Next(places.Length)];
+                    (fire, burning) = (land.Now + lasts, place);
+                    Do($"fire {heat} at {place} for {lasts}", () => Require(land.Game.ReportHazard(new($"fire{i}", "site", heat, "fire", land.Now, fire, 1, "watch", [place])), "Setup: fire."));
+                }
+                if (random.Next(150) == 0 && roofs.Count < 2 && places[random.Next(places.Length)] is var roof && roofs.Add(roof))
+                    Do($"roof at {roof}", () => { land.Change("shelter", roof); looked.Clear(); });
+                if (random.Next(40) == 0 && land.Level("food") is > 0 and var food) Do("hungry", () => land.Lose("food", 1 + random.Next(food)));
+                if (random.Next(50) == 0) Do("reopened", land.Reopen);
+                land.Once(land.Now + 1);
+                Compare("next");
+                Settle();
+            }
+        });
+        Console.WriteLine($"{worlds} worlds: {kept} ticks with a list while they did something else, {forgot} with places they'd have forgotten, {wentOut} with both, {unclear} unclear.");
+        if (first == 0) Require(kept > worlds && forgot > worlds && wentOut > worlds / 4 && unclear < worlds / 2, "Setup: too little happens.");
+    }
+
+    private static void WhenAStormPauses(string root)
+    {
+        // They set off to look in the hall. When they get there, the storm is weak for a moment, and a meal at home is worth it. So they go and eat.
+        foreach (string execution in new[] { "sim", "host" })
+            foreach (bool weaker in new[] { true, false })
+            {
+                using var land = new Land(Path.Combine(root, $"pause-{execution}-{weaker}.sim"), "home-hall:5 hall-attic:5", pantries: "home", food: 100, execution: execution);
+                Storm(land, severity: 30);
+                land.To(land.Now + 1);
+                Require(land.Mind.Step is { Purpose: "shelter", Destination: "hall" }, $"Setup: they set off. {land}");
+                land.Lose("food", 60);
+                land.To(land.Now + 2);
+                if (weaker) Storm(land, severity: 10, revision: 2);
+                long from = land.Now - 3;
+                land.To(from + 11);
+                Require(Walks(land, from) == (weaker ? "5:hall 10:home" : "5:hall 10:attic") && land.Did("act", "home") == weaker, $"{execution}, weaker {weaker}: {land}");
+            }
+        // On the way to a meal one storm ends and another begins. So they look everywhere again.
+        foreach (string execution in new[] { "sim", "host" })
+            foreach (bool another in new[] { true, false })
+            {
+                using var land = new Land(Path.Combine(root, $"next-{execution}-{another}.sim"), "home-hall:10 home-shed:1", pantries: "home", execution: execution);
+                Storm(land, severity: 20);
+                land.To(land.Now + 40);
+                Require(land.Mind is { Place: "hall", Step: null, Shelter: { Status: "blocked", CheckedSites.Length: 3 } }, $"Setup: they've looked everywhere. {land}");
+                land.Lose("food", 80);
+                long from = land.Now;
+                land.To(from + 2);
+                Require(land.Mind is { Step.Purpose: "seek", Looked: not null }, $"Setup: on the way to a meal. {land}");
+                if (another)
+                {
+                    Storm(land, revision: 2, active: false);
+                    Storm(land, "hail", severity: 20);
+                    Require(land.Mind.Looked == null, "They know where they've looked in a new storm.");
+                }
+                land.To(from + 60);
+                Require(land.Did("act", "home") && Walks(land, from) == (another ? "10:home 12:shed 13:home 23:hall" : "10:home"), $"{execution}, another storm {another}: {Walks(land, from)}. {land}");
+            }
+        // A fire at the crossing doesn't change where they want to go next: the nearest place they haven't seen. The way there leads past the farm,
+        // and they were there so long ago that they'd have forgotten it.
+        using (var land = new Land(Path.Combine(root, "pause-crossing.sim"), "home-x:1 x-farm:1 farm-near:70 x-mill:30 mill-wood:95 home-c:60", retention: 100))
+        {
+            Storm(land);
+            for (int i = 0; i < 200 && land.Mind is not { Place: "home", Sightings.Length: > 3 }; i++) land.To(land.Now + 1);
+            Require(land.Mind is { Place: "home", Step.Destination: "c" }, $"Setup: from the mill to c. {land}");
+            Require(land.Game.ReportHazard(new("fire", "site", 60, "fire", land.Now, null, 1, "watch", ["x"])), "Setup: fire.");
+            land.To(land.Now + 60);
+            Require(land.Mind is { Place: "c", Shelter.TargetSiteId: "near" }, $"They want to go somewhere else than the nearest place. {JsonSerializer.Serialize(land.Mind.Shelter)} {land}");
+        }
+        // One of two storms ends, and the list belongs to it. Then they leave for good, and don't take it along.
+        using var two = new Land(Path.Combine(root, "pause-two.sim"), "home-hall:1", execution: "host", forgetsStorms: true);
+        Storm(two);
+        Storm(two, "hail", severity: 40);
+        two.To(two.Now + 10);
+        Require(two.Mind is { Step: null, Shelter: { ConditionId: "storm", CheckedSites.Length: 2 } }, $"Setup: they've looked everywhere. {two}");
+        Storm(two, revision: 2, active: false);
+        Require(two.Mind is { Shelter: null, Looked.ConditionId: "storm" }, "Setup: they still know where they looked.");
+        // Storms that are over get dropped, but not while somebody's list belongs to one.
+        for (int i = 0; i < 20; i++) Storm(two, $"sleet{i}", active: false);
+        two.Reopen();
+        Require(two.Mind.Looked is { CheckedSites.Length: 2 } && two.Game.RetireActor(new("danger", "gone", Me, 1, 0, two.Now, "left")), "Setup: they leave.");
+        Require(two.Mind is { RetiredAt: not null, Shelter: null, Looked: null }, $"They've left with a list. {JsonSerializer.Serialize(two.Mind.Looked)}");
+        two.Damaged("Retired actor cannot retain shelter state.", me => me["looked"] = new JsonObject { ["conditionId"] = "hail", ["revision"] = 1, ["status"] = "blocked", ["checkedSites"] = new JsonArray("home") });
+    }
+
     private static void BrokenStormSaves(string root)
     {
         using (var land = new Land(Path.Combine(root, "storm-roads.sim"), "home-hall:1 hall-barn:60 barn-mill:60 mill-well:60", retention: 100))

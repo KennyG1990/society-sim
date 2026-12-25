@@ -493,8 +493,10 @@ internal sealed partial class Behavior
         {
             RefreshHazards();
             hazardActive = AnyActiveHazards();
-            if (!hazardActive && (mind.Shelter != null || mind.Looked != null))
-                mind = mind with { Shelter = null, Looked = null };
+            if (mind.Looked != null && !AnyGlobalHazardActive())
+                mind = mind with { Looked = null };
+            if (!hazardActive && mind.Shelter != null)
+                mind = mind with { Shelter = null };
             else if (hazardActive)
             {
                 hereSeverity = PerceivedHazardSeverity(mind.Place, known, out hereHazard);
@@ -506,7 +508,8 @@ internal sealed partial class Behavior
                     {
                         Shelter = domOut != null
                             ? new(domOut.ConditionId, domOut.Revision, "sheltered", mind.Place, null, CurrentMapRevision)
-                            : null
+                            : null,
+                        Looked = null
                     };
                 }
             }
@@ -868,8 +871,7 @@ internal sealed partial class Behavior
                     mind = mind with
                     {
                         Choice = new(tick, "sheltered", domOut.ConditionId, domOut.Until, HazardScore(domOut.Severity)),
-                        Shelter = new(domOut.ConditionId, domOut.Revision, "sheltered", mind.Place, null, CurrentMapRevision),
-                        Looked = null
+                        Shelter = new(domOut.ConditionId, domOut.Revision, "sheltered", mind.Place, null, CurrentMapRevision)
                     };
             }
         }
