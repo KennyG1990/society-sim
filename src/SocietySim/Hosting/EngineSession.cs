@@ -138,7 +138,7 @@ public sealed partial class EngineSession : IDisposable
             if (checkpoint != null)
             {
                 slot = Path.GetFullPath(checkpoint);
-                lease = new FileStream(slot + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                lease = Lock(slot + ".lock");
                 if (expectedHash != null || File.Exists(slot)) image = Read(slot, expectedHash);
                 ValidateLoadedImage(image, plan);
             }
@@ -4259,6 +4259,17 @@ public sealed partial class EngineSession : IDisposable
     {
         path = path[(path.StartsWith("$.", StringComparison.Ordinal) ? 2 : path.StartsWith('$') ? 1 : 0)..];
         return string.Concat(path.Take(200).Select(c => char.IsControl(c) ? '?' : c)) + (path.Length > 200 ? "..." : "");
+    }
+
+    // As long as a session has a save open, this file keeps every other one out. On Windows it goes with the session, also if the program just ends (#587).
+    // Elsewhere somebody can open a file that is being deleted, and then two sessions could have the same save. So it stays there.
+    private static FileStream Lock(string path)
+    {
+        var goes = OperatingSystem.IsWindows() ? FileOptions.DeleteOnClose : FileOptions.None;
+        for (int tries = 0; ; tries++)
+            try { return new(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 4096, goes); }
+            // For a moment, a file that is being deleted can't be opened.
+            catch (UnauthorizedAccessException) when (goes != FileOptions.None && tries < 20) { Thread.Sleep(1); }
     }
 
     public void Dispose()
