@@ -202,6 +202,11 @@ internal sealed partial class Social
         edges[a][b] = Edge(a, b) with { CaughtLies = count };
     }
 
+    // Nobody knows what others have told them (#548). Only somebody who heard it from this speaker, or who was there too, surely knows better.
+    private bool KnowsTheyKnow(string speaker, string recipient, SocialReport own) =>
+        inbox.TryGetValue(recipient, out var box) && box.TryGetValue(own.Origin, out var told) && told.Speaker == speaker ||
+        own.Occurrence != null && occurrenceReports.TryGetValue((recipient, own.Occurrence), out var seen) && seen.Any(r => r.Hops == 0);
+
     private bool TryAutonomousLie(string speaker, string recipient, long tick, ActorIdentities ids, out string? subject)
     {
         subject = null;
@@ -214,7 +219,7 @@ internal sealed partial class Social
         {
             string lieId = Fingerprint(recipient, "lie/" + local.Origin);
             if (events.ContainsKey(lieId) || HasActiveLie(speaker, recipient, local.Subject, "availability", tick)) continue;
-            if (inbox.TryGetValue(recipient, out var rBox) && (rBox.ContainsKey(local.Origin) || rBox.ContainsKey(lieId)))
+            if (inbox.TryGetValue(recipient, out var rBox) && rBox.ContainsKey(lieId) || KnowsTheyKnow(speaker, recipient, local))
                 continue;
             if (!CanDeceive(speaker, recipient, local.Subject, "availability", "empty", tick, out _, out _))
                 continue;
