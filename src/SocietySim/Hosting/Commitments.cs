@@ -574,10 +574,10 @@ internal sealed partial class Behavior
 
     // They can go to the place, do something there and still be on time for the other one. This counts the whole way, not
     // just the first road, and they get there before the other one opens. Otherwise they would turn back halfway.
-    private bool LeavesTimeFor(Appointment later,Route place,Dictionary<string,Sighting> known,long worth,int stay=0) =>
+    private bool LeavesTimeFor(Appointment later,Route place,Dictionary<string,Sighting> known,long worth,long stay=0) =>
         LeavesTimeFor(later,place.Place,tick+place.Distance,known,worth,stay);
 
-    private bool LeavesTimeFor(Appointment later,string place,long arrival,Dictionary<string,Sighting> known,long worth,int stay) =>
+    private bool LeavesTimeFor(Appointment later,string place,long arrival,Dictionary<string,Sighting> known,long worth,long stay) =>
         arrival+Math.Min(stay,1)<=later.Start && Between(place,later,known,worth).Any(back=>arrival+stay+back<=later.Latest &&
             arrival+(later.Lead ? back : 0)+Math.Min(stay,1)<=later.Start);
 
