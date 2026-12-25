@@ -110,10 +110,10 @@ internal sealed partial class Commerce
     private MaterialUse[] Inputs(Shop s)
     {
         var p=s.Permit;
-        if (s.Company==null) return Ready(p.Reference!,p)
+        if (s.Company==null) return Ready(p.Reference!,p,s.Input)
             ? [new(p.Reference!,lots[p.Reference!].Units,p.UnitCost!.Value)] : [];
         // Dictionary insertion order changes on removal, so use a stable explicit order.
-        return s.Company.Costs.Where(x=>Ready(x.Key,p)).OrderBy(x=>x.Key,StringComparer.Ordinal)
+        return s.Company.Costs.Where(x=>Ready(x.Key,p,s.Input)).OrderBy(x=>x.Key,StringComparer.Ordinal)
             .Select(x=>new MaterialUse(x.Key,lots[x.Key].Units,x.Value)).ToArray();
     }
 
@@ -179,7 +179,7 @@ internal sealed partial class Commerce
         if (pending!=null && q.Tick>pending.Policy.Due) return Pause("timeout");
         if (Demand(p.Good!,p.Site!,p.ActorId).Length==0) return Pause("noDemand");
         var inputs=Inputs(s);
-        bool replaceTool=!Ready(s.Tool,p);
+        bool replaceTool=!Ready(s.Tool,p,s.Equipment);
         int available=inputs.Sum(x=>x.Units);
         string currency=bank.Balance(p.ActorId).Currency;
         var original=pending==null?null:log[pending.Policy.EventId].Input;
@@ -224,7 +224,7 @@ internal sealed partial class Commerce
         if (original!=null && (original.BidId!=best.Bid.EventId || original.Evidence!=best.Evidence ||
             original.Waste!=best.Waste)) return Pause("requirementsChanged");
         if (replaceTool && lots.TryGetValue(s.Tool,out var machine) && machine.Owner==p.ActorId &&
-            machine.Condition>0) return Pause("equipmentCommitted");
+            machine.Condition>0 && Still(machine,s.Equipment)) return Pause("equipmentCommitted");
         if (pending!=null && (Equipment(s,pending)!=replaceTool ||
             pending.Remaining!=(replaceTool?1:missing))) return Pause("requirementsChanged");
         long lastUse=Math.Min(p.Due!.Value,best.Bid.Due!.Value);
