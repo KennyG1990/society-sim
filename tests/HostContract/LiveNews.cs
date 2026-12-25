@@ -144,6 +144,31 @@ internal static class LiveNewsContract
         Require(happened > 600 && beliefs > 5000 && past > 1000, $"Setup: only {happened} things happened and {beliefs} beliefs and {past} old reports were compared.");
     }
 
+    // The host has used an ID that the delivery of the second letter needs. Then nothing is delivered at all, and it works with another ID (#593).
+    private static void CheckTakenId(string root)
+    {
+        string slot = Path.Combine(root, "live-news-taken.sim");
+        using (var s = Open(slot))
+        {
+            foreach (string id in new[] { "m1", "m2" }) s.SendDelayedMessage(new(id, 1, "ann", "bo", "far", "mill", "fast", Subject: id, Predicate: "door", Value: "shut", IsFalseClaim: true));
+            s.SendDelayedMessage(new("m3", 1, "ann", "cy", "far", "mill", "fast", Subject: "m3", Predicate: "door", Value: "shut", IsFalseClaim: true, Until: 3));
+            foreach (string id in new[] { "post/courier/m2", "late/courier/m3" }) s.RecordSocial(new(id, 2, "dee", "talk", Value: "on"));
+            s.ExportCheckpointBytes(out string before);
+            try { s.DeliverDelayedMessages(new("post", 2)); throw new Exception("Expected a refusal."); }
+            catch (ArgumentException x) { Require(x.Message == "Another event already has the ID 'post/courier/m2' that this delivery needs. Use another eventId.", x.Message); }
+            s.ExportCheckpointBytes(out string after);
+            Require(before == after && s.ReadSocial(new("bo")).Reports.Length == 0, "A refused delivery delivers nothing.");
+            s.Save();
+        }
+        using (var s = Open(slot))
+        {
+            // What has run out by then needs no ID.
+            Require(s.DeliverDelayedMessages(new("late", 3)).DeliveredMessageIds.SequenceEqual(["m1", "m2"]) && s.ReadSocial(new("bo")).Reports.Length == 2, "It works with another ID.");
+            s.Save();
+        }
+        using (var s = Open(slot)) Require(s.ReadSocial(new("bo")).Reports.Length == 2, "The save opens.");
+    }
+
     // Bo learns that it isn't true before cy tells them. Then they must not believe it, however it is looked up.
     private static void CheckWithdrawnBeforeItCame(string root)
     {
@@ -191,6 +216,7 @@ internal static class LiveNewsContract
     public static void Check(string directory)
     {
         CheckRandomLives(directory);
+        CheckTakenId(directory);
         CheckWithdrawnBeforeItCame(directory);
         CheckWithdrawalOfAnotherSubject(directory);
         Console.WriteLine("PASS: live news (#418): beliefs about one thing match the whole, at any tick, random lives, an early withdrawal, a withdrawal of another subject, reopening");

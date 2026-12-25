@@ -139,6 +139,8 @@ public sealed partial class EngineSession : IDisposable
             {
                 slot = Path.GetFullPath(checkpoint);
                 lease = new FileStream(slot + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                // What a program had written when it ended in the middle of saving (#595). Only whoever holds the lock writes it, so nobody needs it any more.
+                File.Delete(slot + Unfinished);
                 if (expectedHash != null || File.Exists(slot)) image = Read(slot, expectedHash);
                 ValidateLoadedImage(image, plan);
             }
@@ -4034,6 +4036,8 @@ public sealed partial class EngineSession : IDisposable
                 throw new ArgumentException("Checkpoint export destination cannot overwrite the active session slot.");
             if (string.Equals(fullDest, slot + ".lock", pathCmp))
                 throw new ArgumentException("Checkpoint export destination cannot overwrite the active session lock.");
+            if (string.Equals(fullDest, slot + Unfinished, pathCmp))
+                throw new ArgumentException("Checkpoint export destination cannot be where the active session writes its saves.");
         }
         return WriteSnapshot(fullDest, CaptureForEncoding());
     }
@@ -4110,15 +4114,19 @@ public sealed partial class EngineSession : IDisposable
         return writer.IsCompleted ? writer.GetAwaiter().GetResult() : new(ticket, "writing");
     }
 
+    // A save is written to this file first, and replaces the old one once it's complete.
+    private const string Unfinished = ".saving.tmp";
+
     private string WriteSnapshot(string path, Image snapshot)
     {
-        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        // Anybody can export to the same place at the same time, so each export needs a name of its own.
+        string temp = path == slot ? path + Unfinished : path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         byte[] digest;
         bool useEpoch = checkpointEncoding == "br2";
         bool useCompact = checkpointEncoding == "br1" || useEpoch;
         try
         {
-            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var output = new FileStream(temp, path == slot ? FileMode.Create : FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 output.Write(useEpoch ? EpochHeader : useCompact ? CompactHeader : Header);
                 output.Write(new byte[SHA256.HashSizeInBytes]);
