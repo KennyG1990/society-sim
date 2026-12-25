@@ -98,14 +98,18 @@ internal sealed partial class Commerce
             !offers.Values.Any(o => o.Seller == a) &&
             !lots.Values.Any(l => (l.Owner == a) != (l.Holder == a));
         Check(noFirmOrLease);
-        foreach (var f in firmRecords.Values.Where(f => f.Owner == a)) f.Defaulted = true;
-        firms.Remove(a);
 
         if (t.Allocations is not { } allocs)
         {
             Check(b.Length > 0 && a != b);
+            foreach (var f in firmRecords.Values.Where(f => f.Owner == a)) f.Defaulted = true;
+            firms.Remove(a);
             foreach (var item in lots.Values.Where(l => l.Owner == a).ToArray())
+            {
                 lots[item.Id] = item with { Owner = b, Holder = b };
+                production.Remove(item.Id);
+                bases.Remove(item.Id);
+            }
             return;
         }
 
@@ -119,9 +123,14 @@ internal sealed partial class Commerce
         }
         Check(bpsSum == 10000);
 
+        foreach (var f in firmRecords.Values.Where(f => f.Owner == a)) f.Defaulted = true;
+        firms.Remove(a);
+
         foreach (var item in lots.Values.Where(l => l.Owner == a).OrderBy(l => l.Id, StringComparer.Ordinal).ToArray())
         {
             lots.Remove(item.Id);
+            production.Remove(item.Id);
+            bases.Remove(item.Id);
             int[] shares = new int[allocs.Length];
             long distributed = 0;
             for (int i = 0; i < allocs.Length; i++)
@@ -137,6 +146,8 @@ internal sealed partial class Commerce
                 string nextId = ShareName(item.Id, i);
                 while (nextId.Length > 256 || lots.ContainsKey(nextId))
                     nextId = FormattableString.Invariant($"{HashedShare}{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(nextId)))[..16]}/{i}");
+                production.Remove(nextId);
+                bases.Remove(nextId);
                 lots.Add(nextId, item with { Id = nextId, Owner = allocs[i].HeirId, Holder = allocs[i].HeirId, Units = shares[i] });
             }
         }

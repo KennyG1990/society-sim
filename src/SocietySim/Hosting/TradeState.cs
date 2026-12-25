@@ -60,6 +60,7 @@ internal sealed record MandateState(Trade Policy, int Remaining, string State)
 }
 internal sealed record ShopState(Trade Permit, int Produced, decimal Expenses, decimal Revenue, bool Closed)
 {
+    public string? Input { get; init; }
     public CompanyState? Company { get; init; }
 }
 internal sealed record CompanyState(string Input, string Equipment, string Tool, Dictionary<string, long> Costs, long Spent, int Losses)
@@ -125,6 +126,7 @@ internal sealed partial class Commerce
             Bids = Saved(bids),
             Shops = Saved(shops, (_, s) => new ShopState(s.Permit, s.Produced, s.Expenses, s.Revenue, s.Closed)
             {
+                Input = s.Company == null ? s.Input : null,
                 Company = s.Company is not { } b ? null : new(b.Input, b.Equipment, b.Tool, SavedMap(b.Costs, c => c) ?? [], b.Spent, b.Losses)
                 {
                     Reason = b.Reason, Supply = b.Supply?.Policy.EventId
@@ -227,8 +229,10 @@ internal sealed partial class Commerce
         Load(state.Bids, bids, b => b.EventId);
         foreach (var row in Each(state.Shops))
         {
-            var shop = new Shop(row.Permit) { Produced = row.Produced, Expenses = row.Expenses, Revenue = row.Revenue, Closed = row.Closed };
+            if (row.Input != null) ModuleCatalog.CheckId(row.Input, "good");
             Check((row.Company == null) == (row.Permit.Business == null));
+            Check(row.Company == null || row.Input == null);
+            var shop = new Shop(row.Permit, row.Company?.Input ?? row.Input) { Produced = row.Produced, Expenses = row.Expenses, Revenue = row.Revenue, Closed = row.Closed };
             if (row.Company is { } c)
             {
                 shop.Company = new(row.Permit, c.Input, c.Equipment) { Tool = c.Tool, Spent = c.Spent, Losses = c.Losses, Reason = c.Reason, Supply = c.Supply == null ? null : plans[c.Supply] };
@@ -312,7 +316,9 @@ internal sealed partial class Commerce
         Check(bids.Values.All(b => b is { Kind: "freightBid", Transit: not null, Due: not null }));
         Check(applications.Values.All(a => a is { Kind: "applyWork", Due: not null } && (a.Term != null) == shiftsLeft.ContainsKey(a.EventId)));
         Check(shiftsLeft.All(s => s.Value > 0 && applications.ContainsKey(s.Key)));
-        Check(shops.Values.All(s => s is { Permit.Kind: "workshop", Permit.Due: not null, Permit.UnitCost: not null } && s.Produced >= 0 && s.Produced <= s.Permit.Units));
+        Check(shops.Values.All(s => s is { Permit.Kind: "workshop", Permit.Due: not null, Permit.UnitCost: not null } &&
+            (s.Input == null || s.Input != s.Permit.Good) && (s.Company == null || s.Input == s.Company.Input) &&
+            s.Produced >= 0 && s.Produced <= s.Permit.Units));
         Check(restocks.All(r => plans.ContainsKey(r.Key) && r.Value.Company != null));
         Check(shops.Values.All(s => s.Company?.Supply is not { } plan || restocks.GetValueOrDefault(plan.Policy.EventId) == s));
         Check(shipments.Keys.All(deliveries.ContainsKey) && selling.Keys.All(shipments.ContainsKey) && recognized.All(selling.ContainsKey));

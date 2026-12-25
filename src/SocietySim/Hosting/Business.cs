@@ -110,10 +110,10 @@ internal sealed partial class Commerce
     private MaterialUse[] Inputs(Shop s)
     {
         var p=s.Permit;
-        if (s.Company==null) return Ready(p.Reference!,p)
+        if (s.Company==null) return Ready(p.Reference!,p,s.Input)
             ? [new(p.Reference!,lots[p.Reference!].Units,p.UnitCost!.Value)] : [];
         // Dictionary insertion order changes on removal, so use a stable explicit order.
-        return s.Company.Costs.Where(x=>Ready(x.Key,p)).OrderBy(x=>x.Key,StringComparer.Ordinal)
+        return s.Company.Costs.Where(x=>Ready(x.Key,p,s.Company.Input)).OrderBy(x=>x.Key,StringComparer.Ordinal)
             .Select(x=>new MaterialUse(x.Key,lots[x.Key].Units,x.Value)).ToArray();
     }
 

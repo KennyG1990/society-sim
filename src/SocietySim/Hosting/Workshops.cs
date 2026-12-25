@@ -119,9 +119,10 @@ public sealed partial class EngineSession
 
 internal sealed partial class Commerce
 {
-    private sealed class Shop(Trade permit)
+    private sealed class Shop(Trade permit, string? input = null)
     {
         public readonly Trade Permit=permit;
+        public readonly string? Input=input;
         public Business? Company;
         public string Tool=>Company?.Tool??Permit.Tool!;
         public int Produced;
@@ -179,13 +180,13 @@ internal sealed partial class Commerce
         if (t.Study!=null) ModuleCatalog.CheckId(t.Study,"study");
         var input=Free(t.Reference!,who);
         Check(input.Site==t.Site && input.Good!=t.Good && Free(t.Tool!,who).Site==t.Site);
-        var created=new Shop(t);
+        var created=new Shop(t, input.Good);
         StartCompany(created,input,lots[t.Tool!]);
         shops.Add(t.EventId,created);
     }
 
-    private bool Ready(string id,Trade p)=>lots.TryGetValue(id,out var l) && l.Site==p.Site &&
-        l.Owner==p.ActorId && l.Holder==p.ActorId && l.Condition>0 && !Listed(id) &&
+    private bool Ready(string id,Trade p,string? good=null)=>lots.TryGetValue(id,out var l) && l.Site==p.Site &&
+        (good==null || l.Good==good) && l.Owner==p.ActorId && l.Holder==p.ActorId && l.Condition>0 && !Listed(id) &&
         !policies.Values.Any(x=>x.Reference==id);
 
     // A report grants at most one opportunity until satisfied. Outstanding quotes and

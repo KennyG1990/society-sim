@@ -150,7 +150,12 @@ internal sealed partial class Commerce(string world)
         lot.Site == site && lot.Good == good && lot.Condition == 100 && !Listed(lotId) && units > 0 && lot.Units >= units;
     private void Remove(Lot lot, int n)
     {
-        if (n == lot.Units) lots.Remove(lot.Id);
+        if (n == lot.Units)
+        {
+            lots.Remove(lot.Id);
+            production.Remove(lot.Id);
+            bases.Remove(lot.Id);
+        }
         else lots[lot.Id] = lot with { Units = lot.Units - n };
     }
 
@@ -508,6 +513,8 @@ internal sealed partial class Commerce(string world)
                 Check(Bank().Balance(a).Currency == Bank().Balance(selected.Seller).Currency &&
                     (t.Wage == 0 || Bank().Balance(a).Currency == Bank().Balance(b).Currency));
                 Pay(a,a,checked((selected.Price+t.Wage)*n),id,true);
+                var origin = production.GetValueOrDefault(goods.Id);
+                var basis = bases.GetValueOrDefault(goods.Id);
                 Remove(goods,n);
                 if (policies.TryGetValue(choice,out var consent))
                 {
@@ -518,10 +525,10 @@ internal sealed partial class Commerce(string world)
                 if (selected.Units == n) offers.Remove(choice);
                 else offers[choice] = selected with { Units=selected.Units-n };
                 deliveries.Add(id,new(id,a,selected.Seller,goods.Good,n,goods.Site,t.Site!,b,selected.Price,t.Wage,t.Due!.Value,goods.Condition));
-                if (production.TryGetValue(goods.Id,out var origin) && origin.Permit.ActorId==goods.Owner)
+                if (origin != null && origin.Permit.ActorId == goods.Owner)
                 {
                     shipments.Add(id,origin);
-                    if (bases.TryGetValue(goods.Id,out var basis)) selling.Add(id,basis);
+                    if (basis != null) selling.Add(id,basis);
                 }
                 if (dispatch!=null) Book(plans[inputTrade.Reference!],id,dispatch);
                 break;

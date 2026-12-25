@@ -64,9 +64,13 @@ internal static partial class SavedTradeStateContract
         BalancesNeedNoSaving(root);
         GoodsWithATakenName();
         AWholeShareKeepsItsName();
+        BusinessAndManyLotsKeepTheirName();
+        SoldOutBatchDoesNotMatchHeirShare();
+        WorkshopChecksMaterialGood();
         TheSameEstateAgain();
         TakenNameInAGame(root);
         SumsOfALease();
+        RefusedInheritKeepsFirm();
         Console.WriteLine("PASS: #413 a saved trade state is the same as replaying every trade");
     }
 
@@ -77,7 +81,7 @@ internal static partial class SavedTradeStateContract
         {
             [typeof(Commerce)] = "world log lots offers deliveries loans crewPool caravanCargo apprenticeTools shortages firms policies tick usesAccounts bases selling recognized restocks shiftsLeft plans freightTicks bids shops batchTicks usedTools batchTools applications production shipments served firmRecords leaseRecords authorizations lastWork "
                 + "retain dropped nextDrop mentioned carriers suppliers managedOrders activeSiteLeases compact verifiedPayments",
-            [Inner("Shop")] = "permit company produced expenses revenue closed",
+            [Inner("Shop")] = "permit input company produced expenses revenue closed",
             [Inner("Business")] = "input equipment tool costs spent losses reason supply",
             [Inner("Sale")] = "units cost",
             [Inner("Mandate")] = "policy remaining state order hire relief pickup failedSellers failedWorkers",
