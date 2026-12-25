@@ -26,7 +26,8 @@ public sealed partial class EngineSession : IDisposable
         RespectNullableAnnotations = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
-    // For reading a save. JSON can hold null where a row belongs. The engine never writes that, and every module counts on it.
+    // For saves. JSON can hold null where a row belongs. The engine never writes that, and every module counts on it. Writing goes through the
+    // same options, because .NET prepares each of them once, and that takes a while for all the types in a save.
     private static readonly JsonSerializerOptions SaveJson = new(Json) { TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { RefuseEmptyRows } } };
     private static readonly JsonSerializerOptions Tolerant = new(SaveJson) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip };
     private sealed record Image(string World, MemoryImage? Memory = null, LedgerImage? Economy = null, CivicChange[]? Civic = null,

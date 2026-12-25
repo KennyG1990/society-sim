@@ -45,13 +45,14 @@ internal static class EmptyRowsContract
             Require(rows.Contains(row), $"Setup: {row} is one of the {rows.Count} rows.");
         Require(rows.Count > 350 && rows.Any(r => r.EndsWith("/1", StringComparison.Ordinal)), $"Setup: only {rows.Count} rows, such as {string.Join(" ", rows.Take(5))}.");
         var wrong = new ConcurrentBag<string>();
-        Parallel.ForEach(rows, row =>
+        void Try(string row, bool before)
         {
             var save = full.DeepClone();
-            Replace(save, row);
-            foreach (var encoding in Encodings)
-                if (Refusal(save, encoding) is var got && got != "Invalid checkpoint content or encoding. > A row is empty.") wrong.Add($"{row} ({encoding ?? "plain"}): {got}");
-        });
+            if (!Replace(save, row, before)) return;
+            foreach (var encoding in before ? [null] : Encodings)
+                if (Refusal(save, encoding) is var got && got != "Invalid checkpoint content or encoding. > A row is empty.") wrong.Add($"{row} ({encoding ?? "plain"}{(before ? ", with a good one after it" : "")}): {got}");
+        }
+        Parallel.ForEach(rows, row => { Try(row, false); Try(row, true); });
         Require(wrong.IsEmpty, $"{wrong.Count} of {rows.Count * Encodings.Length} saves weren't refused as they should, such as {string.Join("; ", wrong.Order(StringComparer.Ordinal).Take(5))}");
     }
 
@@ -143,12 +144,19 @@ internal static class EmptyRowsContract
             }
     }
 
-    private static void Replace(JsonNode save, string row)
+    /// <summary>Leaves the row empty, or puts an empty one before it. Returns false if there's no order, because entries have names.</summary>
+    private static bool Replace(JsonNode save, string row, bool before)
     {
         var steps = row.Split('/')[1..];
         JsonNode at = save;
         foreach (string step in steps[..^1]) at = at is JsonArray list ? list[int.Parse(step)]! : at[step]!;
-        if (at is JsonArray rows) rows[int.Parse(steps[^1])] = null;
-        else at[steps[^1]] = null;
+        if (at is not JsonArray rows)
+        {
+            at[steps[^1]] = null;
+            return !before;
+        }
+        if (before) rows.Insert(int.Parse(steps[^1]), null);
+        else rows[int.Parse(steps[^1])] = null;
+        return true;
     }
 }

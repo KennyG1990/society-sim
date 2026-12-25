@@ -906,12 +906,13 @@ internal static class SensorContactsContract
         {
             json["sensors"]!["sweepCoverage"]![0]!["ticks"] = new JsonArray();
         });
-        SaveEdits.Refuse(mfBr2, slot, "Invalid sweep result payload in sensor checkpoint.", json =>
-        {
-            var ev = json["sensors"]!["events"]!.AsArray()
-                .First(e => (string?)e!["kind"] == "sweep")!.AsObject();
-            ev["sweepResult"]!["disprovenTrackIds"] = new JsonArray((JsonNode?)null);
-        });
+        foreach (var (track, refusal) in new[] { ((string?)null, "A row is empty."), (" ", "Invalid sweep result payload in sensor checkpoint.") })
+            SaveEdits.Refuse(mfBr2, slot, refusal, json =>
+            {
+                var ev = json["sensors"]!["events"]!.AsArray()
+                    .First(e => (string?)e!["kind"] == "sweep")!.AsObject();
+                ev["sweepResult"]!["disprovenTrackIds"] = new JsonArray((JsonNode?)track);
+            });
     }
 
     private static void CheckRound2RegressionFixes(string root)
