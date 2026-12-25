@@ -213,6 +213,11 @@ internal static partial class DangerOnTheWayContract
             var seenRoofs = new HashSet<string>();
             // They're looking for a roof, and that was the last thing they decided.
             bool searching = false, lately = false;
+            // Where they've set off for, and how strong the strongest storm was since.
+            string? aim = null;
+            long held = 0;
+            var strong = new Dictionary<string, int>();
+            long Strongest() => storms.Where(s => s.Value.On && (s.Value.Until == null || land.Now < s.Value.Until)).Max(s => strong[s.Key]) * 200L;
             void Forget()
             {
                 looked.Clear();
@@ -239,6 +244,16 @@ internal static partial class DangerOnTheWayContract
                         if (!roofs.Contains(m.Place)) looked.Add(m.Place);
                     }
                     else if (!sure && Storming() && (m.Shelter ?? m.Looked)?.CheckedSites?.Contains(m.Place) == true && looked.Add(m.Place)) Interlocked.Increment(ref unclear);
+                    // On the way to something else, they've given up the place they were going to. That must be worth more than the storm was.
+                    bool walks = m.Step is { ActionId: null };
+                    if (!Storming()) (aim, held) = (m.Shelter is { Status: "seeking" } from ? from.TargetSiteId : null, 0);
+                    else if (!sure) (aim, held) = ((m.Shelter ?? m.Looked) is { Status: "seeking" } now2 ? now2.TargetSiteId : null, (m.Shelter ?? m.Looked)?.Worth ?? 0);
+                    else if (m.Shelter is { Status: "seeking" } to && shelter) (aim, held) = (to.TargetSiteId, Math.Max(Strongest(), aim == m.Place ? 0 : held));
+                    else if (walks || m.Shelter != null || aim == m.Place)
+                    {
+                        if (walks && aim != null && aim != m.Place && !roofs.Contains(m.Place) && m.Choice is { Value: not null } reason && reason.Tick == now) Require(reason.Value > held, $"World {seed}, tick {now}, {what}: they turn around for something that's worth {reason.Value}, although it was {held} when they set off. {Now()}");
+                        (aim, held) = (null, 0);
+                    }
                     if (!Storming()) Require(m.Looked == null && m.Shelter?.Roads == null && (m.Shelter == null || now < fire), $"World {seed}, tick {now}, {what}: the storm is over. {Now()}");
                     turns = m.Turns;
                     lately = shelter;
@@ -254,6 +269,7 @@ internal static partial class DangerOnTheWayContract
                 if (!Storming()) return;
                 var list = m.Shelter ?? m.Looked;
                 Require(list?.CheckedSites != null == searching, $"World {seed}, tick {now}, {what}: searching {searching}. {Now()}");
+                Require(((list?.Status == "seeking" ? list.TargetSiteId : null), list?.Worth ?? 0) == (aim, held), $"World {seed}, tick {now}, {what}: they're going to {aim}, {held}. {Now()}");
                 Require((list?.CheckedSites ?? []).SequenceEqual(looked), $"World {seed}, tick {now}, {what}: another list of places. {Now()}");
                 var known = list?.Roads ?? [];
                 Require(known.All(r => r.SiteId != m.Place && m.Sightings.All(s => s.SiteId != r.SiteId) && (seenRoofs.Contains(r.SiteId) ? r.Sheltered == true : looked.Contains(r.SiteId) && r.Sheltered == null)), $"World {seed}, tick {now}, {what}: roads they don't need. {Now()}");
@@ -297,9 +313,14 @@ internal static partial class DangerOnTheWayContract
                     bool stormed = Storming();
                     Do($"{id} {(on ? severity : 0)} for {lasts}", () =>
                     {
+                        strong[id] = severity;
                         Storm(land, id, severity, before.Revision + 1, lasts, on);
                         storms[id] = (before.Revision + 1, land.Now + lasts, on);
-                        if (!stormed) Forget();
+                        if (stormed) return;
+                        Forget();
+                        // They walk on to where they were going, but it's only worth as much as the new storm.
+                        held = 0;
+                        if (land.Mind.Shelter?.Status != "seeking") aim = null;
                     });
                 }
                 if (random.Next(60) == 0 && land.Now >= fire)
@@ -418,7 +439,7 @@ internal static partial class DangerOnTheWayContract
             land.To(land.Now + 2);
             Require(land.Mind is { Shelter: null, Looked.CheckedSites.Length: 3, Step.Purpose: "seek" }, $"Setup: on the way to a meal. {JsonSerializer.Serialize(land.Mind.Looked)}");
             const string looked = "Invalid places where they have looked for shelter.";
-            land.Damaged(looked, me => me["looked"]!["status"] = "seeking");
+            land.Damaged("Seeking shelter requires a known valid target site.", me => me["looked"]!["status"] = "seeking");
             land.Damaged(looked, me => me["looked"]!["checkedSites"] = null);
             land.Damaged(looked, me => me["shelter"] = me["looked"]!.DeepClone());
             land.Damaged("Invalid checked shelter site.", me => me["looked"]!["checkedSites"]![0] = "nowhere");

@@ -690,7 +690,7 @@ internal sealed partial class Behavior
                 if (bestSus == null || bestSus.Score <= value || b.Order.Importance >= bestSus.Rule.Importance)
                 {
                     bestSus = null;
-                    mind=(hazardActive && hereSeverity>0 && mind.Shelter!=null ? StopLooking(mind) : mind) with { Choice=new(tick,"order",key,bDeadline,value) };
+                    mind=(hazardActive && hereSeverity>0 ? StopLooking(mind, stays: true) : mind) with { Choice=new(tick,"order",key,bDeadline,value) };
                     if (choice.Path.Distance==0)
                         return BeginWork(ClearDiscretionaryForPreemption(mind,workReason),b,choice,identity,hereHazard,memory);
                     carryingRoute=choice.Path;
@@ -766,8 +766,8 @@ internal sealed partial class Behavior
         if (assetOffer != null && carryingRoute == null)
         {
             mind = ClearDiscretionaryForPreemption(mind, "priority");
-            if (hazardActive && hereSeverity > 0 && mind.Shelter != null)
-                mind = StopLooking(mind);
+            if (hazardActive && hereSeverity > 0)
+                mind = StopLooking(mind, stays: true);
             if (assetOffer.Immediate) return BeginAssetReturn(mind, assetOffer, directory, hereHazard, memory);
             carryingRoute = assetOffer.Path;
             plan = null;
@@ -926,8 +926,7 @@ internal sealed partial class Behavior
         }
         if (route is { Distance: > 0 } && tick <= MaxTick-Travel(known[mind.Place],route.First))
         {
-            if (mind.Shelter != null)
-                mind = StopLooking(mind);
+            mind = StopLooking(mind);
             string purpose = discretionaryWalk ? "discretionary"
                 : searchGoalId != null ? "explore"
                 : plan != null || carryingRoute != null ? "seek"
@@ -949,8 +948,8 @@ internal sealed partial class Behavior
         }
         if (plan != null)
         {
-            if (hazardActive && hereSeverity > 0 && mind.Shelter != null)
-                mind = StopLooking(mind);
+            if (hazardActive && hereSeverity > 0)
+                mind = StopLooking(mind, stays: true);
             var rule = plan.First.Rule;
             string target = plan.First.Target.TargetId;
             int? setting = TrialSetting(mind, rule.ResourceId);

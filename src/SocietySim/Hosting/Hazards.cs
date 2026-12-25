@@ -68,6 +68,9 @@ public sealed record ShelterState(
 {
     /// <summary>The roads at places on the list that they'd have forgotten by now.</summary>
     public ShelterRoads[]? Roads { get; init; }
+
+    /// <summary>The score of the storm when they set off for the target. It stays worth that much to them until they get there.</summary>
+    public long? Worth { get; init; }
 }
 
 public sealed record ShelterRoads(string SiteId, string[] Exits, RouteCost[]? Costs = null)
@@ -382,8 +385,8 @@ internal sealed partial class Behavior
         hazardChanges++;
         // It's a new storm unless one was still going on. However it changes until then, the places where they have looked stay the same (#493).
         if (!stormed && AnyGlobalHazardActive())
-            foreach (var m in minds.Values.Where(m => m.Shelter?.CheckedSites != null || m.Looked != null).ToArray())
-                minds[m.Profile.ActorId] = m with { Shelter = m.Shelter == null ? null : m.Shelter with { CheckedSites = null, Roads = null }, Looked = null };
+            foreach (var m in minds.Values.Where(m => m.Shelter != null || m.Looked != null).ToArray())
+                minds[m.Profile.ActorId] = m with { Shelter = m.Shelter == null ? null : m.Shelter with { CheckedSites = null, Roads = null, Worth = null }, Looked = null };
 
         string? singleSite = normalizedSites.Length == 1 ? normalizedSites[0] : null;
         HazardDelta?.Invoke(tick, input.Active ? "hazardReported" : "hazardCleared", null, singleSite,
@@ -391,6 +394,11 @@ internal sealed partial class Behavior
 
         if (input.Active)
         {
+            // However strong a fire is and however long it lasts, the places where they have looked for shelter stay the same (#493).
+            // If it had run out, it's a new one, also for those who are still on the way.
+            if (prev != null && IsHazardEffective(prev) && prev.SiteIds.SequenceEqual(nextRecord.SiteIds, StringComparer.Ordinal))
+                foreach (var m in minds.Values.Where(m => m.Shelter is { } s && s.ConditionId == input.ConditionId && s.Revision == prev.Revision).ToArray())
+                    minds[m.Profile.ActorId] = m with { Shelter = m.Shelter! with { Revision = input.Revision } };
             PreemptAndWakeForHazards(input.ConditionId);
             if (prev != null && (nextRecord.Severity < prev.Severity || prev.Scope != nextRecord.Scope ||
                 !prev.SiteIds.SequenceEqual(nextRecord.SiteIds, StringComparer.Ordinal)))
@@ -632,7 +640,7 @@ internal sealed partial class Behavior
                 m.Progress?.State is "ready" or "paused" || IsExposedAndIdle(m);
             if (!relevant) continue;
 
-            var next = m.Step == null && m.Shelter != null && (!anyActive || hadThisShelter) ? StopLooking(m) : m;
+            var next = m.Step == null && m.Shelter != null && (!anyActive || hadThisShelter) ? StopLooking(m, stays: true) : m;
             if (m.Step == null && !m.Waiting && m.Due > tick && queue.Contains(Key(m)))
             {
                 queue.Remove(Key(m));
@@ -746,7 +754,8 @@ internal sealed partial class Behavior
             var updated = m;
             if (clearCheckedSites && m.Shelter is { CheckedSites: not null } sh)
                 updated = updated with { Shelter = sh with { CheckedSites = null, Roads = null, MapRevision = CurrentMapRevision } };
-            if (clearCheckedSites && m.Looked != null) updated = updated with { Looked = null };
+            if (clearCheckedSites && m.Looked is { } was)
+                updated = updated with { Looked = was.TargetSiteId == null ? null : was with { CheckedSites = null, Roads = null } };
             if (m.Step == null && !m.Waiting && m.Due > tick && queue.Contains(Key(m)))
             {
                 queue.Remove(Key(m));
@@ -785,12 +794,19 @@ internal sealed partial class Behavior
     }
 
     // They do something else now. While the storm goes on, they still know where they have looked for a roof (#495), and that includes this place.
-    private Mind StopLooking(Mind mind)
+    // If they stay here for it, they still know where they were going, too.
+    private Mind StopLooking(Mind mind, bool stays = false)
     {
-        if (mind.Shelter is not { CheckedSites: { } looked } search || !AnyGlobalHazardActive()) return mind with { Shelter = null };
-        if (sites[mind.Place].Sheltered != true && !looked.Contains(mind.Place, StringComparer.Ordinal))
+        if ((mind.Shelter ?? mind.Looked) is not { } search || mind.Shelter != null && !AnyGlobalHazardActive()) return mind with { Shelter = null };
+        bool aims = stays && search.Status == "seeking" && search.TargetSiteId != mind.Place;
+        string[]? looked = search.CheckedSites;
+        if (mind.Shelter != null && sites[mind.Place].Sheltered != true && looked?.Contains(mind.Place, StringComparer.Ordinal) == false)
             looked = [.. looked.Append(mind.Place).Order(StringComparer.Ordinal)];
-        return mind with { Shelter = null, Looked = search with { Status = "blocked", TargetSiteId = null, CheckedSites = looked } };
+        return mind with
+        {
+            Shelter = null,
+            Looked = aims ? search with { CheckedSites = looked } : looked == null ? null : search with { Status = "blocked", TargetSiteId = null, CheckedSites = looked, Worth = null }
+        };
     }
 
     // While they look for a roof in a storm, they don't forget the roads at places where they have looked or have seen one. Otherwise they couldn't
@@ -809,12 +825,9 @@ internal sealed partial class Behavior
 
     // Whoever has set off to look for a roof goes on to that place, even if the storm is weaker for a moment. Otherwise they'd turn back and forth
     // between it and what's worth going out for in the weaker one (#495).
-    private long DangerScore(Mind mind, int severity)
-    {
-        long now = HazardScore(severity);
-        return severity > 0 && mind.Shelter?.TargetSiteId is { } aim && aim != mind.Place && mind.Choice is { Reason: "shelter", GoalId: { } from, Value: { } left } &&
-            hazards.TryGetValue(from, out var storm) && storm.Scope == "global" && AnyGlobalHazardActive() ? Math.Max(now, left) : now;
-    }
+    private long DangerScore(Mind mind, int severity) => severity > 0 ? Math.Max(HazardScore(severity), SetOffAt(mind)) : HazardScore(severity);
+
+    private long SetOffAt(Mind mind) => (mind.Shelter ?? mind.Looked) is { TargetSiteId: { } aim, Worth: { } worth } && aim != mind.Place && AnyGlobalHazardActive() ? worth : 0;
 
     // They don't go where they would be late for something that's worth more than the danger (inTime).
     private Mind TryPlanShelter(Mind mind, Dictionary<string, Sighting> known, List<Route> allRoutes,
@@ -827,13 +840,15 @@ internal sealed partial class Behavior
         // In a storm a roof that's no use right now can be later, so it doesn't count as looked at. Older saves can have some on the list.
         bool Counts(string place) => !hasGlobal || sites[place].Sheltered != true;
         // On the way another danger can become the worst one. Until they are out of danger, they remember where they have looked (#458).
-        if ((mind.Shelter ?? mind.Looked) is { CheckedSites: not null } prev && prev.MapRevision == CurrentMapRevision)
+        if ((mind.Shelter ?? mind.Looked) is { CheckedSites: not null } prev && prev.MapRevision == CurrentMapRevision &&
+            (hasGlobal || hazards.TryGetValue(prev.ConditionId, out var since) && prev.Revision == since.Revision))
         {
             foreach (string s in prev.CheckedSites.Where(Counts)) checkedSet.Add(s);
             if (hasGlobal) roads = prev.Roads;
         }
         if (checkedSet.Count < MaxCheckedShelterSites && Counts(mind.Place))
             checkedSet.Add(mind.Place);
+        long? worth = hasGlobal ? Math.Max(HazardScore(hazards.Values.Where(h => h.Scope == "global" && IsHazardEffective(h)).Max(h => h.Severity)), SetOffAt(mind)) : null;
         string[] nextChecked = [.. checkedSet.Order(StringComparer.Ordinal)];
         if (roads != null)
         {
@@ -894,7 +909,7 @@ internal sealed partial class Behavior
                 Due = walk.DueTick,
                 Priority = 0,
                 Choice = new(tick, "shelter", dom.ConditionId, dom.Until, hazardScore),
-                Shelter = new(dom.ConditionId, dom.Revision, "seeking", target.Place, nextChecked, CurrentMapRevision) { Roads = roads },
+                Shelter = new(dom.ConditionId, dom.Revision, "seeking", target.Place, nextChecked, CurrentMapRevision) { Roads = roads, Worth = worth },
                 Looked = null
             };
         }
@@ -1010,7 +1025,7 @@ internal sealed partial class Behavior
             Require(m.Shelter == null && m.Looked == null, "Retired actor cannot retain shelter state.");
             return;
         }
-        Require(m.Looked is null or { Status: "blocked", CheckedSites: not null } && (m.Shelter == null || m.Looked == null), "Invalid places where they have looked for shelter.");
+        Require(m.Looked is null or { Status: "seeking" } or { Status: "blocked", CheckedSites: not null } && (m.Shelter == null || m.Looked == null), "Invalid places where they have looked for shelter.");
         if ((m.Shelter ?? m.Looked) is not { } sh) return;
         ModuleCatalog.CheckId(sh.ConditionId, "conditionId");
         Require(hazards.TryGetValue(sh.ConditionId, out var h) && sh.Revision > 0 && sh.Revision <= h.Revision,
@@ -1030,6 +1045,7 @@ internal sealed partial class Behavior
             Require(sh.TargetSiteId != null && sites.ContainsKey(sh.TargetSiteId),
                 "Seeking shelter requires a known valid target site.");
         }
+        Require(sh.Worth == null || sh.Status == "seeking" && sh.Worth is > 0 and <= 20_000, "Invalid worth of going on to shelter.");
         if (sh.CheckedSites != null)
         {
             Require(sh.CheckedSites.Length <= MaxCheckedShelterSites, "Too many checked shelter sites.");
