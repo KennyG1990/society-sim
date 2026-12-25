@@ -252,7 +252,7 @@ public sealed partial class EngineSession
             reports = socView?.Reports.Where(r => r.Received <= asOf).ToArray() ?? [];
             relationships = socView?.Relationships ?? [];
             groups = socView?.Groups ?? [];
-            memories = memory?.RecallAsOf(request.ActorId, asOf, request.MemoryLimit, request.MemoryOrderBy) ?? [];
+            memories = memory?.RecallAsOf(request.ActorId, asOf, request.MemoryLimit, request.MemoryOrderBy, request.AsOfTick ?? LastEventTick()) ?? [];
             knownDeceptions = social?.AllDeceptionsForActor(request.ActorId, asOf) ?? [];
         }
 
