@@ -846,7 +846,10 @@ internal sealed partial class Behavior
             sustainedHistory.RemoveAt(0);
         sustainedHistory.Add(ended);
         if (minds.TryGetValue(ended.ActorId, out var m) && m.RetiredAt == null && m.Step is not { ActionId: null })
+        {
             SustainedReleasedDelta?.Invoke(tick, ended.ActorId, m.Place);
+            ShareNewsWith(ended.ActorId);
+        }
     }
 
     internal SustainedActivityDecision ReportSustainedActivity(

@@ -171,6 +171,8 @@ public sealed partial class EngineSession
             if (activeForDeath && input.Tick >= book.CurrentTick && !HasBlockingCommitments(input.ActorId, input.Tick))
                 ValidateDeathLossSpread(input, grieving, deathHouseholdPeers, input.HomeSite ?? existingHome);
         }
+        var whereabouts = behavior?.WhereaboutsOf([input.ActorId]);
+        var mourners = new List<string>();
         bool applied = book.Record(input, identities!, a => HasBlockingCommitments(a, input.Tick),
             hasWorkBlockers: a => HasWorkEligibilityBlockers(a, input.Tick));
         if (applied && input.Kind == "death")
@@ -198,13 +200,14 @@ public sealed partial class EngineSession
                             SocialEventCount,
                             LifecycleEventCount,
                             autoHook: true);
+                        if (autoApplied) mourners.Add(related);
                         if (autoApplied)
                             EmitDelta(input.Tick, "affect", "bereavement",
                                 eventId: AffectHookId("auto/death/" + input.EventId + "/" + related),
                                 actorId: related, otherActorId: input.ActorId, siteId: site, referenceId: input.EventId);
                     }
                 }
-                ApplyDeathLossSpread(input, grieving, deathHouseholdPeers, site);
+                ApplyDeathLossSpread(input, grieving, deathHouseholdPeers, site, mourners);
             }
         }
         else if (applied && input.Kind == "migrate")
@@ -215,6 +218,7 @@ public sealed partial class EngineSession
         {
             affect?.ReanchorActorAt(input.ActorId, input.Tick, behavior, identities, social, EmitDailyMoodDelta);
         }
+        if (applied && whereabouts != null) behavior!.NoteChanges(whereabouts, identities!.ActorIds, mourners);
         bool recorded = RecordApplied(applied, input.Tick, "lifecycle", input.Kind, eventId: input.EventId,
             actorId: input.ActorId, otherActorId: input.GuardianId, siteId: input.HomeSite,
             subjectId: input.Stage, referenceId: input.Reason);

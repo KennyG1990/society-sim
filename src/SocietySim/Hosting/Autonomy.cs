@@ -127,6 +127,7 @@ internal sealed partial class Behavior
         TrackDiscretionaryActor(mind);
         PlaceContact(mind, true);
         queue.Add(Key(mind));
+        ShareNewsWith(profile.ActorId);
         return true;
     }
 
@@ -382,6 +383,11 @@ internal sealed partial class Behavior
         Tags = s.Tags?.ToArray(), Attributes = s.Attributes == null ? null : new(s.Attributes, StringComparer.Ordinal)
     };
 
+    private static ShelterState? CopyShelter(ShelterState? s) => s == null ? null : s with
+    {
+        CheckedSites = s.CheckedSites?.ToArray(), Roads = s.Roads?.Select(r => r with { Exits = [.. r.Exits], Costs = r.Costs?.ToArray() }).ToArray()
+    };
+
     public AutonomyView Status(MindQuery query)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -395,7 +401,7 @@ internal sealed partial class Behavior
                 Goals=actor.Goals?.ToArray(), Directions=actor.Directions?.ToArray(),
                 Help=actor.Help is {} h ? h with { Policy=CopyHelp(h.Policy) } : null,
                 HelpConcerns=actor.HelpConcerns?.Select(CopyConcernState).ToArray(),
-                Shelter=actor.Shelter is {} sh ? sh with { CheckedSites=sh.CheckedSites?.ToArray() } : null,
+                Shelter=CopyShelter(actor.Shelter), Looked=CopyShelter(actor.Looked),
                 Discretionary=actor.Discretionary is {} disc ? CopyDiscretionaryState(disc) : null,
                 Suppressions=actor.Suppressions?.ToArray(),
                 Delayed=actor.Delayed is {} d ? d with { Pending=[.. d.Pending], Settled=[.. d.Settled] } : null
@@ -415,6 +421,7 @@ internal sealed partial class Behavior
         IndexTeacher(mind, true);
         if (mind.Waiting) waiting++;
         else queue.Add(Key(mind));
+        if (mind.Step is not { ActionId: null } && (previous == null || previous.Place != mind.Place || previous.Step is { ActionId: null })) ShareNewsWith(mind.Profile.ActorId);
     }
 
     // Stable total order. Never move time past a deferred event, including midway through a tied group.

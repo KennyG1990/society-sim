@@ -9,7 +9,11 @@ public sealed record MemoryPolicy(
     int FadePerWindow = 0,
     long FadeWindowTicks = 0,
     int LifetimeFloorWeight = 1001,
-    int MaxRoutineSummaries = 64);
+    int MaxRoutineSummaries = 64)
+{
+    /// <summary>Whatever changes somebody's mood also gives weight to the observation behind it, for that person only.</summary>
+    public bool? DeriveFromAffect { get; init; }
+}
 
 /// <summary>Aggregated summary of observations folded during br2 compaction for one actor and (Kind, Site, Subject) key.</summary>
 public sealed record RoutineMemorySummary(
@@ -45,6 +49,7 @@ internal sealed partial class PersonalMemory
         if (rule.Revision - 1 != (memoryPolicy?.Revision ?? 0))
             throw new ArgumentException("Expected next memory policy revision.");
         memoryPolicy = rule;
+        if (rule.DeriveFromAffect != true) felt.Clear();
         if (rule.MaxRoutineSummaries == 0)
         {
             routineSummaries.Clear();
@@ -55,9 +60,11 @@ internal sealed partial class PersonalMemory
         return true;
     }
 
-    internal int EffectiveWeight(Observation o, long nowTick)
+    /// <param name="actor">Whose memory it is. Without one, only the weight from the host counts.</param>
+    internal int EffectiveWeight(Observation o, long nowTick, string? actor = null)
     {
         int baseW = o.Weight ?? 0;
+        if (actor != null) baseW = Math.Max(baseW, FeltWeightOf(actor, o.EventId, nowTick));
         if (memoryPolicy == null || baseW <= 0 || baseW >= memoryPolicy.LifetimeFloorWeight ||
             memoryPolicy.FadePerWindow == 0 || memoryPolicy.FadeWindowTicks == 0)
             return baseW;
@@ -111,12 +118,13 @@ internal sealed partial class PersonalMemory
                 if (protectedIds.Contains(ordered[i].EventId))
                     keep[i] = true;
         }
+        bool[] cited = [.. keep];
 
         // Pass 1: newest retainObservations uncited memories per witness stay protected as in v6.
         for (int i = ordered.Count - 1; i >= 0; i--)
         {
-            if (keep[i]) continue;
             var o = ordered[i];
+            if (keep[i] || keptFor.ContainsKey(o.EventId)) continue;
             bool need = o.Witnesses.Length == 0
                 ? witnesslessRecent < policy.RetainObservations
                 : o.Witnesses.Any(w => recentKept.GetValueOrDefault(w) < policy.RetainObservations);
@@ -125,38 +133,25 @@ internal sealed partial class PersonalMemory
             if (o.Witnesses.Length == 0) witnesslessRecent++;
             else foreach (string w in o.Witnesses) recentKept[w] = recentKept.GetValueOrDefault(w) + 1;
         }
+        bool[] stay = [.. keep];
 
         // Pass 2: retainWeighty heaviest positively-weighted remaining observations per witness stay.
         if (p.RetainWeighty > 0)
         {
-            var candidates = new List<(int Index, int Weight)>();
-            for (int i = 0; i < ordered.Count; i++)
+            foreach (int i in Heaviest(Enumerable.Range(0, ordered.Count).Where(i => !keep[i] && !keptFor.ContainsKey(ordered[i].EventId)), o => EffectiveWeight(o, nowTick)))
             {
-                if (keep[i]) continue;
-                int ew = EffectiveWeight(ordered[i], nowTick);
-                if (ew > 0) candidates.Add((i, ew));
-            }
-            candidates.Sort((a, b) =>
-            {
-                int c = b.Weight.CompareTo(a.Weight);
-                if (c != 0) return c;
-                var oa = ordered[a.Index];
-                var ob = ordered[b.Index];
-                c = ob.Tick.CompareTo(oa.Tick);
-                return c != 0 ? c : StringComparer.Ordinal.Compare(oa.EventId, ob.EventId);
-            });
-            foreach (var (idx, _) in candidates)
-            {
-                var o = ordered[idx];
+                var o = ordered[i];
                 bool need = o.Witnesses.Length == 0
                     ? witnesslessWeighty < p.RetainWeighty
                     : o.Witnesses.Any(w => weightyKept.GetValueOrDefault(w) < p.RetainWeighty);
                 if (!need) continue;
-                keep[idx] = true;
+                keep[i] = true;
                 if (o.Witnesses.Length == 0) witnesslessWeighty++;
                 else foreach (string w in o.Witnesses) weightyKept[w] = weightyKept.GetValueOrDefault(w) + 1;
             }
         }
+        // Pass 3: so do the heaviest by the measure of whoever was moved by something, but only for that person. What stayed that way before can also be among their newest.
+        var byOne = KeptByOne(cited, stay, policy.RetainObservations, p.RetainWeighty, nowTick);
 
         Dictionary<string, Dictionary<SummaryKey, RoutineMemorySummary>>? nextSummaries = null;
         if (p.MaxRoutineSummaries > 0)
@@ -170,24 +165,31 @@ internal sealed partial class PersonalMemory
         List<Observation> retained = new(ordered.Count);
         Dictionary<string, string> nextHashes = new(foldedHashes, StringComparer.Ordinal);
         List<string> own = [];
+        Dictionary<string, string[]> nextKeptFor = new(StringComparer.Ordinal);
         long nextThrough = foldedThroughTick;
         for (int i = 0; i < ordered.Count; i++)
         {
             var o = ordered[i];
             bool isOwn = ownOutcomes.Contains(o.EventId);
-            if (keep[i])
+            var who = Rememberers(o);
+            var stays = keep[i] ? who : byOne.TryGetValue(i, out var few) ? [.. who.Where(few.Contains)] : [];
+            if (keep[i] || stays.Length > 0)
             {
                 retained.Add(o);
                 if (isOwn) own.Add(o.EventId);
-                continue;
+                if (!keep[i] || keptFor.ContainsKey(o.EventId)) nextKeptFor.Add(o.EventId, stays);
             }
-            if (!isOwn) nextHashes[o.EventId] = Fingerprint(o);
-            nextThrough = Math.Max(nextThrough, o.Tick);
-            if (nextSummaries == null || o.Witnesses.Length == 0) continue;
+            else
+            {
+                if (!isOwn) nextHashes[o.EventId] = Fingerprint(o);
+                nextThrough = Math.Max(nextThrough, o.Tick);
+            }
+            if (nextSummaries == null || stays.Length == who.Length) continue;
 
             var key = new SummaryKey(o.Kind, o.Site, o.Subject);
-            foreach (string w in o.Witnesses)
+            foreach (string w in who)
             {
+                if (Array.BinarySearch(stays, w, StringComparer.Ordinal) >= 0) continue;
                 if (!nextSummaries.TryGetValue(w, out var dict))
                     nextSummaries[w] = dict = [];
                 if (dict.TryGetValue(key, out var cur))
@@ -216,12 +218,15 @@ internal sealed partial class PersonalMemory
         }
 
         int nextCount = (int)Math.Min(int.MaxValue, (long)foldedCount + ordered.Count - retained.Count);
+        var stillThere = retained.Select(o => o.EventId).ToHashSet(StringComparer.Ordinal);
         return new(actors.Keys.Order(StringComparer.Ordinal).ToArray(), retained.ToArray(), knowledge.Capture())
         {
             Compacted = nextCount > 0 ? new(nextCount, nextThrough, nextHashes) : null,
             OwnOutcomes = own.Count > 0 ? [.. own] : null,
             Policy = p,
-            RoutineSummaries = exportedSummaries
+            RoutineSummaries = exportedSummaries,
+            KeptFor = CaptureKeptFor(nextKeptFor),
+            Felt = CaptureFelt((actor, id) => stillThere.Contains(id) && (!nextKeptFor.TryGetValue(id, out var left) || left.Contains(actor, StringComparer.Ordinal)))
         };
     }
 
@@ -252,10 +257,22 @@ internal sealed partial class PersonalMemory
             CheckPolicy(image.Policy, invalidData: true);
             book.memoryPolicy = image.Policy;
         }
+        RestoreFelt(image, book);
         if (image.RoutineSummaries == null) return;
         if (book.memoryPolicy == null || book.memoryPolicy.MaxRoutineSummaries == 0 ||
-            image.Compacted is not { FoldedCount: > 0 } compacted || image.RoutineSummaries.Length == 0)
+            image.Compacted == null && image.KeptFor == null || image.RoutineSummaries.Length == 0)
             throw new InvalidDataException("Invalid routine memory summaries in checkpoint.");
+        // Something that only others still remember is in the summaries of whoever has lost it, too.
+        Dictionary<string, (long Count, long Tick)> lost = new(StringComparer.Ordinal);
+        foreach (var (id, who) in book.keptFor)
+        {
+            var o = book.events[id];
+            foreach (string w in o.Witnesses.Except(who, StringComparer.Ordinal))
+            {
+                var (count, tick) = lost.GetValueOrDefault(w);
+                lost[w] = (count + 1, Math.Max(tick, o.Tick));
+            }
+        }
 
         string? prevActor = null;
         foreach (var group in image.RoutineSummaries)
@@ -270,6 +287,8 @@ internal sealed partial class PersonalMemory
                 throw new InvalidDataException("Invalid routine summary bucket count in checkpoint.");
 
             var dict = new Dictionary<SummaryKey, RoutineMemorySummary>(items.Length);
+            var (lostCount, lostTick) = lost.GetValueOrDefault(group.ActorId);
+            long most = (image.Compacted?.FoldedCount ?? 0) + lostCount, through = Math.Max(image.Compacted?.FoldedThroughTick ?? 0, lostTick);
             SummaryKey? prevKey = null;
             long actorTotal = 0;
             foreach (var s in items)
@@ -278,8 +297,8 @@ internal sealed partial class PersonalMemory
                     (s.Kind != null && !ModuleCatalog.ValidId(s.Kind)) ||
                     (s.Site != null && !ModuleCatalog.ValidId(s.Site)) ||
                     (s.Subject != null && !ModuleCatalog.ValidId(s.Subject)) ||
-                    s.Count < 1 || s.Count > compacted.FoldedCount ||
-                    s.FirstTick < 0 || s.LastTick < s.FirstTick || s.LastTick > compacted.FoldedThroughTick ||
+                    s.Count < 1 || s.Count > most ||
+                    s.FirstTick < 0 || s.LastTick < s.FirstTick || s.LastTick > through || s.Count == 1 && s.FirstTick != s.LastTick ||
                     string.IsNullOrWhiteSpace(s.LatestText) || s.LatestText.Length > 4096)
                     throw new InvalidDataException("Invalid routine memory summary entry in checkpoint.");
                 var key = new SummaryKey(s.Kind, s.Site, s.Subject);
@@ -289,7 +308,7 @@ internal sealed partial class PersonalMemory
                 actorTotal += s.Count;
                 dict.Add(key, s);
             }
-            if (compacted.FoldedCount < int.MaxValue && actorTotal > compacted.FoldedCount)
+            if (image.Compacted?.FoldedCount != int.MaxValue && actorTotal > most)
                 throw new InvalidDataException("Invalid routine summary count sum in checkpoint.");
             book.routineSummaries.Add(group.ActorId, dict);
         }
@@ -349,7 +368,7 @@ internal sealed partial class PersonalMemory
         return b == null ? 1 : StringComparer.Ordinal.Compare(a, b);
     }
 
-    private Recollection[] SortRecallByWeight(List<Recollection> items, long refTick, int limit)
+    private Recollection[] SortRecallByWeight(string actor, List<Recollection> items, long refTick, int limit)
     {
         if (items.Count == 0) return [];
         var scored = new List<(Recollection Memory, int Weight)>(items.Count);
@@ -357,7 +376,7 @@ internal sealed partial class PersonalMemory
         foreach (var item in items)
         {
             var obs = events[item.EventId];
-            int ew = EffectiveWeight(obs, refTick);
+            int ew = EffectiveWeight(obs, refTick, actor);
             var view = includeEffective ? item with { EffectiveWeight = ew } : item;
             scored.Add((view, ew));
         }
@@ -374,6 +393,6 @@ internal sealed partial class PersonalMemory
         return result;
     }
 
-    private Recollection AttachEffectiveWeight(Recollection item, long refTick) =>
-        memoryPolicy == null ? item : item with { EffectiveWeight = EffectiveWeight(events[item.EventId], refTick) };
+    private Recollection AttachEffectiveWeight(string actor, Recollection item, long refTick) =>
+        memoryPolicy == null ? item : item with { EffectiveWeight = EffectiveWeight(events[item.EventId], refTick, actor) };
 }
