@@ -53,7 +53,9 @@ Supplies are [attributes of a site](place-choices.md#what-a-place-is-like). Give
 - What a member who is there sees now, and what others saw there at their last visit, as long as they remember it. Somebody on their way knows the place that they left as it was. If it changes in the tick in which they set off, what a member who is still there sees counts. Of two who set off in the same tick, the one with the lower ID counts.
 - What a member believes from [reports](social.md): the `subject` is the site, the `predicate` is the supply and the `value` is a whole number, such as `"30"`. A report counts only if it's newer than the last visit.
 
-The group builds on a report only if its confidence is at least `sure`. Something less certain takes nothing away from what the group is sure of. If it's newer and speaks of more, it's worth a look, no more. That holds even if another uncertain report speaks of less later.
+Each member believes one amount for each place and supply. That's what they last reported themselves, however sure they were. If they've heard of a newer observation, or never reported on it themselves, it's the amount with the most confidence, and that also depends on how much they trust whoever told them.
+
+The group builds on what a member believes only if its confidence is at least `sure`. What a member is less certain of takes nothing away from what others are sure of. If it's newer and speaks of more, it's worth a look, no more. That holds even if somebody else hears of less later.
 
 Members are the actors with this `affiliationId`. Somebody who leaves or dies takes along what only they knew. Somebody who is away with a [caravan](network.md) doesn't count until they're back.
 
@@ -86,7 +88,7 @@ Everything in a way is needed:
 | Field | Meaning |
 | --- | --- |
 | `affiliationId`, `siteId` | The group, and where it starts from. |
-| `sure` | How certain a report must be, from 1 to 100. Usually 50. |
+| `sure` | How certain a member must be of what they believe, from 1 to 100. Usually 50. |
 | `current`, `stay` | What the group is working toward, and how many points better something else must be. That keeps it from changing its mind all the time. If something else is exactly that much better, the lower ID wins. |
 
 ## The answer

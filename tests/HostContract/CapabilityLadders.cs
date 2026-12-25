@@ -323,6 +323,25 @@ internal static class CapabilityLaddersContract
         land.Hear("cid", "moor", "reed", "30", 10);
         Expect(9, "look ada moor", "Now it's Cid who speaks of more");
 
+        // Everybody believes one amount: what they last reported themselves, or else what they trust most.
+        foreach (var (first, then, have, advice) in new[] {
+            (("ada", "60", 30), ("ada", "0", 20), 0, "look ada hills"), (("dan", "60", 60), ("eve", "0", 80), 0, "look ada hills"), (("dan", "60", 80), ("eve", "0", 60), 0, "look ada moor"),
+            (("ada", "60", 100), ("ada", "0", 1), 0, "look ada hills"), (("ada", "60", 100), ("eve", "0", 100), 60, "") })
+        {
+            using var one = new Land(directory, $"one-{first}-{then}", [("moor", 4), ("hills", 2)], ["sailing"]);
+            one.Game.DefineLadder(new("sailing", 1) { Use = 80, Ways = [new("rafts") { Supplies = [new("reed", 10)] }] });
+            one.Join("ada");
+            foreach (string who in new[] { "dan", "eve" }) one.Join(who, group: "south");
+            foreach (var (who, amount, certain) in new[] { first, then })
+            {
+                one.Advance();
+                string report = one.Hear(who, "moor", "reed", amount, certain);
+                if (who != "ada") one.Tell(who, "ada", report);
+            }
+            var step = one.Step("sailing");
+            Require(have >= 10 ? step.State == "now" : step.Missing is [{ Have: var h }] && h == have && $"{step.Advice!.Kind} {step.Advice.ActorId} {step.Advice.SiteId}" == advice, $"{first}, then {then}: {Text(step)}.");
+        }
+
         // News from the very first tick counts for a place that nobody has seen.
         using var early = new Land(directory, "early", [("moor", 4)], ["sailing"]);
         early.Game.DefineLadder(new("sailing", 1) { Use = 80, Ways = [new("rafts") { Supplies = [new("reed", 10)] }] });

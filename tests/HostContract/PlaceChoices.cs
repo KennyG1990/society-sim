@@ -265,10 +265,10 @@ internal static class PlaceChoicesContract
     private static void CheckEnded(string directory, bool host)
     {
         using var town = new Town(directory, $"ended-{host}", [], people: ["mum", "nan"], host: host);
-        foreach (string who in new[] { "aunt", "gran", "far", "late" }) town.Game.BindActor(new(who, who, "elder"));
+        foreach (string who in new[] { "aunt", "gran", "far", "late", "twin" }) town.Game.BindActor(new(who, who, "elder"));
         town.Game.BindActor(new("kid", "kid", "child"));
         foreach (string who in new[] { "mum", "gran", "far" }) town.Game.RecordLifecycle(new($"here-{who}", 0, who, "arrive"));
-        string[] old = ["mum", "aunt", "gran", "nan", "far"];
+        string[] old = ["mum", "aunt", "gran", "nan", "far", "twin"];
         foreach (string who in old)
         {
             town.Game.SetCharacter(new(who, 1) { Upbringing = new(0, 1, 100) });
@@ -276,27 +276,30 @@ internal static class PlaceChoicesContract
         }
         string All() => string.Join(" ", old.Select(who => town.Game.CharacterStatus(new(who)).Likings["wooded"]));
         town.Advance(10);
-        Require(All() == "9 9 9 9 9", $"Setup: {All()}.");
+        Require(All() == "9 9 9 9 9 9", $"Setup: {All()}.");
         if (host) town.Game.RetireActor(new("places", "ends-mum", "mum", 1, 0, 10, "gone"));
         else town.Game.RecordLifecycle(new("dies-mum", 10, "mum", "death"));
         town.Game.RecordLifecycle(new("dies-gran", 10, "gran", "death"));
         // Somebody who moves away can come back, so the engine goes by the last report.
         town.Game.RecordLifecycle(new("goes-far", 10, "far", "migrate"));
         town.Game.RecordSocial(new("exit-aunt", 10, "aunt", "exit"));
-        Require(All() == "9 9 9 9 9", $"At the end: {All()}.");
-        town.Advance(200);
+        Require(All() == "9 9 9 9 9 9", $"At the end: {All()}.");
+        // After 11 ticks it's still 9. After 12 it would be 10.
+        town.Advance(1);
+        town.Game.RecordSocial(new("exit-twin", 11, "twin", "exit"));
+        town.Advance(199);
         // Somebody else leaves much later.
         town.Game.RecordSocial(new("exit-late", 210, "late", "exit"));
-        Require(All() == "9 9 9 67 67", $"Later: {All()}. A place still shapes somebody who died or left.");
+        Require(All() == "9 9 9 67 67 9", $"Later: {All()}. A place still shapes somebody who died or left.");
         town.Game.SetCharacter(new("kid", 1) { Parents = ["mum", "gran"] });
         string Kid() => Text(town.Game.CharacterStatus(new("kid")).Likings);
         Require(Kid() == Text(Of(("wooded", 9))), $"The child begins with {Kid()}.");
         town.Reopen();
-        Require(All() == "9 9 9 67 67" && Kid() == Text(Of(("wooded", 9))), $"After reopening: {All()}, {Kid()}.");
+        Require(All() == "9 9 9 67 67 9" && Kid() == Text(Of(("wooded", 9))), $"After reopening: {All()}, {Kid()}.");
         town.Game.Save();
         town.Game.Dispose();
         town.Game = EngineSession.Connect(Manifest() with { Enable = ["identity", "behavior"] }, town.Slot);
-        Require(All() == "9 9 9 67 67", $"With social switched off: {All()}.");
+        Require(All() == "9 9 9 67 67 9", $"With social switched off: {All()}.");
 
         // Without social, only the record of the retirement says when it was.
         if (host)
