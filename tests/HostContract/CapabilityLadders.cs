@@ -38,6 +38,8 @@ internal static class CapabilityLaddersContract
         CheckLoops(directory);
         CheckChains(directory);
         CheckMemory(directory);
+        CheckNewest(directory);
+        CheckNearest(directory);
         CheckAccess(directory);
         CheckTravellers(directory);
         CheckAdvice(directory);
@@ -61,7 +63,7 @@ internal static class CapabilityLaddersContract
         internal int Map;
         private int events;
 
-        internal Land(string directory, string name, (string Site, int Ticks)[] places, string[] capabilities, string? encoding = null, int retention = 100_000, int decay = 0)
+        internal Land(string directory, string name, (string Site, int Ticks)[] places, string[] capabilities, string? encoding = null, int retention = 100_000, int decay = 0, bool sim = false)
         {
             manifest = new(1, "land", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social", "queues", "skills", "regions", "network"])
             {
@@ -74,17 +76,17 @@ internal static class CapabilityLaddersContract
             Game.DefineNeed(new("warmth", 200, 0));
             Game.DefineResource(new("bread", 100));
             Game.DefineAction(new("look", 1, "bread", 1, 1, [new("food", 1)]));
-            Game.SetupAutonomy(new([new("camp", [], []), .. places.Select(p => new Site(p.Site, ["camp"], []))], Execution: "host", Retention: retention));
+            Game.SetupAutonomy(new([new("camp", [], []), .. places.Select(p => new Site(p.Site, ["camp"], []))], Execution: sim ? "sim" : "host", Retention: retention));
             foreach (var (site, ticks) in places) Require(Game.ReviseHabitat(new(++Map, "connect", "camp", site, ticks)), "Setup");
             foreach (string id in capabilities) Game.DefineCapability(new($"cap-{id}", 0, id));
         }
 
-        internal void Join(string who, string home = "camp", string group = "north", int food = 100, int warmth = 200)
+        internal void Join(string who, string home = "camp", string group = "north", int food = 100, int warmth = 200, int wake = 1)
         {
             Game.BindActor(new(who, who, "worker", Affiliations: group.Split('+'), Capabilities: ["witness"]));
             Game.AddNeed(new(who, "food", food));
             Game.AddNeed(new(who, "warmth", warmth));
-            Game.EnrollActor(new(who, home, 1));
+            Game.EnrollActor(new(who, home, wake));
         }
 
         internal void Put(string site, string kind, int amount) => Require(Game.ReviseHabitat(new(++Map, "measure", site, kind) { Value = amount }), "Setup");
@@ -97,8 +99,15 @@ internal static class CapabilityLaddersContract
         internal void Reach(string capability, string group = "north") =>
             Game.SetCapabilityGrant(new($"grant{++events}", Now, $"g-{group}-{capability}", "affiliation", group, capability));
 
-        internal void Hear(string who, string site, string kind, string amount, int confidence) =>
-            Game.RecordSocial(new($"news{++events}", Now, who, "see", Subject: site, Predicate: kind, Value: amount, Confidence: confidence));
+        /// <summary>Records what somebody reports, and returns the ID of the report.</summary>
+        internal string Hear(string who, string site, string kind, string amount, int confidence)
+        {
+            string id = $"news{++events}";
+            Game.RecordSocial(new(id, Now, who, "see", Subject: site, Predicate: kind, Value: amount, Confidence: confidence));
+            return id;
+        }
+
+        internal void Tell(string from, string to, string report) => Game.RecordSocial(new($"news{++events}", Now, from, "tell", Other: to, Reference: report));
 
         internal CapabilityPlan Plan(string group = "north", string from = "camp", int sure = 50, string? current = null, int? stay = null) =>
             Game.PlanCapabilities(new(group, from, sure) { Current = current, Stay = stay });
@@ -315,6 +324,7 @@ internal static class CapabilityLaddersContract
         var plan = land.Plan();
         Require(plan is { Choice: "1", Score: 51, Reasons: [{ Kind: "opens", Id: "3", Points: 50 }, { Kind: "use", Points: 1 }] }, $"The first rung opens the third at best: {Text(plan)}.");
         Require(string.Join(" ", plan.Steps.Select(s => $"{s.CapabilityId}:{s.State}:{s.Score}")) == "1:now:51 2:next:40 3:next:100 4:next:60 far:blocked:1000", $"The states: {Text(plan.Steps)}.");
+        Require(plan.Steps.All(s => s.State == "blocked" || s.Advice == null), "Only what's blocked needs advice.");
         // Something that's possible already isn't opened by anything, although another way to it is.
         land.Game.DefineLadder(new("3", 2) { Use = 100, Ways = [new("by foot") { Effort = 90 }, new("up") { Capabilities = ["1"] }] });
         Require(land.Plan() is { Choice: "1", Score: 31 } && land.Step("3") is { State: "now", WayId: "by foot", Score: 10 }, $"The third is possible on foot: {Text(land.Plan())}.");
@@ -347,13 +357,12 @@ internal static class CapabilityLaddersContract
         land.Join("eve");
         land.Advance();
         Require(land.Step("tools") is { State: "now", Score: 90 - 2 * 7 } && land.Step("bread").Score == 2, $"One empty place on the way costs nothing: {Text(land.Plan())}.");
-        land.Hear("ada", "near", "ore", "+9", 90);
-        land.Hear("bob", "near", "ore", "-9", 90);
-        Require(land.Step("tools").Score == 90 - 2 * 7, "Only plain numbers count.");
-        // Bob is there, so nobody can tell them otherwise. When he's gone, a report is all they have.
-        land.Hear("ada", "near", "ore", "12", 90);
-        Require(land.Step("tools").Score == 90 - 2 * 7, "Bob sees that there's nothing.");
+        // With Bob, what he sees there is gone, too. Now a report is all they have.
         land.Game.RetireActor(new("land", "left", "bob", 1, 0, land.Now, "gone"));
+        land.Hear("ada", "near", "ore", "+11", 90);
+        land.Hear("eve", "near", "ore", " 11", 90);
+        Require(land.Step("tools").Score == 90 - 2 * 7, "Only plain numbers count.");
+        land.Hear("ada", "near", "ore", "12", 90);
         Require(land.Step("tools").Score == 90 - 1 * 7, $"Now the report counts: {Text(land.Step("tools"))}.");
         land.Hear("eve", "near", "ore", "4", 90);
         Require(land.Step("tools").Score == 90 - 3 * 7, "Of two reports that are equally new and sure, the smaller amount counts.");
@@ -364,6 +373,78 @@ internal static class CapabilityLaddersContract
         Require(land.Step("tools") is { State: "now" }, "Fay's news about the near place is still known.");
         land.Advance(30);
         Require(land.Step("bread").Score == 61, $"They get hungrier: {Text(land.Step("bread"))}.");
+    }
+
+    /// <summary>People who wander around know together what the last one of them saw at each place, until they forget it.</summary>
+    private static void CheckNewest(string directory)
+    {
+        using var land = new Land(directory, "newest", [("hills", 2), ("moor", 9), ("shore", 1)], ["tools"], retention: 5, sim: true);
+        string[] places = ["camp", "hills", "moor", "shore"], people = ["ada", "bob", "cid"];
+        land.Game.DefineLadder(new("tools", 1) { Use = 1, Ways = [new("forge") { Supplies = [new("ore", 1_000_000)] }] });
+        for (int i = 0; i < people.Length; i++) land.Join(people[i], places[i], food: 10, wake: 80);
+        var now = new Dictionary<string, int>();
+        var then = new Dictionary<(string Site, long Tick), int>();
+        // Every place has another amount in every tick, so the sum says what they know from when.
+        void Change()
+        {
+            for (int i = 0; i < places.Length; i++) land.Put(places[i], "ore", now[places[i]] = (int)((land.Now * 7_919 + i * 31_337 + 1) % 99_991));
+        }
+        Change();
+        // The first advance begins with a look at tick 0.
+        foreach (string site in places) then[(site, 0)] = now[site];
+        int differ = 0, forgot = 0, lost = 0;
+        for (int t = 1; t <= 80; t++)
+        {
+            foreach (string site in places) then[(site, t)] = now[site];
+            var before = people.SelectMany(w => places.Select(p => (w, p))).Where(x => land.Game.KnownSite(new(x.w, x.p)).LastVisit != null).ToArray();
+            land.Advance();
+            Change();
+            long sum = 0;
+            bool camp = people.Any(w => land.Game.KnownSite(new(w, "camp")).LastVisit != null);
+            foreach (string site in places)
+            {
+                var notes = people.Select(w => land.Game.KnownSite(new(w, site))).ToArray();
+                long? last = notes.Max(n => n.LastVisit);
+                if (notes.Where(n => n.LastVisit != null).Select(n => n.LastVisit).Distinct().Count() > 1) differ++;
+                // Without anybody who remembers the camp, nobody knows a way from there.
+                if (last is long tick && (camp || site == "camp")) sum += notes.Any(n => n.State == "here") ? now[site] : then[(site, tick)];
+            }
+            forgot += before.Count(x => land.Game.KnownSite(new(x.w, x.p)).LastVisit == null);
+            if (!camp) lost++;
+            long have = land.Step("tools").Missing.Single().Have;
+            Require(have == sum, $"Tick {t}: together they know of {have}, not {sum}.");
+        }
+        Require(differ > 20 && forgot > 5, $"Setup: they knew something from different times {differ} times, forgot {forgot} times and lost the camp {lost} times.");
+        // The same number from two people: it's as new as the last one who saw it.
+        using var talk = new Land(directory, "talk", [("hills", 2)], ["tools"]);
+        talk.Game.DefineLadder(new("tools", 1) { Use = 1, Ways = [new("forge") { Supplies = [new("ore", 100)] }] });
+        foreach (string who in new[] { "ada", "dan" }) talk.Join(who);
+        foreach (string who in new[] { "bob", "cid" }) talk.Join(who, group: "south");
+        talk.Advance();
+        talk.Tell("bob", "ada", talk.Hear("bob", "hills", "ore", "12", 100));
+        talk.Advance();
+        talk.Hear("dan", "hills", "ore", "5", 100);
+        Require(talk.Step("tools").Missing is [{ Have: 5 }], $"Dan's report is newer than what Bob told: {Text(talk.Step("tools"))}.");
+        talk.Advance();
+        talk.Tell("cid", "ada", talk.Hear("cid", "hills", "ore", "12", 100));
+        Require(talk.Step("tools").Missing is [{ Have: 12 }], $"Cid saw it last: {Text(talk.Step("tools"))}.");
+    }
+
+    /// <summary>They look at the nearest place first, and only what's missing has to be traded for.</summary>
+    private static void CheckNearest(string directory)
+    {
+        using var land = new Land(directory, "nearest", [("alp", 9), ("bay", 4)], ["tools", "coats"]);
+        land.Put("camp", "wool", 5);
+        land.Game.DefineLadder(new("tools", 1) { Use = 50, Ways = [new("forge") { Supplies = [new("ore", 10)] }] });
+        land.Game.DefineLadder(new("coats", 1) { Use = 50, Ways = [new("sew") { Supplies = [new("fur", 5) { Trade = 5 }, new("wool", 5) { Trade = 900 }] }] });
+        land.Join("ada");
+        land.Advance();
+        Require(land.Step("tools").Advice is { Kind: "look", SiteId: "bay" }, $"The bay is closer: {Text(land.Step("tools"))}.");
+        Require(land.Step("coats").Advice is { Kind: "trade" }, $"They have wool, so only the fur costs something: {Text(land.Step("coats"))}.");
+        land.Hear("ada", "alp", "ore", "9", 20);
+        Require(land.Step("tools").Advice is { Kind: "look", SiteId: "alp" }, "A rumor is a better reason to look than none.");
+        land.Hear("ada", "bay", "ore", "9", 20);
+        Require(land.Step("tools").Advice is { Kind: "look", SiteId: "bay" }, "Of two rumors, they look at the nearer one first.");
     }
 
     /// <summary>A place counts if one of them may do something there, and only somebody who may is sent.</summary>
@@ -492,6 +573,7 @@ internal static class CapabilityLaddersContract
         var game = land.Game;
         land.Join("ada");
         land.Join("max", group: "south");
+        land.Join("ned");
         land.Advance();
         game.DefineLadder(new("glass", 1) { Use = 20, Ways = [new("blow") { Facilities = ["oven"], Skills = [new("craft", 30)] }] });
         Require(land.Step("glass").Missing.Select(m => $"{m.Kind} {m.Id} {m.Have}/{m.Need}").SequenceEqual(["facility oven 0/1", "skill craft 0/30"]), $"Both are missing: {Text(land.Step("glass"))}.");
@@ -557,6 +639,7 @@ internal static class CapabilityLaddersContract
     {
         using var land = new Land(directory, "refused", [("hills", 2)], ["a", "b"]);
         var game = land.Game;
+        foreach (string change in new[] { "add", "retire" }) game.ReviseHabitat(new(++land.Map, change, "ruin"));
         land.Join("ada");
         land.Advance();
         Ladder good = new("a", 1) { Use = 5, Serves = Of(("food", 1), ("warmth", 2)), Leanings = Of(("x", 1), ("y", 2)),
@@ -590,6 +673,7 @@ internal static class CapabilityLaddersContract
         Ladders("up to 16 different ways", next with { Use = -1 });
         void Plans(string expected, CapabilityPlanQuery q) => Refused(expected, () => game.PlanCapabilities(q));
         Plans("Unknown or retired site.", new("north", "moon"));
+        Plans("Unknown or retired site.", new("north", "ruin"));
         Plans("Sure goes from 1 to 100", new("north", "camp", 0));
         Plans("Sure goes from 1 to 100", new("north", "camp", 101));
         Plans("Sure goes from 1 to 100", new("north", "camp") { Stay = -1 });

@@ -284,13 +284,14 @@ internal sealed partial class Behavior
         var worth = open.ToDictionary(l => l.Ladder.CapabilityId, l => Worth(l.Ladder, group), StringComparer.Ordinal);
         var now = ways.Where(w => w.Value.Any(v => v.Missing.Length == 0)).Select(w => w.Key).ToHashSet(StringComparer.Ordinal);
         // One step further counts half. Every capability that's still missing for it gets the credit.
+        // Only what's possible now gets any, so nothing adds up along a chain.
         foreach (var (id, views) in ways.OrderBy(w => w.Key, StringComparer.Ordinal).ToArray())
         {
             if (now.Contains(id)) continue;
             var best = new Dictionary<string, long>(StringComparer.Ordinal);
             foreach (var view in views.Where(v => v.Only(now.Contains)))
                 foreach (var gap in view.Missing)
-                    best[gap.Id] = Math.Max(best.GetValueOrDefault(gap.Id), (worth[id].Where(p => p.Kind != "opens").Sum(p => p.Points) - view.Cost) / 2);
+                    best[gap.Id] = Math.Max(best.GetValueOrDefault(gap.Id), (worth[id].Sum(p => p.Points) - view.Cost) / 2);
             foreach (var (first, points) in best)
                 if (points > (worth[first].FirstOrDefault(p => p.Kind == "opens")?.Points ?? 0))
                     worth[first] = [.. worth[first].Where(p => p.Kind != "opens"), new("opens", id, points)];
