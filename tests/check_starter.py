@@ -129,7 +129,7 @@ def check(dotnet, archive):
         for feature in ("externalOffer","externalHelp","retirement","journeyStop","commitment","progress","habitat","routeLearning","procedure","preference","turnContext",
                         "operationEffects","operationCancellation","stepAttribution","rejectionDisposition","stepCancellation","batchStatus","safeResponse","sustainedEventCompaction","executionPreemption","targetReplenishment","stationaryCustody","agreement","direction","help","sustainedActivity"):
             spec=by_id["retrieval" if feature in ("preference","turnContext") else "behavior"]
-            if spec.get(feature+"Version")!=1:
+            if spec.get(feature+"Version")!=(2 if feature=="retirement" else 1):
                 raise ValueError(f"Missing {feature} contract")
         if not {"permitOffer","reportReach","retireActor","stopJourney","setCommitment","reportDirection","setHelpPolicy","helpIntent","respondHelp",
                 "reconcileNeedLevel","interruptActivity","continueActivity","reviseHabitat","knownSite",

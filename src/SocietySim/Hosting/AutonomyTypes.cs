@@ -130,6 +130,7 @@ internal sealed record FoldedEdge(string From, string To);
 internal sealed record FoldedTravelCost(string From, string To, int Ticks);
 internal sealed record FoldedRevisionEntry(string Key, int Revision);
 internal sealed record FoldedEdgeRevision(string From, string To, int Revision);
+internal sealed record FoldedTrip(string ActorId, int Ticks);
 internal sealed record FoldedHabitat(
     int FoldedThroughRevision,
     Site[] Sites,
@@ -139,7 +140,11 @@ internal sealed record FoldedHabitat(
     FoldedEdgeRevision[] BrokenAt,
     string[] Detached,
     FoldedRevisionEntry[] DetachedAt,
-    Dictionary<int, string>? FoldedHashes = null);
+    Dictionary<int, string>? FoldedHashes = null)
+{
+    // The trips under way that are older than this map, with how long their road was when they began.
+    public FoldedTrip[]? Trips { get; init; }
+}
 
 internal sealed record AutonomyImage(Habitat Setup, Mind[] Minds, Passage[] Passages,
     AdvanceRequest? LastRequest = null, AdvanceResult? LastBatch = null, HabitatChange[]? Changes=null,

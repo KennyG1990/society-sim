@@ -13,7 +13,7 @@ using System.Text.Json.Nodes;
 using System.Diagnostics;
 using SocietySim.Hosting;
 
-/// <summary>The limits for sites, exits and targets count what is in use, so a world can keep making places for years (#415).</summary>
+/// <summary>The limits for sites, exits and targets count what is in use, so a world can keep making places for years (#415, #478).</summary>
 internal static class PlacesInUseContract
 {
     private const int Sites = 2_048, Exits = 64, Targets = 256;
@@ -77,17 +77,19 @@ internal static class PlacesInUseContract
             object behavior = Field(Game, "behavior"), lists = Property(behavior, "Map");
             var text = new StringBuilder();
             var retired = (HashSet<string>)Field(behavior, "retiredSites");
+            var disconnected = (HashSet<(string, string)>)Field(behavior, "disconnected");
             var detached = (HashSet<string>)Field(behavior, "detached");
             // The lists of a site are only brought up to date when they're needed.
             Call(lists, "Finish");
             foreach (var site in ((Dictionary<string, Site>)Field(behavior, "sites")).Values.OrderBy(s => s.SiteId, StringComparer.Ordinal))
             {
                 text.AppendLine(JsonSerializer.Serialize(site));
-                foreach (var (name, all, gone, most) in new[] { ("Exits", site.Neighbors, retired, Exits), ("Targets", site.Targets, detached, Targets) })
+                Func<string, bool> leads = x => !retired.Contains(x) && !disconnected.Contains((site.SiteId, x)), here = x => !detached.Contains(x);
+                foreach (var (name, all, used, most) in new[] { ("Exits", site.Neighbors, leads, Exits), ("Targets", site.Targets, here, Targets) })
                 {
                     var open = (IReadOnlyList<string>)Call(lists, name, site.SiteId)!;
-                    Require(open.Count <= most && open.Where(x => !gone.Contains(x)).SequenceEqual(all.Where(x => !gone.Contains(x))),
-                        $"{site.SiteId} has {open.Count} {name.ToLowerInvariant()} to look at, but {all.Count(x => !gone.Contains(x))} are in use.");
+                    Require(open.Count <= most && open.Where(used).SequenceEqual(all.Where(used)),
+                        $"{site.SiteId} has {open.Count} {name.ToLowerInvariant()} to look at, but {all.Count(used)} are in use.");
                 }
             }
             foreach (string name in new[] { "retiredSites", "disconnected", "travel", "brokenAt", "detached", "detachedAt" })
@@ -248,6 +250,7 @@ internal static class PlacesInUseContract
         {
             CheckSites(root, encoding);
             CheckExits(root, encoding);
+            CheckTrees(root, encoding);
             CheckTargets(root, encoding);
         }
         CheckEditedSaves(root);
@@ -257,8 +260,10 @@ internal static class PlacesInUseContract
         CheckAround(root);
         CheckSavedAgain(root);
         CheckNotes(root);
+        CheckClosedNotes(root);
+        CheckClosedNotesOfTwo(root);
         CheckYears(root);
-        Console.WriteLine("PASS: PlacesInUse (#415) retired sites, their exits and detached targets make room again, and people don't note lost places forever.");
+        Console.WriteLine("PASS: PlacesInUse (#415, #478) retired sites, exits that are gone and detached targets make room again, and people don't note lost places forever.");
     }
 
     private static void CheckSites(string root, string? encoding)
@@ -290,21 +295,55 @@ internal static class PlacesInUseContract
         for (int i = 1; i < Exits; i++) world.Place($"s{i}");
         world.Change("add", "next");
         world.Refused(TooManyExits, "connect", "hub", "next");
-        // A closed road may open again, so it keeps its place.
-        world.Change("disconnect", "hub", "s1");
+        // A road can change its length in a full place. A door that's only shut keeps its place there.
+        world.Change("connect", "hub", "s1", 7);
+        Require(world.Game.SetPassage(new("hub", "s1", Open: false, 1)), "Setup: the door was not shut.");
         world.Refused(TooManyExits, "connect", "hub", "next");
-        world.Change("connect", "hub", "s1");
+        // A road that's gone makes room. It needs room itself to come back.
+        world.Change("disconnect", "hub", "s1");
+        world.Change("connect", "hub", "next");
+        world.Refused(TooManyExits, "connect", "hub", "s1");
         world.Change("retire", "s2");
         world.Change("disconnect", "hub", "s3");
         world.Change("retire", "s3");
         world.Reopen();
-        world.Change("connect", "hub", "next");
+        world.Change("connect", "hub", "s1");
         world.Place("last");
         world.Change("add", "over");
         world.Refused(TooManyExits, "connect", "hub", "over");
+        world.Change("disconnect", "hub", "s4");
+        void Full()
+        {
+            world.Refused("Not connected.", "disconnect", "hub", "s4");
+            world.Change("connect", "hub", "over");
+            world.Refused(TooManyExits, "connect", "hub", "s4");
+            world.Change("disconnect", "hub", "over");
+        }
+        Full();
         world.Reopen();
-        world.Refused(TooManyExits, "connect", "hub", "over");
-        if (encoding == "br2") world.Forged(TooMuch, map => Drop(map["retiredSites"]!.AsArray(), "s2"));
+        Full();
+        world.Change("connect", "hub", "over");
+        if (encoding != "br2") return;
+        world.Forged(TooMuch, map => Drop(map["retiredSites"]!.AsArray(), "s2"));
+        world.Forged(TooMuch, map => { var gone = map["disconnected"]!.AsArray(); gone.Remove(gone.Single(x => x!["to"]!.GetValue<string>() == "s4")); });
+    }
+
+    /// <summary>A woodcutter goes from the same shed to another tree for every job (#478).</summary>
+    private static void CheckTrees(string root, string? encoding)
+    {
+        using var world = new World(root, "trees", encoding, retain: 8);
+        for (int i = 0; i < 1_000; i++)
+        {
+            world.Change("disconnect", "hub", world.Place($"tree{i}"));
+            if (i is 63 or 64 or 500) world.Reopen();
+        }
+        // The hub still leads to the kitchen, so there's room for 63 of them at a time.
+        for (int i = 0; i < Exits - 1; i++) world.Change("connect", "hub", $"tree{i * 10}");
+        world.Refused(TooManyExits, "connect", "hub", "tree999");
+        world.Reopen();
+        world.Refused(TooManyExits, "connect", "hub", "tree999");
+        world.Change("disconnect", "hub", "tree0");
+        world.Change("connect", "hub", "tree999");
     }
 
     private static void CheckTargets(string root, string? encoding)
@@ -373,7 +412,8 @@ internal static class PlacesInUseContract
         JsonArray Exits(int from, int count) => [.. Enumerable.Range(from, count).Select(i => (JsonNode)$"s{i:00}")];
         world.ForgedSight("opened", "p0", _ => { });
         world.ForgedSight("opened", "p0", sight => { sight["exits"] = Exits(0, 60); sight["closed"] = Exits(60, 4); });
-        world.ForgedSight(TooMuchSeen, "p0", sight => { sight["exits"] = Exits(0, 60); sight["closed"] = Exits(60, 5); });
+        // They can still know of more roads than that which are gone.
+        world.ForgedSight("opened", "p0", sight => { sight["exits"] = Exits(0, 60); sight["closed"] = Exits(60, 5); });
         world.ForgedSight(TooMuchSeen, "p0", sight => { sight["exits"] = Exits(0, 65); sight.Remove("closed"); });
         JsonArray Chests(int count) => [.. Enumerable.Range(0, count).Select(i => new JsonObject { ["targetId"] = $"chest{i}", ["resourceId"] = "bread", ["available"] = 1 })];
         world.ForgedSight("opened", "p0", sight => sight["targets"] = Chests(Targets));
@@ -577,7 +617,7 @@ internal static class PlacesInUseContract
         Require(world.Mind("p0").Due == 105 && world.Mind("away").Due == due, $"Only who is next to it must think again: {world.Mind("p0").Due}, {world.Mind("away").Due}.");
     }
 
-    /// <summary>Someone under way still needs the changes since they left. A save between two such trips must not come back for the second.</summary>
+    /// <summary>Changes are folded while someone is under way. A save between two such trips must not come back for the second.</summary>
     private static void CheckSavedAgain(string root)
     {
         using var world = new World(root, "again", people: 1, host: true);
@@ -588,7 +628,7 @@ internal static class PlacesInUseContract
             for (int i = 0; i < 50 && world.Mind("p0").Step == null; i++) world.Advance(1);
             Require(world.Mind("p0").Step is { ActionId: null }, "Setup: she never sets out.");
             for (int i = 0; i < 700; i++) world.Change(i % 2 == 0 ? "connect" : "disconnect", "porch", "hub");
-            Require(world.Folded == world.Mind("p0").Step!.MapRevision - 1, $"Setup: folded through {world.Folded}.");
+            Require(world.Folded > world.Mind("p0").Step!.MapRevision, $"Setup: folded through {world.Folded}.");
             string map = world.Map();
             world.Saved();
             return map;
@@ -652,6 +692,95 @@ internal static class PlacesInUseContract
         OnlyWhatMatters();
         for (int i = 0; i < 4; i++) Lose(40);
         Require(Notes().Contains("loft") && Notes().Length <= Exits, $"She keeps {Notes().Length} notes after losing {stalls} stalls.");
+    }
+
+    /// <summary>Roads that are gone don't count any more, so someone who keeps looking can have seen any number of them (#478).</summary>
+    private static void CheckClosedNotes(string root)
+    {
+        using var world = new World(root, "closed", people: 1);
+        string State(string site) => world.Game.KnownSite(new("p0", site)).State;
+        string[] Notes() => world.Seen("p0", "hub").Closed ?? [];
+        // From the kitchen she sees the loft. The hub leads there, too, until it doesn't.
+        world.Change("connect", "kitchen", world.Place("loft"));
+        world.Change("connect", "loft", "hub");
+        world.Advance(20);
+        world.Game.ReportNeedDelta(new("places", "hungry", "p0", "food", -60, 20, "host", "work"));
+        world.Advance(20);
+        world.LookAround("p0");
+        Require(world.Seen("p0", "kitchen").Exits.Contains("loft") && world.Seen("p0", "hub").Exits.Contains("loft"), "Setup: she must know two ways to the loft.");
+        world.Change("disconnect", "hub", "loft");
+        world.LookAround("p0");
+        Require(Notes().SequenceEqual(["loft"]), $"Setup: {string.Join(", ", Notes())}.");
+        int trees = 0;
+        string[] Fell(int count)
+        {
+            string[] going = [.. Enumerable.Range(trees, count).Select(i => world.Place($"tree{i:000}"))];
+            trees += count;
+            world.LookAround("p0");
+            Require(going.All(t => State(t) == "reachable"), "Setup: she must know the way.");
+            foreach (string tree in going) world.Change("disconnect", "hub", tree);
+            world.LookAround("p0");
+            Require(going.All(t => State(t) == "unreachable"), "She must notice every road that has just gone.");
+            return going;
+        }
+        // The kitchen and 63 roads that are gone: that's what a place could have before, and she still knows all of it.
+        Fell(40);
+        Fell(22);
+        Require(Notes().Length == Exits - 1 && State("tree000") == "unreachable", $"Up to {Exits - 1} roads stay, got {Notes().Length}.");
+        var last = Fell(1);
+        void OnlyWhatMatters()
+        {
+            Require(Notes().SequenceEqual(["loft", .. last]), $"Only the new ones and those another memory leads to may stay, got {string.Join(", ", Notes())}.");
+            Require(State("loft") == "reachable" && State("tree000") == "unknown", $"The answers must follow the notes: {State("loft")}, {State("tree000")}.");
+        }
+        OnlyWhatMatters();
+        world.Reopen();
+        OnlyWhatMatters();
+        // One look can show that a full place has lost all its roads. She notices each one, and the save still opens.
+        last = Fell(Exits - 1);
+        OnlyWhatMatters();
+        world.Reopen();
+        OnlyWhatMatters();
+        // A place she only knew by its closed road is gone for good now. That's news to her.
+        world.Change("retire", last[0]);
+        world.LookAround("p0");
+        Require(State(last[0]) == "removed" && world.Seen("p0", "hub").Removed!.SequenceEqual([last[0]]), $"She must notice that it's gone, got {State(last[0])}.");
+    }
+
+    /// <summary>Two places lose the same roads. Neither memory may keep the other one's notes forever.</summary>
+    private static void CheckClosedNotesOfTwo(string root)
+    {
+        using var world = new World(root, "closed-two", people: 1);
+        int walks = 0;
+        void SeeBoth()
+        {
+            long tick = world.Game.ReadAutonomy(new()).Tick;
+            world.Game.ReportNeedDelta(new("places", $"hungry{walks++}", "p0", "food", -60, tick, "host", "work"));
+            bool Been() => world.Mind("p0").Sightings.Any(s => s.SiteId == "kitchen" && s.Tick > tick);
+            for (int i = 0; i < 50 && !Been(); i++) world.Advance(5);
+            Require(Been(), "Setup: she must have been in the kitchen.");
+            world.LookAround("p0");
+        }
+        string[] last = [];
+        for (int trees = 0; trees < 200; trees += 25)
+        {
+            last = [.. Enumerable.Range(trees, 25).Select(i => world.Place($"tree{i:000}"))];
+            foreach (string tree in last) foreach (string from in new[] { "hub", "kitchen" }) world.Change("connect", from, tree);
+            SeeBoth();
+            foreach (string tree in last) foreach (string from in new[] { "hub", "kitchen" }) world.Change("disconnect", from, tree);
+            SeeBoth();
+            foreach (string place in new[] { "hub", "kitchen" })
+            {
+                var seen = world.Seen("p0", place);
+                Require(seen.Closed!.Length + seen.Exits.Length <= Exits && last.All(seen.Closed.Contains),
+                    $"After {trees + 25} trees she keeps {seen.Closed.Length} notes about closed roads of the {place}.");
+            }
+        }
+        world.Reopen();
+        // When such a place is gone for good, one look is enough, although only the other memory may still name it.
+        world.Change("retire", last[0]);
+        world.LookAround("p0");
+        Require(world.Game.KnownSite(new("p0", last[0])).State == "removed", "She must notice that it's gone.");
     }
 
     private static void CheckYears(string root)
