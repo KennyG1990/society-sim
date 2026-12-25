@@ -265,7 +265,7 @@ internal static class PlaceChoicesContract
     private static void CheckEnded(string directory, bool host)
     {
         using var town = new Town(directory, $"ended-{host}", [], people: ["mum", "nan"], host: host);
-        foreach (string who in new[] { "aunt", "gran", "far" }) town.Game.BindActor(new(who, who, "elder"));
+        foreach (string who in new[] { "aunt", "gran", "far", "late" }) town.Game.BindActor(new(who, who, "elder"));
         town.Game.BindActor(new("kid", "kid", "child"));
         foreach (string who in new[] { "mum", "gran", "far" }) town.Game.RecordLifecycle(new($"here-{who}", 0, who, "arrive"));
         string[] old = ["mum", "aunt", "gran", "nan", "far"];
@@ -285,6 +285,8 @@ internal static class PlaceChoicesContract
         town.Game.RecordSocial(new("exit-aunt", 10, "aunt", "exit"));
         Require(All() == "9 9 9 9 9", $"At the end: {All()}.");
         town.Advance(200);
+        // Somebody else leaves much later.
+        town.Game.RecordSocial(new("exit-late", 210, "late", "exit"));
         Require(All() == "9 9 9 67 67", $"Later: {All()}. A place still shapes somebody who died or left.");
         town.Game.SetCharacter(new("kid", 1) { Parents = ["mum", "gran"] });
         string Kid() => Text(town.Game.CharacterStatus(new("kid")).Likings);

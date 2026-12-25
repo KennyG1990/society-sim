@@ -35,6 +35,7 @@ internal static class CapabilityLaddersContract
         CheckRumors(directory);
         CheckDoubts(directory);
         CheckOnTheWay(directory);
+        CheckTwoLooks(directory);
         CheckBestBlocked(directory);
         CheckAmounts(directory);
         CheckLeaving(directory);
@@ -58,6 +59,7 @@ internal static class CapabilityLaddersContract
         CheckCompany(directory);
         CheckRefusals(directory);
         foreach (string? encoding in new[] { null, "br1", "br2" }) CheckSaves(directory, encoding);
+        CheckFewModules(directory);
         CheckUnused(directory);
         Console.WriteLine("PASS: CapabilityLadders (#470)");
     }
@@ -280,7 +282,7 @@ internal static class CapabilityLaddersContract
         }
         land.Hear("ada", "moor", "reed", "30", 100);
         Expect(10, null, "Ada is sure");
-        foreach (string amount in new[] { "30", "3", "0" })
+        foreach (string amount in new[] { "0", "3", "30" })
         {
             land.Advance();
             land.Hear("bob", "moor", "reed", amount, 1);
@@ -296,6 +298,22 @@ internal static class CapabilityLaddersContract
         Expect(4, "look ada moor", "Bob speaks of more, so it's worth a look");
         land.Hear("ada", "moor", "reed", "6", 90);
         Expect(6, "look ada hills", "Ada is as new and sure");
+        land.Hear("bob", "moor", "reed", "9", 30);
+        Expect(6, "look ada hills", "Bob speaks of more, but it isn't newer");
+        // They count on everything from 50 on.
+        land.Advance();
+        land.Hear("bob", "moor", "reed", "2", 50);
+        Expect(2, "look ada hills", "Bob is just sure enough");
+        land.Advance();
+        land.Hear("ada", "moor", "reed", "8", 50);
+        Expect(8, "look ada hills", "Ada is as sure, and newer");
+
+        // News from the very first tick counts for a place that nobody has seen.
+        using var early = new Land(directory, "early", [("moor", 4)], ["sailing"]);
+        early.Game.DefineLadder(new("sailing", 1) { Use = 80, Ways = [new("rafts") { Supplies = [new("reed", 10)] }] });
+        early.Join("ada");
+        early.Hear("ada", "moor", "reed", "30", 100);
+        Require(early.Plan().Choice == "sailing", $"The first news doesn't count: {Text(early.Plan())}.");
 
         // Roy remembers the clay in the camp, but is on an island now. Ada can get to the camp.
         using var past = new Land(directory, "past", [("hills", 50)], ["pots"], sim: true);
@@ -342,6 +360,29 @@ internal static class CapabilityLaddersContract
         }
     }
 
+    /// <summary>Two members whom borders treat differently have seen the same place. The newer look counts, also for ways that are gone.</summary>
+    private static void CheckTwoLooks(string directory)
+    {
+        using var land = new Land(directory, "looks", [("hills", 50)], ["pots", "tools"], sim: true);
+        Require(land.Game.ReviseHabitat(new(++land.Map, "add", "island")) && land.Game.ReviseHabitat(new(++land.Map, "connect", "camp", "island")), "Setup");
+        land.Put("camp", "clay", 20);
+        land.Put("hills", "ore", 20);
+        land.Game.DefineLadder(new("pots", 1) { Use = 90, Ways = [new("fired") { Supplies = [new("clay", 10)] }] });
+        land.Game.DefineLadder(new("tools", 1) { Use = 90, Ways = [new("forge") { Supplies = [new("ore", 10)] }] });
+        land.Game.DefineRegion(new("def-else", 0, "elsewhere", AllowedAffiliations: ["guild"]));
+        land.Join("meg", "hills");
+        land.Join("roy", group: "north+guild", food: 10, wake: 80);
+        for (int i = 0; i < 9 && land.Game.KnownSite(new("roy", "island")).State != "here"; i++) land.Advance();
+        land.Put("camp", "clay", 0);
+        Require(land.Game.ReviseHabitat(new(++land.Map, "disconnect", "camp", "hills")), "Setup");
+        land.Advance();
+        Require(land.Plan().Steps.All(s => s.State == "now"), $"Setup. All they know about the camp is what Roy remembers: {Text(land.Plan())}.");
+        land.Join("bob");
+        land.Advance();
+        Require(land.Step("pots").Missing is [{ Have: 0 }], $"Bob sees that the clay is gone: {Text(land.Step("pots"))}.");
+        Require(land.Step("tools").Missing is [{ Have: 0 }], $"Bob sees that the way to the hills is gone: {Text(land.Step("tools"))}.");
+    }
+
     /// <summary>Of several blocked ways, the answer shows the one that they can do most about.</summary>
     private static void CheckBestBlocked(string directory)
     {
@@ -371,6 +412,7 @@ internal static class CapabilityLaddersContract
         Expect("buy", "trade", 85, "They look around only if nothing else helps", new("a") { Supplies = [Of("ink")] }, buy);
         Expect("b", "look ada moor", 90 - 3, "The cheaper one of two", new("a") { Effort = 4, Supplies = [Of("ink")] }, new("b") { Effort = 3, Supplies = [Of("tin")] });
         Expect("b", "without", 90 - 3, "The cheaper one of two that nobody can do anything about", new("a") { Effort = 4, Facilities = ["dock"] }, new("b") { Effort = 3, Facilities = ["mill"] });
+        Expect("b", "look ada moor", 85, "Too much effort, so there's nothing to do about the other one", new("a") { Effort = 95, Supplies = [Of("ink")] }, new("b") { Effort = 5, Facilities = ["dock"], Supplies = [Of("fur")] });
         Expect("a", "trade", 90, "The lower ID of two that are the same", new("b") { Supplies = [Of("silk", 5)] }, new("a") { Supplies = [Of("tea", 5)] });
         // Two prices add up. Together they're too much.
         land.Join("eve", "moor");
@@ -572,6 +614,17 @@ internal static class CapabilityLaddersContract
     /// <summary>They look at the nearest place first, and only what's missing has to be traded for.</summary>
     private static void CheckNearest(string directory)
     {
+        // One way lacks two things, and there's a rumor about each.
+        foreach (var (ore, tin, first) in new[] { ("bog", "fen", "fen"), ("fen", "bog", "fen"), ("moor", "fen", "fen"), ("fen", "moor", "fen"), ("bog", "moor", "moor") })
+        {
+            using var both = new Land(directory, $"both-{ore}-{tin}", [("bog", 9), ("fen", 3), ("moor", 3)], ["bronze"]);
+            both.Game.DefineLadder(new("bronze", 1) { Use = 90, Ways = [new("cast") { Supplies = [new("ore", 5), new("tin", 5)] }] });
+            both.Join("ada");
+            both.Advance();
+            both.Hear("ada", ore, "ore", "9", 20);
+            both.Hear("ada", tin, "tin", "9", 20);
+            Require(both.Step("bronze").Advice is { Kind: "look" } a && a.SiteId == first, $"Ore in the {ore} and tin in the {tin}: {Text(both.Step("bronze"))}.");
+        }
         using var land = new Land(directory, "nearest", [("alp", 9), ("bay", 4)], ["tools", "coats"]);
         land.Put("camp", "wool", 5);
         land.Game.DefineLadder(new("tools", 1) { Use = 50, Ways = [new("forge") { Supplies = [new("ore", 10)] }] });
@@ -1106,6 +1159,25 @@ internal static class CapabilityLaddersContract
         land.Edited("A saved ladder needs capability 'moon', which isn't defined.", x => All(x)[0]!["capabilityId"] = "moon");
         land.Edited("A saved ladder needs capability 'moon', which isn't defined.", x => All(x)[1]!["ways"]![0]!["capabilities"] = new JsonArray("moon"));
         Edit(x => { var ways = All(x)[0]!["ways"]!.AsArray(); var first = ways[0]!.DeepClone(); ways.RemoveAt(0); ways.Add(first); });
+    }
+
+    /// <summary>Without skills and network, nothing else reads the ladders before their own check does.</summary>
+    private static void CheckFewModules(string directory)
+    {
+        var manifest = new HostManifest(1, "few", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "queues"]);
+        string slot = Path.Combine(directory, "ladder-few.sim");
+        using (var game = EngineSession.Connect(manifest, slot))
+        {
+            game.DefineCapability(new("cap-a", 0, "a"));
+            game.DefineLadder(new("a", 1) { Use = 5, Ways = [new("w")] });
+            game.Save();
+        }
+        static JsonArray All(JsonObject x) => x["behavior"]!["ladders"]!.AsArray();
+        SaveEdits.Refuse(manifest, slot, "Invalid behavior checkpoint.", x => All(x).Add(null));
+        SaveEdits.Refuse(manifest, slot, "Invalid behavior checkpoint.", x => All(x)[0]!["ways"]!.AsArray().Add(null));
+        SaveEdits.Refuse(manifest, slot, "A saved ladder needs capability 'moon', which isn't defined.", x => All(x)[0]!["capabilityId"] = "moon");
+        using var again = EngineSession.Connect(manifest, slot);
+        Require(!again.DefineLadder(new("a", 1) { Use = 5, Ways = [new("w")] }), "The ladder is still there.");
     }
 
     /// <summary>A world without a ladder saves nothing of it.</summary>
