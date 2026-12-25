@@ -87,6 +87,6 @@ public sealed partial class EngineSession
         }
         using var data = new MemoryStream(stored, false);
         using var reader = new BrotliStream(data, CompressionMode.Decompress);
-        return JsonSerializer.Deserialize<Image>(reader, options ?? Json) ?? throw new InvalidDataException("Missing checkpoint state.");
+        return JsonSerializer.Deserialize<Image>(reader, options ?? SaveJson) ?? throw new InvalidDataException("Missing checkpoint state.");
     }
 }
