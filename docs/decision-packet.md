@@ -77,8 +77,8 @@ Outcomes (`DecisionReceipt`):
 
 - **`importance`** has to beat the needs it should beat.
 - **The window** starts now and ends when the choice is no longer worth carrying out. It has to be long enough for the way and the action.
-- **Each choice gets a `goalId` of its own,** for example the `packetId`. You don't have to clean up: once an actor holds 32 commitments, new ones [take the place of those that have ended](commitments.md#a-full-list).
-- **Until it has done it or the window is over,** the actor keeps that move for the commitment, and later `prepareDecision` menus don't offer it. If the move helps a need that is at 0, they do. Afterwards it's back on the menu.
+- **Each choice gets a `goalId` of its own,** for example the `packetId`. Once an actor holds 32 commitments, new ones [take the place of those that have ended](commitments.md#a-full-list), and one that was carried out only ends with its window. So keep windows short, or revoke what has been done.
+- **Until it has done it or the window is over,** the actor keeps that move for the commitment, and later `prepareDecision` menus don't offer it. If the move helps a need that is at 0, they do, except [right before the window opens](commitments.md#what-theyve-promised-they-keep-for-it). Afterwards it's back on the menu.
 - **To take a choice back,** send revision 2 of the commitment with `active` false.
 - `setAmbition` with `suggestAction` is not a substitute. It is weighed by how much of its need is missing, so a full need ignores the suggestion, and a nearly full one usually loses to any other.
 

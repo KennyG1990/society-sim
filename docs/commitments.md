@@ -32,7 +32,7 @@ Late calls:
 
 As long as a commitment is still to come, the actor doesn't do its action at its target for a need. Without a `targetId`, that goes for every target. The next window of a recurring commitment counts as still to come. There are two exceptions:
 
-- **A need at 0 doesn't wait.** If the action helps it, they do it without waiting for the commitment, even if nothing is left for it then. But if they're there and the window opens before they'd be done, they wait for it, as long as there's time for the action then. Otherwise they would miss it.
+- **A need at 0 doesn't wait.** If the action helps it, they do it without waiting for the commitment, even if nothing is left for it then. Only if they'd still be busy when the window opens, and would miss it because of that, do they leave the action for the commitment. Until then they do anything else that they can, but don't look around or go home.
 - **A commitment that's over no longer matters:** its window has passed, it has been fulfilled and doesn't come up again, or you have revoked it.
 
 If they should only ever do something because it was agreed on, use [`agreementOnly`](agreements.md).

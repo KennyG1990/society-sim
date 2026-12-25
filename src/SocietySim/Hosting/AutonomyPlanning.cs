@@ -96,7 +96,7 @@ internal sealed partial class Behavior
                         if (p.State!="ready" || p.Version!=rule.Version) continue;
                         rule=Remaining(rule,p.Completed);
                     }
-                    if (!includeGoals && liveRight==null && KeptForPromise(mind,actor,rule,target.TargetId)) continue;
+                    if (!includeGoals && liveRight==null && KeptForPromise(mind,actor,rule,target.TargetId,route.Distance,identity)) continue;
                     if (target.Available < rule.Units || (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag))) continue;
                     if (actor.Avoid is { } avoid && avoid.Until > tick && avoid.TargetId == target.TargetId &&
                         avoid.ActionId == rule.ActionId && avoid.Version == rule.Version) continue;
@@ -750,8 +750,11 @@ internal sealed partial class Behavior
         }
         Route? exploreOverrideRoute = null;
         string? exploreNeedId = null;
+        // They know of something that helps a need at 0, and have promised it for a moment that comes soon. They don't look around or go home before that.
+        bool soon = wants && mind.Goals != null && Options(mind, identity, known, routes, true).Any(o => HelpsAtZero(actor, o.Rule.Effects) &&
+            MeantForSoon(mind, o.Rule, o.Target.TargetId, o.Route.Distance, identity) && !NeverWorked(mind, o.Rule, o.Target));
         bool canConsiderUncoveredExplore = wants && carryingRoute == null && assetOffer == null && !orderActionable &&
-            !thinking && !commitmentProtected;
+            !thinking && !commitmentProtected && !soon;
         // In danger they decide this before they look for shelter. If it was worth going in, it's worth going on.
         if (canConsiderUncoveredExplore && (bestSus != null || plan != null || hereSeverity > 0) &&
             FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
@@ -892,7 +895,7 @@ internal sealed partial class Behavior
         if (!assigned && carryingRoute==null && !blockedForShelter && Coordinator != null && Coordinator.TryOrganize(mind, plan == null && waiting == 0 && exploreOverrideRoute == null))
             return ClearDiscretionaryForPreemption(mind, "shared") with { Due = tick + 1, Priority = Urgency(mind.Profile, tick + 1) };
         // With an order in hand they wait where they are, or leave for a commitment. They don't go home or look around instead.
-        bool staysPut = holds || assigned && waiting > 0;
+        bool staysPut = holds || assigned && waiting > 0 || soon;
         if (route == null && wants && !thinking && !blockedForShelter && !staysPut)
         {
             if (FindUncoveredNeedExploration(mind, actor, identity, known, routes, null, Later,
@@ -966,9 +969,6 @@ internal sealed partial class Behavior
                 mind = StopLooking(mind, stays: true);
             var rule = plan.First.Rule;
             string target = plan.First.Target.TargetId;
-            // With nothing left they don't keep it for later, but they wait for the moment they've promised it for.
-            if (!commitmentProtected && OpensMeanwhile(mind, rule, target, identity) is { } opens)
-                return mind with { Due = opens, Priority = Urgency(mind.Profile, opens) };
             int? setting = TrialSetting(mind, rule.ResourceId);
             long due = tick + rule.Duration;
             string input = Hash(new { world, id, mind.Turns, tick, context, mind.Place, target, setting });

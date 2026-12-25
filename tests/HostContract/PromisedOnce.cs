@@ -3,7 +3,7 @@ using System.Text.Json;
 using SocietySim.Hosting;
 
 /// <summary>What somebody has promised to do once, they still do for themselves afterwards (#579).</summary>
-internal static class PromisedOnceContract
+internal static partial class PromisedOnceContract
 {
     private static void Require(bool ok, string message)
     {
@@ -16,6 +16,8 @@ internal static class PromisedOnceContract
         Beforehand(directory);
         EveryDay(directory);
         JustBefore(directory);
+        MeanwhileTheyLive(directory);
+        TheyStay(directory);
         Agreed(directory);
         OtherThingsStay(directory);
         AsksForHelp(directory);
@@ -136,13 +138,13 @@ internal static class PromisedOnceContract
     // They run out just before lunch. A meal takes longer than that, so whoever began at once would still be eating when lunch begins, and miss it every time.
     private static void JustBefore(string directory)
     {
-        foreach (var (duration, start, length, period, keep) in new[] { (2, 9, 2, 12, true), (3, 9, 3, 13, true), (3, 10, 4, 13, true), (2, 10, 2, 12, false), (3, 9, 2, 13, false) })
+        foreach (var (duration, start, length, period, keep) in new[] { (2, 9, 2, 12, true), (3, 9, 3, 13, true), (3, 10, 3, 13, true), (3, 10, 4, 13, false), (2, 10, 2, 12, false), (3, 9, 2, 13, false) })
         {
             using var house = new House(directory, 40, duration: duration);
             Require(house.Promise(start, start + length, period), "Setup: lunch.");
             long[] meals = house.Meals(start + 10 * period);
             long[] lunches = [.. Enumerable.Range(0, 10).Select(i => (long)start + i * period)];
-            // They have nothing left from 8 on. Two ticks before lunch they still have time for a short meal, and a lunch that's over too soon isn't worth waiting for.
+            // They have nothing left from 8 on. They don't wait if they're done before lunch begins, if there's still time for it afterwards, or if it's over too soon anyway.
             Require(keep ? lunches.All(meals.Contains) && meals[0] == start : meals[0] == 8,
                 $"A meal of {duration}, lunch at {start} for {length}, every {period}: they eat at {string.Join(" ", meals)}.");
             Require(house.Least(0) == 0, "Setup: they run out.");
@@ -158,9 +160,9 @@ internal static class PromisedOnceContract
         Require(empty.Meals(11).Length == 0, "Setup: they miss it.");
         empty.Game.ReconcileTarget(new("house", "stew", 900, 2, empty.Now, "guild", "cooked"));
         Require(empty.Meals(20)[0] == 14, $"They wait for the next one: {string.Join(" ", empty.Meals(20))}.");
-        // They've had lunch early in its window, and run out again before it's over. The next one is two ticks away.
-        using var early = new House(directory, 100, decay: 25, duration: 3);
-        Require(early.Promise(4, 10, period: 7) && early.Meals(12) is [4, 11], $"They eat at {string.Join(" ", early.Meals(12))}.");
+        // They've had lunch early in its window, and run out again before it's over. The next one is a tick away, and there'd be no time for it afterwards.
+        using var early = new House(directory, 100, decay: 50, duration: 4);
+        Require(early.Promise(2, 8, period: 6) && early.Meals(9) is [2, 8], $"They eat at {string.Join(" ", early.Meals(9))}.");
         // Two lunches, and there's time for both, one after the other. They don't wait for the second, before the first and not while it's on either.
         foreach (int first in new[] { 8, 9 })
         {
@@ -200,6 +202,11 @@ internal static class PromisedOnceContract
         Require(house.Game.ReadHelpIntent(new("ada")) is { Recipient: "bob" }, "Until lunch she asks for help.");
         Require(house.Promise(50, 60, revision: 2, active: false), "Setup: no lunch.");
         Require(house.Game.ReadHelpIntent(new("ada")) == null, "Now she can eat the stew herself.");
+        // Lunch is in five ticks, and she only waits for it. She needs no help for that.
+        using var soon = new House(directory, 0, duration: 10);
+        soon.Game.BindActor(new("bob", "bob", "person")); soon.Game.AddNeed(new("bob", "food", 100)); soon.Game.EnrollActor(new("bob", "home"));
+        Require(soon.Promise(5, 15) && soon.Game.SetHelpPolicy(new("ada", 1, 0, 100, "food", 60, 1, "meal", [new("bob", "meal", true)], 0)), "Setup: lunch soon.");
+        Require(soon.Meals(3).Length == 0 && soon.Game.ReadHelpIntent(new("ada")) == null && soon.Meals(6)[0] == 5, "She waits for lunch without asking for help.");
     }
 
     // The recipe in docs/decision-packet.md: a one-off commitment to the chosen action itself.

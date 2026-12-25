@@ -283,14 +283,19 @@ internal sealed partial class Behavior
     }
 
     // What somebody has promised to do later, they don't do for a need before. But once it's over it no longer matters, and a need at 0 doesn't wait (#579).
-    private bool KeptForPromise(Mind m,Participant actor,ActionRule rule,string target) =>
-        m.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target) && StillToCome(g)!=null)==true && !HelpsAtZero(actor,rule.Effects);
+    private bool KeptForPromise(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity) =>
+        m.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target) && StillToCome(g)!=null)==true &&
+        (!HelpsAtZero(actor,rule.Effects) || MeantForSoon(m,rule,target,distance,identity));
 
-    // When the window of the same thing they've promised opens, if that's before they'd be done with it now and there's time for it then. Whoever
-    // didn't wait for that would still be busy when it opens, and could miss it every time.
-    private long? OpensMeanwhile(Mind m,ActionRule rule,string target,ActorIdentity identity) =>
-        m.Goals?.Where(g=>Matches(g.Rule,rule.ActionId,target) && StillToCome(g) is {} opens && opens>tick && opens<tick+rule.Duration &&
-            Fits(g,opens,opens+rule.Duration,identity)).Min(StillToCome);
+    // Whoever began it when they get there would still be busy when the window opens in which they've promised it, and there'd be no time for it afterwards.
+    // With nothing left just before each window they'd miss it every time.
+    private bool MeantForSoon(Mind m,ActionRule rule,string target,int distance,ActorIdentity identity)
+    {
+        long there=tick+distance, done=there+rule.Duration;
+        var promised=m.Goals!.Where(g=>Matches(g.Rule,rule.ActionId,target)).ToArray();
+        return !promised.Any(g=>Fits(g,there,done,identity)) && promised.Any(g=>StillToCome(g) is {} opens && opens>there && opens<done &&
+            Fits(g,opens,opens+rule.Duration,identity) && !Fits(g,done,done+rule.Duration,identity));
+    }
 
     private bool Fits(GoalState g,long start,long finish,ActorIdentity? identity=null)
     {
