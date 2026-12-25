@@ -35,7 +35,7 @@ internal static partial class DangerOnTheWayContract
         private readonly string slot;
         private readonly bool host;
 
-        internal Land(string slot, string roads, string pantries = "attic", string start = "home", int food = 100, int decay = 0, string execution = "sim", string? encoding = null, string more = "")
+        internal Land(string slot, string roads, string pantries = "attic", string start = "home", int food = 100, int decay = 0, string execution = "sim", string? encoding = null, string more = "", int retention = 5_000)
         {
             (this.slot, host) = (slot, execution == "host");
             manifest = new(1, "danger", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"]) { CheckpointEncoding = encoding };
@@ -69,7 +69,7 @@ internal static partial class DangerOnTheWayContract
             }
             foreach (string target in others) Game.SupplyTarget(new(target, target.Split('-')[0], 90_000, 1));
             Game.SetupAutonomy(new([.. places.Select(p => new Site(p, [.. ways.Where(w => w.From == p).Select(w => w.To)],
-                ["see-" + p, "desk-" + p, .. stocked.Contains(p) ? new[] { "bread-" + p } : [], .. others.Where(t => t.EndsWith("-" + p))]))], Execution: execution, Retention: 5_000));
+                ["see-" + p, "desk-" + p, .. stocked.Contains(p) ? new[] { "bread-" + p } : [], .. others.Where(t => t.EndsWith("-" + p))]))], Execution: execution, Retention: retention));
             foreach (var (from, to, ticks) in ways.Where(w => w.Ticks > 1)) Change("connect", from, to, ticks);
             Game.BindActor(new(Me, Me, "person"));
             Game.AddNeed(new(Me, "pay", 100));
@@ -237,7 +237,7 @@ internal static partial class DangerOnTheWayContract
         w.Game.AddNeed(new("keeper", "pay", 100));
         w.Game.EnrollActor(new("keeper", "attic"));
         w.Game.ReportFacility(new(Me, "attic", "guild", 1, w.Now, true, true, []));
-        Require(w.Game.BorrowAsset(new("kit", "tool", "house", "house", Me, "guild", "lent", w.Now, "home", "good", w.Now + 1, [new AssetReturnSite("attic")], ["keeper"], Importance: 50)), "Setup: loan.");
+        Require(w.Game.BorrowAsset(new("kit", "tool", "house", "house", Me, "guild", "lent", w.Now, w.Mind.Place, "good", w.Now + 1, [new AssetReturnSite("attic")], ["keeper"], Importance: 50)), "Setup: loan.");
     }
 
     /// <summary>They want more joy than they need.</summary>
@@ -1812,7 +1812,7 @@ internal static partial class DangerOnTheWayContract
         ("smaller first", SmallerFirst), ("work farther on", WorkFartherOn), ("two desks", TwoDesks), ("early", Early), ("nowhere near", NowhereNear), ("way back", WayBack),
         ("not any more", NotAnyMore), ("left unfinished", LeftUnfinished), ("saved", Saved),
         ("worst place", WorstPlace), ("only the fast", OnlyTheFast), ("other choices", OtherChoices), ("rights", Rights), ("any map", AnyMap), ("which other", WhichOther), ("roof in time", RoofInTime), ("still in time", StillInTime), ("leads and rights", LeadsAndRights), ("goal ways", GoalWays), ("order ways", OrderWays), ("without danger", WithoutDanger),
-        ("called off", CalledOff), ("before a job opens", BeforeAJobOpens), ("from afar", FromAfar), ("nothing new", NothingNew), ("another end", AnotherEnd), ("back again", BackAgain), ("home again", HomeAgain), ("getting up", GettingUp), ("changing storm", ChangingStorm), ("another storm", AnotherStorm), ("any map in a storm", AnyMapInAStorm),
+        ("called off", CalledOff), ("before a job opens", BeforeAJobOpens), ("from afar", FromAfar), ("nothing new", NothingNew), ("another end", AnotherEnd), ("back again", BackAgain), ("home again", HomeAgain), ("getting up", GettingUp), ("changing storm", ChangingStorm), ("another storm", AnotherStorm), ("any map in a storm", AnyMapInAStorm), ("long storm", LongStorm), ("any map in a long storm", AnyMapInALongStorm), ("broken storm saves", BrokenStormSaves),
     ];
 
     public static void Check(string directory)

@@ -1366,7 +1366,7 @@ internal sealed partial class Behavior
         var sightMap = known ?? m.Sightings.ToDictionary(s => s.SiteId, StringComparer.Ordinal);
         var routes = Routes(m.Place, sightMap, who);
         bool hazardActive = hazards.Count > 0 && AnyActiveHazards();
-        long hereHazardScore = hazardActive ? HazardScore(PerceivedHazardSeverity(m.Place, sightMap, out _)) : 0;
+        long hereHazardScore = hazardActive ? DangerScore(m, PerceivedHazardSeverity(m.Place, sightMap, out _)) : 0;
         foreach (var assetId in set.Order(StringComparer.Ordinal))
         {
             var a = assets[assetId];
@@ -1564,7 +1564,7 @@ internal sealed partial class Behavior
                     var current = Look(hm);
                     var seen = current.Sightings.ToDictionary(s => s.SiteId, StringComparer.Ordinal);
                     bool hazardActive = hazards.Count > 0 && AnyActiveHazards();
-                    long hereHazardScore = hazardActive ? HazardScore(PerceivedHazardSeverity(hm.Place, seen, out _)) : 0;
+                    long hereHazardScore = hazardActive ? DangerScore(hm, PerceivedHazardSeverity(hm.Place, seen, out _)) : 0;
                     FindAssetReturn(current, a, ids, seen, Routes(hm.Place, seen, a.HolderId),
                         out string fRec, out string? fBlock, out string? fRecovery, hazardActive, hereHazardScore);
                     if (fBlock != null)
