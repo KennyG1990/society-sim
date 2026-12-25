@@ -30,7 +30,7 @@ internal static class BusyPlacesContract
     private static void CheckOpeningTime(string root)
     {
         const int spread = 300;
-        using var world = new World(root, "opening");
+        using var world = new World(root, "opening") { Timed = true };
         for (int i = 0; i < spread; i++) world.Place($"road{i:000}", i == 0 ? "hub" : $"road{i - 1:000}");
         world.Saved();
         double Opens(bool atHub) => world.Opens(map => Lose(map, atHub));
@@ -85,7 +85,7 @@ internal static class BusyPlacesContract
     private static void CheckStops(string root)
     {
         const int people = 4_000;
-        using var world = new World(root, "stops", people: people, host: true);
+        using var world = new World(root, "stops", people: people, host: true) { Timed = true };
         world.Place("porch");
         world.Change("connect", "porch", "kitchen");
         world.Saved();
@@ -119,7 +119,7 @@ internal static class BusyPlacesContract
         const int people = 1_000, changes = 6_000, news = 50;
         var took = new[] { 1, Lost }.Select(lost =>
         {
-            using var world = new World(root, $"running{lost}", people: people, hunger: 1);
+            using var world = new World(root, $"running{lost}", people: people, hunger: 1) { Timed = true };
             string chest = world.Supply();
             world.Change("attach", "hub", chest);
             world.Change("add", "far");
