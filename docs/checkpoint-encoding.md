@@ -10,6 +10,21 @@ Leave checkpointEncoding absent for the original Host/1 JSON format. With a curr
 4. Call `beginSave`, then poll `saveStatus` with its ticket until `durable`. Record the new `payloadSha256` with the matching game generation. Do not publish a failed or pending generation. If an interrupted `br2` save terminates before replacing the slot, the prior `Host/1`/`br1`/`br2` slot remains intact on disk and reopens cleanly with its original digest.
 5. Reopen the converted pair with the new manifest and digest. Compare actor state, stock and outstanding actions. For rollback, switch to the original matched pair. A default reader refuses `br1` and `br2`; a `br1` reader refuses `br2`.
 
+## When a save doesn't open
+
+The message says what is wrong. The file is never changed by a failed attempt.
+
+| Message | What it means | What to do |
+| --- | --- | --- |
+| `This save needs a newer engine (unknown field: …).` | The file is intact. A newer engine wrote it, and everything this one knows of it is fine. | Keep the save. Open it with the engine that wrote it or a newer one. |
+| `This checkpoint requires checkpointEncoding br1.` (or `br2`) | The manifest asks for a simpler format than the save has. | Set `checkpointEncoding` as in the manifest that wrote it. |
+| `Unknown host checkpoint format.` | This isn't an engine save, or it's in a format that this engine doesn't know. | Check that it's the right file. |
+| `Invalid checkpoint length.`, `Checkpoint checksum mismatch.` | The file is cut off or damaged. | Restore a copy. |
+| `Checkpoint does not match the expected game-save generation.` | The file is intact, but it isn't the one that belongs to this game save. | Open the matching pair. |
+| `Invalid checkpoint content or encoding.` | The checksum is right, but something in it that this engine does know is wrong. | Restore a copy, and report it if no other program changed the file. |
+
+Any other message names a rule that the content breaks. A few features change what the engine accepts without adding a field, and an engine without them gives such a message, too. If the save comes from a newer engine, try that one before you give the save up. `connect` prints the message and ends with exit code 2 in all these cases.
+
 ## Epoch compaction rules (`br2`)
 
 `br2` (`SocietySim.Host/E\n`) folds closed routine history into verified anchors while preserving recovery, idempotency, and authority:

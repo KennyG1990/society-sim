@@ -24,6 +24,7 @@ public sealed partial class EngineSession : IDisposable
         RespectNullableAnnotations = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
+    private static readonly JsonSerializerOptions Tolerant = new(Json) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip };
     private sealed record Image(string World, MemoryImage? Memory = null, LedgerImage? Economy = null, CivicChange[]? Civic = null,
         WorkdayImage? Workday = null, ActorIdentity[]? Identities = null, BehaviorImage? Behavior = null,
         SocialImage? Social = null,
@@ -4180,8 +4181,17 @@ public sealed partial class EngineSession : IDisposable
         }
         catch (JsonException ex)
         {
-            throw new InvalidDataException("Invalid checkpoint content or encoding.", ex);
+            throw new InvalidDataException(OnlyUnknownFields(data, packed: epochFormat || compactFormat)
+                ? $"This save needs a newer engine (unknown field: {ex.Path?.TrimStart('$', '.')})."
+                : "Invalid checkpoint content or encoding.", ex);
         }
+    }
+
+    // The checksum is right, so this is what some engine wrote. If all that this engine knows of it is fine, that was a newer one.
+    private static bool OnlyUnknownFields(byte[] data, bool packed)
+    {
+        try { return (packed ? ReadCompact(data, Tolerant) : JsonSerializer.Deserialize<Image>(data, Tolerant)) != null; }
+        catch (Exception) { return false; }
     }
 
     public void Dispose()
