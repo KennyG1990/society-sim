@@ -53,7 +53,7 @@ internal static class EmptyRowsContract
                 if (Refusal(save, encoding) is var got && got != "Invalid checkpoint content or encoding. > A row is empty.") wrong.Add($"{row} ({encoding ?? "plain"}{(before ? ", with a good one after it" : "")}): {got}");
         }
         Parallel.ForEach(rows, row => { Try(row, false); Try(row, true); });
-        Require(wrong.IsEmpty, $"{wrong.Count} of {rows.Count * Encodings.Length} saves weren't refused as they should, such as {string.Join("; ", wrong.Order(StringComparer.Ordinal).Take(5))}");
+        Require(wrong.IsEmpty, $"{wrong.Count} saves weren't refused as they should, such as {string.Join("; ", wrong.Order(StringComparer.Ordinal).Take(5))}");
     }
 
     /// <summary>The save from the issue: a world that only has identity, and an empty row for a module that's off.</summary>
