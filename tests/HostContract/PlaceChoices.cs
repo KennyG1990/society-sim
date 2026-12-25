@@ -35,6 +35,8 @@ internal static class PlaceChoicesContract
         CheckPlain(directory);
         CheckEnough(directory);
         CheckKnowledge(directory);
+        CheckRegions(directory);
+        CheckForks(directory);
         CheckNeighbours(directory);
         CheckFamily(directory);
         CheckReasons(directory);
@@ -62,15 +64,15 @@ internal static class PlaceChoicesContract
         internal long Now;
         internal int Map;
 
-        internal Town(string directory, string name, string[] places, string? encoding = null, int? retain = null, string[]? people = null)
+        internal Town(string directory, string name, string[] places, string? encoding = null, int? retain = null, string[]? people = null, int retention = 100_000, HostManifest? manifest = null)
         {
-            manifest = Manifest(encoding, retain);
+            this.manifest = manifest ??= Manifest(encoding, retain);
             Slot = Path.Combine(directory, $"choice-{name}-{encoding ?? "plain"}.sim");
             Game = EngineSession.Connect(manifest, Slot);
             Game.DefineNeed(new("food", 100, 1));
             Game.DefineResource(new("bread", 100));
             Game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 60)]));
-            Game.SetupAutonomy(new([new("hub", places, []), .. places.Select(p => new Site(p, ["hub"], []))], Retention: 100_000));
+            Game.SetupAutonomy(new([new("hub", places, []), .. places.Select(p => new Site(p, ["hub"], []))], Retention: retention));
             foreach (string who in people ?? ["ada", "bob"]) Join(who);
         }
 
@@ -146,6 +148,9 @@ internal static class PlaceChoicesContract
         // What a rubric without anything personal calls the best one.
         string best = places.Where(p => p.Attributes!["water"] >= 2).OrderByDescending(p => 10 * (p.Attributes!["quiet"] + p.Attributes["view"] + p.Attributes["space"]) - 20 * p.Ticks!.Value).First().OptionId;
         Require(picks.Count(p => p.Choice == best) is > 0 and < 40, $"{picks.Count(p => p.Choice == best)} of 200 took the best place.");
+        // The same on every computer. This changes only when the rule for choosing does.
+        string all = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join(' ', picks.Select(p => $"{p.Choice}:{p.Score}")))))[..16];
+        Require(all == "a82383e75b606215", $"The choices of 200 people are {all}.");
         Require(picks.Select(p => p.Choice).Distinct().Count() >= 10, "Everybody ended up in the same few places.");
         Require(picks.Select(p => p.Looked).Distinct().Count() >= 5, "Everybody looked at the same number of places.");
         Require(people.Select((p, i) => Text(game.ChoosePlace(new(p, "settle") { Options = places })) == Text(picks[i])).All(x => x), "Asking again gave another answer.");
@@ -354,12 +359,69 @@ internal static class PlaceChoicesContract
         game = town.Game;
         Require(Quiet("ada", away) == before && Quiet("new", away) == 1, "Reopening changed what people know.");
 
-        // A closed road and a place that's gone.
+        // They still know the place, but not a way there. A retired one is gone for everybody who has heard of it.
         string left = away == "north" ? "south" : "north";
-        town.Change("connect", away, "west");
+        Require(here == "hub" && Ask(only: [left, "west"]).Known == 2, "Setup: somebody at the hub knows both.");
         town.Change("disconnect", "hub", left);
+        town.Change("retire", "west");
         town.Advance(1);
-        Require(Ask("new", only: left).Blocker == "unknown", "A place without a known way isn't reachable.");
+        Require(Ask(only: left).Blocker == "unknown" && Ask(only: "west").Blocker == "unknown" && Ask().Known == 2, "Somebody chose a place that they can't get to.");
+        // Memories of places fade like everywhere else.
+        using var brief = new Town(directory, "brief", ["north", "south", "west"], people: ["ada"], retention: 5);
+        brief.Game.DefineRubric(new("rest", 1));
+        int forgotten = 0;
+        for (int t = 1; t <= 12; t++)
+        {
+            brief.Advance(1);
+            foreach (string site in new[] { "hub", "north", "south", "west" })
+            {
+                var note = brief.Game.KnownSite(new("ada", site));
+                bool known = brief.Game.ChoosePlace(new("ada", "rest") { SiteIds = [site] }).Known == 1;
+                Require(known == (note.State == "here" || note is { State: "reachable", LastVisit: not null }), $"Tick {t}: {site} is {note}, but known is {known}.");
+                if (t > 7 && !known) forgotten++;
+            }
+        }
+        Require(forgotten >= 3, $"Setup: they only forgot {forgotten} times.");
+    }
+
+    /// <summary>Nobody picks a place in a region where they may not do anything.</summary>
+    private static void CheckRegions(string directory)
+    {
+        var manifest = Manifest() with { Enable = ["identity", "behavior", "social", "regions"] };
+        using var town = new Town(directory, "region", ["club", "park"], people: ["ada"], manifest: manifest);
+        town.Game.DefineRubric(new("any", 1) { Weights = [new("nice", 1)] });
+        town.Change("measure", "club", "nice", 5);
+        town.Advance(9);
+        Require(town.Game.ChoosePlace(new("ada", "any")) is { Choice: "club", Known: 3 }, "Setup: the club is the nicest place.");
+        town.Game.DefineRegion(new("def", town.Now, "members", SiteIds: ["club"]));
+        town.Game.SetRegionPolicy(new("pol", town.Now, "members", GateOperations: true, AllowNeutralAccess: false));
+        Require(town.Game.ChoosePlace(new("ada", "any")) is { Choice: not "club", Known: 2 }, "Somebody chose a place that they may not use.");
+    }
+
+    /// <summary>A trial copy of the world gives the same answers, and what happens there stays there.</summary>
+    private static void CheckForks(string directory)
+    {
+        using var town = new Town(directory, "fork", ["east"], people: ["ada"]);
+        var game = town.Game;
+        game.DefineRubric(new("any", 1) { Chance = 50 });
+        game.SetCharacter(new("ada", 1));
+        town.Advance(4);
+        string before = Text(game.ChoosePlace(new("ada", "any") { Explain = true }));
+        using (var fork = game.Fork(new ForkOptions(MaxOperations: 3)))
+        {
+            Require(Text(fork.ChoosePlace(new("ada", "any") { Explain = true })) == before, "The copy gives another answer.");
+            fork.DefineRubric(new("any", 2) { Chance = 60 });
+            fork.SetCharacter(new("ada", 2) { Leanings = Of(("calm", 5)) });
+            fork.ReportHome(new("ada", 1, town.Now, "east", ["open"]));
+            foreach (Action more in new Action[] { () => fork.DefineRubric(new("other", 1)), () => fork.SetCharacter(new("ada", 3)), () => fork.ReportHome(new("ada", 2, town.Now)) })
+            {
+                string answer = "accepted";
+                try { more(); }
+                catch (InvalidOperationException ex) { answer = ex.Message; }
+                Require(answer != "accepted", "A copy went over its budget.");
+            }
+        }
+        Require(Text(game.ChoosePlace(new("ada", "any") { Explain = true })) == before && game.CharacterStatus(new("ada")) is { Revision: 1, Home: null }, "A trial changed the real world.");
     }
 
     /// <summary>Somebody they like draws them, somebody they don't like keeps them away, and nobody follows the dead.</summary>

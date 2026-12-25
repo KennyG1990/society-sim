@@ -1,0 +1,102 @@
+# Choose a place
+
+People who weigh places by the same rule all want the same one. With `choosePlace`, each person weighs them by their own character and takes one that's good enough for them. The same question serves every choice among places or offers: where to live, where a bird nests, which table a guest takes, which berth a captain asks for.
+
+Check `placeChoiceVersion: 1` on `behavior`. A world that doesn't use this keeps its saves unchanged. All numbers are whole numbers. The engine doesn't know what any of the names mean.
+
+## An example
+
+Two friends look at three offers. Lena is calm, Max isn't.
+
+```jsonl
+{"id":1,"op":"bindActor","data":{"hostKey":"lena","actorId":"lena","kind":"person"}}
+{"id":2,"op":"bindActor","data":{"hostKey":"max","actorId":"max","kind":"person"}}
+{"id":3,"op":"defineRubric","data":{"rubricId":"settle","version":1,"limits":[{"attribute":"water","min":2}],"weights":[{"attribute":"quiet","points":10,"leanings":{"calm":150}},{"attribute":"view","points":8}],"distance":-5,"kinds":200}}
+{"id":4,"op":"setCharacter","data":{"actorId":"lena","revision":1,"leanings":{"calm":80},"likings":{"wooded":60}}}
+{"id":5,"op":"setCharacter","data":{"actorId":"max","revision":1,"leanings":{"calm":-90}}}
+{"id":6,"op":"choosePlace","data":{"actorId":"lena","rubricId":"settle","options":[{"optionId":"glade","attributes":{"water":3,"quiet":70,"view":20},"kinds":["wooded"],"ticks":12},{"optionId":"harbor","attributes":{"water":5,"quiet":10,"view":60},"ticks":3},{"optionId":"peak","attributes":{"water":0,"quiet":90,"view":99},"ticks":20}]}}
+{"id":7,"op":"choosePlace","data":{"actorId":"max","rubricId":"settle","options":[{"optionId":"glade","attributes":{"water":3,"quiet":70,"view":20},"kinds":["wooded"],"ticks":12},{"optionId":"harbor","attributes":{"water":5,"quiet":10,"view":60},"ticks":3},{"optionId":"peak","attributes":{"water":0,"quiet":90,"view":99},"ticks":20}]}}
+```
+
+Nobody takes the peak, because it has no water. Lena takes the glade and Max the harbor:
+
+```json
+{"actorId":"lena","rubricId":"settle","tick":0,"choice":"glade","score":1760,"known":3,"allowed":2,"looked":2,"reasons":[{"kind":"attribute","id":"quiet","points":660},{"kind":"kind","id":"wooded","points":60}]}
+{"actorId":"max","rubricId":"settle","tick":0,"choice":"harbor","score":430,"known":3,"allowed":2,"looked":2,"reasons":[{"kind":"attribute","id":"view","points":160},{"kind":"attribute","id":"quiet","points":105},{"kind":"distance","id":"ticks","points":22}]}
+```
+
+`choosePlace` is a question. It changes nothing, and the same world always gives the same answer. What happens next is up to the host, which can send the person there or let them talk about it.
+
+## What a place is like
+
+Describe a site with attributes. Give them in `setupAutonomy`, or change them later with `reviseHabitat`:
+
+- `"kind":"measure"` sets one: `other` is its ID and `value` a number from -1,000,000 to 1,000,000.
+- `"kind":"unmeasure"` removes one.
+
+A site can have 32. **People know only what they saw.** They choose among the sites that they remember and can reach, with the numbers from their last visit. If a number changes while they're away, they find out when they come back. Somebody who was only just enrolled knows their surroundings from the first tick on.
+
+The [tags](autonomy-rules.md) of a site say which kinds of place it is.
+
+If the places aren't on the map, or the person doesn't need to have seen them, name them as `options`. Each one has an `optionId` and can have `attributes`, `kinds`, `peers` (who is there) and `ticks` (how far it is). With `siteIds`, the person looks only at those sites, but they still have to know them.
+
+## The rubric
+
+`defineRubric` says what counts. A new version replaces the old one.
+
+| Field | Meaning |
+| --- | --- |
+| `limits` | `min`, `max` or both for an attribute. They are the same for everybody. A place whose attribute the person doesn't know fails. |
+| `weights` | `points` for each unit of an attribute. An unknown attribute counts nothing. |
+| `distance` | Points for each tick on the way, usually below zero. |
+| `peers` | Points for somebody at the place whose affinity is 100. Below zero, affinity works the other way round. |
+| `kinds` | Points for a kind of place that the person likes with 100. |
+| `chance` | How far a person's own chance can move a place up or down. |
+| `enough` | When somebody stops looking, see below. |
+
+Two things can change a weight for one person:
+
+- `leanings` give percent for a leaning of 100. With `"calm":150`, somebody with 100 counts quiet two and a half times, somebody with 0 counts it once, and somebody with -100 counts it against the place.
+- `family` is an activity family. The person's [inclination and experiences](inclinations.md) with it make the weight larger or smaller.
+
+**Peers** live where `reportHome` says, or else where they were enrolled. The affinity comes from the [relationships](social.md) that the engine keeps. Nobody follows somebody who has died or left.
+
+**Chance** depends on the world, the person, the rubric and the place. It stays the same however often somebody asks.
+
+## Good enough
+
+Without `enough`, people compare every place that they know. With it, they stop at the first one that reaches their mark. If none does, they take the best of those they looked at.
+
+```json
+{"least":500,"most":2000,"fewest":2,"mostPlaces":12,"patience":"patient"}
+```
+
+`least` and `fewest` hold for somebody in a hurry, `most` and `mostPlaces` for somebody with all the time in the world. The leaning named in `patience` says where between the two a person is. Without it, everybody is in the middle. The `urgency` of the question, from 0 to 100, moves them toward the hurried end.
+
+People think of near places first. With `chance`, everybody gets a slightly different order.
+
+## Who somebody is
+
+`setCharacter` gives a person's `leanings` from -100 to 100. Later revisions can change them. The first revision can also hold:
+
+- `likings` for kinds of place, from -100 to 100.
+- `parents`: a child begins with the average of what the parents like at that moment. A liking that the host gives goes first.
+- `upbringing`: how strongly places shape the person. Until the tick `until`, each tick counts `weight` times. After `settle` counted ticks, places weigh as much as what the person began with.
+
+`reportHome` says since when a person lives where, and which `kinds` of place that is. Leave out `siteId` if they live somewhere else or nowhere. The engine works out the likings from the length of each stay, so it doesn't matter how often anybody asks. Without `upbringing`, places leave no trace.
+
+`characterStatus` returns the leanings, the likings at this moment and the home.
+
+## The answer
+
+| Field | Meaning |
+| --- | --- |
+| `choice`, `score` | Left out if there's no place. Then `blocker` says why: `unknown` (they know none) or `limits` (none fits). |
+| `known`, `allowed`, `looked` | How many places the person knows and can reach, how many are within the limits, and how many they compared. |
+| `mark` | What this person asked of a place. Only with `enough`. |
+| `reasons` | Up to three things that speak most for the choice, compared with the average of the places they looked at. That somebody they don't like lives elsewhere can be one. Chance is never one. |
+| `places` | With `"explain":true`, every place that they looked at with all its parts. |
+
+If two places score the same, the lower ID wins.
+
+The [limits](limits.md) are 256 rubrics, 32 attributes per site and 64 likings per person. An answer looks at up to 256 options.

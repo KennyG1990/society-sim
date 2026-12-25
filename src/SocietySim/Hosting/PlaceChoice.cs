@@ -333,11 +333,10 @@ internal sealed partial class Behavior
         string who = m.Profile.ActorId;
         var asked = only?.ToHashSet(StringComparer.Ordinal);
         var known = m.Sightings.Where(s => tick - s.Tick < World.Retention).ToDictionary(s => s.SiteId, StringComparer.Ordinal);
-        var gone = known.Values.SelectMany(s => s.Removed ?? []).ToHashSet(StringComparer.Ordinal);
         var homes = (society?.KnownPeers(who) ?? []).Where(p => p != who).Select(p => (Peer: p, Site: HomeOf(p))).Where(p => p.Site != null)
             .ToLookup(p => p.Site!, p => p.Peer, StringComparer.Ordinal);
         foreach (var route in Routes(m.Place, known, who))
-            if (known.TryGetValue(route.Place, out var seen) && !gone.Contains(route.Place) && asked?.Contains(route.Place) != false &&
+            if (known.TryGetValue(route.Place, out var seen) && asked?.Contains(route.Place) != false &&
                 RegionOperationBlocked?.Invoke(who, route.Place) != true)
                 yield return new(route.Place, seen.Attributes, seen.Tags, [.. homes[route.Place]], route.Distance);
     }
