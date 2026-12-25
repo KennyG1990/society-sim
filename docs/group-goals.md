@@ -50,7 +50,7 @@ Supplies are [attributes of a site](place-choices.md#what-a-place-is-like). Give
 
 **A group knows only what its members know**, and takes the newest of it for each place:
 
-- What a member saw there at their last visit, as long as they remember it.
+- What a member who is there sees now, and what others saw there at their last visit, as long as they remember it.
 - What a member believes from [reports](social.md): the `subject` is the site, the `predicate` is the supply and the `value` is a whole number, such as `"30"`. A report counts only if it's newer than the last visit.
 
 The group builds on a report only if its confidence is at least `sure`. Something less certain is worth a look, no more.

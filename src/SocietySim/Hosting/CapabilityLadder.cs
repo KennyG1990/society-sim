@@ -186,8 +186,9 @@ internal sealed partial class Behavior
         var heard = new Dictionary<(string Site, string Kind), (long Observed, int Certain, int Amount)>();
         foreach (string who in members)
         {
-            foreach (var s in minds.GetValueOrDefault(who)?.Sightings ?? [])
-                if (tick - s.Tick < World.Retention && (!seen.TryGetValue(s.SiteId, out var other) || s.Tick > other.Tick)) seen[s.SiteId] = s;
+            // Everybody sees the place that they are in, but a question isn't a visit, so nobody keeps it.
+            foreach (var s in minds.TryGetValue(who, out var mind) ? Look(mind).Sightings : [])
+                if (!seen.TryGetValue(s.SiteId, out var other) || s.Tick > other.Tick) seen[s.SiteId] = s;
             if (society == null) continue;
             foreach (var (site, kind, amount, certain, observed) in society.Amounts(who, tick, kinds))
                 if (!heard.TryGetValue((site, kind), out var other) || (observed, certain, -amount).CompareTo((other.Observed, other.Certain, -other.Amount)) > 0)
