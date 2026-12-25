@@ -76,15 +76,6 @@ internal sealed partial class Behavior
         return offer;
     }
 
-    private bool HasReport(BatchState state,string place) => reports.TryGetValue((state.Holder,place),out var f) &&
-        f.Source==(state.Order.Source??state.Order.Authority) && tick-f.Tick<World.Retention;
-
-    // The way to the nearest place they have a report about for this order, or nothing if they are there or it's dangerous. Whoever is on the way doesn't
-    // go back to where they came from.
-    private Route? WayBackToWork(Mind m,BatchState state,Dictionary<string,Sighting> known,List<Route> routes,bool hazardActive,string? from=null) =>
-        routes.Where(r=>HasReport(state,r.Place) && (from==null || r.First!=from)).OrderBy(r=>r.Distance).ThenBy(r=>r.Place,StringComparer.Ordinal).FirstOrDefault() is { Distance: >0 } near
-            ? Ways(near,m.Place,known,state.Holder,hazardActive).FirstOrDefault(r=>r.Danger==0 && (from==null || r.First!=from)) : null;
-
     private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,List<Route> routes,bool fastest,
         out string blocker,out bool finishes,out bool late,HashSet<string>? shortages,Func<Route,bool>? dares,OrderTimes? times,Later? then)
     {
@@ -111,7 +102,8 @@ internal sealed partial class Behavior
         if (state.OperationProgress is { View.State: "paused" }) { blocker="paused"; return null; }
         var resumingProg=state.OperationProgress is { View.State: "ready" } rp ? rp : null;
         var resumingOp=resumingProg!=null ? rules.FirstOrDefault(r=>r.Id==resumingProg.View.OperationId) : null;
-        var reportsHere=routes.Where(r=>HasReport(state,r.Place))
+        var reportsHere=routes.Where(r=>reports.TryGetValue((who,r.Place),out var f) &&
+                f.Source==(o.Source??o.Authority) && tick-f.Tick<World.Retention)
             .Select(r=>known.GetValueOrDefault(r.Place)??new Sighting(r.Place,tick,[],[]))
             .OrderBy(s=>s.SiteId,StringComparer.Ordinal).ToArray();
         // A qualified first worker may hand the batch to a different specialist.

@@ -348,8 +348,7 @@ internal sealed partial class Behavior
         {
             long value = OrderValue(mind, identity, order);
             return FindWork(mind, order, identity, known, routes, out _, dares: hazardActive ? way => HazardAllows(way, value, 0) : null) != null ||
-                (FindUncoveredNeedExploration(mind, actor, identity, known, routes, null, later, hazardActive, 0, 0, out _, out _, out _, out bool atZero) ||
-                    LookAnywhere(mind, known, routes, later, atZero, hazardActive) != null) && atZero;
+                FindUncoveredNeedExploration(mind, actor, identity, known, routes, null, later, hazardActive, 0, 0, out _, out _, out _, out bool atZero) && atZero;
         }
         return FindUncoveredNeedExploration(mind, actor, identity, known, routes, null, later, hazardActive, hereHazardScore, 0,
                 out _, out _, out _, out bool nothingLeft) ||
@@ -597,9 +596,14 @@ internal sealed partial class Behavior
         // If nothing they know of helps a need, they would explore for it. That can be worth more than a search or a lead.
         // It's 0 if they wouldn't do it now.
         // If they have been told where to do something about a need, that's a better chance than looking around.
-        long Unmet(bool idle, bool kept, ActionRule? told = null) => wants && assetOffer == null && !thinking && !kept && (plan != null || bestSus != null || hereSeverity > 0 || idle) &&
-            FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
-                hazardActive, hereHazardScore, hereSeverity, out _, out long worth, out _, out _, told) ? worth : 0;
+        long Unmet(bool idle, bool kept, ActionRule? told = null) => (plan != null || bestSus != null || hereSeverity > 0 || idle) && Looks(kept, told, out long worth, out _) ? worth : 0;
+        bool Looks(bool kept, ActionRule? told, out long worth, out bool atZero)
+        {
+            worth = 0;
+            atZero = false;
+            return wants && assetOffer == null && !thinking && !kept && FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
+                hazardActive, hereHazardScore, hereSeverity, out _, out worth, out _, out atZero, told);
+        }
         bool assigned=carrying.TryGetValue(id,out var key);
         // As long as they have work to do for an order, they stay with it if they can't go on. Nobody stays where it's dangerous.
         bool holds=assigned && batches[key!].Deposit==null && hereSeverity==0;
@@ -661,37 +665,28 @@ internal sealed partial class Behavior
             stuck=choice==null && b.Deposit==null && value>hereHazardScore;
             bool kept=Protected();
             var left=previous.Choice;
-            // Whoever has set off gets there first, for the order or for something they need. A workshop that opens and closes would have them walk back
-            // and forth for good. They only turn back if there would be no time left for the order.
-            var arrived=mind.LastResult is { Kind: "arrived" } last && last.Tick>=(left?.Tick ?? 0) ? last.Step : null;
-            bool TimeAfter(string place,long at,LevelState[] levels) =>
-                GetsTo(mind,b,identity,known,worthTheWay,new(place,at,levels,[],false))>=(times.Done!=null ? 2 : 1);
-            if (works && choice!.Path.Distance>0 && plan is { First: { } meal } && !(mind.Goals!=null && mind.Choice?.Reason=="commitment") && arrived?.NextAction==meal.Rule.ActionId &&
-                tick+meal.Route.Distance+meal.Rule.Duration is var fed && TimeAfter(meal.Route.Place,fed,ApplyNeedEffects(actor.Levels,meal.Rule.Effects,fed) ?? actor.Levels))
+            // Whoever has set off for something they need gets there first. A workshop that opens and closes would have them walk back and forth for good.
+            // They only turn back if they'd get less of the order done afterwards. For a commitment that's worth less they do turn back.
+            bool CanWait(string place,long at,LevelState[] levels) =>
+                GetsTo(mind,b,identity,known,worthTheWay,new(place,at,levels,[],false))>=GetsTo(mind,b,identity,known,worthTheWay,new(mind.Place,tick,actor.Levels,[],false));
+            if (works && choice!.Path.Distance>0 && plan is { First: { } meal } && !(mind.Goals!=null && mind.Choice?.Reason=="commitment") &&
+                mind.LastResult?.Step?.NextAction==meal.Rule.ActionId &&
+                tick+meal.Route.Distance+meal.Rule.Duration is var fed && CanWait(meal.Route.Place,fed,ApplyNeedEffects(actor.Levels,meal.Rule.Effects,fed) ?? actor.Levels))
                 works=false;
-            Route? on=null;
-            if (stuck && arrived!=null && left?.Reason is "order" or "backToOrder" && value>Math.Max(Math.Max(plan?.Value??0, waiting), assetValue) &&
-                (bestSus==null || bestSus.Score<=value))
-                on=OnToWork(mind.Sightings.Length>1 ? mind.Sightings[^2].SiteId : null);
-            // The way back to where the work is, if they get there in time.
-            Route? OnToWork(string? from=null) => WayBackToWork(mind,b,known,routes,hazardActive,from) is {} back && tick+back.Distance<bDeadline &&
-                Later().All(a=>CanGoHome(a,back,known)) ? back : null;
             // While a need is at 0 and they know of nothing that helps, they go and look for something, as they would without the order.
-            if ((!works || left?.Reason=="explore") && wants && assetOffer==null && !thinking && !kept)
+            if (!works || left?.Reason=="explore")
             {
-                bool worthIt=FindUncoveredNeedExploration(mind,actor,identity,known,routes,plan,Later,hazardActive,hereHazardScore,hereSeverity,
-                    out _,out long unmet,out _,out bool nothingLeft);
-                if (nothingLeft && (worthIt || waiting==0 && hereSeverity==0 && LookAnywhere(mind,known,routes,Later,true,hazardActive)!=null))
+                bool worthIt=Looks(kept,null,out long unmet,out bool nothingLeft);
+                if (nothingLeft && (worthIt || LookAnywhere(mind,known,routes,Later,true,hazardActive)!=null))
                 {
-                    // Once they are where they wanted to look, they only turn back if the order is worth more than the need.
+                    // Once they are where they wanted to look, they only turn back if the order is worth more than the need. Until then, they count on
+                    // coming back the same way, because they don't know any other.
                     if (works && left is { Reason: "explore", GoalId: { } place } && (value<=unmet || choice!.Path.Distance>0 && !known.ContainsKey(place) &&
-                        routes.FirstOrDefault(r=>r.Place==place) is { } there && TimeAfter(place,tick+there.Distance,actor.Levels))) works=false;
+                        routes.FirstOrDefault(r=>r.Place==place) is { } there && CanWait(mind.Place,tick+2L*there.Distance,actor.Levels))) works=false;
                     lacks=!works;
                     if (lacks) holds=false;
                 }
             }
-            if (lacks) on=null;
-            if (on!=null) threshold=Math.Max(threshold,value);
             if (mind.Directions!=null &&
                 Investigate(ref mind,identity,actor,known,routes,threshold,ref depart,choice?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,
                     told => works ? 0 : Unmet(lacks || waiting==0 && b.Deposit!=null, kept, told),plan) is {} lead)
@@ -730,27 +725,11 @@ internal sealed partial class Behavior
                     plan=null;
                 }
             }
-            else if (on!=null && ToLeaveFor()==null)
-            {
-                carryingRoute=on;
-                plan=null;
-                assetOffer=null;
-                bestSus=null;
-                mind=mind with { Choice=new(tick,"backToOrder",key,bDeadline,value) };
-            }
             else if (plan!=null && mind.Goals==null && assetOffer==null)
                 mind=mind with { Choice=new(tick,"need",Value:plan.Value) };
             else if (holds && plan==null && waiting==0 && assetOffer==null && bestSus == null && ToLeaveFor()==null)
-            {
-                // Whoever has looked everywhere in vain goes back to wait where the work is.
-                if (left?.Reason is "explore" or "backToOrder" && OnToWork() is {} back)
-                {
-                    carryingRoute=back;
-                    mind=mind with { Choice=new(tick,"backToOrder",key,bDeadline,value) };
-                }
-                else return ClearDiscretionaryForPreemption(mind,workReason) with { Due=tick+1,Priority=Urgency(mind.Profile,tick+1),
+                return ClearDiscretionaryForPreemption(mind,workReason) with { Due=tick+1,Priority=Urgency(mind.Profile,tick+1),
                     Choice=new(tick,blocker,key,bDeadline) };
-            }
         }
         if (!checkedSus && sustainedRulesByVersion.Count > 0)
         {
@@ -991,7 +970,7 @@ internal sealed partial class Behavior
                     Worth=hazardActive && plan!=null && ReferenceEquals(plan,forGoal) ? plan.Value : null,
                     JourneyProof=Journey(id)?.Proof, Cargo=Cargo(id),
                     Attribution=BuildWalkAttribution(mind,actor,purpose,route,discretionaryWalk,
-                        mind.Choice?.Reason is "order" or "backToOrder" && mind.Choice.Tick==tick ? key : null,
+                        mind.Choice?.Reason=="order" && mind.Choice.Tick==tick ? key : null,
                         mind.Choice?.Reason=="returnAsset" && mind.Choice.Tick==tick ? assetOffer : null,
                         mind.Choice?.Reason=="sustainedSeek" && mind.Choice.Tick==tick ? bestSus : null,
                         plan,RelevantWalkHazard(hereHazard,hereSeverity,route.Place,known),memory,identity,exploreNeedId,searchGoalId) };
