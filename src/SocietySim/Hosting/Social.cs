@@ -935,12 +935,14 @@ internal sealed partial class Social
             if (r.Private && q.ListenerId != q.ActorId) continue;
             if (exposedLies.Contains((q.ActorId, r.Origin))) continue;
             string body = r.Text ?? $"{r.Subject} {r.Predicate} {r.Value} (confidence {r.Confidence}%)";
+            // Whoever tells it further is named as in the sentence. Who saw it only shows if it isn't who told them.
+            var fields = q.ReportFields ? new ReportFields(r.Predicate!, r.Value!, r.Confidence, r.Hops, r.Speaker, r.Hops >= 2 ? r.Observer : null, r.Text) : null;
             if (r.Hops == 1 && r.Channel == "announcement" && r.Speaker == null)
             {
                 string siteLabel = r.AnnouncementSite ?? r.Observer;
                 yield return new(Fingerprint(q.ActorId, r.Origin), "intelligence",
                     "reported", siteLabel, r.Received,
-                    $"I heard at {siteLabel}: {body}", Site: r.AnnouncementSite, Subject: r.Subject, OriginId: r.Origin);
+                    $"I heard at {siteLabel}: {body}", Site: r.AnnouncementSite, Subject: r.Subject, OriginId: r.Origin) { Report = fields };
                 continue;
             }
             string speaker = r.Speaker ?? r.Observer;
@@ -964,7 +966,8 @@ internal sealed partial class Social
                 RelayHops = observerName != null ? r.Hops : null,
                 RelayObserver = observerName != null ? r.Observer : null,
                 RelayObserverName = observerName,
-                RelayBody = observerName != null ? body : null
+                RelayBody = observerName != null ? body : null,
+                Report = fields
             };
         }
         foreach (var lie in VisibleDeceptions(q, identities)) yield return lie;

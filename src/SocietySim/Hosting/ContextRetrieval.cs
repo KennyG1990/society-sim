@@ -20,6 +20,10 @@ public sealed record ContextQuery(string ActorId, string Question, long AsOfTick
     internal string? AutoFocus { get; init; }
     public string? FollowUpTo { get; init; }
     public string[]? Domains { get; init; }
+    /// <summary>All domains but these.</summary>
+    public string[]? ExcludeDomains { get; init; }
+    /// <summary>Reports also say what was said, how sure it is and who it came from, each in its own field.</summary>
+    public bool ReportFields { get; init; }
     public int LinkDepth { get; init; }
     internal string? Topic { get; init; }
     internal long AudienceRevision { get; init; }
@@ -92,16 +96,19 @@ internal sealed class ContextRetrieval
             (!ModuleCatalog.ValidId(query.Kind) || !ModuleCatalog.ValidId(query.Subject)))
             throw new ArgumentException("Matching fields requires a record ID or both kind and subject.");
         this.world = world;
-        if (query.LinkDepth is < 0 or > 2 || (query.Domain != null && query.Domains != null) ||
-            query.Domains is { } domains && (domains.Length > 64 || domains.Any(d => !ModuleCatalog.ValidId(d)) ||
-                domains.Distinct(StringComparer.Ordinal).Count() != domains.Length))
+        static bool Wrong(string[]? domains) => domains != null && (domains.Length > 64 || domains.Any(d => !ModuleCatalog.ValidId(d)) ||
+            domains.Distinct(StringComparer.Ordinal).Count() != domains.Length);
+        if (query.LinkDepth is < 0 or > 2 || (query.Domain != null && query.Domains != null) || Wrong(query.Domains))
             throw new ArgumentException("Use domain or up to 64 distinct domains and a linkDepth between zero and two.");
+        if (query.ExcludeDomains != null && (query.Domain != null || query.Domains != null) || Wrong(query.ExcludeDomains))
+            throw new ArgumentException("Use up to 64 distinct excludeDomains, without domain or domains.");
         if (query.AdditionalListeners is { } group &&
             (query.ListenerId == null || group.Length is < 1 or > 15 || group.Contains(query.ListenerId) ||
              group.Any(id => !ModuleCatalog.ValidId(id)) || group.Distinct().Count() != group.Length))
             throw new ArgumentException("Use a primary listener and 1–15 distinct additional listeners.");
         Query = query with { AdditionalListeners = query.AdditionalListeners?.Order(StringComparer.Ordinal).ToArray(), Domains = query.Domains?.ToArray(), Anchors = query.Anchors?.ToArray() };
-        var selectedDomains = query.Domains?.ToHashSet(StringComparer.Ordinal);
+        bool Selected(string domain) => (enabledDomains == null || enabledDomains.Contains(domain)) && query.Domains?.Contains(domain, StringComparer.Ordinal) != false &&
+            query.ExcludeDomains?.Contains(domain, StringComparer.Ordinal) != true;
         var requested = query.Anchors ?? [];
         if (requested.Length > 4 || requested.Any(r => r == null || !ModuleCatalog.ValidId(r.Domain) || !ModuleCatalog.ValidId(r.Id)))
             throw new ArgumentException("Supply up to four valid context anchors.");
@@ -119,7 +126,7 @@ internal sealed class ContextRetrieval
             identifiers = query.Automatic ? [] : Identifiers(query.Question);
             anchors = [];
             candidates = new(() => []);
-            if (enabledDomains?.Contains("event") == false || selectedDomains?.Contains("event") == false)
+            if (!Selected("event"))
                 Query = Query with { Episode = [] };
             return;
         }
@@ -141,8 +148,7 @@ internal sealed class ContextRetrieval
             durable = common;
         }
         else if (query.AudienceRevision > 0) durable = durable.Where(e => e.Domain != "turn");
-        var visible = durable.Concat(query.Temporary).Where(e => e.Practice == query.Practice && (enabledDomains == null || enabledDomains.Contains(e.Domain)) &&
-            (selectedDomains == null || selectedDomains.Contains(e.Domain))).ToArray();
+        var visible = durable.Concat(query.Temporary).Where(e => e.Practice == query.Practice && Selected(e.Domain)).ToArray();
         anchors = requested.Length == 0 ? [] : requested.SelectMany(r => visible.Where(e => e.Domain == r.Domain && e.Id == r.Id)).ToArray();
         var evidence = query.Domain == null && query.RecordId == null && query.Kind == null &&
                        query.Subject == null && query.Site == null && query.Basis == null
