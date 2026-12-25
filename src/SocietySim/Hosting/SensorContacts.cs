@@ -493,7 +493,7 @@ internal sealed class SensorsBook
         return false;
     }
 
-    private void EvictOldestTerminalTrack(string? protectedTrackId = null)
+    private TrackRuntime EvictOldestTerminalTrack(string? protectedTrackId = null)
     {
         TrackRuntime? victim = null;
         (long KeyTick, long ChangeTick, long RecvTick, string TrackId) best = default;
@@ -515,7 +515,18 @@ internal sealed class SensorsBook
             throw new ArgumentException("Maximum sensor track count reached.");
         RemoveTrack(victim);
         foldedTracks++;
+        return victim;
     }
+
+    // Once something that ruled out a place is dropped, its side can count on that place again. Whoever of them knows it has to hear about it.
+    private static (string Aff, HashSet<string> Sites)? CountsAgain(string aff, string? siteId, string? regionId, Func<string, IEnumerable<string>>? sitesInRegion)
+    {
+        HashSet<string> sites = siteId != null ? [siteId] : regionId == null || sitesInRegion == null ? [] : [.. sitesInRegion(regionId)];
+        return sites.Count == 0 ? null : (aff, sites);
+    }
+
+    private static (string Aff, HashSet<string> Sites)? CountsAgain(TrackRuntime dropped, Func<string, IEnumerable<string>>? sitesInRegion) =>
+        dropped.DisprovenAtTick == null || dropped.SubjectId == null ? null : CountsAgain(dropped.AffiliationId, dropped.SiteId, dropped.RegionId, sitesInRegion);
 
     private void RecordActorActivity(string? actorId, long atTick)
     {
@@ -994,14 +1005,11 @@ internal sealed class SensorsBook
 
         if (globalGatingChanged)
         {
-            foreach (string aff in tracksByAffiliation.Keys)
-                affectedAffiliations.Add(aff);
-            foreach (string aff in affiliationPolicies.Keys)
-                affectedAffiliations.Add(aff);
-            // If all they have is sweeps, only whether those count makes a difference.
+            // If all they have is sweeps, only whether those count makes a difference. Whoever has a policy of their own keeps it.
+            var changed = tracksByAffiliation.Keys.AsEnumerable();
             if (candidate.SweepDisprovesUntrackedSightings != prevDefaultPolicy.SweepDisprovesUntrackedSightings)
-                foreach (var (aff, _, _) in sweepCoverage.Keys)
-                    affectedAffiliations.Add(aff);
+                changed = changed.Concat(sweepCoverage.Keys.Select(k => k.AffiliationId));
+            affectedAffiliations.UnionWith(changed.Where(aff => !affiliationPolicies.ContainsKey(aff)));
         }
 
         foreach (var t in activeTracks.OrderBy(x => x.TrackId, StringComparer.Ordinal).ToArray())
@@ -1085,9 +1093,11 @@ internal sealed class SensorsBook
         out List<SensorTransitionView> transitions,
         out HashSet<string> affectedAffiliations,
         out HashSet<string> wakeSites,
-        out bool wakeAllSites)
+        out bool wakeAllSites,
+        out (string Aff, HashSet<string> Sites)? countsAgain)
     {
         ArgumentNullException.ThrowIfNull(req);
+        countsAgain = null;
         ModuleCatalog.CheckId(req.EventId, "eventId");
         CheckTrackId(req.TrackId, "trackId");
         ModuleCatalog.CheckId(req.AffiliationId, "affiliationId");
@@ -1148,7 +1158,7 @@ internal sealed class SensorsBook
         if (existing == null)
         {
             if (tracks.Count >= MaxTracks)
-                EvictOldestTerminalTrack();
+                countsAgain = CountsAgain(EvictOldestTerminalTrack(), sitesInRegion);
             var created = new TrackRuntime
             {
                 TrackId = req.TrackId,
@@ -1273,9 +1283,11 @@ internal sealed class SensorsBook
         out List<SensorTransitionView> transitions,
         out HashSet<string> affectedAffiliations,
         out HashSet<string> wakeSites,
-        out bool wakeAllSites)
+        out bool wakeAllSites,
+        out (string Aff, HashSet<string> Sites)? countsAgain)
     {
         ArgumentNullException.ThrowIfNull(req);
+        countsAgain = null;
         ModuleCatalog.CheckId(req.EventId, "eventId");
         ModuleCatalog.CheckId(req.AffiliationId, "affiliationId");
         if (req.SiteId != null) ModuleCatalog.CheckId(req.SiteId, "siteId");
@@ -1405,12 +1417,8 @@ internal sealed class SensorsBook
                 if (evictSweepKey is { } victimKey && sweepCoverage.Remove(victimKey, out var evicted))
                 {
                     foldedSweepTicks += evicted.Count;
-                    // What it had ruled out counts again, so whoever remembers it has to look again.
                     if (PolicyFor(victimKey.Aff).SweepDisprovesUntrackedSightings)
-                    {
-                        AddWakeLocation(wakeSites, ref wakeAllSites, victimKey.Scope == "site" ? victimKey.Loc : null, victimKey.Scope == "site" ? null : victimKey.Loc, sitesInRegion);
-                        affectedAffiliations.Add(victimKey.Aff);
-                    }
+                        countsAgain = CountsAgain(victimKey.Aff, victimKey.Scope == "site" ? victimKey.Loc : null, victimKey.Scope == "site" ? null : victimKey.Loc, sitesInRegion);
                 }
                 covTicks = [];
                 sweepCoverage[covKey] = covTicks;
@@ -1445,9 +1453,11 @@ internal sealed class SensorsBook
         out List<SensorTransitionView> transitions,
         out HashSet<string> affectedAffiliations,
         out HashSet<string> wakeSites,
-        out bool wakeAllSites)
+        out bool wakeAllSites,
+        out (string Aff, HashSet<string> Sites)? countsAgain)
     {
         ArgumentNullException.ThrowIfNull(req);
+        countsAgain = null;
         ModuleCatalog.CheckId(req.EventId, "eventId");
         CheckTrackId(req.SourceTrackId, "sourceTrackId");
         CheckTrackId(req.TargetTrackId, "targetTrackId");
@@ -1488,7 +1498,7 @@ internal sealed class SensorsBook
 
         transitions = AdvanceTo(req.Tick, affectedAffiliations, wakeSites, ref wakeAllSites, sitesInRegion);
         if (tracks.Count >= MaxTracks)
-            EvictOldestTerminalTrack(req.SourceTrackId);
+            countsAgain = CountsAgain(EvictOldestTerminalTrack(req.SourceTrackId), sitesInRegion);
 
         var (tStaleTo, _, _, _) = ComputeTransitions(src.LastObservedTick, req.Tick, sharedConf, toPolicy);
         string targetState = (evalSrcState == "stale" || tStaleTo <= req.Tick) ? "stale" : "confirmed";
