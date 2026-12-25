@@ -20,10 +20,15 @@ internal static class AlwaysFailsContract
         }
         KeepsTryingWhileItPays();
         WorkedOnceIsEnough();
+        OnlyWhatTheyTried();
         TestsAreNoFailures();
+        TestsElsewhere();
         OnlyForAWhile();
         NothingElseAnywhere();
         TwoSteps();
+        AnotherPot();
+        FetchedOnlyOnce();
+        PromisedTea();
         AcrossSaves(directory);
         Console.WriteLine("PASS: #501 somebody whose only source never works looks for another one, with and without a retry delay, and goes on trying when there's nothing else.");
     }
@@ -31,7 +36,7 @@ internal static class AlwaysFailsContract
     private const string Who = "ann";
 
     /// <summary>Everybody starts at the camp, next to a dry well. The spring is behind the hill.</summary>
-    private static EngineSession World(int delay = 0, int road = 10, int thirst = 1, bool spring = true, int level = 50, string? slot = null, TrialLaw[]? trials = null, int cost = 0)
+    private static EngineSession World(int delay = 0, int road = 10, int thirst = 1, bool spring = true, int level = 50, string? slot = null, TrialLaw[]? trials = null, int cost = 0, string? well = null)
     {
         var s = EngineSession.Connect(new(1, "wells", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), slot);
         if (s.ReadBehavior(new()).Actors > 0) return s;
@@ -43,8 +48,9 @@ internal static class AlwaysFailsContract
         s.DefineAction(new("guard", 1, "post", 1, 1, [new("duty", 1)]));
         s.SupplyTarget(new("dry", "water", 900_000, 1));
         s.SupplyTarget(new("spring", "water", 900_000, 1));
+        if (well != null) s.SupplyTarget(new(well, "water", 900_000, 1));
         foreach (string post in new[] { "door", "stone", "gate" }) s.SupplyTarget(new(post, "post", 900_000, 1));
-        s.SetupAutonomy(new([new("camp", ["hill"], ["dry", "door"]), new("hill", ["camp", "far"], ["stone"]), new("far", ["hill"], spring ? ["spring", "gate"] : ["gate"])], trials, "host", Retention: 100_000));
+        s.SetupAutonomy(new([new("camp", ["hill"], well == null ? ["dry", "door"] : ["dry", "door", well]), new("hill", ["camp", "far"], ["stone"]), new("far", ["hill"], spring ? ["spring", "gate"] : ["gate"])], trials, "host", Retention: 100_000));
         int revision = 0;
         foreach (var (a, b) in new[] { ("camp", "hill"), ("hill", "far") })
             Require(s.ReviseHabitat(new(++revision, "connect", a, b, road)) && s.ReviseHabitat(new(++revision, "connect", b, a, road)), "Setup: a longer road.");
@@ -128,6 +134,46 @@ internal static class AlwaysFailsContract
         Require(tries.Count > 4 && tries.All(t => t.Target == "dry") && Place(s) == "camp", "They give up a well that works now and then: " + Story(tries));
     }
 
+    private static void OnlyWhatTheyTried()
+    {
+        // There's a second well at the camp. Only the first one is dry.
+        foreach (string well in new[] { "a", "z" })
+        {
+            using var two = World(well: well);
+            var tries = Live(two, 200, (target, _) => target == well);
+            Require(tries.Count(t => t.Worked) > 3 && tries.All(t => t.Target != "spring") && Place(two) == "camp", $"One dry well drives them away from the other, {well}: {Story(tries)}");
+        }
+        // Drinking from the hand always works, only the cup is too big for this well. A cup would be more.
+        using var hand = World();
+        hand.DefineAction(new("sip", 1, "water", 1, 1, [new("water", 30)]));
+        var cups = Live(hand, 200, (_, _) => false);
+        Require(cups.Count > 0 && cups.All(t => t.Target == "dry") && hand.ReadAutonomy(new(Who)).Actor!.Experience.Any(e => e is { ActionId: "sip", Wins: > 3 }) && Place(hand) == "camp", "What doesn't work in one way counts as if it didn't work in any: " + Story(cups));
+        // The rules of the game change after the first failure. That's a new thing to try.
+        using var changed = World();
+        var before = Live(changed, 1, OnlyTheSpring);
+        Require(before is [{ Target: "dry" }], "Setup: one try. " + Story(before));
+        changed.DefineAction(new("drink", 2, "water", 1, 1, [new("water", 40)]));
+        var after = Live(changed, 200, OnlyTheSpring);
+        Require(after.TakeWhile(t => t.Target == "dry").Count() == 1 && after.Any(t => t.Worked), "They don't try it in the new way before they leave, or too often: " + Story(after));
+    }
+
+    private static void TestsElsewhere()
+    {
+        // They've found out at the first well how a pump works. It runs out, and the other one never works. That they know how it's done makes no difference.
+        using var s = World(trials: [new("water", 60, 1)], well: "a");
+        s.ReconcileTarget(new("wells", "dry", 0, 1, 0, "town", "nobody knows it yet"));
+        var learned = Live(s, 40, (_, _) => true);
+        Require(learned.All(t => t.Target == "a") && s.ReadAutonomy(new(Who)).Actor!.Techniques.Single() is { VerifiedAt: not null, Tests: > 1 }, "Setup: they find out at the first well. " + Story(learned));
+        s.ReconcileTarget(new("wells", "a", 0, 1, s.ReadBehavior(new()).Tick, "town", "it ran out"));
+        s.ReconcileTarget(new("wells", "dry", 100_000, 2, s.ReadBehavior(new()).Tick, "town", "it's there, but it never works"));
+        var tries = Live(s, 300, OnlyTheSpring);
+        Require(tries.Count(t => t.Target == "dry") == 1 && tries.Any(t => t.Worked), "Whoever knows how a pump works stays at one that never does: " + Story(tries));
+        // Two tests work, and from then on the pump doesn't move any more.
+        using var half = World(trials: [new("water", 60, 1)]);
+        tries = Live(half, 1_000, (target, nth) => target == "spring" || nth < 2);
+        Require(tries.TakeWhile(t => t.Target == "dry").Count() is 3 && tries.Any(t => t.Target == "spring"), "Someone whose tests stop working stays for good: " + Story(tries));
+    }
+
     private static void TestsAreNoFailures()
     {
         // They find out how the pump works, one setting after the other. The host carries out every test.
@@ -154,26 +200,73 @@ internal static class AlwaysFailsContract
         Require(tries.Count > 20 && tries[^1].Tick > 1_900 && Place(s) == "camp", "After they've seen everything they don't try the well any more: " + Story(tries));
     }
 
-    private static void TwoSteps()
+    /// <summary>They have to fetch a cup before they can drink tea, and it doesn't last. There's a full pot at the inn.</summary>
+    private static EngineSession Inn(int lasts = 50, params string[] pots)
     {
-        // They have to fetch a cup first, and it doesn't last. The cup is fine, but there's never any tea.
-        using var s = EngineSession.Connect(new(1, "tea", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+        var s = EngineSession.Connect(new(1, "tea", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
         s.DefineNeed(new("warmth", 100, 0, 10));
         s.DefineNeed(new("cup", 100, 10));
         s.DefineResource(new("tea", 1_000_000));
         s.DefineResource(new("shelf", 1_000_000));
-        s.DefineAction(new("drink", 1, "tea", 1, 1, [new("warmth", 40), new("cup", -30)]));
-        s.DefineAction(new("fetch", 1, "shelf", 1, 1, [new("cup", 50)]));
-        s.SupplyTarget(new("empty", "tea", 900_000, 1));
+        s.DefineAction(new("drink", 1, "tea", 1, 1, [new("warmth", 20), new("cup", -30)]));
+        s.DefineAction(new("fetch", 1, "shelf", 1, 1, [new("cup", lasts)]));
+        foreach (string pot in pots) s.SupplyTarget(new(pot, "tea", 900_000, 1));
         s.SupplyTarget(new("full", "tea", 900_000, 1));
         s.SupplyTarget(new("shelf", "shelf", 900_000, 1));
-        s.SetupAutonomy(new([new("camp", ["inn"], ["empty", "shelf"]), new("inn", ["camp"], ["full"])], Execution: "host", Retention: 100_000));
+        s.SetupAutonomy(new([new("camp", ["inn"], [.. pots, "shelf"]), new("inn", ["camp"], ["full"])], Execution: "host", Retention: 100_000));
         s.BindActor(new("host-" + Who, Who, "person"));
         s.AddNeed(new(Who, "warmth", 20));
         s.AddNeed(new(Who, "cup", 0));
         s.EnrollActor(new(Who, "camp"));
+        return s;
+    }
+
+    private static void TwoSteps()
+    {
+        // The cup is fine, but there's never any tea.
+        using var s = Inn(50, "empty");
         var tries = Live(s, 200, (target, _) => target == "full");
         Require(tries.Any(t => t.Target == "empty") && tries.Any(t => t.Worked), "What needs a first step counts as help although it never works: " + Story(tries));
+    }
+
+    private static int Cups(EngineSession s) => s.ReadAutonomy(new(Who)).Actor!.Experience.Where(e => e.ActionId == "fetch").Sum(e => e.Wins);
+
+    private static void FetchedOnlyOnce()
+    {
+        // The cup only lasts for one try. They leave without fetching another one for the empty pot.
+        using var s = Inn(55, "empty");
+        while (Place(s) == "camp" && s.ReadAutonomy(new()).Tick < 50) Live(s, s.ReadAutonomy(new()).Tick + 1, (target, _) => target == "full");
+        Require(Cups(s) == 1 && Place(s) == "inn", $"They fetch {Cups(s)} cups for a pot that's always empty.");
+    }
+
+    private static void AnotherPot()
+    {
+        // One of two pots is always empty. While they try it, the other one gets filled, and their cup breaks. Either can be the first on the list.
+        foreach (string full in new[] { "a", "z" })
+        {
+            using var s = Inn(50, "empty", full);
+            s.ReconcileTarget(new("tea", full, 0, 1, 0, "town", "not yet"));
+            bool filled = false;
+            var tries = Live(s, 12, (target, _) =>
+            {
+                if (filled) return target == full;
+                filled = true;
+                long now = s.ReadBehavior(new()).Tick;
+                s.ReconcileTarget(new("tea", full, 100, 2, now, "town", "fresh tea"));
+                s.ReportNeedDelta(new("tea", "crack", Who, "cup", -100, now, "town", "it broke"));
+                return target == full;
+            });
+            Require(tries is [{ Target: "empty" }, { Worked: true }, ..] && s.ReadAutonomy(new(Who)).Actor!.Sightings.Length == 1, $"One empty pot drives them away from the other, {full}: {Story(tries)}");
+        }
+    }
+
+    private static void PromisedTea()
+    {
+        // They've promised to drink this tea. What they need for that isn't a reason to look for tea somewhere else.
+        using var s = Inn(50, "pot");
+        s.SetCommitment(new(Who, "toast", "town", 1, "drink", 0, 40, 100, "pot", 0));
+        var tries = Live(s, 10, (_, _) => true);
+        Require(tries.Count > 0 && Place(s) == "camp", $"They leave although they've promised to drink the tea here: {Story(tries)}");
     }
 
     private static void AcrossSaves(string directory)

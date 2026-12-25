@@ -392,11 +392,11 @@ internal sealed partial class Behavior
 
         var coveredNeeds = new HashSet<string>(StringComparer.Ordinal);
         // What has never worked for them doesn't keep them from looking for something else (#501). It stays in the running, by what they expect of it.
-        bool? second = null;
+        bool second = false;
         foreach (var opt in Options(mind, identity, known, routes, includeRights: agreements.Count > 0))
         {
             bool failed = NeverWorked(mind, opt.Rule, opt.Target);
-            if (opt.Rule.ActionId == plan?.FollowUp) second = second == true || !failed;
+            second |= opt.Rule.ActionId == plan?.FollowUp && !failed;
             if (failed) continue;
             if (!Ways(opt.Route, mind.Place, known, id, hazardActive).Any(way =>
                 Score(actor, opt.Rule, tick + way.Distance, way.Distance, opt.FamilyOverride) is > 0 and var s && (!hazardActive || HazardAllows(way, s, hereHazardScore)))) continue;
@@ -409,7 +409,7 @@ internal sealed partial class Behavior
             foreach (var e in plan.First.Rule.Effects)
                 if (e.Delta > 0)
                     coveredNeeds.Add(e.NeedId);
-            if (second != false && plan.FollowUp != null && actions.TryGetValue(plan.FollowUp, out var followRule))
+            if (second && plan.FollowUp != null && actions.TryGetValue(plan.FollowUp, out var followRule))
             {
                 foreach (var e in followRule.Effects)
                     if (e.Delta > 0)
