@@ -57,10 +57,13 @@ internal static class PlacesInUseContract
             }
         }
 
+        /// <summary>The overview goes through the whole map. Where only the changes are timed, nobody asks for it.</summary>
+        internal bool Timed { get; init; }
+
         internal void Change(string kind, string site, string? other = null, int cost = 1)
         {
             // What the overview says must agree with what happens.
-            string? limit = kind switch { "add" => "sites", "attach" => "attachedTargets", "connect" => "exits", _ => null };
+            string? limit = Timed ? null : kind switch { "add" => "sites", "attach" => "attachedTargets", "connect" => "exits", _ => null };
             var row = limit == null ? null : LimitProbe.Row(Game, limit);
             Require(Game.ReviseHabitat(new(revision + 1, kind, site, other, cost)), $"{kind} {site} {other} was not applied.");
             var then = limit == null ? null : LimitProbe.Row(Game, limit);
