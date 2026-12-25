@@ -280,6 +280,16 @@ internal static partial class InTimeForLaterContract
             land.To(now + 100);
             Require(land.Done("job") != null && OrderDone(land), $"The order opens at {opens}: {land}");
         }
+        // Halfway to an unseen lead when the order opens at home: InTimeForOrder must still leave leads alone instead of looking up the unseen site.
+        using (var land = new Land(Path.Combine(root, "only-directions-midway.sim"), "home-hall:1 hall-attic:3", execution: "host"))
+        {
+            land.Learn("hall");
+            long now = land.Now;
+            Give(land, Early, 90, now + 11, within: 100);
+            land.Commit("job", now + 14, now + 24, 20, "attic", lead: true);
+            land.To(now + 100);
+            Require(land.Done("job") != null && OrderDone(land), $"Midway to an unseen lead: {land}");
+        }
     }
 
     // Two-step order: step 1 opens before step 2. Doing a quick job first still lets them finish step 1, wait for step 2, and deliver.
