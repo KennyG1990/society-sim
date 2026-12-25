@@ -146,15 +146,11 @@ internal sealed partial class Behavior
         return record == null ? utility : utility * 2 * (record.Wins + 1) / (record.Wins + record.Losses + 2);
     }
 
-    // They have tried it and it hasn't worked once, as far as they remember. While they're still finding out how something is
-    // done, their tests don't count: each one brings them closer.
-    private static bool NeverWorked(Mind mind, ActionRule rule, SeenTarget target)
-    {
-        var record = mind.Experience.FirstOrDefault(e => e.TargetId == target.TargetId && e.ActionId == rule.ActionId && e.Version == rule.Version);
-        if (record is not { Wins: 0 }) return false;
-        var skill = mind.Techniques.FirstOrDefault(t => t.ResourceId == rule.ResourceId);
-        return skill is null or { VerifiedAt: not null } || record.Losses > skill.Tests;
-    }
+    // They have tried it a few times, it hasn't worked once, and by now they'd give it less than even odds. That fades like what they've seen
+    // of places. Otherwise whoever forgets places faster than they can look at all of them would walk around for good, past something that
+    // works by now.
+    private bool NeverWorked(Mind mind, ActionRule rule, SeenTarget target) => mind.Experience.Any(e => e.TargetId == target.TargetId &&
+        e.ActionId == rule.ActionId && e.Version == rule.Version && e.Losses > 2 && e.FailedAt is long at && tick - at < World.Retention);
 
     private Plan? Search(Mind mind, Participant actor, IEnumerable<Option> options, Dictionary<string, Sighting> known,
         bool hazardActive = false, long hereHazardScore = 0) =>
