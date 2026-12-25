@@ -50,6 +50,66 @@ internal static partial class SavedTradeStateContract
         static Trade Back(long price) => new("back", "wage", "p1", 5, Other: "p2", Price: price);
     }
 
+    /// <summary>A refused inherit must leave firms and OpenFirms untouched on the trade book itself (#510).</summary>
+    private static void RefusedInheritKeepsFirm()
+    {
+        foreach (int? keep in new int?[] { null, 1_000, 0 })
+        {
+            var town = new Town("firm-inherit");
+            Settle(town.Bank);
+            if (keep is { } n) town.Book.KeepState(n);
+            foreach (var t in new[]
+            {
+                new Trade("wood", "stock", "p1", 0, Site: "s0", Good: "wood", Units: 10),
+                new Trade("ale", "stock", "p2", 0, Site: "s0", Good: "ale", Units: 5),
+                new Trade("s1", "shortage", "p3", 0, Site: "s0", Good: "ale"),
+                new Trade("s2", "shortage", "p4", 0, Site: "s0", Good: "ale"),
+                new Trade("v", "venture", "p2", 0, "ale", Units: 5, Price: 2, Wage: 1),
+                new Trade("buy", "buy", "p3", 0, "v", "p5", "s0", "ale", 5, 2, 1, 9_999),
+                new Trade("up", "pickup", "p5", 0, "buy", Site: "s0"),
+                new Trade("done", "deliver", "p5", 0, "buy", Units: 5),
+                Firm with { ActorId = "p1", Tick = 1 }
+            })
+                Require(town.Do(t) == "True", $"Setup: {t.EventId}: {town.Do(t)}");
+            Require(town.Book.View().OpenFirms.Contains("p2") && town.Book.View().Firms!.Single() is { FirmId: "inn", Defaulted: false }, "Setup: firm and venture open.");
+            foreach (var bad in new[]
+            {
+                new Trade("bad-empty", "inherit", "p1", 1, Other: ""),
+                new Trade("bad-self", "inherit", "p1", 1, Other: "p1"),
+                new Trade("bad-sum", "inherit", "p1", 1) { Allocations = [new("p2", 5_000), new("p3", 4_000)] },
+                new Trade("bad-dup", "inherit", "p1", 1) { Allocations = [new("p2", 5_000), new("p2", 5_000)] },
+                new Trade("bad-one", "inherit", "p1", 1) { Allocations = [new("p2", 10_000)] },
+                new Trade("bad-v", "inherit", "p2", 1, Other: ""),
+                new Trade("bad-vsum", "inherit", "p2", 1) { Allocations = [new("p3", 6_000), new("p4", 3_000)] }
+            })
+            {
+                string book = town.Save(), bank = town.SaveBank();
+                Require(town.Do(bad) != "True", $"Must be refused: {bad.EventId}");
+                Require(town.Save() == book && town.SaveBank() == bank, $"{bad.EventId} changed state despite refusal.");
+                Require(town.Book.View().Firms!.Single() is { FirmId: "inn", Defaulted: false } && town.Book.View().OpenFirms.Contains("p2"), $"{bad.EventId} mutated firm state.");
+            }
+            string saved = town.Save();
+            town.Open(saved);
+            Require(town.Save() == saved, "Saved book must reopen identically.");
+
+            // Once it's accepted, the firm and the venture are over, whether there's one heir or several.
+            foreach (bool several in new[] { false, true })
+            {
+                town.Open(saved);
+                foreach (string who in new[] { "p1", "p2" })
+                {
+                    var will = new Trade($"will-{who}", "inherit", who, 2);
+                    Require(town.Do(several ? will with { Allocations = [new("p3", 5_000), new("p4", 5_000)] } : will with { Other = "p3" }) == "True", $"{who} leaves everything (several heirs {several}).");
+                    var view = town.Book.View();
+                    Require(view.Firms!.Single().Defaulted && view.OpenFirms.Contains("p2") == (who == "p1") && view.Lots.All(l => l.Owner != who), $"What {who} ran is over (several heirs {several}).");
+                }
+                string left = town.Save();
+                town.Open(left);
+                Require(town.Save() == left && town.Book.View().Firms!.Single().Defaulted && !town.Book.View().OpenFirms.Contains("p2"), $"It stays over (several heirs {several}).");
+            }
+        }
+    }
+
     private static Trade Firm => new("open", "openFirm", "p2", 2, Site: "s0") { FirmId = "inn" };
     private static Trade Branch => new("branch", "addBranch", "p2", 2, Site: "s1") { FirmId = "inn" };
 }

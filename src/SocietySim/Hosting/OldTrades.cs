@@ -112,7 +112,7 @@ internal sealed partial class Commerce
             bases.Remove(lot);
         }
         // A tool is only busy for the tick it's used in.
-        foreach (var ticks in new[] { usedTools, batchTools })
+        foreach (var ticks in Uses.SelectMany(u => new[] { u.Here, u.OnTheWay }))
             foreach (string tool in ticks.Where(t => t.Value < Tick).Select(t => t.Key).ToArray()) ticks.Remove(tool);
         bank?.Forget(gone);
         MentionAll(bank);
