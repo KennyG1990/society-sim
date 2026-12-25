@@ -517,7 +517,7 @@ internal static class OpenStepsContract
         world.Refuse(BadTrips, a => Trips(a).Clear());
         world.Refuse(BadTrips, a => Trips(a).Remove(First(a)));
         world.Refuse(BadTrips, a => Trips(a).Add(First(a).DeepClone()));
-        world.Refuse(BadTrips, a => Trips(a).Add((JsonNode?)null));
+        world.Refuse("A row is empty.", a => Trips(a).Add((JsonNode?)null));
         world.Refuse(BadTrips, a => First(a)["actorId"] = "nobody");
         long started = walk.DueTick - 30;
         // They can't have left before the beginning or after now.

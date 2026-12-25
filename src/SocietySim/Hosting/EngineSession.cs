@@ -1,7 +1,9 @@
+using System.Collections;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace SocietySim.Hosting;
 
@@ -24,7 +26,10 @@ public sealed partial class EngineSession : IDisposable
         RespectNullableAnnotations = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
-    private static readonly JsonSerializerOptions Tolerant = new(Json) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip };
+    // For saves. JSON can hold null where a row belongs. The engine never writes that, and every module counts on it. Writing goes through the
+    // same options, because .NET prepares each of them once, and that takes a while for all the types in a save.
+    private static readonly JsonSerializerOptions SaveJson = new(Json) { TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { RefuseEmptyRows } } };
+    private static readonly JsonSerializerOptions Tolerant = new(SaveJson) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip };
     private sealed record Image(string World, MemoryImage? Memory = null, LedgerImage? Economy = null, CivicChange[]? Civic = null,
         WorkdayImage? Workday = null, ActorIdentity[]? Identities = null, BehaviorImage? Behavior = null,
         SocialImage? Social = null,
@@ -161,9 +166,6 @@ public sealed partial class EngineSession : IDisposable
 
     private void ValidateLoadedImage(Image loaded, HostPlan plan)
     {
-        // JSON can hold null where a row belongs.
-        if (loaded.Commerce?.Events.Contains(null!) == true || loaded.Economy?.Transfers.Contains(null!) == true)
-            throw new InvalidDataException("A saved trade or payment is empty.");
         // Memory is checked before anything reads it, also when it stays switched off, because then it's written back as it is.
         // Apply takes this one over, so nothing is restored twice.
         var checkedMemory = loaded.Memory == null ? null : PersonalMemory.Restore(loaded.Memory);
@@ -4154,7 +4156,7 @@ public sealed partial class EngineSession : IDisposable
             long unpacked = data.Length;
             var restored = (epochFormat || compactFormat)
                 ? ReadCompact(data, out unpacked)
-                : JsonSerializer.Deserialize<Image>(data, Json) ?? throw new InvalidDataException("Missing checkpoint state.");
+                : JsonSerializer.Deserialize<Image>(data, SaveJson) ?? throw new InvalidDataException("Missing checkpoint state.");
             if (epochFormat)
             {
                 if (restored.Epoch is not { Version: 1, Sequence: >= 1, FoldedObservations: >= 0, FoldedTransfers: >= 0, FoldedUses: >= 0 } ||
@@ -4196,6 +4198,16 @@ public sealed partial class EngineSession : IDisposable
                 ? $"This save needs a newer engine (unknown field: {FieldName(ex.Path ?? "")})."
                 : "Invalid checkpoint content or encoding.", ex);
         }
+    }
+
+    private static void RefuseEmptyRows(JsonTypeInfo type)
+    {
+        if (type.Kind is not (JsonTypeInfoKind.Enumerable or JsonTypeInfoKind.Dictionary) || type.ElementType is { IsValueType: true }) return;
+        type.OnDeserialized = static list =>
+        {
+            foreach (object? row in list is IDictionary map ? map.Values : (IEnumerable)list)
+                if (row == null) throw new JsonException("A row is empty.");
+        };
     }
 
     // The checksum is right, so some engine wrote this. If the rest can be read, that was a newer one.
