@@ -179,7 +179,7 @@ internal sealed partial class Commerce(string world)
     // If only some of the goods go, the used one stays behind. What's known about goods that had the new name before stays with those.
     private void NameUse(string to, long now, string? from = null, bool arrived = false)
     {
-        if (newRules && (from != to || arrived))
+        if (newRules)
             foreach (var (here, onTheWay) in Uses)
             {
                 bool used = from != null && (arrived || !lots.ContainsKey(from)) && (arrived ? onTheWay : here).GetValueOrDefault(from, -1) == now;
