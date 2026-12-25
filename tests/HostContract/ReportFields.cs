@@ -155,9 +155,9 @@ internal static class ReportFieldsContract
             Require(packet.VisibleEvidence.Single(e => e.Domain == "intelligence").Report == new ReportFields("stock", "low", 64, 2, "ben", "ann"), "A decision packet doesn't have the fields.");
             string[] excluded = ["intelligence"];
             var without = s.PrepareDecision(new("cat", 0, MaxEvidence: 16) { Question = question, ExcludeDomains = excluded });
-            // The game may use its list for something else now. When Ann learns something, the packet is looked at again.
+            // The game may use its list for something else now. Cat gets a card for later, so the packet is looked at again, and it still has to say the same.
             excluded[0] = "lore";
-            Require(s.Learn(new("aside" + question, "lore", "canon", "guild", 0, "Only Ann knows this.", ["ann"])), "Setup.");
+            Require(s.Learn(new("aside" + question, "lore", "canon", "guild", 5, "Cat knows this later.", ["cat"])), "Setup.");
             Require(Domains(without.VisibleEvidence).SequenceEqual(["lore", "memory"]), "A decision packet ignores excludeDomains: " + string.Join(", ", Domains(without.VisibleEvidence)));
             Require(s.ResolveDecision(new(packet.PacketId, "{\"choice\":0}")).Status == "abstained" && s.ResolveDecision(new(without.PacketId, "{\"choice\":0}")).Status == "abstained", "A packet with either option can't be answered.");
         }
