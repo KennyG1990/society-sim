@@ -64,14 +64,14 @@ Two things can change a weight for one person:
 **News** about where somebody lives travels with people. Whoever is with a person or at their home sees them move, die or leave. Nobody sees what happens to a person who is on the way, except at their home. Everybody else goes by what they heard last, until one of these happens:
 
 - They get to the new home, or to the old one. An empty home only tells them that the person doesn't live there any more. It doesn't say where they went, or whether they're alive.
-- They're at the same place as somebody who knows more, or `recordSocial` records something between the two (except for `courier` and `expose`). The newest news wins.
+- They're at the same place as somebody who has a [relationship](social.md) with that person, too, and knows more, or `recordSocial` records something between the two (except for `courier` and `expose`). The newest news wins.
 - They [mourn](affect.md) a person who has really died or left, inherit from them, or travel in the same caravan. Then they know at once, wherever they are.
 
-Apart from that, whoever is asleep or on the way hears nothing until they wake up or arrive. Whoever hears of something tells the others at the same place.
+Apart from that, whoever is asleep or on the way hears nothing until they wake up or arrive. Whoever hears of something tells the others at the same place. Only those who have a relationship with a person remember where that person lives, so only they tell it later on. But whoever mourns or inherits tells those around them right away, even without one.
 
-Everybody knows where people were enrolled. Somebody who gets to know a person only from afar, for example because they expose a lie of theirs, knows no more than that.
+Everybody knows where people were enrolled. Somebody who gets to know a person only from afar, for example because they expose a lie of theirs, knows no more than that. If that person wasn't on the map yet, they know of no home.
 
-All this goes on as long as `social` is on and a rubric has `peers`. What happens at other times, everybody knows at once, except for those who hadn't heard of something earlier. A save has one entry for each pair of a person and somebody they know but haven't heard the latest about.
+All this goes on as long as `social` and `behavior` are on and a rubric has `peers`. What happens at other times, everybody knows at once, except for those who hadn't heard of something earlier. A save has one entry for each pair of a person and somebody they know but haven't heard the latest about.
 
 **Chance** depends on the world, the person, the rubric and the place. It stays the same however often somebody asks.
 

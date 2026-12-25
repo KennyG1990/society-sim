@@ -80,16 +80,12 @@ internal sealed partial class Behavior
         if (Gone(peer)) Hears(who, peer);
     }
 
-    // They know now, and tell those around them.
+    // They know now, and tell those around them. They needn't have an opinion of the person, such as a child whose guardian has died.
     private void Hears(string who, string peer)
     {
         KnowsNow(who, peer);
-        TellAround(who, peer);
-    }
-
-    private void TellAround(string who, string peer)
-    {
-        if (minds.TryGetValue(who, out var mind)) ShareAbout(peer, PeopleAt(mind.Place), mind.Place);
+        if (IsHere(who))
+            foreach (string other in PeopleAt(minds[who].Place)) KnowsNow(other, peer);
     }
 
     /// <summary>
@@ -103,7 +99,7 @@ internal sealed partial class Behavior
         // Then there's nothing newer to know. If somebody is behind, there is, even if the person has moved back.
         if (!Gone(peer) && HomeOf(peer) == enrolled && !homeBeliefs.ContainsKey(peer)) return;
         Believe(new(who, peer, 0, enrolled) { Left = enrolled == null ? true : null });
-        TellAround(who, peer);
+        if (minds.TryGetValue(who, out var mind)) ShareAbout(peer, PeopleAt(mind.Place), mind.Place);
     }
 
     private bool EndedForGood(string actor) => ActorEnded?.Invoke(actor) != null;

@@ -12,6 +12,7 @@ internal static partial class PlaceChoicesContract
     {
         CheckOnTheWay(directory);
         CheckAroundTheMourner(directory);
+        CheckStrangersMourn(directory);
         CheckKnownFromAfar(directory);
         CheckFriendsHearNothing(directory);
         CheckKnownByLetter(directory);
@@ -129,6 +130,58 @@ internal static partial class PlaceChoicesContract
             if (nap != "") game.ReportSustainedActivity(new("news", "out", "bo", nap, "nap", "released", 0, Elapsed: 0));
             else Until(town, "Bo gets there", () => Is(town, "bo", "west"));
             Require(Know() == "bo kim", $"{how}: afterwards '{Know()}' know.");
+        }
+    }
+
+    /// <summary>Whoever mourns or inherits needn't have an opinion of the person. Those beside them hear it all the same, but nobody they meet later.</summary>
+    private static void CheckStrangersMourn(string directory)
+    {
+        foreach (string how in new[] { "ward", "loss", "letter", "heir" })
+        {
+            using var town = WithPal(directory, $"stranger-{how}", null, ["bo", "kim", "zoe"], With("affect", "memory", "economy", "institutions"), host: true);
+            var game = town.Game;
+            if (how == "heir")
+            {
+                foreach (string who in new[] { "ada", "eve" }) game.BindActor(new(who, who, "worker"));
+                foreach (string who in new[] { "ada", "eve", "pal" }) game.OpenAccount(new(who, "coin", 10));
+                game.OpenAccount(new("fund", "coin", 0));
+                game.RecordSocial(new("f", 0, "eve", "found", Subject: "guild"));
+                foreach (string who in new[] { "pal", "ada" })
+                {
+                    game.RecordSocial(new($"join-{who}", 0, who, "join", Subject: "guild"));
+                    game.RecordSocial(new($"vote-{who}", 0, who, "support", Subject: "guild", Other: "eve"));
+                }
+                game.Govern(new("g1", 0, "guild", "eve", "charter", Site: "south", Account: "fund"));
+                game.Govern(new("g2", 0, "guild", "eve", "contribute", Amount: 2, Reference: "fund"));
+                game.Govern(new("g3", 0, "guild", "eve", "volunteer"));
+                game.Govern(new("g4", 0, "guild", "eve", "dependent", Other: "ada"));
+                game.Govern(new("g5", 0, "guild", "pal", "nominate", Other: "ada"));
+                game.Govern(new("g6", 0, "guild", "eve", "mature", Other: "ada"));
+                game.Govern(new("g7", 0, "guild", "ada", "acceptEstate", Other: "pal", Reference: "g5"));
+            }
+            foreach (string who in new[] { "ada", "kim" }) Stay(town, who, "west");
+            Stay(town, "zoe", "north");
+            game.BindActor(new("ada", "ada", "worker", Capabilities: ["witness"], ExpectedRevision: 1));
+            if (how == "ward") game.RecordLifecycle(new("ada-came", 0, "ada", "arrive", Stage: "child", NeedsCare: true, CanWork: false, GuardianId: "pal"));
+            if (how == "loss")
+            {
+                game.DefineMoodCause(new("grief", -20, 50));
+                game.SetMoodPolicy(new(0, LossSpread: new("grief", AcquaintanceWeightBps: 1_000, StrangerWeightBps: 5_000, MaxAffectedActors: 1)));
+            }
+            if (how == "heir")
+                Require(game.Govern(new("g8", 0, "guild", "pal", "settleEstate", Other: "ada", Reference: "g5", Amount: 10)), "Setup: Ada inherits.");
+            else Happen(town, "death");
+            if (how == "letter")
+            {
+                Require(Heard(town, "kim") == "1 south", "Setup: nobody has told Kim.");
+                game.Observe(new("letter", 0, "Pal is dead.", ["ada"], Subject: "pal"));
+                Require(game.RecordAffect(new("grief", 0, "ada", "bereavement", "letter", OtherActorId: "pal")), "Setup: Ada mourns.");
+            }
+            Require((Heard(town, "kim"), Heard(town, "zoe")) == ("knows", "1 south"), $"{how}: Kim is beside Ada, Zoe isn't. Kim {Heard(town, "kim")}, Zoe {Heard(town, "zoe")}.");
+            // Ada is alone now, and has no reason to tell Bo about Pal.
+            Require(game.RetireActor(new("news", "kim-gone", "kim", 1, 0, town.Clock, "gone")), "Setup: Kim is gone.");
+            Stay(town, "bo", "west");
+            Require(Heard(town, "bo") == "1 south", $"{how}: Bo comes later: {Heard(town, "bo")}.");
         }
     }
 
