@@ -193,7 +193,7 @@ internal static partial class SavedTradeStateContract
                 catch (Exception e) when (e is KeyNotFoundException or InvalidOperationException or ArgumentException or OverflowException) { }
             });
             Require(opened.IsEmpty, $"{opened.Count} changed payments passed{(gone ? " without old trades" : "")}, such as {string.Join("; ", opened.Order(StringComparer.Ordinal).Take(5))}");
-            if (gone) HowMany("payments", fine, picked.Length, 63);
+            if (gone) HowMany("payments", fine, picked.Length, 66);
         }
     }
 

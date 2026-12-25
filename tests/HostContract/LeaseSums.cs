@@ -91,6 +91,22 @@ internal static partial class SavedTradeStateContract
             string saved = town.Save();
             town.Open(saved);
             Require(town.Save() == saved, "Saved book must reopen identically.");
+
+            // Once it's accepted, the firm and the venture are over, whether there's one heir or several.
+            foreach (bool several in new[] { false, true })
+            {
+                town.Open(saved);
+                foreach (string who in new[] { "p1", "p2" })
+                {
+                    var will = new Trade($"will-{who}", "inherit", who, 2);
+                    Require(town.Do(several ? will with { Allocations = [new("p3", 5_000), new("p4", 5_000)] } : will with { Other = "p3" }) == "True", $"{who} leaves everything (several heirs {several}).");
+                    var view = town.Book.View();
+                    Require(view.Firms!.Single().Defaulted && view.OpenFirms.Contains("p2") == (who == "p1") && view.Lots.All(l => l.Owner != who), $"What {who} ran is over (several heirs {several}).");
+                }
+                string left = town.Save();
+                town.Open(left);
+                Require(town.Save() == left && town.Book.View().Firms!.Single().Defaulted && !town.Book.View().OpenFirms.Contains("p2"), $"It stays over (several heirs {several}).");
+            }
         }
     }
 
