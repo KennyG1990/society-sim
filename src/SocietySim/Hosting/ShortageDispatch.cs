@@ -808,13 +808,14 @@ internal sealed partial class Behavior
         }
     }
 
-    internal bool CanAutoRequeueShortageOnRetire(string actorId)
+    // With stepEnds, whatever step they have open ends first.
+    internal bool CanAutoRequeueShortageOnRetire(string actorId, bool stepEnds = false)
     {
         if (!carrying.TryGetValue(actorId, out var orderId)) return true;
         if (!batches.TryGetValue(orderId, out var b) || b.ShortageTicketId is not string tid) return false;
         var st = shortages[tid];
         var m = minds[actorId];
-        return IsUntouchedShortageBatch(b, st.Order, m);
+        return IsUntouchedShortageBatch(b, st.Order, stepEnds ? m with { Step = null, Waiting = false } : m);
     }
 
     internal void RequeueShortageOnRetire(string actorId)

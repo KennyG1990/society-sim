@@ -10,6 +10,29 @@ Leave checkpointEncoding absent for the original Host/1 JSON format. With a curr
 4. Call `beginSave`, then poll `saveStatus` with its ticket until `durable`. Record the new `payloadSha256` with the matching game generation. Do not publish a failed or pending generation. If an interrupted `br2` save terminates before replacing the slot, the prior `Host/1`/`br1`/`br2` slot remains intact on disk and reopens cleanly with its original digest.
 5. Reopen the converted pair with the new manifest and digest. Compare actor state, stock and outstanding actions. For rollback, switch to the original matched pair. A default reader refuses `br1` and `br2`; a `br1` reader refuses `br2`.
 
+## When a save doesn't open
+
+The message says what is wrong. The file is never changed by a failed attempt.
+
+| Message | What it means | What to do |
+| --- | --- | --- |
+| `This save needs a newer engine (unknown field: …).` | The file is intact and has a field that this engine doesn't know. It can read all the others, but it hasn't checked them against its rules. | Keep the save. Open it with the engine that wrote it or a newer one. |
+| `This checkpoint requires checkpointEncoding br1.` (or `br2`) | The manifest asks for a simpler format than the save has. | Set `checkpointEncoding` as in the manifest that wrote it. |
+| `Unknown host checkpoint format.` | This isn't an engine save, or it's in a format that this engine doesn't know. | Check that it's the right file, or try a newer engine. |
+| `Invalid checkpoint length.`, `Checkpoint checksum mismatch.` | The file is cut off or damaged. | Restore a copy. |
+| `Checkpoint does not match the expected game-save generation.` | The file is intact, but it isn't the one that belongs to this game save. | Open the matching pair. |
+| `Invalid checkpoint content or encoding.` | The checksum is right, but this engine can't read the content. That can also be a good save from a newer engine that left out or changed a field. | Keep the save. If it may come from a newer engine, try that one first. Otherwise restore a copy and report it. |
+
+A message about a file or path that is missing, in use or not accessible says nothing about the save. Close the session that has the save open, or check the path. Don't restore a copy over it.
+
+Any other message about the save can mean one of three things, so check them in this order:
+
+1. **The manifest doesn't fit the save.** It names another world, or a module that the save needs is off. Use the manifest that wrote the save.
+2. **The save comes from a newer engine with other rules.** Some features change what the engine accepts without adding a field. Try the newer engine.
+3. **The content breaks a rule of the engine.** Restore a copy and report it.
+
+`connect` prints the message and ends with exit code 2 in all these cases, too.
+
 ## Epoch compaction rules (`br2`)
 
 `br2` (`SocietySim.Host/E\n`) folds closed routine history into verified anchors while preserving recovery, idempotency, and authority:
@@ -18,7 +41,7 @@ Leave checkpointEncoding absent for the original Host/1 JSON format. With a curr
   - **Weighted retention and folded summaries (opt-in, `memoryRetentionVersion: 1`):** `observe` accepts optional `weight` (`0..1000`, included in observation fingerprints only when set) even before a policy is active. Calling `setMemoryPolicy` opts into closed-form age fade below `lifetimeFloorWeight` against the world's current tick (`fadePerWindow` per `fadeWindowTicks`, or no fade when `0` / `>= lifetimeFloorWeight`), keeps up to `retainWeighty` (`0..256`) heaviest positive remaining observations per witness in addition to cited and newest `retainObservations` entries (note `lifetimeFloorWeight` only prevents age fade — with `retainWeighty: 0`, lifetime memories still fold if uncited and outside `retainObservations`), exposes `effectiveWeight` on recalled memories, and merges every folded observation per witness into `(Kind, Site, Subject)` routine summaries (`count`, `firstTick`, `lastTick`, `latestText`, capped at `maxRoutineSummaries` and evicted oldest-first so `count` means "at least"). Running worlds fold nothing until `br2` compaction; `recall` (`orderBy: "weight"`, `asOfTick`) and `recallSummaries` (with optional `asOfTick` omitting summaries whose `lastTick > asOfTick`) read memories and summaries separately without exposing folded summaries in `searchContext`.
 - **Economy ledger:** Computes verified per-currency epoch account balances (`AnchoredBalances`), folding routine host transfers, workday wage trips (summarized by per-worker high-water mark), and workday goods receipts while keeping `RetainTransfers` recent transfers AND all `trade`, `settlement`, `council`, and `estate` escrow legs intact. On restore, `AccountLedger.Restore` re-verifies exact per-currency `BigInteger` conservation against `OpeningBalance` totals.
 - **Workday stock uses:** Retains `RetainUses` recent `consumeStock` rows and preserves fingerprints of folded uses and `Bridges` intact.
-- **Habitat topology (opt-in):** When `compaction.retainHabitatChanges` (`0..65536`) is configured, `reviseHabitat` changes strictly older than both the retention window and the `MapRevision` of every step and intent under way fold into `Autonomy.FoldedMap` and leave nothing else behind, so the save stops growing (omitted completely when `retainHabitatChanges` is absent). A repeat older than the newest `retainHabitatChanges` changes is refused, see [Changing environments](habitat.md). Saves with the earlier `foldedHashes` open, and the next save drops them. Engines that expect `foldedHashes` refuse a save without them.
+- **Habitat topology (opt-in):** When `compaction.retainHabitatChanges` (`0..65536`) is configured, `reviseHabitat` changes older than the retention window fold into `Autonomy.FoldedMap` and leave nothing else behind, so the save stops growing (omitted completely when `retainHabitatChanges` is absent). A repeat older than the newest `retainHabitatChanges` changes is refused, see [Changing environments](habitat.md). Saves with the earlier `foldedHashes` open, and the next save drops them. Engines that expect `foldedHashes` refuse a save without them.
 - **External need deltas (opt-in):** When `compaction.retainNeedDeltas` is configured below `65536` under `br2`, `reportNeedDelta` records older than the retention window fold into `CompactedNeedDeltas` while running and on save (`65536` is accepted but folds nothing). `foldedCount` counts all of them. `foldedHashes` holds 32-hex SHA-256 fingerprints of those from the current tick only, because older ones can't be applied again. A save from an older engine keeps its old fingerprints until the clock moves on. `CompactedNeedDeltas` is omitted completely when unused or when using `reconcileNeedLevel`. See [need changes](runtime-longevity.md#2-runtime-rolling-needdelta-compaction-br2).
 - **Settled order & hazard pruning (opt-in):** When `compaction.retainSettledOrders` (`0..4096`) or `compaction.retainSettledHazards` (`0..256`) is configured under `br2`, unpinned settled work orders/shortages and inactive/expired hazards prune deterministically in memory during ingestion (omitted/unpruned when absent or equal to the ceiling).
 - **Price signals (opt-in):** `compaction.retainMarketSignals` (`0..100000`) keeps the newest N `recordMarketSignal` events. Older ones go as new market events arrive, but never those from the current market tick. Prices stay exact: each quote is saved as it stood when the last signal was dropped, including the part of a coin it still owes. Trades, tax policies and seizures always stay.
