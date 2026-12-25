@@ -118,6 +118,7 @@ internal sealed partial class PersonalMemory
                 if (protectedIds.Contains(ordered[i].EventId))
                     keep[i] = true;
         }
+        bool[] cited = [.. keep];
 
         // Pass 1: newest retainObservations uncited memories per witness stay protected as in v6.
         for (int i = ordered.Count - 1; i >= 0; i--)
@@ -149,8 +150,8 @@ internal sealed partial class PersonalMemory
                 else foreach (string w in o.Witnesses) weightyKept[w] = weightyKept.GetValueOrDefault(w) + 1;
             }
         }
-        // Pass 3: so do the heaviest by the measure of whoever was moved by something, but only for that person.
-        var byOne = KeptByOne(stay, p.RetainWeighty, nowTick);
+        // Pass 3: so do the heaviest by the measure of whoever was moved by something, but only for that person. What stayed that way before can also be among their newest.
+        var byOne = KeptByOne(cited, stay, policy.RetainObservations, p.RetainWeighty, nowTick);
 
         Dictionary<string, Dictionary<SummaryKey, RoutineMemorySummary>>? nextSummaries = null;
         if (p.MaxRoutineSummaries > 0)

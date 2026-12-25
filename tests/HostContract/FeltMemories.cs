@@ -18,6 +18,9 @@ internal static class FeltMemoriesContract
         BesideWhatEverybodyKeeps(directory);
         NoLongerMoved(directory);
         HowMuch(directory);
+        EvenIfNothingChanges(directory);
+        StillAmongTheNewest(directory);
+        NewestLeavesRoom(directory);
         RandomWorlds(directory);
         BrokenSaves(directory);
         Console.WriteLine("PASS: FeltMemories (#442)");
@@ -177,6 +180,101 @@ internal static class FeltMemoriesContract
         }
     }
 
+    /// <summary>
+    /// The first save keeps the fall for Ann alone, because it moved her. Later it no longer weighs anything. It's still one of her newest two if the host wants to keep two by then,
+    /// or if something else is cited, which doesn't take a place. Bob has forgotten it all the same.
+    /// </summary>
+    private static void StillAmongTheNewest(string directory)
+    {
+        foreach (bool more in new[] { true, false })
+        {
+            string slot = Slot(directory);
+            var s = Start(World(1), slot);
+            s.SetMemoryPolicy(new(1, RetainWeighty: 1, FadePerWindow: 1_000, FadeWindowTicks: 100) { DeriveFromAffect = true });
+            s.Observe(new("walk", 4, "They went for a walk.", ["ann", "bob"]));
+            s.Observe(new("fall", 5, "The tree fell.", ["ann", "bob"], Kind: "accident"));
+            s.Observe(new("feast", 6, "They ate.", ["ann", "bob"], Kind: "feast"));
+            s.RecordMoodCause(new("m1", 7, "ann", "shock", EvidenceId: "fall"));
+            s.Save();
+            s.Dispose();
+            s = EngineSession.Connect(World(more ? 2 : 1), slot);
+            Require(Text(s.Recall("ann", 256)).Contains("fall") && s.Recall("bob", 256) is [{ EventId: "feast" }], $"Setup: {Text(s.Recall("ann", 256))}, {Text(s.Recall("bob", 256))}");
+            if (more) s.Observe(new("later", 500, "Long after that.", ["cleo"]));
+            else s.RecordAffect(new("a1", 500, "ann", "recognition", "feast", Intensity: 1));
+            s.Save();
+            s.Dispose();
+            s = EngineSession.Connect(World(more ? 2 : 1), slot);
+            string[] ann = [.. s.Recall("ann", 256).Select(m => m.EventId).Order(StringComparer.Ordinal)], bob = [.. s.Recall("bob", 256).Select(m => m.EventId)];
+            Require(ann is ["fall", "feast"] && bob is ["feast"], $"{(more ? "two are kept now" : "the feast is cited")}: Ann knows {string.Join(", ", ann)}, and Bob {string.Join(", ", bob)}.");
+            s.Dispose();
+        }
+    }
+
+    /// <summary>What's still among their newest doesn't take the place of something older that has weight.</summary>
+    private static void NewestLeavesRoom(string directory)
+    {
+        string slot = Slot(directory);
+        var s = Start(World(1), slot);
+        s.SetMemoryPolicy(new(1, RetainWeighty: 2) { DeriveFromAffect = true });
+        s.Observe(new("song", 4, "They sang.", ["ann", "bob"], Kind: "song"));
+        s.Observe(new("fall", 5, "The tree fell.", ["ann", "bob"], Kind: "accident"));
+        s.Observe(new("walk", 6, "They went for a walk.", ["ann", "bob"]));
+        s.RecordMoodCause(new("m1", 7, "ann", "joy", EvidenceId: "song"));
+        s.RecordMoodCause(new("m2", 7, "ann", "shock", EvidenceId: "fall"));
+        string Again(int retain)
+        {
+            s.Save();
+            s.Dispose();
+            s = EngineSession.Connect(World(retain), slot);
+            return string.Join(" ", s.Recall("ann", 256).Select(m => m.EventId).Order(StringComparer.Ordinal));
+        }
+        string ann = Again(1);
+        Require(ann == "fall song walk", $"Setup: Ann knows {ann}.");
+        s.Dispose();
+        s = EngineSession.Connect(World(2), slot);
+        s.SetMemoryPolicy(new(2, RetainWeighty: 1) { DeriveFromAffect = true });
+        ann = Again(2);
+        Require(ann == "fall song walk", $"The fall is among her newest two, so the song is the one she keeps for its weight. She knows {ann}.");
+        s.Dispose();
+    }
+
+    /// <summary>What counts is what the event says, not what it changes: nobody can feel better than well, and a cause of which there can be only so many counts no further.</summary>
+    private static void EvenIfNothingChanges(string directory)
+    {
+        // Without daily mood it's easiest to see how somebody feels.
+        using (var s = EngineSession.Connect(World(64), Slot(directory)))
+        {
+            foreach (string who in People) s.BindActor(new(who, who, "person", Capabilities: ["witness"]));
+            Seen(s, "a", "b", "c", "help");
+            foreach (string id in new[] { "a", "b", "c" }) s.RecordAffect(new("praise-" + id, 2, "bob", "recognition", id, Intensity: 3));
+            string before = Mood(s);
+            Require(before == "(0, 0, 0, 100)", $"Setup: {before}");
+            s.SupportAffect(new("support", 2, "cleo", "bob", "help", Strength: 3));
+            Require(Mood(s) == before && Weight(s, "help") == 630, $"Nobody can feel better: {before} is {Mood(s)}, and the memory weighs {Weight(s, "help")}.");
+        }
+        using (var s = Start(World(64), Slot(directory)))
+        {
+            Seen(s, "joy", "calm");
+            for (int i = 0; i < 5; i++) s.RecordMoodCause(new($"joy{i}", 2, "bob", "joy", EvidenceId: "joy"));
+            Require(Weight(s, "joy") == 350, $"Five times 7 points, although only three count for the mood: {Weight(s, "joy")}.");
+            s.DefineMoodCause(new("calm", 4, 9, "replace"));
+            for (int i = 0; i < 3; i++) s.RecordMoodCause(new($"calm{i}", 2, "bob", "calm", EvidenceId: "calm"));
+            Require(Weight(s, "calm") == 120, $"Three times 4 points, although each takes the place of the last: {Weight(s, "calm")}.");
+        }
+
+        static void Seen(EngineSession s, params string[] ids)
+        {
+            foreach (string id in ids) s.Observe(new(id, 1, "Seen.", ["bob"], Subject: "cleo"));
+            s.SetMemoryPolicy(new(1) { DeriveFromAffect = true });
+        }
+        static int Weight(EngineSession s, string id) => s.Recall("bob", 256).Single(m => m.EventId == id).EffectiveWeight ?? -1;
+        static string Mood(EngineSession s)
+        {
+            var bob = s.AffectStatus(new("bob", AsOfTick: 2)).Actors.Single();
+            return $"{(bob.Stress, bob.Grief, bob.Resentment, bob.Morale)}";
+        }
+    }
+
     private static void HowMuch(string directory)
     {
         foreach (string? encoding in new[] { null, "br1", "br2" })
@@ -303,7 +401,8 @@ internal static class FeltMemoriesContract
             var heavy = new HashSet<Item>();
             var left = ByWorth(rest.Where(i => !stay.Contains(i) && Worth(i.What, null, Now) > 0), null, Now);
             foreach (var g in groups) heavy.UnionWith(left.Where(i => In(i, g)).Take(Policy.RetainWeighty));
-            var own = People.ToDictionary(p => p, p => ByWorth(Of(p).Where(i => !stay.Contains(i) && Worth(i.What, p, Now) > 0), p, Now).Take(Policy.RetainWeighty).ToHashSet());
+            var newest = People.ToDictionary(p => p, p => Of(p).Where(i => !Cited.Contains(i.What.EventId)).Reverse().Take(retain).Where(i => i.Extra).ToArray());
+            var own = People.ToDictionary(p => p, p => ByWorth(Of(p).Where(i => !stay.Contains(i) && !newest[p].Contains(i) && Worth(i.What, p, Now) > 0), p, Now).Take(Policy.RetainWeighty).Concat(newest[p]).ToHashSet());
             foreach (var i in Live.ToArray())
             {
                 if (stay.Contains(i) || heavy.Contains(i)) continue;

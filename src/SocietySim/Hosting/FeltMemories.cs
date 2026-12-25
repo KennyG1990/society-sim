@@ -19,7 +19,7 @@ internal sealed partial class PersonalMemory
     private string[] Rememberers(Observation o) => keptFor.TryGetValue(o.EventId, out var few) ? few : o.Witnesses;
     private bool Remembers(Observation o, string actor) => Array.BinarySearch(Rememberers(o), actor, StringComparer.Ordinal) >= 0;
 
-    /// <param name="change">The sum of all changes, whatever their direction.</param>
+    /// <param name="change">All the points of the event, whatever their direction, even those that a limit takes away.</param>
     internal void Feel(string actor, string eventId, long tick, int change)
     {
         if (memoryPolicy?.DeriveFromAffect != true || change <= 0 || !events.TryGetValue(eventId, out var o) || !Remembers(o, actor)) return;
@@ -42,12 +42,33 @@ internal sealed partial class PersonalMemory
     }
 
     /// <summary>
-    /// What somebody keeps for its weight although it would be gone otherwise. Everything else goes on as if nobody had been moved,
-    /// so nobody can tell from their own memories what moved somebody else.
+    /// What somebody keeps although it would be gone otherwise: for its weight, or because it's still among their newest since it was kept for its weight before.
+    /// Everything else goes on as if nobody had been moved, so nobody can tell from their own memories what moved somebody else.
     /// </summary>
-    private Dictionary<int, HashSet<string>> KeptByOne(bool[] stay, int most, long nowTick)
+    private Dictionary<int, HashSet<string>> KeptByOne(bool[] cited, bool[] stay, int newest, int most, long nowTick)
     {
         var kept = new Dictionary<int, HashSet<string>>();
+        void Keep(int i, string who)
+        {
+            if (!kept.TryGetValue(i, out var few)) kept.Add(i, few = new(StringComparer.Ordinal));
+            few.Add(who);
+        }
+        if (keptFor.Count > 0)
+        {
+            Dictionary<string, int> recent = new(StringComparer.Ordinal);
+            for (int i = ordered.Count - 1; i >= 0; i--)
+            {
+                if (cited[i]) continue;
+                bool few = keptFor.ContainsKey(ordered[i].EventId);
+                foreach (string who in Rememberers(ordered[i]))
+                {
+                    int before = recent.GetValueOrDefault(who);
+                    if (before >= newest) continue;
+                    recent[who] = before + 1;
+                    if (few) Keep(i, who);
+                }
+            }
+        }
         // Whoever has kept something this way weighs it like everybody whom something moved, even if it no longer moves them.
         string[] people = most == 0 ? [] : [.. felt.Keys.Union(keptFor.Values.SelectMany(few => few))];
         if (people.Length == 0) return kept;
@@ -55,11 +76,10 @@ internal sealed partial class PersonalMemory
         for (int i = 0; i < ordered.Count; i++)
             if (!stay[i]) index.Add(ordered[i].EventId, i);
         foreach (string who in people)
-            foreach (int i in Heaviest(actors[who].Where(m => index.ContainsKey(m.EventId)).Select(m => index[m.EventId]), o => EffectiveWeight(o, nowTick, who)).Take(most))
-            {
-                if (!kept.TryGetValue(i, out var few)) kept.Add(i, few = new(StringComparer.Ordinal));
-                few.Add(who);
-            }
+        {
+            var left = actors[who].Where(m => index.ContainsKey(m.EventId)).Select(m => index[m.EventId]).Where(i => !kept.TryGetValue(i, out var few) || !few.Contains(who));
+            foreach (int i in Heaviest(left, o => EffectiveWeight(o, nowTick, who)).Take(most)) Keep(i, who);
+        }
         return kept;
     }
 

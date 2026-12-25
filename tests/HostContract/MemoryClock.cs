@@ -9,6 +9,8 @@ internal static class MemoryClockContract
     public static void Check(string directory)
     {
         TheNewestEntryCounts(directory);
+        EveryModuleCounts(directory);
+        MemoriesCount(directory);
         WhatTheInspectorShows(directory);
         CardsDontCount(directory);
         AFrameCounts(directory);
@@ -62,6 +64,81 @@ internal static class MemoryClockContract
                     Faded(parked, "with them again");
                 }
             }
+    }
+
+    // One module at a time is ahead of everything else. Later the world is opened with nothing but memories.
+    public static void EveryModuleCounts(string directory)
+    {
+        var ahead = new (string Module, Action<EngineSession> Act)[]
+        {
+            ("identity", g => g.RecordHousehold(new("e", 100, "home", "form", "ada", "yard"))),
+            ("identity", g => g.RecordLifecycle(new("e", 100, "ada", "seed", Stage: "adult"))),
+            ("command", g => g.DefineCommandGroup(new("e", 100, "crew", "ada", AffiliationId: "north", Members: [new("ada", "chief")]))),
+            ("regions", g => g.DefineRegion(new("e", 100, "valley"))),
+            ("sensors", g => g.SetSensorPolicy(new("e", 100, "north", StaleAfterTicks: 5))),
+            ("supply", g => g.DefineSupplyNode(new("e", 100, "barn", "depot", "fuel", 0, AffiliationId: "north"))),
+            ("queues", g => g.DefineQueueRecipe(new("e", 100, "cloth", "loom", WorkRequired: 2))),
+            ("diplomacy", g => g.DefineDiplomaticTreaty(new("e", 100, "peace", "establish", "truce", ["north", "south"]))),
+            ("workday", g =>
+            {
+                foreach (string who in new[] { "ada", "bob" }) g.OpenAccount(new(who, "coin", 50));
+                g.SetUpWorkday(new([new("bob", "yard", "bob")], [new("way", "yard", "mill", "flour", "ada", 5, 1, 1, 1, 1, 1)]));
+                g.AdvanceWorkday(new(100, 256));
+            })
+        };
+        var needs = ModuleCatalog.Describe().ToDictionary(m => m.Id, m => m.RequiresModules ?? [], StringComparer.Ordinal);
+        string[] host = [.. ModuleCatalog.Describe().SelectMany(m => m.Requires).Distinct()];
+        foreach (string? encoding in new[] { null, "br1", "br2" })
+            for (int i = 0; i < ahead.Length; i++)
+            {
+                var (module, act) = ahead[i];
+                string slot = Path.Combine(directory, $"every-{encoding}-{i}.sim");
+                var all = new SortedSet<string>(StringComparer.Ordinal) { "identity", "memory", module };
+                for (int before = 0; before != all.Count;)
+                {
+                    before = all.Count;
+                    foreach (string id in all.ToArray()) all.UnionWith(needs[id]);
+                }
+                HostManifest With(params string[] modules) => new(1, "every", host, modules) { CheckpointEncoding = encoding };
+                void Faded(EngineSession game, string when)
+                {
+                    int? left = game.Recall("ada", 1).Single().EffectiveWeight;
+                    Require(left == 90, $"{encoding ?? "plain"}, {module} ({i}) ahead, {when}: {left}, not 90.");
+                }
+                using (var game = EngineSession.Connect(With([.. all]), slot))
+                {
+                    foreach (string who in new[] { "ada", "bob" }) game.BindActor(new(who, who, "person", Affiliations: ["north"], Capabilities: ["witness", "paidWork"]));
+                    game.SetMemoryPolicy(new(1, RetainWeighty: 4, FadePerWindow: 1, FadeWindowTicks: 10));
+                    game.Observe(new("one", 0, "Seen.", ["ada"]) { Weight = 100 });
+                    act(game);
+                    Faded(game, "at once");
+                    game.Save();
+                }
+                using (var parked = EngineSession.Connect(With("memory"), slot))
+                {
+                    Faded(parked, "with nothing but memories");
+                    parked.Save();
+                }
+                using (var again = EngineSession.Connect(With([.. all]), slot)) Faded(again, "with everything again");
+            }
+    }
+
+    // The world still knows when something was last seen while nobody can be asked for it.
+    public static void MemoriesCount(string directory)
+    {
+        foreach (string? encoding in new[] { null, "br1", "br2" })
+        {
+            HostManifest With(params string[] more) => new(1, "seen", ["actorIds", "witnesses"], ["identity", .. more]) { CheckpointEncoding = encoding };
+            string slot = Path.Combine(directory, $"seen-{encoding}.sim");
+            using (var game = EngineSession.Connect(With("memory"), slot))
+            {
+                game.BindActor(new("ada", "ada", "person", Capabilities: ["witness"]));
+                game.Observe(new("one", 70, "Seen.", ["ada"]));
+                game.Save();
+            }
+            using var parked = EngineSession.Connect(With(), slot);
+            Require(parked.InspectActor(new("ada", "world")).AsOfTick == 70, $"{encoding ?? "plain"}: without memories the clock is {parked.InspectActor(new("ada", "world")).AsOfTick}, not 70.");
+        }
     }
 
     public static void WhatTheInspectorShows(string directory)
