@@ -276,7 +276,10 @@ public sealed partial class EngineSession
             string? summary = null;
             if (verified.Witnesses is { Length: > 0 } && memory != null)
             {
-                summary = $"{verified.Kind} at {verified.Site} winners: {string.Join(", ", verified.Winners)}";
+                string Won(Func<string, string> name) => $"{verified.Kind} at {verified.Site} winners: {string.Join(", ", verified.Winners.Select(name))}";
+                summary = Won(w => identities!.DisplayNameOf(w) ?? w);
+                // Names can be longer than IDs. That mustn't be a reason to refuse the contest.
+                if (summary.Length > 4096) summary = Won(w => w);
                 if (obsId.Length > 256 || summary.Length > 4096)
                     throw new ArgumentException("Contest witness observation ID or summary exceeds length limit.");
                 if (memory.HasObservation(obsId))
