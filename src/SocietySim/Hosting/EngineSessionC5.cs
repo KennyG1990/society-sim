@@ -143,7 +143,7 @@ public sealed partial class EngineSession
                     throw new ArgumentException($"Lifecycle {input.Kind} clock conflicts with active affect, social, lifecycle, or behavior clock.");
             }
             if (terminalActors.Contains(input.ActorId) ||
-                (social != null ? !social.Present(input.ActorId) : parkedExits?.Contains(input.ActorId) == true))
+                (social != null ? !social.Present(input.ActorId) : parkedExits?.ContainsKey(input.ActorId) == true))
                 throw new ArgumentException("Actor has permanently retired, exited, or died.");
             if (input.GuardianId != null && Departed(input.GuardianId))
                 throw new ArgumentException("Guardian has departed, exited, or died.");

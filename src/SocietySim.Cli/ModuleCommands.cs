@@ -317,6 +317,8 @@ internal static class ModuleCommands
                 "setPassage" => new { applied = session.SetPassage(Data<Passage>(value)) },
                 "reviseHabitat" => new { applied = session.ReviseHabitat(Data<HabitatChange>(value)) },
                 "knownSite" => session.KnownSite(Data<SiteQuery>(value)),
+                "defineLadder" => new { applied = session.DefineLadder(Data<Ladder>(value)) },
+                "planCapabilities" => session.PlanCapabilities(Data<CapabilityPlanQuery>(value)),
                 "defineRubric" => new { applied = session.DefineRubric(Data<Rubric>(value)) },
                 "setCharacter" => new { applied = session.SetCharacter(Data<Character>(value)) },
                 "reportHome" => new { applied = session.ReportHome(Data<HomeReport>(value)) },

@@ -25,6 +25,7 @@ internal sealed record BehaviorImage(int Version, long Tick, BehaviorDefinitions
     public InclinationImage? Inclinations { get; init; }
     public ActionMemoryRule? ActionMemory { get; init; }
     public PlaceChoiceImage? PlaceChoice { get; init; }
+    public Ladder[]? Ladders { get; init; }
 }
 
 /// <summary>Single session owner. Replace immutable rows on mutation so background saves retain their generation.</summary>
@@ -51,6 +52,8 @@ internal sealed partial class Behavior(string world)
     internal Func<string, string, bool>? RegionOperationBlocked { get; set; }
     internal Func<string, string, bool>? RegionFacilityBlocked { get; set; }
     internal Func<string, string, string, bool>? RegionTransitBlocked { get; set; }
+    /// <summary>Every affiliation that a region names. No other one makes a difference at a border.</summary>
+    internal Func<HashSet<string>>? RegionNames { get; set; }
     internal Func<string, string, string?, long, bool>? SensorTargetVisible { get; set; }
     internal Func<string, string, string?, long, long, bool>? SensorSightingDisproven { get; set; }
     private long tick;
