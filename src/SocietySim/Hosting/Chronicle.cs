@@ -263,7 +263,7 @@ internal sealed class ChronicleBook
             null);
     }
 
-    private static long ValidateView(string view, string? actorId, long? asOfTick)
+    private static long ValidateView(string view, string? actorId, long? asOfTick, long now)
     {
         if (view is not ("world" or "actor"))
             throw new ArgumentException("Select view 'world' or 'actor'.");
@@ -278,7 +278,7 @@ internal sealed class ChronicleBook
         {
             ModuleCatalog.CheckId(actorId, "actorId");
         }
-        return asOfTick ?? long.MaxValue;
+        return asOfTick ?? now;
     }
 
     // A speaker's private inspector view can contain hearsay. It cannot authorize redisclosure.
@@ -315,11 +315,12 @@ internal sealed class ChronicleBook
 
     public ChronicleExplanation Explain(
         ChronicleExplainQuery query,
+        long now,
         Func<string, string, long, string?>? evidenceBasis)
     {
         ArgumentNullException.ThrowIfNull(query);
         ModuleCatalog.CheckId(query.EntryId, "entryId");
-        long asOf = ValidateView(query.View, query.ActorId, query.AsOfTick);
+        long asOf = ValidateView(query.View, query.ActorId, query.AsOfTick, now);
         if (query.MaxDepth is < 0 or > 64)
             throw new ArgumentException("Supply maxDepth between 0 and 64.");
 
@@ -383,10 +384,11 @@ internal sealed class ChronicleBook
 
     public ChronicleStatusView Query(
         ChronicleQuery query,
+        long now,
         Func<string, string, long, string?>? evidenceBasis)
     {
         ArgumentNullException.ThrowIfNull(query);
-        long asOf = ValidateView(query.View, query.ActorId, query.AsOfTick);
+        long asOf = ValidateView(query.View, query.ActorId, query.AsOfTick, now);
         if (query.Limit is < 1 or > 256)
             throw new ArgumentException("Supply limit between 1 and 256.");
         if (query.MinSalience is < 1 or > 100)
@@ -401,9 +403,9 @@ internal sealed class ChronicleBook
 
         bool actorMode = query.View == "actor";
         string actorId = query.ActorId ?? "";
-        List<ChronicleNodeView> matched = [];
+        List<(ChronicleEntry Entry, (string Basis, string[] VisibleEvidence)? Vis)> matched = [];
 
-        foreach (var entry in ordered.OrderBy(e => e.Tick).ThenBy(e => e.EntryId, StringComparer.Ordinal))
+        foreach (var entry in ordered)
         {
             if (entry.Tick > asOf) continue;
             if (query.SinceTick != null && entry.Tick < query.SinceTick) continue;
@@ -414,23 +416,17 @@ internal sealed class ChronicleBook
             if (query.InvolvingActor != null &&
                 Array.BinarySearch(entry.Actors!, query.InvolvingActor, StringComparer.Ordinal) < 0) continue;
 
-            if (actorMode)
-            {
-                var vis = ResolveVisibility(entry, actorId, asOf, evidenceBasis);
-                if (vis == null) continue;
-                matched.Add(ToActorNode(entry, actorId, asOf, vis.Value.Basis, vis.Value.VisibleEvidence, null, evidenceBasis));
-            }
-            else
-            {
-                matched.Add(ToWorldNode(entry, null));
-            }
+            var vis = actorMode ? ResolveVisibility(entry, actorId, asOf, evidenceBasis) : null;
+            if (actorMode && vis == null) continue;
+            matched.Add((entry, vis));
         }
 
-        int total = matched.Count;
-        var sliced = matched.Count <= query.Limit
-            ? matched.ToArray()
-            : matched.GetRange(matched.Count - query.Limit, query.Limit).ToArray();
-        return new(query.View, total, sliced);
+        // Only the latest ones are shown, so only those are worked out in full.
+        var latest = matched.OrderBy(m => m.Entry.Tick).ThenBy(m => m.Entry.EntryId, StringComparer.Ordinal).Skip(matched.Count - query.Limit)
+            .Select(m => m.Vis is { } vis
+                ? ToActorNode(m.Entry, actorId, asOf, vis.Basis, vis.VisibleEvidence, null, evidenceBasis)
+                : ToWorldNode(m.Entry, null)).ToArray();
+        return new(query.View, matched.Count, latest);
     }
 
     public ChronicleImage Capture() => new(ordered.ToArray());

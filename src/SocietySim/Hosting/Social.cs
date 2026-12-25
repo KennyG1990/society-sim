@@ -117,15 +117,40 @@ internal sealed partial class Social
         return false;
     }
 
-    internal string? EvidenceBasis(string actor, string evidenceId, long asOfTick)
+    // Whether somebody knows a report, for many questions about the same person. What takes long to gather is gathered once, and only when it's needed.
+    internal Func<string, long, string?> EvidenceFor(string actor)
+    {
+        var box = inbox.GetValueOrDefault(actor);
+        Dictionary<string, SocialReport>? receipts = null;
+        Dictionary<string, long>? exposed = null;
+        SocialReport? Known(string id)
+        {
+            if (box == null) return null;
+            if (box.TryGetValue(id, out var origin)) return origin;
+            if (receipts == null)
+            {
+                receipts = new(StringComparer.Ordinal);
+                foreach (var r in box.Values) receipts.TryAdd(r.Receipt, r);
+            }
+            return receipts.GetValueOrDefault(id);
+        }
+        bool Exposed(string lie, long at)
+        {
+            if (exposed == null)
+            {
+                exposed = new(StringComparer.Ordinal);
+                foreach (var e in events.Values)
+                    if (e.Kind == "expose" && e.ActorId == actor) exposed.TryAdd(e.Reference!, e.Tick);
+            }
+            return exposed.TryGetValue(lie, out long seen) && seen <= at;
+        }
+        return (id, at) => EvidenceBasis(actor, id, at, Known, Exposed);
+    }
+
+    private string? EvidenceBasis(string actor, string evidenceId, long asOfTick, Func<string, SocialReport?> known, Func<string, long, bool> exposed)
     {
         if (deceptions.TryGetValue(evidenceId, out var directLie))
-        {
-            if (directLie.Speaker == actor && directLie.Tick <= asOfTick) return "witnessed";
-            if (events.Values.Any(ex => ex.Kind == "expose" && ex.ActorId == actor &&
-                ex.Reference == evidenceId && ex.Tick <= asOfTick)) return "witnessed";
-            return null;
-        }
+            return directLie.Speaker == actor && directLie.Tick <= asOfTick || exposed(evidenceId, asOfTick) ? "witnessed" : null;
         if (events.TryGetValue(evidenceId, out var ev) && ev.Tick <= asOfTick)
         {
             if (ev.Kind is "see" or "contest" && ev.ActorId == actor &&
@@ -134,26 +159,11 @@ internal sealed partial class Social
                 return "witnessed";
             if (ev.Kind == "expose" && ev.ActorId == actor) return "witnessed";
         }
-        if (inbox.TryGetValue(actor, out var box))
-        {
-            foreach (var r in box.Values)
-            {
-                if ((r.Origin != evidenceId && r.Receipt != evidenceId) || r.Retracts != null || r.Received > asOfTick)
-                    continue;
-                if (deceptions.TryGetValue(r.Origin, out var originLie))
-                {
-                    if ((originLie.Speaker == actor && originLie.Tick <= asOfTick) ||
-                        events.Values.Any(ex => ex.Kind == "expose" && ex.ActorId == actor &&
-                            ex.Reference == r.Origin && ex.Tick <= asOfTick))
-                        return "witnessed";
-                    continue;
-                }
-                if ((r.Until < long.MaxValue && asOfTick >= r.Until) || IsWithdrawnAt(actor, r.Origin, asOfTick))
-                    continue;
-                return r.Hops == 0 ? "witnessed" : "hearsay";
-            }
-        }
-        return null;
+        if (known(evidenceId) is not { Retracts: null } r || r.Received > asOfTick) return null;
+        if (deceptions.TryGetValue(r.Origin, out var originLie))
+            return originLie.Speaker == actor && originLie.Tick <= asOfTick || exposed(r.Origin, asOfTick) ? "witnessed" : null;
+        if (r.Until < long.MaxValue && asOfTick >= r.Until || IsWithdrawnAt(actor, r.Origin, asOfTick)) return null;
+        return r.Hops == 0 ? "witnessed" : "hearsay";
     }
 
     internal (string? Basis, string? CanonicalId) NormEvidenceBasis(
@@ -300,6 +310,11 @@ internal sealed partial class Social
     private readonly Dictionary<(string Actor,string Subject,string Predicate,bool Contest),SocialReport> firsthand = [];
     private readonly Dictionary<string,(string? Actor,string? Other)> contests=new(StringComparer.Ordinal);
     private readonly HashSet<string> usedContests=new(StringComparer.Ordinal);
+    // Somebody's latest contest with each of the others.
+    private readonly Dictionary<(string Actor,string Group,string Other),SocialReport> matches = [];
+    // Who has taken a rival from a contest that was recorded with its winners. Those contests are kept in a book of their own.
+    private readonly Dictionary<(string Contest,string Actor),(SocialEvent Choice,long Together)> recordedRivals = [];
+    internal ContestBook? Recorded { get; set; }
     public long Tick { get; private set; }
     internal int Count => events.Count;
     internal IEnumerable<SocialEvent> CourierEvents => events.Values.Where(e => e.Kind == "courier");
@@ -648,6 +663,7 @@ internal sealed partial class Social
                 contests[e.EventId]=(Admission(key,a),Admission(key,b));
                 Receive(a,new(e.EventId,a,key,"contest",b,e.Tick,e.Tick,"observation",e.EventId,
                     null,null,0,e.Confidence,e.Private,e.Until??long.MaxValue,null));
+                matches[(a,key,b)]=inbox[a][e.EventId];
                 break;
             case "see":
             case "withdraw":
@@ -706,10 +722,17 @@ internal sealed partial class Social
                 break;
             }
             case "rival":
-                Check(b.Length>0 && e.Until==null && Member(key,a) && Member(key,b) &&
-                    contests.TryGetValue(reference,out var joined) && joined==(Admission(key,a),Admission(key,b)) &&
-                    firsthand.TryGetValue((a,key,"contest",true),out var match) && match.Origin==reference && match.Value==b &&
-                    match.Until>e.Tick && !Withdrawn(a,reference) && Edge(a,b).Rivalry==null && usedContests.Add(reference));
+                Check(b.Length>0 && e.Until==null && Member(key,a) && Member(key,b) && Edge(a,b).Rivalry==null);
+                if (contests.TryGetValue(reference,out var joined))
+                    Check(joined==(Admission(key,a),Admission(key,b)) && matches.TryGetValue((a,key,b),out var match) && match.Origin==reference &&
+                        match.Until>e.Tick && !Withdrawn(a,reference) && usedContests.Add(reference));
+                else
+                {
+                    // Both have to have been in the group since before that contest, as with one they've reported themselves.
+                    long together=Math.Max(events[Admission(key,a)!].Tick,events[Admission(key,b)!].Tick);
+                    // While a save is opened, CheckRecordedRivals looks at the contest afterwards.
+                    Check((restoring || Recorded?.LatestBetween(reference,a,b,e.Tick)>=together) && recordedRivals.TryAdd((reference,a),(e,together)));
+                }
                 Change(a,b,0,0);
                 edges[a][b]=Edge(a,b) with { Rivalry=new(e.EventId,key,reference) };
                 break;
@@ -775,6 +798,16 @@ internal sealed partial class Social
         Tick = e.Tick;
         if (!restoring) PruneAnnouncements(Tick);
         return true;
+    }
+
+    // Contests recorded with their winners are in another part of the save.
+    internal void CheckRecordedRivals(ContestImage? image,ActorIdentities ids)
+    {
+        if (recordedRivals.Count==0) return;
+        var book=image==null ? new ContestBook() : ContestBook.Restore(image,ids);
+        foreach (var ((contest,_),(choice,together)) in recordedRivals)
+            if (!(book.LatestBetween(contest,choice.ActorId,choice.Other!,choice.Tick,reopened:true)>=together))
+                throw new InvalidDataException("Inconsistent social history.");
     }
 
     private void EndRivalry(string who,string other) => edges[who][other]=Edge(who,other) with { Rivalry=null };
