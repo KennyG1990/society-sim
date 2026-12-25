@@ -64,10 +64,10 @@ Two things can change a weight for one person:
 **News** about where somebody lives travels with people. Whoever is with a person or at their home sees them move, die or leave. Nobody sees what happens to a person who is on the way, except at their home. Everybody else goes by what they heard last, until one of these happens:
 
 - They get to the new home, or to the old one. An empty home only tells them that the person doesn't live there any more. It doesn't say where they went, or whether they're alive.
-- They're at the same place as somebody who has a [relationship](social.md) with that person, too, and knows more, or `recordSocial` records something between the two (except for `courier` and `expose`). The newest news wins.
+- They meet that person, or they're at the same place as somebody who has a [relationship](social.md) with that person, too, and knows more, or `recordSocial` records something between the two (except for `courier` and `expose`). The newest news wins.
 - They [mourn](affect.md) a person who has really died or left, inherit from them, or travel in the same caravan. Then they know at once, wherever they are.
 
-Apart from that, whoever is asleep or on the way hears nothing until they wake up or arrive. Whoever hears of something tells the others at the same place. Only those who have a relationship with a person remember where that person lives, so only they tell it later on. But whoever mourns or inherits tells those around them right away, even without one.
+Apart from that, whoever is asleep or on the way hears nothing until they wake up or arrive. Whoever hears of something tells the others at the same place. Only those who have a relationship with a person remember where that person lives, so only they tell it later on. But whoever mourns or inherits and is awake tells those around them right away, even without one.
 
 Everybody knows where people were enrolled. Somebody who gets to know a person only from afar, for example because they expose a lie of theirs, knows no more than that. If that person wasn't on the map yet, they know of no home.
 
