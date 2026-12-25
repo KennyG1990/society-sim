@@ -171,17 +171,41 @@ internal sealed partial class Commerce(string world)
     // Trades from before a rule was there are replayed without it, or older saves wouldn't open.
     private bool newRules=true, newRuleApplied;
 
+    // Goods on their way have the name of what brings them, and that can be the name of other goods, too. So this is kept apart.
+    private readonly Dictionary<string,long> usedOnTheWay=new(StringComparer.Ordinal), batchOnTheWay=new(StringComparer.Ordinal);
+    private (Dictionary<string,long> Here, Dictionary<string,long> OnTheWay)[] Uses => [(usedTools, usedOnTheWay), (batchTools, batchOnTheWay)];
+
     // A tool makes one batch per tick, whoever has it. Goods that move on get a new name, so what's known about the tool has to go along.
-    // If only some of the goods go, the used one stays behind.
-    private void CarryUse(string from, string to, long now)
+    // If only some of the goods go, the used one stays behind. What's known about goods that had the new name before stays with those.
+    private void NameUse(string to, long now, string? from = null, bool arrived = false)
     {
-        if (!newRules || from == to || lots.ContainsKey(from)) return;
-        foreach (var ticks in new[] { usedTools, batchTools })
-            if (ticks.TryGetValue(from, out long used) && used == now)
+        if (newRules && (from != to || arrived))
+            foreach (var (here, onTheWay) in Uses)
             {
-                ticks[to] = used;
+                bool used = from != null && (arrived || !lots.ContainsKey(from)) && (arrived ? onTheWay : here).GetValueOrDefault(from, -1) == now;
+                if (used == (here.GetValueOrDefault(to, -1) == now)) continue;
+                if (used) here[to] = now;
+                else here.Remove(to);
                 newRuleApplied = true;
             }
+        if (arrived) ForgetUse(from!);
+    }
+
+    private void SendUse(string from, string order, long now)
+    {
+        if (!newRules || lots.ContainsKey(from)) return;
+        foreach (var (here, onTheWay) in Uses)
+            if (here.GetValueOrDefault(from, -1) == now)
+            {
+                onTheWay[order] = now;
+                newRuleApplied = true;
+            }
+    }
+
+    private void ForgetUse(string order)
+    {
+        usedOnTheWay.Remove(order);
+        batchOnTheWay.Remove(order);
     }
 
     // Rebuild only the small, opt-in book. The same accepted trade stream drives restore.
@@ -333,6 +357,7 @@ internal sealed partial class Commerce(string world)
                 break;
             case "stock":
                 Check(n > 0 && t.Site != null && t.Good != null);
+                NameUse(id, t.Tick);
                 lots.Add(id, new(id, a, a, t.Site!, t.Good!, n)); break;
             case "exportWorkday":
                 Check(n > 0 && source.Length > 0);
@@ -348,7 +373,7 @@ internal sealed partial class Commerce(string world)
                 Check(n > 0 && n <= poolSrc.Units && t.Site != null && poolSrc.Site == t.Site &&
                     t.Good != null && poolSrc.Good == t.Good && !string.IsNullOrEmpty(t.Tool) && b.Length > 0);
                 Remove(poolSrc, n);
-                CarryUse(source, id, t.Tick);
+                SendUse(source, id, t.Tick);
                 crewPool.Add(id, new(id, t.Tool!, b, a, poolSrc.Site, poolSrc.Good, n, poolSrc.Condition));
                 break;
             }
@@ -358,6 +383,7 @@ internal sealed partial class Commerce(string world)
                     pooled.StageId != b || pooled.Site != t.Site || pooled.Good != t.Good || pooled.Units != n)
                     throw new ArgumentException("Invalid crew pool consume request.");
                 crewPool.Remove(source);
+                ForgetUse(source);
                 break;
             }
             case "crewRefund":
@@ -366,7 +392,7 @@ internal sealed partial class Commerce(string world)
                     pooled.StageId != b || pooled.Site != t.Site || pooled.Good != t.Good || pooled.Units != n)
                     throw new ArgumentException("Invalid crew pool refund request.");
                 crewPool.Remove(source);
-                CarryUse(source, id, t.Tick);
+                NameUse(id, t.Tick, source, arrived: true);
                 lots.Add(id, new(id, a, a, pooled.Site, pooled.Good, pooled.Units, pooled.Condition));
                 break;
             }
@@ -395,7 +421,7 @@ internal sealed partial class Commerce(string world)
                 Check(n > 0 && n <= cargoSrc.Units && t.Site != null && cargoSrc.Site == t.Site &&
                     t.Good != null && cargoSrc.Good == t.Good && !string.IsNullOrEmpty(t.Tool) && b.Length > 0);
                 Remove(cargoSrc, n);
-                CarryUse(source, id, t.Tick);
+                SendUse(source, id, t.Tick);
                 caravanCargo.Add(id, new(id, t.Tool!, source, a, cargoSrc.Site, b, cargoSrc.Good, n, cargoSrc.Condition));
                 break;
             }
@@ -404,7 +430,11 @@ internal sealed partial class Commerce(string world)
                 if (!caravanCargo.TryGetValue(source, out var cargo) || cargo.CaravanId != t.Tool ||
                     cargo.Owner != a || cargo.Good != t.Good || n <= 0 || n > cargo.RemainingUnits)
                     throw new ArgumentException("Invalid caravan cargo loss request.");
-                if (n == cargo.RemainingUnits) caravanCargo.Remove(source);
+                if (n == cargo.RemainingUnits)
+                {
+                    caravanCargo.Remove(source);
+                    ForgetUse(source);
+                }
                 else caravanCargo[source] = cargo with { RemainingUnits = cargo.RemainingUnits - n };
                 break;
             }
@@ -414,7 +444,7 @@ internal sealed partial class Commerce(string world)
                     cargo.Owner != a || cargo.Good != t.Good || cargo.DestinationSite != t.Site || n <= 0 || n != cargo.RemainingUnits)
                     throw new ArgumentException("Invalid caravan cargo delivery request.");
                 caravanCargo.Remove(source);
-                CarryUse(source, id, t.Tick);
+                NameUse(id, t.Tick, source, arrived: true);
                 lots.Add(id, new(id, a, a, cargo.DestinationSite, cargo.Good, n, cargo.Condition));
                 break;
             }
@@ -424,7 +454,7 @@ internal sealed partial class Commerce(string world)
                     cargo.Owner != a || cargo.Good != t.Good || cargo.OriginSite != t.Site || n <= 0 || n != cargo.RemainingUnits)
                     throw new ArgumentException("Invalid caravan cargo return request.");
                 caravanCargo.Remove(source);
-                CarryUse(source, id, t.Tick);
+                NameUse(id, t.Tick, source, arrived: true);
                 lots.Add(id, new(id, a, a, cargo.OriginSite, cargo.Good, n, cargo.Condition));
                 break;
             }
@@ -449,7 +479,7 @@ internal sealed partial class Commerce(string world)
                 var gift = Free(source, a);
                 Check(a != b && b.Length > 0 && n > 0 && n <= gift.Units);
                 Remove(gift,n);
-                CarryUse(source,id,t.Tick);
+                NameUse(id,t.Tick,source);
                 lots.Add(id, gift with { Id=id, Owner=b, Holder=b, Units=n }); break;
             case "consume":
                 // Free would refuse worn-out goods. They can be thrown away, or they would stay for good.
@@ -483,6 +513,13 @@ internal sealed partial class Commerce(string world)
                     batchTools[tool!.Id]=t.Tick;
                     batchTicks[a]=t.Tick;
                     freightTicks[a]=t.Tick;
+                }
+                NameUse(id,t.Tick);
+                // Whoever wanted to sell the old goods hasn't said so about what they became.
+                if (newRules && policies.Values.FirstOrDefault(p=>p.Reference==id) is { } standing)
+                {
+                    policies.Remove(standing.EventId);
+                    newRuleApplied=true;
                 }
                 lots.Add(id,new(id, a, a, input.Site, t.Good!, (int)madeUnits)); break;
             case "supplyPolicy":
@@ -547,7 +584,7 @@ internal sealed partial class Commerce(string world)
                     (t.Wage == 0 || Bank().Balance(a).Currency == Bank().Balance(b).Currency));
                 Pay(a,a,checked((selected.Price+t.Wage)*n),id,true);
                 Remove(goods,n);
-                CarryUse(goods.Id,id,t.Tick);
+                SendUse(goods.Id,id,t.Tick);
                 if (policies.TryGetValue(choice,out var consent))
                 {
                     // Capacity is cumulative. Refreshing a quote must never refill a seller's mandate.
@@ -570,7 +607,7 @@ internal sealed partial class Commerce(string world)
                 {
                     Check(a == job.Buyer && (!job.Picked || t.Tick > job.Due));
                     Pay(a,a,checked((job.Price+job.Wage)*job.Units),source);
-                    CarryUse(source,id,t.Tick);
+                    NameUse(id,t.Tick,source,arrived:true);
                     lots.Add(id,new(id,job.Seller,job.Picked ? job.Carrier : job.Seller,job.Site,job.Good,job.Units,job.Condition));
                     deliveries.Remove(source);
                     if (shipments.Remove(source,out var cancelled)) production[id]=cancelled;
@@ -622,9 +659,13 @@ internal sealed partial class Commerce(string world)
                     if (n == job.Units)
                     {
                         deliveries.Remove(source);
-                        CarryUse(source,id,t.Tick);
+                        NameUse(id,t.Tick,source,arrived:true);
                     }
-                    else deliveries[source] = job with { Units=job.Units-n };
+                    else
+                    {
+                        deliveries[source] = job with { Units=job.Units-n };
+                        NameUse(id,t.Tick);
+                    }
                     if (managed!=null)
                     {
                         ReceiveSupply(managed,job,lots[id]);

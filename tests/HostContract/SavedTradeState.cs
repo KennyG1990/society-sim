@@ -78,7 +78,7 @@ internal static partial class SavedTradeStateContract
     {
         var known = new Dictionary<Type, string>
         {
-            [typeof(Commerce)] = "world log lots offers deliveries loans crewPool caravanCargo apprenticeTools shortages firms policies tick usesAccounts bases selling recognized restocks shiftsLeft plans freightTicks bids shops batchTicks usedTools batchTools applications production shipments served firmRecords leaseRecords authorizations lastWork "
+            [typeof(Commerce)] = "world log lots offers deliveries loans crewPool caravanCargo apprenticeTools shortages firms policies tick usesAccounts bases selling recognized restocks shiftsLeft plans freightTicks bids shops batchTicks usedTools batchTools usedOnTheWay batchOnTheWay applications production shipments served firmRecords leaseRecords authorizations lastWork "
                 + "retain dropped nextDrop mentioned carriers suppliers managedOrders activeSiteLeases compact verifiedPayments newRules newRuleApplied",
             [Inner("Shop")] = "permit input equipment company produced expenses revenue closed",
             [Inner("Business")] = "input equipment tool costs spent losses reason supply",
@@ -205,7 +205,7 @@ internal static partial class SavedTradeStateContract
             }
         }
         // These come with trades that go. See DropsNothingNeeded, Repeats and NewTradeRules.
-        string[] all = [.. Properties(typeof(TradeState), "").Except(["nextDrop", "carriers", "shops.input", "shops.equipment"])];
+        string[] all = [.. Properties(typeof(TradeState), "").Except(["nextDrop", "carriers", "shops.input", "shops.equipment", "usedOnTheWay", "batchOnTheWay"])];
         Require(all.Length > 60, "Setup: the list of what a state can hold is too short.");
         Require(!all.Except(seen).Any(), $"These random books never had: {string.Join(", ", all.Except(seen))}");
         return samples;

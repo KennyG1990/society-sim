@@ -25,8 +25,14 @@ internal static partial class SavedTradeStateContract
         NoBatchAfterAnotherUse();
         CakeInTheMeantime();
         NamesFromBefore();
+        OldSavesGoOn();
+        OldBooksGoOn();
+        OrdersCalledLikeGoods();
+        AFreshSawWithAUsedName();
+        NoStandingOfferForCake();
         MarksThatDontFit();
         GoodsThatDontFit();
+        WaysThatDontFit();
     }
 
     private static Town TradingVillage(int? keep, string world = "village")
@@ -144,7 +150,7 @@ internal static partial class SavedTradeStateContract
             Do(town, new Trade("after", "tax", "p6", at, Other: "p0", Price: 1));
             Reopen(town);
         }
-        Require(OldTradeSaves.All.Length == 14, "Setup: all the old saves are there.");
+        Require(OldTradeSaves.All.Length == 17, "Setup: all the old saves are there.");
     }
 
     /// <summary>A batch is made and sold, a saw changes hands later, and somebody leaves their goods to two others.</summary>
@@ -209,7 +215,7 @@ internal static partial class SavedTradeStateContract
                     Require(town.Book.DroppedCount > 0 == (keep == 0), $"Setup, {name}: old trades are gone.");
                     var shop = JsonNode.Parse(town.Save())!["state"]?["shops"]![0]!.AsObject();
                     bool told = keep == 0 && !business;
-                    Require((string?)shop?["input"] == (told && lot == "flour/h1" ? "flour" : null) && (string?)shop?["equipment"] == (told && lot == "saw/h1" ? "saw" : null), $"{name}: only what nothing else tells is saved: {shop}");
+                    Require((string?)shop?["input"] == (told ? "flour" : null) && (string?)shop?["equipment"] == (told ? "saw" : null), $"{name}: only what nothing else tells is saved: {shop}");
                     // Real flour of that name is fine again.
                     Do(town, new Trade("gone", "consume", "p5", tick, lot, Units: town.Book.View().Lots.Single(l => l.Id == lot).Units));
                     Reopen(town);
@@ -374,15 +380,17 @@ internal static partial class SavedTradeStateContract
     private static void NoBatchAfterAnotherUse()
     {
         foreach (int? keep in Keeping)
-            foreach (bool used in new[] { false, true })
+            foreach (var (used, crew) in new[] { (false, false), (true, false), (false, true), (true, true) })
             {
                 var town = TradingVillage(keep);
                 Do(town, new("saw", "stock", "p2", 1, Site: "s0", Good: "saw", Units: 1), new("wheat-p2-s0", "stock", "p2", 1, Site: "s0", Good: "wheat", Units: 9), new("flour", "stock", "p5", 1, Site: "s0", Good: "flour", Units: 9));
                 Do(town, Demand("bread"));
                 if (used) Do(town, Cut("cut", "p2", 1, "saw"));
-                Do(town, new("lent", "give", "p2", 1, "saw", "p5", Units: 1), Bakery() with { ActorId = "p5", Tick = 1, Tool = "lent" });
+                Do(town, new Trade("lent", "give", "p2", 1, "saw", "p5", Units: 1));
+                if (crew) Do(town, new("pool", "crewCommit", "p5", 1, "lent", "stage", "s0", "saw", 1, Tool: "bridge"), new("back", "crewRefund", "p5", 1, "pool", "stage", "s0", "saw", 1, Tool: "bridge"));
+                Do(town, Bakery() with { ActorId = "p5", Tick = 1, Tool = crew ? "back" : "lent" });
                 Reopen(town);
-                Require(Batch(town, "bread", 1).State == (used ? "idle" : "ready"), $"keep {keep}: the saw {(used ? "was used this tick" : "is free")}.");
+                Require(Batch(town, "bread", 1).State == (used ? "idle" : "ready"), $"keep {keep}, crew {crew}: the saw {(used ? "was used this tick" : "is free")}.");
                 Do(town, Batch(town, "bread", 2).Batch);
                 Reopen(town);
             }
@@ -408,9 +416,9 @@ internal static partial class SavedTradeStateContract
     private static void NamesFromBefore()
     {
         foreach (string lot in new[] { "x/h1", "y/h1" })
-            foreach (string saved in new[] { "never", "before it was gone", "after it was gone", "after it was gone, by an older engine" })
+            foreach (string saved in new[] { "never", "before it was gone", "after it was gone", "by an older engine" })
             {
-                bool tool = lot == "y/h1";
+                bool tool = lot == "y/h1", older = saved == "by an older engine";
                 string name = $"{(tool ? "saw" : "flour")}, saved {saved}";
                 var town = TradingVillage(1_000);
                 Do(town, new("x/h1", "stock", "p5", 0, Site: "s0", Good: "flour", Units: 4), new("y/h1", "stock", "p5", 0, Site: "s0", Good: "saw", Units: 1), new(lot[..1], "stock", "p1", 0, Site: "s0", Good: "cake", Units: 8),
@@ -419,24 +427,197 @@ internal static partial class SavedTradeStateContract
                 long tick = 1;
                 Later(town, ref tick, 0);
                 Require(town.Book.DroppedCount > 0 && Batch(town, "bread", tick).State == "ready", $"Setup, {name}: old trades are gone.");
-                string Shop() => JsonNode.Parse(town.Save())!["state"]!["shops"]![0]!.ToJsonString();
-                Require(!Shop().Contains("\"input\"", StringComparison.Ordinal) && !Shop().Contains("\"equipment\"", StringComparison.Ordinal), $"{name}: the goods still tell. {Shop()}");
+                Require(town.Save().Contains("\"input\":\"flour\",\"equipment\":\"saw\"", StringComparison.Ordinal), $"{name}: heirs can get both names, so the workshop says what it works with.");
                 if (saved == "before it was gone") Reopen(town);
+                if (older) town.Open(AsBefore(town.Save()));
                 Do(town, new Trade("gone", "consume", "p5", tick, lot, Units: tool ? 1 : 4));
-                Require(Shop().Contains(tool ? "\"equipment\":\"saw\"" : "\"input\":\"flour\"", StringComparison.Ordinal), $"{name}: now only the workshop knows. {Shop()}");
                 if (saved == "after it was gone") Reopen(town);
-                if (saved.EndsWith("engine", StringComparison.Ordinal)) town.Open(Sealed(town.Save(), shop => shop.Remove(tool ? "equipment" : "input")));
                 Do(town, new Trade("will", "inherit", "p1", tick) { Allocations = [new("p2", 5_000), new("p5", 5_000)] });
                 Require(town.Book.View().Lots.Single(l => l.Id == lot) is { Good: "cake", Owner: "p5" }, $"Setup, {name}: cake has the name now.");
                 var next = Batch(town, "bread", tick);
                 // An older save can't tell, so there it goes on as it did.
-                Require(next.State == (saved.EndsWith("engine", StringComparison.Ordinal) ? "ready" : "idle"), $"{name}: {next.State}");
+                Require(next.State == (older ? "ready" : "idle"), $"{name}: {next.State}");
                 if (next.Batch is { } batch)
                 {
                     Do(town, batch);
                     Require(!town.Save().Contains(Mark, StringComparison.Ordinal), $"{name}: no rule was needed for it.");
                 }
                 Reopen(town);
+            }
+    }
+
+    /// <summary>A bakery whose old trades are gone. Made by an older engine, nothing in there says what it opened with.</summary>
+    private static Town LongAgo(string name)
+    {
+        var town = TradingVillage(1_000);
+        if (name.StartsWith("ordinary", StringComparison.Ordinal))
+        {
+            Saw(town);
+            Do(town, new Trade("gone", "consume", "p5", 1, "flour", Units: 8));
+        }
+        else
+        {
+            Do(town, new("flour", "stock", "p1", 0, Site: "s0", Good: "flour", Units: 4), new("saw", "stock", "p5", 0, Site: "s0", Good: "saw", Units: 1), new("will", "inherit", "p1", 0) { Allocations = [new("p2", 5_000), new("p5", 5_000)] },
+                Bakery(waste: 1) with { ActorId = "p5", Tick = 1, Reference = "flour/h1" });
+            Do(town, Demand("bread"));
+            Do(town, name.StartsWith("bread", StringComparison.Ordinal) ? Batch(town, "flour/h1", 1).Batch : new Trade("gone", "consume", "p5", 1, "flour/h1", Units: 2));
+        }
+        long tick = 1;
+        Later(town, ref tick, 0);
+        return town;
+    }
+
+    /// <summary>Going on from an older save, a book that keeps running and one that's opened again after every trade do the same. It's what the older engine did, too.</summary>
+    private static void OldSavesGoOn()
+    {
+        foreach (var (name, book, bank) in OldTradeSaves.All.Where(s => s.Name.EndsWith("/0", StringComparison.Ordinal)))
+        {
+            Town running = new("village"), opened = new("village");
+            foreach (var town in new[] { running, opened }) town.Open(book, bank);
+            long at = running.Book.View().Tick;
+            void Both(params Trade[] trades)
+            {
+                foreach (var t in trades)
+                {
+                    Do(running, t);
+                    Do(opened, t);
+                    Reopen(opened);
+                    Require(running.Save() == opened.Save(), $"{name}, {t.EventId}: opened again, it's different.");
+                }
+            }
+            void Inherit(string good, string will) => Both(new("flour", "stock", "p1", at, Site: "s0", Good: good, Units: 4), new(will, "inherit", "p1", at) { Allocations = [new("p2", 5_000), new("p5", 5_000)] });
+            void Bakes(string what)
+            {
+                foreach (var town in new[] { running, opened }) Require(Batch(town, "more", at).State == "ready", $"{name}, {what}: {Batch(town, "more", at).State}");
+            }
+            if (name.StartsWith("ordinary", StringComparison.Ordinal))
+            {
+                var now = LongAgo(name);
+                Require(now.Save() == book && now.SaveBank() == bank, $"{name}: the same trades have to give the same save as before.");
+                continue;
+            }
+            if (name.StartsWith("bread", StringComparison.Ordinal))
+            {
+                Both(new Trade("sale", "buy", "p2", at, "flour/h1", "p1", "s0", "bread", 1, 30, 1, 9_999));
+                Require(running.Book.View().Lots.All(l => l.Id != "flour/h1"), $"Setup, {name}: all of it is sold.");
+                continue;
+            }
+            // Nothing in there says what flour/h1 was, so whatever has the name will do.
+            Require(running.Book.View().Lots.All(l => l.Id != "flour/h1"), $"Setup, {name}: nothing has the name.");
+            Inherit("flour", "will2");
+            Bakes("with flour");
+            Both(new Trade("eaten2", "consume", "p5", at, "flour/h1", Units: 2), new Trade("eaten3", "consume", "p2", at, "flour/h0", Units: running.Book.View().Lots.Single(l => l.Id == "flour/h0").Units));
+            long other = at;
+            Later(running, ref at, null);
+            Later(opened, ref other, null);
+            Inherit("cake", "will3");
+            Bakes("with cake");
+            Both(Batch(running, "more", at).Batch!);
+        }
+    }
+
+    // An older engine doesn't write what a workshop opened with.
+    private static string AsBefore(string save, string world = "village")
+    {
+        var node = JsonNode.Parse(save)!.AsObject();
+        if (node["state"]?["shops"] is not JsonArray shops) return save;
+        foreach (var shop in shops) foreach (string part in new[] { "input", "equipment" }) shop!.AsObject().Remove(part);
+        var image = JsonSerializer.Deserialize<CommerceImage>(node.ToJsonString(), EngineSession.Json)!;
+        node["state"]!["digest"] = Commerce.StateDigest(world, image.Events, image.State!);
+        return node.ToJsonString();
+    }
+
+    /// <summary>What brings a saw can be called like an heir's share. Whether the one or the other has worked is kept apart.</summary>
+    private static void OrdersCalledLikeGoods()
+    {
+        Trade[] Sale(string saw, bool up) => [new("sell", "offer", "p5", 1, saw, Units: 1, Price: 3), new("axe/h1", "buy", "p2", 1, "sell", "p6", "s0", "saw", 1, 3, 0, 99), .. up ? new Trade[] { new("up", "pickup", "p6", 1, "axe/h1", Site: "s0") } : []];
+        Trade Crew(string kind, string id, string from, long tick) => new(id, kind, "p5", tick, from, "stage", "s0", "saw", 1, Tool: "bridge");
+        Trade Load(string saw) => new("axe/h1", "caravanLoad", "p5", 1, saw, "s1", "s0", "saw", 1, Tool: "caravan");
+        (string Name, Func<string, Trade[]> Goes, Func<long, Trade> Comes, string? Owner, string Site)[] ways = [
+            ("sold", saw => Sale(saw, true), tick => new("here", "deliver", "p6", tick, "axe/h1", Units: 1), "p2", "s0"),
+            ("canceled", saw => Sale(saw, false), tick => new("here", "cancel", "p2", tick, "axe/h1"), "p5", "s0"),
+            ("crew", saw => [Crew("crewCommit", "axe/h1", saw, 1)], tick => Crew("crewRefund", "here", "axe/h1", tick), "p5", "s0"),
+            ("crew, used up", saw => [Crew("crewCommit", "axe/h1", saw, 1)], tick => Crew("crewConsume", "here", "axe/h1", tick), null, "s0"),
+            ("caravan back", saw => [Load(saw)], tick => new("here", "caravanReturn", "p5", tick, "axe/h1", null, "s0", "saw", 1, Tool: "caravan"), "p5", "s0"),
+            ("caravan there", saw => [Load(saw)], tick => new("here", "caravanDeliver", "p5", tick, "axe/h1", null, "s1", "saw", 1, Tool: "caravan"), "p5", "s1"),
+            ("caravan, lost", saw => [Load(saw)], tick => new("here", "caravanLoss", "p5", tick, "axe/h1", Good: "saw", Units: 1, Tool: "caravan"), null, "s0")];
+        // Once old trades are gone, no order can get the name of goods that are there. Goods can still get the name of an order.
+        foreach (var (keep, first) in new (int?, bool)[] { (null, true), (null, false), (1_000, true), (1_000, false), (0, false) })
+            foreach (var way in ways)
+                foreach (bool worked in new[] { false, true })
+                    foreach (bool sameTick in new[] { false, true })
+                    {
+                        string name = $"{way.Name}, keep {keep}, goods first {first}, worked {worked}, same tick {sameTick}";
+                        var town = TradingVillage(keep);
+                        Saw(town);
+                        Trade[] share = [new("axe", "stock", "p0", 1, Site: "s0", Good: "saw", Units: 2), new("will", "inherit", "p0", 1) { Allocations = [new("p2", 5_000), new("p1", 5_000)] }];
+                        Do(town, new Trade("spare", "stock", "p5", 1, Site: "s0", Good: "saw", Units: 1));
+                        if (first) Do(town, share);
+                        Do(town, way.Goes(worked ? "saw" : "spare"));
+                        if (!first) Do(town, share);
+                        Reopen(town);
+                        bool OnTheWay() => town.Save().Contains("OnTheWay\":", StringComparison.Ordinal);
+                        if (keep != null) Require(OnTheWay() == worked, $"{name}: on the way it's known.");
+                        Do(town, Cut("fresh", "p1", 1, "axe/h1"));
+                        long tick = sameTick ? 1 : 2;
+                        Do(town, way.Comes(tick));
+                        Reopen(town);
+                        Require(!OnTheWay(), $"{name}: it isn't on its way any more.");
+                        if (way.Owner is { } owner) Require((town.Do(Cut("again", owner, tick, "here", way.Site)) == "True") == !(worked && sameTick), $"{name}: a saw works once per tick.");
+                        Reopen(town);
+                    }
+    }
+
+    /// <summary>The saw that has worked is somebody else's by now. A new one gets its old name and can work at once.</summary>
+    private static void AFreshSawWithAUsedName()
+    {
+        (string Name, Trade[] Trades, string Owner)[] ways = [
+            ("stock", [new("saw/h1", "stock", "p1", 1, Site: "s0", Good: "saw", Units: 1)], "p1"),
+            ("given", [new("saw/h1", "give", "p5", 1, "spare", "p1", Units: 1)], "p1"),
+            ("market", [new("saw/h1", "marketLot", "p5", 1, "spare", "p1", Units: 1)], "p1"),
+            ("made", [new("saw/h1", "produce", "p5", 1, "spare", Good: "saw", Units: 1)], "p5"),
+            ("sold", [new("sell", "offer", "p5", 1, "spare", Units: 2, Price: 3), new("buy", "buy", "p1", 1, "sell", "p6", "s0", "saw", 2, 3, 0, 99), new("up", "pickup", "p6", 1, "buy", Site: "s0"), new("saw/h1", "deliver", "p6", 1, "buy", Units: 2)], "p1"),
+            ("sold in parts", [new("sell", "offer", "p5", 1, "spare", Units: 2, Price: 3), new("buy", "buy", "p1", 1, "sell", "p6", "s0", "saw", 2, 3, 0, 99), new("up", "pickup", "p6", 1, "buy", Site: "s0"), new("saw/h1", "deliver", "p6", 1, "buy", Units: 1)], "p1"),
+            ("inherited", [new("saw", "stock", "p0", 1, Site: "s0", Good: "saw", Units: 2), new("will2", "inherit", "p0", 1) { Allocations = [new("p2", 5_000), new("p1", 5_000)] }], "p1")];
+        foreach (int? keep in Keeping)
+            foreach (var way in ways)
+            {
+                // The workshop still goes by the name, so once old trades are gone only an heir's share can get it.
+                if (keep == 0 && way.Name != "inherited") continue;
+                string name = $"{way.Name}, keep {keep}";
+                var town = TradingVillage(keep);
+                // A trade can get the name of an heir's share, and an heir's share that of a trade.
+                Do(town, way.Name == "inherited"
+                    ? [new("saws", "stock", "p0", 0, Site: "s0", Good: "saw", Units: 1), new("saw/h1", "give", "p0", 0, "saws", "p5", Units: 1)]
+                    : [new("saw", "stock", "p0", 0, Site: "s0", Good: "saw", Units: 2), new("will", "inherit", "p0", 0) { Allocations = [new("p2", 5_000), new("p5", 5_000)] }]);
+                Do(town, new("flour", "stock", "p5", 0, Site: "s0", Good: "flour", Units: 9), new("spare", "stock", "p5", 0, Site: "s0", Good: "saw", Units: 2), Bakery() with { ActorId = "p5", Tick = 1, Tool = "saw/h1" });
+                foreach (string who in new[] { "p1", "p2", "p5" }) Do(town, new Trade($"wheat-{who}-s0", "stock", who, 1, Site: "s0", Good: "wheat", Units: 9));
+                Do(town, Demand("bread"));
+                Do(town, Batch(town, "bread", 1).Batch, new("away", "give", "p5", 1, "saw/h1", "p2", Units: 1));
+                Do(town, way.Trades);
+                Reopen(town);
+                Require(town.Book.View().Lots.Single(l => l.Id == "saw/h1") is { Good: "saw" } saw && saw.Owner == way.Owner, $"Setup, {name}");
+                Require(town.Do(Cut("again", "p2", 1, "away")) != "True", $"{name}: the used one has to wait.");
+                Do(town, Cut("fresh", way.Owner, 1, "saw/h1"));
+                Reopen(town);
+            }
+    }
+
+    /// <summary>Somebody agreed to sell flour whenever it's needed. What they make out of all of it isn't for sale because of that, also if it's called the same.</summary>
+    private static void NoStandingOfferForCake()
+    {
+        foreach (int? keep in Keeping)
+            foreach (int eaten in new[] { 2, 5 })
+            {
+                var town = TradingVillage(keep);
+                Do(town, new("flour", "stock", "p1", 0, Site: "s0", Good: "flour", Units: 10), new("will", "inherit", "p1", 0) { Allocations = [new("p2", 5_000), new("p5", 5_000)] },
+                    new("policy", "supplyPolicy", "p5", 0, "flour/h1", Units: 5, Price: 6) { UnitCost = 1 }, new(eaten == 5 ? "flour/h1" : "cake", "produce", "p5", 1, "flour/h1", Good: "cake", Units: eaten));
+                foreach (string good in new[] { "cake", "flour" }) Do(town, new($"{good}1", "shortage", "p3", 1, Site: "s0", Good: good), new($"{good}2", "shortage", "p4", 1, Site: "s0", Good: good));
+                Reopen(town);
+                var view = town.Book.View();
+                Require(string.Join(",", view.Offers.Select(o => view.Lots.Single(l => l.Id == o.LotId).Good)) == (eaten == 5 ? "" : "flour"), $"keep {keep}, {eaten} of 5: on offer are {string.Join(",", view.Offers.Select(o => o.ToString()))}.");
+                Require(town.Save().Contains(Mark, StringComparison.Ordinal) == (eaten == 5), $"keep {keep}, {eaten} of 5: the rule is only needed for the name.");
+                if (eaten == 5) Do(town, new Trade("policy2", "supplyPolicy", "p5", 1, "flour/h1", Units: 5, Price: 6) { UnitCost = 1 });
             }
     }
 
@@ -447,6 +628,122 @@ internal static partial class SavedTradeStateContract
         var image = JsonSerializer.Deserialize<CommerceImage>(node.ToJsonString(), EngineSession.Json)!;
         node["state"]!["digest"] = Commerce.StateDigest("village", image.Events, image.State!);
         return node.ToJsonString();
+    }
+
+    /// <summary>
+    /// Random trades in which goods often get a name that others had. They begin with an older engine and go on with this one.
+    /// A book that keeps running and one that's opened again after every trade give the same answers and saves, and everything saved opens.
+    /// </summary>
+    private static void OldBooksGoOn()
+    {
+        int went = 0, needed = 0;
+        var rules = typeof(Commerce).GetField("newRules", Hidden)!;
+        var applied = typeof(Commerce).GetField("newRuleApplied", Hidden)!;
+        Parallel.For(0, 16, seed =>
+        {
+            // A book that keeps every trade takes long to save, so there are only a few of those.
+            int? keep = (seed % 8) switch { 0 => null, 1 => 100_000, 2 or 3 or 4 => 0, _ => 20 };
+            string world = $"mixed{seed}";
+            Town running = TradingVillage(keep, world), opened = new(world);
+            rules.SetValue(running.Book, false);
+            var trader = new Mixed(seed);
+            for (int step = 0; step < 150; step++)
+                foreach (var trade in trader.Next(running)) running.Do(trade);
+            Require(keep is not (0 or 20) || running.Book.DroppedCount > 0, $"Setup, {seed}: old trades are gone.");
+            string book = AsBefore(running.Save(), world), bank = running.SaveBank();
+            Require(!book.Contains(Mark, StringComparison.Ordinal), $"Setup: {seed} knows no rules.");
+            foreach (var town in new[] { running, opened }) town.Open(book, bank);
+            Require(running.Save() == book, $"{seed}: saved again, it's different.");
+            string before = book;
+            for (int step = 0; step < (keep is 0 or 20 ? 50 : 20); step++)
+                foreach (var trade in trader.Next(running))
+                {
+                    string got = running.Do(trade), other = opened.Do(trade), save = running.Save();
+                    Require(got == other, $"{seed}, keep {keep}, step {step}: {trade}\nis '{got}' in one and '{other}' in the other.");
+                    if (got != "True")
+                    {
+                        Require(save == before, $"{seed}, step {step}: refused, but it changed something: {trade}");
+                        continue;
+                    }
+                    Require(save == opened.Save(), $"{seed}, keep {keep}, step {step}: opened again, it's different after {trade}");
+                    try { opened.Open(save, opened.SaveBank()); }
+                    catch (InvalidDataException e) { throw new Exception($"{seed}, keep {keep}, step {step}: doesn't open after {trade}: {e.Message} {e.InnerException?.Message}"); }
+                    Require(opened.Save() == save, $"{seed}, step {step}: saved again, it's different.");
+                    before = save;
+                    Interlocked.Increment(ref went);
+                    if ((bool)applied.GetValue(running.Book)!) Interlocked.Increment(ref needed);
+                }
+        });
+        Require(went > 4_000 && needed > 40, $"Setup: {went} trades, and {needed} needed a rule.");
+    }
+
+    /// <summary>The usual random trades, and between them estates, saws that go on right after work, and goods made out of all of some others.</summary>
+    private sealed class Mixed(int seed)
+    {
+        private static readonly string[] Makes = ["wheat", "flour", "bread", "saw", "cake"];
+        private readonly Trader trader = new(seed);
+        private readonly Random r = new(seed + 77);
+        private int ids;
+
+        internal IEnumerable<Trade> Next(Town town)
+        {
+            long now = 0;
+            foreach (var trade in trader.Next(town))
+            {
+                now = trade.Tick;
+                // An order or whatever is made gets a name that an heir could have.
+                string name = $"x{r.Next(6)}/h{r.Next(2)}";
+                bool named = r.Next(4) == 0 && trade.Proof == null && trade.Settlement == null && !town.Book.TryGetTrade(name, out _);
+                yield return named ? trade with { EventId = name } : trade;
+            }
+            var view = town.Book.View();
+            now = Math.Max(now, view.Tick);
+            var free = view.Lots.Where(l => l.Condition > 0 && l.Owner == l.Holder && view.Offers.All(o => o.LotId != l.Id)).ToArray();
+            var shares = free.Where(l => l.Id.Contains('/')).ToArray();
+            string id = $"m{ids++}", who = People[r.Next(7)], other = People[r.Next(7)];
+            Lot? share = shares.Length == 0 ? null : shares[r.Next(shares.Length)];
+            bool fresh = share != null && !town.Book.TryGetTrade(share.Id, out _);
+            switch (r.Next(10))
+            {
+                case 0 when fresh:
+                    yield return new(share!.Id, "produce", share.Owner, now, share.Id, Good: Makes[r.Next(Makes.Length)], Units: share.Units);
+                    break;
+                case 1 or 2:
+                    string estate = $"x{r.Next(6)}";
+                    if (town.Book.TryGetTrade(estate, out _)) estate = id + "x";
+                    yield return new(estate, "stock", "gran", now, Site: Places[0], Good: Makes[r.Next(Makes.Length)], Units: r.Next(1, 6));
+                    if (who != other) yield return new(id, "inherit", "gran", now) { Allocations = [new(who, 5_000), new(other, 5_000)] };
+                    break;
+                case 3 or 4 when free.LastOrDefault(l => l.Good == "saw" && (l.Condition < 100 || r.Next(4) == 0)) is { } saw:
+                    yield return new(r.Next(2) == 0 ? id : $"x{r.Next(6)}/h{r.Next(2)}", r.Next(2) == 0 ? "give" : "marketLot", saw.Owner, now, saw.Id, who, Units: r.Next(3) == 0 ? 1 : saw.Units);
+                    break;
+                case 5 when share != null:
+                    yield return new(id, "consume", share.Owner, now, share.Id, Units: share.Units);
+                    break;
+                // Somebody makes something with a tool and gives the tool away in the same tick.
+                case 8 or 9 when free.Where(l => l.Good == "saw").Select(l => (Saw: l, From: free.FirstOrDefault(x => x.Good != "saw" && x.Owner == l.Owner && x.Site == l.Site))).FirstOrDefault(p => p.From != null) is { From: { } stuff } pair:
+                    yield return new(id, "produce", stuff.Owner, now, stuff.Id, Good: stuff.Good == "bread" ? "cake" : "bread", Units: 1, Tool: pair.Saw.Id);
+                    yield return new(r.Next(2) == 0 ? id + "t" : $"x{r.Next(6)}/h{r.Next(2)}", "give", stuff.Owner, now, pair.Saw.Id, who, Units: pair.Saw.Units);
+                    break;
+                case 6 or 7 when share is { Good: not "saw" } && free.FirstOrDefault(l => l.Good == "saw" && l.Owner == share.Owner && l.Site == share.Site) is { } tool:
+                    yield return new(id, "workshop", share.Owner, now, share.Id, Site: share.Site, Good: share.Good == "bread" ? "flour" : "bread", Units: 40, Price: 25, Wage: 3, Due: now + 200, Tool: tool.Id) { UnitCost = 1, Business = r.Next(3) == 0 ? new(4, 9, 2, 400, 3, 9) : null };
+                    break;
+            }
+            // The workshops work, and then their tool often moves on in the same tick.
+            foreach (var shop in view.Workshops ?? [])
+            {
+                var p = shop.Permit;
+                if (shop.Closed || r.Next(2) == 0) continue;
+                id = $"m{ids++}";
+                yield return new(id + "a", "applyWork", People[r.Next(7)], now, Site: p.Site, Good: p.Good, Units: 5, Wage: 1, Due: now + 50);
+                int first = r.Next(7);
+                for (int i = 0; i < 3; i++) yield return new($"{id}n{i}", "shortage", People[(first + i) % 7], now, Site: p.Site, Good: p.Good);
+                if (town.Book.Plan(new(id, now, p.Site!, p.Good!), town.Bank, null, _ => true, w => town.Book.LastWork(w) < now, (x, _) => (x.Waste, null)).Batch is not { } batch) continue;
+                yield return batch;
+                if (r.Next(2) == 0 && town.Book.View().Lots.FirstOrDefault(l => l.Id == p.Tool) is { } used)
+                    yield return new(r.Next(2) == 0 ? id + "t" : $"x{r.Next(6)}/h{r.Next(2)}", "give", used.Owner, now, used.Id, People[r.Next(7)], Units: used.Units);
+            }
+        }
     }
 
     private static void GoodsThatDontFit()
@@ -465,6 +762,42 @@ internal static partial class SavedTradeStateContract
         foreach (string part in new[] { "input", "equipment" })
             foreach (string bad in new[] { "", " ", new string('x', 257) }) Require(Refusal(part, bad) != null, $"{part} '{bad}' is no good.");
         Require(Refusal("input", "bread") != null, "Nobody bakes bread out of bread.");
+
+        // No other goods can get a name that a trade gave, so there's nothing to save.
+        var ordinary = TradingVillage(1_000);
+        Saw(ordinary);
+        tick = 1;
+        Later(ordinary, ref tick, 0);
+        (save, bank) = (ordinary.Save(), ordinary.SaveBank());
+        Require(Refusal("input", "flour") != null && Refusal("equipment", "saw") != null, "It only belongs to the name of an heir's share.");
+    }
+
+    /// <summary>What's known about a tool on its way belongs to something that's on its way, and to a tick that has been.</summary>
+    private static void WaysThatDontFit()
+    {
+        var town = TradingVillage(1_000);
+        Saw(town);
+        Do(town, new("sell", "offer", "p5", 1, "saw", Units: 1, Price: 3), new("sale", "buy", "p2", 1, "sell", "p6", "s0", "saw", 1, 3, 0, 99));
+        Require((long?)JsonNode.Parse(town.Save())!["state"]!["usedOnTheWay"]?["sale"] == 1, $"Setup: a used saw is on its way: {town.Save()}");
+        // As long as all old trades are there, they say which one it is.
+        long tick = 1;
+        Later(town, ref tick, 0);
+        string save = town.Save(), bank = town.SaveBank();
+        bool Opens(string part, string order, long tick)
+        {
+            var node = JsonNode.Parse(save)!.AsObject();
+            node["state"]![part] = new JsonObject { [order] = tick };
+            var image = JsonSerializer.Deserialize<CommerceImage>(node.ToJsonString(), EngineSession.Json)!;
+            node["state"]!["digest"] = Commerce.StateDigest("village", image.Events, image.State!);
+            try { new Town("village").Open(node.ToJsonString(), bank); return true; }
+            catch (InvalidDataException) { return false; }
+        }
+        foreach (string part in new[] { "usedOnTheWay", "batchOnTheWay" })
+        {
+            Require(Opens(part, "sale", 1) && Opens(part, "sale", 0), $"Setup, {part}: this could be.");
+            Require(!Opens(part, "sell", 1) && !Opens(part, "saw", 1) && !Opens(part, "", 1), $"{part}: nothing of that name is on its way.");
+            Require(!Opens(part, "sale", tick + 1) && !Opens(part, "sale", -1), $"{part}: there's no such tick yet.");
+        }
     }
 
     private static void MarksThatDontFit()

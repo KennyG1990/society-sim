@@ -44,6 +44,8 @@ internal sealed record TradeState(int Version, string Digest, long Trades, long 
     public Dictionary<string, long>? BatchTicks { get; init; }
     public Dictionary<string, long>? UsedTools { get; init; }
     public Dictionary<string, long>? BatchTools { get; init; }
+    public Dictionary<string, long>? UsedOnTheWay { get; init; }
+    public Dictionary<string, long>? BatchOnTheWay { get; init; }
 }
 internal sealed record LentTool(string LotId, string ContractId, string Owner, string Apprentice);
 internal sealed record Shortage(string Good, string Site, string[] Buyers);
@@ -61,7 +63,7 @@ internal sealed record MandateState(Trade Policy, int Remaining, string State)
 internal sealed record ShopState(Trade Permit, int Produced, decimal Expenses, decimal Revenue, bool Closed)
 {
     public CompanyState? Company { get; init; }
-    // Only there if the goods don't tell any more, and the trades that would are gone.
+    // Only there once old trades are gone, and only for the name of an heir's share. An older save doesn't have it.
     public string? Input { get; init; }
     public string? Equipment { get; init; }
 }
@@ -132,8 +134,8 @@ internal sealed partial class Commerce
                 {
                     Reason = b.Reason, Supply = b.Supply?.Policy.EventId
                 },
-                Input = Unclear(s, s.Permit.Reference!, s.Input),
-                Equipment = Unclear(s, s.Permit.Tool!, s.Equipment)
+                Input = dropped > 0 && s.Company == null ? s.Input : null,
+                Equipment = dropped > 0 && s.Company == null ? s.Equipment : null
             }),
             Applications = Saved(applications),
             ShiftsLeft = SavedMap(shiftsLeft, n => n),
@@ -154,12 +156,11 @@ internal sealed partial class Commerce
             FreightTicks = SavedMap(freightTicks, n => n),
             BatchTicks = SavedMap(batchTicks, n => n),
             UsedTools = SavedMap(usedTools, n => n),
-            BatchTools = SavedMap(batchTools, n => n)
+            BatchTools = SavedMap(batchTools, n => n),
+            UsedOnTheWay = SavedMap(usedOnTheWay, n => n),
+            BatchOnTheWay = SavedMap(batchOnTheWay, n => n)
         };
     }
-
-    private string? Unclear(Shop s, string lot, string? good) =>
-        dropped > 0 && !s.Closed && s.Company == null && lots.GetValueOrDefault(lot)?.Good != good ? good : null;
 
     // JSON can hold null where a row belongs.
     private static IEnumerable<T> Each<T>(T[]? rows)
@@ -243,9 +244,14 @@ internal sealed partial class Commerce
                 shop.Company.Costs.Clear();
                 Load(c.Costs, shop.Company.Costs, n => n);
             }
-            foreach (string? good in new[] { row.Input, row.Equipment }) if (good != null) ModuleCatalog.CheckId(good, "good");
-            shop.Input = row.Company?.Input ?? row.Input ?? lots.GetValueOrDefault(row.Permit.Reference!)?.Good;
-            shop.Equipment = row.Company?.Equipment ?? row.Equipment ?? lots.GetValueOrDefault(row.Permit.Tool!)?.Good;
+            foreach (var (good, lot) in new[] { (row.Input, row.Permit.Reference!), (row.Equipment, row.Permit.Tool!) })
+                if (good != null)
+                {
+                    ModuleCatalog.CheckId(good, "good");
+                    Check(MayBeShare(lot));
+                }
+            shop.Input = row.Company?.Input ?? row.Input;
+            shop.Equipment = row.Company?.Equipment ?? row.Equipment;
             Check(row.Input == null || row.Input != row.Permit.Good);
             shops.Add(row.Permit.EventId, shop);
         }
@@ -282,6 +288,8 @@ internal sealed partial class Commerce
         Load(state.BatchTicks, batchTicks, n => n);
         Load(state.UsedTools, usedTools, n => n);
         Load(state.BatchTools, batchTools, n => n);
+        Load(state.UsedOnTheWay, usedOnTheWay, n => n);
+        Load(state.BatchOnTheWay, batchOnTheWay, n => n);
         CheckState();
         // Standing offers follow from the policies, so this changes nothing in a sound save.
         if (policies.Count != 0) Quote();
@@ -337,7 +345,8 @@ internal sealed partial class Commerce
         Check(leaseRecords.Values.All(l => l.FirmId == null || firmRecords.TryGetValue(l.FirmId, out var firm) && firm.LeaseIds.Contains(l.LeaseId)));
         Check(firmRecords.Values.All(f => f is { RentPaid: >= 0, RepairsPaid: >= 0 } && Different(f.Sites) && Different(f.LeaseIds)));
         Check(firmRecords.Values.All(f => f.LeaseIds.All(id => leaseRecords.TryGetValue(id, out var lease) && (lease.FirmId, lease.Tenant) == (f.FirmId, f.Owner) && f.Sites.Contains(lease.Site))));
-        Check(new[] { lastWork, freightTicks, batchTicks, usedTools, batchTools }.All(ticks => ticks.Values.All(at => at >= 0 && at <= Tick)));
+        Check(usedOnTheWay.Keys.Concat(batchOnTheWay.Keys).All(id => deliveries.ContainsKey(id) || crewPool.ContainsKey(id) || caravanCargo.ContainsKey(id)));
+        Check(new[] { lastWork, freightTicks, batchTicks, usedTools, batchTools, usedOnTheWay, batchOnTheWay }.All(ticks => ticks.Values.All(at => at >= 0 && at <= Tick)));
         static bool Different(IEnumerable<string> names)
         {
             var seen = new HashSet<string>(StringComparer.Ordinal);

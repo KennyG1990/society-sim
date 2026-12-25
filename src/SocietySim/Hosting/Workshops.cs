@@ -122,7 +122,7 @@ internal sealed partial class Commerce
     private sealed class Shop(Trade permit)
     {
         public readonly Trade Permit=permit;
-        // What its material and its tool were when it opened. Other goods can have their names since then.
+        // What its material and its tool were when it opened, if other goods can have their names since then.
         public string? Input,Equipment;
         public Business? Company;
         public string Tool=>Company?.Tool??Permit.Tool!;
@@ -183,10 +183,13 @@ internal sealed partial class Commerce
         var input=Free(t.Reference!,who);
         Check(input.Site==t.Site && input.Good!=t.Good && Free(t.Tool!,who).Site==t.Site);
         WorkshopLimit.Require(OpenShops);
-        var created=new Shop(t) { Input=input.Good,Equipment=lots[t.Tool!].Good };
+        var created=new Shop(t) { Input=Watched(t,t.Reference!),Equipment=Watched(t,t.Tool!) };
         StartCompany(created,input,lots[t.Tool!]);
         shops.Add(t.EventId,created);
     }
+
+    // While it's open, the trade that opened it keeps all names taken but those of an heir's share. A business gets more goods later.
+    private string? Watched(Trade permit,string lot)=>permit.Business!=null || MayBeShare(lot) ? lots[lot].Good : null;
 
     private bool Ready(string id,Trade p,string? good)=>lots.TryGetValue(id,out var l) && l.Site==p.Site &&
         l.Owner==p.ActorId && l.Holder==p.ActorId && l.Condition>0 && !Listed(id) &&
@@ -314,6 +317,7 @@ internal sealed partial class Commerce
         if (shiftsLeft.ContainsKey(t.BidId!) && --shiftsLeft[t.BidId!]==0) RemoveApplication(t.BidId!);
         var tool=lots[s.Tool];
         lots[tool.Id]=tool with { Condition=tool.Condition-1 };
+        NameUse(t.EventId,t.Tick);
         lots.Add(t.EventId,new(t.EventId,t.ActorId,t.ActorId,t.Site!,t.Good!,t.Units));
         offers.Add(t.EventId,new(t.EventId,t.ActorId,t.EventId,t.Price,t.Units));
         production[t.EventId]=s;

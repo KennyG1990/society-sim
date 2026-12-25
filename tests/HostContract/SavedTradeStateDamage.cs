@@ -44,11 +44,11 @@ internal static partial class SavedTradeStateContract
 
     // What only trades that are gone could tell. A change to anything else is noticed, also without them.
     private static readonly string[] OnlyOldTradesKnew = [
-        "applications -", "bases", "batchTicks", "batchTools", "bids -", "caravanCargo.condition", "carriers -", "crewPool.condition",
+        "applications -", "bases", "batchOnTheWay", "batchTicks", "batchTools", "bids -", "caravanCargo.condition", "carriers -", "crewPool.condition",
         "deliveries.carrier", "deliveries.condition", "deliveries.picked", "deliveries.site", "firmRecords", "firms -", "freightTicks", "lastWork",
         "leases.active", "leases.repairsPaid", "loans.balance", "loans.defaulted", "lots", "nextDrop", "offers -", "offers.units", "plans.failed",
         "plans.pickup +1", "plans.pickup -1", "plans.remaining", "plans.state of another row", "policies -", "policies.units", "production -", "production of another row", "selling", "served", "shiftsLeft",
-        "shipments -", "shops.closed", "shops.company", "shops.equipment", "shops.expenses", "shops.input", "shops.produced", "shops.revenue", "shortages -", "shortages.buyers -", "usedTools"];
+        "shipments -", "shops.closed", "shops.company", "shops.equipment", "shops.expenses", "shops.input", "shops.produced", "shops.revenue", "shortages -", "shortages.buyers -", "usedOnTheWay", "usedTools"];
 
     // These add up over time, so only the old trades knew how much is too much.
     private static readonly string[] NoLimit = [
@@ -66,7 +66,7 @@ internal static partial class SavedTradeStateContract
         var tried = Tried(samples, 200);
         var opened = tried.Where(o => o.Opened && !MayOpen(o.Name)).ToArray();
         Require(opened.Length == 0, $"{opened.Length} changed states opened without old trades, such as {string.Join("; ", opened.Take(5).Select(o => o.Where))}");
-        HowMany("states", tried.Count(o => o.Opened), tried.Length, 297);
+        HowMany("states", tried.Count(o => o.Opened), tried.Length, 284);
         // Far fewer than none are so many too few that it can't be counted.
         var first = JsonNode.Parse(samples[0].Book)!.AsObject();
         first["state"]!["trades"] = long.MinValue;
@@ -143,7 +143,7 @@ internal static partial class SavedTradeStateContract
             catch (Exception e) { wrong.Add($"{c.Name} {e.GetType().Name}"); }
         });
         Require(wrong.IsEmpty, $"{wrong.Count} changed trades weren't refused, such as {string.Join("; ", wrong.Order(StringComparer.Ordinal).Take(5))}");
-        HowMany("trades", fine.Count, all.Count, 2961);
+        HowMany("trades", fine.Count, all.Count, 2965);
     }
 
     // The books are always the same, so it's always the same number that opens. If a rule gets lost, it's more.
@@ -193,7 +193,7 @@ internal static partial class SavedTradeStateContract
                 catch (Exception e) when (e is KeyNotFoundException or InvalidOperationException or ArgumentException or OverflowException) { }
             });
             Require(opened.IsEmpty, $"{opened.Count} changed payments passed{(gone ? " without old trades" : "")}, such as {string.Join("; ", opened.Order(StringComparer.Ordinal).Take(5))}");
-            if (gone) HowMany("payments", fine, picked.Length, 66);
+            if (gone) HowMany("payments", fine, picked.Length, 63);
         }
     }
 

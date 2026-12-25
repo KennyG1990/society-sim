@@ -77,7 +77,7 @@ internal sealed partial class Commerce
         var lot = Free(lotId, from);
         Check(units <= lot.Units);
         Remove(lot, units);
-        CarryUse(lotId, id, now);
+        NameUse(id, now, lotId);
         lots.Add(id, lot with { Id = id, Owner = to, Holder = to, Units = units });
     }
 
@@ -87,6 +87,11 @@ internal sealed partial class Commerce
     private static string ShareName(string lot, int heir) => FormattableString.Invariant($"{lot}/h{heir}");
     private static bool MayBeShare(string lot, int heirs) => Enumerable.Range(0, heirs).Any(i => lot.EndsWith(ShareName("", i), StringComparison.Ordinal) ||
         lot.StartsWith(HashedShare, StringComparison.Ordinal) && lot.EndsWith(FormattableString.Invariant($"/{i}"), StringComparison.Ordinal));
+    private static bool MayBeShare(string lot)
+    {
+        string name = lot.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
+        return name != lot && (name.EndsWith("/h", StringComparison.Ordinal) || lot.StartsWith(HashedShare, StringComparison.Ordinal) && name.EndsWith('/'));
+    }
 
     private void InheritLots(Trade t, string a, string b)
     {
@@ -145,7 +150,7 @@ internal sealed partial class Commerce
                     newRuleApplied = true;
                 }
                 // The first share is never empty. If a tool has worked this tick, that's the one the first heir gets.
-                if (i == 0) CarryUse(item.Id, nextId, t.Tick);
+                NameUse(nextId, t.Tick, i == 0 ? item.Id : null);
                 lots.Add(nextId, item with { Id = nextId, Owner = allocs[i].HeirId, Holder = allocs[i].HeirId, Units = shares[i] });
             }
         }
