@@ -2364,6 +2364,13 @@ internal sealed class QueuesBook
         return stored with { Transitions = [.. stored.Transitions] };
     }
 
+    internal bool HasCapability(string id) => capabilities.ContainsKey(id);
+
+    /// <summary>What a capability needs in any case. Null if it's unknown or switched off.</summary>
+    internal string[]? PrerequisitesOf(string id) => capabilities.TryGetValue(id, out var c) && c.Active ? c.Prerequisites : null;
+
+    internal bool HasFacility(string affiliation, string kind) => facilities.Values.Any(f => f.Enabled && f.FacilityKind == kind && f.AffiliationId == affiliation);
+
     internal CapabilityEvalView EvaluateCapabilities(CapabilityEvalQuery? query, ActorIdentities ids)
     {
         ArgumentNullException.ThrowIfNull(ids);

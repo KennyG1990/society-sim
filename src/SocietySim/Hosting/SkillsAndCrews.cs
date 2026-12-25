@@ -727,6 +727,8 @@ internal sealed class SkillsBook
         };
     }
 
+    internal int LevelAt(string actorId, string domain, long tick) => DecayedLevel(actorId, domain, tick);
+
     private int DecayedLevel(string actorId, string domain, long tick)
     {
         if (!skills.TryGetValue((actorId, domain), out var st) || (st.Completions == 0 && st.StartingLevel == null))

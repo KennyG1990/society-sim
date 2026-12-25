@@ -206,6 +206,7 @@ public sealed partial class EngineSession : IDisposable
                 throw new InvalidDataException("Missing identity state for stored queues history.");
             QueuesBook.Restore(loaded.Queues, ActorIdentities.Restore(loaded.Identities));
         }
+        ValidateLadders(loaded);
         if (loaded.Diplomacy != null)
         {
             if (loaded.Identities == null)
@@ -532,7 +533,7 @@ public sealed partial class EngineSession : IDisposable
         parkedCommandActors = nextParkedCommandActors;
         parkedOwners = parkedBook?.Commitments();
         parkedShifts = parkedBook?.BatchTicks;
-        parkedExits = image.Social?.Events.Where(e=>e.Kind=="exit").Select(e=>e.ActorId).ToHashSet(StringComparer.Ordinal);
+        parkedExits = image.Social?.Events.Where(e=>e.Kind=="exit").GroupBy(e=>e.ActorId,StringComparer.Ordinal).ToDictionary(g=>g.Key,g=>g.First().Tick,StringComparer.Ordinal);
         if (nextLifecycle == null && image.Lifecycle != null)
         {
             var tmpLife = LifecycleBook.Restore(image.Lifecycle, nextIds ?? identities ?? ActorIdentities.Restore(image.Identities!));
@@ -627,6 +628,7 @@ public sealed partial class EngineSession : IDisposable
                 regions.BlocksActorAtSite(actorId, siteId, "facility", identities!);
             behavior.RegionTransitBlocked = regions == null ? null : (actorId, fromSiteId, toSiteId) =>
                 regions.BlocksActorTransit(actorId, fromSiteId, toSiteId, identities!);
+            behavior.RegionNames = regions == null ? null : regions.Names;
             behavior.SensorTargetVisible = sensors == null ? null : (actorId, targetId, siteId, atTick) =>
                 IsSensorTargetVisibleToActor(actorId, targetId, siteId, atTick);
             behavior.SensorSightingDisproven = sensors == null ? null : (actorId, targetId, siteId, sightingTick, atTick) =>
@@ -962,17 +964,17 @@ public sealed partial class EngineSession : IDisposable
     private bool Departed(string actor) => terminalActors.Contains(actor) ||
         lifecycle?.IsInactive(actor) == true ||
         parkedLifecycleInactive?.Contains(actor) == true ||
-        (social != null ? !social.Present(actor) : parkedExits?.Contains(actor)==true);
+        (social != null ? !social.Present(actor) : parkedExits?.ContainsKey(actor)==true);
     // The tick at which somebody died or left for good, also while social is switched off.
     private long? EndedAt(string actor)
     {
         long? died = lifecycle?.DiedAt(actor);
-        long? left = social != null ? social.ExitedAt(actor) : image.Social?.Events.FirstOrDefault(e => e.Kind == "exit" && e.ActorId == actor)?.Tick;
+        long? left = social != null ? social.ExitedAt(actor) : parkedExits != null && parkedExits.TryGetValue(actor, out long tick) ? tick : null;
         return died == null || left < died ? left : died;
     }
     private bool CanWorkLifecycle(string actor) =>
         lifecycle != null ? lifecycle.CanWork(actor) : parkedLifecycleNonWorkers?.Contains(actor) != true;
-    private HashSet<string>? parkedExits;
+    private Dictionary<string, long>? parkedExits;
     private HashSet<string>? parkedLifecycleInactive;
     private HashSet<string>? parkedLifecycleNonWorkers;
     private HashSet<string>? parkedHouseholdActors;

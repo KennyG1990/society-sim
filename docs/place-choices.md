@@ -80,7 +80,7 @@ People think of near places first. With `chance`, everybody gets a slightly diff
 `setCharacter` gives a person's `leanings` from -100 to 100. Later revisions can change them. The first revision can also hold:
 
 - `likings` for kinds of place, from -100 to 100.
-- `parents`: a child begins with the average of what the parents like at that moment, or liked when they died or left. A liking that the host gives goes first.
+- `parents`: a child begins with the average of what the parents like at that moment, or liked when they died or left for good. A liking that the host gives goes first.
 - `upbringing`: how strongly places shape the person. Until the tick `until`, each tick counts `weight` times. After `settle` counted ticks, places weigh as much as what the person began with.
 
 `reportHome` says since when a person lives where, and which `kinds` of place that is. Leave out `siteId` if they live somewhere else or nowhere. The engine works out the likings from the length of each stay, so it doesn't matter how often anybody asks. A place stops shaping somebody when they die, retire or leave for good. If they move away with `recordLifecycle` (`migrate`), the last report counts until there's a new one. Without `upbringing`, places leave no trace.
