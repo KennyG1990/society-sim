@@ -138,7 +138,7 @@ public sealed partial class EngineSession : IDisposable
             if (checkpoint != null)
             {
                 slot = Path.GetFullPath(checkpoint);
-                lease = new FileStream(slot + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                lease = Lock(slot + ".lock");
                 ClearUnfinished(UnfinishedOf(slot));
                 if (expectedHash != null || File.Exists(slot)) image = Read(slot, expectedHash);
                 ValidateLoadedImage(image, plan);
@@ -4124,8 +4124,8 @@ public sealed partial class EngineSession : IDisposable
     private static string UnfinishedOf(string slot) => slot + "." + Convert.ToHexStringLower(SHA256.HashData(
         Encoding.UTF8.GetBytes("unfinished " + Path.GetFileName(slot).ToLowerInvariant())).AsSpan(0, 16)) + ".tmp";
 
-    // What a program had written when it ended in the middle of saving goes the next time (#595), even if only the last step was missing. The save itself has
-    // everything up to then. Only whoever holds the lock of the save writes there. Returns whether the place is free now. If it isn't one of our files, it stays.
+    // What a program had written when it ended in the middle of saving goes the next time (#595), even if only the last step was missing. The save itself is
+    // the last one that was reported as done. Only whoever holds the lock of the save writes there. Returns whether the place is free now. If it isn't one of our files, it stays.
     private static bool ClearUnfinished(string path)
     {
         try
@@ -4294,6 +4294,20 @@ public sealed partial class EngineSession : IDisposable
     {
         path = path[(path.StartsWith("$.", StringComparison.Ordinal) ? 2 : path.StartsWith('$') ? 1 : 0)..];
         return string.Concat(path.Take(200).Select(c => char.IsControl(c) ? '?' : c)) + (path.Length > 200 ? "..." : "");
+    }
+
+    // As long as a session has a save open, this file keeps every other one out. It goes with the session (#587). That's safe everywhere: whoever opens it like
+    // this while it's being deleted gets either a new file or none. Something else that only has the same name isn't deleted.
+    private static FileStream Lock(string path)
+    {
+        for (int tries = 0; ; tries++)
+            try
+            {
+                bool ours = new FileInfo(path) is not { Exists: true, Length: > 0 };
+                return new(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 4096, ours ? FileOptions.DeleteOnClose : FileOptions.None);
+            }
+            // On Windows, a file that is being deleted can't be opened for a moment.
+            catch (UnauthorizedAccessException) when (tries < 20) { Thread.Sleep(1); }
     }
 
     public void Dispose()
