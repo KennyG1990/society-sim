@@ -1752,7 +1752,7 @@ internal sealed class NetworkBook
         string Receipt(MessageState m) => DeterministicId($"{input.EventId}/courier/{m.MessageId}");
         bool Reachable(MessageState m) => depSeq(m.RecipientId) != null && !inTransit.ContainsKey(m.RecipientId);
         bool Expired(MessageState m) => m.Until is long until && until <= input.Tick;
-        if (ready.FirstOrDefault(m => Reachable(m) && !Expired(m) && social.HasEventOrAnnouncement(Receipt(m), input.Tick)) is { } taken)
+        if (!restore && ready.FirstOrDefault(m => Reachable(m) && !Expired(m) && social.HasEventOrAnnouncement(Receipt(m), input.Tick)) is { } taken)
             throw new ArgumentException($"Another event already has the ID '{Receipt(taken)}' that this delivery needs. Use another eventId.");
 
         // Mark any in-flight messages bound to already-aborted caravans as failed.

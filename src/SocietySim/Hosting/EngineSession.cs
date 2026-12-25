@@ -139,8 +139,7 @@ public sealed partial class EngineSession : IDisposable
             {
                 slot = Path.GetFullPath(checkpoint);
                 lease = new FileStream(slot + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-                // What a program had written when it ended in the middle of saving (#595). Only whoever holds the lock writes it, so nobody needs it any more.
-                File.Delete(slot + Unfinished);
+                ClearUnfinished(slot + Unfinished);
                 if (expectedHash != null || File.Exists(slot)) image = Read(slot, expectedHash);
                 ValidateLoadedImage(image, plan);
             }
@@ -4117,16 +4116,34 @@ public sealed partial class EngineSession : IDisposable
     // A save is written to this file first, and replaces the old one once it's complete.
     private const string Unfinished = ".saving.tmp";
 
+    // What a program had written when it ended in the middle of saving goes the next time (#595). Only whoever holds the lock of the save writes there. Returns
+    // whether the place is free now. Anything else that has this name stays, such as another save: only an unfinished one is empty or has no checksum yet.
+    private static bool ClearUnfinished(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                byte[] start = new byte[Header.Length + SHA256.HashSizeInBytes];
+                int read;
+                using (var file = File.OpenRead(path)) read = file.ReadAtLeast(start, start.Length, throwOnEndOfStream: false);
+                if (read == 0 || start.AsSpan().StartsWith("SocietySim.Host/"u8) && !start.AsSpan(Header.Length).ContainsAnyExcept((byte)0)) File.Delete(path);
+            }
+            return !Path.Exists(path);
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return false; }
+    }
+
     private string WriteSnapshot(string path, Image snapshot)
     {
         // Anybody can export to the same place at the same time, so each export needs a name of its own.
-        string temp = path == slot ? path + Unfinished : path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        string temp = path == slot && ClearUnfinished(path + Unfinished) ? path + Unfinished : path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         byte[] digest;
         bool useEpoch = checkpointEncoding == "br2";
         bool useCompact = checkpointEncoding == "br1" || useEpoch;
         try
         {
-            using (var output = new FileStream(temp, path == slot ? FileMode.Create : FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 output.Write(useEpoch ? EpochHeader : useCompact ? CompactHeader : Header);
                 output.Write(new byte[SHA256.HashSizeInBytes]);

@@ -96,8 +96,13 @@ internal sealed partial class Institution
                 distributed+=payouts[i];
             }
             payouts[0]+=e.Amount-distributed;
+            string Share(int i) => FormattableString.Invariant($"{e.EventId}/{i}");
+            // Nobody has been paid yet. Halfway through it would be too late to refuse (#593).
+            for (int i=0;!replay && i<multiHeirs.Length;i++)
+                if (payouts[i]>0 && ledger.HasSettlementKey("estate",Share(i)))
+                    throw new ArgumentException($"Another estate has already paid with the ID '{Share(i)}' that this one needs. Use another eventId.");
             for (int i=0;i<multiHeirs.Length;i++)
-                if (payouts[i]>0) ledger.Settle("estate",FormattableString.Invariant($"{e.EventId}/{i}"),owner,multiHeirs[i].HeirId,payouts[i],replay:replay);
+                if (payouts[i]>0) ledger.Settle("estate",Share(i),owner,multiHeirs[i].HeirId,payouts[i],replay:replay);
             foreach (var h in multiHeirs)
                 if (h.CareForDependent is {} dep && body.Dependents.Contains(dep)) body.Guardians[dep]=h.HeirId;
             ledger.Close(owner);
