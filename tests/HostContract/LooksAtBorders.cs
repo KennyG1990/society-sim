@@ -393,9 +393,10 @@ internal static partial class CapabilityLaddersContract
         static JsonNode Look(JsonObject save, int who = 0) => save["behavior"]!["autonomy"]!["minds"]![who]!["sightings"]![0]!;
         var saved = SaveEdits.Read(land.Slot);
         Require(Look(saved)["hidden"]!.ToJsonString() == "[\"mine\",\"pit\"]" && Look(saved, 1)["hidden"]!.ToJsonString() == "[]", $"Setup: {Look(saved).ToJsonString()} and {Look(saved, 1).ToJsonString()}.");
-        foreach (var hidden in new Func<JsonArray>[] { () => new("nowhere"), () => new("mine", "mine"), () => new("mine", null), () => new("mine", "island"), () => new("pit", "mine") })
+        foreach (var hidden in new Func<JsonArray>[] { () => new("nowhere"), () => new("mine", "mine"), () => new("mine", "island"), () => new("pit", "mine") })
             land.Edited("Invalid remembered map", s => Look(s)["hidden"] = hidden());
         land.Edited("Invalid remembered map", s => Look(s, 1)["hidden"] = new JsonArray("mine"));
+        land.Edited("A row is empty.", s => Look(s)["hidden"] = new JsonArray("mine", null));
     }
 
     /// <summary>People come by, look and go on while ways and borders change. A separate log of what each of them could see leads to the same plan.</summary>
