@@ -205,9 +205,11 @@ internal static class DelayedOutcomesContract
         var strike = Defer(s);
         Require(s.TryGetTargetStock("e1", out int left, out _) && left == 0, "Setup: the target must run out.");
         s.DefineAction(new("strike", 2, "east", 1, 1, [new("pressure", 11)]) { Family = "siege" });
+        // The result comes later. Until then, nobody knows that it failed.
+        for (var now = s.ReadAutonomy(new()); now.Tick < 5; now = s.ReadAutonomy(new())) s.AdvanceAutonomy(new(5, 64, now.Batch + 1));
         Require(Report(s, strike.Token, false), "A result for an old version was refused.");
         var record = s.ReadAutonomy(new("cmdr")).Actor!.Experience.Single();
-        Require(record == new Experience("strike", 1, "e1", 0, 1) { FailedAt = 1 }, $"The result was filed under {record}.");
+        Require(record == new Experience("strike", 1, "e1", 0, 1) { FailedAt = 5 }, $"The result was filed under {record}.");
         Require(Family(s, "assault") == (0, 1) && Family(s, "siege") == default, "The result must credit the family it was dispatched under.");
     }
 
