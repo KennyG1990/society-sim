@@ -78,7 +78,7 @@ internal sealed partial class Behavior
         Require(!retiredSites.Contains(id), "This site is retired. A retired site ID can't be used again.");
         Require(CurrentMapRevision < int.MaxValue && c.Revision == CurrentMapRevision + 1 && needsOther == (c.Other != null) &&
             c.Cost is >=1 and <=10000 && (c.Kind=="connect" || c.Cost==1) &&
-            (c.Kind=="measure")==(c.Value!=null) && !(c.Value is < -MaxPoints or > MaxPoints) &&
+            (c.Kind=="measure")==(c.Value!=null) &&
             (sites.ContainsKey(id) || c.Kind=="add"),"Invalid habitat revision.");
         if (retain == null) HabitatChangeLimit.Require(changes.Count);
         if (!restoring)

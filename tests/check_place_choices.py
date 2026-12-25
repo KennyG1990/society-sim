@@ -47,7 +47,7 @@ def check_map(root, client):
                 game.call("addNeed", actorId="cap", needId="rest", level=10)
                 game.call("enrollActor", actorId="cap", home="pier")
                 game.call("defineRubric", rubricId="berth", version=1, weights=[dict(attribute="depth", points=1)])
-                assert game.call("choosePlace", actorId="cap", rubricId="berth")["blocker"] == "unknown"
+                assert game.call("choosePlace", actorId="cap", rubricId="berth")["known"] == 1, "at first they only see where they are"
                 for tick in range(1, 6):
                     game.call("advanceAutonomy", until=tick, budget=8, batch=tick)
                 there = game.call("autonomyStatus", actorId="cap")["actor"]["place"]

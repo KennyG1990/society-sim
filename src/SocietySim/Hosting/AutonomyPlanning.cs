@@ -337,14 +337,18 @@ internal sealed partial class Behavior
 
     // Whether there is an unseen place they'd go to now, for a need or for an open commitment they know no place for.
     // A later commitment worth more can rule out all of them. Then it's no reason to get up, or to stay up. Someone with an
-    // order in hand works on that instead, and waits if they can't, unless they've handed it in.
+    // order in hand works on that instead, and waits if they can't, unless they've handed it in or it's dangerous where they are.
     private bool WouldExplore(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known,
         List<Route> routes, Func<List<Appointment>> later, bool hazardActive, long hereHazardScore)
     {
         string id = mind.Profile.ActorId;
         bool assigned = carrying.TryGetValue(id, out var key);
         if (NextExplorableRoute(id, routes, known, hazardActive) == null) return false;
-        if (!hazardActive && assigned && batches[key!].Deposit == null) return FindWork(mind, batches[key!], identity, known, routes, out _) != null;
+        if (hereHazardScore == 0 && assigned && batches[key!] is { Deposit: null } order)
+        {
+            long value = OrderValue(mind, identity, order);
+            return FindWork(mind, order, identity, known, routes, out _, dares: hazardActive ? way => HazardAllows(way, value, 0) : null) != null;
+        }
         return FindUncoveredNeedExploration(mind, actor, identity, known, routes, null, later, hazardActive, hereHazardScore, 0,
                 out _, out _, out _, out bool nothingLeft) ||
             // In danger they look for shelter before they look around for no particular reason.
@@ -566,7 +570,9 @@ internal sealed partial class Behavior
             RefreshShortagePool(directory);
             if (!carrying.ContainsKey(id))
             {
-                long shortageFloor = Math.Max(Math.Max(plan?.Value ?? 0, waiting), assetValue);
+                // Whoever has left for a commitment doesn't take on work that's worth less. They would only carry it along.
+                long left = previous.Choice?.Reason == "investigate" ? Later().FirstOrDefault(HasLeftFor)?.Value ?? 0 : 0;
+                long shortageFloor = Math.Max(Math.Max(Math.Max(plan?.Value ?? 0, waiting), assetValue), left);
                 if (sustainedRulesByVersion.Count > 0)
                 {
                     bestSus = BestSustainedCandidate(mind, actor, identity, known, routes, hazardActive, hereHazardScore, null);
@@ -593,13 +599,23 @@ internal sealed partial class Behavior
             FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
                 hazardActive, hereHazardScore, hereSeverity, out _, out long worth, out _, out _, told) ? worth : 0;
         bool assigned=carrying.TryGetValue(id,out var key);
+        // As long as they have work to do for an order, they stay with it if they can't go on. Nobody stays where it's dangerous.
+        bool holds=assigned && batches[key!].Deposit==null && hereSeverity==0;
+        bool stuck=false;
+        // What their order is worth, and when they'd be done with it.
+        long orderWorth=0;
+        var times=new OrderTimes();
+        Func<Route,bool>? worthTheWay=null;
+        int? staying=null;
+        Dictionary<Appointment,bool>? inTime=null;
         if (assigned)
         {
             var b=batches[key!];
             long bDeadline=EffectiveDeadline(b);
             var required=new HashSet<string>(StringComparer.Ordinal);
-            long value=OrderValue(mind,identity,b);
-            var choice=FindWork(mind,b,identity,known,routes,out string blocker,shortages:required,dares:hazardActive ? way=>HazardAllows(way,value,hereHazardScore) : null);
+            long value=orderWorth=OrderValue(mind,identity,b);
+            if (hazardActive) worthTheWay=way=>HazardAllows(way,value,hereHazardScore);
+            var choice=FindWork(mind,b,identity,known,routes,out string blocker,shortages:required,dares:worthTheWay,times:times);
             // Work ends a visit even while it can't start. Otherwise the order interrupts the same visit again and again (#391).
             string workReason=b.ShortageTicketId!=null ? "shortage" : "order";
             if (blocker=="capacityHeld" && b.Deposit==null && assetOffer==null)
@@ -631,11 +647,19 @@ internal sealed partial class Behavior
             // Compare before starting work. Investigating reserves neither the operation
             // nor the rumored target. TripToken binds the actual cargo across the detour.
             long threshold=Math.Max(Math.Max(Math.Max(Math.Max(plan?.Value??0, waiting), assetValue), choice==null ? 0 : value), bestSus?.Score ?? 0);
-            bool works=choice!=null && value>Math.Max(Math.Max(plan?.Value??0, waiting), assetValue);
+            // Whoever has left for a commitment goes on, even if they could work on their order again by now. They only turn back if the order
+            // is worth more than whatever they'd have to leave for now. If they can start right here and there's time for all of the order, they do that first.
+            var goingTo=choice!=null && previous.Choice?.Reason=="investigate" && ToLeaveFor() is {} next && next.Value>=value ? next : null;
+            bool underWay=goingTo!=null && !(choice!.Path.Distance==0 && times.Done is {} done && LeavesTimeFor(goingTo,done.Site,tick,known,value,done.At-tick));
+            // They don't stop for anything else that's worth less. They'd do the order after it and come too late. Only a need at 0 doesn't wait.
+            if (plan!=null && plan.Value<=goingTo?.Value && !HelpsAtZero(actor,plan.First.Rule.Effects)) plan=null;
+            bool works=choice!=null && !underWay && value>Math.Max(Math.Max(plan?.Value??0, waiting), assetValue);
+            // Where it's too dangerous for the order, they don't have to look every tick whether they could go on.
+            stuck=choice==null && b.Deposit==null && value>hereHazardScore;
             bool kept=Protected();
             if (mind.Directions!=null &&
                 Investigate(ref mind,identity,actor,known,routes,threshold,ref depart,choice?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,
-                    told => works ? 0 : Unmet(waiting==0 && (hazardActive || b.Deposit!=null), kept, told),plan) is {} lead)
+                    told => works ? 0 : Unmet(waiting==0 && b.Deposit!=null, kept, told),plan) is {} lead)
             {
                 carryingRoute=lead;
                 plan=null;
@@ -673,7 +697,7 @@ internal sealed partial class Behavior
             }
             else if (plan!=null && mind.Goals==null && assetOffer==null)
                 mind=mind with { Choice=new(tick,"need",Value:plan.Value) };
-            else if (!hazardActive && plan==null && waiting==0 && b.Deposit==null && assetOffer==null && bestSus == null)
+            else if (holds && plan==null && waiting==0 && assetOffer==null && bestSus == null && ToLeaveFor()==null)
                 return ClearDiscretionaryForPreemption(mind,workReason) with { Due=tick+1,Priority=Urgency(mind.Profile,tick+1),
                     Choice=new(tick,blocker,key,bDeadline) };
         }
@@ -749,25 +773,80 @@ internal sealed partial class Behavior
         }
         bool blockedForShelter = false;
         Route? route = carryingRoute ?? plan?.First.Route ?? exploreOverrideRoute;
-        // The way to a later commitment, when it's time to leave for it.
+        // In a shelter or with an order they wait as they would at home. Whoever has set off in danger or with an order goes on, even if there would
+        // still be time to wait. In danger they wait somewhere safe once they are there.
+        long EndOf(Appointment a) => Math.Min(a.Start + a.Rule.End - a.Rule.Start, GoalHorizonEnd(a.Rule));
+        // For this window. If they come too late for it, they haven't left for the next one yet.
+        bool HasLeftFor(Appointment a) => previous.Choice is { Reason: "investigate" } going && going.GoalId == a.Rule.GoalId && going.WindowEnd == EndOf(a);
+        long LeavesAt(Appointment a) =>
+            (holds || hereSeverity > 0 && a.Route.Distance > 0) && HasLeftFor(a) ? tick
+                : LeaveAt(a, mind.Place, a.Route.Distance, holds || mind.Shelter != null ? mind.Place : mind.Profile.Home);
+        // For an order that's worth more they'd turn back as soon as they can go on with it. If that's before they could start there, they don't leave.
+        // They don't either if they wouldn't get as far with the order afterwards as if they stayed. A lead isn't compared with the order (#500).
+        bool InTimeForOrder(Appointment a)
+        {
+            if (a.Value >= orderWorth || a.Lead || batches[key!].Deposit != null) return true;
+            inTime ??= new(ReferenceEqualityComparer.Instance);
+            if (!inTime.TryGetValue(a, out bool fits)) inTime.Add(a, fits = Fits());
+            return fits;
+
+            int With(string place, long at, LevelState[] levels, Dictionary<string, int> used, bool waits, bool follow = true) =>
+                GetsTo(mind, batches[key!], identity, known, worthTheWay, new(place, at, levels, used, waits), follow);
+            bool Fits()
+            {
+                staying ??= With(mind.Place, tick, actor.Levels, [], true);
+                if (staying == 0) return true;
+                string place = mind.Place, there = a.Route.Place;
+                long at = tick, start = Math.Max(a.Start, tick + a.Route.Distance);
+                Route? NextWay(string origin, long atTick)
+                {
+                    Route? Pick(List<Route> exits)
+                    {
+                        if (exits.FirstOrDefault(r => r.Place == there) is not { } liked) return null;
+                        long hereDanger = hazardActive ? DangerAt(origin, known) : 0;
+                        foreach (var cand in Ways(liked, origin, known, id, hazardActive))
+                            if (Math.Max(a.Start, atTick + cand.Distance) <= a.Latest &&
+                                (!hazardActive || HazardAllows(cand, a.Value, hereDanger)))
+                                return cand;
+                        return null;
+                    }
+                    return Pick(Routes(origin, known, id)) ?? (Journey(id) != null ? Pick(WeightedRoutes(origin, known, null, id)) : null);
+                }
+                // They look at the order again at every place on the way. While something else for a need waits that's worth more, they don't go on with it.
+                if (waiting < orderWorth)
+                {
+                    var seen = new HashSet<string>(StringComparer.Ordinal) { place };
+                    for (Route? way = a.Route; place != there && way != null; way = NextWay(place, at))
+                    {
+                        at += Travel(known[place], way.First);
+                        place = way.First;
+                        if (place != there && With(place, at, actor.Levels, [], false, follow: false) > 0) return false;
+                        if (!seen.Add(place)) break;
+                    }
+                    if (With(there, start, actor.Levels, [], false, follow: false) > 0) return false;
+                }
+                // Afterwards they take the first work they can get to, or wait. What the commitment uses up is gone by then.
+                var rule = actions[a.Rule.ActionId];
+                long done = start + rule.Duration;
+                var used = new Dictionary<string, int>();
+                if (Serving(mind, a.Rule, known[there], rule.Units, start).MaxBy(t => Expected(mind, new Option(a.Route, t, rule), a.Value)) is { } target) used.Add(target.TargetId, rule.Units);
+                if (ApplyNeedEffects(actor.Levels, rule.Effects, done) is not { } left) return false;
+                int then = With(there, done, left, used, false);
+                return (then > 0 ? then : With(there, done, left, used, true)) >= staying;
+            }
+        }
+        // The later commitment it's time to leave for. One that starts sooner must not make them miss one worth more.
+        Appointment? ToLeaveFor() => Later().OrderByDescending(a => a.Value).FirstOrDefault(a => LeavesAt(a) <= tick && InTimeForOrder(a) &&
+            !Later().Any(b => b.Value > a.Value && b.Rule.GoalId != a.Rule.GoalId && !LeavesTimeFor(b, a.Route, known, a.Value, actions[a.Rule.ActionId].Duration)));
         Route? LeaveForLater()
         {
-            foreach (var a in Later().OrderByDescending(a => a.Value))
+            if (ToLeaveFor() is { } a)
             {
-                // In a shelter they wait as they would at home. Whoever has set off goes on, even if there would still be time to wait. Once they
-                // are there, they wait somewhere safe.
-                bool underWay = hereSeverity > 0 && a.Route.Distance > 0 && previous.Choice is { Reason: "investigate" } going && going.GoalId == a.Rule.GoalId;
-                long leave = underWay ? tick : LeaveAt(a, mind.Place, a.Route.Distance, mind.Shelter != null ? mind.Place : mind.Profile.Home);
-                if (leave > tick)
-                {
-                    if (leave < a.Start) depart = Math.Min(depart, leave);
-                    continue;
-                }
-                // One that starts sooner must not make them miss one worth more.
-                if (Later().Any(b => b.Value > a.Value && b.Rule.GoalId != a.Rule.GoalId && !LeavesTimeFor(b, a.Route, known, a.Value, actions[a.Rule.ActionId].Duration))) continue;
-                mind = mind with { Choice = new(tick, "investigate", a.Rule.GoalId, Math.Min(a.Start + a.Rule.End - a.Rule.Start, GoalHorizonEnd(a.Rule)), a.Value) };
+                mind = mind with { Choice = new(tick, "investigate", a.Rule.GoalId, EndOf(a), a.Value) };
                 return carryingRoute = a.Route;
             }
+            foreach (var later in Later())
+                if (LeavesAt(later) is var leave && leave > tick && leave < later.Start) depart = Math.Min(depart, leave);
             return null;
         }
         // Whoever goes through danger to be on time goes on instead of looking for shelter, even with something left to think about.
@@ -796,8 +875,8 @@ internal sealed partial class Behavior
         }
         if (!assigned && carryingRoute==null && !blockedForShelter && Coordinator != null && Coordinator.TryOrganize(mind, plan == null && waiting == 0 && exploreOverrideRoute == null))
             return ClearDiscretionaryForPreemption(mind, "shared") with { Due = tick + 1, Priority = Urgency(mind.Profile, tick + 1) };
-        // With an order in hand they wait where they are.
-        bool staysPut = assigned && waiting > 0;
+        // With an order in hand they wait where they are, or leave for a commitment. They don't go home or look around instead.
+        bool staysPut = holds || assigned && waiting > 0;
         if (route == null && wants && !thinking && !blockedForShelter && !staysPut)
         {
             if (FindUncoveredNeedExploration(mind, actor, identity, known, routes, null, Later,
@@ -835,16 +914,13 @@ internal sealed partial class Behavior
         {
             mind = ClearDiscretionaryForPreemption(mind, !IsDiscretionaryEnabled(mind) ? "policy" : "priority");
         }
-        if (route == null && plan == null && !thinking && !blockedForShelter)
+        if (route == null && plan == null && !blockedForShelter)
         {
-            if (mind.Place != mind.Profile.Home && !staysPut)
+            if (mind.Place != mind.Profile.Home && !staysPut && !thinking)
                 route = routes.Where(r => r.Place == mind.Profile.Home).SelectMany(r => Ways(r, mind.Place, known, id, hazardActive)).FirstOrDefault(r => r.Danger == 0);
             // They can be far from home, or close to where they have to be next. Going home first could make them late.
-            if (!assigned || staysPut || hazardActive)
-            {
-                if (route != null && Later().Any(a => !CanGoHome(a, route, known))) route = null;
-                if (route == null) route = LeaveForLater();
-            }
+            if (route != null && Later().Any(a => !CanGoHome(a, route, known))) route = null;
+            route ??= LeaveForLater();
         }
         if (route is { Distance: > 0 } && tick <= MaxTick-Travel(known[mind.Place],route.First))
         {
@@ -924,7 +1000,8 @@ internal sealed partial class Behavior
         }
 
         // Sleep until a need will cross its threshold, with a bounded recheck for environmental changes.
-        long delay = ComputeSleepDelay(mind, actor, wants, blockedForShelter, depart, identity, directory);
+        // Nothing else tells them when they can go on with an order.
+        long delay = stuck ? 1 : ComputeSleepDelay(mind, actor, wants, blockedForShelter, depart, identity, directory);
         long nextAssetDue = NextActorAssetDueTick(id);
         if (nextAssetDue > tick && nextAssetDue - tick < delay)
             delay = nextAssetDue - tick;
