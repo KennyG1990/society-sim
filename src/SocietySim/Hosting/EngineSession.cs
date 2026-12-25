@@ -206,6 +206,7 @@ public sealed partial class EngineSession : IDisposable
                 throw new InvalidDataException("Missing identity state for stored queues history.");
             QueuesBook.Restore(loaded.Queues, ActorIdentities.Restore(loaded.Identities));
         }
+        ValidateLadders(loaded);
         if (loaded.Diplomacy != null)
         {
             if (loaded.Identities == null)
@@ -627,6 +628,7 @@ public sealed partial class EngineSession : IDisposable
                 regions.BlocksActorAtSite(actorId, siteId, "facility", identities!);
             behavior.RegionTransitBlocked = regions == null ? null : (actorId, fromSiteId, toSiteId) =>
                 regions.BlocksActorTransit(actorId, fromSiteId, toSiteId, identities!);
+            behavior.RegionNames = regions == null ? null : regions.Names;
             behavior.SensorTargetVisible = sensors == null ? null : (actorId, targetId, siteId, atTick) =>
                 IsSensorTargetVisibleToActor(actorId, targetId, siteId, atTick);
             behavior.SensorSightingDisproven = sensors == null ? null : (actorId, targetId, siteId, sightingTick, atTick) =>

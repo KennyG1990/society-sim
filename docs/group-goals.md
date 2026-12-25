@@ -50,12 +50,14 @@ Supplies are [attributes of a site](place-choices.md#what-a-place-is-like). Give
 
 **A group knows only what its members know**, and takes the newest of it for each place:
 
-- What a member who is there sees now, and what others saw there at their last visit, as long as they remember it.
+- What a member who is there sees now, and what others saw there at their last visit, as long as they remember it. Somebody on their way knows the place that they left as it was.
 - What a member believes from [reports](social.md): the `subject` is the site, the `predicate` is the supply and the `value` is a whole number, such as `"30"`. A report counts only if it's newer than the last visit.
 
-The group builds on a report only if its confidence is at least `sure`. Something less certain is worth a look, no more.
+The group builds on a report only if its confidence is at least `sure`. Something less certain takes nothing away from what the group is sure of. If it's newer and speaks of more, it's worth a look, no more.
 
-Members are the actors with this `affiliationId`. Somebody who leaves or dies takes along what only they knew. A place counts only if the members know a way to it from the group's `siteId`, and at least one of them can go all that way and may do something there. That depends on the [regions](regions.md) on the way and on what each member belongs to. If a border closes the short way to everybody who may work there, the group counts the longer one. Nobody sees a way that a border closes to them, so the group knows it only from somebody who could use it when they looked.
+Members are the actors with this `affiliationId`. Somebody who leaves or dies takes along what only they knew. Somebody who is away with a [caravan](network.md) doesn't count until they're back.
+
+A place counts only if the members know a way to it from the group's `siteId`, and at least one of them can go all that way and may do something there. That depends on the [regions](regions.md) on the way and on what each member belongs to. If a border closes the short way to everybody who may work there, the group counts the longer one. Nobody sees a way that a border closes to them, so the group knows it only from somebody who could use it when they looked. When a border changes, the group judges older looks by the new border. Until a member looks there again, it can miss a way that somebody remembers, or count on one that's gone.
 
 ## The ladder
 
@@ -85,7 +87,7 @@ Everything in a way is needed:
 | --- | --- |
 | `affiliationId`, `siteId` | The group, and where it starts from. |
 | `sure` | How certain a report must be, from 1 to 100. Usually 50. |
-| `current`, `stay` | What the group is working toward, and how many points better something else must be. That keeps it from changing its mind all the time. |
+| `current`, `stay` | What the group is working toward, and how many points better something else must be. That keeps it from changing its mind all the time. If something else is exactly that much better, the lower ID wins. |
 
 ## The answer
 
@@ -95,12 +97,12 @@ Everything in a way is needed:
 - `need` is a need that it serves.
 - `opens` is something that it makes possible. Half of what that would be worth counts.
 
-`reached` lists what the group has. `steps` lists every other capability with a ladder, except those that are switched off:
+`reached` lists what the group has, as in `evaluateCapabilities`: a grant with an `untilTick` ends when `advanceQueues` gets there. `steps` lists every other capability with a ladder, except those that are switched off:
 
 | Field | Meaning |
 | --- | --- |
 | `state` | `now`, `next` or `blocked`. For `next`, the group lacks only capabilities that it could work toward now. |
-| `wayId`, `score` | The best way at this moment, and what the capability is worth after its costs. |
+| `wayId`, `score` | The best way at this moment, and what the capability is worth after its `effort` and `distance`. What a trade costs isn't taken off. |
 | `missing` | What that way lacks: a `supply`, `capability`, `facility` or `skill`, with what they `have` and what they `need`. |
 | `advice` | Only for `blocked`, see below. |
 
@@ -108,6 +110,8 @@ Everything in a way is needed:
 - `trade`: only supplies are missing, all of them can be traded for, and it's still worth it.
 - `without`: work toward something else.
 
+If every way is blocked, `wayId` is the one that the group can do most about. A way with `look` or `trade` comes before one with `without`, and then one that lacks only supplies before one that lacks something else. After that, a report to check comes before a trade, and a trade before a place that nobody has seen. Of two that are still the same, the cheaper one wins, with what the trade costs, and then the lower ID.
+
 If two goals score the same, the lower ID wins. Capabilities that only lead to each other are `blocked`.
 
-The [limits](limits.md) are one ladder for each capability, 16 ways for each ladder, and 16 supplies, capabilities, facilities and skills for each way.
+The [limits](limits.md) are one ladder for each capability, 16 ways, 32 leanings and 32 needs for each ladder, and 16 supplies, capabilities, facilities and skills for each way.

@@ -75,6 +75,15 @@ public sealed partial class EngineSession
         return RecordApplied(Decisions.DefineLadder(ladder, book.HasCapability), CurrentMaxTick(), "behavior", "defineLadder", referenceId: ladder.CapabilityId);
     }
 
+    // A capability never goes away, so a saved ladder can't name one that queues doesn't have. An empty row is refused later.
+    private static void ValidateLadders(Image loaded)
+    {
+        var known = (loaded.Queues?.Capabilities ?? []).Select(c => c.CapabilityId).ToHashSet(StringComparer.Ordinal);
+        foreach (var l in (loaded.Behavior?.Ladders ?? []).Where(l => l != null))
+            foreach (string id in (l.Ways ?? []).SelectMany(w => w?.Capabilities ?? []).Prepend(l.CapabilityId))
+                if (!known.Contains(id)) throw new InvalidDataException($"A saved ladder needs capability '{id}', which isn't defined.");
+    }
+
     /// <summary>What a group works toward next. Nothing changes, and the same world always gives the same answer.</summary>
     public CapabilityPlan PlanCapabilities(CapabilityPlanQuery query)
     {
@@ -176,6 +185,8 @@ internal sealed partial class Behavior
         /// <summary>How pressing each need is.</summary>
         internal required Dictionary<string, int> Needs { get; init; }
         internal Dictionary<string, string?> Scouts { get; } = new(StringComparer.Ordinal);
+        /// <summary>For each supply, the nearest uncertain news that somebody can check.</summary>
+        internal Dictionary<string, (long Ticks, LadderAdvice Look)?> Rumors { get; } = new(StringComparer.Ordinal);
         internal Lazy<LadderAdvice?>? Unseen { get; set; }
     }
 
@@ -185,15 +196,16 @@ internal sealed partial class Behavior
         var kinds = ways.SelectMany(w => w.Supplies ?? []).Select(s => s.Kind).ToHashSet(StringComparer.Ordinal);
         string[] members = [.. ids.ActorIds.Where(a => ids.AffiliationsUnsafe(a)!.Contains(q.AffiliationId, StringComparer.Ordinal) && !Gone(a) && NetworkTransit?.Invoke(a) != true)
             .Order(StringComparer.Ordinal)];
-        // What borders allow depends only on what somebody belongs to.
-        var kin = members.ToLookup(m => RegionTransitBlocked == null ? "" : string.Join('\n', ids.AffiliationsUnsafe(m)!), StringComparer.Ordinal);
+        // What borders allow depends only on what somebody belongs to, and of that only on what a region names.
+        var named = RegionNames?.Invoke();
+        var kin = members.ToLookup(m => named == null ? "" : string.Concat(ids.AffiliationsUnsafe(m)!.Where(named.Contains).Select(a => $"{a.Length}:{a}")), StringComparer.Ordinal);
         var looks = new Dictionary<string, Dictionary<string, Sighting>>(StringComparer.Ordinal);
         var gone = new HashSet<string>(StringComparer.Ordinal);
-        var heard = new Dictionary<(string Site, string Kind), (long Observed, int Certain, int Amount)>();
+        var heard = new Dictionary<(string Site, string Kind, bool Sure), (long Observed, int Certain, int Amount)>();
         foreach (var (first, who) in kin.SelectMany(k => k.Select(m => (k.First(), m))))
         {
             // Everybody sees the place that they are in, but a question isn't a visit, so nobody keeps it.
-            foreach (var s in minds.TryGetValue(who, out var mind) ? Look(mind).Sightings : [])
+            foreach (var s in minds.TryGetValue(who, out var mind) ? Seen(mind) : [])
             {
                 if (!looks.TryGetValue(s.SiteId, out var same)) looks[s.SiteId] = same = new(StringComparer.Ordinal);
                 if (!same.TryGetValue(first, out var other) || s.Tick > other.Tick) same[first] = s;
@@ -201,8 +213,8 @@ internal sealed partial class Behavior
             }
             if (society == null) continue;
             foreach (var (site, kind, amount, certain, observed) in society.Amounts(who, tick, kinds))
-                if (!heard.TryGetValue((site, kind), out var other) || (observed, certain, -amount).CompareTo((other.Observed, other.Certain, -other.Amount)) > 0)
-                    heard[(site, kind)] = (observed, certain, amount);
+                if (!heard.TryGetValue((site, kind, certain >= q.Sure), out var other) || (observed, certain, -amount).CompareTo((other.Observed, other.Certain, -other.Amount)) > 0)
+                    heard[(site, kind, certain >= q.Sure)] = (observed, certain, amount);
         }
         var seen = looks.ToDictionary(l => l.Key, l => Together(l.Value, gone), StringComparer.Ordinal);
         var parties = Parties(q.SiteId, kin, seen);
@@ -217,10 +229,12 @@ internal sealed partial class Behavior
             var known = new List<Stock>();
             foreach (var (site, way) in ticks)
             {
-                seen.TryGetValue(site, out var visit);
+                (long since, int have) = seen.TryGetValue(site, out var visit) ? (visit.Tick, visit.Attributes?.GetValueOrDefault(kind) ?? 0) : (-1, 0);
                 // News counts only if it's newer than the last visit.
-                if (heard.TryGetValue((site, kind), out var news) && !(news.Observed <= visit?.Tick)) known.Add(new(site, news.Amount, way, news.Certain >= q.Sure));
-                else if (visit?.Attributes?.TryGetValue(kind, out int amount) == true) known.Add(new(site, amount, way, true));
+                if (heard.TryGetValue((site, kind, true), out var news) && news.Observed > since) (since, have) = (news.Observed, news.Amount);
+                known.Add(new(site, have, way, true));
+                // Uncertain news takes nothing away from that. If it's newer and speaks of more, it's worth a look.
+                if (heard.TryGetValue((site, kind, false), out var rumor) && rumor.Observed > since && rumor.Amount > have) known.Add(new(site, rumor.Amount, way, false));
             }
             stocks[kind] = [.. known.Where(s => s.Amount > 0).OrderBy(s => s.Ticks).ThenBy(s => s.Site, StringComparer.Ordinal)];
         }
@@ -340,7 +354,12 @@ internal sealed partial class Behavior
             long value = worth[id].Sum(p => p.Points);
             var view = ways[id].OrderBy(v => v.Missing.Length == 0 ? 0 : v.Only(now.Contains) ? 1 : 2).ThenBy(v => v.Cost).ThenBy(v => v.Way.WayId, StringComparer.Ordinal).FirstOrDefault();
             string state = view == null ? "blocked" : view.Missing.Length == 0 ? "now" : view.Only(now.Contains) ? "next" : "blocked";
-            steps.Add(new(id, state, view?.Way.WayId, value - (view?.Cost ?? 0), view?.Missing ?? []) { Advice = view != null && state == "blocked" ? Advise(view, value - view.Cost, group) : null });
+            LadderAdvice? advice = null;
+            // Of blocked ways, the one that they can do most about: rather one that lacks only supplies, and then the cheapest with what a trade costs.
+            if (view != null && state == "blocked")
+                (view, advice) = ways[id].Select(v => (View: v, Help: Advise(v, value - v.Cost, group))).OrderBy(v => v.Help.Rank == Without).ThenBy(v => v.View.Missing.Any(g => g.Kind != "supply"))
+                    .ThenBy(v => v.Help.Rank).ThenBy(v => v.View.Cost + v.Help.Price).ThenBy(v => v.View.Way.WayId, StringComparer.Ordinal).Select(v => (v.View, v.Help.Advice)).First();
+            steps.Add(new(id, state, view?.Way.WayId, value - (view?.Cost ?? 0), view?.Missing ?? []) { Advice = advice });
         }
         long Bonus(string id) => id == q.Current ? q.Stay ?? 0 : 0;
         var pick = steps.Where(s => s.State == "now" && s.Score > 0).OrderByDescending(s => s.Score + Bonus(s.CapabilityId)).ThenBy(s => s.CapabilityId, StringComparer.Ordinal).FirstOrDefault();
@@ -360,19 +379,35 @@ internal sealed partial class Behavior
         return parts;
     }
 
-    // News is cheap to check. Otherwise they trade if it's worth it, look around, or do without.
-    private LadderAdvice Advise(WayView view, long score, GroupView group)
+    private const int Without = 3;
+
+    // News is cheap to check. Otherwise they trade if it's worth it, look around, or do without. The lower the rank, the better.
+    private (int Rank, long Price, LadderAdvice Advice) Advise(WayView view, long score, GroupView group)
     {
         var supplies = view.Missing.Where(g => g.Kind == "supply").ToArray();
         if (score > 0 && supplies.Length > 0)
         {
-            var rumors = supplies.SelectMany(g => group.Stocks[g.Id].Where(s => !s.Sure)).OrderBy(s => s.Ticks).ThenBy(s => s.Site, StringComparer.Ordinal);
-            if (rumors.Select(s => LookAt(s.Site, group)).FirstOrDefault(a => a != null) is { } check) return check;
-            var prices = view.Way.Supplies!.Where(s => supplies.Any(g => g.Id == s.Kind)).Select(s => s.Trade).ToArray();
-            if (supplies.Length == view.Missing.Length && prices.All(p => p != null) && prices.Sum(p => (long)p!.Value) < score) return new("trade");
-            if (group.Unseen!.Value is { } explore) return explore;
+            if (supplies.Select(g => Rumor(g.Id, group)).OfType<(long Ticks, LadderAdvice Look)>().OrderBy(r => r.Ticks).ThenBy(r => r.Look.SiteId, StringComparer.Ordinal).Select(r => r.Look).FirstOrDefault() is { } check) return (0, 0, check);
+            var prices = view.Way.Supplies!.Where(s => supplies.Any(g => g.Id == s.Kind)).Select(s => (long?)s.Trade).ToArray();
+            if (supplies.Length == view.Missing.Length && prices.All(p => p != null) && prices.Sum() is long price && price < score) return (1, price, new("trade"));
+            if (group.Unseen!.Value is { } explore) return (2, 0, explore);
         }
-        return new("without");
+        return (Without, 0, new("without"));
+    }
+
+    private (long Ticks, LadderAdvice Look)? Rumor(string kind, GroupView group)
+    {
+        if (!group.Rumors.TryGetValue(kind, out var best))
+        {
+            foreach (var stock in group.Stocks[kind].Where(s => !s.Sure))
+                if (LookAt(stock.Site, group) is { } look)
+                {
+                    best = (stock.Ticks, look);
+                    break;
+                }
+            group.Rumors[kind] = best;
+        }
+        return best;
     }
 
     private LadderAdvice? LookAt(string site, GroupView group)
@@ -404,7 +439,7 @@ internal sealed partial class Behavior
     private void RestoreLadders(Ladder[]? saved)
     {
         if (saved == null) return;
-        Require(saved.Length > 0 && saved.Length <= QueuesBook.MaxCapabilities, "Invalid saved ladders.");
+        Require(saved.Length > 0, "Invalid saved ladders.");
         foreach (var l in saved)
         {
             ArgumentNullException.ThrowIfNull(l);
