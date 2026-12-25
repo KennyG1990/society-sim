@@ -32,7 +32,7 @@ When `checkpointEncoding == "br2"` and `compaction.retainNeedDeltas` is configur
 
 - `HazardReport.Until` (as well as `HazardView.Until` and checkpoint `HazardRecord.Until`) is nullable (`long?`).
 - Active hazards with `Until: null` remain effective indefinitely without renewal heartbeats until explicitly cleared via `reportHazard(..., active: false)`.
-- When `checkpointEncoding == "br2"` and `compaction.retainSettledHazards` (`0..256`) is configured below `MaxHazards` (`256`), `ReportHazard` deterministically prunes older settled hazards (`!Active`, or expired with `ExpiryEmitted` already fired and `tick >= Until`) not referenced by any `Mind.Shelter.ConditionId` once `hazards.Count` reaches `Math.Min(256, Math.Max(retain * 2, retain + 16))` (and frees slots at cap `256`). When omitted, existing strict `MaxHazards = 256` retention applies; simultaneously active or pinned hazards above `256` always fail cleanly with `The limit 'hazards' is reached: 256.`.
+- When `checkpointEncoding == "br2"` and `compaction.retainSettledHazards` (`0..256`) is configured below `MaxHazards` (`256`), `ReportHazard` deterministically prunes older settled hazards (`!Active`, or expired with `ExpiryEmitted` already fired and `tick >= Until`) not referenced by any `Mind.Shelter.ConditionId` or `Mind.Looked.ConditionId` once `hazards.Count` reaches `Math.Min(256, Math.Max(retain * 2, retain + 16))` (and frees slots at cap `256`). When omitted, existing strict `MaxHazards = 256` retention applies; simultaneously active or pinned hazards above `256` always fail cleanly with `The limit 'hazards' is reached: 256.`.
 
 ## 4. Opt-In Settled `WorkOrder` & `ShortageOrder` Runtime Pruning
 

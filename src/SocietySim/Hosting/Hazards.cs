@@ -70,7 +70,10 @@ public sealed record ShelterState(
     public ShelterRoads[]? Roads { get; init; }
 }
 
-public sealed record ShelterRoads(string SiteId, string[] Exits, RouteCost[]? Costs = null);
+public sealed record ShelterRoads(string SiteId, string[] Exits, RouteCost[]? Costs = null)
+{
+    public bool? Sheltered { get; init; }
+}
 
 public sealed record HazardView
 {
@@ -268,9 +271,10 @@ internal sealed partial class Behavior
     }
 
     // The way counts like the destination. Otherwise they would set off, find it isn't worth the danger and turn back, again and again (#458).
-    private static bool HazardAllows(Route route, long candidateValue, long hereHazardScore)
+    // What they do on the spot turns nobody back. So it only has to be worth the danger there is right now, not the one they set off in (DangerScore).
+    private bool HazardAllows(Route route, long candidateValue, long hereHazardScore)
     {
-        long required = Math.Max(hereHazardScore, route.Danger);
+        long required = Math.Max(route.Distance == 0 ? Math.Min(hereHazardScore, DangerNow(route.Place)) : hereHazardScore, route.Danger);
         return required <= 0 || candidateValue > required;
     }
 
@@ -278,7 +282,7 @@ internal sealed partial class Behavior
     private bool HazardAllows(string dest, long candidateValue, Dictionary<string, Sighting> known, long hereHazardScore, List<Route> routes, string actor) =>
         routes.FirstOrDefault(r => r.Place == dest) is { } liked
             ? Ways(liked, routes[0].Place, known, actor, true).Any(way => HazardAllows(way, candidateValue, hereHazardScore))
-            : HazardAllows(new Route(dest, dest, 0, Danger: DangerAt(dest, known)), candidateValue, hereHazardScore);
+            : HazardAllows(new Route(dest, dest, 1, Danger: DangerAt(dest, known)), candidateValue, hereHazardScore);
 
     // The way they prefer can be longer than the fastest one, because of what they remember about roads or because of danger.
     private bool CanHurry(string actor) => Journey(actor) != null || hazards.Count > 0 && AnyActiveHazards();
@@ -780,19 +784,22 @@ internal sealed partial class Behavior
         return result;
     }
 
-    // They do something else now. While the storm goes on, they still know where they have looked for a roof (#495).
-    private Mind StopLooking(Mind mind) => mind with
+    // They do something else now. While the storm goes on, they still know where they have looked for a roof (#495), and that includes this place.
+    private Mind StopLooking(Mind mind)
     {
-        Shelter = null,
-        Looked = mind.Shelter?.CheckedSites != null && AnyGlobalHazardActive() ? mind.Shelter with { Status = "blocked", TargetSiteId = null } : null
-    };
+        if (mind.Shelter is not { CheckedSites: { } looked } search || !AnyGlobalHazardActive()) return mind with { Shelter = null };
+        if (sites[mind.Place].Sheltered != true && !looked.Contains(mind.Place, StringComparer.Ordinal))
+            looked = [.. looked.Append(mind.Place).Order(StringComparer.Ordinal)];
+        return mind with { Shelter = null, Looked = search with { Status = "blocked", TargetSiteId = null, CheckedSites = looked } };
+    }
 
-    // Where they have looked for a roof they don't forget the roads. Otherwise they couldn't get to one behind a place they have forgotten.
+    // While they look for a roof in a storm, they don't forget the roads at places where they have looked or have seen one. Otherwise they couldn't
+    // get to a roof behind a place they have forgotten.
     private Mind KeepRoads(Mind mind)
     {
-        if ((mind.Shelter ?? mind.Looked) is not { CheckedSites: { } looked } search) return mind;
-        var forgotten = mind.Sightings.Where(s => tick - s.Tick >= World.Retention && looked.Contains(s.SiteId, StringComparer.Ordinal))
-            .Select(s => new ShelterRoads(s.SiteId, s.Exits, s.Costs)).ToArray();
+        if ((mind.Shelter ?? mind.Looked) is not { CheckedSites: { } looked } search || !AnyGlobalHazardActive()) return mind;
+        var forgotten = mind.Sightings.Where(s => tick - s.Tick >= World.Retention && (s.Sheltered == true || looked.Contains(s.SiteId, StringComparer.Ordinal)))
+            .Select(s => new ShelterRoads(s.SiteId, s.Exits, s.Costs) { Sheltered = s.Sheltered }).ToArray();
         if (forgotten.Length == 0 && search.Roads?.Any(r => r.SiteId == mind.Place) != true) return mind;
         ShelterRoads[] roads = [.. forgotten.Concat(search.Roads ?? []).Where(r => r.SiteId != mind.Place).DistinctBy(r => r.SiteId, StringComparer.Ordinal)
             .OrderBy(r => r.SiteId, StringComparer.Ordinal)];
@@ -802,11 +809,11 @@ internal sealed partial class Behavior
 
     // Whoever has set off to look for a roof goes on to that place, even if the storm is weaker for a moment. Otherwise they'd turn back and forth
     // between it and what's worth going out for in the weaker one (#495).
-    private static long DangerScore(Mind mind, int severity)
+    private long DangerScore(Mind mind, int severity)
     {
         long now = HazardScore(severity);
-        return severity > 0 && mind.Shelter?.TargetSiteId is { } aim && aim != mind.Place && mind.Choice is { Reason: "shelter", Value: { } left }
-            ? Math.Max(now, left) : now;
+        return severity > 0 && mind.Shelter?.TargetSiteId is { } aim && aim != mind.Place && mind.Choice is { Reason: "shelter", GoalId: { } from, Value: { } left } &&
+            hazards.TryGetValue(from, out var storm) && storm.Scope == "global" && AnyGlobalHazardActive() ? Math.Max(now, left) : now;
     }
 
     // They don't go where they would be late for something that's worth more than the danger (inTime).
@@ -816,30 +823,24 @@ internal sealed partial class Behavior
         string id = mind.Profile.ActorId;
         var checkedSet = new HashSet<string>(StringComparer.Ordinal);
         ShelterRoads[]? roads = null;
+        bool hasGlobal = AnyGlobalHazardActive();
+        // In a storm a roof that's no use right now can be later, so it doesn't count as looked at. Older saves can have some on the list.
+        bool Counts(string place) => !hasGlobal || sites[place].Sheltered != true;
         // On the way another danger can become the worst one. Until they are out of danger, they remember where they have looked (#458).
         if ((mind.Shelter ?? mind.Looked) is { CheckedSites: not null } prev && prev.MapRevision == CurrentMapRevision)
         {
-            foreach (string s in prev.CheckedSites) checkedSet.Add(s);
-            roads = prev.Roads;
+            foreach (string s in prev.CheckedSites.Where(Counts)) checkedSet.Add(s);
+            if (hasGlobal) roads = prev.Roads;
         }
-        // A roof that's no use right now can be later.
-        if (checkedSet.Count < MaxCheckedShelterSites && sites[mind.Place].Sheltered != true)
+        if (checkedSet.Count < MaxCheckedShelterSites && Counts(mind.Place))
             checkedSet.Add(mind.Place);
-        string[]? nextChecked = checkedSet.Count == 0 ? null : [.. checkedSet.Order(StringComparer.Ordinal)];
+        string[] nextChecked = [.. checkedSet.Order(StringComparer.Ordinal)];
         if (roads != null)
         {
             known = new(known, StringComparer.Ordinal);
-            foreach (var r in roads) known.TryAdd(r.SiteId, new(r.SiteId, tick, r.Exits, []) { Costs = r.Costs });
+            foreach (var r in roads) known.TryAdd(r.SiteId, new(r.SiteId, tick, r.Exits, []) { Costs = r.Costs, Sheltered = r.Sheltered });
             allRoutes = Routes(mind.Place, known, id);
         }
-
-        bool hasGlobal = false;
-        foreach (var h in hazards.Values)
-            if (IsHazardEffective(h) && h.Scope == "global")
-            {
-                hasGlobal = true;
-                break;
-            }
 
         var safeRoutes = SafeShelterRoutes(mind.Place, known, id);
         Route? SelectSafe(IEnumerable<Route> pool) => pool
@@ -1043,7 +1044,7 @@ internal sealed partial class Behavior
         string? before = null;
         foreach (var r in sh.Roads)
         {
-            Require(r is { SiteId: not null, Exits: not null } && sh.CheckedSites?.Contains(r.SiteId, StringComparer.Ordinal) == true &&
+            Require(r is { SiteId: not null, Exits: not null } && (r.Sheltered == true || r.Sheltered == null && sh.CheckedSites?.Contains(r.SiteId, StringComparer.Ordinal) == true) &&
                 (before == null || string.CompareOrdinal(before, r.SiteId) < 0) && r.Exits.Length <= MaxNeighborsPerSite &&
                 r.Exits.All(x => x != null && Map.HasExit(r.SiteId, x)) && r.Exits.Distinct(StringComparer.Ordinal).Count() == r.Exits.Length &&
                 (r.Costs ?? []).All(c => c != null && r.Exits.Contains(c.To) && c.Ticks is > 1 and <= 10_000) &&

@@ -532,7 +532,7 @@ internal sealed partial class Behavior
         if (hazardActive)
         {
             sightMap ??= mind.Sightings.ToDictionary(s => s.SiteId, StringComparer.Ordinal);
-            hereHazardScore = DangerScore(mind, PerceivedHazardSeverity(mind.Place, sightMap, out _));
+            hereHazardScore = HazardScore(PerceivedHazardSeverity(mind.Place, sightMap, out _));
             routes = Routes(mind.Place, sightMap, actorId);
         }
 

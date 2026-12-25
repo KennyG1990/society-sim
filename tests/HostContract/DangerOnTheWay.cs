@@ -101,6 +101,13 @@ internal static partial class DangerOnTheWayContract
             SaveEdits.Refuse(manifest, slot, reason, save => edit(save["behavior"]!["autonomy"]!["minds"]!.AsArray().Single(m => (string)m!["profile"]!["actorId"]! == Me)!));
         }
 
+        /// <summary>Opens a copy of their save as an older version could have written it.</summary>
+        internal void Older(Action<JsonNode> edit, Action<EngineSession> use)
+        {
+            Game.Save();
+            SaveEdits.Open(manifest, slot, save => edit(save["behavior"]!["autonomy"]!["minds"]!.AsArray().Single(m => (string)m!["profile"]!["actorId"]! == Me)!), use);
+        }
+
         /// <summary>They keep working on orders until the scene says otherwise.</summary>
         internal bool HoldWork;
 
@@ -1826,7 +1833,7 @@ internal static partial class DangerOnTheWayContract
         ("smaller first", SmallerFirst), ("work farther on", WorkFartherOn), ("two desks", TwoDesks), ("early", Early), ("nowhere near", NowhereNear), ("way back", WayBack),
         ("not any more", NotAnyMore), ("left unfinished", LeftUnfinished), ("saved", Saved),
         ("worst place", WorstPlace), ("only the fast", OnlyTheFast), ("other choices", OtherChoices), ("rights", Rights), ("any map", AnyMap), ("which other", WhichOther), ("roof in time", RoofInTime), ("still in time", StillInTime), ("leads and rights", LeadsAndRights), ("goal ways", GoalWays), ("order ways", OrderWays), ("without danger", WithoutDanger),
-        ("called off", CalledOff), ("before a job opens", BeforeAJobOpens), ("from afar", FromAfar), ("nothing new", NothingNew), ("another end", AnotherEnd), ("back again", BackAgain), ("home again", HomeAgain), ("getting up", GettingUp), ("changing storm", ChangingStorm), ("another storm", AnotherStorm), ("any map in a storm", AnyMapInAStorm), ("long storm", LongStorm), ("any map in a long storm", AnyMapInALongStorm), ("where they looked", WhereTheyLooked), ("when a storm pauses", WhenAStormPauses), ("broken storm saves", BrokenStormSaves),
+        ("called off", CalledOff), ("before a job opens", BeforeAJobOpens), ("from afar", FromAfar), ("nothing new", NothingNew), ("another end", AnotherEnd), ("back again", BackAgain), ("home again", HomeAgain), ("getting up", GettingUp), ("changing storm", ChangingStorm), ("another storm", AnotherStorm), ("any map in a storm", AnyMapInAStorm), ("long storm", LongStorm), ("any map in a long storm", AnyMapInALongStorm), ("where they looked", WhereTheyLooked), ("when a storm pauses", WhenAStormPauses), ("broken storm saves", BrokenStormSaves), ("storm and fire", StormAndFire),
     ];
 
     public static void Check(string directory)

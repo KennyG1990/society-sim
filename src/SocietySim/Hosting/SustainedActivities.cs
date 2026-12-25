@@ -894,7 +894,7 @@ internal sealed partial class Behavior
         var known = BuildPlanningKnown(Look(m));
         var routes = Routes(m.Place, known, m.Profile.ActorId);
         bool hazardActive = hazards.Count > 0 && AnyActiveHazards();
-        long hereHazardScore = hazardActive ? DangerScore(m, PerceivedHazardSeverity(m.Place, known, out _)) : 0;
+        long hereHazardScore = hazardActive ? HazardScore(PerceivedHazardSeverity(m.Place, known, out _)) : 0;
 
         if (!activeSustainedByActor.TryGetValue(report.ActorId, out var occ) ||
             occ.OccurrenceId != report.OccurrenceId || occ.ActivityId != report.ActivityId)
@@ -1196,7 +1196,7 @@ internal sealed partial class Behavior
         // occupied
         var routes = Routes(mind.Place, known, mind.Profile.ActorId);
         bool hazardActive = hazards.Count > 0 && AnyActiveHazards();
-        long hereHazardScore = hazardActive ? DangerScore(mind, PerceivedHazardSeverity(mind.Place, known, out _)) : 0;
+        long hereHazardScore = hazardActive ? HazardScore(PerceivedHazardSeverity(mind.Place, known, out _)) : 0;
         // Soft interruptions require a fresh host SafeInterrupt confirmation at the current tick; stale prior-tick flags must not end early.
         bool freshSafePoint = occ.LastReportTick == tick && occ.LastSafeInterrupt;
         var (decKind, reason2, pendingRel) = EvaluateSustainedOccupancy(

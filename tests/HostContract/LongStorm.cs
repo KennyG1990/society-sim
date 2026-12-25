@@ -210,6 +210,15 @@ internal static partial class DangerOnTheWayContract
             var roofs = new HashSet<string>();
             var storms = new Dictionary<string, (int Revision, long? Until, bool On)>();
             var looked = new SortedSet<string>(StringComparer.Ordinal);
+            var seenRoofs = new HashSet<string>();
+            // They're looking for a roof, and that was the last thing they decided.
+            bool searching = false, lately = false;
+            void Forget()
+            {
+                looked.Clear();
+                seenRoofs.Clear();
+                searching = false;
+            }
             long fire = 0, turns = -1;
             string last = "", burning = "";
             bool Storming() => storms.Values.Any(s => s.On && (s.Until == null || land.Now < s.Until));
@@ -221,22 +230,35 @@ internal static partial class DangerOnTheWayContract
                 {
                     // They've thought about it. More than once in one tick, only the last time is known.
                     bool sure = m.Turns <= turns + 1;
-                    bool shelter = m.Choice?.Tick == now && m.Choice.Reason is "shelter" or "shelterBlocked";
+                    bool shelter = m.Shelter != null && m.Choice is { Reason: "shelter" or "shelterBlocked" } choice && choice.Tick == now;
                     // Under a roof they know enough.
-                    if (m.Shelter?.Status == "sheltered" || Storming() && roofs.Contains(m.Place) && !(now < fire && burning == m.Place)) looked.Clear();
-                    else if (shelter && !roofs.Contains(m.Place)) looked.Add(m.Place);
+                    if (m.Shelter?.Status == "sheltered" || Storming() && roofs.Contains(m.Place) && !(now < fire && burning == m.Place)) Forget();
+                    else if (shelter || searching && lately)
+                    {
+                        searching = true;
+                        if (!roofs.Contains(m.Place)) looked.Add(m.Place);
+                    }
                     else if (!sure && Storming() && (m.Shelter ?? m.Looked)?.CheckedSites?.Contains(m.Place) == true && looked.Add(m.Place)) Interlocked.Increment(ref unclear);
-                    if (!Storming()) Require(m.Looked == null && (m.Shelter == null || now < fire), $"World {seed}, tick {now}, {what}: the storm is over. {Now()}");
+                    if (!Storming()) Require(m.Looked == null && m.Shelter?.Roads == null && (m.Shelter == null || now < fire), $"World {seed}, tick {now}, {what}: the storm is over. {Now()}");
                     turns = m.Turns;
+                    lately = shelter;
+                }
+                // The storm they were hiding from is over, but another one goes on.
+                else if (lately && m.Looked != null)
+                {
+                    if (!roofs.Contains(m.Place)) looked.Add(m.Place);
+                    lately = false;
                 }
                 string Now() => $"{JsonSerializer.Serialize(new { m.Place, m.Shelter, m.Looked, m.Choice, Step = m.Step?.Purpose, Seen = m.Sightings.Select(s => $"{s.SiteId} {s.Tick}") })}, my list {string.Join(' ', looked)}. {last} | {land}";
                 Require(m.Shelter == null || m.Looked == null, $"World {seed}, tick {now}, {what}: two lists. {Now()}");
                 if (!Storming()) return;
                 var list = m.Shelter ?? m.Looked;
+                Require(list?.CheckedSites != null == searching, $"World {seed}, tick {now}, {what}: searching {searching}. {Now()}");
                 Require((list?.CheckedSites ?? []).SequenceEqual(looked), $"World {seed}, tick {now}, {what}: another list of places. {Now()}");
                 var known = list?.Roads ?? [];
-                Require(known.All(r => r.SiteId != m.Place && looked.Contains(r.SiteId) && m.Sightings.All(s => s.SiteId != r.SiteId)), $"World {seed}, tick {now}, {what}: roads they don't need. {Now()}");
-                Require(looked.All(p => p == m.Place || m.Sightings.Any(s => s.SiteId == p) || known.Any(r => r.SiteId == p)), $"World {seed}, tick {now}, {what}: they've forgotten the roads at a place on their list. {Now()}");
+                Require(known.All(r => r.SiteId != m.Place && m.Sightings.All(s => s.SiteId != r.SiteId) && (seenRoofs.Contains(r.SiteId) ? r.Sheltered == true : looked.Contains(r.SiteId) && r.Sheltered == null)), $"World {seed}, tick {now}, {what}: roads they don't need. {Now()}");
+                if (searching) seenRoofs.UnionWith(m.Sightings.Where(s => s.Sheltered == true).Select(s => s.SiteId));
+                Require(looked.Concat(seenRoofs).All(p => p == m.Place || m.Sightings.Any(s => s.SiteId == p) || known.Any(r => r.SiteId == p)), $"World {seed}, tick {now}, {what}: they've forgotten the roads at a place on their list. {Now()}");
                 foreach (var r in known)
                     Require(r.Exits.Order(StringComparer.Ordinal).Select(x => (x, r.Costs?.FirstOrDefault(c => c.To == x)?.Ticks ?? 1)).SequenceEqual(exits[r.SiteId]), $"World {seed}, tick {now}, {what}: other roads at {r.SiteId}. {Now()}");
                 if (known.Length > 0) Interlocked.Increment(ref forgot);
@@ -277,7 +299,7 @@ internal static partial class DangerOnTheWayContract
                     {
                         Storm(land, id, severity, before.Revision + 1, lasts, on);
                         storms[id] = (before.Revision + 1, land.Now + lasts, on);
-                        if (!stormed) looked.Clear();
+                        if (!stormed) Forget();
                     });
                 }
                 if (random.Next(60) == 0 && land.Now >= fire)
@@ -288,7 +310,7 @@ internal static partial class DangerOnTheWayContract
                     Do($"fire {heat} at {place} for {lasts}", () => Require(land.Game.ReportHazard(new($"fire{i}", "site", heat, "fire", land.Now, fire, 1, "watch", [place])), "Setup: fire."));
                 }
                 if (random.Next(150) == 0 && roofs.Count < 2 && places[random.Next(places.Length)] is var roof && roofs.Add(roof))
-                    Do($"roof at {roof}", () => { land.Change("shelter", roof); looked.Clear(); });
+                    Do($"roof at {roof}", () => { land.Change("shelter", roof); Forget(); });
                 if (random.Next(40) == 0 && land.Level("food") is > 0 and var food) Do("hungry", () => land.Lose("food", 1 + random.Next(food)));
                 if (random.Next(50) == 0) Do("reopened", land.Reopen);
                 land.Once(land.Now + 1);
@@ -376,6 +398,7 @@ internal static partial class DangerOnTheWayContract
             const string roads = "Invalid roads on the way to shelter.";
             land.Damaged(roads, me => me["shelter"]!["roads"] = new JsonArray());
             land.Damaged(roads, me => Roads(me)[0] = null);
+            land.Damaged(roads, me => Roads(me)[0]!["sheltered"] = false);
             land.Damaged("doesn't allow null values", me => Roads(me)[0]!["exits"] = null);
             land.Damaged(roads, me => Roads(me)[0]!["exits"]!.AsArray().Add("nowhere"));
             land.Damaged(roads, me => Roads(me)[0]!["exits"]!.AsArray().Add((string)Roads(me)[0]!["exits"]![0]!));

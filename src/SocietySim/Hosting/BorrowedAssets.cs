@@ -1366,7 +1366,7 @@ internal sealed partial class Behavior
         var sightMap = known ?? m.Sightings.ToDictionary(s => s.SiteId, StringComparer.Ordinal);
         var routes = Routes(m.Place, sightMap, who);
         bool hazardActive = hazards.Count > 0 && AnyActiveHazards();
-        long hereHazardScore = hazardActive ? DangerScore(m, PerceivedHazardSeverity(m.Place, sightMap, out _)) : 0;
+        long hereHazardScore = hazardActive ? HazardScore(PerceivedHazardSeverity(m.Place, sightMap, out _)) : 0;
         foreach (var assetId in set.Order(StringComparer.Ordinal))
         {
             var a = assets[assetId];
