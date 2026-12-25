@@ -296,6 +296,18 @@ internal static class PlaceChoicesContract
         town.Game = EngineSession.Connect(Manifest() with { Enable = ["identity", "behavior"] }, town.Slot);
         Require(All() == "9 9 9 67 67", $"With social switched off: {All()}.");
 
+        // Without social, only the record of the retirement says when it was.
+        if (host)
+        {
+            using var few = new Town(directory, "ended-few", [], people: ["mum", "nan"], manifest: Manifest() with { Enable = ["identity", "behavior"] }, host: true);
+            few.Game.SetCharacter(new("mum", 1) { Upbringing = new(0, 1, 100) });
+            few.Game.ReportHome(new("mum", 1, 0, "hub", ["wooded"]));
+            few.Advance(10);
+            few.Game.RetireActor(new("places", "ends-mum", "mum", 1, 0, 10, "gone"));
+            few.Advance(100);
+            Require(few.Game.CharacterStatus(new("mum")).Likings["wooded"] == 9, "Without social, a place still shapes somebody who has retired.");
+        }
+
         // A clock that nobody shares with behavior can be behind. Then the last home doesn't count at all.
         using var slow = new Town(directory, $"slow-{host}", [], people: ["nan"], host: host);
         slow.Game.BindActor(new("gran", "gran", "elder"));
@@ -435,12 +447,15 @@ internal static class PlaceChoicesContract
         brief.Game.DefineRubric(new("noted", 1) { Weights = [new("quiet", 1)] });
         brief.Change("disconnect", "hub", "south");
         Require(brief.Game.ReviseHabitat(new(++brief.Map, "connect", "hub", "south", 9)), "Setup: a long way.");
-        int forgotten = 0, late = 0;
+        int forgotten = 0, late = 0, ate = 0, rested = 0;
         string? trip = null;
         long remembered = 0;
         var last = new Dictionary<string, int>();
-        for (int t = 1; t <= 40; t++)
+        brief.Game.SupplyTarget(new("shelf", "bread", 100, 1));
+        for (int t = 1; t <= 90; t++)
         {
+            // After a while, there's something to eat. Then she stays for a bit, and her memories fade there, too.
+            if (t == 41) brief.Change("attach", "hub", "shelf");
             brief.Advance(1);
             var ada = brief.Game.ReadAutonomy(new("ada")).Actor!;
             string place = ada.Place;
@@ -450,6 +465,8 @@ internal static class PlaceChoicesContract
             long knows = brief.Game.ChoosePlace(new("ada", "noted") { SiteIds = [place] }).Score!.Value;
             Require(knows == (leaves ? remembered : t), $"Tick {t}: {place} is {t}, was {remembered} when she left, and she knows {knows}.");
             if (leaves && t - ada.Sightings.Single(s => s.SiteId == place).Tick >= 5) late++;
+            if (ada.Step?.ActionId != null) ate++;
+            if (ada.Step == null && ada.Sightings.Any(s => s.SiteId != place && t - s.Tick >= 5)) rested++;
             foreach (string site in new[] { "hub", "north", "south", "west" })
             {
                 var note = brief.Game.KnownSite(new("ada", site));
@@ -458,7 +475,7 @@ internal static class PlaceChoicesContract
                 if (t > 7 && !known) forgotten++;
             }
         }
-        Require(forgotten >= 20 && late >= 3, $"Setup: they only forgot {forgotten} times and were on a long way {late} times.");
+        Require(forgotten >= 20 && late >= 3 && ate > 0 && rested > 0, $"Setup: she forgot {forgotten} times, was on a long way {late} times, ate {ate} times and rested {rested} times.");
 
         // Ada is on her way for 50 ticks. She doesn't see what happens behind her, but Eve does.
         using var road = new Town(directory, "road", [], people: ["ada"]);
@@ -771,7 +788,12 @@ internal static class PlaceChoicesContract
         game.SetCharacter(new("ada", 1) { Leanings = Of(("bold", 20), ("calm", 60)), Likings = Of(("damp", 30), ("wooded", -10)), Upbringing = new(5, 3, 7) });
         game.SetCharacter(new("bob", 1) { Parents = ["ada"], Upbringing = new(50, 3, 7) });
         game.ReportHome(new("ada", 1, 0, "west", ["damp"]));
+        // Cid has moved once, after the formative time. That's the most that anybody can have lived so far.
+        game.BindActor(new("cid", "cid", "worker"));
+        game.SetCharacter(new("cid", 1) { Upbringing = new(5, 3, 7) });
+        game.ReportHome(new("cid", 1, 0, "west"));
         town.Advance(9);
+        game.ReportHome(new("cid", 2, town.Now, "east"));
         game.ReportHome(new("bob", 1, town.Now, "east", ["open", "wooded"]));
         town.Advance(3);
         string Answers() => Text(new[] { "ada", "bob" }.Select(w => new { Choice = town.Game.ChoosePlace(new(w, "r") { Explain = true }), Character = town.Game.CharacterStatus(new(w)) }));
@@ -810,6 +832,9 @@ internal static class PlaceChoicesContract
         Edit(x => Choice(x)["characters"]![1]!["lived"] = 28);
         SaveEdits.Open(Manifest(encoding, encoding == "br2" ? 2 : null), town.Slot, x => Choice(x)["characters"]![1]!["lived"] = 27);
         Edit(x => Ada(x)["lived"] = 1);
+        Require((long?)Choice(SaveEdits.Read(town.Slot))["characters"]![2]!["lived"] == 5 * 3 + 4, "Setup: Cid has lived for 19 counted ticks.");
+        Edit(x => Choice(x)["characters"]![2]!["lived"] = 20);
+        Edit(x => Choice(x)["characters"]![2]!["lived"] = -1);
         Edit(x => { for (int i = 0; i < 256; i++) { var more = Of1(x).DeepClone(); more["rubricId"] = $"r{i:000}"; Choice(x)["rubrics"]!.AsArray().Add(more); } });
         Edit(x => { for (int i = 0; i < 63; i++) Ada(x)["livedIn"]![$"k{i:00}"] = 0; });
         Edit(x => Ada(x).Remove("lived"));

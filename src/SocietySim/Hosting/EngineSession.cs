@@ -963,10 +963,10 @@ public sealed partial class EngineSession : IDisposable
         lifecycle?.IsInactive(actor) == true ||
         parkedLifecycleInactive?.Contains(actor) == true ||
         (social != null ? !social.Present(actor) : parkedExits?.Contains(actor)==true);
-    // The tick at which somebody died or left for good, also while the module that knows is switched off.
+    // The tick at which somebody died or left for good, also while social is switched off.
     private long? EndedAt(string actor)
     {
-        long? died = lifecycle != null ? lifecycle.DiedAt(actor) : image.Lifecycle?.Events.FirstOrDefault(e => e.Kind == "death" && e.ActorId == actor)?.Tick;
+        long? died = lifecycle?.DiedAt(actor);
         long? left = social != null ? social.ExitedAt(actor) : image.Social?.Events.FirstOrDefault(e => e.Kind == "exit" && e.ActorId == actor)?.Tick;
         return died == null || left < died ? left : died;
     }
