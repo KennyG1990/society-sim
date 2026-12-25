@@ -92,6 +92,7 @@ internal static class SensorContactsContract
         CheckDefaultCleanSweepAndVillagerMeals(root);
         CheckDecisionPacketContactCaps(root);
         CheckGlobalPolicyWakesAfterSweeps(root);
+        CheckDroppedSweepWakes(root);
         CheckScopedStatusAndPerformance(root);
         Console.WriteLine("PASS: SensorContacts (#261 V6-S3) fidelity, closed-form aging, sweeps, sharing, zero-leak POV barrier, parity & tamper checks.");
     }
@@ -1716,20 +1717,9 @@ internal static class SensorContactsContract
     {
         string slot = Path.Combine(root, "sensor-sweep-only.sim");
         var manifest = Manifest("w-sweep-only", ["behavior"], ["opportunities", "actionOutcomes"]);
-        var s = EngineSession.Connect(manifest, slot);
+        var s = TwoSleepers(manifest, slot);
         try
         {
-            s.DefineNeed(new("focus", 100, 0));
-            s.DefineResource(new("data", 100));
-            s.DefineAction(new("collect", 1, "data", 1, 1, [new("focus", 50)]));
-            s.SupplyTarget(new("tgt", "data", 10, 1));
-            s.SetupAutonomy(new([new("s-home", ["s-out"], []), new("s-out", ["s-home"], ["tgt"])], Execution: "sim"));
-            foreach (string side in new[] { "a", "b" })
-            {
-                s.BindActor(new($"hk-{side}", $"aut-{side}", "drone", Affiliations: [$"aff-{side}"]));
-                s.AddNeed(new($"aut-{side}", "focus", 100));
-                s.EnrollActor(new($"aut-{side}", "s-home"));
-            }
             long batch = 0;
             long Due(string actor) => s.ReadAutonomy(new(actor)).Actor!.Due;
             void Change(long tick, SensorPolicyRequest policy, bool wakes)
@@ -1743,7 +1733,7 @@ internal static class SensorContactsContract
             }
             StepTo(s, 1, ref batch);
             s.ReportAreaSweep(new("sweep", 1, "aff-a", SiteId: "s-out"));
-            Change(2, new("only-ages", 2, StaleAfterTicks: 7), wakes: false);
+            Change(2, new("only-ages", 2, StaleAfterTicks: 7, AllowStaleTargetSelection: true, EnforceBehaviorVisibility: true), wakes: false);
             Change(3, new("on", 3, SweepDisprovesUntrackedSightings: true), wakes: true);
             s.Save();
             s.Dispose();
@@ -1752,6 +1742,54 @@ internal static class SensorContactsContract
             Change(5, new("off-again", 5, SweepDisprovesUntrackedSightings: false), wakes: false);
         }
         finally { s.Dispose(); }
+    }
+
+    private static EngineSession TwoSleepers(HostManifest manifest, string slot, bool region = false, int focus = 100)
+    {
+        var s = EngineSession.Connect(manifest, slot);
+        s.DefineNeed(new("focus", 100, 0));
+        s.DefineResource(new("data", 100));
+        s.DefineAction(new("collect", 1, "data", 1, 1, [new("focus", 50)]));
+        s.SupplyTarget(new("tgt", "data", 10, 1));
+        if (region) s.DefineRegion(new("north-def", 0, "north", SiteIds: ["s-out"]));
+        s.SetupAutonomy(new([new("s-home", ["s-out"], []), new("s-out", ["s-home"], ["tgt"])], Execution: "sim"));
+        foreach (string side in new[] { "a", "b" })
+        {
+            s.BindActor(new($"hk-{side}", $"aut-{side}", "drone", Affiliations: [$"aff-{side}"]));
+            s.AddNeed(new($"aut-{side}", "focus", focus));
+            s.EnrollActor(new($"aut-{side}", "s-home"));
+        }
+        return s;
+    }
+
+    // Only so many places with sweeps are kept. When the oldest one goes, what it had ruled out counts again,
+    // and whoever remembers that place decides again right away (#489).
+    private static void CheckDroppedSweepWakes(string root)
+    {
+        foreach (bool counts in new[] { true, false })
+            foreach (bool region in new[] { false, true })
+            {
+                string name = $"dropped-{counts}-{region}", what = $"sweeps count: {counts}, region: {region}";
+                using var s = TwoSleepers(Manifest(name, ["behavior", "regions"], ["opportunities", "actionOutcomes"]), Path.Combine(root, name + ".sim"), region, focus: 60);
+                s.SetSensorPolicy(new("counts", 0, StaleAfterTicks: 9, SweepDisprovesUntrackedSightings: counts));
+                long batch = 0;
+                long Due(string actor) => s.ReadAutonomy(new(actor)).Actor!.Due;
+                // Both have been to the place once and are home again.
+                StepTo(s, 10, ref batch);
+                foreach (string who in new[] { "aut-a", "aut-b" })
+                    Require(s.ReadAutonomy(new(who)).Actor is { Place: "s-home" } m && m.Sightings.Any(x => x.SiteId == "s-out"), $"Setup: {who} is home and remembers the place.");
+                s.ReportAreaSweep(region ? new("first", 10, "aff-a", RegionId: "north") : new("first", 10, "aff-a", SiteId: "s-out"));
+                // Somebody else sweeps everywhere else, until there's no more room.
+                StepTo(s, 11, ref batch);
+                for (int i = 1; i < 4_096; i++) s.ReportAreaSweep(new($"sweep{i}", 11, "aff-c", SiteId: $"elsewhere{i}"));
+                StepTo(s, 12, ref batch);
+                var (a, b) = (Due("aut-a"), Due("aut-b"));
+                Require(a > 12 && b > 12 && s.SensorStatus().FoldedSweepTicks == null, $"Setup: both sleep, not until {a} and {b}, and nothing is gone.");
+                s.ReportAreaSweep(new("one more", 12, "aff-c", SiteId: "elsewhere"));
+                Require(s.SensorStatus().FoldedSweepTicks == 1, "Setup: one sweep is gone.");
+                Require(Due("aut-a") == (counts ? 12 : a), $"The place counts again for aut-a ({what}), who is due at {Due("aut-a")}.");
+                Require(Due("aut-b") == b, $"Nothing changes for aut-b, whose side hasn't swept ({what}).");
+            }
     }
 
     private static void CheckDecisionPacketContactCaps(string root)

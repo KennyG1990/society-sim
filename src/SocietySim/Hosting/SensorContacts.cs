@@ -998,8 +998,10 @@ internal sealed class SensorsBook
                 affectedAffiliations.Add(aff);
             foreach (string aff in affiliationPolicies.Keys)
                 affectedAffiliations.Add(aff);
-            foreach (var (aff, _, _) in sweepCoverage.Keys)
-                affectedAffiliations.Add(aff);
+            // If all they have is sweeps, only whether those count makes a difference.
+            if (candidate.SweepDisprovesUntrackedSightings != prevDefaultPolicy.SweepDisprovesUntrackedSightings)
+                foreach (var (aff, _, _) in sweepCoverage.Keys)
+                    affectedAffiliations.Add(aff);
         }
 
         foreach (var t in activeTracks.OrderBy(x => x.TrackId, StringComparer.Ordinal).ToArray())
@@ -1401,7 +1403,15 @@ internal sealed class SensorsBook
             if (!sweepCoverage.TryGetValue(covKey, out var covTicks))
             {
                 if (evictSweepKey is { } victimKey && sweepCoverage.Remove(victimKey, out var evicted))
+                {
                     foldedSweepTicks += evicted.Count;
+                    // What it had ruled out counts again, so whoever remembers it has to look again.
+                    if (PolicyFor(victimKey.Aff).SweepDisprovesUntrackedSightings)
+                    {
+                        AddWakeLocation(wakeSites, ref wakeAllSites, victimKey.Scope == "site" ? victimKey.Loc : null, victimKey.Scope == "site" ? null : victimKey.Loc, sitesInRegion);
+                        affectedAffiliations.Add(victimKey.Aff);
+                    }
+                }
                 covTicks = [];
                 sweepCoverage[covKey] = covTicks;
             }
