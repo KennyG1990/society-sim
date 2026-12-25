@@ -135,6 +135,8 @@ internal static class ReportFieldsContract
 
         using var lies = World();
         lies.RecordSocial(new("nature", 0, "ann", "personality") { Personality = new(Honesty: 10) });
+        // Ann knows better.
+        lies.RecordSocial(new("known", 1, "ann", "see", Subject: "mill", Predicate: "stock", Value: "low", Confidence: 80));
         lies.RecordSocial(new("lie", 1, "ann", "lie", Other: "ben", Subject: "mill", Predicate: "stock", Value: "full", Confidence: 90));
         Require(Report(lies, "ann", "ben", basis: "deception").Report == new ReportFields("stock", "full", 90, 0), "What they once lied about: " + Report(lies, "ann", "ben", basis: "deception").Report);
         lies.RecordSocial(new("tale", 2, "ann", "lie", Other: "cat", Subject: "mill", Predicate: "stock", Value: "empty", Confidence: 90) { Text = "Not a grain left." });
@@ -148,6 +150,9 @@ internal static class ReportFieldsContract
         using var s = Told(decides: true);
         s.DefineNeed(new("food", 100, 0));
         s.AddNeed(new("cat", "food", 100));
+        s.ReplaceTurnContext(new(s.TurnContextStatus(new("cat", "dan")).SessionId, "cat", "dan", 1, 0, [new("now", "Dan asks about the mill.", "host")]));
+        DecisionRequest talk = new("cat", 0, MaxEvidence: 16, ListenerId: "dan") { Question = "mill" };
+        Require(Domains(s.PrepareDecision(talk).VisibleEvidence).Contains("turn") && !Domains(s.PrepareDecision(talk with { ExcludeDomains = ["turn"] }).VisibleEvidence).Contains("turn"), "What is being talked about can't be left out.");
         Refused(() => s.PrepareDecision(new("cat", 0) { ExcludeDomains = ["lore"], Domains = ["memory"] }), "both in a decision");
         foreach (string? question in new[] { "mill", null })
         {

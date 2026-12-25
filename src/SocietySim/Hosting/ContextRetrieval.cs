@@ -106,7 +106,7 @@ internal sealed class ContextRetrieval
             (query.ListenerId == null || group.Length is < 1 or > 15 || group.Contains(query.ListenerId) ||
              group.Any(id => !ModuleCatalog.ValidId(id)) || group.Distinct().Count() != group.Length))
             throw new ArgumentException("Use a primary listener and 1–15 distinct additional listeners.");
-        Query = query with { AdditionalListeners = query.AdditionalListeners?.Order(StringComparer.Ordinal).ToArray(), Domains = query.Domains?.ToArray(), Anchors = query.Anchors?.ToArray() };
+        Query = query with { AdditionalListeners = query.AdditionalListeners?.Order(StringComparer.Ordinal).ToArray(), Domains = query.Domains?.ToArray(), ExcludeDomains = query.ExcludeDomains?.ToArray(), Anchors = query.Anchors?.ToArray() };
         bool Selected(string domain) => (enabledDomains == null || enabledDomains.Contains(domain)) && query.Domains?.Contains(domain, StringComparer.Ordinal) != false &&
             query.ExcludeDomains?.Contains(domain, StringComparer.Ordinal) != true;
         var requested = query.Anchors ?? [];
