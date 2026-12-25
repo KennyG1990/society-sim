@@ -21,7 +21,8 @@ internal static class AlwaysFailsContract
         }
         KeepsTryingWhileItPays();
         WorksByNow();
-        ExactlyThen();
+        ExactlyThen(100);
+        ExactlyThen(101);
         TestedOnly();
         WorkedOnceIsEnough();
         OnlyWhatTheyTried();
@@ -158,17 +159,17 @@ internal static class AlwaysFailsContract
         }
     }
 
-    private static void ExactlyThen()
+    private static void ExactlyThen(int remembers)
     {
-        // Once around the ring takes exactly as long as they remember. The cave behind the well is so far that they leave it for last. On the way there
-        // they come past the well, and the last failure is just old enough to try it again.
+        // Once around the ring takes 100 ticks. The cave behind the well is so far that they leave it for last. On the way there they come past the well.
+        // Whoever remembers for 100 ticks tries it again. Whoever remembers for one tick more goes on to the cave first, and that's 90 there and 90 back.
         using var s = EngineSession.Connect(new(1, "ring", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
         s.DefineNeed(new("water", 100, 1));
         s.DefineResource(new("water", 1_000_000));
         s.DefineAction(new("drink", 1, "water", 1, 1, [new("water", 60)]));
         s.SupplyTarget(new("well", "water", 900_000, 1));
         string[] next = ["s1", "s2", "s3", "s4", "s0"];
-        s.SetupAutonomy(new([.. next.Select((to, i) => new Site("s" + i, i == 0 ? [to, "cave"] : [to], i == 0 ? ["well"] : [])), new Site("cave", ["s0"], [])], Execution: "host"));
+        s.SetupAutonomy(new([.. next.Select((to, i) => new Site("s" + i, i == 0 ? [to, "cave"] : [to], i == 0 ? ["well"] : [])), new Site("cave", ["s0"], [])], Execution: "host", Retention: remembers));
         int revision = 0;
         for (int i = 0; i < 5; i++) s.ReviseHabitat(new(++revision, "connect", "s" + i, next[i], 20));
         s.ReviseHabitat(new(++revision, "connect", "s0", "cave", 90));
@@ -176,7 +177,7 @@ internal static class AlwaysFailsContract
         s.AddNeed(new(Who, "water", 60));
         s.EnrollActor(new(Who, "s0"));
         long[] failed = [.. Live(s, 400, (_, _) => false).Select(t => t.Tick)];
-        Require(failed.Length > 3 && failed[2] < 100 && failed[3] == failed[2] + 101, $"Back after exactly 100 ticks, they need one more to try it again: {string.Join(", ", failed)}.");
+        Require(failed.Length > 3 && failed[2] < 100 && (remembers == 100 ? failed[3] == failed[2] + 101 : failed[3] > failed[2] + 180), $"Back after 100 ticks, they remember for {remembers}: {string.Join(", ", failed)}.");
     }
 
     private static void TestedOnly()
