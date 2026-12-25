@@ -47,6 +47,7 @@ public sealed partial class EngineSession
             SensorsObserverTick(id)>input.Tick ||
             social?.HasEventOrAnnouncement(input.EventId, input.Tick)==true)
             throw new InvalidOperationException("Restore social context and resolve existing obligations first.");
+        var whereabouts = book.WhereaboutsOf([id]);
         // This is the last fallible step. Preserve exit semantics if a social authority is present.
         social?.Apply(new(input.EventId,input.Tick,id,"exit"),identities!,null);
         if (social == null)
@@ -59,6 +60,7 @@ public sealed partial class EngineSession
         book.CommitRetirement(input with { SessionId=null });
         terminalActors.Add(id);
         cooperation?.People.Remove(id);
+        book.NoteChanges(whereabouts, identities!.ActorIds);
         bool recorded = RecordApplied(true, input.Tick, "behavior", "retire", eventId: input.EventId,
             actorId: input.ActorId, referenceId: input.Reason);
         NotifyCommandActorLost(id, input.Tick, "retire");

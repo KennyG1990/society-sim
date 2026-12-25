@@ -88,6 +88,8 @@ internal sealed partial class Social
     private readonly HashSet<string> managed = new(StringComparer.Ordinal);
     internal Func<string, string, (int TrustPenalty, int AffinityPenalty, bool Ostracized)>? NormImpact { get; set; }
     internal Func<string, IEnumerable<string>>? NormTargets { get; set; }
+    /// <summary>Somebody has an opinion of a person they had none of before.</summary>
+    internal Action<string, string>? GotToKnow { get; set; }
     private readonly Dictionary<string,MandateRule> constitutions=new(StringComparer.Ordinal);
     private readonly Dictionary<(string Group,string Voter),long> terms=[];
     internal MandateRule? Procedure(string group)=>constitutions.GetValueOrDefault(group);
@@ -344,9 +346,11 @@ internal sealed partial class Social
     private void Change(string who, string other, int trust, int affinity, int obligations = 0, int broken = 0)
     {
         var old = Edge(who, other);
+        bool stranger = GotToKnow != null && !Acquainted(who, other);
         if (!edges.TryGetValue(who, out var map)) edges[who] = map = new(StringComparer.Ordinal);
         map[other] = new(other, Math.Clamp(old.Trust + trust, 0, 100), Math.Clamp(old.Affinity + affinity, -100, 100),
             old.Promises + obligations, old.Broken + broken) { Rivalry=old.Rivalry, CaughtLies=old.CaughtLies };
+        if (stranger) GotToKnow!(who, other);
     }
 
     private Relationship EffectiveEdge(string who, string other)
@@ -401,6 +405,9 @@ internal sealed partial class Social
         bool ostracized = NormImpact?.Invoke(who, other).Ostracized == true;
         return (rel.Trust, rel.Affinity, rel.Rivalry != null, ostracized, rel.CaughtLies ?? 0);
     }
+
+    internal bool Acquainted(string who, string other) =>
+        edges.TryGetValue(who, out var map) && map.ContainsKey(other) || NormTargets?.Invoke(who).Contains(other) == true;
 
     internal IEnumerable<string> KnownPeers(string who)
     {
