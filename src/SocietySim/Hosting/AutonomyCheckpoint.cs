@@ -225,6 +225,7 @@ internal sealed partial class Behavior
             ValidateProgress(mind);
             ValidateOwner(mind, image.LastRequest?.Batch ?? 0);
             ValidateShelter(mind);
+            Require(mind.WaitsAt == null || sites.ContainsKey(mind.WaitsAt), "Unknown place to wait for an order.");
             ValidateDiscretionary(mind, knownMindIds);
             ValidateSuppressions(mind);
             RestoreTerminal(mind);

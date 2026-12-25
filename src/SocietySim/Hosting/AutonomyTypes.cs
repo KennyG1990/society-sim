@@ -132,6 +132,8 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
     public JourneyStop? LastStop { get; init; }
     public TerminalRecord? Terminal { get; init; }
     public ShelterState? Shelter { get; init; }
+    /// <summary>Where they waited to go on with their order, while they're away to look for something they need.</summary>
+    public string? WaitsAt { get; init; }
     public DiscretionaryState? Discretionary { get; init; }
     public ActionSuppression[]? Suppressions { get; init; }
     public DelayedOutcomes? Delayed { get; init; }

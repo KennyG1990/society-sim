@@ -103,7 +103,7 @@ internal sealed partial class Behavior
         var resumingProg=state.OperationProgress is { View.State: "ready" } rp ? rp : null;
         var resumingOp=resumingProg!=null ? rules.FirstOrDefault(r=>r.Id==resumingProg.View.OperationId) : null;
         var reportsHere=routes.Where(r=>reports.TryGetValue((who,r.Place),out var f) &&
-                f.Source==(o.Source??o.Authority) && tick-f.Tick<World.Retention)
+                f.Source==(o.Source??o.Authority) && now+(then==null ? 0 : r.Distance)-f.Tick<World.Retention)
             .Select(r=>known.GetValueOrDefault(r.Place)??new Sighting(r.Place,tick,[],[]))
             .OrderBy(s=>s.SiteId,StringComparer.Ordinal).ToArray();
         // A qualified first worker may hand the batch to a different specialist.
@@ -207,7 +207,7 @@ internal sealed partial class Behavior
                     {
                         bool regBlocked = RegionFacilityBlocked?.Invoke(who, ep.SiteId) == true;
                         bool repDenied = reports.TryGetValue((who, ep.SiteId), out var rep) &&
-                            rep.Source==(o.Source??o.Authority) && tick-rep.Tick<World.Retention &&
+                            rep.Source==(o.Source??o.Authority) && now-rep.Tick<World.Retention &&
                             (!rep.Access || !rep.Accepting);
                         if (regBlocked || repDenied)
                         {
@@ -249,7 +249,7 @@ internal sealed partial class Behavior
                 if (AllEndpointsRetired(activeEndpoints)) Missing("route",depth);
                 else if (o.Endpoints!=null && activeEndpoints.All(ep=>retiredSites.Contains(ep.SiteId) ||
                     (reports.TryGetValue((who,ep.SiteId),out var rf) &&
-                     rf.Source==(o.Source??o.Authority) && tick-rf.Tick<World.Retention &&
+                     rf.Source==(o.Source??o.Authority) && now-rf.Tick<World.Retention &&
                      routes.All(r=>r.Place!=ep.SiteId))))
                     Missing("route",depth);
                 else if (!activeEndpoints.Any(ep=>!retiredSites.Contains(ep.SiteId) && reportsHere.Any(s=>s.SiteId==ep.SiteId)))

@@ -3,15 +3,16 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Text.Json.Nodes;
 using SocietySim.Hosting;
 
 // #503: a work order that can't go on doesn't keep them from looking for something they have nothing left of.
 internal static partial class InTimeForLaterContract
 {
     /// <summary>There is bread in the hall, but they don't know that.</summary>
-    private static Land Hungry(string root, string order, int food, string danger = "none", string roads = "home-hall:1 home-attic:3", int within = 1_000, long from = 500, int importance = 50, bool allDesks = false, string learns = "")
+    private static Land Hungry(string root, string order, int food, string danger = "none", string roads = "home-hall:1 home-attic:3", int within = 1_000, long from = 500, int importance = 50, bool allDesks = false, string learns = "", string? slot = null, string? encoding = null)
     {
-        var land = new Land(Path.Combine(root, $"beside-{Guid.NewGuid():N}.sim"), roads, execution: "host", twoDesks: "hall", bench: "bread", allDesks: allDesks);
+        var land = new Land(slot ?? Path.Combine(root, $"beside-{Guid.NewGuid():N}.sim"), roads, execution: "host", twoDesks: "hall", bench: "bread", allDesks: allDesks, encoding: encoding);
         if (learns != "") land.Learn(learns.Split(' '));
         land.Game.AddNeed(new(Me, "food", food));
         if (order != "none") Give(land, order == "expired" ? "no tool" : order, importance, from, within: order == "expired" ? 1 : within);
@@ -22,7 +23,7 @@ internal static partial class InTimeForLaterContract
     private static string Steps(Land land) => string.Join(" ", land.Log.Where(e => e.Step != null && e.Kind is not ("awaiting" or "return") || e.Kind.StartsWith("sustained")).Select(e => $"{e.Tick}:{e.Kind}>{e.Step?.Destination}"));
 
     private static void Loses(Land land, string need, int by) =>
-        Require(land.Game.ReportNeedDelta(new(Manifest().World, "less-" + need, Me, need, -by, land.Now, "guild", "test")), $"Setup: less {need}.");
+        Require(land.Game.ReportNeedDelta(new(Manifest().World, $"less-{need}-{land.Now}", Me, need, -by, land.Now, "guild", "test")), $"Setup: less {need}.");
 
     private static long? Ate(Land land) => land.Log.FirstOrDefault(e => e.Step?.ActionId == "eat")?.Tick;
 
@@ -35,14 +36,14 @@ internal static partial class InTimeForLaterContract
             using var free = Hungry(root, "none", 0, danger, roads);
             free.To(100);
             Require(Ate(free) != null, $"Setup: without an order they find the bread. {free}");
-            // Only somebody with an order needs a note of what they've left for.
-            Require(free.Notes.All(n => n != "explore"), $"danger {danger}: a note without an order. {free}");
+            // Only somebody with an order needs to know where they wait for it.
+            Require(free.Notes.SetEquals([null]), $"danger {danger}: a note without an order. {free}");
             foreach (string order in Blocked.Append("expired"))
             {
                 using var land = Hungry(root, order, 0, danger, roads);
                 land.To(100);
                 Require(Ate(land) == Ate(free), $"{order}, danger {danger}: they eat at {Ate(land)}, without an order at {Ate(free)}. {land}");
-                Require(land.Notes.Contains("explore"), $"{order}, danger {danger}: no note of what they've left for. {land}");
+                Require(land.Mind.WaitsAt == null && land.Notes.Contains("home") == (order != "handed in") && (order == "handed in" || land.Mind.Place == "home"), $"{order}, danger {danger}: they come back to wait at home. {land}");
             }
             // With only a little left they wait beside the order, unless it's handed in.
             foreach (string order in Blocked)
@@ -104,7 +105,8 @@ internal static partial class InTimeForLaterContract
                 if (i % every == 0) land.Game.ReportFacility(new(Me, "home", "guild", i / every + 1, land.Now, true, true, [], ["wood"]));
                 if (i == 0) Require(land.Game.OpenOrder(new("coat-order", Me, "coat", 1, "raw", "carve", 1, "done", "home", "guild", 1_000, 50)), "Setup: an order.");
             }
-            Require(Ate(land) is < 10, $"Every {every} ticks: they eat at {Ate(land)}. {land}");
+            // They come back for it and see that it isn't enough. Then they wait at home. If the news doesn't reach them in the lane, they've eaten by then.
+            Require(land.Mind.Place == "home" && land.Log.Count(e => e.Kind is "explore" or "seek") <= 8 && (Ate(land) != null || every == 1), $"Every {every} ticks: they don't walk to and fro. {land}");
         }
     }
 
@@ -171,14 +173,14 @@ internal static partial class InTimeForLaterContract
         Give(land, "closed", within: 300);
         land.To(100);
         Require(string.Join(" ", land.Log.Where(e => e.Kind == "explore").Select(e => e.Step!.Destination)) == "hut shed hut home attic", $"They look at each place once. {land}");
-        Require(land.Mind.Place == "attic" && land.Log.All(e => e.Tick < 20 || e.Kind is "idle" or "awaiting"), $"Then they wait. {land}");
+        Require(land.Mind.Place == "home" && land.Log.All(e => e.Tick < 20 || e.Kind is "idle" or "awaiting"), $"Then they wait at home. {land}");
         land.Game.ReportFacility(new(Me, "home", "guild", 2, land.Now, true, true, []));
         land.To(120);
         Require(OrderDone(land), $"They go on with the order when it opens. {land}");
     }
 
-    // They have nothing left and set off for the hall. The workshop opens while they're on the first road. In the lane, the order is worth more than the bread, but they only
-    // turn back if there isn't enough time for both.
+    // They have nothing left and set off for the hall. The workshop opens while they're on the first road. If they know that there's bread in the hall, they only turn back
+    // in the lane if there isn't enough time for both. If they don't know what's there, the order comes first.
     private static void TimeForBoth(string root)
     {
         foreach (bool knows in new[] { false, true })
@@ -193,16 +195,16 @@ internal static partial class InTimeForLaterContract
                 land.To(now + 80);
                 long? work = land.Log.FirstOrDefault(e => e.Kind == "operate")?.Tick - now, hall = land.Log.FirstOrDefault(e => e.Step?.Destination == "hall")?.Tick - now;
                 // The way back from the lane, two ticks of work and one for handing in. With the meal, that's 7 and 1 and 7 ticks before the work. If they don't know what's in
-                // the hall, they look and turn back, because the order is worth more than bread.
-                bool hopeless = within < 9, both = within >= (knows ? 18 : 17);
+                // the hall, they turn back at once.
+                bool hopeless = within < 9, both = knows && within >= 18;
                 string got = $"off to the hall at {hall}, work at {work}, order done {OrderDone(land)}";
-                Require(got == (hopeless ? "off to the hall at 3, work at , order done False" : both ? $"off to the hall at 3, work at {(knows ? 15 : 14)}, order done True" : "off to the hall at 12, work at 6, order done True"),
+                Require(got == (hopeless ? "off to the hall at 3, work at , order done False" : both ? "off to the hall at 3, work at 15, order done True" : "off to the hall at 12, work at 6, order done True"),
                     $"They know the hall {knows}, due in {within}: {got}. {land}");
             }
     }
 
-    // The order opens at home when they're on their way to a place they haven't seen. There's nothing there, and the bread is one place further. An order worth less than bread
-    // waits until they've eaten. For one that's worth more they go back after the first place.
+    // The order opens at home when they're on their way to a place they haven't seen. There's nothing there, and the bread is one place further. They go back after the first
+    // place, whatever the order is worth, and then look on.
     private static void TwoPlacesToLookAt(string root)
     {
         foreach (int importance in new[] { 50, 100 })
@@ -212,11 +214,11 @@ internal static partial class InTimeForLaterContract
             land.Game.ReportFacility(new(Me, "home", "guild", 2, land.Now, true, true, []));
             land.To(80);
             long? work = land.Log.FirstOrDefault(e => e.Kind == "operate")?.Tick;
-            Require(OrderDone(land) && (Ate(land), work) == (importance == 50 ? (7, 15) : (16, 6)), $"Worth {importance}: they eat at {Ate(land)} and work at {work}. {land}");
+            Require(OrderDone(land) && (Ate(land), work) == (16, 6), $"Worth {importance}: they eat at {Ate(land)} and work at {work}. {land}");
         }
     }
 
-    // The workshop is in the lane, on their way to the bread. If it opens before they get there and is worth more, they do the order right away.
+    // The workshop is in the lane, on their way to the bread. If it opens before they get there, they do the order right away. Only bread they know can come first, if it's worth more.
     private static void WorkshopOnTheWay(string root)
     {
         foreach (bool knows in new[] { false, true })
@@ -229,7 +231,7 @@ internal static partial class InTimeForLaterContract
                 land.Game.ReportFacility(new(Me, "lane", "guild", 2, land.Now, true, true, []));
                 land.To(now + 80);
                 long? work = land.Log.FirstOrDefault(e => e.Kind == "operate")?.Tick;
-                Require(OrderDone(land) && work < Ate(land) == (importance == 100) && (importance == 50 || work == now + 3), $"They know the bread {knows}, worth {importance}: they eat at {Ate(land)} and work at {work}. {land}");
+                Require(OrderDone(land) && work == (knows && importance == 50 ? work > Ate(land) ? work : null : now + 3), $"They know the bread {knows}, worth {importance}: they eat at {Ate(land)} and work at {work}. {land}");
             }
     }
 
@@ -247,7 +249,7 @@ internal static partial class InTimeForLaterContract
         Require(Ate(land) == now + 7 && land.Log.FirstOrDefault(e => e.Kind == "operate")?.Tick == now + 15, $"They eat at {Ate(land)}. {land}");
     }
 
-    // They've looked in the lane, and the only other place is on fire. They'd never go there, so they go on with the order. If they can't, they wait where they are.
+    // They've looked in the lane, and the only other place is on fire. They'd never go there, so they go home and go on with the order when they can.
     private static void NobodyLooksInTheFire(string root)
     {
         foreach (bool opens in new[] { true, false })
@@ -257,11 +259,11 @@ internal static partial class InTimeForLaterContract
             if (opens) land.Game.ReportFacility(new(Me, "home", "guild", 2, land.Now, true, true, []));
             land.Game.ReportHazard(new("fire", "site", 100, "fire", land.Now, 400, 1, "watch", ["hall"]));
             land.To(80);
-            Require(Ate(land) == null && OrderDone(land) == opens && land.Mind.Place == (opens ? "home" : "lane"), $"The workshop opens {opens}: they {(opens ? "work" : "wait in the lane")} and don't go into the fire. {land}");
+            Require(Ate(land) == null && OrderDone(land) == opens && land.Mind.Place == "home", $"The workshop opens {opens}: they {(opens ? "work" : "wait at home")} and don't go into the fire. {land}");
         }
     }
 
-    // The only place they haven't seen is behind the fire. They wait where they are, and don't go home.
+    // The only place they haven't seen is behind the fire. They come back to where they waited, and stay there.
     private static void UnseenPlaceBehindTheFire(string root)
     {
         using var land = new Land(Path.Combine(root, "behind.sim"), "home-lane:3 lane-hall:4 hall-attic:1", execution: "host");
@@ -273,7 +275,221 @@ internal static partial class InTimeForLaterContract
         Require(land.Mind.Step is { Purpose: "explore", Destination: "lane" }, $"Setup: they're off to the attic. {land}");
         land.Game.ReportHazard(new("fire", "site", 100, "fire", land.Now, now + 400, 1, "watch", ["hall"]));
         land.To(now + 80);
-        Require(land.Mind.Place == "lane" && !land.Log.Any(e => e.Tick > now + 3 && e.Step != null), $"They wait in the lane. {land}");
+        Require(land.Mind.Place == "home" && !land.Log.Any(e => e.Tick > now + 6 && e.Kind != "idle"), $"They wait at home. {land}");
+    }
+
+    // The way to the workshop is closed when they pass it. There's bread in the hut, or nothing. Afterwards they wait where they'd see it open again, also if they've been to the
+    // hut several times by then.
+    private static void RoadClosedOnTheWay(string root)
+    {
+        foreach (string bread in new[] { "hut", "none" })
+            foreach (bool knows in new[] { false, true })
+                foreach (int opens in new[] { 8, 60, 200 })
+                {
+                    using var land = new Land(Path.Combine(root, $"closed-{Guid.NewGuid():N}.sim"), "home-lane:2 lane-shop:3 lane-hut:4", execution: "host", twoDesks: bread == "none" ? null : bread, bench: "bread");
+                    land.Learn(knows ? ["lane", "shop", "hut"] : ["lane", "shop"]);
+                    land.Game.AddNeed(new(Me, "food", 0));
+                    long now = land.Now;
+                    land.Game.SetPassage(new("lane", "shop", false, 1));
+                    Give(land, "open", where: "shop", within: 5_000);
+                    string what = $"bread in {bread}, they know the hut {knows}, open after {opens}";
+                    for (int i = 0; i < 300 && !OrderDone(land); i++)
+                    {
+                        if (i == opens) land.Game.SetPassage(new("lane", "shop", true, 2));
+                        if (i is 50 or 100 or 150 && bread != "none") Loses(land, "food", 100);
+                        land.To(land.Now + 1);
+                    }
+                    Require(OrderDone(land) && land.Log.Last(e => e.Kind == "operate").Tick - now <= Math.Max(opens, 8) + 16, $"{what}: they see it in time and do the order. {land}");
+                    land.To(land.Now + 40);
+                    Require(Ate(land) != null || bread == "none", $"{what}: they eat. {land}");
+                }
+    }
+
+    // The bread in the hall never works, and the workshop at home opens and closes. They try it, but they don't walk to and fro for good. It makes no difference whether they knew it.
+    private static void BreadNeverWorks(string root)
+    {
+        foreach (bool knows in new[] { false, true })
+            foreach (int retention in new[] { 100, 5_000 })
+                foreach (int importance in new[] { 20, 100 })
+                    foreach (var (open, shut) in new[] { (2, 12), (3, 5), (8, 8) })
+                        for (int phase = 0; phase < open + shut; phase += 3)
+                        {
+                            using var land = new Land(Path.Combine(root, $"never-{Guid.NewGuid():N}.sim"), "home-lane:1 lane-hall:1", execution: "host", twoDesks: "hall", bench: "bread", retention: retention) { Refuses = "eat" };
+                            land.Learn(knows ? ["lane", "hall"] : ["lane"]);
+                            land.Game.AddNeed(new(Me, "food", 0));
+                            Shifts(land, importance, open, shut, phase, 300);
+                            Require(OrderDone(land), $"They know it {knows}, retention {retention}, worth {importance}, open for {open} and closed for {shut} from {phase} on: they do the order. {land}");
+                        }
+    }
+
+    private static void Shifts(Land land, int importance, int open, int shut, int phase, int ticks)
+    {
+        bool Open(long tick) => (tick + phase) % (open + shut) >= shut;
+        bool said = Open(land.Now);
+        int revision = 1;
+        Give(land, said ? "open" : "closed", importance);
+        for (long end = land.Now + ticks; land.Now < end && !OrderDone(land);)
+        {
+            land.To(land.Now + 1);
+            // Nobody closes it while they're at work.
+            if (Open(land.Now) == said || land.Mind.Step?.Work != null) continue;
+            said = !said;
+            land.Game.ReportFacility(new(Me, "home", "guild", ++revision, land.Now, said, true, []));
+        }
+    }
+
+    // Four long roads lead away from home, and they've forgotten the first place before they've seen them all. There's no food anywhere, and the workshop has been open since they
+    // left. They don't look around forever, but come back for the order.
+    private static void ForgetsPlacesFast(string root)
+    {
+        foreach (int importance in new[] { 5, 50, 95 })
+        {
+            using var land = new Land(Path.Combine(root, $"fast-{importance}.sim"), "home-aa:30 home-bb:30 home-cc:30 home-dd:30", execution: "host", retention: 100);
+            land.Game.AddNeed(new(Me, "food", 0));
+            Give(land, "closed", importance, within: 5_000);
+            land.To(1);
+            for (int revision = 2; land.Now < 200; land.To(land.Now + 20))
+                if (land.Mind.Step?.Work == null) land.Game.ReportFacility(new(Me, "home", "guild", revision++, land.Now, true, true, []));
+            Require(land.Log.FirstOrDefault(e => e.Kind == "operate")?.Tick == 60, $"Worth {importance}: they come back after the first place. {land}");
+        }
+    }
+
+    // They've come back for the order, and the workshop is closed again. They wait for it there as long as they remember a place, and only then look on.
+    private static void WaitsButNotForever(string root)
+    {
+        foreach (int retention in new[] { 30, 100 })
+            foreach (bool again in new[] { false, true })
+            {
+                using var land = new Land(Path.Combine(root, $"waits-{retention}-{again}.sim"), "home-lane:3 lane-hall:4", execution: "host", twoDesks: "hall", bench: "bread", retention: retention);
+                land.Game.AddNeed(new(Me, "food", 0));
+                Give(land, "closed", within: 5_000);
+                land.To(1);
+                land.Game.ReportFacility(new(Me, "home", "guild", 2, land.Now, true, true, []));
+                land.To(4);
+                Require(land.Mind.Step is { Purpose: "seek", Destination: "home" }, $"Setup: they turn around in the lane. {land}");
+                land.Game.ReportFacility(new(Me, "home", "guild", 3, land.Now, false, true, []));
+                if (again)
+                {
+                    land.To(6 + retention - 2);
+                    land.Game.ReportFacility(new(Me, "home", "guild", 4, land.Now, true, true, []));
+                }
+                land.To(6 + retention + 60);
+                long left = land.Log.First(e => e.Kind == "explore" && e.Tick > 6).Tick;
+                Require(again ? OrderDone(land) && land.Log.First(e => e.Kind == "operate").Tick == 6 + retention - 2 : left == 6 + retention && Ate(land) == left + 7, $"Retention {retention}, it opens again {again}: they leave at {left}. {land}");
+            }
+    }
+
+    // Whoever leaves an order they can't go on with comes back to where they waited, also from a meal they knew, time and again. If the order is over meanwhile, they go home like
+    // anybody else.
+    private static void ComesBackFromAnywhere(string root)
+    {
+        foreach (bool ends in new[] { false, true })
+        {
+            using var land = Hungry(root, "none", 100, roads: "home-lane:3 lane-hall:4 lane-shop:1", learns: "lane shop hall");
+            Give(land, "open", 60, where: "shop", within: 5_000, takes: 9);
+            for (int i = 0; i < 20 && land.Mind.Place != "lane"; i++) land.To(land.Now + 1);
+            land.Game.ReportFacility(new(Me, "shop", "guild", 2, land.Now, false, true, []));
+            land.To(land.Now + 20);
+            string waits = land.Mind.Place;
+            Require(waits is "lane" or "shop" && land.Mind is { Step: null, WaitsAt: null }, $"Setup: they wait on the way. {land}");
+            for (int meal = 0; meal < 2; meal++)
+            {
+                Loses(land, "food", 100);
+                for (int i = 0; i < 40 && land.Mind.Place != "hall"; i++) land.To(land.Now + 1);
+                Require(land.Mind.Place == "hall" && land.Mind.WaitsAt == waits, $"Setup: they've left. At {land.Mind.Place}, they wait at {land.Mind.WaitsAt}. {land}");
+                if (ends)
+                {
+                    for (int i = 0; i < 9 && land.Mind.Step != null; i++) land.To(land.Now + 1);
+                    Require(land.Game.ReturnOrder(new("coat-order", Me, "guild", 0, land.Mind.Place, "coat", 1, "raw")), "Setup: they give it back.");
+                }
+                land.To(land.Now + 60);
+                Require(land.Mind.WaitsAt == null && land.Mind.Place == (ends ? "home" : waits), $"The order ends {ends}, time {meal}: they come back. They're at {land.Mind.Place}. {land}");
+                if (ends) break;
+            }
+        }
+    }
+
+    // They could take a nap two roads away, which is worth less than the order. Whoever has come back for the order doesn't leave again for that, so they get both.
+    private static void NapFarAway(string root)
+    {
+        foreach (var (open, shut) in new[] { (2, 2), (2, 9), (4, 6) })
+            for (int phase = 0; phase < open + shut; phase++)
+            {
+                using var land = Hungry(root, "none", 100, roads: "home-lane:1 lane-hall:1", learns: "lane hall");
+                land.Game.DefineNeed(new("rest", 100, 0));
+                land.Game.AddNeed(new(Me, "rest", 20));
+                land.Game.DefineSustainedActivity(new("nap", 1, "hall", 1, 1, 20, [new("rest", 5)], StopThreshold: 90, SafeToInterruptBeforeMin: true));
+                bool Open(long tick) => (tick + phase) % (open + shut) >= shut;
+                bool said = Open(land.Now), napped = false;
+                int revision = 1;
+                Give(land, said ? "open" : "closed", 100);
+                long asleep = 0;
+                for (long end = land.Now + 200; land.Now < end;)
+                {
+                    land.To(land.Now + 1);
+                    if (Open(land.Now) != said && land.Mind.Step?.Work == null)
+                    {
+                        said = !said;
+                        if (!OrderDone(land)) land.Game.ReportFacility(new(Me, "home", "guild", ++revision, land.Now, said, true, []));
+                    }
+                    if (land.Game.SustainedActivityStatus(new(Me)).Active.SingleOrDefault() is not { } nap) continue;
+                    string? now = nap.State switch { "entering" => "entered", "occupied" => "occupied", "releasing" => "released", _ => null };
+                    if (now == "entered") (asleep, napped) = (land.Now, true);
+                    if (now != null) land.Game.ReportSustainedActivity(new(Manifest().World, $"{now}-{land.Now}", Me, nap.OccurrenceId, "nap", now, land.Now, now == "entered" ? 0 : (int)(land.Now - asleep), SafeInterrupt: true));
+                }
+                Require(OrderDone(land) && napped, $"Open for {open} and closed for {shut} from {phase} on: the order is done {OrderDone(land)}, they've had a nap {napped}. {land}");
+            }
+    }
+
+    // The host says once that the workshop is open, and people only remember that for a while. The order is worth more than the bread. Only if the news is still good after the
+    // meal do they eat first.
+    private static void EatsIfThereIsTime(string root)
+    {
+        foreach (int retention in new[] { 10, 28 })
+        {
+            using var land = new Land(Path.Combine(root, $"news-{retention}.sim"), "home-lane:1 lane-hall:4", execution: "host", twoDesks: "hall", bench: "bread", retention: retention);
+            land.Learn("lane", "hall");
+            land.Game.AddNeed(new(Me, "food", 0));
+            Give(land, "closed", 100);
+            land.To(land.Now + 1);
+            land.Game.ReportFacility(new(Me, "home", "guild", 2, land.Now, true, true, []));
+            land.To(land.Now + 80);
+            Require(OrderDone(land) && Ate(land) < land.Log.First(e => e.Kind == "operate").Tick == (retention == 28), $"They remember it for {retention} ticks: they eat at {Ate(land)}. {land}");
+        }
+    }
+
+    // It's saved and opened again in every tick while they're away, and it goes on the same way. A save can't name a place that isn't there.
+    private static void SavedWhileAway(string root)
+    {
+        foreach (string? encoding in new[] { null, "br1", "br2" })
+        {
+            string slot = Path.Combine(root, $"away-{encoding}.sim");
+            var manifest = Manifest() with { CheckpointEncoding = encoding };
+            using var once = Hungry(root, "closed", 0, roads: "home-lane:3 lane-hall:4");
+            once.To(40);
+            Land land = Hungry(root, "closed", 0, roads: "home-lane:3 lane-hall:4", slot: slot, encoding: encoding);
+            bool broken = false;
+            for (int i = 1; i <= 40; i++)
+            {
+                land.To(i);
+                bool away = land.Mind.WaitsAt != null;
+                land.Game.Save();
+                land.Dispose();
+                if (!away || broken)
+                {
+                    land.Open(manifest, slot);
+                    continue;
+                }
+                broken = true;
+                static JsonNode Me0(JsonObject save) => save["behavior"]!["autonomy"]!["minds"]![0]!;
+                foreach (string nowhere in new[] { "", "nowhere" }) SaveEdits.Refuse(manifest, slot, "Unknown place to wait for an order.", save => Me0(save)["waitsAt"] = nowhere);
+                SaveEdits.Open(manifest, slot, save => Me0(save)["waitsAt"] = null);
+                land.Open(manifest, slot);
+            }
+            Require(broken && land.ToString() == once.ToString(), $"{encoding ?? "plain"}: opened again {land}\nnever {once}");
+            Require(land.Mind.Place == "home" && !SaveEdits.Read(slot).ToJsonString().Contains("waitsAt", StringComparison.Ordinal), $"{encoding ?? "plain"}: back at home, nothing of it is left. {land}");
+            land.Dispose();
+        }
     }
 
     // They walk to something else that's worth more than looking for food. That isn't looking, so an order that's worth more makes them turn back.
@@ -344,7 +560,9 @@ internal static partial class InTimeForLaterContract
                 land.Commit("job", land.Now, 60, importance, "attic", lead: true);
                 land.To(40);
                 free ??= Steps(land);
-                Require(Steps(land) == free, $"{order}, job worth {importance}: {Steps(land)}\nWithout an order: {free}");
+                // Afterwards they come back to where they waited for the order.
+                string all = Steps(land), then = order is "none" or "handed in" ? "" : " 12:seek>home";
+                Require(all == free + then, $"{order}, job worth {importance}: {all}\nWithout an order: {free}");
             }
         }
         // With a little food left they don't look for more, so that's no reason to stay either.
