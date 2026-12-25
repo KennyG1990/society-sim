@@ -349,4 +349,23 @@ internal static partial class InTimeForLaterContract
             return land;
         }, land => land.Commit("job", land.Now + 1, land.Now + 4, 20, "attic", action: "serve3"), true, "Quick pass must not overwrite retained pass-1 times.After");
     }
+
+    // Already under way for a better commitment when passing the hand-in site with only hand-in left (Op == null):
+    // FindWork must populate times.Done so they spend 1 tick handing the order in before continuing on time.
+    private static void DeliverBeforeLeaving(string root)
+    {
+        using var land = new Land(Path.Combine(root, "deliver-before-leaving.sim"), "home-hall:1 hall-attic:2", execution: "host");
+        land.Learn("hall", "attic");
+        long now = land.Now;
+        land.Game.DefineProcedure(new("carve", 1, [new("cut", "raw", "done", 1, Start: now)]));
+        land.Game.ReportFacility(new(Me, "home", "guild", 1, now, true, true, []));
+        land.Game.ReportFacility(new(Me, "hall", "guild", 1, now, false, true, []));
+        Require(land.Game.OpenOrder(new("coat-order", Me, "coat", 1, "raw", "carve", 1, "done", "hall", "guild", now + 5, 50)), "Setup: order.");
+        land.Commit("job", now + 6, now + 10, 90, "attic");
+        land.To(now + 3);
+        Require(land.Game.OrderStatus(new("coat-order")).Condition == "done" && land.Mind.Choice?.Reason == "investigate", $"Setup: holding final item under way to job. {land} {land.Mind.Choice}");
+        land.Game.ReportFacility(new(Me, "hall", "guild", 2, land.Now, true, true, []));
+        land.To(now + 20);
+        Require(OrderDone(land) && land.Done("job") == now + 6, $"Must deliver finished order on the way before continuing to job: {land}");
+    }
 }
