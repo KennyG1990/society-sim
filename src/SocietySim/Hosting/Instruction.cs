@@ -9,7 +9,7 @@ internal sealed partial class Social
     internal SocialReport PrepareInstruction(SocialEvent e)
     {
         string teacher=e.ActorId, pupil=e.Other!, origin=e.Reference!;
-        Check(e.Tick>=Tick && !HasEventOrAnnouncement(e.EventId) && teacher!=pupil &&
+        Check(e.Tick>=Tick && !HasEventOrAnnouncement(e.EventId, e.Tick) && teacher!=pupil &&
             Member(e.Subject!,teacher) && Member(e.Subject!,pupil) &&
             !Attending(teacher,e.Tick) && !Attending(pupil,e.Tick) &&
             (!inbox.TryGetValue(pupil,out var seen) || !seen.ContainsKey(origin)));

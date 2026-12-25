@@ -45,7 +45,7 @@ public sealed partial class EngineSession
             (households?.LastTick??0)>input.Tick || CoalitionsTick>input.Tick || AffectTick>input.Tick ||
             SkillsTick>input.Tick || NetworkTick>input.Tick || CommandTick>input.Tick ||
             SensorsObserverTick(id)>input.Tick ||
-            social?.HasEventOrAnnouncement(input.EventId)==true)
+            social?.HasEventOrAnnouncement(input.EventId, input.Tick)==true)
             throw new InvalidOperationException("Restore social context and resolve existing obligations first.");
         var whereabouts = book.WhereaboutsOf([id]);
         // This is the last fallible step. Preserve exit semantics if a social authority is present.

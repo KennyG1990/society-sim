@@ -864,7 +864,7 @@ internal sealed partial class AffectBook
                     : $"{c.Kind}@{c.Tick}({c.EvidenceId})"));
         string reasonsPart = snap.Reasons is { Length: > 0 } rs
             ? "; daily reasons: " + string.Join(", ", rs.Select(x => $"{x.Code}({x.Contribution:+#;-#;0})"))
-            : "";
+            : HasDailyPolicy && !dailyInRange ? "; daily mood isn't counted this far back" : "";
         string text = $"Affect mood {snap.Mood} (stress {snap.Stress}, grief {snap.Grief}, resentment {snap.Resentment}, morale {snap.Morale}); causes: {causesSummary}{reasonsPart}";
         yield return new($"affect/{query.ActorId}/summary", "persona", "witnessed", query.ActorId,
             latest.Value, text, Site: null, Kind: "affect", Subject: query.ActorId);

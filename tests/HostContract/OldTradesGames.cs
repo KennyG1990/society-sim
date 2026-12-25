@@ -371,7 +371,7 @@ internal static partial class SavedTradeStateContract
             ("less than nothing held", "held funds", s => { Kept(s)["current"]!["held"]![0]!["funds"] = -1; More(Balance(s, "olga"), "amount", 15); }),
             ("funds held for nobody", "held funds", s => Kept(s)["current"]!["held"]![0]!["buyer"] = "nobody"),
             ("funds held twice", "held funds", s => Kept(s)["current"]!["held"]!.AsArray().Add(Kept(s)["current"]!["held"]![0]!.DeepClone())),
-            ("a hole among the held funds", "held funds", s => Kept(s)["current"]!["held"]!.AsArray().Add(null)),
+            ("a hole among the held funds", "A row is empty.", s => Kept(s)["current"]!["held"]!.AsArray().Add(null)),
             ("a payment to nobody", "Invalid payment", s => Payment(s, p => p["port"] == null)["to"] = "nobody"),
             ("a payment from nobody", "Invalid payment", s => Payment(s, p => p["port"] == null)["from"] = "nobody"),
             ("a payment of nothing", "Invalid payment", s => Payment(s, p => p["port"] == null)["amount"] = 0),

@@ -105,6 +105,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? GroupAudienceVersion { get; init; }
     public int? RankFusionVersion { get; init; }
     public int? LessonLineageVersion { get; init; }
+    public int? ReportFieldsVersion { get; init; }
     public int? ChronicleVersion { get; init; }
     public int? MarketDynamicsVersion { get; init; }
     public int? MarketPricingVersion { get; init; }
@@ -235,7 +236,7 @@ public static class ModuleCatalog
         new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply", "turnContextStatus", "replaceTurnContext"], ["memory"])
         {
             SourcedDialogueVersion = 1, DomainVersion = 1, PreferenceVersion = 1, TurnContextVersion = 1,
-            PracticeScopeVersion = 1, EpisodeRecallVersion = 1, GroupAudienceVersion = 1, RankFusionVersion = 1, LessonLineageVersion = 1,
+            PracticeScopeVersion = 1, EpisodeRecallVersion = 1, GroupAudienceVersion = 1, RankFusionVersion = 1, LessonLineageVersion = 1, ReportFieldsVersion = 1,
             Domains = ["memory", "persona", "faction", "lore", "world", "location", "relationship", "quest",
                 "conversation", "event", "intelligence", "rules", "inventory", "skill"]
         },
