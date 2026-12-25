@@ -21,6 +21,7 @@ internal static class AlwaysFailsContract
         }
         KeepsTryingWhileItPays();
         WorksByNow();
+        ExactlyThen();
         TestedOnly();
         WorkedOnceIsEnough();
         OnlyWhatTheyTried();
@@ -155,6 +156,27 @@ internal static class AlwaysFailsContract
             // The fourth try comes once the third failure is as old as what they remember of places.
             Require(failed.Length == refuses && (refuses < 4 || failed[3] - failed[2] is > 100 and < 200) && tries.Count(t => t.Worked) > 20, $"The well refuses {refuses} times, and then they walk past it for good: {Story(tries)}");
         }
+    }
+
+    private static void ExactlyThen()
+    {
+        // Once around the ring takes exactly as long as they remember. The cave behind the well is so far that they leave it for last. On the way there
+        // they come past the well, and the last failure is just old enough to try it again.
+        using var s = EngineSession.Connect(new(1, "ring", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+        s.DefineNeed(new("water", 100, 1));
+        s.DefineResource(new("water", 1_000_000));
+        s.DefineAction(new("drink", 1, "water", 1, 1, [new("water", 60)]));
+        s.SupplyTarget(new("well", "water", 900_000, 1));
+        string[] next = ["s1", "s2", "s3", "s4", "s0"];
+        s.SetupAutonomy(new([.. next.Select((to, i) => new Site("s" + i, i == 0 ? [to, "cave"] : [to], i == 0 ? ["well"] : [])), new Site("cave", ["s0"], [])], Execution: "host"));
+        int revision = 0;
+        for (int i = 0; i < 5; i++) s.ReviseHabitat(new(++revision, "connect", "s" + i, next[i], 20));
+        s.ReviseHabitat(new(++revision, "connect", "s0", "cave", 90));
+        s.BindActor(new("host-" + Who, Who, "person"));
+        s.AddNeed(new(Who, "water", 60));
+        s.EnrollActor(new(Who, "s0"));
+        long[] failed = [.. Live(s, 400, (_, _) => false).Select(t => t.Tick)];
+        Require(failed.Length > 3 && failed[2] < 100 && failed[3] == failed[2] + 101, $"Back after exactly 100 ticks, they need one more to try it again: {string.Join(", ", failed)}.");
     }
 
     private static void TestedOnly()
