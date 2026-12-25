@@ -244,11 +244,11 @@ internal sealed partial class Commerce
                 shop.Company.Costs.Clear();
                 Load(c.Costs, shop.Company.Costs, n => n);
             }
-            foreach (var (good, lot) in new[] { (row.Input, row.Permit.Reference!), (row.Equipment, row.Permit.Tool!) })
+            foreach (var (good, lot) in new[] { (row.Input, row.Permit.Reference), (row.Equipment, row.Permit.Tool) })
                 if (good != null)
                 {
                     ModuleCatalog.CheckId(good, "good");
-                    Check(MayBeShare(lot));
+                    Check(lot != null && MayBeShare(lot));
                 }
             shop.Input = row.Company?.Input ?? row.Input;
             shop.Equipment = row.Company?.Equipment ?? row.Equipment;

@@ -37,6 +37,8 @@ internal static partial class SavedTradeStateContract
         MarksThatDontFit();
         GoodsThatDontFit();
         WaysThatDontFit();
+        SomethingMissing();
+        OnTheWayForLong();
     }
 
     private static Town TradingVillage(int? keep, string world = "village")
@@ -875,6 +877,61 @@ internal static partial class SavedTradeStateContract
         Later(ordinary, ref tick, 0);
         (save, bank) = (ordinary.Save(), ordinary.SaveBank());
         Require(Refusal("input", "flour") != null && Refusal("equipment", "saw") != null, "It only belongs to the name of an heir's share.");
+    }
+
+    /// <summary>A save in which anything at all is missing opens or is refused, but never with another error. Here a bakery and a carpenter hold goods with the name of an heir's share.</summary>
+    private static void SomethingMissing()
+    {
+        foreach (bool tool in new[] { false, true })
+        {
+            var town = TradingVillage(1_000);
+            Rename(town, tool, tool ? "saw/h1" : "flour/h1");
+            long tick = 2;
+            Later(town, ref tick, 0);
+            string save = town.Save(), bank = town.SaveBank();
+            var fields = new List<string[]>();
+            void Find(JsonNode? node, string[] at)
+            {
+                if (at.Length > 0) fields.Add(at);
+                if (node is JsonObject o) foreach (var (name, value) in o) Find(value, [.. at, name]);
+                if (node is JsonArray a) for (int i = 0; i < a.Count; i++) Find(a[i], [.. at, i.ToString()]);
+            }
+            Find(JsonNode.Parse(save)!["state"], []);
+            Require(fields.Any(f => f[^1] == (tool ? "equipment" : "input")) && fields.Any(f => f[^1] == "reference"), $"Setup: a workshop with a share. {save}");
+            int refused = 0;
+            foreach (string[] field in fields)
+                foreach (bool left in new[] { false, true })
+                {
+                    var node = JsonNode.Parse(save)!.AsObject();
+                    JsonNode at = node["state"]!;
+                    foreach (string step in field[..^1]) at = at is JsonArray rows ? rows[int.Parse(step)]! : at[step]!;
+                    if (at is JsonArray list) { if (left) list.RemoveAt(int.Parse(field[^1])); else list[int.Parse(field[^1])] = null; }
+                    else if (left) at.AsObject().Remove(field[^1]);
+                    else at[field[^1]] = null;
+                    // The text itself can't be read without some of them.
+                    CommerceImage image;
+                    try { image = JsonSerializer.Deserialize<CommerceImage>(node.ToJsonString(), EngineSession.Json)!; }
+                    catch (JsonException) { continue; }
+                    node["state"]!["digest"] = Commerce.StateDigest("village", image.Events, image.State!);
+                    try { new Town("village").Open(node.ToJsonString(), bank); }
+                    catch (InvalidDataException) { refused++; }
+                    catch (Exception e) { throw new Exception($"Without {string.Join('.', field)} ({(left ? "left out" : "null")}): {e.GetType().Name}: {e.Message}"); }
+                }
+            Require(refused >= 40, $"Setup: only {refused} of {2 * fields.Count} are refused.");
+        }
+    }
+
+    /// <summary>A tool is only used up for one tick. Once old trades are dropped after that, the save doesn't mention it any more, even if it's still on its way.</summary>
+    private static void OnTheWayForLong()
+    {
+        var town = TradingVillage(1_000);
+        Saw(town);
+        Do(town, new("sell", "offer", "p5", 1, "saw", Units: 1, Price: 3), new("buy", "buy", "p1", 1, "sell", "p6", "s0", "saw", 1, 3, 0, 99), new("up", "pickup", "p6", 1, "buy", Site: "s0"));
+        Require(town.Save().Contains("\"batchOnTheWay\":{\"buy\":1}", StringComparison.Ordinal), $"Setup: the saw has worked and is on its way. {town.Save()}");
+        long tick = 1;
+        Later(town, ref tick, 0);
+        Require(town.Book.View().Orders.Single().Id == "buy" && !town.Save().Contains("OnTheWay", StringComparison.Ordinal), $"The saw is still on its way, but not used up any more. {town.Save()}");
+        Reopen(town);
     }
 
     /// <summary>What's known about a tool on its way belongs to something that's on its way, and to a tick that has been.</summary>
