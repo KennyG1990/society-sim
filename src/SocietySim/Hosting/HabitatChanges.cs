@@ -1,6 +1,10 @@
 namespace SocietySim.Hosting;
 
-public sealed record HabitatChange(int Revision,string Kind,string SiteId,string? Other=null,int Cost=1);
+public sealed record HabitatChange(int Revision,string Kind,string SiteId,string? Other=null,int Cost=1)
+{
+    /// <summary>The number that measure sets.</summary>
+    public int? Value { get; init; }
+}
 public sealed record RouteCost(string To,int Ticks);
 public sealed record SiteQuery(string ActorId,string SiteId);
 public sealed record SiteKnowledge(string State,int? TravelTicks=null,long? LastVisit=null);
@@ -29,10 +33,9 @@ internal sealed partial class Behavior
     private readonly Dictionary<string,int> detachedAt=new(StringComparer.Ordinal);
     private FoldedPast? foldedMap;
     private MapLists? mapLists;
-    private MapLists Map => mapLists ??= new(sites, retiredSites, detached);
+    private MapLists Map => mapLists ??= new(sites, retiredSites, disconnected, detached);
     private int foldedThrough => foldedMap?.Through ?? 0;
     private MapPast? pastMap;
-    private int nextHabitatFold;
     internal int? RuntimeRetainHabitatChanges { get; set; }
     private Habitat? cachedTargetHabitat;
     private Dictionary<string, string>? targetSiteCache;
@@ -61,7 +64,7 @@ internal sealed partial class Behavior
         int? retain = !restoring && RuntimeRetainHabitatChanges is int r && r < MaxHabitatChanges ? r : null;
         if (c.Revision > 0 && c.Revision <= CurrentMapRevision)
         {
-            // Some older changes are still held for the next fold or for someone under way. Reopening could drop them, so they don't count.
+            // Some older changes are still held for the next fold. Reopening could drop them, so they don't count.
             Require(c.Revision > Math.Max(foldedThrough, retain is int newest ? CurrentMapRevision - newest : 0),
                 "This habitat revision is older than the changes that are still known.");
             Require(changes[c.Revision - foldedThrough - 1] == c, "Conflicting habitat revision.");
@@ -69,14 +72,15 @@ internal sealed partial class Behavior
         }
         string id=c.SiteId;
         ModuleCatalog.CheckId(id,"site");
-        bool needsOther=c.Kind is "connect" or "disconnect" or "attach" or "detach" or "tag" or "untag";
+        bool needsOther=c.Kind is "connect" or "disconnect" or "attach" or "detach" or "tag" or "untag" or "measure" or "unmeasure";
         if (needsOther) ModuleCatalog.CheckId(c.Other,"other");
         string b=c.Other??"";
         Require(!retiredSites.Contains(id), "This site is retired. A retired site ID can't be used again.");
-        Require((changes.Count < MaxHabitatChanges || retain is int most && FoldableThrough(most) > foldedThrough) &&
-            CurrentMapRevision < int.MaxValue && c.Revision == CurrentMapRevision + 1 && needsOther == (c.Other != null) &&
+        Require(CurrentMapRevision < int.MaxValue && c.Revision == CurrentMapRevision + 1 && needsOther == (c.Other != null) &&
             c.Cost is >=1 and <=10000 && (c.Kind=="connect" || c.Cost==1) &&
+            (c.Kind=="measure")==(c.Value!=null) &&
             (sites.ContainsKey(id) || c.Kind=="add"),"Invalid habitat revision.");
+        if (retain == null) HabitatChangeLimit.Require(changes.Count);
         if (!restoring)
         {
             if (c.Kind == "detach" && replenishingTargets.Contains(b))
@@ -130,7 +134,8 @@ internal sealed partial class Behavior
         switch (c.Kind)
         {
             case "add":
-                Require(sitesMap.Count - retiredMap.Count < MaxSites && !sitesMap.ContainsKey(id), "Duplicate or excess site.");
+                Require(!sitesMap.ContainsKey(id), "Duplicate site.");
+                SiteLimit.Require(sitesMap.Count - retiredMap.Count);
                 sitesMap.Add(id, new(id, [], []));
                 break;
             case "retire":
@@ -147,16 +152,18 @@ internal sealed partial class Behavior
                 bool leadsThere = lists.HasExit(id, b);
                 if (c.Kind == "disconnect")
                 {
-                    Require(leadsThere && disconnectedMap.Add((id, b)), "Not connected.");
+                    Require(leadsThere && !disconnectedMap.Contains((id, b)), "Not connected.");
+                    lists.RemoveExit(id, b);
+                    disconnectedMap.Add((id, b));
                     brokenAtMap[(id, b)] = c.Revision;
                     break;
                 }
-                if (!leadsThere)
+                if (!leadsThere || disconnectedMap.Contains((id, b)))
                 {
-                    Require(lists.RoomForExit(id), "Exit limit.");
+                    ExitLimit.Require(lists.ExitsInUse(id), id);
                     lists.AddExit(id, b);
+                    disconnectedMap.Remove((id, b));
                 }
-                disconnectedMap.Remove((id, b));
                 travelMap[(id, b)] = c.Cost;
                 break;
             case "attach":
@@ -171,10 +178,10 @@ internal sealed partial class Behavior
                 }
                 if (targetExists != null) Require(targetExists(b), "Supply this target first.");
                 Require(!here || detachedMap.Contains(b), "Target already attached.");
-                Require(lists.RoomForTarget(id), "Target limit.");
+                TargetLimit.Require(lists.TargetsInUse(id), id);
                 if (!here) Require(targetSiteMap?.TryAdd(b, id) != false, "Occupied or duplicate target.");
-                detachedMap.Remove(b);
                 lists.AddTarget(id, b);
+                detachedMap.Remove(b);
                 break;
             case "shelter":
                 Require(sitesMap[id].Sheltered != true, "Site is already sheltered.");
@@ -187,8 +194,8 @@ internal sealed partial class Behavior
             case "tag":
             {
                 var cur = sitesMap[id].Tags ?? [];
-                Require(!cur.Contains(b, StringComparer.Ordinal) && cur.Length < MaxSiteTags,
-                    "Duplicate or excess site tag.");
+                Require(!cur.Contains(b, StringComparer.Ordinal), "Duplicate site tag.");
+                TagLimit.Require(cur.Length, id);
                 sitesMap[id] = sitesMap[id] with { Tags = [.. cur.Append(b).Order(StringComparer.Ordinal)] };
                 break;
             }
@@ -198,6 +205,21 @@ internal sealed partial class Behavior
                 Require(cur != null && cur.Contains(b, StringComparer.Ordinal), "Missing site tag.");
                 var next = cur!.Where(t => t != b).ToArray();
                 sitesMap[id] = sitesMap[id] with { Tags = next.Length == 0 ? null : next };
+                break;
+            }
+            // A sighting shares these numbers with the site, so a change makes new ones.
+            case "measure":
+            {
+                var cur = sitesMap[id].Attributes ?? [];
+                if (!cur.ContainsKey(b)) SiteAttributeLimit.Require(cur.Count, id);
+                sitesMap[id] = sitesMap[id] with { Attributes = Levels(new(cur) { [b] = c.Value!.Value }, MaxSiteAttributes, MaxPoints, "attributes") };
+                break;
+            }
+            case "unmeasure":
+            {
+                var cur = sitesMap[id].Attributes;
+                Require(cur != null && cur.ContainsKey(b), "Missing site attribute.");
+                sitesMap[id] = sitesMap[id] with { Attributes = Levels(cur!.Where(a => a.Key != b).ToDictionary(), MaxSiteAttributes, MaxPoints, "attributes") };
                 break;
             }
             default:
@@ -228,12 +250,15 @@ internal sealed partial class Behavior
         var missing=prior.Where(x=>!now.Exits.Contains(x)).Order(StringComparer.Ordinal).ToArray();
         var closed=missing.Where(x=>!retiredSites.Contains(x)).ToArray();
         var removed=missing.Where(retiredSites.Contains).ToArray();
-        if (removed.Length>MaxNeighborsPerSite)
+        bool lostMany=removed.Length>MaxNeighborsPerSite, closedMany=now.Exits.Length+closed.Length>MaxNeighborsPerSite;
+        if (lostMany || closedMany)
         {
             // Over the years a busy place loses any number of neighbors. Keep what is new and what another memory still leads to.
-            var matters=(old?.Exits??[]).Concat(old?.Closed??[])
-                .Concat(elsewhere.SelectMany(s=>s.Exits.Concat(s.Closed??[]).Append(s.SiteId))).ToHashSet(StringComparer.Ordinal);
-            removed=removed.Where(matters.Contains).ToArray();
+            // A closed edge leads nowhere. If two places kept each other's notes about one, neither would ever go.
+            var matters=(old?.Exits??[]).Concat(elsewhere.SelectMany(s=>s.Exits.Append(s.SiteId))).ToHashSet(StringComparer.Ordinal);
+            if (closedMany) closed=closed.Where(matters.Contains).ToArray();
+            matters.UnionWith((old?.Closed??[]).Concat(elsewhere.SelectMany(s=>s.Closed??[])));
+            if (lostMany) removed=removed.Where(matters.Contains).ToArray();
         }
         return now with { Costs=costs.Length>0?costs:null,Closed=closed.Length>0?closed:null,Removed=removed.Length>0?removed:null };
     }

@@ -24,6 +24,7 @@ public sealed partial class EngineSession : IDisposable
         RespectNullableAnnotations = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
+    private static readonly JsonSerializerOptions Tolerant = new(Json) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip };
     private sealed record Image(string World, MemoryImage? Memory = null, LedgerImage? Economy = null, CivicChange[]? Civic = null,
         WorkdayImage? Workday = null, ActorIdentity[]? Identities = null, BehaviorImage? Behavior = null,
         SocialImage? Social = null,
@@ -205,6 +206,7 @@ public sealed partial class EngineSession : IDisposable
                 throw new InvalidDataException("Missing identity state for stored queues history.");
             QueuesBook.Restore(loaded.Queues, ActorIdentities.Restore(loaded.Identities));
         }
+        ValidateLadders(loaded);
         if (loaded.Diplomacy != null)
         {
             if (loaded.Identities == null)
@@ -531,7 +533,7 @@ public sealed partial class EngineSession : IDisposable
         parkedCommandActors = nextParkedCommandActors;
         parkedOwners = parkedBook?.Commitments();
         parkedShifts = parkedBook?.BatchTicks;
-        parkedExits = image.Social?.Events.Where(e=>e.Kind=="exit").Select(e=>e.ActorId).ToHashSet(StringComparer.Ordinal);
+        parkedExits = image.Social?.Events.Where(e=>e.Kind=="exit").GroupBy(e=>e.ActorId,StringComparer.Ordinal).ToDictionary(g=>g.Key,g=>g.First().Tick,StringComparer.Ordinal);
         if (nextLifecycle == null && image.Lifecycle != null)
         {
             var tmpLife = LifecycleBook.Restore(image.Lifecycle, nextIds ?? identities ?? ActorIdentities.Restore(image.Identities!));
@@ -585,6 +587,7 @@ public sealed partial class EngineSession : IDisposable
             behavior.NetworkTransit=NetworkInTransit;
             behavior.WorkdayOwned=actor=>ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(actor);
             behavior.ActorDeparted=Departed;
+            behavior.ActorEnded=EndedAt;
             behavior.ActorCanWork=CanWorkLifecycle;
             behavior.ShortageDelta=(atTick,kind,actorId,siteId,ticketId)=>
                 EmitDelta(atTick,"behavior",kind,actorId:actorId,siteId:siteId,referenceId:ticketId);
@@ -625,6 +628,7 @@ public sealed partial class EngineSession : IDisposable
                 regions.BlocksActorAtSite(actorId, siteId, "facility", identities!);
             behavior.RegionTransitBlocked = regions == null ? null : (actorId, fromSiteId, toSiteId) =>
                 regions.BlocksActorTransit(actorId, fromSiteId, toSiteId, identities!);
+            behavior.RegionNames = regions == null ? null : regions.Names;
             behavior.SensorTargetVisible = sensors == null ? null : (actorId, targetId, siteId, atTick) =>
                 IsSensorTargetVisibleToActor(actorId, targetId, siteId, atTick);
             behavior.SensorSightingDisproven = sensors == null ? null : (actorId, targetId, siteId, sightingTick, atTick) =>
@@ -960,10 +964,17 @@ public sealed partial class EngineSession : IDisposable
     private bool Departed(string actor) => terminalActors.Contains(actor) ||
         lifecycle?.IsInactive(actor) == true ||
         parkedLifecycleInactive?.Contains(actor) == true ||
-        (social != null ? !social.Present(actor) : parkedExits?.Contains(actor)==true);
+        (social != null ? !social.Present(actor) : parkedExits?.ContainsKey(actor)==true);
+    // The tick at which somebody died or left for good, also while social is switched off.
+    private long? EndedAt(string actor)
+    {
+        long? died = lifecycle?.DiedAt(actor);
+        long? left = social != null ? social.ExitedAt(actor) : parkedExits != null && parkedExits.TryGetValue(actor, out long tick) ? tick : null;
+        return died == null || left < died ? left : died;
+    }
     private bool CanWorkLifecycle(string actor) =>
         lifecycle != null ? lifecycle.CanWork(actor) : parkedLifecycleNonWorkers?.Contains(actor) != true;
-    private HashSet<string>? parkedExits;
+    private Dictionary<string, long>? parkedExits;
     private HashSet<string>? parkedLifecycleInactive;
     private HashSet<string>? parkedLifecycleNonWorkers;
     private HashSet<string>? parkedHouseholdActors;
@@ -3998,11 +4009,7 @@ public sealed partial class EngineSession : IDisposable
         byte[] digest;
         using var payloadBuffer = new MemoryStream();
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        using (var payload = new CheckpointPayloadStream(payloadBuffer, hash, MaxCheckpointBytes))
-        {
-            if (useCompact) WriteCompact(payload, snapshot);
-            else JsonSerializer.Serialize(payload, snapshot, Json);
-        }
+        WritePayload(payloadBuffer, hash, snapshot, useCompact);
         digest = hash.GetHashAndReset();
         destination.Write(headerBytes);
         destination.Write(digest);
@@ -4074,9 +4081,7 @@ public sealed partial class EngineSession : IDisposable
                 output.Write(useEpoch ? EpochHeader : useCompact ? CompactHeader : Header);
                 output.Write(new byte[SHA256.HashSizeInBytes]);
                 using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                using var payload = new CheckpointPayloadStream(output, hash, MaxCheckpointBytes);
-                if (useCompact) WriteCompact(payload, snapshot);
-                else JsonSerializer.Serialize(payload, snapshot, Json);
+                WritePayload(output, hash, snapshot, useCompact);
                 digest = hash.GetHashAndReset();
                 output.Position = Header.Length;
                 output.Write(digest);
@@ -4142,8 +4147,9 @@ public sealed partial class EngineSession : IDisposable
             throw new InvalidDataException("Checkpoint does not match the expected game-save generation.");
         try
         {
+            long unpacked = data.Length;
             var restored = (epochFormat || compactFormat)
-                ? ReadCompact(data)
+                ? ReadCompact(data, out unpacked)
                 : JsonSerializer.Deserialize<Image>(data, Json) ?? throw new InvalidDataException("Missing checkpoint state.");
             if (epochFormat)
             {
@@ -4176,12 +4182,31 @@ public sealed partial class EngineSession : IDisposable
             {
                 throw new InvalidDataException("Only br2 checkpoints can leave out the caravan list.");
             }
+            saveBytes = data.Length;
+            if (checkpointEncoding != "plain") unpackedSaveBytes = unpacked;
             return restored;
         }
         catch (JsonException ex)
         {
-            throw new InvalidDataException("Invalid checkpoint content or encoding.", ex);
+            throw new InvalidDataException(OnlyUnknownFields(data, packed: epochFormat || compactFormat)
+                ? $"This save needs a newer engine (unknown field: {FieldName(ex.Path ?? "")})."
+                : "Invalid checkpoint content or encoding.", ex);
         }
+    }
+
+    // The checksum is right, so some engine wrote this. If the rest can be read, that was a newer one.
+    // The rest may still break a rule of this engine, because a newer one can have other rules. That doesn't make the save a broken one.
+    private static bool OnlyUnknownFields(byte[] data, bool packed)
+    {
+        try { return (packed ? ReadCompact(data, out _, Tolerant) : JsonSerializer.Deserialize<Image>(data, Tolerant)) != null; }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { return false; }
+    }
+
+    // The name comes from the file and may end up in a terminal.
+    private static string FieldName(string path)
+    {
+        path = path[(path.StartsWith("$.", StringComparison.Ordinal) ? 2 : path.StartsWith('$') ? 1 : 0)..];
+        return string.Concat(path.Take(200).Select(c => char.IsControl(c) ? '?' : c)) + (path.Length > 200 ? "..." : "");
     }
 
     public void Dispose()

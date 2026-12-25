@@ -5,6 +5,8 @@ public sealed record Site(string SiteId, string[] Neighbors, string[] Targets)
 {
     public bool? Sheltered { get; init; }
     public string[]? Tags { get; init; }
+    /// <summary>What the place is like, in whole numbers. The host decides what they mean.</summary>
+    public Dictionary<string, int>? Attributes { get; init; }
 }
 public sealed record TrialLaw(string ResourceId, int Resistance, int Leverage);
 public sealed record Habitat(Site[] Sites, TrialLaw[]? Trials = null, string Execution = "sim", int Retention = 100)
@@ -39,6 +41,7 @@ public sealed record Sighting(string SiteId, long Tick, string[] Exits, SeenTarg
     public string[]? Removed { get; init; }
     public bool? Sheltered { get; init; }
     public string[]? Tags { get; init; }
+    public Dictionary<string, int>? Attributes { get; init; }
 }
 public sealed record SeenTarget(string TargetId, string ResourceId, int Available);
 public sealed record Experience(string ActionId, int Version, string TargetId, int Wins, int Losses);
@@ -130,6 +133,7 @@ internal sealed record FoldedEdge(string From, string To);
 internal sealed record FoldedTravelCost(string From, string To, int Ticks);
 internal sealed record FoldedRevisionEntry(string Key, int Revision);
 internal sealed record FoldedEdgeRevision(string From, string To, int Revision);
+internal sealed record FoldedTrip(string ActorId, int Ticks);
 internal sealed record FoldedHabitat(
     int FoldedThroughRevision,
     Site[] Sites,
@@ -139,7 +143,11 @@ internal sealed record FoldedHabitat(
     FoldedEdgeRevision[] BrokenAt,
     string[] Detached,
     FoldedRevisionEntry[] DetachedAt,
-    Dictionary<int, string>? FoldedHashes = null);
+    Dictionary<int, string>? FoldedHashes = null)
+{
+    // The trips under way that are older than this map, with how long their road was when they began.
+    public FoldedTrip[]? Trips { get; init; }
+}
 
 internal sealed record AutonomyImage(Habitat Setup, Mind[] Minds, Passage[] Passages,
     AdvanceRequest? LastRequest = null, AdvanceResult? LastBatch = null, HabitatChange[]? Changes=null,

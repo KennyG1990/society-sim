@@ -49,8 +49,8 @@ public sealed partial class EngineSession
         var normalized=input with { Facts=input.Facts.OrderBy(f=>f.Id,StringComparer.Ordinal).ToArray() };
         if (scope.Revision==input.Revision && scope.Tick==input.Tick &&
             normalized.Facts.SequenceEqual(snapshots[key].Facts)) return false;
-        if (scope.Revision!=input.Revision-1 || scope.Revision==0 && snapshots.Count>=256)
-            throw new ArgumentException("Use the next context revision within the audience limit.");
+        if (scope.Revision!=input.Revision-1) throw new ArgumentException("Use the next context revision.");
+        if (scope.Revision==0) AudienceLimit.Require(snapshots.Count);
         snapshots[key]=normalized;
         return RecordApplied(true, input.Tick, "memory", "turnContext", actorId: input.ActorId,
             otherActorId: input.ListenerId, isPrivate: true);

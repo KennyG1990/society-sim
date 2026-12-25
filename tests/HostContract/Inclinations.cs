@@ -1004,7 +1004,7 @@ internal static class InclinationsContract
         Open(mf, whole, x => Folded(x, long.MaxValue / 2), s =>
         {
             long next = s.InclinationStatus(new("busy")).Actors.Single().Inclinations.Single().Revision + 1;
-            Reject<ArgumentException>(() => s.SetInclination(new("busy", "wave", 5, next, 0, "director")), "limit reached");
+            Reject<ArgumentException>(() => s.SetInclination(new("busy", "wave", 5, next, 0, "director")), "The limit 'inclinations' is reached: 8192.");
             Require(s.InclinationStatus().FoldedInclinations == long.MaxValue / 2, "A refused update changed the folded count.");
         });
         Refuse(mf, whole, "Invalid saved inclination folding.", x => Folded(x, long.MaxValue / 2 + 1));
@@ -1015,7 +1015,7 @@ internal static class InclinationsContract
         using var s = EngineSession.Connect(MakeManifest("inc-all-current"));
         for (int a = 0; a <= HistoryLimit / 64; a++) s.BindActor(new($"hk-{a}", $"p{a}", "person"));
         for (int i = 0; i < HistoryLimit; i++) s.SetInclination(new($"p{i / 64}", $"f{i % 64}", 1, 1, 0, "host"));
-        Reject<ArgumentException>(() => s.SetInclination(new($"p{HistoryLimit / 64}", "f0", 1, 1, 0, "host")), "limit reached");
+        Reject<ArgumentException>(() => s.SetInclination(new($"p{HistoryLimit / 64}", "f0", 1, 1, 0, "host")), "The limit 'inclinations' is reached: 8192.");
         Require(s.InclinationStatus(new("p0")).FoldedInclinations == null, "A refused update must not drop history.");
         Require(s.SetInclination(new("p7", "f7", 2, 2, 0, "host")), "A replacement must fit when every entry is current.");
         Require(s.InclinationStatus().Actors.Sum(a => a.Inclinations.Length) == HistoryLimit, "A replacement dropped somebody's current inclination.");

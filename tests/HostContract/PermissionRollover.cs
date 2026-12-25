@@ -11,7 +11,7 @@ using SocietySim.Hosting;
 internal static class PermissionRolloverContract
 {
     private const int MaxRights = 4_096, MaxFences = 65_536;
-    private const string FullRights = "Entitlement limit reached.", FullFences = "External observation limit reached.",
+    private const string FullRights = "The limit 'entitlements' is reached: 4096.", FullFences = "The limit 'externalObservations' is reached: 65536.",
         Stale = "Stale tick, invalid revision or mismatched owner metadata.", NextRevision = "Use the next observation revision. Reconnect requires fresh evidence.",
         BadExpiry = "Invalid saved permission expiry.";
 
@@ -189,17 +189,23 @@ internal static class PermissionRolloverContract
                 string held = string.Join(" ", new[] { ("signed", "ada"), ("ended1", "ada"), ("ended2", "bob"), ("ended3", "ada"), ("later", "bob") }.Where(o => Held(game, o.Item1, o.Item2)).Select(o => o.Item1));
                 Require(string.Join(" ", Left()) == left && held == offers, $"After report {number}: rights {string.Join(" ", Left())}, offers {held}.");
             }
+            LimitProbe.Room(game, "entitlements", 3);
             // Those nobody names go first, though they ended last. Then one with both offers that name it.
             Next(1, "a-open b-done c-both e-none f-mix", "signed ended1 ended2 ended3 later");
             Next(2, "a-open b-done c-both f-mix", "signed ended1 ended2 ended3 later");
             Next(3, "a-open c-both f-mix", "signed ended3 later");
+            LimitProbe.Room(game, "entitlements", 0);
             Require(Answer(() => game.ReportEntitlement(Right("n4", 7, 90))) == FullRights, "Rights named by an open offer or an agreement in force must stay.");
             To(game, 9);
+            LimitProbe.Room(game, "entitlements", 0);
             Require(Answer(() => game.ReportEntitlement(Right("n4", 9, 90))) == FullRights, "An offer that ends in this tick must keep its rights.");
             To(game, 10);
+            LimitProbe.Room(game, "entitlements", 2);
             Next(4, "a-open c-both", "signed");
             Next(5, "a-open", "signed");
+            LimitProbe.Room(game, "entitlements", 0);
             To(game, 51);
+            LimitProbe.Room(game, "entitlements", 1);
             Next(6, "", "");
         }
         finally { game.Dispose(); }
@@ -220,11 +226,14 @@ internal static class PermissionRolloverContract
             To(game, 9);
             Require(game.ReadAutonomy(new("ada")).Actor!.Goals?.Length == 2, "Setup: ada must have two duties.");
             game = Reopen(game, slot);
+            LimitProbe.Room(game, "entitlements", 2);
             Require(game.ReportEntitlement(Right("n1", 9, 90)) && Rights(game, 'a').Length == 1 && Rights(game, 'b').Length == 0 && Held(game, "one") && Held(game, "two"),
                 "An entitlement that takes an actor's last duties must go after the others.");
+            LimitProbe.Room(game, "entitlements", 1);
             Require(game.ReportEntitlement(Right("n2", 9, 90)) && Rights(game, 'a').Length == 0 && !Held(game, "one") && !Held(game, "two") &&
                 game.ReadAutonomy(new("ada")).Actor!.Goals == null, "It must go when no other can, with both agreements and duties.");
             game = Reopen(game, slot);
+            LimitProbe.Room(game, "entitlements", 0);
             Require(Answer(() => game.ReportEntitlement(Right("n3", 9, 90))) == FullRights, "Nothing else has ended.");
         }
         finally { game.Dispose(); }
@@ -250,6 +259,7 @@ internal static class PermissionRolloverContract
             Require(StepOf(game)!.RightProposalId == null, "Setup: an ordinary step.");
             for (int pass = 0; pass < 2; pass++)
             {
+                LimitProbe.Room(game, "entitlements", 0);
                 Require(Answer(() => game.ReportEntitlement(Right("new", Now(game), 90))) == FullRights && Held(game, "one") && Held(game, "two"),
                     "A busy actor must keep its last duties, also when two agreements share them.");
                 game = Reopen(game, slot);
@@ -258,6 +268,7 @@ internal static class PermissionRolloverContract
             To(game, StepOf(game)!.DueTick);
             game.RespondAutonomy(new("ada", StepOf(game)!.Token, false));
             Require(StepOf(game) == null, "Setup: ada must be free.");
+            LimitProbe.Room(game, "entitlements", 1);
             Require(game.ReportEntitlement(Right("new", Now(game), 90)) && !Held(game, "one") && !Held(game, "two"), "An idle actor's last duties must be free to go.");
             Reopen(game, slot).Dispose();
         }
@@ -273,6 +284,7 @@ internal static class PermissionRolloverContract
         {
             game.Save();
             string before = Autonomy(slot).ToJsonString();
+            LimitProbe.Room(game, "entitlements", 0);
             Require(Answer(() => game.ReportEntitlement(Right("more", Now(game), 95))) == FullRights, when + " A new entitlement must be refused.");
             Require(Answer(() => game.ReportEntitlement(Right("r00005", 0, 90))) == "repeat", when + " A repeat must still be recognised.");
             game.Save();
@@ -328,19 +340,24 @@ internal static class PermissionRolloverContract
                 FillFences(slot, encoding, 0);
                 game = EngineSession.Connect(Manifest(encoding), slot);
                 To(game, 2);
+                LimitProbe.Room(game, "externalObservations", 0);
                 Require(Answer(() => game.PermitOffer(Permit("new", 2, 20))) == FullFences, "A permission that ends in this tick must stay.");
                 To(game, 4);
                 string Left() { game.Save(); return string.Join(" ", Fences(slot).Select(f => $"{f["scope"]}/{f["revision"]}")); }
                 Require(Answer(() => game.PermitOffer(Permit("a", 4, 9, 2))) == NextRevision && Answer(() => game.PermitOffer(Permit("n1", 4, 9, 0))) == NextRevision && Left() == "a/2 b/1 c/1",
                     "A refused permission must drop nothing.");
                 // The longer of the two permissions for a counts.
+                LimitProbe.Room(game, "externalObservations", 2);
                 Require(game.PermitOffer(Permit("n1", 4, 20, 6)) && Left() == "a/2 c/1 n1/6", $"b must go first: {Left()}.");
                 game = Reopen(game, slot, encoding);
+                LimitProbe.Room(game, "externalObservations", 1);
                 Require(game.PermitOffer(Permit("n2", 4, 20)) && Left() == "a/2 n1/6 n2/1", $"Then c: {Left()}.");
+                LimitProbe.Room(game, "externalObservations", 0);
                 Require(Answer(() => game.PermitOffer(Permit("n3", 4, 20))) == FullFences, "The others are in force.");
                 Require(Answer(() => game.PermitOffer(Permit("b", 0, 2))) == "Expected live external offer authority.", "A dropped permission must not come back.");
                 Require(Answer(() => game.PermitOffer(Permit("n1", 4, 21, 6))) == NextRevision && game.PermitOffer(Permit("n1", 4, 21, 7)), "From there on revisions must follow each other.");
                 To(game, 10);
+                LimitProbe.Room(game, "externalObservations", 1);
                 Require(game.PermitOffer(Permit("b", 10, 20, 3)) && Left() == "b/3 n1/7 n2/1", $"The ID of a dropped permission must be free: {Left()}.");
                 var offer = Permit("b", 10, 20).Proposal;
                 Require(game.SubmitOffer(offer), "The new permission must work.");
@@ -387,6 +404,7 @@ internal static class PermissionRolloverContract
             FillFences(slot, null, 0);
             game = EngineSession.Connect(Manifest(), slot);
             To(game, 3);
+            LimitProbe.Room(game, "externalObservations", 0);
             Require(Answer(() => game.PermitOffer(Permit("n1", 3, 20))) == FullFences, "Reach reports of present actors must stay.");
             Require(game.PermitOffer(Permit("bob", 3, 60, 2)), "Setup: a live permission.");
             while (StepOf(game, "bob") is { } step)
@@ -397,8 +415,10 @@ internal static class PermissionRolloverContract
             }
             long left = Now(game);
             Require(game.RetireActor(new("permits", "gone", "bob", 1, 0, left, "left")), "Setup: bob must leave.");
+            LimitProbe.Room(game, "externalObservations", 0);
             Require(Answer(() => game.PermitOffer(Permit("n1", left, 60))) == FullFences, "An actor that leaves in this tick must keep its reports.");
             To(game, left + 1);
+            LimitProbe.Room(game, "externalObservations", 1);
             Require(game.PermitOffer(Permit("n1", left + 1, 60)), "The reports of a lost actor must go.");
             game.Save();
             string kept = string.Join(" ", Fences(slot).Select(f => $"{f["kind"]}/{f["scope"]}"));
@@ -429,8 +449,10 @@ internal static class PermissionRolloverContract
             game = EngineSession.Connect(Manifest(), slot);
             game.Save();
             Require(string.Join(" ", Fences(slot).Select(f => $"{f["scope"]}/{f["expires"]}")) == "b/5 c/5 held/8", "Wrong ends for an older save.");
+            LimitProbe.Room(game, "externalObservations", 0);
             Require(Answer(() => game.PermitOffer(Permit("n1", 5, 90))) == FullFences, "They must stay for the tick in which the save is opened.");
             To(game, 6);
+            LimitProbe.Room(game, "externalObservations", 2);
             Require(game.PermitOffer(Permit("n1", 6, 90)) && game.PermitOffer(Permit("n2", 6, 90)) && Answer(() => game.PermitOffer(Permit("n3", 6, 90))) == FullFences, "Two must go in the next tick.");
             game = Reopen(game, slot);
             Require(string.Join(" ", Fences(slot).Select(f => f["scope"])) == "held n1 n2", "The permission of a held offer must stay.");
@@ -495,6 +517,15 @@ internal static class PermissionRolloverContract
             var fences = new Dictionary<string, (long End, long Revision)>(StringComparer.Ordinal);
             int agreed = 0, droppedRights = 0, droppedOffers = 0, droppedFences = 0, refused = 0;
             long tick = 0;
+            // The overview must say whether there's room for something new.
+            void Space(string limit, bool any)
+            {
+                foreach (var g in new[] { steady, reopened })
+                {
+                    var row = LimitProbe.Row(g, limit);
+                    Require(row.Used < row.Allowed == any, $"Seed {Seed}, tick {tick}: {row}, but {(any ? "there is" : "there's no")} room.");
+                }
+            }
             void Both(Func<EngineSession, bool> call, string expected, string what)
             {
                 string a = Answer(() => call(steady)), b = Answer(() => call(reopened));
@@ -523,6 +554,7 @@ internal static class PermissionRolloverContract
                         bool Named(string right) => offers.Values.Any(o => o.Names.Contains(right));
                         var order = rights.Where(r => r.Value.Until < tick).OrderBy(r => r.Value.Until).ThenBy(r => r.Key, StringComparer.Ordinal).Select(r => r.Key).ToArray();
                         string? drop = order.FirstOrDefault(r => !Named(r)) ?? order.FirstOrDefault(r => offers.Values.All(o => !o.Names.Contains(r) || o.End < tick));
+                        Space("entitlements", drop != null);
                         if (drop == null) { expected = FullRights; refused++; }
                         else
                         {
@@ -567,6 +599,7 @@ internal static class PermissionRolloverContract
                     if (!known && fences.Count >= Free)
                     {
                         string? drop = fences.Where(f => f.Value.End < tick).OrderBy(f => f.Value.End).ThenBy(f => f.Key, StringComparer.Ordinal).Select(f => f.Key).FirstOrDefault();
+                        Space("externalObservations", drop != null);
                         if (drop == null) { expected = FullFences; refused++; }
                         else { fences.Remove(drop); droppedFences++; }
                     }

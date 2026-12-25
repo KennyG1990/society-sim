@@ -488,7 +488,7 @@ internal static class SupplyLinesContract
             // Now all 256 slots hold active regimes without UntilTick: overflow must refuse
             Reject<ArgumentException>(() =>
                 s.SetSupplyRegime(new("rg-live-full", 301, "rl-overflow", "global")),
-                "Maximum supply regime");
+                "The limit 'supplyRegimes' is reached: 256.");
 
             // Inactive consumer rollover at MaxConsumers (using sequential RegisterConsumer in batches)
             // Register 1 live + 4095 inactive at tick 301..4396, then register 4097th at tick 4400
@@ -965,14 +965,16 @@ internal static class SupplyLinesContract
                     s.DefineSupplyEdge(new($"ec-{i}", 1, $"ec-{i:D4}", "src", "dst", "grain", 5, Open: false));
 
                 // Same-tick closed edges cannot evict on tick 1
+                LimitProbe.Room(s, "supplyEdges", 0);
                 Reject<ArgumentException>(() =>
                     s.DefineSupplyEdge(new("e-st", 1, "e-same-tick", "src", "dst", "grain", 5, Open: false)),
-                    "Maximum supply edge");
+                    "The limit 'supplyEdges' is reached: 4096.");
                 Require(s.SupplyStatus().Tick == 1, "Failed same-tick edge overflow mutated clock.");
 
                 // Roll over oldest closed edge at tick 2 while preserving open & interdicted edges
                 Require(s.DefineSupplyEdge(new("e-over", 2, "e-over", "src", "dst", "grain", 5, Open: true)),
                     "Failed to roll over oldest closed edge ec-0000.");
+                LimitProbe.Room(s, "supplyEdges", SupplyBook.MaxEdges - 3);
                 var st = s.SupplyStatus(new() { IncludeInactive = true });
                 Require(st.Edges.Length == SupplyBook.MaxEdges &&
                         !st.Edges.Any(e => e.EdgeId == "ec-0000") &&
@@ -1007,7 +1009,7 @@ internal static class SupplyLinesContract
                     sf.DefineSupplyEdge(new($"ef-{i}", 1, $"ef-{i:D4}", "src", "dst", "fuel", 5, Open: true));
                 Reject<ArgumentException>(() =>
                     sf.DefineSupplyEdge(new("ef-over", 4, "ef-over", "src", "dst", "fuel", 5, Open: true)),
-                    "Maximum supply edge");
+                    "The limit 'supplyEdges' is reached: 4096.");
                 Require(sf.SupplyStatus().Tick == 1, "Failed all-open edge overflow mutated clock.");
             }
 
@@ -1118,7 +1120,7 @@ internal static class SupplyLinesContract
                     nf.DefineSupplyNode(new($"nf-{i}", 1, $"nf-{i:D4}", "depot", "fuel", 0, Enabled: true));
                 Reject<ArgumentException>(() =>
                     nf.DefineSupplyNode(new("nf-over", 5, "nf-over", "depot", "fuel", 0, Enabled: true)),
-                    "Maximum supply node");
+                    "The limit 'supplyNodes' is reached: 1024.");
                 Require(nf.SupplyStatus().Tick == 1, "Failed all-enabled node overflow mutated clock.");
             }
         }
@@ -1132,10 +1134,11 @@ internal static class SupplyLinesContract
                 ca.DefineSupplyNode(new($"ca-f-{i}", 0, $"n-fill-{i:D4}", "depot", "fuel", 0, Enabled: true));
             ca.DefineSupplyNode(new("ca-out", 0, "n-out-only", "depot", "fuel", 0, Enabled: false));
             ca.DefineSupplyEdge(new("ca-eo", 0, "e-out-only", "n-out-only", "n-anc", "fuel", 5, Open: true));
+            LimitProbe.Room(ca, "supplyNodes", 0);
 
             Reject<ArgumentException>(() =>
                 ca.DefineSupplyNode(new("ca-over", 5, "n-over", "depot", "fuel", 0, Enabled: true)),
-                "Maximum supply node");
+                "The limit 'supplyNodes' is reached: 1024.");
             Require(ca.SupplyStatus().Tick == 0 &&
                     ca.SupplyStatus(new() { IncludeInactive = true }).Nodes.Any(n => n.NodeId == "n-out-only"),
                 "Open outgoing edge failed to protect disabled node n-out-only.");
@@ -1149,13 +1152,14 @@ internal static class SupplyLinesContract
 
             Reject<ArgumentException>(() =>
                 cb.DefineSupplyNode(new("cb-same", 5, "ns-over", "depot", "fuel", 0, Enabled: true)),
-                "Maximum supply node");
+                "The limit 'supplyNodes' is reached: 1024.");
             Require(cb.SupplyStatus().Tick == 5 &&
                     cb.SupplyStatus(new() { IncludeInactive = true }).Nodes.Length == SupplyBook.MaxNodes,
                 "Disabled node from the current tick was spuriously rolled over.");
 
             Require(cb.DefineSupplyNode(new("cb-next", 6, "ns-next", "depot", "fuel", 0, Enabled: true)),
                 "Expected disabled node rollover at strictly later tick.");
+            LimitProbe.Room(cb, "supplyNodes", SupplyBook.MaxNodes - 1);
             var stCb = cb.SupplyStatus(new() { IncludeInactive = true });
             Require(stCb.Nodes.Length == SupplyBook.MaxNodes &&
                     !stCb.Nodes.Any(n => n.NodeId == "ns-0000") &&

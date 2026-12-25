@@ -545,25 +545,7 @@ internal sealed partial class Behavior
             NeedLevel[]? needLevels = null;
             if (query.IncludeNeedLevels && actors.TryGetValue(aid, out var actor))
                 needLevels = BuildNeedLevels(actor);
-            Sighting[]? sightings = null;
-            if (query.IncludeSightings)
-            {
-                var src = mind.Sightings;
-                sightings = new Sighting[src.Length];
-                for (int j = 0; j < src.Length; j++)
-                {
-                    var s = src[j];
-                    sightings[j] = s with
-                    {
-                        Exits = [.. s.Exits],
-                        Targets = [.. s.Targets],
-                        Costs = s.Costs?.ToArray(),
-                        Closed = s.Closed?.ToArray(),
-                        Removed = s.Removed?.ToArray(),
-                        Tags = s.Tags?.ToArray()
-                    };
-                }
-            }
+            Sighting[]? sightings = query.IncludeSightings ? Array.ConvertAll(mind.Sightings, CopySighting) : null;
             snapshots[i] = new ActorAutonomySnapshot(
                 aid,
                 mind.Place,

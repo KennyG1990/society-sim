@@ -792,6 +792,7 @@ internal sealed partial class Social
         return MandateRule.Winner(ballots,m.Count,Procedure(name));
     }
     public bool Present(string actor) => !departed.Contains(actor);
+    internal long? ExitedAt(string actor) => Present(actor) ? null : events.Values.First(e => e.Kind == "exit" && e.ActorId == actor).Tick;
     public bool Talks(string actor) => talking.Contains(actor);
 
     // A decision permits one local message, with bounded fan-out and a short candidate window.

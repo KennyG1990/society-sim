@@ -50,6 +50,16 @@ internal sealed record CaravanCargoLot(string Key, string CaravanId, string Orig
 
 internal sealed partial class Commerce(string world)
 {
+    private static readonly Limit PolicyLimit=new("supplyPolicies",64);
+    private static readonly Limit MandateLimit=new("procurementMandates",64);
+    private static readonly Limit BidLimit=new("freightBids",256);
+    private static readonly Limit ApplicationLimit=new("workApplications",256);
+    private static readonly Limit WorkshopLimit=new("workshops",64);
+    private int OpenMandates=>plans.Values.Count(p=>p.State is not ("fulfilled" or "stopped"));
+    private int OpenShops=>shops.Values.Count(s=>!s.Closed);
+    internal LimitUse[] Limits()=>[PolicyLimit.Use(policies.Count),MandateLimit.Use(OpenMandates),BidLimit.Use(bids.Count),
+        ApplicationLimit.Use(applications.Count),WorkshopLimit.Use(OpenShops)];
+
     private readonly Dictionary<string, Exchange> log = new(StringComparer.Ordinal);
     private int verifiedPayments;
     private readonly Dictionary<string,long> lastWork = new(StringComparer.Ordinal);
@@ -200,6 +210,19 @@ internal sealed partial class Commerce(string world)
         Check(t.Allocations==null || t.Kind=="inherit");
     }
 
+    /// <summary>The goods get the ID of the trade.</summary>
+    private static bool MakesGoods(Trade t) => t.Kind is "stock" or "give" or "marketLot" or "contestLot" or "produce" or "makeBatch" or
+        "deliver" or "cancel" or "supplierFailed" or "crewRefund" or "caravanDeliver" or "caravanReturn";
+
+    /// <summary>Whoever hands on or works up all of some goods can call what comes out of it the same.</summary>
+    private bool UsesUp(Trade t, Lot lot) => t.Kind switch
+    {
+        "give" or "marketLot" or "contestLot" => t.Reference == lot.Id && t.Units == lot.Units,
+        "produce" => t.Reference == lot.Id && t.Units == lot.Units || t.Conversion?.Additive?.Id == lot.Id && lot.Units == 1,
+        "makeBatch" => shops.TryGetValue(t.Reference ?? "", out var shop) && TakeInputs(Inputs(shop), t.Units + t.Waste).Any(p => p.LotId == lot.Id && p.Units == lot.Units),
+        _ => false
+    };
+
     public bool Execute(Trade t, AccountLedger? ledger, Social? social, bool restore = false, string? choice = null,
         Dispatch? dispatch=null,Func<string,string,string?,bool>? eligible=null,Func<string,bool>? absent=null,
         int maxSiteConcessions = 1,
@@ -211,7 +234,8 @@ internal sealed partial class Commerce(string world)
         ModuleCatalog.CheckId(t.ActorId,"actorId");
         ModuleCatalog.CheckId(t.EventId,"eventId");
         if (log.TryGetValue(t.EventId, out var prior)) { Check(SameTrade(t, prior.Input)); return false; }
-        if (dropped > 0 && Named(t.EventId)) throw new ArgumentException("Something from an earlier trade still has this ID.");
+        // An heir's share has a name that never was a trade's. Found out later, the trade would be half done.
+        if (dropped > 0 && Named(t.EventId) || MakesGoods(t) && lots.TryGetValue(t.EventId, out var same) && !UsesUp(t, same)) throw new ArgumentException("Something from an earlier trade still has this ID.");
         CheckFields(t);
         string id = t.EventId, a = t.ActorId, b = t.Other ?? "", source = t.Reference ?? "";
         Check(restore || ledger == null || !ledger.Protected(a) &&
@@ -436,8 +460,9 @@ internal sealed partial class Commerce(string world)
                 lots.Add(id,new(id, a, a, input.Site, t.Good!, (int)madeUnits)); break;
             case "supplyPolicy":
                 var holding=Free(source,a);
-                Check(n>0 && n<=holding.Units && t.UnitCost>=0 && t.Price>t.UnitCost && policies.Count<64 &&
+                Check(n>0 && n<=holding.Units && t.UnitCost>=0 && t.Price>t.UnitCost &&
                     !policies.Values.Any(p=>p.Reference==source));
+                PolicyLimit.Require(policies.Count);
                 _=Bank().Balance(a);
                 UsesAccounts=true;
                 policies.Add(id,t);

@@ -1496,19 +1496,21 @@ internal static class SensorContactsContract
                 // All 8,192 live -> 8,193rd must fail!
                 Reject<ArgumentException>(() =>
                     s.ReportSensorDetection(new("d-over", 1, "trk-over", "aff-a", "contact", 90, SiteId: "s-base", ObserverActorId: "a1")),
-                    "track count reached");
+                    "The limit 'sensorTracks' is reached: 8192.");
                 // Disprove trk-7500..7502 at tick 1 (their transitions stay inside recentTransitions[1024]!). All other 8,189 stay confirmed!
                 s.ReportAreaSweep(new("sw-vic-1", 1, "aff-a", SiteId: "s-vic-1", ObserverActorId: "a1"));
                 s.ReportAreaSweep(new("sw-vic-2", 1, "aff-a", SiteId: "s-vic-2", ObserverActorId: "a1"));
                 s.ReportAreaSweep(new("sw-vic-3", 1, "aff-a", SiteId: "s-vic-3", ObserverActorId: "a1"));
                 // Adding trk-new-a evicts trk-7500; aff-b detects "trk-7500" evicting trk-7501; aff-a shares trk-0000 -> "trk-7501" evicting trk-7502!
                 for (int t = 2; t <= 4; t++) s.AdvanceSensors(new($"adv-d-{t}", t));
+                LimitProbe.Room(s, "sensorTracks", 3);
                 Require(s.ReportSensorDetection(new("d-new-a", 4, "trk-new-a", "aff-a", "contact", 90, SiteId: "s-base", ObserverActorId: "a1")),
                     "Expected eviction of oldest terminal track trk-7500.");
                 Require(s.ReportSensorDetection(new("d-reuse-b", 4, "trk-7500", "aff-b", "contact", 85, SiteId: "s-base", ObserverActorId: "b1")),
                     "Expected aff-b to reuse evicted trackId trk-7500 while evicting trk-7501.");
                 Require(s.ShareSensorTrack(new("sh-reuse-b", 4, "trk-0000", "trk-7501", "aff-a", "aff-b", SenderActorId: "a1", RecipientActorId: "b1")),
                     "Expected ShareSensorTrack to reuse evicted trackId trk-7501 while evicting trk-7502.");
+                LimitProbe.Room(s, "sensorTracks", 0);
                 Require(s.SensorStatus().FoldedTracks == 3 && s.SensorStatus().Tracks.Length == 8192,
                     "Expected FoldedTracks==3 and retained count==8192.");
                 s.Save();

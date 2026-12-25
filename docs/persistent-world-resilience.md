@@ -32,7 +32,8 @@ var manifest = new HostManifest(1, "persistent-world", ["actorIds", "opportuniti
 };
 ```
 
-- **Runtime Pruning:** As `usedSustainedEvents` approaches `MaxSustainedEvents` in `ReportSustainedActivity`, all events for currently active occurrences (`activeSustainedByActor`) remain protected while oldest settled events beyond `RetainSustainedEvents` are deterministically evicted by `(Tick ascending, EventId ordinal ascending)`.
+- **Runtime Pruning:** Once `min(32768, max(2 × retain, retain + 256))` events belong to occurrences that are over, `ReportSustainedActivity` evicts the oldest of them beyond `RetainSustainedEvents` by `(Tick ascending, EventId ordinal ascending)`. The events of occurrences that are still going on stay.
+- **At 32,768 events:** the settled ones beyond `RetainSustainedEvents` go. If there are none, the oldest `occupied` events that a later report of the same occurrence has overtaken go too, until 24,576 are left. A repeat of one that is gone is refused instead of answered with `applied: false`. The `entered` event and the latest report of everyone who is still at it always stay.
 - **Pure `br2` Save Compaction:** `BeginSave()` / `Save()` filter settled sustained events down to `RetainSustainedEvents` in the serialized snapshot without mutating live in-memory replay state.
 
 ---

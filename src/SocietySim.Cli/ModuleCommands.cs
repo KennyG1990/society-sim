@@ -14,7 +14,7 @@ internal static class ModuleCommands
         {
             string[] checkpointOperations = ["save", "beginSave", "saveStatus", "exportCheckpoint"];
             string[] sessionOperations = [
-                "configure", "sessionStats",
+                "configure", "sessionStats", "limitStatus",
                 "beginDeltaFeed", "pollDeltas", "endDeltaFeed", "deltaFeedStatus",
                 "forkSession", "forkCall", "forkStatus", "closeFork",
                 "inspectActor", "applyHostFrame",
@@ -317,6 +317,13 @@ internal static class ModuleCommands
                 "setPassage" => new { applied = session.SetPassage(Data<Passage>(value)) },
                 "reviseHabitat" => new { applied = session.ReviseHabitat(Data<HabitatChange>(value)) },
                 "knownSite" => session.KnownSite(Data<SiteQuery>(value)),
+                "defineLadder" => new { applied = session.DefineLadder(Data<Ladder>(value)) },
+                "planCapabilities" => session.PlanCapabilities(Data<CapabilityPlanQuery>(value)),
+                "defineRubric" => new { applied = session.DefineRubric(Data<Rubric>(value)) },
+                "setCharacter" => new { applied = session.SetCharacter(Data<Character>(value)) },
+                "reportHome" => new { applied = session.ReportHome(Data<HomeReport>(value)) },
+                "characterStatus" => session.CharacterStatus(Data<CharacterQuery>(value)),
+                "choosePlace" => session.ChoosePlace(Data<PlaceQuery>(value)),
                 "advanceAutonomy" => session.AdvanceAutonomy(Data<AdvanceRequest>(value)),
                 "respondAutonomy" => session.RespondAutonomy(Data<HostResult>(value)),
                 "reportActionOutcome" => new { applied = session.ReportActionOutcome(Data<DelayedOutcomeReport>(value)) },
@@ -361,6 +368,7 @@ internal static class ModuleCommands
                 "resolve" => new { applied = session.Resolve(Data<Resolution>(value)) },
                 "configure" => session.Configure(Data<HostManifest>(value)),
                 "sessionStats" => session.ReadStats(),
+                "limitStatus" => session.ReadLimits(),
                 "beginDeltaFeed" => session.BeginDeltaFeed(OptData<DeltaFeedOptions>(value)),
                 "pollDeltas" => session.PollDeltas(OptData<DeltaQuery>(value)),
                 "endDeltaFeed" => new { ended = session.EndDeltaFeed() },
