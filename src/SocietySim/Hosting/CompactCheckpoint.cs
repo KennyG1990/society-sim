@@ -48,7 +48,7 @@ public sealed partial class EngineSession
         JsonSerializer.Serialize(plain, snapshot, Json);
     }
 
-    private static Image ReadCompact(byte[] stored)
+    private static Image ReadCompact(byte[] stored, JsonSerializerOptions? options = null)
     {
         // Check the entire input before materializing objects. Stream decoding alone can hide trailing bytes.
         using (var decoder = new BrotliDecoder())
@@ -69,6 +69,6 @@ public sealed partial class EngineSession
         }
         using var data = new MemoryStream(stored, false);
         using var reader = new BrotliStream(data, CompressionMode.Decompress);
-        return JsonSerializer.Deserialize<Image>(reader, Json) ?? throw new InvalidDataException("Missing checkpoint state.");
+        return JsonSerializer.Deserialize<Image>(reader, options ?? Json) ?? throw new InvalidDataException("Missing checkpoint state.");
     }
 }

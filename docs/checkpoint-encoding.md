@@ -10,6 +10,29 @@ Leave checkpointEncoding absent for the original Host/1 JSON format. With a curr
 4. Call `beginSave`, then poll `saveStatus` with its ticket until `durable`. Record the new `payloadSha256` with the matching game generation. Do not publish a failed or pending generation. If an interrupted `br2` save terminates before replacing the slot, the prior `Host/1`/`br1`/`br2` slot remains intact on disk and reopens cleanly with its original digest.
 5. Reopen the converted pair with the new manifest and digest. Compare actor state, stock and outstanding actions. For rollback, switch to the original matched pair. A default reader refuses `br1` and `br2`; a `br1` reader refuses `br2`.
 
+## When a save doesn't open
+
+The message says what is wrong. The file is never changed by a failed attempt.
+
+| Message | What it means | What to do |
+| --- | --- | --- |
+| `This save needs a newer engine (unknown field: …).` | The file is intact and has a field that this engine doesn't know. It can read all the others, but it hasn't checked them against its rules. | Keep the save. Open it with the engine that wrote it or a newer one. |
+| `This checkpoint requires checkpointEncoding br1.` (or `br2`) | The manifest asks for a simpler format than the save has. | Set `checkpointEncoding` as in the manifest that wrote it. |
+| `Unknown host checkpoint format.` | This isn't an engine save, or it's in a format that this engine doesn't know. | Check that it's the right file, or try a newer engine. |
+| `Invalid checkpoint length.`, `Checkpoint checksum mismatch.` | The file is cut off or damaged. | Restore a copy. |
+| `Checkpoint does not match the expected game-save generation.` | The file is intact, but it isn't the one that belongs to this game save. | Open the matching pair. |
+| `Invalid checkpoint content or encoding.` | The checksum is right, but this engine can't read the content. That can also be a good save from a newer engine that left out or changed a field. | Keep the save. If it may come from a newer engine, try that one first. Otherwise restore a copy and report it. |
+
+A message about a file or path that is missing, in use or not accessible says nothing about the save. Close the session that has the save open, or check the path. Don't restore a copy over it.
+
+Any other message about the save can mean one of three things, so check them in this order:
+
+1. **The manifest doesn't fit the save.** It names another world, or a module that the save needs is off. Use the manifest that wrote the save.
+2. **The save comes from a newer engine with other rules.** Some features change what the engine accepts without adding a field. Try the newer engine.
+3. **The content breaks a rule of the engine.** Restore a copy and report it.
+
+`connect` prints the message and ends with exit code 2 in all these cases, too.
+
 ## Epoch compaction rules (`br2`)
 
 `br2` (`SocietySim.Host/E\n`) folds closed routine history into verified anchors while preserving recovery, idempotency, and authority:
