@@ -372,6 +372,13 @@ internal sealed partial class Behavior
         }
     }
 
+    // What a host reads is its own. The engine shares these lists between a site and everybody who has seen it.
+    private static Sighting CopySighting(Sighting s) => s with
+    {
+        Exits = [.. s.Exits], Targets = [.. s.Targets], Costs = s.Costs?.ToArray(), Closed = s.Closed?.ToArray(), Removed = s.Removed?.ToArray(),
+        Tags = s.Tags?.ToArray(), Attributes = s.Attributes == null ? null : new(s.Attributes, StringComparer.Ordinal)
+    };
+
     public AutonomyView Status(MindQuery query)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -380,10 +387,7 @@ internal sealed partial class Behavior
         return new(tick, lastRequest?.Batch ?? 0, minds.Count, waiting, queue.Count == 0 ? null : queue.Min.Due,
             actor == null ? null : actor with
             {
-                Sightings = actor.Sightings.Select(s => s with { Exits = [.. s.Exits], Targets = [.. s.Targets],
-                    Costs=s.Costs?.ToArray(),Closed=s.Closed?.ToArray(),Removed=s.Removed?.ToArray(),
-                    Tags=s.Tags?.ToArray(),
-                    Attributes=s.Attributes==null ? null : new(s.Attributes, StringComparer.Ordinal) }).ToArray(),
+                Sightings = actor.Sightings.Select(CopySighting).ToArray(),
                 Techniques = [.. actor.Techniques], Experience = [.. actor.Experience],
                 Goals=actor.Goals?.ToArray(), Directions=actor.Directions?.ToArray(),
                 Help=actor.Help is {} h ? h with { Policy=CopyHelp(h.Policy) } : null,
