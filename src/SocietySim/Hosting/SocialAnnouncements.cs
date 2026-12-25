@@ -316,14 +316,15 @@ internal sealed partial class Social
         ArgumentNullException.ThrowIfNull(req);
         ModuleCatalog.CheckId(req.AnnouncementId, "announcementId");
         ModuleCatalog.CheckId(req.SiteId, "siteId");
-        Check(req.Confidence is >= 1 and <= 100);
+        Check(req.Confidence is >= 1 and <= 100, "confidence goes from 1 to 100.");
 
         if (IsExactAnnouncementReplay(req)) return new(false, req.AnnouncementId, 0, []);
 
-        Check(req.Tick >= Tick && req.Tick <= 1_000_000_000_000);
-        Check(req.LearnUntil > req.Tick && req.LearnUntil <= 1_000_000_000_000);
+        if (req.Tick < Tick) Check(false, $"tick {req.Tick} is before the latest one, {Tick}.");
+        Check(req.Tick <= 1_000_000_000_000, "the tick is too large.");
+        Check(req.LearnUntil > req.Tick && req.LearnUntil <= 1_000_000_000_000, "learnUntil has to be later than tick.");
 
-        Check(!HasEventOrAnnouncement(req.AnnouncementId, req.Tick));
+        Check(!HasEventOrAnnouncement(req.AnnouncementId, req.Tick), "there already is an event or an announcement with this ID.");
 
         SocialAnnouncementRecord rec;
         if (req.Retracts == null)
@@ -332,7 +333,7 @@ internal sealed partial class Social
             ModuleCatalog.CheckId(req.Predicate, "predicate");
             if (!ModuleCatalog.ValidId(req.Value))
                 throw new ArgumentException("Supply a nonblank value of up to 256 characters.", "value");
-            Check(req.Until == null || (req.Until.Value >= req.LearnUntil && req.Until.Value <= 1_000_000_000_000));
+            Check(req.Until == null || (req.Until.Value >= req.LearnUntil && req.Until.Value <= 1_000_000_000_000), "until can't be earlier than learnUntil.");
             if (req.Text != null) ModuleCatalog.CheckSingleLineText(req.Text, "text", 512);
             if (req.Occurrence != null)
             {
@@ -350,10 +351,10 @@ internal sealed partial class Social
             ModuleCatalog.CheckId(req.Retracts, "retracts");
             Check(req.Subject == null && req.Predicate == null && req.Value == null &&
                   req.Text == null && req.Occurrence == null && req.Until == null &&
-                  req.Retracts != req.AnnouncementId);
+                  req.Retracts != req.AnnouncementId, "a retraction names the announcement in retracts, and takes no subject, predicate, value, text, occurrence or until.");
             var target = FindAnnouncementTarget(req.Retracts, req.Tick);
-            Check(target != null && target.Retracts == null && target.SiteId == req.SiteId &&
-                  !TakenBack(req.Retracts, req.Tick));
+            Check(target != null && target.Retracts == null && !TakenBack(req.Retracts, req.Tick), "retracts has to name an announcement that hasn't been taken back.");
+            Check(target!.SiteId == req.SiteId, "that announcement was made at another site.");
             rec = new(req.AnnouncementId, req.Tick, req.SiteId, target!.Subject, target.Predicate, target.Value,
                 req.LearnUntil, null, req.Confidence, null, null, req.Retracts)
             {
@@ -367,7 +368,7 @@ internal sealed partial class Social
             if (CanDeliverAnnouncement(actorId, rec, req.Tick))
             {
                 string deliveryId = Fingerprint(actorId, "announce/" + rec.AnnouncementId);
-                Check(!HasEventOrAnnouncement(deliveryId, req.Tick) && deliveryId != rec.AnnouncementId);
+                Check(!HasEventOrAnnouncement(deliveryId, req.Tick) && deliveryId != rec.AnnouncementId, "another event has the ID that the engine needs for this.");
             }
         }
 
@@ -417,8 +418,10 @@ internal sealed partial class Social
     {
         ModuleCatalog.CheckId(actorId, "actorId");
         ModuleCatalog.CheckId(siteId, "siteId");
-        Check(tick >= Tick && tick <= 1_000_000_000_000);
-        Check(ids.Resolve(new(ActorId: actorId)) != null && !departed.Contains(actorId));
+        if (tick < Tick) Check(false, $"tick {tick} is before the latest one, {Tick}.");
+        Check(tick <= 1_000_000_000_000, "the tick is too large.");
+        Check(ids.Resolve(new(ActorId: actorId)) != null, "actorId isn't bound to anybody.");
+        Check(!departed.Contains(actorId), "the actor has exited.");
         if (!announcementsBySite.TryGetValue(siteId, out var siteList) || siteList.Count == 0)
             return new(0, []);
 
@@ -438,7 +441,7 @@ internal sealed partial class Social
             if (HasEventOrAnnouncement(deliveryId, tick))
             {
                 if (autoArrival) continue;
-                Check(false);
+                Check(false, "another event has the ID that the engine needs for this.");
             }
             if (ann.Retracts != null)
                 (pendingRetracts ??= new(StringComparer.Ordinal)).Add(ann.Retracts);
@@ -458,7 +461,7 @@ internal sealed partial class Social
             if (HasEventOrAnnouncement(ev.EventId, tick))
             {
                 if (autoArrival) continue;
-                Check(false);
+                Check(false, "another event has the ID that the engine needs for this.");
             }
             if (Apply(ev, ids, autoArrival ? null : world, announcementDelivery: true))
                 deliveredIds.Add(ann.AnnouncementId);

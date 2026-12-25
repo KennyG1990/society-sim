@@ -1127,13 +1127,10 @@ public sealed partial class EngineSession : IDisposable
                 throw new ArgumentException("In-transit participant cannot hold local social contact.");
         }
         if (e.Other != null && e.Kind != "expose") CheckPositionProvider(e.ActorId,e.Other);
-        if (e.Tick < (institution?.Tick??0) || e.Tick < (commerce?.Tick??0) ||
-            e.Tick < (markets?.Tick ?? MarketImageTick(image.Markets)) ||
-            e.Tick < (coalitions?.Tick ?? CoalitionImageTick(image.Coalitions)) ||
-            e.Tick < AffectTick ||
-            e.Tick < SkillsTick ||
-            e.Tick < NetworkTick)
-            throw new ArgumentException("Social input predates an existing commitment.");
+        long latest = new[] { institution?.Tick ?? 0, commerce?.Tick ?? 0, markets?.Tick ?? MarketImageTick(image.Markets),
+            coalitions?.Tick ?? CoalitionImageTick(image.Coalitions), AffectTick, SkillsTick, NetworkTick }.Max();
+        if (e.Tick < latest)
+            throw new ArgumentException($"Social input predates an existing commitment: tick {e.Tick} is before {latest}, the latest one of another module.");
         if (e.Kind == "exit" && e.Tick < CommandTick)
             throw new ArgumentException("Social exit predates existing command history.");
         if (e.Kind == "exit" && e.Tick < SensorsObserverTick(e.ActorId))
