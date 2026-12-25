@@ -15,7 +15,6 @@ With 32 commitments, a new one takes the place of the one that ended longest ago
 - **Ended** means that a one-off's window is over, or that a commitment was revoked. It must have ended before the current tick. A recurring commitment goes on until you revoke it.
 - **What stays:** a commitment that the actor's current step was started for. One with a `family` stays too if the step began in its window, because a failure still counts for that family.
 - **Help** that names a commitment keeps it until the help's `until`, or until you revoke the commitment or switch the help off.
-- **The last commitment for an action and target** goes only when no other can. As long as it's there, the actor doesn't choose that action by itself. Once it's gone, the actor may.
 - **Directions** for a commitment leave with it.
 - **Agreements** get room in the same way when they're accepted.
 
@@ -28,6 +27,15 @@ Late calls:
 - **Don't repeat the first call after revoking.** Once a revoked commitment is dropped, that call would create it again if it recurs or its window is still open.
 
 `autonomyStatus.actor.goals` shows `revokedAt`, the tick in which a commitment was revoked. It's also in the save, so older engines can't open a save with a commitment that was revoked on this version. Saves from older versions open. Their revoked commitments have no such tick and are dropped first.
+
+## What they've promised, they keep for it
+
+As long as a commitment is still to come, the actor doesn't do its action at its target for a need. Without a `targetId`, that goes for every target. The next window of a recurring commitment counts as still to come. There are two exceptions:
+
+- **A need at 0 doesn't wait.** If the action helps it, they do it right away.
+- **A commitment that's over no longer matters:** its window has passed, it has been fulfilled and doesn't come up again, or you have revoked it.
+
+If they should only ever do something because it was agreed on, use [`agreementOnly`](agreements.md).
 
 ## Being on time
 

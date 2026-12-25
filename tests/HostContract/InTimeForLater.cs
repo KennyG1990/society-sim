@@ -504,7 +504,7 @@ internal static partial class InTimeForLaterContract
             land.Game.AddNeed(new(Me, "food", food));
             land.Commit("job", now + 20, now + 22, 100, "yard");
             land.To(now + 40);
-            Require(land.Log.First(e => e.Step != null).Kind == (food == 0 ? "explore" : "act"), $"{food} left: {land}");
+            Require(land.Log.First(e => e.Step != null).Kind == "explore" == (food == 0), $"{food} left: {land}");
         }
     }
 

@@ -175,16 +175,12 @@ internal sealed partial class Behavior
     private int CommitmentsInUse(Mind m) => m.Goals?.Count(g=>IsGoalLiveForCap(g.Rule,tick) && !CommitmentCanGo(m,g)) ?? 0;
 
     // A full agenda gives up the commitments that ended longest ago. Returns null if too few can go.
-    // Any commitment keeps its action out of free choice, so the last one for an action goes only when no other can.
-    private GoalState[]? MakeRoom(Mind m,GoalState[] goals,int needed,Commitment? coming=null)
+    private GoalState[]? MakeRoom(Mind m,GoalState[] goals,int needed)
     {
-        static bool Covers(Commitment by,Commitment c) =>
-            by.ActionId==c.ActionId && (by.TargetId==null || by.TargetId==c.TargetId);
         while (goals.Length+needed>CommitmentLimit.Allowed)
         {
             var oldest=goals.Where(g=>CommitmentCanGo(m,g))
-                .OrderBy(g=>coming!=null && Covers(coming,g.Rule) || goals.Any(o=>o!=g && Covers(o.Rule,g.Rule)) ? 0 : 1)
-                .ThenBy(CommitmentOver).ThenBy(g=>g.Rule.GoalId,StringComparer.Ordinal).FirstOrDefault();
+                .OrderBy(CommitmentOver).ThenBy(g=>g.Rule.GoalId,StringComparer.Ordinal).FirstOrDefault();
             if (oldest==null) return null;
             goals=goals.Where(g=>g!=oldest).ToArray();
         }
@@ -223,7 +219,7 @@ internal sealed partial class Behavior
             c.Family==old.Rule.Family &&
             c.Start==old.Rule.Start && c.Period==old.Rule.Period && c.End==old.Rule.End),
             "Wrong owner, definition or revision.");
-        if (old==null) goals=MakeRoom(m,goals,1,c) ?? throw new ArgumentException(CommitmentLimit.Reached(c.ActorId));
+        if (old==null) goals=MakeRoom(m,goals,1) ?? throw new ArgumentException(CommitmentLimit.Reached(c.ActorId));
         var next=goals.Where(g=>g!=old).Append(new GoalState(c,old?.Fulfilled,m.Turns)
             {
                 FulfilledAt=old?.FulfilledAt,
@@ -276,6 +272,11 @@ internal sealed partial class Behavior
 
     private static bool Matches(Commitment c,string action,string target) =>
         c.ActionId==action && (c.TargetId==null || c.TargetId==target);
+
+    // What somebody has promised to do later, they don't do for a need before. But once it's over it no longer matters, and a need at 0 doesn't wait (#579).
+    private bool KeptForPromise(Mind m,Participant actor,ActionRule rule,string target) =>
+        m.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target) && g.Rule.Active && (g.Rule.Period>0 || g.Fulfilled==null && tick<g.Rule.End))==true &&
+        !HelpsAtZero(actor,rule.Effects);
 
     private bool Fits(GoalState g,long start,long finish,ActorIdentity? identity=null)
     {
