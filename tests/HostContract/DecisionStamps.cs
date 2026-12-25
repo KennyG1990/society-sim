@@ -36,7 +36,7 @@ internal static class DecisionStampsContract
     private static DecisionRequest Ask(string question, bool group = true) =>
         new("ann", 0, MaxEvidence: 16, ListenerId: "friend") { Question = question, AdditionalListeners = group ? ["guest"] : null, MaxContacts = 0 };
 
-    // Things of every kind happen to people of the other side. Each of them counts as a change for the engine, so it has to look again.
+    // Things of every kind happen to people of the other side. Some of them count as a change for the engine, so it has to look again.
     private static void Elsewhere(EngineSession s)
     {
         s.Observe(new("cart", 0, "A cart went by.", ["stranger"]));
