@@ -20,6 +20,8 @@ internal static partial class CapabilityLaddersContract
             CheckGoneBehindBorder(directory, group);
         }
         CheckLadderComesLater(directory);
+        CheckLooksBeforeTheLadder(directory);
+        CheckNamesInARow(directory);
         CheckRetiredBehindBorder(directory);
         CheckHiddenSaves(directory);
         int[] seen = new int[4];
@@ -126,6 +128,57 @@ internal static partial class CapabilityLaddersContract
         Require(!JsonSerializer.Serialize(land.Game.InspectActor(new("cat", "world")), EngineSession.Json).Contains("\"hidden\"", StringComparison.OrdinalIgnoreCase), "The inspector doesn't tell, either.");
     }
 
+    /// <summary>Two people looked before the first ladder, one of the guild and one who isn't.</summary>
+    private static void CheckLooksBeforeTheLadder(string directory)
+    {
+        using (var land = Memories(directory, "before", ladder: false))
+        {
+            Visit(land, "ada", "north+guild");
+            Border(land, true);
+            Visit(land, "bob", "north");
+            Tools(land);
+            land.Hear("ada", "mine", "ore", "60", 90);
+            Counts(land, true, "The border is closed for Bob, so his look says nothing about the mine. Ada saw the way");
+            Border(land, false);
+            Counts(land, false, "It's open for Bob, so his look says that the way is gone");
+        }
+        using (var land = Memories(directory, "alone", ladder: false))
+        {
+            Visit(land, "ada", "north");
+            Border(land, true);
+            Tools(land);
+            land.Hear("ada", "mine", "ore", "60", 90);
+            Counts(land, false, "Ada saw the way, but can't go there");
+            Border(land, false);
+            Counts(land, true, "Now she can");
+        }
+    }
+
+    /// <summary>Two looks that hid different places are two looks, also when the names of the places run together into the same letters.</summary>
+    private static void CheckNamesInARow(string directory)
+    {
+        string[] places = ["x", "yz", "xy", "z"];
+        using var land = new Land(directory, "names", [.. places.Select(p => (p, 2))], places, sim: true);
+        Require(land.Game.ReviseHabitat(new(++land.Map, "add", "island")) && land.Game.ReviseHabitat(new(++land.Map, "connect", "camp", "island")), "Setup");
+        foreach (string p in places)
+        {
+            land.Game.DefineRegion(new("def-" + p, 0, p + " land", SiteIds: [p], AllowedAffiliations: ["guild"]));
+            land.Game.DefineLadder(new(p, 1) { Use = 90, Ways = [new("dig") { Supplies = [new("ore of " + p, 1)], Distance = 1 }] });
+        }
+        void Close(params string[] closed)
+        {
+            foreach (string p in places) land.Game.SetRegionPolicy(new($"pol{++land.Policies}", land.Now, p + " land", GateTransit: closed.Contains(p), AllowNeutralAccess: false));
+        }
+        Close("x", "yz");
+        Visit(land, "ada", "north");
+        Close("xy", "z");
+        Visit(land, "bob", "north");
+        Close();
+        foreach (string p in places) land.Hear("ada", p, "ore of " + p, "5", 90);
+        var plan = land.Plan();
+        Require(plan.Steps.Length == 4 && plan.Steps.All(s => s.State == "now"), $"Ada saw two of the ways and Bob the other two: {string.Join(", ", plan.Steps.Select(Text))}.");
+    }
+
     /// <summary>Whoever can't see a way can't see that the place is gone, either. Whoever knew it before still knows.</summary>
     private static void CheckRetiredBehindBorder(string directory)
     {
@@ -163,6 +216,10 @@ internal static partial class CapabilityLaddersContract
     private static void CheckHiddenSaves(string directory)
     {
         using var land = Memories(directory, "saves");
+        // Nobody gets into the den, either, but no way leads there from the camp. So there's nothing to hide.
+        Require(land.Game.ReviseHabitat(new(++land.Map, "add", "lake")) && land.Game.ReviseHabitat(new(++land.Map, "connect", "camp", "lake")) && land.Game.ReviseHabitat(new(++land.Map, "add", "den")), "Setup");
+        land.Game.DefineRegion(new("def-den", 0, "den land", SiteIds: ["den"], AllowedAffiliations: ["guild"]));
+        land.Game.SetRegionPolicy(new("pol-den", 0, "den land", GateTransit: true, AllowNeutralAccess: false));
         Border(land, true);
         land.Join("bob", "camp", "north");
         land.Join("gil", "camp", "north+guild");
