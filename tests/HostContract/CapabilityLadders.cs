@@ -1,0 +1,532 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using SocietySim.Hosting;
+
+/// <summary>What the places around a group offer decides what it works toward next (#470).</summary>
+internal static class CapabilityLaddersContract
+{
+    private static void Require(bool ok, string message)
+    {
+        if (!ok) throw new Exception(message);
+    }
+
+    private static void Refused(string expected, Action act)
+    {
+        string answer = "accepted";
+        try { act(); }
+        catch (ArgumentException ex) { answer = ex.Message; }
+        Require(answer.Contains(expected, StringComparison.Ordinal), $"Expected '{expected}', got '{answer}'.");
+    }
+
+    private static string Text(object? value) => JsonSerializer.Serialize(value);
+    private static Dictionary<string, int> Of(params (string Id, int Value)[] values) => values.ToDictionary(v => v.Id, v => v.Value);
+
+    internal static void Check(string directory)
+    {
+        CheckTwoGroups(directory);
+        CheckRunsOut(directory);
+        CheckUnseen(directory);
+        CheckTwoWays(directory);
+        CheckRumors(directory);
+        CheckAmounts(directory);
+        CheckLeaving(directory);
+        CheckLoops(directory);
+        CheckAdvice(directory);
+        CheckWorth(directory);
+        CheckConditions(directory);
+        CheckAnts(directory);
+        CheckCompany(directory);
+        CheckRefusals(directory);
+        foreach (string? encoding in new[] { null, "br1", "br2" }) CheckSaves(directory, encoding);
+        CheckUnused(directory);
+        Console.WriteLine("PASS: CapabilityLadders (#470)");
+    }
+
+    /// <summary>A camp with places around it. People stay where they are, unless the host sends them somewhere.</summary>
+    private sealed class Land : IDisposable
+    {
+        private readonly HostManifest manifest;
+        internal readonly string Slot;
+        internal EngineSession Game;
+        internal long Now;
+        internal int Map;
+        private int events;
+
+        internal Land(string directory, string name, (string Site, int Ticks)[] places, string[] capabilities, string? encoding = null)
+        {
+            manifest = new(1, "land", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social", "queues", "skills", "regions"])
+            {
+                CheckpointEncoding = encoding,
+                Compaction = encoding == "br2" ? new CompactionPolicy(8, 8, 8) { RetainHabitatChanges = 1 } : null
+            };
+            Slot = Path.Combine(directory, $"ladder-{name}-{encoding ?? "plain"}.sim");
+            Game = EngineSession.Connect(manifest, Slot);
+            Game.DefineNeed(new("food", 100, 0));
+            Game.DefineNeed(new("warmth", 200, 0));
+            Game.DefineResource(new("bread", 100));
+            Game.DefineAction(new("look", 1, "bread", 1, 1, [new("food", 1)]));
+            Game.SetupAutonomy(new([new("camp", [], []), .. places.Select(p => new Site(p.Site, ["camp"], []))], Execution: "host", Retention: 100_000));
+            foreach (var (site, ticks) in places) Require(Game.ReviseHabitat(new(++Map, "connect", "camp", site, ticks)), "Setup");
+            foreach (string id in capabilities) Game.DefineCapability(new($"cap-{id}", 0, id));
+        }
+
+        internal void Join(string who, string home = "camp", string group = "north", int food = 100, int warmth = 200)
+        {
+            Game.BindActor(new(who, who, "worker", Affiliations: [group], Capabilities: ["witness"]));
+            Game.AddNeed(new(who, "food", food));
+            Game.AddNeed(new(who, "warmth", warmth));
+            Game.EnrollActor(new(who, home, 1));
+        }
+
+        internal void Put(string site, string kind, int amount) => Require(Game.ReviseHabitat(new(++Map, "measure", site, kind) { Value = amount }), "Setup");
+
+        internal void Advance(int ticks = 1)
+        {
+            for (int i = 0; i < ticks; i++) Game.AdvanceAutonomy(new(++Now, 512, Game.ReadAutonomy(new()).Batch + 1));
+        }
+
+        internal void Reach(string capability, string group = "north") =>
+            Game.SetCapabilityGrant(new($"grant{++events}", Now, $"g-{group}-{capability}", "affiliation", group, capability));
+
+        internal void Hear(string who, string site, string kind, string amount, int confidence) =>
+            Game.RecordSocial(new($"news{++events}", Now, who, "see", Subject: site, Predicate: kind, Value: amount, Confidence: confidence));
+
+        internal CapabilityPlan Plan(string group = "north", string from = "camp", int sure = 50, string? current = null, int? stay = null) =>
+            Game.PlanCapabilities(new(group, from, sure) { Current = current, Stay = stay });
+
+        internal LadderStep Step(string capability, string group = "north") => Plan(group).Steps.Single(s => s.CapabilityId == capability);
+
+        internal void Reopen()
+        {
+            Game.Save();
+            Game.Dispose();
+            Game = EngineSession.Connect(manifest, Slot);
+        }
+
+        internal void Edited(string reason, Action<JsonObject> edit) => SaveEdits.Refuse(manifest, Slot, reason, edit);
+
+        public void Dispose() => Game.Dispose();
+    }
+
+    /// <summary>The same ladder leads two groups along different ways, and both get to the top.</summary>
+    private static void CheckTwoGroups(string directory)
+    {
+        using var land = new Land(directory, "two", [("hills", 2), ("shore", 3)], ["shelter", "smelting", "sailing", "wealth"]);
+        land.Put("hills", "ore", 40);
+        land.Put("shore", "reed", 40);
+        var game = land.Game;
+        game.DefineLadder(new("shelter", 1) { Use = 50, Ways = [new("huts")] });
+        game.DefineLadder(new("smelting", 1) { Use = 30, Ways = [new("furnace") { Supplies = [new("ore", 20)], Capabilities = ["shelter"] }] });
+        game.DefineLadder(new("sailing", 1) { Use = 30, Ways = [new("rafts") { Supplies = [new("reed", 20)], Capabilities = ["shelter"] }] });
+        game.DefineLadder(new("wealth", 1) { Use = 90, Ways = [new("mines") { Capabilities = ["smelting"] }, new("ports") { Capabilities = ["sailing"] }] });
+        land.Join("ada", "hills", "hill folk");
+        land.Join("bob", "shore", "shore folk");
+        foreach (string who in new[] { "hill folk", "shore folk" }) land.Join($"{who} chief", "camp", who);
+        land.Advance();
+        string Walk(string group)
+        {
+            var taken = new List<string>();
+            while (land.Plan(group) is { Choice: { } next, WayId: { } way } && taken.Count < 9)
+            {
+                taken.Add($"{next} by {way}");
+                land.Reach(next, group);
+            }
+            return string.Join(", ", taken);
+        }
+        string hill = Walk("hill folk"), shore = Walk("shore folk");
+        Require(hill == "shelter by huts, smelting by furnace, wealth by mines", $"The hill folk took {hill}.");
+        Require(shore == "shelter by huts, sailing by rafts, wealth by ports", $"The shore folk took {shore}.");
+        Require(land.Plan("hill folk").Reached.SequenceEqual(["shelter", "smelting", "wealth"]) && land.Step("sailing", "hill folk") is { State: "blocked", Missing: [{ Kind: "supply", Id: "reed", Have: 0, Need: 20 }] },
+            "The hill folk will never sail without reed.");
+    }
+
+    /// <summary>When a supply runs out, the plan changes as soon as somebody sees it, and what's reached stays.</summary>
+    private static void CheckRunsOut(string directory)
+    {
+        using var land = new Land(directory, "out", [("hills", 2)], ["tools", "armor", "weaving"]);
+        land.Put("hills", "ore", 60);
+        land.Put("camp", "wool", 10);
+        var game = land.Game;
+        game.DefineLadder(new("tools", 1) { Use = 90, Ways = [new("forge") { Supplies = [new("ore", 10)] }] });
+        game.DefineLadder(new("armor", 1) { Use = 80, Ways = [new("forge") { Supplies = [new("ore", 50)] }] });
+        game.DefineLadder(new("weaving", 1) { Use = 20, Ways = [new("loom") { Supplies = [new("wool", 5)] }] });
+        land.Join("ada", "hills");
+        land.Join("bob");
+        land.Advance();
+        Require(land.Plan() is { Choice: "tools" }, "Tools first.");
+        land.Reach("tools");
+        Require(land.Plan() is { Choice: "armor" }, "Then armor.");
+        land.Put("hills", "ore", 5);
+        Require(land.Plan() is { Choice: "armor" }, "Nobody has seen yet that the ore is gone.");
+        land.Join("eve", "hills");
+        land.Advance();
+        var plan = land.Plan();
+        Require(plan is { Choice: "weaving" } && plan.Reached.SequenceEqual(["tools"]) && land.Step("armor") is { State: "blocked", Missing: [{ Have: 5, Need: 50 }] }, $"After the ore ran out: {Text(plan)}.");
+        // It grows back.
+        land.Put("hills", "ore", 50);
+        land.Join("fay", "hills");
+        land.Advance();
+        Require(land.Plan() is { Choice: "armor" }, "The ore is back.");
+    }
+
+    /// <summary>Nobody plans for what no member has seen or heard of.</summary>
+    private static void CheckUnseen(string directory)
+    {
+        using var land = new Land(directory, "unseen", [("hills", 2)], ["tools"]);
+        land.Put("hills", "ore", 60);
+        land.Game.DefineLadder(new("tools", 1) { Use = 90, Ways = [new("forge") { Supplies = [new("ore", 10)] }] });
+        land.Join("ada");
+        land.Join("stranger", "hills", "south");
+        land.Advance();
+        Require(land.Plan() is { Choice: null, WayId: null, Score: null, Reasons.Length: 0 } && land.Step("tools") is { State: "blocked", Missing: [{ Have: 0 }] }, "Somebody planned for ore that nobody of the group has seen.");
+        Require(land.Plan("south", "hills") is { Choice: "tools" }, "The others know it.");
+        Require(land.Plan("nobody") is { Choice: null, Steps.Length: 1 }, "A group without members knows nothing.");
+    }
+
+    /// <summary>With two ways, the one that the place allows leads there, and the cheaper one if both do.</summary>
+    private static void CheckTwoWays(string directory)
+    {
+        using var land = new Land(directory, "ways", [("hills", 2), ("pit", 1)], ["pots"]);
+        land.Game.DefineLadder(new("pots", 1) { Use = 90, Ways = [new("carved") { Supplies = [new("stone", 10)], Effort = 5 }, new("fired") { Supplies = [new("clay", 10)], Effort = 9 }] });
+        land.Put("pit", "clay", 10);
+        land.Join("ada", "pit");
+        land.Join("bob");
+        land.Advance();
+        Require(land.Plan() is { Choice: "pots", WayId: "fired", Score: 81 }, "Only clay is there.");
+        land.Put("hills", "stone", 10);
+        land.Join("cid", "hills");
+        land.Advance();
+        Require(land.Plan() is { Choice: "pots", WayId: "carved", Score: 85 }, "Carving is cheaper.");
+    }
+
+    /// <summary>Nobody builds on an uncertain rumor. Somebody goes and looks, and the plan follows what they find.</summary>
+    private static void CheckRumors(string directory)
+    {
+        foreach (bool there in new[] { true, false })
+        {
+            using var land = new Land(directory, $"rumor-{there}", [("hills", 2), ("moor", 1)], ["tools"]);
+            if (there) land.Put("hills", "ore", 30);
+            land.Game.DefineLadder(new("tools", 1) { Use = 90, Ways = [new("forge") { Supplies = [new("ore", 20)] }] });
+            land.Join("ada");
+            land.Join("bob", "moor");
+            land.Advance();
+            Require(land.Step("tools").Advice is { Kind: "look", SiteId: "hills", ActorId: "ada" }, "Without any news, they look at the place that nobody has seen.");
+            land.Hear("ada", "hills", "ore", "a lot", 90);
+            Require(land.Plan().Choice == null, "News without a number says nothing about the amount.");
+            land.Hear("bob", "hills", "ore", "25", 40);
+            Require(land.Plan() is { Choice: null } && land.Step("tools") is { State: "blocked", Missing: [{ Have: 0, Need: 20 }], Advice: { Kind: "look", SiteId: "hills", ActorId: "ada" } }, $"An uncertain rumor: {Text(land.Step("tools"))}.");
+            Require(land.Plan(sure: 40) is { Choice: "tools" }, "A bold group builds on it.");
+            land.Join("eve", "hills");
+            land.Advance();
+            Require(land.Plan().Choice == (there ? "tools" : null) && land.Plan(sure: 1).Choice == (there ? "tools" : null), "They saw how it really is.");
+            // Newer news about a place counts more than an old visit.
+            land.Advance();
+            land.Hear("bob", "hills", "ore", there ? "3" : "70", 80);
+            Require(land.Plan().Choice == (there ? null : "tools"), "Newer news doesn't count.");
+        }
+        // Nobody can fetch anything from a place that nobody knows a way to.
+        using var far = new Land(directory, "far", [("hills", 2)], ["tools"]);
+        far.Game.ReviseHabitat(new(++far.Map, "add", "moon"));
+        far.Game.DefineLadder(new("tools", 1) { Use = 90, Ways = [new("forge") { Supplies = [new("ore", 20)] }] });
+        far.Join("ada");
+        far.Join("bob", "hills");
+        far.Advance();
+        far.Hear("ada", "moon", "ore", "99", 100);
+        Require(far.Step("tools") is { State: "blocked", Advice.Kind: "without" }, $"The moon is out of reach: {Text(far.Step("tools"))}.");
+    }
+
+    /// <summary>Amounts add up from the nearest place on, and only the ways they need cost something.</summary>
+    private static void CheckAmounts(string directory)
+    {
+        using var land = new Land(directory, "amounts", [("near", 2), ("mid", 5), ("far", 9)], ["wall"]);
+        foreach (string site in new[] { "near", "mid", "far" })
+        {
+            land.Put(site, "stone", 10);
+            land.Join($"at {site}", site);
+        }
+        land.Join("chief");
+        land.Advance();
+        for (int need = 1, version = 1; need <= 40; need += 3, version++)
+        {
+            land.Game.DefineLadder(new("wall", version) { Use = 100, Ways = [new("dry") { Supplies = [new("stone", need)], Distance = 3, Effort = 1 }] });
+            var step = land.Step("wall");
+            long cost = 1 + 3 * (need <= 10 ? 2 : need <= 20 ? 7 : 16);
+            Require(step.State == (need <= 30 ? "now" : "blocked") && step.Score == 100 - cost && (need <= 30 || step.Missing is [{ Have: 30 }]), $"For {need} stones: {Text(step)}.");
+        }
+    }
+
+    /// <summary>Somebody who leaves takes along what only they knew.</summary>
+    private static void CheckLeaving(string directory)
+    {
+        foreach (string how in new[] { "retired", "elsewhere" })
+        {
+            using var land = new Land(directory, $"leaving-{how}", [("hills", 2)], ["tools"]);
+            land.Put("hills", "ore", 60);
+            land.Game.DefineLadder(new("tools", 1) { Use = 90, Ways = [new("forge") { Supplies = [new("ore", 10)] }] });
+            land.Join("ada");
+            land.Join("bob", "hills");
+            land.Advance();
+            Require(land.Plan() is { Choice: "tools" }, "Setup: Bob knows about the ore.");
+            if (how == "retired") land.Game.RetireActor(new("land", "end", "bob", 1, 0, land.Now, "gone"));
+            else land.Game.BindActor(new("bob", "bob", "worker", Affiliations: ["south"], Capabilities: ["witness"], ExpectedRevision: 1));
+            Require(land.Plan() is { Choice: null }, $"The group still knows what Bob knew ({how}).");
+        }
+    }
+
+    /// <summary>Capabilities that lead to each other end with an answer.</summary>
+    private static void CheckLoops(string directory)
+    {
+        using var land = new Land(directory, "loops", [], ["a", "b", "c"]);
+        land.Game.DefineLadder(new("a", 1) { Use = 10, Ways = [new("by b") { Capabilities = ["b"] }] });
+        land.Game.DefineLadder(new("b", 1) { Use = 10, Ways = [new("by a") { Capabilities = ["a"] }] });
+        land.Join("ada");
+        land.Advance();
+        Require(land.Plan() is { Choice: null } && land.Plan().Steps.All(s => s.State == "blocked" && s.Advice?.Kind == "without"), "Two that only lead to each other are out of reach.");
+        land.Game.DefineLadder(new("a", 2) { Use = 10, Ways = [new("by b") { Capabilities = ["b"] }, new("by hand") { Effort = 4 }] });
+        Require(land.Plan() is { Choice: "a", WayId: "by hand", Score: 11 } && land.Step("b").State == "next", $"A second way opens both: {Text(land.Plan())}.");
+        land.Reach("a");
+        Require(land.Plan() is { Choice: "b", WayId: "by a", Score: 10 }, "The other one follows.");
+        land.Reach("b");
+        Require(land.Plan() is { Choice: null, Steps.Length: 0 }, "Everything is reached.");
+    }
+
+    /// <summary>What to do about something that isn't there.</summary>
+    private static void CheckAdvice(string directory)
+    {
+        using var land = new Land(directory, "advice", [("hills", 2), ("moor", 6)], ["gold", "salt", "silk", "tea", "kiln", "junk"]);
+        land.Join("ada");
+        land.Join("bob", "hills");
+        land.Advance();
+        var game = land.Game;
+        LadderWay Needs(string kind, int? trade) => new("get") { Supplies = [new(kind, 5) { Trade = trade }] };
+        game.DefineLadder(new("gold", 1) { Use = 50, Ways = [Needs("gold", 49)] });
+        game.DefineLadder(new("salt", 1) { Use = 50, Ways = [Needs("salt", 50)] });
+        game.DefineLadder(new("silk", 1) { Use = 50, Ways = [Needs("silk", null)] });
+        game.DefineLadder(new("tea", 1) { Use = 50, Ways = [Needs("tea", 5) with { Facilities = ["dock"] }] });
+        game.DefineLadder(new("kiln", 1) { Use = 50, Ways = [new("build") { Facilities = ["dock"] }] });
+        game.DefineLadder(new("junk", 1) { Use = 5, Ways = [Needs("junk", 1) with { Effort = 5 }] });
+        string Advice(string id) => land.Step(id).Advice is { } a ? $"{a.Kind} {a.ActorId} {a.SiteId}".Trim() : "none";
+        void Expect(string gold, string salt, string silk, string tea, string kiln, string junk) =>
+            Require((Advice("gold"), Advice("salt"), Advice("silk"), Advice("tea"), Advice("kiln"), Advice("junk")) == (gold, salt, silk, tea, kiln, junk), $"The advice is {Text(land.Plan().Steps)}.");
+        // Bob is two ticks behind the camp, so Ada is closer to the moor.
+        Expect("trade", "look ada moor", "look ada moor", "look ada moor", "without", "without");
+        land.Hear("ada", "moor", "gold", "9", 20);
+        Expect("look ada moor", "look ada moor", "look ada moor", "look ada moor", "without", "without");
+        land.Join("eve", "moor");
+        land.Advance();
+        Expect("trade", "without", "without", "without", "without", "without");
+        // Somebody who may not do anything there isn't sent.
+        land.Hear("ada", "hills", "silk", "9", 20);
+        land.Advance();
+        land.Hear("ada", "hills", "silk", "8", 20);
+        Require(Advice("silk") == "look bob hills", $"Bob is already there: {Advice("silk")}.");
+        game.DefineRegion(new("def", land.Now, "closed", SiteIds: ["hills"]));
+        game.SetRegionPolicy(new("pol", land.Now, "closed", GateOperations: true, AllowNeutralAccess: false));
+        Require(Advice("silk") == "without", $"Nobody may work in the hills: {Advice("silk")}.");
+    }
+
+    /// <summary>Needs, who is in the group, what it opens up and staying with a plan all count.</summary>
+    private static void CheckWorth(string directory)
+    {
+        using var land = new Land(directory, "worth", [], ["bread", "cloth", "songs", "mill", "feast"]);
+        var game = land.Game;
+        land.Join("ada", food: 50, warmth: 20);
+        land.Join("bob", food: 90, warmth: 200);
+        game.BindActor(new("cat", "cat", "pet", Affiliations: ["north"]));
+        land.Advance();
+        game.DefineLadder(new("bread", 1) { Serves = Of(("food", 100)), Ways = [new("bake")] });
+        game.DefineLadder(new("cloth", 1) { Serves = Of(("warmth", 100), ("food", 10)), Ways = [new("weave")] });
+        // Food: 50 and 10 percent missing. Warmth: 90 and 0.
+        Require(land.Plan() is { Choice: "cloth", Score: 48, Reasons: [{ Kind: "need", Id: "warmth", Points: 45 }, { Kind: "need", Id: "food", Points: 3 }] } && land.Step("bread").Score == 30, $"Warmth is more pressing: {Text(land.Plan())}.");
+        // A leaning of the whole group counts with its average.
+        game.DefineLadder(new("songs", 1) { Use = 40, Leanings = Of(("merry", 200)), Ways = [new("sing")] });
+        Require(land.Step("songs").Score == 40, "Nobody is known to be merry.");
+        game.SetCharacter(new("ada", 1) { Leanings = Of(("merry", 90)) });
+        Require(land.Step("songs").Score == 40 * 160 / 100 && land.Plan().Choice == "songs", $"One of three is merry: {land.Step("songs").Score}.");
+        game.SetCharacter(new("bob", 1) { Leanings = Of(("merry", -100)) });
+        game.SetCharacter(new("cat", 1) { Leanings = Of(("merry", -80)) });
+        Require(land.Step("songs").Score == 40 * 40 / 100 && land.Plan().Choice == "cloth", $"Now most are not: {land.Step("songs").Score}.");
+        // Staying with something takes a clearly better offer.
+        Require(land.Plan(current: "bread", stay: 18) is { Choice: "bread", Score: 30 } && land.Plan(current: "bread", stay: 17).Choice == "cloth", "Staying is worth 18 points here, not 17.");
+        // What it opens up counts half, and only while it does.
+        game.DefineLadder(new("mill", 1) { Use = 1, Ways = [new("build")] });
+        game.DefineLadder(new("feast", 1) { Use = 200, Ways = [new("hold") { Capabilities = ["mill", "bread"], Effort = 60 }] });
+        Require(land.Plan() is { Choice: "bread", Score: 100, Reasons: [{ Kind: "opens", Id: "feast", Points: 70 }, { Kind: "need", Id: "food" }] } && land.Step("mill").Score == 71 && land.Step("feast") is { State: "next", Score: 140 }, $"Both open the feast: {Text(land.Plan())}.");
+        land.Reach("feast");
+        Require(land.Step("mill").Score == 1 && land.Plan().Choice == "cloth", "Nothing is opened any more.");
+        // With the same score, the lower ID wins.
+        game.DefineLadder(new("songs", 2) { Use = 48, Ways = [new("sing")] });
+        Require(land.Plan().Choice == "cloth", "A tie goes to the lower ID.");
+        // Something that isn't worth its effort isn't picked.
+        foreach (string id in new[] { "bread", "cloth", "songs", "mill" }) game.DefineLadder(new(id, id == "songs" ? 3 : 2) { Use = 5, Ways = [new("toil") { Effort = 5 }] });
+        Require(land.Plan() is { Choice: null } && land.Plan().Steps.All(s => s is { State: "now", Score: 0 }), "Nobody works for nothing.");
+    }
+
+    /// <summary>Facilities, skills, and what queues asks for anyway.</summary>
+    private static void CheckConditions(string directory)
+    {
+        using var land = new Land(directory, "conditions", [], ["base", "glass", "lens"]);
+        var game = land.Game;
+        land.Join("ada");
+        land.Join("max", group: "south");
+        land.Advance();
+        game.DefineLadder(new("glass", 1) { Use = 20, Ways = [new("blow") { Facilities = ["oven"], Skills = [new("craft", 30)] }] });
+        Require(land.Step("glass").Missing.Select(m => $"{m.Kind} {m.Id} {m.Have}/{m.Need}").SequenceEqual(["facility oven 0/1", "skill craft 0/30"]), $"Both are missing: {Text(land.Step("glass"))}.");
+        game.SetStartingSkill(new("skill-max", land.Now, "max", "craft", 80, "host"));
+        game.SetStartingSkill(new("skill-ada", land.Now, "ada", "craft", 29, "host"));
+        game.DefineFacility(new("oven-south", land.Now, "south oven", "oven", AffiliationId: "south"));
+        game.DefineFacility(new("oven-off", land.Now, "cold oven", "oven", AffiliationId: "north", Enabled: false));
+        Require(land.Step("glass").Missing.Select(m => $"{m.Kind} {m.Have}/{m.Need}").SequenceEqual(["facility 0/1", "skill 29/30"]), $"What others have or what's switched off doesn't count: {Text(land.Step("glass"))}.");
+        game.DefineFacility(new("oven-on", land.Now, "cold oven", "oven", AffiliationId: "north"));
+        game.DefineLadder(new("glass", 2) { Use = 20, Ways = [new("blow") { Facilities = ["oven"], Skills = [new("craft", 29)] }] });
+        Require(land.Plan() is { Choice: "glass", Score: 20 }, "Now they have both.");
+        // A capability that queues ties to another one needs that one, too. One that's switched off is no aim.
+        game.DefineCapability(new("tie", land.Now, "glass", ["base"]));
+        Require(land.Step("glass") is { State: "blocked", Missing: [{ Kind: "capability", Id: "base" }] }, $"Queues asks for the base: {Text(land.Step("glass"))}.");
+        game.DefineLadder(new("base", 1) { Ways = [new("lay")] });
+        Require(land.Step("glass").State == "next" && land.Step("base") is { State: "now", Score: 10 }, "The base opens it.");
+        land.Reach("base");
+        Require(land.Plan().Choice == "glass", "The base is there.");
+        game.DefineCapability(new("off", land.Now, "glass", ["base"], Active: false));
+        Require(land.Plan().Steps.Length == 0, "Nobody works toward something that's switched off.");
+        game.DefineLadder(new("lens", 1) { Use = 5 });
+        Require(land.Step("lens") is { State: "blocked", WayId: null, Advice: null, Missing.Length: 0 }, "Without a way, there's none.");
+    }
+
+    /// <summary>Example: an ant hill between plants.</summary>
+    private static void CheckAnts(string directory)
+    {
+        using var land = new Land(directory, "ants", [("thistle", 1), ("rose", 4)], ["larder", "aphids", "fungus"]);
+        land.Put("thistle", "seeds", 300);
+        land.Put("rose", "honeydew", 80);
+        land.Game.DefineLadder(new("larder", 1) { Serves = Of(("food", 60)), Ways = [new("carry") { Supplies = [new("seeds", 100)], Distance = 2 }] });
+        land.Game.DefineLadder(new("aphids", 1) { Serves = Of(("food", 90)), Ways = [new("herd") { Supplies = [new("honeydew", 50)], Distance = 2 }] });
+        land.Game.DefineLadder(new("fungus", 1) { Serves = Of(("food", 200)), Ways = [new("farm") { Supplies = [new("leaves", 500)], Capabilities = ["larder"] }] });
+        land.Join("a1", "thistle", "hill", food: 40);
+        land.Join("a2", "camp", "hill", food: 0);
+        land.Advance();
+        Require(land.Plan("hill") is { Choice: "larder", Score: 46 } && land.Step("aphids", "hill").Advice is { Kind: "look", ActorId: "a2", SiteId: "rose" }, $"The ants fill the larder: {Text(land.Plan("hill"))}.");
+        land.Join("a3", "rose", "hill", food: 20);
+        land.Advance();
+        Require(land.Plan("hill") is { Choice: "aphids", Score: 64 }, $"The rose has more to offer: {Text(land.Plan("hill"))}.");
+    }
+
+    /// <summary>Example: a company enters a new town.</summary>
+    private static void CheckCompany(string directory)
+    {
+        using var land = new Land(directory, "company", [("harbor", 1), ("market", 2)], ["office", "shipping", "retail"]);
+        land.Put("harbor", "berths", 1);
+        land.Put("market", "customers", 900);
+        land.Game.DefineLadder(new("office", 1) { Use = 10, Ways = [new("rent")] });
+        land.Game.DefineLadder(new("shipping", 1) { Use = 500, Ways = [new("own fleet") { Capabilities = ["office"], Supplies = [new("berths", 3) { Trade = 200 }] }] });
+        land.Game.DefineLadder(new("retail", 1) { Use = 300, Ways = [new("shop") { Capabilities = ["office"], Supplies = [new("customers", 500)] }] });
+        land.Join("agent", "harbor", "acme");
+        land.Join("clerk", "market", "acme");
+        land.Join("boss", "camp", "acme");
+        land.Advance();
+        Require(land.Plan("acme") is { Choice: "office", Score: 160 } && land.Plan("acme").Reasons[0] is { Kind: "opens", Id: "retail" }, "The office comes first, because it leads to shops.");
+        land.Reach("office", "acme");
+        Require(land.Plan("acme") is { Choice: "retail" } && land.Step("shipping", "acme") is { State: "blocked", Advice.Kind: "trade", Missing: [{ Have: 1, Need: 3 }] }, "Berths can be bought.");
+    }
+
+    /// <summary>A refused call says why and changes nothing.</summary>
+    private static void CheckRefusals(string directory)
+    {
+        using var land = new Land(directory, "refused", [("hills", 2)], ["a", "b"]);
+        var game = land.Game;
+        land.Join("ada");
+        land.Advance();
+        Ladder good = new("a", 1) { Use = 5, Serves = Of(("food", 1), ("warmth", 2)), Leanings = Of(("x", 1), ("y", 2)),
+            Ways = [new("w1") { Supplies = [new("ore", 1), new("tin", 2)], Capabilities = ["b"], Facilities = ["f1", "f2"], Skills = [new("s1", 1), new("s2", 1)] }, new("w2")] };
+        Require(game.DefineLadder(good), "Setup");
+        var way = good.Ways![0];
+        Require(!game.DefineLadder(good with { Ways = [good.Ways[1], way with { Supplies = [new("tin", 2), new("ore", 1)], Facilities = ["f2", "f1"], Skills = [new("s2", 1), new("s1", 1)] }], Serves = Of(("warmth", 2), ("food", 1)) }), "Another order isn't a conflict.");
+        game.Save();
+        string before = SaveEdits.Read(land.Slot).ToJsonString();
+        void Ladders(string expected, Ladder next) => Refused(expected, () => game.DefineLadder(next));
+        Ladders("Conflicting ladder version.", good with { Use = 6 });
+        Ladders("Expected the next ladder version.", good with { Version = 3 });
+        Ladders("Expected the next ladder version.", new("b", 2));
+        var next = good with { Version = 2 };
+        Ladders("Define capability 'moon' first.", new("moon", 1));
+        Ladders("Define capability 'moon' first.", next with { Ways = [way with { Capabilities = ["moon"] }] });
+        Ladders("Unknown need 'sleep'.", next with { Serves = Of(("sleep", 1)) });
+        Ladders("The points for needs can't be negative.", next with { Serves = Of(("food", -1)) });
+        Ladders("A capability can't need itself.", next with { Ways = [way with { Capabilities = ["a"] }] });
+        Ladders("A supply needs an amount from 1", next with { Ways = [way with { Supplies = [new("ore", 0)] }] });
+        Ladders("A supply needs an amount from 1", next with { Ways = [way with { Supplies = [new("ore", 1) { Trade = -1 }] }] });
+        Ladders("different supplies and skills", next with { Ways = [way with { Supplies = [new("ore", 1), new("ore", 2)] }] });
+        Ladders("different supplies and skills", next with { Ways = [way with { Skills = [new("s", 1), new("s", 2)] }] });
+        Ladders("different supplies and skills", next with { Ways = [way with { Supplies = [.. Enumerable.Range(0, 17).Select(i => new LadderSupply($"s{i}", 1))] }] });
+        Ladders("A skill level goes from 1 to 1000.", next with { Ways = [way with { Skills = [new("s", 1_001)] }] });
+        Ladders("Effort and distance go from 0", next with { Ways = [way with { Effort = -1 }] });
+        Ladders("Effort and distance go from 0", next with { Ways = [way with { Distance = -1 }] });
+        Ladders("Up to 16 different facilities are allowed.", next with { Ways = [way with { Facilities = ["f", "f"] }] });
+        Ladders("up to 16 different ways", next with { Ways = [way, way] });
+        Ladders("up to 16 different ways", next with { Ways = [.. Enumerable.Range(0, 17).Select(i => new LadderWay($"w{i}"))] });
+        Ladders("up to 16 different ways", next with { Use = -1 });
+        void Plans(string expected, CapabilityPlanQuery q) => Refused(expected, () => game.PlanCapabilities(q));
+        Plans("Unknown or retired site.", new("north", "moon"));
+        Plans("Sure goes from 1 to 100", new("north", "camp", 0));
+        Plans("Sure goes from 1 to 100", new("north", "camp", 101));
+        Plans("Sure goes from 1 to 100", new("north", "camp") { Stay = -1 });
+        game.Save();
+        Require(SaveEdits.Read(land.Slot).ToJsonString() == before, "A refused call changed the world.");
+        using (var fork = game.Fork(new ForkOptions(MaxOperations: 1)))
+        {
+            Require(Text(fork.PlanCapabilities(new("north", "camp"))) == Text(land.Plan()), "A trial copy gives another plan.");
+            fork.DefineLadder(new("b", 1));
+            string answer = "accepted";
+            try { fork.DefineLadder(new("b", 2)); }
+            catch (InvalidOperationException ex) { answer = ex.Message; }
+            Require(answer != "accepted" && land.Plan().Steps.Length == 1, "A copy went over its budget, or changed the real world.");
+        }
+        Require(ModuleCatalog.Describe().Single(m => m.Id == "behavior").CapabilityLadderVersion == 1, "Hosts can't tell that the engine has this.");
+        using var bare = EngineSession.Connect(new(1, "bare", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), Path.Combine(directory, "ladder-bare.sim"));
+        string missing = "accepted";
+        try { bare.DefineLadder(new("a", 1)); }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { missing = ex.Message; }
+        Require(missing.Contains("queues", StringComparison.Ordinal), $"Without queues: {missing}.");
+    }
+
+    /// <summary>The same save gives the same plan, and an edited one is refused.</summary>
+    private static void CheckSaves(string directory, string? encoding)
+    {
+        using var land = new Land(directory, "saved", [("hills", 2), ("moor", 3)], ["a", "b"], encoding);
+        land.Put("hills", "ore", 30);
+        land.Join("ada", "hills", food: 30);
+        land.Join("bob");
+        land.Game.DefineLadder(new("a", 1) { Use = 5, Serves = Of(("food", 9)), Ways = [new("w1") { Supplies = [new("ore", 20)], Distance = 1 }, new("w2") { Skills = [new("s", 5)] }] });
+        land.Game.DefineLadder(new("b", 1) { Use = 50, Ways = [new("w") { Supplies = [new("tin", 2)], Capabilities = ["a"] }] });
+        land.Advance();
+        land.Hear("bob", "moor", "tin", "9", 30);
+        string before = Text(land.Plan());
+        Require(before.Contains("\"look\"", StringComparison.Ordinal) && land.Plan().Choice == "a", $"Setup: {before}.");
+        land.Reopen();
+        Require(Text(land.Plan()) == before, $"Reopening changed the plan from {before} to {Text(land.Plan())}.");
+        land.Game.Save();
+        static JsonArray All(JsonObject x) => x["behavior"]!["ladders"]!.AsArray();
+        void Edit(Action<JsonObject> edit) => land.Edited("Invalid behavior checkpoint.", edit);
+        Edit(x => x["behavior"]!["ladders"] = new JsonArray());
+        Edit(x => All(x).Add(All(x)[0]!.DeepClone()));
+        Edit(x => All(x)[0]!["version"] = 0);
+        Edit(x => All(x)[0]!["use"] = -1);
+        Edit(x => All(x)[0]!["serves"] = new JsonObject { ["sleep"] = 1 });
+        Edit(x => { var ways = All(x)[0]!["ways"]!.AsArray(); var first = ways[0]!.DeepClone(); ways.RemoveAt(0); ways.Add(first); });
+    }
+
+    /// <summary>A world without a ladder saves nothing of it.</summary>
+    private static void CheckUnused(string directory)
+    {
+        using var land = new Land(directory, "unused", [("hills", 2)], ["a"]);
+        land.Join("ada");
+        land.Advance();
+        land.Game.Save();
+        Require(!SaveEdits.Read(land.Slot).ToJsonString().Contains("ladder", StringComparison.OrdinalIgnoreCase), "A world without a ladder saves one.");
+    }
+}

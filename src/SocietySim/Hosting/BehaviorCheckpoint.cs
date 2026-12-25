@@ -13,7 +13,8 @@ internal sealed partial class Behavior
             CompactedNeedDeltas = folded,
             Inclinations = CaptureInclinations(),
             ActionMemory = actionMemory,
-            PlaceChoice = CapturePlaceChoice()
+            PlaceChoice = CapturePlaceChoice(),
+            Ladders = CaptureLadders()
         };
     }
 
@@ -29,7 +30,8 @@ internal sealed partial class Behavior
             CompactedNeedDeltas = folded,
             Inclinations = CaptureInclinations(),
             ActionMemory = actionMemory,
-            PlaceChoice = CapturePlaceChoice()
+            PlaceChoice = CapturePlaceChoice(),
+            Ladders = CaptureLadders()
         };
     }
 
@@ -178,6 +180,7 @@ internal sealed partial class Behavior
         RestoreInclinations(image.Inclinations, directory);
         RestoreActionMemory(image.ActionMemory);
         RestorePlaceChoice(image.PlaceChoice, directory);
+        RestoreLadders(image.Ladders);
         foreach (var stock in image.Targets)
             Require(targets[stock.Last.TargetId].Reserved == stock.Reserved, "Reservation mismatch.");
     }
