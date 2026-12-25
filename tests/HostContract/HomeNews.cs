@@ -471,7 +471,7 @@ internal static partial class PlaceChoicesContract
         Edited(b => b[0]!["peerId"] = "nobody");
         Edited(b => b[0]!["peerId"] = "bo");
         Edited(b => b[0]!["siteId"] = "nowhere");
-        foreach (int version in new[] { 0, -1 }) Edited(b => b[0]!["version"] = version);
+        Edited(b => b[0]!["version"] = -1);
         foreach (string flag in new[] { "gone", "left" })
         {
             Edited(b => b[0]![flag] = true);
@@ -481,43 +481,54 @@ internal static partial class PlaceChoicesContract
     }
 
     /// <summary>
-    /// People wander, talk, move and die at random. A second, much simpler account of who has been where and with whom has to say the same
+    /// People wander, talk, move and die at random, and hear bad things about somebody they have never met. A second, much simpler account of who has been where and with whom has to say the same
     /// about where each of them would look for each other.
     /// </summary>
     private static void CheckRandomNews(string directory)
     {
-        int moved = 0, died = 0, empty = 0, late = 0;
+        int moved = 0, died = 0, empty = 0, late = 0, afar = 0;
         Parallel.For(0, int.Parse(Environment.GetEnvironmentVariable("NEWS") ?? "40"), seed =>
         {
             var random = new Random(seed);
             string[] places = ["east", "north", "south", "west"], sites = ["hub", .. places], walkers = ["w0", "w1", "w2", "w3", "w4"], all = [.. walkers, "p0", "p1", "p2"];
-            using var town = new Town(directory, $"news-random-{seed}", places, seed % 3 == 0 ? "br2" : null, people: [], doors: true);
+            using var town = new Town(directory, $"news-random-{seed}", places, people: [], manifest: With("coalitions") with { CheckpointEncoding = seed % 3 == 0 ? "br2" : null }, doors: true);
             var game = town.Game;
             game.DefineRubric(new("near", 1) { Peers = 1_000 });
+            game.DefineNorm(new("norm", 0, "no-theft", "conduct", 10, 8, 2, "Don't steal."));
             foreach (string who in all) game.BindActor(new(who, who, "worker"));
-            foreach (string who in all) foreach (string other in all) if (who != other) game.RecordSocial(new($"help-{who}-{other}", 0, who, "help", other));
+            var met = new HashSet<(string Who, string Peer)>();
+            foreach (string who in all)
+                foreach (string other in all)
+                    if (who != other && random.Next(4) > 0)
+                    {
+                        game.RecordSocial(new($"help-{who}-{other}", 0, who, "help", other));
+                        met.Add((other, who));
+                    }
             foreach (string who in all)
             {
                 if (walkers.Contains(who)) town.Join(who, sites[random.Next(5)]);
                 game.RecordLifecycle(new($"{who}-came", 0, who, "arrive"));
                 game.SetCharacter(new(who, 1));
+                game.BindActor(new(who, who, "worker", Capabilities: ["witness"], ExpectedRevision: 1));
+                foreach (string other in all) if (other != who) game.RecordSocial(new($"theft-{other}-{who}", 0, who, "see", Subject: other, Predicate: "took", Value: "bread"));
             }
-            // How it was after each change, and up to which of them everybody knows. Whoever has seen an empty house knows a little more.
+            // How it was after each change, and up to which of them everybody knows, -1 for no more than everybody does. Whoever has seen an empty house knows a little more.
             var history = all.ToDictionary(w => w, w => new List<(string? Home, bool Gone)> { (walkers.Contains(w) ? game.ReadAutonomy(new(w)).Actor!.Profile.Home : null, false) });
             var upTo = all.SelectMany(w => all, (w, p) => (Who: w, Peer: p)).Where(k => k.Who != k.Peer).ToDictionary(k => k, _ => 0);
             var sawEmpty = new HashSet<(string, string)>();
             var revisions = all.ToDictionary(w => w, _ => 0);
             var dead = new HashSet<string>();
             string? At(string who) => !walkers.Contains(who) || dead.Contains(who) ? null : game.ReadAutonomy(new(who)).Actor is { Step: not { ActionId: null } } m ? m.Place : null;
+            (string? Home, bool Gone) Then(string peer, int change) => history[peer][Math.Max(change, 0)];
             void Together(string[] people, string? site)
             {
                 foreach (string peer in all)
                 {
-                    var them = people.Where(p => p != peer).ToArray();
+                    var them = people.Where(p => met.Contains((p, peer))).ToArray();
                     if (them.Length == 0) continue;
                     var past = history[peer];
                     int newest = people.Contains(peer) || site != null && past[^1].Home == site ? past.Count - 1 : them.Max(p => upTo[(p, peer)]);
-                    bool gap = newest < past.Count - 1 && (site != null && past[newest].Home == site || them.Any(p => upTo[(p, peer)] == newest && sawEmpty.Contains((p, peer))));
+                    bool gap = newest < past.Count - 1 && (site != null && Then(peer, newest).Home == site || them.Any(p => upTo[(p, peer)] == newest && sawEmpty.Contains((p, peer))));
                     foreach (string p in them)
                     {
                         upTo[(p, peer)] = newest;
@@ -533,7 +544,7 @@ internal static partial class PlaceChoicesContract
             {
                 var past = history[peer];
                 if (past[^1] == (home, gone)) return;
-                string?[] seen = [walkers.Contains(peer) && !dead.Contains(peer) ? game.ReadAutonomy(new(peer)).Actor!.Place : null, past[^1].Home];
+                string?[] seen = [At(peer), past[^1].Home];
                 var witnesses = walkers.Where(w => w != peer && At(w) is { } at && seen.Contains(at)).ToArray();
                 past.Add((home, gone));
                 foreach (string w in witnesses) { upTo[(w, peer)] = past.Count - 1; sawEmpty.Remove((w, peer)); }
@@ -554,6 +565,7 @@ internal static partial class PlaceChoicesContract
                     case 2 when who != other && !dead.Contains(who) && !dead.Contains(other) && walkers.Contains(who) == walkers.Contains(other) && At(who) == At(other) && walkers.Contains(who) == (At(who) != null):
                         did = $"{who} talks to {other}";
                         game.RecordSocial(new($"talk{step}", town.Clock, who, "help", other));
+                        met.Add((other, who));
                         Together([who, other], null);
                         break;
                     case 3 when random.Next(6) == 0 && dead.Count < 3 && !dead.Contains(who):
@@ -570,6 +582,16 @@ internal static partial class PlaceChoicesContract
                         did = $"{who} is sent to {site}";
                         town.Send(who, site);
                         break;
+                    case 5 or 6 when who != other && !dead.Contains(who) && !dead.Contains(other) && !met.Contains((who, other)):
+                        did = $"{who} thinks badly of {other}";
+                        Require(game.ReportNormBreach(new($"breach{step}", town.Clock, "no-theft", who, other, $"theft-{other}-{who}")), "Setup: a crime.");
+                        met.Add((who, other));
+                        sawEmpty.Remove((who, other));
+                        // Everybody knows where people were enrolled.
+                        int last = history[other].Count - 1;
+                        upTo[(who, other)] = history[other][last] == history[other][0] && met.All(k => k.Peer != other || k.Who == who || dead.Contains(k.Who) || upTo[k] == last) ? last : -1;
+                        if (upTo[(who, other)] < 0) Interlocked.Increment(ref afar);
+                        break;
                     default:
                         Event(town);
                         break;
@@ -582,18 +604,19 @@ internal static partial class PlaceChoicesContract
                     var places2 = walkers.Contains(w) ? game.ChoosePlace(new(w, "near") { Explain = true }).Places : null;
                     foreach (string peer in all.Where(p => p != w))
                     {
-                        var (believed, gone) = history[peer][upTo[(w, peer)]];
+                        if (!met.Contains((w, peer))) continue;
+                        var (believed, gone) = Then(peer, upTo[(w, peer)]);
                         if (sawEmpty.Contains((w, peer))) (believed, empty) = (null, empty + 1);
                         if (upTo[(w, peer)] < history[peer].Count - 1) late++;
                         string what = $"World {seed}, step {step}: {w} about {peer}, up to {upTo[(w, peer)]} of {history[peer].Count - 1}. {story}";
                         foreach (var p in places2 ?? []) Require(p.Parts.Any(x => x.Id == peer) == (p.Id == believed), $"{what}\n{p.Id} instead of {believed}");
-                        bool counts = game.ChoosePlace(new(w, "near") { Options = [new("a"), new("b") { Peers = [peer] }] }).Score > 0;
+                        bool counts = game.ChoosePlace(new(w, "near") { Options = [new("b") { Peers = [peer] }] }).Score != 0;
                         Require(counts == !gone, $"{what}\nThey think that {peer} is gone: {!counts}, not {gone}.");
                     }
                 }
             }
-            Require((Beliefs(town)?.AsArray().Count ?? 0) == upTo.Count(k => !dead.Contains(k.Key.Who) && k.Value < history[k.Key.Peer].Count - 1), $"World {seed}: what's saved is who doesn't know.");
+            Require((Beliefs(town)?.AsArray().Count ?? 0) == upTo.Count(k => met.Contains(k.Key) && !dead.Contains(k.Key.Who) && k.Value < history[k.Key.Peer].Count - 1), $"World {seed}: what's saved is who doesn't know.");
         });
-        Require(moved > 1_000 && died > 20 && empty > 1_000 && late > 10_000, $"Setup: {moved} moves, {died} deaths, {empty} empty houses, {late} times somebody was behind.");
+        Require(moved > 1_000 && died > 20 && empty > 1_000 && late > 10_000 && afar > 100, $"Setup: {moved} moves, {died} deaths, {empty} empty houses, {late} times somebody was behind, {afar} got to know somebody from afar.");
     }
 }

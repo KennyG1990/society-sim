@@ -39,6 +39,7 @@ internal static partial class PlaceChoicesContract
         CheckForks(directory);
         CheckNeighbours(directory);
         CheckHomeNews(directory);
+        CheckWhoHears(directory);
         CheckFamily(directory);
         CheckReasons(directory);
         CheckNesting(directory);

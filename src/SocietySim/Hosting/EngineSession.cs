@@ -577,6 +577,7 @@ public sealed partial class EngineSession : IDisposable
         {
             social.NormImpact = coalitions == null ? null : coalitions.NormImpact;
             social.NormTargets = coalitions == null ? null : coalitions.NormTargets;
+            social.GotToKnow = nextBehavior == null ? null : nextBehavior.GotToKnow;
         }
         behavior?.AttachSocial(social);
         if (behavior!=null)
@@ -1746,6 +1747,7 @@ public sealed partial class EngineSession : IDisposable
             if (request.Tick < NetworkTick)
                 throw new ArgumentException("Action predates an existing settlement network action.");
         }
+        bool stranger = AreStrangers(request.ObserverId, request.OffenderId);
         bool applied = book.ReportBreach(
             request,
             social!,
@@ -1755,10 +1757,13 @@ public sealed partial class EngineSession : IDisposable
             LifecycleTick,
             social!.Count,
             LifecycleEventCount);
+        if (applied && stranger) behavior?.GotToKnow(request.ObserverId, request.OffenderId);
         return RecordApplied(applied, request.Tick, "coalitions", "reportNormBreach", eventId: request.EventId,
             actorId: request.ObserverId, otherActorId: request.OffenderId, siteId: request.Site,
             subjectId: request.NormId, referenceId: request.EvidenceId);
     }
+
+    private bool AreStrangers(string? who, string? other) => who != null && other != null && social?.Acquainted(who, other) == false;
 
     public CoalitionStatusView CoalitionStatus(CoalitionQuery? query = null) =>
         Enabled(coalitions, "coalitions").View(query, ActiveDepSeq);
@@ -1785,7 +1790,7 @@ public sealed partial class EngineSession : IDisposable
             LifecycleEventCount);
         // Whoever mourns knows.
         if (applied && request.Kind == "bereavement" && (lifecycle?.TryGetDeathBereavement(request.EvidenceId, request.ActorId, request.Tick, request.Site, out string dead) == true ? dead : request.OtherActorId) is { } mourned)
-            behavior?.Learns(request.ActorId, mourned);
+            behavior?.Mourns(request.ActorId, mourned);
         return RecordApplied(applied, request.Tick, "affect", request.Kind, eventId: request.EventId,
             actorId: request.ActorId, otherActorId: request.OtherActorId, siteId: request.Site,
             referenceId: request.EvidenceId, amount: request.Intensity, isPrivate: request.Private);
@@ -2099,7 +2104,7 @@ public sealed partial class EngineSession : IDisposable
                 book.CaravanMigrants(request.CaravanId).Length > 0 && request.Tick < AffectTick)
                 throw new ArgumentException("Caravan abort return predates existing daily mood history.");
         }
-        var whereabouts = behavior?.WhereaboutsOf(book.CaravanMigrants(request.CaravanId));
+        var whereabouts = MigrantsNow(book, request.CaravanId);
         bool applied = book.ReportCaravanEvent(request, identities!, ActiveDepSeq, economy, commerce, lifecycle, chronicle,
             SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
         bool recorded = RecordApplied(
@@ -2126,7 +2131,7 @@ public sealed partial class EngineSession : IDisposable
             if (affect?.HasDailyPolicy == true && book.CaravanMigrants(request.CaravanId).Length > 0 && request.Tick < AffectTick)
                 throw new ArgumentException("Caravan arrival predates existing daily mood history.");
         }
-        var whereabouts = behavior?.WhereaboutsOf(book.CaravanMigrants(request.CaravanId));
+        var whereabouts = MigrantsNow(book, request.CaravanId);
         bool applied = book.ArriveCaravan(request, identities!, ActiveDepSeq, economy, commerce, lifecycle, chronicle,
             SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
         bool recorded = RecordApplied(
@@ -2142,12 +2147,15 @@ public sealed partial class EngineSession : IDisposable
         return recorded;
     }
 
+    // The checks come later, so the name can still be missing.
+    private Whereabouts[]? MigrantsNow(NetworkBook book, string? caravan) => caravan == null ? null : behavior?.WhereaboutsOf(book.CaravanMigrants(caravan));
+
     // They traveled together, and now they tell those around them.
     private void CaravanIsBack(Whereabouts[] migrants, string[] travelers)
     {
         behavior!.NoteChanges(migrants, identities!.ActorIds);
         behavior.ShareNews(travelers);
-        behavior.ShareNewsWhere(travelers);
+        foreach (string who in travelers) behavior.ShareNewsWith(who);
     }
 
     public bool SendDelayedMessage(DelayedMessageRequest request)

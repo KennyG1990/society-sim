@@ -1,7 +1,7 @@
 namespace SocietySim.Hosting;
 
 /// <summary>Where somebody believes that a person they know lives, as long as they haven't heard of the latest change (#525).</summary>
-/// <param name="Version">Which change they heard of last. The higher one is newer.</param>
+/// <param name="Version">Which change they heard of last. The higher one is newer. 0 if they only know the person from afar and never heard of any change.</param>
 internal sealed record HomeBelief(string ActorId, string PeerId, int Version, string? SiteId = null)
 {
     /// <summary>They believe that the person has died or left.</summary>
@@ -10,7 +10,8 @@ internal sealed record HomeBelief(string ActorId, string PeerId, int Version, st
     public bool? Left { get; init; }
 }
 
-internal readonly record struct Whereabouts(string ActorId, string? SiteId, bool Gone);
+/// <param name="At">Where they are, unless they're on the way.</param>
+internal readonly record struct Whereabouts(string ActorId, string? SiteId, bool Gone, string? At);
 
 internal sealed partial class Behavior
 {
@@ -42,9 +43,13 @@ internal sealed partial class Behavior
     }
 
     /// <summary>To compare with, once something has happened that can change it.</summary>
-    internal Whereabouts[] WhereaboutsOf(IEnumerable<string> actors) => [.. actors.Select(StateOf)];
+    internal Whereabouts[] WhereaboutsOf(IEnumerable<string?> actors) => [.. actors.OfType<string>().Select(StateOf)];
 
-    private Whereabouts StateOf(string actor) => new(actor, HomeOf(actor), Gone(actor));
+    private Whereabouts StateOf(string actor) => new(actor, HomeOf(actor), Gone(actor),
+        minds.TryGetValue(actor, out var mind) && mind.Step is not { ActionId: null } ? mind.Place : null);
+
+    // Only while somebody asks who lives where.
+    private bool FollowsHomes => society != null && rubrics.Values.Any(r => r.Peers != null);
 
     /// <summary>Somebody moved, died, left or came back. Only those who are there or are told notice.</summary>
     internal void NoteChanges(Whereabouts[] before, IEnumerable<string> everybody, IEnumerable<string>? told = null)
@@ -55,61 +60,98 @@ internal sealed partial class Behavior
             if (EndedForGood(peer))
                 foreach (string about in behindOn.GetValueOrDefault(peer)?.ToArray() ?? []) KnowsNow(peer, about);
             var now = StateOf(peer);
-            if (now == old || society == null || !rubrics.Values.Any(r => r.Peers != null)) continue;
-            int version = homeBeliefs.GetValueOrDefault(peer)?.Values.Max(b => b.Version) + 1 ?? 1;
+            if (now with { At = old.At } == old || !FollowsHomes) continue;
+            int version = Math.Min(homeBeliefs.GetValueOrDefault(peer)?.Values.Max(b => b.Version) ?? 0, int.MaxValue - 1) + 1;
             foreach (string who in everybody)
-                if (who != peer && BeliefAbout(who, peer) == null && !EndedForGood(who) && society.Acquainted(who, peer))
+                if (who != peer && society!.Acquainted(who, peer) && BeliefAbout(who, peer) == null && !EndedForGood(who))
                     Believe(new(who, peer, version, old.SiteId) { Gone = old.Gone ? true : null });
-            foreach (string who in told ?? []) KnowsNow(who, peer);
             // Whoever is with them or at their old home sees what happens. At the new one, people see that they live there now.
-            string?[] seen = [minds.GetValueOrDefault(peer)?.Place, old.SiteId];
+            string?[] seen = [old.At, old.SiteId];
             foreach (string site in seen.OfType<string>())
                 foreach (string who in PeopleAt(site)) KnowsNow(who, peer);
-            foreach (string site in seen.Append(now.SiteId).OfType<string>().Distinct(StringComparer.Ordinal)) ShareNews(site);
+            foreach (string site in seen.Append(now.SiteId).OfType<string>().Distinct(StringComparer.Ordinal)) ShareAbout(peer, PeopleAt(site), site);
+            foreach (string who in told ?? []) Hears(who, peer);
         }
     }
 
-    internal void Learns(string who, string peer)
+    /// <summary>Whoever mourns knows. But a false letter makes people mourn, too, and doesn't say where somebody lives.</summary>
+    internal void Mourns(string who, string peer)
+    {
+        if (Gone(peer)) Hears(who, peer);
+    }
+
+    // They know now, and tell those around them.
+    private void Hears(string who, string peer)
     {
         KnowsNow(who, peer);
-        if (minds.TryGetValue(who, out var mind) && IsPresentAtSite(who, mind.Place)) ShareNews(mind.Place);
+        TellAround(who, peer);
+    }
+
+    private void TellAround(string who, string peer)
+    {
+        if (minds.TryGetValue(who, out var mind)) ShareAbout(peer, PeopleAt(mind.Place), mind.Place);
+    }
+
+    /// <summary>
+    /// Somebody has an opinion of a person they didn't know before. If they're together, they also know where that person lives. From afar they
+    /// only know what everybody does: where that person was enrolled.
+    /// </summary>
+    internal void GotToKnow(string who, string peer)
+    {
+        if (!FollowsHomes) return;
+        string? enrolled = minds.GetValueOrDefault(peer)?.Profile.Home;
+        // Then there's nothing newer to know. If somebody is behind, there is, even if the person has moved back.
+        if (!Gone(peer) && HomeOf(peer) == enrolled && !homeBeliefs.ContainsKey(peer)) return;
+        Believe(new(who, peer, 0, enrolled) { Left = enrolled == null ? true : null });
+        TellAround(who, peer);
     }
 
     private bool EndedForGood(string actor) => ActorEnded?.Invoke(actor) != null;
 
-    private string[] PeopleAt(string site) => contacts.TryGetValue(site, out var local)
-        ? [.. local.Where(who => IsPresentAtSite(who, site) && NetworkTransit?.Invoke(who) != true)] : [];
+    private bool IsHere(string who) => minds.TryGetValue(who, out var mind) && IsPresentAtSite(who, mind.Place) && NetworkTransit?.Invoke(who) != true;
 
-    /// <summary>Somebody has come to this place, or can talk again.</summary>
-    internal void ShareNews(string site)
-    {
-        if (homeBeliefs.Count > 0) ShareNews(PeopleAt(site), site);
-    }
+    private string[] PeopleAt(string site) => contacts.TryGetValue(site, out var local) ? [.. local.Where(IsHere)] : [];
 
-    internal void ShareNewsWhere(string[] people)
+    /// <summary>Somebody has come to a place, or can talk again. The others there have told each other already, so only what's new to one side counts.</summary>
+    internal void ShareNewsWith(string newcomer)
     {
-        foreach (string site in people.Select(who => minds.GetValueOrDefault(who)?.Place).OfType<string>().Distinct(StringComparer.Ordinal)) ShareNews(site);
-    }
-
-    /// <summary>These people are together. About those they know, each of them hears the newest that one of them knows. At a place, they also see who lives there.</summary>
-    internal void ShareNews(string[] people, string? site = null)
-    {
-        if (homeBeliefs.Count == 0 || society == null) return;
-        foreach (string peer in people.SelectMany(who => behindOn.GetValueOrDefault(who) ?? []).Distinct(StringComparer.Ordinal).ToArray())
+        if (homeBeliefs.Count == 0 || society == null || !IsHere(newcomer)) return;
+        string site = minds[newcomer].Place;
+        if (behindOn.TryGetValue(newcomer, out var behind))
         {
-            HomeBelief? newest = null;
-            bool known = people.Contains(peer, StringComparer.Ordinal) || site != null && HomeOf(peer) == site;
-            foreach (string who in people)
-            {
-                if (known) break;
-                if (BeliefAbout(who, peer) is not { } belief) known = society.Acquainted(who, peer);
-                else if (newest == null || belief.Version > newest.Version || belief.Version == newest.Version && belief.Left == true) newest = belief;
-            }
-            if (!known && site != null && newest!.SiteId == site) newest = newest with { SiteId = null, Left = true };
-            foreach (string who in people)
-                if (known) KnowsNow(who, peer);
-                else if (BeliefAbout(who, peer) != null) Believe(newest! with { ActorId = who });
+            string[] people = PeopleAt(site);
+            foreach (string peer in behind.ToArray()) ShareAbout(peer, people, site);
         }
+        // What the newcomer knows best. That includes everything about themselves.
+        var fresh = society.KnownPeers(newcomer).Append(newcomer).Where(peer => homeBeliefs.ContainsKey(peer) && BeliefAbout(newcomer, peer) == null);
+        foreach (string peer in fresh.ToArray())
+            foreach (string who in homeBeliefs[peer].Keys.Where(who => minds.GetValueOrDefault(who)?.Place == site && IsHere(who)).ToArray()) KnowsNow(who, peer);
+    }
+
+    /// <summary>These people are together. About those they know, each of them hears the newest that one of them knows.</summary>
+    internal void ShareNews(string[] people)
+    {
+        if (homeBeliefs.Count == 0) return;
+        foreach (string peer in people.SelectMany(who => behindOn.GetValueOrDefault(who) ?? []).Distinct(StringComparer.Ordinal).ToArray()) ShareAbout(peer, people);
+    }
+
+    // At a place, they also see who lives there.
+    private void ShareAbout(string peer, string[] people, string? site = null)
+    {
+        if (society == null || !homeBeliefs.TryGetValue(peer, out var about)) return;
+        HomeBelief? newest = null;
+        bool known = people.Contains(peer, StringComparer.Ordinal) || site != null && HomeOf(peer) == site;
+        foreach (string who in people)
+        {
+            if (known) break;
+            if (!about.TryGetValue(who, out var belief)) known = society.Acquainted(who, peer);
+            else if (newest == null || belief.Version > newest.Version || belief.Version == newest.Version && belief.Left == true) newest = belief;
+        }
+        if (!known && newest == null) return;
+        if (!known && site != null && newest!.SiteId == site) newest = newest with { SiteId = null, Left = true };
+        foreach (string who in people)
+            if (known) KnowsNow(who, peer);
+            else if (about.TryGetValue(who, out var belief) && (belief.Version != newest!.Version || belief.Left != newest.Left)) Believe(newest with { ActorId = who });
     }
 
     private HomeBelief[]? CaptureHomeBeliefs() => homeBeliefs.Count == 0 ? null : [.. homeBeliefs.Values.SelectMany(about => about.Values)];
@@ -123,7 +165,7 @@ internal sealed partial class Behavior
         {
             ArgumentNullException.ThrowIfNull(b);
             int order = last == null ? -1 : string.CompareOrdinal(last.PeerId, b.PeerId);
-            Require(b.ActorId != null && b.PeerId != null && b.ActorId != b.PeerId && ids.Known(b.ActorId) && ids.Known(b.PeerId) && b.Version > 0 &&
+            Require(b.ActorId != null && b.PeerId != null && b.ActorId != b.PeerId && ids.Known(b.ActorId) && ids.Known(b.PeerId) && (b.Version > 0 || b.Version == 0 && (b.SiteId != null || b.Left == true)) &&
                 (order < 0 || order == 0 && string.CompareOrdinal(last!.ActorId, b.ActorId) < 0) &&
                 (b.SiteId == null || sites.ContainsKey(b.SiteId) && b.Gone == null && b.Left == null) &&
                 b.Gone != false && b.Left != false && !(b.Gone == true && b.Left == true), "Invalid saved beliefs about homes.");

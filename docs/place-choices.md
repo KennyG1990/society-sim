@@ -61,13 +61,17 @@ Two things can change a weight for one person:
 
 **Peers** live where `reportHome` says, or else where they were enrolled. The affinity comes from the [relationships](social.md) that the engine keeps. Nobody follows somebody they believe to have died or left, and that goes for the `peers` of an option, too.
 
-**News** about where somebody lives travels with people. Whoever is with a person or at their home sees them move, die or leave. Everybody else goes by what they heard last, until one of these happens:
+**News** about where somebody lives travels with people. Whoever is with a person or at their home sees them move, die or leave. Nobody sees what happens to a person who is on the way, except at their home. Everybody else goes by what they heard last, until one of these happens:
 
 - They get to the new home, or to the old one. An empty home only tells them that the person doesn't live there any more. It doesn't say where they went, or whether they're alive.
 - They're at the same place as somebody who knows more, or `recordSocial` records something between the two (except for `courier` and `expose`). The newest news wins.
-- They [mourn](affect.md) the person, inherit from them, or travel in the same caravan.
+- They [mourn](affect.md) a person who has really died or left, inherit from them, or travel in the same caravan. Then they know at once, wherever they are.
 
-Whoever is asleep or on the way hears nothing until they wake up or arrive. All this starts with the first rubric that has `peers`: everybody knows what happened before. Everybody also knows where people were enrolled. A save has one entry for each person who hasn't heard the latest about somebody they know.
+Apart from that, whoever is asleep or on the way hears nothing until they wake up or arrive. Whoever hears of something tells the others at the same place.
+
+Everybody knows where people were enrolled. Somebody who gets to know a person only from afar, for example because they expose a lie of theirs, knows no more than that.
+
+All this goes on as long as `social` is on and a rubric has `peers`. What happens at other times, everybody knows at once, except for those who hadn't heard of something earlier. A save has one entry for each pair of a person and somebody they know but haven't heard the latest about.
 
 **Chance** depends on the world, the person, the rubric and the place. It stays the same however often somebody asks.
 

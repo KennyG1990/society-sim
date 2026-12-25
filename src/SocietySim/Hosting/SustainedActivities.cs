@@ -848,7 +848,7 @@ internal sealed partial class Behavior
         if (minds.TryGetValue(ended.ActorId, out var m) && m.RetiredAt == null && m.Step is not { ActionId: null })
         {
             SustainedReleasedDelta?.Invoke(tick, ended.ActorId, m.Place);
-            ShareNews(m.Place);
+            ShareNewsWith(ended.ActorId);
         }
     }
 
