@@ -39,6 +39,11 @@ public sealed record Sighting(string SiteId, long Tick, string[] Exits, SeenTarg
     public RouteCost[]? Costs { get; init; }
     public string[]? Closed { get; init; }
     public string[]? Removed { get; init; }
+    /// <summary>
+    /// Ways that a border hid at that moment. The person doesn't know that there's anything, so this is only for judging what the look can say.
+    /// It's null if nothing was written down, and empty if nothing was hidden.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonInclude] internal string[]? Hidden { get; init; }
     public bool? Sheltered { get; init; }
     public string[]? Tags { get; init; }
     public Dictionary<string, int>? Attributes { get; init; }
@@ -46,7 +51,7 @@ public sealed record Sighting(string SiteId, long Tick, string[] Exits, SeenTarg
 public sealed record SeenTarget(string TargetId, string ResourceId, int Available);
 public sealed record Experience(string ActionId, int Version, string TargetId, int Wins, int Losses)
 {
-    /// <summary>When they last learned that a try failed, if it hasn't worked once. A test that narrows down how something is done isn't a failure.</summary>
+    /// <summary>When they learned of the last result that counted, if that was a failure and it hasn't worked once. A test that narrows down how something is done isn't a failure.</summary>
     public long? FailedAt { get; init; }
 }
 public sealed record Technique(string ResourceId, int Low, int High, int Tests, int? Setting = null,

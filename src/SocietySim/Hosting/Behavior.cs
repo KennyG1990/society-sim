@@ -54,6 +54,8 @@ internal sealed partial class Behavior(string world)
     internal Func<string, string, string, bool>? RegionTransitBlocked { get; set; }
     /// <summary>Every affiliation that a region names. No other one makes a difference at a border.</summary>
     internal Func<HashSet<string>>? RegionNames { get; set; }
+    /// <summary>All places that belong to a region. Only they can have a border.</summary>
+    internal Func<IReadOnlyCollection<string>>? RegionSites { get; set; }
     internal Func<string, string, string?, long, bool>? SensorTargetVisible { get; set; }
     internal Func<string, string, string?, long, long, bool>? SensorSightingDisproven { get; set; }
     private long tick;

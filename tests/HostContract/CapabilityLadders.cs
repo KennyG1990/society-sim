@@ -8,7 +8,7 @@ using System.Text.Json.Nodes;
 using SocietySim.Hosting;
 
 /// <summary>What the places around a group offer decides what it works toward next (#470).</summary>
-internal static class CapabilityLaddersContract
+internal static partial class CapabilityLaddersContract
 {
     private static void Require(bool ok, string message)
     {
@@ -50,6 +50,7 @@ internal static class CapabilityLaddersContract
         int[] kinds = new int[4];
         for (int seed = 1; seed <= 6; seed++) CheckRandomBorders(directory, seed, kinds);
         Require(kinds[..3].All(k => k >= 30) && kinds[3] >= 5, $"Setup: {kinds[0]} closed, {kinds[1]} longer, {kinds[2]} sent and {kinds[3]} not.");
+        CheckLooksAtBorders(directory);
         CheckStuck(directory);
         foreach (bool visitor in new[] { false, true }) CheckGonePlaces(directory, visitor);
         CheckTravellers(directory);
