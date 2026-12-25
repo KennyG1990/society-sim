@@ -255,17 +255,38 @@ internal static partial class InTimeForLaterContract
             land.To(60);
             Require(OrderDone(land), $"{land}");
         }
-        // If the only road back is gone, they look around for one as long as the order goes on, and go home when it's there again.
-        using var cut = Away(root, "home-aa:1 aa-hall:1 aa-side:1", "", retention: 50);
-        cut.Game.AddNeed(new(Me, "food", 0));
-        Give(cut, "closed", 50, within: 5_000);
-        while (Ate(cut) == null) cut.To(cut.Now + 1);
-        cut.Game.ReviseHabitat(new(1, "disconnect", "aa", "home"));
-        cut.To(cut.Now + 100);
-        Require(cut.Mind is { Place: not "home", WaitsAt.SiteId: "home" }, $"They're at {cut.Mind.Place}. {cut}");
-        cut.Game.ReviseHabitat(new(2, "connect", "aa", "home"));
-        cut.To(cut.Now + 100);
-        Require(cut.Mind is { Place: "home", WaitsAt: null }, $"They're at {cut.Mind.Place}. {cut}");
+        // They've promised something where they are. It comes first, and they only look for a way back if there's time for it.
+        foreach (int importance in new[] { 30, 90 })
+        {
+            using var busy = Away(root, "home>pa:2 pa>pb:9 pb>home:9", "", bread: "pa");
+            busy.Game.AddNeed(new(Me, "food", 0));
+            Give(busy, "closed", 50, within: 5_000);
+            while (Ate(busy) == null) busy.To(busy.Now + 1);
+            long now = busy.Now;
+            busy.Commit("job", now + 3, now + 5, importance, "pa", action: "look");
+            busy.To(now + 60);
+            Require(busy.Done("job") == now + 3 && busy.Mind is { Place: "home", WaitsAt: null }, $"Worth {importance}: the job first, then home. They're at {busy.Mind.Place}. {busy}");
+        }
+    }
+
+    // While they eat, the only road back is closed, and the workshop is closed as well. They wait where they'd see the road open again, whether they remember a lot or not.
+    private static void RoadBackIsClosed(string root)
+    {
+        foreach (int retention in new[] { 50, 100, 5_000 })
+        {
+            using var land = Away(root, "home-lane:1 lane-hall:1 lane-side:1", "lane hall", retention: retention);
+            land.Game.AddNeed(new(Me, "food", 0));
+            Give(land, "closed", 50, within: 5_000);
+            while (Ate(land) == null) land.To(land.Now + 1);
+            land.Game.ReviseHabitat(new(1, "disconnect", "lane", "home"));
+            land.To(land.Now + 20);
+            Require(land.Mind is { Place: "lane", Step: null } && !land.Log.Any(e => e.Step?.Destination == "side"), $"{retention}: they wait in the lane. They're at {land.Mind.Place}. {land}");
+            land.To(land.Now + 200);
+            Shop(land, "home", 2, true);
+            land.Game.ReviseHabitat(new(2, "connect", "lane", "home"));
+            land.To(land.Now + 20);
+            Require(OrderDone(land), $"{retention}: when both are open they go on. They're at {land.Mind.Place}. {land}");
+        }
     }
 
     // Four long roads lead to the bread, and by the time they've eaten they've forgotten the first ones. They find their way back all the same.

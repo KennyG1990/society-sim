@@ -693,6 +693,7 @@ internal sealed partial class Behavior
                 tick+meal.Route.Distance+meal.Rule.Duration is var fed && ApplyNeedEffects(actor.Levels,meal.Rule.Effects,fed) is {} after &&
                 Done(meal.Route.Place,fed,after)>=Done(mind.Place,tick,actor.Levels))
                 works=false;
+            Route? WayBack() => (ReferenceEquals(ways,known) ? routes : Routes(mind.Place,ways,id)).FirstOrDefault(r=>r.Place==mind.WaitsAt!.SiteId);
             int Done(string place,long at,LevelState[] levels) => GetsTo(mind,b,identity,ways,worthTheWay,new(place,at,levels,[],false));
             // Whoever has come for the order waits for it here. If they left for something they don't know of, or for something that has never worked, they'd
             // have to turn around once more when the workshop opens. But they only wait half as long as they remember a place, so that they still know others.
@@ -713,15 +714,17 @@ internal sealed partial class Behavior
             else if (stuck && mind.WaitsAt!=null && known[mind.Place] is { Closed: { } shut } look)
             {
                 var open=new Dictionary<string,Sighting>(known,StringComparer.Ordinal) { [mind.Place]=look with { Exits=[..look.Exits,..shut] } };
-                if (FindWork(mind,b,identity,open,WeightedRoutes(mind.Place,open,null),out _)!=null) mind=mind with { WaitsAt=mind.WaitsAt with { SiteId=mind.Place } };
+                var behind=WeightedRoutes(mind.Place,open,null);
+                // It's the same if it's the only way they know back to where they waited.
+                if (FindWork(mind,b,identity,open,behind,out _)!=null || WayBack()==null && behind.Any(r=>r.Place==mind.WaitsAt.SiteId))
+                    mind=mind with { WaitsAt=mind.WaitsAt with { SiteId=mind.Place } };
             }
             if (lacks) holds=false;
             // Whoever has left meanwhile comes back to where they waited. If they know when the order can go on, that mustn't make it any later.
-            else if (stuck && plan==null && assetOffer==null && mind.WaitsAt is {} there)
+            else if (stuck && plan==null && assetOffer==null && mind.WaitsAt!=null)
             {
-                var liked=(ReferenceEquals(ways,known) ? routes : Routes(mind.Place,ways,id)).FirstOrDefault(r=>r.Place==there.SiteId);
-                // Behind a one-way road they may not know any way back. Then they look for one.
-                back=liked==null ? LookAnywhere(mind,known,routes,Later,true,hazardActive)
+                // Behind a one-way road they may not know any way back. Then they look for one, as long as that leaves time for what they've promised.
+                back=WayBack() is not {} liked ? LookAnywhere(mind,known,routes,Later,false,hazardActive)
                     : Ways(liked,mind.Place,ways,id,hazardActive).FirstOrDefault(r=>r.Danger==0 && Later().All(a=>CanGoHome(a,r,ways)) &&
                         (Finished(mind.Place,tick) is not {} soonest || Finished(r.Place,tick+r.Distance)<=soonest));
                 long? Finished(string place,long at)
