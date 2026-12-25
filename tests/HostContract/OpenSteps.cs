@@ -505,5 +505,15 @@ internal static class OpenStepsContract
         try { Sealed("Invalid", m => m["terminal"]!["loss"]!["reason"] = "gone"); }
         catch (Exception ex) when (ex.Message.Contains("got 'opened'")) { sealing = true; }
         Require(sealing, "Setup: the test must work out the proof as the engine does.");
+
+        // Work that somebody cancelled still needs its record, also when something else has happened to them since.
+        using var other = Open(root, "cancelled");
+        var work = Work(other);
+        Require(Answer(() => other.Game.CancelStep(new("a0", work.Token, other.Tick, "evidence", "blocked") { Disposition = "transient", RetryAfterTicks = 60, ReasonCode = "blocked" }))
+            .Contains("stepCancelled"), "Setup.");
+        for (int i = 0; i < 20 && other.Mind("a0").LastResult?.Kind != "arrived"; i++)
+            if (other.Mind("a0").Waiting) other.Reply("a0", true); else other.Advance();
+        Require(other.Mind("a0").LastResult?.Kind == "arrived" && other.Game.ReadBehavior(new("a0")).LastDecision?.State == "cancelled", "Setup: they must have gone away from it.");
+        other.Refuse("Missing step cancellation for cancelled intent.", a => a.Remove("stepCancellations"));
     }
 }
