@@ -1235,8 +1235,8 @@ internal static partial class CapabilityLaddersContract
         Edit(x => All(x)[0]!["version"] = 0);
         Edit(x => All(x)[0]!["use"] = -1);
         Edit(x => All(x)[0]!["serves"] = new JsonObject { ["sleep"] = 1 });
-        Edit(x => All(x).Add(null));
-        Edit(x => All(x)[0]!["ways"]!.AsArray().Add(null));
+        land.Edited("A row is empty.", x => All(x).Add(null));
+        land.Edited("A row is empty.", x => All(x)[0]!["ways"]!.AsArray().Add(null));
         land.Edited("A saved ladder needs capability 'moon', which isn't defined.", x => All(x)[0]!["capabilityId"] = "moon");
         land.Edited("A saved ladder needs capability 'moon', which isn't defined.", x => All(x)[1]!["ways"]![0]!["capabilities"] = new JsonArray("moon"));
         Edit(x => { var ways = All(x)[0]!["ways"]!.AsArray(); var first = ways[0]!.DeepClone(); ways.RemoveAt(0); ways.Add(first); });
@@ -1264,8 +1264,8 @@ internal static partial class CapabilityLaddersContract
             game.Save();
         }
         static JsonArray All(JsonObject x) => x["behavior"]!["ladders"]!.AsArray();
-        SaveEdits.Refuse(manifest, slot, "Invalid behavior checkpoint.", x => All(x).Add(null));
-        SaveEdits.Refuse(manifest, slot, "Invalid behavior checkpoint.", x => All(x)[0]!["ways"]!.AsArray().Add(null));
+        SaveEdits.Refuse(manifest, slot, "A row is empty.", x => All(x).Add(null));
+        SaveEdits.Refuse(manifest, slot, "A row is empty.", x => All(x)[0]!["ways"]!.AsArray().Add(null));
         SaveEdits.Refuse(manifest, slot, "A saved ladder needs capability 'moon', which isn't defined.", x => All(x)[0]!["capabilityId"] = "moon");
         using var again = EngineSession.Connect(manifest, slot);
         Require(!again.DefineLadder(new("a", 1) { Use = 5, Ways = [new("w")] }), "The ladder is still there.");

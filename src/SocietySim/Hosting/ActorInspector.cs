@@ -114,6 +114,9 @@ public sealed partial class EngineSession
         if (request.MemoryOrderBy is not (null or "recent" or "weight"))
             throw new ArgumentException("Select memoryOrderBy 'recent' or 'weight'.");
 
+        // The latest tick is that of any event, also of a private one. The daily clock moves with those too.
+        if (request.AsOfTick == null && request.ObserverId != null && affect?.HasDailyPolicy == true)
+            throw new ArgumentException("Supply asOfTick for an observer when there's daily mood.");
         long asOf = request.AsOfTick ?? CurrentMaxTick();
         var identity = identities?.Resolve(new(ActorId: request.ActorId));
         var lc = lifecycle?.View(new(ActorId: request.ActorId)).Actors.FirstOrDefault();

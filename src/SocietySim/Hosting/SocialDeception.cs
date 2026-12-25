@@ -347,7 +347,8 @@ internal sealed partial class Social
                     q.ActorId, d.Tick, d.Text ?? $"{d.Subject} {d.Predicate} {d.ClaimedValue}", Subject: d.Subject,
                     Kind: d.Classification, OriginId: d.EventId)
                 {
-                    SourceName = speakerName
+                    SourceName = speakerName,
+                    Report = q.ReportFields ? new(d.Predicate, d.ClaimedValue, events[d.EventId].Confidence, 0, Text: d.Text) : null
                 };
         }
     }

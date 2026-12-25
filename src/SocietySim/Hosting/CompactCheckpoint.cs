@@ -51,9 +51,9 @@ public sealed partial class EngineSession
                 // Dispose the encoder before the caller finalizes the hash or publishes the file.
                 // The serializer writes in pieces. Fastest packs each piece on its own, which makes the file much larger.
                 using var encoder = new BrotliStream(stored, CompressionLevel.Optimal, leaveOpen: true);
-                using (plain = new CheckpointPayloadStream(encoder, null, UnpackedSaveLimit)) JsonSerializer.Serialize(plain, snapshot, Json);
+                using (plain = new CheckpointPayloadStream(encoder, null, UnpackedSaveLimit)) JsonSerializer.Serialize(plain, snapshot, SaveJson);
             }
-            else JsonSerializer.Serialize(stored, snapshot, Json);
+            else JsonSerializer.Serialize(stored, snapshot, SaveJson);
         }
         catch (InvalidDataException)
         {
@@ -87,6 +87,6 @@ public sealed partial class EngineSession
         }
         using var data = new MemoryStream(stored, false);
         using var reader = new BrotliStream(data, CompressionMode.Decompress);
-        return JsonSerializer.Deserialize<Image>(reader, options ?? Json) ?? throw new InvalidDataException("Missing checkpoint state.");
+        return JsonSerializer.Deserialize<Image>(reader, options ?? SaveJson) ?? throw new InvalidDataException("Missing checkpoint state.");
     }
 }

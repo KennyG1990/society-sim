@@ -397,7 +397,8 @@ internal sealed partial class Behavior
         {
             ArgumentNullException.ThrowIfNull(e);
             Require(e.Wins is >= 0 and <= 64 && e.Losses is >= 0 and <= 64 && e.Wins + e.Losses is > 0 and <= 64 &&
-                e.Version > 0 && e.Version <= actions[e.ActionId].Version && targets.ContainsKey(e.TargetId),
+                e.Version > 0 && e.Version <= actions[e.ActionId].Version && targets.ContainsKey(e.TargetId) &&
+                (e.FailedAt == null || e.FailedAt >= 0 && e.FailedAt <= tick && e.Wins == 0),
                 "Invalid saved experience.");
         }
         var studied = new HashSet<string>(StringComparer.Ordinal);
