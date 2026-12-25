@@ -586,6 +586,7 @@ public sealed partial class EngineSession : IDisposable
             behavior.NetworkTransit=NetworkInTransit;
             behavior.WorkdayOwned=actor=>ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(actor);
             behavior.ActorDeparted=Departed;
+            behavior.ActorEnded=EndedAt;
             behavior.ActorCanWork=CanWorkLifecycle;
             behavior.ShortageDelta=(atTick,kind,actorId,siteId,ticketId)=>
                 EmitDelta(atTick,"behavior",kind,actorId:actorId,siteId:siteId,referenceId:ticketId);
@@ -962,6 +963,13 @@ public sealed partial class EngineSession : IDisposable
         lifecycle?.IsInactive(actor) == true ||
         parkedLifecycleInactive?.Contains(actor) == true ||
         (social != null ? !social.Present(actor) : parkedExits?.Contains(actor)==true);
+    // The tick at which somebody died or left for good, also while the module that knows is switched off.
+    private long? EndedAt(string actor)
+    {
+        long? died = lifecycle != null ? lifecycle.DiedAt(actor) : image.Lifecycle?.Events.FirstOrDefault(e => e.Kind == "death" && e.ActorId == actor)?.Tick;
+        long? left = social != null ? social.ExitedAt(actor) : image.Social?.Events.FirstOrDefault(e => e.Kind == "exit" && e.ActorId == actor)?.Tick;
+        return died == null || left < died ? left : died;
+    }
     private bool CanWorkLifecycle(string actor) =>
         lifecycle != null ? lifecycle.CanWork(actor) : parkedLifecycleNonWorkers?.Contains(actor) != true;
     private HashSet<string>? parkedExits;

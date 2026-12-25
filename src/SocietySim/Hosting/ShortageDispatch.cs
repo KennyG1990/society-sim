@@ -215,6 +215,8 @@ internal sealed partial class Behavior
 {
     internal Func<string, bool>? WorkdayOwned { get; set; }
     internal Func<string, bool>? ActorDeparted { get; set; }
+    /// <summary>The tick at which an actor died or left for good.</summary>
+    internal Func<string, long?>? ActorEnded { get; set; }
     internal Func<string, bool>? ActorCanWork { get; set; }
     internal Action<long, string, string?, string?, string?>? ShortageDelta { get; set; }
 

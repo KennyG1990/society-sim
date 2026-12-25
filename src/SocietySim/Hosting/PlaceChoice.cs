@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text.Json;
 
 namespace SocietySim.Hosting;
@@ -251,7 +252,7 @@ internal sealed partial class Behavior
         var start = new SortedDictionary<string, int>(StringComparer.Ordinal);
         if (next.Parents is { } parents)
         {
-            var theirs = parents.Select(p => LikingsOf(characters.GetValueOrDefault(p) ?? throw new ArgumentException($"Set the character of parent '{p}' first."), tick)).ToArray();
+            var theirs = parents.Select(p => LikingsOf(characters.GetValueOrDefault(p) ?? throw new ArgumentException($"Set the character of parent '{p}' first."), EndOf(p))).ToArray();
             foreach (string kind in theirs.SelectMany(t => t.Keys).Distinct(StringComparer.Ordinal))
                 start[kind] = theirs.Sum(t => t.GetValueOrDefault(kind)) / theirs.Length;
         }
@@ -295,12 +296,16 @@ internal sealed partial class Behavior
         return true;
     }
 
+    // A place shapes somebody only as long as they live there. Death, retirement and leaving for good end that.
+    private long EndOf(string actor) => new long?[] { tick, minds.GetValueOrDefault(actor)?.RetiredAt, ActorEnded?.Invoke(actor) }.Min()!.Value;
+
     // Counted by the length of each stay, so it doesn't matter how often anybody asks.
     private static (long Lived, SortedDictionary<string, long> LivedIn) LivedUntil(CharacterState c, long at)
     {
         var livedIn = new SortedDictionary<string, long>(c.LivedIn ?? [], StringComparer.Ordinal);
         long lived = c.Lived ?? 0;
         if (c.Home is not { } home || c.Given.Upbringing is not { } u) return (lived, livedIn);
+        at = Math.Max(at, home.Tick);
         long formative = Math.Clamp(u.Until - home.Tick, 0, at - home.Tick);
         long stay = formative * u.Weight + (at - home.Tick - formative);
         foreach (string kind in home.Kinds ?? []) livedIn[kind] = livedIn.GetValueOrDefault(kind) + stay;
@@ -321,19 +326,22 @@ internal sealed partial class Behavior
     {
         ArgumentNullException.ThrowIfNull(query);
         var c = characters.GetValueOrDefault(query.ActorId) ?? throw new ArgumentException("This actor has no character.");
-        return new(query.ActorId, tick, c.Given.Revision, new(c.Given.Leanings ?? [], StringComparer.Ordinal), LikingsOf(c, tick),
+        return new(query.ActorId, tick, c.Given.Revision, new(c.Given.Leanings ?? [], StringComparer.Ordinal), LikingsOf(c, EndOf(query.ActorId)),
             c.Home is { } home ? home with { Kinds = home.Kinds?.ToArray() } : null);
     }
 
     private sealed record Candidate(string Id, Dictionary<string, int>? Attributes, string[]? Kinds, string[]? Peers, long Ticks);
+
+    // They look around where they are, but a question isn't a visit, so nobody keeps it. On the way, they know the place they left as it was.
+    private IEnumerable<Sighting> Seen(Mind m) => m.Step is { } step && step.Destination != m.Place
+        ? m.Sightings.Where(s => s.SiteId == m.Place || tick - s.Tick < World.Retention) : Look(m).Sightings;
 
     // Only what the actor sees and remembers. A place that nobody showed them doesn't exist for them.
     private IEnumerable<Candidate> KnownPlaces(Mind m, string[]? only, Social? society)
     {
         string who = m.Profile.ActorId;
         var asked = only?.ToHashSet(StringComparer.Ordinal);
-        // They look around where they are, but a question isn't a visit, so nobody keeps it.
-        var known = Look(m).Sightings.ToDictionary(s => s.SiteId, StringComparer.Ordinal);
+        var known = Seen(m).ToDictionary(s => s.SiteId, StringComparer.Ordinal);
         var homes = (society?.KnownPeers(who) ?? []).Select(p => (Peer: p, Site: HomeOf(p))).Where(p => p.Site != null)
             .ToLookup(p => p.Site!, p => p.Peer, StringComparer.Ordinal);
         foreach (var route in Routes(m.Place, known, who))
@@ -349,7 +357,7 @@ internal sealed partial class Behavior
 
     // The same number for the same two names, whenever and wherever somebody asks.
     private int Luck(string purpose, string actor, string rubric, string place, int sides) =>
-        (int)(BitConverter.ToUInt32(Convert.FromHexString(Hash(new[] { world, purpose, actor, rubric, place }).AsSpan(0, 8))) % (uint)sides);
+        (int)(BinaryPrimitives.ReadUInt32LittleEndian(Convert.FromHexString(Hash(new[] { world, purpose, actor, rubric, place }).AsSpan(0, 8))) % (uint)sides);
 
     private List<PlaceReason> Parts(Rubric r, Candidate c, string who, Dictionary<string, int> likings, Social? society)
     {
@@ -396,7 +404,7 @@ internal sealed partial class Behavior
         if (query.Options is { } options)
         {
             Require(options.Length <= MaxOptions, $"Up to {MaxOptions} options are allowed.");
-            known = [.. options.Select(Checked)];
+            known = [.. options.Select(Checked).Select(k => k with { Peers = k.Peers?.Where(p => !Gone(p)).ToArray() })];
             Require(known.Select(k => k.Id).Distinct(StringComparer.Ordinal).Count() == known.Length, "Each option needs its own ID.");
         }
         else
@@ -465,10 +473,13 @@ internal sealed partial class Behavior
             ArgumentNullException.ThrowIfNull(c?.Given);
             Require(Same(Checked(c.Given), c.Given) && ids.Resolve(new(ActorId: c.Given.ActorId)) != null &&
                 (c.Given.Revision == 1 || c.Given.Parents == null && c.Given.Likings == null), "Invalid saved character.");
-            Require(Same(Levels(c.Start, MaxLikings, 100, "likings"), c.Start) && c.Lived is null or >= 0 and <= 100 * MaxTick && (c.Lived == null) == (c.Home == null) &&
+            Require(Same(Levels(c.Start, MaxLikings, 100, "likings"), c.Start) && !(c.Lived < 0) && (c.Lived == null) == (c.Home == null) &&
                 (c.LivedIn == null || c.Home != null && c.LivedIn.Count is > 0 and <= MaxLikings), "Invalid saved likings.");
             if (c.Home is { } h)
                 Require(Same(Checked(h), h) && h.ActorId == c.Given.ActorId && h.Tick <= tick && (h.SiteId == null || sites.ContainsKey(h.SiteId)), "Invalid saved home.");
+            // Nobody has lived anywhere for longer than the clock ran, and a formative tick counts as often as their upbringing says.
+            long before = c.Home?.Tick ?? 0, formative = Math.Min(before, c.Given.Upbringing?.Until ?? 0);
+            Require(!(c.Lived > (c.Given.Upbringing is { } u ? formative * u.Weight + (before - formative) : 0)), "Invalid saved likings.");
             foreach (var (kind, ticks) in c.LivedIn ?? [])
             {
                 ModuleCatalog.CheckId(kind, "kinds");

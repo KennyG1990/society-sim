@@ -34,7 +34,7 @@ Describe a site with attributes. Give them in `setupAutonomy`, or change them la
 - `"kind":"measure"` sets one: `other` is its ID and `value` a number from -1,000,000 to 1,000,000.
 - `"kind":"unmeasure"` removes one.
 
-A site can have 32. **People know only what they saw.** They choose among the sites that they remember and can reach, with the numbers from their last visit. They see the place where they are as it is now. If a number changes while they're away, they find out when they come back.
+A site can have 32. **People know only what they saw.** They choose among the sites that they remember and can reach, with the numbers from their last visit. They see the place where they are as it is now, until they set off. If a number changes while they're away or on their way, they find out when they come back.
 
 The [tags](autonomy-rules.md) of a site say which kinds of place it is.
 
@@ -59,7 +59,7 @@ Two things can change a weight for one person:
 - `leanings` give percent for a leaning of 100. With `"calm":150`, somebody with 100 counts quiet two and a half times, somebody with 0 counts it once, and somebody with -100 counts it against the place.
 - `family` is an activity family. The person's [inclination and experiences](inclinations.md) with it make the weight larger or smaller.
 
-**Peers** live where `reportHome` says, or else where they were enrolled. The affinity comes from the [relationships](social.md) that the engine keeps. Nobody follows somebody who has died or left.
+**Peers** live where `reportHome` says, or else where they were enrolled. The affinity comes from the [relationships](social.md) that the engine keeps. Nobody follows somebody who has died or left, and that goes for the `peers` of an option, too. For now, people know at once when somebody moves, dies or leaves, even far away.
 
 **Chance** depends on the world, the person, the rubric and the place. It stays the same however often somebody asks.
 
@@ -80,10 +80,10 @@ People think of near places first. With `chance`, everybody gets a slightly diff
 `setCharacter` gives a person's `leanings` from -100 to 100. Later revisions can change them. The first revision can also hold:
 
 - `likings` for kinds of place, from -100 to 100.
-- `parents`: a child begins with the average of what the parents like at that moment. A liking that the host gives goes first.
+- `parents`: a child begins with the average of what the parents like at that moment, or liked when they died or left. A liking that the host gives goes first.
 - `upbringing`: how strongly places shape the person. Until the tick `until`, each tick counts `weight` times. After `settle` counted ticks, places weigh as much as what the person began with.
 
-`reportHome` says since when a person lives where, and which `kinds` of place that is. Leave out `siteId` if they live somewhere else or nowhere. The engine works out the likings from the length of each stay, so it doesn't matter how often anybody asks. Without `upbringing`, places leave no trace.
+`reportHome` says since when a person lives where, and which `kinds` of place that is. Leave out `siteId` if they live somewhere else or nowhere. The engine works out the likings from the length of each stay, so it doesn't matter how often anybody asks. A place stops shaping somebody when they die, retire or leave for good. If they move away with `recordLifecycle` (`migrate`), the last report counts until there's a new one. Without `upbringing`, places leave no trace.
 
 `characterStatus` returns the leanings, the likings at this moment and the home.
 
@@ -94,7 +94,7 @@ People think of near places first. With `chance`, everybody gets a slightly diff
 | `choice`, `score` | Left out if there's no place. Then `blocker` says why: `unknown` (they know none) or `limits` (none fits). |
 | `known`, `allowed`, `looked` | How many places the person knows and can reach, how many are within the limits, and how many they compared. |
 | `mark` | What this person asked of a place. Only with `enough`. |
-| `reasons` | Up to three things that speak most for the choice, compared with the average of the places they looked at. That somebody they don't like lives elsewhere can be one. Chance is never one. |
+| `reasons` | Up to three things that speak most for the choice, compared with the average of the places they looked at. If they looked at only one, it's what speaks most for that place itself. That somebody they don't like lives elsewhere can be one. Chance is never one. |
 | `places` | With `"explain":true`, every place that they looked at with all its parts. |
 
 If two places score the same, the lower ID wins.
