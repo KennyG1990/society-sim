@@ -438,8 +438,8 @@ internal static class PlacesInUseContract
             world.ForgedSight(list == "exits" ? "'Exits'" : "'Targets'", "p0", sight => sight[list] = null);
         }
         // An empty entry in a list is refused like any other damage.
-        foreach (var (list, answer) in new[] { ("exits", "Invalid remembered map."), ("targets", "cannot be null"), ("closed", "Invalid"), ("costs", "Invalid remembered map.") })
-            world.ForgedSight(answer, "p0", sight => sight[list] = new JsonArray((JsonNode?)null));
+        foreach (string list in new[] { "exits", "targets", "closed", "costs" })
+            world.ForgedSight("A row is empty.", "p0", sight => sight[list] = new JsonArray((JsonNode?)null));
         world.ForgedSight("opened", "p0", sight => sight["costs"] = new JsonArray(new JsonObject { ["to"] = sight["exits"]![0]!.GetValue<string>(), ["ticks"] = 2 }));
 
         // Whatever the order in the save, the next one lists everything in the same order again.

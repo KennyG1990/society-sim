@@ -8,7 +8,7 @@ using System.Text.Json.Nodes;
 using SocietySim.Hosting;
 
 /// <summary>What the places around a group offer decides what it works toward next (#470).</summary>
-internal static class CapabilityLaddersContract
+internal static partial class CapabilityLaddersContract
 {
     private static void Require(bool ok, string message)
     {
@@ -50,6 +50,7 @@ internal static class CapabilityLaddersContract
         int[] kinds = new int[4];
         for (int seed = 1; seed <= 6; seed++) CheckRandomBorders(directory, seed, kinds);
         Require(kinds[..3].All(k => k >= 30) && kinds[3] >= 5, $"Setup: {kinds[0]} closed, {kinds[1]} longer, {kinds[2]} sent and {kinds[3]} not.");
+        CheckLooksAtBorders(directory);
         CheckStuck(directory);
         foreach (bool visitor in new[] { false, true }) CheckGonePlaces(directory, visitor);
         CheckTravellers(directory);
@@ -1234,8 +1235,8 @@ internal static class CapabilityLaddersContract
         Edit(x => All(x)[0]!["version"] = 0);
         Edit(x => All(x)[0]!["use"] = -1);
         Edit(x => All(x)[0]!["serves"] = new JsonObject { ["sleep"] = 1 });
-        Edit(x => All(x).Add(null));
-        Edit(x => All(x)[0]!["ways"]!.AsArray().Add(null));
+        land.Edited("A row is empty.", x => All(x).Add(null));
+        land.Edited("A row is empty.", x => All(x)[0]!["ways"]!.AsArray().Add(null));
         land.Edited("A saved ladder needs capability 'moon', which isn't defined.", x => All(x)[0]!["capabilityId"] = "moon");
         land.Edited("A saved ladder needs capability 'moon', which isn't defined.", x => All(x)[1]!["ways"]![0]!["capabilities"] = new JsonArray("moon"));
         Edit(x => { var ways = All(x)[0]!["ways"]!.AsArray(); var first = ways[0]!.DeepClone(); ways.RemoveAt(0); ways.Add(first); });
@@ -1263,8 +1264,8 @@ internal static class CapabilityLaddersContract
             game.Save();
         }
         static JsonArray All(JsonObject x) => x["behavior"]!["ladders"]!.AsArray();
-        SaveEdits.Refuse(manifest, slot, "Invalid behavior checkpoint.", x => All(x).Add(null));
-        SaveEdits.Refuse(manifest, slot, "Invalid behavior checkpoint.", x => All(x)[0]!["ways"]!.AsArray().Add(null));
+        SaveEdits.Refuse(manifest, slot, "A row is empty.", x => All(x).Add(null));
+        SaveEdits.Refuse(manifest, slot, "A row is empty.", x => All(x)[0]!["ways"]!.AsArray().Add(null));
         SaveEdits.Refuse(manifest, slot, "A saved ladder needs capability 'moon', which isn't defined.", x => All(x)[0]!["capabilityId"] = "moon");
         using var again = EngineSession.Connect(manifest, slot);
         Require(!again.DefineLadder(new("a", 1) { Use = 5, Ways = [new("w")] }), "The ladder is still there.");

@@ -239,7 +239,7 @@ internal static class JourneyStopRolloverContract
         SaveEdits.Refuse(manifest, slot, invalid, save => Rows(save)[0] = Edited(save, 0, row => row with { Stop = row.Stop with { Revision = 2 } })); // Newer owner first.
 
         // Missing parts are refused with a clear error too.
-        SaveEdits.Refuse(manifest, slot, "Value cannot be null. (Parameter 'row')", save => Rows(save)[0] = null);
+        SaveEdits.Refuse(manifest, slot, "A row is empty.", save => Rows(save)[0] = null);
         foreach (string part in new[] { "stop", "trip", "proof" })
             SaveEdits.Refuse(manifest, slot, "doesn't allow null values", save => Rows(save)[0]![part] = null);
         foreach (string part in new[] { "eventId", "actorId", "token", "origin", "destination", "siteId", "reason" })

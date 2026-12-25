@@ -13,6 +13,10 @@ internal static class SocialSiteAnnouncementScenesContract
         FreeAtTheEnd(root);
         DamagedSaves(root);
         NamesOfWhatNobodyHeard(root);
+        TheEndIsTheEnd(root);
+        TheEndOfTakingBack(root);
+        TakenBackUnheard(root);
+        ANameInTheWay(root);
         TakenBackOnce(root);
         TakenBackLater(root);
         GoneAtTheRightTick(root);
@@ -175,6 +179,134 @@ internal static class SocialSiteAnnouncementScenesContract
                 Require(game.AnnounceSocial(TakesBack("again", 6, "heard", 50, "ada")).Recipients.SequenceEqual(["ada"]),
                     $"Nobody heard that it was taken back, so it can be taken back again (reopened: {reopen}).");
             }
+        }
+    }
+
+    // What can be done with an announcement that has ended is the same whether anything else has happened since or not (#488).
+    private static void TheEndIsTheEnd(string root)
+    {
+        foreach (bool news in new[] { false, true })
+            foreach (bool reopen in new[] { false, true })
+                foreach (long at in new long[] { 4, 5, 9 })
+                    foreach (bool heard in new[] { false, true })
+                        foreach (string act in new[] { "take back", "say again", "say something else", "see", "take something back" })
+                        {
+                            string name = $"over-{news}-{reopen}-{at}-{heard}-{act}", what = $"{act} at {at}, other news: {news}, reopened: {reopen}, heard: {heard}";
+                            var game = Town(root, name, "ada", "bob");
+                            game.AnnounceSocial(new("mill", 1, "square", "mill", "state", "open", 90, 100, PresentActors: ["bob"]));
+                            game.AnnounceSocial(Says("a1", 1, "open", 5, null, heard ? ["ada"] : []));
+                            if (news) game.RecordSocial(new("sky", at, "bob", "see", Subject: "sky", Predicate: "is", Value: "blue"));
+                            if (reopen) game = Reopened(game, root, name);
+                            using (game)
+                            {
+                                Action call = act switch
+                                {
+                                    "take back" => () => game.AnnounceSocial(TakesBack("r1", at, "a1", 50, "ada")),
+                                    "say again" => () => game.AnnounceSocial(Says("a1", at, "open", 50, null, "bob")),
+                                    "say something else" => () => game.AnnounceSocial(Says("a1", at, "shut", 50, null, "bob")),
+                                    "see" => () => game.RecordSocial(new("a1", at, "bob", "see", Subject: "gate", Predicate: "state", Value: "shut", Until: 100)),
+                                    _ => () => game.AnnounceSocial(TakesBack("a1", at, "mill", 50, "bob"))
+                                };
+                                // Before it ends, or if somebody heard it, its ID stays its own and it can be taken back. Otherwise it's as if it had never been.
+                                bool kept = at < 5 || heard;
+                                if (kept != (act == "take back"))
+                                {
+                                    Refused(call, what);
+                                    // A refused call changes nothing.
+                                    if (at < 5 || !news) Require(game.LearnAnnouncements(new("bob", "square", 4)).AnnouncementIds.Contains("a1"), $"Bob is still in time for it ({what}).");
+                                    continue;
+                                }
+                                call();
+                                if (act == "take back") Require(Knows(game, "ada", "r1") == heard, $"Ada hears that it isn't true any more ({what}).");
+                                else Require(game.ReadSocial(new("bob")).Reports.Single(r => r.Origin == "a1") is var got && (act == "take something back" ? got.Retracts == "mill" : got.Value == (act == "say again" ? "open" : "shut")), $"Bob knows the new one ({what}).");
+                                game.RecordSocial(new("rain", 60, "bob", "see", Subject: "sky", Predicate: "is", Value: "grey"));
+                                Reopened(game, root, name).Dispose();
+                            }
+                        }
+    }
+
+    // The same for the one that takes something back.
+    private static void TheEndOfTakingBack(string root)
+    {
+        foreach (bool news in new[] { false, true })
+            foreach (bool reopen in new[] { false, true })
+                foreach (long at in new long[] { 7, 8, 9 })
+                    foreach (bool heard in new[] { false, true })
+                    {
+                        string name = $"back-{news}-{reopen}-{at}-{heard}", what = $"at {at}, other news: {news}, reopened: {reopen}, heard: {heard}";
+                        var game = Town(root, name, "ada", "bob");
+                        game.AnnounceSocial(Says("a1", 1, "open", 5, null, "ada", "bob"));
+                        game.AnnounceSocial(TakesBack("r1", 6, "a1", 8, heard ? ["ada"] : []));
+                        if (news) game.RecordSocial(new("sky", at, "bob", "see", Subject: "sky", Predicate: "is", Value: "blue"));
+                        if (reopen) game = Reopened(game, root, name);
+                        using (game)
+                        {
+                            void Again() => game.AnnounceSocial(TakesBack("r2", at, "a1", 50, "bob"));
+                            if (at < 8 || heard)
+                            {
+                                Refused(Again, $"Taking it back twice ({what})");
+                                continue;
+                            }
+                            Again();
+                            Require(Knows(game, "bob", "r2") && !Knows(game, "ada", "r2"), $"Bob hears that it isn't true any more ({what}).");
+                            // Its own ID is free, too.
+                            game.AnnounceSocial(Says("r1", at, "shut", 50, null, "ada"));
+                            Require(Knows(game, "ada", "r1"), $"Ada hears the new one ({what}).");
+                            Reopened(game, root, name).Dispose();
+                        }
+                    }
+    }
+
+    // The ID of what was taken back is taken for as long as somebody can still hear that it was.
+    private static void TakenBackUnheard(string root)
+    {
+        foreach (bool news in new[] { false, true })
+            foreach (bool reopen in new[] { false, true })
+                foreach (long at in new long[] { 3, 5, 7, 8 })
+                    foreach (string act in new[] { "say", "see" })
+                    {
+                        string name = $"unheard-{news}-{reopen}-{at}-{act}", what = $"{act} at {at}, other news: {news}, reopened: {reopen}";
+                        var game = Town(root, name, "ada", "bob");
+                        game.AnnounceSocial(Says("a1", 1, "open", 5));
+                        game.AnnounceSocial(TakesBack("r1", 2, "a1", 8));
+                        if (news) game.RecordSocial(new("sky", at, "bob", "see", Subject: "sky", Predicate: "is", Value: "blue"));
+                        if (reopen) game = Reopened(game, root, name);
+                        using (game)
+                        {
+                            void Again()
+                            {
+                                if (act == "say") game.AnnounceSocial(Says("a1", at, "shut", 50, null, "bob"));
+                                else game.RecordSocial(new("a1", at, "bob", "see", Subject: "gate", Predicate: "state", Value: "shut", Until: 100));
+                            }
+                            if (at < 8)
+                            {
+                                Refused(Again, what);
+                                continue;
+                            }
+                            Again();
+                            Require(Knows(game, "bob", "a1"), $"Bob knows the new one ({what}).");
+                        }
+                    }
+    }
+
+    // The engine names the message that somebody hears. If that name is taken, the announcement is refused and leaves nothing behind.
+    private static void ANameInTheWay(string root)
+    {
+        string message;
+        using (var game = Town(root, "message", "ada", "bob"))
+        {
+            game.AnnounceSocial(Says("a1", 1, "open", 5, null, "bob"));
+            game.Save();
+            message = (string)SaveEdits.Read(Path.Combine(root, "message.sim"))["social"]!["events"]!.AsArray().Single(e => (string)e!["kind"]! == "announceDelivery")!["eventId"]!;
+        }
+        foreach (bool takenBack in new[] { false, true })
+        {
+            using var game = Town(root, $"in-the-way-{takenBack}", "ada", "bob");
+            game.RecordSocial(new(message, 1, "ada", "see", Subject: "sky", Predicate: "is", Value: "blue"));
+            game.AnnounceSocial(Says("a1", 2, "open", 5));
+            if (takenBack) game.AnnounceSocial(TakesBack("r1", 3, "a1", 8));
+            Refused(() => game.AnnounceSocial(Says("a1", 9, "shut", 50, null, "bob")), $"A message whose name is taken (taken back before: {takenBack})");
+            Require(game.AnnounceSocial(Says("a1", 9, "shut", 50)).Applied, $"What's refused leaves nothing behind (taken back before: {takenBack}).");
         }
     }
 

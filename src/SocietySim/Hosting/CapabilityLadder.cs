@@ -207,18 +207,22 @@ internal sealed partial class Behavior
         // What borders allow depends only on what somebody belongs to, and of that only on what a region names.
         var named = RegionNames?.Invoke();
         var kin = members.ToLookup(m => named == null ? "" : string.Concat(ids.AffiliationsUnsafe(m)!.Where(named.Contains).Select(a => $"{a.Length}:{a}")), StringComparer.Ordinal);
+        bool borders = RegionSites?.Invoke() is { Count: > 0 };
         var looks = new Dictionary<string, Dictionary<string, Glance>>(StringComparer.Ordinal);
         var gone = new HashSet<string>(StringComparer.Ordinal);
         var heard = new Dictionary<(string Site, string Kind), (long Observed, int Certain, int Amount)>();
         var doubts = new Dictionary<(string Site, string Kind), List<(long Observed, int Amount)>>();
-        foreach (var (first, who) in kin.SelectMany(k => k.Select(m => (k.First(), m))))
+        foreach (string who in members)
         {
             // Everybody sees the place that they are in, but a question isn't a visit, so nobody keeps it.
             foreach (var s in minds.TryGetValue(who, out var mind) ? Seen(mind) : [])
             {
                 if (!looks.TryGetValue(s.SiteId, out var same)) looks[s.SiteId] = same = new(StringComparer.Ordinal);
                 var glance = new Glance(s, s.SiteId == mind!.Place && !OnTheWay(mind), who);
-                if (!same.TryGetValue(first, out var other) || glance.CompareTo(other) > 0) same[first] = glance;
+                // Of all looks that hid the same, only the newest one matters. Of a look that doesn't say what was hidden, nobody knows which others are
+                // like it, unless there are no borders.
+                string hid = s.Hidden == null ? borders ? $"by {who}" : "" : string.Concat(s.Hidden.Select(to => $"{to.Length}:{to}"));
+                if (!same.TryGetValue(hid, out var other) || glance.CompareTo(other) > 0) same[hid] = glance;
                 gone.UnionWith(s.Removed ?? []);
             }
             if (society == null) continue;
@@ -231,7 +235,7 @@ internal sealed partial class Behavior
                 else if (!heard.TryGetValue((site, kind), out var other) || (observed, certain, -amount).CompareTo((other.Observed, other.Certain, -other.Amount)) > 0)
                     heard[(site, kind)] = (observed, certain, amount);
         }
-        var seen = looks.ToDictionary(l => l.Key, l => Together(l.Value, gone), StringComparer.Ordinal);
+        var seen = looks.ToDictionary(l => l.Key, l => Together(l.Value.Values, gone), StringComparer.Ordinal);
         var parties = Parties(q.SiteId, kin, seen);
         // One of them has to go all the way and do something there.
         var ticks = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -267,13 +271,15 @@ internal sealed partial class Behavior
         return group;
     }
 
-    // The newest look at a place counts. But nobody sees a way that a border closes to them, so about that one, the others know more.
-    private Sighting Together(Dictionary<string, Glance> looks, HashSet<string> gone)
+    // The newest look at a place counts. But a look says nothing about a way that a border hid, so about that one, older ones know more.
+    private Sighting Together(IEnumerable<Glance> looks, HashSet<string> gone)
     {
-        var sorted = looks.OrderByDescending(l => l.Value).Select(l => (l.Key, Value: l.Value.Look)).ToArray();
-        var newest = sorted[0].Value;
-        var ways = sorted.SelectMany(l => l.Value.Exits).Distinct(StringComparer.Ordinal).Where(to => !gone.Contains(to))
-            .Select(to => (To: to, Look: sorted.First(l => l.Value.Exits.Contains(to, StringComparer.Ordinal) || RegionTransitBlocked?.Invoke(l.Key, newest.SiteId, to) != true).Value))
+        var sorted = looks.OrderDescending().ToArray();
+        var newest = sorted[0].Look;
+        // From looks that don't say what was hidden, only today's borders are known.
+        bool Tells(Glance g, string to) => g.Look.Exits.Contains(to, StringComparer.Ordinal) || !(g.Look.Hidden?.Contains(to, StringComparer.Ordinal) ?? HiddenFrom(g.Who, newest.SiteId, to));
+        var ways = sorted.SelectMany(g => g.Look.Exits).Distinct(StringComparer.Ordinal).Where(to => !gone.Contains(to))
+            .Select(to => (To: to, sorted.First(g => Tells(g, to)).Look))
             .Where(w => w.Look.Exits.Contains(w.To, StringComparer.Ordinal)).ToArray();
         return newest with { Exits = [.. ways.Select(w => w.To)], Costs = [.. ways.Select(w => new RouteCost(w.To, Travel(w.Look, w.To)))] };
     }

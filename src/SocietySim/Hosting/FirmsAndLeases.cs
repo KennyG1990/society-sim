@@ -71,12 +71,13 @@ internal sealed partial class Commerce
         lots.TryGetValue(lotId, out var lot) && lot.Owner == owner && lot.Holder == owner &&
         !Listed(lotId) && lot.Condition > 0 && units > 0 && lot.Units >= units;
 
-    private void TransferContestLot(string id, string from, string to, string lotId, int units)
+    private void TransferContestLot(string id, string from, string to, string lotId, int units, long now)
     {
         Check(units > 0 && from != to && to.Length > 0);
         var lot = Free(lotId, from);
         Check(units <= lot.Units);
         Remove(lot, units);
+        NameUse(id, now, lotId);
         lots.Add(id, lot with { Id = id, Owner = to, Holder = to, Units = units });
     }
 
@@ -86,6 +87,11 @@ internal sealed partial class Commerce
     private static string ShareName(string lot, int heir) => FormattableString.Invariant($"{lot}/h{heir}");
     private static bool MayBeShare(string lot, int heirs) => Enumerable.Range(0, heirs).Any(i => lot.EndsWith(ShareName("", i), StringComparison.Ordinal) ||
         lot.StartsWith(HashedShare, StringComparison.Ordinal) && lot.EndsWith(FormattableString.Invariant($"/{i}"), StringComparison.Ordinal));
+    private static bool MayBeShare(string lot)
+    {
+        string name = lot.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
+        return name != lot && (name.EndsWith("/h", StringComparison.Ordinal) || lot.StartsWith(HashedShare, StringComparison.Ordinal) && name.EndsWith('/'));
+    }
 
     private void InheritLots(Trade t, string a, string b)
     {
@@ -98,12 +104,11 @@ internal sealed partial class Commerce
             !offers.Values.Any(o => o.Seller == a) &&
             !lots.Values.Any(l => (l.Owner == a) != (l.Holder == a));
         Check(noFirmOrLease);
-        foreach (var f in firmRecords.Values.Where(f => f.Owner == a)) f.Defaulted = true;
-        firms.Remove(a);
 
         if (t.Allocations is not { } allocs)
         {
             Check(b.Length > 0 && a != b);
+            CloseFirms(a);
             foreach (var item in lots.Values.Where(l => l.Owner == a).ToArray())
                 lots[item.Id] = item with { Owner = b, Holder = b };
             return;
@@ -118,6 +123,7 @@ internal sealed partial class Commerce
             bpsSum += h!.ShareBps;
         }
         Check(bpsSum == 10000);
+        CloseFirms(a);
 
         foreach (var item in lots.Values.Where(l => l.Owner == a).OrderBy(l => l.Id, StringComparer.Ordinal).ToArray())
         {
@@ -137,9 +143,23 @@ internal sealed partial class Commerce
                 string nextId = ShareName(item.Id, i);
                 while (nextId.Length > 256 || lots.ContainsKey(nextId))
                     nextId = FormattableString.Invariant($"{HashedShare}{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(nextId)))[..16]}/{i}");
+                // A batch that's sold out can have had the name. What the workshop earned with it has nothing to do with these goods.
+                if (newRules && production.Remove(nextId))
+                {
+                    bases.Remove(nextId);
+                    newRuleApplied = true;
+                }
+                // The first share is never empty. If a tool has worked this tick, that's the one the first heir gets.
+                NameUse(nextId, t.Tick, i == 0 ? item.Id : null);
                 lots.Add(nextId, item with { Id = nextId, Owner = allocs[i].HeirId, Holder = allocs[i].HeirId, Units = shares[i] });
             }
         }
+    }
+
+    private void CloseFirms(string owner)
+    {
+        foreach (var f in firmRecords.Values.Where(f => f.Owner == owner)) f.Defaulted = true;
+        firms.Remove(owner);
     }
 
     private void ApplyFirmOrLease(Trade t, AccountLedger bank, bool restore, int maxSiteConcessions = 1)
