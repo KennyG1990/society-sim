@@ -383,6 +383,11 @@ internal sealed partial class Behavior
         Tags = s.Tags?.ToArray(), Attributes = s.Attributes == null ? null : new(s.Attributes, StringComparer.Ordinal)
     };
 
+    private static ShelterState? CopyShelter(ShelterState? s) => s == null ? null : s with
+    {
+        CheckedSites = s.CheckedSites?.ToArray(), Roads = s.Roads?.Select(r => r with { Exits = [.. r.Exits], Costs = r.Costs?.ToArray() }).ToArray()
+    };
+
     public AutonomyView Status(MindQuery query)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -396,7 +401,7 @@ internal sealed partial class Behavior
                 Goals=actor.Goals?.ToArray(), Directions=actor.Directions?.ToArray(),
                 Help=actor.Help is {} h ? h with { Policy=CopyHelp(h.Policy) } : null,
                 HelpConcerns=actor.HelpConcerns?.Select(CopyConcernState).ToArray(),
-                Shelter=actor.Shelter is {} sh ? sh with { CheckedSites=sh.CheckedSites?.ToArray() } : null,
+                Shelter=CopyShelter(actor.Shelter), Looked=CopyShelter(actor.Looked),
                 Discretionary=actor.Discretionary is {} disc ? CopyDiscretionaryState(disc) : null,
                 Suppressions=actor.Suppressions?.ToArray(),
                 Delayed=actor.Delayed is {} d ? d with { Pending=[.. d.Pending], Settled=[.. d.Settled] } : null

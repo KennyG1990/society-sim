@@ -39,7 +39,7 @@ internal sealed partial class Behavior
         var retained = mind.Sightings.Where(s => s.SiteId != mind.Place && tick - s.Tick < World.Retention);
         if (CurrentMapRevision > 0 || passages.Count > 0)
             current=ObserveMap(mind.Profile.ActorId,current,site,mind.Sightings.FirstOrDefault(s=>s.SiteId==mind.Place && tick-s.Tick<World.Retention),retained);
-        var updated = CheckDirections(mind with { Sightings = [.. retained, current] },current);
+        var updated = CheckDirections(KeepRoads(mind) with { Sightings = [.. retained, current] },current);
         if (discretionaryActors.Count > 0) updated = UpdateSeenPeers(updated);
         return updated;
     }
@@ -507,12 +507,14 @@ internal sealed partial class Behavior
         {
             RefreshHazards();
             hazardActive = AnyActiveHazards();
+            if (mind.Looked != null && !AnyGlobalHazardActive())
+                mind = mind with { Looked = null };
             if (!hazardActive && mind.Shelter != null)
                 mind = mind with { Shelter = null };
             else if (hazardActive)
             {
                 hereSeverity = PerceivedHazardSeverity(mind.Place, known, out hereHazard);
-                hereHazardScore = HazardScore(hereSeverity);
+                hereHazardScore = DangerScore(mind, hereSeverity);
                 if (hereSeverity == 0 && (sites[mind.Place].Sheltered == true || mind.Shelter != null))
                 {
                     var domOut = DominantEffectiveHazard();
@@ -520,7 +522,8 @@ internal sealed partial class Behavior
                     {
                         Shelter = domOut != null
                             ? new(domOut.ConditionId, domOut.Revision, "sheltered", mind.Place, null, CurrentMapRevision)
-                            : null
+                            : null,
+                        Looked = null
                     };
                 }
             }
@@ -701,8 +704,7 @@ internal sealed partial class Behavior
                 if (bestSus == null || bestSus.Score <= value || b.Order.Importance >= bestSus.Rule.Importance)
                 {
                     bestSus = null;
-                    mind=mind with { Choice=new(tick,"order",key,bDeadline,value),
-                        Shelter=hazardActive && hereSeverity>0 ? null : mind.Shelter };
+                    mind=(hazardActive && hereSeverity>0 ? StopLooking(mind, stays: true) : mind) with { Choice=new(tick,"order",key,bDeadline,value) };
                     if (choice.Path.Distance==0)
                         return BeginWork(ClearDiscretionaryForPreemption(mind,workReason),b,choice,identity,hereHazard,memory);
                     carryingRoute=choice.Path;
@@ -779,7 +781,7 @@ internal sealed partial class Behavior
         {
             mind = ClearDiscretionaryForPreemption(mind, "priority");
             if (hazardActive && hereSeverity > 0)
-                mind = mind with { Shelter = null };
+                mind = StopLooking(mind, stays: true);
             if (assetOffer.Immediate) return BeginAssetReturn(mind, assetOffer, directory, hereHazard, memory);
             carryingRoute = assetOffer.Path;
             plan = null;
@@ -938,8 +940,7 @@ internal sealed partial class Behavior
         }
         if (route is { Distance: > 0 } && tick <= MaxTick-Travel(known[mind.Place],route.First))
         {
-            if (mind.Shelter != null)
-                mind = mind with { Shelter = null };
+            mind = StopLooking(mind);
             string purpose = discretionaryWalk ? "discretionary"
                 : searchGoalId != null ? "explore"
                 : plan != null || carryingRoute != null ? "seek"
@@ -962,7 +963,7 @@ internal sealed partial class Behavior
         if (plan != null)
         {
             if (hazardActive && hereSeverity > 0)
-                mind = mind with { Shelter = null };
+                mind = StopLooking(mind, stays: true);
             var rule = plan.First.Rule;
             string target = plan.First.Target.TargetId;
             int? setting = TrialSetting(mind, rule.ResourceId);

@@ -270,6 +270,7 @@ internal sealed partial class Behavior
         Move? By(Route way,Option o,LevelState[] levels,long[] missing,long at,string place,int depth,long cost,Option? first,string? follow,long prefBps,long danger)
         {
             int distance=way.Distance;
+            bool stays=distance==0 && place==here && first is null or { Route.Distance: 0 };
             long worst=Math.Max(danger,way.Danger);
             long end=at+distance+o.Rule.Duration;
             if (end>horizon || After(levels,o.Rule,end) is not {} next) return null;
@@ -312,7 +313,7 @@ internal sealed partial class Behavior
             // more than the full utility of all its unexecuted successors.
             long value=Math.Min(score,Expected(history,head,score));
             var move=new Move(way,next,left,end,expense,value,head,depth==1 ? o.Rule.ActionId : follow,winner,nextPrefBps,worst,o,false);
-            return hazardActive ? move with { Fits=value>0 && HazardAllows(way with { Danger=worst },value,hereHazardScore) && InTime(move) } : move;
+            return hazardActive ? move with { Fits=value>0 && HazardAllows(way with { Danger=worst,Distance=stays ? 0 : 1 },value,hereHazardScore) && InTime(move) } : move;
         }
         bool InTime(Move move) => MayStart(ahead,move.Value,move.Way.Place,move.End-move.Option.Rule.Duration,move.Option.Rule.Duration,
             [.. move.Next.Select((l,i)=>new NeedEffect(l.NeedId,Level(l,move.End)-Level(actor.Levels[i],move.End)))],known,actor);
