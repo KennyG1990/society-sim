@@ -39,6 +39,11 @@ public sealed record Sighting(string SiteId, long Tick, string[] Exits, SeenTarg
     public RouteCost[]? Costs { get; init; }
     public string[]? Closed { get; init; }
     public string[]? Removed { get; init; }
+    /// <summary>
+    /// Ways that a border hid at that moment. The person doesn't know that there's anything, so this is only for judging what the look can say.
+    /// It's null if nothing was written down, and empty if nothing was hidden.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonInclude] internal string[]? Hidden { get; init; }
     public bool? Sheltered { get; init; }
     public string[]? Tags { get; init; }
     public Dictionary<string, int>? Attributes { get; init; }

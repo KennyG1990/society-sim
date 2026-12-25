@@ -629,6 +629,7 @@ public sealed partial class EngineSession : IDisposable
             behavior.RegionTransitBlocked = regions == null ? null : (actorId, fromSiteId, toSiteId) =>
                 regions.BlocksActorTransit(actorId, fromSiteId, toSiteId, identities!);
             behavior.RegionNames = regions == null ? null : regions.Names;
+            behavior.RegionSites = regions == null ? null : () => regions.BoundSites;
             behavior.SensorTargetVisible = sensors == null ? null : (actorId, targetId, siteId, atTick) =>
                 IsSensorTargetVisibleToActor(actorId, targetId, siteId, atTick);
             behavior.SensorSightingDisproven = sensors == null ? null : (actorId, targetId, siteId, sightingTick, atTick) =>

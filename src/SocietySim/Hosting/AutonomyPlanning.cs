@@ -31,11 +31,14 @@ internal sealed partial class Behavior
         {
             Sheltered = site.Sheltered == true ? true : null,
             Tags = site.Tags?.ToArray(),
-            Attributes = site.Attributes
+            Attributes = site.Attributes,
+            // Only groups ask for it, and only borders hide something.
+            Hidden = ladders.Count == 0 || RegionSites?.Invoke() is not { } bound ? null
+                : [.. Map.ExitsAmong(site.SiteId, bound).Where(to => HiddenFrom(mind.Profile.ActorId, site.SiteId, to)).Order(StringComparer.Ordinal)]
         };
         var retained = mind.Sightings.Where(s => s.SiteId != mind.Place && tick - s.Tick < World.Retention);
         if (CurrentMapRevision > 0 || passages.Count > 0)
-            current=ObserveMap(current,site,mind.Sightings.FirstOrDefault(s=>s.SiteId==mind.Place && tick-s.Tick<World.Retention),retained);
+            current=ObserveMap(mind.Profile.ActorId,current,site,mind.Sightings.FirstOrDefault(s=>s.SiteId==mind.Place && tick-s.Tick<World.Retention),retained);
         var updated = CheckDirections(mind with { Sightings = [.. retained, current] },current);
         if (discretionaryActors.Count > 0) updated = UpdateSeenPeers(updated);
         return updated;

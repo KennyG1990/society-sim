@@ -34,6 +34,12 @@ internal sealed partial class Behavior
         }
 
         internal bool HasExit(string id, string exit) => places.TryGetValue(id, out var place) ? place.Exits.Contains(exit) : Lists(sites[id].Neighbors, exit);
+        // Which of these places it leads to or ever led to. Reads through the shorter of both lists.
+        internal IEnumerable<string> ExitsAmong(string id, IReadOnlyCollection<string> some)
+        {
+            IReadOnlyCollection<string> all = places.TryGetValue(id, out var place) ? place.Exits : sites[id].Neighbors;
+            return all.Count <= some.Count ? all : some.Where(to => HasExit(id, to));
+        }
         internal bool HasTarget(string id, string target) => places.TryGetValue(id, out var place) ? place.Targets.Contains(target) : Lists(sites[id].Targets, target);
         internal IEnumerable<string> AllTargets(string id) => places.TryGetValue(id, out var place) ? place.Targets : sites[id].Targets;
 

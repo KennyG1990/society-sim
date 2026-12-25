@@ -1216,6 +1216,8 @@ internal sealed class RegionsBook
     /// <summary>Every affiliation that access to a region can depend on.</summary>
     internal HashSet<string> Names() => regions.Values.SelectMany(r => r.AllowedAffiliations.Append(r.ControllerId)).OfType<string>().ToHashSet(StringComparer.Ordinal);
 
+    internal IReadOnlyCollection<string> BoundSites => siteToRegion.Keys;
+
     internal bool BlocksActorAtSite(string actorId, string siteId, string actionKind, ActorIdentities ids)
     {
         if (regions.Count == 0 || !siteToRegion.TryGetValue(siteId, out string? regionId))
