@@ -147,7 +147,13 @@ internal sealed record DailyCauseBucketState(
     string Source,
     DailyCauseStackState[] Stacks,
     string? OtherActorId = null,
-    string? Site = null);
+    string? Site = null)
+{
+    // Only there if a private cause changed what others would see otherwise.
+    public DailyPublicCauseState? Public { get; init; }
+}
+
+internal sealed record DailyPublicCauseState(string Source, DailyCauseStackState[] Stacks);
 
 internal sealed record DailyActorImage(
     string ActorId,
@@ -225,10 +231,28 @@ internal sealed class AffectDailyBook
         public string? OtherActorId { get; } = otherActorId;
         public string? Site { get; } = site;
         public List<DailyCauseStackState> Stacks { get; } = [];
+        // What there would be without the private causes. Null as long as it's simply the public ones among the stacks.
+        public CauseBucket? Public { get; set; }
+
+        public bool ActiveAt(long tick) => Stacks.Any(s => s.UntilTick > tick) || Public != null && Public.Stacks.Any(s => s.UntilTick > tick);
+
+        public CauseBucket Seen()
+        {
+            if (Public != null) return Public;
+            var seen = new CauseBucket(Code, Source, OtherActorId, Site);
+            seen.Stacks.AddRange(Stacks.Where(s => !s.Private));
+            return seen;
+        }
+
+        public void KeepIfDifferent(CauseBucket seen)
+        {
+            var among = Stacks.Where(s => !s.Private);
+            Public = seen.Stacks.Count == 0 || seen.Source == Source && seen.Stacks.SequenceEqual(among) ? null : seen;
+        }
 
         public CauseBucket Clone()
         {
-            var copy = new CauseBucket(Code, Source, OtherActorId, Site);
+            var copy = new CauseBucket(Code, Source, OtherActorId, Site) { Public = Public?.Clone() };
             copy.Stacks.AddRange(Stacks);
             return copy;
         }
@@ -1394,15 +1418,13 @@ internal sealed class AffectDailyBook
             st.PublicStages.Remove(stalePub);
     }
 
-    private static int ActiveCauses(ActorMoodState st, long tick) => st.Causes.Values.Count(b => b.Stacks.Any(sk => sk.UntilTick > tick));
+    private static int ActiveCauses(ActorMoodState st, long tick) => st.Causes.Values.Count(b => b.ActiveAt(tick));
 
     private void EnsureCauseSlotAvailable(string targetActorId, string code, string? otherActorId, string? site, long tick)
     {
         if (!actors.TryGetValue(targetActorId, out var existingSt)) return;
         var key = (code, otherActorId, site);
-        bool alreadyActive = existingSt.Causes.TryGetValue(key, out var eb)
-            && eb.Stacks.Any(sk => sk.UntilTick > tick);
-        if (alreadyActive) return;
+        if (existingSt.Causes.TryGetValue(key, out var eb) && eb.ActiveAt(tick)) return;
         if (ActiveCauses(existingSt, tick) >= MaxActorActiveCauses)
             throw new InvalidOperationException(ActiveCauseLimit.Reached(targetActorId));
     }
@@ -1514,11 +1536,18 @@ internal sealed class AffectDailyBook
             bucket = new CauseBucket(def.Code, source, otherActorId, site);
             st.Causes[key] = bucket;
         }
-        else if (source == "loss")
-        {
-            bucket.Source = "loss";
-        }
 
+        // A secret must not show in what others see, so that goes on as if there were none.
+        var seen = bucket.Seen();
+        Repeat(bucket, def, source, strength, tick, until, isPrivate);
+        if (!isPrivate) Repeat(seen, def, source, strength, tick, until, false);
+        bucket.KeepIfDifferent(seen);
+    }
+
+    private static void Repeat(CauseBucket bucket, MoodCauseDefinitionRequest def, string source, int strength, long tick, long until, bool isPrivate)
+    {
+        // It may be empty already and only still be here because others think that it goes on, or the other way round.
+        if (source == "loss" || bucket.Stacks.Count == 0) bucket.Source = source;
         if (def.RepeatMode == "replace")
         {
             bucket.Stacks.Clear();
@@ -1562,7 +1591,12 @@ internal sealed class AffectDailyBook
         {
             var bucket = st.Causes[key];
             bucket.Stacks.RemoveAll(s => s.UntilTick <= atTick);
-            if (bucket.Stacks.Count == 0)
+            if (bucket.Public is { } seen)
+            {
+                seen.Stacks.RemoveAll(s => s.UntilTick <= atTick);
+                bucket.KeepIfDifferent(seen);
+            }
+            if (bucket.Stacks.Count == 0 && bucket.Public == null)
                 st.Causes.Remove(key);
         }
     }
@@ -1578,8 +1612,9 @@ internal sealed class AffectDailyBook
         AffectBook? legacyAffect)
     {
         var list = new List<MoodReasonView>(st.Causes.Count + needRules.Length + 1);
-        foreach (var bucket in st.Causes.Values)
+        foreach (var cause in st.Causes.Values)
         {
+            var bucket = includePrivate ? cause : cause.Public ?? cause;
             int sum = 0;
             int count = 0;
             long? maxUntil = null;
@@ -1668,9 +1703,12 @@ internal sealed class AffectDailyBook
     private static bool HasAnyPrivateStackInMixedBucket(ActorMoodState st, long atTick)
     {
         foreach (var bucket in st.Causes.Values)
+        {
+            if (bucket.Public != null) return true;
             foreach (var s in bucket.Stacks)
                 if (s.UntilTick > atTick && s.Private)
                     return true;
+        }
         return false;
     }
 
@@ -1699,6 +1737,12 @@ internal sealed class AffectDailyBook
         foreach (var bucket in st.Causes.Values)
         {
             foreach (var s in bucket.Stacks)
+            {
+                if (s.UntilTick > cur && s.UntilTick < toTick)
+                    knots.Add(s.UntilTick);
+            }
+            if (bucket.Public == null) continue;
+            foreach (var s in bucket.Public.Stacks)
             {
                 if (s.UntilTick > cur && s.UntilTick < toTick)
                     knots.Add(s.UntilTick);
@@ -2143,7 +2187,10 @@ internal sealed class AffectDailyBook
                 .ThenBy(b => b.Code, StringComparer.Ordinal)
                 .ThenBy(b => b.OtherActorId, StringComparer.Ordinal)
                 .ThenBy(b => b.Site, StringComparer.Ordinal)
-                .Select(b => new DailyCauseBucketState(b.Code, b.Source, [.. b.Stacks], b.OtherActorId, b.Site))
+                .Select(b => new DailyCauseBucketState(b.Code, b.Source, [.. b.Stacks], b.OtherActorId, b.Site)
+                {
+                    Public = b.Public == null ? null : new(b.Public.Source, [.. b.Public.Stacks])
+                })
                 .ToArray();
             var stageViews = st.Stages.Values
                 .OrderBy(s => s.StageId, StringComparer.Ordinal)
@@ -2340,7 +2387,8 @@ internal sealed class AffectDailyBook
                 {
                     if (cb == null || string.IsNullOrWhiteSpace(cb.Code) || cb.Source is not ("cause" or "loss") ||
                         !book.definitions.TryGetValue(cb.Code, out var def) || cb.Stacks == null ||
-                        cb.Stacks.Length == 0 || cb.Stacks.Length > def.MaxStacks)
+                        cb.Stacks.Length == 0 && cb.Public == null || cb.Stacks.Length > def.MaxStacks ||
+                        cb.Public is { } pub && (pub.Source is not ("cause" or "loss") || pub.Stacks == null || pub.Stacks.Length == 0 || pub.Stacks.Length > def.MaxStacks))
                         throw new InvalidDataException($"Invalid saved cause bucket '{cb?.Code}' on actor '{ai.ActorId}'.");
                     ModuleCatalog.CheckId(cb.Code, "code");
                     if (cb.OtherActorId != null)
@@ -2351,15 +2399,23 @@ internal sealed class AffectDailyBook
                     }
                     if (cb.Site != null) ModuleCatalog.CheckId(cb.Site, "site");
                     var b = new CauseBucket(cb.Code, cb.Source, cb.OtherActorId, cb.Site);
-                    foreach (var sk in cb.Stacks)
+                    foreach (var sk in cb.Stacks.Concat(cb.Public?.Stacks ?? []))
                     {
-                        if (sk.Strength == 0 || sk.Strength is < -100 or > 100 ||
+                        if (sk == null || sk.Strength == 0 || sk.Strength is < -100 or > 100 ||
                             Math.Sign(sk.Strength) != Math.Sign(def.Strength) ||
                             sk.AppliedTick < 0 || sk.AppliedTick > ai.LastMoodTick ||
                             sk.UntilTick <= ai.LastMoodTick || sk.UntilTick > MaxTick ||
                             sk.UntilTick - sk.AppliedTick > MaxDurationTicks)
                             throw new InvalidDataException($"Invalid saved cause stack in '{cb.Code}' on actor '{ai.ActorId}'.");
-                        b.Stacks.Add(sk);
+                    }
+                    b.Stacks.AddRange(cb.Stacks);
+                    if (cb.Public != null)
+                    {
+                        var seen = new CauseBucket(cb.Code, cb.Public.Source, cb.OtherActorId, cb.Site);
+                        seen.Stacks.AddRange(cb.Public.Stacks);
+                        b.KeepIfDifferent(seen);
+                        if (b.Public == null || seen.Stacks.Any(sk => sk.Private))
+                            throw new InvalidDataException($"Invalid public causes in '{cb.Code}' on actor '{ai.ActorId}'.");
                     }
                     if (!st.Causes.TryAdd((cb.Code, cb.OtherActorId, cb.Site), b))
                         throw new InvalidDataException($"Duplicate cause bucket '{cb.Code}' on actor '{ai.ActorId}'.");
@@ -2416,7 +2472,7 @@ internal sealed class AffectDailyBook
                     {
                         var key = (r.Code, r.OtherActorId, r.Site);
                         if (!matchedBuckets.Add(key) ||
-                            !st.Causes.TryGetValue(key, out var bucket) ||
+                            !st.Causes.TryGetValue(key, out var bucket) || bucket.Stacks.Count == 0 ||
                             !StringComparer.Ordinal.Equals(bucket.Source, r.Source))
                             throw new InvalidDataException($"Saved cause reason '{r.Code}' disagrees with active causes on actor '{ai.ActorId}'.");
                         var def = book.definitions[bucket.Code];
@@ -2441,7 +2497,7 @@ internal sealed class AffectDailyBook
                     reasonSum += r.Contribution;
                     st.LastReasons.Add(r);
                 }
-                if (matchedBuckets.Count != st.Causes.Count)
+                if (matchedBuckets.Count != st.Causes.Values.Count(b => b.Stacks.Count > 0))
                     throw new InvalidDataException($"Active cause buckets missing from saved reasons on actor '{ai.ActorId}'.");
                 int expectedAffectDelta = legacyAffect?.LegacyMoraleOffsetAt(ai.ActorId, ai.LastMoodTick).OwnDelta ?? 0;
                 if (expectedAffectDelta != 0 && !seenAffectReason)
@@ -2449,7 +2505,7 @@ internal sealed class AffectDailyBook
                 if (reasonSum != ai.LastUncappedTargetMorale || Math.Clamp(reasonSum, 0, 100) != ai.LastTargetMorale)
                     throw new InvalidDataException($"Saved daily mood reasons disagree with target morale for actor '{ai.ActorId}'.");
 
-                if (st.PrivateOnly && (st.Departed || st.Causes.Values.Any(b => b.Stacks.Any(sk => !sk.Private))))
+                if (st.PrivateOnly && (st.Departed || st.Causes.Values.Any(b => b.Seen().Stacks.Count > 0)))
                     throw new InvalidDataException($"Inconsistent privateOnly flag for actor '{ai.ActorId}'.");
 
                 ValidateAndPopulateStages(ai.StageStates, st.Stages, "stage", ai.ActorId, ai.LastMoodTick, book);

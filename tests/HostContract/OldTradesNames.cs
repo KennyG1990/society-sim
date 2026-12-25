@@ -288,7 +288,7 @@ internal static partial class SavedTradeStateContract
         SaveEdits.Refuse(manifest, slot, "Invalid checkpoint content", save => Compacted(save)["current"]!["held"] = null);
         SaveEdits.Refuse(manifest, slot, "Invalid checkpoint content", save => Compacted(save)["current"]!["balances"] = null);
         SaveEdits.Refuse(manifest, slot, "Invalid ledger epoch", save => Compacted(save)["anchoredBalances"] = Compacted(save)["current"]!["balances"]!.DeepClone());
-        SaveEdits.Refuse(manifest, slot, "A saved trade or payment is empty.", save => save["economy"]!["transfers"]![0] = null);
-        SaveEdits.Refuse(manifest, slot, "A saved trade or payment is empty.", save => save["commerce"]!["events"]![0] = null);
+        SaveEdits.Refuse(manifest, slot, "A row is empty.", save => save["economy"]!["transfers"]![0] = null);
+        SaveEdits.Refuse(manifest, slot, "A row is empty.", save => save["commerce"]!["events"]![0] = null);
     }
 }
