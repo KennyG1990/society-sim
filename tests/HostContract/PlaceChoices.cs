@@ -44,6 +44,7 @@ internal static class PlaceChoicesContract
         CheckTables(directory);
         CheckRefusals(directory);
         foreach (string? encoding in new[] { null, "br1", "br2" }) CheckSaves(directory, encoding);
+        CheckCopies(directory);
         CheckUnused(directory);
         Console.WriteLine("PASS: PlaceChoices (#471)");
     }
@@ -64,7 +65,7 @@ internal static class PlaceChoicesContract
         internal long Now;
         internal int Map;
 
-        internal Town(string directory, string name, string[] places, string? encoding = null, int? retain = null, string[]? people = null, int retention = 100_000, HostManifest? manifest = null)
+        internal Town(string directory, string name, string[] places, string? encoding = null, int? retain = null, string[]? people = null, int retention = 100_000, HostManifest? manifest = null, bool host = false)
         {
             this.manifest = manifest ??= Manifest(encoding, retain);
             Slot = Path.Combine(directory, $"choice-{name}-{encoding ?? "plain"}.sim");
@@ -72,7 +73,7 @@ internal static class PlaceChoicesContract
             Game.DefineNeed(new("food", 100, 1));
             Game.DefineResource(new("bread", 100));
             Game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 60)]));
-            Game.SetupAutonomy(new([new("hub", places, []), .. places.Select(p => new Site(p, ["hub"], []))], Retention: retention));
+            Game.SetupAutonomy(new([new("hub", places, []), .. places.Select(p => new Site(p, ["hub"], []))], Execution: host ? "host" : "sim", Retention: retention));
             foreach (string who in people ?? ["ada", "bob"]) Join(who);
         }
 
@@ -329,13 +330,17 @@ internal static class PlaceChoicesContract
         game.DefineRubric(new("rest", 1) { Weights = [new("quiet", 1)], Distance = -1 });
         game.DefineRubric(new("strict", 1) { Limits = [new("quiet", Min: 1)] });
         PlaceChoice Ask(string who = "ada", string rubric = "rest", params string[] only) => game.ChoosePlace(new(who, rubric) { SiteIds = only.Length == 0 ? null : only, Explain = true });
-        Require(Ask().Blocker == "unknown", "Nobody has looked around yet.");
+        Require(Ask() is { Choice: "hub", Score: 10, Known: 1 }, $"She sees where she is, and nothing else yet: {Ask()}.");
         town.Advance(1);
         Require(Ask() is { Choice: "north", Score: 50, Known: 2 }, $"Somebody chose a place that they haven't seen: {Ask()}.");
         Require(Ask(only: "south") is { Choice: null, Blocker: "unknown", Known: 0 }, "Naming a place doesn't make it known.");
         town.Advance(12);
         Require(Ask() is { Choice: "south", Score: >= 88, Known: 4 }, $"After looking around: {Ask()}.");
         Require(Ask(rubric: "strict") is { Known: 4, Allowed: 3 }, "West has no such attribute.");
+        // Whoever can't stand noise doesn't take a place that they know nothing about.
+        game.DefineRubric(new("low", 1) { Limits = [new("noise", Max: 5)] });
+        PlaceOption silent = new("silent") { Attributes = Of(("noise", 0)) }, unsaid = new("unsaid") { Attributes = Of(("quiet", 9)) };
+        Require(game.ChoosePlace(new("ada", "low") { Options = [unsaid, silent, new("bare")] }) is { Choice: "silent", Allowed: 1 }, "An unknown attribute passed a limit.");
         Require(Ask(only: ["south", "west"]) is { Choice: "south", Known: 2 }, "Only the named places count.");
         // The host gives the same answer when it names the same places itself.
         var seen = Ask();
@@ -350,14 +355,19 @@ internal static class PlaceChoicesContract
         long Quiet(string who, string site) => Ask(who).Places!.Single(p => p.Id == site).Parts.Where(p => p.Kind == "attribute").Sum(p => p.Points);
         Require(Quiet("ada", away) == before, "Somebody knew about a change that they didn't see.");
         town.Join("new", away);
-        town.Advance(1);
         Require(Quiet("ada", away) == before && Quiet("new", away) == 1, "Somebody who is there sees it.");
+        town.Change("measure", away, "quiet", 2);
+        Require(Quiet("ada", away) == before && Quiet("new", away) == 2, "They see it the moment it changes.");
+        town.Advance(1);
+        town.Change("measure", away, "quiet", 1);
+        Require(Quiet("ada", away) == before && Quiet("new", away) == (game.ReadAutonomy(new("new")).Actor!.Place == away ? 1 : 2), "Somebody who left knows it as it was.");
+        town.Change("measure", away, "quiet", 2);
         game.SupplyTarget(new("gate", "bread", 100, 1));
         town.Change("attach", away, "gate");
         town.Change("unmeasure", "hub", "quiet");
         town.Reopen();
         game = town.Game;
-        Require(Quiet("ada", away) == before && Quiet("new", away) == 1, "Reopening changed what people know.");
+        Require(Quiet("ada", away) == before && Quiet("new", away) == 2, "Reopening changed what people know.");
 
         // They still know the place, but not a way there. A retired one is gone for everybody who has heard of it.
         string left = away == "north" ? "south" : "north";
@@ -452,13 +462,42 @@ internal static class PlaceChoicesContract
         game.ReportHome(new("friend", 1, town.Now, "west"));
         Require(At("east") == 0 && At("west") == east + west, "A friend who moved still counts where they were.");
         game.ReportHome(new("friend", 2, town.Now));
-        Require(At("west") == west, "A friend without a home counts somewhere.");
+        Require(At("west") == west && At("east") == 0, "A friend without a home counts somewhere.");
         game.ReportHome(new("friend", 3, town.Now, "east"));
         Require(At("east") == east, "A friend who came back doesn't count.");
         game.RecordLifecycle(new("end", town.Now, "friend", "death"));
         Require(At("east") == 0, "The home of somebody who died still draws people.");
         Refused("Unknown, departed, in-transit or retired actor.", () => game.ChoosePlace(new("friend", "near")));
         Refused("Unknown, departed, in-transit or retired actor.", () => game.ReportHome(new("friend", 4, town.Now)));
+        CheckGone(directory);
+    }
+
+    /// <summary>People can be gone in more than one way, and somebody on a journey can't settle anywhere.</summary>
+    private static void CheckGone(string directory)
+    {
+        using var town = new Town(directory, "gone", ["east", "west"], people: ["ben"], manifest: Manifest() with { Enable = ["identity", "behavior", "social", "network"] }, host: true);
+        var game = town.Game;
+        game.DefineRubric(new("near", 1) { Peers = 1_000 });
+        // A child has a home, but isn't on the map and doesn't decide anything alone. It helped Ada before she came here.
+        game.BindActor(new("kid", "kid", "child"));
+        game.BindActor(new("ada", "ada", "worker"));
+        game.RecordSocial(new("help1", 0, "kid", "help", "ada"));
+        town.Join("ada");
+        game.RecordLifecycle(new("born", 0, "kid", "arrive"));
+        game.SetCharacter(new("kid", 1));
+        game.ReportHome(new("kid", 1, 0, "hub"));
+        long Hub() => game.ChoosePlace(new("ada", "near") { Explain = true }).Places!.Single(p => p.Id == "hub").Score;
+        long kid = Hub();
+        game.RecordSocial(new("help2", 0, "ben", "help", "ada"));
+        Require(kid > 0 && Hub() == 2 * kid, $"Both draw her: {kid}, {Hub()}.");
+        game.RecordLifecycle(new("gone", 0, "kid", "death"));
+        Require(Hub() == kid, "The home of a child who died still draws people.");
+        game.RetireActor(new("places", "left", "ben", 1, 0, 0, "gone"));
+        Require(Hub() == 0, "The home of somebody who left still draws people.");
+        foreach (string place in new[] { "alpha", "beta" }) game.DefineSettlement(new($"def-{place}", 0, place));
+        game.DefineRoute(new("def-road", 0, "road", "alpha", "beta", 2, 4));
+        Require(game.DispatchCaravan(new("leave", 0, "caravan", "road", "alpha", "beta", "ada")), "Setup");
+        Refused("Unknown, departed, in-transit or retired actor.", () => game.ChoosePlace(new("ada", "near")));
     }
 
     /// <summary>A weight can follow the likings and experiences with a kind of activity.</summary>
@@ -536,7 +575,7 @@ internal static class PlaceChoicesContract
     {
         using var town = new Town(directory, "refused", ["east"]);
         var game = town.Game;
-        Rubric good = new("r", 1) { Limits = [new("a", 1)], Weights = [new("b", 2) { Leanings = Of(("calm", 5), ("bold", 6)) }], Enough = new(1, 2) };
+        Rubric good = new("r", 1) { Limits = [new("a", 1)], Weights = [new("b", 2) { Leanings = Of(("calm", 5), ("bold", 6)) }, new("c", 1)], Enough = new(1, 2) };
         Character ada = new("ada", 1) { Leanings = Of(("calm", 5), ("bold", 6)), Likings = Of(("wooded", 1)), Upbringing = new(5, 2, 3) };
         HomeReport home = new("ada", 1, 0, "east", ["wooded", "damp"]);
         Refused("Set the character of this actor first.", () => game.ReportHome(home));
@@ -544,7 +583,9 @@ internal static class PlaceChoicesContract
         Refused("This actor has no character.", () => game.CharacterStatus(new("ada")));
         Require(game.DefineRubric(good) && game.SetCharacter(ada) && game.ReportHome(home), "Setup");
         town.Change("measure", "east", "quiet", 5);
-        Require(!game.DefineRubric(good with { Weights = [good.Weights![0] with { Leanings = Of(("bold", 6), ("calm", 5)) }] }) && !game.SetCharacter(ada with { Leanings = Of(("bold", 6), ("calm", 5)) }) &&
+        town.Change("add", "ruin");
+        town.Change("retire", "ruin");
+        Require(!game.DefineRubric(good with { Weights = [good.Weights![1], good.Weights[0] with { Leanings = Of(("bold", 6), ("calm", 5)) }] }) && !game.SetCharacter(ada with { Leanings = Of(("bold", 6), ("calm", 5)) }) &&
             !game.ReportHome(home with { Kinds = ["damp", "wooded"] }), "Repeating a call in another order isn't a conflict.");
         string Capture() { game.Save(); return SaveEdits.Read(town.Slot).ToJsonString(); }
         string before = Capture();
@@ -583,6 +624,7 @@ internal static class PlaceChoicesContract
         Homes("Expected the next home revision.", home with { Revision = 3 });
         Homes("Home report tick must match the behavior clock.", home with { Revision = 2, Tick = 1 });
         Homes("Unknown or retired site.", home with { Revision = 2, SiteId = "moon" });
+        Homes("Unknown or retired site.", home with { Revision = 2, SiteId = "ruin" });
         Homes("Up to 16 different kinds are allowed.", home with { Revision = 2, Kinds = ["damp", "damp"] });
 
         void Asks(string expected, PlaceQuery q) => Refused(expected, () => game.ChoosePlace(q));
@@ -602,11 +644,21 @@ internal static class PlaceChoicesContract
         Maps("Missing site attribute.", "unmeasure", "east", "loud", null);
         Maps("", "measure", "east", "quiet", null);
         Maps("", "measure", "east", null, 5);
-        Maps("", "measure", "east", "quiet", 1_000_001);
-        Maps("", "measure", "east", "quiet", -1_000_001);
+        Maps("The attributes go from -1000000 to 1000000.", "measure", "east", "quiet", 1_000_001);
+        Maps("The attributes go from -1000000 to 1000000.", "measure", "east", "quiet", -1_000_001);
         Maps("", "tag", "east", "quiet", 5);
         Maps("", "measure", "moon", "quiet", 5);
         Require(Capture() == bound && before != bound, "A refused call changed the world.");
+        // A person has room for 64 likings, whether they come from the parents or from where somebody lived.
+        Dictionary<string, int> Kinds(string name, int count) => Enumerable.Range(0, count).ToDictionary(i => $"{name}{i}", _ => 1);
+        foreach (string who in new[] { "mum", "dad", "son" }) game.BindActor(new(who, who, "worker"));
+        game.SetCharacter(new("mum", 1) { Likings = Kinds("m", 40) });
+        game.SetCharacter(new("dad", 1) { Likings = Kinds("d", 40) });
+        Characters("The limit 'likings' of actor 'son' is reached: 64.", new("son", 1) { Parents = ["mum", "dad"] });
+        game.SetCharacter(new("son", 1) { Parents = ["mum"], Likings = Kinds("d", 23), Upbringing = new(5, 2, 3) });
+        game.ReportHome(new("son", 1, 0, null, ["damp"]));
+        Homes("The limit 'likings' of actor 'son' is reached: 64.", new("son", 2, 0, null, ["open"]));
+        Require(game.ReportHome(new("son", 2, 0, null, ["damp", "m1"])), "Kinds that they know already take no room.");
         // Repeating a later revision of a character is fine too.
         Character later = new("ada", 2) { Leanings = Of(("calm", 7)) };
         Require(game.SetCharacter(later) && !game.SetCharacter(later) && !game.SetCharacter(later with { Upbringing = ada.Upbringing }), "Repeating the second revision is a conflict.");
@@ -641,6 +693,7 @@ internal static class PlaceChoicesContract
         Require(SaveEdits.Read(town.Slot)["behavior"]!.ToJsonString() == once, "Reopening changed the save.");
 
         static JsonObject Choice(JsonObject x) => x["behavior"]!["placeChoice"]!.AsObject();
+        static JsonNode Setup(JsonObject x) => x["behavior"]!["autonomy"]!["setup"]!["sites"]!.AsArray().First(s => (string?)s!["siteId"] == "east")!;
         static JsonObject Ada(JsonObject x) => Choice(x)["characters"]![0]!.AsObject();
         static JsonObject Of1(JsonObject x) => Choice(x)["rubrics"]![0]!.AsObject();
         void Edit(Action<JsonObject> edit) => town.Edited("Invalid behavior checkpoint.", edit);
@@ -664,6 +717,10 @@ internal static class PlaceChoicesContract
         Edit(x => Ada(x).Remove("lived"));
         Edit(x => Ada(x).Remove("home"));
         Edit(x => Ada(x).Remove("livedIn"));
+        Edit(x => { foreach (string gone in new[] { "home", "livedIn" }) Ada(x).Remove(gone); });
+        Edit(x => { var ghost = Ada(x).DeepClone(); ghost["given"]!["actorId"] = "zed"; ghost["home"]!["actorId"] = "zed"; Choice(x)["characters"]!.AsArray().Add(ghost); });
+        Edit(x => Setup(x)["attributes"] = new JsonObject { ["y"] = 2, ["x"] = 1 });
+        Edit(x => Setup(x)["attributes"] = new JsonObject());
         Edit(x => Ada(x)["livedIn"]!["damp"] = -1);
         Edit(x => Ada(x)["livedIn"]!["damp"] = 1);
         Edit(x => Ada(x)["home"]!["tick"] = 99);
@@ -678,6 +735,26 @@ internal static class PlaceChoicesContract
         var folded = (JsonObject x) => x["behavior"]!["autonomy"]!["foldedMap"]!["sites"]!.AsArray().First(s => (string?)s!["siteId"] == "east")!;
         Edit(x => folded(x)["attributes"] = new JsonObject());
         Edit(x => folded(x)["attributes"]!["a0"] = -1_000_001);
+    }
+
+    /// <summary>What the host does with its own lists later changes nothing in the world.</summary>
+    private static void CheckCopies(string directory)
+    {
+        var mine = Of(("nice", 5));
+        using var game = EngineSession.Connect(Manifest(), Path.Combine(directory, "choice-copies.sim"));
+        game.DefineNeed(new("food", 100, 1));
+        game.SetupAutonomy(new([new("hub", [], []) { Attributes = mine }]));
+        game.BindActor(new("ada", "ada", "worker"));
+        game.AddNeed(new("ada", "food", 10));
+        game.EnrollActor(new("ada", "hub", 80));
+        game.DefineRubric(new("any", 1) { Weights = [new("nice", 1)] });
+        long Score() => game.ChoosePlace(new("ada", "any")).Score!.Value;
+        Require(Score() == 5, "Setup.");
+        mine["nice"] = 50;
+        Require(Score() == 5, "The host's own list is still part of the world.");
+        game.AdvanceAutonomy(new(1, 8, 1));
+        game.ReadAutonomy(new("ada")).Actor!.Sightings[0].Attributes!["nice"] = 70;
+        Require(Score() == 5, "What the host reads is still part of the world.");
     }
 
     /// <summary>A world that uses none of this saves nothing of it.</summary>

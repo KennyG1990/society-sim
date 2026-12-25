@@ -34,7 +34,7 @@ Describe a site with attributes. Give them in `setupAutonomy`, or change them la
 - `"kind":"measure"` sets one: `other` is its ID and `value` a number from -1,000,000 to 1,000,000.
 - `"kind":"unmeasure"` removes one.
 
-A site can have 32. **People know only what they saw.** They choose among the sites that they remember and can reach, with the numbers from their last visit. If a number changes while they're away, they find out when they come back. Somebody who was only just enrolled knows their surroundings from the first tick on.
+A site can have 32. **People know only what they saw.** They choose among the sites that they remember and can reach, with the numbers from their last visit. They see the place where they are as it is now. If a number changes while they're away, they find out when they come back.
 
 The [tags](autonomy-rules.md) of a site say which kinds of place it is.
 

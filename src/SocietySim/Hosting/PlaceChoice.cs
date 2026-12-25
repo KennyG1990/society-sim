@@ -327,13 +327,14 @@ internal sealed partial class Behavior
 
     private sealed record Candidate(string Id, Dictionary<string, int>? Attributes, string[]? Kinds, string[]? Peers, long Ticks);
 
-    // Only what the actor remembers. A place that nobody showed them doesn't exist for them.
+    // Only what the actor sees and remembers. A place that nobody showed them doesn't exist for them.
     private IEnumerable<Candidate> KnownPlaces(Mind m, string[]? only, Social? society)
     {
         string who = m.Profile.ActorId;
         var asked = only?.ToHashSet(StringComparer.Ordinal);
-        var known = m.Sightings.Where(s => tick - s.Tick < World.Retention).ToDictionary(s => s.SiteId, StringComparer.Ordinal);
-        var homes = (society?.KnownPeers(who) ?? []).Where(p => p != who).Select(p => (Peer: p, Site: HomeOf(p))).Where(p => p.Site != null)
+        // They look around where they are, but a question isn't a visit, so nobody keeps it.
+        var known = Look(m).Sightings.ToDictionary(s => s.SiteId, StringComparer.Ordinal);
+        var homes = (society?.KnownPeers(who) ?? []).Select(p => (Peer: p, Site: HomeOf(p))).Where(p => p.Site != null)
             .ToLookup(p => p.Site!, p => p.Peer, StringComparer.Ordinal);
         foreach (var route in Routes(m.Place, known, who))
             if (known.TryGetValue(route.Place, out var seen) && asked?.Contains(route.Place) != false &&
