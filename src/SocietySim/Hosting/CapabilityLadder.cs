@@ -207,6 +207,7 @@ internal sealed partial class Behavior
         // What borders allow depends only on what somebody belongs to, and of that only on what a region names.
         var named = RegionNames?.Invoke();
         var kin = members.ToLookup(m => named == null ? "" : string.Concat(ids.AffiliationsUnsafe(m)!.Where(named.Contains).Select(a => $"{a.Length}:{a}")), StringComparer.Ordinal);
+        bool borders = RegionSites?.Invoke() is { Count: > 0 };
         var looks = new Dictionary<string, Dictionary<string, Glance>>(StringComparer.Ordinal);
         var gone = new HashSet<string>(StringComparer.Ordinal);
         var heard = new Dictionary<(string Site, string Kind), (long Observed, int Certain, int Amount)>();
@@ -218,8 +219,9 @@ internal sealed partial class Behavior
             {
                 if (!looks.TryGetValue(s.SiteId, out var same)) looks[s.SiteId] = same = new(StringComparer.Ordinal);
                 var glance = new Glance(s, s.SiteId == mind!.Place && !OnTheWay(mind), who);
-                // Of all looks that hid the same, only the newest one matters. Of a look that doesn't say what was hidden, nobody knows which others are like it.
-                string hid = s.Hidden == null ? $"by {who}" : string.Concat(s.Hidden.Select(to => $"{to.Length}:{to}"));
+                // Of all looks that hid the same, only the newest one matters. Of a look that doesn't say what was hidden, nobody knows which others are
+                // like it, unless there are no borders.
+                string hid = s.Hidden == null ? borders ? $"by {who}" : "" : string.Concat(s.Hidden.Select(to => $"{to.Length}:{to}"));
                 if (!same.TryGetValue(hid, out var other) || glance.CompareTo(other) > 0) same[hid] = glance;
                 gone.UnionWith(s.Removed ?? []);
             }

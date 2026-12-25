@@ -24,7 +24,7 @@ The opt-in `regions` module (`regionsVersion: 1`, requires `identity`, owns `["s
 
 ## Zone Gating, Wakeups & Checkpoint Integrity
 
-- **Retired places:** unbind a place when you retire it. As long as it belongs to a region that's closed to somebody, each of their looks at a place it could be reached from keeps it as hidden, in worlds with [ladders](group-goals.md). Over the years that makes saves bigger.
+- **Retired places:** unbind a place when you retire it. As long as it belongs to a region that's closed to somebody, each of their looks at a place it could be reached from keeps it as hidden, in worlds with [ladders](group-goals.md). Over the years that makes saves bigger. Once it's unbound, everybody who looks from there sees that it's gone. So wait with that for as long as they shouldn't know.
 - **Optional Behavior Integration (`GateOperations`, `GateFacilities`, `GateTransit`):** When `behavior` is enabled, bound sites enforce regional gating on autonomous operations/discretionary acts, procedure facility access/settlement/sustained activities, and movement across blockaded inter-region edges or transit-gated destinations. Ownership flips, policy changes, site binds/unbinds, edge unblocks, and actor affiliation changes (`bindActor`) wake affected sleeping planners immediately.
 - **Deltas & Replays:** Emits `regions` category deltas (`defineRegion`, `regionControlled`, `regionContested`, `regionNeutralized`, etc.) on opt-in `DeltaFeed` and supports `ForkSession` / `Configure` parking and exact `SHA-256` + hysteresis consistency validation in `RegionsBook.Restore`.
 
