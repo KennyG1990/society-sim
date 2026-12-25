@@ -139,7 +139,7 @@ public sealed partial class EngineSession : IDisposable
             {
                 slot = Path.GetFullPath(checkpoint);
                 lease = new FileStream(slot + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-                ClearUnfinished(slot + Unfinished);
+                ClearUnfinished(UnfinishedOf(slot));
                 if (expectedHash != null || File.Exists(slot)) image = Read(slot, expectedHash);
                 ValidateLoadedImage(image, plan);
             }
@@ -1153,6 +1153,10 @@ public sealed partial class EngineSession : IDisposable
             parkedCommandActors?.Contains(e.ActorId) == true ||
             institution?.HasFacilityRole(e.ActorId)==true))
             throw new ArgumentException("Settle existing commitments before exit. Enable dormant commerce for this check.");
+        // Who catches a lie feels betrayed. If they have felt that already about what they remember under the same ID, nothing may change (#593).
+        if (e.Kind == "expose" && affect != null && !Departed(e.ActorId) &&
+            AffectEvidenceBasis(e.ActorId, "betrayal", e.EventId, e.Other, null, e.Tick, memory, null, null).CanonicalId is string cited && affect.HasCited(e.ActorId, "betrayal", cited))
+            throw new InvalidOperationException("This evidence has already been cited for this actor and affect kind.");
         var whereabouts = e.Kind == "exit" ? behavior?.WhereaboutsOf([e.ActorId]) : null;
         bool applied = network.Apply(e,identities!,behavior);
         if (applied && whereabouts != null) behavior!.NoteChanges(whereabouts, identities!.ActorIds);
@@ -4035,7 +4039,7 @@ public sealed partial class EngineSession : IDisposable
                 throw new ArgumentException("Checkpoint export destination cannot overwrite the active session slot.");
             if (string.Equals(fullDest, slot + ".lock", pathCmp))
                 throw new ArgumentException("Checkpoint export destination cannot overwrite the active session lock.");
-            if (string.Equals(fullDest, slot + Unfinished, pathCmp))
+            if (string.Equals(fullDest, UnfinishedOf(slot), pathCmp))
                 throw new ArgumentException("Checkpoint export destination cannot be where the active session writes its saves.");
         }
         return WriteSnapshot(fullDest, CaptureForEncoding());
@@ -4113,21 +4117,22 @@ public sealed partial class EngineSession : IDisposable
         return writer.IsCompleted ? writer.GetAwaiter().GetResult() : new(ticket, "writing");
     }
 
-    // A save is written to this file first, and replaces the old one once it's complete.
-    private const string Unfinished = ".saving.tmp";
+    // A save is written to this file first, and replaces the old one once it's complete. Nobody gives a save of their own such a name.
+    private static string UnfinishedOf(string slot) => slot + "." + Convert.ToHexStringLower(SHA256.HashData(
+        Encoding.UTF8.GetBytes("unfinished " + Path.GetFileName(slot).ToLowerInvariant())).AsSpan(0, 16)) + ".tmp";
 
-    // What a program had written when it ended in the middle of saving goes the next time (#595). Only whoever holds the lock of the save writes there. Returns
-    // whether the place is free now. Anything else that has this name stays, such as another save: only an unfinished one is empty or has no checksum yet.
+    // What a program had written when it ended in the middle of saving goes the next time (#595), even if only the last step was missing. The save itself has
+    // everything up to then. Only whoever holds the lock of the save writes there. Returns whether the place is free now. If it isn't one of our files, it stays.
     private static bool ClearUnfinished(string path)
     {
         try
         {
             if (File.Exists(path))
             {
-                byte[] start = new byte[Header.Length + SHA256.HashSizeInBytes];
+                byte[] start = new byte[16];
                 int read;
                 using (var file = File.OpenRead(path)) read = file.ReadAtLeast(start, start.Length, throwOnEndOfStream: false);
-                if (read == 0 || start.AsSpan().StartsWith("SocietySim.Host/"u8) && !start.AsSpan(Header.Length).ContainsAnyExcept((byte)0)) File.Delete(path);
+                if (read == 0 || start.AsSpan().SequenceEqual("SocietySim.Host/"u8)) File.Delete(path);
             }
             return !Path.Exists(path);
         }
@@ -4137,14 +4142,16 @@ public sealed partial class EngineSession : IDisposable
     private string WriteSnapshot(string path, Image snapshot)
     {
         // Anybody can export to the same place at the same time, so each export needs a name of its own.
-        string temp = path == slot && ClearUnfinished(path + Unfinished) ? path + Unfinished : path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        string temp = path == slot && ClearUnfinished(UnfinishedOf(path)) ? UnfinishedOf(path) : path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         byte[] digest;
+        bool ours = false;
         bool useEpoch = checkpointEncoding == "br2";
         bool useCompact = checkpointEncoding == "br1" || useEpoch;
         try
         {
             using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
+                ours = true;
                 output.Write(useEpoch ? EpochHeader : useCompact ? CompactHeader : Header);
                 output.Write(new byte[SHA256.HashSizeInBytes]);
                 using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -4158,7 +4165,7 @@ public sealed partial class EngineSession : IDisposable
             PublishEpochIfBr2(useEpoch, snapshot);
             return Convert.ToHexStringLower(digest);
         }
-        finally { if (File.Exists(temp)) File.Delete(temp); }
+        finally { if (ours && File.Exists(temp)) File.Delete(temp); }
     }
 
     private Image Read(string path, string? expectedHash)

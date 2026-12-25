@@ -15,6 +15,7 @@ internal static class AllOrNothingContract
         SeveralHeirs(Path.Combine(directory, "estate.sim"));
         TwoDeaths(Path.Combine(directory, "death.sim"));
         SameNameAsALetter(Path.Combine(directory, "letter.sim"));
+        CaughtTwice(Path.Combine(directory, "caught.sim"));
         Console.WriteLine("PASS: #593 a refused call changes nothing, also if it needs further IDs");
     }
 
@@ -22,7 +23,7 @@ internal static class AllOrNothingContract
     private static void Refused(EngineSession game, Action call, string why, Func<string>? live = null)
     {
         game.ExportCheckpointBytes(out string before); string? lives = live?.Invoke(), said = null;
-        try { call(); } catch (Exception x) when (x is ArgumentException or InvalidOperationException) { said = x.Message; }
+        try { call(); } catch (Exception x) when (x is ArgumentException or InvalidOperationException or OverflowException) { said = x.Message; }
         Require(said == why, $"Expected '{why}', got '{said ?? "accepted"}'.");
         game.ExportCheckpointBytes(out string after);
         Require(before == after && lives == live?.Invoke(), $"It has changed something: {why}");
@@ -46,6 +47,10 @@ internal static class AllOrNothingContract
             foreach (string who in new[] { "h1", "h2" }) game.Govern(new("yes-2" + who, 0, "g", who, "acceptEstate", Other: "pia", Reference: "will-pia"));
             Require(game.Govern(new("end/1", 1, "g", "olga", "settleEstate", Other: "h1", Reference: "will-olga", Amount: 100)), "Setup: Olga's estate.");
             Refused(game, () => game.Govern(new("end", 1, "g", "pia", "settleEstate", Reference: "will-pia", Amount: 100)), "Another estate has already paid with the ID 'end/1' that this one needs. Use another eventId.");
+            // The second heir is so rich that nothing more fits. The first one doesn't get anything either.
+            game.OpenAccount(new("bank", "coin", long.MaxValue)); game.Transfer(new("rich", "bank", "h2", long.MaxValue - 130));
+            Refused(game, () => game.Govern(new("too-much", 1, "g", "pia", "settleEstate", Reference: "will-pia", Amount: 100)), "Arithmetic operation resulted in an overflow.");
+            Require(game.Balance("pia").Amount == 100 && game.Transfer(new("back", "h2", "bank", long.MaxValue - 130)), "She still has everything.");
             Require(game.Govern(new("pia-end", 1, "g", "pia", "settleEstate", Reference: "will-pia", Amount: 100)) && game.Balance("h1").Amount == 260 && game.Balance("h2").Amount == 140, "It works with another ID.");
             game.Save();
         }
@@ -66,6 +71,25 @@ internal static class AllOrNothingContract
             Require(game.RecordLifecycle(new("x/y", 1, "v1", "death")), "Setup: a death.");
             Refused(game, () => game.RecordLifecycle(new("x", 1, "v2", "death")), "Another death already has the ID 'auto/death/x/y/z' that the grief for this one needs. Use another eventId.");
             Require(!game.RecordLifecycle(new("x/y", 1, "v1", "death")) && game.RecordLifecycle(new("w", 1, "v2", "death")), "The first one again changes nothing, and it works with another ID.");
+            game.Save();
+        }
+        EngineSession.Connect(world, slot).Dispose();
+    }
+
+    // Ann has written down that the liar was caught, and has been hurt by it. The host uses the same ID for catching them.
+    private static void CaughtTwice(string slot)
+    {
+        var world = new HostManifest(1, "caught", ["actorIds", "eventTimes", "witnesses", "opportunities", "actionOutcomes"], ["identity", "memory", "social", "affect"]);
+        using (var game = EngineSession.Connect(world, slot))
+        {
+            foreach (string who in new[] { "ann", "liar" }) game.BindActor(new(who, who, "person", Capabilities: ["witness"]));
+            game.RecordSocial(new("wild", 0, "liar", "personality") { Personality = new(10, 90, 10, 10) });
+            game.RecordSocial(new("lie", 1, "liar", "lie", "ann", Subject: "well", Predicate: "state", Value: "dry"));
+            game.RecordSocial(new("look", 2, "ann", "see", Subject: "well", Predicate: "state", Value: "full"));
+            foreach (string id in new[] { "caught", "seen" }) game.Observe(new(id, 3, "The liar was caught.", ["ann"], Subject: "liar", Kind: "betrayal"));
+            Require(game.RecordAffect(new("hurt", 3, "ann", "betrayal", "caught", OtherActorId: "liar")), "Setup: she's hurt.");
+            Refused(game, () => game.RecordSocial(new("caught", 3, "ann", "expose", "liar", Reference: "lie")), "This evidence has already been cited for this actor and affect kind.", () => JsonSerializer.Serialize(game.ReadSocial(new("ann"))));
+            Require(game.RecordSocial(new("seen", 3, "ann", "expose", "liar", Reference: "lie")), "It works with something that hasn't hurt her yet.");
             game.Save();
         }
         EngineSession.Connect(world, slot).Dispose();

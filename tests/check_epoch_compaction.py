@@ -206,7 +206,8 @@ def test_interrupted_compaction_and_tamper_conservation(root: Path, GameConnecti
             continue
         assert temps and slot.read_bytes() == original
         # What is left has the one name that the next session looks for, and goes then (#595).
-        assert temps[0].name == slot.name + ".saving.tmp" and temps[0].exists(), temps
+        digits = hashlib.sha256(("unfinished " + slot.name.lower()).encode()).hexdigest()[:32]
+        assert temps[0].name == f"{slot.name}.{digits}.tmp" and temps[0].exists(), temps
         with GameConnection(br1_cfg, slot, expected_sha256=first_sha) as old_open:
             assert not temps[0].exists()
             assert old_open.call("balance", accountId="a")["amount"] == 800

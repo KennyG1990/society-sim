@@ -99,8 +99,11 @@ internal sealed partial class Institution
             string Share(int i) => FormattableString.Invariant($"{e.EventId}/{i}");
             // Nobody has been paid yet. Halfway through it would be too late to refuse (#593).
             for (int i=0;!replay && i<multiHeirs.Length;i++)
+            {
                 if (payouts[i]>0 && ledger.HasSettlementKey("estate",Share(i)))
                     throw new ArgumentException($"Another estate has already paid with the ID '{Share(i)}' that this one needs. Use another eventId.");
+                _=checked(ledger.Balance(multiHeirs[i].HeirId).Amount+payouts[i]);
+            }
             for (int i=0;i<multiHeirs.Length;i++)
                 if (payouts[i]>0) ledger.Settle("estate",Share(i),owner,multiHeirs[i].HeirId,payouts[i],replay:replay);
             foreach (var h in multiHeirs)
