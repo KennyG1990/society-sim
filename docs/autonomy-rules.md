@@ -39,7 +39,7 @@ Direct scoring ranks all visible or remembered options by weighted need relief, 
 
 For example, a host can define an expensive action that raises a tool level from zero to one. A different action on another resource consumes the tool level and restores energy. If the pair is valuable enough, the actor can choose preparation without an authored sequence. A new need or stock shortage can change the plan after the first step.
 
-For a tried verb revision at a target, scale a positive projected benefit by `2 × (wins + 1) / (wins + losses + 2)` using integer arithmetic. Untested options start at 1. Each record halves its counts after 64 observations before adding another. Keep the last 32 combinations per individual. A refused attempt can change a preference even with no retry delay. A failed physical trial is a loss. Invalid commands, projected steps and duplicate receipts contribute no experience.
+For a tried verb revision at a target, scale a positive projected benefit by `2 × (wins + 1) / (wins + losses + 2)` using integer arithmetic. Untested options start at 1. Each record halves its counts after 64 observations before adding another. Keep the last 32 combinations per individual. A refused attempt can change a preference even with no retry delay. After three tries without a success, it doesn't keep them from [looking for something else](persistent-world-resilience.md) until the last failure is `retention` ticks old. A failed physical trial is a loss. Invalid commands, projected steps and duplicate receipts contribute no experience.
 
 ## Discovery and teaching
 

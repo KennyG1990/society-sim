@@ -242,14 +242,15 @@ internal sealed partial class Behavior
             ? new("unreachable",null,visit) : new("unknown");
     }
 
-    private Sighting ObserveMap(Sighting now,Site site,Sighting? old,IEnumerable<Sighting> elsewhere)
+    private Sighting ObserveMap(string actorId,Sighting now,Site site,Sighting? old,IEnumerable<Sighting> elsewhere)
     {
         var costs=now.Exits.Where(x=>travel.GetValueOrDefault((site.SiteId,x),1)>1)
             .Select(x=>new RouteCost(x,travel[(site.SiteId,x)])).ToArray();
         var prior=(old?.Exits??[]).Concat(old?.Closed??[]).Concat(old?.Removed??[]).ToHashSet();
         var missing=prior.Where(x=>!now.Exits.Contains(x)).Order(StringComparer.Ordinal).ToArray();
-        var closed=missing.Where(x=>!retiredSites.Contains(x)).ToArray();
-        var removed=missing.Where(retiredSites.Contains).ToArray();
+        // Behind a border, nobody can tell whether a place is still there. Who knew before still knows.
+        var removed=missing.Where(x=>retiredSites.Contains(x) && (old!.Removed?.Contains(x)==true || !HiddenFrom(actorId,site.SiteId,x) || elsewhere.Any(s=>s.Removed?.Contains(x)==true))).ToArray();
+        var closed=missing.Except(removed).ToArray();
         bool lostMany=removed.Length>MaxNeighborsPerSite, closedMany=now.Exits.Length+closed.Length>MaxNeighborsPerSite;
         if (lostMany || closedMany)
         {
