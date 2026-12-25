@@ -33,6 +33,7 @@ internal sealed partial class StoryWriter
 
     internal HostManifest Manifest { get; }
     internal string[] Ops { get; }
+    internal string[] People => people;
     private readonly Random dice;
     private readonly int length;
     private readonly string[] people, places, needs, goods, actions, busy;
@@ -43,12 +44,12 @@ internal sealed partial class StoryWriter
     private readonly string execution;
     private int roads;
 
-    internal StoryWriter(int seed, int length = 120, string? encoding = null, string[]? modules = null, string? execution = null)
+    internal StoryWriter(int seed, int length = 120, string? encoding = null, string[]? modules = null, string? execution = null, string? with = null)
     {
         dice = new(seed);
         this.length = length;
         this.execution = execution ?? One(["sim", "sim", "host", "host", "mixed"]);
-        modules ??= Modules();
+        modules ??= Modules(with);
         encoding ??= dice.Next(3) switch { 0 => null, 1 => "br1", _ => "br2" };
         string world = Name("world");
         var specs = ModuleCatalog.Describe();
@@ -71,11 +72,12 @@ internal sealed partial class StoryWriter
     }
 
     // A few modules, with everything they build on.
-    private string[] Modules()
+    private string[] Modules(string? with)
     {
         var specs = ModuleCatalog.Describe().ToDictionary(s => s.Id, StringComparer.Ordinal);
         var chosen = new HashSet<string>(StringComparer.Ordinal) { "identity" };
         if (dice.Next(6) > 0) chosen.Add("behavior");
+        if (with != null) chosen.UnionWith([with, "behavior"]);
         for (int i = dice.Next(1, 5); i > 0; i--) chosen.Add(specs.Keys.Order(StringComparer.Ordinal).ElementAt(dice.Next(specs.Count)));
         // Caravans and crews can do without goods, but with them more can go wrong.
         if ((chosen.Contains("network") || chosen.Contains("skills")) && Often(70)) chosen.UnionWith(["economy", "commerce"]);

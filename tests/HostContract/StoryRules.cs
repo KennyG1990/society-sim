@@ -22,7 +22,7 @@ internal sealed class RefusedChangesNothing : StoryRule
         before = after;
     }
 
-    private static bool Asks(string op) => op.EndsWith("Status", StringComparison.Ordinal) || op.EndsWith("Statuses", StringComparison.Ordinal) || op.StartsWith("evaluate", StringComparison.Ordinal) ||
+    internal static bool Asks(string op) => op.EndsWith("Status", StringComparison.Ordinal) || op.EndsWith("Statuses", StringComparison.Ordinal) || op.StartsWith("evaluate", StringComparison.Ordinal) ||
         op.StartsWith("plan", StringComparison.Ordinal) || op.StartsWith("preview", StringComparison.Ordinal) || op.StartsWith("recall", StringComparison.Ordinal) || op.StartsWith("query", StringComparison.Ordinal) ||
         op is "balance" or "socialVeracity" or "socialTellable" or "helpIntent" or "explainChronicle" or "knownSite" or "choosePlace" or "checkCommitmentConflict" or "regionRoute" or "settlementSignals" or "searchContext" or "compileContext" or
             "readAccount" or "behaviorDefinitions" or "resolveActor" or "orderFact";

@@ -6,11 +6,13 @@ using SocietySim.Hosting;
 /// <summary>
 /// Random worlds in which rules that always hold are checked after every step (#541). When one breaks, the story is shortened and printed.
 /// Set STORIES to a number for a longer run or to "from-to" for certain ones, and STORY to a file with a printed story to tell it again.
-/// STORYCOUNTS names a file that shows how often each call works out, and why the others are refused.
+/// STORYCOUNTS names a file that shows how often each call works out, and why the others are refused. STORYCIRCLES=1 also looks for people who walk to and fro for good.
+/// STORYWITHOUT names a module, and prints what's different in the same worlds without it.
 /// </summary>
 internal static partial class RandomStoriesContract
 {
-    private static StoryRule[] Rules() => [new RefusedChangesNothing(), new SavingChangesNothing(), new StepSizeChangesNothing(), new NamesDontMatter(), new NothingFromNowhere(), new NewsComesFromSomewhere()];
+    private static StoryRule[] Rules() => [new RefusedChangesNothing(), new SavingChangesNothing(), new StepSizeChangesNothing(), new NamesDontMatter(), new NothingFromNowhere(), new NewsComesFromSomewhere(),
+        .. Environment.GetEnvironmentVariable("STORYCIRCLES") == "1" ? new StoryRule[] { new NobodyWalksInCircles() } : []];
 
     public static void Check(string directory)
     {
@@ -23,6 +25,11 @@ internal static partial class RandomStoriesContract
         }
         string[] range = (Environment.GetEnvironmentVariable("STORIES") ?? "60").Split('-');
         int from = range.Length > 1 ? int.Parse(range[0]) : 0, to = int.Parse(range[^1]);
+        if (Environment.GetEnvironmentVariable("STORYWITHOUT") is { Length: > 0 } module)
+        {
+            StoryTable.Print(module, from, to);
+            return;
+        }
         var counts = new ConcurrentDictionary<string, (int Yes, int No)>(StringComparer.Ordinal);
         var refusals = new ConcurrentDictionary<(string Op, string Why), int>();
         var wrong = new ConcurrentBag<(int Seed, BrokenRule Rule, Story Story)>();

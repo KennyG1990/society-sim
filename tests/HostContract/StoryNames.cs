@@ -15,6 +15,7 @@ internal sealed partial class NamesDontMatter : StoryRule
     private const string Letters = "abdefgiklmnoprstuvz", Marks = " !#$%()*,.5:;=?@[|~", Others = "BCEGHJKLMNPQRTUVWXZ";
     private StoryGame? twin;
     private string instead = Marks;
+    private bool chance;
 
     internal override void Begin(HostManifest manifest)
     {
@@ -29,6 +30,9 @@ internal sealed partial class NamesDontMatter : StoryRule
         string one = WithoutDigests(Renamed(answer.Text)), two = WithoutDigests(other.Text);
         // How far a question to a language model has got depends on the time of day.
         if (step.Op is "beginContext" or "contextStatus") return;
+        // Chance in a choice of places comes from a digest of the names.
+        chance |= step.Op == "defineRubric" && step.Data["chance"] != null;
+        if (chance && step.Op == "choosePlace") return;
         if (one != two && step.Op == "advanceAutonomy" && LookedElsewhere(one, two, game))
         {
             twin.Dispose();
@@ -46,7 +50,9 @@ internal sealed partial class NamesDontMatter : StoryRule
         int at = 0;
         while (at < a.Length && at < b.Length && JsonNode.DeepEquals(a[at], b[at])) at++;
         if (at == a.Length || at == b.Length || (string?)a[at]!["kind"] != "explore" || (string?)b[at]!["kind"] != "explore") return false;
-        foreach (var e in new[] { a[at]!, b[at]! }) e["step"]!.AsObject().Remove("destination");
+        foreach (var e in new[] { a[at]!, b[at]! })
+            // Equally near in all, but the first road can be longer.
+            foreach (string name in new[] { "destination", "dueTick" }) e["step"]!.AsObject().Remove(name);
         return JsonNode.DeepEquals(a[at], b[at]) && game.Promised;
         static JsonNode?[] Events(string text) => JsonNode.Parse(text)!["result"]?["events"] is JsonArray all ? [.. all] : [];
     }

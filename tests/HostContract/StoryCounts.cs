@@ -46,8 +46,10 @@ internal sealed class NothingFromNowhere : StoryRule
                 less = trade.Kind is "makeBatch";
             }
             if (step.Op == "supplyTarget") Add("units on " + data["targetId"], (int)data["units"]!);
+            // A shelf that fills up by itself isn't counted. From now on it is, or no longer.
+            if (step.Op == "setTargetReplenishment" && "units on " + data["targetId"] is var refilled) expected[refilled] = after.GetValueOrDefault(refilled);
             if (step.Op == "reconcileTarget") expected["units on " + data["targetId"]] = (int)data["units"]!;
-            foreach (var (shelf, units) in Taken(answer.Result)) Add("units on " + shelf, -units);
+            if (!RefusedChangesNothing.Asks(step.Op)) foreach (var (shelf, units) in Taken(answer.Result)) Add("units on " + shelf, -units);
             less |= step.Op is "completeCrewStage" or "reportCaravanEvent" or "consumeStock" or "transferWorkdayStock";
         }
         foreach (string what in expected.Keys.Union(after.Keys).Order(StringComparer.Ordinal))

@@ -12,6 +12,9 @@ internal sealed partial class StoryWriter
             foreach (string who in people)
                 yield return At("recordLifecycle", new LifecycleEvent(Name("event"), 0, who, "seed", Stage: Often(80) ? "adult" : "elder", HomeSite: Often(50) ? One(places) : null));
         if (Has("memory")) yield return Sees();
+        if (Ops.Contains("setCharacter")) foreach (string who in people.Where(_ => Often(70))) yield return Step.Of("setCharacter", new Character(who, 1));
+        if (Has("institutions"))
+            foreach (var step in Council()) yield return step;
         if (Has("regions"))
         {
             string[] regions = Several("region", 3);
@@ -45,6 +48,25 @@ internal sealed partial class StoryWriter
             yield return At("defineNorm", new NormRuleRequest(Name("event"), 0, Name("norm"), "conduct", 10, 8, 2, "Don't steal."));
         }
         if (Has("diplomacy")) yield return With("defineDiplomaticTreaty", new { treatyId = Name("treaty"), action = "establish", relation = "truce", memberAffiliations = new[] { "north", "south" } });
+    }
+
+    // A few people found a group with a treasury, and agree on who leads it.
+    private IEnumerable<Step> Council()
+    {
+        string group = Name("group"), leader = people[0], site = One(places), account = Name("account");
+        groups.Add((group, leader, site, account));
+        Step Says(string who, string kind, string? other = null) => At("recordSocial", new SocialEvent(Name("event"), 0, who, kind, other, Subject: group));
+        Step Does(string who, string what, CivicAct? more = null) => At("govern", (more ?? new("", 0, group, who, what)) with { EventId = Name("event") });
+        yield return Says(leader, "found");
+        foreach (string who in people.Skip(1).Where(_ => Often(80)))
+        {
+            yield return Says(who, "join");
+            yield return Says(who, "support", leader);
+        }
+        yield return Step.Of("openAccount", new OpeningBalance(account, "coin", 0));
+        yield return Does(leader, "charter", new("", 0, group, leader, "charter") { Site = site, Account = account });
+        yield return Does(leader, "contribute", new("", 0, group, leader, "contribute") { Amount = dice.Next(1, 20), Reference = account });
+        yield return Does(One(people), "volunteer");
     }
 
     private readonly List<(string Id, string[] Who)> seen = [];

@@ -22,7 +22,7 @@ internal sealed partial class StoryWriter
             Add(1, _ => Hungrier());
             Add(2, Deals);
             Add(2, WorkOn);
-            Add(1, _ => Lends());
+            Add(2, Lends);
             if (execution == "mixed") Add(3, Hands);
         }
         if (Has("social")) Add(5, Talks);
@@ -186,29 +186,47 @@ internal sealed partial class StoryWriter
         {
             if (places.Length < 2) return null;
             string from = One(places), to = One([.. places.Where(p => p != from)]);
-            return Step.Of("setupWorkday", new WorkdaySetup([.. people.Skip(1).Select(p => new WorkResident(p, One(places), p))],
+            return Step.Of("setupWorkday", new WorkdaySetup([.. people.Skip(1).Select(p => new WorkResident(p, from, p))],
                 [new(Name("route"), from, to, One(goods), people[0], dice.Next(1, 20), dice.Next(1, 5), dice.Next(1, 4), dice.Next(1, 4), dice.Next(1, 6), dice.Next(0, 10))]));
         }
         if (Often(60)) return Step.Of("advanceWorkday", new WorkdayAdvance(day.Tick + dice.Next(1, 10), dice.Next(1, 40)));
         return With(One(["controlHaul", "consumeStock", "setWorkRoad", "transferWorkdayStock", "workdayStatus"]), new { });
     }
 
+    // People live together, and look after those who can't do it themselves.
     private Step Homes(StoryGame game)
     {
-        bool known = used.ContainsKey("household") && Often(80);
-        string id = known ? One(used["household"]) : Name("household");
-        var step = At("recordHousehold", new HouseholdEvent(Name("event"), 0, id, known ? One(["join", "join", "leave", "relocate", "coverCare", "releaseCare", "missCare", "dissolve"]) : "form", One(people), One(places)));
-        if (Often(40)) (step.Data["dependentId"], step.Data["caregiverId"], step.Data["untilTick"]) = (One(people), One(people), When(dice.Next(1, 30)));
+        string[] homes = [.. used.GetValueOrDefault("household") ?? []];
+        string kind = homes.Length > 0 && Often(80) ? One(["join", "join", "leave", "relocate", "coverCare", "coverCare", "releaseCare", "missCare", "dissolve"]) : "form", who = One(people), other = One(people);
+        var e = new HouseholdEvent(Name("event"), 0, kind == "form" ? Name("household") : One(homes), kind);
+        var step = At("recordHousehold", kind switch
+        {
+            "form" or "relocate" => e with { ActorId = who, Site = One(places) },
+            "join" or "leave" => e with { ActorId = who },
+            "coverCare" or "releaseCare" => e with { DependentId = who, CaregiverId = other },
+            "missCare" => e with { DependentId = who },
+            _ => e
+        });
+        if (kind == "coverCare") step.Data["untilTick"] = When(dice.Next(1, 30));
         return step;
     }
 
-    private Step Lends()
+    // Somebody lends somebody at the same place a tool, and wants it back.
+    private Step? Lends(StoryGame game)
     {
-        string owner = One(people), place = One(places);
-        var step = At("borrowAsset", new AssetBorrow(Name("asset"), "tool", owner, owner, One(people), "guild", Name("event"), 0, place, "good", 0, [new(One(places))], [owner], Importance: dice.Next(1, 101)));
+        if (tools.Count > 0 && Often(60))
+            return With(One(["handoffAsset", "returnAsset", "reportAssetState", "updateAssetReturn", "assetStatus"]) is var op && Ops.Contains(op) ? op : "borrowAsset", new { assetId = One(tools) });
+        string who = One(people);
+        if (MindOf(game, who) is not { Step: null, Waiting: false } mind) return null;
+        string owner = One([.. people.Where(p => p != who && (Often(20) || MindOf(game, p)?.Place == mind.Place)).DefaultIfEmpty(people[0])]);
+        tools.Add(Name("asset"));
+        var step = At("borrowAsset", new AssetBorrow(tools[^1], "tool", owner, owner, who, "guild", Name("event"), 0, mind.Place, "good", 0, [new(One(places))], [owner], Importance: dice.Next(1, 101), Revision: mind.Owner?.Revision,
+            SessionId: execution == "mixed" ? "@session" : null));
         step.Data["dueTick"] = When(dice.Next(1, 40));
         return step;
     }
+
+    private readonly List<string> tools = [];
 
     // The game takes a person over, or gives them back.
     private Step? Hands(StoryGame game)
