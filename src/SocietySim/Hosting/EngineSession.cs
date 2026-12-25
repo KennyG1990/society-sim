@@ -2671,7 +2671,8 @@ public sealed partial class EngineSession : IDisposable
         HashSet<string> affectedAffiliations,
         HashSet<string> wakeSites,
         long wakeTick,
-        bool wakeAllSites = false)
+        bool wakeAllSites = false,
+        (string Aff, HashSet<string> Sites)? countsAgain = null)
     {
         for (int i = 0; i < transitions.Count; i++)
         {
@@ -2697,6 +2698,9 @@ public sealed partial class EngineSession : IDisposable
             foreach (string aff in affectedAffiliations.Order(StringComparer.Ordinal))
                 behavior.WakeForSensorAffiliation(aff, wakeSites, wakeTick, identities!, wakeAllSites);
         }
+        // This may be another side, and it only cares about these places.
+        if (countsAgain is var (side, sites))
+            behavior?.WakeForSensorAffiliation(side, sites, wakeTick, identities!);
     }
 
     public bool SetSensorPolicy(SensorPolicyRequest request)
@@ -2725,12 +2729,12 @@ public sealed partial class EngineSession : IDisposable
             regions == null ? null : regions.HasRegion,
             regions == null ? null : regions.RegionOfSite,
             regions == null ? null : regions.SitesInRegion,
-            out var transitions, out var affs, out var wakeSites, out bool wakeAll);
+            out var transitions, out var affs, out var wakeSites, out bool wakeAll, out var countsAgain);
         bool recorded = RecordApplied(applied, request.Tick, "sensors", "reportSensorDetection",
             eventId: request.EventId, actorId: request.AffiliationId, otherActorId: request.ObserverActorId,
             siteId: request.SiteId, subjectId: request.TrackId, referenceId: request.SubjectId ?? request.Category ?? request.Signature,
             amount: request.Confidence, isPrivate: true);
-        if (recorded) EmitSensorTransitionsAndWake(transitions, affs, wakeSites, request.Tick, wakeAll);
+        if (recorded) EmitSensorTransitionsAndWake(transitions, affs, wakeSites, request.Tick, wakeAll, countsAgain);
         return recorded;
     }
 
@@ -2745,13 +2749,13 @@ public sealed partial class EngineSession : IDisposable
             regions == null ? null : regions.HasRegion,
             regions == null ? null : regions.RegionOfSite,
             regions == null ? null : regions.SitesInRegion,
-            out var transitions, out var affs, out var wakeSites, out bool wakeAll);
+            out var transitions, out var affs, out var wakeSites, out bool wakeAll, out var countsAgain);
         if (!res.Applied) return res;
         var recorded = RecordMutation(res, res.Tick, "sensors", "reportAreaSweep",
             eventId: request.EventId, actorId: request.AffiliationId, otherActorId: request.ObserverActorId,
             siteId: request.SiteId, subjectId: request.RegionId, referenceId: request.CategoryFilter,
             amount: res.DisprovenTrackIds.Length, isPrivate: true);
-        EmitSensorTransitionsAndWake(transitions, affs, wakeSites, res.Tick, wakeAll);
+        EmitSensorTransitionsAndWake(transitions, affs, wakeSites, res.Tick, wakeAll, countsAgain);
         return recorded;
     }
 
@@ -2764,12 +2768,12 @@ public sealed partial class EngineSession : IDisposable
         bool applied = book.ShareTrack(
             request, identities!, Departed,
             regions == null ? null : regions.SitesInRegion,
-            out var transitions, out var affs, out var wakeSites, out bool wakeAll);
+            out var transitions, out var affs, out var wakeSites, out bool wakeAll, out var countsAgain);
         bool recorded = RecordApplied(applied, request.Tick, "sensors", "shareSensorTrack",
             eventId: request.EventId, actorId: request.FromAffiliationId, otherActorId: request.ToAffiliationId,
             subjectId: request.TargetTrackId, referenceId: request.SourceTrackId,
             amount: request.ConfidencePenalty, isPrivate: true);
-        if (recorded) EmitSensorTransitionsAndWake(transitions, affs, wakeSites, request.Tick, wakeAll);
+        if (recorded) EmitSensorTransitionsAndWake(transitions, affs, wakeSites, request.Tick, wakeAll, countsAgain);
         return recorded;
     }
 
