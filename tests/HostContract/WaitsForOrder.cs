@@ -98,7 +98,7 @@ internal static partial class InTimeForLaterContract
         Require(land.Mind is { WaitsAt.SiteId: "home", Step.Destination: "lane" }, $"Setup: they've left to look around. {land}");
         Shop(land, "shop", 2, true);
         land.To(now + 3);
-        Require(land.Mind is { WaitsAt: null, Step.Destination: "shop" }, $"Setup: they go to the shop. {land}");
+        Require(land.Mind is { WaitsAt.SiteId: "shop", Step.Destination: "shop" }, $"Setup: they go to the shop. {land}");
         Shop(land, "shop", 3, false);
         land.To(now + 4 + 20 + 1);
         Require(land.Mind is { WaitsAt.SiteId: "shop", Step.Destination: "lane" }, $"They've waited long enough, and look around. {land}");
@@ -163,8 +163,8 @@ internal static partial class InTimeForLaterContract
         Require(OrderDone(land), $"With the next news they go on. {land}");
     }
 
-    // They wait in the shop and leave for a job in the hall. Afterwards they come back to the shop, and don't stay in the hall or go home.
-    private static void BackFromAJob(string root)
+    // They wait in the shop and leave for a job in the hall. Afterwards they stay in the hall, and don't walk about. When the shop opens they go on with the order.
+    private static void AfterAJob(string root)
     {
         using var land = new Land(Path.Combine(root, "job.sim"), "home-lane:3 lane-hall:4 lane-shop:1", execution: "host", allDesks: false);
         land.Learn("lane", "shop", "hall");
@@ -176,7 +176,96 @@ internal static partial class InTimeForLaterContract
         string waits = land.Mind.Place;
         land.Commit("job", now + 30, now + 32, 90, "hall", action: "look");
         land.To(now + 70);
-        Require(land.Done("job") != null && waits != "home" && land.Mind is { WaitsAt: null, Step: null } && land.Mind.Place == waits, $"They waited at {waits}, and are at {land.Mind.Place}. {land}");
+        Require(land.Done("job") != null && waits != "home" && land.Mind is { WaitsAt: null, Step: null, Place: "hall" }, $"They waited at {waits}, and are at {land.Mind.Place}. {land}");
+        Shop(land, "shop", 3, true);
+        land.To(now + 90);
+        Require(OrderDone(land), $"When it opens they go on. {land}");
+    }
+
+    // They've eaten and set off for the shop, because it has opened. While they're on the way it closes again. They go on and wait there, not at home where they
+    // waited before. Otherwise a shop that opens and closes would have them walk back and forth for good.
+    private static void ClosesOnTheWay(string root)
+    {
+        using var land = new Land(Path.Combine(root, "closes.sim"), "home-lane:3 lane-hall:4 lane-yard:3 yard-shop:3", execution: "host", twoDesks: "hall", bench: "bread");
+        land.Learn("lane", "yard", "shop", "hall");
+        land.Game.AddNeed(new(Me, "food", 0));
+        Give(land, "closed", 50, where: "shop", within: 5_000);
+        while (Ate(land) == null) land.To(land.Now + 1);
+        Require(land.Mind.WaitsAt is { SiteId: "home", OrderId: "coat-order" }, $"Setup: they've left home. {land}");
+        Shop(land, "shop", 2, true);
+        land.To(land.Now + 3);
+        Require(land.Mind.WaitsAt is { SiteId: "shop" } && land.Mind.Step?.Destination == "lane", $"They've set off for the shop. {land}");
+        Shop(land, "shop", 3, false);
+        land.To(land.Now + 20);
+        Require(land.Mind is { Place: "shop", WaitsAt: null, Step: null }, $"They're at {land.Mind.Place}. {land}");
+        Shop(land, "shop", 4, true);
+        land.To(land.Now + 5);
+        Require(OrderDone(land), $"{land}");
+    }
+
+    // Little food is left and they're tired. They look around because of that, although food isn't used up yet. They don't turn back for the order at each next place.
+    private static void LooksOnWhileTired(string root)
+    {
+        foreach (string bed in new[] { "home", "side" })
+            foreach (int near in new[] { 1, 4 })
+            {
+                using var land = Away(root, $"home-aa:{near} aa-bb:2 bb-hall:2 home-side:{near + 1}", bed == "home" ? "" : "side");
+                land.Game.DefineNeed(new("rest", 100, 0));
+                land.Game.AddNeed(new(Me, "rest", 10));
+                land.Game.AddNeed(new(Me, "food", 5));
+                land.Game.DefineSustainedActivity(new("nap", 1, bed, 1, 1, 20, [new("rest", 5)], StopThreshold: 90, SafeToInterruptBeforeMin: true));
+                Give(land, "closed", 50, within: 5_000);
+                land.To(land.Now + 400);
+                int walks = land.Log.Count(e => e.Kind is "seek" or "explore" or "return");
+                Require(walks <= 20, $"Bed at {bed}, roads of {near}: they walk {walks} times. {land}");
+            }
+    }
+
+    // There's nothing to eat anywhere, and far away there are more places than they can remember. When the workshop opens, they still know the way back.
+    private static void OpensWhileFarAway(string root)
+    {
+        foreach (int links in new[] { 1, 3 })
+            foreach (int leaves in new[] { 3, 7 })
+            {
+                var roads = Enumerable.Range(0, links).Select(i => $"{(i == 0 ? "home" : "z" + (i - 1))}-z{i}:20").Concat(Enumerable.Range(0, leaves).Select(i => $"z{links - 1}-p{i}:20"));
+                using var land = Away(root, string.Join(' ', roads), "", bread: "nowhere", retention: 60);
+                land.Game.AddNeed(new(Me, "food", 0));
+                Give(land, "closed", 50, within: 9_000);
+                for (int t = 1; t <= 60 && !OrderDone(land); t++)
+                {
+                    land.To(t * 20);
+                    if (land.Mind.Step?.Work == null && !OrderDone(land)) Shop(land, "home", t + 1, t >= 10);
+                }
+                Require(OrderDone(land), $"{links} roads away, {leaves} places there: {land}");
+                Require(land.Mind.WaitsAt == null, "Then they no longer wait for it.");
+            }
+    }
+
+    // One-way roads lead around in a circle, with bread on the way. After the meal they know no way back, so they look for one.
+    private static void OneWayBack(string root)
+    {
+        foreach (int retention in new[] { 100, 5_000 })
+        {
+            using var land = Away(root, "home>pa:2 pa>pb:2 pb>pc:2 pc>home:2", "", bread: "pa", retention: retention);
+            land.Game.AddNeed(new(Me, "food", 0));
+            Give(land, "closed", 50, within: 5_000);
+            land.To(40);
+            Require(Ate(land) != null && land.Mind is { Place: "home", WaitsAt: null }, $"They're at {land.Mind.Place}. {land}");
+            Shop(land, "home", 2, true);
+            land.To(60);
+            Require(OrderDone(land), $"{land}");
+        }
+        // If the only road back is gone, they look around for one as long as the order goes on, and go home when it's there again.
+        using var cut = Away(root, "home-aa:1 aa-hall:1 aa-side:1", "", retention: 50);
+        cut.Game.AddNeed(new(Me, "food", 0));
+        Give(cut, "closed", 50, within: 5_000);
+        while (Ate(cut) == null) cut.To(cut.Now + 1);
+        cut.Game.ReviseHabitat(new(1, "disconnect", "aa", "home"));
+        cut.To(cut.Now + 100);
+        Require(cut.Mind is { Place: not "home", WaitsAt.SiteId: "home" }, $"They're at {cut.Mind.Place}. {cut}");
+        cut.Game.ReviseHabitat(new(2, "connect", "aa", "home"));
+        cut.To(cut.Now + 100);
+        Require(cut.Mind is { Place: "home", WaitsAt: null }, $"They're at {cut.Mind.Place}. {cut}");
     }
 
     // Four long roads lead to the bread, and by the time they've eaten they've forgotten the first ones. They find their way back all the same.
@@ -194,6 +283,14 @@ internal static partial class InTimeForLaterContract
                 land.To(land.Now + 5);
                 if (land.Mind.WaitsAt?.Roads is not { Length: > 1 } || kept) continue;
                 kept = true;
+                // What the host reads is its own.
+                string Now() => string.Join(' ', land.Mind.WaitsAt!.Roads!.Select(r => $"{r.SiteId}>{string.Join(',', r.Exits)}/{string.Join(',', (r.Costs ?? []).Select(c => c.Ticks))}"));
+                string before = Now();
+                var read = land.Mind.WaitsAt!.Roads!;
+                read[0].Exits[0] = "nowhere";
+                if (read[1].Costs is { Length: > 0 } costs) costs[0] = costs[0] with { Ticks = 9 };
+                read[1] = read[0];
+                Require(Now() == before, $"The host can't change what they know: {before}, then {Now()}.");
                 land.Game.Save();
                 land.Dispose();
                 static System.Text.Json.Nodes.JsonNode Road(System.Text.Json.Nodes.JsonObject save) => save["behavior"]!["autonomy"]!["minds"]![0]!["waitsAt"]!["roads"]!;
@@ -204,6 +301,67 @@ internal static partial class InTimeForLaterContract
             }
             Require(kept && Ate(land) != null && land.Mind is { Place: "home", WaitsAt: null }, $"Roads of {road}: they're at {land.Mind.Place}. {land}");
         }
+    }
+
+    // There are side roads as well. On the way back they don't look into them, because they remember which way they came.
+    private static void StraightBack(string root)
+    {
+        using var land = Away(root, "home-aa:20 aa-bb:20 bb-cc:20 cc-hall:20 aa-ka:1 bb-kb:1 cc-kc:1", "", retention: 50);
+        land.Game.AddNeed(new(Me, "food", 0));
+        Give(land, "closed", within: 5_000);
+        while (Ate(land) == null && land.Now < 500) land.To(land.Now + 1);
+        long ate = Ate(land) ?? throw new Exception($"Setup: they find the bread. {land}");
+        land.To(ate + 100);
+        string way = string.Join(" ", land.Log.Where(e => e.Kind is "seek" or "explore" or "return" && e.Tick > ate).Select(e => e.Step!.Destination));
+        Require(way == "cc bb aa home" && land.Mind is { Place: "home", WaitsAt: null }, $"They go back by {way}. {land}");
+    }
+
+    // While they were far away, a border came up in the middle of the way home, and the workshop at home has opened. When the border opens they get home, no matter
+    // how much of the way they'd have forgotten by then.
+    private static void BorderOnTheLongWay(string root)
+    {
+        foreach (int retention in new[] { 50, 100, 5_000 })
+        foreach (int late in new[] { 0, 35 })
+        {
+            using var land = Away(root, "home-aa:20 aa-bb:20 bb-cc:20 cc-hall:20", "", retention: retention, regions: true);
+            land.Game.DefineRegion(new("fort", land.Now, "fort", SiteIds: ["aa"], AllowedAffiliations: ["guild"]));
+            land.Game.AddNeed(new(Me, "food", 0));
+            Give(land, "closed", within: 5_000);
+            while (Ate(land) == null) land.To(land.Now + 1);
+            land.To(land.Now + late);
+            land.Game.SetRegionPolicy(new("closed", land.Now, "fort", GateTransit: true, AllowNeutralAccess: false));
+            for (int i = 2; i < 12; i++) { Shop(land, "home", i, true); land.To(land.Now + 20); }
+            Require(land.Mind.Place is not ("home" or "aa") && !OrderDone(land), $"{retention}, {late}: setup, they can't get through. {land}");
+            land.Game.SetRegionPolicy(new("open", land.Now, "fort", GateTransit: false, AllowNeutralAccess: true));
+            for (int i = 12; i < 24 && !OrderDone(land); i++) { if (land.Mind.Step?.Work == null) Shop(land, "home", i, true); land.To(land.Now + 20); }
+            Require(OrderDone(land), $"{retention}, {late}: then they go on home. They're at {land.Mind.Place}. {land}");
+        }
+    }
+
+    // The shop opens in a while, and they know when. It's close to where they've eaten. If they went home first to wait there, they'd come too late.
+    private static void OpensNearTheMeal(string root)
+    {
+        using var land = Away(root, "home-lane:3 lane-hall:4 hall-shop:3", "lane hall shop");
+        land.Game.AddNeed(new(Me, "food", 0));
+        long now = land.Now;
+        Give(land, "too early", from: now + 20, where: "shop", within: 5_000);
+        land.To(now + 24);
+        Require(Ate(land) == now + 7 && OrderDone(land), $"They're at {land.Mind.Place}. {land}");
+        Require(!land.Log.Any(e => e.Tick > now + 7 && e.Step?.Destination == "lane" && e.Tick < now + 23), $"They stay in the hall until it's time to go. {land}");
+    }
+
+    // The workshop is where they've gone to eat, and it opens. As soon as they work there, they no longer wait at home.
+    private static void OpensWhereTheyEat(string root)
+    {
+        using var land = Away(root, "home-lane:3 lane-hall:4", "lane hall");
+        land.Game.AddNeed(new(Me, "food", 0));
+        long now = land.Now;
+        Give(land, "closed", where: "hall", within: 5_000);
+        land.To(now + 7);
+        Require(land.Mind is { Place: "hall", WaitsAt.SiteId: "home" }, $"Setup: they've gone to eat. {land}");
+        Shop(land, "hall", 2, true);
+        while (land.Mind.Step?.Work == null && land.Now < now + 20) land.To(land.Now + 1);
+        Require(land.Mind is { WaitsAt: null, Step.Work: not null }, $"{land.Mind.WaitsAt} {land}");
     }
 
     // They've borrowed something that's due where they've just eaten. They give it back before they go home to wait for the order.
