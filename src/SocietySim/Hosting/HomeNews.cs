@@ -23,7 +23,7 @@ internal sealed partial class Behavior
     // Where this person would look for them.
     private string? HomeFor(string who, string peer) => BeliefAbout(who, peer) is { } belief ? belief.SiteId : HomeOf(peer);
 
-    private bool KnownGone(string who, string peer) => Gone(peer) && BeliefAbout(who, peer) is null or { Gone: true };
+    private bool KnownGone(string who, string peer) => BeliefAbout(who, peer) is { } belief ? belief.Gone == true : Gone(peer);
 
     private void Believe(HomeBelief belief)
     {
@@ -75,10 +75,10 @@ internal sealed partial class Behavior
         if (minds.TryGetValue(who, out var mind) && IsPresentAtSite(who, mind.Place)) ShareNews(mind.Place);
     }
 
-    private bool EndedForGood(string actor) => ActorEnded?.Invoke(actor) != null || minds.GetValueOrDefault(actor)?.RetiredAt != null;
+    private bool EndedForGood(string actor) => ActorEnded?.Invoke(actor) != null;
 
     private string[] PeopleAt(string site) => contacts.TryGetValue(site, out var local)
-        ? [.. local.Where(who => IsPresentAtSite(who, site) && ActorDeparted?.Invoke(who) != true && NetworkTransit?.Invoke(who) != true)] : [];
+        ? [.. local.Where(who => IsPresentAtSite(who, site) && NetworkTransit?.Invoke(who) != true)] : [];
 
     /// <summary>Somebody has come to this place, or can talk again.</summary>
     internal void ShareNews(string site)

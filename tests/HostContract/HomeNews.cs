@@ -12,7 +12,7 @@ internal static partial class PlaceChoicesContract
 {
     private static void CheckHomeNews(string directory)
     {
-        foreach (string change in new[] { "move", "leave home", "death" })
+        foreach (string change in new[] { "move", "leave home", "death", "exit" })
             foreach (string? encoding in new[] { null, "br2" })
             {
                 CheckGettingThere(directory, change, encoding);
@@ -22,6 +22,9 @@ internal static partial class PlaceChoicesContract
         CheckMourning(directory);
         CheckAsleep(directory);
         CheckTravelers(directory);
+        CheckCompany(directory);
+        CheckExposed(directory);
+        CheckRetired(directory);
         CheckWithoutMap(directory);
         CheckHeirs(directory);
         CheckNobodyAsks(directory);
@@ -32,7 +35,7 @@ internal static partial class PlaceChoicesContract
     private static readonly string[] Spokes = ["north", "south", "west"];
 
     /// <summary>Everybody named here likes Pal, who stays far away from all of them.</summary>
-    private static Town WithPal(string directory, string name, string? encoding, string[] friends, HostManifest? manifest = null, bool host = false)
+    private static Town WithPal(string directory, string name, string? encoding, string[] friends, HostManifest? manifest = null, bool host = false, bool rubric = true)
     {
         var town = new Town(directory, $"news-{name}", Spokes, encoding, people: [], manifest: manifest, host: host, doors: true);
         var game = town.Game;
@@ -43,7 +46,7 @@ internal static partial class PlaceChoicesContract
         game.SetCharacter(new("pal", 1));
         // The map only sets where people are. Pal isn't on it, so only the home counts.
         game.ReportHome(new("pal", 1, 0, "south"));
-        game.DefineRubric(new("near", 1) { Peers = 1_000 });
+        if (rubric) game.DefineRubric(new("near", 1) { Peers = 1_000 });
         return town;
     }
 
@@ -87,8 +90,11 @@ internal static partial class PlaceChoicesContract
     {
         var game = town.Game;
         if (change == "death") Require(game.RecordLifecycle(new("end", town.Clock, "pal", "death")), "Setup: Pal dies.");
-        else Require(game.ReportHome(new("pal", 2, town.Clock, change == "move" ? "north" : null)), "Setup: Pal moves.");
+        else if (change == "exit") Require(game.RecordSocial(new("end", town.Clock, "pal", "exit")), "Setup: Pal leaves for good.");
+        else Require(game.ReportHome(new("pal", 2, town.Clock, change switch { "move" => "north", "move-west" => "west", _ => null })), "Setup: Pal moves.");
     }
+
+    private static bool Ends(string change) => change is "death" or "exit";
 
     private static JsonNode? Beliefs(Town town)
     {
@@ -138,7 +144,7 @@ internal static partial class PlaceChoicesContract
         Until(town, "Eve knows her way", () => town.Game.ChoosePlace(new("eve", "near")).Known == 4 && Is(town, "eve", "hub"));
         string now = change == "move" ? "north" : "";
         Happen(town, change);
-        Require(!Counts(town, "kim") == (change == "death"), $"{change}: Kim is there and sees it.");
+        Require(!Counts(town, "kim") == Ends(change), $"{change}: Kim is there and sees it.");
         Require(Draw(town, "eve") == "south" && Counts(town, "eve") && Counts(town, "bo"), $"{change}: Eve and Bo aren't there.");
         bool eve = false, bo = false, sent = false;
         town.Send("eve", "south");
@@ -146,8 +152,8 @@ internal static partial class PlaceChoicesContract
         {
             eve |= Is(town, "eve", "south") || change == "move" && Is(town, "eve", "north");
             bo |= eve && Is(town, "eve", "west");
-            Require(Draw(town, "eve") == (eve ? now : "south") && Counts(town, "eve") == !(eve && change == "death"), $"{change}: Eve knows {eve}, and goes to '{Draw(town, "eve")}'.");
-            Require(Counts(town, "bo") == !(bo && change == "death"), $"{change}: Bo knows {bo}.");
+            Require(Draw(town, "eve") == (eve ? now : "south") && Counts(town, "eve") == !(eve && Ends(change)), $"{change}: Eve knows {eve}, and goes to '{Draw(town, "eve")}'.");
+            Require(Counts(town, "bo") == !(bo && Ends(change)), $"{change}: Bo knows {bo}.");
             Require((Beliefs(town) == null) == (eve && bo), $"{change}: what's saved is who doesn't know. Eve {eve}, Bo {bo}.");
             if (i % 7 == 0) town.Reopen();
             if (eve && !sent) town.Send("eve", "west");
@@ -169,7 +175,7 @@ internal static partial class PlaceChoicesContract
     /// <summary>The newest news wins, whoever brings it, and an empty house tells more than an old address.</summary>
     private static void CheckMovedTwice(string directory)
     {
-        using var town = WithPal(directory, "twice", null, ["eve", "kim", "bo", "zoe"]);
+        using var town = WithPal(directory, "twice", null, ["eve", "kim", "bo", "zoe", "ivy"]);
         var game = town.Game;
         void Know(string step, string eve, string kim, string bo, string zoe)
         {
@@ -183,8 +189,10 @@ internal static partial class PlaceChoicesContract
         Know("At first", "knows", "knows", "knows", "knows");
         game.ReportHome(new("pal", 2, 0, "west"));
         Know("Pal moved to the west", "1 south", "1 south", "1 south", "1 south");
+        Stay(town, "joe", "south");
         Stay(town, "eve", "south");
         Know("Eve came to the old home", "1 left", "1 south", "1 south", "1 south");
+        Require(Heard(town, "joe") == "knows", "Joe is there, too, but he doesn't know Pal. Nothing about him needs to be saved.");
         Stay(town, "bo", "west");
         Know("Bo came to the new home", "1 left", "1 south", "knows", "1 south");
         Talk(town, "t1", "pal", "kim");
@@ -199,6 +207,9 @@ internal static partial class PlaceChoicesContract
         game.ReportHome(new("pal", 4, 0));
         Know("Nobody saw Pal give up the house in the north", "1 left", "3 north", "3 north", "2 west");
         Require(Counts(town, "bo"), "Without a home isn't dead.");
+        Talk(town, "t3", "pal", "ivy");
+        Stay(town, "ivy", "north");
+        Know("Ivy is somewhere else", "1 left", "3 north", "3 north", "2 west");
         game.ReportHome(new("pal", 5, 0, "west"));
         Know("Pal is back in the west, where Kim and Bo are", "1 left", "knows", "knows", "2 west");
         game.RecordLifecycle(new("end", 0, "pal", "death"));
@@ -207,9 +218,13 @@ internal static partial class PlaceChoicesContract
         Stay(town, "zoe", "west");
         Know("Kim and Bo told Zoe", "1 left", "knows", "knows", "knows");
         // Whoever is gone for good hears nothing more, and nobody saves what they thought.
-        game.RecordLifecycle(new("eve-came", 0, "eve", "arrive"));
-        game.RecordLifecycle(new("eve-end", 0, "eve", "death"));
-        Know("Eve died", "knows", "knows", "knows", "knows");
+        foreach (string who in new[] { "eve", "ivy" })
+        {
+            Require(Heard(town, who) != "knows", $"Setup: {who} is behind.");
+            game.RecordLifecycle(new($"{who}-came", 0, who, "arrive"));
+            game.RecordLifecycle(new($"{who}-end", 0, who, "death"));
+        }
+        Know("Eve and Ivy died", "knows", "knows", "knows", "knows");
         Require(Beliefs(town) == null, "Nothing is left to save.");
     }
 
@@ -273,8 +288,9 @@ internal static partial class PlaceChoicesContract
     private static void CheckTravelers(string directory)
     {
         foreach (bool arrives in new[] { true, false })
+        foreach (bool everybodyKnows in new[] { false, true })
         {
-            using var town = WithPal(directory, $"caravan-{arrives}", null, ["eve", "kim", "zoe"], With("network"));
+            using var town = WithPal(directory, $"caravan-{arrives}-{everybodyKnows}", null, ["eve", "kim", "zoe"], With("network"), rubric: !everybodyKnows);
             var game = town.Game;
             foreach (string place in new[] { "south", "north" }) game.DefineSettlement(new($"def-{place}", 0, place));
             game.DefineRoute(new("def-road", 0, "road", "south", "north", 1, 3));
@@ -285,18 +301,91 @@ internal static partial class PlaceChoicesContract
             // Whoever is on the way can't be asked where to go.
             string Know(bool away = false) => string.Join(", ", new[] { "eve", "kim", "zoe" }.Select(who => $"{who} {Heard(town, who)}{(away && who == "zoe" ? "" : $" {Counts(town, who)}")}"));
             Require(game.DispatchCaravan(new("leave", 0, "caravan", "road", "south", "north", "zoe", MigrantIds: ["pal"])), "Setup: they leave.");
+            // What happened before the first rubric that asks for it, everybody knows.
+            if (everybodyKnows) game.DefineRubric(new("near", 1) { Peers = 1_000 });
             string got = Know(away: true);
-            Require(got == "eve 1 south True, kim knows False, zoe knows", $"They left: {got}.");
+            Require(got == $"eve {(everybodyKnows ? "knows False" : "1 south True")}, kim knows False, zoe knows", $"They left, everybody knows {everybodyKnows}: {got}.");
             while (town.Now < 3) { game.AdvanceAutonomy(new(++town.Now, 512, game.ReadAutonomy(new()).Batch + 1)); }
             if (arrives) Require(game.ArriveCaravan(new("there", 3, "caravan")), "Setup: they arrive.");
             else Require(game.ReportCaravanEvent(new("back", 3, "caravan", "abort", Reason: "snow")), "Setup: they turn back.");
             got = Know();
-            // Those who saw them leave believe that Pal is gone, unless Pal comes home to them.
-            Require(got == (arrives ? "eve 1 south True, kim 2 gone False, zoe knows True" : "eve 1 south True, kim knows True, zoe knows True") ||
-                arrives && got == "eve 1 south True, kim knows True, zoe knows True", $"Arrived {arrives}: {got}.");
+            // Pal still has the house in the south, where Kim is. Whoever knew that Pal had left goes on believing it.
+            Require(got == $"eve {(everybodyKnows ? "1 gone False" : "1 south True")}, kim knows True, zoe knows True", $"Arrived {arrives}, everybody knew {everybodyKnows}: {got}.");
             town.Reopen();
             Require(Know() == got, $"Arrived {arrives}, opened again: {Know()}.");
         }
+    }
+
+    /// <summary>Whoever is away with a caravan hears nothing from home. On the way they tell each other what they know, and once they're back, everybody around them.</summary>
+    private static void CheckCompany(string directory)
+    {
+        foreach (bool told in new[] { false, true })
+        {
+            using var town = WithPal(directory, $"company-{told}", null, ["kim", "zoe", "bo"], With("network"));
+            var game = town.Game;
+            foreach (string place in new[] { "south", "north" }) game.DefineSettlement(new($"def-{place}", 0, place));
+            game.DefineRoute(new("def-road", 0, "road", "north", "south", 1, 3));
+            foreach (string who in new[] { "kim", "zoe", "bo" }) game.RecordLifecycle(new($"{who}-came", 0, who, "arrive"));
+            void Know(string step, string kim, string zoe, string bo)
+            {
+                string got = $"{Heard(town, "kim")}, {Heard(town, "zoe")}, {Heard(town, "bo")}";
+                Require(got == $"{kim}, {zoe}, {bo}", $"Told before {told}, {step}: {got}.");
+            }
+            void Leave() => Require(game.DispatchCaravan(new("leave", 0, "caravan", "road", "north", "south", "zoe", EscortIds: ["bo"])), "Setup: Zoe leads, and Bo goes with her.");
+            Stay(town, "zoe", "north");
+            if (told)
+            {
+                Happen(town, "move-west");
+                Talk(town, "t1", "pal", "bo");
+                Stay(town, "kim", "north");
+                Know("before they leave", "1 south", "1 south", "knows");
+                Leave();
+            }
+            else
+            {
+                Leave();
+                Happen(town, "move-west");
+                Talk(town, "t1", "pal", "kim");
+                Stay(town, "kim", "north");
+                Know("Kim comes to where Zoe left from", "knows", "1 south", "1 south");
+            }
+            while (town.Now < 3) game.AdvanceAutonomy(new(++town.Now, 512, game.ReadAutonomy(new()).Batch + 1));
+            Know("on the way", told ? "1 south" : "knows", "1 south", told ? "knows" : "1 south");
+            Require(game.ReportCaravanEvent(new("back", 3, "caravan", "abort", Reason: "snow")), "Setup: they turn back.");
+            Know("back home", "knows", "knows", told ? "knows" : "1 south");
+        }
+    }
+
+    /// <summary>Whoever is exposed as a liar isn't there to talk.</summary>
+    private static void CheckExposed(string directory)
+    {
+        using var town = WithPal(directory, "exposed", null, ["eve", "bo"]);
+        var game = town.Game;
+        game.RecordSocial(new("bo-is", 0, "bo", "personality") { Personality = new(Honesty: 10, SelfInterest: 90, Loyalty: 10, Caution: 10) });
+        game.RecordSocial(new("lie", 0, "bo", "lie", Other: "eve", Subject: "mill", Predicate: "state", Value: "open", Until: 30));
+        game.BindActor(new("eve", "eve", "worker", Capabilities: ["witness"], ExpectedRevision: 1));
+        game.RecordSocial(new("look", 0, "eve", "see", Subject: "mill", Predicate: "state", Value: "shut"));
+        Happen(town, "move");
+        Talk(town, "t1", "pal", "bo");
+        Require((Heard(town, "eve"), Heard(town, "bo")) == ("1 south", "knows"), "Setup: Pal told Bo.");
+        Require(game.RecordSocial(new("exposed", 0, "eve", "expose", Other: "bo", Reference: "lie")), "Setup: Eve tells everybody that Bo lied.");
+        Require(Heard(town, "eve") == "1 south", "Bo didn't tell Eve anything new.");
+        Talk(town, "t2", "eve", "bo");
+        Require(Heard(town, "eve") == "knows", "Now they've talked.");
+    }
+
+    /// <summary>What somebody believed isn't kept once they've left the world for good.</summary>
+    private static void CheckRetired(string directory)
+    {
+        using var town = WithPal(directory, "retired", null, ["eve"], With(), host: true);
+        var game = town.Game;
+        Stay(town, "eve", "west");
+        Happen(town, "move");
+        Require(Heard(town, "eve") == "1 south", "Setup: Eve isn't there.");
+        Require(game.RetireActor(new("news", "loss", "eve", 1, 0, town.Clock, "gone")), "Setup: Eve is gone.");
+        Require(Beliefs(town) == null, "Eve's belief is still saved.");
+        game.ReportHome(new("pal", 3, town.Clock, "south"));
+        Require(Beliefs(town) == null, "Eve is gone, and doesn't miss anything.");
     }
 
     /// <summary>Without a map there's nobody to see anything. News only travels by word of mouth.</summary>
@@ -377,6 +466,8 @@ internal static partial class PlaceChoicesContract
         Edited(b => { var first = b[0]; b.RemoveAt(0); b.Add(first); });
         Edited(b => b.Insert(0, b[0]!.DeepClone()));
         Edited(b => b[0]!["actorId"] = "nobody");
+        // Nobody comes after Kim, so the order stays right.
+        Edited(b => b[2]!["actorId"] = "nobody");
         Edited(b => b[0]!["peerId"] = "nobody");
         Edited(b => b[0]!["peerId"] = "bo");
         Edited(b => b[0]!["siteId"] = "nowhere");

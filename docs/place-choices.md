@@ -59,7 +59,7 @@ Two things can change a weight for one person:
 - `leanings` give percent for a leaning of 100. With `"calm":150`, somebody with 100 counts quiet two and a half times, somebody with 0 counts it once, and somebody with -100 counts it against the place.
 - `family` is an activity family. The person's [inclination and experiences](inclinations.md) with it make the weight larger or smaller.
 
-**Peers** live where `reportHome` says, or else where they were enrolled. The affinity comes from the [relationships](social.md) that the engine keeps. Nobody follows somebody they know to have died or left, and that goes for the `peers` of an option, too.
+**Peers** live where `reportHome` says, or else where they were enrolled. The affinity comes from the [relationships](social.md) that the engine keeps. Nobody follows somebody they believe to have died or left, and that goes for the `peers` of an option, too.
 
 **News** about where somebody lives travels with people. Whoever is with a person or at their home sees them move, die or leave. Everybody else goes by what they heard last, until one of these happens:
 

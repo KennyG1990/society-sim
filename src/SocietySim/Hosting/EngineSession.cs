@@ -1145,11 +1145,8 @@ public sealed partial class EngineSession : IDisposable
         var whereabouts = e.Kind == "exit" ? behavior?.WhereaboutsOf([e.ActorId]) : null;
         bool applied = network.Apply(e,identities!,behavior);
         if (applied && whereabouts != null) behavior!.NoteChanges(whereabouts, identities!.ActorIds);
-        if (applied && e.Other != null && e.Kind is not ("expose" or "courier"))
-        {
-            behavior?.ShareNews([e.ActorId, e.Other]);
-            behavior?.ShareNewsWhere([e.ActorId, e.Other]);
-        }
+        // Those who are at a place have told each other already. This is for people who aren't on the map.
+        if (applied && e.Other != null && e.Kind is not ("expose" or "courier")) behavior?.ShareNews([e.ActorId, e.Other]);
         if (applied && e.Kind == "expose" && affect != null && !Departed(e.ActorId))
         {
             bool autoApplied = affect.Record(
@@ -2148,7 +2145,7 @@ public sealed partial class EngineSession : IDisposable
     // They traveled together, and now they tell those around them.
     private void CaravanIsBack(Whereabouts[] migrants, string[] travelers)
     {
-        behavior!.NoteChanges(migrants, identities!.ActorIds, travelers);
+        behavior!.NoteChanges(migrants, identities!.ActorIds);
         behavior.ShareNews(travelers);
         behavior.ShareNewsWhere(travelers);
     }
