@@ -50,6 +50,16 @@ internal sealed record CaravanCargoLot(string Key, string CaravanId, string Orig
 
 internal sealed partial class Commerce(string world)
 {
+    private static readonly Limit PolicyLimit=new("supplyPolicies",64);
+    private static readonly Limit MandateLimit=new("procurementMandates",64);
+    private static readonly Limit BidLimit=new("freightBids",256);
+    private static readonly Limit ApplicationLimit=new("workApplications",256);
+    private static readonly Limit WorkshopLimit=new("workshops",64);
+    private int OpenMandates=>plans.Values.Count(p=>p.State is not ("fulfilled" or "stopped"));
+    private int OpenShops=>shops.Values.Count(s=>!s.Closed);
+    internal LimitUse[] Limits()=>[PolicyLimit.Use(policies.Count),MandateLimit.Use(OpenMandates),BidLimit.Use(bids.Count),
+        ApplicationLimit.Use(applications.Count),WorkshopLimit.Use(OpenShops)];
+
     private readonly Dictionary<string, Exchange> log = new(StringComparer.Ordinal);
     private int verifiedPayments;
     private readonly Dictionary<string,long> lastWork = new(StringComparer.Ordinal);
@@ -450,8 +460,9 @@ internal sealed partial class Commerce(string world)
                 lots.Add(id,new(id, a, a, input.Site, t.Good!, (int)madeUnits)); break;
             case "supplyPolicy":
                 var holding=Free(source,a);
-                Check(n>0 && n<=holding.Units && t.UnitCost>=0 && t.Price>t.UnitCost && policies.Count<64 &&
+                Check(n>0 && n<=holding.Units && t.UnitCost>=0 && t.Price>t.UnitCost &&
                     !policies.Values.Any(p=>p.Reference==source));
+                PolicyLimit.Require(policies.Count);
                 _=Bank().Balance(a);
                 UsesAccounts=true;
                 policies.Add(id,t);

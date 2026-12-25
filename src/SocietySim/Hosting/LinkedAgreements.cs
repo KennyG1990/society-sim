@@ -727,9 +727,7 @@ internal sealed partial class Behavior
         return false;
     }
 
-    // Opening a save checks every option of a kept agreement against its entitlements. So one that agreements name can only go
-    // together with all of them, and only when no unnamed one can. One that takes an actor's last duties goes after the rest.
-    private void DropOldestEntitlement()
+    private Dictionary<string, HashSet<string>> AgreementsByEntitlement()
     {
         var namedBy = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         foreach (var a in agreements.Values)
@@ -739,7 +737,39 @@ internal sealed partial class Behavior
                     namedBy[right.EntitlementId] = ids = new(StringComparer.Ordinal);
                 ids.Add(a.Terms.ProposalId);
             }
-        const int Unnamed = 0, Named = 1, LastDuties = 2, InUse = 3;
+        return namedBy;
+    }
+
+    private const int Unnamed = 0, Named = 1, LastDuties = 2, InUse = 3;
+
+    private int EntitlementRank(EntitlementReport e, HashSet<string>? names)
+    {
+        if (e.Until >= tick) return InUse;
+        if (names == null) return Unnamed;
+        int rank = Named;
+        foreach (string id in names)
+        {
+            var a = agreements[id];
+            if (AgreementInUse(a, out bool last, names) || AgreementOver(a) >= tick) return InUse;
+            if (last) rank = LastDuties;
+        }
+        return rank;
+    }
+
+    private int EntitlementsInUse
+    {
+        get
+        {
+            var namedBy = AgreementsByEntitlement();
+            return entitlements.Values.Count(e => EntitlementRank(e, namedBy.GetValueOrDefault(e.EntitlementId)) == InUse);
+        }
+    }
+
+    // Opening a save checks every option of a kept agreement against its entitlements. So one that agreements name can only go
+    // together with all of them, and only when no unnamed one can. One that takes an actor's last duties goes after the rest.
+    private void DropOldestEntitlement()
+    {
+        var namedBy = AgreementsByEntitlement();
         EntitlementReport? drop = null;
         int best = InUse;
         foreach (var e in entitlements.Values)
@@ -747,24 +777,14 @@ internal sealed partial class Behavior
             if (e.Until >= tick) continue;
             bool earlier = drop == null || e.Until < drop.Until ||
                 e.Until == drop.Until && string.CompareOrdinal(e.EntitlementId, drop.EntitlementId) < 0;
-            int rank = Unnamed;
-            if (namedBy.TryGetValue(e.EntitlementId, out var names))
-            {
-                if (best == Unnamed || best == Named && !earlier) continue;
-                rank = Named;
-                foreach (string id in names)
-                {
-                    var a = agreements[id];
-                    if (AgreementInUse(a, out bool last, names) || AgreementOver(a) >= tick) rank = InUse;
-                    if (rank == InUse) break;
-                    if (last) rank = LastDuties;
-                }
-            }
+            namedBy.TryGetValue(e.EntitlementId, out var names);
+            if (names != null && (best == Unnamed || best == Named && !earlier)) continue;
+            int rank = EntitlementRank(e, names);
             if (rank > best || rank == best && !earlier || rank == InUse) continue;
             drop = e;
             best = rank;
         }
-        Require(drop != null, "Entitlement limit reached.");
+        Require(drop != null, EntitlementLimit.Reached());
         if (best != Unnamed)
             foreach (string id in namedBy[drop!.EntitlementId]) Forget(agreements[id]);
         entitlements.Remove(drop!.EntitlementId);
@@ -1203,7 +1223,7 @@ internal sealed partial class Behavior
         Require(NetworkTransit?.Invoke(p.ActorId) != true && m.RetiredAt == null, "Unavailable party.");
 
         var liveGoals = MakeRoom(m, (m.Goals ?? []).Where(g => IsGoalLiveForCap(g.Rule, tick)).ToArray(), duties.Length)
-            ?? throw new ArgumentException("Commitment limit reached.");
+            ?? throw new ArgumentException(CommitmentLimit.Reached(p.ActorId, places: duties.Length));
 
         foreach (var r in rights)
         {

@@ -43,19 +43,17 @@ internal sealed partial class Behavior
         internal IReadOnlyList<string> Targets(string id) =>
             !places.ContainsKey(id) && sites[id].Targets is { Length: <= MaxTargetsPerSite } all ? all : At(id).OpenTargets;
 
-        internal bool RoomForExit(string id)
-        {
-            var open = At(id).OpenExits;
-            if (open.Count >= MaxNeighborsPerSite) open.RemoveAll(retired.Contains);
-            return open.Count < MaxNeighborsPerSite;
-        }
-
-        internal bool RoomForTarget(string id) => At(id).OpenTargets.Count < MaxTargetsPerSite;
+        // How many places are taken. Counting reads the lists as they are and doesn't open any.
+        internal int ExitsInUse(string id) => places.TryGetValue(id, out var place) ? place.OpenExits.Count(n => !retired.Contains(n))
+            : sites[id].Neighbors.Count(n => !retired.Contains(n) && !disconnected.Contains((id, n)));
+        internal int TargetsInUse(string id) => places.TryGetValue(id, out var place) ? place.OpenTargets.Count
+            : sites[id].Targets.Count(t => !detached.Contains(t));
 
         internal void AddExit(string id, string exit)
         {
             var place = At(id);
             if (place.Exits.Add(exit)) place.Grown = true;
+            if (place.OpenExits.Count >= MaxNeighborsPerSite) place.OpenExits.RemoveAll(retired.Contains);
             Insert(place.OpenExits, exit);
         }
 

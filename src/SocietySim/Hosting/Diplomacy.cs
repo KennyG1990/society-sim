@@ -325,6 +325,13 @@ internal sealed class DiplomacyBook
     internal const long MaxFolded = 1_000_000_000_000L;
     internal const int MaxTreaties = 2_048;
     internal const int MaxPostureRules = 2_048;
+    private static readonly Limit TreatyLimit = new("treaties", MaxTreaties);
+    private static readonly Limit PostureRuleLimit = new("postureRules", MaxPostureRules);
+    internal LimitUse[] Limits() =>
+    [
+        TreatyLimit.Use(treaties.Count - evictableTreaties.Count(t => t.Ended < Tick)),
+        PostureRuleLimit.Use(postureRules.Count - evictableRules.Count(r => r.Ended < Tick))
+    ];
     internal const int MaxEncounters = 8_192;
     internal const int MaxBreaches = 8_192;
     internal const int MaxCohesionStates = 8_192;
@@ -1019,7 +1026,7 @@ internal sealed class DiplomacyBook
     private void EvictOneTreatyBefore(long tick, UndoLog undo)
     {
         if (!TryFindEvictableTreatyBefore(tick, out string id))
-            throw new InvalidOperationException("Maximum diplomatic treaty capacity reached.");
+            throw new InvalidOperationException(TreatyLimit.Reached());
         Require(foldedTreaties < MaxFolded, "Folded treaty counter exceeded bounds.");
         RemoveTreaty(id, undo);
         foldedTreaties++;
@@ -1039,7 +1046,7 @@ internal sealed class DiplomacyBook
     private void EvictOneRuleBefore(long tick, UndoLog undo)
     {
         if (!TryFindEvictableRuleBefore(tick, out string id))
-            throw new InvalidOperationException("Maximum posture rule capacity reached.");
+            throw new InvalidOperationException(PostureRuleLimit.Reached());
         Require(foldedPostureRules < MaxFolded, "Folded posture rule counter exceeded bounds.");
         RemoveRule(id, undo);
         foldedPostureRules++;

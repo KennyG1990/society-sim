@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace SocietySim.Hosting;
@@ -39,23 +40,40 @@ public sealed partial class EngineSession
     private readonly CompactionPolicy compactionPolicy;
     private EpochSummary? publishedEpoch;
 
-    private static void WriteCompact(Stream payload, Image snapshot)
+    private void WritePayload(Stream destination, IncrementalHash hash, Image snapshot, bool compact)
     {
-        // Dispose the encoder before the caller finalizes the hash or publishes the file.
-        // The serializer writes in pieces. Fastest packs each piece on its own, which makes the file much larger.
-        using var encoder = new BrotliStream(payload, CompressionLevel.Optimal, leaveOpen: true);
-        using var plain = new CheckpointPayloadStream(encoder, null, DecodedLimit);
-        JsonSerializer.Serialize(plain, snapshot, Json);
+        using var stored = new CheckpointPayloadStream(destination, hash, SaveLimit);
+        CheckpointPayloadStream? plain = null;
+        try
+        {
+            if (compact)
+            {
+                // Dispose the encoder before the caller finalizes the hash or publishes the file.
+                // The serializer writes in pieces. Fastest packs each piece on its own, which makes the file much larger.
+                using var encoder = new BrotliStream(stored, CompressionLevel.Optimal, leaveOpen: true);
+                using (plain = new CheckpointPayloadStream(encoder, null, UnpackedSaveLimit)) JsonSerializer.Serialize(plain, snapshot, Json);
+            }
+            else JsonSerializer.Serialize(stored, snapshot, Json);
+        }
+        catch (InvalidDataException)
+        {
+            // How much the rest would have taken isn't known, so only the limit that refused the save counts as full.
+            if (plain?.Refused == true) Interlocked.Exchange(ref unpackedSaveBytes, DecodedLimit);
+            else if (stored.Refused) Interlocked.Exchange(ref saveBytes, MaxCheckpointBytes);
+            throw;
+        }
+        Interlocked.Exchange(ref saveBytes, stored.Written);
+        if (plain != null) Interlocked.Exchange(ref unpackedSaveBytes, plain.Written);
     }
 
-    private static Image ReadCompact(byte[] stored, JsonSerializerOptions? options = null)
+    private static Image ReadCompact(byte[] stored, out long total, JsonSerializerOptions? options = null)
     {
+        total = 0;
         // Check the entire input before materializing objects. Stream decoding alone can hide trailing bytes.
         using (var decoder = new BrotliDecoder())
         {
             var scratch = new byte[64 * 1024];
             var remaining = stored.AsSpan();
-            long total = 0;
             while (true)
             {
                 var status = decoder.Decompress(remaining, scratch, out int used, out int written);

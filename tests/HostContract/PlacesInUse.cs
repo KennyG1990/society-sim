@@ -17,7 +17,7 @@ using SocietySim.Hosting;
 internal static class PlacesInUseContract
 {
     private const int Sites = 2_048, Exits = 64, Targets = 256;
-    private const string TooManySites = "Duplicate or excess site.", TooManyExits = "Exit limit.", TooManyTargets = "Target limit.",
+    private const string TooManySites = "The limit 'sites' is reached: 2048.", TooManyExits = "The limit 'exits' of site 'hub' is reached: 64.", TooManyTargets = "The limit 'attachedTargets' of site 'hub' is reached: 256.",
         Retired = "A retired site ID can't be used again.", TooMuch = "more in use than the limits allow",
         TooManyChanges = "holds more than its changes could have made", TooMuchSeen = "holds more than a site can have in use";
 
@@ -59,7 +59,12 @@ internal static class PlacesInUseContract
 
         internal void Change(string kind, string site, string? other = null, int cost = 1)
         {
+            // What the overview says must agree with what happens.
+            string? limit = kind switch { "add" => "sites", "attach" => "attachedTargets", "connect" => "exits", _ => null };
+            var row = limit == null ? null : LimitProbe.Row(Game, limit);
             Require(Game.ReviseHabitat(new(revision + 1, kind, site, other, cost)), $"{kind} {site} {other} was not applied.");
+            var then = limit == null ? null : LimitProbe.Row(Game, limit);
+            Require(row == null || row.Used < row.Allowed || row.OwnerId != null && (row.OwnerId != site || then == row), $"{kind} {site} {other} was accepted, but the overview said {row}.");
             revision++;
         }
 
@@ -119,6 +124,7 @@ internal static class PlacesInUseContract
             try { Game.ReviseHabitat(new(revision + 1, kind, site, other)); }
             catch (ArgumentException ex) { answer = ex.Message; }
             Require(answer.Contains(expected, StringComparison.Ordinal), $"{kind} {site} {other}: expected '{expected}', got '{answer}'.");
+            if (expected.StartsWith("The limit '", StringComparison.Ordinal)) LimitProbe.Room(Game, expected.Split('\'')[1], 0, kind == "add" ? null : site);
         }
 
         /// <summary>Adds a site next to the hub, or next to another one.</summary>

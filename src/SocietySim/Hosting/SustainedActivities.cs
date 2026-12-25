@@ -408,7 +408,7 @@ internal sealed partial class Behavior
         {
             Require(normalized.Version == 1, "New sustained activities start at version 1.");
         }
-        Require(sustainedRulesByVersion.Count < MaxSustainedRules, "Sustained activity limit reached.");
+        SustainedRuleLimit.Require(sustainedRulesByVersion.Count);
         Require(!retiredSites.Contains(normalized.SiteId), "Sustained activity site is retired.");
         sustainedRulesByVersion[(normalized.ActivityId, normalized.Version)] = normalized;
         latestSustainedVersion[normalized.ActivityId] = normalized.Version;
@@ -945,7 +945,7 @@ internal sealed partial class Behavior
                 CompactSustainedEventsInMemory(retainEvents, emergencyTrimActive: true, endingOcc);
             }
         }
-        Require(usedSustainedEvents.Count < MaxSustainedEvents, "Sustained event log limit reached.");
+        SustainedEventLimit.Require(usedSustainedEvents.Count, null, RuntimeRetainSustainedEvents);
 
         SustainedOccurrenceState nextOcc;
         switch (report.Phase)
@@ -1449,6 +1449,25 @@ internal sealed partial class Behavior
         return new(tick, rulesOut, activeOut, historyOut);
     }
 
+    // A later report of the same occurrence says more than this one.
+    private bool IsSuperseded(SustainedEventRecord rec) => rec.Report.Phase == "occupied" &&
+        activeSustainedByActor.TryGetValue(rec.Report.ActorId, out var occ) &&
+        occ.OccurrenceId == rec.Report.OccurrenceId &&
+        rec.Report.Elapsed < occ.ObservedElapsed;
+
+    // The events that must stay. With the setting off all do.
+    private int SustainedEventsInUse
+    {
+        get
+        {
+            if (!SustainedEventLimit.On(RuntimeRetainSustainedEvents)) return usedSustainedEvents.Count;
+            var running = activeSustainedByActor.Values.Select(o => o.OccurrenceId).ToHashSet(StringComparer.Ordinal);
+            int settled = usedSustainedEvents.Values.Count(e => !running.Contains(e.Report.OccurrenceId));
+            return Math.Min(settled, RuntimeRetainSustainedEvents!.Value) +
+                usedSustainedEvents.Values.Count(e => running.Contains(e.Report.OccurrenceId) && !IsSuperseded(e));
+        }
+    }
+
     private List<SustainedEventRecord> FilterSustainedEvents(int retain, bool emergencyTrimActive, string? endingOccurrenceId = null)
     {
         var activeOccIds = new HashSet<string>(StringComparer.Ordinal);
@@ -1488,10 +1507,7 @@ internal sealed partial class Behavior
             var trimmed = new List<SustainedEventRecord>(result.Count);
             foreach (var rec in result)
             {
-                if (rec.Report.Phase == "occupied" &&
-                    activeSustainedByActor.TryGetValue(rec.Report.ActorId, out var occ) &&
-                    occ.OccurrenceId == rec.Report.OccurrenceId &&
-                    rec.Report.Elapsed < occ.ObservedElapsed)
+                if (IsSuperseded(rec))
                 {
                     supersededOccupied.Add(rec);
                 }

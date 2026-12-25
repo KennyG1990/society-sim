@@ -34,6 +34,8 @@ internal sealed record DeliberationImage(Ambition[] Goals, Reading[] Readings)
 
 internal sealed partial class Deliberation
 {
+    private static readonly Limit StudyLimit = new("studyReadings", 4096, "study");
+    internal LimitUse ReadingLimit() => StudyLimit.Fullest(studies.Select(s => (s.Key, s.Value.Count)));
     private readonly Dictionary<string, Ambition> goals = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Reading> log = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Experiment> studies = new(StringComparer.Ordinal);
@@ -85,6 +87,7 @@ internal sealed partial class Deliberation
         private readonly ComparisonStudy? comparison=compare ? new() : null;
         private Reading? start, second;
         private int passed, failures, count;
+        public int Count => comparison?.Count ?? count;
         private string? peer;
         private readonly HashSet<int> seen = [];
         private long? Predict(int x)
@@ -109,7 +112,6 @@ internal sealed partial class Deliberation
             if (reading.Mode!=null && (reading.Mode!="compare" || comparison==null))
                 throw new ArgumentException("Select compare when opening a new study.");
             if (comparison!=null) { comparison.Add(reading); return; }
-            if (count >= 4096) throw new InvalidOperationException("Study full.");
             if (start != null && (reading.Input != Next() ||
                 passed == 0 && reading.ActorId != start.ActorId ||
                 passed == 1 && reading.ActorId == start.ActorId))
@@ -153,6 +155,7 @@ internal sealed partial class Deliberation
         if (!restore) ids.Require(r.ActorId,"witness");
         if (r.Mode!=null && r.Mode!="compare") throw new ArgumentException("Unknown study mode.");
         if (!studies.TryGetValue(r.Study,out var study)) studies.Add(r.Study,study=new(r.Mode=="compare"));
+        if (study.Count>=StudyLimit.Allowed) throw new InvalidOperationException(StudyLimit.Reached(r.Study));
         study.Add(r);
         digests[r.Study]=Chain(digests.GetValueOrDefault(r.Study),r);
         log.Add(r.EventId,r);

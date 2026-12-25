@@ -153,8 +153,9 @@ internal sealed partial class Behavior
         Require(!c.Active || c.Contacts.All(ct=>ct.IdentityRevision is not long rev || External(ct.ActorId,rev)),
             "External contact needs a bound unscheduled identity.");
         Require(m.RetiredAt==null && c.Tick==tick && c.Revision-1==(existing?.Policy.Revision??0) &&
-            (existing!=null || list.Length<16) && (!c.Active || ConcernSubjectActive(m,c)),
+            (!c.Active || ConcernSubjectActive(m,c)),
             "Expected current time, next concern revision and an active subject.");
+        if (existing==null) ConcernLimit.Require(list.Length,c.ActorId);
         bool same=existing!=null && existing.Policy.Active && tick<existing.Policy.Until && c.Active &&
             SameConcernSubject(existing.Policy,c);
         HelpConcernState next;

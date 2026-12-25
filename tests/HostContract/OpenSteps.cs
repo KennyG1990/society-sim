@@ -341,7 +341,7 @@ internal static class OpenStepsContract
         using var world = Open(root, "full", retain: null);
         world.ChangeUpTo(65_536);
         string full = world.Change("connect", "home", "far", 2), wrong = Answer(() => world.Game.ReviseHabitat(new(world.Revision + 2, "connect", "home", "far")));
-        Require(full.Contains("list of 65536 is full") && full.Contains("retainHabitatChanges") && wrong == "refused: Invalid habitat revision.", $"{full} {wrong}");
+        Require(full == "refused: The limit 'habitatChanges' is reached: 65536. Set compaction.retainHabitatChanges below 65536 to go on." && wrong == "refused: Invalid habitat revision.", $"{full} {wrong}");
         using var most = Open(root, "nearly-all", retain: 65_535);
         most.ChangeUpTo(65_540);
         // The newest change goes in after the folding, so one more than it keeps is there until the next one.

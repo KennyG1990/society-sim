@@ -197,6 +197,10 @@ internal sealed class AffectDailyBook
     internal const int MaxStageOptions = 32;
     internal const int MaxOptionTags = 32;
     internal const int MaxActorActiveCauses = 64;
+    private static readonly Limit CauseDefinitionLimit = new("moodCauses", MaxCauseDefinitions);
+    private static readonly Limit ActiveCauseLimit = new("activeMoodCauses", MaxActorActiveCauses, "actor");
+    internal LimitUse[] Limits() =>
+        [CauseDefinitionLimit.Use(definitions.Count), ActiveCauseLimit.Fullest(actors.Select(a => (a.Key, ActiveCauses(a.Value, Tick))))];
     internal const int MaxStacksLimit = 16;
     internal const long MaxDurationTicks = 10_000_000L;
     internal const int MaxRecentEvents = 4096;
@@ -614,7 +618,7 @@ internal sealed class AffectDailyBook
             throw new InvalidOperationException($"Mood cause '{request.Code}' is already defined differently.");
         }
         if (definitions.Count >= MaxCauseDefinitions)
-            throw new InvalidOperationException($"Mood cause definition limit ({MaxCauseDefinitions}) reached.");
+            throw new InvalidOperationException(CauseDefinitionLimit.Reached());
         definitions[request.Code] = request;
         Version++;
         return true;
@@ -1390,6 +1394,8 @@ internal sealed class AffectDailyBook
             st.PublicStages.Remove(stalePub);
     }
 
+    private static int ActiveCauses(ActorMoodState st, long tick) => st.Causes.Values.Count(b => b.Stacks.Any(sk => sk.UntilTick > tick));
+
     private void EnsureCauseSlotAvailable(string targetActorId, string code, string? otherActorId, string? site, long tick)
     {
         if (!actors.TryGetValue(targetActorId, out var existingSt)) return;
@@ -1397,10 +1403,8 @@ internal sealed class AffectDailyBook
         bool alreadyActive = existingSt.Causes.TryGetValue(key, out var eb)
             && eb.Stacks.Any(sk => sk.UntilTick > tick);
         if (alreadyActive) return;
-        int activeCount = existingSt.Causes.Values.Count(b => b.Stacks.Any(sk => sk.UntilTick > tick));
-        if (activeCount >= MaxActorActiveCauses)
-            throw new InvalidOperationException(
-                $"Actor '{targetActorId}' exceeded active daily mood cause cap ({MaxActorActiveCauses}).");
+        if (ActiveCauses(existingSt, tick) >= MaxActorActiveCauses)
+            throw new InvalidOperationException(ActiveCauseLimit.Reached(targetActorId));
     }
 
     private static List<(string ActorId, int ScaledStrength)> SelectLossSpreadTargets(
@@ -1506,7 +1510,7 @@ internal sealed class AffectDailyBook
         if (!st.Causes.TryGetValue(key, out var bucket))
         {
             if (st.Causes.Count >= MaxActorActiveCauses)
-                throw new InvalidOperationException($"Actor '{st.ActorId}' exceeded active daily mood cause cap ({MaxActorActiveCauses}).");
+                throw new InvalidOperationException(ActiveCauseLimit.Reached(st.ActorId));
             bucket = new CauseBucket(def.Code, source, otherActorId, site);
             st.Causes[key] = bucket;
         }

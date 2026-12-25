@@ -170,15 +170,19 @@ internal sealed partial class Behavior
         m.Help is { Policy:{ Active:true } p } && p.GoalId==goalId && tick<p.Until ||
         m.HelpConcerns?.Any(c=>c.Policy.Active && c.Policy.GoalId==goalId && tick<c.Policy.Until)==true;
 
+    private bool CommitmentCanGo(Mind m,GoalState g) => CommitmentOver(g)<tick && !CommitmentInUse(m,g);
+
+    private int CommitmentsInUse(Mind m) => m.Goals?.Count(g=>g.FulfilledAt==null && IsGoalLiveForCap(g.Rule,tick) && !CommitmentCanGo(m,g)) ?? 0;
+
     // A full agenda gives up the commitments that ended longest ago. Returns null if too few can go.
     // Any commitment keeps its action out of free choice, so the last one for an action goes only when no other can.
     private GoalState[]? MakeRoom(Mind m,GoalState[] goals,int needed,Commitment? coming=null)
     {
         static bool Covers(Commitment by,Commitment c) =>
             by.ActionId==c.ActionId && (by.TargetId==null || by.TargetId==c.TargetId);
-        while (goals.Length+needed>32)
+        while (goals.Length+needed>CommitmentLimit.Allowed)
         {
-            var oldest=goals.Where(g=>CommitmentOver(g)<tick && !CommitmentInUse(m,g))
+            var oldest=goals.Where(g=>CommitmentCanGo(m,g))
                 .OrderBy(g=>coming!=null && Covers(coming,g.Rule) || goals.Any(o=>o!=g && Covers(o.Rule,g.Rule)) ? 0 : 1)
                 .ThenBy(CommitmentOver).ThenBy(g=>g.Rule.GoalId,StringComparer.Ordinal).FirstOrDefault();
             if (oldest==null) return null;
@@ -199,7 +203,7 @@ internal sealed partial class Behavior
         else goals=goals.Where(g=>g.FulfilledAt==null).ToArray();
         var old=goals.FirstOrDefault(g=>g.Rule.GoalId==c.GoalId);
         if (old?.Rule==c) return false;
-        if (!authorized && old==null && goals.Length>=32)
+        if (!authorized && old==null && goals.Length>=CommitmentLimit.Allowed)
             goals=goals.Where(g=>g.Rule.ProposalId==null || IsGoalLiveForCap(g.Rule,tick)).ToArray();
         Require(NetworkTransit?.Invoke(c.ActorId) != true, "In-transit participant cannot accept local commitments.");
         bool ReservedAgreementGoalId(string actorId, string goalId) =>
@@ -219,7 +223,7 @@ internal sealed partial class Behavior
             c.Family==old.Rule.Family &&
             c.Start==old.Rule.Start && c.Period==old.Rule.Period && c.End==old.Rule.End),
             "Wrong owner, definition or revision.");
-        if (old==null) goals=MakeRoom(m,goals,1,c) ?? throw new ArgumentException("Commitment limit reached.");
+        if (old==null) goals=MakeRoom(m,goals,1,c) ?? throw new ArgumentException(CommitmentLimit.Reached(c.ActorId));
         var next=goals.Where(g=>g!=old).Append(new GoalState(c,old?.Fulfilled,m.Turns)
             {
                 FulfilledAt=old?.FulfilledAt,
