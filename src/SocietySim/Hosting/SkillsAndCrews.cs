@@ -264,6 +264,14 @@ internal sealed class SkillsBook
     private const int MaxTalentBps = 30_000;
     private const int MaxRustPolicyEvents = 1024;
     private const int MaxTalentUpdatesPerSkill = 256;
+    private static readonly Limit RustPolicyLimit = new("skillRustPolicies", MaxRustPolicyEvents);
+    private static readonly Limit TalentLimit = new("skillTalentUpdates", MaxTalentUpdatesPerSkill, "actor");
+    internal LimitUse[] Limits()
+    {
+        var most = skills.Values.OrderByDescending(s => s.TalentHistory.Count).ThenBy(s => s.ActorId, StringComparer.Ordinal)
+            .ThenBy(s => s.SkillDomain, StringComparer.Ordinal).FirstOrDefault();
+        return [RustPolicyLimit.Use(rustPolicyEventCount), TalentLimit.Use(most?.TalentHistory.Count ?? 0, most?.ActorId) with { OwnerPart = most?.SkillDomain }];
+    }
 
     private sealed record RustPolicyEntry(
         long Tick,
@@ -1643,7 +1651,7 @@ internal sealed class SkillsBook
         if (!restore && (normalized.Tick < socialTick || normalized.Tick < lifecycleTick))
             throw new ArgumentException("Skills event precedes social or lifecycle clock.");
         if (rustPolicyEventCount >= MaxRustPolicyEvents)
-            throw new InvalidOperationException($"Skill rust policy update count exceeds cap ({MaxRustPolicyEvents}).");
+            throw new InvalidOperationException(RustPolicyLimit.Reached());
 
         var policy = new RustPolicyEntry(normalized.Tick, normalized.GraceTicks, normalized.TicksPerDecay,
             normalized.FloorMode, normalized.FloorLevel, normalized.Milestones);
@@ -1693,7 +1701,7 @@ internal sealed class SkillsBook
         if (!skills.TryGetValue(key, out var st))
             skills[key] = st = new(input.ActorId, input.SkillDomain);
         if (st.TalentHistory.Count >= MaxTalentUpdatesPerSkill)
-            throw new InvalidOperationException($"Skill talent updates for '{input.ActorId}' in '{input.SkillDomain}' exceed cap ({MaxTalentUpdatesPerSkill}).");
+            throw new InvalidOperationException(TalentLimit.Reached(input.ActorId, part: input.SkillDomain));
 
         st.CurrentTalentBps = input.TalentBps;
         st.CurrentTalentSource = input.Source;

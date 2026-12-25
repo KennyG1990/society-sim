@@ -122,6 +122,7 @@ internal sealed partial class AffectBook
     private readonly Dictionary<(string SupporterId, string RecipientId), long> lastSupportTick = [];
     private readonly Dictionary<string, int> retiredAfterCount = new(StringComparer.Ordinal);
     private AffectDailyBook? daily;
+    internal LimitUse[] Limits() => (daily ?? new AffectDailyBook()).Limits();
     private long legacyTick, publicTick;
     private Behavior? contextBehavior;
     private ActorIdentities? contextIdentities;

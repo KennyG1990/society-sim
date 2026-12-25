@@ -293,14 +293,17 @@ internal static class ReusableCapacityContract
             }
             var next = Store(max);
             string before = WorkState(s);
-            Reject<ArgumentException>(() => s.ReleaseCapacity(next), "Released capacity history limit reached.");
+            LimitProbe.Room(s, "releasedCapacities", 0);
+            Reject<ArgumentException>(() => s.ReleaseCapacity(next), "The limit 'releasedCapacities' is reached: 8192.");
             Require(WorkState(s) == before && releases.All(r => !s.ReleaseCapacity(r)), "The refused release changed something.");
             s.Save();
             s.Dispose();
             s = OpenBay(manifest, slot, 1);
-            Reject<ArgumentException>(() => s.ReleaseCapacity(next), "Released capacity history limit reached.");
+            Reject<ArgumentException>(() => s.ReleaseCapacity(next), "The limit 'releasedCapacities' is reached: 8192.");
 
+            LimitProbe.Room(s, "releasedCapacities", 0);
             s.AdvanceAutonomy(new(1, 64, 1));
+            LimitProbe.Room(s, "releasedCapacities", max);
             Require(s.ReleaseCapacity(next with { Tick = 1 }), "The next tick must make room again.");
             Require(releases.Count(r => { try { return !s.ReleaseCapacity(r); } catch (ArgumentException) { return false; } }) == max - 1, "Exactly one old release must go.");
         }

@@ -771,7 +771,7 @@ internal static class FacilityQueuesContract
             // At tick 8 it-mu finishes & evicts exp-0 to store unlock/global/0:/cap-mb (4096 grants total, 0 evictable left!).
             // Calling SetCapabilityGrant on exp-0 at tick 10 must roll back cleanly instead of writing 4097 grants or advancing clock!
             Reject<InvalidOperationException>(() =>
-                smg.SetCapabilityGrant(new("mg-fail", 10, "exp-0", "global", null, "cap-ma", true, UntilTick: 20)), "Maximum");
+                smg.SetCapabilityGrant(new("mg-fail", 10, "exp-0", "global", null, "cap-ma", true, UntilTick: 20)), "The limit 'capabilityGrants' is reached: 4096.");
             Require(smg.QueueStatus().Tick == 3, $"Failed MaxGrants SetCapabilityGrant mutated clock to {smg.QueueStatus().Tick}.");
 
             // Now advance cleanly to 8; count stays 4096
@@ -977,9 +977,11 @@ internal static class FacilityQueuesContract
             se.DefineQueueRecipe(new("re-u", 0, "rec-eu", "forge", WorkRequired: 3, GrantsCapabilityId: "cap-u", GrantsScope: "facility"));
             for (int i = 0; i < 4_095; i++)
                 se.SetCapabilityGrant(new($"ge-{i}", 0, $"ge-{i:D4}", "global", null, "cap-p", true));
+            LimitProbe.Room(se, "capabilityGrants", 1);
             se.EnqueueFacilityItem(new("ee-u", 0, "it-eu", "fac-e", "rec-eu"));
+            LimitProbe.Room(se, "capabilityGrants", 0);
             Reject<InvalidOperationException>(() => se.SetCapabilityGrant(new("ge-over", 5, "ge-over", "global", null, "cap-p", true)),
-                "Maximum capability grant count");
+                "The limit 'capabilityGrants' is reached: 4096.");
             Require(se.QueueStatus().Tick == 0 && se.QueueStatus().Items.Single().Status == "running" &&
                     se.QueueStatus().Grants.Length == 4_095,
                 "Failed SetCapabilityGrant (4095 + pending unlocker) did not roll back atomically.");
@@ -1002,7 +1004,7 @@ internal static class FacilityQueuesContract
             long curFull = srFull.DeltaFeedStatus().LatestCursor;
             Reject<InvalidOperationException>(() =>
                 srFull.EnqueueFacilityItem(new("en-blocked", 0, "it-blocked", "fac-unl", "rec-u1")),
-                "Maximum capability grant count");
+                "The limit 'capabilityGrants' is reached: 4096.");
             Require(srFull.QueueStatus().Items.Length == 0 && srFull.DeltaFeedStatus().LatestCursor == curFull,
                 "Failed upfront grant-full EnqueueFacilityItem mutated state or emitted deltas.");
         }
@@ -1037,24 +1039,25 @@ internal static class FacilityQueuesContract
             long seqBeforeFail = sr.QueueStatus().TransitionSequence;
             long deltaCursorBefore = sr.DeltaFeedStatus().LatestCursor;
 
+            LimitProbe.Room(sr, "capabilityGrants", 0);
             // Distinct pending unlock it-u2 exceeds remaining budget -> refused upfront at tick 0 AND rolled back across tick jump 2
             Reject<InvalidOperationException>(() =>
                 sr.EnqueueFacilityItem(new("en-u2-0", 0, "it-u2", "fac-unl2", "rec-u2")),
-                "Maximum capability grant count");
+                "The limit 'capabilityGrants' is reached: 4096.");
             Reject<InvalidOperationException>(() =>
                 sr.EnqueueFacilityItem(new("en-u2-2", 2, "it-u2", "fac-unl2", "rec-u2")),
-                "Maximum capability grant count");
+                "The limit 'capabilityGrants' is reached: 4096.");
 
             // SetCapabilityGrant cannot steal the last slot reserved by pending it-u1
             Reject<InvalidOperationException>(() =>
                 sr.SetCapabilityGrant(new("gp-steal", 0, "g-steal", "global", null, "cap-perm", true)),
-                "Maximum capability grant count");
+                "The limit 'capabilityGrants' is reached: 4096.");
 
             // DefineQueueRecipe cannot turn open it-norm into an extra pending unlocker past budget
             Reject<InvalidOperationException>(() =>
                 sr.DefineQueueRecipe(new("rr-morph", 0, "rec-norm", "forge", WorkRequired: 2,
                     EscrowCosts: [new("ore", 10)], GrantsCapabilityId: "cap-u2", GrantsScope: "facility")),
-                "Maximum capability grant count");
+                "The limit 'capabilityGrants' is reached: 4096.");
 
             var stAfterFail = sr.QueueStatus(new(IncludeHistory: true));
             Require(stAfterFail.Tick == 0 && stAfterFail.TransitionSequence == seqBeforeFail &&
@@ -1068,11 +1071,13 @@ internal static class FacilityQueuesContract
             // Revoke g-0000 at tick 0 to free one slot -> it-u2 enqueues cleanly, then re-granting g-0000 is refused atomically
             Require(sr.SetCapabilityGrant(new("gp-rev", 0, "g-0000", "global", null, "cap-perm", false)),
                 "Revoking existing grant failed.");
+            LimitProbe.Room(sr, "capabilityGrants", 1);
             Require(sr.EnqueueFacilityItem(new("en-u2", 0, "it-u2", "fac-unl2", "rec-u2")),
                 "Expected it-u2 enqueue to succeed once g-0000 became evictable.");
+            LimitProbe.Room(sr, "capabilityGrants", 0);
             Reject<InvalidOperationException>(() =>
                 sr.SetCapabilityGrant(new("gp-regrant", 0, "g-0000", "global", null, "cap-perm", true)),
-                "Maximum capability grant count");
+                "The limit 'capabilityGrants' is reached: 4096.");
             Require(sr.QueueStatus(new(IncludeInactive: true)).Grants.Single(g => g.GrantId == "g-0000").Granted == false,
                 "Failed re-grant did not roll back g-0000 atomically.");
 
@@ -1110,9 +1115,10 @@ internal static class FacilityQueuesContract
             for (int i = 0; i < 4_095; i++)
                 st.SetCapabilityGrant(new($"gt-{i}", 0, $"gt-{i:D4}", "global", null, "cap-p", true));
             st.SetCapabilityGrant(new("gt-exp", 0, "gt-timed", "global", null, "cap-p", true, UntilTick: 10));
+            LimitProbe.Room(st, "capabilityGrants", 0);
             Reject<InvalidOperationException>(() =>
                 st.EnqueueFacilityItem(new("et-early", 0, "it-tu", "fac-t1", "rec-tu")),
-                "Maximum capability grant count");
+                "The limit 'capabilityGrants' is reached: 4096.");
             Require(st.EnqueueFacilityItem(new("et-at10", 10, "it-tu", "fac-t1", "rec-tu")),
                 "Expected enqueue to succeed at UntilTick=10 when timed grant becomes evictable for tick 11+.");
             var advTimed = st.AdvanceQueues(new("adv-15", 15));
@@ -1158,18 +1164,19 @@ internal static class FacilityQueuesContract
             sd.SetCapabilityGrant(new("gd-s1", 0, "gd-s1", "site", "site-1", "cap-s", true));
             // Same site-1 already permanently unlocked, so rec-s uses 0 extra grant budget
             sd.EnqueueFacilityItem(new("ed-s", 0, "it-s", "fac-s1", "rec-s"));
+            LimitProbe.Room(sd, "capabilityGrants", 0);
             sd.EnqueueFacilityItem(new("ed-pre", 0, "it-pre", "fac-s1", "rec-pre"));
             sd.EnqueueFacilityItem(new("ed-open", 0, "it-open", "fac-s1", "rec-open"));
 
             Reject<InvalidOperationException>(() =>
                 sd.DefineFacility(new("fd-swap0", 0, "fac-s1", "lab", ConcurrencySlots: 3, SiteId: "site-2")),
-                "Maximum capability grant count");
+                "The limit 'capabilityGrants' is reached: 4096.");
             Reject<InvalidOperationException>(() =>
                 sd.DefineFacility(new("fd-swap2", 2, "fac-s1", "lab", ConcurrencySlots: 3, SiteId: "site-2")),
-                "Maximum capability grant count");
+                "The limit 'capabilityGrants' is reached: 4096.");
             Reject<InvalidOperationException>(() =>
                 sd.DefineQueueRecipe(new("rd-morph2", 2, "rec-open", "lab", 5, GrantsCapabilityId: "cap-u2", GrantsScope: "site")),
-                "Maximum capability grant count");
+                "The limit 'capabilityGrants' is reached: 4096.");
 
             var stSd = sd.QueueStatus();
             Require(stSd.Tick == 0 &&
@@ -1372,7 +1379,7 @@ internal static class FacilityQueuesContract
                     if (!f.Enabled) s.DefineFacility(new(Ev(), curTick, f.FacilityId, f.FacilityKind, Enabled: true));
                 Reject<InvalidOperationException>(() =>
                     s.DefineFacility(new(Ev(), curTick + 5, "fac-overflow", "barracks")),
-                    "Maximum facility count");
+                    "The limit 'facilities' is reached: 1024.");
                 Require(s.QueueStatus().Tick == curTick && s.QueueStatus().Facilities.Length == 1_024,
                     "Failed overflow DefineFacility mutated clock or count.");
 
@@ -1400,7 +1407,7 @@ internal static class FacilityQueuesContract
                     if (!r.Active) s.DefineQueueRecipe(new(Ev(), curTick, r.RecipeId, "barracks", 1, Active: true));
                 Reject<InvalidOperationException>(() =>
                     s.DefineQueueRecipe(new(Ev(), curTick + 5, "rec-overflow", "barracks", 1)),
-                    "Maximum queue recipe count");
+                    "The limit 'queueRecipes' is reached: 1024.");
                 Require(s.QueueStatus().Tick == curTick && s.QueueStatus().Recipes.Length == 1_024,
                     "Failed overflow DefineQueueRecipe mutated state.");
 
@@ -1795,7 +1802,7 @@ internal static class FacilityQueuesContract
                 // Upfront overflow at tick 0 throws InvalidOperationException cleanly (#L4)
                 Reject<InvalidOperationException>(() =>
                     sd.EnqueueFacilityItem(new("em-over0", 0, "itm-over0", "fac-m-000", "rec-m")),
-                    "Maximum queue item count");
+                    "The limit 'queueItems' is reached: 8192.");
 
                 // Dense: AdvanceQueues(5) then Enqueue at tick 5
                 sd.AdvanceQueues(new("adv-m5", 5));
@@ -1881,19 +1888,19 @@ internal static class FacilityQueuesContract
                 s.DefineCapability(new($"c-{i}", 0, $"cap-{i:D3}"));
             Reject<InvalidOperationException>(() =>
                 s.DefineCapability(new("c-over", 0, "cap-over")),
-                "Maximum capability count");
+                "The limit 'capabilities' is reached: 512.");
             Require(s.DefineCapability(new("c-upd", 0, "cap-001", Category: "updated")),
                 "Updating an existing capability at MaxCapabilities should succeed.");
             for (int i = 0; i < 4_096; i++)
                 s.SetCapabilityGrant(new($"g-{i}", 0, $"gr-{i:D4}", "global", null, "cap-c", true));
             Reject<InvalidOperationException>(() =>
                 s.SetCapabilityGrant(new("g-over", 0, "gr-over", "global", null, "cap-c", true)),
-                "Maximum capability grant count");
+                "The limit 'capabilityGrants' is reached: 4096.");
             for (int i = 0; i < 256; i++)
                 s.SetFacilityRate(new($"m-{i}", 0, $"mod-{i:D3}", "global", RateMultiplierBps: 10_000));
             Reject<InvalidOperationException>(() =>
                 s.SetFacilityRate(new("m-over", 0, "mod-over", "global", RateMultiplierBps: 10_000)),
-                "Maximum facility rate modifier count");
+                "The limit 'facilityRates' is reached: 256.");
         }
     }
 }

@@ -75,8 +75,7 @@ internal sealed partial class Behavior
         Require(CurrentMapRevision < int.MaxValue && c.Revision == CurrentMapRevision + 1 && needsOther == (c.Other != null) &&
             c.Cost is >=1 and <=10000 && (c.Kind=="connect" || c.Cost==1) &&
             (sites.ContainsKey(id) || c.Kind=="add"),"Invalid habitat revision.");
-        Require(changes.Count < MaxHabitatChanges || retain != null,
-            "This world keeps every habitat change, and its list of 65536 is full. Set compaction.retainHabitatChanges below 65536 to go on.");
+        if (retain == null) HabitatChangeLimit.Require(changes.Count);
         if (!restoring)
         {
             if (c.Kind == "detach" && replenishingTargets.Contains(b))
@@ -130,7 +129,8 @@ internal sealed partial class Behavior
         switch (c.Kind)
         {
             case "add":
-                Require(sitesMap.Count - retiredMap.Count < MaxSites && !sitesMap.ContainsKey(id), "Duplicate or excess site.");
+                Require(!sitesMap.ContainsKey(id), "Duplicate site.");
+                SiteLimit.Require(sitesMap.Count - retiredMap.Count);
                 sitesMap.Add(id, new(id, [], []));
                 break;
             case "retire":
@@ -155,7 +155,7 @@ internal sealed partial class Behavior
                 }
                 if (!leadsThere || disconnectedMap.Contains((id, b)))
                 {
-                    Require(lists.RoomForExit(id), "Exit limit.");
+                    ExitLimit.Require(lists.ExitsInUse(id), id);
                     lists.AddExit(id, b);
                     disconnectedMap.Remove((id, b));
                 }
@@ -173,10 +173,10 @@ internal sealed partial class Behavior
                 }
                 if (targetExists != null) Require(targetExists(b), "Supply this target first.");
                 Require(!here || detachedMap.Contains(b), "Target already attached.");
-                Require(lists.RoomForTarget(id), "Target limit.");
+                TargetLimit.Require(lists.TargetsInUse(id), id);
                 if (!here) Require(targetSiteMap?.TryAdd(b, id) != false, "Occupied or duplicate target.");
-                detachedMap.Remove(b);
                 lists.AddTarget(id, b);
+                detachedMap.Remove(b);
                 break;
             case "shelter":
                 Require(sitesMap[id].Sheltered != true, "Site is already sheltered.");
@@ -189,8 +189,8 @@ internal sealed partial class Behavior
             case "tag":
             {
                 var cur = sitesMap[id].Tags ?? [];
-                Require(!cur.Contains(b, StringComparer.Ordinal) && cur.Length < MaxSiteTags,
-                    "Duplicate or excess site tag.");
+                Require(!cur.Contains(b, StringComparer.Ordinal), "Duplicate site tag.");
+                TagLimit.Require(cur.Length, id);
                 sitesMap[id] = sitesMap[id] with { Tags = [.. cur.Append(b).Order(StringComparer.Ordinal)] };
                 break;
             }

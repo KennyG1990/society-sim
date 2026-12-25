@@ -110,7 +110,7 @@ internal sealed partial class Behavior
             Require(prior.Profile == profile, "Conflicting enrollment.");
             return false;
         }
-        Require(minds.Count < 100000, "Population limit reached.");
+        ActorLimit.Require(minds.Count);
         Require(!retiredSites.Contains(profile.Home),"Cannot start at a retired site.");
         var actor = actors[profile.ActorId];
         Require(actor.Last?.State != "pending" && (actor.Last?.Turn ?? 0) < long.MaxValue - MaxTick,

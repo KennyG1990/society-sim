@@ -335,11 +335,16 @@ internal sealed partial class Behavior
 
     internal int? RuntimeRetainSettledOrders { get; set; }
 
-    private void PruneSettledWorkSlots(int retain, bool requireShortageSlot)
+    // The slots that must stay. With the setting off every order does.
+    private int OrdersInUse => ReservedBatchSlots - (OrderLimit.On(RuntimeRetainSettledOrders) ? SettledWorkSlots(false).Count : 0);
+
+    private static bool IsFinished(BatchState b) => (b.Returned != null || b.Last?.Kind == "delivered") && b.Unclaimed != true;
+
+    private List<(long SettledAt, string OrderId, string Key, bool IsBatch)> SettledWorkSlots(bool requireShortageSlot)
     {
         HashSet<string>? pinned = null;
         HashSet<string>? activeCarrying = null;
-        List<(long SettledAt, string OrderId, string Key, bool IsBatch)>? candidates = null;
+        List<(long SettledAt, string OrderId, string Key, bool IsBatch)> candidates = [];
 
         void EnsureIndexes()
         {
@@ -379,7 +384,7 @@ internal sealed partial class Behavior
                 if (!shortages.TryGetValue(tid, out var st) ||
                     st.Status is not ("delivered" or "returned" or "cancelled" or "expired"))
                     continue;
-                settled = ((b.Returned != null || b.Last?.Kind == "delivered") && b.Unclaimed != true) ||
+                settled = IsFinished(b) ||
                           (b.Unclaimed == true && st.Status is "cancelled" or "expired");
                 settledAt = st.Status == "cancelled" && st.LastCancel != null
                     ? st.LastCancel.Tick
@@ -388,13 +393,12 @@ internal sealed partial class Behavior
             else
             {
                 if (requireShortageSlot) continue;
-                settled = (b.Returned != null || b.Last?.Kind == "delivered") && b.Unclaimed != true;
+                settled = IsFinished(b);
                 settledAt = b.ReturnedAt ?? b.Last?.Tick ?? EffectiveDeadline(b);
             }
             if (!settled) continue;
             EnsureIndexes();
             if (activeCarrying!.Contains(oid) || pinned!.Contains(oid)) continue;
-            candidates ??= [];
             candidates.Add((settledAt, oid, oid, true));
         }
 
@@ -407,14 +411,18 @@ internal sealed partial class Behavior
             EnsureIndexes();
             if (pinned!.Contains(oid)) continue;
             long settledAt = st.LastCancel?.Tick ?? EffectiveShortageDeadline(st);
-            candidates ??= [];
             candidates.Add((settledAt, oid, st.Order.TicketId, false));
         }
+        return candidates;
+    }
 
-        if (candidates == null || candidates.Count == 0) return;
+    private void PruneSettledWorkSlots(int retain, bool requireShortageSlot)
+    {
+        var candidates = SettledWorkSlots(requireShortageSlot);
+        if (candidates.Count == 0) return;
         int neededForSlot = requireShortageSlot
-            ? Math.Max(0, shortages.Count - 4095)
-            : Math.Max(0, Math.Max(ReservedBatchSlots, batches.Count) - 4095);
+            ? Math.Max(0, shortages.Count - (MaxOrders - 1))
+            : Math.Max(0, Math.Max(ReservedBatchSlots, batches.Count) - (MaxOrders - 1));
         int toRemove = Math.Min(candidates.Count, Math.Max(Math.Max(0, candidates.Count - retain), neededForSlot));
         if (toRemove == 0) return;
 

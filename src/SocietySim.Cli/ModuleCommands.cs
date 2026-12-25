@@ -14,7 +14,7 @@ internal static class ModuleCommands
         {
             string[] checkpointOperations = ["save", "beginSave", "saveStatus", "exportCheckpoint"];
             string[] sessionOperations = [
-                "configure", "sessionStats",
+                "configure", "sessionStats", "limitStatus",
                 "beginDeltaFeed", "pollDeltas", "endDeltaFeed", "deltaFeedStatus",
                 "forkSession", "forkCall", "forkStatus", "closeFork",
                 "inspectActor", "applyHostFrame",
@@ -361,6 +361,7 @@ internal static class ModuleCommands
                 "resolve" => new { applied = session.Resolve(Data<Resolution>(value)) },
                 "configure" => session.Configure(Data<HostManifest>(value)),
                 "sessionStats" => session.ReadStats(),
+                "limitStatus" => session.ReadLimits(),
                 "beginDeltaFeed" => session.BeginDeltaFeed(OptData<DeltaFeedOptions>(value)),
                 "pollDeltas" => session.PollDeltas(OptData<DeltaQuery>(value)),
                 "endDeltaFeed" => new { ended = session.EndDeltaFeed() },

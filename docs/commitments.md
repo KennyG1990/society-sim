@@ -19,7 +19,7 @@ With 32 commitments, a new one takes the place of the one that ended longest ago
 - **Directions** for a commitment leave with it.
 - **Agreements** get room in the same way when they're accepted.
 
-If nothing can go, `setCommitment` fails with `Commitment limit reached.` and changes nothing. An offer gets `defer`. To make room, revoke a recurring commitment and try again in a later tick.
+If nothing can go, `setCommitment` fails with `The limit 'commitments' of actor '…' is reached: 32.` and changes nothing. An offer gets `defer`. To make room, revoke a recurring commitment and try again in a later tick.
 
 Late calls:
 - **A new one-off needs a window that is still open.** Otherwise: `The window of this commitment is already over.` This also stops a late repeat from bringing a dropped commitment back. A repeat of one that's still in the list returns `applied` false as before.

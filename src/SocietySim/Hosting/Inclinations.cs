@@ -335,9 +335,7 @@ internal sealed partial class Behavior
         else
         {
             Require(normalized.Revision == 1, "Initial inclination must start at revision 1.");
-            Require(!actorInclinationFamilies.TryGetValue(normalized.ActorId, out var existing) ||
-                existing.Count < MaxActorFamilies,
-                "Maximum activity family inclinations reached for actor.");
+            InclinationFamilyLimit.Require(actorInclinationFamilies.GetValueOrDefault(normalized.ActorId)?.Count ?? 0, normalized.ActorId);
         }
 
         Require(normalized.Tick == tick, "Inclination update tick must match behavior clock.");
@@ -350,7 +348,7 @@ internal sealed partial class Behavior
             // Only a replaced revision may go, including the one this update replaces. Current state is never dropped.
             int replaced = inclinationHistory.FindIndex(u =>
                 (u.ActorId, u.Family) == key || !ReferenceEquals(latestInclinations[(u.ActorId, u.Family)], u));
-            Require(replaced >= 0 && foldedInclinations < MaxFoldedInclinations, "Inclination history limit reached.");
+            Require(replaced >= 0 && foldedInclinations < MaxFoldedInclinations, InclinationLimit.Reached());
             inclinationHistory.RemoveAt(replaced);
             foldedInclinations++;
         }
@@ -397,11 +395,8 @@ internal sealed partial class Behavior
         bool full = witnessedExperiences.Count >= MaxWitnessedExperiences;
         Require(!full || witnessedExperiences[0].Tick < tick, "Witnessed family experience limit reached.");
         if (!familyExperience.ContainsKey((normalized.ActorId, normalized.Family)) &&
-            actorExperienceFamilies.TryGetValue(normalized.ActorId, out var expSet) &&
-            expSet.Count >= MaxActorFamilies)
-        {
-            throw new ArgumentException("Maximum experienced activity families reached for actor.");
-        }
+            actorExperienceFamilies.TryGetValue(normalized.ActorId, out var expSet))
+            ExperienceFamilyLimit.Require(expSet.Count, normalized.ActorId);
 
         if (full)
         {

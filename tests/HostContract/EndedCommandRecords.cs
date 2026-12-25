@@ -24,6 +24,7 @@ internal static class EndedCommandRecordsContract
         catch (Exception ex) when (ex.Message.Contains(expected, StringComparison.Ordinal))
         {
             Require(Show(game) == before, message + " The refused call changed the world.");
+            if (expected.StartsWith("The limit '", StringComparison.Ordinal)) LimitProbe.Room(game, expected.Split('\'')[1], 0);
             return;
         }
         catch (Exception ex) { throw new Exception($"{message} Got: {ex.Message}"); }
@@ -80,7 +81,7 @@ internal static class EndedCommandRecordsContract
             Define("a-parent", 1);
             game.DefineCommandGroup(new("def-child", 1, "z-child", "boss", "a-parent"));
             for (int i = 3; i < MaxGroups; i++) Define($"g{i:D5}", 1);
-            Refused(game, () => Define("extra", 2), "Command group limit reached.", "A live group must never be dropped.");
+            Refused(game, () => Define("extra", 2), "The limit 'commandGroups' is reached: 4096.", "A live group must never be dropped.");
 
             game.SetCommandDelegation(new("del", 2, "d-gone", "g00010", "boss", "aide", 1, ["orders"]));
             game.SetStandingDirective(new("dir", 2, "s-gone", "g00010", "boss", 1, "hold"));
@@ -88,7 +89,7 @@ internal static class EndedCommandRecordsContract
             game.ManageCommandGroup(new("lead", 2, "g00010", "appointLeader", "boss", TargetActorId: "aide"));
             game.SetStandingDirective(new("dir2", 2, "s-kept", "g00011", "boss", 1, "hold"));
             Dissolve("g00010", 3);
-            Refused(game, () => Define("extra", 3), "Command group limit reached.", "A group dissolved in this tick must stay.");
+            Refused(game, () => Define("extra", 3), "The limit 'commandGroups' is reached: 4096.", "A group dissolved in this tick must stay.");
             Refused(game, () => game.DefineCommandGroup(new("bad", 4, "extra", "nobody", "hq")), "unknown or departed",
                 "A refused group must not cost an old one.");
             Define("extra", 4);
@@ -98,7 +99,7 @@ internal static class EndedCommandRecordsContract
             Require(now.Delegations.Length == 0 && now.Orders.Length == 0 && now.Successions!.Length == 0 &&
                 now.Directives.Single().DirectiveId == "s-kept", "A dropped group must take exactly its own records along.");
             game = Reopen(game, slot);
-            Refused(game, () => Define("more", 5), "Command group limit reached.", "One dissolved group made room for two.");
+            Refused(game, () => Define("more", 5), "The limit 'commandGroups' is reached: 4096.", "One dissolved group made room for two.");
 
             // Dissolved first goes first, whatever the IDs. A dropped ID is free again, and its old event still does nothing.
             Dissolve("g00500", 6);
@@ -275,29 +276,34 @@ internal static class EndedCommandRecordsContract
             Give("timed", 1, until: 20);
             Give("early", 1);
             for (int i = 4; i < MaxDelegations; i++) Give($"d{i:D5}", 2);
-            Refused(game, () => Give("n1", 3), "Command delegation capacity reached.", "A live delegation must never be dropped.");
+            Refused(game, () => Give("n1", 3), "The limit 'commandDelegations' is reached: 8192.", "A live delegation must never be dropped.");
 
             // Revoking the top one leaves the other without power, so both have ended. The save needs the top one while the other is kept.
             Give("a-top", 4, revision: 2, to: "aide", active: false);
             Give("n2", 5);
+            LimitProbe.Room(game, "commandDelegations", 1);
             Require(Kept("a-top") && !Kept("b-sub"), "A delegation must stay while another one refers to it.");
             game = Reopen(game, slot);
+            LimitProbe.Room(game, "commandDelegations", 1);
             Give("n3", 5);
             Require(!Kept("a-top"), "The revoked delegation must be dropped next.");
-            Refused(game, () => Give("n4", 6), "Command delegation capacity reached.", "Two ended delegations made room for three.");
+            Refused(game, () => Give("n4", 6), "The limit 'commandDelegations' is reached: 8192.", "Two ended delegations made room for three.");
 
             // Oldest grant first, whatever the IDs.
             Give("n2", 7, revision: 2, active: false);
             Give("early", 7, revision: 2, active: false);
+            // Both were granted earlier, so they may go right away.
+            LimitProbe.Room(game, "commandDelegations", 2);
             Give("n5", 8);
+            LimitProbe.Room(game, "commandDelegations", 1);
             Require(!Kept("early") && Kept("n2"), "The oldest ended delegation must be dropped first.");
             Give("n6", 8);
 
-            Refused(game, () => Give("n7", 20), "Command delegation capacity reached.", "A delegation that expires in this tick must stay.");
+            Refused(game, () => Give("n7", 20), "The limit 'commandDelegations' is reached: 8192.", "A delegation that expires in this tick must stay.");
             Give("n7", 21);
             Require(!Kept("timed") && Status(game).Delegations.Length == MaxDelegations, "An expired delegation must make room.");
             Give("n7", 21, revision: 2, active: false);
-            Refused(game, () => Give("n8", 21), "Command delegation capacity reached.", "A delegation granted in this tick must stay.");
+            Refused(game, () => Give("n8", 21), "The limit 'commandDelegations' is reached: 8192.", "A delegation granted in this tick must stay.");
             Give("timed", 22);
             game = Reopen(game, slot);
         }
@@ -314,19 +320,21 @@ internal static class EndedCommandRecordsContract
                 game.SetStandingDirective(new($"{id}@{tick}/{revision}", tick, id, "hq", "boss", revision, "hold", Active: active));
             bool Kept(string id) => Status(game).Directives.Any(d => d.DirectiveId == id);
             for (int i = 0; i < MaxDirectives; i++) Set($"s{i:D5}", 1);
-            Refused(game, () => Set("n1", 2), "Standing directive capacity reached.", "A live standing order must never be dropped.");
+            Refused(game, () => Set("n1", 2), "The limit 'standingDirectives' is reached: 4096.", "A live standing order must never be dropped.");
             Set("s00009", 3, 2, false);
             Set("s00009", 3, 3);
-            Refused(game, () => Set("n1", 4), "Standing directive capacity reached.", "A standing order that was resumed is live.");
+            Refused(game, () => Set("n1", 4), "The limit 'standingDirectives' is reached: 4096.", "A standing order that was resumed is live.");
             Set("s00008", 5, 2, false);
-            Refused(game, () => Set("n1", 5), "Standing directive capacity reached.", "A standing order ended in this tick must stay.");
+            Refused(game, () => Set("n1", 5), "The limit 'standingDirectives' is reached: 4096.", "A standing order ended in this tick must stay.");
             Set("s00007", 6, 2, false);
             game = Reopen(game, slot);
+            LimitProbe.Room(game, "standingDirectives", 1);
             Set("n1", 7);
+            LimitProbe.Room(game, "standingDirectives", 1);
             Require(!Kept("s00008") && Kept("s00007") && Kept("s00009"), "The standing order that ended first must be dropped first.");
             Set("s00008", 7);
             Require(!Kept("s00007") && Status(game).Directives.Length == MaxDirectives, "The next ended standing order must make room.");
-            Refused(game, () => Set("n2", 8), "Standing directive capacity reached.", "Two ended standing orders made room for three.");
+            Refused(game, () => Set("n2", 8), "The limit 'standingDirectives' is reached: 4096.", "Two ended standing orders made room for three.");
             game = Reopen(game, slot);
         }
         finally { game.Dispose(); }

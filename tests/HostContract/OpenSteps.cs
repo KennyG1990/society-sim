@@ -173,6 +173,7 @@ internal static class OpenStepsContract
         CheckLostOnTheWay(root);
         CheckLostResuming(root);
         foreach (bool due in new[] { true, false }) CheckLostCarrier(root, due);
+        foreach (bool due in new[] { true, false }) CheckLostClaimant(root, due);
         CheckEditedSaves(root);
         Console.WriteLine("PASS: OpenSteps (#482) an unanswered step holds back no map changes, ends as it would have, and can end with its lost actor.");
     }
@@ -342,7 +343,7 @@ internal static class OpenStepsContract
         using var world = Open(root, "full", retain: null);
         world.ChangeUpTo(65_536);
         string full = world.Change("connect", "home", "far", 2), wrong = Answer(() => world.Game.ReviseHabitat(new(world.Revision + 2, "connect", "home", "far")));
-        Require(full.Contains("list of 65536 is full") && full.Contains("retainHabitatChanges") && wrong == "refused: Invalid habitat revision.", $"{full} {wrong}");
+        Require(full == "refused: The limit 'habitatChanges' is reached: 65536. Set compaction.retainHabitatChanges below 65536 to go on." && wrong == "refused: Invalid habitat revision.", $"{full} {wrong}");
         using var most = Open(root, "nearly-all", retain: 65_535);
         most.ChangeUpTo(65_540);
         // The newest change goes in after the folding, so one more than it keeps is there until the next one.
@@ -477,6 +478,27 @@ internal static class OpenStepsContract
         else game.CancelStep(new("a0", trip.Token, Tick(), "accident", "lost"));
         Require(Lost() == "refused: Resolve partial order custody before retiring.", Lost());
         Require(Return() == "true" && Lost() == "true", $"Now the chair is settled and they can go: {Lost()}");
+    }
+
+    /// <summary>Someone took a job, and is lost on the way to the workshop. They never began, so somebody else can have it.</summary>
+    private static void CheckLostClaimant(string root, bool due)
+    {
+        using var world = Open(root, $"claimant-{due}");
+        world.Game.DefineProcedure(new("job", 1, [new Operation("cut", "raw", "done", 1, Tool: "saw")]));
+        world.Game.PostShortageOrder(new("ticket", "order", "chair", 1, "raw", "job", 1, "done", "relay", "boss", 900));
+        Require(world.Game.ClaimShortageOrder(new("ticket", "a0", "boss", 1, world.Tick)), "Setup: a0 must have the job.");
+        foreach (string site in new[] { "home", "far", "relay" })
+            world.Game.ReportFacility(new("a0", site, "boss", 1, world.Tick, true, site == "relay", site == "far" ? ["saw"] : []));
+        var step = Walk(world);
+        while (due && !world.Mind("a0").Waiting) world.Advance();
+        ShortageTicketView Ticket() => world.Game.ShortageStatus(new("ticket")).Tickets.Single();
+        Require(step is { Work: null, Cargo: not null } && Ticket() is { Status: "claimed", Claimant: "a0" }, $"Setup: {step} {Ticket()}");
+        Require(world.Game.RetireActor(world.Loss("a0")), "They hold nothing that would have to be settled.");
+        for (int open = 0; open < 2; open++)
+        {
+            Require(Ticket() is { Status: "open", Claimant: null }, $"The job must be free again: {Ticket()}");
+            world.Reopen();
+        }
     }
 
     private static void CheckEditedSaves(string root)

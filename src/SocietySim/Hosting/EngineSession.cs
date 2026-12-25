@@ -3999,11 +3999,7 @@ public sealed partial class EngineSession : IDisposable
         byte[] digest;
         using var payloadBuffer = new MemoryStream();
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        using (var payload = new CheckpointPayloadStream(payloadBuffer, hash, MaxCheckpointBytes))
-        {
-            if (useCompact) WriteCompact(payload, snapshot);
-            else JsonSerializer.Serialize(payload, snapshot, Json);
-        }
+        WritePayload(payloadBuffer, hash, snapshot, useCompact);
         digest = hash.GetHashAndReset();
         destination.Write(headerBytes);
         destination.Write(digest);
@@ -4075,9 +4071,7 @@ public sealed partial class EngineSession : IDisposable
                 output.Write(useEpoch ? EpochHeader : useCompact ? CompactHeader : Header);
                 output.Write(new byte[SHA256.HashSizeInBytes]);
                 using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                using var payload = new CheckpointPayloadStream(output, hash, MaxCheckpointBytes);
-                if (useCompact) WriteCompact(payload, snapshot);
-                else JsonSerializer.Serialize(payload, snapshot, Json);
+                WritePayload(output, hash, snapshot, useCompact);
                 digest = hash.GetHashAndReset();
                 output.Position = Header.Length;
                 output.Write(digest);
@@ -4143,8 +4137,9 @@ public sealed partial class EngineSession : IDisposable
             throw new InvalidDataException("Checkpoint does not match the expected game-save generation.");
         try
         {
+            long unpacked = data.Length;
             var restored = (epochFormat || compactFormat)
-                ? ReadCompact(data)
+                ? ReadCompact(data, out unpacked)
                 : JsonSerializer.Deserialize<Image>(data, Json) ?? throw new InvalidDataException("Missing checkpoint state.");
             if (epochFormat)
             {
@@ -4177,6 +4172,8 @@ public sealed partial class EngineSession : IDisposable
             {
                 throw new InvalidDataException("Only br2 checkpoints can leave out the caravan list.");
             }
+            saveBytes = data.Length;
+            if (checkpointEncoding != "plain") unpackedSaveBytes = unpacked;
             return restored;
         }
         catch (JsonException ex)
@@ -4191,7 +4188,7 @@ public sealed partial class EngineSession : IDisposable
     // The rest may still break a rule of this engine, because a newer one can have other rules. That doesn't make the save a broken one.
     private static bool OnlyUnknownFields(byte[] data, bool packed)
     {
-        try { return (packed ? ReadCompact(data, Tolerant) : JsonSerializer.Deserialize<Image>(data, Tolerant)) != null; }
+        try { return (packed ? ReadCompact(data, out _, Tolerant) : JsonSerializer.Deserialize<Image>(data, Tolerant)) != null; }
         catch (Exception ex) when (ex is not OutOfMemoryException) { return false; }
     }
 

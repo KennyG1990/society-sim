@@ -310,7 +310,7 @@ internal sealed partial class Behavior
         Require(!usedOperationCheckpoints.Contains(r.CheckpointId) &&
             (b.CheckpointHistory == null || !b.CheckpointHistory.Contains(r.CheckpointId, StringComparer.Ordinal)),
             "Conflicting or duplicate operation checkpoint.");
-        Require((b.CheckpointHistory?.Length ?? 0) < 64, "Operation checkpoint history limit reached.");
+        CheckpointLimit.Require(b.CheckpointHistory?.Length ?? 0, r.OrderId);
 
         Require(b.Unclaimed != true && HostExecutes(m) && b.Holder == r.ActorId &&
             carrying.GetValueOrDefault(r.ActorId) == r.OrderId &&

@@ -71,7 +71,8 @@ internal sealed partial class Behavior(string world)
             Require(existing.Initial == input.Level, "Conflicting initial level.");
             return false;
         }
-        Require(actor.Levels.Length < 32 && actor.Last?.State != "pending", "Too many needs or pending action.");
+        Require(actor.Last?.State != "pending", "Pending action.");
+        NeedLimit.Require(actor.Levels.Length, input.ActorId);
         BeforeNeedMutation?.Invoke(input.ActorId, tick);
         LevelState level = new(input.NeedId, input.Level, input.Level, tick);
         actors[input.ActorId] = actor with { Levels = [.. actor.Levels, level] };
@@ -213,12 +214,15 @@ internal sealed partial class Behavior(string world)
         if (idx < 0) throw new ArgumentException("Actor does not track this need.");
         if (Math.Abs((long)input.Delta) > rule.Capacity)
             throw new ArgumentException("Need delta magnitude exceeds need capacity.");
-        int room = !FoldsNeedDeltas ? MaxNeedDeltas - needDeltas.Count
-            : MaxNeedDeltas + MaxFoldedNeedDeltas - (needDeltaTick == tick ? needDeltasThisTick : 0);
-        if (pending >= room)
-            throw new InvalidOperationException("Need delta log limit reached.");
+        var (used, allowed) = NeedDeltaRoom;
+        if (pending >= allowed - used)
+            throw new InvalidOperationException(NeedDeltaLimit.Reached(null, RuntimeRetainNeedDeltas, allowed: allowed));
         return true;
     }
+
+    // While old changes go, only those of the current tick must stay.
+    private (int Used, int Allowed) NeedDeltaRoom => FoldsNeedDeltas
+        ? (needDeltaTick == tick ? needDeltasThisTick : 0, MaxNeedDeltas + MaxFoldedNeedDeltas) : (needDeltas.Count, MaxNeedDeltas);
 
     internal bool ApplyNeedDelta(NeedDelta input, bool actorDeparted, bool actorInTransit)
     {

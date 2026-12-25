@@ -73,7 +73,7 @@ internal sealed partial class Behavior
         ModuleCatalog.CheckId(rule.NeedId, "needId");
         Require(rule.Capacity is > 0 and <= MaxLevel && rule.Decay >= 0 && rule.Decay <= rule.Capacity &&
             rule.Weight is > 0 and <= 100, "Invalid need bounds.");
-        return Register(needs, rule.NeedId, rule);
+        return Register(needs, rule.NeedId, rule, NeedRuleLimit);
     }
 
     public bool Define(ResourceRule rule)
@@ -81,17 +81,17 @@ internal sealed partial class Behavior
         ArgumentNullException.ThrowIfNull(rule);
         ModuleCatalog.CheckId(rule.ResourceId, "resourceId");
         Require(rule.Capacity is > 0 and <= 1000000, "Invalid resource capacity.");
-        return Register(resources, rule.ResourceId, rule);
+        return Register(resources, rule.ResourceId, rule, ResourceRuleLimit);
     }
 
-    private static bool Register<T>(Dictionary<string, T> rules, string key, T rule) where T : class
+    private static bool Register<T>(Dictionary<string, T> rules, string key, T rule, Limit limit) where T : class
     {
         if (rules.TryGetValue(key, out var prior))
         {
             Require(prior.Equals(rule), "Conflicting definition. Use a new ID.");
             return false;
         }
-        Require(rules.Count < MaxRules, "Definition limit reached.");
+        limit.Require(rules.Count);
         rules.Add(key, rule);
         return true;
     }
@@ -141,7 +141,7 @@ internal sealed partial class Behavior
         else
         {
             Require(restoring || rule.Version == 1, "New actions start at version 1.");
-            Require(actions.Count < MaxRules, "Definition limit reached.");
+            ActionRuleLimit.Require(actions.Count);
         }
         string[] missing = seen.Where(n => !needs.ContainsKey(n)).Order(StringComparer.Ordinal).ToArray();
         if (!resources.TryGetValue(rule.ResourceId, out var resource) || missing.Length != 0)
