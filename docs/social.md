@@ -16,7 +16,7 @@ The actor needs their latest current firsthand contest record with that person i
 
 A contest recorded with `recordContest` can be the `reference` too, so one battle needs no `contest` of its own. It has to be the latest recorded contest up to that tick in which both took part. Both must have joined the group by the tick of the contest and not left since. Whoever joined, or left and came back, at that very tick counts as having been there. It doesn't matter who won. Everybody who took part can make one choice from it. If the ID is also that of a `contest`, the `contest` counts.
 
-Versions up to v6.0.0 only took the very latest `contest` in the group. They can't open a save with a rival from a recorded contest, or from a `contest` that came before one with somebody else.
+Versions up to v6.0.0 only took somebody's own latest `contest` in the group, whoever it was with. They can't open a save in which a rival was taken from a recorded contest, or from a `contest` after which the same person had already competed with somebody else in that group.
 
 Automatic conversation skips claims contradicted by the speaker's latest firsthand check of the same subject and predicate. The check can be private. Earlier public observations that agree remain usable on their own merits. Older conflicting claims stay in history and do not resume automatic circulation when the check expires. Explicit host-directed speech remains possible under the existing permission and expiry rules. A private check cannot be forwarded.
 
