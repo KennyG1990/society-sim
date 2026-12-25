@@ -28,6 +28,7 @@ An actor can be lost in the middle of a trip or an action. One call ends both:
 * If you know that something was used up, answer the step with `success: true` once it is due, before you retire the actor. Or correct the stock with [`reconcileTarget`](runtime-behavior.md) afterwards. Do only one of the two, or it counts twice.
 * A paused activity is given up. What was already done and used up stays.
 * A step for an order or the return of a borrowed asset is still refused, because the goods are somewhere and only you can say where. The message says which one to answer first.
+* The same goes for an actor who holds something else on an ordinary trip or action, such as finished goods on the way to the depot. End the step first, with `cancelStep` before it is due or an answer afterwards. Then settle what they hold, for example with `returnOrder`, and send `retireActor` again.
 * `openStep` may also be there when no step is open. So a host can always send it when an actor dies. A repeat has to be identical.
 
 ## The record

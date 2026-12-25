@@ -121,11 +121,14 @@ internal sealed partial class Behavior
         // An order's goods and a borrowed asset are still somewhere. Only the host can say where.
         Require(input.OpenStep==null || m.Step?.Work==null,"Answer the open step for the order first, then resolve its custody.");
         Require(input.OpenStep==null || m.Step?.Asset==null,"Answer the open return of the borrowed asset first.");
+        bool holds=HasActorCapacityClaim(input.ActorId) || HasActiveExclusiveAgreement(input.ActorId) || HasBorrowedAsset(input.ActorId) || HasSustainedOccupancy(input.ActorId) ||
+            !CanAutoRequeueShortageOnRetire(input.ActorId,stepEnds:input.OpenStep!=null);
+        // Most of what they hold can't be settled while a step is open.
+        Require(input.OpenStep==null || m.Step==null || !holds,"End the open step first: cancelStep, or an answer once it is due. Then resolve what the actor still holds.");
         Require(input.OpenStep!=null || m.Step==null && !m.Waiting && queue.Contains(Key(m)) &&
             actors[input.ActorId].Last?.State!="pending" && m.Progress?.State is not ("paused" or "ready"),
             "Reconcile the pending operation with confirmed evidence before retiring.");
-        Require(!HasActorCapacityClaim(input.ActorId) && !HasActiveExclusiveAgreement(input.ActorId) && !HasBorrowedAsset(input.ActorId) && !HasSustainedOccupancy(input.ActorId) && CanAutoRequeueShortageOnRetire(input.ActorId,stepEnds:input.OpenStep!=null),
-            "Resolve partial order custody before retiring.");
+        Require(!holds,"Resolve partial order custody before retiring.");
         return true;
     }
 

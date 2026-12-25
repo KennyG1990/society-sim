@@ -234,10 +234,10 @@ internal sealed partial class Behavior
         if (lostMany || closedMany)
         {
             // Over the years a busy place loses any number of neighbors. Keep what is new and what another memory still leads to.
-            var matters=(old?.Exits??[])
-                .Concat(elsewhere.SelectMany(s=>s.Exits.Concat(s.Closed??[]).Append(s.SiteId))).ToHashSet(StringComparer.Ordinal);
+            // A closed edge leads nowhere. If two places kept each other's notes about one, neither would ever go.
+            var matters=(old?.Exits??[]).Concat(elsewhere.SelectMany(s=>s.Exits.Append(s.SiteId))).ToHashSet(StringComparer.Ordinal);
             if (closedMany) closed=closed.Where(matters.Contains).ToArray();
-            matters.UnionWith(old?.Closed??[]);
+            matters.UnionWith((old?.Closed??[]).Concat(elsewhere.SelectMany(s=>s.Closed??[])));
             if (lostMany) removed=removed.Where(matters.Contains).ToArray();
         }
         return now with { Costs=costs.Length>0?costs:null,Closed=closed.Length>0?closed:null,Removed=removed.Length>0?removed:null };
