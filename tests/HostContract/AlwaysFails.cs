@@ -162,7 +162,7 @@ internal static class AlwaysFailsContract
     private static void ExactlyThen(int remembers)
     {
         // Once around the ring takes 100 ticks. The cave behind the well is so far that they leave it for last. On the way there they come past the well.
-        // Whoever remembers for 100 ticks tries it again. Whoever remembers for one tick more goes on to the cave first, and that's 90 there and 90 back.
+        // Whoever remembers for 100 ticks tries it again. Whoever remembers for one tick more goes on to the cave first, and that's 90 there and 1 back.
         using var s = EngineSession.Connect(new(1, "ring", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
         s.DefineNeed(new("water", 100, 1));
         s.DefineResource(new("water", 1_000_000));

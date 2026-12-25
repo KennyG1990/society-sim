@@ -207,7 +207,7 @@ internal static class DelayedOutcomesContract
         s.DefineAction(new("strike", 2, "east", 1, 1, [new("pressure", 11)]) { Family = "siege" });
         Require(Report(s, strike.Token, false), "A result for an old version was refused.");
         var record = s.ReadAutonomy(new("cmdr")).Actor!.Experience.Single();
-        Require(record == new Experience("strike", 1, "e1", 0, 1), $"The result was filed under {record}.");
+        Require(record == new Experience("strike", 1, "e1", 0, 1) { FailedAt = 1 }, $"The result was filed under {record}.");
         Require(Family(s, "assault") == (0, 1) && Family(s, "siege") == default, "The result must credit the family it was dispatched under.");
     }
 
