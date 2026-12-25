@@ -338,9 +338,16 @@ internal static class SecretsInMoodContract
                     Require(listener == null || s.SearchContext(new("ann", "affect mood morale", tick, ListenerId: listener, Domain: "persona")).Hits.Single(h => h.Evidence.Id == card.Id).Evidence.Text == text, $"Daily {daily}, tick {tick}, {listener}: searching finds the same.");
                 }
 
-            Require(Refusal(() => s.InspectActor(new("ann", "actor", "bob"))) == (daily ? "Supply asOfTick for an observer when there's daily mood." : "answered"), $"Daily {daily}: Bob has to say when.");
-            foreach (var ask in new InspectActorRequest[] { new("ann"), new("ann", "actor"), new("ann", "actor", "ann") })
+            foreach (string who in new[] { "bob", "ann" })
+                Require(Refusal(() => s.InspectActor(new("ann", "actor", who))) == (daily ? "Supply asOfTick for an observer when there's daily mood." : "answered"), $"Daily {daily}: {who} has to say when. The latest tick could be that of somebody else's secret.");
+            foreach (var ask in new InspectActorRequest[] { new("ann"), new("ann", "actor") })
                 Require(s.InspectActor(ask).Epistemic.Affect!.Tick == (daily ? 5 : 1), $"{ask}: whoever may know everything gets the latest.");
+
+            // Without anything but daily mood there's nothing to tell from before the latest daily tick.
+            if (!daily) continue;
+            s.RecordMoodCause(new("open", 6, "bob", "quarrel"));
+            var bob = new ContextRef("persona", "affect/bob/summary");
+            Require(s.ReadAccount(new("bob", 5, bob, "ann")).Citation == null && s.ReadAccount(new("bob", 6, bob, "ann")).Citation != null, "Bob's daily mood at 5 can't be told any more, and he has nothing else.");
         }
     }
 }
