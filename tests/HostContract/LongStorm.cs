@@ -418,7 +418,7 @@ internal static partial class DangerOnTheWayContract
             static JsonArray Roads(JsonNode me) => me["shelter"]!["roads"]!.AsArray();
             const string roads = "Invalid roads on the way to shelter.";
             land.Damaged(roads, me => me["shelter"]!["roads"] = new JsonArray());
-            land.Damaged(roads, me => Roads(me)[0] = null);
+            land.Damaged("A row is empty.", me => Roads(me)[0] = null);
             land.Damaged(roads, me => Roads(me)[0]!["sheltered"] = false);
             land.Damaged("doesn't allow null values", me => Roads(me)[0]!["exits"] = null);
             land.Damaged(roads, me => Roads(me)[0]!["exits"]!.AsArray().Add("nowhere"));
@@ -426,7 +426,7 @@ internal static partial class DangerOnTheWayContract
             land.Damaged(roads, me => Roads(me)[0]!["costs"]![0]!["ticks"] = 1);
             land.Damaged(roads, me => Roads(me)[0]!["costs"]![0]!["to"] = "well");
             land.Damaged(roads, me => Roads(me)[0]!["costs"]!.AsArray().Add(Roads(me)[0]!["costs"]![0]!.DeepClone()));
-            land.Damaged(roads, me => Roads(me)[0]!["costs"]![0] = null);
+            land.Damaged("A row is empty.", me => Roads(me)[0]!["costs"]![0] = null);
             land.Damaged(roads, me => Roads(me).Add(Roads(me)[0]!.DeepClone()));
             land.Damaged(roads, me => { var first = Roads(me)[0]; Roads(me).RemoveAt(0); Roads(me).Add(first); });
             land.Damaged(roads, me => me["shelter"]!["checkedSites"]!.AsArray().RemoveAt(me["shelter"]!["checkedSites"]!.AsArray().ToList().FindIndex(c => (string)c! == (string)Roads(me)[0]!["siteId"]!)));

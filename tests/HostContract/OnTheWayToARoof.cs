@@ -106,7 +106,7 @@ internal static partial class DangerOnTheWayContract
             town.Change("shelter", "hall");
             Storm(town, severity: 10, revision: 2);
             town.To(from + 62);
-            Require(Arrivals(town, from, 2) == "hall barn" && town.Did("act", "barn"), $"{execution}: from the new roof to the altar. {town}");
+            Require(town.Log.Single(e => e.Kind == "arrived" && e.SiteId == "barn").Tick == from + 60 && town.Did("act", "barn"), $"{execution}: from the new roof to the altar without waiting. {town}");
         }
 
         // If it gets stronger on the way, that counts from the next place on. A new storm starts afresh, even at the same tick.
