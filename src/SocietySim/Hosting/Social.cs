@@ -653,17 +653,19 @@ internal sealed partial class Social
                 return true;
             case "reading":
                 Check((restoring || archive) && events.TryGetValue(reference,out var originalEvent) &&
-                    (originalEvent.Kind is "see" or "contest") && !originalEvent.Private && !resolved.Contains(reference));
+                    (originalEvent.Kind is "see" or "contest") && !originalEvent.Private);
+                Check(!resolved.Contains(reference), "what the page says has been withdrawn.");
                 var author=events[reference].ActorId;
                 var page=inbox[author][reference];
-                Check(page.Until>e.Tick && (!inbox.TryGetValue(a,out var prior) || !prior.ContainsKey(reference)));
-                Check(page.Occurrence == null || !HasActiveOccurrence(a, page.Occurrence, e.Tick));
+                Check(page.Until>e.Tick, "what the page says has run out.");
+                Check(!inbox.TryGetValue(a,out var prior) || !prior.ContainsKey(reference), "the actor already knows what the page says.");
+                Check(page.Occurrence == null || !HasActiveOccurrence(a, page.Occurrence, e.Tick), "the actor already has a report about the same occurrence.");
                 Receive(a,page with { Channel="archive", Receipt=e.EventId, Speaker=author, Received=e.Tick,
                     Parent=page.Receipt, Hops=1, Confidence=page.Confidence*9/10, AlreadyObserved=null });
                 break;
             case "contest":
                 if (!restoring) ids.Require(a,"witness");
-                Together();
+                Together(a,b,key);
                 Check(e.Reference==null && e.Predicate==null && e.Value==null, "a contest takes no reference, predicate or value.");
                 contests[e.EventId]=(Admission(key,a),Admission(key,b));
                 Receive(a,new(e.EventId,a,key,"contest",b,e.Tick,e.Tick,"observation",e.EventId,
@@ -728,7 +730,7 @@ internal sealed partial class Social
                 break;
             }
             case "rival":
-                Together();
+                Together(a,b,key);
                 Check(e.Until==null, "a rival takes no until.");
                 Check(Edge(a,b).Rivalry==null, "they are this actor's rival already.");
                 if (contests.TryGetValue(reference,out var joined))
@@ -789,7 +791,8 @@ internal sealed partial class Social
                 Check(!group!.ContainsKey(a), "the actor is already in the group.");
                 members[key].Add(a, null); break;
             case "support":
-                Check(members.TryGetValue(key, out var circle) && circle.ContainsKey(a), "the actor isn't in the group.");
+                Check(members.TryGetValue(key, out var circle), "there's no such group.");
+                Check(circle!.ContainsKey(a), "the actor isn't in the group.");
                 Check(b == "" || circle!.ContainsKey(b), "other isn't in the group.");
                 // Old saves predating configurable rules ignored Until on ordinary votes.
                 if (e.Until is long until && Procedure(key)!=null)
@@ -803,18 +806,16 @@ internal sealed partial class Social
                     terms.Remove((key,a));
                 }
                 members[key][a] = e.Other; break;
-            case "leave": Check(members.ContainsKey(key) && members[key].ContainsKey(a), "the actor isn't in the group."); Leave(key, a); break;
+            case "leave":
+                Check(members.ContainsKey(key), "there's no such group.");
+                Check(members[key].ContainsKey(a), "the actor isn't in the group.");
+                Leave(key, a); break;
             case "exit":
                 world?.RequireExternal(a);
                 departed.Add(a); talking.Remove(a);
                 foreach (var name in members.Keys) Leave(name, a);
                 break;
             default: throw new ArgumentException("Unknown social event kind.");
-        }
-        void Together()
-        {
-            Check(b.Length>0, "other is missing.");
-            Check(Member(key,a) && Member(key,b), "both have to be in the group that subject names.");
         }
         if (e.Kind is "found" or "assemble" or "join") admissions[(key,a)]=e.EventId;
         eventIndex[e.EventId] = events.Count;
@@ -832,6 +833,12 @@ internal sealed partial class Social
         foreach (var ((contest,_),(choice,together)) in recordedRivals)
             if (!(book.LatestBetween(contest,choice.ActorId,choice.Other!,choice.Tick,reopened:true)>=together))
                 throw new InvalidDataException("Inconsistent social history.");
+    }
+
+    private void Together(string who,string other,string group)
+    {
+        Check(other.Length>0, "other is missing.");
+        Check(Member(group,who) && Member(group,other), "both have to be in the group that subject names.");
     }
 
     private void EndRivalry(string who,string other) => edges[who][other]=Edge(who,other) with { Rivalry=null };
