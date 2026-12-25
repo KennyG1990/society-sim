@@ -202,7 +202,8 @@ internal static class MemoryClockContract
                 game.Observe(new("one", 0, "Seen.", ["ada"]) { Weight = 100 });
                 game.Learn(new("feast", "lore", "canon", "calendar", 10_000, "The feast is on the last day.", ["bob"]));
                 Is(game, 100, "a card for a later day");
-                Require(game.InspectActor(new("ada", "world")).AsOfTick == 10_000, "The world's own clock still knows the card.");
+                // A fork still starts from the card. Looking at somebody goes by what has happened (#581).
+                Require(game.OpenFork().BaseTick == 10_000 && game.InspectActor(new("ada", "world")).AsOfTick == 0, "The fork's clock knows the card, the inspector's doesn't.");
                 game.Save();
             }
             using (var again = EngineSession.Connect(With("memory", "retrieval"), slot))
@@ -212,7 +213,7 @@ internal static class MemoryClockContract
             }
             using (var parked = EngineSession.Connect(With(), slot))
             {
-                Require(parked.InspectActor(new("ada", "world")).AsOfTick == 10_000, $"{encoding ?? "plain"}: without memories the clock is {parked.InspectActor(new("ada", "world")).AsOfTick}.");
+                Require(parked.OpenFork() is { BaseTick: 10_000 } fork && parked.InspectActor(new("ada", "world")).AsOfTick == 0, $"{encoding ?? "plain"}: without memories the clocks are {parked.InspectActor(new("ada", "world")).AsOfTick} and that of a fork.");
                 parked.Configure(With("memory", "retrieval"));
                 Is(parked, 100, "with the memories again");
                 parked.Learn(new("knot", "lore", "canon", "handbook", 0, "How to tie a knot.", ["bob"]));
