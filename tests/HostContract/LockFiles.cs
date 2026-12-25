@@ -5,7 +5,7 @@ using System.Linq;
 using System.Threading;
 using SocietySim.Hosting;
 
-/// <summary>Only one session at a time has a save open, and on Windows it leaves no lock file behind (#587).</summary>
+/// <summary>Only one session at a time has a save open, and it leaves no lock file behind (#587).</summary>
 internal static class LockFilesContract
 {
     private static readonly HostManifest Manifest = new(1, "locks", ["actorIds"], ["identity"]);
@@ -24,14 +24,15 @@ internal static class LockFilesContract
         OneAtATime(Path.Combine(directory, "one.sim"));
         AfterARefusal(Path.Combine(directory, "broken.sim"));
         ManyAtOnce(Path.Combine(directory, "many.sim"));
-        Require(!OperatingSystem.IsWindows() || Directory.GetFiles(directory, "*.lock").Length == 0, "Nothing is left.");
+        OnlyByName(Path.Combine(directory, "other.sim"));
+        Require(Directory.GetFiles(directory, "*.lock") is [var other] && Path.GetFileName(other) == "other.sim.lock", "Nothing is left but the other save.");
         Console.WriteLine("PASS: #587 one session per save, and no lock file is left behind");
     }
 
     private static void OneAtATime(string slot)
     {
         string file = slot + ".lock";
-        void Gone(string when) => Require(!OperatingSystem.IsWindows() || !File.Exists(file), $"{when}: the lock file is still there.");
+        void Gone(string when) => Require(!File.Exists(file), $"{when}: the lock file is still there.");
         using (var game = EngineSession.Connect(Manifest, slot))
         {
             Require(File.Exists(file) && Refused(() => EngineSession.Connect(Manifest, slot).Dispose()), "A second session is refused.");
@@ -55,12 +56,20 @@ internal static class LockFilesContract
         try { EngineSession.Connect(Manifest, slot).Dispose(); }
         catch (InvalidDataException)
         {
-            Require(!OperatingSystem.IsWindows() || !File.Exists(slot + ".lock"), "A save that can't be opened leaves no lock file.");
+            Require(!File.Exists(slot + ".lock"), "A save that can't be opened leaves no lock file.");
             File.Delete(slot);
             using var game = EngineSession.Connect(Manifest, slot);
             return;
         }
         throw new Exception("Expected a broken save to be refused.");
+    }
+
+    // Somebody has given another save the name of this one's lock file. It still locks, and isn't deleted.
+    private static void OnlyByName(string slot)
+    {
+        using (var game = EngineSession.Connect(Manifest, slot + ".lock")) { game.BindActor(new("a", "ann", "person")); game.Save(); }
+        using (EngineSession.Connect(Manifest, slot)) Require(Refused(() => EngineSession.Connect(Manifest, slot).Dispose()), "A second session is refused.");
+        using (var game = EngineSession.Connect(Manifest, slot + ".lock")) Require(game.ResolveActor(new(ActorId: "ann")) != null, "The other save is still there.");
     }
 
     // Eight of them open and close the same save again and again. Never do two have it at once, and whoever comes too early only hears that it's in use.

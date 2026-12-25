@@ -4261,15 +4261,18 @@ public sealed partial class EngineSession : IDisposable
         return string.Concat(path.Take(200).Select(c => char.IsControl(c) ? '?' : c)) + (path.Length > 200 ? "..." : "");
     }
 
-    // As long as a session has a save open, this file keeps every other one out. On Windows it goes with the session, also if the program just ends (#587).
-    // Elsewhere somebody can open a file that is being deleted, and then two sessions could have the same save. So it stays there.
+    // As long as a session has a save open, this file keeps every other one out. It goes with the session (#587). That's safe everywhere: whoever opens it like
+    // this while it's being deleted gets either a new file or none. Something else that only has the same name isn't deleted.
     private static FileStream Lock(string path)
     {
-        var goes = OperatingSystem.IsWindows() ? FileOptions.DeleteOnClose : FileOptions.None;
         for (int tries = 0; ; tries++)
-            try { return new(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 4096, goes); }
-            // For a moment, a file that is being deleted can't be opened.
-            catch (UnauthorizedAccessException) when (goes != FileOptions.None && tries < 20) { Thread.Sleep(1); }
+            try
+            {
+                bool ours = new FileInfo(path) is not { Exists: true, Length: > 0 };
+                return new(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 4096, ours ? FileOptions.DeleteOnClose : FileOptions.None);
+            }
+            // On Windows, a file that is being deleted can't be opened for a moment.
+            catch (UnauthorizedAccessException) when (tries < 20) { Thread.Sleep(1); }
     }
 
     public void Dispose()
