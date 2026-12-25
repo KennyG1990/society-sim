@@ -447,9 +447,7 @@ internal sealed partial class Social
         ModuleCatalog.CheckId(e.ActorId,"actor");
         ModuleCatalog.CheckId(e.EventId,"event");
         if (events.TryGetValue(e.EventId, out var old)) { Check(old == e); return false; }
-        Check(!announcementsById.ContainsKey(e.EventId) &&
-              !announcementMeta.ContainsKey(e.EventId) &&
-              !retractionByTarget.ContainsKey(e.EventId));
+        Check(!HasEventOrAnnouncement(e.EventId, e.Tick));
         string a = e.ActorId, b = e.Other ?? "", key = e.Subject ?? "";
         Check(e.Mandate==null || (e.Kind is "found" or "assemble") && e.Mandate.Valid);
         Check(e.Personality == null || e.Kind == "personality");
