@@ -17,18 +17,18 @@ internal static class WhoLiesToWhomContract
     }
 
     private static HostManifest World(string? encoding, params string[] more) =>
-        new(1, "lies", ["actorIds", "witnesses", "opportunities", "actionOutcomes"], ["identity", "social", .. more]) { CheckpointEncoding = encoding };
+        new(1, "lies", ["actorIds", "witnesses", "opportunities", "actionOutcomes", "accountIds", "openingBalances"], ["identity", "social", .. more]) { CheckpointEncoding = encoding };
 
     private static readonly Disposition Liar = new(Honesty: 10, SelfInterest: 90, Loyalty: 10, Caution: 10);
 
-    private static EngineSession Start(HostManifest world, string slot, string[] liars)
+    private static EngineSession Start(HostManifest world, string slot, string[] liars, int caution = 10)
     {
         var s = EngineSession.Connect(world, slot);
         foreach (string who in People)
         {
             s.BindActor(new(who, who, "person", Capabilities: ["witness"]));
             s.RecordSocial(new($"talk-{who}", 0, who, "talk", Value: "on"));
-            if (liars.Contains(who)) s.RecordSocial(new($"mood-{who}", 0, who, "personality") { Personality = Liar });
+            if (liars.Contains(who)) s.RecordSocial(new($"mood-{who}", 0, who, "personality") { Personality = Liar with { Caution = caution } });
         }
         return s;
     }
@@ -44,11 +44,12 @@ internal static class WhoLiesToWhomContract
     private static void ByThemselves(string directory)
     {
         foreach (string? encoding in new[] { null, "br2" })
-            foreach (string tim in new[] { "nothing", "from ann", "from lou", "by letter", "was there", "was there later" })
+        foreach (int caution in new[] { 10, 90 })
+            foreach (string tim in new[] { "nothing", "from ann", "from lou", "from ann, then lou", "by letter", "letter too late", "has read it", "was there", "was there the next day", "was there later" })
             {
-                string what = $"Tim knows it: {tim}, {encoding ?? "plain"}", slot = Path.Combine(directory, $"lies-{tim.Replace(' ', '-')}-{encoding ?? "plain"}.sim");
-                var world = World(encoding, "behavior", "network");
-                var s = Start(world, slot, ["lou"]);
+                string what = $"Tim knows it: {tim}, caution {caution}, {encoding ?? "plain"}", slot = Path.Combine(directory, $"lies-{tim.Replace(' ', '-')}-{caution}-{encoding ?? "plain"}.sim");
+                var world = World(encoding, "behavior", "network", "economy", "institutions");
+                var s = Start(world, slot, ["lou"], caution);
                 s.DefineNeed(new("energy", 100, 0));
                 s.SetupAutonomy(new([new("inn", [], []), new("well", [], [])], Execution: "sim"));
                 s.DefineSettlement(new("s1", 0, "inn"));
@@ -58,9 +59,30 @@ internal static class WhoLiesToWhomContract
                 void Tomorrow() => s.AdvanceAutonomy(new(1, 64, 1));
                 switch (tim)
                 {
-                    case "from ann":
+                    case "from ann" or "from ann, then lou" or "letter too late":
+                        if (tim == "letter too late") s.SendDelayedMessage(new("letter", 0, "lou", "tim", "well", "inn", "road", SourceEventId: "water"));
                         s.RecordSocial(new("lou-ann", 0, "lou", "tell", "ann", Reference: "water"));
                         s.RecordSocial(new("ann-tim", 0, "ann", "tell", "tim", Reference: "water"));
+                        // Tim has it already, so nothing happens that Lou could remember.
+                        if (tim == "from ann, then lou") Require(!s.RecordSocial(new("lou-tim", 0, "lou", "tell", "tim", Reference: "water")), "Setup: Tim knows that.");
+                        if (tim != "letter too late") break;
+                        Tomorrow();
+                        Require(s.DeliverDelayedMessages(new("post", 1)).DeliveredMessageIds.Length == 0, "Setup: Tim knows what's in the letter.");
+                        break;
+                    // It's Lou's page, but Tim read it alone.
+                    case "has read it":
+                        foreach (string who in new[] { "ann", "lou", "tim", "treasury" }) s.OpenAccount(new(who, "coin", 0));
+                        s.RecordSocial(new("found", 0, "lou", "found", Subject: "school"));
+                        foreach (string who in new[] { "ann", "tim" })
+                        {
+                            s.RecordSocial(new($"join-{who}", 0, who, "join", Subject: "school"));
+                            s.RecordSocial(new($"vote-{who}", 0, who, "support", Other: "lou", Subject: "school"));
+                        }
+                        s.Govern(new("charter", 0, "school", "lou", "charter", Site: "hall", Account: "treasury"));
+                        s.Govern(new("page", 0, "school", "lou", "archive", Reference: "water"));
+                        Tomorrow();
+                        s.Govern(new("reading", 1, "school", "tim", "study", Reference: "page"));
+                        Require(s.ReadSocial(new("tim")).Reports.Any(r => r is { Origin: "water", Speaker: "lou", Channel: "archive" }), "Setup: Tim has read it.");
                         break;
                     case "from lou": s.RecordSocial(new("lou-tim", 0, "lou", "tell", "tim", Reference: "water")); break;
                     case "by letter":
@@ -69,13 +91,18 @@ internal static class WhoLiesToWhomContract
                         Require(s.DeliverDelayedMessages(new("post", 1)).DeliveredMessageIds.Length == 1, "Setup: the letter has come.");
                         break;
                     case "was there": s.RecordSocial(new("tim-saw", 0, "tim", "see", Subject: "well", Predicate: "availability", Value: "available", Until: 1) { Occurrence = "rain" }); break;
+                    // It's still raining when Tim gets there, but Lou has gone.
+                    case "was there the next day":
+                        Tomorrow();
+                        s.RecordSocial(new("tim-saw", 1, "tim", "see", Subject: "well", Predicate: "availability", Value: "available", Until: 60) { Occurrence = "rain" });
+                        break;
                     // It has rained again since, but Lou doesn't know that Tim was there.
                     case "was there later":
                         Tomorrow();
                         s.RecordSocial(new("tim-saw", 1, "tim", "see", Subject: "well", Predicate: "availability", Value: "available", Until: 60));
                         break;
                 }
-                if (tim is not ("by letter" or "was there later")) Tomorrow();
+                if (s.ReadAutonomy(new()).Tick == 0) Tomorrow();
                 // Tim is awake at every tick, so he listens.
                 foreach (var (who, energy) in new[] { ("lou", 95), ("tim", 74) })
                 {
@@ -122,7 +149,7 @@ internal static class WhoLiesToWhomContract
             long tick = 0;
             var last = new Dictionary<(string Who, string Thing), SocialEvent>();
             var told = new HashSet<(string From, string To, string News)>();
-            var saw = new HashSet<(string Who, string Rain)>();
+            var saw = new HashSet<(string Who, string Rain, long Tick)>();
             var gone = new HashSet<string>();
             var lies = new List<(string From, string To, string News, string Thing, long Until, string Id)>();
             var exposed = new HashSet<string>();
@@ -138,7 +165,7 @@ internal static class WhoLiesToWhomContract
                             { Occurrence = dice.Next(3) == 0 ? null : $"{thing}-{there}-{tick / 3}" };
                         s.RecordSocial(seen);
                         last[(a, thing)] = seen;
-                        if (seen.Occurrence != null) saw.Add((a, seen.Occurrence));
+                        if (seen.Occurrence != null) saw.Add((a, seen.Occurrence, tick));
                         break;
                     case 2 or 3 or (>= 8 and < 14) when a != b:
                         var mail = s.ReadSocial(new(a)).Reports.Where(r => r.Retracts == null).ToArray();
@@ -163,7 +190,7 @@ internal static class WhoLiesToWhomContract
                             if (last.GetValueOrDefault((a, t)) is { Value: "available" } l && l.Until > tick && !gone.Contains(l.EventId) &&
                                 !lies.Any(x => x.From == a && x.To == b && (x.News == l.EventId || x.Thing == t && x.Until > tick && !exposed.Contains(x.Id))))
                             {
-                                if (told.Contains((a, b, l.EventId)) || l.Occurrence != null && saw.Contains((b, l.Occurrence))) { System.Threading.Interlocked.Increment(ref spared); continue; }
+                                if (told.Contains((a, b, l.EventId)) || l.Occurrence != null && saw.Contains((b, l.Occurrence, l.Tick))) { System.Threading.Interlocked.Increment(ref spared); continue; }
                                 about = l;
                                 break;
                             }

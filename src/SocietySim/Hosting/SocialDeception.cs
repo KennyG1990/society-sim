@@ -77,7 +77,7 @@ internal sealed partial class Social
                 return false;
             }
             if (inbox.TryGetValue(recipient, out var rBox) && rBox.Values.Any(r =>
-                r.Retracts == null && r.Speaker == speaker && r.Subject == subject &&
+                r.Retracts == null && ToldBy(speaker, r) && r.Subject == subject &&
                 r.Predicate == predicate && r.Value != value &&
                 r.Received <= tick && tick < r.Until && !retracted.Contains((speaker, r.Origin)) &&
                 !rBox.Values.Any(w => w.Retracts == r.Origin && w.Received <= tick)))
@@ -202,10 +202,13 @@ internal sealed partial class Social
         edges[a][b] = Edge(a, b) with { CaughtLies = count };
     }
 
-    // Nobody knows what others have told them (#548). Only somebody who heard it from this speaker, or who was there too, surely knows better.
+    // Nobody knows what others have told them (#548). Only somebody who heard it from this speaker, or who was there at the same time, surely knows better.
     private bool KnowsTheyKnow(string speaker, string recipient, SocialReport own) =>
-        inbox.TryGetValue(recipient, out var box) && box.TryGetValue(own.Origin, out var told) && told.Speaker == speaker ||
-        own.Occurrence != null && occurrenceReports.TryGetValue((recipient, own.Occurrence), out var seen) && seen.Any(r => r.Hops == 0);
+        inbox.TryGetValue(recipient, out var box) && box.TryGetValue(own.Origin, out var told) && ToldBy(speaker, told) ||
+        own.Occurrence != null && occurrenceReports.TryGetValue((recipient, own.Occurrence), out var seen) && seen.Any(r => r.Hops == 0 && r.Observed == own.Observed);
+
+    // An archived page also names who wrote it, but the writer doesn't know who reads it.
+    private static bool ToldBy(string speaker, SocialReport report) => report.Speaker == speaker && report.Channel != "archive";
 
     private bool TryAutonomousLie(string speaker, string recipient, long tick, ActorIdentities ids, out string? subject)
     {
