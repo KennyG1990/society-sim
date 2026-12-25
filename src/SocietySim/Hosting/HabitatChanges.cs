@@ -1,6 +1,10 @@
 namespace SocietySim.Hosting;
 
-public sealed record HabitatChange(int Revision,string Kind,string SiteId,string? Other=null,int Cost=1);
+public sealed record HabitatChange(int Revision,string Kind,string SiteId,string? Other=null,int Cost=1)
+{
+    /// <summary>The number that measure sets.</summary>
+    public int? Value { get; init; }
+}
 public sealed record RouteCost(string To,int Ticks);
 public sealed record SiteQuery(string ActorId,string SiteId);
 public sealed record SiteKnowledge(string State,int? TravelTicks=null,long? LastVisit=null);
@@ -68,12 +72,13 @@ internal sealed partial class Behavior
         }
         string id=c.SiteId;
         ModuleCatalog.CheckId(id,"site");
-        bool needsOther=c.Kind is "connect" or "disconnect" or "attach" or "detach" or "tag" or "untag";
+        bool needsOther=c.Kind is "connect" or "disconnect" or "attach" or "detach" or "tag" or "untag" or "measure" or "unmeasure";
         if (needsOther) ModuleCatalog.CheckId(c.Other,"other");
         string b=c.Other??"";
         Require(!retiredSites.Contains(id), "This site is retired. A retired site ID can't be used again.");
         Require(CurrentMapRevision < int.MaxValue && c.Revision == CurrentMapRevision + 1 && needsOther == (c.Other != null) &&
             c.Cost is >=1 and <=10000 && (c.Kind=="connect" || c.Cost==1) &&
+            (c.Kind=="measure")==(c.Value!=null) &&
             (sites.ContainsKey(id) || c.Kind=="add"),"Invalid habitat revision.");
         if (retain == null) HabitatChangeLimit.Require(changes.Count);
         if (!restoring)
@@ -200,6 +205,21 @@ internal sealed partial class Behavior
                 Require(cur != null && cur.Contains(b, StringComparer.Ordinal), "Missing site tag.");
                 var next = cur!.Where(t => t != b).ToArray();
                 sitesMap[id] = sitesMap[id] with { Tags = next.Length == 0 ? null : next };
+                break;
+            }
+            // A sighting shares these numbers with the site, so a change makes new ones.
+            case "measure":
+            {
+                var cur = sitesMap[id].Attributes ?? [];
+                if (!cur.ContainsKey(b)) SiteAttributeLimit.Require(cur.Count, id);
+                sitesMap[id] = sitesMap[id] with { Attributes = Levels(new(cur) { [b] = c.Value!.Value }, MaxSiteAttributes, MaxPoints, "attributes") };
+                break;
+            }
+            case "unmeasure":
+            {
+                var cur = sitesMap[id].Attributes;
+                Require(cur != null && cur.ContainsKey(b), "Missing site attribute.");
+                sitesMap[id] = sitesMap[id] with { Attributes = Levels(cur!.Where(a => a.Key != b).ToDictionary(), MaxSiteAttributes, MaxPoints, "attributes") };
                 break;
             }
             default:

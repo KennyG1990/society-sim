@@ -55,6 +55,7 @@ The last sentence only appears when a setting would help and is off. To turn it 
 | `exits` | 64 per site | Disconnect one, or retire the site that it leads to. |
 | `attachedTargets` | 256 per site | Detach one. |
 | `siteTags` | 16 per site | Remove one with `untag`. |
+| `siteAttributes` | 32 per site | Remove one with `unmeasure`. |
 | `habitatChanges` | 65,536 | `retainHabitatChanges`. |
 | `procedures` | 256 | Nothing. Each version takes a place. |
 | `facilityReports` | 8,192 | Nothing. Each pair of actor and site takes one. |
@@ -76,6 +77,8 @@ The last sentence only appears when a setting would help and is off. To turn it 
 | `inclinations` | 8,192 | Nothing. Each pair of actor and activity family takes one. |
 | `inclinationFamilies` | 64 per actor | Nothing. |
 | `experiencedFamilies` | 64 per actor | Nothing. |
+| `rubrics` | 256 | Nothing. A new version of a rubric takes no new place. |
+| `likings` | 64 per actor | Nothing. Use the same kinds of place again. |
 | `externalObservations` | 65,536 | Permissions that have run out and the reach of retired actors go by themselves. |
 | **Deliberation** | | |
 | `studyReadings` | 4,096 per study | Nothing. Start a new study. |

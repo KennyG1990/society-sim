@@ -252,6 +252,11 @@ internal static class LimitsContract
         new("attachedTargets", 256, Behavior, p => { Village(p); for (int i = 0; i < 270; i++) p.Game.SupplyTarget(new($"t{i}", "bread", 5, 1)); },
             (p, i) => p.Place("attach", "home", $"t{i}")) { Owner = "site", OwnerId = "home", End = (p, i) => p.Place("detach", "home", $"t{i}") },
         new("siteTags", 16, Behavior, Village, (p, i) => p.Place("tag", "far", $"tag{i}")) { Owner = "site", OwnerId = "far", End = (p, i) => p.Place("untag", "far", $"tag{i}") },
+        new("siteAttributes", 32, Behavior, Village, (p, i) => p.Game.ReviseHabitat(new(++p.Map, "measure", "far", $"a{i}") { Value = i }))
+            { Owner = "site", OwnerId = "far", End = (p, i) => p.Place("unmeasure", "far", $"a{i}") },
+        new("rubrics", 256, Behavior, Village, (p, i) => p.Game.DefineRubric(new($"r{i}", 1))),
+        new("likings", 64, Behavior, p => { Village(p); p.Game.SetCharacter(new("bob", 1) { Likings = new() { ["k0"] = 5 } }); }, (p, i) => p.Game.ReportHome(new("bob", i + 1, p.Now, null, [$"k{i + 1}"])))
+            { Owner = "actor", OwnerId = "bob" },
         new("habitatChanges", 65_536, Behavior, Village, (p, i) => p.Place(i % 2 == 0 ? "tag" : "untag", "home", "busy")) { Setting = "retainHabitatChanges" },
 
         new("procedures", 256, Behavior, Village, (p, i) => p.Game.DefineProcedure(new("job", i + 1, [new("make", "raw", "done", 1)]))),
