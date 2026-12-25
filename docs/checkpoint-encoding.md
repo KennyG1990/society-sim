@@ -23,13 +23,15 @@ The message says what is wrong. The file is never changed by a failed attempt.
 | `Checkpoint does not match the expected game-save generation.` | The file is intact, but it isn't the one that belongs to this game save. | Open the matching pair. |
 | `Invalid checkpoint content or encoding.` | The checksum is right, but this engine can't read the content. That can also be a good save from a newer engine that left out or changed a field. | Keep the save. If it may come from a newer engine, try that one first. Otherwise restore a copy and report it. |
 
-Any other message can mean one of three things, so check them in this order:
+A message about a file or path that is missing, in use or not accessible says nothing about the save. Close the session that has the save open, or check the path. Don't restore a copy over it.
+
+Any other message about the save can mean one of three things, so check them in this order:
 
 1. **The manifest doesn't fit the save.** It names another world, or a module that the save needs is off. Use the manifest that wrote the save.
 2. **The save comes from a newer engine with other rules.** Some features change what the engine accepts without adding a field. Try the newer engine.
 3. **The content breaks a rule of the engine.** Restore a copy and report it.
 
-`connect` prints the message and ends with exit code 2 in all these cases.
+`connect` prints the message and ends with exit code 2 in all these cases, too.
 
 ## Epoch compaction rules (`br2`)
 
