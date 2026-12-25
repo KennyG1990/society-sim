@@ -194,7 +194,7 @@ internal sealed partial class Behavior
         if (r.Enough is { } e)
         {
             if (e.Patience != null) ModuleCatalog.CheckId(e.Patience, "patience");
-            Require(e.Least <= e.Most && Math.Abs(e.Least) <= MaxTick && Math.Abs(e.Most) <= MaxTick && e.Fewest >= 1 && e.Fewest <= e.MostPlaces &&
+            Require(e.Least >= -MaxTick && e.Least <= e.Most && e.Most <= MaxTick && e.Fewest >= 1 && e.Fewest <= e.MostPlaces &&
                 e.MostPlaces <= MaxSites, "Invalid rule for enough.");
         }
         return r with

@@ -562,7 +562,7 @@ internal static class PlaceChoicesContract
         Rubrics("Points go up to 1000000.", next with { Peers = -1_000_001 });
         Rubrics("Chance can't be negative.", next with { Chance = -1 });
         Rubrics("The effects of leanings go from -1000 to 1000.", next with { Weights = [new("a", 1) { Leanings = Of(("calm", 1_001)) }] });
-        foreach (var bad in new EnoughRule[] { new(2, 1), new(1, 2, 0), new(1, 2, 3, 2), new(1, 2, 1, 2_049), new(1, long.MaxValue), new(long.MinValue + 1, 1) }) Rubrics("Invalid rule for enough.", next with { Enough = bad });
+        foreach (var bad in new EnoughRule[] { new(2, 1), new(1, 2, 0), new(1, 2, 3, 2), new(1, 2, 1, 2_049), new(1, long.MaxValue), new(long.MinValue, 1) }) Rubrics("Invalid rule for enough.", next with { Enough = bad });
 
         void Characters(string expected, Character c) => Refused(expected, () => game.SetCharacter(c));
         Characters("Conflicting character revision.", ada with { Leanings = null });
