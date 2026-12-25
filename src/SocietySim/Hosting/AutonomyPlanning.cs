@@ -33,7 +33,7 @@ internal sealed partial class Behavior
             Tags = site.Tags?.ToArray(),
             Attributes = site.Attributes,
             // Only groups ask for it, and only borders hide something.
-            Hidden = ladders.Count == 0 || RegionSites?.Invoke() is not { } bound ? null
+            Hidden = ladders.Count == 0 || RegionSites?.Invoke() is not { Count: > 0 } bound ? null
                 : [.. Map.ExitsAmong(site.SiteId, bound).Where(to => HiddenFrom(mind.Profile.ActorId, site.SiteId, to)).Order(StringComparer.Ordinal)]
         };
         var retained = mind.Sightings.Where(s => s.SiteId != mind.Place && tick - s.Tick < World.Retention);

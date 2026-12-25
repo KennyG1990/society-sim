@@ -19,6 +19,13 @@ internal static partial class CapabilityLaddersContract
             CheckGoneWay(directory, group);
             CheckGoneBehindBorder(directory, group);
         }
+        CheckTwoBorders(directory);
+        CheckClosedRoad(directory);
+        CheckClosedPassage(directory);
+        CheckManyRetired(directory);
+        CheckWithoutRegions(directory);
+        CheckOldLooksOfTheSameKind(directory);
+        CheckKnownFromElsewhere(directory);
         CheckLadderComesLater(directory);
         CheckLooksBeforeTheLadder(directory);
         CheckNamesInARow(directory);
@@ -103,6 +110,162 @@ internal static partial class CapabilityLaddersContract
         Counts(land, true, "Bob couldn't see whether the way was still there");
         Visit(land, "cid", "north");
         Counts(land, false, "Cid saw that it isn't");
+    }
+
+    /// <summary>Two people looked while different things were hidden, so both looks are kept. Bob saw that the way is gone, and a border that closes later doesn't change that.</summary>
+    private static void CheckTwoBorders(string directory)
+    {
+        using var land = Memories(directory, "two-borders");
+        Require(land.Game.ReviseHabitat(new(++land.Map, "add", "isle")) && land.Game.ReviseHabitat(new(++land.Map, "connect", "camp", "isle")), "Setup");
+        void Isle(bool closed) => land.Game.SetRegionPolicy(new($"pol{++land.Policies}", land.Now, "isles", GateTransit: closed, AllowNeutralAccess: false));
+        land.Game.DefineRegion(new("def-isle", 0, "isles", SiteIds: ["isle"], AllowedAffiliations: ["sailors"]));
+        Isle(true);
+        Visit(land, "ada", "north+guild");
+        land.Hear("ada", "mine", "ore", "60", 90);
+        Isle(false);
+        Require(land.Game.ReviseHabitat(new(++land.Map, "disconnect", "camp", "mine")), "Setup");
+        Visit(land, "bob", "north");
+        Counts(land, false, "Bob saw that the way is gone, whatever was hidden from Ada");
+        Border(land, true);
+        Counts(land, false, "And the border that's closed now doesn't change what he saw");
+    }
+
+    /// <summary>A closed road between two lands that let everybody in hides the way, too.</summary>
+    private static void CheckClosedRoad(string directory)
+    {
+        using var land = Memories(directory, "road");
+        land.Game.DefineRegion(new("def-camp", 0, "camp land", SiteIds: ["camp"]));
+        land.Game.DefineRegionEdge(new("road", 0, "road", "camp land", "mine land"));
+        Visit(land, "ada", "north");
+        land.Hear("ada", "mine", "ore", "60", 90);
+        land.Game.UpdateRegionEdge(new("shut", land.Now, "road", Open: false));
+        Visit(land, "bob", "north");
+        var look = land.Game.ReadAutonomy(new("bob")).Actor!.Sightings.Single(s => s.SiteId == "camp");
+        Require(!look.Exits.Contains("mine"), $"Bob sees a road that is closed to him: {string.Join(" ", look.Exits)}");
+        land.Game.UpdateRegionEdge(new("open", land.Now, "road", Open: true));
+        Counts(land, true, "The road was closed when Bob looked");
+    }
+
+    /// <summary>Behind a border, nobody can tell whether a door is shut.</summary>
+    private static void CheckClosedPassage(string directory)
+    {
+        using var land = Memories(directory, "door");
+        Visit(land, "ada", "north");
+        land.Hear("ada", "mine", "ore", "60", 90);
+        Border(land, true);
+        Require(land.Game.SetPassage(new("camp", "mine", false, 1)), "Setup");
+        Visit(land, "bob", "north");
+        Border(land, false);
+        Counts(land, true, "Bob couldn't see that the door is shut");
+        Visit(land, "cid", "north");
+        Counts(land, false, "Cid could");
+    }
+
+    /// <summary>More places than a person keeps notes about are retired behind a border. Nobody who can't get in sees that, and the save opens.</summary>
+    private static void CheckManyRetired(string directory)
+    {
+        using var land = Memories(directory, "many");
+        Visit(land, "ada", "north+guild");
+        land.Hear("ada", "mine", "ore", "60", 90);
+        Border(land, true);
+        string[] pits = [.. Enumerable.Range(0, 70).Select(i => $"pit{i:00}")];
+        foreach (string pit in pits)
+        {
+            Require(land.Game.ReviseHabitat(new(++land.Map, "add", pit)) && land.Game.ReviseHabitat(new(++land.Map, "connect", "camp", pit)), "Setup");
+            land.Game.BindRegionSite(new("bind-" + pit, land.Now, "mine land", pit));
+            Require(land.Game.ReviseHabitat(new(++land.Map, "retire", pit)), "Setup");
+        }
+        Require(land.Game.ReviseHabitat(new(++land.Map, "disconnect", "mine", "camp")) && land.Game.ReviseHabitat(new(++land.Map, "retire", "mine")), "Setup");
+        Visit(land, "bob", "north");
+        Counts(land, true, "Bob can't see that the mine is gone");
+        Require(HiddenAt(land, "bob", "camp") is { } hidden && hidden.SequenceEqual(pits.Prepend("mine")), $"All of it was hidden from him: {string.Join(", ", HiddenAt(land, "bob", "camp") ?? [])}.");
+        // As the guide says: nothing is left of what no longer belongs to a region.
+        foreach (string pit in pits) land.Game.BindRegionSite(new("free-" + pit, land.Now, "mine land", pit, "unbind"));
+        Visit(land, "cid", "north");
+        land.Reopen();
+        Require(HiddenAt(land, "cid", "camp") is ["mine"], $"Only the mine is hidden: {string.Join(", ", HiddenAt(land, "cid", "camp") ?? [])}.");
+        Visit(land, "gil", "north+guild");
+        Counts(land, false, "Gil sees that it's gone");
+    }
+
+    /// <summary>What the save says was hidden from somebody when they looked at a place.</summary>
+    private static string[]? HiddenAt(Land land, string who, string site) =>
+        SaveEdits.Read(land.Slot)["behavior"]!["autonomy"]!["minds"]!.AsArray().Single(m => (string)m!["profile"]!["actorId"]! == who)!["sightings"]!.AsArray()
+            .Single(s => (string)s!["siteId"]! == site)!["hidden"]?.AsArray().Select(h => (string)h!).ToArray();
+
+    /// <summary>The module is on, but there's no region, or it has no place. So nothing can be hidden, and older engines can open the save.</summary>
+    private static void CheckWithoutRegions(string directory)
+    {
+        using var land = new Land(directory, "no-regions", [("mine", 9)], ["tools"], sim: true);
+        Tools(land);
+        land.Join("ada");
+        land.Advance();
+        land.Reopen();
+        Require(HiddenAt(land, "ada", "camp") == null, "No region.");
+        land.Game.DefineRegion(new("def", land.Now, "mine land", AllowedAffiliations: ["guild"], GateTransit: true, AllowNeutralAccess: false));
+        land.Join("bob");
+        land.Advance();
+        land.Reopen();
+        Require(HiddenAt(land, "bob", "camp") == null, "A region without places.");
+        land.Game.BindRegionSite(new("bind", land.Now, "mine land", "mine"));
+        land.Join("cid");
+        land.Advance();
+        land.Reopen();
+        Require(HiddenAt(land, "cid", "camp") is ["mine"] && HiddenAt(land, "ada", "camp") is null or ["mine"], "Now there's something to hide.");
+    }
+
+    /// <summary>People to whom borders do the same looked before the first ladder, one before the border closed and one after. Those are two different looks.</summary>
+    private static void CheckOldLooksOfTheSameKind(string directory)
+    {
+        using (var land = Memories(directory, "kind", ladder: false))
+        {
+            land.Join("cid", "island", "north+guild", food: 10, wake: 80);
+            Visit(land, "ada", "north");
+            land.Hear("ada", "mine", "ore", "60", 90);
+            Border(land, true);
+            Visit(land, "bob", "north");
+            Tools(land);
+            Counts(land, true, "Ada saw the way, Bob couldn't, and Cid gets through");
+        }
+        using (var land = Memories(directory, "kind-gone", ladder: false))
+        {
+            Visit(land, "ada", "north+guild");
+            land.Hear("ada", "mine", "ore", "60", 90);
+            Require(land.Game.ReviseHabitat(new(++land.Map, "disconnect", "camp", "mine")), "Setup");
+            Visit(land, "gil", "north+guild");
+            Border(land, true);
+            Visit(land, "bob", "north");
+            Tools(land);
+            Counts(land, false, "Bob couldn't see the way, but Gil saw that it's gone");
+        }
+    }
+
+    /// <summary>Ada saw at the hill that the mine is gone. In the camp, a closed road hides that. She still knows it when she has forgotten what the hill was like.</summary>
+    private static void CheckKnownFromElsewhere(string directory)
+    {
+        using var land = new Land(directory, "elsewhere", [("mine", 9), ("hill", 1)], [], sim: true, retention: 40);
+        Require(land.Game.ReviseHabitat(new(++land.Map, "connect", "hill", "mine", 9)), "Setup");
+        land.Game.DefineRegion(new("def", 0, "mine land", SiteIds: ["mine"]));
+        land.Game.DefineRegion(new("def-camp", 0, "camp land", SiteIds: ["camp"]));
+        land.Game.DefineRegionEdge(new("road", 0, "road", "camp land", "mine land"));
+        land.Join("ada", food: 10);
+        string State() => land.Game.KnownSite(new("ada", "mine")).State;
+        long gone = -1, without = 0;
+        for (int i = 0; i < 160; i++)
+        {
+            land.Advance();
+            if (i == 1)
+            {
+                land.Game.UpdateRegionEdge(new("shut", land.Now, "road", Open: false));
+                Require(land.Game.ReviseHabitat(new(++land.Map, "retire", "mine")), "Setup");
+            }
+            if (i % 3 == 0) land.Game.ReportNeedDelta(new("land", $"hungrier{i}", "ada", "food", -100, land.Now, "host", "work"));
+            string state = State();
+            if (gone < 0 && state == "removed") gone = land.Now;
+            Require(gone < 0 || state == "removed", $"Tick {land.Now}: she knew it at {gone}, and now it's {state}.");
+            if (gone > 0 && land.Game.ReadAutonomy(new("ada")).Actor!.Sightings.All(s => s.SiteId != "hill" || land.Now - s.Tick >= 40)) without++;
+        }
+        Require(gone > 0 && without > 0, $"Setup: she knew it from {gone} on, and for {without} ticks without the hill. {JsonSerializer.Serialize(land.Game.ReadAutonomy(new("ada")).Actor, EngineSession.Json)}");
     }
 
     /// <summary>From looks before the first ladder, only today's borders are known.</summary>
@@ -218,6 +381,8 @@ internal static partial class CapabilityLaddersContract
         using var land = Memories(directory, "saves");
         // Nobody gets into the den, either, but no way leads there from the camp. So there's nothing to hide.
         Require(land.Game.ReviseHabitat(new(++land.Map, "add", "lake")) && land.Game.ReviseHabitat(new(++land.Map, "connect", "camp", "lake")) && land.Game.ReviseHabitat(new(++land.Map, "add", "den")), "Setup");
+        Require(land.Game.ReviseHabitat(new(++land.Map, "add", "pit")) && land.Game.ReviseHabitat(new(++land.Map, "connect", "camp", "pit")), "Setup");
+        land.Game.BindRegionSite(new("bind-pit", 0, "mine land", "pit"));
         land.Game.DefineRegion(new("def-den", 0, "den land", SiteIds: ["den"], AllowedAffiliations: ["guild"]));
         land.Game.SetRegionPolicy(new("pol-den", 0, "den land", GateTransit: true, AllowNeutralAccess: false));
         Border(land, true);
@@ -227,8 +392,8 @@ internal static partial class CapabilityLaddersContract
         land.Reopen();
         static JsonNode Look(JsonObject save, int who = 0) => save["behavior"]!["autonomy"]!["minds"]![who]!["sightings"]![0]!;
         var saved = SaveEdits.Read(land.Slot);
-        Require(Look(saved)["hidden"]!.ToJsonString() == "[\"mine\"]" && Look(saved, 1)["hidden"]!.ToJsonString() == "[]", $"Setup: {Look(saved).ToJsonString()} and {Look(saved, 1).ToJsonString()}.");
-        foreach (var hidden in new Func<JsonArray>[] { () => new("nowhere"), () => new("mine", "mine"), () => new("mine", null), () => new("mine", "island") })
+        Require(Look(saved)["hidden"]!.ToJsonString() == "[\"mine\",\"pit\"]" && Look(saved, 1)["hidden"]!.ToJsonString() == "[]", $"Setup: {Look(saved).ToJsonString()} and {Look(saved, 1).ToJsonString()}.");
+        foreach (var hidden in new Func<JsonArray>[] { () => new("nowhere"), () => new("mine", "mine"), () => new("mine", null), () => new("mine", "island"), () => new("pit", "mine") })
             land.Edited("Invalid remembered map", s => Look(s)["hidden"] = hidden());
         land.Edited("Invalid remembered map", s => Look(s, 1)["hidden"] = new JsonArray("mine"));
     }

@@ -249,7 +249,7 @@ internal sealed partial class Behavior
         var prior=(old?.Exits??[]).Concat(old?.Closed??[]).Concat(old?.Removed??[]).ToHashSet();
         var missing=prior.Where(x=>!now.Exits.Contains(x)).Order(StringComparer.Ordinal).ToArray();
         // Behind a border, nobody can tell whether a place is still there. Who knew before still knows.
-        var removed=missing.Where(x=>retiredSites.Contains(x) && (old!.Removed?.Contains(x)==true || !HiddenFrom(actorId,site.SiteId,x))).ToArray();
+        var removed=missing.Where(x=>retiredSites.Contains(x) && (old!.Removed?.Contains(x)==true || !HiddenFrom(actorId,site.SiteId,x) || elsewhere.Any(s=>s.Removed?.Contains(x)==true))).ToArray();
         var closed=missing.Except(removed).ToArray();
         bool lostMany=removed.Length>MaxNeighborsPerSite, closedMany=now.Exits.Length+closed.Length>MaxNeighborsPerSite;
         if (lostMany || closedMany)

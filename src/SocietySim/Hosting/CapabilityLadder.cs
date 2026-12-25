@@ -211,15 +211,15 @@ internal sealed partial class Behavior
         var gone = new HashSet<string>(StringComparer.Ordinal);
         var heard = new Dictionary<(string Site, string Kind), (long Observed, int Certain, int Amount)>();
         var doubts = new Dictionary<(string Site, string Kind), List<(long Observed, int Amount)>>();
-        foreach (var (first, who) in kin.SelectMany(k => k.Select(m => (k.First(), m))))
+        foreach (string who in members)
         {
             // Everybody sees the place that they are in, but a question isn't a visit, so nobody keeps it.
             foreach (var s in minds.TryGetValue(who, out var mind) ? Seen(mind) : [])
             {
                 if (!looks.TryGetValue(s.SiteId, out var same)) looks[s.SiteId] = same = new(StringComparer.Ordinal);
                 var glance = new Glance(s, s.SiteId == mind!.Place && !OnTheWay(mind), who);
-                // Of all looks that hid the same, only the newest one matters.
-                string hid = s.Hidden == null ? $"kin {first}" : string.Concat(s.Hidden.Select(to => $"{to.Length}:{to}"));
+                // Of all looks that hid the same, only the newest one matters. Of a look that doesn't say what was hidden, nobody knows which others are like it.
+                string hid = s.Hidden == null ? $"by {who}" : string.Concat(s.Hidden.Select(to => $"{to.Length}:{to}"));
                 if (!same.TryGetValue(hid, out var other) || glance.CompareTo(other) > 0) same[hid] = glance;
                 gone.UnionWith(s.Removed ?? []);
             }
