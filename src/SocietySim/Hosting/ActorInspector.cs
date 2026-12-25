@@ -117,7 +117,7 @@ public sealed partial class EngineSession
         // The latest tick is that of any event, also of a private one. The daily clock moves with those too.
         if (request.AsOfTick == null && request.ObserverId != null && affect?.HasDailyPolicy == true)
             throw new ArgumentException("Supply asOfTick for an observer when there's daily mood.");
-        long asOf = request.AsOfTick ?? CurrentMaxTick();
+        long asOf = request.AsOfTick ?? LastEventTick();
         var identity = identities?.Resolve(new(ActorId: request.ActorId));
         var lc = lifecycle?.View(new(ActorId: request.ActorId)).Actors.FirstOrDefault();
         var hhList = households?.View(new(ActorId: request.ActorId, AsOfTick: asOf)).Households ?? [];

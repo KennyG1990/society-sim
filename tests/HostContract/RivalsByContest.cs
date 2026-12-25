@@ -13,7 +13,7 @@ internal static class RivalsByContestContract
     private static void Refused(Action call, string what)
     {
         try { call(); }
-        catch (ArgumentException) { return; }
+        catch (Exception x) when (x is ArgumentException or InvalidOperationException) { return; }
         throw new Exception($"Expected a refusal: {what}");
     }
 
@@ -25,6 +25,8 @@ internal static class RivalsByContestContract
         FromTheRecord(Path.Combine(directory, "record.sim"));
         OnlyTogether(Path.Combine(directory, "together.sim"));
         foreach (string? encoding in new[] { null, "br1", "br2" }) Saved(Path.Combine(directory, $"saved-{encoding}.sim"), encoding);
+        TwoGroups(Path.Combine(directory, "groups.sim"));
+        NoLongerAWitness(Path.Combine(directory, "witness.sim"));
         BrokenSaves(Path.Combine(directory, "broken.sim"));
         Names(Path.Combine(directory, "names.sim"));
         Console.WriteLine("PASS: #582 #585 rivals by the latest contest with each person, also from recorded ones, and names for witnesses");
@@ -67,6 +69,38 @@ internal static class RivalsByContestContract
         game.RecordSocial(new("oops", 12, "ann", "withdraw", Reference: "b3"));
         Refused(() => game.RecordSocial(Rival("r", 12, "ann", "bob", "b3")), "a contest that's withdrawn");
         Require(Rivals(game, "ann") == "cleo:c1 dan:d1", Rivals(game, "ann"));
+    }
+
+    // It's the latest contest in that group. One in another group since then changes nothing, and a save with such a rival opens.
+    private static void TwoGroups(string slot)
+    {
+        using var game = Town(slot);
+        game.RecordSocial(new("in-guild", 0, "ann", "found", Subject: "guild"));
+        game.RecordSocial(new("in-guild-bob", 0, "bob", "join", Subject: "guild"));
+        Meet(game, "t1", 1, "ann", "bob");
+        Require(game.RecordSocial(new("g1", 2, "ann", "contest", Other: "bob", Subject: "guild")), "Setup: in the guild.");
+        Refused(() => game.RecordSocial(Rival("r", 3, "ann", "bob", "g1")), "a contest in another group");
+        Require(game.RecordSocial(Rival("ab", 3, "ann", "bob", "t1")), "The latest one in town.");
+        game.Save();
+        using var again = EngineSession.Connect(World(), Copy(slot));
+        Require(Rivals(again, "ann") == "bob:t1", Rivals(again, "ann"));
+    }
+
+    // Somebody who saw a contest loses the ability to be a witness later. The save opens all the same, also without the social part.
+    private static void NoLongerAWitness(string slot)
+    {
+        var parts = World() with { Enable = ["identity", "memory"] };
+        using (var game = Town(slot))
+        {
+            Require(game.RecordContest(new("k1", 1, "battle", "pewter", ["ann", "bob"], ["ann"], ["cleo"])), "k1");
+            game.RecordSocial(Rival("ab", 2, "ann", "bob", "k1"));
+            game.BindActor(new("cleo", "cleo", "person", Capabilities: [], ExpectedRevision: 1));
+            Refused(() => game.RecordContest(new("k2", 2, "battle", "pewter", ["ann", "bob"], ["ann"], ["cleo"])), "somebody who can't be a witness");
+            game.Save();
+        }
+        using (var again = EngineSession.Connect(World(), Copy(slot))) Require(Rivals(again, "ann") == "bob:k1" && again.ContestStatus().Contests.Length == 1, "It opens.");
+        using (var again = EngineSession.Connect(parts, Copy(slot))) Require(again.Recall("cleo").Length == 1, "It opens without the social part.");
+        SaveEdits.Refuse(World(), slot, "Inconsistent", save => save["contests"]!["outcomes"]![0]!["witnesses"]![0] = "nobody");
     }
 
     private static void FromTheRecord(string slot)

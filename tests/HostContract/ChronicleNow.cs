@@ -12,6 +12,7 @@ internal static class ChronicleNowContract
     public static void Check(string directory)
     {
         AsOfNow(Path.Combine(directory, "now"));
+        LookingAtSomebody(Path.Combine(directory, "look"));
         KnownByEitherId(Path.Combine(directory, "ids"));
         OnlyTheLatest(Path.Combine(directory, "latest"));
         Console.WriteLine("PASS: #581 #586 the chronicle answers for now, and only works out what it shows");
@@ -62,6 +63,18 @@ internal static class ChronicleNowContract
             Require(Seen(game, "bob") == (tick < 50 ? "dry:hearsay:saw" : "") && Seen(game, "ann") == (tick < 50 ? "dry:witnessed:saw" : "dry:witnessed:"), $"At {tick}: {Seen(game, "ann")} / {Seen(game, "bob")}");
             Require(Seen(game, "bob", 49) == "dry:hearsay:saw" && Seen(game, "bob", 50) == "", "A tick that's named counts as before.");
         }
+    }
+
+    // Whoever looks at somebody else goes by what they know themselves, and by now as well.
+    private static void LookingAtSomebody(string slot)
+    {
+        using var game = Town(slot);
+        game.RecordSocial(new("saw", 5, "ann", "see", Subject: "well", Predicate: "state", Value: "dry", Until: 50));
+        game.RecordSocial(new("said", 6, "ann", "tell", Other: "bob", Reference: "saw"));
+        game.RecordChronicle(new("search", 6, "search", 50, "Bob looked for water.", Actors: ["bob"], EvidenceIds: ["saw"]));
+        game.Learn(new("feast", "chronicle", "canon", "host", 1_000, "There will be a feast.", ["ann"]));
+        string Sees(string who) => string.Join(" ", game.InspectActor(new("bob", "actor", who)).Epistemic.Chronicle!.Entries.Select(e => $"{e.EntryId}:{e.Basis}:{string.Join(",", e.EvidenceIds)}"));
+        Require(Sees("ann") == "search:witnessed:saw" && Sees("bob") == "search:hearsay:saw" && Sees("cleo") == "", $"{Sees("ann")} / {Sees("bob")} / {Sees("cleo")}");
     }
 
     private static void KnownByEitherId(string slot)
