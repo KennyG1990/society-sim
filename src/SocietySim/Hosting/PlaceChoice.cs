@@ -113,7 +113,10 @@ public sealed partial class EngineSession
     {
         ArgumentNullException.ThrowIfNull(input);
         CheckForkMutation(input.Tick);
-        return RecordApplied(Decisions.ReportHome(input, identities!), input.Tick, "behavior", "reportHome", actorId: input.ActorId, siteId: input.SiteId);
+        var before = Decisions.WhereaboutsOf([input.ActorId]);
+        bool applied = Decisions.ReportHome(input, identities!);
+        if (applied) Decisions.NoteChanges(before, identities!.ActorIds);
+        return RecordApplied(applied, input.Tick, "behavior", "reportHome", actorId: input.ActorId, siteId: input.SiteId);
     }
 
     public CharacterView CharacterStatus(CharacterQuery query) => Decisions.CharacterStatus(query);
@@ -132,7 +135,10 @@ internal sealed record CharacterState(Character Given)
     public Dictionary<string, long>? LivedIn { get; init; }
 }
 
-internal sealed record PlaceChoiceImage(Rubric[]? Rubrics = null, CharacterState[]? Characters = null);
+internal sealed record PlaceChoiceImage(Rubric[]? Rubrics = null, CharacterState[]? Characters = null)
+{
+    public HomeBelief[]? Beliefs { get; init; }
+}
 
 internal sealed partial class Behavior
 {
@@ -344,7 +350,7 @@ internal sealed partial class Behavior
         string who = m.Profile.ActorId;
         var asked = only?.ToHashSet(StringComparer.Ordinal);
         var known = Seen(m).ToDictionary(s => s.SiteId, StringComparer.Ordinal);
-        var homes = (society?.KnownPeers(who) ?? []).Select(p => (Peer: p, Site: HomeOf(p))).Where(p => p.Site != null)
+        var homes = (society?.KnownPeers(who) ?? []).Select(p => (Peer: p, Site: HomeFor(who, p))).Where(p => p.Site != null)
             .ToLookup(p => p.Site!, p => p.Peer, StringComparer.Ordinal);
         foreach (var route in Routes(m.Place, known, who))
             if (known.TryGetValue(route.Place, out var seen) && asked?.Contains(route.Place) != false &&
@@ -406,7 +412,7 @@ internal sealed partial class Behavior
         if (query.Options is { } options)
         {
             Require(options.Length <= MaxOptions, $"Up to {MaxOptions} options are allowed.");
-            known = [.. options.Select(Checked).Select(k => k with { Peers = k.Peers?.Where(p => !Gone(p)).ToArray() })];
+            known = [.. options.Select(Checked).Select(k => k with { Peers = k.Peers?.Where(p => !KnownGone(who, p)).ToArray() })];
             Require(known.Select(k => k.Id).Distinct(StringComparer.Ordinal).Count() == known.Length, "Each option needs its own ID.");
         }
         else
@@ -458,7 +464,7 @@ internal sealed partial class Behavior
     }
 
     private PlaceChoiceImage? CapturePlaceChoice() => rubrics.Count == 0 && characters.Count == 0 ? null :
-        new(rubrics.Count == 0 ? null : [.. rubrics.Values], characters.Count == 0 ? null : [.. characters.Values]);
+        new(rubrics.Count == 0 ? null : [.. rubrics.Values], characters.Count == 0 ? null : [.. characters.Values]) { Beliefs = CaptureHomeBeliefs() };
 
     private void RestorePlaceChoice(PlaceChoiceImage? saved, ActorIdentities ids)
     {
@@ -491,5 +497,6 @@ internal sealed partial class Behavior
                 (c.Start?.Keys ?? Enumerable.Empty<string>()).Union(c.LivedIn?.Keys ?? Enumerable.Empty<string>(), StringComparer.Ordinal).Count() <= MaxLikings, "Invalid saved likings.");
             Require(characters.TryAdd(c.Given.ActorId, c), "Duplicate saved character.");
         }
+        RestoreHomeBeliefs(saved.Beliefs, ids);
     }
 }

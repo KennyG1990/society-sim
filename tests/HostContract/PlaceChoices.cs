@@ -8,7 +8,7 @@ using System.Text.Json.Nodes;
 using SocietySim.Hosting;
 
 /// <summary>Everybody weighs places by their own character and takes one that's good enough for them (#471, #307).</summary>
-internal static class PlaceChoicesContract
+internal static partial class PlaceChoicesContract
 {
     private static void Require(bool ok, string message)
     {
@@ -38,6 +38,7 @@ internal static class PlaceChoicesContract
         CheckRegions(directory);
         CheckForks(directory);
         CheckNeighbours(directory);
+        CheckHomeNews(directory);
         CheckFamily(directory);
         CheckReasons(directory);
         CheckNesting(directory);
@@ -59,13 +60,15 @@ internal static class PlaceChoicesContract
     /// <summary>A town whose people wander everywhere, because nobody ever finds anything to eat.</summary>
     private sealed class Town : IDisposable
     {
+        private readonly bool doors;
         private readonly HostManifest manifest;
         internal readonly string Slot;
         internal EngineSession Game;
         internal long Now;
         internal int Map;
+        private int errands;
 
-        internal Town(string directory, string name, string[] places, string? encoding = null, int? retain = null, string[]? people = null, int retention = 100_000, HostManifest? manifest = null, bool host = false)
+        internal Town(string directory, string name, string[] places, string? encoding = null, int? retain = null, string[]? people = null, int retention = 100_000, HostManifest? manifest = null, bool host = false, bool doors = false)
         {
             this.manifest = manifest ??= Manifest(encoding, retain);
             Slot = Path.Combine(directory, $"choice-{name}-{encoding ?? "plain"}.sim");
@@ -73,7 +76,16 @@ internal static class PlaceChoicesContract
             Game.DefineNeed(new("food", 100, 1));
             Game.DefineResource(new("bread", 100));
             Game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 60)]));
-            Game.SetupAutonomy(new([new("hub", places, []), .. places.Select(p => new Site(p, ["hub"], []))], Execution: host ? "host" : "sim", Retention: retention));
+            this.doors = doors;
+            if (doors)
+            {
+                Game.DefineNeed(new("company", 100, 0));
+                Game.DefineResource(new("door", 1_000_000));
+                Game.DefineAction(new("call", 1, "door", 1, 1, [new("company", 1)]));
+                foreach (string p in places.Append("hub")) Game.SupplyTarget(new("door-" + p, "door", 1_000_000, 1));
+            }
+            string[] At(string place) => doors ? ["door-" + place] : [];
+            Game.SetupAutonomy(new([new("hub", places, At("hub")), .. places.Select(p => new Site(p, ["hub"], At(p)))], Execution: host ? "host" : "sim", Retention: retention));
             foreach (string who in people ?? ["ada", "bob"]) Join(who);
         }
 
@@ -81,7 +93,18 @@ internal static class PlaceChoicesContract
         {
             Game.BindActor(new(who, who, "worker"));
             Game.AddNeed(new(who, "food", 10));
+            if (doors) Game.AddNeed(new(who, "company", 100));
             Game.EnrollActor(new(who, home, 80));
+        }
+
+        internal long Clock => Game.ReadAutonomy(new()).Tick;
+
+        /// <summary>They have something to do there and aren't hungry, so they go.</summary>
+        internal void Send(string who, string site)
+        {
+            if (Game.ReadBehavior(new(who)).Levels!.Any(l => l.NeedId == "food"))
+                Game.ReportNeedDelta(new(manifest.World, $"meal{errands}", who, "food", 100, Clock, "host", "a meal"));
+            Require(Game.SetCommitment(new(who, $"errand{++errands}", "guild", 1, "call", Clock, Clock + 60, 90, "door-" + site)), $"Setup: {who} is sent to {site}.");
         }
 
         internal void Change(string kind, string site, string? other = null, int? value = null) =>
@@ -546,10 +569,11 @@ internal static class PlaceChoicesContract
     /// <summary>Somebody they like draws them, somebody they don't like keeps them away, and nobody follows the dead.</summary>
     private static void CheckNeighbours(string directory)
     {
-        using var town = new Town(directory, "near", ["east", "west"], people: []);
+        using var town = new Town(directory, "near", ["east", "west"], people: [], doors: true);
         var game = town.Game;
         // Without a report, people live where they were enrolled.
-        foreach (string who in new[] { "ada", "friend", "foe" }) town.Join(who, "east");
+        town.Join("ada", "east");
+        foreach (string who in new[] { "friend", "foe" }) Stay(town, who, "east");
         game.SetCharacter(new("foe", 1));
         game.ReportHome(new("foe", 1, 0, "west"));
         game.RecordLifecycle(new("start", 0, "friend", "arrive"));
@@ -566,18 +590,35 @@ internal static class PlaceChoicesContract
         // Offers name who's there, whether or not they have a home.
         var table = game.ChoosePlace(new("ada", "near") { Options = [new("t1") { Peers = ["foe"] }, new("t2") { Peers = ["friend", "foe"] }, new("t3")] });
         Require(table.Choice == (east + west > 0 ? "t2" : "t3"), $"At the tables: {table}.");
-        // They move.
+        // They move while Ada is away, and she hears of it when they meet again.
+        void Go(string site)
+        {
+            town.Send("ada", site);
+            Until(town, $"Ada is at the {site}", () => Is(town, "ada", site));
+        }
+        void Away() => Go("hub");
+        void Meet() => Go("east");
         game.SetCharacter(new("friend", 1));
-        game.ReportHome(new("friend", 1, town.Now, "west"));
+        Away();
+        game.ReportHome(new("friend", 1, town.Clock, "west"));
+        Require(At("east") == east && At("west") == west, "Ada knows of a move that nobody told her about.");
+        Meet();
         Require(At("east") == 0 && At("west") == east + west, "A friend who moved still counts where they were.");
-        game.ReportHome(new("friend", 2, town.Now));
+        Away();
+        game.ReportHome(new("friend", 2, town.Clock));
+        Meet();
         Require(At("west") == west && At("east") == 0, "A friend without a home counts somewhere.");
-        game.ReportHome(new("friend", 3, town.Now, "east"));
+        Away();
+        game.ReportHome(new("friend", 3, town.Clock, "east"));
+        Meet();
         Require(At("east") == east, "A friend who came back doesn't count.");
-        game.RecordLifecycle(new("end", town.Now, "friend", "death"));
+        Away();
+        game.RecordLifecycle(new("end", town.Clock, "friend", "death"));
+        Require(At("east") == east, "Ada knows of a death that nobody told her about.");
+        Meet();
         Require(At("east") == 0, "The home of somebody who died still draws people.");
         Refused("Unknown, departed, in-transit or retired actor.", () => game.ChoosePlace(new("friend", "near")));
-        Refused("Unknown, departed, in-transit or retired actor.", () => game.ReportHome(new("friend", 4, town.Now)));
+        Refused("Unknown, departed, in-transit or retired actor.", () => game.ReportHome(new("friend", 4, town.Clock)));
         CheckGone(directory);
     }
 
@@ -596,6 +637,7 @@ internal static class PlaceChoicesContract
         game.SetCharacter(new("kid", 1));
         game.ReportHome(new("kid", 1, 0, "hub"));
         long Hub() => game.ChoosePlace(new("ada", "near") { Explain = true }).Places!.Single(p => p.Id == "hub").Score;
+        // Everything happens where she is, so she sees it.
         long kid = Hub();
         game.RecordSocial(new("help2", 0, "ben", "help", "ada"));
         Require(kid > 0 && Hub() == 2 * kid, $"Both draw her: {kid}, {Hub()}.");

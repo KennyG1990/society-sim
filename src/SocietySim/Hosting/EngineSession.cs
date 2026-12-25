@@ -1142,7 +1142,14 @@ public sealed partial class EngineSession : IDisposable
             parkedCommandActors?.Contains(e.ActorId) == true ||
             institution?.HasFacilityRole(e.ActorId)==true))
             throw new ArgumentException("Settle existing commitments before exit. Enable dormant commerce for this check.");
+        var whereabouts = e.Kind == "exit" ? behavior?.WhereaboutsOf([e.ActorId]) : null;
         bool applied = network.Apply(e,identities!,behavior);
+        if (applied && whereabouts != null) behavior!.NoteChanges(whereabouts, identities!.ActorIds);
+        if (applied && e.Other != null && e.Kind is not ("expose" or "courier"))
+        {
+            behavior?.ShareNews([e.ActorId, e.Other]);
+            behavior?.ShareNewsWhere([e.ActorId, e.Other]);
+        }
         if (applied && e.Kind == "expose" && affect != null && !Departed(e.ActorId))
         {
             bool autoApplied = affect.Record(
@@ -1779,6 +1786,9 @@ public sealed partial class EngineSession : IDisposable
             LifecycleTick,
             SocialEventCount,
             LifecycleEventCount);
+        // Whoever mourns knows.
+        if (applied && request.Kind == "bereavement" && (lifecycle?.TryGetDeathBereavement(request.EvidenceId, request.ActorId, request.Tick, request.Site, out string dead) == true ? dead : request.OtherActorId) is { } mourned)
+            behavior?.Learns(request.ActorId, mourned);
         return RecordApplied(applied, request.Tick, "affect", request.Kind, eventId: request.EventId,
             actorId: request.ActorId, otherActorId: request.OtherActorId, siteId: request.Site,
             referenceId: request.EvidenceId, amount: request.Intensity, isPrivate: request.Private);
@@ -2061,12 +2071,14 @@ public sealed partial class EngineSession : IDisposable
             if (affect?.HasDailyPolicy == true && request.MigrantIds is { Length: > 0 } && request.Tick < AffectTick)
                 throw new ArgumentException("Caravan migration predates existing daily mood history.");
         }
+        var whereabouts = behavior?.WhereaboutsOf(request.MigrantIds?.Distinct(StringComparer.Ordinal) ?? []);
         bool applied = book.DispatchCaravan(request, identities!, ActiveDepSeq, CheckCaravanParticipantFree, CheckMigrantEligible,
             economy, commerce, lifecycle, chronicle, SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
         bool recorded = RecordApplied(
             applied, request.Tick, "network", "dispatchCaravan", eventId: request.EventId, actorId: request.LeaderId,
             siteId: request.FromSiteId, subjectId: request.ToSiteId, referenceId: request.CaravanId,
             amount: request.CoinEscrow == 0 ? null : request.CoinEscrow);
+        if (applied && whereabouts != null) behavior!.NoteChanges(whereabouts, identities!.ActorIds, book.CaravanTravelers(request.CaravanId));
         if (applied && request.MigrantIds is { Length: > 0 })
         {
             foreach (string m in request.MigrantIds.OrderBy(id => id, StringComparer.Ordinal))
@@ -2090,6 +2102,7 @@ public sealed partial class EngineSession : IDisposable
                 book.CaravanMigrants(request.CaravanId).Length > 0 && request.Tick < AffectTick)
                 throw new ArgumentException("Caravan abort return predates existing daily mood history.");
         }
+        var whereabouts = behavior?.WhereaboutsOf(book.CaravanMigrants(request.CaravanId));
         bool applied = book.ReportCaravanEvent(request, identities!, ActiveDepSeq, economy, commerce, lifecycle, chronicle,
             SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
         bool recorded = RecordApplied(
@@ -2098,6 +2111,7 @@ public sealed partial class EngineSession : IDisposable
             referenceId: request.CaravanId, amount: request.CoinLost == 0 ? null : request.CoinLost);
         if (applied && request.Kind == "abort")
         {
+            if (whereabouts != null) CaravanIsBack(whereabouts, book.CaravanTravelers(request.CaravanId));
             foreach (string m in book.CaravanMigrants(request.CaravanId))
                 affect?.ReanchorActorAt(m, request.Tick, behavior, identities, social, EmitDailyMoodDelta);
         }
@@ -2115,6 +2129,7 @@ public sealed partial class EngineSession : IDisposable
             if (affect?.HasDailyPolicy == true && book.CaravanMigrants(request.CaravanId).Length > 0 && request.Tick < AffectTick)
                 throw new ArgumentException("Caravan arrival predates existing daily mood history.");
         }
+        var whereabouts = behavior?.WhereaboutsOf(book.CaravanMigrants(request.CaravanId));
         bool applied = book.ArriveCaravan(request, identities!, ActiveDepSeq, economy, commerce, lifecycle, chronicle,
             SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
         bool recorded = RecordApplied(
@@ -2123,10 +2138,19 @@ public sealed partial class EngineSession : IDisposable
             referenceId: request.CaravanId);
         if (applied)
         {
+            if (whereabouts != null) CaravanIsBack(whereabouts, book.CaravanTravelers(request.CaravanId));
             foreach (string m in book.CaravanMigrants(request.CaravanId))
                 affect?.ReanchorActorAt(m, request.Tick, behavior, identities, social, EmitDailyMoodDelta);
         }
         return recorded;
+    }
+
+    // They traveled together, and now they tell those around them.
+    private void CaravanIsBack(Whereabouts[] migrants, string[] travelers)
+    {
+        behavior!.NoteChanges(migrants, identities!.ActorIds, travelers);
+        behavior.ShareNews(travelers);
+        behavior.ShareNewsWhere(travelers);
     }
 
     public bool SendDelayedMessage(DelayedMessageRequest request)

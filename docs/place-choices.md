@@ -59,7 +59,15 @@ Two things can change a weight for one person:
 - `leanings` give percent for a leaning of 100. With `"calm":150`, somebody with 100 counts quiet two and a half times, somebody with 0 counts it once, and somebody with -100 counts it against the place.
 - `family` is an activity family. The person's [inclination and experiences](inclinations.md) with it make the weight larger or smaller.
 
-**Peers** live where `reportHome` says, or else where they were enrolled. The affinity comes from the [relationships](social.md) that the engine keeps. Nobody follows somebody who has died or left, and that goes for the `peers` of an option, too. For now, people know at once when somebody moves, dies or leaves, even far away.
+**Peers** live where `reportHome` says, or else where they were enrolled. The affinity comes from the [relationships](social.md) that the engine keeps. Nobody follows somebody they know to have died or left, and that goes for the `peers` of an option, too.
+
+**News** about where somebody lives travels with people. Whoever is with a person or at their home sees them move, die or leave. Everybody else goes by what they heard last, until one of these happens:
+
+- They get to the new home, or to the old one. An empty home only tells them that the person doesn't live there any more. It doesn't say where they went, or whether they're alive.
+- They're at the same place as somebody who knows more, or `recordSocial` records something between the two (except for `courier` and `expose`). The newest news wins.
+- They [mourn](affect.md) the person, inherit from them, or travel in the same caravan.
+
+Whoever is asleep or on the way hears nothing until they wake up or arrive. All this starts with the first rubric that has `peers`: everybody knows what happened before. Everybody also knows where people were enrolled. A save has one entry for each person who hasn't heard the latest about somebody they know.
 
 **Chance** depends on the world, the person, the rubric and the place. It stays the same however often somebody asks.
 

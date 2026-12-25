@@ -402,6 +402,9 @@ internal sealed partial class Social
         return (rel.Trust, rel.Affinity, rel.Rivalry != null, ostracized, rel.CaughtLies ?? 0);
     }
 
+    internal bool Acquainted(string who, string other) =>
+        edges.TryGetValue(who, out var map) && map.ContainsKey(other) || NormTargets?.Invoke(who).Contains(other) == true;
+
     internal IEnumerable<string> KnownPeers(string who)
     {
         IEnumerable<string> peers = edges.TryGetValue(who, out var map) ? map.Keys : [];

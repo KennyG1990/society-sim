@@ -233,11 +233,14 @@ public sealed partial class EngineSession
         if (commerce!=null && e.Tick<commerce.Tick) throw new ArgumentException("Stale estate.");
         if (e.Tick < CommandTick) throw new ArgumentException("Estate settlement predates existing command history.");
         if (e.Tick < SensorsObserverTick(owner)) throw new ArgumentException("Estate settlement predates existing sensor observation history.");
+        var whereabouts = behavior?.WhereaboutsOf([owner]);
         council.Execute(e,social,economy!,civic,identities!,behavior,propertyTransfer:staged!=null);
         if (staged!=null) commerce=staged;
         behavior?.Retire(owner);
         cooperation?.People.Remove(owner);
         social.Apply(new(e.EventId,e.Tick,owner,"exit"),identities!,null);
+        // Whoever inherits hears of it.
+        if (whereabouts != null) behavior!.NoteChanges(whereabouts, identities!.ActorIds, allocations?.Select(h => h.HeirId) ?? (e.Other == null ? null : [e.Other]));
         NotifyCommandActorLost(owner, e.Tick, "exit");
         return true;
     }

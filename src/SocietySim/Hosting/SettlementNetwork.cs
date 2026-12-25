@@ -502,6 +502,7 @@ internal sealed class NetworkBook
         caravans.TryGetValue(caravanId, out var c)
             ? c.MigrantIds.OrderBy(id => id, StringComparer.Ordinal).ToArray()
             : [];
+    internal string[] CaravanTravelers(string caravanId) => caravans.TryGetValue(caravanId, out var c) ? [.. c.AllParticipants.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)] : [];
     internal bool HasActorHistory(string actorId) => actorHistory.Contains(actorId);
     internal HashSet<string> ActiveParticipantsCopy() => new(inTransit.Keys, StringComparer.Ordinal);
     internal HashSet<string> ActorsWithHistoryCopy() => new(actorHistory, StringComparer.Ordinal);

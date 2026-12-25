@@ -127,6 +127,7 @@ internal sealed partial class Behavior
         TrackDiscretionaryActor(mind);
         PlaceContact(mind, true);
         queue.Add(Key(mind));
+        ShareNews(mind.Place);
         return true;
     }
 
@@ -412,6 +413,7 @@ internal sealed partial class Behavior
         IndexTeacher(mind, true);
         if (mind.Waiting) waiting++;
         else queue.Add(Key(mind));
+        if (mind.Step is not { ActionId: null } && (previous == null || previous.Place != mind.Place || previous.Step is { ActionId: null })) ShareNews(mind.Place);
     }
 
     // Stable total order. Never move time past a deferred event, including midway through a tied group.
