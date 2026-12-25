@@ -168,10 +168,18 @@ internal sealed partial class Behavior
         internal required Dictionary<string, long> Ticks { get; init; }
         internal required Dictionary<string, List<Stock>> Stocks { get; init; }
         internal required Dictionary<string, int> Leanings { get; init; }
+        /// <summary>The best level of any member for each skill.</summary>
+        internal required Dictionary<string, int> Skills { get; init; }
+        /// <summary>How pressing each need is.</summary>
+        internal required Dictionary<string, int> Needs { get; init; }
+        internal Dictionary<string, string?> Scouts { get; } = new(StringComparer.Ordinal);
+        internal Lazy<LadderAdvice?>? Unseen { get; set; }
     }
 
-    private GroupView ViewOf(CapabilityPlanQuery q, ActorIdentities ids, Social? society, HashSet<string> kinds)
+    private GroupView ViewOf(CapabilityPlanQuery q, ActorIdentities ids, Social? society, Ladder[] open, LadderFacts facts)
     {
+        var ways = open.SelectMany(l => l.Ways ?? []).ToArray();
+        var kinds = ways.SelectMany(w => w.Supplies ?? []).Select(s => s.Kind).ToHashSet(StringComparer.Ordinal);
         string[] members = [.. ids.ActorIds.Where(a => ids.AffiliationsUnsafe(a)!.Contains(q.AffiliationId, StringComparer.Ordinal) && !Gone(a) && NetworkTransit?.Invoke(a) != true)
             .Order(StringComparer.Ordinal)];
         var seen = new Dictionary<string, Sighting>(StringComparer.Ordinal);
@@ -201,9 +209,17 @@ internal sealed partial class Behavior
             stocks[kind] = [.. known.Where(s => s.Amount > 0).OrderBy(s => s.Ticks).ThenBy(s => s.Site, StringComparer.Ordinal)];
         }
         var leanings = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (string id in ladders.Values.SelectMany(l => l.Leanings?.Keys ?? Enumerable.Empty<string>()).Distinct(StringComparer.Ordinal))
+        foreach (string id in open.SelectMany(l => l.Leanings?.Keys ?? Enumerable.Empty<string>()).Distinct(StringComparer.Ordinal))
             leanings[id] = members.Length == 0 ? 0 : members.Sum(m => characters.GetValueOrDefault(m)?.Given.Leanings?.GetValueOrDefault(id) ?? 0) / members.Length;
-        return new() { Members = members, Seen = seen, Ticks = ticks, Stocks = stocks, Leanings = leanings };
+        var group = new GroupView
+        {
+            Members = members, Seen = seen, Ticks = ticks, Stocks = stocks, Leanings = leanings,
+            Skills = ways.SelectMany(w => w.Skills ?? []).Select(s => s.Domain).Distinct(StringComparer.Ordinal)
+                .ToDictionary(d => d, d => members.Select(m => facts.Skill(m, d)).DefaultIfEmpty(0).Max(), StringComparer.Ordinal),
+            Needs = open.SelectMany(l => l.Serves?.Keys ?? Enumerable.Empty<string>()).Distinct(StringComparer.Ordinal).ToDictionary(n => n, n => Pressure(n, members), StringComparer.Ordinal)
+        };
+        group.Unseen = new(() => ticks.Where(t => !seen.ContainsKey(t.Key)).OrderBy(t => t.Value).ThenBy(t => t.Key, StringComparer.Ordinal).Select(t => LookAt(t.Key, group)).FirstOrDefault(a => a != null));
+        return group;
     }
 
     // How pressing a need is for those who have it, from 0 to 100.
@@ -248,8 +264,7 @@ internal sealed partial class Behavior
             if (!facts.Facility(kind)) missing.Add(new("facility", kind, 0, 1));
         foreach (var skill in way.Skills ?? [])
         {
-            int best = group.Members.Select(m => facts.Skill(m, skill.Domain)).DefaultIfEmpty(0).Max();
-            if (best < skill.Level) missing.Add(new("skill", skill.Domain, best, skill.Level));
+            if (group.Skills[skill.Domain] < skill.Level) missing.Add(new("skill", skill.Domain, group.Skills[skill.Domain], skill.Level));
         }
         return new(way, [.. missing], cost);
     }
@@ -262,7 +277,7 @@ internal sealed partial class Behavior
         Require(sites.ContainsKey(q.SiteId) && !retiredSites.Contains(q.SiteId), "Unknown or retired site.");
         var reached = facts.Reached.ToHashSet(StringComparer.Ordinal);
         var open = ladders.Values.Where(l => !reached.Contains(l.CapabilityId)).Select(l => (Ladder: l, Before: facts.Before(l.CapabilityId))).Where(l => l.Before != null).ToArray();
-        var group = ViewOf(q, ids, society, [.. open.SelectMany(l => l.Ladder.Ways ?? []).SelectMany(w => w.Supplies ?? []).Select(s => s.Kind)]);
+        var group = ViewOf(q, ids, society, [.. open.Select(l => l.Ladder)], facts);
 
         var ways = open.ToDictionary(l => l.Ladder.CapabilityId, l => (l.Ladder.Ways ?? []).Select(w => Look(w, l.Before!, group, reached, facts)).ToArray(), StringComparer.Ordinal);
         var worth = open.ToDictionary(l => l.Ladder.CapabilityId, l => Worth(l.Ladder, group), StringComparer.Ordinal);
@@ -303,7 +318,7 @@ internal sealed partial class Behavior
         foreach (var (leaning, effect) in l.Leanings ?? []) percent += (long)effect * group.Leanings[leaning];
         if (l.Use is int use && use * percent / 100_00 is var points && points != 0) parts.Add(new("use", l.CapabilityId, points));
         foreach (var (need, most) in l.Serves ?? [])
-            if ((long)most * Pressure(need, group.Members) / 100 is var help && help != 0) parts.Add(new("need", need, help));
+            if ((long)most * group.Needs[need] / 100 is var help && help != 0) parts.Add(new("need", need, help));
         return parts;
     }
 
@@ -314,13 +329,18 @@ internal sealed partial class Behavior
         if (score > 0 && supplies.Length > 0)
         {
             var rumor = supplies.SelectMany(g => group.Stocks[g.Id].Where(s => !s.Sure)).OrderBy(s => s.Ticks).ThenBy(s => s.Site, StringComparer.Ordinal).FirstOrDefault();
-            if (rumor != null && Scout(rumor.Site, group) is { } goes) return new("look") { ActorId = goes, SiteId = rumor.Site };
+            if (rumor != null && LookAt(rumor.Site, group) is { } check) return check;
             var prices = view.Way.Supplies!.Where(s => supplies.Any(g => g.Id == s.Kind)).Select(s => s.Trade).ToArray();
             if (supplies.Length == view.Missing.Length && prices.All(p => p != null) && prices.Sum(p => (long)p!.Value) < score) return new("trade");
-            foreach (var (site, _) in group.Ticks.Where(t => !group.Seen.ContainsKey(t.Key)).OrderBy(t => t.Value).ThenBy(t => t.Key, StringComparer.Ordinal))
-                if (Scout(site, group) is { } looks) return new("look") { ActorId = looks, SiteId = site };
+            if (group.Unseen!.Value is { } explore) return explore;
         }
         return new("without");
+    }
+
+    private LadderAdvice? LookAt(string site, GroupView group)
+    {
+        if (!group.Scouts.TryGetValue(site, out string? who)) group.Scouts[site] = who = Scout(site, group);
+        return who == null ? null : new("look") { ActorId = who, SiteId = site };
     }
 
     // Counts backward from the place, so one search is enough for everybody.
