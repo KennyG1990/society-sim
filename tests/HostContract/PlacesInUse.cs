@@ -267,6 +267,7 @@ internal static class PlacesInUseContract
         CheckSavedAgain(root);
         CheckNotes(root);
         CheckClosedNotes(root);
+        CheckClosedNotesOfTwo(root);
         CheckYears(root);
         Console.WriteLine("PASS: PlacesInUse (#415, #478) retired sites, exits that are gone and detached targets make room again, and people don't note lost places forever.");
     }
@@ -750,6 +751,42 @@ internal static class PlacesInUseContract
         world.Change("retire", last[0]);
         world.LookAround("p0");
         Require(State(last[0]) == "removed" && world.Seen("p0", "hub").Removed!.SequenceEqual([last[0]]), $"She must notice that it's gone, got {State(last[0])}.");
+    }
+
+    /// <summary>Two places lose the same roads. Neither memory may keep the other one's notes forever.</summary>
+    private static void CheckClosedNotesOfTwo(string root)
+    {
+        using var world = new World(root, "closed-two", people: 1);
+        int walks = 0;
+        void SeeBoth()
+        {
+            long tick = world.Game.ReadAutonomy(new()).Tick;
+            world.Game.ReportNeedDelta(new("places", $"hungry{walks++}", "p0", "food", -60, tick, "host", "work"));
+            bool Been() => world.Mind("p0").Sightings.Any(s => s.SiteId == "kitchen" && s.Tick > tick);
+            for (int i = 0; i < 50 && !Been(); i++) world.Advance(5);
+            Require(Been(), "Setup: she must have been in the kitchen.");
+            world.LookAround("p0");
+        }
+        string[] last = [];
+        for (int trees = 0; trees < 200; trees += 25)
+        {
+            last = [.. Enumerable.Range(trees, 25).Select(i => world.Place($"tree{i:000}"))];
+            foreach (string tree in last) foreach (string from in new[] { "hub", "kitchen" }) world.Change("connect", from, tree);
+            SeeBoth();
+            foreach (string tree in last) foreach (string from in new[] { "hub", "kitchen" }) world.Change("disconnect", from, tree);
+            SeeBoth();
+            foreach (string place in new[] { "hub", "kitchen" })
+            {
+                var seen = world.Seen("p0", place);
+                Require(seen.Closed!.Length + seen.Exits.Length <= Exits && last.All(seen.Closed.Contains),
+                    $"After {trees + 25} trees she keeps {seen.Closed.Length} notes about closed roads of the {place}.");
+            }
+        }
+        world.Reopen();
+        // When such a place is gone for good, one look is enough, although only the other memory may still name it.
+        world.Change("retire", last[0]);
+        world.LookAround("p0");
+        Require(world.Game.KnownSite(new("p0", last[0])).State == "removed", "She must notice that it's gone.");
     }
 
     private static void CheckYears(string root)

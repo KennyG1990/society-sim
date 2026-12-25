@@ -172,6 +172,7 @@ internal static class OpenStepsContract
         foreach (string? encoding in Encodings) CheckLost(root, encoding);
         CheckLostOnTheWay(root);
         CheckLostResuming(root);
+        foreach (bool due in new[] { true, false }) CheckLostCarrier(root, due);
         CheckEditedSaves(root);
         Console.WriteLine("PASS: OpenSteps (#482) an unanswered step holds back no map changes, ends as it would have, and can end with its lost actor.");
     }
@@ -439,6 +440,43 @@ internal static class OpenStepsContract
         world.Reopen();
         Require(world.Mind("a0") is { Progress: { State: "abandoned", Completed: 2 }, LastResult: { Kind: "unknown" } last } && last.Step == rest &&
             world.Stock("bench") is { Units: 998, Reserved: 0 }, "Only the first half was used up.");
+    }
+
+    /// <summary>Someone is lost while they carry finished goods to the depot. The answers must lead the host to the end.</summary>
+    private static void CheckLostCarrier(string root, bool due)
+    {
+        var manifest = new HostManifest(1, "steps", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]);
+        using var game = EngineSession.Connect(manifest, Path.Combine(root, $"carrier-{due}.sim"));
+        game.DefineNeed(new("rest", 100, 0));
+        game.SetupAutonomy(new([new("shop", ["depot"], []), new("depot", ["shop"], [])], Execution: "host"));
+        game.ReviseHabitat(new(1, "connect", "shop", "depot", 9));
+        game.DefineProcedure(new("job", 1, [new Operation("cut", "raw", "done", 1)]));
+        game.BindActor(new("a0", "a0", "worker"));
+        game.AddNeed(new("a0", "rest", 100));
+        game.EnrollActor(new("a0", "shop"));
+        game.ReportFacility(new("a0", "shop", "boss", 1, 0, true, false, []));
+        game.ReportFacility(new("a0", "depot", "boss", 1, 0, true, true, []));
+        game.OpenOrder(new("order", "a0", "chair", 1, "raw", "job", 1, "done", "depot", "boss", 900, Source: "boss"));
+        Mind Carrier() => game.ReadAutonomy(new("a0")).Actor!;
+        long Tick() => game.ReadAutonomy(new()).Tick;
+        void Advance() => game.AdvanceAutonomy(new(Tick() + 1, 64, game.ReadAutonomy(new()).Batch + 1));
+        for (int i = 0; i < 30 && Carrier().Step is not { Work: null, Destination: "depot" }; i++)
+        {
+            if (Carrier() is { Waiting: true, Step: { } work })
+                game.RespondAutonomy(new("a0", work.Token, true) { Work = new("order", "chair", 1, "done", "shop", "boss") });
+            Advance();
+        }
+        var trip = Carrier().Step!;
+        Require(trip is { Work: null, Destination: "depot" }, "Setup: they must be on the way with the chair.");
+        while (due && !Carrier().Waiting) Advance();
+        string Lost() => Answer(() => game.RetireActor(new("steps", "loss", "a0", 1, 0, Tick(), "lost") { OpenStep = "unknown" }));
+        string Return() => Answer(() => game.ReturnOrder(new("order", "a0", "boss", 0, "shop", "chair", 1, "done")));
+        Require(Lost() == "refused: End the open step first: cancelStep, or an answer once it is due. Then resolve what the actor still holds.", Lost());
+        Require(Return().StartsWith("refused: "), "Setup: the goods can't be settled while the trip is open.");
+        if (due) game.RespondAutonomy(new("a0", trip.Token, false));
+        else game.CancelStep(new("a0", trip.Token, Tick(), "accident", "lost"));
+        Require(Lost() == "refused: Resolve partial order custody before retiring.", Lost());
+        Require(Return() == "true" && Lost() == "true", $"Now the chair is settled and they can go: {Lost()}");
     }
 
     private static void CheckEditedSaves(string root)
