@@ -146,6 +146,16 @@ internal sealed partial class Behavior
         return record == null ? utility : utility * 2 * (record.Wins + 1) / (record.Wins + record.Losses + 2);
     }
 
+    // They have tried it and it hasn't worked once, as far as they remember. While they're still finding out how something is
+    // done, their tests don't count: each one brings them closer.
+    private static bool NeverWorked(Mind mind, ActionRule rule, SeenTarget target)
+    {
+        var record = mind.Experience.FirstOrDefault(e => e.TargetId == target.TargetId && e.ActionId == rule.ActionId && e.Version == rule.Version);
+        if (record is not { Wins: 0 }) return false;
+        var skill = mind.Techniques.FirstOrDefault(t => t.ResourceId == rule.ResourceId);
+        return skill is null or { VerifiedAt: not null } || record.Losses > skill.Tests;
+    }
+
     private Plan? Search(Mind mind, Participant actor, IEnumerable<Option> options, Dictionary<string, Sighting> known,
         bool hazardActive = false, long hereHazardScore = 0) =>
         Search(mind, actor, options, known, null, hazardActive, hereHazardScore).Best;
@@ -381,20 +391,25 @@ internal sealed partial class Behavior
         if (exploreRoute == null) return false;
 
         var coveredNeeds = new HashSet<string>(StringComparer.Ordinal);
+        // What has never worked for them doesn't keep them from looking for something else (#501). It stays in the running, by what they expect of it.
+        bool? second = null;
         foreach (var opt in Options(mind, identity, known, routes, includeRights: agreements.Count > 0))
         {
+            bool failed = NeverWorked(mind, opt.Rule, opt.Target);
+            if (opt.Rule.ActionId == plan?.FollowUp) second = second == true || !failed;
+            if (failed) continue;
             if (!Ways(opt.Route, mind.Place, known, id, hazardActive).Any(way =>
                 Score(actor, opt.Rule, tick + way.Distance, way.Distance, opt.FamilyOverride) is > 0 and var s && (!hazardActive || HazardAllows(way, s, hereHazardScore)))) continue;
             foreach (var e in opt.Rule.Effects)
                 if (e.Delta > 0)
                     coveredNeeds.Add(e.NeedId);
         }
-        if (plan != null)
+        if (plan != null && !NeverWorked(mind, plan.First.Rule, plan.First.Target))
         {
             foreach (var e in plan.First.Rule.Effects)
                 if (e.Delta > 0)
                     coveredNeeds.Add(e.NeedId);
-            if (plan.FollowUp != null && actions.TryGetValue(plan.FollowUp, out var followRule))
+            if (second != false && plan.FollowUp != null && actions.TryGetValue(plan.FollowUp, out var followRule))
             {
                 foreach (var e in followRule.Effects)
                     if (e.Delta > 0)

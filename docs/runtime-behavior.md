@@ -79,7 +79,7 @@ If the capacities differ, multiply each `weight` by (largest capacity ÷ this ca
 
 A pending intent holds units. It grants no energy and creates no witnessed outcome. Execute the host operation once using `intentId` as its idempotency key. Report the actor, exact token, current tick and success. A refusal may arrive before the due tick. A revoked tag prevents success and still permits cancellation. No timeout fabricates a receipt. Reconnect and inspect `lastDecision` to recover outstanding work.
 
-A refusal releases stock. Optional `retryDelay` (0–1,000,000 ticks) stores one private setback per actor. It suppresses that exact action version at that target until the refusal tick plus the delay. Another delayed refusal replaces it. With memory enabled and the actor granted `witness`, one private outcome is recorded. Nothing infers pollination or physical movement from a visit.
+A refusal releases stock. Optional `retryDelay` (0–1,000,000 ticks) stores one private setback per actor. It suppresses that exact action version at that target until the refusal tick plus the delay. Another delayed refusal replaces it. Without a delay they can try again at once. Each failure lowers what they expect of that target, so after a few they [look for something else](persistent-world-resilience.md), if there's a place they haven't seen or a better one they know. With memory enabled and the actor granted `witness`, one private outcome is recorded. Nothing infers pollination or physical movement from a visit.
 
 ## What people remember of their actions
 
