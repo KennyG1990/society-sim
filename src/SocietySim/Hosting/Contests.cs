@@ -28,6 +28,21 @@ internal sealed class ContestBook
     internal long LastTick { get; private set; }
     internal bool HasContest(string id) => byId.ContainsKey(id);
 
+    // When it took place, if it's the latest contest between these two up to that tick. Afterwards others can only have been added at that tick or later, so
+    // in a save one at that very tick doesn't count.
+    internal long? LatestBetween(string id, string one, string other, long upTo, bool reopened = false)
+    {
+        bool Both(ContestOutcome c) => c.Participants.Contains(one, StringComparer.Ordinal) && c.Participants.Contains(other, StringComparer.Ordinal);
+        if (!byId.TryGetValue(id, out var contest) || contest.Tick > upTo || !Both(contest)) return null;
+        bool after = false;
+        foreach (var c in ordered)
+        {
+            if (ReferenceEquals(c, contest)) after = true;
+            else if ((c.Tick > contest.Tick || after && c.Tick == contest.Tick) && (reopened ? c.Tick < upTo : c.Tick <= upTo) && Both(c)) return null;
+        }
+        return contest.Tick;
+    }
+
     private static void Check(bool ok, string msg = "Invalid contest outcome or stakes.")
     {
         if (!ok) throw new ArgumentException(msg);

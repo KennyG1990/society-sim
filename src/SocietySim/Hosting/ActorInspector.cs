@@ -157,7 +157,7 @@ public sealed partial class EngineSession
             heldLots.Length > 0 ||
             activeOrders.Length > 0 ||
             (chronicle != null && chronicle.Query(new(View: "world", InvolvingActor: request.ActorId, Limit: 1),
-                ChronicleEvidenceBasis).TotalEntries > 0);
+                long.MaxValue, null).TotalEntries > 0);
         if (!knownActor)
             throw new ArgumentException($"Unknown actor '{request.ActorId}'.");
 
@@ -222,7 +222,7 @@ public sealed partial class EngineSession
                 ActorId: chroniclePovActor,
                 AsOfTick: asOf,
                 InvolvingActor: request.ActorId,
-                Limit: request.ChronicleLimit), ChronicleEvidenceBasis);
+                Limit: request.ChronicleLimit), asOf, ChronicleEvidence(chroniclePovActor));
 
         ActorAffectView? affectView = affect?.View(
             new(request.ActorId, asOf, ListenerId: externalObserver ? request.ObserverId : null),
