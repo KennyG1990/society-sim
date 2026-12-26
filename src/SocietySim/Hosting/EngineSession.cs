@@ -616,6 +616,7 @@ public sealed partial class EngineSession : IDisposable
             behavior.ActorCanWork=CanWorkLifecycle;
             behavior.ShortageDelta=(atTick,kind,actorId,siteId,ticketId)=>
                 EmitDelta(atTick,"behavior",kind,actorId:actorId,siteId:siteId,referenceId:ticketId);
+            behavior.GroupDelta=(atTick,group,siteId,projectId)=>EmitDelta(atTick,"behavior","groupChoice",siteId:siteId,subjectId:group,referenceId:projectId);
             behavior.HazardDelta=(atTick,kind,actorId,siteId,subjectId,conditionId,severity)=>
                 EmitDelta(atTick,"behavior",kind,actorId:actorId,siteId:siteId,subjectId:subjectId,referenceId:conditionId,amount:severity);
             behavior.DiscretionaryDelta=(atTick,kind,actorId,siteId,subjectId,refId,score)=>
