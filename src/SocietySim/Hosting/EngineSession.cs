@@ -1129,6 +1129,7 @@ public sealed partial class EngineSession : IDisposable
         if (e.Kind=="assemble" || (e.Kind is "join" or "leave" or "support" && e.Subject != null && network.Managed(e.Subject)))
             throw new ArgumentException("Managed membership comes from cooperation policies.");
         if (e.Entry != null) throw new ArgumentException("Invalid social event: entry is only set by the engine.");
+        if (e.TakenBack != null) throw new ArgumentException("Invalid social event: takenBack is only set by the engine.");
         if (network.Repeated(e)) return false;
         if (e.Kind is "courier" or "announceDelivery" or "reading" or "instruction") throw new ArgumentException("Invalid social event: only the engine writes events of this kind.");
         if (e.Subject!=null && (network.Procedure(e.Subject)!=null || e.Mandate!=null) &&

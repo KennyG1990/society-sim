@@ -65,7 +65,7 @@ internal static partial class RandomStoriesContract
         if (kinds.Length > 0) throw new Exception($"{wrong.Count} of {to - from} stories broke a rule: {string.Join("; ", kinds.Select(k => $"{k.First.Rule.Rule}: {k.First.Rule.Reason}"))}");
         // What somebody does next in a story depends on what the engine has answered. So the same digest on another system means that everything went the same way there.
         string digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join("\n", texts.OrderBy(t => t.Key).Select(t => t.Value)))))[..12];
-        Console.WriteLine($"PASS: #541 {to - from} random stories, digest {digest}. In {NobodyStarvesBesideFood.Judged} of them somebody went without for long and could have done something about it.");
+        Console.WriteLine($"PASS: #541 {to - from} random stories, digest {digest}. In {NobodyStarvesBesideFood.Judged} of them somebody went without for long, and nothing kept them from looking for it.");
     }
 
     // What's different in every story.

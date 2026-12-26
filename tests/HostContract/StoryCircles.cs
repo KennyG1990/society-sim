@@ -25,7 +25,8 @@ internal abstract class AfterTheStory : StoryRule
         foreach (var danger in StoryGame.Peek(() => later.HazardStatus(new(ActiveOnly: true)))?.Hazards ?? [])
             // After the highest revision there's no other one.
             if (danger.Revision == long.MaxValue) Safe = false;
-            else later.ReportHazard(new(danger.ConditionId, danger.Scope, danger.Severity, danger.Kind, later.ReadAutonomy(new()).Tick, danger.Revision + 1, danger.Source, danger.Scope == "site" ? danger.SiteIds : null, Active: false));
+            // Its place may be gone by now, so the end doesn't name one.
+            else later.ReportHazard(new(danger.ConditionId, "global", danger.Severity, danger.Kind, later.ReadAutonomy(new()).Tick, danger.Revision + 1, danger.Source, null, Active: false));
         long last = -1;
         int stands = 0;
         for (int i = 0; i < Ticks; i++)
@@ -106,7 +107,7 @@ internal sealed class NobodyStarvesBesideFood : AfterTheStory
     private readonly HashSet<(string From, string To)> closed = [];
     // What they have to find out how to use first.
     private readonly HashSet<string> tried = new(StringComparer.Ordinal);
-    // They've left with a caravan.
+    // They've left with a caravan. They stay left out when it has arrived.
     private readonly HashSet<string> onTheRoad = new(StringComparer.Ordinal);
     // This map doesn't have borders.
     private bool borders;
