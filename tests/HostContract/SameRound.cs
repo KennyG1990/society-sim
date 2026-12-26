@@ -31,6 +31,8 @@ internal static class SameRoundContract
         ThirstyLater(Path.Combine(directory, "thirsty.sim"));
         NothingElseToDo();
         TheySayItsEmpty();
+        ALittleIsNotEnough();
+        FoundABit();
         Buried();
         BrokenSaves(Path.Combine(directory, "broken.sim"));
         Console.WriteLine("PASS: #559 nobody walks the same round for good while there's a place where they haven't been for longer");
@@ -301,10 +303,10 @@ internal static class SameRoundContract
     private static void ThirstyLater(string slot)
     {
         string fed = slot + ".fed.sim";
-        using (var game = Town("start>home:1 home-m:1 m-a:1 home-b:3", "a=water", 2, g =>
+        using (var game = Town("start>home:1 home-m:1 m-a:1 home-b:3", "a=water b=bread", 2, g =>
         {
             g.DefineNeed(new("food", 100, 0)); g.DefineNeed(new("water", 100, 1, 5));
-            g.DefineAction(new("eat", 1, "water", 1_000_000, 1, [new("food", 100)])); g.DefineAction(new("drink", 1, "water", 2, 1, [new("water", 100)]));
+            g.DefineAction(new("eat", 1, "bread", 1_000_000, 1, [new("food", 100)])); g.DefineAction(new("drink", 1, "water", 2, 1, [new("water", 100)]));
         }, slot: slot))
         {
             Fill(game, "water");
@@ -317,12 +319,15 @@ internal static class SameRoundContract
             Require(Walk(log) == "1>home 2>m 3>a 4>m 5>home 6>m 7>a 7:drink", $"Back to where she was: {Walk(log)}");
         }
         SaveEdits.Refuse(World, slot, "Invalid search for a need.", save => save["behavior"]!["autonomy"]!["minds"]![0]!["lookout"]!["needs"]![1]!["since"] = 7);
-        // Somebody gives her something to eat. Now it's only about the water, and where she was before that no longer matters.
+        // Somebody gives her enough to eat, and the well runs dry. After as long as she can remember things it's only about the water, and where she was before that no longer matters.
         using (var game = EngineSession.Connect(World, fed))
         {
-            game.ReportNeedDelta(new("round", "gift", Who, "food", 5, 6, "guild", "gift"));
-            To(game, 7);
-            Require(Ann(game).Lookout is { Needs: [{ NeedId: "water" }] } looks && looks.Places.All(p => p.SiteId != "start"), $"Setup: she got some bread. {JsonSerializer.Serialize(Ann(game).Lookout)}");
+            game.ReportNeedDelta(new("round", "gift", Who, "food", 90, 6, "guild", "gift"));
+            game.ReconcileTarget(new("round", "water", 0, 1, 6, "guild", "dry"));
+            To(game, 8);
+            Require(Ann(game).Lookout is { Needs: [{ NeedId: "food", Since: 0, Enough: 7 }, { NeedId: "water", Since: 5 }] } both && both.Places[0].SiteId == "start", $"Setup: she has had enough since 7. {JsonSerializer.Serialize(Ann(game).Lookout)}");
+            To(game, 9);
+            Require(Ann(game).Lookout is { Needs: [{ NeedId: "water" }] } looks && looks.Places.All(p => p.SiteId != "start"), $"Now it's only the water. {JsonSerializer.Serialize(Ann(game).Lookout)}");
             game.Save();
         }
         EngineSession.Connect(World, fed).Dispose();
@@ -348,6 +353,41 @@ internal static class SameRoundContract
         game.AddNeed(new(Who, "food", 40)); game.EnrollActor(new(Who, "home"));
         var log = To(game, 40);
         Require(Walk(log).StartsWith("3>a 6>home 10>b 14>home 15>inn 15:eat"), $"The inn is last, but not left out: {Walk(log)}");
+    }
+
+    // The ring again, and now and then somebody gives her a sip. She still goes on looking where she hasn't been for longest, and finds the well as she would without it.
+    private static void ALittleIsNotEnough()
+    {
+        using var game = Map(null, "a-b:1 b-c:1 c-d:1 d-e:1 e-f:1 f-a:1 a-well:3", "well", 4, "b");
+        var log = new List<LifeEvent>();
+        for (long tick = 1; tick <= 400 && log.All(e => e.Kind != "act"); tick++)
+        {
+            log.AddRange(To(game, tick));
+            if (tick % 3 == 0) game.ReportNeedDelta(new("round", $"sip-{tick}", Who, "water", 4, tick, "guild", "a sip"));
+        }
+        Require(log[^1] is { Kind: "act", Tick: < 60 }, $"A sip doesn't fill her: {Walk(log)}");
+    }
+
+    // There's a stall next door that has one bite every now and then. Next time she looks there first, but everything else keeps its turn. So she comes to the bakery as well.
+    private static void FoundABit()
+    {
+        using var game = Town("home-stall:1 " + string.Join(" ", Enumerable.Range(0, 9).Select(i => $"home-v{i}:{i + 3}")), "stall=bites v8=bread", 2, g =>
+        {
+            g.DefineNeed(new("food", 100, 1));
+            g.DefineAction(new("nibble", 1, "bites", 1, 1, [new("food", 15)])); g.DefineAction(new("eat", 1, "bread", 2, 1, [new("food", 100)]));
+        });
+        Fill(game, "bread");
+        game.AddNeed(new(Who, "food", 30)); game.EnrollActor(new(Who, "home"));
+        var log = new List<LifeEvent>();
+        int bites = 1;
+        for (long tick = 1; tick <= 600 && Did(log, "eat") == long.MaxValue; tick++)
+        {
+            log.AddRange(To(game, tick));
+            if (tick % 20 == 0 && log.Count(e => e.Kind == "act") == bites) { game.SupplyTarget(new("bites", "bites", 1, ++bites)); }
+        }
+        string[] stops = [.. log.Where(e => e.Kind is "arrived" && e.SiteId != "home").Select(e => e.SiteId!)];
+        // She still remembers the stall when she sets off for the first village. After that it's next again, and then come the others.
+        Require(Did(log, "nibble") == 1 && Did(log, "eat") < 400 && stops[..4].SequenceEqual(["stall", "v0", "stall", "v1"]), $"She comes to the bakery at {Did(log, "eat")}: {string.Join(" ", stops)}");
     }
 
     // Who has died isn't looking for anything.
@@ -381,6 +421,7 @@ internal static class SameRoundContract
         Broken((_, needs, _) => needs[0]!["needId"] = "food");
         foreach (int level in new[] { -1, 101 }) Broken((_, needs, _) => needs[0]!["level"] = level);
         foreach (int since in new[] { -1, 1, 6 }) Broken((_, needs, _) => needs[0]!["since"] = since);
+        foreach (int enough in new[] { -1, 6 }) Broken((_, needs, _) => needs[0]!["enough"] = enough);
         Broken((looks, _, _) => looks["toward"] = "nowhere");
         Broken((looks, _, _) => looks.Remove("toward"));
         Broken((looks, _, _) => looks.Remove("way"));
