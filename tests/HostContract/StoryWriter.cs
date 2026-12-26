@@ -120,7 +120,7 @@ internal sealed partial class StoryWriter
             if (game.Lives && kind < 25) step = Step.Of("advanceAutonomy", new { until = "@now+" + (Often(70) ? 1 : dice.Next(2, 25)), budget = Often(90) ? 512 : dice.Next(1, 5), batch = "@batch" });
             else if (game.Lives && execution != "sim" && kind < 45 && people.FirstOrDefault(p => Waits(game, p)) is { } who) step = execution == "host" ? Step.Of("respondAutonomy", new { actorId = who, token = "@token", success = Often(85), work = Work(MindOf(game, who)) })
                     : Step.Of("respondExecution", new { sessionId = "@session", actorId = who, revision = MindOf(game, who)?.Owner?.Revision ?? 0, token = "@token", success = Often(85), work = Work(MindOf(game, who)) });
-            else step = kind < 60 && scenes.Length > 0 ? Scene(game) : null;
+            else step = kind < 75 && scenes.Length > 0 ? Scene(game) : null;
             step ??= Wild(One(busy.Length > 0 && Often(80) ? busy : Ops));
             if (Often(8)) step = Broken(step);
             yield return step;
@@ -145,7 +145,9 @@ internal sealed partial class StoryWriter
             foreach (var step in Founding()) yield return step;
             yield break;
         }
-        foreach (string need in needs) yield return Step.Of("defineNeed", new NeedRule(need, One([10, 100]), dice.Next(0, 4), dice.Next(1, 3)));
+        // In some worlds many needs are equally urgent, and then something else has to decide.
+        bool alike = Often(40);
+        foreach (string need in needs) yield return Step.Of("defineNeed", new NeedRule(need, One([10, 100]), dice.Next(0, 4), alike ? 1 : dice.Next(1, 3)));
         foreach (string good in goods) yield return Step.Of("defineResource", new ResourceRule(good, 1_000));
         foreach (string action in actions)
         {
@@ -177,7 +179,7 @@ internal sealed partial class StoryWriter
                 yield return Step.Of("reviseHabitat", new HabitatChange(++roads, "connect", a, b, dice.Next(1, 6)));
         foreach (string who in people)
         {
-            foreach (string need in needs.Where(_ => Often(90))) yield return Step.Of("addNeed", new InitialNeed(who, need, dice.Next(0, 101)));
+            foreach (string need in needs.Where(_ => Often(90))) yield return Step.Of("addNeed", new InitialNeed(who, need, alike ? One([0, 5, 100]) : dice.Next(0, 101)));
             yield return Step.Of("enrollActor", new Enrollment(who, One(places), dice.Next(30, 101), dice.Next(0, 101), Often(50)));
         }
         foreach (var step in Founding()) yield return step;

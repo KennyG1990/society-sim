@@ -26,7 +26,7 @@ internal sealed partial class StoryWriter
             if (execution == "mixed") Add(3, Hands);
             if (Has("deliberation")) Add(5, Dreams);
         }
-        if (Has("social")) Add(5, Talks);
+        if (Has("social")) Add(8, Talks);
         if (Has("institutions")) Add(6, Councils);
         if (Has("workday")) Add(3, Shifts);
         if (Has("households")) Add(2, Homes);
@@ -265,7 +265,8 @@ internal sealed partial class StoryWriter
 
     private Step? Talks(StoryGame game)
     {
-        string who = One(people), other = One(people), id = Name("event");
+        var (who, other) = Together(game);
+        string id = Name("event");
         Step Say(SocialEvent e)
         {
             var step = At("recordSocial", e);
@@ -279,7 +280,7 @@ internal sealed partial class StoryWriter
         if (kind == 4) return Say(new(id, 0, who, "lie", other, about, One(["state", "stock"]), One(["low", "full", "open"]), Confidence: dice.Next(1, 101)));
         if (kind == 5) return Say(new(id, 0, who, One(["help", "promise", "deception"]), other));
         // Now and then they speak of something that only somebody else knows.
-        if (Peek(() => game.Session.ReadSocial(new(Often(15) ? One(people) : who))) is not { Reports.Length: > 0 } view) return null;
+        if (Peek(() => game.Session.ReadSocial(new(Often(25) ? One(people) : who))) is not { Reports.Length: > 0 } view) return null;
         var report = One(view.Reports);
         return Say(kind switch
         {
@@ -287,6 +288,23 @@ internal sealed partial class StoryWriter
             8 => new(id, 0, who, "expose", other, Reference: report.Origin),
             _ => new(id, 0, who, "tell", other, Reference: report.Origin)
         });
+    }
+
+    // Mostly two people who are at the same place, because most of what people do with each other only works out like that.
+    private (string Who, string Other) Together(StoryGame game)
+    {
+        if (Often(90))
+        {
+            string? At(string id) => Peek(() => game.Session.ReadAutonomy(new(id)))?.Actor is { } mind ? mind.Step is { } step && step.Destination != mind.Place ? null : mind.Place : "";
+            var groups = people.Select(p => (Who: p, Place: At(p))).Where(p => p.Place != null).GroupBy(p => p.Place, p => p.Who, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.ToArray()).ToArray();
+            if (groups.Length > 0)
+            {
+                string[] here = One(groups);
+                string who = One(here);
+                return (who, One([.. here.Where(p => p != who)]));
+            }
+        }
+        return (One(people), One(people));
     }
 
     private Step? Trades(StoryGame game)
