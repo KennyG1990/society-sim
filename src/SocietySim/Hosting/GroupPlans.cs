@@ -61,9 +61,12 @@ public sealed record GroupProjectView(string ProjectId, int Revision, string Sta
 /// <param name="Reasons">The lacks that speak most for the choice.</param>
 public sealed record GroupPlanView(string AffiliationId, long Tick, int Members, string? Choice, PlaceReason[] Reasons, GroupLackView[] Lacks, GroupProjectView[] Projects);
 
+/// <param name="Offer">The newest version of it.</param>
 internal sealed record ProjectImage(ProjectOffer Offer)
 {
     public bool? Begun { get; init; }
+    /// <summary>They've put it aside for something else, although something that it closes was still missing, and there hasn't been enough since.</summary>
+    public bool? Unfinished { get; init; }
     public GroupCause? Because { get; init; }
     public ProjectReport? Last { get; init; }
     public int? Wins { get; init; }
@@ -79,7 +82,7 @@ internal sealed record SeenCount(long Tick)
 
 /// <param name="Counts">What members last saw at the site, only of what the plan names.</param>
 /// <param name="Pressing">The lacks that were below what's safe and haven't been filled since.</param>
-/// <param name="Current">The project that they're working on. Not any more once time goes on without anything to do.</param>
+/// <param name="Current">The project that they're working on. Not any more once there's enough of what it's for.</param>
 internal sealed record GroupImage(GroupPlan Plan)
 {
     public Dictionary<string, SeenCount>? Counts { get; init; }
@@ -238,7 +241,7 @@ internal sealed partial class Behavior
         if (project.Last == report) return false;
         Require(report.Revision == project.Offer.Revision && !project.Over && report.Tick == tick, "Report a project that isn't over yet, with its revision and the current tick.");
         static int? More(int? count, bool one) => one ? Math.Min((count ?? 0) + 1, MaxTries) : count;
-        var over = project with { Last = report, Begun = null, Because = null, Wins = More(project.Wins, report.Outcome == "done"), Losses = More(project.Losses, report.Outcome == "failed") };
+        var over = project with { Last = report, Begun = null, Unfinished = null, Because = null, Wins = More(project.Wins, report.Outcome == "done"), Losses = More(project.Losses, report.Outcome == "failed") };
         Settle(group with { Projects = [.. group.Projects.Select(p => p == project ? over : p)] }, Members(ids)[report.AffiliationId], group);
         return true;
     }
@@ -293,7 +296,9 @@ internal sealed partial class Behavior
     }
 
     private sealed record LackNow(GroupLack Lack, int? Have, long Enough, long Points, bool Missing, bool Pressing);
-    private sealed record ProjectNow(ProjectImage Project, long Score, bool Closes, bool Urgent);
+    /// <param name="Closes">Something that it closes is missing.</param>
+    /// <param name="Enough">They know that there's enough of everything that it closes. If nobody is there or something is unknown, nothing is missing, but it isn't enough either.</param>
+    private sealed record ProjectNow(ProjectImage Project, long Score, bool Closes, bool Urgent, bool Enough);
 
     // The same group with the same members always comes to the same result, and thinking twice changes nothing.
     private (GroupImage Group, LackNow[] Lacks, ProjectNow[] Projects) Review(GroupImage g, List<string> members, bool begins = false)
@@ -314,12 +319,15 @@ internal sealed partial class Behavior
         {
             var own = lacks.Where(l => l.Missing && p.Offer.Closes.Contains(l.Lack.LackId, StringComparer.Ordinal)).ToArray();
             long worth = own.Sum(l => l.Points) - (p.Offer.Effort ?? 0), wins = p.Wins ?? 0, losses = p.Losses ?? 0;
-            return new ProjectNow(p, own.Length == 0 ? 0 : (long)((Int128)worth * 2 * (wins + 1) / (wins + losses + 2)), own.Length > 0, own.Any(l => l.Pressing));
+            return new ProjectNow(p, own.Length == 0 ? 0 : (long)((Int128)worth * 2 * (wins + 1) / (wins + losses + 2)), own.Length > 0, own.Any(l => l.Pressing),
+                members.Count > 0 && lacks.All(l => !l.Missing && l.Have != null || !p.Offer.Closes.Contains(l.Lack.LackId, StringComparer.Ordinal)));
         }).ToArray();
         bool Began(ProjectNow p) => p.Project.Begun == true;
         // The effort is for beginning. If it also counted while they're at it, they'd stop shortly before there's enough, and begin again with the next bit that's missing.
         bool Current(ProjectNow p) => Began(p) && p.Project.Offer.ProjectId == g.Current;
-        var can = open.Where(p => !p.Project.Over && (p.Score > 0 || p.Closes && Current(p))).ToArray();
+        // What they've put aside for something else they still want to finish. Only once there's enough of it, a little that's missing isn't worth beginning again.
+        bool Wants(ProjectNow p) => p.Score > 0 || p.Closes && (Current(p) || p.Project.Unfinished == true);
+        var can = open.Where(p => !p.Project.Over && Wants(p)).ToArray();
         if (can.Any(p => p.Urgent)) can = [.. can.Where(p => p.Urgent)];
         // They only leave what they're working on for something that's better by so much. If what they've put aside counted just as much as that, they'd go back and forth and never finish anything.
         var current = can.FirstOrDefault(Current);
@@ -327,10 +335,13 @@ internal sealed partial class Behavior
         var pick = can.OrderByDescending(p => g.Plan.Stay == null && Began(p)).ThenByDescending(p => p.Score + (Began(p) ? g.Plan.Stay ?? 0 : 0))
             .ThenByDescending(Began).ThenBy(p => p.Project.Offer.ProjectId, StringComparer.Ordinal).FirstOrDefault();
         GroupCause? Why(ProjectNow p) => !p.Closes ? new("enough") : pick is { Urgent: true } && !p.Urgent ? new("lack", Speaking(pick, lacks).First(l => l.Pressing).Lack.LackId)
-            : p.Score <= 0 ? new("effort") : new("project", pick!.Project.Offer.ProjectId);
-        open = [.. open.Select(p => p.Project.Over ? p : p == pick ? p with { Project = p.Project with { Begun = begins ? true : p.Project.Begun, Because = null } } : p with { Project = p.Project with { Because = Began(p) ? Why(p) : null } })];
+            : !Wants(p) ? new("effort") : new("project", pick!.Project.Offer.ProjectId);
+        // Once they see that there's enough, it's over, even if time hasn't gone on since.
+        bool? Unfinished(ProjectNow p) => p.Enough ? null : !begins ? p.Project.Unfinished : p != pick && (Current(p) || p.Project.Unfinished == true) ? true : null;
+        open = [.. open.Select(p => p.Project.Over ? p : p with { Project = p == pick ? p.Project with { Begun = begins ? true : p.Project.Begun, Unfinished = Unfinished(p), Because = null }
+            : p.Project with { Unfinished = Unfinished(p), Because = Began(p) ? Why(p) : null } })];
         string[] pressing = [.. lacks.Where(l => l.Pressing).Select(l => l.Lack.LackId)];
-        string? choice = pick?.Project.Offer.ProjectId, now = begins ? choice : open.Any(Current) ? g.Current : null;
+        string? choice = pick?.Project.Offer.ProjectId, now = begins ? choice : open.Any(p => !p.Enough && Current(p)) ? g.Current : null;
         return (g with { Pressing = pressing.Length == 0 ? null : pressing, Choice = choice, Current = now, Projects = open.Length == 0 ? null : [.. open.Select(p => p.Project)] }, lacks, open);
     }
 
@@ -382,7 +393,7 @@ internal sealed partial class Behavior
                     Check(r);
                     Require(r.AffiliationId == g.Plan.AffiliationId && r.ProjectId == p.Offer.ProjectId && r.Revision <= p.Offer.Revision && r.Tick <= tick, "Invalid saved project outcome.");
                 }
-                Require(p.Begun != false && !(p.Over && p.Begun == true) && !(p.Wins is < 1 or > MaxTries) && !(p.Losses is < 1 or > MaxTries), "Invalid saved project.");
+                Require(p.Begun != false && p.Unfinished != false && !(p.Over && p.Begun == true) && !(p.Unfinished == true && (p.Begun != true || p.Offer.ProjectId == g.Current)) && !(p.Wins is < 1 or > MaxTries) && !(p.Losses is < 1 or > MaxTries), "Invalid saved project.");
                 Require(p.Because == null || p.Begun == true && p.Offer.ProjectId != g.Choice && p.Because is { Kind: "lack" or "project", Id: not null } or { Kind: "enough" or "effort", Id: null }, "Invalid saved cause.");
                 if (p.Because?.Id != null) ModuleCatalog.CheckId(p.Because.Id, "cause");
             }
