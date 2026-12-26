@@ -52,9 +52,18 @@ internal sealed partial class SavingChangesNothing : StoryRule
 
     internal override void After(Step step, Answer answer, StoryGame game)
     {
-        var other = twin!.Tell(twin.Line(step));
+        if (twin == null) return;
+        var other = twin.Tell(twin.Line(step));
+        // Whoever refers to a memory that a save has left out is refused once the game has been opened again. From then on, the two go their own ways.
+        if (folds && Remembers.Contains(step.Op) && answer.Worked != other.Worked)
+        {
+            twin.Dispose();
+            twin = null;
+            return;
+        }
         // A question for a language model belongs to the running game, and so does its ticket. Memories a save leaves out can't be asked for any more.
-        if (step.Op is not ("beginContext" or "contextStatus" or "prepareReply") && !(folds && step.Op is "recall" or "recallSummaries" or "inspectActor")) Require(SameWords(other.Text, answer.Text), $"{step.Op} is answered differently after opening a save", () => $"{answer.Line}{Difference(answer.Text, other.Text)}");
+        if (step.Op is not ("beginContext" or "contextStatus" or "prepareReply") && !(folds && Remembers.Contains(step.Op)))
+            Require(SameWords(other.Text, answer.Text), $"{step.Op} is answered differently after opening a save", () => $"{answer.Line}{Difference(answer.Text, other.Text)}");
         try { twin.Reopen(); }
         catch (InvalidDataException e) { throw new BrokenRule(Name, $"the save doesn't open after {step.Op}: {Plain().Replace(e.Message, "…")}", answer.Line); }
         if (step.Op == "bindActor" && step.Data["actorId"] is { } id) people.Add(id.ToString());
@@ -71,6 +80,8 @@ internal sealed partial class SavingChangesNothing : StoryRule
         if (numbered) (one, two) = (Epoch().Replace(one, ""), Epoch().Replace(two, ""));
         Require(one == two, $"the save is different after opening it, after {step.Op}", () => $"{answer.Line}{Difference(one, two)}");
     }
+
+    private static readonly string[] Remembers = ["recall", "recallSummaries", "inspectActor", "recordAffect", "supportAffect", "recordMoodCause", "reportFromMemory", "readAccount", "searchContext", "compileContext", "prepareDecision", "resolveDecision"];
 
     // Tickets are made up anew every time.
     private static bool SameWords(string a, string b) => a == b || Ticket().Replace(a, "") == Ticket().Replace(b, "");

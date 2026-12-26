@@ -17,6 +17,7 @@ dotnet run --project tests/HostContract -c Release
 | `STORY=file` | tells one printed story again |
 | `STORYCOUNTS=file` | writes down how often each command works out in the stories, and why the others are refused |
 | `STORYCIRCLES=1` | also looks for people who walk back and forth for good (see below) |
+| `STORYMODULE=deliberation` | every world has this module |
 | `STORYWITHOUT=social` | plays the same worlds with and without a module, and prints what's different |
 
 The same number always gives the same story, on every system.

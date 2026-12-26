@@ -77,7 +77,7 @@ internal sealed partial class StoryWriter
         var specs = ModuleCatalog.Describe().ToDictionary(s => s.Id, StringComparer.Ordinal);
         var chosen = new HashSet<string>(StringComparer.Ordinal) { "identity" };
         if (dice.Next(6) > 0) chosen.Add("behavior");
-        if (with != null) chosen.UnionWith([with, "behavior"]);
+        if (with is { Length: > 0 }) chosen.UnionWith([with, "behavior"]);
         for (int i = dice.Next(1, 5); i > 0; i--) chosen.Add(specs.Keys.Order(StringComparer.Ordinal).ElementAt(dice.Next(specs.Count)));
         // Caravans and crews can do without goods, but with them more can go wrong.
         if ((chosen.Contains("network") || chosen.Contains("skills")) && Often(70)) chosen.UnionWith(["economy", "commerce"]);

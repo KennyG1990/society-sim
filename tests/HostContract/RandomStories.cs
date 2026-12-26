@@ -7,12 +7,12 @@ using SocietySim.Hosting;
 /// Random worlds in which rules that always hold are checked after every step (#541). When one breaks, the story is shortened and printed.
 /// Set STORIES to a number for a longer run or to "from-to" for certain ones, and STORY to a file with a printed story to tell it again.
 /// STORYCOUNTS names a file that shows how often each call works out, and why the others are refused. STORYCIRCLES=1 also looks for people who walk to and fro for good.
-/// STORYWITHOUT names a module, and prints what's different in the same worlds without it.
+/// STORYMODULE names a module that every world has. STORYWITHOUT names a module, and prints what's different in the same worlds without it.
 /// </summary>
 internal static partial class RandomStoriesContract
 {
     private static StoryRule[] Rules() => [new RefusedChangesNothing(), new SavingChangesNothing(), new StepSizeChangesNothing(), new NamesDontMatter(), new NothingFromNowhere(), new NewsComesFromSomewhere(),
-        .. Environment.GetEnvironmentVariable("STORYCIRCLES") == "1" ? new StoryRule[] { new NobodyWalksInCircles() } : []];
+        .. Environment.GetEnvironmentVariable("STORYCIRCLES") == "1" ? new StoryRule[] { new NobodyWalksInCircles(), new NobodyStarvesBesideFood() } : []];
 
     public static void Check(string directory)
     {
@@ -35,7 +35,7 @@ internal static partial class RandomStoriesContract
         var wrong = new ConcurrentBag<(int Seed, BrokenRule Rule, Story Story)>();
         Parallel.For(from, to, new ParallelOptions { MaxDegreeOfParallelism = int.Parse(Environment.GetEnvironmentVariable("STORYTELLERS") ?? "4") }, seed =>
         {
-            var writer = new StoryWriter(seed);
+            var writer = new StoryWriter(seed, with: Environment.GetEnvironmentVariable("STORYMODULE"));
             var steps = new List<Step>();
             try
             {

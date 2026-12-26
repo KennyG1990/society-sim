@@ -1,14 +1,10 @@
 #nullable enable
 using SocietySim.Hosting;
 
-/// <summary>
-/// After the story nothing changes any more, and the world goes on for a while. Whoever walks to and fro between the same places all that time, always on the way to something
-/// and never doing it, has turned back each time. Nobody does that for good.
-/// </summary>
-internal sealed class NobodyWalksInCircles : StoryRule
+/// <summary>After the story nothing changes any more, and the world goes on for a while. What people do then shows whether they get anywhere.</summary>
+internal abstract class AfterTheStory : StoryRule
 {
-    internal override string Name => "nobody walks to and fro for good";
-    private const int Turns = 24;
+    protected const int Ticks = 600;
     private HostManifest? manifest;
 
     internal override void Begin(HostManifest manifest) => this.manifest = manifest;
@@ -17,30 +13,122 @@ internal sealed class NobodyWalksInCircles : StoryRule
     {
         if (!game.Lives || StoryGame.Peek(() => game.Session.ReadAutonomy(new())) is null) return;
         using var later = EngineSession.OpenFromBytes(manifest!, game.Save());
-        var walks = new Dictionary<string, List<LifeEvent>>(StringComparer.Ordinal);
-        for (int i = 0; i < 600; i++)
+        var people = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < Ticks; i++)
         {
             var now = later.ReadAutonomy(new());
-            // Whom the game plays itself only goes on if the game says so.
             var done = StoryGame.Peek(() => later.AdvanceAutonomy(new(now.Tick + 1, 512, now.Batch + 1)));
             if (done == null) return;
-            foreach (var e in done.Events) Note(e);
-            foreach (string who in walks.Keys.ToArray())
+            foreach (var e in done.Events) { people.Add(e.ActorId); Note(later, e); }
+            // Whom the game plays itself only goes on if the game says so. Everything works out.
+            foreach (string who in people)
                 if (later.ReadAutonomy(new(who)).Actor is { Waiting: true, Step: { } step } mind && StoryGame.Peek(() => later.RespondAutonomy(new(who, step.Token, true)
-                    { Work = step.Work is { } work ? new(work.OrderId, work.SubjectId, work.Quantity, work.Output, mind.Place, "guild") : null })) is { } answered) Note(answered);
+                    { Work = step.Work is { } work ? new(work.OrderId, work.SubjectId, work.Quantity, work.Output, mind.Place, "guild") : null })) is { } answered) Note(later, answered);
+            Tick(later, people, i);
         }
+    }
 
-        void Note(LifeEvent e)
+    protected virtual void Note(EngineSession later, LifeEvent e) { }
+    protected virtual void Tick(EngineSession later, IReadOnlyCollection<string> people, int passed) { }
+}
+
+/// <summary>
+/// Whoever walks between the same places all the time, always on the way to something and never doing it, has turned back each time. Nobody does that for good.
+/// </summary>
+internal sealed class NobodyWalksInCircles : AfterTheStory
+{
+    internal override string Name => "nobody walks to and fro for good";
+    private const int Turns = 14;
+    private readonly Dictionary<string, List<LifeEvent>> walks = new(StringComparer.Ordinal);
+
+    protected override void Note(EngineSession later, LifeEvent e)
+    {
+        if (!walks.TryGetValue(e.ActorId, out var walk)) walks[e.ActorId] = walk = [];
+        if (e.Kind is "idle" or "awaiting") return;
+        // Setting off for something and getting to the next place. Anything else they do is a reason to walk again.
+        if (e is not { Kind: "seek" or "arrived", Step: { Purpose: "seek", ActionId: null } }) { walk.Clear(); return; }
+        if (e.Kind == "seek") walk.Add(e);
+        if (walk.Count < Turns) return;
+        string[] places = [.. walk.Select(w => w.Step!.Destination).Distinct(StringComparer.Ordinal)];
+        Require(places.Length > 3, "somebody does", () => $"{e.ActorId} from tick {walk[0].Tick} on: {string.Join(" ", walk.Select(w => $"{w.SiteId}>{w.Step!.Destination}"))}");
+        walk.RemoveAt(0);
+    }
+}
+
+/// <summary>
+/// Nobody has nothing left of a need for a long time, and does nothing at all about anything, while something that helps is within reach. They needn't know of it, but then they
+/// have to find it. This keeps its own plain map.
+/// </summary>
+internal sealed class NobodyStarvesBesideFood : AfterTheStory
+{
+    internal override string Name => "nobody starves beside food";
+    private const int Long = 300;
+    private readonly Dictionary<string, HashSet<string>> ways = new(StringComparer.Ordinal), targets = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ActionRule> actions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> acted = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Who, string Need), int> empty = [];
+    // Closed roads, borders and danger can keep them from it, and this map doesn't have them. Somebody with an order or a loan has other rules, too.
+    private bool otherwise;
+
+    internal override void Begin(HostManifest manifest)
+    {
+        base.Begin(manifest);
+        otherwise = manifest.Enable.Contains("regions");
+    }
+
+    internal override void After(Step step, Answer answer, StoryGame game)
+    {
+        if (!answer.Accepted || !answer.Worked) return;
+        var data = System.Text.Json.Nodes.JsonNode.Parse(answer.Line)!["data"]!;
+        if (step.Op is "setPassage" or "reportHazard" or "openOrder" or "borrowAsset" or "defineSustainedActivity" or "defineTrial") otherwise = true;
+        if (step.Op == "defineAction") actions[(string)data["actionId"]!] = System.Text.Json.JsonSerializer.Deserialize<ActionRule>(data, EngineSession.Json)!;
+        if (step.Op == "setupAutonomy")
+            foreach (var site in data["sites"]!.AsArray())
+            {
+                string id = (string)site!["siteId"]!;
+                ways[id] = [.. site["neighbors"]!.AsArray().Select(n => (string)n!)];
+                targets[id] = [.. site["targets"]!.AsArray().Select(t => (string)t!)];
+            }
+        if (step.Op != "reviseHabitat") return;
+        string at = (string)data["siteId"]!, other = (string?)data["other"] ?? "";
+        switch ((string)data["kind"]!)
         {
-            if (!walks.TryGetValue(e.ActorId, out var walk)) walks[e.ActorId] = walk = [];
-            // Setting off for something and getting to the next place. Anything else they do is a reason to walk again.
-            if (e.Kind is "idle" or "awaiting") return;
-            if (e is not { Kind: "seek" or "arrived", Step: { Purpose: "seek", ActionId: null } }) { walk.Clear(); return; }
-            if (e.Kind == "seek") walk.Add(e);
-            if (walk.Count < Turns) return;
-            string[] places = [.. walk.Select(w => w.Step!.Destination).Distinct(StringComparer.Ordinal)];
-            Require(places.Length > 3, "somebody does", () => $"{e.ActorId} from tick {walk[0].Tick} on: {string.Join(" ", walk.Select(w => $"{w.SiteId}>{w.Step!.Destination}"))}");
-            walk.RemoveAt(0);
+            case "add": ways[at] = []; targets[at] = []; break;
+            case "retire": ways.Remove(at); targets.Remove(at); break;
+            case "connect": ways[at].Add(other); break;
+            case "disconnect": ways[at].Remove(other); break;
+            case "attach": targets[at].Add(other); break;
+            case "detach": targets[at].Remove(other); break;
+        }
+    }
+
+    protected override void Note(EngineSession later, LifeEvent e)
+    {
+        if (e.Kind is not ("idle" or "awaiting" or "arrived" or "seek" or "explore" or "return")) acted[e.ActorId] = 0;
+    }
+
+    protected override void Tick(EngineSession later, IReadOnlyCollection<string> people, int passed)
+    {
+        if (otherwise) return;
+        foreach (string who in people)
+        {
+            acted[who] = acted.GetValueOrDefault(who) + 1;
+            foreach (var level in later.ReadBehavior(new(who)).Levels ?? [])
+                empty[(who, level.NeedId)] = level.Level == 0 ? empty.GetValueOrDefault((who, level.NeedId)) + 1 : 0;
+            if (acted[who] < Long || empty.Where(n => n.Key.Who == who && n.Value >= Long).Select(n => n.Key.Need).ToArray() is not { Length: > 0 } lacks) continue;
+            var mind = later.ReadAutonomy(new(who)).Actor!;
+            if (mind.RetiredAt != null) continue;
+            string[] levels = [.. later.ReadBehavior(new(who)).Levels!.Select(l => l.NeedId)];
+            var within = new HashSet<string>(StringComparer.Ordinal) { mind.Place };
+            for (var open = new Queue<string>(within); open.TryDequeue(out string? here);)
+                foreach (string next in ways.GetValueOrDefault(here) ?? []) if (ways.ContainsKey(next) && within.Add(next)) open.Enqueue(next);
+            foreach (string place in within)
+                foreach (string target in targets.GetValueOrDefault(place) ?? [])
+                    if (StoryGame.Peek(() => later.ReadBehavior(new(TargetId: target)))?.Stock is { } stock)
+                        foreach (var rule in actions.Values)
+                            Require(rule.ResourceId != stock.ResourceId || rule.Units > stock.Units || rule.AgreementOnly == true || rule.Discretionary == true || rule.RequiredTag != null ||
+                                !rule.Effects.Any(e => e.Delta > 0 && lacks.Contains(e.NeedId)) || rule.Effects.Any(e => e.Delta < 0 || !levels.Contains(e.NeedId)),
+                                "somebody does", () => $"{who} at {mind.Place} could do {rule.ActionId} with {target} at {place}. {System.Text.Json.JsonSerializer.Serialize(mind, EngineSession.Json)}");
         }
     }
 }

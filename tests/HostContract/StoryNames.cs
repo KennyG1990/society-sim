@@ -63,7 +63,7 @@ internal sealed partial class NamesDontMatter : StoryRule
     private static string WithoutDigests(string text) => Digest().Replace(text, "#");
 
     [GeneratedRegex("[a-z]+-(?:[bdfgklmnprstvz][aeiou]){3}(?![a-z])")] private static partial Regex MadeUp();
-    [GeneratedRegex("[0-9a-fA-F]{32,64}")] private static partial Regex Digest();
+    [GeneratedRegex("[0-9a-fA-F]{32,64}|(?<=sustained-)[0-9a-f]{16}")] private static partial Regex Digest();
 
     public override void Dispose() => twin?.Dispose();
 }

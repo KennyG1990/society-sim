@@ -24,6 +24,7 @@ internal sealed partial class StoryWriter
             Add(2, WorkOn);
             Add(2, Lends);
             if (execution == "mixed") Add(3, Hands);
+            if (Has("deliberation")) Add(5, Dreams);
         }
         if (Has("social")) Add(5, Talks);
         if (Has("institutions")) Add(6, Councils);
@@ -59,7 +60,8 @@ internal sealed partial class StoryWriter
     {
         string who = One(people);
         if (MindOf(game, who) is not { } mind || used.GetValueOrDefault("target") is not { Count: > 0 } targets) return null;
-        int start = dice.Next(0, 15), length = dice.Next(1, 20);
+        // Most things have to be done soon. Some take their time and come up again and again.
+        int start = dice.Next(0, 15), length = Often(70) ? dice.Next(1, 20) : dice.Next(20, 200);
         if (mind.Goals is { Length: > 0 } goals && Often(30))
         {
             var old = One(goals).Rule;
@@ -73,6 +75,19 @@ internal sealed partial class StoryWriter
             (step.Data["start"], step.Data["end"]) = (When(from), When(from + ticks));
             return step;
         }
+    }
+
+    // Somebody wants something for themselves, on top of what they need.
+    private Step? Dreams(StoryGame game)
+    {
+        string who = One(people);
+        if (MindOf(game, who) == null) return null;
+        // Everybody has one thing they dream of, so each change is the next revision of the same goal.
+        var step = Step.Of("setAmbition", new Ambition(who, needs[Array.IndexOf(people, who) % needs.Length], 0, 0, dice.Next(1, 11), dice.Next(3, 7), One([1, 8, 128, 512])));
+        step.Data["revision"] = Next(step.Data, step.Op);
+        step.Data["deadline"] = When(dice.Next(20, 2_000));
+        if (Often(50)) step.Data["rivals"] = new JsonArray(new JsonObject { ["needId"] = One(needs), ["deadline"] = step.Data["deadline"]!.DeepClone() });
+        return step;
     }
 
     // Somebody tells them where to find what they need for that.
