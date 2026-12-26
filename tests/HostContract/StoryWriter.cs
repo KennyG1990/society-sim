@@ -31,6 +31,10 @@ internal sealed partial class StoryWriter
     private static readonly Dictionary<string, MethodInfo> Methods = typeof(EngineSession).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
         .Where(m => m.GetParameters() is [{ ParameterType: { IsClass: true } type }, ..] && type != typeof(string)).GroupBy(m => Camel.ConvertName(m.Name)).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
 
+    /// <summary>What a command takes, or null if it takes nothing.</summary>
+    internal static bool Knows(string op) => Others.ContainsKey(op) || Methods.ContainsKey(op);
+    internal static Type? Takes(string op) => Others.TryGetValue(op, out var other) ? other : Methods.TryGetValue(op, out var method) ? method.GetParameters()[0].ParameterType : null;
+
     internal HostManifest Manifest { get; }
     internal string[] Ops { get; }
     internal string[] People => people;
@@ -222,7 +226,7 @@ internal sealed partial class StoryWriter
     /// <summary>A step for any command, with values that fit the names of its fields.</summary>
     private Step Wild(string op)
     {
-        var type = Others.TryGetValue(op, out var other) ? other : Methods[op].GetParameters()[0].ParameterType;
+        var type = Takes(op);
         extras = One([0, 10, 40, 80]);
         return new(op, type == null ? [] : Row(type, op));
     }
