@@ -21,9 +21,18 @@ internal abstract class AfterTheStory : StoryRule
         if (!game.Lives || StoryGame.Peek(() => game.Session.ReadAutonomy(new())) is null) return;
         using var later = EngineSession.OpenFromBytes(manifest!, game.Save());
         string? session = later.ReadAutonomy(new()) is { } start && StoryGame.Peek(() => later.ReadExecution(new())) is { } hands && Mixed(later, start) ? hands.SessionId : null;
+        // Danger can keep people from anything, and it often lasts for good. So all of it is over now.
+        foreach (var danger in StoryGame.Peek(() => later.HazardStatus(new(ActiveOnly: true)))?.Hazards ?? [])
+            later.ReportHazard(new(danger.ConditionId, danger.Scope, danger.Severity, danger.Kind, later.ReadAutonomy(new()).Tick, danger.Revision + 1, danger.Source, danger.Scope == "site" ? danger.SiteIds : null, Active: false));
+        long last = -1;
+        int stands = 0;
         for (int i = 0; i < Ticks; i++)
         {
             var now = later.ReadAutonomy(new());
+            // As long as somebody waits for the game, time may stand still.
+            stands = now.Tick > last ? 0 : stands + 1;
+            last = now.Tick;
+            Require(stands < 20 || people.Any(who => later.ReadAutonomy(new(who)).Actor?.Waiting == true), "time stands still after the story", () => $"at tick {now.Tick}");
             AdvanceResult done;
             try { done = later.AdvanceAutonomy(new(now.Tick + 1, 512, now.Batch + 1) { SessionId = session }); }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException) { throw new BrokenRule(Name, "time stands still after the story", e.Message); }
@@ -93,6 +102,8 @@ internal sealed class NobodyStarvesBesideFood : AfterTheStory
     private readonly HashSet<(string From, string To)> closed = [];
     // What they have to find out how to use first.
     private readonly HashSet<string> tried = new(StringComparer.Ordinal);
+    // They've left with a caravan.
+    private readonly HashSet<string> onTheRoad = new(StringComparer.Ordinal);
     // This map doesn't have borders.
     private bool borders;
     /// <summary>In how many stories somebody had nothing left of something for long, and what they do could be judged.</summary>
@@ -110,6 +121,8 @@ internal sealed class NobodyStarvesBesideFood : AfterTheStory
         base.After(step, answer, game);
         if (!answer.Accepted || !answer.Worked) return;
         var data = System.Text.Json.Nodes.JsonNode.Parse(answer.Line)!["data"]!;
+        if (step.Op == "dispatchCaravan")
+            onTheRoad.UnionWith(new[] { data["leaderId"] }.Concat(data["escortIds"] as System.Text.Json.Nodes.JsonArray ?? []).Concat(data["migrantIds"] as System.Text.Json.Nodes.JsonArray ?? []).Select(who => (string)who!));
         if (step.Op == "setPassage")
         {
             var road = ((string)data["from"]!, (string)data["to"]!);
@@ -153,8 +166,8 @@ internal sealed class NobodyStarvesBesideFood : AfterTheStory
             if (acted[who] < Long || empty.Where(n => n.Key.Who == who && n.Value >= Long).Select(n => n.Key.Need).ToArray() is not { Length: > 0 } lacks) continue;
             var mind = later.ReadAutonomy(new(who)).Actor!;
             if (mind.RetiredAt != null) continue;
-            // Danger can keep them from it. Whoever has an order, a loan or a caravan has other rules, and whoever is asleep waits for the game to wake them.
-            if (StoryGame.Peek(() => later.HazardStatus(new(ActiveOnly: true)))?.Hazards.Length > 0 || Busy(later, mind)) continue;
+            // Whoever has an order, a loan or a caravan has other rules, and whoever is asleep waits for the game to wake them.
+            if (Busy(later, mind)) continue;
             // Whoever also looks for something else that they have nothing left of walks past a small meal, however long they've looked in vain. That's #608.
             lacks = [.. lacks.Where(need => mind.Lookout?.Needs.Any(n => n.NeedId != need && n.Level == 0) != true)];
             if (lacks.Length > 0 && !judged)
@@ -176,7 +189,8 @@ internal sealed class NobodyStarvesBesideFood : AfterTheStory
         }
     }
 
-    private static bool Busy(EngineSession later, Mind mind) => mind.Step?.Work != null || mind.WaitsAt != null ||
-        mind.Choice?.Reason is "order" or "otherWork" or "returnAsset" or "awaitDeparture" || mind.Choice?.Reason.StartsWith("blocked", StringComparison.Ordinal) == true ||
+    // Shifts and lessons only take the tick they happen in, so after the story nobody has other work except on the road.
+    private bool Busy(EngineSession later, Mind mind) => mind.Step?.Work != null || mind.WaitsAt != null || onTheRoad.Contains(mind.Profile.ActorId) ||
+        mind.Choice?.Reason is "order" or "returnAsset" or "awaitDeparture" || mind.Choice?.Reason.StartsWith("blocked", StringComparison.Ordinal) == true ||
         StoryGame.Peek(() => later.SustainedActivityStatus(new(mind.Profile.ActorId)))?.Active.Length > 0;
 }
