@@ -491,7 +491,7 @@ internal sealed partial class Behavior
         // They think again at once, because something may have changed. If that's taken back in the same tick as well, it hasn't helped. Then they think again in the next one. Otherwise the clock would never move on (#615).
         // With a disposition they do think of something else, as long as they can keep all of it in mind. It has to be about something they could do, and still count: for goods that are gone it doesn't.
         bool aside = !(kept?.Length == MaxActionSuppressions && m.Suppressions?.Length == MaxActionSuppressions) && !ReferenceEquals(m.Suppressions, kept) &&
-            m.Suppressions!.Any(s => s.RecordedAt == tick && kept?.Contains(s) != true && IsSuppressionActive(s));
+            m.Suppressions!.Any(s => kept?.Contains(s) != true && IsSuppressionActive(s));
         long again = prior?.Request.Tick == tick && !aside ? tick + 1 : tick;
         var result = new LifeEvent(r.ActorId, tick, "stepCancelled", m.Place, step);
         Require(queue.Remove(oldKey), "Missing scheduler entry.");

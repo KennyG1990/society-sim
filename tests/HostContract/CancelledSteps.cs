@@ -77,6 +77,34 @@ internal static class CancelledStepsContract
         public void Dispose() => Game.Dispose();
     }
 
+    // There's bread in the shop and there was soup. The bread is put off, and then the soup, which is gone. What has been put off before doesn't keep her from the soup, so that's no reason to think again at once.
+    private static void OneIsGone()
+    {
+        using var game = EngineSession.Connect(new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+        game.DefineNeed(new("food", 100, 0)); game.DefineResource(new("bread", 1_000)); game.DefineResource(new("soup", 1_000));
+        game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 60)])); game.DefineAction(new("sip", 1, "soup", 1, 1, [new("food", 50)]));
+        game.SupplyTarget(new("shelf", "bread", 1_000, 1)); game.SupplyTarget(new("pot", "soup", 1_000, 1));
+        game.SetupAutonomy(new([new("home", ["shop"], []), new("shop", ["home"], ["shelf", "pot"])], Execution: "host", Retention: 1_000));
+        game.ReviseHabitat(new(1, "connect", "home", "shop", 3)); game.ReviseHabitat(new(2, "connect", "shop", "home", 3));
+        game.BindActor(new("ada", "ada", "person")); game.AddNeed(new("ada", "food", 40)); game.EnrollActor(new("ada", "home"));
+        Mind Ada() => game.ReadAutonomy(new("ada")).Actor!;
+        long Now() => game.ReadAutonomy(new()).Tick;
+        void Go(long until) => game.AdvanceAutonomy(new(until, 512, game.ReadAutonomy(new()).Batch + 1));
+        bool Home() => Ada() is { Place: "home", Step: null, Sightings.Length: > 1 };
+        for (int i = 0; i < 100 && !Home(); i++) { Go(Now() + 1); if (Ada() is { Waiting: true, Step: { } done }) game.RespondAutonomy(new("ada", done.Token, true)); }
+        Require(Home(), "Setup: she has been to the shop and is home again.");
+        game.ReviseHabitat(new(3, "detach", "shop", "pot"));
+        game.ReportNeedDelta(new("town", "hungry", "ada", "food", 5 - game.ReadBehavior(new("ada")).Levels!.Single().Level, Now(), "town", "hungry"));
+        long now = Now();
+        var begun = new List<string>();
+        for (Go(now); begun.Count < 50 && Ada() is { Waiting: false, Step: { } step } && step.DueTick > now; Go(now))
+        {
+            begun.Add(step.NextAction!);
+            game.CancelStep(new("ada", step.Token, now, $"no{begun.Count}", "No.") { Disposition = step.NextAction == "eat" ? "transient" : "structural", RetryAfterTicks = step.NextAction == "eat" ? 60 : null });
+        }
+        Require(string.Join(" ", begun) == "eat sip", $"Bread and soup in one tick: {begun.Count} steps, {string.Join(" ", begun.Take(6))}.");
+    }
+
     public static void Check(string directory)
     {
         foreach (string kind in new[] { "host", "mixed" }) foreach (int stalls in new[] { 1, 3 }) foreach (bool known in new[] { false, true })
@@ -167,6 +195,7 @@ internal static class CancelledStepsContract
             }
             Require(taken is >= 32 and < 40, $"{taken} of 40 things taken back in one tick.");
         }
+        OneIsGone();
         Console.WriteLine("PASS: #615 a game that takes back every step still gets to the next tick");
     }
 }
