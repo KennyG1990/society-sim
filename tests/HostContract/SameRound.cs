@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 using SocietySim.Hosting;
 
 /// <summary>
-/// Whoever looks around on a map that they can't remember as a whole doesn't walk the same round for good (#559). They still know when they were at a place last.
+/// Whoever looks for something on a map that they can't remember as a whole doesn't walk the same round for good (#559). They go where they haven't been for longest, for the way it takes.
 /// </summary>
 internal static class SameRoundContract
 {
@@ -15,13 +15,25 @@ internal static class SameRoundContract
     public static void Check(string directory)
     {
         Around(Path.Combine(directory, "ring.sim"));
-        for (int seed = 0; seed < 8; seed++) foreach (int places in new[] { 12, 40, 90 }) foreach (int retention in new[] { 20, 40, 100 })
-            AnyMap(Path.Combine(directory, "map.sim"), seed, places, retention);
+        Parallel.For(0, 8, new() { MaxDegreeOfParallelism = 4 }, seed =>
+        {
+            foreach (int places in new[] { 12, 40, 90 }) foreach (int retention in new[] { 3, 20, 40, 100 }) AnyMap(seed, places, retention);
+        });
         AsBefore(Path.Combine(directory, "small.sim"));
         ALongLine(Path.Combine(directory, "line.sim"));
-        NothingLeft(Path.Combine(directory, "nothing.sim"));
+        CalledBack();
+        Refused();
+        NotWorthTheWay();
+        AroundTheStorm();
+        ShopNextDoor();
+        NearOnesMoreOften();
+        FromNearer();
+        ThirstyLater(Path.Combine(directory, "thirsty.sim"));
+        NothingElseToDo();
+        TheySayItsEmpty();
+        Buried();
         BrokenSaves(Path.Combine(directory, "broken.sim"));
-        Console.WriteLine("PASS: #559 nobody walks the same round for good while there's a place they haven't seen for longer");
+        Console.WriteLine("PASS: #559 nobody walks the same round for good while there's a place where they haven't been for longer");
     }
 
     /// <summary>One thirsty person, and a well somewhere. Roads are "a-b:3" in both directions or "a>b:3" in one.</summary>
@@ -55,11 +67,7 @@ internal static class SameRoundContract
         using var game = Map(null, Ring, "well", 4, "b");
         var log = To(game, 400);
         long first = log.FirstOrDefault(e => e.Kind == "act")?.Tick ?? -1;
-        // What a game gets to see is a copy. Writing into it changes nothing.
-        string before = JsonSerializer.Serialize(Ann(game));
-        Array.Fill(Ann(game).Faded!, new("a", 1));
-        Require(JsonSerializer.Serialize(Ann(game)) == before, "The game has changed what she remembers.");
-        Require(first is > 6 and < 120, $"They go around a few times, and then to the well: {Walk(log)}");
+        Require(first is > 6 and < 60, $"They go around a few times, and then to the well: {Walk(log)}");
         Require(log.TakeWhile(e => e.Kind != "act").Count(e => e.Kind == "arrived" && e.SiteId == "a") > 1, $"Setup: they pass the way to the well at least once: {Walk(log)}");
         // The same with each kind of save, opened again in every tick.
         foreach (string? encoding in new[] { null, "br1", "br2" })
@@ -74,7 +82,7 @@ internal static class SameRoundContract
     }
 
     // Any map, with roads of up to four ticks and some that only go one way. They find the well, and don't walk to and fro between two places.
-    private static void AnyMap(string slot, int seed, int places, int retention)
+    private static void AnyMap(int seed, int places, int retention)
     {
         var random = new Random(seed * 1_000 + places);
         // Names say nothing about where a place is.
@@ -87,7 +95,7 @@ internal static class SameRoundContract
             if (from != to && !roads.Any(r => r.StartsWith($"{names[from]}-{names[to]}:") || r.StartsWith($"{names[to]}-{names[from]}:") || r.StartsWith($"{names[from]}>{names[to]}:"))) roads.Add($"{names[from]}>{names[to]}:{random.Next(1, 5)}");
         }
         using var game = Map(null, string.Join(" ", roads), names[random.Next(places / 2, places)], retention, names[0]);
-        var log = To(game, 2_500);
+        var log = To(game, 2_000);
         string where = $"Map {seed} with {places} places, retention {retention}";
         Require(log.Any(e => e.Kind == "act"), $"{where}: they never find the well.");
         // Without having done anything in between.
@@ -101,7 +109,6 @@ internal static class SameRoundContract
             turns = walk.Count > 2 && walk[^1] == walk[^3] ? turns + 1 : 0;
             Require(turns < 5, $"{where}: they walk to and fro. {string.Join(" ", walk.TakeLast(12))}");
         }
-        Require((Ann(game).Faded ?? []).All(p => Ann(game).Sightings.All(s => s.SiteId != p.SiteId)), $"{where}: what they remember isn't forgotten.");
     }
 
     // They can remember all of it, so nothing is any different: always the nearest one, and nothing more in the save.
@@ -110,57 +117,282 @@ internal static class SameRoundContract
         using var game = Map(slot, "home-c:1 home-b:2 home-a:3 c-far:9", "far", 100, "home");
         Require(Walk(To(game, 40)) is var walk && walk.StartsWith("1>c 2>home 4>b 6>home 9>a 12>home 13>c 22>far 22:drink"), $"The nearest one first: {walk}");
         game.Save();
-        Require(Ann(game).Faded == null && !File.ReadAllText(slot).Contains("faded"), "There's nothing about it in the save.");
+        Require(Ann(game).Lookout == null && !File.ReadAllText(slot).Contains("lookout"), "She has drunk, so she isn't looking any more, and nothing about it is in the save.");
     }
 
-    // 300 places in a row, and they forget each at once. They keep the last 256 that they've seen, the newest first.
+    // 300 places in a row, and they forget each at once. They keep the last 256 where they've looked.
     private static void ALongLine(string slot)
     {
         using var game = Map(slot, string.Join(" ", Enumerable.Range(0, 299).Select(i => $"p{i:D3}-p{i + 1:D3}:1")), "p299", 1, "p000");
         To(game, 200);
         int at = int.Parse(Ann(game).Place[1..]);
         string P(int i) => $"p{i:D3}";
-        Require(at > 190 && Ann(game).Faded is { } some && some.Length == at && some[0].SiteId == P(at - 1) && some[^1].SiteId == P(0) && some[0].Tick > some[1].Tick, $"{at} places: {Ann(game).Faded?.Length}");
+        Require(at == 200 && Ann(game).Lookout is { Needs: [{ NeedId: "water", Level: 0, Since: 0 }], Way: 1 } some && some.Toward == P(201) && some.Places.SequenceEqual(Enumerable.Range(0, 201).Select(i => new SeenPlace(P(i), i))),
+            $"{at} places: {JsonSerializer.Serialize(Ann(game).Lookout)}");
         To(game, 290);
         at = int.Parse(Ann(game).Place[1..]);
-        Require(at > 280 && Ann(game).Faded is { Length: 256 } full && full[0].SiteId == P(at - 1) && full[^1].SiteId == P(at - 256), $"The last 256 before {at}: {Ann(game).Faded?.Length}");
+        Require(at == 290 && Ann(game).Lookout!.Places.SequenceEqual(Enumerable.Range(35, 256).Select(i => new SeenPlace(P(i), i))), $"The last 256 up to {at}: {JsonSerializer.Serialize(Ann(game).Lookout)}");
+        // What a game gets to see is a copy. Writing into it changes nothing.
+        string before = JsonSerializer.Serialize(Ann(game));
+        Array.Fill(Ann(game).Lookout!.Places, new("p000", 9));
+        Ann(game).Lookout!.Needs[0] = new("none", 1, 1);
+        Require(JsonSerializer.Serialize(Ann(game)) == before, "The game has changed where she has looked.");
     }
 
-    // Three places in a row. They've forgotten the first one when they get back to it, and nothing else. Then there's nothing left to keep.
-    private static void NothingLeft(string slot)
+    /// <summary>A map with more than one need. What each place has is "place=thing", and there isn't enough of anything until it's filled up.</summary>
+    private static EngineSession Town(string roads, string things, int retention, Action<EngineSession> needs, string execution = "sim", HostManifest? world = null, string? slot = null)
     {
-        using (var game = Map(slot, "a-b:1 b-c:1", "", 3, "a"))
+        var game = EngineSession.Connect(world ?? World, slot);
+        var at = things.Split(' ').Select(t => t.Split('=')).ToArray();
+        foreach (string thing in at.Select(t => t[1]).Distinct())
         {
-            To(game, 3);
-            Require(Ann(game).Faded is [{ SiteId: "a", Tick: 0 }], $"Setup: they've forgotten the first: {JsonSerializer.Serialize(Ann(game).Faded)}");
-            To(game, 4);
-            Require(Ann(game) is { Place: "a", Faded: null }, "They've seen all three.");
+            game.DefineResource(new(thing, 1_000_000));
+            game.SupplyTarget(new(thing, thing, 1, 1));
+        }
+        needs(game);
+        (string From, string To, int Ticks)[] ways = [.. roads.Split(' ').Select(r => r.Split('-', ':')).SelectMany(p => new[] { (p[0], p[1], int.Parse(p[2])), (p[1], p[0], int.Parse(p[2])) })];
+        game.SetupAutonomy(new([.. ways.Select(w => w.From).Distinct().Order(StringComparer.Ordinal).Select(p => new Site(p, [.. ways.Where(w => w.From == p).Select(w => w.To)], [.. at.Where(t => t[0] == p).Select(t => t[1])]))], Execution: execution, Retention: retention));
+        int revision = 0;
+        foreach (var w in ways.Where(w => w.Ticks > 1)) game.ReviseHabitat(new(++revision, "connect", w.From, w.To, w.Ticks));
+        game.BindActor(new(Who, Who, "person", Capabilities: ["witness"]));
+        return game;
+    }
+
+    private static void Fill(EngineSession game, string thing) => game.SupplyTarget(new(thing, thing, 900_000, 2));
+    private static long Did(IEnumerable<LifeEvent> log, string action) => log.FirstOrDefault(e => e.Kind == "act" && e.Step!.ActionId == action)?.Tick ?? long.MaxValue;
+
+    // The well is at home, and thirst calls them back before they get to the end of a long road. There's always a place on that road they've never seen. Bread turns up next door.
+    private static void CalledBack()
+    {
+        foreach (int retention in new[] { 30, 100 })
+        {
+            string roads = string.Join(" ", Enumerable.Range(1, 6).Select(i => $"home-n{i}:1")) + " home-p01:1 " + string.Join(" ", Enumerable.Range(1, 40).Select(i => $"p{i:D2}-p{i + 1:D2}:1"));
+            using var game = Town(roads, "home=water n4=bread", retention, g =>
+            {
+                g.DefineNeed(new("water", 100, 3, 3)); g.DefineNeed(new("food", 100, 1));
+                g.DefineAction(new("drink", 1, "water", 2, 1, [new("water", 100)])); g.DefineAction(new("eat", 1, "bread", 2, 1, [new("food", 100)]));
+            });
+            Fill(game, "water");
+            game.AddNeed(new(Who, "water", 100)); game.AddNeed(new(Who, "food", 60)); game.EnrollActor(new(Who, "home"));
+            for (long tick = 1; tick <= 200; tick++)
+            {
+                To(game, tick);
+                Require(Ann(game) is not { Step.Purpose: "seek" or "act", Lookout.Toward: { } }, $"On the way home she isn't on her way to {Ann(game).Lookout?.Toward} any more.");
+            }
+            To(game, 2_000);
+            Fill(game, "bread");
+            Require(Did(To(game, 2_600), "eat") < 2_300, $"Retention {retention}: she finds the bread next door.");
+        }
+    }
+
+    // The game never lets them through to one place. They try it again now and then, but it doesn't keep them from looking elsewhere.
+    private static void Refused()
+    {
+        using var game = Town("home-locked:1 home-a:1 a-b:1 b-c:1 c-d:1 d-e:1", "e=water", 2, g => { g.DefineNeed(new("water", 100, 1)); g.DefineAction(new("drink", 1, "water", 2, 1, [new("water", 100)])); }, "host");
+        game.AddNeed(new(Who, "water", 40)); game.EnrollActor(new(Who, "home"));
+        int refused = 0;
+        long drunk = -1;
+        bool filled = false;
+        while (game.ReadAutonomy(new()) is var now && now.Tick < 900 && drunk < 0)
+        {
+            if (!filled && now.Tick >= 500) { Fill(game, "water"); filled = true; }
+            if (Ann(game) is { Waiting: true, Step: { } step })
+            {
+                bool may = step.Destination != "locked";
+                if (!may) refused++;
+                game.RespondAutonomy(new(Who, step.Token, may));
+                if (step.ActionId == "drink") drunk = now.Tick;
+            }
+            else game.AdvanceAutonomy(new(now.Tick + 1, 512, now.Batch + 1));
+        }
+        Require(drunk is >= 500 and < 700 && refused is > 1 and < 60, $"She drinks at {drunk}, after {refused} refusals.");
+    }
+
+    // They have something small to do at home. A place they've never seen is too far for what they'd look for, but that doesn't keep them from the near ones.
+    private static void NotWorthTheWay()
+    {
+        // At 130 it would be worth it if they had nothing else to do, at 500 it wouldn't.
+        foreach (int far in new[] { 130, 500 })
+        {
+            using var game = Town($"home-a:1 home-b:1 home-far:{far}", "home=songs b=bread", 20, g =>
+            {
+                g.DefineNeed(new("food", 20, 0)); g.DefineNeed(new("calm", 20, 1));
+                g.DefineAction(new("eat", 1, "bread", 2, 1, [new("food", 20)])); g.DefineAction(new("sing", 1, "songs", 2, 1, [new("calm", 1)]));
+            });
+            Fill(game, "songs");
+            game.AddNeed(new(Who, "food", 8)); game.AddNeed(new(Who, "calm", 10)); game.EnrollActor(new(Who, "home"));
+            var before = To(game, 1_000);
+            Fill(game, "bread");
+            Require(before.All(e => e.SiteId != "far") && Did(before, "sing") < 100 && Did(To(game, 1_200), "eat") < 1_100, $"She finds the bread, and doesn't go {far} ticks for it.");
+        }
+    }
+
+    // One place is behind a storm, and another one is a bit farther without any danger. That's where they go, also when they've already looked for a while.
+    private static void AroundTheStorm()
+    {
+        using var game = Town("home-a:1 home-storm:1 storm-behind:1 home-safe:6", "behind=water", 3, g => { g.DefineNeed(new("water", 100, 1)); g.DefineAction(new("drink", 1, "water", 2, 1, [new("water", 100)])); });
+        game.AddNeed(new(Who, "water", 40)); game.EnrollActor(new(Who, "home"));
+        To(game, 1);
+        game.ReportHazard(new("storm", "site", 15, "storm", 1, 5_000, 1, "sky", ["storm"], true));
+        var log = To(game, 40);
+        Require(log.First(e => e.Kind == "arrived" && e.SiteId is "storm" or "behind" or "safe").SiteId == "safe", $"The safe one first: {Walk(log)}");
+        // She has been to both long ago, and longer ago to c for the way it takes. With a storm on the way, the 10 ticks to b are as much as 25, and then it's c's turn.
+        foreach (bool storm in new[] { false, true })
+        {
+            using var later = Town("home-c:30 z-b:9", "home=songs b=water", 100, g =>
+            {
+                g.DefineNeed(new("water", 100, 1)); g.DefineNeed(new("calm", 200, 1));
+                g.DefineAction(new("drink", 1, "water", 2, 1, [new("water", 100)])); g.DefineAction(new("sing", 1, "songs", 2, 1, [new("calm", 200)]));
+            }, "host");
+            Fill(later, "songs");
+            later.AddNeed(new(Who, "water", 40)); later.AddNeed(new(Who, "calm", 200)); later.EnrollActor(new(Who, "home"));
+            var walk = new List<string>();
+            for (var now = later.ReadAutonomy(new()); now.Tick < 215; now = later.ReadAutonomy(new()))
+            {
+                // The road to z is only built after she has been to c. And she sings until she has forgotten both.
+                if (now.Tick == 60 && walk.Count == 2) { later.ReviseHabitat(new(5, "connect", "home", "z", 1)); later.ReviseHabitat(new(6, "connect", "z", "home", 1)); walk.Add("road"); }
+                if (storm && now.Tick == 100 && !walk.Contains("storm")) { later.ReportHazard(new("storm", "site", 15, "storm", 100, 5_000, 1, "sky", ["z"], true)); walk.Add("storm"); }
+                if (Ann(later) is { Waiting: true, Step: { } step } && (step.ActionId == null || now.Tick >= 172)) { later.RespondAutonomy(new(Who, step.Token, true)); walk.Add(step.ActionId ?? step.Destination); }
+                else later.AdvanceAutonomy(new(now.Tick + 1, 512, now.Batch + 1));
+            }
+            Require(string.Join(" ", walk) == (storm ? "c home road z b z home storm sing c" : "c home road z b z home sing z b z home"), $"With a storm: {storm}. {string.Join(" ", walk)}");
+        }
+    }
+
+    // A shop next door, a meal every 100 ticks, and villages far away that have nothing. By the time she's hungry again she has forgotten the shop. It's still where she looks first.
+    private static void ShopNextDoor()
+    {
+        using var game = Town("home-shop:1 " + string.Join(" ", Enumerable.Range(0, 10).Select(i => $"home-v{i}:60")), "shop=bread", 20, g => { g.DefineNeed(new("food", 100, 1)); g.DefineAction(new("eat", 1, "bread", 2, 1, [new("food", 100)])); });
+        Fill(game, "bread");
+        game.AddNeed(new(Who, "food", 40)); game.EnrollActor(new(Who, "home"));
+        var log = To(game, 8_000);
+        Require(log.All(e => e.SiteId is "home" or "shop") && log.Count(e => e.Kind == "act") > 60, $"She has {log.Count(e => e.Kind == "act")} meals, and was at {string.Join(", ", log.Select(e => e.SiteId).Distinct())}.");
+    }
+
+    // There's nothing anywhere. They look at all three again and again, and at the near one most often.
+    private static void NearOnesMoreOften()
+    {
+        using var game = Town("home-near:1 home-far:10 home-farther:20", "home=water", 1, g => { g.DefineNeed(new("water", 100, 1)); g.DefineAction(new("drink", 1, "water", 2, 1, [new("water", 100)])); });
+        game.AddNeed(new(Who, "water", 40)); game.EnrollActor(new(Who, "home"));
+        var log = To(game, 3_000);
+        int Times(string place) => log.Count(e => e.Kind == "arrived" && e.SiteId == place);
+        Require(Walk(log).StartsWith("1>near 2>home 12>far 22>home 42>farther 62>home 63>near ") && Times("farther") > 40 && Times("far") > 40 && Times("near") > 1.9 * Times("far"),
+            $"near {Times("near")}, far {Times("far")}, farther {Times("farther")}: {Walk(log.Take(12))}");
+    }
+
+    // They set off for the well from x, nine ticks away, and the game stops them at home. Then y would be next. But from home it's only six ticks to the well, so they try again.
+    private static void FromNearer()
+    {
+        using var game = Town("home-gate:2 gate-well:4 gate-y:5 home-x:3", "well=water", 100, g => { g.DefineNeed(new("water", 100, 1)); g.DefineAction(new("drink", 1, "water", 2, 1, [new("water", 100)])); }, "host");
+        Fill(game, "water");
+        game.AddNeed(new(Who, "water", 40)); game.EnrollActor(new(Who, "gate"));
+        var walk = new List<string>();
+        while (game.ReadAutonomy(new()) is var now && now.Tick < 80 && !walk.Contains("drink"))
+        {
+            if (Ann(game) is not { Waiting: true, Step: { } step }) { game.AdvanceAutonomy(new(now.Tick + 1, 512, now.Batch + 1)); continue; }
+            bool stopped = !walk.Contains("stopped") && Ann(game) is { Place: "home", Lookout: { Toward: "well", Way: 9 } };
+            game.RespondAutonomy(new(Who, step.Token, !stopped));
+            walk.Add(stopped ? "stopped" : step.ActionId ?? step.Destination);
+        }
+        Require(string.Join(" ", walk) == "home x home stopped gate well drink", $"The well before y: {string.Join(" ", walk)}");
+    }
+
+    // They're looking for bread, come past the well and forget it soon. Then they get thirsty. For that they haven't looked anywhere yet, so they start with the nearest place.
+    private static void ThirstyLater(string slot)
+    {
+        string fed = slot + ".fed.sim";
+        using (var game = Town("home-m:1 m-a:1 home-b:3", "a=water", 2, g =>
+        {
+            g.DefineNeed(new("food", 100, 0)); g.DefineNeed(new("water", 100, 1, 5));
+            g.DefineAction(new("eat", 1, "water", 1_000_000, 1, [new("food", 100)])); g.DefineAction(new("drink", 1, "water", 2, 1, [new("water", 100)]));
+        }, slot: slot))
+        {
+            Fill(game, "water");
+            game.AddNeed(new(Who, "food", 10)); game.AddNeed(new(Who, "water", 63)); game.EnrollActor(new(Who, "home", 90));
+            var log = To(game, 5);
+            Require(Ann(game).Lookout is { Needs: [{ NeedId: "food", Since: 0 }, { NeedId: "water", Since: 4 }], Toward: "a" }, $"Setup: she's looking for both. {JsonSerializer.Serialize(Ann(game).Lookout)}");
+            game.Save();
+            File.Copy(slot, fed);
+            log = [.. log, .. To(game, 6)];
+            Require(Walk(log) == "1>m 2>a 3>m 4>home 5>m 6>a 6:drink", $"Back to where she was: {Walk(log)}");
+        }
+        SaveEdits.Refuse(World, slot, "Invalid search for a need.", save => save["behavior"]!["autonomy"]!["minds"]![0]!["lookout"]!["needs"]![1]!["since"] = 6);
+        // Somebody gives her something to eat. Now it's only about the water, and where she was before that no longer matters.
+        using (var game = EngineSession.Connect(World, fed))
+        {
+            game.ReportNeedDelta(new("round", "gift", Who, "food", 5, 5, "guild", "gift"));
+            To(game, 6);
+            Require(Ann(game).Lookout is null or { Needs: [{ NeedId: "water" }] }, "Setup: she got some bread.");
             game.Save();
         }
-        EngineSession.Connect(World, slot).Dispose();
+        EngineSession.Connect(World, fed).Dispose();
+    }
+
+    // Every place is farther than what they look for is worth. They have nothing else to do, so they go anyway, and to each of them.
+    private static void NothingElseToDo()
+    {
+        using var game = Town("home-a:150 home-b:160 home-c:170", "c=bread", 100, g => { g.DefineNeed(new("food", 20, 0)); g.DefineAction(new("eat", 1, "bread", 2, 1, [new("food", 20)])); });
+        Fill(game, "bread");
+        game.AddNeed(new(Who, "food", 8)); game.EnrollActor(new(Who, "home"));
+        var log = To(game, 1_000);
+        Require(Walk(log) == "150>a 300>home 460>b 620>home 790>c 790:eat 961>home", $"One after the other: {Walk(log)}");
+    }
+
+    // Somebody has told them that there's nothing at the inn, but there is. It comes after the places they know nothing about, and then it has its turn like all others.
+    private static void TheySayItsEmpty()
+    {
+        using var game = Town("home-inn:1 home-a:3 home-b:4", "inn=bread", 1, g => { g.DefineNeed(new("food", 100, 1)); g.DefineAction(new("eat", 1, "bread", 2, 1, [new("food", 100)])); },
+            world: new(1, "round", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "social"]));
+        Fill(game, "bread");
+        game.RecordSocial(new("rumor", 0, Who, "see", Subject: "inn", Predicate: "availability", Value: "empty", Until: 10_000));
+        game.AddNeed(new(Who, "food", 40)); game.EnrollActor(new(Who, "home"));
+        var log = To(game, 40);
+        Require(Walk(log).StartsWith("3>a 6>home 10>b 14>home 15>inn 15:eat"), $"The inn is last, but not left out: {Walk(log)}");
+    }
+
+    // Who has died isn't looking for anything.
+    private static void Buried()
+    {
+        using var game = Town("a-b:1", "b=water", 100, g => { g.DefineNeed(new("water", 100, 1)); g.DefineAction(new("drink", 1, "water", 2, 1, [new("water", 100)])); });
+        game.RecordLifecycle(new("seed", 0, Who, "seed", "adult"));
+        game.AddNeed(new(Who, "water", 40)); game.EnrollActor(new(Who, "a"));
+        To(game, 9);
+        Require(Ann(game) is { Step: null, Lookout: not null }, "Setup: she has looked everywhere, and waits.");
+        game.RecordLifecycle(new("end", 9, Who, "death"));
+        Require(Ann(game) is { RetiredAt: 9, Lookout: null }, "It's over.");
     }
 
     private static void BrokenSaves(string slot)
     {
         using (var game = Map(slot, "a-b:1 b-c:1 c-d:1 d-e:1 e-f:1 f-a:1 a-well:3", "well", 4, "b"))
         {
-            To(game, 9);
-            Require(Ann(game).Faded is { Length: > 1 }, "Setup: they've forgotten some.");
+            To(game, 5);
+            Require(Ann(game).Lookout is { Toward: not null, Places.Length: > 2 }, "Setup: she's on her way, and has looked at some.");
             game.Save();
         }
-        void Broken(Action<JsonArray, JsonObject> edit, string why = "Invalid forgotten places.") => SaveEdits.Refuse(World, slot, why, save =>
+        void Broken(Action<JsonObject, JsonArray, JsonArray> edit, string why = "Invalid search for a need.") => SaveEdits.Refuse(World, slot, why, save =>
         {
-            var mind = save["behavior"]!["autonomy"]!["minds"]![0]!.AsObject();
-            edit(mind["faded"]!.AsArray(), mind);
+            var looks = save["behavior"]!["autonomy"]!["minds"]![0]!["lookout"]!.AsObject();
+            edit(looks, looks["needs"]!.AsArray(), looks["places"]!.AsArray());
         });
-        Broken((faded, _) => faded.Clear());
-        Broken((faded, _) => faded[0] = null, "A row is empty.");
-        Broken((faded, _) => faded[0]!["siteId"] = "nowhere");
-        Broken((faded, mind) => faded[0]!["siteId"] = (string)mind["place"]!);
-        Broken((faded, _) => faded[0]!["tick"] = 10);
-        Broken((faded, _) => faded[^1]!["tick"] = -1);
-        Broken((faded, _) => faded[1]!["siteId"] = (string)faded[0]!["siteId"]!);
-        Broken((faded, _) => { var first = faded[0]!.DeepClone(); faded.RemoveAt(0); faded.Add(first); });
-        SaveEdits.Open(World, slot, save => save["behavior"]!["autonomy"]!["minds"]![0]!.AsObject().Remove("faded"));
+        Broken((_, needs, _) => needs.Clear());
+        Broken((_, needs, _) => needs.Add(needs[0]!.DeepClone()));
+        Broken((_, needs, _) => needs[0] = null, "A row is empty.");
+        Broken((_, needs, _) => needs[0]!["needId"] = "food");
+        foreach (int level in new[] { -1, 101 }) Broken((_, needs, _) => needs[0]!["level"] = level);
+        foreach (int since in new[] { -1, 1, 6 }) Broken((_, needs, _) => needs[0]!["since"] = since);
+        Broken((looks, _, _) => looks["toward"] = "nowhere");
+        Broken((looks, _, _) => looks.Remove("toward"));
+        Broken((looks, _, _) => looks.Remove("way"));
+        Broken((looks, _, _) => looks["way"] = 0);
+        Broken((_, _, places) => places.Clear());
+        Broken((_, _, places) => places[0] = null, "A row is empty.");
+        Broken((_, _, places) => places[0]!["siteId"] = "nowhere");
+        Broken((_, _, places) => places[1]!["siteId"] = (string)places[0]!["siteId"]!);
+        Broken((_, _, places) => places[0]!["tick"] = 5);
+        Broken((_, _, places) => places[^1]!["tick"] = 6);
+        Broken((_, _, places) => places[0]!["from"] = 0);
+        SaveEdits.Open(World, slot, save => save["behavior"]!["autonomy"]!["minds"]![0]!["lookout"]!["places"]![0]!["from"] = 1);
+        SaveEdits.Open(World, slot, save => save["behavior"]!["autonomy"]!["minds"]![0]!.AsObject().Remove("lookout"));
     }
 }

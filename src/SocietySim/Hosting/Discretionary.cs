@@ -1299,7 +1299,7 @@ internal sealed partial class Behavior
         // 4D. Optional safe exploration if enabled and idle (emits standard "explore" purpose, not "discretionary").
         if (!inCooldown && policy.AllowExplore && !hazardActive)
         {
-            var frontier = UnseenFirst(mind, routes).FirstOrDefault(r => r.Distance > 0 && !known.ContainsKey(r.Place) &&
+            var frontier = routes.FirstOrDefault(r => r.Distance > 0 && !known.ContainsKey(r.Place) &&
                 !retiredSites.Contains(r.Place) &&
                 !IsSiteExcludedForDiscretionary(id, r.Place, known, policy, hazardActive, isOrigin: false) &&
                 tick + Travel(known[mind.Place], r.First) <= departCap);

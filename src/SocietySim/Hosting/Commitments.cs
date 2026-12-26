@@ -302,11 +302,17 @@ internal sealed partial class Behavior
 
     // Whoever does it as soon as they get there would miss the window in which they've promised it: they'd be busy when it opens or only arrive then, with no
     // time for it afterwards. With nothing left just before each window they'd miss it every time.
-    private bool MeantForSoon(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes)
+    private bool MeantForSoon(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes) =>
+        SoonFor(m,actor,rule,target,distance,identity,known,routes).Any();
+
+    // The promises that it's meant for. If they'd be there just in time, there's nothing to wait for any more, but it's time to leave.
+    private IEnumerable<GoalState> SoonFor(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,bool leaving=false)
     {
         long there=tick+distance, done=there+rule.Duration;
         var promised=m.Goals!.Where(g=>Matches(g.Rule,rule.ActionId,target)).ToArray();
-        return !promised.Any(g=>Fits(g,there,done,identity)) && promised.Any(g=>StillToCome(g) is {} opens && opens<done && !Fits(g,done,done+rule.Duration,identity) &&
+        if (promised.Any(g=>Fits(g,there,done,identity)))
+            return leaving ? promised.Where(g=>Fits(g,there,done,identity) && StillToCome(g)>tick) : [];
+        return promised.Where(g=>StillToCome(g) is {} opens && opens<done && !Fits(g,done,done+rule.Duration,identity) &&
             Math.Max(opens,Earliest(m,actor,rule,g,identity,known,routes)) is var next && Fits(g,next,next+rule.Duration,identity));
     }
 
