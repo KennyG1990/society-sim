@@ -69,7 +69,8 @@ internal static partial class DangerOnTheWayContract
                 land.To(weaker + 150, reopen);
                 Require(land.Log.Any(e => e.Tick > weaker && e.Kind == "act" && e.Step!.ActionId == "eat"), $"{encoding}: she never goes. Weaker since {weaker}: {land} {JsonSerializer.Serialize(land.Mind)}");
                 long ate = land.Log.First(e => e.Tick > weaker && e.Kind == "act" && e.Step!.ActionId == "eat").Tick;
-                Require(ate > weaker && ate < weaker + 12, $"{encoding}: she goes at {ate - weaker}. {land}");
+                // It's been weak for a tick by then. After three she knows that it stays weak for as long as the way takes, and the way takes three as well.
+                Require(ate - weaker == 5, $"{encoding}: she eats {ate - weaker} ticks after that. {land}");
                 // The storm is over. The next one is a new one.
                 Gust(land, 10, ref revision, active: false);
                 land.To(land.Now + 1, reopen);
@@ -127,15 +128,104 @@ internal static partial class DangerOnTheWayContract
         Require(ate > 900 && givenUp < 450, $"{ate} meals, and {givenUp} trips given up.");
     }
 
+    // She's been out in it and stays under the roof. What she can get to without leaving it isn't worth any less to her.
+    private static void UnderTheRoof(string directory)
+    {
+        using var land = new Land(Path.Combine(directory, "covered.sim"), "cabin-home:2 home-barn:1 cabin-cellar:2", pantries: "barn", more: "altar-cellar", decay: 1);
+        foreach (string roof in new[] { "cabin", "cellar" }) land.Change("shelter", roof);
+        land.Game.AddNeed(new(Me, "faith", 100));
+        land.Learn("cellar", "barn");
+        int revision = 0;
+        for (int i = 0; i < 200 && land.Mind is not { Place: "cabin", Step: null, Storm.Since: not null }; i++) { Gust(land, i % 2 == 0 ? 50 : 10, ref revision); land.To(land.Now + 1); }
+        Require(land.Mind is { Place: "cabin", Step: null, Storm: { Severity: 50, Since: not null } }, $"Setup: she has been driven back, and it's weak right now. {land}");
+        long doubt = land.Now;
+        land.Game.ReportNeedDelta(new("danger", "doubt", Me, "faith", -100, doubt, "guild", "doubt"));
+        land.To(doubt + 4);
+        Require(land.Log.FirstOrDefault(e => e.Tick >= doubt && e.Kind == "act" && e.Step!.ActionId == "pray")?.Tick is long prays && prays == doubt + 2, $"She goes at once, under a roof all the way. Doubt at {doubt}: {land}");
+    }
+
+    // It always stays weak for six ticks. This time it goes on for longer. She's at the bread and always hungry, so she just keeps eating. What's right here isn't a way through a storm.
+    private static void AtTheBread(string directory)
+    {
+        using var land = new Land(Path.Combine(directory, "bread.sim"), "cabin-home:2 home-barn:1", pantries: "barn", decay: 1);
+        land.Change("shelter", "cabin");
+        land.Learn("barn");
+        int revision = 0;
+        for (int i = 0; i < 400 && !(land.Mind.Storm is { Lull: 6 } && i % 10 == 4 && land.Mind.Place == "cabin"); i++)
+        {
+            if (i % 10 == 0) Gust(land, 50, ref revision);
+            if (i % 10 == 4) Gust(land, 10, ref revision);
+            land.To(land.Now + 1);
+        }
+        Require(land.Mind.Storm is { Lull: 6 }, $"Setup: she knows how long it stays weak. {JsonSerializer.Serialize(land.Mind.Storm)}");
+        long weak = land.Now;
+        Gust(land, 10, ref revision);
+        while (land.Now < weak + 9)
+        {
+            if (land.Level("food") > 0) land.Game.ReportNeedDelta(new("danger", $"hungry-{land.Now}", Me, "food", -land.Level("food"), land.Now, "guild", "hungry"));
+            land.To(land.Now + 1);
+        }
+        string meals = string.Join(" ", land.Log.Where(e => e.Tick >= weak && e.Kind == "act").Select(e => e.Tick - weak));
+        Require(meals == "3 4 5 6 7 8 9", $"One meal after the other: {meals}. {land}");
+    }
+
+    // The strong storm ends by itself, and a weaker one has been there all the time. She notices when it changes, and doesn't think it has been weak for all that time.
+    private static void TwoStorms(string directory)
+    {
+        using var land = new Land(Path.Combine(directory, "two.sim"), "cabin-home:2 home-barn:1", pantries: "barn", decay: 1);
+        land.Change("shelter", "cabin");
+        land.Learn("barn");
+        Require(land.Game.ReportHazard(new("rain", "global", 10, "rain", land.Now, land.Now + 5_000, 1, "watch")), "Setup: rain.");
+        land.To(land.Now + 30);
+        int storms = 0;
+        for (int i = 0; i < 200 && land.Mind is not { Place: "cabin", Storm: not null }; i++)
+        {
+            if (i % 4 == 0) Require(land.Game.ReportHazard(new("storm", "global", 50, "storm", land.Now, land.Now + 2, ++storms, "watch")), "Setup: a storm.");
+            land.To(land.Now + 1);
+        }
+        Require(land.Mind is { Place: "cabin", Storm.Severity: 50 }, $"Setup: she has been driven back. {land}");
+        long ends = land.Now + 10;
+        Require(land.Game.ReportHazard(new("storm", "global", 50, "storm", land.Now, ends, ++storms, "watch")), "Setup: the last one.");
+        land.To(ends + 2);
+        Require(land.Mind.Storm is { Since: long since } && since >= ends - 1, $"It's only rained since {ends}: {JsonSerializer.Serialize(land.Mind.Storm)}");
+    }
+
+    // Whoever has died isn't waiting for better weather.
+    private static void DiesInAStorm(string directory)
+    {
+        using var land = new Land(Path.Combine(directory, "dies.sim"), "cabin-home:2 home-barn:1", pantries: "barn", decay: 1);
+        land.Change("shelter", "cabin");
+        land.Learn("barn");
+        int revision = 0;
+        for (int i = 0; i < 200 && land.Mind is not { Place: "cabin", Storm: not null, Step: null }; i++) { Gust(land, i % 2 == 0 ? 50 : 10, ref revision); land.To(land.Now + 1); }
+        Require(land.Mind is { Storm: not null }, $"Setup: she has been driven back. {land}");
+        land.Game.RecordLifecycle(new("seed", land.Now, Me, "seed", "adult"));
+        land.Game.RecordLifecycle(new("end", land.Now, Me, "death"));
+        Require(land.Mind is { RetiredAt: not null, Storm: null }, "It's over.");
+    }
+
     // As long as nobody has left a roof in a storm, they go by what it's like right now. Then there's nothing about it in the save.
     private static void NeverLeft(string directory)
     {
         using var land = new Land(Path.Combine(directory, "never.sim"), "cabin-home:2 home-barn:1", pantries: "barn", retention: 100);
         land.Change("shelter", "cabin");
+        // She has been for a walk, but that was before the storm.
+        land.Learn("barn");
+        land.To(land.Now + 10);
         int revision = 0;
         for (int i = 0; i < 20; i++) { Gust(land, i % 2 == 0 ? 50 : 10, ref revision); land.To(land.Now + 1); }
         Require(land.Mind is { Place: "cabin", Storm: null }, $"She has fled to the roof and stays there. {land}");
         Require(!JsonSerializer.Serialize(land.Mind, EngineSession.Json).Contains("\"storm\":"), "Nothing about it is saved.");
+        // Neither does she if she came somewhere long before the storm and has just been standing there.
+        using (var yard = new Land(Path.Combine(directory, "yard.sim"), "home>shed:1 shed-cabin:2 shed-yard:4", pantries: "", food: 50))
+        {
+            yard.Change("shelter", "cabin");
+            yard.To(60);
+            Require(yard.Mind is { Place: "yard", LastResult: { Kind: "arrived", Tick: < 50 } }, $"Setup: she has looked everywhere and can't get home. {yard}");
+            Gust(yard, 50, ref revision);
+            yard.To(80);
+            Require(yard.Mind is { Place: "cabin", Storm: null }, $"She flees, but the storm hasn't ended a trip. {yard} {JsonSerializer.Serialize(yard.Mind.Storm)}");
+        }
         // Now something makes her leave it.
         land.Game.ReportNeedDelta(new("danger", "hungry", Me, "food", -80, land.Now, "guild", "hungry"));
         for (int i = 0; i < 40 && land.Mind.Storm == null; i++) { Gust(land, i % 2 == 0 ? 50 : 10, ref revision); land.To(land.Now + 1); }
