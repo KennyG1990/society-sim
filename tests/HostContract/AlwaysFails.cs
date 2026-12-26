@@ -33,6 +33,7 @@ internal static class AlwaysFailsContract
         TwoSteps();
         AnotherPot();
         FetchedOnlyOnce();
+        TooFarWithTheCup();
         PromisedTea();
         AcrossSaves(directory);
         Console.WriteLine("PASS: #501 somebody whose only source never works looks for another one, with and without a retry delay, and goes on trying when there's nothing else.");
@@ -329,6 +330,27 @@ internal static class AlwaysFailsContract
                 return false;
             });
             Require(tries is [{ Target: "empty" }, { Target: "empty" }, { Target: "empty" }, { Worked: true }, ..] && s.ReadAutonomy(new(Who)).Actor!.Sightings.Length == 1, $"One empty pot drives them away from the other, {full}: {Story(tries)}");
+        }
+    }
+
+    private static void TooFarWithTheCup()
+    {
+        // The pot at the camp is always empty. They know a full one in the barn, but if that's far away the cup doesn't last. So it's no help, and they look around and find the inn.
+        foreach (int road in new[] { 8, 1 })
+        {
+            using var s = EngineSession.Connect(new(1, "tea", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+            s.DefineNeed(new("warmth", 100, 0, 10)); s.DefineNeed(new("cup", 100, 10));
+            foreach (string goods in new[] { "tea", "shelf" }) s.DefineResource(new(goods, 1_000_000));
+            s.DefineAction(new("drink", 1, "tea", 1, 1, [new("warmth", 20), new("cup", -30)]));
+            s.DefineAction(new("fetch", 1, "shelf", 1, 1, [new("cup", 50)]));
+            foreach (string pot in new[] { "empty", "barrel", "full" }) s.SupplyTarget(new(pot, "tea", 900_000, 1));
+            s.SupplyTarget(new("shelf", "shelf", 900_000, 1));
+            s.SetupAutonomy(new([new("barn", ["camp"], ["barrel"]), new("camp", ["barn", "inn"], ["empty", "shelf"]), new("inn", ["camp"], ["full"])], Execution: "host", Retention: 100_000));
+            if (road > 1) Require(s.ReviseHabitat(new(1, "connect", "barn", "camp", road)) && s.ReviseHabitat(new(2, "connect", "camp", "barn", road)), "Setup: a longer road.");
+            s.BindActor(new("host-" + Who, Who, "person"));
+            s.AddNeed(new(Who, "warmth", 20)); s.AddNeed(new(Who, "cup", 0)); s.EnrollActor(new(Who, "barn"));
+            var tries = Live(s, 100, (target, _) => target != "empty");
+            Require(tries.Count(t => t.Target == "empty") is > 0 and < 5 && tries.First(t => t.Worked).Target == (road > 1 ? "full" : "barrel"), $"The barn is {road} away: {Story(tries)}");
         }
     }
 
