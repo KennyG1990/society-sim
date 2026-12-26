@@ -495,7 +495,7 @@ internal sealed partial class Behavior
             ? NextExplorableRoute(mind, routes, known, hazardActive, r => WorthIt(r) && HazardAllows(r, worth - r.Distance, hereHazardScore), bestNeed)
             : ExploreInTime(mind, known, routes, later(), worth, hazardActive, hereHazardScore, bestNeed, WorthIt);
         if (exploreRoute == null) return false;
-        exploreScore = Math.Max(1, expected - exploreRoute.Distance);
+        exploreScore = worth - exploreRoute.Distance;
         exploreNeedId = bestNeed;
         return true;
     }

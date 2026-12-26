@@ -16,6 +16,8 @@ internal static class LookedInVainContract
         WellFarAway();
         NotYetHungry();
         AfterSleep();
+        TiredAsWell();
+        Tireless(Path.Combine(directory, "tireless.sim"));
         BrokenSaves(Path.Combine(directory, "broken.sim"));
         Console.WriteLine("PASS: #608 whoever looks in vain takes what's right here first, and goes on looking afterwards");
     }
@@ -37,7 +39,7 @@ internal static class LookedInVainContract
         internal Mind Ann => Game.ReadAutonomy(new(Who)).Actor!;
 
         /// <summary>Bread is at p0, and it fills this much. The well is nowhere, or at this place. Food and water fall by one per tick.</summary>
-        internal Town(int fills, int places, string shape, int way, int retention, int well = -1, string? slot = null, string? encoding = null, bool bed = false, int food = 40)
+        internal Town(int fills, int places, string shape, int way, int retention, int well = -1, string? slot = null, string? encoding = null, bool bed = false, int food = 40, int rest = 100)
         {
             (this.slot, world) = (slot, World(encoding));
             Game = EngineSession.Connect(world, slot);
@@ -57,8 +59,8 @@ internal static class LookedInVainContract
                     Game.ReviseHabitat(new(++revision, "connect", "p" + to, "p" + from, way));
                 }
             if (bed) Game.DefineSustainedActivity(new("sleep", 1, "p0", 5, 1, 50, [new("rest", 20)], StopThreshold: 95, SafeToInterruptBeforeMin: true));
-            Game.BindActor(new(Who, Who, "person")); Game.AddNeed(new(Who, "food", food)); Game.AddNeed(new(Who, "water", 40));
-            if (bed) Game.AddNeed(new(Who, "rest", 100));
+            Game.BindActor(new(Who, Who, "person")); if (food >= 0) Game.AddNeed(new(Who, "food", food)); Game.AddNeed(new(Who, "water", 40));
+            if (bed) Game.AddNeed(new(Who, "rest", rest));
             Game.EnrollActor(new(Who, "p0"));
         }
 
@@ -75,7 +77,7 @@ internal static class LookedInVainContract
                     if (stay.State == "entering") Report(stay, "entered");
                     else if (stay.State == "releasing") Report(stay, "released");
                     else if (reported < Now) Report(stay, "occupied");
-                if (Game.ReadBehavior(new(Who)).Levels!.Single(l => l.NeedId == "food").Level == 0) Hungry++;
+                if (Game.ReadBehavior(new(Who)).Levels!.Any(l => l is { NeedId: "food", Level: 0 })) Hungry++;
                 if (reopen) { Game.Save(); Game.Dispose(); Game = EngineSession.Connect(world, slot); }
             }
             return this;
@@ -150,6 +152,24 @@ internal static class LookedInVainContract
         Require(most > 1, $"Setup: they've looked in vain, {most}.");
         while (town.Sleeps) town.To(town.Now + 1);
         Require(town.Ann.Lookout is { Vain: null }, $"After some sleep they look with fresh courage: {JsonSerializer.Serialize(town.Ann.Lookout)}");
+    }
+
+    // A bed is as good a reason as a meal. They haven't slept for long, and there's no water anywhere.
+    private static void TiredAsWell()
+    {
+        using var town = new Town(100, 8, "star", 1, 5, bed: true, rest: 0);
+        int slept = 0;
+        for (long tick = 1; tick <= 300; tick++) { town.To(tick); slept += town.Sleeps ? 1 : 0; }
+        Require(slept > 20 && town.Seen.Count == 8, $"They sleep for {slept} of 300 ticks, and see {town.Seen.Count} of 8 places.");
+    }
+
+    // With nothing else to do they go on for good, and that can be saved at any time.
+    private static void Tireless(string slot)
+    {
+        using var town = new Town(100, 6, "star", 1, 5, slot: slot, food: -1).To(400);
+        Require(town.Ann.Lookout is { Vain: 64, Toward: not null }, $"They're still looking: {JsonSerializer.Serialize(town.Ann.Lookout)}");
+        town.To(420, reopen: true);
+        Require(town.Ann.Lookout is { Vain: 64 }, "The save has it.");
     }
 
     private static void BrokenSaves(string slot)

@@ -43,11 +43,7 @@ Each individual reads the exits and available quantities at its own location. A 
 - If they turn back before they get there, that's as if they had been there. That happens if something else is more important or the game stops them. From nearer they try again sooner.
 - If somebody has told them that a place has nothing, that's as if they had been there when they started looking.
 
-**Looking in vain:** they expect less of the next place each time, as they do of an action that fails: `2 / (places in a row + 2)` of what they miss. That matters in two cases:
-- They've also run out of something else, and know what helps with that. Then they compare what each of the two brings for the time it takes. So they eat what's right here first, even if it doesn't fill them up. Far away from it they look around for longer before they go all the way back.
-- They could also follow a lead, or look for a place that they need for a commitment.
-
-After they've done something else, they look with fresh courage. If there's nothing else they could do, they go on looking as before, however long it has been in vain.
+**Looking in vain:** they expect less of the next place each time, as they do of an action that fails: `2 / (places in a row + 2)` of what they miss. That matters if they've also run out of something else, and know what helps with that. Then they compare what each of the two brings for the time it takes. So they eat what's right here first, even if it doesn't fill them up. Far away from it they look around for longer before they go all the way back. After they've done something else, they look with fresh courage. In all other cases they look as before, however long it has been in vain.
 
 The search is over once they've found enough themselves that they no longer want any, or once they've had enough for `retention` ticks for whatever reason. The next one starts with the near places again. If they've found something, but not enough, that place counts as if they hadn't been there, but only for every second place they go to. If somebody gives them a little, they go on looking as before.
 
