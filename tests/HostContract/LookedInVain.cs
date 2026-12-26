@@ -41,7 +41,7 @@ internal static class LookedInVainContract
             (this.slot, world) = (slot, World(encoding));
             Game = EngineSession.Connect(world, slot);
             Game.DefineNeed(new("food", 100, 1)); Game.DefineNeed(new("water", 100, 1));
-            if (bed) Game.DefineNeed(new("rest", 100, 0, 2));
+            if (bed) Game.DefineNeed(new("rest", 100, 1, 2));
             Game.DefineResource(new("bread", 1_000_000)); Game.DefineResource(new("water", 1_000_000));
             Game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", fills)])); Game.DefineAction(new("drink", 1, "water", 1, 1, [new("water", 100)]));
             Game.SupplyTarget(new("bread", "bread", 900_000, 1)); Game.SupplyTarget(new("well", "water", 900_000, 1));
@@ -57,7 +57,7 @@ internal static class LookedInVainContract
                 }
             if (bed) Game.DefineSustainedActivity(new("sleep", 1, "p0", 5, 1, 50, [new("rest", 20)], StopThreshold: 95, SafeToInterruptBeforeMin: true));
             Game.BindActor(new(Who, Who, "person")); Game.AddNeed(new(Who, "food", 40)); Game.AddNeed(new(Who, "water", 40));
-            if (bed) Game.AddNeed(new(Who, "rest", 0));
+            if (bed) Game.AddNeed(new(Who, "rest", 100));
             Game.EnrollActor(new(Who, "p0"));
         }
 
@@ -139,7 +139,7 @@ internal static class LookedInVainContract
         int most = 0;
         for (long tick = 1; tick < 200 && !town.Sleeps; tick++) { town.To(tick); most = Math.Max(most, town.Ann.Lookout?.Vain ?? 0); }
         Require(most > 1, $"Setup: they've looked in vain, {most}.");
-        town.To(town.Now + 3);
+        while (town.Sleeps) town.To(town.Now + 1);
         Require(town.Ann.Lookout is { Vain: null }, $"After some sleep they look with fresh courage: {JsonSerializer.Serialize(town.Ann.Lookout)}");
     }
 

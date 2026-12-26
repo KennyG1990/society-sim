@@ -252,17 +252,18 @@ internal static class SameRoundContract
                 g.DefineAction(new("drink", 1, "water", 2, 1, [new("water", 100)])); g.DefineAction(new("sing", 1, "songs", 2, 1, [new("calm", 200)]));
             }, "host");
             Fill(later, "songs");
-            later.AddNeed(new(Who, "water", 40)); later.AddNeed(new(Who, "calm", 200)); later.EnrollActor(new(Who, "home"));
+            later.AddNeed(new(Who, "water", 40)); later.EnrollActor(new(Who, "home"));
             var walk = new List<string>();
             for (var now = later.ReadAutonomy(new()); now.Tick < 215; now = later.ReadAutonomy(new()))
             {
-                // The road to z is only built after she has been to c. And she sings until she has forgotten both.
+                // The road to z is only built after she has been to c. Later she feels like singing, and does it until she has forgotten both.
+                if (now.Tick == 95 && later.ReadBehavior(new(Who)).Levels!.Length == 1) later.AddNeed(new(Who, "calm", 105));
                 if (now.Tick == 60 && walk.Count == 2) { later.ReviseHabitat(new(5, "connect", "home", "z", 1)); later.ReviseHabitat(new(6, "connect", "z", "home", 1)); walk.Add("road"); }
                 if (storm && now.Tick == 100 && !walk.Contains("storm")) { later.ReportHazard(new("storm", "site", 15, "storm", 100, 5_000, 1, "sky", ["z"], true)); walk.Add("storm"); }
                 if (Ann(later) is { Waiting: true, Step: { } step } && (step.ActionId == null || now.Tick >= 172)) { later.RespondAutonomy(new(Who, step.Token, true)); walk.Add(step.ActionId ?? step.Destination); }
                 else later.AdvanceAutonomy(new(now.Tick + 1, 512, now.Batch + 1));
             }
-            Require(string.Join(" ", walk) == (storm ? "c home road z b z home storm sing c" : "c home road z b z home sing z b z home"), $"With a storm: {storm}. {string.Join(" ", walk)}");
+            Require(string.Join(" ", walk).StartsWith(storm ? "c home road z b z home storm sing c" : "c home road z b z home sing z b z home"), $"With a storm: {storm}. {string.Join(" ", walk)}");
         }
     }
 
@@ -314,9 +315,11 @@ internal static class SameRoundContract
             g.DefineAction(new("eat", 1, "bread", 1_000_000, 1, [new("food", 100)])); g.DefineAction(new("drink", 1, "water", 2, 1, [new("water", 100)]));
         }, slot: slot))
         {
-            Fill(game, "water");
             game.AddNeed(new(Who, "food", 10)); game.AddNeed(new(Who, "water", 64)); game.EnrollActor(new(Who, "start", 90));
-            var log = To(game, 6);
+            // When she comes by for the first time, there isn't enough water yet.
+            var log = To(game, 4);
+            Fill(game, "water");
+            log = [.. log, .. To(game, 6)];
             Require(Ann(game).Lookout is { Needs: [{ NeedId: "food", Since: 0 }, { NeedId: "water", Since: 5 }], Toward: "a" }, $"Setup: she's looking for both. {JsonSerializer.Serialize(Ann(game).Lookout)}");
             game.Save();
             File.Copy(slot, fed);

@@ -71,8 +71,7 @@ internal sealed partial class Behavior
         // If they were stopped on the way, that's as if they had turned back.
         if (looks.Toward == mind.Place) looks = looks with { Toward = null, Way = null, Vain = Math.Min(MaxVain, (looks.Vain ?? 0) + 1), Again = Array.Exists(looks.Places, p => p.SiteId == mind.Place && p.Found == true) ? true : null };
         else if (mind.LastResult?.Kind != "arrived") looks = TurnBack(looks);
-        // They've done something else in the meantime, so they look with fresh courage.
-        if (mind.LastResult?.Kind == "completed" || activeSustainedByActor.ContainsKey(mind.Profile.ActorId)) looks = looks with { Vain = null };
+        if (mind.LastResult?.Kind == "completed") looks = Afresh(looks);
         // As long as they stay, they've still found it.
         bool stayed = looks.Places[^1] is { Found: true } last && last.SiteId == mind.Place;
         return Put(looks with { Needs = [.. left] }, new(mind.Place, tick) { Found = found || stayed ? true : null });
@@ -85,6 +84,9 @@ internal sealed partial class Behavior
 
     // What they expect of the next place, if they have something else to do. They learn from looking in vain as they do from an action that failed (#608).
     private static long Expected(Lookout? looks, long worth) => looks?.Vain is int vain ? worth * 2 / (vain + 2) : worth;
+
+    // They've done something else in the meantime, so they look with fresh courage.
+    private static Lookout Afresh(Lookout looks) => looks with { Vain = null };
 
     // They look for this need, or go on with it.
     private Lookout LookFor(Mind mind, Participant actor, string need, Route route)
