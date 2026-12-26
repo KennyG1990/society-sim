@@ -71,13 +71,21 @@ internal sealed record ProjectImage(ProjectOffer Offer)
     internal bool Over => Last?.Revision == Offer.Revision;
 }
 
+/// <summary>When somebody last looked, and how much there was. No count means that nobody measures it there.</summary>
+internal sealed record SeenCount(long Tick)
+{
+    public int? Count { get; init; }
+}
+
 /// <param name="Counts">What members last saw at the site, only of what the plan names.</param>
 /// <param name="Pressing">The lacks that were below what's safe and haven't been filled since.</param>
+/// <param name="Current">The project that they began or went on with last, as long as it isn't over.</param>
 internal sealed record GroupImage(GroupPlan Plan)
 {
-    public Dictionary<string, int>? Counts { get; init; }
+    public Dictionary<string, SeenCount>? Counts { get; init; }
     public string[]? Pressing { get; init; }
     public string? Choice { get; init; }
+    public string? Current { get; init; }
     public ProjectImage[]? Projects { get; init; }
 }
 
@@ -156,13 +164,16 @@ internal sealed partial class Behavior
         Require(r.Revision > 0 && r.Tick >= 0 && r.Outcome is "done" or "failed" or "refused", "A project is done, failed or refused.");
     }
 
-    /// <summary>Who belongs to a group right now. Somebody who has left, died or is away with a caravan doesn't count.</summary>
+    // Somebody who has died, moved away or travels with a caravan doesn't count, and nobody sees through them what goes on at home.
+    private bool CountsAtHome(string who) => !Gone(who) && NetworkTransit?.Invoke(who) != true;
+
+    /// <summary>Who belongs to each group right now.</summary>
     private Dictionary<string, List<string>> Members(ActorIdentities ids)
     {
         var found = groups.Keys.ToDictionary(g => g, _ => new List<string>(), StringComparer.Ordinal);
         foreach (string who in ids.ActorIds)
             foreach (string group in ids.AffiliationsUnsafe(who)!)
-                if (found.TryGetValue(group, out var all) && !Gone(who) && NetworkTransit?.Invoke(who) != true) all.Add(who);
+                if (found.TryGetValue(group, out var all) && CountsAtHome(who)) all.Add(who);
         return found;
     }
 
@@ -180,20 +191,24 @@ internal sealed partial class Behavior
         Require(plan.Revision == (old?.Plan.Revision ?? 0) + 1, "Expected the next plan revision.");
         Require(sites.ContainsKey(plan.SiteId) && !retiredSites.Contains(plan.SiteId), "Unknown or retired site.");
         if (old == null) GroupPlanLimit.Require(groups.Count);
-        var next = (old ?? new(plan)) with { Plan = plan, Counts = old?.Plan.SiteId == plan.SiteId ? old.Counts : null };
+        // Somewhere else they start afresh, and so do they with a lack that means something else now.
+        var before = old?.Plan.SiteId == plan.SiteId ? old : null;
+        var next = (old ?? new(plan)) with
+        {
+            Plan = plan,
+            Pressing = before?.Pressing?.Where(id => before.Plan.Lacks.First(l => l.LackId == id).Attribute == plan.Lacks.FirstOrDefault(l => l.LackId == id)?.Attribute).ToArray()
+        };
         groups[plan.AffiliationId] = next;
         var members = Members(ids)[plan.AffiliationId];
-        // What a member who is there sees now, or else what somebody saw last.
-        var looks = members.Select(minds.GetValueOrDefault).OfType<Mind>().ToArray();
+        // What a member who is there sees now, or else what somebody saw last. After opening a save, the members can come in another order, so the lower ID decides between two who looked in the same tick.
+        var looks = members.Order(StringComparer.Ordinal).Select(minds.GetValueOrDefault).OfType<Mind>().ToArray();
         bool here = looks.Any(m => m.Place == plan.SiteId && !OnTheWay(m));
-        var seen = here ? sites[plan.SiteId].Attributes ?? [] : looks.SelectMany(m => m.Sightings).Where(s => s.SiteId == plan.SiteId && tick - s.Tick < World.Retention).MaxBy(s => s.Tick)?.Attributes ?? [];
-        // What the plan before named for the same place they know as well as anybody can. Somebody can have told them who's gone by now.
-        if (!here && old?.Plan.SiteId == plan.SiteId)
-        {
-            seen = new(seen, StringComparer.Ordinal);
-            foreach (string what in old.Plan.Lacks.Select(l => l.Attribute)) if (old.Counts?.TryGetValue(what, out int had) == true) seen[what] = had; else seen.Remove(what);
-        }
-        Settle(next with { Counts = Counted(plan, seen) }, members, old);
+        var last = here ? null : looks.SelectMany(m => m.Sightings).Where(s => s.SiteId == plan.SiteId && tick - s.Tick < World.Retention).MaxBy(s => s.Tick);
+        var counts = here ? Counted(plan, tick, sites[plan.SiteId].Attributes) : last == null ? null : Counted(plan, last.Tick, last.Attributes);
+        // The group can know it from somebody who's gone by now, and later than all who are left.
+        foreach (string what in plan.Lacks.Select(l => l.Attribute))
+            if (before?.Counts?.TryGetValue(what, out var had) == true && !(counts?.TryGetValue(what, out var seen) == true && seen.Tick > had.Tick)) (counts ??= new(StringComparer.Ordinal))[what] = had;
+        Settle(next with { Counts = counts?.OrderBy(c => c.Key, StringComparer.Ordinal).ToDictionary(StringComparer.Ordinal) }, members, old);
         return true;
     }
 
@@ -228,13 +243,11 @@ internal sealed partial class Behavior
         return true;
     }
 
-    private static Dictionary<string, int>? Counted(GroupPlan plan, Dictionary<string, int> seen)
-    {
-        var counts = plan.Lacks.Select(l => l.Attribute).Distinct(StringComparer.Ordinal).Where(seen.ContainsKey).Order(StringComparer.Ordinal).ToDictionary(a => a, a => seen[a], StringComparer.Ordinal);
-        return counts.Count == 0 ? null : counts;
-    }
+    // Whoever looks around sees all of it at once, also that something isn't measured there.
+    private static Dictionary<string, SeenCount>? Counted(GroupPlan plan, long when, Dictionary<string, int>? seen) => plan.Lacks.Length == 0 ? null
+        : plan.Lacks.Select(l => l.Attribute).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToDictionary(a => a, a => new SeenCount(when) { Count = seen?.TryGetValue(a, out int count) == true ? count : null }, StringComparer.Ordinal);
 
-    // Reviews a group after something has changed, and remembers it. Between two steps the game may still tell them more, so they only begin once time goes on.
+    // Reviews a group after something has changed, and remembers it. Between two calls that let time go on, the game may still tell them more, so they don't begin yet.
     private void Settle(GroupImage changed, List<string> members, GroupImage? before, bool begins = false)
     {
         var next = Review(changed, members, begins).Group;
@@ -252,25 +265,34 @@ internal sealed partial class Behavior
     // A member looks around at the group's site. If a count isn't what the group thought, it thinks again. Time is going on, so they begin at once. If they only did that with the next call, it would matter how big a step the game takes.
     private void SeeCounts(string who, string place, ActorIdentities ids)
     {
-        foreach (var group in groups.Values.Where(g => g.Plan.SiteId == place).ToArray())
-            if (ids.AffiliationsUnsafe(who)!.Contains(group.Plan.AffiliationId, StringComparer.Ordinal)) Recount(group, ids, begins: true);
+        if (!CountsAtHome(who)) return;
+        Dictionary<string, List<string>>? members = null;
+        foreach (string id in ids.AffiliationsUnsafe(who)!)
+            if (groups.GetValueOrDefault(id) is { } group && group.Plan.SiteId == place) Recount(group, () => (members ??= Members(ids))[id], begins: true);
     }
 
     // The game has measured something. Members who are there see it at once.
     internal void SeeCounts(string place, ActorIdentities ids)
     {
-        foreach (var group in groups.Values.Where(g => g.Plan.SiteId == place).ToArray())
-            if (Members(ids)[group.Plan.AffiliationId].Any(who => minds.GetValueOrDefault(who) is { } m && m.Place == place && !OnTheWay(m))) Recount(group, ids, begins: false);
+        var here = groups.Values.Where(g => g.Plan.SiteId == place).ToArray();
+        if (here.Length == 0) return;
+        var members = Members(ids);
+        foreach (var group in here)
+        {
+            var all = members[group.Plan.AffiliationId];
+            if (all.Any(who => minds.GetValueOrDefault(who) is { } m && m.Place == place && !OnTheWay(m))) Recount(group, () => all, begins: false);
+        }
     }
 
-    private void Recount(GroupImage group, ActorIdentities ids, bool begins)
+    private void Recount(GroupImage group, Func<List<string>> members, bool begins)
     {
-        var counts = Counted(group.Plan, sites[group.Plan.SiteId].Attributes ?? []);
-        if ((counts ?? []).Count == (group.Counts ?? []).Count && (counts ?? []).All(c => group.Counts!.TryGetValue(c.Key, out int had) && had == c.Value)) return;
-        Settle(group with { Counts = counts }, Members(ids)[group.Plan.AffiliationId], group, begins);
+        var next = group with { Counts = Counted(group.Plan, tick, sites[group.Plan.SiteId].Attributes) };
+        // Most of the time it's what they knew already. Then only the tick is new.
+        if ((next.Counts ?? []).All(c => group.Counts?.TryGetValue(c.Key, out var had) == true && had.Count == c.Value.Count)) groups[group.Plan.AffiliationId] = next;
+        else Settle(next, members(), group, begins);
     }
 
-    private sealed record LackNow(GroupLack Lack, int? Have, long Enough, long Points, bool Pressing);
+    private sealed record LackNow(GroupLack Lack, int? Have, long Enough, long Points, bool Missing, bool Pressing);
     private sealed record ProjectNow(ProjectImage Project, long Score, bool Closes, bool Urgent);
 
     // The same group with the same members always comes to the same result, and thinking twice changes nothing.
@@ -278,35 +300,41 @@ internal sealed partial class Behavior
     {
         var lacks = g.Plan.Lacks.Select(l =>
         {
-            int? have = g.Counts?.TryGetValue(l.Attribute, out int count) == true ? count : null;
+            int? have = g.Counts?.GetValueOrDefault(l.Attribute)?.Count;
             long enough = (l.Enough ?? 0) + (long)(l.Each ?? 0) * members.Count, safe = (l.Safe ?? 0) + (long)(l.SafeEach ?? 0) * members.Count;
             // A count can be below nothing. That isn't worse than having nothing.
             long missing = have == null ? 0 : Math.Max(0, enough - Math.Max(0, have.Value));
             // If nobody is left, nobody lacks anything.
-            if (missing == 0 || members.Count == 0) return new LackNow(l, have, enough, 0, false);
+            if (missing == 0 || members.Count == 0) return new LackNow(l, have, enough, 0, false, false);
             long percent = 100_00;
             foreach (var (leaning, effect) in l.Leanings ?? []) percent += (long)effect * (members.Sum(m => (long)(characters.GetValueOrDefault(m)?.Given.Leanings?.GetValueOrDefault(leaning) ?? 0)) / members.Count);
-            return new(l, have, enough, (long)((Int128)l.Points * Math.Max(0, percent) * missing / enough / 100_00), have < safe || g.Pressing?.Contains(l.LackId, StringComparer.Ordinal) == true);
+            return new(l, have, enough, (long)((Int128)l.Points * Math.Max(0, percent) * missing / enough / 100_00), true, have < safe || g.Pressing?.Contains(l.LackId, StringComparer.Ordinal) == true);
         }).ToArray();
         var open = (g.Projects ?? []).Select(p =>
         {
-            var own = lacks.Where(l => l.Points > 0 && p.Offer.Closes.Contains(l.Lack.LackId, StringComparer.Ordinal)).ToArray();
+            var own = lacks.Where(l => l.Missing && p.Offer.Closes.Contains(l.Lack.LackId, StringComparer.Ordinal)).ToArray();
             long worth = own.Sum(l => l.Points) - (p.Offer.Effort ?? 0), wins = p.Wins ?? 0, losses = p.Losses ?? 0;
             return new ProjectNow(p, own.Length == 0 ? 0 : (long)((Int128)worth * 2 * (wins + 1) / (wins + losses + 2)), own.Length > 0, own.Any(l => l.Pressing));
         }).ToArray();
         bool Began(ProjectNow p) => p.Project.Begun == true;
-        var pick = open.Where(p => !p.Project.Over && p.Score > 0).OrderByDescending(p => p.Urgent).ThenByDescending(p => g.Plan.Stay == null && Began(p))
-            .ThenByDescending(p => p.Score + (Began(p) ? g.Plan.Stay ?? 0 : 0)).ThenByDescending(Began).ThenBy(p => p.Project.Offer.ProjectId, StringComparer.Ordinal).FirstOrDefault();
+        var can = open.Where(p => !p.Project.Over && p.Score > 0).ToArray();
+        if (can.Any(p => p.Urgent)) can = [.. can.Where(p => p.Urgent)];
+        // They only leave what they're working on for something that's better by so much. If what they've put aside counted just as much as that, they'd go back and forth and never finish anything.
+        var current = can.FirstOrDefault(p => p.Project.Offer.ProjectId == g.Current);
+        if (current != null) can = can.Where(p => p.Score > current.Score + g.Plan.Stay).ToArray() is { Length: > 0 } better ? better : [current];
+        var pick = can.OrderByDescending(p => g.Plan.Stay == null && Began(p)).ThenByDescending(p => p.Score + (Began(p) ? g.Plan.Stay ?? 0 : 0))
+            .ThenByDescending(Began).ThenBy(p => p.Project.Offer.ProjectId, StringComparer.Ordinal).FirstOrDefault();
         GroupCause? Why(ProjectNow p) => !p.Closes ? new("enough") : pick is { Urgent: true } && !p.Urgent ? new("lack", Speaking(pick, lacks).First(l => l.Pressing).Lack.LackId)
             : p.Score <= 0 ? new("effort") : new("project", pick!.Project.Offer.ProjectId);
         open = [.. open.Select(p => p.Project.Over ? p : p == pick ? p with { Project = p.Project with { Begun = begins ? true : p.Project.Begun, Because = null } } : p with { Project = p.Project with { Because = Began(p) ? Why(p) : null } })];
         string[] pressing = [.. lacks.Where(l => l.Pressing).Select(l => l.Lack.LackId)];
-        return (g with { Pressing = pressing.Length == 0 ? null : pressing, Choice = pick?.Project.Offer.ProjectId, Projects = open.Length == 0 ? null : [.. open.Select(p => p.Project)] }, lacks, open);
+        string? choice = pick?.Project.Offer.ProjectId, now = begins && choice != null ? choice : open.Any(p => Began(p) && p.Project.Offer.ProjectId == g.Current) ? g.Current : null;
+        return (g with { Pressing = pressing.Length == 0 ? null : pressing, Choice = choice, Current = now, Projects = open.Length == 0 ? null : [.. open.Select(p => p.Project)] }, lacks, open);
     }
 
     // The lacks that a project closes, the most important one first.
     private static IEnumerable<LackNow> Speaking(ProjectNow p, LackNow[] lacks) =>
-        lacks.Where(l => l.Points > 0 && p.Project.Offer.Closes.Contains(l.Lack.LackId, StringComparer.Ordinal)).OrderByDescending(l => l.Pressing).ThenByDescending(l => l.Points).ThenBy(l => l.Lack.LackId, StringComparer.Ordinal);
+        lacks.Where(l => (l.Points > 0 || l.Pressing) && p.Project.Offer.Closes.Contains(l.Lack.LackId, StringComparer.Ordinal)).OrderByDescending(l => l.Pressing).ThenByDescending(l => l.Points).ThenBy(l => l.Lack.LackId, StringComparer.Ordinal);
 
     internal GroupPlanView GroupPlanStatus(GroupPlanQuery query, ActorIdentities ids)
     {
@@ -332,7 +360,13 @@ internal sealed partial class Behavior
         {
             ArgumentNullException.ThrowIfNull(g?.Plan);
             // A site can be gone by now, and a plan can have dropped a lack that a project closes.
-            Require(Same(Checked(g.Plan), g.Plan) && Same(Counted(g.Plan, g.Counts ?? []), g.Counts) && g.Counts?.Values.Any(c => c is < -MaxPoints or > MaxPoints) != true, "Invalid saved group plan.");
+            Require(Same(Checked(g.Plan), g.Plan) && g.Counts is not { Count: 0 }, "Invalid saved group plan.");
+            string? what = null;
+            foreach (var (name, seen) in g.Counts ?? [])
+            {
+                Require(seen != null && seen.Tick >= 0 && seen.Tick <= tick && !(seen.Count is < -MaxPoints or > MaxPoints) && string.CompareOrdinal(what, name) < 0 && g.Plan.Lacks.Any(l => l.Attribute == name), "Invalid saved count.");
+                what = name;
+            }
             Require(Same(Names(g.Pressing, MaxLacks, "lacks"), g.Pressing) && g.Pressing?.All(id => g.Plan.Lacks.Any(l => l.LackId == id)) != false, "Invalid saved pressing lacks.");
             Require(g.Projects is not { Length: 0 or > 64 }, "Invalid saved projects.");
             string? last = null;
@@ -351,6 +385,7 @@ internal sealed partial class Behavior
                 if (p.Because?.Id != null) ModuleCatalog.CheckId(p.Because.Id, "cause");
             }
             Require(g.Choice == null || g.Projects?.Any(p => p.Offer.ProjectId == g.Choice && !p.Over) == true, "Invalid saved choice.");
+            Require(g.Current == null || g.Projects?.Any(p => p.Offer.ProjectId == g.Current && p.Begun == true) == true, "Invalid saved current project.");
             Require(groups.TryAdd(g.Plan.AffiliationId, g), "Invalid saved group plans.");
         }
     }
