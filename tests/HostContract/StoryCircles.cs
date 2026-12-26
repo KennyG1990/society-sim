@@ -125,6 +125,8 @@ internal sealed class NobodyStarvesBesideFood : AfterTheStory
             if (acted[who] < Long || empty.Where(n => n.Key.Who == who && n.Value >= Long).Select(n => n.Key.Need).ToArray() is not { Length: > 0 } lacks) continue;
             var mind = later.ReadAutonomy(new(who)).Actor!;
             if (mind.RetiredAt != null) continue;
+            // Whoever also looks for something else that they have nothing left of walks past a small meal, however long they've looked in vain. That's #608.
+            lacks = [.. lacks.Where(need => mind.Lookout?.Needs.Any(n => n.NeedId != need && n.Level == 0) != true)];
             string[] levels = [.. later.ReadBehavior(new(who)).Levels!.Select(l => l.NeedId)];
             var within = new HashSet<string>(StringComparer.Ordinal) { mind.Place };
             for (var open = new Queue<string>(within); open.TryDequeue(out string? here);)
