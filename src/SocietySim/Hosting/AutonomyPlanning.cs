@@ -413,7 +413,8 @@ internal sealed partial class Behavior
         out string? exploreNeedId,
         out bool nothingLeft,
         ActionRule? told = null,
-        long rival = 0)
+        long rival = 0,
+        int rivalWay = 0)
     {
         nothingLeft = false;
         exploreScore = 0;
@@ -485,12 +486,15 @@ internal sealed partial class Behavior
         // A need at 0 doesn't wait. If commitments come up so often that the way never fits in between, it would stay at 0 for good.
         long worth = bestScore + nearest;
         // The one whose turn it is can be far away. If they'd rather do something else than go that far, there may still be a nearer one.
-        bool WorthIt(Route r) => worth - r.Distance > rival;
+        long expected = Expected(mind.Lookout, worth);
+        // Once they've looked in vain, they compare what each brings for the time it takes. So they eat what's right here first, and far from it they look around a bit more before they go all the way back.
+        bool WorthIt(Route r) => rival == 0 || mind.Lookout?.Vain == null ? worth - r.Distance > rival
+            : (Int128)(expected - r.Distance) * (rivalWay + 1) > (Int128)rival * r.Distance;
         exploreRoute = nothingLeft
             ? NextExplorableRoute(mind, routes, known, hazardActive, r => WorthIt(r) && HazardAllows(r, worth - r.Distance, hereHazardScore), bestNeed)
             : ExploreInTime(mind, known, routes, later(), worth, hazardActive, hereHazardScore, bestNeed, WorthIt);
         if (exploreRoute == null) return false;
-        exploreScore = worth - exploreRoute.Distance;
+        exploreScore = Math.Max(1, expected - exploreRoute.Distance);
         exploreNeedId = bestNeed;
         return true;
     }
@@ -884,7 +888,8 @@ internal sealed partial class Behavior
         if (canConsiderUncoveredExplore && (bestSus != null || plan != null || hereSeverity > 0) &&
             FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
                 hazardActive, hereHazardScore, hereSeverity,
-                out var uncRoute, out _, out string? uncNeed, out _, rival: Math.Max(plan?.Value ?? 0, bestSus?.Score ?? 0)))
+                out var uncRoute, out _, out string? uncNeed, out _, rival: Math.Max(plan?.Value ?? 0, bestSus?.Score ?? 0),
+                rivalWay: plan != null && !(bestSus?.Score > plan.Value) ? plan.First.Route.Distance : bestSus?.Route.Distance ?? 0))
         {
             bestSus = null;
             plan = null;

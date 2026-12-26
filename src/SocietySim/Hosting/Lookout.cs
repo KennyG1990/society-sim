@@ -10,6 +10,8 @@ public sealed record Lookout(NeedSearch[] Needs, SeenPlace[] Places)
     public int? Way { get; init; }
     /// <summary>The place they went to last was one where they had found something before. So now it's the turn of the others.</summary>
     public bool? Again { get; init; }
+    /// <summary>How many places in a row they've looked at in vain, without doing anything else in between.</summary>
+    public int? Vain { get; init; }
 }
 
 /// <param name="Level">The level of the need when they thought about it last.</param>
@@ -29,7 +31,7 @@ public sealed record SeenPlace(string SiteId, long Tick)
 
 internal sealed partial class Behavior
 {
-    internal const int MaxSeenPlaces = 256;
+    internal const int MaxSeenPlaces = 256, MaxVain = 64;
 
     // Where they look for the sake of a need. First where they haven't been since they started looking, and near places first. Then the one with the most time since they were
     // there for each tick of the way. So everywhere they can get to has its turn, however large the map is and however soon they forget what they've seen (#559).
@@ -67,8 +69,10 @@ internal sealed partial class Behavior
         }
         if (left.Count == 0) return null;
         // If they were stopped on the way, that's as if they had turned back.
-        if (looks.Toward == mind.Place) looks = looks with { Toward = null, Way = null, Again = Array.Exists(looks.Places, p => p.SiteId == mind.Place && p.Found == true) ? true : null };
+        if (looks.Toward == mind.Place) looks = looks with { Toward = null, Way = null, Vain = Math.Min(MaxVain, (looks.Vain ?? 0) + 1), Again = Array.Exists(looks.Places, p => p.SiteId == mind.Place && p.Found == true) ? true : null };
         else if (mind.LastResult?.Kind != "arrived") looks = TurnBack(looks);
+        // They've done something else in the meantime, so they look with fresh courage.
+        if (mind.LastResult?.Kind == "completed" || activeSustainedByActor.ContainsKey(mind.Profile.ActorId)) looks = looks with { Vain = null };
         // As long as they stay, they've still found it.
         bool stayed = looks.Places[^1] is { Found: true } last && last.SiteId == mind.Place;
         return Put(looks with { Needs = [.. left] }, new(mind.Place, tick) { Found = found || stayed ? true : null });
@@ -78,6 +82,9 @@ internal sealed partial class Behavior
     private bool Helps(string place, string need) =>
         Map.Targets(place).Any(t => targets.TryGetValue(t, out var stock) && byResource.TryGetValue(stock.Last.ResourceId, out var rules) && rules.Any(r => r.Effects.Any(e => e.NeedId == need && e.Delta > 0))) ||
         OrderedLatestSustainedRules().Any(r => r.SiteId == place && r.EffectsPerInterval.Any(e => e.NeedId == need && e.Delta > 0));
+
+    // What they expect of the next place, if they have something else to do. They learn from looking in vain as they do from an action that failed (#608).
+    private static long Expected(Lookout? looks, long worth) => looks?.Vain is int vain ? worth * 2 / (vain + 2) : worth;
 
     // They look for this need, or go on with it.
     private Lookout LookFor(Mind mind, Participant actor, string need, Route route)
@@ -122,6 +129,6 @@ internal sealed partial class Behavior
         Require(looks.Places is { Length: > 0 and <= MaxSeenPlaces } && looks.Places.All(p => p != null && p.SiteId != null && sites.ContainsKey(p.SiteId) && p.Tick >= since && p.Tick <= tick && !(p.From <= 0) && p.Found != false) &&
             looks.Places.Zip(looks.Places.Skip(1)).All(p => p.First.Tick <= p.Second.Tick) &&
             looks.Places.DistinctBy(p => p.SiteId, StringComparer.Ordinal).Count() == looks.Places.Length, Wrong);
-        Require(looks.Again != false && (looks.Toward == null ? looks.Way == null : sites.ContainsKey(looks.Toward) && looks.Way > 0), Wrong);
+        Require(looks.Again != false && !(looks.Vain is < 1 or > MaxVain) && (looks.Toward == null ? looks.Way == null : sites.ContainsKey(looks.Toward) && looks.Way > 0), Wrong);
     }
 }
