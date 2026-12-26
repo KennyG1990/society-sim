@@ -18,6 +18,7 @@ internal static partial class PromisedOnceContract
         JustBefore(directory);
         MeanwhileTheyLive(directory);
         SeveralPlaces(directory);
+        TwoPromises(directory);
         ManyTables(directory);
         WhileTheyWait(directory);
         TheyStay(directory);

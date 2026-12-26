@@ -17,7 +17,8 @@ internal static partial class PromisedOnceContract
         {
             this.host = host;
             Game = EngineSession.Connect(new(1, "land", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"]), Path.Combine(directory, $"land-{Guid.NewGuid():N}.sim"));
-            foreach (string need in new[] { "food", "pay", "fun", "rest" }) Game.DefineNeed(new(need, 100, 0));
+            // Nothing helps fame.
+            foreach (string need in new[] { "food", "pay", "fun", "rest", "fame" }) Game.DefineNeed(new(need, 100, 0));
             foreach (string what in new[] { "stew", "bread", "roast", "shift", "toy" }) Game.DefineResource(new(what, 1_000));
             Game.DefineAction(new("eat", 1, "stew", 1, meal, [new("food", 50)], Cost: cost)); Game.DefineAction(new("snack", 1, "bread", 1, 1, [new("food", 30)], Cost: breadCost));
             Game.DefineAction(new("feast", 1, "roast", 1, meal, [new("food", 50)]) { AgreementOnly = true });
@@ -31,7 +32,7 @@ internal static partial class PromisedOnceContract
             int revision = 0;
             foreach (var w in ways) foreach (var (from, to) in new[] { (w[0], w[1]), (w[1], w[0]) }) Game.ReviseHabitat(new(++revision, "connect", from, to, int.Parse(w[2])));
             Game.BindActor(new("ada", "ada", "person"));
-            foreach (string need in new[] { "food", "pay", "fun", "rest" }) Game.AddNeed(new("ada", need, 100));
+            foreach (string need in new[] { "food", "pay", "fun", "rest", "fame" }) Game.AddNeed(new("ada", need, 100));
             Game.EnrollActor(new("ada", "home"));
         }
 
@@ -103,17 +104,25 @@ internal static partial class PromisedOnceContract
         }
     }
 
-    // Somebody knows 300 tables, and has nothing left before lunch. They think as fast as with a little left. (It once took them two seconds in every tick.)
+    // Two promises at two tables. The one at home comes soon, and they'd be too late for the one at the inn. So that's where they eat now.
+    private static void TwoPromises(string directory)
+    {
+        using var two = new Land(directory, 20, "home=stew/a inn=stew/b", "home-inn:3");
+        two.See("inn", "eat", "stew/b").To(201).Promise("here", "eat", 216, 236, target: "stew/a").Promise("there", "eat", 201, 221, target: "stew/b").Set("food", 0);
+        Require(two.To(210).Life(201) == "204>inn 204:eat", $"They eat at the inn: {two.Life(201)}");
+    }
+
+    // Somebody knows 600 tables, and has nothing left before lunch. They think as fast as with a little left. (It once took them two seconds in every tick.)
     private static void ManyTables(string directory)
     {
         const int Rooms = 10;
-        using var many = new Land(directory, 60, string.Join(" ", Enumerable.Range(0, Rooms).Select(r => $"{(r == 0 ? "home" : "room" + r)}={string.Join(",", Enumerable.Range(0, 30).Select(i => $"stew/{r}-{i}"))}")),
+        using var many = new Land(directory, 60, string.Join(" ", Enumerable.Range(0, Rooms).Select(r => $"{(r == 0 ? "home" : "room" + r)}={string.Join(",", Enumerable.Range(0, 60).Select(i => $"stew/{r}-{i}"))}")),
             string.Join(" ", Enumerable.Range(1, Rooms - 1).Select(r => $"home-room{r}:1")));
         for (int r = 1; r < Rooms; r++) many.See("room" + r, "eat", $"stew/{r}-0");
         many.To(1_500).Promise("lunch", "eat", 1_560, 1_620).To(1_510).Set("food", 0);
         var clock = System.Diagnostics.Stopwatch.StartNew();
         many.To(1_550);
-        Require(clock.ElapsedMilliseconds < 15_000 && many.Zero == 40, $"40 ticks took {clock.ElapsedMilliseconds} ms.");
+        Require(clock.ElapsedMilliseconds < 3_000 && many.Zero == 40, $"40 ticks took {clock.ElapsedMilliseconds} ms.");
         Require(many.To(1_625).Kept("lunch") == 1_560, $"And they have their lunch: {many.Life(1_500)}");
     }
 
@@ -125,6 +134,12 @@ internal static partial class PromisedOnceContract
             using var sad = new Land(directory, 30, "home=stew shed= barn=toy", "home-shed:1 shed-barn:1");
             sad.Promise("lunch", "eat", 41, 71, period, 100).To(12); sad.Set("food", 0); sad.Set("fun", 0);
             Require(sad.To(200).Sad < 5 && sad.Kept("lunch") >= 41, $"Sad, a lunch every {period}: {sad.Sad} ticks, {sad.Life(12)}");
+        }
+        // Nobody admires them, but they aren't starving. Lunch doesn't help with the first, so it's no reason not to look for food, as they always did with a little left.
+        using (var alone = new Land(directory, 30, "home=stew shed= barn=bread", "home-shed:1 shed-barn:1"))
+        {
+            alone.Promise("lunch", "eat", 41, 71, importance: 100).To(12); alone.Set("food", 20); alone.Set("fame", 0);
+            Require(alone.To(20).Life(12).Contains("14:snack"), $"With 20 left: {alone.Life(12)}");
         }
         // Lunch costs more than it's worth to them. That's nothing to stay for.
         using (var dear = new Land(directory, 20, "home=stew shed= barn=bread", "home-shed:1 shed-barn:1", cost: 50_000))
