@@ -204,6 +204,9 @@ internal sealed partial class Behavior
             {
                 if (!second.Rule.Effects.Any(b => b.Delta < 0 &&
                     first.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))) continue;
+                // If they can do it right away with what they have, they don't need the first one. Otherwise they'd prepare for it again and again (#612).
+                if (second.Rule.Effects.All(b => b.Delta >= 0 ||
+                    Level(actor.Levels.First(l => l.NeedId == b.NeedId), tick + second.Route.Distance + second.Rule.Duration) + b.Delta >= 0)) continue;
                 onward ??= Routes(first.Route.Place, known,mind.Profile.ActorId).ToDictionary(p => p.Place);
                 if (onward.TryGetValue(second.Route.Place, out var next)) Consider(Both(first, second, next));
             }
@@ -217,9 +220,6 @@ internal sealed partial class Behavior
                 var first = By(one, way);
                 int distance = next.Distance;
                 long due = tick + way.Distance + first.Rule.Duration + distance + second.Rule.Duration;
-                // A viable direct action doesn't need this extra preparation.
-                if (!second.Rule.Effects.Any(b => b.Delta < 0 &&
-                    Level(actor.Levels.First(l => l.NeedId == b.NeedId), due) + b.Delta < 0)) continue;
                 long joint = Project(actor, first, second, distance);
                 if (joint > 0)
                 {
