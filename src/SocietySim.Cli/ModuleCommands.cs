@@ -400,9 +400,42 @@ internal static class ModuleCommands
         return new { found = identity != null, identity };
     }
 
-    private static T Data<T>(JsonElement value) where T : class =>
-        value.ValueKind == JsonValueKind.Object ? value.Deserialize<T>(Json) ?? throw new JsonException("Missing data.")
-                                               : throw new JsonException("Expected an object in data.");
+    private static T Data<T>(JsonElement value) where T : class
+    {
+        if (value.ValueKind != JsonValueKind.Object) throw new JsonException("Expected an object in data.");
+        try { return value.Deserialize<T>(Json) ?? throw new JsonException("Missing data."); }
+        catch (JsonException e) when (e.Path != null && e.Message.StartsWith("The JSON value could not be converted", StringComparison.Ordinal))
+        {
+            throw new JsonException(WrongValue(typeof(T), e.Path), e);
+        }
+    }
+
+    // Says which field is wrong and what it needs, always in the same words. A name that the game has chosen, like the one of a leaning, isn't a field, so it isn't in there (#652).
+    private static string WrongValue(Type type, string path)
+    {
+        string field = "";
+        foreach (System.Text.RegularExpressions.Match part in System.Text.RegularExpressions.Regex.Matches(path, @"\.(?<name>[^.\[]+)|\['(?<name>.*?)'\]|\[(?<index>\d+)\]"))
+        {
+            type = Nullable.GetUnderlyingType(type) ?? type;
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Dictionary<,>)) return $"Each value in '{field}' has to be {Needs(type.GetGenericArguments()[1])}.";
+            if (part.Groups["index"].Success) (type, field) = (type.GetElementType() ?? type, $"{field}[{part.Groups["index"].Value}]");
+            else
+            {
+                string name = part.Groups["name"].Value;
+                type = type.GetProperties().FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))?.PropertyType ?? typeof(object);
+                field = field == "" ? name : $"{field}.{name}";
+            }
+        }
+        return $"'{(field == "" ? "data" : field)}' has to be {Needs(type)}.";
+    }
+
+    private static string Needs(Type type)
+    {
+        type = Nullable.GetUnderlyingType(type) ?? type;
+        return type == typeof(int) ? $"a whole number from {int.MinValue} to {int.MaxValue}" : type == typeof(long) ? "a whole number" : type == typeof(bool) ? "true or false"
+            : type == typeof(string) ? "text" : type.IsArray ? "a list" : "an object";
+    }
+
     private static T? OptData<T>(JsonElement value) where T : class =>
         value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ? null : Data<T>(value);
     private sealed record Actor(string ActorId);
