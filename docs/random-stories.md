@@ -48,7 +48,7 @@ A mistake that has been fixed gets a test of its own. The stories can change whe
 | Nothing comes from nowhere | coins, goods and what's on the shelves are counted before and after every step | `StoryCounts.cs` |
 | Nobody knows what they can't | a plain list of who has ever known what. Whatever somebody has heard, somebody told them who knew it | `StoryKnowledge.cs` |
 | The engine never crashes | any exception that isn't a refusal | `Story.cs` |
-| Nobody starves beside food | after the story nothing changes any more, for 600 ticks. If somebody has nothing left of a need for 300 of them and does nothing about anything, there must be nothing that helps within reach. This has its own plain map | `StoryCircles.cs`, in every tenth story |
+| Nobody starves beside food | after the story nothing changes any more, for 600 ticks. If somebody has nothing left of a need for 300 of them and does nothing about anything, there must be nothing that helps within reach. Whoever is also looking for something else that they have nothing left of is left out, because the engine still breaks it there ([#608](https://github.com/KennyG1990/society-sim/issues/608)). This has its own plain map | `StoryCircles.cs`, in every tenth story |
 | Nobody walks back and forth for good | after the story nothing changes any more. Whoever sets off for something 14 times in a row between no more than three places and never does it breaks the rule | `StoryCircles.cs`, only with `STORYCIRCLES=1` |
 
 The last one is switched off because the engine still breaks it: [#490](https://github.com/KennyG1990/society-sim/issues/490) and [#472](https://github.com/KennyG1990/society-sim/issues/472) are open.
