@@ -766,7 +766,7 @@ internal sealed partial class Behavior
         bool May(Route r) => Worth(r.Distance) is [var (_,value),..] && value>best && (!hazardActive || HazardAllows(r,value,hereHazardScore)) &&
             ahead().All(a=>a.Value<=value || LeavesTimeFor(a,r,known,value));
         // The nearest places come first, and those they avoid come last.
-        foreach (var near in routes.Where(r=>!known.ContainsKey(r.Place) && (!hazardActive || SafeToExplore(r.Place,known)))
+        foreach (var near in routes.Where(r=>!known.ContainsKey(r.Place) && (!hazardActive || !AnyGlobalHazardActive()))
             .GroupBy(r=>(Avoided:society?.Avoid(id,r.Place,tick)==true,r.Distance,r.Preference)).OrderBy(g=>g.Key.Avoided))
         {
             // Several places can be equally near. Each search takes them in another order. Otherwise someone who
