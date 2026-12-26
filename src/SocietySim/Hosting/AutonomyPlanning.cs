@@ -606,7 +606,7 @@ internal sealed partial class Behavior
         long HoldsBack(AssetReturnOffer? offer) => offer != null && !KeepsFrom(lunch, offer.Score, offer.Path, (offer.SiteId, tick + offer.Path.Distance + 1), known) ? waitingNeed : all;
         // They don't lie down if they'd do without something better for it, or sleep through lunch.
         bool WaitsUp(SustainedCandidate bed) => !HelpsAtZero(actor, bed.Rule.EffectsPerInterval) &&
-            bed.Score <= Math.Max(waitingNeed, lunch != null && (SleepsThrough(lunch, bed.Rule, tick + bed.Route.Distance, known) || !StillWaits(lunch, bed.Route, bed.Score, known)) ? lunch.Value : 0);
+            (bed.Score <= waitingNeed || lunch?.All.Any(l => bed.Score <= l.Value && (SleepsThrough(l, bed.Rule, tick + bed.Route.Distance, known) || !StillWaits(l, bed.Route, bed.Score, known))) == true);
         Plan? forGoal = null;
         if (Planner!=null)
         {

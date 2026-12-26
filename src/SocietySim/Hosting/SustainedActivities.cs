@@ -701,8 +701,8 @@ internal sealed partial class Behavior
         long? waits = null;
         long Waiting() => waits ??= WaitingNeed(m, actor, identity, known, routes, hazardActive, hereHazardScore);
         // If they'd sleep through what they've promised, it's no reason to stay in bed.
-        Appointment? Lunch() => WaitsFor(m, actor, identity, known, routes, () => Ahead(m, actor, identity, known, routes, hazardActive, hereHazardScore)) is { } lunch &&
-            !SleepsThrough(lunch, rule, occ.StartedAt, known) ? lunch : null;
+        Appointment? Lunch() => WaitsFor(m, actor, identity, known, routes, () => Ahead(m, actor, identity, known, routes, hazardActive, hereHazardScore)) is { } lunch
+            ? AllOf(lunch.All.Where(l => !SleepsThrough(l, rule, occ.StartedAt, known))) : null;
         string? softReason = null;
         if (FindActionableSustainedObligation(m, actor, identity, known, routes, rule.Importance, hazardActive, hereHazardScore) != null)
             softReason = "obligation";

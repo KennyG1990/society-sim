@@ -416,6 +416,28 @@ internal sealed partial class Behavior
         };
     }
 
+    // How long the work takes at least, wherever they do it. If somebody has begun with it, that isn't known here.
+    private long LeastWork(BatchState b)
+    {
+        if (b.OperationProgress != null || b.Condition == b.Order.Final) return 0;
+        var key = (b.Order.ProcedureId, b.Order.Version, b.Order.Final);
+        if (!leastWork.TryGetValue(key, out var from))
+        {
+            // From the finished thing backwards.
+            from = new(StringComparer.Ordinal) { [b.Order.Final] = 0 };
+            var rules = procedures[(b.Order.ProcedureId, b.Order.Version)].Operations;
+            for (bool changed = true; changed;)
+            {
+                changed = false;
+                foreach (var r in rules)
+                    if (from.TryGetValue(r.Output, out long rest) && rest + r.Duration < from.GetValueOrDefault(r.Input, long.MaxValue)) { from[r.Input] = rest + r.Duration; changed = true; }
+            }
+            leastWork.Add(key, from);
+        }
+        return from.GetValueOrDefault(b.Condition);
+    }
+    private readonly Dictionary<(string, int, string), Dictionary<string, long>> leastWork = [];
+
     // Once they have the ticket, they'll hear that it's ready to be picked up.
     private BatchState OnceTheirs(ShortageTicketState st, string who)
     {
@@ -759,6 +781,9 @@ internal sealed partial class Behavior
         {
             var times = new OrderTimes();
             var b = OnceTheirs(st, actorId);
+            // Most tickets can be ruled out without a plan: the work alone takes too long, or together with the way to where it goes.
+            long least = LeastWork(b) + (CanHurry(actorId) ? 0 : ActiveShortageEndpoints(st).Select(ep => routes!.FirstOrDefault(r => r.Place == ep.SiteId)?.Distance ?? 0).DefaultIfEmpty(0).Min());
+            if (lunch!.All.Any(l => worth <= l.Value && tick + least >= l.Latest)) return true;
             return KeepsFrom(lunch, worth, mind, b, identity, FindWork(mind, b, identity, known!, routes!, out _, times: times), times, known!, routes!);
         }
 

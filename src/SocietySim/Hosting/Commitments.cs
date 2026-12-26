@@ -361,32 +361,38 @@ internal sealed partial class Behavior
         return rule.Effects.Where(e=>HelpsAtZero(actor,[e]) && done<=helps[e.NeedId].Soon && helps[e.NeedId].ComesFirst(tick)).Select(e=>helps[e.NeedId].Else).DefaultIfEmpty(0).Max();
     }
 
-    // What they wait for with nothing left: a promise that isn't open yet and helps before everything else. Its value includes what they do without for it.
+    // What they wait for with nothing left: a promise that isn't open yet and helps before everything else. Its value includes what they do without for it. With nothing left in two ways it can be more than one.
     private Appointment? WaitsFor(Mind m,Participant actor,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,Func<List<Appointment>> later)
     {
         if (m.Goals==null || !actor.Levels.Any(l=>Level(l,tick)==0)) return null;
         var soon=WhenItHelps(m,actor,identity,known,routes).Values.Where(h=>h.Goal!=null && h.ComesFirst(tick)).ToArray();
-        if (soon.Length==0 || later().Where(a=>soon.Any(h=>h.Goal==a.Rule.GoalId)).MaxBy(a=>a.Value) is not {} lunch) return null;
-        return lunch with { Itself=soon.Where(h=>h.Goal==lunch.Rule.GoalId).Max(h=>Math.Max(h.Itself,h.Else)) };
+        return soon.Length==0 ? null : AllOf(later().Where(a=>soon.Any(h=>h.Goal==a.Rule.GoalId)).Select(a=>a with { Itself=soon.Where(h=>h.Goal==a.Rule.GoalId).Max(h=>h.Itself) }));
+    }
+
+    // The most valuable one, and the others with it.
+    private static Appointment? AllOf(IEnumerable<Appointment> promises)
+    {
+        var all=promises.OrderByDescending(a=>a.Value).ToArray();
+        return all.Length==0 ? null : all[0] with { Also=all[1..] };
     }
 
     // Until then, an order or a loan has to be worth more than that, or they have to be done with it and back in time. Otherwise it keeps them from lunch.
     private bool KeepsFrom(Appointment? lunch,long worth,Route? way,(string Site,long At)? done,Dictionary<string,Sighting> known) =>
-        lunch!=null && worth<=lunch.Value && !(way!=null && done is {} end && StillWaits(lunch,way,worth,known) && LeavesTimeFor(lunch,end.Site,tick,known,worth,end.At-tick));
+        lunch!=null && lunch.All.Any(l=>worth<=l.Value && !(way!=null && done is {} end && StillWaits(l,way,worth,known) && LeavesTimeFor(l,end.Site,tick,known,worth,end.At-tick)));
 
     // The same for an order. If they have to collect it first, it counts from there when they'd be done with all of it.
     private bool KeepsFrom(Appointment? lunch,long worth,Mind m,BatchState b,ActorIdentity actor,Offer? work,OrderTimes times,Dictionary<string,Sighting> known,List<Route> routes)
     {
         if (lunch==null || worth>lunch.Value) return false;
-        var way=work?.Path;
-        if (b.Deposit is {} lies && times.Done==null && (way??=routes.FirstOrDefault(r=>r.Place==lies.SiteId))!=null)
+        var way=work?.Path ?? routes.FirstOrDefault(r=>r.Place==b.Deposit?.SiteId);
+        if (b.Deposit!=null && times.Done==null && way!=null)
             FindWork(m,b with { Deposit=null,Pickup=null },actor,known,Routes(way.Place,known,b.Holder),out _,times:times,then:new(way.Place,tick+way.Distance+1,actors[b.Holder].Levels,[],true));
         return KeepsFrom(lunch,worth,way,times.Done,known);
     }
 
-    // If it's already time to leave for lunch when they get there, they'd turn around at once. Until it opens, they only do that if the food by itself is worth more to them than what they've come for.
+    // If it's already time to leave for lunch when they get there, they'd turn around at once. As long as it isn't open yet, they only do that if the food by itself is worth more to them than what they've come for. From there it's farther away, so it isn't if both are worth the same now.
     private bool StillWaits(Appointment lunch,Route way,long worth,Dictionary<string,Sighting> known) =>
-        worth>lunch.Itself || Between(way.Place,lunch,known,lunch.Value).Any(back=>tick+way.Distance+back<lunch.Start);
+        worth>=lunch.Itself && tick+way.Distance<lunch.Start || Between(way.Place,lunch,known,lunch.Value).Any(back=>tick+way.Distance+back<lunch.Start);
 
     // Whoever lies down there then has to get up for it, and be back in time. Some long activities can only be interrupted at certain moments.
     private bool SleepsThrough(Appointment lunch,SustainedActivityRule rest,long lies,Dictionary<string,Sighting> known)
@@ -629,6 +635,9 @@ internal sealed partial class Behavior
         internal Dictionary<string,List<(int Distance,long Danger)>>? From;
         /// <summary>What it would be worth to them without the promise, for whoever waits for it with nothing left.</summary>
         internal long Itself { get; init; }
+        /// <summary>What else they wait for.</summary>
+        internal Appointment[] Also { get; init; } = [];
+        internal IEnumerable<Appointment> All => Also.Prepend(this);
     }
 
     // What a promise will be worth to them once its time comes, as in Ahead.
