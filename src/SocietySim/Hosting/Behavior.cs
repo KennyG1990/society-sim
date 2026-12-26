@@ -26,6 +26,7 @@ internal sealed record BehaviorImage(int Version, long Tick, BehaviorDefinitions
     public ActionMemoryRule? ActionMemory { get; init; }
     public PlaceChoiceImage? PlaceChoice { get; init; }
     public Ladder[]? Ladders { get; init; }
+    public GroupImage[]? Groups { get; init; }
 }
 
 /// <summary>Single session owner. Replace immutable rows on mutation so background saves retain their generation.</summary>
