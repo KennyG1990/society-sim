@@ -21,6 +21,7 @@ internal static class TurnedAwayContract
         OpenByNow();
         RegularGuest();
         OnlyOnce();
+        OnceAround();
         FortyInns(Path.Combine(directory, "forty.sim"));
         NobodySaidNo(Path.Combine(directory, "fire.sim"));
         Parallel.For(0, 24, new() { MaxDegreeOfParallelism = 4 }, seed => AnyDoorkeeper(Path.Combine(directory, $"any-{seed}.sim"), seed));
@@ -220,6 +221,14 @@ internal static class TurnedAwayContract
         other.To(other.Now + 5);
         Require(other.Game.RetireActor(new("town", "gone", Who, 1, 0, other.Now, "died")), "Setup: she dies.");
         Require(other.Ann is { RetiredAt: not null, Stays: null }, "It's over.");
+    }
+
+    // It takes her exactly as long to walk once around as she remembers things. So when she's back she gives it another try.
+    private static void OnceAround()
+    {
+        using var town = new Town("inn-a a-b b-c c-d d-e e-f f-inn", "inn", (_, _) => false, retention: 9).To(60);
+        long[] tries = [.. town.Log.Where(l => l.EndsWith(" no")).Select(l => long.Parse(l.Split(':')[0]))];
+        Require(tries.Length > 3 && tries[3] - tries[2] == 9, $"Tries at {string.Join(" ", tries)}: {town}");
     }
 
     // A doorkeeper who decides by the dice, compared with a plain list of how it went.

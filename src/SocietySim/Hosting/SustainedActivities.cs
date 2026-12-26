@@ -1262,7 +1262,7 @@ internal sealed partial class Behavior
     private void ValidateStays(Mind mind)
     {
         if (mind.Stays is not { } stays) return;
-        Require(stays.Length is > 0 and <= MaxStays && stays.All(s => s != null && s.Wins >= 0 && s.Losses >= 0 && (long)s.Wins + s.Losses is > 0 and <= 64 &&
+        Require(stays.Length is > 0 and <= MaxStays && stays.All(s => s != null && s.Wins >= 0 && s.Losses >= 0 && (long)s.Wins + s.Losses <= 64 &&
                 s.ActivityId != null && s.Version > 0 && s.Version <= latestSustainedVersion.GetValueOrDefault(s.ActivityId) && (s.FailedAt == null ? s.Wins > 0 : s.FailedAt >= 0 && s.FailedAt <= tick && s.Losses > 0)) &&
             stays.DistinctBy(s => (s.ActivityId, s.Version)).Count() == stays.Length, "Invalid saved experience.");
     }
