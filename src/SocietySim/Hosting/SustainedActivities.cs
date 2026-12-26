@@ -695,7 +695,7 @@ internal sealed partial class Behavior
             return ("endEarly", hardReason, null);
 
         long? waits = null;
-        long Waiting() => waits ??= WaitingNeed(m, actor, identity, known, routes, hazardActive, hereHazardScore);
+        long Waiting() => waits ??= WaitingNeed(m, actor, identity, known, routes, hazardActive, hereHazardScore, rule);
         string? softReason = null;
         if (FindActionableSustainedObligation(m, actor, identity, known, routes, rule.Importance, hazardActive, hereHazardScore) != null)
             softReason = "obligation";

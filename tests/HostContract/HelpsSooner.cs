@@ -69,6 +69,89 @@ internal static partial class PromisedOnceContract
         }
     }
 
+    // While they wait for lunch, they don't begin anything that's worth less to them than lunch or than what they do without for it: no nap, no long sleep, and no work on an order.
+    private static void NothingInBetween(string directory)
+    {
+        foreach (int opens in new[] { 201, 203 }) foreach (int rest in new[] { 60, 20 })
+        {
+            using var nap = new Land(directory, 4, "home=stew barn=bread", "home-barn:28", stew: 20, bread: 90);
+            nap.See("barn", "snack", "bread").To(200).Promise("lunch", "eat", opens, opens + 4, importance: 1).Set("food", 0); nap.Set("rest", rest);
+            for (; nap.Now < opens; nap.To(nap.Now + 1)) Require(nap.Game.SustainedActivityStatus(new("ada")).Active.Length == 0, $"They lie down at {nap.Now}, and lunch is at {opens}.");
+            Require(nap.To(opens + 5).Kept("lunch") == opens, $"Rest {rest}, lunch at {opens}: {nap.Life(200)}");
+        }
+        // They know of nothing else to eat. Lunch still counts for what it's worth itself.
+        using (var only = new Land(directory, 4, "home=stew barn=", "home-barn:28"))
+        {
+            only.To(200).Promise("lunch", "eat", 203, 207, importance: 1).Set("food", 0); only.Set("rest", 60);
+            for (; only.Now < 203; only.To(only.Now + 1)) Require(only.Game.SustainedActivityStatus(new("ada")).Active.Length == 0, $"They lie down at {only.Now}, and there's nothing but lunch.");
+        }
+        // Lunch is more important than sleep. But once they sleep that deeply, they can't get up for it.
+        using (var deep = new Land(directory, 4, "home=stew barn=bread", "home-barn:28", stew: 20, bread: 90))
+        {
+            deep.Game.DefineSustainedActivity(new("deep", 1, "home", 1, 40, 200, [new("rest", 2)], Importance: 10));
+            deep.See("barn", "snack", "bread").To(200).Promise("lunch", "eat", 203, 207).Set("food", 0); deep.Set("rest", 20);
+            for (; deep.Now < 203; deep.To(deep.Now + 1)) Require(deep.Game.SustainedActivityStatus(new("ada")).Active.All(a => a.ActivityId != "deep"), $"They fall asleep at {deep.Now}, too deeply for lunch.");
+        }
+        // An order at home that takes long. Lunch opens in two ticks. Only if the order is worth more than lunch and the bread do they begin with it.
+        foreach (int importance in new[] { 10, 30, 90 })
+        {
+            using var order = new Land(directory, 4, "home=stew barn=bread", "home-barn:28", host: true, stew: 20, bread: 90);
+            order.See("barn", "snack", "bread").To(200);
+            order.Game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 60)])); order.Game.ReportFacility(new("ada", "home", "guild", 1, 200, true, true, []));
+            order.Promise("lunch", "eat", 202, 206, importance: 20).Set("food", 0);
+            Require(order.Game.OpenOrder(new("coat", "ada", "coat", 1, "torn", "mending", 1, "whole", "home", "guild", 900, Importance: importance)), "Setup: an order.");
+            Require(order.To(207).Kept("lunch") == (importance == 90 ? null : 202), $"An order of importance {importance}: {order.Life(200)}");
+        }
+        // The bread is promised as well, for much later. It still counts as what they do without.
+        using (var later = new Land(directory, 2, "home=stew,bed barn=bread", "home-barn:28", stew: 20, bread: 90))
+        {
+            later.See("barn", "snack", "bread").To(200).Promise("lunch", "eat", 201, 203, importance: 1).Promise("tea", "snack", 2_000, 2_010).Set("food", 0); later.Set("rest", 20);
+            Require(later.To(210).Kept("lunch") == 201, $"Tea much later: {later.Life(200)}");
+        }
+        // Bread nearby comes before lunch, however far they'd have to go for what's promised for later. So lunch isn't worth any more than the stew, and they take the bread.
+        using var near = new Land(directory, 2, "home= barn=bread inn=stew hall=toy", "home-barn:3 home-inn:30 home-hall:40", stew: 20, bread: 30);
+        Require(near.Game.DefineAction(new("feast2", 1, "toy", 1, 1, [new("food", 90)])).Applied, "Setup: a feast.");
+        near.See("barn", "snack", "bread").See("inn", "eat", "stew").See("hall", "play", "toy").To(600).Promise("lunch", "eat", 590, 900, importance: 1).Promise("feast", "feast2", 3_000, 3_010).Set("food", 0);
+        Require(near.To(604).Life(600).StartsWith("603>barn 603:snack"), $"Bread nearby: {near.Life(600)}");
+        // The same if the bread is promised for much later, too.
+        using var both = new Land(directory, 2, "home= barn=bread inn=stew hall=toy", "home-barn:3 home-inn:30 home-hall:40", stew: 20, bread: 30);
+        Require(both.Game.DefineAction(new("feast2", 1, "toy", 1, 1, [new("food", 90)])).Applied, "Setup: a feast.");
+        both.See("barn", "snack", "bread").See("inn", "eat", "stew").See("hall", "play", "toy").To(600).Promise("lunch", "eat", 590, 900, importance: 1).Promise("tea", "snack", 2_900, 2_910).Promise("feast", "feast2", 3_000, 3_010).Set("food", 0);
+        Require(both.To(604).Life(600).StartsWith("603>barn 603:snack"), $"Bread nearby, for tea: {both.Life(600)}");
+    }
+
+    // They're asleep when lunch opens. They could also dance right here, and that's worth more to them than the stew. But lunch is what they've waited for instead of the bread far away, so they get up for it.
+    // An order doesn't wake them just before that. It does if they'd sleep through lunch anyway.
+    private static void GetsUpForLunch(string directory)
+    {
+        foreach (var (what, importance, up) in new[] { ("a dance", 50, "212 obligation"), ("an order", 60, "212 obligation"), ("an order", 20, "210 order") })
+        {
+            using var asleep = new Land(directory, 4, "home=stew,toy barn=bread", "home-barn:28", host: what == "an order", stew: 20, bread: 90);
+            asleep.See("barn", "snack", "bread").To(200).Set("rest", 5);
+            if (what == "a dance") Require(asleep.Game.DefineAction(new("dance", 1, "toy", 1, 1, [new("fun", 70)])).Applied, "Setup: a dance.");
+            string nap = "", ended = "";
+            for (int reports = 0; asleep.Now < 230 && ended == ""; asleep.To(asleep.Now + 1))
+            {
+                if (asleep.Now == 210)
+                {
+                    asleep.Promise("lunch", "eat", 212, 216, importance: importance).Set("food", 0);
+                    if (what == "a dance") asleep.Set("fun", 0);
+                    else
+                    {
+                        asleep.Game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 60)])); asleep.Game.ReportFacility(new("ada", "home", "guild", 1, 210, true, true, []));
+                        Require(asleep.Game.OpenOrder(new("coat", "ada", "coat", 1, "torn", "mending", 1, "whole", "home", "guild", 900, Importance: 60)), "Setup: an order.");
+                    }
+                }
+                if (asleep.Game.SustainedActivityStatus(new("ada")).Active is not [var now]) continue;
+                bool begins = now.OccurrenceId != nap;
+                nap = now.OccurrenceId;
+                var said = asleep.Game.ReportSustainedActivity(new("land", $"nap{reports++}", "ada", nap, "nap", begins ? "entered" : "occupied", asleep.Now, Elapsed: begins ? 0 : now.ObservedElapsed + 1));
+                if (said.Decision == "endEarly") ended = $"{asleep.Now} {said.Reason}";
+            }
+            Require(ended == up, $"Asleep, {what}, lunch of importance {importance}: up at {ended}. {asleep.Life(200)}");
+        }
+    }
+
     // Whatever kind of lunch it is, and whatever else the bread is good for: with nothing left to eat, they wait for what helps first.
     private static void AnyKindOfLunch(string directory)
     {
@@ -79,16 +162,25 @@ internal static partial class PromisedOnceContract
             Require(side.To(235).Life(200).StartsWith("202:eat"), $"The bread is fun as well, and fun is at {fun}: {side.Life(200)}");
         }
         // There's a small fire at the table, but lunch is worth far more than that. The same goes for the bread.
-        foreach (int fire in new[] { 1, 20 })
+        foreach (int fire in new[] { 1, 20, 55 })
         {
+            // Her promise counts as well. So she goes there through a fire that the stew alone isn't worth to her.
             using var hot = new Land(directory, 20, "home= inn=stew barn=bread", "home-inn:1 home-barn:28");
             hot.See("barn", "snack", "bread").See("inn", "eat", "stew").To(300).Promise("lunch", "eat", 303, 323, importance: 60).Set("food", 0);
             hot.Game.ReportHazard(new("fire", "site", fire, "fire", 300, 1_000, 1, "watch", ["inn"]));
             Require(hot.To(330).Kept("lunch") == 303, $"A fire of {fire} at the table: {hot.Life(300)}");
+            if (fire == 55) continue;
             using var near = new Land(directory, 20, "home= inn=stew barn=bread", "home-inn:5 home-barn:4");
             near.See("barn", "snack", "bread").See("inn", "eat", "stew").To(300).Promise("lunch", "eat", 600, 620).Set("food", 0);
             near.Game.ReportHazard(new("fire", "site", fire, "fire", 300, 1_000, 1, "watch", ["barn"]));
             Require(near.To(310).Life(300).StartsWith("304>barn 304:snack"), $"A fire of {fire} where the bread is: {near.Life(300)}");
+        }
+        // The table is open, but on fire. So they don't stay for it.
+        using (var burns = new Land(directory, 20, "home= inn=stew barn=bread", "home-inn:1 home-barn:28"))
+        {
+            burns.See("barn", "snack", "bread").See("inn", "eat", "stew").To(300).Promise("lunch", "eat", 300, 330, importance: 10).Set("food", 0);
+            burns.Game.ReportHazard(new("fire", "site", 100, "fire", 300, 1_000, 1, "watch", ["inn"]));
+            Require(burns.To(332).Life(300).StartsWith("328>barn 328:snack"), $"An open table on fire: {burns.Life(300)}");
         }
         // Somebody has agreed to have lunch with them.
         using var agreed = new Land(directory, 20, "home=roast barn=bread", "home-barn:28");

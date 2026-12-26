@@ -322,19 +322,6 @@ internal sealed partial class Behavior
         return best;
     }
 
-    // Whether they'd come back through that danger for whatever they can do about their other needs on this side of it. If not, they'd be cut off from it: they'd go in to look around, find nothing, and starve
-    // behind a fire that the bread at home isn't worth to them (#618). They don't know how far it goes on behind it, so they leave some room for that.
-    private Func<Route, bool> ComesBack(Mind mind, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes)
-    {
-        long? least = null;
-        return r => r.Danger == 0 || r.Danger + 4L * r.Distance < (least ??= Options(mind, identity, known, routes).Where(o => o.Route.Danger == 0 && !NeverWorked(mind, o.Rule, o.Target))
-            .SelectMany(o => o.Rule.Effects.Where(e => e.Delta > 0 && needs[e.NeedId].Decay > 0).Select(e => (e.NeedId, Worth: Expected(mind, o, FromNothing(needs[e.NeedId], e.Delta) - o.Route.Distance))))
-            .GroupBy(x => x.NeedId).Select(g => g.Max(x => x.Worth)).DefaultIfEmpty(long.MaxValue).Min());
-    }
-
-    // What it's worth to them once they have nothing left.
-    private static long FromNothing(NeedRule need, int gives) => (long)need.Weight * ((long)need.Capacity * need.Capacity - (long)(need.Capacity - gives) * (need.Capacity - gives));
-
     // Where someone looks around for the sake of a need. They only go where they can still be on time for every later
     // commitment that is worth more than the need, less the way (#425).
     private Route? ExploreInTime(Mind mind, Dictionary<string, Sighting> known, List<Route> routes, List<Appointment> later, long worth, bool hazardActive, long hereHazardScore, string? need, Func<Route, bool>? also = null) =>
@@ -361,13 +348,15 @@ internal sealed partial class Behavior
     // What the best thing for a need is worth while it waits for a later commitment, otherwise 0. An order or a return worth
     // less waits as well, so it's no reason to get up either.
     private long WaitingNeed(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known,
-        List<Route> routes, bool hazardActive, long hereHazardScore)
+        List<Route> routes, bool hazardActive, long hereHazardScore, SustainedActivityRule? asleep = null)
     {
         if (mind.Goals == null || !(actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold)
             || HasActiveNeedWatchBelow(mind, actor, tick))) return 0;
         var (best, now) = PlanForNeeds(mind, actor, identity, known, routes,
             () => Ahead(mind, actor, identity, known, routes, hazardActive, hereHazardScore), hazardActive, hereHazardScore);
-        return ReferenceEquals(best, now) ? 0 : best!.Value;
+        // If they'd sleep through what they've promised, it's no reason to stay in bed.
+        long promised = asleep != null && WaitsForPromise(mind, actor, identity, known, routes, asleep) > 0 ? 0 : WaitsForPromise(mind, actor, identity, known, routes);
+        return Math.Max(ReferenceEquals(best, now) ? 0 : best!.Value, promised);
     }
 
     // Whether there is an unseen place they'd go to now, for a need or for an open commitment they know no place for.
@@ -512,10 +501,9 @@ internal sealed partial class Behavior
             if (worth - r.Distance <= rival) return false;
             return rivalWay is not int way || (Int128)expected * (way + 1) > (Int128)rival * Math.Max(1, r.Distance >> (mind.Lookout?.Breaks ?? 0));
         }
-        var back = ComesBack(mind, identity, known, routes);
         exploreRoute = nothingLeft
-            ? NextExplorableRoute(mind, routes, known, hazardActive, r => WorthIt(r) && HazardAllows(r, worth - r.Distance, hereHazardScore) && back(r), bestNeed)
-            : ExploreInTime(mind, known, routes, later(), worth, hazardActive, hereHazardScore, bestNeed, r => WorthIt(r) && back(r));
+            ? NextExplorableRoute(mind, routes, known, hazardActive, r => WorthIt(r) && HazardAllows(r, worth - r.Distance, hereHazardScore), bestNeed)
+            : ExploreInTime(mind, known, routes, later(), worth, hazardActive, hereHazardScore, bestNeed, WorthIt);
         if (exploreRoute == null) return false;
         exploreScore = worth - exploreRoute.Distance;
         exploreNeedId = bestNeed;
@@ -612,7 +600,7 @@ internal sealed partial class Behavior
         List<Appointment> Later() => later ??= Ahead(mind, actor, identity, known, routes, hazardActive, hereHazardScore);
         var (bestForNeeds, plan) = wants ? PlanForNeeds(mind, actor, identity, known, routes, Later, hazardActive, hereHazardScore) : default;
         // The best thing for a need can wait for a commitment. Whatever doesn't leave time for that itself still has to be worth more than what waits.
-        long waiting = ReferenceEquals(bestForNeeds, plan) ? 0 : bestForNeeds!.Value;
+        long waitingNeed = ReferenceEquals(bestForNeeds, plan) ? 0 : bestForNeeds!.Value, waiting = Math.Max(waitingNeed, WaitsForPromise(mind, actor, identity, known, routes));
         Plan? forGoal = null;
         if (Planner!=null)
         {
@@ -870,7 +858,7 @@ internal sealed partial class Behavior
                 bestSus = null;
         }
         long topCompetitor = Math.Max(plan?.Value ?? 0, Math.Max(assetValue, orderActionable ? orderScore : 0));
-        if (bestSus != null && (bestSus.Score <= topCompetitor || bestSus.Score <= waiting && !HelpsAtZero(actor, bestSus.Rule.EffectsPerInterval)))
+        if (bestSus != null && (bestSus.Score <= topCompetitor || bestSus.Score <= Math.Max(waitingNeed, WaitsForPromise(mind, actor, identity, known, routes, bestSus.Rule)) && !HelpsAtZero(actor, bestSus.Rule.EffectsPerInterval)))
             bestSus = null;
         long rival = Math.Max(Math.Max(plan?.Value??0, assetValue), bestSus?.Score ?? 0);
         var search = assigned || thinking ? null
