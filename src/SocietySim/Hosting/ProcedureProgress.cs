@@ -190,6 +190,8 @@ public sealed partial class EngineSession
     {
         ArgumentNullException.ThrowIfNull(request);
         CheckForkMutation(request.Tick);
+        if ((request.ConsumedInputs ?? []).Concat(request.RemainingInputs ?? []).Contains(null!) || (request.AppliedEffects ?? []).Concat(request.RemainingEffects ?? []).Contains(null!))
+            throw new ArgumentException("A row is empty.");
         if (!Decisions.IsOperationCheckpointReplay(request))
         {
             if (NetworkInTransit(request.ActorId))

@@ -510,7 +510,7 @@ internal sealed partial class Behavior
                 plan = Extend(ref probe, actor, identity, known, routes, plan, Later, hazardActive, hereHazardScore);
             wants |= active;
         }
-        plan = Arbitrate(ref probe, actor, Options(probe, identity, known, routes, true), plan, known, hazardActive, hereHazardScore, identity, Later);
+        plan = Arbitrate(ref probe, actor, Options(probe, identity, known, routes, true), plan, known, hazardActive, hereHazardScore, identity, Later, routes);
         if (plan != null && probe.Choice?.Reason == "commitment" &&
             probe.Choice.GoalId is string cgId &&
             probe.Goals?.FirstOrDefault(g => g.Rule.GoalId == cgId)?.Rule is { } cgRule &&
@@ -993,7 +993,7 @@ internal sealed partial class Behavior
                 }
                 activeSustainedByActor[report.ActorId] = nextOcc;
                 RememberStay(report.ActorId, rule, gotIn: true);
-                if (minds[report.ActorId] is { Lookout.Vain: not null } looking) minds[report.ActorId] = looking with { Lookout = Afresh(looking.Lookout) };
+                if (minds[report.ActorId] is { Lookout: not null } looking) minds[report.ActorId] = looking with { Lookout = Afresh(looking.Lookout) };
                 ScheduleSustainedWake(minds[report.ActorId], nextOcc, rule, identity);
                 break;
             }

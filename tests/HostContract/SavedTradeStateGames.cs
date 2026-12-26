@@ -341,7 +341,7 @@ internal static partial class SavedTradeStateContract
             string text = book.ToJsonString();
             try
             {
-                var image = JsonSerializer.Deserialize<CommerceImage>(text, EngineSession.Json)!;
+                var image = JsonSerializer.Deserialize<CommerceImage>(text, WithEmptyRows)!;
                 book["state"]!["digest"] = Commerce.StateDigest(sample.World, image.Events, image.State!);
             }
             catch (JsonException) { throw new Exception($"Setup: {name} can't even be read."); }
@@ -352,12 +352,15 @@ internal static partial class SavedTradeStateContract
         throw new Exception($"Setup: no book for {name}.");
     }
 
+    // A save with an empty row is refused before it gets this far (#514). Here the trades have to notice it themselves.
+    private static readonly JsonSerializerOptions WithEmptyRows = new(EngineSession.Json) { TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() };
+
     private static string? Try(Sample sample, string book, bool bank = true)
     {
         try
         {
             var ledger = bank ? AccountLedger.Restore(JsonSerializer.Deserialize<LedgerImage>(sample.Bank, EngineSession.Json)!, null) : null;
-            Commerce.Restore(JsonSerializer.Deserialize<CommerceImage>(book, EngineSession.Json)!, ledger, sample.World);
+            Commerce.Restore(JsonSerializer.Deserialize<CommerceImage>(book, WithEmptyRows)!, ledger, sample.World);
             return null;
         }
         catch (InvalidDataException e)

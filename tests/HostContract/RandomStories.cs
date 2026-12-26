@@ -13,7 +13,7 @@ internal static partial class RandomStoriesContract
 {
     private static readonly bool Circles = Environment.GetEnvironmentVariable("STORYCIRCLES") == "1";
 
-    private static StoryRule[] Rules() => [new RefusedChangesNothing(), new SavingChangesNothing(), new StepSizeChangesNothing(), new NamesDontMatter(), new NothingFromNowhere(), new NewsComesFromSomewhere(),
+    private static StoryRule[] Rules() => [new RefusedChangesNothing(), new SavingChangesNothing(), new StepSizeChangesNothing(), new NamesDontMatter(), new NothingFromNowhere(), new NewsComesFromSomewhere(), new DamagedSavesAreRefused(),
         new NobodyStarvesBesideFood(), .. Circles ? new StoryRule[] { new NobodyWalksInCircles() } : []];
 
     public static void Check(string directory)

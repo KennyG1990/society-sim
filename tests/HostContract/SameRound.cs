@@ -26,6 +26,8 @@ internal static class SameRoundContract
         NotWorthTheWay();
         AroundTheStorm();
         ThroughTheFire();
+        AndBackAgain();
+        BackForWhat();
         ShopNextDoor();
         NearOnesMoreOften();
         FromNearer();
@@ -272,6 +274,68 @@ internal static class SameRoundContract
     }
 
     // The only way to the bakery leads through a fire. She has never been there, but she has nothing left, so finding something is worth 10,000 to her, less the way.
+    // There's bread at home, a fire at the gate, and a dead end behind it. She looks for something that isn't there, or for the place where she has promised to be. If the bread isn't worth the way back through the
+    // fire to her, she doesn't go in. Otherwise she'd starve behind it, a few ticks away from bread that she knows.
+    private static void AndBackAgain()
+    {
+        foreach (bool job in new[] { false, true })
+            // What has often worked is worth more to her. For the strongest fire that takes many meals. As long as she has some fun, she doesn't eat as often.
+            foreach (var (severity, meal, goes) in new[] { (20, 30, true), (30, 30, true), (40, 30, true), (49, 30, !job), (40, 10, false), (2, 1, false) })
+            {
+                using var game = Town("home-gate:2 gate-back:2", "home=bread", 5_000, g =>
+                {
+                    g.DefineNeed(new("food", 100, 1)); g.DefineNeed(new("fun", 100, 0)); g.DefineAction(new("eat", 1, "bread", 2, 1, [new("food", meal)]));
+                    g.DefineResource(new("toy", 1)); g.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 50)]));
+                });
+                Fill(game, "bread");
+                game.AddNeed(new(Who, "food", 90)); game.AddNeed(new(Who, "fun", job ? 100 : 0)); game.EnrollActor(new(Who, "home"));
+                if (job) Require(game.SetCommitment(new(Who, "show", "guild", 1, "play", 0, 2_000, 100)), "Setup: a promise.");
+                game.ReportHazard(new("fire", "site", severity, "fire", 0, 5_000, 1, "watch", ["gate"]));
+                int hungry = 0;
+                var log = new List<LifeEvent>();
+                for (long tick = 1; tick <= 600; tick++) { log.AddRange(To(game, tick)); if (game.ReadBehavior(new(Who)).Levels!.Single(l => l.NeedId == "food").Level == 0) hungry++; }
+                Require(log.Any(e => e.Kind == "arrived" && e.SiteId == "back") == goes && (hungry < 40 || meal == 1), $"A fire of {severity}, a meal of {meal}, a promise: {job}. {hungry} ticks with nothing to eat. {Walk(log.Where(e => e.Kind == "arrived").Take(20))}");
+            }
+    }
+
+    // What counts for the way back is the best thing for each need that falls, on this side of the fire, as long as it works.
+    private static void BackForWhat()
+    {
+        foreach (var (what, home, gate, severity, goes) in new[]
+        {
+            ("water, and bread that's not worth it", "bread10 water", "", 40, false), ("crumbs, and good bread", "bread1 bread30", "", 20, true), ("a song that hardly helps, but calm doesn't fall", "bread30 song", "", 20, true),
+            ("bread that's behind the fire as well", "", "bread10", 40, true), ("bread that they never get", "never10", "", 40, true),
+        })
+        {
+            string[] things = [.. $"{home} {gate}".Split(' ', StringSplitOptions.RemoveEmptyEntries)];
+            using var game = Town("home-gate:1 gate-back:2", string.Join(" ", things.Select(t => $"{(gate.Contains(t) ? "gate" : "home")}={t}")), 5_000, g =>
+            {
+                foreach (var (need, falls) in new[] { ("food", 1), ("water", things.Contains("water") ? 1 : 0), ("calm", 0), ("fun", 0) }) g.DefineNeed(new(need, 100, falls));
+                foreach (string t in things) g.DefineAction(new("use-" + t, 1, t, 2, 1, [t == "water" ? new("water", 100) : t == "song" ? new("calm", 1) : new("food", int.Parse(t[5..]))]));
+                g.DefineResource(new("toy", 1)); g.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 50)]));
+            }, "host");
+            foreach (string t in things) Fill(game, t);
+            foreach (string need in new[] { "food", "water", "calm", "fun" }) game.AddNeed(new(Who, need, need == "food" ? 60 : 100));
+            game.EnrollActor(new(Who, gate == "" ? "home" : "gate"));
+            var log = new List<LifeEvent>();
+            void Until(long end)
+            {
+                for (var now = game.ReadAutonomy(new()); now.Tick < end; now = game.ReadAutonomy(new()))
+                    if (Ann(game) is { Waiting: true, Step: { } step }) log.Add(game.RespondAutonomy(new(Who, step.Token, step.ActionId?.Contains("never") != true)));
+                    else game.AdvanceAutonomy(new(now.Tick + 1, 512, now.Batch + 1));
+            }
+            // If the bread never works, she looks for food anyway. So there it burns from the start.
+            bool never = home.StartsWith("never", StringComparison.Ordinal);
+            if (!never) Until(40);
+            game.ReportHazard(new("fire", "site", severity, "fire", never ? 0 : 40, 5_000, 1, "watch", ["gate"]));
+            Until(60);
+            Require(never || Ann(game).Place == "home" && log.All(e => e.SiteId != "back"), $"Setup, {what}: she's at home. {Walk(log)}");
+            game.ReportNeedDelta(new("round", "bored", Who, "fun", -100, 60, "guild", "bored"));
+            Until(200);
+            Require(log.Any(e => e.SiteId == "back") == goes, $"At home: {what}. {Walk(log.Where(e => e.Kind == "arrived").Take(20))}");
+        }
+    }
+
     private static void ThroughTheFire()
     {
         foreach (var (severity, bakery, goes) in new[] { (1, "back", true), (30, "back", true), (49, "back", true), (50, "back", false), (100, "back", false), (30, "gate", true) })
