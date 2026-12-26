@@ -270,10 +270,12 @@ internal static class LookedInVainContract
             SaveEdits.Open(World(), slot, save => save["behavior"]!["autonomy"]!["minds"]![0]!["lookout"]![field] = most, game =>
             {
                 for (int i = 0; i < 600; i++)
+                {
                     if (game.ReadAutonomy(new(Who)).Actor is { Waiting: true, Step: { } step }) game.RespondAutonomy(new(Who, step.Token, true));
                     else { var now = game.ReadAutonomy(new()); game.AdvanceAutonomy(new(now.Tick + 1, 512, now.Batch + 1)); }
-                var looks = game.ReadAutonomy(new(Who)).Actor!.Lookout;
-                Require(looks == null || !(looks.Vain > 1_000_000) && !(looks.Breaks > 30), $"Too high: {JsonSerializer.Serialize(looks)}");
+                    var looks = game.ReadAutonomy(new(Who)).Actor!.Lookout;
+                    Require(looks == null || !(looks.Vain > 1_000_000) && !(looks.Breaks > 30), $"Too high: {JsonSerializer.Serialize(looks)}");
+                }
             });
         }
         SaveEdits.Open(World(), slot, save => save["behavior"]!["autonomy"]!["minds"]![0]!["lookout"]!.AsObject().Remove("vain"));
