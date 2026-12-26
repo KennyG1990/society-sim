@@ -504,7 +504,15 @@ internal sealed partial class Behavior
     private Mind Think(Mind previous, string? context, ActorIdentities directory, PersonalMemory? memory)
     {
         var looks = StillLooking(previous, actors[previous.Profile.ActorId]);
-        var next = Decide(previous.Lookout == null ? previous : previous with { Lookout = looks }, context, directory, memory);
+        if (previous.Lookout != null) previous = previous with { Lookout = looks };
+        if (hazards.Count > 0) RefreshHazards();
+        if (previous.Storm != null) previous = previous with { Storm = Feel(previous.Storm) };
+        gusts = previous.Storm;
+        var next = Decide(previous, context, directory, memory);
+        gusts = null;
+        // They were on their way to something else, and now they flee under a roof.
+        if (next.Step?.Purpose == "shelter" && AnyGlobalHazardActive() && previous.LastResult is { Kind: "arrived", Step.Purpose: not "shelter" } && DangersNow().Open is var open && open != next.Storm?.Severity)
+            next = next with { Storm = new(open) };
         // If they do anything else now, they've turned back.
         return looks?.Toward != null && ReferenceEquals(next.Lookout, looks) ? next with { Lookout = TurnBack(looks) } : next;
     }

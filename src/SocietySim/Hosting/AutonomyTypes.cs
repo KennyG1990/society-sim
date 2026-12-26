@@ -54,6 +54,10 @@ public sealed record Experience(string ActionId, int Version, string TargetId, i
     /// <summary>When they learned of the last result that counted, if that was a failure and the record shows no success. An old success can drop out of it. A test that narrows down how something is done isn't a failure.</summary>
     public long? FailedAt { get; init; }
 }
+/// <param name="Severity">How strong it was when it drove them back last.</param>
+/// <param name="Lull">How long it was weaker than that the last time.</param>
+/// <param name="Since">Since when it's weaker than that now.</param>
+public sealed record FeltStorm(int Severity, long Lull = 0, long? Since = null);
 /// <summary>How often they got in for a long activity, since they were turned away there for the first time. Whoever has never been turned away has no record.</summary>
 public sealed record StayExperience(string ActivityId, int Version, int Wins, int Losses)
 {
@@ -138,6 +142,8 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
     public JourneyStop? LastStop { get; init; }
     public TerminalRecord? Terminal { get; init; }
     public ShelterState? Shelter { get; init; }
+    /// <summary>What they've learned about a storm that drove them back.</summary>
+    public FeltStorm? Storm { get; init; }
     /// <summary>What they've learned about places where they were turned away.</summary>
     public StayExperience[]? Stays { get; init; }
     /// <summary>What they're looking for because they know of nothing that helps, and where they've been since.</summary>
