@@ -487,9 +487,9 @@ internal sealed partial class Behavior
         long worth = bestScore + nearest;
         // The one whose turn it is can be far away. If they'd rather do something else than go that far, there may still be a nearer one.
         long expected = Expected(mind.Lookout, worth);
-        // If they've looked in vain and could do something about another need at 0, they compare what each brings for the time it takes. So they eat what's right here first, and far from it they look
+        // If they could do something about another need at 0, they compare what each brings for the time it takes. So they eat what's right here first, and far from it they look
         // around a bit more before they go all the way back (#608).
-        bool WorthIt(Route r) => rivalWay is not int way || mind.Lookout?.Vain == null ? worth - r.Distance > rival
+        bool WorthIt(Route r) => rivalWay is not int way ? worth - r.Distance > rival
             : (Int128)(expected - r.Distance) * (way + 1) > (Int128)rival * r.Distance;
         exploreRoute = nothingLeft
             ? NextExplorableRoute(mind, routes, known, hazardActive, r => WorthIt(r) && HazardAllows(r, worth - r.Distance, hereHazardScore), bestNeed)
