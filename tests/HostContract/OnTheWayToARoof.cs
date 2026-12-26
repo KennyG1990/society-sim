@@ -53,7 +53,8 @@ internal static partial class DangerOnTheWayContract
             }
             string[] turns = [.. land.Log.Where(e => e.Kind == "arrived" && e.Tick > from && e.SiteId != "attic").Select(e => e.SiteId!)];
             Require(turns.Length > 10 && turns[0] == "cabin" && land.Log.Count(e => e.Kind == "act" && e.SiteId == "attic") > 5, $"Setup: there's a lot to do. {land}");
-            Require(execution == "host" || turns.Zip(turns.Skip(1)).All(t => t.First != t.Second), $"{execution}: they turn around on the way to the roof. {string.Join(' ', turns)}");
+            // From the roof they can go to the attic only, if the lull isn't long enough for the whole way (#565).
+            Require(execution == "host" || turns.Zip(turns.Skip(1)).All(t => t != ("home", "home")), $"{execution}: they turn around on the way to the roof. {string.Join(' ', turns)}");
         }
 
         // Two storms. They set off in the strong one, and it ends when they get to the attic.
