@@ -96,7 +96,7 @@ internal sealed partial class Behavior
                         if (p.State!="ready" || p.Version!=rule.Version) continue;
                         rule=Remaining(rule,p.Completed);
                     }
-                    if (!includeGoals && liveRight==null && mind.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target.TargetId))==true) continue;
+                    if (!includeGoals && liveRight==null && KeptForPromise(mind,actor,rule,target.TargetId,route.Distance,identity,known,routes)) continue;
                     if (target.Available < rule.Units || (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag))) continue;
                     if (actor.Avoid is { } avoid && avoid.Until > tick && avoid.TargetId == target.TargetId &&
                         avoid.ActionId == rule.ActionId && avoid.Version == rule.Version) continue;
@@ -362,8 +362,25 @@ internal sealed partial class Behavior
         return FindUncoveredNeedExploration(mind, actor, identity, known, routes, null, later, hazardActive, hereHazardScore, 0,
                 out _, out _, out _, out bool nothingLeft) ||
             // In danger they look for shelter before they look around for no particular reason.
-            hereHazardScore == 0 && LookAnywhere(mind, known, routes, later, nothingLeft, hazardActive) != null ||
+            hereHazardScore == 0 && PromisedSoon(mind, actor, identity, known, routes).Count == 0 && LookAnywhere(mind, known, routes, later, nothingLeft, hazardActive) != null ||
             !assigned && FindPlaceSearch(mind, actor, identity, known, routes, 0, later, hazardActive, hereHazardScore) != null;
+    }
+
+    // The needs at 0 that something helps which they know of, and have promised for a moment that comes soon. They don't look around for these before that.
+    private HashSet<string> PromisedSoon(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes)
+    {
+        if (mind.Goals == null || !actor.Levels.Any(l => Level(l, tick) == 0)) return [];
+        var seen = Survey(mind, identity, known, routes);
+        if (seen.Soon != null) return seen.Soon;
+        seen.Soon = new(StringComparer.Ordinal);
+        foreach (var o in seen.All)
+        {
+            var helped = o.Rule.Effects.Where(e => HelpsAtZero(actor, [e])).Select(e => e.NeedId).ToArray();
+            if (helped.Length > 0 && MeantForSoon(mind, actor, o.Rule, o.Target.TargetId, o.Route.Distance, identity, known, routes) &&
+                !NeverWorked(mind, o.Rule, o.Target) && Score(actor, o.Rule, tick + o.Route.Distance, o.Route.Distance, o.FamilyOverride) > 0)
+                seen.Soon.UnionWith(helped);
+        }
+        return seen.Soon;
     }
 
     private bool FindUncoveredNeedExploration(
@@ -420,6 +437,7 @@ internal sealed partial class Behavior
             foreach (var e in told.Effects)
                 if (e.Delta > 0)
                     coveredNeeds.Add(e.NeedId);
+        coveredNeeds.UnionWith(PromisedSoon(mind, actor, identity, known, routes));
         if (sustainedRulesByVersion.Count > 0)
             AddSustainedCoveredNeeds(mind, actor, identity, known, routes, hazardActive, hereHazardScore, coveredNeeds);
 
@@ -961,6 +979,8 @@ internal sealed partial class Behavior
         if (!assigned && carryingRoute==null && !blockedForShelter && Coordinator != null && Coordinator.TryOrganize(mind, plan == null && waiting == 0 && exploreOverrideRoute == null))
             return ClearDiscretionaryForPreemption(mind, "shared") with { Due = tick + 1, Priority = Urgency(mind.Profile, tick + 1) };
         // With an order in hand they wait where they are, or leave for a commitment. They don't go home, and they only look around for a need at 0.
+        // The same if what helps a need at 0 is promised for a moment that comes soon. Then they only look around for something else they need.
+        bool soon = wants && PromisedSoon(mind, actor, identity, known, routes).Count > 0;
         bool staysPut = holds || assigned && waiting > 0 && !lacks;
         if (route == null && wants && !thinking && !blockedForShelter && !staysPut)
         {
@@ -971,7 +991,7 @@ internal sealed partial class Behavior
                 route = uncFallbackRoute;
                 exploreNeedId = uncFallbackNeed;
             }
-            else if (waiting == 0)
+            else if (waiting == 0 && !soon)
                 route = LookAnywhere(mind, known, routes, Later, nothingLeft, hazardActive);
         }
         bool higherPriorityActive = wants || assigned || plan != null || carryingRoute != null || blockedForShelter ||
@@ -1001,7 +1021,7 @@ internal sealed partial class Behavior
         }
         if (route == null && plan == null && !blockedForShelter)
         {
-            if (mind.Place != mind.Profile.Home && !staysPut && !thinking)
+            if (mind.Place != mind.Profile.Home && !staysPut && !soon && !thinking)
                 route = routes.Where(r => r.Place == mind.Profile.Home).SelectMany(r => Ways(r, mind.Place, known, id, hazardActive)).FirstOrDefault(r => r.Danger == 0);
             // They can be far from home, or close to where they have to be next. Going home first could make them late.
             if (route != null && Later().Any(a => !CanGoHome(a, route, known))) route = null;
