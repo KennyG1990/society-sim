@@ -33,16 +33,18 @@ internal static partial class DangerOnTheWayContract
     // She waits at the second roof until it's calm for long enough, because she wants to go on. That's no reason to stay if something else is worth more to her, if it isn't only the storm that keeps her, or if it never gets calm enough for what she wants.
     private static void NotForEverything(string directory)
     {
-        foreach (string what in new[] { "waits", "something better", "a fire", "always too strong" })
+        foreach (string what in new[] { "waits", "something better", "a fire", "a fire indoors", "always too strong" })
         {
-            using var land = new Land(Path.Combine(directory, $"stays-{what.Replace(' ', '-')}.sim"), "home-hut:3 hut-barn:3", pantries: "barn", decay: 1, retention: 5_000, more: "altar-home");
-            land.Change("shelter", "home"); land.Change("shelter", "hut"); land.Learn("barn"); land.Danger = "nowhere"; land.Game.AddNeed(new(Me, "faith", 100));
+            using var land = new Land(Path.Combine(directory, $"stays-{what.Replace(' ', '-')}.sim"), "home-hut:3 hut-barn:3 hut-cellar:1", pantries: "barn", decay: 1, retention: 5_000, more: what == "a fire indoors" ? "altar-cellar" : "altar-home");
+            land.Change("shelter", "home"); land.Change("shelter", "hut"); land.Change("shelter", "cellar"); land.Learn("cellar", "barn"); land.Danger = "nowhere"; land.Game.AddNeed(new(Me, "faith", 100));
             int revision = 0, tick = 0;
             void On(int ticks, int weak = 10) { for (int i = 0; i < ticks; i++, tick++) { if (tick % 7 is 0 or 4) Gust(land, tick % 7 == 0 ? 100 : weak, ref revision); land.To(land.Now + 1); } }
             // At the hut, in the first tick of a gust, and she knows the storm.
             for (int i = 0; i < 900 && !(tick % 7 == 1 && land.Mind is { Place: "hut", Step: null, Storm.Wind.Length: > 8 }); i++) On(1);
             Require(land.Mind is { Place: "hut", Step: null, Storm.Wind.Length: > 8 }, $"Setup, {what}: she waits at the hut. {Learned(land)} {land}");
-            land.Lose("food", land.Level("food") - 40); land.Lose("faith", what == "something better" ? 100 : 5);
+            land.Lose("food", land.Level("food") - (what == "a fire indoors" ? 100 : 40)); land.Lose("faith", land.Level("faith") - (what is "something better" or "a fire indoors" ? 0 : 95));
+            // In the cellar, right next door. She'd never be out in the storm on the way there, so she isn't waiting for calm.
+            if (what == "a fire indoors") Require(land.Game.ReportHazard(new("fire", "site", 95, "fire", land.Now, null, 1, "watch", ["cellar"])), "Setup: a fire.");
             if (what == "a fire") Require(land.Game.ReportHazard(new("fire", "site", 95, "fire", land.Now, null, 1, "watch", ["barn"])), "Setup: a fire.");
             long now = land.Now;
             // In the gust the storm is worse than the fire. She only notices the fire once it's calm.
@@ -63,6 +65,53 @@ internal static partial class DangerOnTheWayContract
         }
         int prayers = home.Log.Count(e => e.Kind == "act" && e.Step?.ActionId == "pray");
         Require(prayers >= 5 && least >= 40, $"{prayers} prayers next door, and never less than {least} faith. {Learned(home)} {home}");
+    }
+
+    // She only waits there if it can work from there. In both of these it can't: the chapel is farther away than it's ever calm, and from the hut the bread is one tick too far, but not from home. If she waited for that all the same, she'd starve next door to the bread, or one step from home.
+    private static void NotForGood(string directory)
+    {
+        using (var chapel = new Land(Path.Combine(directory, "chapel.sim"), "home-hut:9 hut-cellar:1 hut-yard:3 yard-chapel:3", pantries: "cellar", decay: 1, retention: 5_000, more: "altar-chapel"))
+        {
+            foreach (string roof in new[] { "home", "hut", "cellar" }) chapel.Change("shelter", roof);
+            chapel.Learn("chapel", "cellar"); chapel.Danger = "nowhere";
+            chapel.Game.DefineNeed(new("grace", 100, 0, 2)); chapel.Game.DefineAction(new("bow", 1, "altar", 1, 1, [new("grace", 60)])); chapel.Game.AddNeed(new(Me, "grace", 60));
+            var (meals, hungry) = Lives(chapel, 1_200, tick => tick % 7 < 4 ? 100 : 10, "grace");
+            Require(meals >= 30 && hungry <= 250, $"The bread is next door: {meals} meals, {hungry} ticks with nothing left. {Learned(chapel)}");
+        }
+        using var near = new Land(Path.Combine(directory, "near.sim"), "home-hut:1 home-barn:2", pantries: "barn", decay: 1, retention: 5_000, execution: "host", more: "altar-hut");
+        near.Change("shelter", "home"); near.Change("shelter", "hut"); near.Learn("barn", "hut"); near.Danger = "nowhere"; near.Game.AddNeed(new(Me, "faith", 100));
+        var (eats, empty) = Lives(near, 1_200, tick => tick % 7 < 4 ? 100 : 10, "faith");
+        Require(eats >= 15 && empty <= 100, $"Home is nearer: {eats} meals, {empty} ticks with nothing left. {Learned(near)}");
+    }
+
+    // Goes on with the weather while a need falls by one every other tick. Returns the meals and how long there was nothing left to eat.
+    private static (int Meals, int Hungry) Lives(Land land, int ticks, Func<int, int> weather, string need)
+    {
+        land.Log.Clear();
+        int revision = 0, hungry = 0;
+        for (int i = 0, last = -1; i < ticks; i++)
+        {
+            if (weather(i) != last) Gust(land, last = weather(i), ref revision);
+            if (i % 2 == 0 && land.Level(need) > 0) land.Lose(need, 1);
+            land.To(land.Now + 1);
+            if (land.Level("food") == 0) hungry++;
+        }
+        return (Meals(land), hungry);
+    }
+
+    // The same roof halfway for somebody with a goal. Planning for it mustn't bring back the prayer at home that she's just left for later.
+    private static void AGoalBehindTheRoof(string directory)
+    {
+        foreach (string execution in new[] { "sim", "host" }) foreach (int seed in new[] { 1, 2 })
+        {
+            using var land = new Land(Path.Combine(directory, $"behind-{execution}-{seed}.sim"), "home-hut:3 hut-barn:3", pantries: "barn", decay: 1, retention: 5_000, execution: execution, more: "altar-home");
+            land.Change("shelter", "home"); land.Change("shelter", "hut"); land.Learn("barn"); land.Danger = "nowhere"; land.Game.AddNeed(new(Me, "faith", 100));
+            Require(land.Game.SetAmbition(new(Me, "food", 1, land.Now + 5_000)), "Setup: a goal.");
+            var random = new Random(seed);
+            int[] weather = [.. Enumerable.Range(0, 800).SelectMany(_ => Enumerable.Repeat(100, random.Next(1, 4)).Concat(Enumerable.Repeat(10, random.Next(1, 5))))];
+            var (meals, hungry) = Lives(land, 1_200, tick => weather[tick], "faith");
+            Require(meals >= 16 && hungry <= 120, $"A goal, {execution}, weather {seed}: {meals} meals, {hungry} ticks with nothing left. {Learned(land)}");
+        }
     }
 
     // She has something to bring back, and nothing else to do. So she has to notice by herself when it's calm for long enough.

@@ -551,7 +551,7 @@ internal sealed partial class Behavior
         }
         outside = previous;
         lookAgain = null;
-        waitsFor = 0;
+        waitsFor = default;
         risky.Clear();
         var next = Decide(previous.Lookout == null ? previous : previous with { Lookout = looks }, context, directory, memory);
         outside = null;
@@ -638,8 +638,7 @@ internal sealed partial class Behavior
         List<Appointment>? later = null;
         List<Appointment> Later() => later ??= Ahead(mind, actor, identity, known, routes, hazardActive, hereHazardScore);
         var (bestForNeeds, plan) = wants ? PlanForNeeds(mind, actor, identity, known, routes, Later, hazardActive, hereHazardScore) : default;
-        // Somebody who has got as far as a roof on the way doesn't leave it for something smaller while they wait for calm. Otherwise they'd go home for it and start all over again.
-        if (plan is { First.Route.Distance: > 0 } && waitsFor > plan.Value && mind.Place != mind.Profile.Home) bestForNeeds = plan = null;
+        var bigger = waitsFor;
         // The best thing for a need can wait for a commitment. Whatever doesn't leave time for that itself still has to be worth more than what waits.
         long waitingNeed = ReferenceEquals(bestForNeeds, plan) ? 0 : bestForNeeds!.Value;
         var lunch = WaitsFor(mind, actor, identity, known, routes, Later);
@@ -661,6 +660,12 @@ internal sealed partial class Behavior
             }
             wants|=active;
         }
+        // Somebody who waits for calm under a roof that isn't home doesn't take a step back from it for something smaller that they lack. Otherwise they'd go home for that and start all over again.
+        // For a goal they look at whole plans. If the rest of one doesn't need the first step, only that step counts: they could do the rest from here just as well.
+        long Leaves(Plan p) => p.FollowUp is { } next && actions.TryGetValue(next, out var rest) && !rest.Effects.Any(b => b.Delta < 0 && p.First.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))
+            ? Score(actor, p.First.Rule, tick + p.First.Route.Distance, p.First.Route.Distance, p.First.FamilyOverride) : p.Value;
+        bool StepBack(string place, string? target) => (Routes(place, known, id).FirstOrDefault(r => r.Place == target)?.Distance ?? int.MaxValue) > (routes.FirstOrDefault(r => r.Place == target)?.Distance ?? int.MaxValue);
+        if (plan is { First.Route: { Distance: > 0 } first } && mind.Place != mind.Profile.Home && bigger.Worth > Leaves(plan) && StepBack(first.Place, bigger.Place)) forGoal = plan = null;
         if (mind.Goals!=null)
         {
             var options=Options(mind,identity,known,routes,true);
@@ -1127,8 +1132,8 @@ internal sealed partial class Behavior
         }
         if (route == null && plan == null && !blockedForShelter)
         {
-            // Whoever only waits here until it's calm for long enough isn't any nearer to that at home.
-            if (mind.Place != mind.Profile.Home && !staysPut && !soon && !thinking && waitsFor == 0)
+            // Whoever only waits here until it's calm for long enough stays, unless home isn't any farther from that.
+            if (mind.Place != mind.Profile.Home && !staysPut && !soon && !thinking && (waitsFor.Worth == 0 || !StepBack(mind.Profile.Home, waitsFor.Place)))
                 route = routes.Where(r => r.Place == mind.Profile.Home).SelectMany(r => Ways(r, mind.Place, known, id, hazardActive)).FirstOrDefault(r => r.Danger == 0);
             // They can be far from home, or close to where they have to be next. Going home first could make them late.
             if (route != null && Later().Any(a => !CanGoHome(a, route, known))) route = null;
