@@ -29,7 +29,7 @@ internal sealed partial class StoryWriter
         if (Has("social")) Add(8, Talks);
         if (Has("institutions")) Add(6, Councils);
         if (Has("workday")) Add(3, Shifts);
-        if (Has("households")) Add(2, Homes);
+        if (Ops.Contains("recordHousehold")) Add(2, Homes);
         if (Has("commerce")) Add(8, Trades);
         if (Has("network")) Add(6, Caravans);
         if (Has("skills")) Add(5, Crews);
@@ -248,7 +248,9 @@ internal sealed partial class StoryWriter
     {
         string who = One(people);
         if (Peek(() => game.Session.ReadExecution(new(who))) is not { Revision: { } revision, Turns: { } turns } view) return null;
-        return Step.Of("setExecutor", new ExecutorChange("@session", who, view.Executor == "host" ? "sim" : "host", revision + 1, view.Batch, turns));
+        var step = Step.Of("setExecutor", new ExecutorChange("@session", who, view.Executor == "host" ? "sim" : "host", revision + 1, view.Batch, turns));
+        step.Data["batch"] = "@lastbatch";
+        return step;
     }
 
     private Step Danger()

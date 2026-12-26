@@ -20,18 +20,35 @@ internal abstract class AfterTheStory : StoryRule
     {
         if (!game.Lives || StoryGame.Peek(() => game.Session.ReadAutonomy(new())) is null) return;
         using var later = EngineSession.OpenFromBytes(manifest!, game.Save());
+        string? session = later.ReadAutonomy(new()) is { } start && StoryGame.Peek(() => later.ReadExecution(new())) is { } hands && Mixed(later, start) ? hands.SessionId : null;
         for (int i = 0; i < Ticks; i++)
         {
             var now = later.ReadAutonomy(new());
-            var done = StoryGame.Peek(() => later.AdvanceAutonomy(new(now.Tick + 1, 512, now.Batch + 1)));
-            if (done == null) return;
+            AdvanceResult done;
+            try { done = later.AdvanceAutonomy(new(now.Tick + 1, 512, now.Batch + 1) { SessionId = session }); }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException) { throw new BrokenRule(Name, "time stands still after the story", e.Message); }
             foreach (var e in done.Events) { people.Add(e.ActorId); Note(later, e); }
             // Whom the game plays itself only goes on if the game says so. Everything works out.
             foreach (string who in people)
-                if (later.ReadAutonomy(new(who)).Actor is { Waiting: true, Step: { } step } mind && StoryGame.Peek(() => later.RespondAutonomy(new(who, step.Token, true)
-                    { Work = step.Work is { } work ? new(work.OrderId, work.SubjectId, work.Quantity, work.Output, mind.Place, "guild") : null })) is { } answered) Note(later, answered);
+                if (later.ReadAutonomy(new(who)).Actor is { Waiting: true, Step: { } step } mind && Answered(later, session, mind, step) is { } answered) Note(later, answered);
             Tick(later, people, i);
         }
+    }
+
+    // In a mixed world every call names the session.
+    private static bool Mixed(EngineSession later, AutonomyView now)
+    {
+        try { later.AdvanceAutonomy(new(now.Tick, 1, now.Batch + 1)); return false; }
+        catch (ArgumentException e) { return e.Message.Contains("session", StringComparison.Ordinal); }
+        catch (InvalidOperationException e) { return e.Message.Contains("session", StringComparison.Ordinal); }
+    }
+
+    private static LifeEvent? Answered(EngineSession later, string? session, Mind mind, PendingStep step)
+    {
+        string who = mind.Profile.ActorId;
+        var work = step.Work is { } w ? new WorkProof(w.OrderId, w.SubjectId, w.Quantity, w.Output, mind.Place, "guild") : null;
+        return StoryGame.Peek(() => session == null ? later.RespondAutonomy(new(who, step.Token, true) { Work = work })
+            : later.RespondExecution(new(session, who, mind.Owner?.Revision ?? 0, step.Token, true) { Work = work }));
     }
 
     protected virtual void Note(EngineSession later, LifeEvent e) { }
@@ -73,13 +90,19 @@ internal sealed class NobodyStarvesBesideFood : AfterTheStory
     private readonly Dictionary<string, ActionRule> actions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> acted = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Who, string Need), int> empty = [];
-    // Closed roads, borders and danger can keep them from it, and this map doesn't have them. Somebody with an order or a loan has other rules, too.
-    private bool otherwise;
+    private readonly HashSet<(string From, string To)> closed = [];
+    // What they have to find out how to use first.
+    private readonly HashSet<string> tried = new(StringComparer.Ordinal);
+    // This map doesn't have borders.
+    private bool borders;
+    /// <summary>In how many stories somebody had nothing left of something for long, and what they do could be judged.</summary>
+    internal static int Judged;
+    private bool judged;
 
     internal override void Begin(HostManifest manifest)
     {
         base.Begin(manifest);
-        otherwise = manifest.Enable.Contains("regions");
+        borders = manifest.Enable.Contains("regions");
     }
 
     internal override void After(Step step, Answer answer, StoryGame game)
@@ -87,8 +110,13 @@ internal sealed class NobodyStarvesBesideFood : AfterTheStory
         base.After(step, answer, game);
         if (!answer.Accepted || !answer.Worked) return;
         var data = System.Text.Json.Nodes.JsonNode.Parse(answer.Line)!["data"]!;
-        if (step.Op is "setPassage" or "reportHazard" or "openOrder" or "borrowAsset" or "defineSustainedActivity" or "defineTrial") otherwise = true;
+        if (step.Op == "setPassage")
+        {
+            var road = ((string)data["from"]!, (string)data["to"]!);
+            if ((bool)data["open"]!) closed.Remove(road); else closed.Add(road);
+        }
         if (step.Op == "defineAction") actions[(string)data["actionId"]!] = System.Text.Json.JsonSerializer.Deserialize<ActionRule>(data, EngineSession.Json)!;
+        if (step.Op == "setupAutonomy") tried.UnionWith((data["trials"] as System.Text.Json.Nodes.JsonArray ?? []).Select(l => (string)l!["resourceId"]!));
         if (step.Op == "setupAutonomy")
             foreach (var site in data["sites"]!.AsArray())
             {
@@ -116,7 +144,7 @@ internal sealed class NobodyStarvesBesideFood : AfterTheStory
 
     protected override void Tick(EngineSession later, IReadOnlyCollection<string> people, int passed)
     {
-        if (otherwise) return;
+        if (borders) return;
         foreach (string who in people)
         {
             acted[who] = acted.GetValueOrDefault(who) + 1;
@@ -125,19 +153,30 @@ internal sealed class NobodyStarvesBesideFood : AfterTheStory
             if (acted[who] < Long || empty.Where(n => n.Key.Who == who && n.Value >= Long).Select(n => n.Key.Need).ToArray() is not { Length: > 0 } lacks) continue;
             var mind = later.ReadAutonomy(new(who)).Actor!;
             if (mind.RetiredAt != null) continue;
+            // Danger can keep them from it. Whoever has an order, a loan or a caravan has other rules, and whoever is asleep waits for the game to wake them.
+            if (StoryGame.Peek(() => later.HazardStatus(new(ActiveOnly: true)))?.Hazards.Length > 0 || Busy(later, mind)) continue;
             // Whoever also looks for something else that they have nothing left of walks past a small meal, however long they've looked in vain. That's #608.
             lacks = [.. lacks.Where(need => mind.Lookout?.Needs.Any(n => n.NeedId != need && n.Level == 0) != true)];
+            if (lacks.Length > 0 && !judged)
+            {
+                judged = true;
+                Interlocked.Increment(ref Judged);
+            }
             string[] levels = [.. later.ReadBehavior(new(who)).Levels!.Select(l => l.NeedId)];
             var within = new HashSet<string>(StringComparer.Ordinal) { mind.Place };
             for (var open = new Queue<string>(within); open.TryDequeue(out string? here);)
-                foreach (string next in ways.GetValueOrDefault(here) ?? []) if (ways.ContainsKey(next) && within.Add(next)) open.Enqueue(next);
+                foreach (string next in ways.GetValueOrDefault(here) ?? []) if (ways.ContainsKey(next) && !closed.Contains((here, next)) && within.Add(next)) open.Enqueue(next);
             foreach (string place in within)
                 foreach (string target in targets.GetValueOrDefault(place) ?? [])
                     if (StoryGame.Peek(() => later.ReadBehavior(new(TargetId: target)))?.Stock is { } stock)
                         foreach (var rule in actions.Values)
-                            Require(rule.ResourceId != stock.ResourceId || rule.Units > stock.Units - stock.Reserved || rule.AgreementOnly == true || rule.Discretionary == true || rule.RequiredTag != null ||
+                            Require(rule.ResourceId != stock.ResourceId || rule.Units > stock.Units - stock.Reserved || rule.AgreementOnly == true || rule.Discretionary == true || rule.RequiredTag != null || tried.Contains(rule.ResourceId) ||
                                 !rule.Effects.Any(e => e.Delta > 0 && lacks.Contains(e.NeedId)) || rule.Effects.Any(e => e.Delta < 0 || !levels.Contains(e.NeedId)),
                                 "somebody does", () => $"{who} at {mind.Place} could do {rule.ActionId} with {target} at {place}. {System.Text.Json.JsonSerializer.Serialize(mind, EngineSession.Json)}");
         }
     }
+
+    private static bool Busy(EngineSession later, Mind mind) => mind.Step?.Work != null || mind.WaitsAt != null ||
+        mind.Choice?.Reason is "order" or "otherWork" or "returnAsset" or "awaitDeparture" || mind.Choice?.Reason.StartsWith("blocked", StringComparison.Ordinal) == true ||
+        StoryGame.Peek(() => later.SustainedActivityStatus(new(mind.Profile.ActorId)))?.Active.Length > 0;
 }

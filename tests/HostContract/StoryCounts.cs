@@ -13,7 +13,8 @@ internal sealed class NothingFromNowhere : StoryRule
     private Dictionary<string, decimal> before = [];
     private readonly HashSet<string> accounts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> takes = new(StringComparer.Ordinal);
-    private readonly SortedSet<string> shelves = new(StringComparer.Ordinal);
+    private readonly SortedDictionary<string, string> shelves = new(StringComparer.Ordinal);
+    private readonly HashSet<string> byParts = new(StringComparer.Ordinal);
     private bool coins, goods, crews, caravans;
 
     internal override void Begin(HostManifest manifest)
@@ -26,7 +27,8 @@ internal sealed class NothingFromNowhere : StoryRule
     {
         var data = JsonNode.Parse(answer.Line)!["data"]!;
         if (step.Op == "defineAction" && answer.Accepted) takes[(string)data["actionId"]!] = (int)data["units"]!;
-        if (step.Op == "supplyTarget" && answer.Accepted) shelves.Add((string)data["targetId"]!);
+        if (step.Op == "defineAction" && answer.Accepted && (bool?)data["divisible"] == true) byParts.Add((string)data["resourceId"]!);
+        if (step.Op == "supplyTarget" && answer.Accepted) shelves[(string)data["targetId"]!] = (string)data["resourceId"]!;
         if (step.Op == "openAccount" && answer.Accepted) accounts.Add((string)data["account"]!);
         var after = Count(game);
         var expected = new Dictionary<string, decimal>(before, StringComparer.Ordinal);
@@ -50,7 +52,13 @@ internal sealed class NothingFromNowhere : StoryRule
             if (step.Op == "setTargetReplenishment" && "units on " + data["targetId"] is var refilled) expected[refilled] = after.GetValueOrDefault(refilled);
             if (step.Op == "reconcileTarget") expected["units on " + data["targetId"]] = (int)data["units"]!;
             if (!RefusedChangesNothing.Asks(step.Op)) foreach (var (shelf, units) in Taken(answer.Result)) Add("units on " + shelf, -units);
-            less |= step.Op is "completeCrewStage" or "reportCaravanEvent" or "consumeStock" or "transferWorkdayStock";
+            // What can be interrupted is used up bit by bit, and the answers don't say how much. Then all that counts is that there's never more than before.
+            foreach (var (shelf, _) in shelves.Where(s => byParts.Contains(s.Value)))
+                if ("units on " + shelf is var some && after.GetValueOrDefault(some) <= before.GetValueOrDefault(some) + (step.Op == "supplyTarget" && (string)data["targetId"]! == shelf ? (int)data["units"]! : 0)) expected[some] = after.GetValueOrDefault(some);
+            less |= step.Op is "completeCrewStage" or "consumeStock" or "transferWorkdayStock";
+            // What a caravan loses on the way is in the report.
+            if (step.Op == "reportCaravanEvent")
+                foreach (var lost in data["cargoLosses"] as JsonArray ?? []) Add("goods " + loaded[((string)data["caravanId"]!, (string)lost!["lotId"]!)], -(int)lost["lostUnits"]!);
         }
         foreach (string what in expected.Keys.Union(after.Keys).Order(StringComparer.Ordinal))
         {
@@ -63,6 +71,7 @@ internal sealed class NothingFromNowhere : StoryRule
     }
 
     private Lot[] lots = [];
+    private readonly Dictionary<(string Caravan, string Lot), string> loaded = [];
 
     // Everything that somebody finished in this step.
     private IEnumerable<(string Shelf, int Units)> Taken(JsonNode? node)
@@ -92,14 +101,18 @@ internal sealed class NothingFromNowhere : StoryRule
                 Coins(order.Buyer, (decimal)order.Units * (order.Price + order.Wage));
             }
         }
-        foreach (string shelf in shelves)
+        foreach (string shelf in shelves.Keys)
             if (game.Session.ReadBehavior(new(TargetId: shelf)).Stock is { Replenishment: null } stock) Add("units on " + shelf, stock.Units);
         if (crews)
             foreach (var given in game.Session.CrewProjectStatus(new()).Projects.SelectMany(p => p.Commits).Where(c => !c.Consumed && !c.Refunded)) Add("goods " + given.Good, given.Units);
         if (caravans)
             foreach (var caravan in game.Session.NetworkStatus(new()).Caravans)
             {
-                foreach (var load in caravan.Cargo) Add("goods " + load.Good, load.RemainingUnits);
+                foreach (var load in caravan.Cargo)
+                {
+                    Add("goods " + load.Good, load.RemainingUnits);
+                    foreach (string id in new[] { load.CargoKey, load.OriginalLotId }) loaded[(caravan.CaravanId, id)] = load.Good;
+                }
                 if (caravan.CoinAccount is { } account) Coins(account, caravan.RemainingCoinEscrow);
             }
         return sum;

@@ -104,6 +104,7 @@ internal sealed class StoryGame(HostManifest manifest) : IDisposable
     {
         if (mark.StartsWith("@now", StringComparison.Ordinal)) return Now + (mark.Length == 4 ? 0 : long.Parse(mark[4..], System.Globalization.CultureInfo.InvariantCulture));
         if (mark == "@batch") return (Clock?.Batch ?? 0) + 1;
+        if (mark == "@lastbatch") return Clock?.Batch ?? 0;
         if (mark == "@session") return Peek(() => Session.ReadExecution(new()))?.SessionId ?? "none";
         if (mark != "@token") return mark;
         return step["actorId"] is JsonValue v && v.TryGetValue(out string? who) && Look(who)?.Actor is { Waiting: true, Step.Token: { } token } ? token : "none";
@@ -200,6 +201,7 @@ internal static class StoryTeller
             }
             foreach (var rule in all) rule.End(game);
         }
+        catch (Exception e) when (e is not BrokenRule) { throw new BrokenRule("the engine never crashes", $"{e.GetType().Name}: {e.Message}", $"\n{e}"); }
         finally { foreach (var rule in all) rule.Dispose(); }
     }
 
@@ -214,33 +216,49 @@ internal static class StoryTeller
             return false;
         }
         var left = story.Steps;
-        // Half of it, then quarters, and so on down to single steps, until nothing more can go.
-        for (int size = Math.Max(1, left.Length / 2); ; size = Math.Max(1, size / 2))
+        int Size() => left.Length + left.Sum(s => s.Data.ToJsonString().Length);
+        // With fewer fields in it, a step can turn out to be superfluous, and the other way round.
+        for (int before = 0; before != Size();)
         {
-            bool less = false;
-            for (int at = left.Length - size; at > -size; at -= size)
-            {
-                int from = Math.Max(0, at);
-                Step[] without = [.. left[..from], .. left[Math.Min(left.Length, at + size)..]];
-                if (without.Length == left.Length || !Breaks(without)) continue;
-                (left, less) = (without, true);
-            }
-            if (size == 1 && !less) break;
+            before = Size();
+            left = FewerFields(FewerSteps(left));
         }
-        // Then what the steps list: places, ways, targets and whatever else.
-        for (int i = 0; i < left.Length; i++)
-            for (bool less = true; less;)
-            {
-                less = false;
-                foreach (var smaller in Smaller(left[i].Data))
-                {
-                    Step[] with = [.. left[..i], left[i] with { Data = smaller }, .. left[(i + 1)..]];
-                    if (!Breaks(with)) continue;
-                    (left, less) = (with, true);
-                    break;
-                }
-            }
         return story with { Steps = left };
+
+        // Half of it, then quarters, and so on down to single steps, until nothing more can go.
+        Step[] FewerSteps(Step[] steps)
+        {
+            for (int size = Math.Max(1, steps.Length / 2); ; size = Math.Max(1, size / 2))
+            {
+                bool less = false;
+                for (int at = steps.Length - size; at > -size; at -= size)
+                {
+                    int from = Math.Max(0, at);
+                    Step[] without = [.. steps[..from], .. steps[Math.Min(steps.Length, at + size)..]];
+                    if (without.Length == steps.Length || !Breaks(without)) continue;
+                    (steps, less) = (without, true);
+                }
+                if (size == 1 && !less) return steps;
+            }
+        }
+
+        // What the steps list: places, ways, targets and whatever else.
+        Step[] FewerFields(Step[] steps)
+        {
+            for (int i = 0; i < steps.Length; i++)
+                for (bool less = true; less;)
+                {
+                    less = false;
+                    foreach (var smaller in Smaller(steps[i].Data))
+                    {
+                        Step[] with = [.. steps[..i], steps[i] with { Data = smaller }, .. steps[(i + 1)..]];
+                        if (!Breaks(with)) continue;
+                        (steps, less) = (with, true);
+                        break;
+                    }
+                }
+            return steps;
+        }
     }
 
     // The same data without one of its fields or without one row of a list.
