@@ -37,13 +37,17 @@ When no hazard, urgent need/help deficit, active commitment, work order, or clai
 
 Each individual reads the exits and available quantities at its own location. A breadth-first search of remembered exits finds paths and unseen frontiers. Every crossing takes one tick. Recheck passage access on arrival. A failed crossing is excluded from the immediate retry. A sighting records the observed quantity and tick. Reconsider remote information on the next visit, or drop it on the next observation after `retention` ticks (default 100, maximum 1,000,000). Administrative stock queries reveal more than an actor knows.
 
-**Looking around:** whoever looks for something they need goes to a place that they've never seen or have forgotten. As long as they get nothing of what they need, they still know when they were where, even after `retention` ticks:
+**Looking around:** whoever looks for something they need goes to a place that they've never seen or have forgotten. As long as they look for it, they still know when they were where, even after `retention` ticks:
 - First they go where they haven't been since they started looking. Near places come first, and danger counts like a longer way.
 - Then they take the place with the most time since they were there for each tick of the way. For example, 100 ticks ago and 10 ticks away is as good as 20 ticks ago and 2 ticks away.
 - If they turn back before they get there, that's as if they had been there. That happens if something else is more important or the game stops them. From nearer they try again sooner.
 - If somebody has told them that a place has nothing, that's as if they had been there when they started looking.
 
-So on a map that's too large to remember, nobody walks the same round for good while they could get to another place that's worth the way. There are two exceptions: something more important always calls them away just before they get there, or there are more than 256 places that are nearer. Once the need rises, the search is over, and the next one starts with the near places again. `autonomyStatus.actor.lookout` shows what they're looking for and when they were where, the oldest first. It's in the save as well, but only while somebody is looking for something. An engine without it can't open such a save.
+The search is over once they've found enough themselves to be above their threshold, or once they've had enough for `retention` ticks for whatever reason. The next one starts with the near places again. If they've found something, but not enough, they look at that place first the next time. If somebody gives them a little, they go on looking as before.
+
+So on a map that's too large to remember, nobody walks the same round for good while they could get to another place that's worth the way, with two exceptions: something more important always calls them away just before they get there, or there are more than 256 places that are nearer.
+
+`autonomyStatus.actor.lookout` shows what they're looking for and when they were where, the oldest first. It's in the save as well, up to about 7 KiB for each person, but only while somebody is looking for something. An engine without it can't open such a save.
 
 ## Plans and experience
 
