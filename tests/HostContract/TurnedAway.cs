@@ -19,6 +19,10 @@ internal static class TurnedAwayContract
         NewRules();
         NoBetterThanBefore();
         OpenByNow();
+        RegularGuest();
+        OnlyOnce();
+        FortyInns(Path.Combine(directory, "forty.sim"));
+        NobodySaidNo(Path.Combine(directory, "fire.sim"));
         Parallel.For(0, 24, new() { MaxDegreeOfParallelism = 4 }, seed => AnyDoorkeeper(Path.Combine(directory, $"any-{seed}.sim"), seed));
         BrokenSaves(Path.Combine(directory, "broken.sim"));
         Console.WriteLine("PASS: #557 whoever is turned away every time looks for something else");
@@ -171,22 +175,72 @@ internal static class TurnedAwayContract
         Require(town.Count("inn no") > 5 && town.Count("inn in") > 0, $"She gets in: {string.Join(" ", town.Log.TakeLast(30))}");
     }
 
+    // She has slept at the inn since the start. One evening it's full a few times. She waits for it instead of leaving for good.
+    private static void RegularGuest()
+    {
+        foreach (int full in new[] { 1, 3, 5, 20 })
+        {
+            int refused = 0;
+            using var town = new Town("inn-road road-spring", "inn", (_, now) => now < 200 || ++refused > full, retention: 30).To(300);
+            Require(town.Count("inn in") > 5 && town.Log.All(l => !l.Contains('>')) && town.Ann.Stays is [{ Wins: > 1, FailedAt: null }], $"Full {full} times: {string.Join(" ", town.Log.TakeLast(30))}");
+        }
+    }
+
+    // The bath let her in once and never again. The inn is as near. She expects less of the bath each time, so she soon goes to the inn.
+    private static void OnlyOnce()
+    {
+        int tries = 0;
+        using var town = new Town("home-bath home-inn", "bath inn", (place, _) => place == "inn" || ++tries == 1, retention: 5_000, home: "home").To(300);
+        Require(town.Count("bath in") == 1 && town.Count("bath no") == 6 && town.Count("inn in") > 3, $"Not to the bath for good: {town}");
+    }
+
+    // Forty inns, and none lets her in. She remembers the last 32, and that can be saved.
+    private static void FortyInns(string slot)
+    {
+        string[] inns = [.. Enumerable.Range(10, 40).Select(i => "i" + i)];
+        File.Delete(slot);
+        using var town = new Town(string.Join(" ", inns.Select(i => "home-" + i)), string.Join(" ", inns), (_, _) => false, retention: 5_000, slot: slot, home: "home");
+        for (int until = 40; until <= 600; until += 40) town.To(until - 1).To(until, reopen: true);
+        Require(town.Log.Where(l => l.EndsWith(" no")).Select(l => l.Split(':', ' ')[1]).Distinct().Count() > 32 && town.Ann.Stays!.Length == 32, $"{town.Ann.Stays!.Length} inns. {town}");
+    }
+
+    // She has asked to come in when the fire breaks out, so she leaves. Nobody has turned her away. And whoever is gone remembers none of it.
+    private static void NobodySaidNo(string slot)
+    {
+        File.Delete(slot);
+        using var town = new Town("inn-road", "inn", (_, _) => false, slot: slot);
+        town.Game.AdvanceAutonomy(new(1, 512, 1));
+        Require(town.Game.SustainedActivityStatus(new(Who)).Active is [{ State: "entering" }], "Setup: she's at the door.");
+        town.Game.ReportHazard(new("fire", "site", 100, "fire", town.Now, 5_000, 1, "watch", ["inn"]));
+        town.Game.AdvanceAutonomy(new(3, 512, 2));
+        Require(town.Game.SustainedActivityStatus(new(Who)).Active.Length == 0 && town.Ann.Stays == null, $"She has left by herself: {JsonSerializer.Serialize(town.Ann.Stays)}");
+        using var other = new Town("inn-road", "inn", (_, _) => false).To(3);
+        Require(other.Ann.Stays is { Length: 1 }, "Setup: turned away.");
+        other.Game.ReportHazard(new("fire", "site", 100, "fire", other.Now, 5_000, 1, "watch", ["inn"]));
+        other.To(other.Now + 5);
+        Require(other.Game.RetireActor(new("town", "gone", Who, 1, 0, other.Now, "died")), "Setup: she dies.");
+        Require(other.Ann is { RetiredAt: not null, Stays: null }, "It's over.");
+    }
+
     // A doorkeeper who decides by the dice, compared with a plain list of how it went.
     private static void AnyDoorkeeper(string slot, int seed)
     {
         var random = new Random(seed);
         int chance = random.Next(0, 101), retention = random.Next(5, 200);
         var record = new Dictionary<string, (int Wins, int Losses, long? Failed)>();
+        var guest = new Dictionary<string, int>();
         using var town = new Town("inn-road road-spring spring-hut inn-hut", "inn spring hut", (place, now) =>
         {
             bool may = random.Next(100) < chance;
             if (!may || record.ContainsKey(place))
             {
-                var (wins, losses, _) = record.GetValueOrDefault(place);
+                // The first time counts how often she had been there before.
+                var (wins, losses, _) = record.TryGetValue(place, out var known) ? known : (guest.GetValueOrDefault(place), 0, null);
                 if (wins + losses >= 64) { wins /= 2; losses /= 2; }
                 wins += may ? 1 : 0;
-                record[place] = (wins, losses + (may ? 0 : 1), wins > 0 ? null : now);
+                record[place] = (wins, losses + (may ? 0 : 1), may ? null : now);
             }
+            if (may) guest[place] = guest.GetValueOrDefault(place) + 1;
             return may;
         }, retention, slot, seed % 2 == 0 ? "br2" : null, decay: random.Next(1, 4));
         for (int part = 1; part <= 9; part++)
@@ -209,11 +263,15 @@ internal static class TurnedAwayContract
         Broken(stays => stays[0] = null, "A row is empty.");
         Broken(stays => stays[0]!["activityId"] = "cave");
         foreach (int version in new[] { 0, 2 }) Broken(stays => stays[0]!["version"] = version);
-        foreach (int wins in new[] { -1, 1, 65 }) Broken(stays => stays[0]!["wins"] = wins);
+        foreach (int wins in new[] { -1, 65 }) Broken(stays => stays[0]!["wins"] = wins);
         foreach (int losses in new[] { -1, 0, 65 }) Broken(stays => stays[0]!["losses"] = losses);
         Broken(stays => (stays[0]!["wins"], stays[0]!["losses"], stays[0]!["failedAt"]) = (5, -1, null));
         Broken(stays => (stays[0]!["wins"], stays[0]!["losses"], stays[0]!["failedAt"]) = (-1, 5, null));
         foreach (int failed in new[] { -1, 10 }) Broken(stays => stays[0]!["failedAt"] = failed);
+        // Turned away without a refusal, and never let in without one.
+        Broken(stays => (stays[0]!["wins"], stays[0]!["losses"]) = (3, 0));
+        Broken(stays => stays[0]!["failedAt"] = null);
+        SaveEdits.Open(World(), slot, save => save["behavior"]!["autonomy"]!["minds"]![0]!["stays"]![0]!["wins"] = 3);
         SaveEdits.Open(World(), slot, save => save["behavior"]!["autonomy"]!["minds"]![0]!.AsObject().Remove("stays"));
     }
 }

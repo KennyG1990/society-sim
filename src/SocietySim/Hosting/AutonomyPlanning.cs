@@ -197,6 +197,7 @@ internal sealed partial class Behavior
             Consider(Alone(option));
         }
         // Consider enabling actions even when the first step alone has negative utility.
+        var alone = new Dictionary<Option, bool>(ReferenceEqualityComparer.Instance);
         foreach (var first in beam)
         {
             Dictionary<string, Route>? onward = null;
@@ -204,9 +205,9 @@ internal sealed partial class Behavior
             {
                 if (!second.Rule.Effects.Any(b => b.Delta < 0 &&
                     first.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))) continue;
-                // If they can do it right away with what they have, they don't need the first one. Otherwise they'd prepare for it again and again (#612).
-                if (second.Rule.Effects.All(b => b.Delta >= 0 ||
-                    Level(actor.Levels.First(l => l.NeedId == b.NeedId), tick + second.Route.Distance + second.Rule.Duration) + b.Delta >= 0)) continue;
+                // If the second one is worth it to them right away with what they have, they don't need the first. Otherwise they'd prepare for it again and again (#612).
+                if (!alone.TryGetValue(second, out bool can)) alone.Add(second, can = Alone(second).Any());
+                if (can) continue;
                 onward ??= Routes(first.Route.Place, known,mind.Profile.ActorId).ToDictionary(p => p.Place);
                 if (onward.TryGetValue(second.Route.Place, out var next)) Consider(Both(first, second, next));
             }
@@ -428,7 +429,7 @@ internal sealed partial class Behavior
         foreach (var opt in Options(mind, identity, known, routes, includeRights: agreements.Count > 0))
         {
             bool failed = NeverWorked(mind, opt.Rule, opt.Target);
-            second = second || !failed && opt.Rule.ActionId == plan?.FollowUp;
+            second = second || !failed && opt.Rule.ActionId == plan?.FollowUp && CanFollow(actor, plan.First, opt, known, hazardActive);
             if (failed) continue;
             if (!Ways(opt.Route, mind.Place, known, id, hazardActive).Any(way =>
                 Score(actor, opt.Rule, tick + way.Distance, way.Distance, opt.FamilyOverride) is > 0 and var s && (!hazardActive || HazardAllows(way, s, hereHazardScore)))) continue;
@@ -494,6 +495,11 @@ internal sealed partial class Behavior
         exploreNeedId = bestNeed;
         return true;
     }
+
+    // Whether what the first action gives them would still be enough by the time they get to the second.
+    private bool CanFollow(Participant actor, Option first, Option second, Dictionary<string, Sighting> known, bool hazardActive) =>
+        Routes(first.Route.Place, known, actor.ActorId).FirstOrDefault(r => r.Place == second.Route.Place) is { } liked &&
+        Ways(liked, first.Route.Place, known, actor.ActorId, hazardActive).Any(way => Project(actor, first, second, way.Distance) > 0);
 
     private Mind Think(Mind previous, string? context, ActorIdentities directory, PersonalMemory? memory)
     {

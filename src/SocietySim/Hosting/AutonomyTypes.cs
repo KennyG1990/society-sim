@@ -54,7 +54,7 @@ public sealed record Experience(string ActionId, int Version, string TargetId, i
     /// <summary>When they learned of the last result that counted, if that was a failure and the record shows no success. An old success can drop out of it. A test that narrows down how something is done isn't a failure.</summary>
     public long? FailedAt { get; init; }
 }
-/// <summary>How often they got in for a long activity, since they were turned away there for the first time. Whoever has never been turned away has no record.</summary>
+/// <summary>How often they got in for a long activity and how often not. Whoever has never been turned away there has no record.</summary>
 public sealed record StayExperience(string ActivityId, int Version, int Wins, int Losses)
 {
     /// <summary>When they were turned away last, if they've never got in since.</summary>

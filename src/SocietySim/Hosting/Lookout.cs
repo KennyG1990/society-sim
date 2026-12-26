@@ -78,8 +78,13 @@ internal sealed partial class Behavior
     private bool FoundHere(Mind mind, string need)
     {
         bool Raises(NeedEffect[] effects) => effects.Any(e => e.NeedId == need && e.Delta > 0);
-        return mind.LastResult is { Kind: "completed" or "interrupted", Step.ActionId: { } done } last && last.Tick == tick && actions.TryGetValue(done, out var rule) && Raises(rule.Effects) ||
-            OrderedLatestSustainedRules().Any(r => r.SiteId == mind.Place && Raises(r.EffectsPerInterval) && StayAt(mind, r) is not { Wins: 0 });
+        bool Stayed(SustainedOccurrenceState o) => o.ActorId == mind.Profile.ActorId && o.CreditedIntervals > 0 && Raises(RuleForOccurrence(o).EffectsPerInterval);
+        if (mind.LastResult is { Kind: "completed" or "interrupted", Step: { } step } last && last.Tick == tick && (step.Work != null || step.ActionId is { } done && actions.TryGetValue(done, out var rule) && Raises(rule.Effects)) ||
+            activeSustainedByActor.TryGetValue(mind.Profile.ActorId, out var stay) && Stayed(stay)) return true;
+        // A long activity that has just ended.
+        for (int i = sustainedHistory.Count - 1; i >= 0 && sustainedHistory[i].EndedAt == tick; i--)
+            if (Stayed(sustainedHistory[i])) return true;
+        return false;
     }
 
     // They look for this need, or go on with it.
