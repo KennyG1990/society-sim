@@ -266,7 +266,8 @@ internal sealed partial class Behavior
         // Compare gain per elapsed tick. Replanning must not let a successful preparatory
         // step keep collecting the entire value of a distant outcome on every turn.
         // Compare fractions exactly, including positive gains smaller than one unit per tick.
-        long bestGain = fallback?.Value ?? 0;
+        // What they do on the way to something better only has its own value for its own time.
+        long bestGain = fallback?.Own ?? fallback?.Value ?? 0;
         long bestTime = fallback == null ? 1 : fallback.First.Route.Distance + fallback.First.Rule.Duration;
         // An action has to be possible with the levels at that time. What it's worth is what it gives back of what is missing
         // now, as for a single action. Otherwise the same place would be worth more the farther away it is (#422).
