@@ -73,7 +73,7 @@ internal sealed partial class Behavior
         // If they were stopped on the way, that's as if they had turned back.
         if (looks.Toward == mind.Place) looks = looks with { Toward = null, Way = null, Vain = Math.Min(MaxVain, (looks.Vain ?? 0) + 1), Again = Array.Exists(looks.Places, p => p.SiteId == mind.Place && p.Found == true) ? true : null };
         else if (mind.LastResult?.Kind != "arrived") looks = TurnBack(looks);
-        if (mind.LastResult?.Kind == "completed") looks = Afresh(looks);
+        if (mind.LastResult is { Kind: "completed" } did && did.Tick == tick) looks = Afresh(looks);
         // As long as they stay, they've still found it.
         bool stayed = looks.Places[^1] is { Found: true } last && last.SiteId == mind.Place;
         return Put(looks with { Needs = [.. left] }, new(mind.Place, tick) { Found = found || stayed ? true : null });
