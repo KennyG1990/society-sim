@@ -19,6 +19,11 @@ internal static class LookedInVainContract
         NotYetHungry();
         AfterSleep();
         TiredAsWell();
+        LongWays();
+        SoonForgotten();
+        MuchThirstier();
+        WhatComesFirst();
+        StoppedOnTheWay();
         Tireless(Path.Combine(directory, "tireless.sim"));
         BrokenSaves(Path.Combine(directory, "broken.sim"));
         Console.WriteLine("PASS: #608 whoever looks in vain takes what's right here first, and goes on looking afterwards");
@@ -41,11 +46,11 @@ internal static class LookedInVainContract
         internal Mind Ann => Game.ReadAutonomy(new(Who)).Actor!;
 
         /// <summary>Bread is at p0, and it fills this much. The well is nowhere, or at this place. Food and water fall by one per tick.</summary>
-        internal Town(int fills, int places, string shape, int way, int retention, int well = -1, string? slot = null, string? encoding = null, bool bed = false, int food = 40, int rest = 100, bool dry = false, int water = 40, int thirst = 1)
+        internal Town(int fills, int places, string shape, int way, int retention, int well = -1, string? slot = null, string? encoding = null, bool bed = false, int food = 40, int rest = 100, bool dry = false, int water = 40, int thirst = 1, int hunger = 1, int[]? lengths = null)
         {
             (this.slot, world) = (slot, World(encoding));
             Game = EngineSession.Connect(world, slot);
-            Game.DefineNeed(new("food", 100, 1)); Game.DefineNeed(new("water", 100, 1, thirst));
+            Game.DefineNeed(new("food", 100, hunger)); Game.DefineNeed(new("water", 100, 1, thirst));
             if (bed) Game.DefineNeed(new("rest", 100, 1));
             Game.DefineResource(new("bread", 1_000_000)); Game.DefineResource(new("water", 1_000_000));
             Game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", fills)])); Game.DefineAction(new("drink", 1, "water", 2, 1, [new("water", 100)]));
@@ -54,10 +59,10 @@ internal static class LookedInVainContract
             Site At(int p) => new("p" + p, [.. roads.Where(r => r.From == p).Select(r => "p" + r.To), .. roads.Where(r => r.To == p).Select(r => "p" + r.From)], p == 0 ? ["bread"] : p == well ? ["well"] : []);
             Game.SetupAutonomy(new([.. Enumerable.Range(0, places).Select(At), new("nowhere", [], well < 0 ? ["well"] : [])], Execution: "host", Retention: retention));
             int revision = 0;
-            if (way > 1)
+            if (way > 1 || lengths != null)
                 foreach (var (from, to) in roads)
                 {
-                    int ticks = shape == "far" && to > 1 ? 10 * way : way;
+                    int ticks = lengths?[to - 1] ?? (shape == "far" && to > 1 ? 10 * way : way);
                     Game.ReviseHabitat(new(++revision, "connect", "p" + from, "p" + to, ticks));
                     Game.ReviseHabitat(new(++revision, "connect", "p" + to, "p" + from, ticks));
                 }
@@ -185,13 +190,68 @@ internal static class LookedInVainContract
         Require(slept > 20 && town.Seen.Count == 40, $"They sleep for {slept} of 300 ticks, and see {town.Seen.Count} of 40 places.");
     }
 
+    // The water is behind a long road, and each time they get there they've run out of food. They go home and eat. The next time they dare to go further, or they'd turn back at the same spot for good.
+    private static void LongWays()
+    {
+        foreach (var (lengths, fills, hunger, latest) in new[] { (new[] { 1, 1, 1, 1, 1, 1, 14 }, 30, 5, 50), ([15, 20, 75], 30, 1, 250), ([20, 1, 1, 60], 30, 2, 300) })
+            foreach (int start in new[] { 0, 40 })
+            {
+                using var town = new Town(fills, lengths.Length + 1, "line", 1, 100, well: lengths.Length, food: start, water: start, hunger: hunger, lengths: lengths);
+                town.To(2_000);
+                long first = town.Log.FirstOrDefault(e => e.Kind == "completed" && e.Step!.ActionId == "drink")?.Tick ?? long.MaxValue;
+                Require(first <= latest && town.Did("drink") > 5 && town.Did("eat") > 3, $"Roads {string.Join(" ", lengths)}, start at {start}: they drink at {first}, {town.Did("drink")} times, and eat {town.Did("eat")} times.");
+            }
+    }
+
+    // They forget the bread before they get to the end. Where they've once found some comes first again, but not each time, or they'd never see what's behind that.
+    private static void SoonForgotten()
+    {
+        using var town = new Town(30, 4, "line", 1, 5, well: 3, food: 40, hunger: 5, dry: true, lengths: [1, 4, 3]).To(500);
+        Require(town.Did("eat") > 5 && town.Did("drink") == 0, $"Setup: they've eaten {town.Did("eat")} times.");
+        town.Game.SupplyTarget(new("well", "water", 900_000, 2));
+        town.To(1_000);
+        Require(town.Did("drink") > 0, $"They get to the end of the road: {string.Join(" ", town.Log.Where(e => e.Kind == "arrived").TakeLast(12).Select(e => e.SiteId))}");
+    }
+
+    // However much worse the thirst is, at some point it's the bread's turn.
+    private static void MuchThirstier()
+    {
+        using var town = new Town(100, 6, "star", 1, 5, food: 0, water: 0, thirst: 40).To(400);
+        Require(town.Did("eat") > 0, "They eat.");
+    }
+
+    // How they weigh it up, step by step. Both needs are at 0.
+    private static void WhatComesFirst()
+    {
+        foreach (var (shape, fills, first) in new[] { ("star", 90, "p1 p0 eat"), ("star", 100, "eat"), ("star", 30, "p1 p0 p2 p0 eat"), ("line", 57, "p1 p2 p3 p4") })
+        {
+            using var town = new Town(fills, 8, shape, 1, 100, food: 0, water: 0).To(12);
+            string did = string.Join(" ", town.Log.Where(e => e.Kind is "arrived" or "completed").Select(e => e.Step!.ActionId ?? e.SiteId));
+            Require(did.StartsWith(first + " ", StringComparison.Ordinal), $"{shape}, a meal gives {fills}: {did}");
+        }
+    }
+
+    // The game stops them on the way. They haven't looked there, so it wasn't in vain.
+    private static void StoppedOnTheWay()
+    {
+        using var town = new Town(30, 6, "star", 1, 5);
+        town.To(100, stop: () => town.Ann is { Waiting: true, Lookout.Vain: 1 });
+        int stopped = 0;
+        for (; stopped < 3 && town.Ann is { Waiting: true, Step: { Purpose: "explore" } step }; stopped++)
+        {
+            town.Game.RespondAutonomy(new(Who, step.Token, false));
+            town.To(town.Now + 100, stop: () => town.Ann.Waiting);
+        }
+        Require(stopped == 3 && town.Ann.Lookout is { Vain: 1 }, $"Stopped {stopped} times: {JsonSerializer.Serialize(town.Ann.Lookout)}");
+    }
+
     // With nothing else to do they go on for good, and that can be saved at any time.
     private static void Tireless(string slot)
     {
         using var town = new Town(100, 6, "star", 1, 5, slot: slot, food: -1).To(400);
-        Require(town.Ann.Lookout is { Vain: 64, Toward: not null }, $"They're still looking: {JsonSerializer.Serialize(town.Ann.Lookout)}");
+        Require(town.Ann.Lookout is { Vain: > 64, Toward: not null }, $"They're still looking: {JsonSerializer.Serialize(town.Ann.Lookout)}");
         town.To(420, reopen: true);
-        Require(town.Ann.Lookout is { Vain: 64 }, "The save has it.");
+        Require(town.Ann.Lookout is { Vain: > 64 }, "The save has it.");
     }
 
     private static void BrokenSaves(string slot)
@@ -202,9 +262,22 @@ internal static class LookedInVainContract
             town.Game.Save();
             Require(town.Ann.Lookout?.Vain == 2, "Setup: they've looked at two places in vain.");
         }
-        foreach (int wrong in new[] { -1, 0, 65 })
-            SaveEdits.Refuse(World(), slot, "Invalid search for a need.", save => save["behavior"]!["autonomy"]!["minds"]![0]!["lookout"]!["vain"] = wrong);
-        SaveEdits.Open(World(), slot, save => save["behavior"]!["autonomy"]!["minds"]![0]!["lookout"]!["vain"] = 64);
+        foreach (var (field, most) in new[] { ("vain", 1_000_000), ("breaks", 30) })
+        {
+            foreach (int wrong in new[] { -1, 0, most + 1 })
+                SaveEdits.Refuse(World(), slot, "Invalid search for a need.", save => save["behavior"]!["autonomy"]!["minds"]![0]!["lookout"]![field] = wrong);
+            // It doesn't get higher than that, or the next save couldn't be opened.
+            SaveEdits.Open(World(), slot, save => save["behavior"]!["autonomy"]!["minds"]![0]!["lookout"]![field] = most, game =>
+            {
+                for (int i = 0; i < 600; i++)
+                {
+                    if (game.ReadAutonomy(new(Who)).Actor is { Waiting: true, Step: { } step }) game.RespondAutonomy(new(Who, step.Token, true));
+                    else { var now = game.ReadAutonomy(new()); game.AdvanceAutonomy(new(now.Tick + 1, 512, now.Batch + 1)); }
+                    var looks = game.ReadAutonomy(new(Who)).Actor!.Lookout;
+                    Require(looks == null || !(looks.Vain > 1_000_000) && !(looks.Breaks > 30), $"Too high: {JsonSerializer.Serialize(looks)}");
+                }
+            });
+        }
         SaveEdits.Open(World(), slot, save => save["behavior"]!["autonomy"]!["minds"]![0]!["lookout"]!.AsObject().Remove("vain"));
     }
 }

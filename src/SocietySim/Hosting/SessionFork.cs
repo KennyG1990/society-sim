@@ -82,11 +82,11 @@ public sealed partial class EngineSession
             throw new ArgumentException($"Fork maxMemoryBytes must be between 256 and {MaxCheckpointBytes}.");
 
         Image snapshot = Capture();
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(snapshot, SaveJson);
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(snapshot, Json);
         if (bytes.Length > opts.MaxMemoryBytes)
             throw new InvalidOperationException("Fork snapshot exceeds configured maxMemoryBytes budget.");
         string sha = Convert.ToHexStringLower(SHA256.HashData(bytes));
-        Image cloned = JsonSerializer.Deserialize<Image>(bytes, SaveJson)
+        Image cloned = JsonSerializer.Deserialize<Image>(bytes, Json)
             ?? throw new InvalidDataException("Failed to clone session image for fork.");
         var budget = new ForkBudget(opts.ReadOnly, opts.MaxOperations, CurrentMaxTick(), opts.MaxTickAdvance, sha, bytes.Length);
         return new EngineSession(this, cloned, currentPlan, currentDomains?.ToArray(), budget);

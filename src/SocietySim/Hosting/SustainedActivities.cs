@@ -993,7 +993,7 @@ internal sealed partial class Behavior
                 }
                 activeSustainedByActor[report.ActorId] = nextOcc;
                 RememberStay(report.ActorId, rule, gotIn: true);
-                if (minds[report.ActorId] is { Lookout.Vain: not null } looking) minds[report.ActorId] = looking with { Lookout = Afresh(looking.Lookout) };
+                if (minds[report.ActorId] is { Lookout: not null } looking) minds[report.ActorId] = looking with { Lookout = Afresh(looking.Lookout) };
                 ScheduleSustainedWake(minds[report.ActorId], nextOcc, rule, identity);
                 break;
             }
