@@ -41,9 +41,9 @@ Each individual reads the exits and available quantities at its own location. A 
 - If they turn back before they get there, that's as if they had been there. That happens if something else is more important or the game stops them. From nearer they try again sooner.
 - If somebody has told them that a place has nothing, that's as if they had been there when they started looking.
 
-The search is over once they've found enough themselves to be above their threshold, or once they've had enough for `retention` ticks for whatever reason. The next one starts with the near places again. If they've found something, but not enough, they look at that place first the next time. If somebody gives them a little, they go on looking as before.
+The search is over once they've found enough themselves that they no longer want any, or once they've had enough for `retention` ticks for whatever reason. The next one starts with the near places again. If they've found something, but not enough, that place counts as if they hadn't been there, but only for every second place they go to. If somebody gives them a little, they go on looking as before.
 
-So on a map that's too large to remember, nobody walks the same round for good while they could get to another place that's worth the way, with two exceptions: something more important always calls them away just before they get there, or there are more than 256 places that are nearer.
+So on a map that's too large to remember, everywhere they can get to has its turn as long as they're looking, if it's worth the way. Two things can keep them from a place for good: something more important that calls them away each time before they get there, and more than 256 nearer places. And they aren't looking if they know of something that helps right now, even if it's only a little, or if they've had enough for `retention` ticks. Whoever stops looking again and again for one of these reasons can miss what's far away.
 
 `autonomyStatus.actor.lookout` shows what they're looking for and when they were where, the oldest first. It's in the save as well, up to about 7 KiB for each person, but only while somebody is looking for something. An engine without it can't open such a save.
 
