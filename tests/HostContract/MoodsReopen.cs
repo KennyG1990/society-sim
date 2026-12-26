@@ -1,7 +1,7 @@
 #nullable enable
 using SocietySim.Hosting;
 
-/// <summary>What somebody feels can go back to something they've seen. A save with that opens with and without memory, also if memory has folded what they saw while moods were switched off (#629).</summary>
+/// <summary>What somebody feels can go back to something they've seen. A save with that opens with and without memory, also if memory has folded what they saw while moods were switched off. And moods can be switched on in the same call in which memory goes off (#629).</summary>
 internal static class MoodsReopenContract
 {
     private static readonly string[] All = ["affect", "identity", "memory", "social"];
@@ -41,6 +41,51 @@ internal static class MoodsReopenContract
             using var again = EngineSession.OpenFromBytes(With(All), save);
             if (Mood(again) != mood) throw new Exception($"{what}, and all of them again: {Mood(again)} instead of {mood}");
         }
+        Switched();
+        Retired();
         Console.WriteLine("PASS: #629 moods open with and without memory");
+    }
+
+    // In a running session, from any set of modules to any other. What goes off in that very call isn't in the save yet, and moods still need it.
+    private static void Switched()
+    {
+        string[][] sets = [All, ["affect", "identity", "memory"], ["identity", "memory", "social"], ["identity", "memory"], ["identity", "social"], ["identity"], ["affect", "identity", "social"], ["affect", "identity"]];
+        foreach (bool deed in new[] { false, true })
+        {
+            byte[] save;
+            string mood;
+            using (var game = EngineSession.Connect(With(All)))
+            {
+                foreach (string who in new[] { "ann", "bob" }) game.BindActor(new(who, who, "person", Capabilities: ["witness"]));
+                game.Observe(new("fire", 1, "The mill burned.", ["ann"]));
+                if (deed) game.RecordSocial(new("deed", 2, "bob", "help", "ann"));
+                game.RecordAffect(deed ? new("thanks", 3, "ann", "recognition", "deed", "bob") : new("grief", 3, "ann", "hardship", "fire"));
+                save = game.ExportCheckpointBytes();
+                mood = Mood(game);
+            }
+            foreach (string[] from in sets) foreach (string[] to in sets)
+            {
+                using var game = EngineSession.OpenFromBytes(With(from), save);
+                game.Configure(With(to));
+                if (to.Contains("affect") && Mood(game) != mood) throw new Exception($"From {string.Join(", ", from)} to {string.Join(", ", to)}: {Mood(game)} instead of {mood}");
+            }
+        }
+    }
+
+    // The same for somebody who has retired, if behavior goes off.
+    private static void Retired()
+    {
+        static HostManifest Without(params string[] modules) => new(1, "moods", ["actorIds", "witnesses", "opportunities", "actionOutcomes"], modules);
+        using var game = EngineSession.Connect(Without("affect", "behavior", "identity", "memory"));
+        game.DefineNeed(new("food", 100, 0));
+        game.SetupAutonomy(new([new("home", [], [])], Execution: "host"));
+        foreach (string who in new[] { "ann", "bob" }) { game.BindActor(new(who, who, "person", Capabilities: ["witness"])); game.AddNeed(new(who, "food", 90)); game.EnrollActor(new(who, "home")); }
+        game.Observe(new("fire", 0, "The mill burned.", ["ann"]));
+        game.RecordAffect(new("grief", 0, "ann", "hardship", "fire"));
+        game.RetireActor(new("moods", "gone", "ann", 1, 0, 0, "left"));
+        string mood = Mood(game);
+        using var again = EngineSession.OpenFromBytes(Without("behavior", "identity", "memory"), game.ExportCheckpointBytes());
+        again.Configure(Without("affect", "identity", "memory"));
+        if (Mood(again) != mood) throw new Exception($"Ann has retired: {Mood(again)} instead of {mood}");
     }
 }

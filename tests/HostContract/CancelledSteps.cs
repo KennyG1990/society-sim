@@ -72,6 +72,7 @@ internal static class CancelledStepsContract
         /// <summary>The step that she has just begun doesn't happen.</summary>
         internal void TakeBack(string? disposition = null) => Game.CancelStep(new("ada", Ada.Step!.Token, Now, $"door{++cancelled}", "The door is locked.", session, mixed ? 1 : null) { Disposition = disposition, RetryAfterTicks = disposition == null ? null : 60 });
         internal void Close(string place) { if (Game.ReadAutonomy(new()).Tick >= 0) Game.ReviseHabitat(new(++revision, "disconnect", "home", place)); }
+        internal void Detach(string place) => Game.ReviseHabitat(new(++revision, "detach", place, "bread-" + place));
         internal void Hungry() => Game.ReportNeedDelta(new("town", $"starving{Now}", "ada", "food", 5 - Food, Now, "town", "starving"));
         public void Dispose() => Game.Dispose();
     }
@@ -89,6 +90,24 @@ internal static class CancelledStepsContract
             // The doors are open again.
             town.Play(town.Now + 30);
             Require(town.Food > 40, $"{what}: she has food {town.Food} at {town.Ada.Place}.");
+        }
+        // The goods are gone, and she doesn't know that. Whatever the game calls it, that doesn't keep her from setting off for them again. The same if she's only looking around, because then there's nothing to leave alone.
+        foreach (string? how in new[] { null, "transient", "structural" }) foreach (bool gone in new[] { true, false })
+        {
+            using var town = new Town(directory, "host", 1, known: gone, $"gone-{how}-{gone}");
+            if (gone) town.Detach("stall1");
+            town.Hungry();
+            long now = town.Now;
+            int most = town.Play(now + 6, _ => town.TakeBack(how));
+            Require(most <= 2 && town.Now == now + 6, $"{(gone ? "The goods are gone" : "She's looking around")}, cancelled as {how ?? "nothing"}: {most} steps in one tick, {town.Now - now} ticks later.");
+        }
+        // After the second one she thinks again in the very next tick.
+        using (var next = new Town(directory, "host", 1, true, "next"))
+        {
+            next.Hungry();
+            int taken = 0;
+            for (int i = 0; i < 6 && taken == 0; i++) next.Play(next.Now + 1, _ => { next.TakeBack(); taken++; });
+            Require(taken == 2 && next.Ada is { Step: null } ada && ada.Due == next.Now + 1, $"{taken} steps, she thinks again at {next.Ada.Due}, and it's {next.Now}.");
         }
         // Something has changed after the first one, so she thinks of something else at once.
         using (var fed = new Town(directory, "host", 1, true, "fed"))
