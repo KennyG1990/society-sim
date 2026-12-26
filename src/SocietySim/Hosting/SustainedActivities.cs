@@ -510,7 +510,7 @@ internal sealed partial class Behavior
                 plan = Extend(ref probe, actor, identity, known, routes, plan, Later, hazardActive, hereHazardScore);
             wants |= active;
         }
-        plan = Arbitrate(ref probe, actor, Options(probe, identity, known, routes, true), plan, known, hazardActive, hereHazardScore, identity, Later);
+        plan = Arbitrate(ref probe, actor, Options(probe, identity, known, routes, true), plan, known, hazardActive, hereHazardScore, identity, Later, routes);
         if (plan != null && probe.Choice?.Reason == "commitment" &&
             probe.Choice.GoalId is string cgId &&
             probe.Goals?.FirstOrDefault(g => g.Rule.GoalId == cgId)?.Rule is { } cgRule &&

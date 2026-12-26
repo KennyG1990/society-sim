@@ -320,6 +320,19 @@ internal sealed partial class Behavior
         return best;
     }
 
+    // Whether they'd come back through that danger for whatever they can do about their other needs on this side of it. If not, they'd be cut off from it: they'd go in to look around, find nothing, and starve
+    // behind a fire that the bread at home isn't worth to them (#618). They don't know how far it goes on behind it, so they leave some room for that.
+    private Func<Route, bool> ComesBack(Mind mind, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes)
+    {
+        long? least = null;
+        return r => r.Danger == 0 || r.Danger + 4L * r.Distance < (least ??= Options(mind, identity, known, routes).Where(o => o.Route.Danger == 0 && !NeverWorked(mind, o.Rule, o.Target))
+            .SelectMany(o => o.Rule.Effects.Where(e => e.Delta > 0 && needs[e.NeedId].Decay > 0).Select(e => (e.NeedId, Worth: Expected(mind, o, FromNothing(needs[e.NeedId], e.Delta) - o.Route.Distance))))
+            .GroupBy(x => x.NeedId).Select(g => g.Max(x => x.Worth)).DefaultIfEmpty(long.MaxValue).Min());
+    }
+
+    // What it's worth to them once they have nothing left.
+    private static long FromNothing(NeedRule need, int gives) => (long)need.Weight * ((long)need.Capacity * need.Capacity - (long)(need.Capacity - gives) * (need.Capacity - gives));
+
     // Where someone looks around for the sake of a need. They only go where they can still be on time for every later
     // commitment that is worth more than the need, less the way (#425).
     private Route? ExploreInTime(Mind mind, Dictionary<string, Sighting> known, List<Route> routes, List<Appointment> later, long worth, bool hazardActive, long hereHazardScore, string? need, Func<Route, bool>? also = null) =>
@@ -494,9 +507,10 @@ internal sealed partial class Behavior
         // around a bit more before they go all the way back (#608).
         bool WorthIt(Route r) => rivalWay is not int way ? worth - r.Distance > rival
             : (Int128)(expected - r.Distance) * (way + 1) > (Int128)rival * r.Distance;
+        var back = ComesBack(mind, identity, known, routes);
         exploreRoute = nothingLeft
-            ? NextExplorableRoute(mind, routes, known, hazardActive, r => WorthIt(r) && HazardAllows(r, worth - r.Distance, hereHazardScore), bestNeed)
-            : ExploreInTime(mind, known, routes, later(), worth, hazardActive, hereHazardScore, bestNeed, WorthIt);
+            ? NextExplorableRoute(mind, routes, known, hazardActive, r => WorthIt(r) && HazardAllows(r, worth - r.Distance, hereHazardScore) && back(r), bestNeed)
+            : ExploreInTime(mind, known, routes, later(), worth, hazardActive, hereHazardScore, bestNeed, r => WorthIt(r) && back(r));
         if (exploreRoute == null) return false;
         exploreScore = worth - exploreRoute.Distance;
         exploreNeedId = bestNeed;
@@ -609,7 +623,7 @@ internal sealed partial class Behavior
         if (mind.Goals!=null)
         {
             var options=Options(mind,identity,known,routes,true);
-            plan=Arbitrate(ref mind,actor,options,plan,known,hazardActive,hereHazardScore,identity,Later);
+            plan=Arbitrate(ref mind,actor,options,plan,known,hazardActive,hereHazardScore,identity,Later,routes);
         }
         Route? carryingRoute=null;
         long depart=MaxTick;
