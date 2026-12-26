@@ -981,9 +981,12 @@ internal sealed partial class Behavior
                     MaxCreditableElapsed = Math.Max(0, maxCredit),
                     LastSafeInterrupt = report.SafeInterrupt && rule.SafeToInterruptBeforeMin
                 };
+                // They get up only for what they would really do then, and in a storm that depends on what they know about it.
+                outside = m;
                 var (initDec, initReason, pendingRel) = EvaluateSustainedOccupancy(
                     nextOcc, rule, m, actor, identity, ids, known, routes, hazardActive, hereHazardScore,
                     0, nextOcc.LastSafeInterrupt, false);
+                outside = null;
                 if (initDec == "endEarly")
                 {
                     nextOcc = nextOcc with
@@ -1043,9 +1046,11 @@ internal sealed partial class Behavior
                 }
                 else
                 {
+                    outside = m;
                     var (decKind, reason, pendingRel) = EvaluateSustainedOccupancy(
                         creditedOcc, rule, m, actor, identity, ids, known, routes, hazardActive, hereHazardScore,
                         creditedOcc.ObservedElapsed, report.SafeInterrupt, depleted);
+                    outside = null;
                     nextOcc = decKind == "endEarly"
                         ? creditedOcc with { State = "releasing", Decision = "endEarly", DecisionReason = reason, PendingReleaseReason = null }
                         : creditedOcc with { Decision = "continue", DecisionReason = reason, PendingReleaseReason = pendingRel };
