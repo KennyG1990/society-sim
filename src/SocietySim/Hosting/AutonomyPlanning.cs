@@ -304,12 +304,14 @@ internal sealed partial class Behavior
             : also == null ? r : Ways(r, routes[0].Place, known, id, hazardActive).FirstOrDefault(also);
         long? since = need == null ? null : mind.Lookout?.Needs.FirstOrDefault(s => s.NeedId == need)?.Since;
         var places = since == null ? null : SeenPlaces(mind.Lookout!);
+        // Each time they've been back, a few more of the others have their turn. If they soon forget what they've seen, they'd never get further than that.
+        bool othersTurn = mind.Lookout is { } looks && (looks.Again == true || looks.Breaks is int breaks && (looks.Vain ?? 0) <= breaks);
         Route? best = null;
         Turn? first = null;
         foreach (var r in routes)
         {
             if (known.ContainsKey(r.Place)) continue;
-            var turn = TurnOf(r, since ?? tick, places, mind.Lookout?.Again == true, society?.Avoid(id, r.Place, tick) == true);
+            var turn = TurnOf(r, since ?? tick, places, othersTurn, society?.Avoid(id, r.Place, tick) == true);
             if (first is { } other && !turn.Before(other) || Open(r) is not { } way) continue;
             best = way;
             first = turn;
@@ -491,8 +493,11 @@ internal sealed partial class Behavior
         long expected = Expected(mind.Lookout, worth);
         // If they could do something about another need at 0, they compare what each brings for the time it takes. So they eat what's right here first, and far from it they look
         // around a bit more before they go all the way back (#608).
-        bool WorthIt(Route r) => rivalWay is not int way ? worth - r.Distance > rival
-            : (Int128)(expected - r.Distance) * (way + 1) > (Int128)rival * r.Distance;
+        bool WorthIt(Route r)
+        {
+            if (worth - r.Distance <= rival) return false;
+            return rivalWay is not int way || (Int128)expected * (way + 1) > (Int128)rival * Math.Max(1, r.Distance >> (mind.Lookout?.Breaks ?? 0));
+        }
         exploreRoute = nothingLeft
             ? NextExplorableRoute(mind, routes, known, hazardActive, r => WorthIt(r) && HazardAllows(r, worth - r.Distance, hereHazardScore), bestNeed)
             : ExploreInTime(mind, known, routes, later(), worth, hazardActive, hereHazardScore, bestNeed, WorthIt);
@@ -884,8 +889,8 @@ internal sealed partial class Behavior
             FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
                 hazardActive, hereHazardScore, hereSeverity,
                 out var uncRoute, out _, out string? uncNeed, out _, rival: Math.Max(plan?.Value ?? 0, bestSus?.Score ?? 0),
-                rivalWay: plan == null || bestSus?.Score > plan.Value ? bestSus != null && HelpsAtZero(actor, bestSus.Rule.EffectsPerInterval) ? bestSus.Route.Distance : null
-                    // What has never worked for them is no reason to stay.
+                rivalWay: plan == null || bestSus?.Score > plan.Value ? bestSus != null && HelpsAtZero(actor, bestSus.Rule.EffectsPerInterval) && !HardlyGetsIn(mind, bestSus.Rule) ? bestSus.Route.Distance : null
+                    // What has never worked for them is no reason to stay, and neither is where they hardly get in.
                     : HelpsAtZero(actor, plan.First.Rule.Effects) && !NeverWorked(mind, plan.First.Rule, plan.First.Target) ? plan.First.Route.Distance : null))
         {
             bestSus = null;
