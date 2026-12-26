@@ -6,14 +6,20 @@ internal abstract class AfterTheStory : StoryRule
 {
     protected const int Ticks = 600;
     private HostManifest? manifest;
+    private readonly HashSet<string> people = new(StringComparer.Ordinal);
 
     internal override void Begin(HostManifest manifest) => this.manifest = manifest;
+
+    // Also those who are waiting for the game when the story ends, and won't do anything before it answers.
+    internal override void After(Step step, Answer answer, StoryGame game)
+    {
+        if (step.Op == "enrollActor" && answer.Worked) people.Add((string)System.Text.Json.Nodes.JsonNode.Parse(answer.Line)!["data"]!["actorId"]!);
+    }
 
     internal override void End(StoryGame game)
     {
         if (!game.Lives || StoryGame.Peek(() => game.Session.ReadAutonomy(new())) is null) return;
         using var later = EngineSession.OpenFromBytes(manifest!, game.Save());
-        var people = new HashSet<string>(StringComparer.Ordinal);
         for (int i = 0; i < Ticks; i++)
         {
             var now = later.ReadAutonomy(new());
@@ -78,6 +84,7 @@ internal sealed class NobodyStarvesBesideFood : AfterTheStory
 
     internal override void After(Step step, Answer answer, StoryGame game)
     {
+        base.After(step, answer, game);
         if (!answer.Accepted || !answer.Worked) return;
         var data = System.Text.Json.Nodes.JsonNode.Parse(answer.Line)!["data"]!;
         if (step.Op is "setPassage" or "reportHazard" or "openOrder" or "borrowAsset" or "defineSustainedActivity" or "defineTrial") otherwise = true;
@@ -126,7 +133,7 @@ internal sealed class NobodyStarvesBesideFood : AfterTheStory
                 foreach (string target in targets.GetValueOrDefault(place) ?? [])
                     if (StoryGame.Peek(() => later.ReadBehavior(new(TargetId: target)))?.Stock is { } stock)
                         foreach (var rule in actions.Values)
-                            Require(rule.ResourceId != stock.ResourceId || rule.Units > stock.Units || rule.AgreementOnly == true || rule.Discretionary == true || rule.RequiredTag != null ||
+                            Require(rule.ResourceId != stock.ResourceId || rule.Units > stock.Units - stock.Reserved || rule.AgreementOnly == true || rule.Discretionary == true || rule.RequiredTag != null ||
                                 !rule.Effects.Any(e => e.Delta > 0 && lacks.Contains(e.NeedId)) || rule.Effects.Any(e => e.Delta < 0 || !levels.Contains(e.NeedId)),
                                 "somebody does", () => $"{who} at {mind.Place} could do {rule.ActionId} with {target} at {place}. {System.Text.Json.JsonSerializer.Serialize(mind, EngineSession.Json)}");
         }
