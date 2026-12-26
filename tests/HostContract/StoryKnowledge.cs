@@ -23,7 +23,7 @@ internal sealed class NewsComesFromSomewhere : StoryRule
     internal override void End(StoryGame game)
     {
         if (!memory) return;
-        foreach (string who in remember)
+        foreach (string who in people.Union(remember))
             foreach (var past in StoryGame.Peek(() => game.Session.Recall(who, 64)) ?? [])
                 Require(!there.TryGetValue(past.EventId, out var witnesses) || witnesses.Contains(who), "somebody remembers what they weren't there for", () => $"{who} remembers {past}");
     }
