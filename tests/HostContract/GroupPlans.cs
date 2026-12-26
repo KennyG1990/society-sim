@@ -30,10 +30,10 @@ internal static class GroupPlansContract
         private readonly bool reopen;
         internal EngineSession Game { get; private set; }
 
-        internal Camp(string slot, int members = 2, string? encoding = null, bool reopen = false, Dictionary<string, int>? has = null)
+        internal Camp(string slot, int members = 2, string? encoding = null, bool reopen = false, Dictionary<string, int>? has = null, bool network = false)
         {
             (Slot, this.reopen) = (slot, reopen);
-            Manifest = new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { CheckpointEncoding = encoding };
+            Manifest = new(1, "camp", ["actorIds", "opportunities", "actionOutcomes"], network ? ["identity", "behavior", "network"] : ["identity", "behavior"]) { CheckpointEncoding = encoding };
             Game = EngineSession.Connect(Manifest, slot);
             Game.DefineNeed(new("rest", 100, 1)); Game.DefineResource(new("bed", 100_000)); Game.DefineAction(new("nap", 1, "bed", 1, 2, [new("rest", 40)]));
             foreach (string place in new[] { "camp", "hill" }) Game.SupplyTarget(new("bed-" + place, "bed", 90_000, 1));
@@ -135,12 +135,56 @@ internal static class GroupPlansContract
         camp.Game.RecordLifecycle(new("seed", camp.Now, "ada", "seed", "adult")); camp.Game.RecordLifecycle(new("end", camp.Now, "ada", "death"));
         camp.Count("meals", 50); camp.Count("places", 50);
         Require(camp.To(9).Plan is { Members: 1, Lacks: [{ Have: 0, Enough: 3 }, { Have: 1, Enough: 1, Points: 0 }] }, $"Only the scout is left, on the hill: {Text(camp.Plan)}");
+        // A new plan for the same place doesn't make them forget it, although the scout has never been there.
+        Require(camp.Game.SetGroupPlan(FoodAndRest(2)) && camp.Plan.Lacks is [{ Have: 0 }, { Have: 1 }], $"A new plan: {Text(camp.Plan)}");
         camp.Join("bob");
         Require(camp.To(10).Plan is { Members: 2, Choice: null, Lacks: [{ Have: 50 }, { Have: 50 }] }, $"Bob looks around: {Text(camp.Plan)}");
         // What was measured somewhere else, or isn't measured any more.
         camp.Count("meals", 0, "hill");
         Require(camp.Plan.Lacks[0].Have == 50, $"That's the hill: {Text(camp.Plan)}");
         Require(camp.Forget("meals") && camp.Plan.Lacks[0].Have == null, $"Nobody counts the meals any more: {Text(camp.Plan)}");
+    }
+
+    // Whoever has just left doesn't see any more what changes behind them. But they remember what was there, also for a plan that only comes later.
+    private static void OnTheRoad(string directory)
+    {
+        foreach (bool later in new[] { false, true })
+        {
+            using var camp = new Camp(Path.Combine(directory, $"road-{later}.sim"), members: 1, has: new() { ["meals"] = 1 });
+            if (!later) Require(camp.Game.SetGroupPlan(FoodAndRest()), "Setup: a plan.");
+            camp.To(3);
+            Require(camp.Game.SetCommitment(new("m0", "visit", "guild", 1, "nap", camp.Now, camp.Now + 60, 90, "bed-hill")), "Setup: she goes to the hill.");
+            for (int i = 0; i < 20 && camp.Game.ReadAutonomy(new("m0")).Actor!.Step?.Destination != "hill"; i++) camp.To(camp.Now + 1);
+            Require(camp.Game.ReadAutonomy(new("m0")).Actor is { Place: "camp", Step.Destination: "hill" }, "Setup: she has just left.");
+            camp.Count("meals", 50);
+            if (later) Require(camp.Game.SetGroupPlan(FoodAndRest()), "Setup: a plan.");
+            Require(camp.Plan.Lacks[0].Have == 1, $"She has already left, and the plan comes {(later ? "later" : "before")}: {Text(camp.Plan)}");
+        }
+    }
+
+    // Whoever is away with a caravan doesn't eat at home. So there's enough for the others, until they're back.
+    private static void AwayWithACaravan(string directory)
+    {
+        using var camp = new Camp(Path.Combine(directory, "caravan.sim"), has: new() { ["meals"] = 3 }, network: true);
+        Require(camp.Game.SetGroupPlan(FoodAndRest()), "Setup: a plan.");
+        camp.To(1); camp.Offer("gather", 1, "food");
+        Require(camp.Plan is { Members: 2, Choice: "gather" }, $"Three meals for two: {Text(camp.Plan)}");
+        foreach (string town in new[] { "alpha", "beta" }) camp.Game.DefineSettlement(new($"def-{town}", camp.Now, town));
+        camp.Game.DefineRoute(new("def-road", camp.Now, "road", "alpha", "beta", 2, 4));
+        Require(camp.Game.DispatchCaravan(new("leave", camp.Now, "caravan", "road", "alpha", "beta", "m1")), "Setup: a caravan.");
+        Require(camp.Plan is { Members: 1, Choice: null, Lacks: [{ Have: 3, Enough: 3 }, ..] }, $"Three meals for one: {Text(camp.Plan)}");
+    }
+
+    // Exactly what's safe isn't pressing yet. And of two that would help just as much, they take the one that has worked before.
+    private static void SafeAndProven(string directory)
+    {
+        using var camp = new Camp(Path.Combine(directory, "proven.sim"), has: new() { ["meals"] = 2 });
+        Require(camp.Game.SetGroupPlan(FoodAndRest()) && camp.Plan.Lacks[0] is { Have: 2, Enough: 6, Pressing: null }, $"One meal each is safe: {Text(camp.Plan)}");
+        camp.Offer("traps", 1, "food");
+        camp.To(1); camp.Report("traps", 1, "done"); camp.Offer("traps", 2, "food"); camp.Offer("hooks", 1, "food");
+        Require(camp.Plan is { Choice: "traps" } && camp.Project("traps").Score * 3 == camp.Project("hooks").Score * 4, $"The traps have worked: {Text(camp.Plan)}");
+        camp.Count("meals", 1);
+        Require(camp.Plan.Lacks[0].Pressing == true, $"One meal for two: {Text(camp.Plan)}");
     }
 
     // What they lean to makes a lack more important to them. With "stay", something clearly better can come before what they've begun.
@@ -222,7 +266,8 @@ internal static class GroupPlansContract
         Require(!camp.Game.OfferProject(new(North, "gather", 1, ["food"])) && Told(() => camp.Game.OfferProject(new(North, "gather", 1, ["rest"]))) == "Conflicting project revision." && Told(() => camp.Game.OfferProject(new(North, "gather", 3, ["food"]))) == "Expected the next project revision."
             && Told(() => camp.Game.OfferProject(new(North, "sail", 1, ["wind"]))).Contains("doesn't name a lack 'wind'") && Told(() => camp.Game.OfferProject(new(North, "sail", 1, []))).Contains("at least one lack"), "Wrong offers.");
         Require(Told(() => camp.Game.ReportProject(new(North, "sail", 1, camp.Now, "done"))) == "Unknown project." && Told(() => camp.Game.ReportProject(new(North, "gather", 1, camp.Now, "lost"))) == "A project is done, failed or refused."
-            && Told(() => camp.Game.ReportProject(new(North, "gather", 2, camp.Now, "done"))).Contains("isn't over yet"), "Wrong reports.");
+            && Told(() => camp.Game.ReportProject(new(North, "gather", 2, camp.Now, "done"))).Contains("isn't over yet")
+            && Told(() => camp.Game.ReportProject(new(North, "gather", 1, camp.Now + 1, "done"))).Contains("the current tick"), "Wrong reports.");
         var report = new ProjectReport(North, "gather", 1, camp.Now, "failed");
         Require(camp.Game.ReportProject(report) && !camp.Game.ReportProject(report) && Told(() => camp.Game.ReportProject(report with { Outcome = "done" })).Contains("isn't over yet"), "The same report again.");
         for (int i = 1; i < 64; i++) camp.Offer($"p{i}", 1, "rest");
@@ -280,6 +325,9 @@ internal static class GroupPlansContract
         FoodFirst(directory);
         LearnsFromFailures(directory);
         OnlyWhatTheySee(directory);
+        OnTheRoad(directory);
+        SafeAndProven(directory);
+        AwayWithACaravan(directory);
         WhoTheyAre(directory);
         SeveralAtOnce(directory);
         AnyStep(directory);

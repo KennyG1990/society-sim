@@ -247,21 +247,21 @@ internal sealed partial class Behavior
     private void SeeCounts(string who, string place, ActorIdentities ids)
     {
         foreach (var group in groups.Values.Where(g => g.Plan.SiteId == place).ToArray())
-            if (ids.AffiliationsUnsafe(who)!.Contains(group.Plan.AffiliationId, StringComparer.Ordinal)) Recount(group, ids, begins: true);
+            if (ids.AffiliationsUnsafe(who)!.Contains(group.Plan.AffiliationId, StringComparer.Ordinal)) Recount(group, ids);
     }
 
     // The game has measured something. Members who are there see it at once.
     internal void SeeCounts(string place, ActorIdentities ids)
     {
         foreach (var group in groups.Values.Where(g => g.Plan.SiteId == place).ToArray())
-            if (Members(ids)[group.Plan.AffiliationId].Any(who => minds.GetValueOrDefault(who) is { } m && m.Place == place && !OnTheWay(m))) Recount(group, ids, begins: false);
+            if (Members(ids)[group.Plan.AffiliationId].Any(who => minds.GetValueOrDefault(who) is { } m && m.Place == place && !OnTheWay(m))) Recount(group, ids);
     }
 
-    private void Recount(GroupImage group, ActorIdentities ids, bool begins)
+    private void Recount(GroupImage group, ActorIdentities ids)
     {
         var counts = Counted(group.Plan, sites[group.Plan.SiteId].Attributes ?? []);
         if ((counts ?? []).Count == (group.Counts ?? []).Count && (counts ?? []).All(c => group.Counts!.TryGetValue(c.Key, out int had) && had == c.Value)) return;
-        Settle(group with { Counts = counts }, Members(ids)[group.Plan.AffiliationId], group, begins);
+        Settle(group with { Counts = counts }, Members(ids)[group.Plan.AffiliationId], group);
     }
 
     private sealed record LackNow(GroupLack Lack, int? Have, long Enough, long Points, bool Pressing);
