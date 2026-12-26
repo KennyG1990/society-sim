@@ -868,7 +868,7 @@ internal sealed partial class Behavior
         var goals=m.Goals!;
         string id=m.Profile.ActorId;
         Plan? best=ordinary;
-        ChoiceReason report=new(tick,ordinary==null?"noFeasibleGoal":"need",Value:ordinary?.Value);
+        ChoiceReason report=new(tick,ordinary==null?"noFeasibleGoal":"need",Value:ordinary?.Own??ordinary?.Value);
         foreach (var option in options)
         {
             var rule=option.Rule;
