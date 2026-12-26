@@ -32,8 +32,8 @@ internal sealed partial class NamesDontMatter : StoryRule
         // Chance in a choice of places comes from a digest of the names.
         chance |= step.Op == "defineRubric" && step.Data["chance"] != null;
         if (chance && step.Op == "choosePlace") return;
-        // Of two things that happened in the same tick, the one with the smaller ID comes first in what somebody remembers. Some IDs are digests of names.
-        if (one != two && step.Op is "prepareDecision" or "prepareReply" && InAnyOrder(one) == InAnyOrder(two)) return;
+        // Of two things that happened in the same tick, the one with the smaller ID comes first in what somebody remembers, and if there are too many, only the first ones get in. Some IDs are digests of names.
+        if (one != two && step.Op is "prepareDecision" or "prepareReply" && WithoutWhich(one) == WithoutWhich(two)) return;
         if (one != two && step.Op == "advanceAutonomy" && LookedElsewhere(one, two, game))
         {
             twin.Dispose();
@@ -43,13 +43,16 @@ internal sealed partial class NamesDontMatter : StoryRule
         Require(one == two, $"{step.Op} is answered differently with other names", () => $"{answer.Line}\n  {other.Line}{Difference(one, two)}");
     }
 
-    private static string InAnyOrder(string text)
+    // What somebody remembers, with everything about it except which of the things from the same tick it is.
+    private static string WithoutWhich(string text)
     {
-        return Sorted(JsonNode.Parse(text))!.ToJsonString();
-        static JsonNode? Sorted(JsonNode? node) => node switch
+        return Plain(JsonNode.Parse(text))!.ToJsonString();
+        static JsonNode? Plain(JsonNode? node) => node switch
         {
-            JsonArray list => new JsonArray([.. list.Select(Sorted).OrderBy(n => n?.ToJsonString(), StringComparer.Ordinal)]),
-            JsonObject row => new JsonObject(row.Select(p => KeyValuePair.Create(p.Key, Sorted(p.Value)))),
+            JsonArray list when list.Count > 0 && list.All(n => n is JsonObject row && row["tick"] is JsonValue && row["text"] is JsonValue) =>
+                new JsonArray([.. list.Select(n => $"{n!["tick"]} {n["domain"]} {n["basis"]}").Select(s => JsonValue.Create(s))]),
+            JsonArray list => new JsonArray([.. list.Select(Plain)]),
+            JsonObject row => new JsonObject(row.Select(p => KeyValuePair.Create(p.Key, Plain(p.Value)))),
             _ => node?.DeepClone()
         };
     }

@@ -123,10 +123,13 @@ internal sealed class StoryGame(HostManifest manifest) : IDisposable
         }
         catch (Exception e)
         {
-            string at = e.StackTrace?.Split('\n').FirstOrDefault(l => l.Contains("SocietySim.Hosting", StringComparison.Ordinal))?.Trim().Split(" in ")[0] ?? "";
-            throw new BrokenRule("no crash", $"{e.GetType().Name} {at}", $"{e.Message} for {line}");
+            throw Crash(e, $"{e.Message} for {line}");
         }
     }
+
+    // The reason is only what went wrong and where. Names and numbers are details, or the same mistake would have another reason each time.
+    internal static BrokenRule Crash(Exception e, string details) => new("the engine never crashes",
+        $"{e.GetType().Name} {e.StackTrace?.Split('\n').FirstOrDefault(l => l.Contains("SocietySim.Hosting", StringComparison.Ordinal))?.Trim().Split(" in ")[0]}".TrimEnd(), details);
 
     /// <summary>What the engine says to a question. It isn't part of the story.</summary>
     internal string Ask(string op, string data) => Reply(Session, $"{{\"id\":0,\"op\":\"{op}\",\"data\":{data}}}").Text;
@@ -201,7 +204,7 @@ internal static class StoryTeller
             }
             foreach (var rule in all) rule.End(game);
         }
-        catch (Exception e) when (e is not BrokenRule) { throw new BrokenRule("the engine never crashes", $"{e.GetType().Name}: {e.Message}", $"\n{e}"); }
+        catch (Exception e) when (e is not BrokenRule) { throw StoryGame.Crash(e, $"\n{e}"); }
         finally { foreach (var rule in all) rule.Dispose(); }
     }
 

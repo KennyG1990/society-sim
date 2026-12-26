@@ -13,6 +13,8 @@ internal static class LookedInVainContract
     {
         SmallMeal(Path.Combine(directory, "small.sim"));
         LongRoad();
+        WaterAtLast();
+        FartherThanHome();
         WellFarAway();
         NotYetHungry();
         AfterSleep();
@@ -39,15 +41,15 @@ internal static class LookedInVainContract
         internal Mind Ann => Game.ReadAutonomy(new(Who)).Actor!;
 
         /// <summary>Bread is at p0, and it fills this much. The well is nowhere, or at this place. Food and water fall by one per tick.</summary>
-        internal Town(int fills, int places, string shape, int way, int retention, int well = -1, string? slot = null, string? encoding = null, bool bed = false, int food = 40, int rest = 100)
+        internal Town(int fills, int places, string shape, int way, int retention, int well = -1, string? slot = null, string? encoding = null, bool bed = false, int food = 40, int rest = 100, bool dry = false)
         {
             (this.slot, world) = (slot, World(encoding));
             Game = EngineSession.Connect(world, slot);
             Game.DefineNeed(new("food", 100, 1)); Game.DefineNeed(new("water", 100, 1));
-            if (bed) Game.DefineNeed(new("rest", 100, 1, 2));
+            if (bed) Game.DefineNeed(new("rest", 100, 1));
             Game.DefineResource(new("bread", 1_000_000)); Game.DefineResource(new("water", 1_000_000));
-            Game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", fills)])); Game.DefineAction(new("drink", 1, "water", 1, 1, [new("water", 100)]));
-            Game.SupplyTarget(new("bread", "bread", 900_000, 1)); Game.SupplyTarget(new("well", "water", 900_000, 1));
+            Game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", fills)])); Game.DefineAction(new("drink", 1, "water", 2, 1, [new("water", 100)]));
+            Game.SupplyTarget(new("bread", "bread", 900_000, 1)); Game.SupplyTarget(new("well", "water", dry ? 1 : 900_000, 1));
             var roads = Enumerable.Range(1, places - 1).Select(i => (From: shape == "line" ? i - 1 : 0, To: i)).ToArray();
             Site At(int p) => new("p" + p, [.. roads.Where(r => r.From == p).Select(r => "p" + r.To), .. roads.Where(r => r.To == p).Select(r => "p" + r.From)], p == 0 ? ["bread"] : p == well ? ["well"] : []);
             Game.SetupAutonomy(new([.. Enumerable.Range(0, places).Select(At), new("nowhere", [], well < 0 ? ["well"] : [])], Execution: "host", Retention: retention));
@@ -125,6 +127,23 @@ internal static class LookedInVainContract
         Require(town.Seen.Count == 30 && town.Did("eat", 1_500) > 2, $"They see {town.Seen.Count} of 30 places, and eat {town.Did("eat", 1_500)} times in the second half.");
     }
 
+    // By the time the well at the far end has water, they've looked in vain very often. They still go that far again.
+    private static void WaterAtLast()
+    {
+        using var town = new Town(30, 30, "line", 4, 100, well: 29, dry: true).To(2_000);
+        Require(town.Did("drink") == 0 && town.Seen.Contains("p29"), "Setup: they've been there, and there wasn't enough.");
+        town.Game.SupplyTarget(new("well", "water", 900_000, 2));
+        town.To(4_000, stop: () => town.Did("drink") > 0);
+        Require(town.Did("drink") == 1, $"They find it: {town.Did("eat", 2_000)} meals since then.");
+    }
+
+    // The next place is twice as far away as home. They compare the time as well, so they eat first.
+    private static void FartherThanHome()
+    {
+        using var town = new Town(30, 40, "star", 4, 5).To(1_000);
+        Require(town.Hungry < 200, $"They're hungry for {town.Hungry} of 1,000 ticks.");
+    }
+
     private static void WellFarAway()
     {
         // They eat on the way, and find the well about as fast as if they only looked.
@@ -142,6 +161,8 @@ internal static class LookedInVainContract
         using var town = new Town(100, 40, "line", 1, 100, well: 39, food: 100);
         town.To(1_000, stop: () => town.Did("drink") > 0);
         Require(town.Did("eat") == 0 && town.Did("drink") == 1 && town.Now < 45, $"They go straight on, and drink at {town.Now} after {town.Did("eat")} meals.");
+        using var star = new Town(100, 40, "star", 1, 5, food: 100).To(400);
+        Require(star.Did("eat") <= 5, $"They come by home all the time, but only eat {star.Did("eat")} times.");
     }
 
     private static void AfterSleep()

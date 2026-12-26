@@ -35,6 +35,7 @@ internal static class SameRoundContract
         FoundABit();
         ABowlInEveryVillage();
         TurnsBackToABowl();
+        ShutStall();
         StillThere();
         EnoughNowAndThen();
         WatchesMore();
@@ -434,6 +435,33 @@ internal static class SameRoundContract
             Fill(game, "bread");
             log.AddRange(To(game, opens + 1_000));
             Require(Did(log, "eat") < opens + 700 && log.Count(e => e.Kind == "act") > 8, $"{villages} villages: she comes to the bakery at {Did(log, "eat")}. {Walk(log.TakeLast(60))}");
+        }
+    }
+
+    // The stall next door always had a bite. Now they don't let her in any more, and later the bakery opens. She doesn't stay at the closed door for good.
+    private static void ShutStall()
+    {
+        foreach (int retention in new[] { 5, 20, 100 })
+        {
+            using var game = Town("home-stall:1 home-v0:3 home-v1:4 home-v2:5 v2-bakery:6", "stall=bites bakery=bread", retention, g =>
+            {
+                g.DefineNeed(new("food", 100, 1)); g.DefineAction(new("nibble", 1, "bites", 1, 1, [new("food", 5)])); g.DefineAction(new("eat", 1, "bread", 2, 1, [new("food", 100)]));
+            }, "host");
+            game.SupplyTarget(new("bites", "bites", 1, 2) { RegenUnits = 1, RegenIntervalTicks = 10, RegenCap = 1 });
+            game.AddNeed(new(Who, "food", 40)); game.EnrollActor(new(Who, "home"));
+            int bites = 0, refused = 0;
+            long ate = 0;
+            for (var now = game.ReadAutonomy(new()); now.Tick < 1_000 && ate == 0; now = game.ReadAutonomy(new()))
+            {
+                if (now.Tick == 300 && game.ReadBehavior(new(TargetId: "bread")).Stock!.Units == 1) Fill(game, "bread");
+                if (Ann(game) is not { Waiting: true, Step: { } step }) { game.AdvanceAutonomy(new(now.Tick + 1, 512, now.Batch + 1)); continue; }
+                bool shut = step.Destination == "stall" && step.ActionId == null && now.Tick > 200;
+                game.RespondAutonomy(new(Who, step.Token, !shut));
+                if (shut) refused++;
+                if (step.ActionId == "nibble") bites++;
+                if (step.ActionId == "eat") ate = now.Tick;
+            }
+            Require(bites > 1 && refused > 0 && ate is > 300 and < 600, $"She remembers for {retention}: {bites} bites, {refused} times at the closed door, at the bakery at {ate}.");
         }
     }
 
