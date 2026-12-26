@@ -275,7 +275,7 @@ internal sealed partial class StoryWriter
         }
         string about = Often(30) ? One(places) : One(people);
         int kind = dice.Next(10);
-        if (kind < 3) return Say(new(id, 0, who, "see", Subject: about, Predicate: One(["state", "stock"]), Value: One(["low", "full", "open"]), Private: Often(15), Confidence: dice.Next(1, 101)));
+        if (kind < 3) return Say(new(id, 0, who, "see", Subject: about, Predicate: One(["state", "stock"]), Value: One(["low", "full", "open"]), Private: Often(35), Confidence: dice.Next(1, 101)));
         if (kind == 3) return Say(new(id, 0, who, "personality") { Personality = new(Honesty: dice.Next(0, 101)) });
         if (kind == 4) return Say(new(id, 0, who, "lie", other, about, One(["state", "stock"]), One(["low", "full", "open"]), Confidence: dice.Next(1, 101)));
         if (kind == 5) return Say(new(id, 0, who, One(["help", "promise", "deception"]), other));

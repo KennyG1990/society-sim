@@ -122,7 +122,7 @@ internal sealed partial class StoryWriter
                     : Step.Of("respondExecution", new { sessionId = "@session", actorId = who, revision = MindOf(game, who)?.Owner?.Revision ?? 0, token = "@token", success = Often(85), work = Work(MindOf(game, who)) });
             else step = kind < 75 && scenes.Length > 0 ? Scene(game) : null;
             step ??= Wild(One(busy.Length > 0 && Often(80) ? busy : Ops));
-            if (Often(8)) step = Broken(step);
+            if (Often(12)) step = Broken(step);
             yield return step;
             if (game.Last?.Worked == true) Learn(step.Data, step.Op);
         }

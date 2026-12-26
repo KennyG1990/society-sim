@@ -119,8 +119,24 @@ internal sealed partial class StoryWriter
     {
         var data = step.Data.DeepClone().AsObject();
         if (data.Count == 0) return step;
+        Break(data);
+        return step with { Data = data };
+    }
+
+    // One value is wrong and all others are right. That's when a command is most likely to have changed something before it refuses.
+    private void Break(JsonObject data)
+    {
         string field = data.ElementAt(dice.Next(data.Count)).Key;
         var value = data[field];
+        if (value is JsonObject { Count: > 0 } inside && Often(60)) { Break(inside); return; }
+        if (value is JsonArray { Count: > 0 } several && Often(70))
+        {
+            int which = dice.Next(several.Count);
+            if (several[which] is JsonObject { Count: > 0 } one) Break(one);
+            else if (several[which]?.GetValueKind() == System.Text.Json.JsonValueKind.String) several[which] = "nobody";
+            else several[which] = null;
+            return;
+        }
         switch (dice.Next(5))
         {
             case 0: data.Remove(field); break;
@@ -134,6 +150,5 @@ internal sealed partial class StoryWriter
                 else data[field] = null;
                 break;
         }
-        return step with { Data = data };
     }
 }
