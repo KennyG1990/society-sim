@@ -552,6 +552,7 @@ internal sealed partial class Behavior
         outside = previous;
         lookAgain = null;
         waitsFor = default;
+        fledFrom = hereNow = 0;
         risky.Clear();
         var next = Decide(previous.Lookout == null ? previous : previous with { Lookout = looks }, context, directory, memory);
         outside = null;
@@ -620,6 +621,7 @@ internal sealed partial class Behavior
             {
                 hereSeverity = PerceivedHazardSeverity(mind.Place, known, out hereHazard);
                 hereHazardScore = DangerScore(mind, hereSeverity);
+                if (hereSeverity > 0) (fledFrom, hereNow) = (SetOffAt(mind), HazardScore(hereSeverity));
                 if (hereSeverity == 0 && (sites[mind.Place].Sheltered == true || mind.Shelter != null))
                 {
                     var domOut = DominantEffectiveHazard();

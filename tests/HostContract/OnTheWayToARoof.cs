@@ -38,7 +38,7 @@ internal static partial class DangerOnTheWayContract
                     Require(reason.Reached(land) && Arrivals(land, from, 3) == "attic cabin attic" && land.Did("act", "home"), $"{execution}, {reason.Name}, reopened {reopen}: they go on after a stop. {land}");
                 }
 
-        // Again and again: strong for a while and weak for a while, and there's always something to do on the way. Each time they get to the roof before they turn around.
+        // Again and again: strong for a while and weak for a while, and there's always something to do on the way. They get to the roof before they turn around, unless they know by then that it stays calm for long enough (#661).
         foreach (string execution in new[] { "sim", "host" })
         {
             using var land = Set("home-attic:5 attic-cabin:5", "toy-attic altar-home", execution, "");
@@ -53,7 +53,7 @@ internal static partial class DangerOnTheWayContract
             }
             string[] turns = [.. land.Log.Where(e => e.Kind == "arrived" && e.Tick > from && e.SiteId != "attic").Select(e => e.SiteId!)];
             Require(turns.Length > 10 && turns[0] == "cabin" && land.Log.Count(e => e.Kind == "act" && e.SiteId == "attic") > 5, $"Setup: there's a lot to do. {land}");
-            Require(execution == "host" || turns.Zip(turns.Skip(1)).All(t => t.First != t.Second), $"{execution}: they turn around on the way to the roof. {string.Join(' ', turns)}");
+            Require(turns.Zip(turns.Skip(1)).Count(t => t.First == t.Second) <= 1 && land.Did("act", "home"), $"{execution}: they turn around on the way to the roof. {string.Join(' ', turns)}");
         }
 
         // Two storms. They set off in the strong one, and it ends when they get to the attic.
