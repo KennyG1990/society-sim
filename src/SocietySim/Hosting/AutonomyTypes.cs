@@ -54,6 +54,12 @@ public sealed record Experience(string ActionId, int Version, string TargetId, i
     /// <summary>When they learned of the last result that counted, if that was a failure and the record shows no success. An old success can drop out of it. A test that narrows down how something is done isn't a failure.</summary>
     public long? FailedAt { get; init; }
 }
+/// <summary>How often they got in for a long activity, since they were turned away there for the first time. Whoever has never been turned away has no record.</summary>
+public sealed record StayExperience(string ActivityId, int Version, int Wins, int Losses)
+{
+    /// <summary>When they were turned away last, if they've never got in since.</summary>
+    public long? FailedAt { get; init; }
+}
 public sealed record Technique(string ResourceId, int Low, int High, int Tests, int? Setting = null,
     string? Source = null, string? Teacher = null, long? LearnedAt = null, long? VerifiedAt = null);
 public sealed record StepCause(
@@ -132,6 +138,8 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
     public JourneyStop? LastStop { get; init; }
     public TerminalRecord? Terminal { get; init; }
     public ShelterState? Shelter { get; init; }
+    /// <summary>What they've learned about places where they were turned away.</summary>
+    public StayExperience[]? Stays { get; init; }
     /// <summary>What they're looking for because they know of nothing that helps, and where they've been since.</summary>
     public Lookout? Lookout { get; init; }
     /// <summary>Where they waited to go on with their order, while they're away from there.</summary>

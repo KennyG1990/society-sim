@@ -1,0 +1,196 @@
+#nullable enable
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using SocietySim.Hosting;
+
+/// <summary>Whoever is turned away every time where they want to do something for a long time learns from it, and looks for something else (#557).</summary>
+internal static class TurnedAwayContract
+{
+    private const string Who = "ann";
+    private static HostManifest World(string? encoding = null) => new(1, "town", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { CheckpointEncoding = encoding };
+    private static void Require(bool ok, string message) { if (!ok) throw new Exception(message); }
+
+    public static void Check(string directory)
+    {
+        foreach (string? encoding in new[] { null, "br1", "br2" }) FindsTheSpring(Path.Combine(directory, $"spring-{encoding}.sim"), encoding);
+        AFewTimes();
+        NothingElse();
+        TheOtherInn();
+        NewRules();
+        Parallel.For(0, 24, new() { MaxDegreeOfParallelism = 4 }, seed => AnyDoorkeeper(Path.Combine(directory, $"any-{seed}.sim"), seed));
+        BrokenSaves(Path.Combine(directory, "broken.sim"));
+        Console.WriteLine("PASS: #557 whoever is turned away every time looks for something else");
+    }
+
+    /// <summary>One tired person, and a game that decides each time whether they get in.</summary>
+    private sealed class Town : IDisposable
+    {
+        private readonly HostManifest world;
+        private readonly string? slot;
+        private readonly Func<string, long, bool> open;
+        private int reports;
+        private long reported;
+        internal EngineSession Game { get; private set; }
+        internal long Now => Game.ReadAutonomy(new()).Tick;
+        /// <summary>What happened: "3:inn no", "3:inn in" or "4>road".</summary>
+        internal List<string> Log { get; } = [];
+        internal Mind Ann => Game.ReadAutonomy(new(Who)).Actor!;
+
+        internal Town(string roads, string stays, Func<string, long, bool> open, int retention = 100, string? slot = null, string? encoding = null, int decay = 1)
+        {
+            (this.open, this.slot, world) = (open, slot, World(encoding));
+            Game = EngineSession.Connect(world, slot);
+            Game.DefineNeed(new("rest", 100, decay));
+            var ways = roads.Split(' ').Select(r => r.Split('-')).SelectMany(p => new[] { (From: p[0], To: p[1]), (From: p[1], To: p[0]) }).ToArray();
+            Game.SetupAutonomy(new([.. ways.Select(w => w.From).Distinct().Order(StringComparer.Ordinal).Select(p => new Site(p, [.. ways.Where(w => w.From == p).Select(w => w.To)], []))], Execution: "host", Retention: retention));
+            foreach (string stay in stays.Split(' ')) Define(stay);
+            Game.BindActor(new(Who, Who, "person")); Game.AddNeed(new(Who, "rest", 40)); Game.EnrollActor(new(Who, "inn"));
+        }
+
+        /// <summary>The place has the same name as what they do there.</summary>
+        internal void Define(string place, int version = 1) =>
+            Game.DefineSustainedActivity(new(place, version, place, 1, 1, 50, [new("rest", 20)], StopThreshold: 95, SafeToInterruptBeforeMin: true));
+
+        internal Town To(long until, bool reopen = false)
+        {
+            for (int rounds = 0; Now < until; rounds++)
+            {
+                Require(rounds < 5_000, $"The clock stands still at {Now}. {JsonSerializer.Serialize(Ann)} {JsonSerializer.Serialize(Game.SustainedActivityStatus(new(Who)))}");
+                Game.AdvanceAutonomy(new(Now + 1, 512, Game.ReadAutonomy(new()).Batch + 1));
+                for (int guard = 0; guard < 20; guard++)
+                {
+                    if (Ann is { Waiting: true, Step: { } step }) { Game.RespondAutonomy(new(Who, step.Token, true)); Log.Add($"{Now}>{Ann.Place}"); continue; }
+                    if (Game.SustainedActivityStatus(new(Who)).Active.SingleOrDefault() is not { } stay) break;
+                    if (stay.State == "entering")
+                    {
+                        bool may = open(stay.ActivityId, Now);
+                        Report(stay, may ? "entered" : "entryDenied");
+                        Log.Add($"{Now}:{stay.ActivityId} {(may ? "in" : "no")}");
+                        continue;
+                    }
+                    if (reported < Now) Report(stay, stay.State == "releasing" ? "released" : "occupied");
+                    if (Game.SustainedActivityStatus(new(Who)).Active.SingleOrDefault() is { State: "releasing" } done) { Report(done, "released"); continue; }
+                    break;
+                }
+                if (reopen) { Game.Save(); Game.Dispose(); Game = EngineSession.Connect(world, slot); }
+            }
+            return this;
+        }
+
+        private void Report(SustainedActivityDecision stay, string phase)
+        {
+            reported = Now;
+            Game.ReportSustainedActivity(new("town", $"r{reports++}-{Now}", Who, stay.OccurrenceId, stay.ActivityId, phase, Now,
+            Elapsed: phase is "entered" or "entryDenied" ? 0 : (int)(Now - stay.StartedAt), SafeInterrupt: true));
+        }
+
+        internal int Count(string what) => Log.Count(l => l.EndsWith(what));
+        public override string ToString() => string.Join(" ", Log.Take(40));
+        public void Dispose() => Game.Dispose();
+    }
+
+    // The inn turns her away every time. She tries it three times, looks around and finds the spring.
+    private static void FindsTheSpring(string slot, string? encoding)
+    {
+        static bool Open(string place, long now) => place != "inn";
+        using var town = new Town("inn-road road-spring", "inn spring", Open).To(80);
+        Require(town.Log[..3].All(l => l.EndsWith("inn no")) && town.Count("inn no") is >= 3 and < 12 && town.Count("spring in") > 2, $"Three times, then the spring: {town}");
+        Require(town.Ann.Stays is [{ ActivityId: "inn", Wins: 0, FailedAt: not null }], "She remembers it.");
+        string before = JsonSerializer.Serialize(town.Ann);
+        town.Ann.Stays![0] = new("inn", 1, 9, 9);
+        Require(JsonSerializer.Serialize(town.Ann) == before, "What a game gets is a copy.");
+        using var again = new Town("inn-road road-spring", "inn spring", Open, slot: slot, encoding: encoding).To(80, reopen: true);
+        Require(again.ToString() == town.ToString() && JsonSerializer.Serialize(again.Ann) == before, $"{encoding}: the save has all of it.");
+    }
+
+    // Twice is no reason to look for something else. And who has never been turned away has nothing about it in the save.
+    private static void AFewTimes()
+    {
+        int tries = 0;
+        using var town = new Town("inn-road road-spring", "inn spring", (place, _) => place != "inn" || ++tries > 2).To(100);
+        Require(town.Log[..3].Select(l => l[(l.IndexOf(':') + 1)..]).SequenceEqual(["inn no", "inn no", "inn in"]) && town.Count(">road") == 0, $"She stays at the inn: {town}");
+        Require(town.Ann.Stays is [{ Losses: 2, FailedAt: null, Wins: > 1 }], $"And she remembers that, too: {JsonSerializer.Serialize(town.Ann.Stays)}");
+        using var welcome = new Town("inn-road road-spring", "inn spring", (_, _) => true).To(100);
+        Require(welcome.Ann.Stays == null && welcome.Count("inn in") > 1, "Nobody has turned her away.");
+    }
+
+    // There's nothing else. She looks around whenever she has forgotten the road, and in between she keeps trying. When they let her in, she stays.
+    private static void NothingElse()
+    {
+        using var town = new Town("inn-road road-barn", "inn", (_, now) => now >= 500, retention: 30).To(480);
+        int before = town.Count("inn no");
+        Require(before > 5 && town.Count(">barn") > 5, $"She looks around {town.Count(">barn")} times, and still tries it: {before} times. {town}");
+        town.To(620);
+        Require(town.Count("inn in") > 0, $"Then she gets in: {string.Join(" ", town.Log.TakeLast(20))}");
+    }
+
+    // She knows both, and the nearer one is better at first. After one refusal she expects less of it, so she goes to the other.
+    private static void TheOtherInn()
+    {
+        using var town = new Town("inn-road road-spring", "inn", (place, _) => place != "inn").To(1);
+        town.Define("spring");
+        town.Dispose();
+        using var both = new Town("inn-spring", "spring", (place, _) => place != "inn");
+        // She has seen the spring and is back when the inn opens.
+        both.To(60);
+        both.Define("inn");
+        both.To(200);
+        Require(both.Count("inn no") == 1 && both.Count("spring in") > 2, $"Once is enough: {both}");
+    }
+
+    // The inn has new rules, so what she knows of the old ones no longer counts.
+    private static void NewRules()
+    {
+        bool open = false;
+        using var town = new Town("inn-road road-barn", "inn", (_, _) => open, retention: 1_000).To(20);
+        int before = town.Count("inn no");
+        open = true;
+        town.Define("inn", version: 2);
+        town.To(40);
+        Require(town.Count("inn in") > 0 && town.Ann.Stays is [{ Version: 1, Losses: var losses }] && losses == before, $"She tries it at once: {town}");
+    }
+
+    // A doorkeeper who decides by the dice, compared with a plain list of how it went.
+    private static void AnyDoorkeeper(string slot, int seed)
+    {
+        var random = new Random(seed);
+        int chance = random.Next(0, 101), retention = random.Next(5, 200);
+        var record = new Dictionary<string, (int Wins, int Losses, long? Failed)>();
+        using var town = new Town("inn-road road-spring spring-hut inn-hut", "inn spring hut", (place, now) =>
+        {
+            bool may = random.Next(100) < chance;
+            if (!may || record.ContainsKey(place))
+            {
+                var (wins, losses, _) = record.GetValueOrDefault(place);
+                if (wins + losses >= 64) { wins /= 2; losses /= 2; }
+                wins += may ? 1 : 0;
+                record[place] = (wins, losses + (may ? 0 : 1), wins > 0 ? null : now);
+            }
+            return may;
+        }, retention, slot, seed % 2 == 0 ? "br2" : null, decay: random.Next(1, 4));
+        for (int part = 1; part <= 9; part++)
+        {
+            // The last tick of each part ends in a save that's opened again.
+            town.To(part * 40 - 1).To(part * 40, reopen: true);
+            var stays = town.Ann.Stays ?? [];
+            Require(stays.Length == record.Count && stays.All(s => record[s.ActivityId] == (s.Wins, s.Losses, s.FailedAt)), $"Seed {seed}, up to {part * 40}: {JsonSerializer.Serialize(stays)} instead of {string.Join(" ", record)}");
+        }
+        town.Dispose();
+        File.Delete(slot);
+    }
+
+    private static void BrokenSaves(string slot)
+    {
+        new Town("inn-road road-spring", "inn spring", (place, _) => place != "inn", slot: slot).To(9, reopen: true).Dispose();
+        void Broken(Action<JsonArray> edit, string why = "Invalid saved experience.") => SaveEdits.Refuse(World(), slot, why, save => edit(save["behavior"]!["autonomy"]!["minds"]![0]!["stays"]!.AsArray()));
+        Broken(stays => stays.Clear());
+        Broken(stays => stays.Add(stays[0]!.DeepClone()));
+        Broken(stays => stays[0] = null, "A row is empty.");
+        Broken(stays => stays[0]!["activityId"] = "cave");
+        foreach (int version in new[] { 0, 2 }) Broken(stays => stays[0]!["version"] = version);
+        foreach (int wins in new[] { -1, 1, 65 }) Broken(stays => stays[0]!["wins"] = wins);
+        foreach (int losses in new[] { -1, 0, 65 }) Broken(stays => stays[0]!["losses"] = losses);
+        foreach (int failed in new[] { -1, 10 }) Broken(stays => stays[0]!["failedAt"] = failed);
+        SaveEdits.Open(World(), slot, save => save["behavior"]!["autonomy"]!["minds"]![0]!.AsObject().Remove("stays"));
+    }
+}
