@@ -61,6 +61,16 @@ internal static partial class PromisedOnceContract
             late.To(330);
             Require(late.Zero <= 24, $"Too late for lunch: {late.Zero} ticks with nothing, {late.Life(300)}");
         }
+        // Lunch takes strength, and they get weaker all the time. Right now they'd have enough for it, but not any more when it opens. So they don't wait for it.
+        foreach (int strength in new[] { 28, 40 })
+        {
+            using var weak = new Land(directory, 20, "home=shift barn=bread", "home-barn:20", bread: 90);
+            weak.Game.DefineNeed(new("strength", 100, 1)); weak.Game.AddNeed(new("ada", "strength", 100));
+            Require(weak.Game.DefineAction(new("dine", 1, "shift", 1, 10, [new("food", 50), new("strength", -10)])).Applied, "Setup: a meal that takes strength.");
+            weak.See("barn", "snack", "bread").To(200);
+            weak.Promise("lunch", "dine", 209, 219).Set("food", 0); weak.Set("strength", strength);
+            Require(weak.To(225).Life(200).StartsWith(strength == 28 ? "220>barn 220:snack" : "209:dine"), $"With {strength} strength left: {weak.Life(200)}");
+        }
         // They'd be done with both at the same moment. So there's no reason to wait.
         foreach (int opens in new[] { 209, 208 })
         {
@@ -107,7 +117,7 @@ internal static partial class PromisedOnceContract
             Require(order.To(207).Kept("lunch") == (importance == 90 ? null : 202), $"{(ticket ? "A ticket" : "An order")} of importance {importance}: {order.Life(200)}");
         }
         // Lunch opens in 15 ticks. An order that takes three and is due before that leaves time for it, here and next door. So does a loan they have to bring back there.
-        foreach (string what in new[] { "an order at home", "an order next door", "a ticket at home", "a ticket that just fits in, at home", "a ticket next door", "a loan" })
+        foreach (string what in new[] { "an order at home", "an order next door", "a ticket at home", "a ticket that just fits in, at home", "a ticket next door", "a loan", "a ticket with a short and a long way to do it, at home", "a ticket that can also go to the barn, or be left at home" })
         {
             using var errand = new Land(directory, 20, "home=stew shed=shift barn=bread", "home-shed:1 home-barn:40", host: true, bread: 90);
             string at = what.EndsWith("at home") ? "home" : "shed";
@@ -121,8 +131,10 @@ internal static partial class PromisedOnceContract
             }
             else
             {
-                errand.Game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", what.Contains("just") ? 14 : 3)]));
-                if (what.StartsWith("a ticket")) errand.Game.PostShortageOrder(new("ticket", "coat", "coat", 1, "torn", "mending", 1, "whole", at, "guild", what.Contains("just") ? 316 : 312, Importance: 30));
+                // The work can also take a long way around, or the coat could go somewhere far away. Neither is a reason to leave the ticket.
+                Operation[] around = what.Contains("a long way") ? [new("rip", "torn", "cut", 20), new("join", "cut", "whole", 20)] : [];
+                errand.Game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", what.Contains("just") ? 14 : 3), .. around]));
+                if (what.StartsWith("a ticket")) errand.Game.PostShortageOrder(new("ticket", "coat", "coat", 1, "torn", "mending", 1, "whole", at, "guild", what.Contains("just") ? 316 : 312, Importance: 30) { Endpoints = what.Contains("the barn") ? [new("home"), new("barn")] : null });
                 else Require(errand.Game.OpenOrder(new("coat", "ada", "coat", 1, "torn", "mending", 1, "whole", at, "guild", 312, Importance: 30)), "Setup: an order.");
             }
             errand.To(340);

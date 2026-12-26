@@ -337,9 +337,9 @@ internal sealed partial class Behavior
             (long Done,string? Goal) soon=(long.MaxValue,null);
             var open=own.Where(g=>Fits(g,there,done,identity)).ToArray();
             if (open.Length>0) { if (open.Any(g=>Allowed(way=>WorthThen(m,actor,g,o,way)))) soon=(done,null); }
-            // If they'd only get there after it has opened, and it's too late then, there's nothing to wait for.
+            // If they'd only get there after it has opened, and it's too late then, there's nothing to wait for. Nor is there if they won't have the strength for it any more by then.
             else foreach (var g in SoonFor(m,actor,o.Rule,o.Target.TargetId,o.Route.Distance,identity,known,routes))
-                if (StillToCome(g) is {} opens && opens>=there && opens+o.Rule.Duration<soon.Done && Allowed(way=>WorthThen(m,actor,g,o,way))) soon=(opens+o.Rule.Duration,g.Rule.GoalId);
+                if (StillToCome(g) is {} opens && opens>=there && opens+o.Rule.Duration<soon.Done && HasStrengthFor(actor,o.Rule,opens+o.Rule.Duration) && Allowed(way=>WorthThen(m,actor,g,o,way))) soon=(opens+o.Rule.Duration,g.Rule.GoalId);
             if (soon.Done==long.MaxValue && (!right || !Allowed(_=>worth))) continue;
             foreach (var e in o.Rule.Effects.Where(e=>HelpsAtZero(actor,[e])))
             {
