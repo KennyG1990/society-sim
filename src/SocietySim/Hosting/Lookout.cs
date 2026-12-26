@@ -8,6 +8,8 @@ public sealed record Lookout(NeedSearch[] Needs, SeenPlace[] Places)
     public string? Toward { get; init; }
     /// <summary>How far that was when they set off.</summary>
     public int? Way { get; init; }
+    /// <summary>The place they went to last was one where they had found something before. So now it's the turn of the others.</summary>
+    public bool? Again { get; init; }
 }
 
 /// <param name="Level">The level of the need when they thought about it last.</param>
@@ -21,6 +23,8 @@ public sealed record SeenPlace(string SiteId, long Tick)
 {
     /// <summary>Set if they didn't get there, but turned back at this tick: how far it was when they set off.</summary>
     public int? From { get; init; }
+    /// <summary>They found something there, but it wasn't enough.</summary>
+    public bool? Found { get; init; }
 }
 
 internal sealed partial class Behavior
@@ -34,12 +38,13 @@ internal sealed partial class Behavior
         internal bool Before(Turn other) => Later != other.Later ? other.Later : Later ? (Int128)Way * other.Age < (Int128)other.Way * Age : Way < other.Way;
     }
 
-    private Turn TurnOf(Route r, long since, Dictionary<string, SeenPlace>? places, bool avoided)
+    // Where they've found something, but not enough, they look again as if they hadn't been there. But only every second time, or a few such places would keep them for good.
+    private Turn TurnOf(Route r, long since, Dictionary<string, SeenPlace>? places, bool again, bool avoided)
     {
         // Danger counts like a longer way.
         long way = r.Preference > 0 ? r.Preference : 100L * r.Distance;
         // If they turned back before they got there, they can still try from nearer.
-        if (places != null && places.TryGetValue(r.Place, out var seen) && seen.Tick >= since && !(r.Distance < seen.From)) return new(true, way, tick - seen.Tick);
+        if (places != null && places.TryGetValue(r.Place, out var seen) && seen.Tick >= since && !(r.Distance < seen.From) && (again || seen.Found != true)) return new(true, way, tick - seen.Tick);
         // Somebody has told them that there's nothing. That's as if they had been there when they started looking.
         return avoided ? new(true, way, tick - since) : new(false, way, 0);
     }
@@ -55,18 +60,18 @@ internal sealed partial class Behavior
         {
             if (Array.Find(actor.Levels, l => l.NeedId == s.NeedId) is not { } need) continue;
             int level = Level(need, tick);
-            bool enough = level * 100L >= (long)needs[s.NeedId].Capacity * mind.Profile.Threshold, helped = level > s.Level && Helps(mind.Place, s.NeedId);
+            bool enough = level * 100L >= (long)needs[s.NeedId].Capacity * mind.Profile.Threshold && level >= WatchBelow(mind, s.NeedId, tick), helped = level > s.Level && Helps(mind.Place, s.NeedId);
             if (helped && enough || s.Enough is long since && tick - since >= World.Retention) continue;
             found |= helped;
             left.Add(s with { Level = level, Enough = enough ? s.Enough ?? tick : null });
         }
         if (left.Count == 0) return null;
         // If they were stopped on the way, that's as if they had turned back.
-        if (looks.Toward == mind.Place) looks = looks with { Toward = null, Way = null };
+        if (looks.Toward == mind.Place) looks = looks with { Toward = null, Way = null, Again = Array.Exists(looks.Places, p => p.SiteId == mind.Place && p.Found == true) ? true : null };
         else if (mind.LastResult?.Kind != "arrived") looks = TurnBack(looks);
-        looks = Put(looks with { Needs = [.. left] }, new(mind.Place, tick));
-        // It was too little, but next time they look here first.
-        return found && looks.Places.Length > 1 ? looks with { Places = looks.Places[..^1] } : looks;
+        // As long as they stay, they've still found it.
+        bool stayed = looks.Places[^1] is { Found: true } last && last.SiteId == mind.Place;
+        return Put(looks with { Needs = [.. left] }, new(mind.Place, tick) { Found = found || stayed ? true : null });
     }
 
     // Whether there's something at this place that raises the need.
@@ -84,7 +89,7 @@ internal sealed partial class Behavior
     }
 
     // Something else is more important, or they can't go on. They'd never look anywhere else if they always tried the same place again.
-    private Lookout TurnBack(Lookout looks) => looks.Toward is not { } place ? looks : Put(looks with { Toward = null, Way = null }, new(place, tick) { From = looks.Way });
+    private Lookout TurnBack(Lookout looks) => looks.Toward is not { } place ? looks : Put(looks with { Toward = null, Way = null, Again = null }, new(place, tick) { From = looks.Way });
 
     // Where they were before they started looking no longer matters.
     private static Lookout Put(Lookout looks, SeenPlace place)
@@ -114,9 +119,9 @@ internal sealed partial class Behavior
         Require(looks.Needs is { Length: > 0 } && looks.Needs.All(s => s != null && levels.Any(l => l.NeedId == s.NeedId) && s.Level >= 0 && s.Level <= needs[s.NeedId].Capacity && s.Since >= 0 && s.Since <= tick && !(s.Enough < s.Since) && !(s.Enough > tick)) &&
             looks.Needs.DistinctBy(s => s.NeedId, StringComparer.Ordinal).Count() == looks.Needs.Length, Wrong);
         long since = looks.Needs.Min(s => s.Since);
-        Require(looks.Places is { Length: > 0 and <= MaxSeenPlaces } && looks.Places.All(p => p != null && p.SiteId != null && sites.ContainsKey(p.SiteId) && p.Tick >= since && p.Tick <= tick && !(p.From <= 0)) &&
+        Require(looks.Places is { Length: > 0 and <= MaxSeenPlaces } && looks.Places.All(p => p != null && p.SiteId != null && sites.ContainsKey(p.SiteId) && p.Tick >= since && p.Tick <= tick && !(p.From <= 0) && p.Found != false) &&
             looks.Places.Zip(looks.Places.Skip(1)).All(p => p.First.Tick <= p.Second.Tick) &&
             looks.Places.DistinctBy(p => p.SiteId, StringComparer.Ordinal).Count() == looks.Places.Length, Wrong);
-        Require(looks.Toward == null ? looks.Way == null : sites.ContainsKey(looks.Toward) && looks.Way > 0, Wrong);
+        Require(looks.Again != false && (looks.Toward == null ? looks.Way == null : sites.ContainsKey(looks.Toward) && looks.Way > 0), Wrong);
     }
 }
