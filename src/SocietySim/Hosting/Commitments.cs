@@ -318,7 +318,14 @@ internal sealed partial class Behavior
         if (seen.Earliest.TryGetValue(key,out long earliest)) return earliest;
         var needed=rule.Effects.Where(e=>HelpsAtZero(actor,[e])).Select(e=>e.NeedId).ToArray();
         bool danger=hazards.Count>0 && AnyActiveHazards();
-        bool other=seen.All.Any(o=>o.Rule.Effects.Any(e=>e.Delta>0 && needed.Contains(e.NeedId)) && !Promised(m,o.Rule,o.Target.TargetId) && !NeverWorked(m,o.Rule,o.Target) &&
+        // Something else that they've promised helps as well, if they can keep that promise with it now or are done before its time comes.
+        bool Free(Option o)
+        {
+            var own=m.Goals!.Where(x=>Matches(x.Rule,o.Rule.ActionId,o.Target.TargetId) && StillToCome(x)!=null).ToArray();
+            long there=tick+o.Route.Distance, done=there+o.Rule.Duration;
+            return own.Length==0 || own.Any(x=>Fits(x,there,done,identity)) || own.All(x=>StillToCome(x)>=done);
+        }
+        bool other=seen.All.Any(o=>o.Rule.Effects.Any(e=>e.Delta>0 && needed.Contains(e.NeedId)) && Free(o) && !NeverWorked(m,o.Rule,o.Target) &&
             (o.Rule.AgreementOnly!=true || InTimeForRight(identity,o.Rule,o.Target,o.Route,out _)) &&
             Score(actor,o.Rule,tick+o.Route.Distance,o.Route.Distance,o.FamilyOverride)>0 && (!danger || Ways(o.Route,m.Place,known,identity.ActorId,true).Any(way=>way.Danger==0)));
         return seen.Earliest[key]=other ? tick

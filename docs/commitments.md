@@ -39,7 +39,7 @@ If they should only ever do something because it was agreed on, use [`agreementO
 
 ## Being on time
 
-An actor with nothing to do starts for a commitment when its window opens. If the way is too long for that, they start earlier. In danger they do that only if the commitment is [worth the way](autonomy-rules.md#transient-hazards-and-shelter-seeking-transienthazardsversion-1). If several places serve it, that's the nearest one that is. A work order they can't go on with right now doesn't keep them: a tool is missing, the workshop is closed, every place in it is taken, it's too early, they have handed the item in, or danger is in the way. Until they have to leave, they wait where they are, as they would at home. If the order is worth more and they know from which tick on they can go on with it, they only leave for a smaller commitment [if it doesn't cost them the order](#an-order-thats-worth-more). An ambition they are still thinking about doesn't keep them either.
+An actor with nothing to do starts for a commitment when its window opens. If the way is too long for that, they start earlier. In danger they do that only if the commitment is [worth the way](autonomy-rules.md#transient-hazards-and-shelter-seeking-transienthazardsversion-1). If several places serve it, that's the nearest one that is. A work order they can't go on with right now doesn't keep them: a tool is missing, the workshop is closed, every place in it is taken, it's too early, they have handed the item in, or danger is in the way. Until they have to leave, they wait where they are, as they would at home. What else they do until then is described in [While an order is stuck](#while-an-order-is-stuck). If the order is worth more and they know from which tick on they can go on with it, they only leave for a smaller commitment [if it doesn't cost them the order](#an-order-thats-worth-more). An ambition they are still thinking about doesn't keep them either.
 
 Until then they can do other things. These give way to every later commitment that is worth more:
 
@@ -63,6 +63,17 @@ A need at 0 doesn't wait. They meet it or explore for it at once, even if they m
 
 A work order they can go on with, borrowed things that are due and long activities don't give way to a later commitment. For long activities that is planned ([#429](https://github.com/KennyG1990/society-sim/issues/429)). If they can work on the order again after they have left, they only turn back if it's worth more than the commitment, even if the way gets shorter and there would be time. If they can start on it right where they are, finish it and still be on time, they do that first. Either way they don't stop for anything else that's worth less than the commitment, unless a need is at 0. After it they'd do the order and come too late. If they come too late for this window of a commitment that recurs, they are back with the order until it's time for the next one. On the way they only claim a shortage ticket that is worth more than the commitment, so others can take the rest. Whoever comes too late while there's danger where they are looks for shelter until then. While a finished order still [holds a place](reusable-capacity.md) that the host has to free, they stay with it.
 
+### While an order is stuck
+
+Whoever can't go on with their work order right now waits where they are. As always, they leave for something they know that helps a need. And while a need is at 0 and nothing they know of helps, they look for something, as they would without the order, even if they come too late for it. These rules keep them from walking back and forth for good:
+
+- **The order comes first.** As soon as they can go on with it, they turn around at the next place they get to, unless something they know is worth more.
+- **A meal they've set off for comes before that,** unless they'd get less of the order done that way. It doesn't if it has [never worked](persistent-world-resilience.md#1-multi-hop-exploration-across-retention-expiry-284) for them.
+- **Whoever has walked to where they wanted to go on waits there,** if the workshop has closed again meanwhile, for example. They don't look around, and they don't leave for a long activity that's worth less, or for something that has never worked for them. After half of `retention` they've waited long enough. If it closes while they're working there, they don't wait.
+- **Whoever has left to eat, to do something else about a need, or to look around for it comes back** to where they waited as soon as they have nothing else to do, or to the workshop if they've already set off for it and it has closed again, if the way is safe and costs them neither the order nor anything they've promised. They don't forget the roads on the way there. If they know no way back, for example behind a one-way road, they look around for one, as long as that leaves time for what they've promised. If they pass a closed road on the way that they'd need for the order, and still remember how it goes on behind it, they wait there from then on, because that's where they'd see it open again. If they'd only need it to get back, they look for another way first, and wait there if there's nothing left to look at. After a commitment, a long activity or danger they wait where they are.
+
+While they're away, `autonomyStatus` shows where they wait as `waitsAt`, with the order it belongs to. It's in the save, too, so an older engine can't open a save that has it.
+
 ### An order that's worth more
 
 Someone holds an order that only waits for an operation to open, and they know when that is. A smaller commitment opens before. They leave for it only if both are true:
@@ -74,7 +85,7 @@ If the order lacks material or strength anyway, it doesn't hold them. They go by
 
 This isn't checked yet for a commitment that is already open, or one they only have directions for ([#500](https://github.com/KennyG1990/society-sim/issues/500)).
 
-A long activity only ends early for something the actor would really do then. A work order or a due return that is worth less than what waits doesn't end it. Neither does an unseen place they wouldn't go to now. If they don't know where an open commitment is and have a work order in hand, they get up only if they can start on the order.
+A long activity only ends early for something the actor would really do then. A work order or a due return that is worth less than what waits doesn't end it. Neither does an unseen place they wouldn't go to now. If they don't know where an open commitment is and have a work order in hand, they get up only if they can start on the order, or if a need is at 0 and they'd go and look for something that helps.
 
 ## Nobody told them where
 

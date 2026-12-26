@@ -82,10 +82,13 @@ internal static partial class PromisedOnceContract
                 two.Set("food", 100); two.To(170 + 50 * day).Set("food", 100);
             }
         }
-        // There's bread one way, and the table for lunch is the other way. They go for the bread, and don't turn around in front of it.
-        using (var bread = new Land(directory, 6, "home= road= inn=stew shed= barn=bread", "home-road:2 road-inn:3 home-shed:1 shed-barn:1"))
+        // There's bread one way, and the table for lunch is the other way. They go for the bread, and don't turn around in front of it. It's the same if they've
+        // promised to eat some of that much later, or at any time from now on.
+        foreach (string promised in new[] { "", "later", "now" })
         {
+            using var bread = new Land(directory, 6, "home= road= inn=stew shed= barn=bread", "home-road:2 road-inn:3 home-shed:1 shed-barn:1");
             bread.See("barn", "snack", "bread").See("inn", "eat", "stew").To(200).Promise("lunch", "eat", 208, 214, importance: 60).Set("food", 0);
+            if (promised != "") bread.Promise("bread", "snack", promised == "now" ? 200 : 600, promised == "now" ? 230 : 610, importance: 1);
             Require(bread.To(210).Life(200).StartsWith("201>shed 202>barn 202:snack"), $"The bread: {bread.Life(200)}");
         }
         // Lunch is open already, but they'd be too late at the only table they know. There's nothing to wait for, so they leave at once.
