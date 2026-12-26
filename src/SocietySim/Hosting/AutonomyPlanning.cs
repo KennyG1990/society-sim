@@ -509,9 +509,10 @@ internal sealed partial class Behavior
     {
         var looks = StillLooking(previous, actors[previous.Profile.ActorId]);
         outside = previous;
+        risky.Clear();
         var next = Decide(previous.Lookout == null ? previous : previous with { Lookout = looks }, context, directory, memory);
         outside = null;
-        if (DrivenBack(previous, next)) next = next with { Storm = After(next.Storm is { } felt ? felt with { Severity = Math.Min(felt.Severity, DangersNow().Open), Since = null } : new(DangersNow().Open, [], 0, 0), won: false) };
+        if (DrivenBack(previous, next)) next = next with { Storm = After(next.Storm ?? new(DangersNow().Open, tick, [], 0, 0), won: false) };
         else if (next.Storm != null && previous.LastResult is { Kind: "completed" } did && did.Tick == tick && sites[did.SiteId].Sheltered != true) next = next with { Storm = After(next.Storm, won: true) };
         // If they do anything else now, they've turned back.
         return looks?.Toward != null && ReferenceEquals(next.Lookout, looks) ? next with { Lookout = TurnBack(looks) } : next;

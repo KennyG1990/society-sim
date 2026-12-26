@@ -273,26 +273,33 @@ internal sealed partial class Behavior
         return MaxHazardSeverityAt(siteId, perceivedSheltered, out dominant);
     }
 
-    // Who decides right now, for what they've learned about the storm.
+    // Who decides right now, for what they've learned about the storm, and which ways would be risky for them.
     private Mind? outside;
-    private const int MaxCalms = 8;
+    private readonly HashSet<(string Place, int Distance)> risky = [];
+    private const int MaxGusts = 16;
 
-    // Everybody whom this storm has driven back notices at once when it gets weaker than that, for how long, and when it's over. They hear it under their roof as well.
+    // Everybody whom this storm has driven back notices at once when it changes, and when it's over. They hear it under their roof as well.
     private void HearTheWind()
     {
         foreach (var m in minds.Values.Where(m => m.Storm != null).ToArray())
         {
             var storm = m.Storm!;
-            var now = !AnyGlobalHazardActive() ? null
-                : DangersNow().Open < storm.Severity ? storm with { Since = storm.Since ?? tick }
-                : storm.Since is long since && tick > since ? storm with { Calms = [.. storm.Calms.TakeLast(MaxCalms - 1), (int)Math.Min(tick - since, int.MaxValue)], Since = null } : storm with { Since = null };
-            if (now != storm) minds[m.Profile.ActorId] = m with { Storm = now };
+            int open = DangersNow().Open;
+            if (AnyGlobalHazardActive() && open == storm.Severity) continue;
+            minds[m.Profile.ActorId] = m with
+            {
+                Storm = !AnyGlobalHazardActive() ? null : storm with
+                {
+                    Severity = open, Since = tick,
+                    Wind = tick == storm.Since ? storm.Wind : [.. storm.Wind.TakeLast(MaxGusts - 1), new(storm.Severity, (int)Math.Min(tick - storm.Since, int.MaxValue))]
+                }
+            };
         }
     }
 
-    // Only trips that are risky tell them something that the calms don't.
-    private FeltStorm? SetsOff(Mind mind, Route way) => mind.Storm is { Since: long since } storm && way.Open && sites[mind.Place].Sheltered == true
-        ? storm with { Risky = storm.Calms.Any(c => c >= tick - since) && !storm.Calms.Any(c => c > tick - since + way.Distance) ? true : null } : mind.Storm;
+    // Only trips that are risky tell them something that the wind doesn't.
+    private FeltStorm? SetsOff(Mind mind, Route way) => mind.Storm is { } storm && way.Open && sites[mind.Place].Sheltered == true
+        ? storm with { Risky = risky.Contains((way.Place, way.Distance)) ? true : null } : mind.Storm;
 
     private static FeltStorm After(FeltStorm storm, bool won)
     {
@@ -313,25 +320,45 @@ internal sealed partial class Behavior
     }
 
     // Somebody who gives up a trip because of a storm would set off again as soon as it's weaker, and give up again in the next gust, for good (#565). So from under a roof they only set off if it's likely to stay
-    // weak for longer than the way takes. They go by the last few times: the less often it did, the more what they're going for has to be worth. If it was never more than just long enough, they go by how it
-    // went for them so far, and if there's a better moment for it, they wait. If it's already been weaker for longer than ever, they go once that's as long as the way.
-    private long GustOn(Route way)
+    // calm for longer than the way takes. What's a gust depends on how much it's worth to them: one that they wouldn't go out in. They go by the last calms: the less often one was long enough, the more it has
+    // to be worth. If none was ever more than just long enough, they go by how such trips went for them so far. If there will be a better moment, they wait. And once it's been calm for longer than ever, and for
+    // as long as the way takes, they go.
+    private bool StaysCalm(Route way, long value)
     {
-        // While it's as strong as that, the danger itself says enough. And whoever is out in it anyway goes on.
-        if (outside is not { Storm: { Since: long since } storm } || !way.Open || sites[outside.Place].Sheltered != true) return 0;
-        long calm = tick - since, gust = HazardScore(storm.Severity), now = HazardScore(DangersNow().Open);
-        int longer = storm.Calms.Count(c => c >= calm), enough = storm.Calms.Count(c => c > calm + way.Distance);
-        if (longer == 0) return calm >= way.Distance ? 0 : gust;
-        if (enough > 0) return Math.Min(gust, now * longer / enough);
-        return storm.Calms.Any(c => c == calm + way.Distance) || storm.Calms.All(c => c < way.Distance) ? Math.Min(gust, Math.Max(now, now * (storm.Wins + storm.Losses + 2) / (2 * (storm.Wins + 1)))) : gust;
+        // Whoever is out in it anyway goes on.
+        if (outside is not { Storm: { } storm } || !way.Open || sites[outside.Place].Sheltered != true) return true;
+        long calm = tick - storm.Since, run = -1, now = HazardScore(storm.Severity);
+        int last = storm.Wind.Length - 1;
+        for (; last >= 0 && HazardScore(storm.Wind[last].Severity) < value; last--) calm += storm.Wind[last].Ticks;
+        // No gust that they remember would keep them.
+        if (last < 0) return true;
+        // How long it stayed calm between two gusts, the latest last.
+        List<int> calms = [];
+        for (int i = 0; i <= last; i++)
+        {
+            if (HazardScore(storm.Wind[i].Severity) < value) { if (run >= 0) run += storm.Wind[i].Ticks; continue; }
+            if (run > 0) calms.Add((int)Math.Min(run, int.MaxValue));
+            run = 0;
+        }
+        // What came after a calm like the last one tells them more than the rest.
+        List<int> next = [.. calms.Where((_, i) => i > 0 && calms[i - 1] == calms[^1])];
+        if (!next.Exists(c => c >= calm)) next = calms;
+        int longer = next.Count(c => c >= calm), enough = next.Count(c => c > calm + way.Distance);
+        bool just = next.Contains((int)Math.Min(calm + way.Distance, int.MaxValue));
+        risky.Remove((way.Place, way.Distance));
+        if (longer == 0) return calm >= way.Distance;
+        if (enough > 0) return (Int128)value * enough > (Int128)now * longer;
+        if (!just && calms.Exists(c => c >= way.Distance)) return false;
+        risky.Add((way.Place, way.Distance));
+        return (Int128)value * 2 * (storm.Wins + 1) > (Int128)now * (storm.Wins + storm.Losses + 2);
     }
 
     // The way counts like the destination. Otherwise they would set off, find it isn't worth the danger and turn back, again and again (#458).
     // What they do on the spot turns nobody back. So it only has to be worth the danger there is right now, not the one they set off in (DangerScore).
     private bool HazardAllows(Route route, long candidateValue, long hereHazardScore)
     {
-        long required = Math.Max(Math.Max(route.Distance == 0 ? Math.Min(hereHazardScore, DangerNow(route.Place)) : hereHazardScore, route.Danger), GustOn(route));
-        return required <= 0 || candidateValue > required;
+        long required = Math.Max(route.Distance == 0 ? Math.Min(hereHazardScore, DangerNow(route.Place)) : hereHazardScore, route.Danger);
+        return (required <= 0 || candidateValue > required) && StaysCalm(route, candidateValue);
     }
 
     // For a place that may not be on any way they know.

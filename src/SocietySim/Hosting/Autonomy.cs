@@ -398,7 +398,7 @@ internal sealed partial class Behavior
             actor == null ? null : actor with
             {
                 Sightings = actor.Sightings.Select(CopySighting).ToArray(),
-                Techniques = [.. actor.Techniques], Experience = [.. actor.Experience], Stays = actor.Stays?.ToArray(), Storm = actor.Storm is { } storm ? storm with { Calms = [.. storm.Calms] } : null,
+                Techniques = [.. actor.Techniques], Experience = [.. actor.Experience], Stays = actor.Stays?.ToArray(), Storm = actor.Storm is { } storm ? storm with { Wind = [.. storm.Wind] } : null,
                 Goals=actor.Goals?.ToArray(), Directions=actor.Directions?.ToArray(),
                 Lookout=actor.Lookout is {} looks ? looks with { Needs=[.. looks.Needs], Places=[.. looks.Places] } : null,
                 Help=actor.Help is {} h ? h with { Policy=CopyHelp(h.Policy) } : null,

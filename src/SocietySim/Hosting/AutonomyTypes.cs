@@ -55,17 +55,17 @@ public sealed record Experience(string ActionId, int Version, string TargetId, i
     public long? FailedAt { get; init; }
 }
 /// <summary>What they've learned about a storm that has driven them back under a roof.</summary>
-/// <param name="Severity">The weakest gust that did.</param>
-/// <param name="Calms">How long it stayed weaker than that the last few times, the latest last.</param>
+/// <param name="Severity">How strong it is now.</param>
+/// <param name="Since">Since when it's as strong as that.</param>
+/// <param name="Wind">How it was before that, the latest last.</param>
 /// <param name="Wins">How often they've done what they went out for although the calm was hardly long enough.</param>
 /// <param name="Losses">How often it has driven them back from such a trip.</param>
-public sealed record FeltStorm(int Severity, int[] Calms, int Wins, int Losses)
+public sealed record FeltStorm(int Severity, long Since, Gust[] Wind, int Wins, int Losses)
 {
-    /// <summary>Since when it's weaker than that now.</summary>
-    public long? Since { get; init; }
     /// <summary>They're out on such a trip.</summary>
     public bool? Risky { get; init; }
 }
+public sealed record Gust(int Severity, int Ticks);
 /// <summary>How often they got in for a long activity and how often not. Whoever has never been turned away there has no record.</summary>
 public sealed record StayExperience(string ActivityId, int Version, int Wins, int Losses)
 {
