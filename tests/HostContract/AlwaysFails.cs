@@ -35,6 +35,7 @@ internal static class AlwaysFailsContract
         FetchedOnlyOnce();
         TooFarWithTheCup();
         WithACupInHand();
+        CupWearsOff();
         PromisedTea();
         AcrossSaves(directory);
         Console.WriteLine("PASS: #501 somebody whose only source never works looks for another one, with and without a retry delay, and goes on trying when there's nothing else.");
@@ -361,6 +362,25 @@ internal static class AlwaysFailsContract
             var tries = Live(s, 40, (_, _) => true);
             Require(tries.Count >= 4 && tries[3].Tick < 12 && s.ReadBehavior(new(Who)).Levels!.Single(l => l.NeedId == "warmth").Level == 100, $"A cup that gives {lasts}: {Cups(s)} cups for {Story(tries)}");
         }
+    }
+
+    private static void CupWearsOff()
+    {
+        // The cup in their hand would do right here, but the pot is two ticks away, and by then it has worn off. There are cups there as well. So they leave at once.
+        using var s = EngineSession.Connect(new(1, "tea", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+        s.DefineNeed(new("warmth", 100, 0, 10)); s.DefineNeed(new("cup", 50, 10));
+        foreach (string goods in new[] { "tea", "shelf" }) s.DefineResource(new(goods, 1_000_000));
+        s.DefineAction(new("drink", 1, "tea", 1, 1, [new("warmth", 20), new("cup", -30)])); s.DefineAction(new("fetch", 1, "shelf", 1, 1, [new("cup", 50)]));
+        s.SupplyTarget(new("full", "tea", 900_000, 1)); s.SupplyTarget(new("rack", "shelf", 900_000, 1));
+        s.SetupAutonomy(new([new("camp", ["inn"], []), new("inn", ["camp"], ["full", "rack"])], Execution: "host", Retention: 100_000));
+        Require(s.ReviseHabitat(new(1, "connect", "camp", "inn", 2)), "Setup: a longer road.");
+        s.BindActor(new("host-" + Who, Who, "person"));
+        s.AddNeed(new(Who, "warmth", 20)); s.AddNeed(new(Who, "cup", 0)); s.EnrollActor(new(Who, "camp"));
+        Live(s, 40, (_, _) => true);
+        Require(Place(s) == "camp" && s.ReadBehavior(new(Who)).Levels!.Single(l => l.NeedId == "warmth").Level == 80, "Setup: warm again, and back home.");
+        Require(s.ReportNeedDelta(new("tea", "frost", Who, "warmth", -60, 40, "guild", "a cold night")) && s.ReportNeedDelta(new("tea", "gift", Who, "cup", 50, 40, "guild", "a cup")), "Setup: cold, with a cup.");
+        var tries = Live(s, 60, (_, _) => true);
+        Require(tries[0].Tick == 44, $"Two ticks to the inn, then a new cup, then tea: {Story(tries)}");
     }
 
     private static void PromisedTea()
