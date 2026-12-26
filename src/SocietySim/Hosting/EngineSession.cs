@@ -351,19 +351,20 @@ public sealed partial class EngineSession : IDisposable
                 RetiredWithoutExit(nextBehavior, image, nextSocial!, nextLifecycle),
                 (obs, off, ev, at, reqSite, breachSite, sc) =>
                     CoalitionEvidenceBasis(obs, off, ev, at, reqSite, breachSite,
-                        nextMemory ?? (image.Memory == null ? null : PersonalMemory.Restore(image.Memory)), nextSocial!, sc))) : null;
+                        nextMemory ?? memory ?? (image.Memory == null ? null : PersonalMemory.Restore(image.Memory)), nextSocial!, sc))) : null;
         if (nextBehavior != null && (nextCoalitions?.Tick ?? CoalitionImageTick(image.Coalitions)) > nextBehavior.Now)
             throw new NotYetException("Coalition history is ahead of behavior. Align clocks before activation.");
+        // What goes off in this very call isn't in the image yet, so moods are checked against the live one (#629).
         var affectSocial = selected.Contains("affect") && affect == null && image.Affect != null
-            ? nextSocial ?? (image.Social == null ? null : Social.Restore(image.Social, nextIds!))
+            ? nextSocial ?? social ?? (image.Social == null ? null : Social.Restore(image.Social, nextIds!))
             : nextSocial;
         var affectMem = selected.Contains("affect") && affect == null && image.Affect != null
-            ? nextMemory ?? (image.Memory == null ? null : PersonalMemory.Restore(image.Memory))
+            ? nextMemory ?? memory ?? (image.Memory == null ? null : PersonalMemory.Restore(image.Memory))
             : nextMemory;
         var nextAffect = selected.Contains("affect") ? affect ??
             (image.Affect == null ? new AffectBook() : AffectBook.Restore(
                 image.Affect, nextIds!, affectSocial, nextLifecycle, affectMem,
-                RetiredWithoutExit(nextBehavior, image, affectSocial, nextLifecycle))) : null;
+                RetiredWithoutExit(nextBehavior ?? behavior, image, affectSocial, nextLifecycle))) : null;
         if (nextBehavior != null && (nextAffect?.Tick ?? AffectImageTick(image.Affect)) > nextBehavior.Now)
             throw new NotYetException("Affect history is ahead of behavior. Align clocks before activation.");
         var skillsSoc = nextSocial ?? social;

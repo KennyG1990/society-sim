@@ -74,6 +74,8 @@ internal sealed partial class Behavior
     private bool Recovery(Participant actor,Plan? ordinary)
     {
         if (ordinary==null) return false;
+        // They may only do something small first, and need the other thing as urgently as before.
+        if (Recovery(actor,ordinary.Best)) return true;
         var option=ordinary.First;
         long end=tick+option.Rule.Duration+option.Route.Distance;
         return actor.Levels.Any(l=>needs[l.NeedId].Decay>0 && Level(l,end)==0 &&

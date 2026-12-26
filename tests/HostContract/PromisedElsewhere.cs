@@ -13,14 +13,15 @@ internal static partial class PromisedOnceContract
         internal long Zero { get; private set; }
         internal long Sad { get; private set; }
 
-        internal Land(string directory, int meal, string places, string roads, int cost = 0, int breadCost = 0, bool host = false)
+        internal Land(string directory, int meal, string places, string roads, int cost = 0, int breadCost = 0, bool host = false, int stew = 50, int bread = 30, int fun = 0, int nap = 1)
         {
             this.host = host;
             Game = EngineSession.Connect(new(1, "land", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"]), Path.Combine(directory, $"land-{Guid.NewGuid():N}.sim"));
             // Nothing helps fame.
             foreach (string need in new[] { "food", "pay", "fun", "rest", "fame" }) Game.DefineNeed(new(need, 100, 0));
-            foreach (string what in new[] { "stew", "bread", "roast", "shift", "toy" }) Game.DefineResource(new(what, 1_000));
-            Game.DefineAction(new("eat", 1, "stew", 1, meal, [new("food", 50)], Cost: cost)); Game.DefineAction(new("snack", 1, "bread", 1, 1, [new("food", 30)], Cost: breadCost));
+            foreach (string what in new[] { "stew", "bread", "roast", "shift", "toy", "bed" }) Game.DefineResource(new(what, 1_000));
+            Game.DefineAction(new("eat", 1, "stew", 1, meal, [new("food", stew)], Cost: cost)); Game.DefineAction(new("snack", 1, "bread", 1, 1, fun > 0 ? [new("food", bread), new("fun", fun)] : [new("food", bread)], Cost: breadCost));
+            Game.DefineAction(new("sleep", 1, "bed", 1, 60, [new("rest", 80)]));
             Game.DefineAction(new("feast", 1, "roast", 1, meal, [new("food", 50)]) { AgreementOnly = true });
             Game.DefineAction(new("work", 1, "shift", 1, 1, [new("pay", 1)])); Game.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 60)]));
             var ways = roads.Split(' ').Select(r => r.Split('-', ':')).ToArray();
@@ -28,7 +29,7 @@ internal static partial class PromisedOnceContract
             var sites = places.Split(' ').Select(p => p.Split('=')).Select(p => new Site(p[0], Next(p[0]), p[1] == "" ? [] : p[1].Split(','))).ToArray();
             foreach (string target in sites.SelectMany(s => s.Targets)) Game.SupplyTarget(new(target, target.Split('/')[0], 900, 1));
             Game.SetupAutonomy(new(sites, Execution: host ? "host" : "sim", Retention: 5_000));
-            Game.DefineSustainedActivity(new("nap", 1, "home", 1, 1, 200, [new("rest", 1)], Importance: 50));
+            Game.DefineSustainedActivity(new("nap", 1, "home", 1, nap, 200, [new("rest", 1)], Importance: 50));
             int revision = 0;
             foreach (var w in ways) foreach (var (from, to) in new[] { (w[0], w[1]), (w[1], w[0]) }) Game.ReviseHabitat(new(++revision, "connect", from, to, int.Parse(w[2])));
             Game.BindActor(new("ada", "ada", "person"));
@@ -49,7 +50,11 @@ internal static partial class PromisedOnceContract
             {
                 log.AddRange(Game.AdvanceAutonomy(new(Now + 1, 512, Game.ReadAutonomy(new()).Batch + 1)).Events);
                 // If a game carries it out, bread never works.
-                if (host && Ada is { Waiting: true, Step: { } step }) Game.RespondAutonomy(new("ada", step.Token, step.ActionId != "snack"));
+                if (host && Ada is { Waiting: true, Step: { } step }) Game.RespondAutonomy(new("ada", step.Token, step.ActionId != "snack")
+                {
+                    Work = step.Work is { } work ? new(work.OrderId, work.SubjectId, work.Quantity, work.Output, Ada.Place, "guild") : null,
+                    Asset = step.Asset != null ? new("kit", "ada", "keeper", Ada.Place, "good", "guild", 1, PossessionConfirmed: true) : null
+                });
                 if (Level("food") == 0) Zero++;
                 if (Level("fun") == 0) Sad++;
             }
