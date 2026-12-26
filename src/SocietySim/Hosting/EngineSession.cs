@@ -138,7 +138,7 @@ public sealed partial class EngineSession : IDisposable
             if (checkpoint != null)
             {
                 slot = Path.GetFullPath(checkpoint);
-                lease = new FileStream(slot + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                lease = Lock(slot + ".lock");
                 if (expectedHash != null || File.Exists(slot)) image = Read(slot, expectedHash);
                 ValidateLoadedImage(image, plan);
             }
@@ -223,6 +223,7 @@ public sealed partial class EngineSession : IDisposable
             var checkedIds = identities ?? ActorIdentities.Restore(loaded.Identities);
             if (plan.Enabled.Contains("identity")) identities = checkedIds;
             var checkedSocial = Social.Restore(loaded.Social, checkedIds);
+            checkedSocial.CheckRecordedRivals(loaded.Contests, checkedIds);
             if (plan.Enabled.Contains("social")) social = checkedSocial;
         }
         if (loaded.Workday != null)
@@ -576,6 +577,7 @@ public sealed partial class EngineSession : IDisposable
         identities = nextIds;
         behavior = nextBehavior;
         social = nextSocial;
+        if (social != null) social.Recorded = contests;
         if (social != null)
         {
             social.NormImpact = coalitions == null ? null : coalitions.NormImpact;
@@ -1108,6 +1110,7 @@ public sealed partial class EngineSession : IDisposable
         if (e.Kind=="assemble" || (e.Kind is "join" or "leave" or "support" && e.Subject != null && network.Managed(e.Subject)))
             throw new ArgumentException("Managed membership comes from cooperation policies.");
         if (network.Repeated(e)) return false;
+        if (e.Kind is "courier" or "announceDelivery" or "reading" or "instruction") throw new ArgumentException("Invalid social event: only the engine writes events of this kind.");
         if (e.Subject!=null && (network.Procedure(e.Subject)!=null || e.Mandate!=null) &&
             (e.Kind is "found" or "support" or "leave" or "join") && e.Tick<SocialNow)
             throw new ArgumentException("Use the current tick for membership and voting.");
@@ -1125,13 +1128,7 @@ public sealed partial class EngineSession : IDisposable
                 throw new ArgumentException("In-transit participant cannot hold local social contact.");
         }
         if (e.Other != null && e.Kind != "expose") CheckPositionProvider(e.ActorId,e.Other);
-        if (e.Tick < (institution?.Tick??0) || e.Tick < (commerce?.Tick??0) ||
-            e.Tick < (markets?.Tick ?? MarketImageTick(image.Markets)) ||
-            e.Tick < (coalitions?.Tick ?? CoalitionImageTick(image.Coalitions)) ||
-            e.Tick < AffectTick ||
-            e.Tick < SkillsTick ||
-            e.Tick < NetworkTick)
-            throw new ArgumentException("Social input predates an existing commitment.");
+        CheckLatestCommitment(e.Tick);
         if (e.Kind == "exit" && e.Tick < CommandTick)
             throw new ArgumentException("Social exit predates existing command history.");
         if (e.Kind == "exit" && e.Tick < SensorsObserverTick(e.ActorId))
@@ -1384,11 +1381,12 @@ public sealed partial class EngineSession : IDisposable
             "memory", "registerActor", actorId: actor);
     }
 
-    private string? ChronicleEvidenceBasis(string actorId, string evidenceId, long asOfTick)
+    // For all questions of one query. They are all about the same person.
+    private Func<string, string, long, string?> ChronicleEvidence(string? actorId)
     {
-        if (memory?.WitnessedAtOrBefore(actorId, evidenceId, asOfTick) == true)
-            return "witnessed";
-        return social?.EvidenceBasis(actorId, evidenceId, asOfTick);
+        var told = actorId == null ? null : social?.EvidenceFor(actorId);
+        return (actor, evidenceId, asOfTick) =>
+            memory?.WitnessedAtOrBefore(actor, evidenceId, asOfTick) == true ? "witnessed" : told?.Invoke(evidenceId, asOfTick);
     }
 
     public bool RecordChronicle(ChronicleEntry entry)
@@ -1404,10 +1402,10 @@ public sealed partial class EngineSession : IDisposable
     }
 
     public ChronicleExplanation ExplainChronicle(ChronicleExplainQuery query) =>
-        Enabled(chronicle, "chronicle").Explain(query, ChronicleEvidenceBasis);
+        Enabled(chronicle, "chronicle").Explain(query, LastEventTick(), ChronicleEvidence(query?.ActorId));
 
     public ChronicleStatusView ChronicleStatus(ChronicleQuery? query = null) =>
-        Enabled(chronicle, "chronicle").Query(query ?? new(), ChronicleEvidenceBasis);
+        Enabled(chronicle, "chronicle").Query(query ?? new(), LastEventTick(), ChronicleEvidence(query?.ActorId));
 
     private static void ValidateMarkets(Image snapshot, string worldName)
     {
@@ -4259,6 +4257,20 @@ public sealed partial class EngineSession : IDisposable
     {
         path = path[(path.StartsWith("$.", StringComparison.Ordinal) ? 2 : path.StartsWith('$') ? 1 : 0)..];
         return string.Concat(path.Take(200).Select(c => char.IsControl(c) ? '?' : c)) + (path.Length > 200 ? "..." : "");
+    }
+
+    // As long as a session has a save open, this file keeps every other one out. It goes with the session (#587). That's safe everywhere: whoever opens it like
+    // this while it's being deleted gets either a new file or none. Something else that only has the same name isn't deleted.
+    private static FileStream Lock(string path)
+    {
+        for (int tries = 0; ; tries++)
+            try
+            {
+                bool ours = new FileInfo(path) is not { Exists: true, Length: > 0 };
+                return new(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 4096, ours ? FileOptions.DeleteOnClose : FileOptions.None);
+            }
+            // On Windows, a file that is being deleted can't be opened for a moment.
+            catch (UnauthorizedAccessException) when (tries < 20) { Thread.Sleep(1); }
     }
 
     public void Dispose()
