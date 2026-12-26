@@ -15,6 +15,7 @@ internal static class SocialReasonsContract
         RivalsOneByOne(Path.Combine(directory, "rivals.sim"));
         Announcements(Path.Combine(directory, "announcements.sim"));
         Lessons(Path.Combine(directory, "lessons.sim"));
+        Lies(Path.Combine(directory, "lies.sim"));
         LaterElsewhere(Path.Combine(directory, "elsewhere.sim"));
         Console.WriteLine("PASS: #583 a refused social event says why, and changes nothing");
     }
@@ -180,7 +181,7 @@ internal static class SocialReasonsContract
     // Teaching and reading go through the treasury, and say as well why they don't work.
     private static void Lessons(string slot)
     {
-        using var game = Town(slot, "economy", "institutions");
+        using var game = Town(slot, "economy", "institutions", "chronicle");
         foreach (string who in new[] { "ann", "bob", "cleo" }) { game.OpenAccount(new(who, "coin", 100)); game.RecordSocial(new("in-" + who, 0, who, who == "ann" ? "found" : "join", Subject: "town")); }
         foreach (string who in new[] { "bob", "cleo" }) game.RecordSocial(new("v-" + who, 0, who, "support", "ann", "town"));
         game.OpenAccount(new("fund", "coin", 0));
@@ -190,7 +191,37 @@ internal static class SocialReasonsContract
         Require(game.Govern(new("shelf", 1, "town", "ann", "archive", Reference: "page")), "Setup: on the shelf.");
         game.RecordSocial(new("told", 1, "ann", "tell", "bob", Reference: "page"));
         No("the actor already knows what the page says.", new("read", 1, "town", "bob", "study", Reference: "shelf"));
+        // Bob knows of the same flood already, from a look of his own.
+        game.RecordSocial(new("flood", 1, "ann", "see", Subject: "river", Predicate: "state", Value: "high") { Occurrence = "flood" });
+        Require(game.Govern(new("shelf-2", 1, "town", "ann", "archive", Reference: "flood")) && game.RecordSocial(new("wet", 1, "bob", "see", Subject: "river", Predicate: "state", Value: "high") { Occurrence = "flood" }), "Setup: the flood.");
+        No("the actor already has a report about the same occurrence.", new("read-2", 1, "town", "bob", "study", Reference: "shelf-2"));
+        // Ann teaches.
+        Require(game.Govern(new("pay", 1, "town", "ann", "contribute", Amount: 20)) && game.Govern(new("staff", 1, "town", "ann", "volunteer")), "Setup: a teacher.");
+        CivicAct Teach(string whom, string what) => new("lesson", 1, "town", "ann", "instruct", Site: "yard", Other: "ann", Reference: whom, Amount: 1, Service: "lesson") { Origin = what };
+        No("nobody can teach themselves.", Teach("ann", "page"));
+        No("the pupil already knows that.", Teach("bob", "page"));
+        // Ann knows of the fire from Cleo.
+        game.RecordChronicle(new("fire", 1, "fire", 80, "The mill burned down.", Witnesses: ["cleo"]));
+        Require(game.RecordSocial(new("tale", 1, "cleo", "tell", "ann", Reference: "fire")), "Setup: Cleo tells Ann.");
+        No("the pupil told that in the first place.", Teach("cleo", "tale"));
+        Require(game.Govern(Teach("cleo", "flood")), "She can teach Cleo about the flood.");
         Require(game.Govern(new("read", 1, "town", "cleo", "study", Reference: "shelf")), "Cleo can read it.");
+    }
+
+    // Cleo's own look has run out. She doesn't believe what Ann had told her before it either, so what she says is made up. And a letter has brought Bob a lie under an ID of its own.
+    private static void Lies(string slot)
+    {
+        using var game = Town(slot, "network");
+        void No(string why, SocialEvent e) => Refused(game, () => game.RecordSocial(e), "Invalid social event: " + why);
+        game.RecordSocial(new("wild", 0, "cleo", "personality") { Personality = new(5, 90, 10, 10) });
+        game.DefineSettlement(new("s1", 0, "inn")); game.DefineSettlement(new("s2", 0, "yard")); game.DefineRoute(new("r1", 0, "road", "yard", "inn", 1, 1));
+        game.RecordSocial(new("a", 1, "ann", "see", Subject: "well", Predicate: "state", Value: "dry")); game.RecordSocial(new("t", 1, "ann", "tell", "cleo", Reference: "a"));
+        game.RecordSocial(new("c", 2, "cleo", "see", Subject: "well", Predicate: "state", Value: "full", Until: 4));
+        game.SendDelayedMessage(new("m", 2, "cleo", "bob", "yard", "inn", "road", Subject: "well", Predicate: "state", Value: "wet", IsFalseClaim: true));
+        Require(game.DeliverDelayedMessages(new("post", 3)).DeliveredCount == 1, "Setup: a letter.");
+        No("a made-up claim takes no reference.", new("l", 5, "cleo", "lie", "bob", "well", "state", "wet", "a"));
+        No("other already has a report with this ID.", new("netmsg/m", 5, "cleo", "lie", "bob", "well", "state", "wet"));
+        Require(game.RecordSocial(new("l", 5, "cleo", "lie", "bob", "well", "state", "wet")), "Like this she can.");
     }
 
     // Time has gone on in another module.

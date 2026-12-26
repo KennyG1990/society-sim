@@ -618,8 +618,8 @@ public sealed partial class EngineSession : IDisposable
             behavior.BeforeNeedMutation=affect==null ? null : (actorId, atTick) =>
                 affect.SyncActorBeforeNeedChange(actorId, atTick, behavior, identities, social, EmitDailyMoodDelta);
             behavior.SocialExchangeActive=()=>IsDeltaFeedActive("social","socialExchange");
-            behavior.SocialExchangeDelta=(atTick,speakerId,listenerId,siteId,exchangeKind,subjectId)=>
-                EmitSocialExchange(atTick,speakerId,listenerId,siteId,exchangeKind,subjectId,isPrivate:false);
+            behavior.SocialExchangeDelta=(atTick,speakerId,listenerId,siteId,exchangeKind,subjectId,isPrivate)=>
+                EmitSocialExchange(atTick,speakerId,listenerId,siteId,exchangeKind,subjectId,isPrivate);
             behavior.ResolveIdentity=actorId=>identities?.Resolve(new(ActorId:actorId));
         }
         if (behavior!=null) behavior.ParkedRelationships=social==null && image.Social?.Events.Length>0;
@@ -1110,6 +1110,7 @@ public sealed partial class EngineSession : IDisposable
         var network=Enabled(social,"social");
         if (e.Kind=="assemble" || (e.Kind is "join" or "leave" or "support" && e.Subject != null && network.Managed(e.Subject)))
             throw new ArgumentException("Managed membership comes from cooperation policies.");
+        if (e.Entry != null) throw new ArgumentException("Invalid social event: entry is only set by the engine.");
         if (network.Repeated(e)) return false;
         if (e.Kind is "courier" or "announceDelivery" or "reading" or "instruction") throw new ArgumentException("Invalid social event: only the engine writes events of this kind.");
         if (e.Subject!=null && (network.Procedure(e.Subject)!=null || e.Mandate!=null) &&
@@ -1155,7 +1156,22 @@ public sealed partial class EngineSession : IDisposable
             AffectEvidenceBasis(e.ActorId, "betrayal", e.EventId, e.Other, null, e.Tick, memory, null, null).CanonicalId is string cited && affect.HasCited(e.ActorId, "betrayal", cited))
             throw new InvalidOperationException("This evidence has already been cited for this actor and affect kind.");
         var whereabouts = e.Kind == "exit" ? behavior?.WhereaboutsOf([e.ActorId]) : null;
-        bool applied = network.Apply(e,identities!,behavior);
+        bool entryKnown = false;
+        if (e is { Kind: "tell", Other: { Length: > 0 } listener, Reference: { Length: > 0 } told } && !network.Holds(e.ActorId, told) && chronicle?.TryGetEntry(told, out var entry) == true)
+        {
+            // What they don't know of is refused below like something that isn't there.
+            string? basis = chronicle.BasisOf(entry, e.ActorId, e.Tick, ChronicleEvidence(e.ActorId));
+            if (basis == "public") throw new ArgumentException("Everybody can see this chronicle entry already.");
+            if (basis != null)
+            {
+                bool wasThere = basis == "witnessed";
+                string? via = network.ReportToTell(e.ActorId, listener, entry.EvidenceIds!, entry.EntryId, e.Tick, wasThere);
+                if (via != null) e = e with { Entry = new(via) };
+                else if (wasThere) e = e with { Entry = new(null, entry.Kind, ModuleCatalog.ValidSingleLineText(entry.Summary, 512) ? entry.Summary : null) };
+                entryKnown = chronicle.BasisOf(entry, listener, e.Tick, ChronicleEvidence(listener)) is "witnessed" or "hearsay";
+            }
+        }
+        bool applied = network.Apply(e,identities!,behavior,entryKnown:entryKnown);
         if (applied && whereabouts != null) behavior!.NoteChanges(whereabouts, identities!.ActorIds);
         // Those who are at a place have told each other already. This is for people who aren't on the map.
         if (applied && e.Other != null && e.Kind is not ("expose" or "courier")) behavior?.ShareNews([e.ActorId, e.Other]);
@@ -1176,7 +1192,7 @@ public sealed partial class EngineSession : IDisposable
                 EmitDelta(e.Tick, "affect", "betrayal", eventId: AffectHookId("auto/expose/" + e.EventId),
                     actorId: e.ActorId, otherActorId: e.Other, referenceId: e.EventId, isPrivate: true);
         }
-        bool isPrivate = e.Private || e.FalseClaim == true || e.Kind is "lie" or "deception" or "personality" ||
+        bool isPrivate = e.Private || e.Entry != null || e.FalseClaim == true || e.Kind is "lie" or "deception" or "personality" ||
             (e.Kind == "withdraw" && e.Reference != null && network.IsEventPrivate(e.Reference));
         bool recorded = RecordApplied(applied, e.Tick, "social", e.Kind, eventId: e.EventId, actorId: e.ActorId,
             otherActorId: e.Other, subjectId: e.Subject, referenceId: e.Reference, isPrivate: isPrivate);
@@ -1387,11 +1403,12 @@ public sealed partial class EngineSession : IDisposable
     }
 
     // For all questions of one query. They are all about the same person.
-    private Func<string, string, long, string?> ChronicleEvidence(string? actorId)
+    private KnownThrough ChronicleEvidence(string? actorId)
     {
         var told = actorId == null ? null : social?.EvidenceFor(actorId);
-        return (actor, evidenceId, asOfTick) =>
-            memory?.WitnessedAtOrBefore(actor, evidenceId, asOfTick) == true ? "witnessed" : told?.Invoke(evidenceId, asOfTick);
+        return new((actor, evidenceId, asOfTick) =>
+            memory?.WitnessedAtOrBefore(actor, evidenceId, asOfTick) == true ? "witnessed" : told?.Invoke(evidenceId, asOfTick),
+            actorId == null ? null : social?.HeardOf(actorId));
     }
 
     public bool RecordChronicle(ChronicleEntry entry)
@@ -2180,7 +2197,7 @@ public sealed partial class EngineSession : IDisposable
             SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
         return RecordApplied(applied, request.Tick, "network", "sendDelayedMessage", eventId: request.EventId,
             actorId: request.SenderId, otherActorId: request.RecipientId, siteId: request.FromSiteId,
-            subjectId: request.Subject, referenceId: request.CaravanId ?? request.RouteId, isPrivate: request.IsFalseClaim);
+            subjectId: request.Subject, referenceId: request.CaravanId ?? request.RouteId, isPrivate: request.IsFalseClaim || social?.TellsAnEntry(request.SourceEventId) == true);
     }
 
     public DeliverMessagesResult DeliverDelayedMessages(DeliverMessagesRequest request)
