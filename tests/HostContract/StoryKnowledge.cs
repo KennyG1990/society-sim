@@ -10,6 +10,7 @@ internal sealed class NewsComesFromSomewhere : StoryRule
 {
     internal override string Name => "nobody knows what they can't";
     private bool social, memory;
+    private readonly SortedSet<string> remember = new(StringComparer.Ordinal);
     // Who was there when something happened.
     private readonly Dictionary<string, HashSet<string>> there = new(StringComparer.Ordinal);
     private readonly SortedSet<string> people = new(StringComparer.Ordinal);
@@ -22,7 +23,7 @@ internal sealed class NewsComesFromSomewhere : StoryRule
     internal override void End(StoryGame game)
     {
         if (!memory) return;
-        foreach (string who in people)
+        foreach (string who in remember)
             foreach (var past in StoryGame.Peek(() => game.Session.Recall(who, 64)) ?? [])
                 Require(!there.TryGetValue(past.EventId, out var witnesses) || witnesses.Contains(who), "somebody remembers what they weren't there for", () => $"{who} remembers {past}");
     }
@@ -31,7 +32,9 @@ internal sealed class NewsComesFromSomewhere : StoryRule
     {
         if (!answer.Worked) return;
         var data = JsonNode.Parse(answer.Line)!["data"]!;
-        if (step.Op is "bindActor" or "registerActor") people.Add((string)data["actorId"]!);
+        if (step.Op == "bindActor") people.Add((string)data["actorId"]!);
+        // Somebody can remember things without the game having said who they are.
+        if (step.Op == "registerActor") remember.Add((string)data["actorId"]!);
         if (step.Op == "observe") there[(string)data["eventId"]!] = [.. data["witnesses"]!.AsArray().Select(w => (string)w!)];
         if (!social) return;
         var fresh = new List<(string Who, SocialReport Report)>();
