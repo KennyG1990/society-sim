@@ -13,6 +13,8 @@ internal static class AlmostThereContract
         BesideIt();
         InTimeForLunch();
         AlreadyGone();
+        AJobLater();
+        AtTheWell();
         Console.WriteLine("PASS: #617 nobody turns back right in front of a small meal, each time");
     }
 
@@ -34,6 +36,8 @@ internal static class AlmostThereContract
             Game.DefineNeed(new("food", 100, 1)); Game.DefineNeed(new("water", 100, thirst, 3));
             Game.DefineResource(new("snack", 1_000_000)); Game.DefineResource(new("water", 1_000_000));
             Game.DefineAction(new("nibble", 1, "snack", 1, 1, [new("food", bite)])); Game.DefineAction(new("drink", 1, "water", 1, 1, [new("water", 100)]));
+            // Nobody ever does this if they can have the whole bite.
+            Game.DefineAction(new("lick", 1, "snack", 1, 1, [new("food", 1)]));
             Game.SupplyTarget(new("snack", "snack", 900_000, 1)); Game.SupplyTarget(new("well", "water", 900_000, 1));
             Game.SetupAutonomy(new([.. Enumerable.Range(0, away + 1).Select(i => new Site("p" + i, [.. new[] { i - 1, i + 1 }.Where(n => n >= 0 && n <= away).Select(n => "p" + n)], i == 0 ? ["well"] : i == away ? ["snack"] : []))], Retention: 1_000));
             Game.BindActor(new(Who, Who, "person")); Game.AddNeed(new(Who, "food", food)); Game.AddNeed(new(Who, "water", water)); Game.EnrollActor(new(Who, "p0"));
@@ -98,6 +102,36 @@ internal static class AlmostThereContract
         Require(road.Game.SetCommitment(new(Who, "bell", "guild", 1, "ring", now + 8, now + 10, 100, "bell")), "Setup: a promise.");
         road.To(now + 12);
         Require(road.Ann.Goals!.Single().Fulfilled != null, $"They ring the bell at {now + 8}: {road}");
+    }
+
+    // They've promised something for much later, and that's worth more to them than the bite. There's plenty of time for it, so it's no reason to turn around either.
+    private static void AJobLater()
+    {
+        using var road = new Road(8, 6, 4);
+        road.Game.DefineResource(new("bell", 1_000)); road.Game.DefineNeed(new("duty", 100, 0)); road.Game.AddNeed(new(Who, "duty", 100));
+        road.Game.DefineAction(new("ring", 1, "bell", 1, 1, [new("duty", 1)])); road.Game.SupplyTarget(new("bell", "bell", 500, 1)); road.Game.ReviseHabitat(new(1, "attach", "p0", "bell"));
+        Require(road.Game.SetCommitment(new(Who, "bell", "guild", 1, "ring", 700, 720, 100, "bell")), "Setup: a promise.");
+        road.To(600);
+        Require(road.Did("nibble", 300) > 7 && road.Did("drink", 300) > 10, $"A job at 700: {road.Did("nibble", 300)} bites, {road.Did("drink", 300)} drinks. {road}");
+    }
+
+    // They've eaten at home very often, so they know what they get there, and they've never tried this well. But now they stand right in front of it, with nothing left of either.
+    private static void AtTheWell()
+    {
+        using var game = EngineSession.Connect(new(1, "well", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+        game.DefineNeed(new("food", 100, 5)); game.DefineNeed(new("water", 100, 0)); game.DefineResource(new("bread", 1_000_000)); game.DefineResource(new("water", 1_000_000));
+        game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", 57)])); game.DefineAction(new("drink", 1, "water", 1, 1, [new("water", 100)]));
+        game.SupplyTarget(new("bread", "bread", 900_000, 1)); game.SupplyTarget(new("well", "water", 900_000, 1));
+        game.SetupAutonomy(new([new("home", ["road"], ["bread"]), new("road", ["home", "yard"], []), new("yard", ["road"], ["well"])], Retention: 5_000));
+        int map = 0;
+        foreach (var (from, to, ticks) in new[] { ("home", "road", 6), ("road", "yard", 8) }) { game.ReviseHabitat(new(++map, "connect", from, to, ticks)); game.ReviseHabitat(new(++map, "connect", to, from, ticks)); }
+        game.BindActor(new(Who, Who, "person")); game.AddNeed(new(Who, "food", 60)); game.AddNeed(new(Who, "water", 100)); game.EnrollActor(new(Who, "home"));
+        List<LifeEvent> log = [];
+        void To(long until) { for (var now = game.ReadAutonomy(new()); now.Tick < until; now = game.ReadAutonomy(new())) log.AddRange(game.AdvanceAutonomy(new(now.Tick + 1, 512, now.Batch + 1)).Events); }
+        To(300);
+        game.ReportNeedDelta(new("well", "sun", Who, "water", -100, 300, "guild", "sun"));
+        To(500);
+        Require(log.Count(e => e.Kind == "completed" && e.Step!.ActionId == "eat") > 20 && log.Any(e => e.Kind == "completed" && e.Step!.ActionId == "drink"), $"They drink: {string.Join(" ", log.Where(e => e.Tick >= 300 && e.Kind is "arrived" or "act").Select(e => $"{e.Tick}>{e.SiteId}").Take(30))}");
     }
 
     // Halfway they hear that the stall is gone. Then it's no reason to go on.

@@ -165,7 +165,7 @@ internal sealed partial class Behavior
     {
         Plan? best = null;
         Start? chosen = null, going = null;
-        var trip = mind.LastResult is { Kind: "arrived", Step: { Purpose: "seek", NextAction: not null } } last && last.Tick == tick ? last.Step : null;
+        string? trip = mind.LastResult is { Kind: "arrived", Step: { Purpose: "seek", NextAction: not null, TargetId: { } aim } } ? aim : null;
         var found = later == null ? null : new List<(Start First, IEnumerable<Start> All)>();
         int walk = 0;
         // Of plans worth the same, the one with less to walk wins. A dislike can press several of them down to the lowest value.
@@ -173,7 +173,7 @@ internal sealed partial class Behavior
         {
             if (ways.FirstOrDefault() is not { } first) return;
             found?.Add((first, ways));
-            if (trip != null && first.First.Rule.ActionId == trip.NextAction && first.First.Target.TargetId == trip.TargetId && !(first.Gain <= going?.Gain)) going = first;
+            if (first.First.Target.TargetId == trip && !(first.Gain <= going?.Gain)) going = first;
             if (first.Gain < best?.Value || first.Gain == best?.Value && first.Walk >= walk) return;
             (best, walk, chosen) = (first.Plan, first.Walk, first);
         }
