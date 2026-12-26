@@ -28,7 +28,7 @@ internal static class SameRoundContract
         ShopNextDoor();
         NearOnesMoreOften();
         FromNearer();
-        ThirstyLater();
+        ThirstyLater(Path.Combine(directory, "thirsty.sim"));
         NothingElseToDo();
         TheySayItsEmpty();
         Buried();
@@ -140,9 +140,9 @@ internal static class SameRoundContract
     }
 
     /// <summary>A map with more than one need. What each place has is "place=thing", and there isn't enough of anything until it's filled up.</summary>
-    private static EngineSession Town(string roads, string things, int retention, Action<EngineSession> needs, string execution = "sim", HostManifest? world = null)
+    private static EngineSession Town(string roads, string things, int retention, Action<EngineSession> needs, string execution = "sim", HostManifest? world = null, string? slot = null)
     {
-        var game = EngineSession.Connect(world ?? World);
+        var game = EngineSession.Connect(world ?? World, slot);
         var at = things.Split(' ').Select(t => t.Split('=')).ToArray();
         foreach (string thing in at.Select(t => t[1]).Distinct())
         {
@@ -174,9 +174,14 @@ internal static class SameRoundContract
             });
             Fill(game, "water");
             game.AddNeed(new(Who, "water", 100)); game.AddNeed(new(Who, "food", 60)); game.EnrollActor(new(Who, "home"));
-            var before = To(game, 2_000);
+            for (long tick = 1; tick <= 200; tick++)
+            {
+                To(game, tick);
+                Require(Ann(game) is not { Step.Purpose: "seek" or "act", Lookout.Toward: { } }, $"On the way home she isn't on her way to {Ann(game).Lookout?.Toward} any more.");
+            }
+            To(game, 2_000);
             Fill(game, "bread");
-            Require(Did(before, "drink") < 100 && Did(To(game, 2_600), "eat") < 2_300, $"Retention {retention}: she finds the bread next door.");
+            Require(Did(To(game, 2_600), "eat") < 2_300, $"Retention {retention}: she finds the bread next door.");
         }
     }
 
@@ -231,6 +236,27 @@ internal static class SameRoundContract
         game.ReportHazard(new("storm", "site", 15, "storm", 1, 5_000, 1, "sky", ["storm"], true));
         var log = To(game, 40);
         Require(log.First(e => e.Kind == "arrived" && e.SiteId is "storm" or "behind" or "safe").SiteId == "safe", $"The safe one first: {Walk(log)}");
+        // She has been to both long ago, and longer ago to c for the way it takes. With a storm on the way, the 10 ticks to b are as much as 25, and then it's c's turn.
+        foreach (bool storm in new[] { false, true })
+        {
+            using var later = Town("home-c:30 z-b:9", "home=songs b=water", 100, g =>
+            {
+                g.DefineNeed(new("water", 100, 1)); g.DefineNeed(new("calm", 200, 1));
+                g.DefineAction(new("drink", 1, "water", 2, 1, [new("water", 100)])); g.DefineAction(new("sing", 1, "songs", 2, 1, [new("calm", 200)]));
+            }, "host");
+            Fill(later, "songs");
+            later.AddNeed(new(Who, "water", 40)); later.AddNeed(new(Who, "calm", 200)); later.EnrollActor(new(Who, "home"));
+            var walk = new List<string>();
+            for (var now = later.ReadAutonomy(new()); now.Tick < 215; now = later.ReadAutonomy(new()))
+            {
+                // The road to z is only built after she has been to c. And she sings until she has forgotten both.
+                if (now.Tick == 60 && walk.Count == 2) { later.ReviseHabitat(new(5, "connect", "home", "z", 1)); later.ReviseHabitat(new(6, "connect", "z", "home", 1)); walk.Add("road"); }
+                if (storm && now.Tick == 100 && !walk.Contains("storm")) { later.ReportHazard(new("storm", "site", 15, "storm", 100, 5_000, 1, "sky", ["z"], true)); walk.Add("storm"); }
+                if (Ann(later) is { Waiting: true, Step: { } step } && (step.ActionId == null || now.Tick >= 172)) { later.RespondAutonomy(new(Who, step.Token, true)); walk.Add(step.ActionId ?? step.Destination); }
+                else later.AdvanceAutonomy(new(now.Tick + 1, 512, now.Batch + 1));
+            }
+            Require(string.Join(" ", walk) == (storm ? "c home road z b z home storm sing c" : "c home road z b z home sing z b z home"), $"With a storm: {storm}. {string.Join(" ", walk)}");
+        }
     }
 
     // A shop next door, a meal every 100 ticks, and villages far away that have nothing. By the time she's hungry again she has forgotten the shop. It's still where she looks first.
@@ -271,18 +297,35 @@ internal static class SameRoundContract
         Require(string.Join(" ", walk) == "home x home stopped gate well drink", $"The well before y: {string.Join(" ", walk)}");
     }
 
-    // They're looking for bread, come past the well and forget it at once. Then they get thirsty. For that they haven't looked anywhere yet, so they start with the nearest place.
-    private static void ThirstyLater()
+    // They're looking for bread, come past the well and forget it soon. Then they get thirsty. For that they haven't looked anywhere yet, so they start with the nearest place.
+    private static void ThirstyLater(string slot)
     {
-        using var game = Town("home-a:1 home-b:2", "a=water", 1, g =>
+        string fed = slot + ".fed.sim";
+        using (var game = Town("home-m:1 m-a:1 home-b:3", "a=water", 2, g =>
         {
             g.DefineNeed(new("food", 100, 0)); g.DefineNeed(new("water", 100, 1, 5));
             g.DefineAction(new("eat", 1, "water", 1_000_000, 1, [new("food", 100)])); g.DefineAction(new("drink", 1, "water", 2, 1, [new("water", 100)]));
-        });
-        Fill(game, "water");
-        game.AddNeed(new(Who, "food", 10)); game.AddNeed(new(Who, "water", 61)); game.EnrollActor(new(Who, "home", 90));
-        var log = To(game, 3);
-        Require(Walk(log) == "1>a 2>home 3>a 3:drink", $"Back to where she was: {Walk(log)}");
+        }, slot: slot))
+        {
+            Fill(game, "water");
+            game.AddNeed(new(Who, "food", 10)); game.AddNeed(new(Who, "water", 63)); game.EnrollActor(new(Who, "home", 90));
+            var log = To(game, 5);
+            Require(Ann(game).Lookout is { Needs: [{ NeedId: "food", Since: 0 }, { NeedId: "water", Since: 4 }], Toward: "a" }, $"Setup: she's looking for both. {JsonSerializer.Serialize(Ann(game).Lookout)}");
+            game.Save();
+            File.Copy(slot, fed);
+            log = [.. log, .. To(game, 6)];
+            Require(Walk(log) == "1>m 2>a 3>m 4>home 5>m 6>a 6:drink", $"Back to where she was: {Walk(log)}");
+        }
+        SaveEdits.Refuse(World, slot, "Invalid search for a need.", save => save["behavior"]!["autonomy"]!["minds"]![0]!["lookout"]!["needs"]![1]!["since"] = 6);
+        // Somebody gives her something to eat. Now it's only about the water, and where she was before that no longer matters.
+        using (var game = EngineSession.Connect(World, fed))
+        {
+            game.ReportNeedDelta(new("round", "gift", Who, "food", 5, 5, "guild", "gift"));
+            To(game, 6);
+            Require(Ann(game).Lookout is null or { Needs: [{ NeedId: "water" }] }, "Setup: she got some bread.");
+            game.Save();
+        }
+        EngineSession.Connect(World, fed).Dispose();
     }
 
     // Every place is farther than what they look for is worth. They have nothing else to do, so they go anyway, and to each of them.

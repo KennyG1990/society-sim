@@ -65,8 +65,7 @@ internal sealed partial class Behavior
     }
 
     // Something else is more important, or they can't go on. They'd never look anywhere else if they always tried the same place again.
-    private Lookout TurnBack(Lookout looks) => looks.Toward is not { } place ? looks
-        : Put(looks with { Toward = null, Way = null }, new(place, tick) { From = Math.Min(looks.Way!.Value, Array.Find(looks.Places, p => p.SiteId == place)?.From ?? int.MaxValue) });
+    private Lookout TurnBack(Lookout looks) => looks.Toward is not { } place ? looks : Put(looks with { Toward = null, Way = null }, new(place, tick) { From = looks.Way });
 
     private static Lookout Put(Lookout looks, SeenPlace place)
     {
