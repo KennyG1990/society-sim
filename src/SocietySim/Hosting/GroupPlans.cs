@@ -243,25 +243,25 @@ internal sealed partial class Behavior
         foreach (var group in groups.Values.ToArray()) Settle(group, members[group.Plan.AffiliationId], group, begins: true);
     }
 
-    // A member looks around at the group's site. If a count isn't what the group thought, it thinks again.
+    // A member looks around at the group's site. If a count isn't what the group thought, it thinks again. Time is going on, so they begin at once. If they only did that with the next call, it would matter how big a step the game takes.
     private void SeeCounts(string who, string place, ActorIdentities ids)
     {
         foreach (var group in groups.Values.Where(g => g.Plan.SiteId == place).ToArray())
-            if (ids.AffiliationsUnsafe(who)!.Contains(group.Plan.AffiliationId, StringComparer.Ordinal)) Recount(group, ids);
+            if (ids.AffiliationsUnsafe(who)!.Contains(group.Plan.AffiliationId, StringComparer.Ordinal)) Recount(group, ids, begins: true);
     }
 
     // The game has measured something. Members who are there see it at once.
     internal void SeeCounts(string place, ActorIdentities ids)
     {
         foreach (var group in groups.Values.Where(g => g.Plan.SiteId == place).ToArray())
-            if (Members(ids)[group.Plan.AffiliationId].Any(who => minds.GetValueOrDefault(who) is { } m && m.Place == place && !OnTheWay(m))) Recount(group, ids);
+            if (Members(ids)[group.Plan.AffiliationId].Any(who => minds.GetValueOrDefault(who) is { } m && m.Place == place && !OnTheWay(m))) Recount(group, ids, begins: false);
     }
 
-    private void Recount(GroupImage group, ActorIdentities ids)
+    private void Recount(GroupImage group, ActorIdentities ids, bool begins)
     {
         var counts = Counted(group.Plan, sites[group.Plan.SiteId].Attributes ?? []);
         if ((counts ?? []).Count == (group.Counts ?? []).Count && (counts ?? []).All(c => group.Counts!.TryGetValue(c.Key, out int had) && had == c.Value)) return;
-        Settle(group with { Counts = counts }, Members(ids)[group.Plan.AffiliationId], group);
+        Settle(group with { Counts = counts }, Members(ids)[group.Plan.AffiliationId], group, begins);
     }
 
     private sealed record LackNow(GroupLack Lack, int? Have, long Enough, long Points, bool Pressing);

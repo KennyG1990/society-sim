@@ -13,6 +13,14 @@ internal sealed partial class StoryWriter
                 yield return At("recordLifecycle", new LifecycleEvent(Name("event"), 0, who, "seed", Stage: Often(80) ? "adult" : "elder", HomeSite: Often(50) ? One(places) : null));
         if (Has("memory")) yield return Sees();
         if (Ops.Contains("setCharacter")) foreach (string who in people.Where(_ => Often(70))) yield return Step.Of("setCharacter", new Character(who, 1));
+        if (Ops.Contains("setGroupPlan") && Often(40))
+        {
+            string group = One(["north", "south"]), place = One(places);
+            foreach (string what in new[] { "meals", "places" }.Where(_ => Often(80))) yield return With("reviseHabitat", new { kind = "measure", siteId = place, other = what, value = dice.Next(0, 8) });
+            yield return With("setGroupPlan", new { affiliationId = group, siteId = place, lacks = new GroupLack[] { new("food", "meals", 90) { Each = 3, SafeEach = 1 }, new("rest", "places", 60) { Each = 1 } } });
+            yield return With("offerProject", new { affiliationId = group, projectId = "gather", closes = new[] { "food" } });
+            yield return With("offerProject", new { affiliationId = group, projectId = "build", closes = new[] { "rest" } });
+        }
         if (Has("institutions"))
             foreach (var step in Council()) yield return step;
         if (Has("regions"))

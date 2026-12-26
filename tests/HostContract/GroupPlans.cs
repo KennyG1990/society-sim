@@ -175,6 +175,29 @@ internal static class GroupPlansContract
         Require(camp.Plan is { Members: 1, Choice: null, Lacks: [{ Have: 3, Enough: 3 }, ..] }, $"Three meals for one: {Text(camp.Plan)}");
     }
 
+    // Somebody comes into the camp in the middle of a step, and the group learns what it lacks. It begins right then, and not only with the next call. So a better offer afterwards comes too late, whether the game took one big step or many small ones.
+    private static void InTheMiddleOfAStep(string directory)
+    {
+        foreach (int step in new[] { 20, 1, 7 })
+        {
+            using var camp = new Camp(Path.Combine(directory, $"middle-{step}.sim"), members: 0, has: new() { ["meals"] = 0 });
+            camp.Join("scout", "hill");
+            Require(camp.Game.SetGroupPlan(FoodAndRest()) && camp.Game.OfferProject(new(North, "gather", 1, ["food"]) { Effort = 20 }), "Setup: a plan.");
+            Require(camp.To(3).Plan.Choice == null && camp.Game.SetCommitment(new("scout", "visit", "guild", 1, "nap", camp.Now, camp.Now + 60, 90, "bed-camp")), $"Setup: nobody has been there. {Text(camp.Plan)}");
+            for (long end = camp.Now + 20; camp.Now < end;) camp.To(Math.Min(end, camp.Now + step));
+            Require(camp.Plan.Choice == "gather", $"Setup: the scout has been there. {Text(camp.Plan)}");
+            camp.Offer("fields", 1, "food");
+            Require(camp.Plan is { Choice: "gather" } && camp.Project("fields").Score > camp.Project("gather").Score, $"Steps of {step}: {Text(camp.Plan)}");
+        }
+        // If the game measures something between two steps, nobody has begun yet. So a better offer in the same moment still counts.
+        using var still = new Camp(Path.Combine(directory, "still.sim"), has: new() { ["meals"] = 6 });
+        Require(still.Game.SetGroupPlan(FoodAndRest()) && still.Game.OfferProject(new(North, "gather", 1, ["food"]) { Effort = 20 }) && still.To(2).Plan.Choice == null, "Setup: there's enough.");
+        still.Count("meals", 0);
+        Require(still.Plan.Choice == "gather", $"Nothing left to eat: {Text(still.Plan)}");
+        still.Offer("fields", 1, "food");
+        Require(still.Plan.Choice == "fields", $"Nobody has begun yet: {Text(still.Plan)}");
+    }
+
     // Exactly what's safe isn't pressing yet. And of two that would help just as much, they take the one that has worked before.
     private static void SafeAndProven(string directory)
     {
@@ -326,6 +349,7 @@ internal static class GroupPlansContract
         LearnsFromFailures(directory);
         OnlyWhatTheySee(directory);
         OnTheRoad(directory);
+        InTheMiddleOfAStep(directory);
         SafeAndProven(directory);
         AwayWithACaravan(directory);
         WhoTheyAre(directory);
