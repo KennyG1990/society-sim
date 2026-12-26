@@ -414,7 +414,8 @@ internal sealed partial class Behavior
         out string? exploreNeedId,
         out bool nothingLeft,
         ActionRule? told = null,
-        long rival = 0)
+        long rival = 0,
+        int? rivalWay = null)
     {
         nothingLeft = false;
         exploreScore = 0;
@@ -486,7 +487,11 @@ internal sealed partial class Behavior
         // A need at 0 doesn't wait. If commitments come up so often that the way never fits in between, it would stay at 0 for good.
         long worth = bestScore + nearest;
         // The one whose turn it is can be far away. If they'd rather do something else than go that far, there may still be a nearer one.
-        bool WorthIt(Route r) => worth - r.Distance > rival;
+        long expected = Expected(mind.Lookout, worth);
+        // If they could do something about another need at 0, they compare what each brings for the time it takes. So they eat what's right here first, and far from it they look
+        // around a bit more before they go all the way back (#608).
+        bool WorthIt(Route r) => rivalWay is not int way ? worth - r.Distance > rival
+            : (Int128)(expected - r.Distance) * (way + 1) > (Int128)rival * r.Distance;
         exploreRoute = nothingLeft
             ? NextExplorableRoute(mind, routes, known, hazardActive, r => WorthIt(r) && HazardAllows(r, worth - r.Distance, hereHazardScore), bestNeed)
             : ExploreInTime(mind, known, routes, later(), worth, hazardActive, hereHazardScore, bestNeed, WorthIt);
@@ -877,7 +882,10 @@ internal sealed partial class Behavior
         if (canConsiderUncoveredExplore && (bestSus != null || plan != null || hereSeverity > 0) &&
             FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
                 hazardActive, hereHazardScore, hereSeverity,
-                out var uncRoute, out _, out string? uncNeed, out _, rival: Math.Max(plan?.Value ?? 0, bestSus?.Score ?? 0)))
+                out var uncRoute, out _, out string? uncNeed, out _, rival: Math.Max(plan?.Value ?? 0, bestSus?.Score ?? 0),
+                rivalWay: plan == null || bestSus?.Score > plan.Value ? bestSus != null && HelpsAtZero(actor, bestSus.Rule.EffectsPerInterval) ? bestSus.Route.Distance : null
+                    // What has never worked for them is no reason to stay.
+                    : HelpsAtZero(actor, plan.First.Rule.Effects) && !NeverWorked(mind, plan.First.Rule, plan.First.Target) ? plan.First.Route.Distance : null))
         {
             bestSus = null;
             plan = null;
