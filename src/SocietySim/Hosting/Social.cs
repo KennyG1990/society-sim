@@ -907,8 +907,14 @@ internal sealed partial class Social
             default: throw new ArgumentException("Unknown social event kind.");
         }
         if (e.Kind is "found" or "assemble" or "join") admissions[(key,a)]=e.EventId;
+        if (e.Kind == "see")
+        {
+            if (!sightings.TryGetValue((key, e.Predicate!), out var seen)) sightings.Add((key, e.Predicate!), seen = []);
+            seen.Add(e);
+        }
+        else if (e.Kind == "announceDelivery" && e.Retracts != null) heardTakenBack.TryAdd(e.Retracts, (events.Count, e.OriginTick!.Value));
         eventIndex[e.EventId] = events.Count;
-        events.Add(e.EventId, !restoring && e.Kind is ("tell" or "courier") && TakenBackUnheard(ReportToldBy(e), e.Tick) ? e with { TakenBack = true } : e);
+        events.Add(e.EventId, !restoring && ToldAnnouncement(e) is { } told && TakenBackUnheard(told, e.Tick) ? e with { TakenBack = true } : e);
         Tick = e.Tick;
         if (!restoring) PruneAnnouncements(Tick);
         return true;

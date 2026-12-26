@@ -107,7 +107,39 @@ internal static class TruthStaysContract
         // Something she has seen herself can't be taken back that way.
         SaveEdits.Refuse(world, slot, "Invalid social event", save => { foreach (var e in save["social"]!["events"]!.AsArray()) if ((string)e!["kind"]! == "courier") e["announcementSite"] = null; });
 
+        SameIdAsALetter(slot + ".same.sim", world);
+
         static string Letter(EngineSession game) => game.ReadSocial(new("bob")).Reports.Single(r => r.Origin == "fair").Receipt;
+    }
+
+    // Ada makes something up in a letter. Then there's an announcement with the ID that Bob's report has, and it's taken back. That's not what Bob tells. Later the same ID is used again.
+    private static void SameIdAsALetter(string slot, HostManifest world)
+    {
+        using (var game = Town(slot, world: world))
+        {
+            foreach (string place in new[] { "north", "south" }) game.DefineSettlement(new("the-" + place, 0, place));
+            game.DefineRoute(new("the-road", 0, "road", "north", "south", 2, 2));
+            foreach (string who in new[] { "ada", "eve" }) game.RecordSocial(new("mood-" + who, 0, who, "personality") { Personality = new(Honesty: 10) });
+            game.RecordSocial(See("off", 1, "eve", "fair", "off"));
+            foreach (string letter in new[] { "l1", "l2" }) game.SendDelayedMessage(new(letter, 1, "ada", "bob", "north", "south", RouteId: "road", Subject: letter, Predicate: "state", Value: "on", IsFalseClaim: true));
+            Require(game.DeliverDelayedMessages(new("post", 3)).DeliveredCount == 2, "Setup: both letters arrive.");
+            game.AnnounceSocial(new("netmsg/l1", 4, "square", "fair", "state", "on", LearnUntil: 30, PresentActors: []));
+            game.AnnounceSocial(new("sorry", 4, "square", LearnUntil: 20, PresentActors: []) { Retracts = "netmsg/l1" });
+            Require(game.RecordSocial(Tell("t1", 5, "bob", "dan", "netmsg/l1")) && game.RecordSocial(Tell("t2", 5, "bob", "dan", "netmsg/l2")), "Setup: Bob tells both.");
+            string first = Truth(game, "t1"), second = Truth(game, "t2");
+            Require(first == "honestError::" && second == first, $"Ada made both up: {first} {second}");
+            game.RecordSocial(new("netmsg/l2", 6, "eve", "withdraw", Reference: "off"));
+            Require(Truth(game, "t2") == second, "That's another event with the same ID.");
+            game.Save();
+        }
+        // It can be opened again and again, and nothing is added.
+        for (int i = 0; i < 2; i++)
+        {
+            using var game = EngineSession.Connect(world, slot);
+            Require(Truth(game, "t1") == "honestError::" && Truth(game, "t2") == "honestError::", "The save has it as well.");
+            game.Save();
+        }
+        Require(SaveEdits.Read(slot)["social"]!["events"]!.AsArray().All(e => e!["takenBack"] == null), "Nobody told an announcement.");
     }
 
     // What somebody sees or withdraws later doesn't change it either.

@@ -268,7 +268,12 @@ internal sealed partial class Social
         throw new ArgumentException("Veracity inspection requires a tell, lie, or courier event.");
     }
 
-    // Whether it was right when they said it. What happens later doesn't change that (#561).
+    // Everything that somebody saw, by what it was about, in the order in which it was recorded.
+    private readonly Dictionary<(string Subject, string Predicate), List<SocialEvent>> sightings = [];
+    // When somebody heard for the first time that an announcement was taken back, and since when it was.
+    private readonly Dictionary<string, (int EventIndex, long Since)> heardTakenBack = new(StringComparer.Ordinal);
+
+    // Whether it was right when they said it, or when the letter arrived. What happens later doesn't change that (#561).
     private VeracityReport CheckForwardedVeracity(SocialEvent ev, string origin, string recipient, int honesty)
     {
         SocialReport? rep = inbox.TryGetValue(recipient, out var rBox) ? rBox.GetValueOrDefault(origin) : null;
@@ -276,31 +281,30 @@ internal sealed partial class Social
         string subject = rep?.Subject ?? origEv?.Subject ?? "";
         string predicate = rep?.Predicate ?? origEv?.Predicate ?? "";
         string claimed = rep?.Value ?? origEv?.Value ?? "";
-        if (ev.Retracts != null || origEv?.Kind == "withdraw" || rep?.Retracts != null)
+        int at = eventIndex[ev.EventId];
+        if (rep == null ? ev.Retracts != null || origEv?.Kind == "withdraw" : rep.Retracts != null)
             return new(ev.EventId, origin, ev.ActorId, recipient, "sincere", null, null, null, claimed, false, honesty);
         string? contradictedOrigin = null;
         string? knownTruth = null;
         bool isFalse = false;
-        if (deceptions.TryGetValue(origin, out var lie))
+        if (deceptions.TryGetValue(origin, out var lie) && eventIndex[lie.EventId] <= at)
         {
             isFalse = true;
             contradictedOrigin = lie.ContradictedOrigin;
             knownTruth = lie.KnownValue;
         }
+        bool Withdrawn(string id) => withdrawnAt.TryGetValue(id, out var when) && when.EventIndex < at;
+        if (ev.TakenBack == true || Withdrawn(origin) ||
+            ToldAnnouncement(ev) != null && heardTakenBack.TryGetValue(origin, out var back) && (back.EventIndex < at || back.Since < ev.Tick)) isFalse = true;
         // What everybody saw of it last, up to then.
         var seen = new Dictionary<string, SocialEvent>(StringComparer.Ordinal);
-        var withdrawn = new HashSet<string>(StringComparer.Ordinal);
-        bool before = true, takenBack = ev.TakenBack == true;
-        foreach (var e in events.Values)
+        foreach (var e in sightings.GetValueOrDefault((subject, predicate)) ?? [])
         {
-            before &= e.EventId != ev.EventId;
-            if (e.Kind == "announceDelivery") takenBack |= e.Retracts == origin && (before || e.OriginTick < ev.Tick);
-            else if (before && e.Kind == "withdraw") withdrawn.Add(e.Reference!);
-            else if (before && e.Kind == "see" && e.Subject == subject && e.Predicate == predicate) seen[e.ActorId] = e;
+            if (eventIndex[e.EventId] > at) break;
+            seen[e.ActorId] = e;
         }
-        if (takenBack || withdrawn.Contains(origin)) isFalse = true;
         long originTick = ev.OriginTick ?? rep?.Observed ?? origEv?.Tick ?? 0;
-        var recent = seen.Values.Where(e => !withdrawn.Contains(e.EventId) && !(e.Until <= ev.Tick)).ToArray();
+        var recent = seen.Values.Where(e => !Withdrawn(e.EventId) && !(e.Until <= ev.Tick)).ToArray();
         if (recent.Length > 0)
         {
             long maxObserved = recent.Max(e => e.Tick);

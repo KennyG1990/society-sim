@@ -137,8 +137,12 @@ internal sealed partial class Social
 
     private bool TakenBack(string id, long at) => retractionByTarget.TryGetValue(id, out var by) && !Gone(by, at);
 
+    // The announcement that somebody tells further, in person or in a letter. A letter can have the same ID as an announcement, so what counts is where the report comes from.
+    private string? ToldAnnouncement(SocialEvent e) => e.Kind == "courier" ? e.AnnouncementSite == null ? null : e.Reference
+        : e.Kind == "tell" && ReportToldBy(e) is { } told && inbox.TryGetValue(e.ActorId, out var known) && known.TryGetValue(told, out var r) && r is { AnnouncementSite: not null, Retracts: null } ? told : null;
+
     // If nobody ever hears it, there'll be nothing left of it. So whoever tells it now has to remember.
-    private bool TakenBackUnheard(string? id, long at) => id != null && TakenBack(id, at) && !announcementMeta[retractionByTarget[id]].HasDeliveries;
+    private bool TakenBackUnheard(string id, long at) => TakenBack(id, at) && !announcementMeta[retractionByTarget[id]].HasDeliveries;
 
     private static bool SamePresentActors(string[]? saved, string[]? req)
     {
@@ -571,7 +575,7 @@ internal sealed partial class Social
         // Saves from before #561 don't have it with what was told yet.
         var unheard = saved.Where(ann => ann.Retracts != null && TakenBackUnheard(ann.Retracts, Tick)).ToDictionary(ann => ann.Retracts!, ann => ann.Tick, StringComparer.Ordinal);
         if (unheard.Count == 0) return;
-        foreach (var e in events.Values.Where(e => e.Kind is "tell" or "courier" && e.TakenBack == null).ToArray())
-            if (ReportToldBy(e) is { } told && unheard.TryGetValue(told, out long since) && since < e.Tick) events[e.EventId] = e with { TakenBack = true };
+        foreach (var e in events.Values.Where(e => e.TakenBack == null).ToArray())
+            if (ToldAnnouncement(e) is { } told && unheard.TryGetValue(told, out long since) && since < e.Tick) events[e.EventId] = e with { TakenBack = true };
     }
 }
