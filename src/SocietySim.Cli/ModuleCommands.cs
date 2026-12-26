@@ -31,7 +31,7 @@ internal static class ModuleCommands
         }
         if (args is not (["check-config", _] or ["connect", _] or ["connect", _, _] or ["connect", _, _, _]))
             throw new ArgumentException("Usage: modules | check-config MANIFEST | connect MANIFEST [CHECKPOINT [EXPECTED_PAYLOAD_SHA256]]");
-        var manifest = Read(() => JsonSerializer.Deserialize<HostManifest>(File.ReadAllText(args[1]), ManifestJson))
+        var manifest = Read(() => JsonSerializer.Deserialize<HostManifest>(File.ReadAllText(args[1]), ManifestJson), "The manifest")
             ?? throw new ArgumentException("Missing host manifest.");
         var plan = ModuleCatalog.Check(manifest);
         if (args[0] == "check-config" || !plan.Ready)
@@ -403,21 +403,23 @@ internal static class ModuleCommands
     private static T Data<T>(JsonElement value) where T : class
     {
         if (value.ValueKind != JsonValueKind.Object) throw new JsonException("Expected an object in data.");
-        return Read(() => value.Deserialize<T>(Json)) ?? throw new JsonException("Missing data.");
+        return Read(() => value.Deserialize<T>(Json), "'data'") ?? throw new JsonException("Missing data.");
     }
 
     // If a value is of the wrong kind, or null where that isn't allowed, the message says which field it is and what it needs.
-    private static T Read<T>(Func<T> read)
+    private static T Read<T>(Func<T> read, string whole)
     {
         try { return read(); }
-        catch (JsonException e) when (e.Path != null && (e.Message.StartsWith("The JSON value could not be converted", StringComparison.Ordinal) || e.Message.Contains("doesn't allow", StringComparison.Ordinal)))
+        catch (JsonException e) when (e.Path != null && (e.Message.StartsWith("The JSON value could not be converted", StringComparison.Ordinal) ||
+            // The message about an unknown field begins like this. It has the name of the field in it, and that can be anything.
+            e.Message.Contains("doesn't allow", StringComparison.Ordinal) && !e.Message.StartsWith("The JSON property", StringComparison.Ordinal)))
         {
-            throw new JsonException(WrongValue(typeof(T), e.Path), e);
+            throw new JsonException(WrongValue(typeof(T), e.Path, whole), e);
         }
     }
 
     // Always in the same words. A name that the game has chosen, like the one of a leaning, isn't a field, so it isn't in there (#652). It isn't even read, because it can be anything and as long as it likes.
-    private static string WrongValue(Type type, string path)
+    private static string WrongValue(Type type, string path, string whole)
     {
         string field = "";
         for (int at = 1; at < path.Length;)
@@ -432,7 +434,7 @@ internal static class ModuleCommands
             field += field == "" ? part[1..] : part;
             at += part.Length;
         }
-        return $"'{(field == "" ? "data" : field)}' has to be {Needs(type)}.";
+        return $"{(field == "" ? whole : $"'{field}'")} has to be {Needs(type)}.";
     }
 
     private static string Needs(Type type)

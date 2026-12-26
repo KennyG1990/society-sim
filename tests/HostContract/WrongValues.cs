@@ -41,6 +41,20 @@ internal static class WrongValuesContract
             var reply = System.Text.Json.Nodes.JsonNode.Parse(text)!;
             Require(reply["ok"]!.GetValue<bool>() == false && (string?)reply["error"] == error, $"{op} {data}: {text}");
         }
+        // An unknown field keeps its own message, whatever its name.
+        string unknown = game.Tell("""{"id":99,"op":"setCharacter","data":{"actorId":"ada","revision":1,"it doesn't allow":7}}""").Text;
+        Require(unknown.Contains("could not be mapped", StringComparison.Ordinal), unknown);
+        // The same for a manifest file.
+        var run = System.Reflection.Assembly.Load("SocietySim.Cli").GetType("SocietySim.Cli.ModuleCommands", throwOnError: true)!.GetMethod("Run")!;
+        string file = Path.Combine(directory, "manifest.json");
+        foreach (var (manifest, error) in new[] { ("[]", "The manifest has to be an object."), ("""{"version":"x","world":"e","provides":[],"enable":[]}""", $"'version' has to be {Whole}."), ("""{"version":1,"world":"e","provides":[],"enable":null}""", "'enable' has to be a list.") })
+        {
+            File.WriteAllText(file, manifest);
+            string said = "nothing";
+            try { run.Invoke(null, [new[] { "check-config", file }]); }
+            catch (System.Reflection.TargetInvocationException e) { said = e.InnerException!.Message; }
+            Require(said == error, $"{manifest}: {said}");
+        }
         Console.WriteLine("PASS: #652 a wrong value names its field");
     }
 }
