@@ -179,7 +179,7 @@ internal static class LookedInVainContract
     // A bed is as good a reason as a meal. They haven't slept for long, and there's no water anywhere. Thirst is worse than being tired, but it doesn't get better by looking.
     private static void TiredAsWell()
     {
-        using var town = new Town(100, 40, "star", 1, 5, bed: true, rest: 0, thirst: 2);
+        using var town = new Town(100, 40, "star", 1, 5, bed: true, rest: 0, water: 0, thirst: 2);
         int slept = 0;
         for (long tick = 1; tick <= 300; tick++) { town.To(tick); slept += town.Sleeps ? 1 : 0; }
         Require(slept > 20 && town.Seen.Count == 40, $"They sleep for {slept} of 300 ticks, and see {town.Seen.Count} of 40 places.");
