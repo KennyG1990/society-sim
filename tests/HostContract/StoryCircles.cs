@@ -23,7 +23,9 @@ internal abstract class AfterTheStory : StoryRule
         string? session = later.ReadAutonomy(new()) is { } start && StoryGame.Peek(() => later.ReadExecution(new())) is { } hands && Mixed(later, start) ? hands.SessionId : null;
         // Danger can keep people from anything, and it often lasts for good. So all of it is over now.
         foreach (var danger in StoryGame.Peek(() => later.HazardStatus(new(ActiveOnly: true)))?.Hazards ?? [])
-            later.ReportHazard(new(danger.ConditionId, danger.Scope, danger.Severity, danger.Kind, later.ReadAutonomy(new()).Tick, danger.Revision + 1, danger.Source, danger.Scope == "site" ? danger.SiteIds : null, Active: false));
+            // After the highest revision there's no other one.
+            if (danger.Revision == long.MaxValue) Safe = false;
+            else later.ReportHazard(new(danger.ConditionId, danger.Scope, danger.Severity, danger.Kind, later.ReadAutonomy(new()).Tick, danger.Revision + 1, danger.Source, danger.Scope == "site" ? danger.SiteIds : null, Active: false));
         long last = -1;
         int stands = 0;
         for (int i = 0; i < Ticks; i++)
@@ -60,6 +62,8 @@ internal abstract class AfterTheStory : StoryRule
             : later.RespondExecution(new(session, who, mind.Owner?.Revision ?? 0, step.Token, true) { Work = work }));
     }
 
+    /// <summary>No danger is left.</summary>
+    protected bool Safe { get; private set; } = true;
     protected virtual void Note(EngineSession later, LifeEvent e) { }
     protected virtual void Tick(EngineSession later, IReadOnlyCollection<string> people, int passed) { }
 }
@@ -157,7 +161,7 @@ internal sealed class NobodyStarvesBesideFood : AfterTheStory
 
     protected override void Tick(EngineSession later, IReadOnlyCollection<string> people, int passed)
     {
-        if (borders) return;
+        if (borders || !Safe) return;
         foreach (string who in people)
         {
             acted[who] = acted.GetValueOrDefault(who) + 1;
