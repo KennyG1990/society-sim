@@ -150,6 +150,15 @@ internal static partial class PromisedOnceContract
             dear.Promise("lunch", "eat", 41, 61, 20).To(22).Set("food", 0);
             Require(dear.To(40).Life(22).Contains("24:snack"), $"Too dear: {dear.Life(22)}");
         }
+        // The table is on fire, and lunch isn't worth that. So there's no point in waiting for it, and they look for something else. If it's worth the danger, they wait.
+        foreach (int severity in new[] { 100, 40 })
+        {
+            using var fire = new Land(directory, 30, "home= inn=stew shed= barn=bread", "home-inn:1 home-shed:1 shed-barn:1");
+            fire.See("inn", "eat", "stew").To(100).Promise("lunch", "eat", 129, 159, importance: 100).Set("food", 0);
+            fire.Game.ReportHazard(new("fire", "site", severity, "fire", 100, 1_000, 1, "watch", ["inn"]));
+            string life = fire.To(135).Life(100);
+            Require(severity == 100 ? life.Contains("102:snack") : life == "130>inn 130:eat" || life == "129>inn 129:eat", $"The table is on fire ({severity}): {life}");
+        }
         // There's a short job to do before lunch, and they don't know where. They look for it, do it and are back in time.
         foreach (int importance in new[] { 40, 90 })
         {

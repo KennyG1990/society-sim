@@ -55,6 +55,10 @@ internal static class SameRoundContract
         using var game = Map(null, Ring, "well", 4, "b");
         var log = To(game, 400);
         long first = log.FirstOrDefault(e => e.Kind == "act")?.Tick ?? -1;
+        // What a game gets to see is a copy. Writing into it changes nothing.
+        string before = JsonSerializer.Serialize(Ann(game));
+        Array.Fill(Ann(game).Faded!, new("a", 1));
+        Require(JsonSerializer.Serialize(Ann(game)) == before, "The game has changed what she remembers.");
         Require(first is > 6 and < 120, $"They go around a few times, and then to the well: {Walk(log)}");
         Require(log.TakeWhile(e => e.Kind != "act").Count(e => e.Kind == "arrived" && e.SiteId == "a") > 1, $"Setup: they pass the way to the well at least once: {Walk(log)}");
         // The same with each kind of save, opened again in every tick.

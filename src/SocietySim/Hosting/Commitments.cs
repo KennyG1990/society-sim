@@ -293,7 +293,7 @@ internal sealed partial class Behavior
     {
         internal readonly Option[] All=all;
         internal readonly Dictionary<(string,string,int),long> Earliest=[];
-        internal HashSet<string>? Soon;
+        internal (long Here,HashSet<string> Needs)? Soon;
         internal bool IsFor(Mind m,Dictionary<string,Sighting> now,List<Route> ways,long tick) => ReferenceEquals(goals,m.Goals) && ReferenceEquals(known,now) && ReferenceEquals(routes,ways) && at==tick;
     }
     private Overview? overview;
