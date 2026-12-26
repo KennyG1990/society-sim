@@ -64,6 +64,8 @@ public sealed record FeltStorm(int Severity, long Since, Gust[] Wind, int Wins, 
 {
     /// <summary>They're out on such a trip.</summary>
     public bool? Risky { get; init; }
+    /// <summary>When the last such trip failed. After a while they try it once more.</summary>
+    public long? FailedAt { get; init; }
 }
 public sealed record Gust(int Severity, int Ticks);
 /// <summary>How often they got in for a long activity and how often not. Whoever has never been turned away there has no record.</summary>

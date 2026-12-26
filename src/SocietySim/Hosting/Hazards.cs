@@ -276,6 +276,8 @@ internal sealed partial class Behavior
     // Who decides right now, for what they've learned about the storm, and which ways would be risky for them.
     private Mind? outside;
     private readonly HashSet<(string Place, int Distance)> risky = [];
+    // When it could be calm for long enough for something they'd go for.
+    private long? lookAgain;
     private const int MaxGusts = 16;
 
     // Everybody whom this storm has driven back notices at once when it changes, and when it's over. They hear it under their roof as well.
@@ -301,12 +303,12 @@ internal sealed partial class Behavior
     private FeltStorm? SetsOff(Mind mind, Route way) => mind.Storm is { } storm && way.Open && sites[mind.Place].Sheltered == true
         ? storm with { Risky = risky.Contains((way.Place, way.Distance)) ? true : null } : mind.Storm;
 
-    private static FeltStorm After(FeltStorm storm, bool won)
+    private FeltStorm After(FeltStorm storm, bool won)
     {
         if (storm.Risky != true) return storm;
         storm = storm with { Risky = null };
         if (storm.Wins + storm.Losses >= 64) storm = storm with { Wins = storm.Wins / 2, Losses = storm.Losses / 2 };
-        return won ? storm with { Wins = storm.Wins + 1 } : storm with { Losses = storm.Losses + 1 };
+        return won ? storm with { Wins = storm.Wins + 1 } : storm with { Losses = storm.Losses + 1, FailedAt = tick };
     }
 
     // They were on their way to something they still want, or just about to do it, and the storm is why they flee under a roof now.
@@ -314,8 +316,18 @@ internal sealed partial class Behavior
     {
         if (now.Step?.Purpose != "shelter" || before.LastResult is not { Kind: "arrived" or "interrupted", Step: { Purpose: not ("shelter" or "return") } trip } last || last.Tick != tick) return false;
         var (open, at) = DangersNow();
-        if (open == 0 || at.GetValueOrDefault(before.Place) > open) return false;
-        return before.Choice?.Reason != "need" || (trip.NextAction ?? trip.ActionId) is not { } next || !actions.TryGetValue(next, out var rule) ||
+        if (open == 0 || at.GetValueOrDefault(before.Place) > open || !StillWants(before, trip)) return false;
+        // Something worse than the storm can burn where they were going, or on the way there.
+        var known = BuildPlanningKnown(before);
+        string there = known.Values.FirstOrDefault(s => trip.TargetId != null && s.Targets.Any(t => t.TargetId == trip.TargetId))?.SiteId ?? trip.Destination;
+        return Routes(before.Place, known, before.Profile.ActorId).FirstOrDefault(r => r.Place == there) is not { } way || way.Danger <= HazardScore(open);
+    }
+
+    // Whether there's still a reason for the trip: they still lack it, or have still promised it.
+    private bool StillWants(Mind before, PendingStep trip)
+    {
+        if (before.Choice is { Reason: "commitment", GoalId: { } goal }) return before.Goals?.Any(g => g.Rule.GoalId == goal && StillToCome(g) != null) == true;
+        return (trip.NextAction ?? trip.ActionId) is not { } next || !actions.TryGetValue(next, out var rule) ||
             rule.Effects.Any(e => e.Delta > 0 && actors[before.Profile.ActorId].Levels.Any(l => l.NeedId == e.NeedId && Level(l, tick) * 100L < (long)needs[l.NeedId].Capacity * before.Profile.Threshold));
     }
 
@@ -323,7 +335,7 @@ internal sealed partial class Behavior
     // calm for longer than the way takes. What's a gust depends on how much it's worth to them: one that they wouldn't go out in. They go by the last calms: the less often one was long enough, the more it has
     // to be worth. If none was ever more than just long enough, they go by how such trips went for them so far. If there will be a better moment, they wait. And once it's been calm for longer than ever, and for
     // as long as the way takes, they go.
-    private bool StaysCalm(Route way, long value)
+    private bool StaysCalm(Route way, long value, Route setsOff)
     {
         // Whoever is out in it anyway goes on.
         if (outside is not { Storm: { } storm } || !way.Open || sites[outside.Place].Sheltered != true) return true;
@@ -345,20 +357,35 @@ internal sealed partial class Behavior
         if (!next.Exists(c => c >= calm)) next = calms;
         int longer = next.Count(c => c >= calm), enough = next.Count(c => c > calm + way.Distance);
         bool just = next.Contains((int)Math.Min(calm + way.Distance, int.MaxValue));
-        risky.Remove((way.Place, way.Distance));
-        if (longer == 0) return calm >= way.Distance;
-        if (enough > 0) return (Int128)value * enough > (Int128)now * longer;
-        if (!just && calms.Exists(c => c >= way.Distance)) return false;
-        risky.Add((way.Place, way.Distance));
-        return (Int128)value * 2 * (storm.Wins + 1) > (Int128)now * (storm.Wins + storm.Losses + 2);
+        // With more than one place to go to, they'd set off for the first one.
+        var first = (setsOff.Place, setsOff.Distance);
+        bool tryIt = longer > 0 && enough == 0 && (just || !calms.Exists(c => c >= way.Distance));
+        // What has failed fades like everything else. After that they try it once more. If the wind is different each time, that's as soon as they've forgotten the wind they had then. If it keeps repeating itself, it would only fail again.
+        long fades = storm.Wind.Length < MaxGusts || Repeats(storm.Wind) ? World.Retention : Math.Min(World.Retention, storm.Wind.Sum(g => (long)g.Ticks));
+        bool faded = storm.FailedAt is long at && tick - at >= fades;
+        bool goes = longer == 0 ? calm >= way.Distance
+            : enough > 0 ? (Int128)value * enough > (Int128)now * longer
+            : tryIt && (faded || (Int128)value * 2 * (storm.Wins + 1) > (Int128)now * (storm.Wins + storm.Losses + 2));
+        if (goes)
+        {
+            if (tryIt) risky.Add(first); else risky.Remove(first);
+            return true;
+        }
+        // This can only change when this calm gets longer than one of the others, or is just long enough together with the way.
+        long wait = calms.SelectMany(c => new[] { c + 1L, c - (long)way.Distance }).Append(way.Distance).Where(c => c > calm).DefaultIfEmpty(long.MaxValue).Min();
+        if (storm.FailedAt is long failed && failed + fades > tick) wait = Math.Min(wait, calm + failed + fades - tick);
+        if (wait < long.MaxValue) lookAgain = Math.Min(lookAgain ?? long.MaxValue, tick + wait - calm);
+        return false;
     }
+
+    private static bool Repeats(Gust[] wind) => Enumerable.Range(1, wind.Length / 2).Any(every => wind.Skip(every).SequenceEqual(wind.SkipLast(every)));
 
     // The way counts like the destination. Otherwise they would set off, find it isn't worth the danger and turn back, again and again (#458).
     // What they do on the spot turns nobody back. So it only has to be worth the danger there is right now, not the one they set off in (DangerScore).
-    private bool HazardAllows(Route route, long candidateValue, long hereHazardScore)
+    private bool HazardAllows(Route route, long candidateValue, long hereHazardScore, Route? setsOff = null)
     {
         long required = Math.Max(route.Distance == 0 ? Math.Min(hereHazardScore, DangerNow(route.Place)) : hereHazardScore, route.Danger);
-        return (required <= 0 || candidateValue > required) && StaysCalm(route, candidateValue);
+        return (required <= 0 || candidateValue > required) && StaysCalm(route, candidateValue, setsOff ?? route);
     }
 
     // For a place that may not be on any way they know.
