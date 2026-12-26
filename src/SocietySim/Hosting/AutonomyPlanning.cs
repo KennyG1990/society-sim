@@ -302,7 +302,7 @@ internal sealed partial class Behavior
         Route? Open(Route r) => hazardActive && !SafeToExplore(r.Place, known) ? null
             : also == null ? r : Ways(r, routes[0].Place, known, id, hazardActive).FirstOrDefault(also);
         long? since = need == null ? null : mind.Lookout?.Needs.FirstOrDefault(s => s.NeedId == need)?.Since;
-        var places = since == null ? [] : mind.Lookout!.Places.ToDictionary(p => p.SiteId, StringComparer.Ordinal);
+        var places = since == null ? null : SeenPlaces(mind.Lookout!);
         Route? best = null;
         Turn? first = null;
         foreach (var r in routes)
