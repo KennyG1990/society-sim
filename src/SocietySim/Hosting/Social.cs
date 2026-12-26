@@ -160,12 +160,13 @@ internal sealed partial class Social
     internal bool Holds(string actor, string origin) => inbox.TryGetValue(actor, out var box) && box.ContainsKey(origin);
 
     // Which of these reports they'd pass on: the first one that they can, or else the first one that they have. Then the refusal says why they can't.
+    // Nobody hears of the entry through a lie. Whoever has seen through one tells the story themselves.
     internal string? ReportToTell(string actor, IEnumerable<string> evidence, string entryId, long at)
     {
         if (!inbox.TryGetValue(actor, out var box)) return null;
         var ids = evidence.ToHashSet(StringComparer.Ordinal);
-        var held = box.Values.Where(r => r.Retracts == null && (ids.Contains(r.Origin) || ids.Contains(r.Receipt) || r.EntryId == entryId)).ToArray();
-        return (held.FirstOrDefault(r => !r.Private && r.Hops < 4 && r.Until > at && !Withdrawn(actor, r.Origin) && !IsDeception(r.Origin)) ?? held.FirstOrDefault())?.Origin;
+        var held = box.Values.Where(r => r.Retracts == null && !IsDeception(r.Origin) && (ids.Contains(r.Origin) || ids.Contains(r.Receipt) || r.EntryId == entryId)).ToArray();
+        return (held.FirstOrDefault(r => !r.Private && r.Hops < 4 && r.Until > at && !Withdrawn(actor, r.Origin)) ?? held.FirstOrDefault())?.Origin;
     }
 
     private string? EvidenceBasis(string actor, string evidenceId, long asOfTick, Func<string, SocialReport?> known, Func<string, long, bool> exposed)
@@ -537,8 +538,7 @@ internal sealed partial class Social
         if (world != null) world.CheckContact(a, e.Kind is "expose" or "courier" or "announceDelivery" ? "" : b, e.Tick);
         string reference = e.Reference ?? "";
         // A letter can have brought them something under this ID. Later it would be too late to refuse (#593).
-        if (e.Kind is "see" or "contest" or "withdraw" && inbox.TryGetValue(a, out var had) && had.ContainsKey(e.EventId))
-            throw new ArgumentException("The actor already has a report with this ID.");
+        Check(!(e.Kind is "see" or "contest" or "withdraw" && inbox.TryGetValue(a, out var had) && had.ContainsKey(e.EventId)), "the actor already has a report with this ID.");
         switch (e.Kind)
         {
             case "courier":
@@ -738,8 +738,8 @@ internal sealed partial class Social
                 if (e.Entry is { Via: null } own)
                 {
                     // Their own account of it, in the words of the chronicle. It can be passed on like any other report.
-                    Check(reference.Length > 0 && own.Kind != null && e.Subject == null && e.Predicate == null && e.Value == null && e.Until == null && !e.Private);
-                    ModuleCatalog.CheckId(own.Kind, "kind");
+                    Check(reference.Length > 0 && e.Subject == null && e.Predicate == null && e.Value == null && e.Until == null && !e.Private);
+                    ModuleCatalog.CheckId(own.Kind!, "kind");
                     if (own.Text != null) ModuleCatalog.CheckSingleLineText(own.Text, "text", 512);
                     Receive(b, new(e.EventId, a, reference, "chronicle", own.Kind!, e.Tick, e.Tick, "reported", e.EventId, null, a, 1, e.Confidence, false, long.MaxValue, null)
                     {

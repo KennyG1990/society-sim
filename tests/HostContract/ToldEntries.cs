@@ -78,6 +78,7 @@ internal static class ToldEntriesContract
         // Ann can tell Eve and Fay as well. Eve knows it already, Fay doesn't. Fay can't be a witness, but she can listen, and tell what she has seen in the chronicle.
         Require(!game.RecordSocial(Tell("t6", 8, "ann", "eve", "fire")) && game.RecordSocial(Tell("t7", 8, "ann", "fay", "fire")) && Knows(game, "fay") == "hearsay:", "Ann tells Fay herself.");
         game.RecordChronicle(new("rain", 8, "rain", 20, "It rained.\nFor hours.", Witnesses: ["fay"]));
+        Require(!game.RecordSocial(first), "The very first call again changes nothing, even much later.");
         Require(game.RecordSocial(Tell("t8", 9, "fay", "ann", "rain")) && Knows(game, "ann", "rain") == "hearsay:" && game.ReadSocial(new("ann")).Reports.Single() is { Text: null, EntryId: "rain" }, "A summary of several lines isn't passed on as text.");
         game.Dispose();
     }
@@ -96,6 +97,37 @@ internal static class ToldEntriesContract
         // Bob only knows the second report about it by its other name, the tale that brought it.
         game.RecordChronicle(new("again", 3, "drought", 50, "Still dry.", EvidenceIds: ["said"]));
         Require(game.RecordSocial(Tell("t3", 4, "bob", "eve", "again")) && Knows(game, "eve", "dry") == "hearsay:saw", "Bob tells Eve.");
+        // Ann has two reports about each of these. She can't pass on the older one, so she takes the other.
+        foreach (string what in new[] { "private", "over", "withdrawn", "far" })
+        {
+            string old = "old-" + what, good = "good-" + what;
+            SocialEvent See(string id, string who, string value) => new(id, 5, who, "see", Subject: what, Predicate: "state", Value: value);
+            if (what != "far") game.RecordSocial(See(old, "ann", "one") with { Private = what == "private", Until = what == "over" ? 6 : null });
+            else
+            {
+                game.RecordSocial(See(old, "bob", "one"));
+                foreach (var (from, to) in new[] { ("bob", "cleo"), ("cleo", "dan"), ("dan", "eve"), ("eve", "ann") }) Require(game.RecordSocial(Tell("on-" + to, 5, from, to, old)), "Setup: from one to the next.");
+            }
+            if (what == "withdrawn") game.RecordSocial(new("no-" + what, 5, "ann", "withdraw", Reference: old));
+            game.RecordSocial(See(good, "ann", "two"));
+        }
+        foreach (string what in new[] { "private", "over", "withdrawn", "far" })
+        {
+            game.RecordChronicle(new(what, 6, "news", 50, "Something about it.", EvidenceIds: ["old-" + what, "good-" + what], Witnesses: ["ann"]));
+            Require(game.RecordSocial(Tell("tell-" + what, 6, "ann", "fay", what)) && Knows(game, "fay", what) == "hearsay:good-" + what, $"{what}: Ann passes on the one that she can.");
+        }
+        // She takes back what she told Fay last. The call that told it is still the same one, although she'd pass on the other report now.
+        game.RecordSocial(new("older", 6, "ann", "see", Subject: "gate", Predicate: "state", Value: "shut")); game.RecordSocial(new("newer", 6, "ann", "see", Subject: "gate", Predicate: "color", Value: "red"));
+        game.RecordChronicle(new("gate", 6, "news", 50, "The gate.", EvidenceIds: ["older", "newer"]));
+        Require(game.RecordSocial(Tell("gate-1", 6, "ann", "fay", "gate")) && game.RecordSocial(new("sorry", 6, "ann", "withdraw", Reference: "older")) && !game.RecordSocial(Tell("gate-1", 6, "ann", "fay", "gate")), "The same call again changes nothing.");
+        Require(game.RecordSocial(Tell("gate-2", 6, "ann", "fay", "gate")) && Knows(game, "fay", "gate") == "hearsay:newer,older", $"And now she tells her about the other. (Fay hasn't heard that the first was wrong.) {Knows(game, "fay", "gate")}");
+        // Dan has lied to Bob, and Bob has found out. He tells what happened in his own words, and doesn't pass on the lie.
+        game.RecordSocial(new("wild", 6, "dan", "personality") { Personality = new(10, 90, 10, 10) });
+        game.RecordSocial(new("lie", 6, "dan", "lie", "bob", "barn", "state", "empty")); game.RecordSocial(new("look", 7, "bob", "see", Subject: "barn", Predicate: "state", Value: "full"));
+        Require(game.RecordSocial(new("caught", 7, "bob", "expose", "dan", Reference: "lie")), "Setup: Bob has found out.");
+        game.RecordChronicle(new("scandal", 7, "scandal", 50, "Dan has lied about the barn.", EvidenceIds: ["lie"]));
+        Require(Knows(game, "bob", "scandal") == "witnessed:lie" && game.RecordSocial(Tell("t4", 7, "bob", "cleo", "scandal")) && Knows(game, "cleo", "scandal") == "hearsay:" &&
+            game.ReadSocial(new("cleo")).Reports.All(r => r.Origin != "lie"), $"Bob tells Cleo: {Knows(game, "bob", "scandal")}, {Knows(game, "cleo", "scandal")}");
     }
 
     private static void WhatTheyCant(string slot)

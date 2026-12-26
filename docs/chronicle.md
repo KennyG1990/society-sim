@@ -32,7 +32,7 @@ With `chronicleTellVersion: 1`, whoever knows an entry can tell it. Name the ent
 From tick 4 on, Bob sees the entry with `basis: "hearsay"`, and can tell it in the same way.
 
 - **If the speaker has a report about it,** one that's named in `evidenceIds` or that somebody has told them, that report is passed on, with its observer, end and number of relays. If they can't pass on any of them, the call is refused and says why. So a private report keeps the entry from being told, too.
-- **If they have none but were there,** they tell it as their own account. The listener gets a report whose `origin` is the ID of the `tell`, with the entry in `subject` and `entryId`, `chronicle` as `predicate`, the entry's `kind` as `value`, and the `summary` as `text`. A `summary` of several lines is left out. The account has no end and can't be withdrawn. If the listener already knows the entry, nothing changes and `applied` is false.
+- **If they have none but were there,** or have [exposed](social.md) a lie that the entry is about, they tell it as their own account. The listener gets a report whose `origin` is the ID of the `tell`, with the entry in `subject` and `entryId`, `chronicle` as `predicate`, the entry's `kind` as `value`, and the `summary` as `text`. A `summary` of several lines is left out. The account has no end and can't be withdrawn. If the listener already knows the entry, nothing changes and `applied` is false.
 - **An entry the speaker doesn't know of** is refused with the same sentence as one that isn't there.
 - **A public entry** that they only know because it's public can't be told. Everybody can see it already.
 - If a report has the same ID as an entry, `tell` means the report.
