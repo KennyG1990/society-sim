@@ -119,8 +119,8 @@ internal static partial class DangerOnTheWayContract
         while (i < 350) Blow();
         Require(land.Mind.Storm is { Wins: > 3 } known && known.Wins > known.Losses && Meals(land) > 2, $"Trips that worked out count: {Learned(land)}. {land}");
         // Halfway there's nothing to do for her any more, so she only looks for a roof. What she does there later says nothing about the trip.
-        while (i < 700 && land.Mind is not { Storm.Risky: true, Place: "cabin", Step.Destination: "home", Step.ActionId: null }) Blow();
-        Require(land.Mind is { Storm.Risky: true, Place: "cabin" }, $"Setup: on a trip that's only just short enough. {Learned(land)}");
+        while (i < 700 && land.Mind is not { Storm.Risky: "barn", Place: "cabin", Step.Destination: "home", Step.ActionId: null }) Blow();
+        Require(land.Mind is { Storm.Risky: "barn", Place: "cabin" }, $"Setup: on a trip that's only just short enough. {Learned(land)}");
         int wins = land.Mind.Storm!.Wins, losses = land.Mind.Storm.Losses;
         land.Game.ReportNeedDelta(new("danger", "fed", Me, "food", 100 - land.Level("food"), land.Now, "guild", "fed"));
         int acts = land.Log.Count(e => e.Kind == "act");
@@ -295,19 +295,19 @@ internal static partial class DangerOnTheWayContract
             Require(land.Mind.Storm == null, $"She wasn't hungry any more: {Learned(land)}. {land}");
         }
         // A fire breaks out in front of the bread while she's still on the first road. Or a job there is called off, on the first road or on the second.
-        foreach (string what in new[] { "fire", "called off, home", "called off, barn" })
+        foreach (string what in new[] { "fire", "called off, home", "called off, barn", "over, barn" })
         {
             using var land = new Land(Path.Combine(directory, $"first-{what[^4..]}.sim"), "cabin-home:2 home-barn:3", pantries: "barn", decay: 0);
             land.Change("shelter", "cabin"); land.Learn("barn");
             int revision = 0;
             Gust(land, 10, ref revision); land.To(land.Now + 12);
             Require(land.Mind is { Place: "cabin", Step: null, Storm: null }, $"Setup: under the roof. {land}");
-            if (what == "fire") land.Lose("food", 60); else land.Commit("job", 50, "barn");
+            if (what == "fire") land.Lose("food", 60); else land.Commit("job", 50, "barn", ticks: what == "over, barn" ? 8 : 5_000);
             string road = what.EndsWith("barn") ? "barn" : "home";
             for (int i = 0; i < 40 && land.Mind.Step?.Destination != road; i++) land.To(land.Now + 1);
             Require(land.Mind.Step?.Destination == road, $"Setup: on the road. {land}");
             if (what == "fire") Require(land.Game.ReportHazard(new("fire", "site", 90, "fire", land.Now, null, 1, "watch", ["barn"])), "Setup: a fire.");
-            else Require(land.Game.SetCommitment(land.Mind.Goals!.Single(g => g.Rule.GoalId == "job").Rule with { Revision = 2, Active = false }), "Setup: called off.");
+            else if (what.StartsWith("called")) Require(land.Game.SetCommitment(land.Mind.Goals!.Single(g => g.Rule.GoalId == "job").Rule with { Revision = 2, Active = false }), "Setup: called off.");
             land.To(land.Now + 14);
             Require(land.Mind is { Place: "cabin", Storm: null }, $"{what}: {Learned(land)}. {land}");
         }
@@ -342,9 +342,9 @@ internal static partial class DangerOnTheWayContract
         string said = JsonSerializer.Serialize(land.Mind);
         land.Mind.Storm!.Wind[0] = new(1, 999);
         Require(JsonSerializer.Serialize(land.Mind) == said, "What a game gets is a copy.");
-        foreach (var (field, wrong) in new[] { ("severity", 0), ("severity", 101), ("wins", -1), ("losses", -1), ("wins", 65), ("since", -1), ("since", 9_999), ("failedAt", -1), ("failedAt", 9_999) })
+        foreach (var (field, wrong) in new[] { ("severity", 0), ("severity", 101), ("wins", -1), ("losses", -1), ("wins", 65), ("since", -1), ("since", 9_999), ("failedAt", -1), ("failedAt", 9_999), ("arrives", 5) })
             land.Damaged("Invalid memory of a storm.", mind => mind["storm"]![field] = wrong);
-        land.Damaged("Invalid memory of a storm.", mind => mind["storm"]!["risky"] = false);
+        land.Damaged("Supply a nonblank ID", mind => mind["storm"]!["risky"] = "");
         foreach (var (field, wrong) in new[] { ("severity", 0), ("severity", 101), ("ticks", 0) }) land.Damaged("Invalid memory of a storm.", mind => mind["storm"]!["wind"]![0]![field] = wrong);
         land.Damaged("Invalid memory of a storm.", mind => { var wind = mind["storm"]!["wind"]!.AsArray(); while (wind.Count < 17) wind.Add(wind[0]!.DeepClone()); });
     }

@@ -275,7 +275,7 @@ internal sealed partial class Behavior
 
     // Who decides right now, for what they've learned about the storm, and which ways would be risky for them.
     private Mind? outside;
-    private readonly HashSet<(string Place, int Distance)> risky = [];
+    private readonly Dictionary<(string Place, int Distance), HashSet<(int Distance, string Place)>> risky = [];
     // When it could be calm for long enough for something they'd go for.
     private long? lookAgain;
     private const int MaxGusts = 16;
@@ -300,27 +300,44 @@ internal sealed partial class Behavior
     }
 
     // Only trips that are risky tell them something that the wind doesn't.
+    // The place that they walk to first can be safe enough, and only the next one is risky.
     private FeltStorm? SetsOff(Mind mind, Route way) => mind.Storm is { } storm && way.Open && sites[mind.Place].Sheltered == true
-        ? storm with { Risky = risky.Contains((way.Place, way.Distance)) ? true : null } : mind.Storm;
+        ? risky.GetValueOrDefault((way.Place, way.Distance)) is { Count: > 0 } goals && goals.OrderBy(g => g.Distance).ThenBy(g => g.Place, StringComparer.Ordinal).First() is var (ticks, goal)
+            ? storm with { Risky = goal, Arrives = tick + ticks } : storm with { Risky = null, Arrives = null } : mind.Storm;
 
     private FeltStorm After(FeltStorm storm, bool won)
     {
-        if (storm.Risky != true) return storm;
-        storm = storm with { Risky = null };
+        if (storm.Risky == null) return storm;
+        storm = storm with { Risky = null, Arrives = null };
         if (storm.Wins + storm.Losses >= 64) storm = storm with { Wins = storm.Wins / 2, Losses = storm.Losses / 2 };
         return won ? storm with { Wins = storm.Wins + 1 } : storm with { Losses = storm.Losses + 1, FailedAt = tick };
     }
 
     // They were on their way to something they still want, or just about to do it, and the storm is why they flee under a roof now.
-    private bool DrivenBack(Mind before, Mind now)
+    private bool DrivenBack(Mind before, Mind now, ActorIdentities ids)
     {
-        if (now.Step?.Purpose != "shelter" || before.LastResult is not { Kind: "arrived" or "interrupted", Step: { Purpose: not ("shelter" or "return") } trip } last || last.Tick != tick) return false;
+        if (before.LastResult is not { Kind: "arrived" or "interrupted", Step: { Purpose: not ("shelter" or "return") } trip } last || last.Tick != tick) return false;
         var (open, at) = DangersNow();
-        if (open == 0 || at.GetValueOrDefault(before.Place) > open || !StillWants(before, trip)) return false;
-        // Something worse than the storm can burn where they were going, or on the way there.
-        var known = BuildPlanningKnown(before);
+        if (open == 0 || at.GetValueOrDefault(before.Place) > open) return false;
+        // Whoever waits for an order that they can't go on with goes back there instead, if the storm is too strong for what they've come for.
+        bool waits = now is { WaitsAt: { } place, Step: { Purpose: "seek", NextAction: null, Work: null, Asset: null } } && sites[place.SiteId].Sheltered == true && before.Choice?.Value <= HazardScore(open);
+        if (now.Step?.Purpose != "shelter" && !waits) return false;
+        // Something worse than the storm can burn where they were going, or on the way there. Or there's no way to do it any more.
+        return WayOf(before, trip, ids) is { } way && way.Danger <= HazardScore(open);
+    }
+
+    // The way to where they want to do what they've set off for, if they still want to and still can.
+    private Route? WayOf(Mind m, PendingStep trip, ActorIdentities ids)
+    {
+        string who = m.Profile.ActorId;
+        var known = BuildPlanningKnown(m);
+        var routes = Routes(m.Place, known, who);
+        var identity = ids.Resolve(new(ActorId: who));
+        if (m.Choice?.Reason is "order" or "shortage") return identity != null && carrying.TryGetValue(who, out string? key) ? FindWork(m, batches[key], identity, known, routes, out _)?.Path : null;
+        if (m.Choice?.Reason == "returnAsset") return PlanDueAssetReturn(m, ids, known, routes).Offer?.Path;
+        if (!StillWants(m, trip)) return null;
         string there = known.Values.FirstOrDefault(s => trip.TargetId != null && s.Targets.Any(t => t.TargetId == trip.TargetId))?.SiteId ?? trip.Destination;
-        return Routes(before.Place, known, before.Profile.ActorId).FirstOrDefault(r => r.Place == there) is not { } way || way.Danger <= HazardScore(open);
+        return routes.FirstOrDefault(r => r.Place == there);
     }
 
     // Whether there's still a reason for the trip: they still lack it, or have still promised it.
@@ -361,19 +378,18 @@ internal sealed partial class Behavior
         var first = (setsOff.Place, setsOff.Distance);
         bool tryIt = longer > 0 && enough == 0 && (just || !calms.Exists(c => c >= way.Distance));
         // What has failed fades like everything else. After that they try it once more. If the wind is different each time, that's as soon as they've forgotten the wind they had then. If it keeps repeating itself, it would only fail again.
-        long fades = storm.Wind.Length < MaxGusts || Repeats(storm.Wind) ? World.Retention : Math.Min(World.Retention, storm.Wind.Sum(g => (long)g.Ticks));
-        bool faded = storm.FailedAt is long at && tick - at >= fades;
+        bool faded = storm.FailedAt is long at && (tick - at >= World.Retention || at < storm.Since - storm.Wind.Sum(g => (long)g.Ticks) && !Repeats(storm.Wind));
         bool goes = longer == 0 ? calm >= way.Distance
             : enough > 0 ? (Int128)value * enough > (Int128)now * longer
             : tryIt && (faded || (Int128)value * 2 * (storm.Wins + 1) > (Int128)now * (storm.Wins + storm.Losses + 2));
         if (goes)
         {
-            if (tryIt) risky.Add(first); else risky.Remove(first);
+            // A longer round can come by a place a second time, so it's also about when they'd be there.
+            if (tryIt) (risky.TryGetValue(first, out var goals) ? goals : risky[first] = []).Add((way.Distance, way.Place));
             return true;
         }
         // This can only change when this calm gets longer than one of the others, or is just long enough together with the way.
         long wait = calms.SelectMany(c => new[] { c + 1L, c - (long)way.Distance }).Append(way.Distance).Where(c => c > calm).DefaultIfEmpty(long.MaxValue).Min();
-        if (storm.FailedAt is long failed && failed + fades > tick) wait = Math.Min(wait, calm + failed + fades - tick);
         if (wait < long.MaxValue) lookAgain = Math.Min(lookAgain ?? long.MaxValue, tick + wait - calm);
         return false;
     }

@@ -240,7 +240,7 @@ internal sealed partial class Behavior
                     }
                 }
                 long gain = Expected(mind, first, Expected(mind, second, joint));
-                if (gain <= 0 || hazardActive && (!HazardAllows(way, gain, hereHazardScore) || !HazardAllows(distance == 0 ? next : next with { Distance = way.Distance + first.Rule.Duration + distance }, gain, hereHazardScore, way))) continue;
+                if (gain <= 0 || hazardActive && (!HazardAllows(way, gain, hereHazardScore) || !HazardAllows(distance == 0 || UnderARoof(first.Route.Place, known) ? next : next with { Distance = way.Distance + first.Rule.Duration + distance }, gain, hereHazardScore, way))) continue;
                 yield return new(first, second, due - second.Rule.Duration, gain, way.Distance + distance);
             }
         }
@@ -521,17 +521,17 @@ internal sealed partial class Behavior
     {
         var looks = StillLooking(previous, actors[previous.Profile.ActorId]);
         // Before they plan anything else: how did the last trip go? It worked out if they've done something there, under a roof or not. If they come home for any other reason than the storm, it says nothing.
-        if (previous.Storm is { Risky: true } felt && previous.LastResult is { } last && last.Tick == tick)
+        if (previous.Storm is { Risky: { } goal } felt && previous.LastResult is { } last && last.Tick == tick)
         {
-            if (last.Kind is "completed" or "collected" or "processed" or "delivered" or "assetReturned") previous = previous with { Storm = After(felt, won: true) };
-            else if (last is { Kind: "arrived", Step.Purpose: "shelter" or "return" } && sites[last.SiteId].Sheltered == true) previous = previous with { Storm = felt with { Risky = null } };
+            if (last.SiteId == goal && tick >= felt.Arrives && last.Kind is ("completed" or "collected" or "processed" or "delivered" or "assetReturned")) previous = previous with { Storm = After(felt, won: true) };
+            else if (last is { Kind: "arrived", Step.Purpose: "shelter" or "return" } && sites[last.SiteId].Sheltered == true) previous = previous with { Storm = felt with { Risky = null, Arrives = null } };
         }
         outside = previous;
         lookAgain = null;
         risky.Clear();
         var next = Decide(previous.Lookout == null ? previous : previous with { Lookout = looks }, context, directory, memory);
         outside = null;
-        if (DrivenBack(previous, next)) next = next with { Storm = After(next.Storm ?? new(DangersNow().Open, tick, [], 0, 0), won: false) };
+        if (DrivenBack(previous, next, directory)) next = next with { Storm = After(next.Storm ?? new(DangersNow().Open, tick, [], 0, 0), won: false) };
         // What keeps them can also be over just because it has stayed calm for long enough. Then they look again, whatever they wanted to go for.
         if (next is { Step: null, Waiting: false } && lookAgain is long again && again < next.Due) next = next with { Due = again, Priority = Urgency(next.Profile, again) };
         // If they do anything else now, they've turned back.

@@ -79,7 +79,7 @@ internal static partial class DangerOnTheWayContract
             {
                 if (i >= reports * 90 && !land.Mind.Waiting) land.Game.ReportFacility(new(Me, "attic", "guild", ++reports, land.Now, true, true, []));
                 if (calm-- == 0) Gust(land, 80, ref revision); else if (calm < 0) { Gust(land, 10, ref revision); calm = random.Next(1, 6); }
-                if (land.Mind is { LastResult: { Kind: "processed" or "delivered" } done, Storm: { Risky: true } felt } && done.Tick == land.Now)
+                if (land.Mind is { LastResult: { Kind: "processed" or "delivered" } done, Storm: { Risky: "attic" } felt } && done.Tick == land.Now)
                 {
                     steps++;
                     land.To(land.Now + 1);
@@ -88,7 +88,7 @@ internal static partial class DangerOnTheWayContract
                 if (lent && !back && land.Mind.LastResult?.Kind == "assetReturned")
                 {
                     back = true;
-                    if (land.Mind.Storm is { Risky: true } before)
+                    if (land.Mind.Storm is { Risky: "attic" } before)
                     {
                         lucky++;
                         land.To(land.Now + 1);
@@ -135,7 +135,107 @@ internal static partial class DangerOnTheWayContract
                 land.To(land.Now + 1);
             }
             int meals = land.Log.Count(e => e.Kind == "act" && e.Step?.ActionId == "buy");
-            Require(meals >= 10 && Walks(land) <= (calm == 5 ? 110 : 90) && (calm > 5 || land.Mind.Storm!.Wins >= 10), $"Calms of {calm}: {meals} purchases, {Learned(land)}. {land}");
+            Require(meals >= 10 && Walks(land) <= (calm == 5 ? 110 : 90) && (calm > 5 || land.Mind.Storm!.Wins > 0), $"Calms of {calm}: {meals} purchases, {Learned(land)}. {land}");
+        }
+    }
+
+    // Something hot from the shop is needed at the market, and it cools down on the way. The shop is near enough, so it says nothing about the trip that they've been there. It's the same for somebody with a goal who eats at the barn and then goes on to the shrine.
+    private static void OnlyTheLastPlace(string directory)
+    {
+        using (var land = new Land(Path.Combine(directory, "hot.sim"), "home-shop:2 shop-market:3", pantries: "", decay: 1, more: "leaf-shop counter-market"))
+        {
+            land.Game.DefineNeed(new("heat", 10, 1));
+            land.Change("shelter", "home"); land.Learn("shop", "market");
+            land.Game.DefineAction(new("boil", 1, "leaf", 1, 1, [new("heat", 10)], Cost: 50)); land.Game.DefineAction(new("dine", 1, "counter", 1, 1, [new("heat", -5), new("food", 60)]));
+            land.Game.AddNeed(new(Me, "heat", 0)); land.Log.Clear();
+            int revision = 0;
+            Blows(land, 700, tick => tick % 7 < 4 ? 80 : 10, ref revision);
+            Require(land.Log.Any(e => e.Kind == "act" && e.Step?.ActionId == "boil") && land.Mind.Storm is { Wins: 0, Losses: > 0 } && Walks(land) < 90, $"Nothing hot ever gets there: {Learned(land)}. {land}");
+        }
+        using (var land = new Land(Path.Combine(directory, "shrine.sim"), "cabin-home:2 home-barn:1 home-shrine:4", pantries: "barn", decay: 1, more: "altar-shrine"))
+        {
+            land.Change("shelter", "cabin"); land.Learn("barn", "shrine"); land.Game.AddNeed(new(Me, "faith", 100)); land.Log.Clear();
+            Require(land.Game.SetAmbition(new(Me, "food", 1, land.Now + 8_000)), "Setup: a goal.");
+            int revision = 0, walks = 0;
+            for (int i = 0; i < 1_400; i++)
+            {
+                int at = i < 700 ? i % 12 : (i - 700) % 6;
+                if (at == 0 || at == (i < 700 ? 2 : 4)) Gust(land, at == 0 ? i < 700 ? 60 : 45 : 10, ref revision);
+                if (i == 700) { Require(land.Mind.Storm is not { Wins: > 6 }, $"The bread was near enough all the time: {Learned(land)}"); walks = Walks(land); }
+                if (i % 3 == 0 && land.Level("faith") > 0) land.Lose("faith", 1);
+                land.To(land.Now + 1);
+            }
+            Require(Walks(land) - walks < 130, $"Then the calms are too short: {Walks(land) - walks} walks. {Learned(land)}");
+        }
+    }
+
+    // There's an order that she can't go on with, and she waits for it under her roof. When a gust comes, she goes back there to wait. That's the storm as well, so she learns from it like anybody else.
+    private static void WaitsForAnOrder(string directory)
+    {
+        var walks = new List<int>();
+        foreach (bool order in new[] { false, true })
+        {
+            using var land = new Land(Path.Combine(directory, $"waits-{order}.sim"), "cabin-home:2 home-barn:2", pantries: "barn", decay: 1, execution: "host");
+            land.Change("shelter", "cabin"); land.Learn("barn", "cabin"); land.Danger = "nowhere";
+            if (order)
+            {
+                land.Game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 2, "needle")])); land.Game.ReportFacility(new(Me, "barn", "guild", 1, land.Now, false, true, ["needle"]));
+                Require(land.Game.OpenOrder(new("coat", Me, "coat", 1, "torn", "mending", 1, "whole", "barn", "guild", land.Now + 40_000, Importance: 95)), "Setup: an order.");
+            }
+            land.Log.Clear();
+            int revision = 0;
+            Blows(land, 700, tick => tick % 4 < 2 ? 38 : 10, ref revision);
+            walks.Add(Walks(land));
+            Require(land.Mind.Storm is { Losses: > 0 }, $"With an order: {order}, she knows the storm. {Learned(land)}. {land}");
+        }
+        Require(walks[1] <= walks[0] * 5 / 4, $"{walks[0]} walks without the order, {walks[1]} with it.");
+    }
+
+    // It rains the whole time, and that has never kept her from anything. A fire breaks out where she wanted to work on an order or bring something back, or the place closes. That isn't the rain's fault.
+    private static void NotTheRain(string directory)
+    {
+        foreach (string what in new[] { "a fire, an order", "a fire, a loan", "closed, an order", "closed, a loan" }) foreach (string road in new[] { "home", "attic" })
+        {
+            using var land = new Land(Path.Combine(directory, $"{what.Replace(", ", "-").Replace(' ', '-')}-{road}.sim"), "cabin-home:2 home-attic:3", execution: "host");
+            land.Change("shelter", "cabin"); land.Learn("attic"); land.Danger = "nowhere";
+            int revision = 0;
+            Gust(land, 10, ref revision); land.To(land.Now + 12);
+            Require(land.Mind is { Place: "cabin", Step: null, Storm: null }, $"Setup: under her roof. {land}");
+            land.Game.ReportFacility(new(Me, "attic", "guild", 1, land.Now, true, true, []));
+            if (what.EndsWith("order"))
+            {
+                land.Game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 2)]));
+                Require(land.Game.OpenOrder(new("coat", Me, "coat", 1, "torn", "mending", 1, "whole", "attic", "guild", land.Now + 4_000, Importance: 50)), "Setup: an order.");
+            }
+            else
+            {
+                land.Game.BindActor(new("house", "house", "institution")); land.Game.BindActor(new("keeper", "keeper", "person")); land.Game.AddNeed(new("keeper", "pay", 100)); land.Game.EnrollActor(new("keeper", "attic"));
+                Require(land.Game.BorrowAsset(new("kit", "tool", "house", "house", Me, "guild", "lent", land.Now, "cabin", "good", land.Now + 1, [new AssetReturnSite("attic")], ["keeper"], Importance: 50)), "Setup: a loan.");
+            }
+            for (int i = 0; i < 80 && land.Mind.Step?.Destination != road; i++) land.To(land.Now + 1);
+            Require(land.Mind.Step?.Destination == road, $"Setup, {what}: on the road. {land}");
+            if (what.StartsWith("a fire")) Require(land.Game.ReportHazard(new("fire", "site", 90, "fire", land.Now, null, 1, "watch", ["attic"])), "Setup: a fire.");
+            else land.Game.ReportFacility(new(Me, "attic", "guild", 2, land.Now, false, false, []));
+            land.To(land.Now + 14);
+            Require(land.Mind.Storm == null, $"{what}, on the road to {road}: {Learned(land)}. {land}");
+        }
+    }
+
+    // She cooks under her roof, and that takes long. The way to the barn is short, so it only has to stay calm for that.
+    private static void CooksFirst(string directory)
+    {
+        foreach (bool goal in new[] { false, true })
+        {
+            using var land = new Land(Path.Combine(directory, $"cooks-{goal}.sim"), "cabin-home:2 home-barn:1", pantries: "", decay: 1, more: "sofa-cabin counter-barn");
+            land.Change("shelter", "cabin"); land.Learn("cabin", "barn");
+            land.Game.DefineAction(new("cook", 1, "sofa", 1, 10, [new("tea", 10)], Cost: 50)); land.Game.DefineAction(new("dine", 1, "counter", 1, 1, [new("tea", -10), new("food", 60)]));
+            land.Game.AddNeed(new(Me, "tea", 0));
+            if (goal) Require(land.Game.SetAmbition(new(Me, "food", 1, land.Now + 5_000, Depth: 3, Budget: 200)), "Setup: a goal.");
+            land.Log.Clear();
+            int revision = 0;
+            Blows(land, 800, tick => tick % 9 < 3 ? 60 : 10, ref revision);
+            int cooks = land.Log.Count(e => e.Kind == "act" && e.Step?.ActionId == "cook"), eats = land.Log.Count(e => e.Kind == "act" && e.Step?.ActionId == "dine");
+            Require(eats >= 16 && cooks <= 2 * eats + 2, $"With a goal: {goal}, she cooks {cooks} times and eats {eats} times. {Learned(land)}");
         }
     }
 

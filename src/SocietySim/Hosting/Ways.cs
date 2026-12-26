@@ -47,7 +47,8 @@ internal sealed partial class Behavior
     }
 
     // Whether they'd be out in the storm at this place, as far as they know.
-    private bool OutInIt(string place, Dictionary<string, Sighting> known) => DangersNow().Open > 0 && !(known.TryGetValue(place, out var seen) && seen.Sheltered == true);
+    private bool OutInIt(string place, Dictionary<string, Sighting> known) => DangersNow().Open > 0 && !UnderARoof(place, known);
+    private static bool UnderARoof(string place, Dictionary<string, Sighting> known) => known.TryGetValue(place, out var seen) && seen.Sheltered == true;
 
     // The ways from the places they have asked about in this decision. Nothing they know changes while they decide.
     private sealed record WaysNow(Dictionary<string, Sighting> Known, string Actor, long Tick, long Changes)

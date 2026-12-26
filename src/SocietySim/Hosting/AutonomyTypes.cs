@@ -62,8 +62,10 @@ public sealed record Experience(string ActionId, int Version, string TargetId, i
 /// <param name="Losses">How often it has driven them back from such a trip.</param>
 public sealed record FeltStorm(int Severity, long Since, Gust[] Wind, int Wins, int Losses)
 {
-    /// <summary>They're out on such a trip.</summary>
-    public bool? Risky { get; init; }
+    /// <summary>They're out on such a trip, and this is where they want to do something.</summary>
+    public string? Risky { get; init; }
+    /// <summary>When they'd be there.</summary>
+    public long? Arrives { get; init; }
     /// <summary>When the last such trip failed. After a while they try it once more.</summary>
     public long? FailedAt { get; init; }
 }
