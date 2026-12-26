@@ -13,9 +13,11 @@ internal sealed partial class Behavior
         internal Func<Route, bool>? InTime { get; init; }
     }
     // Everything else is compared with its value. If they go on to something small because they're nearly there, that's the value of the best thing they could do instead, and then it has one of its own.
+    // Whatever counts the way as well has to take both from the same thing, so the best one is kept with it.
     private sealed record Plan(Option First, long Value, string? FollowUp = null)
     {
         internal long? Own { get; init; }
+        internal Plan? Best { get; init; }
     }
 
     private string TripToken(Mind mind, PendingStep trip) =>
@@ -249,15 +251,18 @@ internal sealed partial class Behavior
         long Lasts(Start s) => s.Arrival - tick + (s.Second ?? s.First).Rule.Duration;
         // That goes for everything they could do there, also if it's only the first of two steps.
         var going = found?.Where(f => f.First.First.Target.TargetId == trip).Select(f => f.First).ToArray() ?? [];
-        bool WorthIt(Start s) => going.Contains(s, ReferenceEqualityComparer.Instance) || going.All(g => (Int128)s.Gain * Lasts(g) > (Int128)g.Gain * Lasts(s));
-        static Plan Instead(Plan plan, long best) => plan.Value == best ? plan : plan with { Value = best, Own = plan.Value };
+        // But only for what brings at least as much for its time as the best thing overall. A quick bite is no reason to begin a slow meal there.
+        var most = going.Length == 0 ? null : found!.Select(f => f.First).OrderByDescending(s => s.Gain).ThenBy(s => s.Walk).First();
+        bool WorthIt(Start s) => going.Contains(s, ReferenceEqualityComparer.Instance) ? (Int128)s.Gain * Lasts(most!) >= (Int128)most!.Gain * Lasts(s)
+            : going.All(g => (Int128)s.Gain * Lasts(g) > (Int128)g.Gain * Lasts(s));
+        static Plan Instead(Plan plan, Plan best) => plan.Value == best.Value ? plan : plan with { Value = best.Value, Own = plan.Value, Best = best };
         if (best == null || later == null && going.Length == 0) return (best, best);
         var ahead = later?.Invoke() ?? [];
         if (going.Length == 0 && ahead.All(a => a.Value <= best.Value)) return (best, best);
         // The most valuable first, and the one with less to walk of those worth the same. So the first one that may start is the best.
         var order = found!.OrderByDescending(f => f.First.Gain).ThenBy(f => f.First.Walk).ToArray();
         var chosen = order.First(f => WorthIt(f.First));
-        if (ahead.All(a => a.Value <= chosen.First.Gain)) { var now = Instead(chosen.First.Plan, best.Value); return (now, now); }
+        if (ahead.All(a => a.Value <= chosen.First.Gain)) { var now = Instead(chosen.First.Plan, best); return (now, now); }
         // The way they like best can take too long for that.
         Start? Now((Start First, IEnumerable<Start> All) f) => f.All.FirstOrDefault(s => MayStart(ahead, s.Gain, (s.Second ?? s.First).Route.Place, s.Arrival, (s.Second ?? s.First).Rule.Duration,
             s.Second == null ? s.First.Rule.Effects : [.. s.First.Rule.Effects, .. s.Second.Rule.Effects], known, actor));
@@ -265,7 +270,7 @@ internal sealed partial class Behavior
         {
             if (Now(top) is not { } start) continue;
             var small = going.Length == 0 ? start : order.Where(f => WorthIt(f.First)).Select(Now).FirstOrDefault(s => s != null) ?? start;
-            var now = Instead(small.Plan, start.Gain);
+            var now = Instead(small.Plan, start.Plan);
             return top.First.Gain == best.Value ? (now, now) : (best, now);
         }
         return (best, null);
@@ -435,7 +440,8 @@ internal sealed partial class Behavior
         out bool nothingLeft,
         ActionRule? told = null,
         long rival = 0,
-        int? rivalWay = null)
+        int? rivalWay = null,
+        long? rivalOwn = null)
     {
         nothingLeft = false;
         exploreScore = 0;
@@ -514,7 +520,7 @@ internal sealed partial class Behavior
         bool WorthIt(Route r)
         {
             if (worth - r.Distance <= rival) return false;
-            return rivalWay is not int way || (Int128)expected * (way + 1) > (Int128)rival * Math.Max(1, r.Distance >> (mind.Lookout?.Breaks ?? 0));
+            return rivalWay is not int way || (Int128)expected * (way + 1) > (Int128)(rivalOwn ?? rival) * Math.Max(1, r.Distance >> (mind.Lookout?.Breaks ?? 0));
         }
         exploreRoute = nothingLeft
             ? NextExplorableRoute(mind, routes, known, hazardActive, r => WorthIt(r) && HazardAllows(r, worth - r.Distance, hereHazardScore), bestNeed)
@@ -915,7 +921,9 @@ internal sealed partial class Behavior
                 out var uncRoute, out _, out string? uncNeed, out _, rival: Math.Max(plan?.Value ?? 0, bestSus?.Score ?? 0),
                 rivalWay: plan == null || bestSus?.Score > plan.Value ? bestSus != null && HelpsAtZero(actor, bestSus.Rule.EffectsPerInterval) && !HardlyGetsIn(mind, bestSus.Rule) ? bestSus.Route.Distance : null
                     // What has never worked for them is no reason to stay, and neither is where they hardly get in.
-                    : HelpsAtZero(actor, plan.First.Rule.Effects) && !NeverWorked(mind, plan.First.Rule, plan.First.Target) ? plan.First.Route.Distance : null))
+                    : (HelpsAtZero(actor, plan.First.Rule.Effects) || plan.Best is { } best && HelpsAtZero(actor, best.First.Rule.Effects)) && !NeverWorked(mind, plan.First.Rule, plan.First.Target) ? plan.First.Route.Distance : null,
+                // The way is the one to what they do first, so what that brings by itself belongs to it.
+                rivalOwn: plan == null || bestSus?.Score > plan.Value ? null : plan.Own))
         {
             bestSus = null;
             plan = null;
