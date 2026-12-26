@@ -139,7 +139,7 @@ internal static partial class PromisedOnceContract
                     else
                     {
                         asleep.Game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 60)])); asleep.Game.ReportFacility(new("ada", "home", "guild", 1, 210, true, true, []));
-                        Require(asleep.Game.OpenOrder(new("coat", "ada", "coat", 1, "torn", "mending", 1, "whole", "home", "guild", 900, Importance: 60)), "Setup: an order.");
+                        Require(asleep.Game.OpenOrder(new("coat", "ada", "coat", 1, "torn", "mending", 1, "whole", "home", "guild", 900, Importance: 50)), "Setup: an order.");
                     }
                 }
                 if (asleep.Game.SustainedActivityStatus(new("ada")).Active is not [var now]) continue;
