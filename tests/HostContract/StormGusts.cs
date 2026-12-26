@@ -101,6 +101,33 @@ internal static partial class DangerOnTheWayContract
         }
     }
 
+    // The bread is under a roof as well. A trip that was only just short enough still counts as one that worked out.
+    private static void WellUnderARoof(string directory)
+    {
+        using var land = new Land(Path.Combine(directory, "well.sim"), "cabin-home:2 home-barn:1", pantries: "barn", more: "altar-cabin", decay: 1);
+        foreach (string roof in new[] { "cabin", "barn" }) land.Change("shelter", roof);
+        land.Game.AddNeed(new(Me, "faith", 100));
+        land.Learn("cabin", "barn");
+        int revision = 0, i = 0;
+        // Four ticks strong and three weak, which is just as long as the way. She wants to eat in one place and to pray in the other.
+        void Blow() { if (i % 7 is 0 or 4) Gust(land, i % 7 == 0 ? 50 : 10, ref revision); if (i % 14 == 0 && land.Level("faith") > 20) land.Lose("faith", 20); i++; land.To(land.Now + 1); }
+        // One gust drives her back, so she begins to remember.
+        Gust(land, 10, ref revision); land.Lose("faith", 80); land.Lose("food", land.Level("food") - 20);
+        for (int k = 0; k < 40 && land.Mind.Step?.Destination != "home"; k++) land.To(land.Now + 1);
+        Gust(land, 50, ref revision); land.To(land.Now + 6);
+        Require(land.Mind.Storm != null, $"Setup: driven back. {land}");
+        while (i < 350) Blow();
+        Require(land.Mind.Storm is { Wins: > 3 } known && known.Wins > known.Losses && Meals(land) > 2, $"Trips that worked out count: {Learned(land)}. {land}");
+        // Halfway there's nothing to do for her any more, so she only looks for a roof. What she does there later says nothing about the trip.
+        while (i < 700 && land.Mind is not { Storm.Risky: true, Place: "cabin", Step.Destination: "home", Step.ActionId: null }) Blow();
+        Require(land.Mind is { Storm.Risky: true, Place: "cabin" }, $"Setup: on a trip that's only just short enough. {Learned(land)}");
+        int wins = land.Mind.Storm!.Wins, losses = land.Mind.Storm.Losses;
+        land.Game.ReportNeedDelta(new("danger", "fed", Me, "food", 100 - land.Level("food"), land.Now, "guild", "fed"));
+        int acts = land.Log.Count(e => e.Kind == "act");
+        for (int tick = 0; tick < 12; tick++) { if (tick == 6) land.Lose("food", 50); Gust(land, 10, ref revision); land.To(land.Now + 1); }
+        Require(land.Mind.Storm is { Risky: null } storm && storm.Wins == wins && storm.Losses <= losses + 1 && land.Log.Count(e => e.Kind == "act") > acts, $"She goes back: {wins} and {losses} before, {Learned(land)}. {land}");
+    }
+
     // Somebody with a goal looks several steps ahead. The whole way counts for them as well.
     private static void WithAGoal(string directory)
     {
@@ -179,24 +206,29 @@ internal static partial class DangerOnTheWayContract
     // She's been out in it and stays under the roof. What she can get to without leaving it isn't worth any less to her, whether there's a bit of smoke on the way or not.
     private static void UnderTheRoof(string directory)
     {
+        // With a goal she has to earn some coins twice, and then she buys something to eat. All of that is in the cellar.
+        foreach (string first in new[] { "pray", "earn" })
         foreach (int smoke in new[] { 0, 20 })
         {
-            using var land = new Land(Path.Combine(directory, $"covered-{smoke}.sim"), "cabin-home:2 home-barn:1 cabin-cellar:2", pantries: "barn", more: "altar-cellar");
+            bool goal = first == "earn";
+            using var land = new Land(Path.Combine(directory, $"covered-{smoke}-{first}.sim"), "cabin-home:2 home-barn:1 cabin-cellar:2", pantries: "", more: goal ? "altar-barn stall-cellar counter-cellar" : "altar-cellar toy-barn");
             foreach (string roof in new[] { "cabin", "cellar" }) land.Change("shelter", roof);
-            land.Game.AddNeed(new(Me, "faith", 100));
-            land.Learn("cellar", "barn"); land.Lose("food", 90);
+            foreach (string need in new[] { "faith", "joy" }) land.Game.AddNeed(new(Me, need, 100));
+            string outside = goal ? "faith" : "joy";
+            land.Learn("cellar", "barn"); land.Lose(outside, 90);
             int revision = 0;
             for (int i = 0; i < 200 && land.Mind is not { Place: "cabin", Step: null, Storm: not null }; i++) { Gust(land, i % 2 == 0 ? 50 : 10, ref revision); land.To(land.Now + 1); }
-            land.Game.ReportNeedDelta(new("danger", "fed", Me, "food", 100 - land.Level("food"), land.Now, "guild", "fed"));
-            for (int i = 0; i < 20; i++) { Gust(land, i % 2 == 0 ? 50 : 10, ref revision); land.To(land.Now + (i % 2 == 0 ? 2 : 3)); }
-            Gust(land, 50, ref revision); land.To(land.Now + 1); Gust(land, 10, ref revision); land.To(land.Now + 2);
-            // Out in the open, one more tick wouldn't be enough for anything that's two ticks away.
+            land.Game.ReportNeedDelta(new("danger", "enough", Me, outside, 100 - land.Level(outside), land.Now, "guild", "enough"));
+            for (int i = 0; i < 20; i++) { Gust(land, i % 2 == 0 ? 50 : 10, ref revision); land.To(land.Now + (i % 2 == 0 ? 2 : 5)); }
+            Gust(land, 50, ref revision); land.To(land.Now + 1); Gust(land, 10, ref revision); land.To(land.Now + 4);
+            // It has never been calm for more than five ticks. Out in the open, one more tick wouldn't be enough for anything that's two ticks away.
             Require(land.Mind is { Place: "cabin", Step: null, Storm: { Severity: 10 } }, $"Setup: she has been driven back, and it's weak right now. {land}");
             long doubt = land.Now;
             if (smoke > 0) Require(land.Game.ReportHazard(new("smoke", "site", smoke, "smoke", doubt, null, 1, "watch", ["cellar"])), "Setup: smoke.");
-            land.Lose("faith", 100);
+            if (goal) { land.Game.AddNeed(new(Me, "coin", 0)); land.Lose("food", 95); Require(land.Game.SetAmbition(new(Me, "food", 1, land.Now + 1_000, 1, Depth: 3, Budget: 200)), "Setup: a goal."); }
+            else land.Lose("faith", 100);
             land.To(doubt + 4);
-            Require(land.Log.FirstOrDefault(e => e.Tick >= doubt && e.Kind == "act" && e.Step!.ActionId == "pray")?.Tick == doubt + 2, $"She goes at once, under a roof all the way. Doubt at {doubt}, smoke {smoke}: {land}");
+            Require(land.Log.FirstOrDefault(e => e.Tick >= doubt && e.Kind == "act" && e.Step!.ActionId == first)?.Tick == doubt + 2, $"She goes at once, under a roof all the way: {first}, smoke {smoke}, doubt at {doubt}. {string.Join(" ", land.Log.Where(e => e.Tick >= doubt).Select(e => $"{e.Tick}:{e.Kind}@{e.SiteId}"))}");
         }
     }
 
