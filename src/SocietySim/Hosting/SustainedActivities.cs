@@ -454,7 +454,7 @@ internal sealed partial class Behavior
         long orderScore = OrderValue(m, identity, batch);
         var times = new OrderTimes();
         return FindWork(m, batch, identity, known, routes, out _, dares: hazardActive ? way => HazardAllows(way, orderScore, hereHazardScore) : null, times: times) is { } work &&
-            orderScore > waiting() && !KeepsFrom(lunch(), orderScore, work.Path, times.Done, known);
+            orderScore > waiting() && !KeepsFrom(lunch(), orderScore, m, batch, identity, work, times, known, routes);
     }
 
     private string? FindDueSustainedObligation(Mind m, int ruleImportance, ActorIdentity? identity)

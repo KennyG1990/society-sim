@@ -758,7 +758,8 @@ internal sealed partial class Behavior
         bool KeepsLunch(ShortageTicketState st, long worth)
         {
             var times = new OrderTimes();
-            return KeepsFrom(lunch, worth, FindWork(mind, OnceTheirs(st, actorId), identity, known!, routes!, out _, times: times)?.Path, times.Done, known!);
+            var b = OnceTheirs(st, actorId);
+            return KeepsFrom(lunch, worth, mind, b, identity, FindWork(mind, b, identity, known!, routes!, out _, times: times), times, known!, routes!);
         }
 
         bool hasPref = HasAnyFamilyPreference(actorId);

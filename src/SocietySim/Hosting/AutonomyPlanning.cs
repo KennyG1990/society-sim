@@ -606,7 +606,7 @@ internal sealed partial class Behavior
         long HoldsBack(AssetReturnOffer? offer) => offer != null && !KeepsFrom(lunch, offer.Score, offer.Path, (offer.SiteId, tick + offer.Path.Distance + 1), known) ? waitingNeed : all;
         // They don't lie down if they'd do without something better for it, or sleep through lunch.
         bool WaitsUp(SustainedCandidate bed) => !HelpsAtZero(actor, bed.Rule.EffectsPerInterval) &&
-            bed.Score <= Math.Max(waitingNeed, lunch != null && (SleepsThrough(lunch, bed.Rule, tick + bed.Route.Distance, known) || !StillWaits(lunch, bed.Route, known)) ? lunch.Value : 0);
+            bed.Score <= Math.Max(waitingNeed, lunch != null && (SleepsThrough(lunch, bed.Rule, tick + bed.Route.Distance, known) || !StillWaits(lunch, bed.Route, bed.Score, known)) ? lunch.Value : 0);
         Plan? forGoal = null;
         if (Planner!=null)
         {
@@ -718,7 +718,7 @@ internal sealed partial class Behavior
             var ways=mind.WaitsAt?.Roads is {} old ? With(known,old) : known;
             var choice=FindWork(mind,b,identity,ways,ReferenceEquals(ways,known) ? routes : Routes(mind.Place,ways,id),out string blocker,shortages:required,dares:worthTheWay,times:times);
             // Neither does an order.
-            if (choice!=null && !KeepsFrom(lunch,value,choice.Path,times.Done,known)) waiting=waitingNeed;
+            if (choice!=null && !KeepsFrom(lunch,value,mind,b,identity,choice,times,ways,ReferenceEquals(ways,known) ? routes : Routes(mind.Place,ways,id))) waiting=waitingNeed;
             // Work ends a visit even while it can't start. Otherwise the order interrupts the same visit again and again (#391).
             string workReason=b.ShortageTicketId!=null ? "shortage" : "order";
             if (blocker=="capacityHeld" && b.Deposit==null && assetOffer==null)

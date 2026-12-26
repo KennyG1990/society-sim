@@ -147,6 +147,52 @@ internal static partial class PromisedOnceContract
             far.To(400);
             Require(far.Kept("lunch") >= opens && far.Game.OrderStatus(new("coat")).Status == "delivered", $"{(ticket ? "A ticket" : "An order")} for the inn, lunch at {opens}, {spare} to spare: lunch {far.Kept("lunch")}, {far.Life(200)}");
         }
+        // Until lunch opens, an order that's worth more to them than the food by itself doesn't make them turn around. They'd be back in time, so they go. If they also do without something better for lunch, that counts instead.
+        foreach (bool ticket in new[] { false, true }) foreach (var (importance, better) in new[] { (70, false), (90, false), (90, true) })
+        {
+            using var worth = new Land(directory, 40, "home=stew inn=toy" + (better ? " shop=shift" : ""), "home-inn:10" + (better ? " home-shop:75" : ""), host: true);
+            if (better) { Require(worth.Game.DefineAction(new("sweet", 1, "shift", 1, 1, [new("food", 100)])).Applied, "Setup: a sweet shop."); worth.See("shop", "work", "shift"); }
+            worth.See("inn", "play", "toy").To(200);
+            worth.Game.ReportFacility(new("ada", "inn", "guild", 1, 200, true, true, []));
+            worth.Game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 1)]));
+            worth.Promise("lunch", "eat", 213, 273, importance: 100).Set("food", 0);
+            if (ticket) worth.Game.PostShortageOrder(new("ticket", "coat", "coat", 1, "torn", "mending", 1, "whole", "inn", "guild", 215, Importance: importance));
+            else Require(worth.Game.OpenOrder(new("coat", "ada", "coat", 1, "torn", "mending", 1, "whole", "inn", "guild", 215, Importance: importance)), "Setup: an order.");
+            worth.To(270);
+            Require(worth.Kept("lunch") >= 213 && worth.Game.OrderStatus(new("coat")).Status == "delivered" == (importance == 90 && !better), $"{(ticket ? "A ticket" : "An order")} of importance {importance} for the inn{(better ? ", and a sweet shop" : "")}: lunch {worth.Kept("lunch")}, {worth.Game.OrderStatus(new("coat")).Status}, {worth.Life(200)}");
+        }
+        // Somebody has left the coat in the shed. They have to collect it there first, and there's time for all of it before lunch, or not if it's farther away and takes longer. It's the same if the ticket is theirs already, and if nobody has told them about the shed.
+        foreach (string whose in new[] { "nobody's", "nobody's, not told", "theirs" }) foreach (var (way, work) in new[] { (1, 2), (5, 2), (6, 7) })
+        {
+            using var coat = new Land(directory, 20, "home=stew shed=toy", $"home-shed:{way}", host: true);
+            var game = coat.Game;
+            coat.See("shed", "play", "toy").To(200);
+            game.BindActor(new("keeper", "keeper", "person")); game.AddNeed(new("keeper", "pay", 100)); game.EnrollActor(new("keeper", "shed"));
+            game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", work)]));
+            foreach (var (who, at) in new[] { ("keeper", "shed"), ("ada", "home"), ("ada", "shed") }) if (who == "keeper" || at == "home" || !whose.EndsWith("not told")) game.ReportFacility(new(who, at, "guild", 1, 200, true, true, []));
+            game.PostShortageOrder(new("ticket", "coat", "coat", 1, "torn", "mending", 1, "whole", "home", "guild", 230, Importance: 30)); game.ClaimShortageOrder(new("ticket", "keeper", "guild", 1, 200));
+            Require(game.DepositOrder(new("coat", "keeper", "coat", 1, "torn", "shed", "guild", game.OrderStatus(new("coat")).Assignment, 1, 200, 201, 1)), "Setup: the coat is in the shed.");
+            game.ReleaseShortageOrder(new("ticket", "keeper", "guild", 2, 200, "left", SiteId: "shed", DepositRevision: 1)); game.RetireActor(new("land", "gone", "keeper", 1, 0, 200, "retired"));
+            coat.Promise("lunch", "eat", 215, 239, importance: 60).Set("food", 0);
+            if (whose == "theirs") Require(game.ClaimShortageOrder(new("ticket", "ada", "guild", 3, 200)), "Setup: it's theirs.");
+            for (bool heard = false; coat.Now < 215; coat.To(coat.Now + 1))
+            {
+                Require(way < 6 || coat.Now != 204 || coat.Ada.Step == null, $"The ticket is {whose}, and there isn't enough time for it: {JsonSerializer.Serialize(coat.Ada.Step)}");
+                if (heard || coat.Now == 200 || game.ShortageStatus(new(Status: "claimed")).Tickets.Length == 0) continue;
+                heard = true;
+                if (whose.EndsWith("not told")) game.ReportFacility(new("ada", "shed", "guild", 1, coat.Now, true, true, []));
+                game.ReportPickup(new("coat", "ada", "coat", 1, "torn", "shed", "guild", game.OrderStatus(new("coat")).Assignment, 1, 1, coat.Now, 1, "ready"));
+            }
+            coat.To(240);
+            Require(game.OrderStatus(new("coat")).Status == "delivered" == (way < 6) && (way < 6 ? coat.Kept("lunch") >= 215 : coat.Life(200).StartsWith("215:eat")), $"The ticket is {whose}, the shed {way} away: {game.OrderStatus(new("coat")).Status}, lunch {coat.Kept("lunch")}, {coat.Life(200)}");
+        }
+        // They're worn out as well. A bed is just as good as lunch then, even if they sleep through it.
+        using (var worn = new Land(directory, 20, "home=stew bedroom=shift barn=bread", "home-bedroom:1 home-barn:28", bread: 90))
+        {
+            worn.Game.DefineSustainedActivity(new("doze", 1, "bedroom", 1, 1, 200, [new("fun", 2)], Importance: 50));
+            worn.See("barn", "snack", "bread").See("bedroom", "work", "shift").To(300).Promise("lunch", "eat", 306, 326).Set("food", 0); worn.Set("fun", 0);
+            Require(worn.To(303).Game.SustainedActivityStatus(new("ada")).Active.Any(a => a.ActivityId == "doze"), $"With nothing left in two ways: {worn.Life(300)}");
+        }
         // The bed is four ticks away, and nobody gets up from it within ten. That counts from when they lie down. And they don't go there if they'd have to leave again at once.
         foreach (var (opens, least, spare, goes) in new[] { (312, 10, 5, false), (312, 10, 6, true), (308, 1, 7, false), (309, 1, 7, true) })
         {
