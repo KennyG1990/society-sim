@@ -457,7 +457,10 @@ internal static class GroupPlansContract
         using var camp = new Camp(Path.Combine(directory, "proven.sim"), has: new() { ["meals"] = 2 });
         Require(camp.Game.SetGroupPlan(FoodAndRest()) && camp.Plan.Lacks[0] is { Have: 2, Enough: 6, Pressing: null }, $"One meal each is safe: {Text(camp.Plan)}");
         camp.Offer("traps", 1, "food");
-        camp.To(1); camp.Report("traps", 1, "done"); camp.Offer("traps", 2, "food"); camp.Offer("hooks", 1, "food");
+        camp.To(1); camp.Report("traps", 1, "done");
+        // Saved right after that and opened again. They aren't working on it any more, and the save doesn't say so either.
+        camp.Reopen();
+        camp.Offer("traps", 2, "food"); camp.Offer("hooks", 1, "food");
         Require(camp.Plan is { Choice: "traps" } && camp.Project("traps").Score * 3 == camp.Project("hooks").Score * 4, $"The traps have worked: {Text(camp.Plan)}");
         camp.Count("meals", 1);
         Require(camp.Plan.Lacks[0].Pressing == true, $"One meal for two: {Text(camp.Plan)}");
