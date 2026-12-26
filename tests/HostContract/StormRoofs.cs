@@ -102,16 +102,20 @@ internal static partial class DangerOnTheWayContract
     // The same roof halfway for somebody with a goal. Planning for it mustn't bring back the prayer at home that she's just left for later.
     private static void AGoalBehindTheRoof(string directory)
     {
-        foreach (string execution in new[] { "sim", "host" }) foreach (int seed in new[] { 1, 2 })
+        int all = 0, walks = 0;
+        foreach (string execution in new[] { "sim", "host" }) foreach (int seed in new[] { 7, 38 })
         {
-            using var land = new Land(Path.Combine(directory, $"behind-{execution}-{seed}.sim"), "home-hut:3 hut-barn:3", pantries: "barn", decay: 1, retention: 5_000, execution: execution, more: "altar-home");
-            land.Change("shelter", "home"); land.Change("shelter", "hut"); land.Learn("barn"); land.Danger = "nowhere"; land.Game.AddNeed(new(Me, "faith", 100));
-            Require(land.Game.SetAmbition(new(Me, "food", 1, land.Now + 5_000)), "Setup: a goal.");
+            using var land = new Land(Path.Combine(directory, $"behind-{execution}-{seed}.sim"), "home-hut:3 hut-barn:3", pantries: "barn", decay: 1, execution: execution, more: "altar-home");
+            land.Change("shelter", "home"); land.Change("shelter", "hut"); land.Learn("barn", "hut"); land.Danger = "nowhere"; land.Game.AddNeed(new(Me, "faith", 100));
+            Require(land.Game.SetAmbition(new(Me, "food", 1, land.Now + 9_000)), "Setup: a goal.");
             var random = new Random(seed);
-            int[] weather = [.. Enumerable.Range(0, 800).SelectMany(_ => Enumerable.Repeat(100, random.Next(1, 4)).Concat(Enumerable.Repeat(10, random.Next(1, 5))))];
-            var (meals, hungry) = Lives(land, 1_200, tick => weather[tick], "faith");
-            Require(meals >= 16 && hungry <= 120, $"A goal, {execution}, weather {seed}: {meals} meals, {hungry} ticks with nothing left. {Learned(land)}");
+            int[] weather = [.. Enumerable.Range(0, 1_500).SelectMany(_ => { int gust = random.Next(1, 4), calm = random.Next(1, 5); return Enumerable.Repeat(100, gust).Concat(Enumerable.Repeat(10, calm)); }).Take(1_500)];
+            var (meals, hungry) = Lives(land, 1_500, tick => weather[tick], "faith");
+            Require(meals >= 22, $"A goal, {execution}, weather {seed}: {meals} meals, {hungry} ticks with nothing left. {Learned(land)}");
+            all += hungry; walks += Walks(land);
         }
+        // If a plan that begins with a prayer at home counted as a whole, it would be 259 ticks and 1,141 walks.
+        Require(all <= 60 && walks <= 900, $"A goal behind the roof: {all} ticks with nothing left in all, {walks} walks.");
     }
 
     // She has something to bring back, and nothing else to do. So she has to notice by herself when it's calm for long enough.
