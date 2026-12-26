@@ -138,7 +138,8 @@ public sealed partial class EngineSession : IDisposable
             if (checkpoint != null)
             {
                 slot = Path.GetFullPath(checkpoint);
-                lease = new FileStream(slot + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                lease = Lock(slot + ".lock");
+                ClearUnfinished(UnfinishedOf(slot));
                 if (expectedHash != null || File.Exists(slot)) image = Read(slot, expectedHash);
                 ValidateLoadedImage(image, plan);
             }
@@ -1110,6 +1111,7 @@ public sealed partial class EngineSession : IDisposable
         if (e.Kind=="assemble" || (e.Kind is "join" or "leave" or "support" && e.Subject != null && network.Managed(e.Subject)))
             throw new ArgumentException("Managed membership comes from cooperation policies.");
         if (network.Repeated(e)) return false;
+        if (e.Kind is "courier" or "announceDelivery" or "reading" or "instruction") throw new ArgumentException("Invalid social event: only the engine writes events of this kind.");
         if (e.Subject!=null && (network.Procedure(e.Subject)!=null || e.Mandate!=null) &&
             (e.Kind is "found" or "support" or "leave" or "join") && e.Tick<SocialNow)
             throw new ArgumentException("Use the current tick for membership and voting.");
@@ -1127,13 +1129,7 @@ public sealed partial class EngineSession : IDisposable
                 throw new ArgumentException("In-transit participant cannot hold local social contact.");
         }
         if (e.Other != null && e.Kind != "expose") CheckPositionProvider(e.ActorId,e.Other);
-        if (e.Tick < (institution?.Tick??0) || e.Tick < (commerce?.Tick??0) ||
-            e.Tick < (markets?.Tick ?? MarketImageTick(image.Markets)) ||
-            e.Tick < (coalitions?.Tick ?? CoalitionImageTick(image.Coalitions)) ||
-            e.Tick < AffectTick ||
-            e.Tick < SkillsTick ||
-            e.Tick < NetworkTick)
-            throw new ArgumentException("Social input predates an existing commitment.");
+        CheckLatestCommitment(e.Tick);
         if (e.Kind == "exit" && e.Tick < CommandTick)
             throw new ArgumentException("Social exit predates existing command history.");
         if (e.Kind == "exit" && e.Tick < SensorsObserverTick(e.ActorId))
@@ -1154,6 +1150,10 @@ public sealed partial class EngineSession : IDisposable
             parkedCommandActors?.Contains(e.ActorId) == true ||
             institution?.HasFacilityRole(e.ActorId)==true))
             throw new ArgumentException("Settle existing commitments before exit. Enable dormant commerce for this check.");
+        // Who catches a lie feels betrayed. If they have felt that already about what they remember under the same ID, nothing may change (#593).
+        if (e.Kind == "expose" && affect != null && !Departed(e.ActorId) &&
+            AffectEvidenceBasis(e.ActorId, "betrayal", e.EventId, e.Other, null, e.Tick, memory, null, null).CanonicalId is string cited && affect.HasCited(e.ActorId, "betrayal", cited))
+            throw new InvalidOperationException("This evidence has already been cited for this actor and affect kind.");
         var whereabouts = e.Kind == "exit" ? behavior?.WhereaboutsOf([e.ActorId]) : null;
         bool applied = network.Apply(e,identities!,behavior);
         if (applied && whereabouts != null) behavior!.NoteChanges(whereabouts, identities!.ActorIds);
@@ -4037,6 +4037,8 @@ public sealed partial class EngineSession : IDisposable
                 throw new ArgumentException("Checkpoint export destination cannot overwrite the active session slot.");
             if (string.Equals(fullDest, slot + ".lock", pathCmp))
                 throw new ArgumentException("Checkpoint export destination cannot overwrite the active session lock.");
+            if (string.Equals(fullDest, UnfinishedOf(slot), pathCmp))
+                throw new ArgumentException("Checkpoint export destination cannot be where the active session writes its saves.");
         }
         return WriteSnapshot(fullDest, CaptureForEncoding());
     }
@@ -4113,16 +4115,41 @@ public sealed partial class EngineSession : IDisposable
         return writer.IsCompleted ? writer.GetAwaiter().GetResult() : new(ticket, "writing");
     }
 
+    // A save is written to this file first, and replaces the old one once it's complete. Nobody gives a save of their own such a name.
+    private static string UnfinishedOf(string slot) => slot + "." + Convert.ToHexStringLower(SHA256.HashData(
+        Encoding.UTF8.GetBytes("unfinished " + Path.GetFileName(slot).ToLowerInvariant())).AsSpan(0, 16)) + ".tmp";
+
+    // What a program had written when it ended in the middle of saving goes the next time (#595), even if only the last step was missing. The save itself is
+    // the last one that was reported as done. Only whoever holds the lock of the save writes there. Returns whether the place is free now. If it isn't one of our files, it stays.
+    private static bool ClearUnfinished(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                byte[] start = new byte[16];
+                int read;
+                using (var file = File.OpenRead(path)) read = file.ReadAtLeast(start, start.Length, throwOnEndOfStream: false);
+                if (read == 0 || start.AsSpan().SequenceEqual("SocietySim.Host/"u8)) File.Delete(path);
+            }
+            return !Path.Exists(path);
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return false; }
+    }
+
     private string WriteSnapshot(string path, Image snapshot)
     {
-        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        // Anybody can export to the same place at the same time, so each export needs a name of its own.
+        string temp = path == slot && ClearUnfinished(UnfinishedOf(path)) ? UnfinishedOf(path) : path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         byte[] digest;
+        bool ours = false;
         bool useEpoch = checkpointEncoding == "br2";
         bool useCompact = checkpointEncoding == "br1" || useEpoch;
         try
         {
             using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
+                ours = true;
                 output.Write(useEpoch ? EpochHeader : useCompact ? CompactHeader : Header);
                 output.Write(new byte[SHA256.HashSizeInBytes]);
                 using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -4136,7 +4163,7 @@ public sealed partial class EngineSession : IDisposable
             PublishEpochIfBr2(useEpoch, snapshot);
             return Convert.ToHexStringLower(digest);
         }
-        finally { if (File.Exists(temp)) File.Delete(temp); }
+        finally { if (ours && File.Exists(temp)) File.Delete(temp); }
     }
 
     private Image Read(string path, string? expectedHash)
@@ -4262,6 +4289,20 @@ public sealed partial class EngineSession : IDisposable
     {
         path = path[(path.StartsWith("$.", StringComparison.Ordinal) ? 2 : path.StartsWith('$') ? 1 : 0)..];
         return string.Concat(path.Take(200).Select(c => char.IsControl(c) ? '?' : c)) + (path.Length > 200 ? "..." : "");
+    }
+
+    // As long as a session has a save open, this file keeps every other one out. It goes with the session (#587). That's safe everywhere: whoever opens it like
+    // this while it's being deleted gets either a new file or none. Something else that only has the same name isn't deleted.
+    private static FileStream Lock(string path)
+    {
+        for (int tries = 0; ; tries++)
+            try
+            {
+                bool ours = new FileInfo(path) is not { Exists: true, Length: > 0 };
+                return new(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 4096, ours ? FileOptions.DeleteOnClose : FileOptions.None);
+            }
+            // On Windows, a file that is being deleted can't be opened for a moment.
+            catch (UnauthorizedAccessException) when (tries < 20) { Thread.Sleep(1); }
     }
 
     public void Dispose()

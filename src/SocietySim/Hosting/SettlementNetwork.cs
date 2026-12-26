@@ -1734,16 +1734,6 @@ internal sealed class NetworkBook
         }
         if (input.MessageId != null) ModuleCatalog.CheckId(input.MessageId, "messageId");
 
-        // Mark any in-flight messages bound to already-aborted caravans as failed.
-        foreach (var m in messages.Values.OrderBy(x => x.ScheduledArrivalTick).ThenBy(x => x.DispatchSeq))
-        {
-            if (m.Status == "inFlight" && m.CaravanId != null && caravans[m.CaravanId].Status == "aborted")
-            {
-                m.Status = "failed";
-                m.SettledTick = caravans[m.CaravanId].CompletedTick ?? input.Tick;
-            }
-        }
-
         var ready = messages.Values
             .Where(m => m.Status == "inFlight" &&
                 (input.ToSiteId == null || m.ToSiteId == input.ToSiteId) &&
@@ -1758,26 +1748,43 @@ internal sealed class NetworkBook
             .Take(input.MaxDeliveries)
             .ToArray();
 
+        // Nothing has changed so far. Halfway through it would be too late to refuse (#593).
+        string Receipt(MessageState m) => DeterministicId($"{input.EventId}/courier/{m.MessageId}");
+        bool Reachable(MessageState m) => depSeq(m.RecipientId) != null && !inTransit.ContainsKey(m.RecipientId);
+        bool Expired(MessageState m) => m.Until is long until && until <= input.Tick;
+        if (!restore && ready.FirstOrDefault(m => Reachable(m) && !Expired(m) && social.HasEventOrAnnouncement(Receipt(m), input.Tick)) is { } taken)
+            throw new ArgumentException($"Another event already has the ID '{Receipt(taken)}' that this delivery needs. Use another eventId.");
+
+        // Mark any in-flight messages bound to already-aborted caravans as failed.
+        foreach (var m in messages.Values.OrderBy(x => x.ScheduledArrivalTick).ThenBy(x => x.DispatchSeq))
+        {
+            if (m.Status == "inFlight" && m.CaravanId != null && caravans[m.CaravanId].Status == "aborted")
+            {
+                m.Status = "failed";
+                m.SettledTick = caravans[m.CaravanId].CompletedTick ?? input.Tick;
+            }
+        }
+
         List<string> deliveredIds = [];
         List<string> socialIds = [];
         int undeliverable = 0;
 
         foreach (var msg in ready)
         {
-            if (depSeq(msg.RecipientId) == null || inTransit.ContainsKey(msg.RecipientId))
+            if (!Reachable(msg))
             {
                 msg.Status = "undeliverable";
                 msg.SettledTick = input.Tick;
                 undeliverable++;
                 continue;
             }
-            if (msg.Until is long u && u <= input.Tick)
+            if (Expired(msg))
             {
                 msg.Status = "expired";
                 msg.SettledTick = input.Tick;
                 continue;
             }
-            string socialEvId = DeterministicId($"{input.EventId}/courier/{msg.MessageId}");
+            string socialEvId = Receipt(msg);
             var courierEv = new SocialEvent(
                 socialEvId,
                 input.Tick,
