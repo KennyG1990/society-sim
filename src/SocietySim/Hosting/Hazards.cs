@@ -347,6 +347,8 @@ internal sealed partial class Behavior
         var calms = CalmsBefore(storm, value);
         // What came after a calm like the last one tells them more than the rest.
         List<int> next = [.. calms.Where((_, i) => i > 0 && calms[i - 1] == calms[^1])];
+        // If all of them have repeated themselves, they know which one it is this time. Otherwise some would set off in the same wrong one each time (#661). Less than two whole rounds isn't enough for that: in changeable weather it's only chance.
+        if (Enumerable.Range(1, calms.Count / 2).FirstOrDefault(every => calms.Skip(every).SequenceEqual(calms.SkipLast(every))) is > 0 and var turns) next = [calms[^turns]];
         if (!next.Exists(c => c >= calm)) next = calms;
         int longer = next.Count(c => c >= calm), enough = next.Count(c => c > calm + way.Distance);
         bool just = next.Contains((int)Math.Min(calm + way.Distance, int.MaxValue));
