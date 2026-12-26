@@ -276,10 +276,15 @@ internal sealed partial class Behavior
     // What whoever decides right now has learned about this storm.
     private FeltStorm? gusts;
 
-    // They notice when it gets weaker than when it drove them back, and for how long.
-    private FeltStorm? Feel(FeltStorm? storm) => storm == null || !AnyGlobalHazardActive() ? null
-        : DangersNow().Open < storm.Severity ? storm with { Since = storm.Since ?? tick }
-        : storm.Since is long since ? storm with { Lull = tick - since, Since = null } : storm;
+    // They notice when it gets weaker than when it drove them back, and for how long. On the way from one place to the next they feel it, too: it changed when the last global hazard was
+    // reported, but not before they thought about it the last time.
+    private FeltStorm? Feel(Mind mind)
+    {
+        if (mind.Storm is not { } storm || !AnyGlobalHazardActive()) return null;
+        long changed = Math.Max(storm.Tick, hazards.Values.Where(h => h.Scope == "global" && IsHazardEffective(h)).Max(h => h.Tick));
+        return DangersNow().Open < storm.Severity ? storm with { Tick = tick, Since = storm.Since ?? changed }
+            : storm.Since is long since ? storm with { Tick = tick, Lull = Math.Max(0, changed - since), Since = null } : storm with { Tick = tick };
+    }
 
     // Somebody who gives up a trip because of a storm would set off again in the next lull, and give up again in the next gust, for good (#565). So a way through it has to be worth the
     // gust that drove them back, unless it stays weak long enough: by what they saw last time, or because by now it's been weaker for longer than that, and for as long as the way takes.

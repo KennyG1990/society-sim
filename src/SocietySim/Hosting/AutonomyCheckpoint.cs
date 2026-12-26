@@ -372,7 +372,7 @@ internal sealed partial class Behavior
     private void ValidateHistory(Mind mind)
     {
         ValidateLookout(mind);
-        Require(mind.Storm == null || mind.Storm.Severity is > 0 and <= 100 && mind.Storm.Lull >= 0 && mind.Storm.Lull <= tick && !(mind.Storm.Since < 0) && !(mind.Storm.Since > tick), "Invalid memory of a storm.");
+        Require(mind.Storm == null || mind.Storm.Severity is > 0 and <= 100 && mind.Storm.Tick >= 0 && mind.Storm.Tick <= tick && mind.Storm.Lull >= 0 && mind.Storm.Lull <= tick && !(mind.Storm.Since < 0) && !(mind.Storm.Since > tick), "Invalid memory of a storm.");
         var visited = new HashSet<string>(StringComparer.Ordinal);
         foreach (var sight in mind.Sightings)
         {

@@ -55,9 +55,10 @@ public sealed record Experience(string ActionId, int Version, string TargetId, i
     public long? FailedAt { get; init; }
 }
 /// <param name="Severity">How strong it was when it drove them back last.</param>
+/// <param name="Tick">When they thought about it last.</param>
 /// <param name="Lull">How long it was weaker than that the last time.</param>
 /// <param name="Since">Since when it's weaker than that now.</param>
-public sealed record FeltStorm(int Severity, long Lull = 0, long? Since = null);
+public sealed record FeltStorm(int Severity, long Tick, long Lull = 0, long? Since = null);
 /// <summary>How often they got in for a long activity, since they were turned away there for the first time. Whoever has never been turned away has no record.</summary>
 public sealed record StayExperience(string ActivityId, int Version, int Wins, int Losses)
 {
