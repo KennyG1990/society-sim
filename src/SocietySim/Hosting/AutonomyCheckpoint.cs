@@ -370,6 +370,10 @@ internal sealed partial class Behavior
 
     private void ValidateHistory(Mind mind)
     {
+        if (mind.Faded is { } faded)
+            Require(faded.Length is > 0 and <= MaxFaded && faded.All(p => sites.ContainsKey(p.SiteId) && p.SiteId != mind.Place && p.Tick >= 0 && p.Tick <= tick) &&
+                faded.Zip(faded.Skip(1)).All(p => p.First.Tick > p.Second.Tick || p.First.Tick == p.Second.Tick && string.CompareOrdinal(p.First.SiteId, p.Second.SiteId) < 0) &&
+                faded.DistinctBy(p => p.SiteId, StringComparer.Ordinal).Count() == faded.Length, "Invalid forgotten places.");
         var visited = new HashSet<string>(StringComparer.Ordinal);
         foreach (var sight in mind.Sightings)
         {

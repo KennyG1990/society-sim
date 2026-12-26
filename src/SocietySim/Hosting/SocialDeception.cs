@@ -254,7 +254,7 @@ internal sealed partial class Social
                 d.ContradictedOrigin, d.KnownValue, d.ClaimedValue, d.Exposed, honesty);
         }
         if (ev.Kind == "tell")
-            return CheckForwardedVeracity(ev, ev.Reference!, ev.Other!, honesty);
+            return CheckForwardedVeracity(ev, ReportToldBy(ev)!, ev.Other!, honesty);
         if (ev.Kind == "courier")
         {
             string origin = ev.Reference ?? ev.EventId;

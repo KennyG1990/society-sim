@@ -6,7 +6,7 @@ Enable identity and behavior and check commitmentVersion 1. After [enrollment](a
 {"actorId":"a","goalId":"route","authority":"dispatch","revision":1,"actionId":"carry","targetId":"bin","start":2,"end":10,"period":20,"importance":40,"urgency":10,"estimatedCost":5,"interruptible":true}
 ```
 
-Start is inclusive. Finish by end, with travel included. Period zero means once. A positive period must cover the full window. Target is optional. Use consecutive revisions by the same authority. The trusted adapter authenticates who can use each authority. Keep the actor, authority, goal ID, action, target and window fixed. Use active=false to revoke future starts. Keep pending physical outcomes under their current executor. An actor holds up to 32 commitments and [forgets old ones](#a-full-list) when it needs room. Enabling a goal takes its matching action and target out of unrestricted planning for this actor. Use a separate action ID for unrelated discretionary work.
+Start is inclusive. Finish by end, with travel included. Period zero means once. A positive period must cover the full window. Target is optional. Use consecutive revisions by the same authority. The trusted adapter authenticates who can use each authority. Keep the actor, authority, goal ID, action, target and window fixed. Use active=false to revoke future starts. Keep pending physical outcomes under their current executor. An actor holds up to 32 commitments and [forgets old ones](#a-full-list) when it needs room. Until a commitment is over, the actor [keeps its action and target for it](#what-theyve-promised-they-keep-for-it). Use a separate action ID for unrelated work that shouldn't wait for that.
 
 ## A full list
 
@@ -15,7 +15,6 @@ With 32 commitments, a new one takes the place of the one that ended longest ago
 - **Ended** means that a one-off's window is over, or that a commitment was revoked. It must have ended before the current tick. A recurring commitment goes on until you revoke it.
 - **What stays:** a commitment that the actor's current step was started for. One with a `family` stays too if the step began in its window, because a failure still counts for that family.
 - **Help** that names a commitment keeps it until the help's `until`, or until you revoke the commitment or switch the help off.
-- **The last commitment for an action and target** goes only when no other can. As long as it's there, the actor doesn't choose that action by itself. Once it's gone, the actor may.
 - **Directions** for a commitment leave with it.
 - **Agreements** get room in the same way when they're accepted.
 
@@ -28,6 +27,15 @@ Late calls:
 - **Don't repeat the first call after revoking.** Once a revoked commitment is dropped, that call would create it again if it recurs or its window is still open.
 
 `autonomyStatus.actor.goals` shows `revokedAt`, the tick in which a commitment was revoked. It's also in the save, so older engines can't open a save with a commitment that was revoked on this version. Saves from older versions open. Their revoked commitments have no such tick and are dropped first.
+
+## What they've promised, they keep for it
+
+As long as a commitment is still to come, the actor doesn't do its action at its target for a need. Without a `targetId`, that goes for every target. The next window of a recurring commitment counts as still to come. There are two exceptions:
+
+- **A need at 0 doesn't wait.** If the action helps it, they do it without waiting for the commitment, even if nothing is left for it then. Only if they'd still be busy when the window opens, or only get to the place after that, and would miss it because of that, do they leave the action for the commitment. Until then they do anything else that they can. They don't look around for the need that it helps, and don't go home. If they'd be too late for the commitment everywhere and know of nothing else that helps, they don't wait. Neither do they if the action would never be worth it to them, or not worth the [danger](autonomy-rules.md#transient-hazards-and-shelter-seeking-transienthazardsversion-1) there.
+- **A commitment that's over no longer matters:** its window has passed, it has been fulfilled and doesn't come up again, or you have revoked it.
+
+If they should only ever do something because it was agreed on, use [`agreementOnly`](agreements.md).
 
 ## Being on time
 
@@ -51,7 +59,7 @@ What counts as a later commitment, and how the way is measured:
 - They reach the place, and start what they do there, before they'd have to leave for the commitment. If they remember its place, that's when it opens. With directions, they'd leave earlier, to be there when it opens. So they don't set off just to turn back.
 - What they do there can take longer than that. They may arrive after the commitment opens, as long as there's still time for the work and the directions still hold.
 
-A need at 0 doesn't wait. They meet it or explore for it at once, even if they miss the commitment. Otherwise the need could stay at 0 for good when commitments come up so often that the way never fits in between. An open commitment still comes first if it's worth more. At a place they know, it comes before exploring even if it's worth less.
+A need at 0 doesn't wait. They meet it or explore for it at once, even if they miss the commitment. Otherwise the need could stay at 0 for good when commitments come up so often that the way never fits in between. An open commitment still comes first if it's worth more. At a place they know, it comes before exploring even if it's worth less. The one need at 0 that does wait is one that [something they've promised for soon](#what-theyve-promised-they-keep-for-it) helps.
 
 A work order they can go on with, borrowed things that are due and long activities don't give way to a later commitment. For long activities that is planned ([#429](https://github.com/KennyG1990/society-sim/issues/429)). If they can work on the order again after they have left, they only turn back if it's worth more than the commitment, even if the way gets shorter and there would be time. If they can start on it right where they are, finish it and still be on time, they do that first. Either way they don't stop for anything else that's worth less than the commitment, unless a need is at 0. After it they'd do the order and come too late. If they come too late for this window of a commitment that recurs, they are back with the order until it's time for the next one. On the way they only claim a shortage ticket that is worth more than the commitment, so others can take the rest. Whoever comes too late while there's danger where they are looks for shelter until then. While a finished order still [holds a place](reusable-capacity.md) that the host has to free, they stay with it.
 

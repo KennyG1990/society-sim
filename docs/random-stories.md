@@ -16,11 +16,11 @@ dotnet run --project tests/HostContract -c Release
 | `STORYTELLERS=2` | how many at the same time, 4 by default |
 | `STORY=file` | tells one printed story again |
 | `STORYCOUNTS=file` | writes down how often each command works out in the stories, and why the others are refused |
-| `STORYCIRCLES=1` | also looks for people who walk back and forth for good (see below) |
+| `STORYCIRCLES=1` | also looks for people who walk back and forth for good, and in every story for people who starve (see below). That takes about ten times as long |
 | `STORYMODULE=deliberation` | every world has this module |
 | `STORYWITHOUT=social` | plays the same worlds with and without a module, and prints what's different |
 
-The same number always gives the same story, on every system.
+The same number always gives the same story, on every system. The last line has a digest of all of them, to compare two systems or two runs.
 
 ## Read what it prints
 
@@ -47,8 +47,10 @@ A mistake that has been fixed gets a test of its own. The stories can change whe
 | Names don't matter | a second world uses other names in the same order, full of characters that somebody might use to join names | `StoryNames.cs` |
 | Nothing comes from nowhere | coins, goods and what's on the shelves are counted before and after every step | `StoryCounts.cs` |
 | Nobody knows what they can't | a plain list of who has ever known what. Whatever somebody has heard, somebody told them who knew it | `StoryKnowledge.cs` |
+| A damaged save opens or is refused | after the story, 16 single values of the save are changed, one at a time. It opens and can be saved again, or it ends in `InvalidDataException` | `StoryDamage.cs` |
 | The engine never crashes | any exception that isn't a refusal | `Story.cs` |
-| Nobody walks back and forth for good | after the story nothing changes any more. Whoever sets off for something 24 times in a row between the same few places and never does it breaks the rule | `StoryCircles.cs`, only with `STORYCIRCLES=1` |
+| Nobody starves beside food | after the story nothing changes any more, for 600 ticks. If somebody has nothing left of a need for 300 of them and does nothing about anything, there must be nothing that helps within reach. This has its own plain map | `StoryCircles.cs`, in every tenth story |
+| Nobody walks back and forth for good | after the story nothing changes any more. Whoever sets off for something 14 times in a row between no more than three places and never does it breaks the rule | `StoryCircles.cs`, only with `STORYCIRCLES=1` |
 
 The last one is switched off because the engine still breaks it: [#490](https://github.com/KennyG1990/society-sim/issues/490) and [#472](https://github.com/KennyG1990/society-sim/issues/472) are open.
 
@@ -64,7 +66,7 @@ Then plant a mistake in the engine and check that the rule finds it.
 
 New commands turn up by themselves: the tester reads what each command takes and fills it in by name and type. Most of those calls are refused, because a made-up order belongs to nobody. What has to fit together is written in `StoryScenes.cs` (things that happen on the way) and `StoryBeginnings.cs` (what's there from the start). `STORYCOUNTS` shows where that's worth it.
 
-**Commands that hardly ever work out in the stories so far** are only tested for refusing properly: NEVER.
+In the first 200 stories, 202 of the 271 commands work out at least once. The others, such as `retireActor` or `chooseAction`, need more than chance: a token, a reply that fits, or somebody in a certain state. So far the stories only test that these are refused properly.
 
 ## What a module changes
 

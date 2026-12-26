@@ -132,6 +132,8 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
     public JourneyStop? LastStop { get; init; }
     public TerminalRecord? Terminal { get; init; }
     public ShelterState? Shelter { get; init; }
+    /// <summary>Places that they've forgotten, and when they were there last. Whoever looks around takes the ones they haven't seen for longer.</summary>
+    public FadedPlace[]? Faded { get; init; }
     /// <summary>Where they waited to go on with their order, while they're away from there.</summary>
     public WaitingPlace? WaitsAt { get; init; }
     /// <summary>Where they had looked for shelter before they did something else. The storm still goes on.</summary>
@@ -140,6 +142,7 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
     public ActionSuppression[]? Suppressions { get; init; }
     public DelayedOutcomes? Delayed { get; init; }
 }
+public sealed record FadedPlace(string SiteId, long Tick);
 public sealed record WaitingPlace(string SiteId, string OrderId)
 {
     /// <summary>The roads at places they've passed since and would have forgotten by now, so that they find the way back.</summary>

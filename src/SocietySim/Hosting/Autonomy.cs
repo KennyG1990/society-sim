@@ -399,7 +399,7 @@ internal sealed partial class Behavior
             {
                 Sightings = actor.Sightings.Select(CopySighting).ToArray(),
                 Techniques = [.. actor.Techniques], Experience = [.. actor.Experience],
-                Goals=actor.Goals?.ToArray(), Directions=actor.Directions?.ToArray(),
+                Goals=actor.Goals?.ToArray(), Directions=actor.Directions?.ToArray(), Faded=actor.Faded?.ToArray(),
                 Help=actor.Help is {} h ? h with { Policy=CopyHelp(h.Policy) } : null,
                 HelpConcerns=actor.HelpConcerns?.Select(CopyConcernState).ToArray(),
                 Shelter=CopyShelter(actor.Shelter), Looked=CopyShelter(actor.Looked),

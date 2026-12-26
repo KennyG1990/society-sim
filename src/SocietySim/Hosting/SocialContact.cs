@@ -5,7 +5,7 @@ internal sealed partial class Behavior
     private Social? society;
     private readonly Dictionary<string, SortedSet<string>> contacts = new(StringComparer.Ordinal);
     internal Func<bool>? SocialExchangeActive { get; set; }
-    internal Action<long, string, string, string, string, string?>? SocialExchangeDelta { get; set; }
+    internal Action<long, string, string, string, string, string?, bool>? SocialExchangeDelta { get; set; }
     internal long Now => tick;
     internal void RequireExternal(string actor) =>
         Require(!minds.ContainsKey(actor) && actors.GetValueOrDefault(actor)?.Last?.State != "pending",

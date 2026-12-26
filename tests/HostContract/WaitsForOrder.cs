@@ -343,6 +343,22 @@ internal static partial class InTimeForLaterContract
         }
     }
 
+    // They can't go on with the order, and there's bread right here that they've promised for lunch, which is soon (#579). So they neither leave for food nor eat before.
+    private static void LunchBesideTheOrder(string root)
+    {
+        using var land = new Land(Path.Combine(root, "lunch.sim"), "home-lane:1 lane-side:1", execution: "host", twoDesks: "home", bench: "bread", meal: 20);
+        land.Game.AddNeed(new(Me, "food", 100));
+        Give(land, "closed", 50, within: 5_000);
+        land.To(30);
+        Require(land.Mind.Place == "home" && land.Game.SetCommitment(new(Me, "lunch", "guild", 1, "eat", 42, 62, 60)), "Setup: they wait for the order.");
+        Loses(land, "food", 100);
+        land.To(65);
+        Require(Ate(land) == 42 && land.Done("lunch") == 42 && !land.Log.Any(e => e.Tick > 30 && e.Step?.Destination is "lane" or "side"), $"They stay, and have their lunch. {land}");
+        Shop(land, "home", 2, true);
+        land.To(90);
+        Require(OrderDone(land), $"Then they go on with the order. {land}");
+    }
+
     // Four long roads lead to the bread, and by the time they've eaten they've forgotten the first ones. They find their way back all the same.
     private static void LongWayBack(string root)
     {
