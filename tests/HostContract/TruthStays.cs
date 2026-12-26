@@ -16,6 +16,7 @@ internal static class TruthStaysContract
         SomebodyHeardLater(Path.Combine(directory, "later.sim"));
         ByLetter(Path.Combine(directory, "letter.sim"));
         SeenAndWithdrawnLater();
+        InTheSameTick();
         OnlyTheEngine(Path.Combine(directory, "marks.sim"));
         int told = 0;
         Parallel.For(0, 60, new() { MaxDegreeOfParallelism = 4 }, seed => Interlocked.Add(ref told, AnyTown(Path.Combine(directory, $"town-{seed}.sim"), seed)));
@@ -129,6 +130,22 @@ internal static class TruthStaysContract
         game.RecordSocial(new("wrong", 6, "ada", "withdraw", Reference: "door"));
         game.RecordSocial(Tell("spread", 6, "bob", "dan", "door"));
         Require(Truth(game, "right") == "sincere" && Truth(game, "too") == "sincere" && Truth(game, "spread") == "honestError:shut:shut", $"In the same tick, what comes first counts: {Truth(game, "right")} {Truth(game, "too")} {Truth(game, "spread")}");
+    }
+
+    // It's taken back in the same tick, and Eve is there. Only what comes first counts.
+    private static void InTheSameTick()
+    {
+        using var game = Town(null);
+        game.AnnounceSocial(new("fair", 1, "square", "fair", "state", "on", LearnUntil: 20, Until: 50, PresentActors: ["ada", "eve"]));
+        game.RecordSocial(Tell("before", 2, "ada", "bob", "fair"));
+        Require(game.AnnounceSocial(new("sorry", 2, "square", LearnUntil: 8, PresentActors: ["eve"]) { Retracts = "fair" }).Delivered == 1, "Setup: Eve hears it.");
+        game.RecordSocial(Tell("after", 2, "ada", "cleo", "fair"));
+        Require(Truth(game, "before") == "sincere" && Truth(game, "after") == "honestError::", $"{Truth(game, "before")} {Truth(game, "after")}");
+        // Two people see something else at the same time. The one with the first ID is named, whoever was faster.
+        game.RecordSocial(See("door", 3, "ada", "door", "open"));
+        game.RecordSocial(See("z", 4, "dan", "door", "shut")); game.RecordSocial(See("a", 4, "eve", "door", "gone"));
+        game.RecordSocial(Tell("old", 4, "ada", "bob", "door"));
+        Require(Truth(game, "old") == "honestError:a:gone", Truth(game, "old"));
     }
 
     private static void OnlyTheEngine(string slot)
