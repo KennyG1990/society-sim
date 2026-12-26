@@ -625,7 +625,10 @@ internal sealed partial class Behavior
         var lunch = WaitsFor(mind, actor, identity, known, routes, Later);
         long waiting = Math.Max(waitingNeed, lunch?.Value ?? 0), all = waiting;
         // A loan that they can bring back in time doesn't have to wait for lunch.
-        long HoldsBack(AssetReturnOffer? offer) => offer != null && !KeepsFrom(lunch, offer.Score, (offer.SiteId, tick + offer.Path.Distance + 1), known) ? waitingNeed : all;
+        long HoldsBack(AssetReturnOffer? offer) => offer != null && !KeepsFrom(lunch, offer.Score, offer.Path, (offer.SiteId, tick + offer.Path.Distance + 1), known) ? waitingNeed : all;
+        // They don't lie down if they'd do without something better for it, or sleep through lunch.
+        bool WaitsUp(SustainedCandidate bed) => !HelpsAtZero(actor, bed.Rule.EffectsPerInterval) &&
+            (bed.Score <= waitingNeed || lunch?.All.Any(l => bed.Score <= l.Value && (SleepsThrough(l, bed.Rule, tick + bed.Route.Distance, known) || !StillWaits(l, bed.Route, bed.Score, known))) == true);
         Plan? forGoal = null;
         if (Planner!=null)
         {
@@ -660,8 +663,9 @@ internal sealed partial class Behavior
         bool orderPreemptsSus = false;
         bool checkedSus = false;
         SustainedCandidate? bestSus = null;
+        // A bed they don't go to because of lunch doesn't keep them from an order either.
         bool IsSustainedSuppressed(SustainedCandidate candidate) =>
-            orderPreemptsSus ||
+            orderPreemptsSus || lunch != null && WaitsUp(candidate) ||
             (mind.Choice?.Reason == "commitment" && plan != null &&
              mind.Choice.GoalId is string cgId &&
              mind.Goals?.FirstOrDefault(g => g.Rule.GoalId == cgId)?.Rule is { } cgRule &&
@@ -680,7 +684,7 @@ internal sealed partial class Behavior
             {
                 // Whoever has left for a commitment doesn't take on work that's worth less. They would only carry it along.
                 long left = previous.Choice?.Reason == "investigate" ? Later().FirstOrDefault(HasLeftFor)?.Value ?? 0 : 0;
-                long shortageFloor = Math.Max(Math.Max(Math.Max(plan?.Value ?? 0, waiting), assetValue), left);
+                long shortageFloor = Math.Max(Math.Max(Math.Max(plan?.Value ?? 0, waitingNeed), assetValue), left);
                 if (sustainedRulesByVersion.Count > 0)
                 {
                     bestSus = BestSustainedCandidate(mind, actor, identity, known, routes, hazardActive, hereHazardScore, null);
@@ -690,7 +694,7 @@ internal sealed partial class Behavior
                     if (bestSus != null && bestSus.Score > shortageFloor)
                         shortageFloor = bestSus.Score;
                 }
-                TryClaimAutonomousShortage(mind,identity,shortageFloor,known,hazardActive,hereHazardScore,routes);
+                TryClaimAutonomousShortage(mind,identity,shortageFloor,known,hazardActive,hereHazardScore,routes,lunch);
             }
         }
 
@@ -736,7 +740,7 @@ internal sealed partial class Behavior
             var ways=mind.WaitsAt?.Roads is {} old ? With(known,old) : known;
             var choice=FindWork(mind,b,identity,ways,ReferenceEquals(ways,known) ? routes : Routes(mind.Place,ways,id),out string blocker,shortages:required,dares:worthTheWay,times:times);
             // Neither does an order.
-            if (choice!=null && !KeepsFrom(lunch,value,times.Done,known)) waiting=waitingNeed;
+            if (choice!=null && !KeepsFrom(lunch,value,mind,b,identity,choice,times,ways,ReferenceEquals(ways,known) ? routes : Routes(mind.Place,ways,id))) waiting=waitingNeed;
             // Work ends a visit even while it can't start. Otherwise the order interrupts the same visit again and again (#391).
             string workReason=b.ShortageTicketId!=null ? "shortage" : "order";
             if (blocker=="capacityHeld" && b.Deposit==null && assetOffer==null)
@@ -885,7 +889,7 @@ internal sealed partial class Behavior
                 bestSus = null;
         }
         long topCompetitor = Math.Max(plan?.Value ?? 0, Math.Max(assetValue, orderActionable ? orderScore : 0));
-        if (bestSus != null && (bestSus.Score <= topCompetitor || bestSus.Score <= Math.Max(waitingNeed, lunch != null && SleepsThrough(lunch, bestSus.Rule, tick + bestSus.Route.Distance, known) ? lunch.Value : 0) && !HelpsAtZero(actor, bestSus.Rule.EffectsPerInterval)))
+        if (bestSus != null && (bestSus.Score <= topCompetitor || WaitsUp(bestSus)))
             bestSus = null;
         long rival = Math.Max(Math.Max(plan?.Value??0, assetValue), bestSus?.Score ?? 0);
         var search = assigned || thinking ? null
