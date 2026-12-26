@@ -1,4 +1,5 @@
 #nullable enable
+using System.Text.Json;
 using SocietySim.Hosting;
 
 /// <summary>With nothing left, they compare when each thing they could do would help (#603).</summary>
@@ -85,12 +86,14 @@ internal static partial class PromisedOnceContract
             only.To(200).Promise("lunch", "eat", 203, 207, importance: 1).Set("food", 0); only.Set("rest", 60);
             for (; only.Now < 203; only.To(only.Now + 1)) Require(only.Game.SustainedActivityStatus(new("ada")).Active.Length == 0, $"They lie down at {only.Now}, and there's nothing but lunch.");
         }
-        // Lunch is more important than sleep. But once they sleep that deeply, they can't get up for it.
-        using (var deep = new Land(directory, 4, "home=stew barn=bread", "home-barn:28", stew: 20, bread: 90))
+        // Lunch is more important than a good dream. But once they dream that deeply, they can't get up for it, or only every ten ticks. If one of these moments is right when lunch opens, they do lie down.
+        foreach (var (what, sleeps) in new[] { ("deep", false), ("light", false), ("short", true) })
         {
-            deep.Game.DefineSustainedActivity(new("deep", 1, "home", 1, 40, 200, [new("rest", 2)], Importance: 10));
-            deep.See("barn", "snack", "bread").To(200).Promise("lunch", "eat", 203, 207).Set("food", 0); deep.Set("rest", 20);
-            for (; deep.Now < 203; deep.To(deep.Now + 1)) Require(deep.Game.SustainedActivityStatus(new("ada")).Active.All(a => a.ActivityId != "deep"), $"They fall asleep at {deep.Now}, too deeply for lunch.");
+            using var deep = new Land(directory, 4, "home=stew barn=bread", "home-barn:28", stew: 20, bread: 90);
+            deep.Game.DefineSustainedActivity(new(what, 1, "home", 1, what == "deep" ? 40 : 1, 200, [new("fun", 2)], Importance: 10, SafeInterruptInterval: what == "light" ? 10 : what == "short" ? 2 : 1, SafeToInterruptBeforeMin: what != "deep"));
+            deep.See("barn", "snack", "bread").To(200).Promise("lunch", "eat", 203, 207, importance: 20).Set("food", 0); deep.Set("fun", 20);
+            deep.To(202);
+            Require(deep.Game.SustainedActivityStatus(new("ada")).Active.Any(a => a.ActivityId == what) == sleeps, $"A {what} dream before lunch: {JsonSerializer.Serialize(deep.Game.SustainedActivityStatus(new("ada")).Active)}");
         }
         // An order at home that takes long. Lunch opens in two ticks. Only if the order is worth more than lunch and the bread do they begin with it.
         foreach (int importance in new[] { 10, 30, 90 })
