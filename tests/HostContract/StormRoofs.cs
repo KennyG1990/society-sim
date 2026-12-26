@@ -245,6 +245,57 @@ internal static partial class DangerOnTheWayContract
         }
     }
 
+    // Each time somebody turns around while they flee under a roof, they know where they're going, and it counts how it went. They don't do it in a gust, nor for a place that's on fire. It's the same if they want to do two things in a row.
+    private static void TurnsAround(string directory)
+    {
+        foreach (var (what, roads, roofs, things) in new[]
+        {
+            ("bread", "cabin-home:3 home-barn:3", "cabin", ""), ("bread, and a toy on the way", "cabin-lane:2 lane-home:2 home-barn:2", "cabin", "toy-home"),
+            ("something hot", "cabin-lane:2 lane-home:2 home-barn:3", "cabin", "leaf-home counter-barn"), ("something hot, for a goal", "cabin-lane:2 lane-home:2 home-barn:3", "cabin", "leaf-home counter-barn")
+        })
+        {
+            using var land = new Land(Path.Combine(directory, $"turns-{what.Length}.sim"), roads, pantries: things.Contains("counter") ? "" : "barn", decay: 1, retention: 5_000, more: things);
+            foreach (string roof in roofs.Split(' ')) land.Change("shelter", roof);
+            land.Danger = "nowhere";
+            if (things.Contains("toy")) land.Game.AddNeed(new(Me, "joy", 100));
+            if (things.Contains("counter"))
+            {
+                land.Game.DefineNeed(new("heat", 10, 1)); land.Game.AddNeed(new(Me, "heat", 0));
+                land.Game.DefineAction(new("boil", 1, "leaf", 1, 1, [new("heat", 10)], Cost: 50)); land.Game.DefineAction(new("dine", 1, "counter", 1, 1, [new("heat", -5), new("food", 60)]));
+            }
+            land.Learn("barn");
+            if (what.EndsWith("goal", StringComparison.Ordinal)) Require(land.Game.SetAmbition(new(Me, "food", 1, land.Now + 9_000)), "Setup: a goal.");
+            var random = new Random(5);
+            int revision = 0, turned = 0, fire = 0;
+            long burns = land.Now + 2_400;
+            for (long end = land.Now + 3_000; land.Now < end;)
+                foreach (var (severity, ticks) in new[] { (80, random.Next(2, 6)), (10, random.Next(2, 12)) })
+                {
+                    Gust(land, severity, ref revision);
+                    long since = land.Now;
+                    for (int k = 0; k < ticks; k++)
+                    {
+                        if (land.Now == burns) land.Game.ReportHazard(new("fire", "site", 90, "fire", burns, burns + 5_000, ++fire, "watch", ["barn"]));
+                        int seen = land.Log.Count;
+                        long fledFrom = land.Mind.Shelter?.Worth ?? 0;
+                        // Once the bread is on fire, she still goes out to play.
+                        if (things.Contains("toy") && land.Level("joy") > (land.Now < burns ? 50 : 20)) land.Lose("joy", 1);
+                        land.To(land.Now + 1);
+                        LifeEvent[] news = [.. land.Log.Skip(seen)];
+                        Require(!news.Any(e => e.Kind == "arrived" && e.SiteId == "barn" && e.Tick > burns + 12), $"{what}: she goes into the fire. {land}");
+                        Require(!news.Any(e => e is { Kind: "act", Step.ActionId: "play" } && severity == 80 && e.Tick > since), $"{what}: she stops to play in a gust. {land}");
+                        int fled = Array.FindIndex(news, e => e is { Kind: "arrived", Step.Purpose: "shelter" });
+                        if (fled < 0 || news.Skip(fled).FirstOrDefault(e => e is { Kind: "seek", Step.NextAction: not null }) is not { } turns || roofs.Contains(turns.SiteId!) || turns.Step!.Worth > fledFrom) continue;
+                        // What's worth more to her than what she fled from she'd have done anyway.
+                        turned++;
+                        Require(severity == 10 || turns.Tick == since, $"{what}: she turns around in a gust at {turns.Tick}. {land}");
+                        Require(land.Mind.Storm?.Risky != null, $"{what}: she turns around at {turns.SiteId} at {turns.Tick}, and it isn't written down. {JsonSerializer.Serialize(turns)} {Learned(land)}");
+                    }
+                }
+            Require(turned >= 5, $"{what}: she turns around {turned} times. {Learned(land)}");
+        }
+    }
+
     // It hardly ever works: the way is longer than any calm, there's no roof on it, and the wind is different each time. After many failures only one thing makes her try again: she has forgotten the wind in which it failed.
     private static void OnlyOnceForgotten(string directory)
     {

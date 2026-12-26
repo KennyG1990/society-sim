@@ -396,7 +396,7 @@ internal sealed partial class Behavior
         long required = Math.Max(route.Distance == 0 ? Math.Min(hereHazardScore, DangerNow(route.Place)) : hereHazardScore, route.Danger);
         bool allowed = (required <= 0 || candidateValue > required) && StaysCalm(route, candidateValue, setsOff ?? route);
         // Whoever flees under a roof goes on when it's weaker for a moment (DangerScore). But if they know this wind, they can tell whether it stays calm for long enough to turn around. They're out in it either way.
-        if (!allowed && fledFrom > 0 && route.Distance > 0 && candidateValue > Math.Max(hereNow, route.Danger) && StaysCalm(route, candidateValue, setsOff ?? route, flees: true)) allowed = true;
+        if (!allowed && fledFrom > 0 && candidateValue > Math.Max(hereNow, route.Danger) && StaysCalm(route, candidateValue, setsOff ?? route, flees: true)) allowed = true;
         if (!allowed && candidateValue > waitsFor.Worth && OnlyTheStorm(route, candidateValue)) waitsFor = (candidateValue, route.Place);
         return allowed;
     }

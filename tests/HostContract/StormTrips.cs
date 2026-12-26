@@ -157,7 +157,7 @@ internal static partial class DangerOnTheWayContract
             int revision = 0;
             Blows(land, 1_000, tick => tick % (4 + calm) < 4 ? 80 : 10, ref revision);
             int boils = land.Log.Count(e => e.Kind == "act" && e.Step?.ActionId == "boil"), dines = land.Log.Count(e => e.Kind == "act" && e.Step?.ActionId == "dine");
-            Require(land.Mind.Storm is { } storm && (calm == 3 ? boils > 0 && storm is { Wins: 0, Losses: > 0 } && Walks(land) < 90 : calm == 6 ? dines >= 20 && storm.Wins >= 10 : dines >= 15 && boils < 170 && storm.Losses <= 2),
+            Require(land.Mind.Storm is { } storm && (calm == 3 ? boils is > 0 and < 40 && storm is { Wins: 0, Losses: > 0 } && Walks(land) < 90 : calm == 6 ? dines >= 20 && storm.Wins >= 10 : dines >= 15 && boils < 170 && storm.Losses <= 2),
                 $"Calms of {calm}, {execution}, a goal: {goal}. {boils} times something hot, eaten {dines} times. {Learned(land)}. {land}");
         }
         using (var land = new Land(Path.Combine(directory, "shrine.sim"), "cabin-home:2 home-barn:1 home-shrine:4", pantries: "barn", decay: 1, more: "altar-shrine"))
