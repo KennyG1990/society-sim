@@ -69,7 +69,8 @@ internal static partial class DangerOnTheWayContract
                 land.To(weaker + 150, reopen);
                 Require(land.Log.Any(e => e.Tick > weaker && e.Kind == "act" && e.Step!.ActionId == "eat"), $"{encoding}: she never goes. Weaker since {weaker}: {land} {JsonSerializer.Serialize(land.Mind)}");
                 long ate = land.Log.First(e => e.Tick > weaker && e.Kind == "act" && e.Step!.ActionId == "eat").Tick;
-                Require(ate > weaker && ate < weaker + 12, $"{encoding}: she goes at {ate - weaker}. {land}");
+                // It's been weak for a tick by then. After three she knows that it stays weak for as long as the way takes, and the way takes three as well.
+                Require(ate - weaker == 5, $"{encoding}: she eats {ate - weaker} ticks after that. {land}");
                 // The storm is over. The next one is a new one.
                 Gust(land, 10, ref revision, active: false);
                 land.To(land.Now + 1, reopen);
@@ -127,11 +128,65 @@ internal static partial class DangerOnTheWayContract
         Require(ate > 900 && givenUp < 450, $"{ate} meals, and {givenUp} trips given up.");
     }
 
+    // She's been out in it and stays under the roof. What she can get to without leaving it isn't worth any less to her.
+    private static void UnderTheRoof(string directory)
+    {
+        using var land = new Land(Path.Combine(directory, "covered.sim"), "cabin-home:2 home-barn:1 cabin-cellar:2", pantries: "barn", more: "altar-cellar", decay: 1);
+        foreach (string roof in new[] { "cabin", "cellar" }) land.Change("shelter", roof);
+        land.Game.AddNeed(new(Me, "faith", 100));
+        land.Learn("cellar", "barn");
+        int revision = 0;
+        for (int i = 0; i < 200 && land.Mind is not { Place: "cabin", Storm: not null }; i++) { Gust(land, i % 2 == 0 ? 50 : 10, ref revision); land.To(land.Now + 1); }
+        Require(land.Mind is { Place: "cabin", Storm.Severity: 50 }, $"Setup: she has been driven back. {land}");
+        long doubt = land.Now;
+        land.Game.ReportNeedDelta(new("danger", "doubt", Me, "faith", -100, doubt, "guild", "doubt"));
+        for (int i = 0; i < 20; i++) { Gust(land, 50, ref revision); land.To(land.Now + 1); }
+        Require(land.Log.Any(e => e.Tick > doubt && e.Kind == "act" && e.Step!.ActionId == "pray"), $"She goes there under a roof all the way. {land}");
+    }
+
+    // The strong storm ends by itself, and a weaker one has been there all the time. She notices when it changes, and doesn't think it has been weak for all that time.
+    private static void TwoStorms(string directory)
+    {
+        using var land = new Land(Path.Combine(directory, "two.sim"), "cabin-home:2 home-barn:1", pantries: "barn", decay: 1);
+        land.Change("shelter", "cabin");
+        land.Learn("barn");
+        Require(land.Game.ReportHazard(new("rain", "global", 10, "rain", land.Now, land.Now + 5_000, 1, "watch")), "Setup: rain.");
+        land.To(land.Now + 30);
+        int storms = 0;
+        for (int i = 0; i < 200 && land.Mind is not { Place: "cabin", Storm: not null }; i++)
+        {
+            if (i % 4 == 0) Require(land.Game.ReportHazard(new("storm", "global", 50, "storm", land.Now, land.Now + 2, ++storms, "watch")), "Setup: a storm.");
+            land.To(land.Now + 1);
+        }
+        Require(land.Mind is { Place: "cabin", Storm.Severity: 50 }, $"Setup: she has been driven back. {land}");
+        long ends = land.Now + 10;
+        Require(land.Game.ReportHazard(new("storm", "global", 50, "storm", land.Now, ends, ++storms, "watch")), "Setup: the last one.");
+        land.To(ends + 2);
+        Require(land.Mind.Storm is { Since: long since } && since >= ends - 1, $"It's only rained since {ends}: {JsonSerializer.Serialize(land.Mind.Storm)}");
+    }
+
+    // Whoever has died isn't waiting for better weather.
+    private static void DiesInAStorm(string directory)
+    {
+        using var land = new Land(Path.Combine(directory, "dies.sim"), "cabin-home:2 home-barn:1", pantries: "barn", decay: 1);
+        land.Change("shelter", "cabin");
+        land.Learn("barn");
+        int revision = 0;
+        for (int i = 0; i < 200 && land.Mind is not { Place: "cabin", Storm: not null, Step: null }; i++) { Gust(land, i % 2 == 0 ? 50 : 10, ref revision); land.To(land.Now + 1); }
+        Require(land.Mind is { Storm: not null }, $"Setup: she has been driven back. {land}");
+        land.Game.RecordLifecycle(new("seed", land.Now, Me, "seed", "adult"));
+        land.Game.RecordLifecycle(new("end", land.Now, Me, "death"));
+        Require(land.Mind is { RetiredAt: not null, Storm: null }, "It's over.");
+    }
+
     // As long as nobody has left a roof in a storm, they go by what it's like right now. Then there's nothing about it in the save.
     private static void NeverLeft(string directory)
     {
         using var land = new Land(Path.Combine(directory, "never.sim"), "cabin-home:2 home-barn:1", pantries: "barn", retention: 100);
         land.Change("shelter", "cabin");
+        // She has been for a walk, but that was before the storm.
+        land.Learn("barn");
+        land.To(land.Now + 10);
         int revision = 0;
         for (int i = 0; i < 20; i++) { Gust(land, i % 2 == 0 ? 50 : 10, ref revision); land.To(land.Now + 1); }
         Require(land.Mind is { Place: "cabin", Storm: null }, $"She has fled to the roof and stays there. {land}");
