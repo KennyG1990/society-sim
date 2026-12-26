@@ -362,8 +362,8 @@ internal sealed partial class Behavior
             if (tryIt || flees) (risky.TryGetValue(first, out var goals) ? goals : risky[first] = []).Add((way.Distance, way.Place));
             return true;
         }
-        // This can only change when this calm gets longer than one of the others, or is just long enough together with the way.
-        long wait = calms.SelectMany(c => new[] { c + 1L, c - (long)way.Distance }).Append(way.Distance).Where(c => c > calm).DefaultIfEmpty(long.MaxValue).Min();
+        // This can only change when this calm gets longer than one of the others, or as long as the way.
+        long wait = calms.Select(c => c + 1L).Append(way.Distance).Where(c => c > calm).DefaultIfEmpty(long.MaxValue).Min();
         if (wait < long.MaxValue) lookAgain = Math.Min(lookAgain ?? long.MaxValue, tick + wait - calm);
         return false;
     }

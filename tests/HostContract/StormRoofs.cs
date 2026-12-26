@@ -122,8 +122,8 @@ internal static partial class DangerOnTheWayContract
     private static void WokenInTime(string directory)
     {
         // After three ticks of the long calm the rest is just long enough for the way. A tick later it isn't any more.
-        // In the other one no calm was ever long enough, and then the storm gets weaker for good.
-        foreach (var (calms, way, name) in new[] { (new[] { 3, 3, 3, 8 }, 5, "just"), ([1, 1, 1, 1], 3, "weaker") })
+        // In the second one no calm was ever long enough, and then the storm gets weaker for good. In the third one a short calm has always come after a long one, and this time it goes on. After three ticks she knows that.
+        foreach (var (calms, way, name) in new[] { (new[] { 3, 3, 3, 8 }, 5, "just"), ([1, 1, 1, 1], 3, "weaker"), ([2, 12, 2, 12], 5, "longer") })
         {
             using var land = new Land(Path.Combine(directory, $"woken-{name}.sim"), way == 5 ? "cabin-home:1 home-lane:2 lane-attic:2" : "cabin-home:1 home-lane:1 lane-attic:1", execution: "host");
             land.Change("shelter", "cabin"); land.Learn("attic"); land.Danger = "nowhere";
@@ -137,11 +137,11 @@ internal static partial class DangerOnTheWayContract
             foreach (var goal in land.Mind.Goals ?? []) if (goal.Fulfilled == null && goal.Rule.Active != false) land.Game.SetCommitment(goal.Rule with { Revision = goal.Rule.Revision + 1, Active = false });
             for (int i = 0; i < 20 && (i < 5 || land.Mind is not { Place: "cabin", Step: null }); i++) Round();
             Require(land.Mind is { Place: "cabin", Step: null, Storm: { Risky: null, Wind.Length: > 7 } }, $"Setup, {name}: she knows the storm. {Learned(land)} {land}");
-            Require(land.Game.BorrowAsset(new("kit", "tool", "house", "house", Me, "guild", "lent", land.Now, "cabin", "good", land.Now + 1, [new AssetReturnSite("attic")], ["keeper"], Importance: name == "just" ? 50 : 22)), "Setup: a loan.");
+            Require(land.Game.BorrowAsset(new("kit", "tool", "house", "house", Me, "guild", "lent", land.Now, "cabin", "good", land.Now + 1, [new AssetReturnSite("attic")], ["keeper"], Importance: name == "weaker" ? 22 : 50)), "Setup: a loan.");
             long start = land.Now;
-            if (name == "weaker") { Blows(land, 2, _ => 50, ref revision); start = land.Now; Blows(land, 14, _ => 10, ref revision); } else Round();
+            if (name != "just") { Blows(land, 2, _ => 50, ref revision); start = land.Now; Blows(land, 14, _ => 10, ref revision); } else Round();
             var back = land.Log.FirstOrDefault(e => e.Tick >= start && e.SiteId == "attic" && e.Kind is "arrived" && e.ActorId == Me);
-            Require(back != null && (name == "just" || back.Tick - start <= 2 * way + 1), $"{name}: there after {back?.Tick - start}. {Learned(land)} {land}");
+            Require(back != null && (name == "just" || back.Tick - start <= (name == "weaker" ? 2 * way + 1 : 3 + way + 1)), $"{name}: there after {back?.Tick - start}. {Learned(land)} {land}");
         }
     }
 

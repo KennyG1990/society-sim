@@ -133,10 +133,12 @@ internal static partial class DangerOnTheWayContract
     private static void WithAGoal(string directory)
     {
         // What she does there doesn't make the way any longer, and the last road isn't all of it.
-        foreach (var (calm, least, most) in new[] { (2, 9, 80), (4, 9, 150), (6, 15, 90), (8, 12, 80) })
+        foreach (var (calm, least, most) in new[] { (2, 9, 80), (4, 9, 150), (6, 15, 90), (7, 12, 90), (8, 12, 80) })
         {
             using var land = InTheWind(Path.Combine(directory, $"goal-{calm}.sim"), 700, [(50, 4), (10, calm)], "cabin-home:3 home-barn:3", goal: true);
             Require(Meals(land) >= least && Walks(land) <= most, $"With a goal, calms of {calm}: {Learned(land)}. {land}");
+            // Seven ticks are longer than the way. So she needn't just try it.
+            Require(calm < 7 || land.Mind.Storm is null or { Wins: <= 2, Losses: 0 }, $"With a goal, calms of {calm}, it's long enough: {Learned(land)}.");
         }
     }
 
