@@ -368,16 +368,18 @@ internal sealed partial class Behavior
     // The needs at 0 that something helps which they know of, and have promised for a moment that comes soon. They don't look around for these before that.
     private HashSet<string> PromisedSoon(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes)
     {
-        var soon = new HashSet<string>(StringComparer.Ordinal);
-        if (mind.Goals == null) return soon;
-        foreach (var o in Options(mind, identity, known, routes, true))
+        if (mind.Goals == null || !actor.Levels.Any(l => Level(l, tick) == 0)) return [];
+        var seen = Survey(mind, identity, known, routes);
+        if (seen.Soon != null) return seen.Soon;
+        seen.Soon = new(StringComparer.Ordinal);
+        foreach (var o in seen.All)
         {
             var helped = o.Rule.Effects.Where(e => HelpsAtZero(actor, [e])).Select(e => e.NeedId).ToArray();
             if (helped.Length > 0 && MeantForSoon(mind, actor, o.Rule, o.Target.TargetId, o.Route.Distance, identity, known, routes) &&
                 !NeverWorked(mind, o.Rule, o.Target) && Score(actor, o.Rule, tick + o.Route.Distance, o.Route.Distance, o.FamilyOverride) > 0)
-                soon.UnionWith(helped);
+                seen.Soon.UnionWith(helped);
         }
-        return soon;
+        return seen.Soon;
     }
 
     private bool FindUncoveredNeedExploration(

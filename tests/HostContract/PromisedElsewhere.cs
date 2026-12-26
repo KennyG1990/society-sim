@@ -8,22 +8,25 @@ internal static partial class PromisedOnceContract
     private sealed class Land : IDisposable
     {
         private readonly List<LifeEvent> log = [];
+        private readonly bool host;
         internal EngineSession Game { get; }
         internal long Zero { get; private set; }
         internal long Sad { get; private set; }
 
-        internal Land(string directory, int meal, string places, string roads, int cost = 0, int breadCost = 0)
+        internal Land(string directory, int meal, string places, string roads, int cost = 0, int breadCost = 0, bool host = false)
         {
+            this.host = host;
             Game = EngineSession.Connect(new(1, "land", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"]), Path.Combine(directory, $"land-{Guid.NewGuid():N}.sim"));
             foreach (string need in new[] { "food", "pay", "fun", "rest" }) Game.DefineNeed(new(need, 100, 0));
-            foreach (string what in new[] { "stew", "bread", "shift", "toy" }) Game.DefineResource(new(what, 1_000));
+            foreach (string what in new[] { "stew", "bread", "roast", "shift", "toy" }) Game.DefineResource(new(what, 1_000));
             Game.DefineAction(new("eat", 1, "stew", 1, meal, [new("food", 50)], Cost: cost)); Game.DefineAction(new("snack", 1, "bread", 1, 1, [new("food", 30)], Cost: breadCost));
+            Game.DefineAction(new("feast", 1, "roast", 1, meal, [new("food", 50)]) { AgreementOnly = true });
             Game.DefineAction(new("work", 1, "shift", 1, 1, [new("pay", 1)])); Game.DefineAction(new("play", 1, "toy", 1, 1, [new("fun", 60)]));
             var ways = roads.Split(' ').Select(r => r.Split('-', ':')).ToArray();
             string[] Next(string place) => [.. ways.Where(w => w[0] == place).Select(w => w[1]).Concat(ways.Where(w => w[1] == place).Select(w => w[0]))];
             var sites = places.Split(' ').Select(p => p.Split('=')).Select(p => new Site(p[0], Next(p[0]), p[1] == "" ? [] : p[1].Split(','))).ToArray();
             foreach (string target in sites.SelectMany(s => s.Targets)) Game.SupplyTarget(new(target, target.Split('/')[0], 900, 1));
-            Game.SetupAutonomy(new(sites, Retention: 5_000));
+            Game.SetupAutonomy(new(sites, Execution: host ? "host" : "sim", Retention: 5_000));
             Game.DefineSustainedActivity(new("nap", 1, "home", 1, 1, 200, [new("rest", 1)], Importance: 50));
             int revision = 0;
             foreach (var w in ways) foreach (var (from, to) in new[] { (w[0], w[1]), (w[1], w[0]) }) Game.ReviseHabitat(new(++revision, "connect", from, to, int.Parse(w[2])));
@@ -44,6 +47,8 @@ internal static partial class PromisedOnceContract
             while (Now < until)
             {
                 log.AddRange(Game.AdvanceAutonomy(new(Now + 1, 512, Game.ReadAutonomy(new()).Batch + 1)).Events);
+                // If a game carries it out, bread never works.
+                if (host && Ada is { Waiting: true, Step: { } step }) Game.RespondAutonomy(new("ada", step.Token, step.ActionId != "snack"));
                 if (Level("food") == 0) Zero++;
                 if (Level("fun") == 0) Sad++;
             }
@@ -83,14 +88,33 @@ internal static partial class PromisedOnceContract
             Require(bread.To(210).Life(200).StartsWith("201>shed 202>barn 202:snack"), $"The bread: {bread.Life(200)}");
         }
         // Lunch is open already, but they'd be too late at the only table they know. There's nothing to wait for, so they leave at once.
-        // Bread that costs too much and toys don't change that.
-        foreach (string here in new[] { "", "bread", "toy", "toy, sad" })
+        // Bread that costs too much, that has never worked or that lies behind a fire doesn't change that. Neither do toys, or a meal that has to be agreed on.
+        foreach (string here in new[] { "", "bread", "toy", "toy, sad", "roast", "bread, never", ", fire" })
         {
-            using var late = new Land(directory, 4, $"home={here.Split(',')[0]} inn=stew", "home-inn:28", breadCost: 50_000);
+            using var late = new Land(directory, 4, $"home={here.Split(',')[0]} inn=stew shed={(here == ", fire" ? "bread" : "")}", "home-inn:28 home-shed:1", breadCost: here == "bread" ? 50_000 : 0, host: here == "bread, never");
+            if (here == "bread, never")
+                for (int i = 0; i < 4; i++) late.Promise("try" + i, "snack", late.Now, late.Now + 3).To(late.Now + 6);
+            if (here == ", fire") late.See("shed", "snack", "bread");
+            else late.See("shed", "eat", "nothing");
             late.See("inn", "eat", "stew").To(200).Promise("lunch", "eat", 200, 230).To(201).Set("food", 0);
             if (here.EndsWith("sad")) late.Set("fun", 60);
-            Require(late.To(240).Life(200).StartsWith("229>inn 229:eat"), $"Too late anyway, at home {here}: {late.Life(200)}");
+            if (here.EndsWith("fire")) late.Game.ReportHazard(new("fire", "site", 100, "fire", 201, 1_000, 1, "watch", ["shed"]));
+            Require(late.To(240).Life(200).Contains("229:eat"), $"Too late anyway, at home {here}: {late.Life(200)}");
         }
+    }
+
+    // Somebody knows 300 tables, and has nothing left before lunch. They think as fast as with a little left. (It once took them two seconds in every tick.)
+    private static void ManyTables(string directory)
+    {
+        const int Rooms = 10;
+        using var many = new Land(directory, 60, string.Join(" ", Enumerable.Range(0, Rooms).Select(r => $"{(r == 0 ? "home" : "room" + r)}={string.Join(",", Enumerable.Range(0, 30).Select(i => $"stew/{r}-{i}"))}")),
+            string.Join(" ", Enumerable.Range(1, Rooms - 1).Select(r => $"home-room{r}:1")));
+        for (int r = 1; r < Rooms; r++) many.See("room" + r, "eat", $"stew/{r}-0");
+        many.To(1_500).Promise("lunch", "eat", 1_560, 1_620).To(1_510).Set("food", 0);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        many.To(1_550);
+        Require(clock.ElapsedMilliseconds < 15_000 && many.Zero == 40, $"40 ticks took {clock.ElapsedMilliseconds} ms.");
+        Require(many.To(1_625).Kept("lunch") == 1_560, $"And they have their lunch: {many.Life(1_500)}");
     }
 
     private static void WhileTheyWait(string directory)

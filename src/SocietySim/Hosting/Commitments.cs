@@ -288,21 +288,41 @@ internal sealed partial class Behavior
 
     private bool Promised(Mind m,ActionRule rule,string target) => m.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target) && StillToCome(g)!=null)==true;
 
+    // Everything they know of. What they've promised is compared with it for every place where they could do it, so it's only put together once for each decision.
+    private sealed class Overview(GoalState[] goals,Dictionary<string,Sighting> known,List<Route> routes,long at,Option[] all)
+    {
+        internal readonly Option[] All=all;
+        internal readonly Dictionary<(string,string,int),long> Earliest=[];
+        internal HashSet<string>? Soon;
+        internal bool IsFor(Mind m,Dictionary<string,Sighting> now,List<Route> ways,long tick) => ReferenceEquals(goals,m.Goals) && ReferenceEquals(known,now) && ReferenceEquals(routes,ways) && at==tick;
+    }
+    private Overview? overview;
+    private Overview Survey(Mind m,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes) => overview?.IsFor(m,known,routes,tick)==true ? overview
+        : overview=new(m.Goals!,known,routes,tick,[..Options(m,identity,known,routes,true)]);
+
     // Whoever does it as soon as they get there would miss the window in which they've promised it: they'd be busy when it opens or only arrive then, with no
     // time for it afterwards. With nothing left just before each window they'd miss it every time.
     private bool MeantForSoon(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes)
     {
         long there=tick+distance, done=there+rule.Duration;
         var promised=m.Goals!.Where(g=>Matches(g.Rule,rule.ActionId,target)).ToArray();
-        if (promised.Any(g=>Fits(g,there,done,identity))) return false;
-        Option[]? all=null;
-        Option[] All() => all??=Options(m,identity,known,routes,true).ToArray();
-        // There's no point in waiting if they'd be too late everywhere, unless something else helps them until then.
-        long First(GoalState g) => All().Any(o=>!Promised(m,o.Rule,o.Target.TargetId) && Score(actor,o.Rule,tick+o.Route.Distance,o.Route.Distance,o.FamilyOverride)>0 &&
-                HelpsAtZero(actor,[..o.Rule.Effects.Where(e=>rule.Effects.Any(x=>x.NeedId==e.NeedId && x.Delta>0))])) ? tick
-            : tick+All().Where(o=>Matches(g.Rule,o.Rule.ActionId,o.Target.TargetId)).Select(o=>o.Route.Distance).DefaultIfEmpty(distance).Min();
-        return promised.Any(g=>StillToCome(g) is {} opens && opens<done && !Fits(g,done,done+rule.Duration,identity) &&
-            Math.Max(opens,First(g)) is var next && Fits(g,next,next+rule.Duration,identity));
+        return !promised.Any(g=>Fits(g,there,done,identity)) && promised.Any(g=>StillToCome(g) is {} opens && opens<done && !Fits(g,done,done+rule.Duration,identity) &&
+            Math.Max(opens,Earliest(m,actor,rule,g,identity,known,routes)) is var next && Fits(g,next,next+rule.Duration,identity));
+    }
+
+    // When they could begin what they've promised. There's no point in waiting if they'd be too late everywhere, unless something else helps them until then.
+    private long Earliest(Mind m,Participant actor,ActionRule rule,GoalState g,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes)
+    {
+        var seen=Survey(m,identity,known,routes);
+        var key=(g.Rule.GoalId,rule.ActionId,rule.Version);
+        if (seen.Earliest.TryGetValue(key,out long earliest)) return earliest;
+        var needed=rule.Effects.Where(e=>HelpsAtZero(actor,[e])).Select(e=>e.NeedId).ToArray();
+        bool danger=hazards.Count>0 && AnyActiveHazards();
+        bool other=seen.All.Any(o=>o.Rule.Effects.Any(e=>e.Delta>0 && needed.Contains(e.NeedId)) && !Promised(m,o.Rule,o.Target.TargetId) && !NeverWorked(m,o.Rule,o.Target) &&
+            (o.Rule.AgreementOnly!=true || InTimeForRight(identity,o.Rule,o.Target,o.Route,out _)) &&
+            Score(actor,o.Rule,tick+o.Route.Distance,o.Route.Distance,o.FamilyOverride)>0 && (!danger || Ways(o.Route,m.Place,known,identity.ActorId,true).Any(way=>way.Danger==0)));
+        return seen.Earliest[key]=other ? tick
+            : seen.All.Where(o=>Matches(g.Rule,o.Rule.ActionId,o.Target.TargetId)).Select(o=>tick+o.Route.Distance).DefaultIfEmpty(MaxTick).Min();
     }
 
     private bool Fits(GoalState g,long start,long finish,ActorIdentity? identity=null)
