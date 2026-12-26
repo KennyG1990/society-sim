@@ -1,6 +1,6 @@
 namespace SocietySim.Hosting;
 
-/// <summary>What they look for as long as they get nothing of it, and when they were where in the meantime.</summary>
+/// <summary>What they look for because they know of nothing that helps, and when they were where in the meantime.</summary>
 /// <param name="Places">The oldest first.</param>
 public sealed record Lookout(NeedSearch[] Needs, SeenPlace[] Places)
 {
@@ -10,8 +10,12 @@ public sealed record Lookout(NeedSearch[] Needs, SeenPlace[] Places)
     public int? Way { get; init; }
 }
 
-/// <param name="Level">The lowest level of the need since they've been looking. Once it rises, it's over.</param>
-public sealed record NeedSearch(string NeedId, int Level, long Since);
+/// <param name="Level">The level of the need when they thought about it last.</param>
+public sealed record NeedSearch(string NeedId, int Level, long Since)
+{
+    /// <summary>Since when they've had enough, so that they aren't looking right now.</summary>
+    public long? Enough { get; init; }
+}
 
 public sealed record SeenPlace(string SiteId, long Tick)
 {
@@ -40,19 +44,35 @@ internal sealed partial class Behavior
         return avoided ? new(true, way, tick - since) : new(false, way, 0);
     }
 
-    // Before they think. They see where they are now, and whether they've got any of what they look for.
+    // Before they think. They see where they are now, and whether they've found any of what they look for. If somebody gives them a little, they still have to look. Otherwise they'd start
+    // with the near places again each time.
     private Lookout? StillLooking(Mind mind, Participant actor)
     {
         if (mind.Lookout is not { } looks) return null;
         var left = new List<NeedSearch>();
+        bool found = false;
         foreach (var s in looks.Needs)
-            if (Array.Find(actor.Levels, l => l.NeedId == s.NeedId) is { } need && Level(need, tick) is var level && level <= s.Level) left.Add(s with { Level = level });
+        {
+            if (Array.Find(actor.Levels, l => l.NeedId == s.NeedId) is not { } need) continue;
+            int level = Level(need, tick);
+            bool enough = level * 100L >= (long)needs[s.NeedId].Capacity * mind.Profile.Threshold, helped = level > s.Level && Helps(mind.Place, s.NeedId);
+            if (helped && enough || s.Enough is long since && tick - since >= World.Retention) continue;
+            found |= helped;
+            left.Add(s with { Level = level, Enough = enough ? s.Enough ?? tick : null });
+        }
         if (left.Count == 0) return null;
         // If they were stopped on the way, that's as if they had turned back.
         if (looks.Toward == mind.Place) looks = looks with { Toward = null, Way = null };
         else if (mind.LastResult?.Kind != "arrived") looks = TurnBack(looks);
-        return Put(looks with { Needs = [.. left] }, new(mind.Place, tick));
+        looks = Put(looks with { Needs = [.. left] }, new(mind.Place, tick));
+        // It was too little, but next time they look here first.
+        return found && looks.Places.Length > 1 ? looks with { Places = looks.Places[..^1] } : looks;
     }
+
+    // Whether there's something at this place that raises the need.
+    private bool Helps(string place, string need) =>
+        Map.Targets(place).Any(t => targets.TryGetValue(t, out var stock) && byResource.TryGetValue(stock.Last.ResourceId, out var rules) && rules.Any(r => r.Effects.Any(e => e.NeedId == need && e.Delta > 0))) ||
+        OrderedLatestSustainedRules().Any(r => r.SiteId == place && r.EffectsPerInterval.Any(e => e.NeedId == need && e.Delta > 0));
 
     // They look for this need, or go on with it.
     private Lookout LookFor(Mind mind, Participant actor, string need, Route route)
@@ -91,7 +111,7 @@ internal sealed partial class Behavior
         if (mind.Lookout is not { } looks) return;
         const string Wrong = "Invalid search for a need.";
         var levels = actors[mind.Profile.ActorId].Levels;
-        Require(looks.Needs is { Length: > 0 } && looks.Needs.All(s => s != null && levels.Any(l => l.NeedId == s.NeedId) && s.Level >= 0 && s.Level <= needs[s.NeedId].Capacity && s.Since >= 0 && s.Since <= tick) &&
+        Require(looks.Needs is { Length: > 0 } && looks.Needs.All(s => s != null && levels.Any(l => l.NeedId == s.NeedId) && s.Level >= 0 && s.Level <= needs[s.NeedId].Capacity && s.Since >= 0 && s.Since <= tick && !(s.Enough < s.Since) && !(s.Enough > tick)) &&
             looks.Needs.DistinctBy(s => s.NeedId, StringComparer.Ordinal).Count() == looks.Needs.Length, Wrong);
         long since = looks.Needs.Min(s => s.Since);
         Require(looks.Places is { Length: > 0 and <= MaxSeenPlaces } && looks.Places.All(p => p != null && p.SiteId != null && sites.ContainsKey(p.SiteId) && p.Tick >= since && p.Tick <= tick && !(p.From <= 0)) &&
