@@ -714,19 +714,23 @@ internal sealed partial class Behavior
             else if (stuck && mind.WaitsAt!=null && known[mind.Place] is { Closed: { } shut } look)
             {
                 var open=new Dictionary<string,Sighting>(known,StringComparer.Ordinal) { [mind.Place]=look with { Exits=[..look.Exits,..shut] } };
-                var behind=WeightedRoutes(mind.Place,open,null);
-                // It's the same if it's the only way they know back to where they waited.
-                if (FindWork(mind,b,identity,open,behind,out _)!=null || WayBack()==null && behind.Any(r=>r.Place==mind.WaitsAt.SiteId))
-                    mind=mind with { WaitsAt=mind.WaitsAt with { SiteId=mind.Place } };
+                if (FindWork(mind,b,identity,open,WeightedRoutes(mind.Place,open,null),out _)!=null) mind=mind with { WaitsAt=mind.WaitsAt with { SiteId=mind.Place } };
             }
             if (lacks) holds=false;
             // Whoever has left meanwhile comes back to where they waited. If they know when the order can go on, that mustn't make it any later.
             else if (stuck && plan==null && assetOffer==null && mind.WaitsAt!=null)
             {
                 // Behind a one-way road they may not know any way back. Then they look for one, as long as that leaves time for what they've promised.
-                back=WayBack() is not {} liked ? LookAnywhere(mind,known,routes,Later,false,hazardActive)
+                // If there's nothing left to look at, they wait where a road is closed that they'd need.
+                back=WayBack() is not {} liked ? LookAnywhere(mind,known,routes,Later,false,hazardActive) ?? ToClosedRoad()
                     : Ways(liked,mind.Place,ways,id,hazardActive).FirstOrDefault(r=>r.Danger==0 && Later().All(a=>CanGoHome(a,r,ways)) &&
                         (Finished(mind.Place,tick) is not {} soonest || Finished(r.Place,tick+r.Distance)<=soonest));
+                Route? ToClosedRoad()
+                {
+                    var open=ways.ToDictionary(p=>p.Key,p=>p.Value.Closed is {} shut ? p.Value with { Exits=[..p.Value.Exits,..shut] } : p.Value,StringComparer.Ordinal);
+                    return WeightedRoutes(mind.Place,open,null).FirstOrDefault(r=>r.Place==mind.WaitsAt!.SiteId) is {} way && known[mind.Place].Exits.Contains(way.First) &&
+                        way.Danger==0 && Later().All(a=>CanGoHome(a,way,open)) ? way : null;
+                }
                 long? Finished(string place,long at)
                 {
                     var when=new OrderTimes();

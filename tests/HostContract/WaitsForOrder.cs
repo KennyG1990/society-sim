@@ -269,7 +269,8 @@ internal static partial class InTimeForLaterContract
         }
     }
 
-    // While they eat, the only road back is closed, and the workshop is closed as well. They wait where they'd see the road open again, whether they remember a lot or not.
+    // While they eat, the road back is closed, and the workshop is closed as well. If they find another way, they take it. If there's none, they wait where they'd
+    // see the road open again, whether they remember a lot or not.
     private static void RoadBackIsClosed(string root)
     {
         foreach (int retention in new[] { 50, 100, 5_000 })
@@ -280,12 +281,65 @@ internal static partial class InTimeForLaterContract
             while (Ate(land) == null) land.To(land.Now + 1);
             land.Game.ReviseHabitat(new(1, "disconnect", "lane", "home"));
             land.To(land.Now + 20);
-            Require(land.Mind is { Place: "lane", Step: null } && !land.Log.Any(e => e.Step?.Destination == "side"), $"{retention}: they wait in the lane. They're at {land.Mind.Place}. {land}");
-            land.To(land.Now + 200);
+            int looked = land.Log.Count(e => e.Step?.Destination == "side");
+            Require(land.Mind is { Place: "lane", Step: null } && looked is 1 or 2, $"{retention}: they've looked at the side road and wait in the lane. They're at {land.Mind.Place}. {land}");
+            land.To(land.Now + 20);
+            Require(land.Log.Count(e => e.Step?.Destination == "side") == looked, $"{retention}: they don't walk to and fro. {land}");
+            land.To(land.Now + 180);
             Shop(land, "home", 2, true);
             land.Game.ReviseHabitat(new(2, "connect", "lane", "home"));
             land.To(land.Now + 20);
             Require(OrderDone(land), $"{retention}: when both are open they go on. They're at {land.Mind.Place}. {land}");
+        }
+        // The side road leads home. They see that on the way to the food, or after it.
+        foreach (int retention in new[] { 50, 100, 5_000 }) foreach (int closes in new[] { 1, 6 })
+        {
+            using var land = Away(root, "home-lane:2 lane-hall:3 lane-side:2 side>home:2", "lane hall", retention: retention);
+            land.Game.AddNeed(new(Me, "food", 0));
+            Give(land, "closed", 50, within: 5_000);
+            while (land.Now < closes || land.Mind.Place == "home") land.To(land.Now + 1);
+            land.Game.ReviseHabitat(new(8, "disconnect", "lane", "home"));
+            land.To(land.Now + 60);
+            Require(Ate(land) != null && land.Mind is { Place: "home", WaitsAt: null }, $"{retention}, closes at {closes}: they're home again. They're at {land.Mind.Place}. {land}");
+            Shop(land, "home", 2, true);
+            land.To(land.Now + 20);
+            Require(OrderDone(land), $"{retention}, closes at {closes}: the order. {land}");
+        }
+    }
+
+    // The gate to the way home is closed behind them. They saw that when they passed it, and they've eaten a few places further on.
+    private static void ToTheClosedRoad(string root)
+    {
+        foreach (string what in new[] { "nothing", "attic", "fire", "job", "forgets" })
+        {
+            string roads = what == "forgets" ? "home-yard:20 yard-gate:15 gate-aside:1 gate-lane:1 lane-hall:1" : "home-gate:2 gate-lane:1 lane-hall:1" + (what == "attic" ? " hall-attic:1 attic>home:1" : "");
+            using var land = Away(root, roads, what == "forgets" ? "" : "gate lane hall", retention: what == "forgets" ? 18 : 5_000);
+            land.Game.AddNeed(new(Me, "food", 0));
+            Give(land, "closed", 50, within: 5_000);
+            while (what == "forgets" ? land.Mind.Place != "aside" : land.Mind.Step?.Destination != "gate")
+            {
+                land.To(land.Now + 1);
+                Require(land.Now < 200, $"{what}: setup, they leave. {land}");
+            }
+            string next = what == "forgets" ? "yard" : "home";
+            int revision = what == "forgets" ? 5 : 3;
+            land.Game.ReviseHabitat(new(revision, "disconnect", "gate", next));
+            while (Ate(land) == null && land.Now < 400) land.To(land.Now + 1);
+            Require(Ate(land) != null, $"{what}: setup, they eat. {land}");
+            long ate = land.Now;
+            if (what == "fire") land.Game.ReportHazard(new("fire", "site", 1, "fire", ate, ate + 40, 1, "watch", ["lane"]));
+            if (what == "job") land.Commit("job", ate + 3, ate + 5, 90, "hall", action: "look");
+            string? Way(long until) { land.To(until); return string.Join(" ", land.Log.Where(e => e.Kind == "awaiting" && e.Tick > ate && e.Step!.Destination != e.SiteId).Select(e => $"{e.Tick - ate}>{e.Step!.Destination}")); }
+            string? way = Way(ate + 20);
+            Require(what switch { "attic" => way == "2>attic 3>home", "fire" => way == "", "job" => land.Done("job") == ate + 3 && way == "5>lane 6>gate", _ => way!.StartsWith("2>lane 3>gate") && (what == "forgets" || way.EndsWith("3>gate")) }, $"{what}: they've eaten at {ate}. {way}. {land}");
+            if (what == "fire") Require(Way(ate + 60)!.EndsWith(">gate"), $"After the fire: {land}");
+            if (what == "attic") continue;
+            land.Game.ReviseHabitat(new(revision + 1, "connect", "gate", next, what == "forgets" ? 15 : 2));
+            // They've forgotten the yard by the time they've eaten, but not which way they came. What they hear about the workshop now they'd forget on the long way.
+            if (what == "forgets") land.To(land.Now + 60);
+            Shop(land, "home", 2, true);
+            land.To(land.Now + 40);
+            Require(OrderDone(land), $"{what}: when both are open they go on. {land}");
         }
     }
 
