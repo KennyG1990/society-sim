@@ -48,9 +48,9 @@ internal sealed partial class Behavior
     internal const int MaxFaded = 256;
     private FadedPlace[]? Fade(Mind mind)
     {
-        var gone = mind.Sightings.Where(s => s.SiteId != mind.Place && tick - s.Tick >= World.Retention).Select(s => new FadedPlace(s.SiteId, s.Tick)).ToArray();
-        if (gone.Length == 0 && mind.Faded?.Any(p => p.SiteId == mind.Place || retiredSites.Contains(p.SiteId)) != true) return mind.Faded;
-        FadedPlace[] faded = [.. gone.Concat(mind.Faded ?? []).Where(p => p.SiteId != mind.Place && !retiredSites.Contains(p.SiteId)).OrderByDescending(p => p.Tick)
+        var gone = mind.Sightings.Where(s => tick - s.Tick >= World.Retention).Select(s => new FadedPlace(s.SiteId, s.Tick)).ToArray();
+        if (gone.Length == 0 && mind.Faded?.Any(p => p.SiteId == mind.Place) != true) return mind.Faded;
+        FadedPlace[] faded = [.. gone.Concat(mind.Faded ?? []).Where(p => p.SiteId != mind.Place).OrderByDescending(p => p.Tick)
             .ThenBy(p => p.SiteId, StringComparer.Ordinal).DistinctBy(p => p.SiteId, StringComparer.Ordinal).Take(MaxFaded)];
         return faded.Length == 0 ? null : faded;
     }
