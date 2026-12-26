@@ -420,6 +420,7 @@ internal sealed partial class Behavior
         SoonFor(m,actor,rule,target,distance,identity,known,routes).Any();
 
     // The promises that it's meant for. If they'd be there just in time, there's nothing to wait for any more, but it's time to leave.
+    // It isn't meant for one that they won't have the strength for any more by then. They'd leave it for nothing.
     private IEnumerable<GoalState> SoonFor(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,bool leaving=false)
     {
         long there=tick+distance, done=there+rule.Duration;
@@ -427,7 +428,7 @@ internal sealed partial class Behavior
         if (promised.Any(g=>Fits(g,there,done,identity)))
             return leaving ? promised.Where(g=>Fits(g,there,done,identity) && StillToCome(g)>tick) : [];
         return promised.Where(g=>StillToCome(g) is {} opens && opens<done && !Fits(g,done,done+rule.Duration,identity) &&
-            Math.Max(opens,Earliest(m,actor,rule,g,identity,known,routes)) is var next && Fits(g,next,next+rule.Duration,identity));
+            Math.Max(opens,Earliest(m,actor,rule,g,identity,known,routes)) is var next && Fits(g,next,next+rule.Duration,identity) && HasStrengthFor(actor,rule,next+rule.Duration));
     }
 
     // When they could begin what they've promised. There's no point in waiting if they'd be too late everywhere, unless something else helps them until then.

@@ -297,6 +297,13 @@ internal sealed partial class Behavior
         ValidateAssets(image.Assets, directory);
         RestoreSustainedActivities(image.Sustained, directory);
         foreach (var mind in minds.Values) ValidateStays(mind);
+        foreach (var storm in minds.Values.Select(m => m.Storm).OfType<FeltStorm>())
+        {
+            // The place can be gone by now.
+            if (storm.Risky != null) ModuleCatalog.CheckId(storm.Risky, "risky");
+            Require(storm.Severity is > 0 and <= 100 && storm.Since >= 0 && storm.Since <= tick && storm.Wind is { Length: <= MaxGusts } && storm.Wind.All(g => g is { Severity: > 0 and <= 100, Ticks: > 0 }) &&
+                storm.Wins >= 0 && storm.Losses >= 0 && (long)storm.Wins + storm.Losses <= 64 && !(storm.FailedAt < 0) && !(storm.FailedAt > tick) && storm.Arrives == null == (storm.Risky == null) && !(storm.Arrives is < 0 or > MaxTick), "Invalid memory of a storm.");
+        }
         foreach (var m in minds.Values)
             if (m.Help!=null || m.HelpConcerns!=null) ValidateHelp(m);
         foreach (var m in minds.Values)

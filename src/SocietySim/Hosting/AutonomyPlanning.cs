@@ -6,7 +6,11 @@ internal sealed partial class Behavior
     internal Func<string,long,bool>? SkillsShift { get; set; }
     internal Func<string,bool>? NetworkTransit { get; set; }
     // Danger is what the worst place on the way is worth avoiding, the destination included. It's 0 when nothing is known to be wrong.
-    private sealed record Route(string Place, string First, int Distance, long Preference=0, long Danger=0);
+    private sealed record Route(string Place, string First, int Distance, long Preference=0, long Danger=0)
+    {
+        /// <summary>It leads through the storm, as far as they know where there's a roof.</summary>
+        internal bool Open { get; init; }
+    }
     private sealed record Option(Route Route, SeenTarget Target, ActionRule Rule, string? FamilyOverride = null)
     {
         // A right can be over by the time they get there another way.
@@ -243,7 +247,7 @@ internal sealed partial class Behavior
                     }
                 }
                 long gain = Expected(mind, first, Expected(mind, second, joint));
-                if (gain <= 0 || hazardActive && (!HazardAllows(way, gain, hereHazardScore) || !HazardAllows(next, gain, hereHazardScore))) continue;
+                if (gain <= 0 || hazardActive && (!HazardAllows(way, gain, hereHazardScore) || !HazardAllows(distance == 0 || UnderARoof(first.Route.Place, known) ? next : next with { Distance = way.Distance + first.Rule.Duration + distance }, gain, hereHazardScore, way))) continue;
                 yield return new(first, second, due - second.Rule.Duration, gain, way.Distance + distance);
             }
         }
@@ -539,7 +543,21 @@ internal sealed partial class Behavior
     private Mind Think(Mind previous, string? context, ActorIdentities directory, PersonalMemory? memory)
     {
         var looks = StillLooking(previous, actors[previous.Profile.ActorId]);
+        // Before they plan anything else: how did the last trip go? It worked out if they've done something there, under a roof or not. If they come home for any other reason than the storm, it says nothing.
+        if (previous.Storm is { Risky: { } goal } felt && previous.LastResult is { } last && last.Tick == tick)
+        {
+            if (last.SiteId == goal && tick >= felt.Arrives && last.Kind is ("completed" or "collected" or "processed" or "delivered" or "assetReturned")) previous = previous with { Storm = After(felt, won: true) };
+            else if (last is { Kind: "arrived", Step.Purpose: "shelter" or "return" } && sites[last.SiteId].Sheltered == true) previous = previous with { Storm = felt with { Risky = null, Arrives = null } };
+        }
+        outside = previous;
+        lookAgain = null;
+        waitsFor = default;
+        risky.Clear();
         var next = Decide(previous.Lookout == null ? previous : previous with { Lookout = looks }, context, directory, memory);
+        outside = null;
+        if (DrivenBack(previous, next)) next = next with { Storm = After(next.Storm ?? new(DangersNow().Open, tick, [], 0, 0), won: false) };
+        // What keeps them can also be over just because it has stayed calm for long enough. Then they look again, whatever they wanted to go for.
+        if (next is { Step: null, Waiting: false } && lookAgain is long again && again < next.Due) next = next with { Due = again, Priority = Urgency(next.Profile, again) };
         // If they do anything else now, they've turned back.
         return looks?.Toward != null && ReferenceEquals(next.Lookout, looks) ? next with { Lookout = TurnBack(looks) } : next;
     }
@@ -620,6 +638,7 @@ internal sealed partial class Behavior
         List<Appointment>? later = null;
         List<Appointment> Later() => later ??= Ahead(mind, actor, identity, known, routes, hazardActive, hereHazardScore);
         var (bestForNeeds, plan) = wants ? PlanForNeeds(mind, actor, identity, known, routes, Later, hazardActive, hereHazardScore) : default;
+        var bigger = waitsFor;
         // The best thing for a need can wait for a commitment. Whatever doesn't leave time for that itself still has to be worth more than what waits.
         long waitingNeed = ReferenceEquals(bestForNeeds, plan) ? 0 : bestForNeeds!.Value;
         var lunch = WaitsFor(mind, actor, identity, known, routes, Later);
@@ -641,6 +660,12 @@ internal sealed partial class Behavior
             }
             wants|=active;
         }
+        // Somebody who waits for calm under a roof that isn't home doesn't take a step back from it for something smaller that they lack. Otherwise they'd go home for that and start all over again.
+        // For a goal they look at whole plans. If the rest of one doesn't need the first step, only that step counts: they could do the rest from here just as well.
+        long Leaves(Plan p) => p.FollowUp is { } next && actions.TryGetValue(next, out var rest) && !rest.Effects.Any(b => b.Delta < 0 && p.First.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))
+            ? Score(actor, p.First.Rule, tick + p.First.Route.Distance, p.First.Route.Distance, p.First.FamilyOverride) : p.Value;
+        bool StepBack(string place, string? target) => (Routes(place, known, id).FirstOrDefault(r => r.Place == target)?.Distance ?? int.MaxValue) > (routes.FirstOrDefault(r => r.Place == target)?.Distance ?? int.MaxValue);
+        if (plan is { First.Route: { Distance: > 0 } first } && mind.Place != mind.Profile.Home && bigger.Worth > Leaves(plan) && StepBack(first.Place, bigger.Place)) forGoal = plan = null;
         if (mind.Goals!=null)
         {
             var options=Options(mind,identity,known,routes,true);
@@ -1107,7 +1132,8 @@ internal sealed partial class Behavior
         }
         if (route == null && plan == null && !blockedForShelter)
         {
-            if (mind.Place != mind.Profile.Home && !staysPut && !soon && !thinking)
+            // Whoever only waits here until it's calm for long enough stays, unless home isn't any farther from that.
+            if (mind.Place != mind.Profile.Home && !staysPut && !soon && !thinking && (waitsFor.Worth == 0 || !StepBack(mind.Profile.Home, waitsFor.Place)))
                 route = routes.Where(r => r.Place == mind.Profile.Home).SelectMany(r => Ways(r, mind.Place, known, id, hazardActive)).FirstOrDefault(r => r.Danger == 0);
             // They can be far from home, or close to where they have to be next. Going home first could make them late.
             if (route != null && Later().Any(a => !CanGoHome(a, route, known))) route = null;
@@ -1126,7 +1152,7 @@ internal sealed partial class Behavior
             var walk = new PendingStep("", purpose, route.First, tick + Travel(known[mind.Place],route.First), plan?.First.Target.TargetId,
                 NextAction: plan?.First.Rule.ActionId, ContextId: context) { MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,
                     TravelTicks=Journey(id)==null?null:Travel(known[mind.Place],route.First),
-                    Worth=hazardActive && plan!=null && ReferenceEquals(plan,forGoal) ? plan.Own??plan.Value : null,
+                    Worth=hazardActive && plan!=null && (ReferenceEquals(plan,forGoal) || DangersNow().Open>0) ? plan.Own??plan.Value : null,
                     JourneyProof=Journey(id)?.Proof, Cargo=Cargo(id),
                     Attribution=BuildWalkAttribution(mind,actor,purpose,route,discretionaryWalk,
                         mind.Choice?.Reason=="order" && mind.Choice.Tick==tick ? key : null,
@@ -1135,7 +1161,7 @@ internal sealed partial class Behavior
                         plan,RelevantWalkHazard(hereHazard,hereSeverity,route.Place,known),memory,identity,exploreNeedId,searchGoalId) };
             walk = walk with { Token = TripToken(mind, walk) };
             looksFor ??= exploreNeedId;
-            return mind with { Step = walk, Due = walk.DueTick, Priority = 0, Lookout = looksFor == null ? mind.Lookout : LookFor(mind, actor, looksFor, route) };
+            return mind with { Step = walk, Due = walk.DueTick, Priority = 0, Storm = SetsOff(mind, route), Lookout = looksFor == null ? mind.Lookout : LookFor(mind, actor, looksFor, route) };
         }
         if (plan != null)
         {
