@@ -322,7 +322,8 @@ internal sealed partial class Social
 
         if (req.Tick < Tick) Check(false, $"tick {req.Tick} is before the latest one, {Tick}.");
         Check(req.Tick <= 1_000_000_000_000, "the tick is too large.");
-        Check(req.LearnUntil > req.Tick && req.LearnUntil <= 1_000_000_000_000, "learnUntil has to be later than tick.");
+        Check(req.LearnUntil > req.Tick, "learnUntil has to be later than tick.");
+        Check(req.LearnUntil <= 1_000_000_000_000, "learnUntil can't be later than 1,000,000,000,000.");
 
         Check(!HasEventOrAnnouncement(req.AnnouncementId, req.Tick), "there already is an event or an announcement with this ID.");
 
@@ -333,7 +334,8 @@ internal sealed partial class Social
             ModuleCatalog.CheckId(req.Predicate, "predicate");
             if (!ModuleCatalog.ValidId(req.Value))
                 throw new ArgumentException("Supply a nonblank value of up to 256 characters.", "value");
-            Check(req.Until == null || (req.Until.Value >= req.LearnUntil && req.Until.Value <= 1_000_000_000_000), "until can't be earlier than learnUntil.");
+            Check(req.Until == null || req.Until.Value >= req.LearnUntil, "until can't be earlier than learnUntil.");
+            Check(req.Until == null || req.Until.Value <= 1_000_000_000_000, "until can't be later than 1,000,000,000,000. Leave it out for a report without an end.");
             if (req.Text != null) ModuleCatalog.CheckSingleLineText(req.Text, "text", 512);
             if (req.Occurrence != null)
             {
@@ -350,10 +352,10 @@ internal sealed partial class Social
         {
             ModuleCatalog.CheckId(req.Retracts, "retracts");
             Check(req.Subject == null && req.Predicate == null && req.Value == null &&
-                  req.Text == null && req.Occurrence == null && req.Until == null &&
-                  req.Retracts != req.AnnouncementId, "a retraction names the announcement in retracts, and takes no subject, predicate, value, text, occurrence or until.");
+                  req.Text == null && req.Occurrence == null && req.Until == null, "a retraction names the announcement in retracts, and takes no subject, predicate, value, text, occurrence or until.");
+            Check(req.Retracts != req.AnnouncementId, "a retraction needs an ID of its own.");
             var target = FindAnnouncementTarget(req.Retracts, req.Tick);
-            Check(target != null && target.Retracts == null && !TakenBack(req.Retracts, req.Tick), "retracts has to name an announcement that hasn't been taken back.");
+            Check(target != null && target.Retracts == null && !TakenBack(req.Retracts, req.Tick), "retracts has to name an announcement that is still there and hasn't been taken back. One that ends without anybody hearing it is gone.");
             Check(target!.SiteId == req.SiteId, "that announcement was made at another site.");
             rec = new(req.AnnouncementId, req.Tick, req.SiteId, target!.Subject, target.Predicate, target.Value,
                 req.LearnUntil, null, req.Confidence, null, null, req.Retracts)

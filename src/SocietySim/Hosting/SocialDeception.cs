@@ -149,7 +149,7 @@ internal sealed partial class Social
             contradictedOrigin = null;
             knownValue = null;
         }
-        Check(!inbox.TryGetValue(b, out var bBox) || !bBox.ContainsKey(e.EventId));
+        Check(!inbox.TryGetValue(b, out var bBox) || !bBox.ContainsKey(e.EventId), "other already has a report with this ID.");
         long until = e.Until ?? long.MaxValue;
         Receive(b, new(e.EventId, a, key, e.Predicate!, e.Value!, e.Tick, e.Tick, "reported",
             e.EventId, null, a, 1, e.Confidence, e.Private, until, null)
@@ -174,7 +174,7 @@ internal sealed partial class Social
             "expose needs other and reference, and takes no predicate, value, until or private.");
         SocialReport? received = null;
         Check(inbox.TryGetValue(a, out var aBox) && aBox.TryGetValue(reference, out received), "the actor hasn't heard that report.");
-        Check(received!.AnnouncementSite == null && received.Retracts == null, "only what a person told them can be exposed.");
+        Check(received!.AnnouncementSite == null && received.Retracts == null, "an announcement or a withdrawal can't be exposed.");
         Check(received.Speaker == b || received.Observer == b, "the report doesn't come from other.");
         Check(!exposedLies.Contains((a, reference)), "the actor has already exposed that one.");
         bool ValidProof(SocialReport proof) =>

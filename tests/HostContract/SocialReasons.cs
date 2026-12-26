@@ -12,7 +12,9 @@ internal static class SocialReasonsContract
     public static void Check(string directory)
     {
         Reasons(Path.Combine(directory, "reasons.sim"));
+        RivalsOneByOne(Path.Combine(directory, "rivals.sim"));
         Announcements(Path.Combine(directory, "announcements.sim"));
+        Lessons(Path.Combine(directory, "lessons.sim"));
         LaterElsewhere(Path.Combine(directory, "elsewhere.sim"));
         Console.WriteLine("PASS: #583 a refused social event says why, and changes nothing");
     }
@@ -52,10 +54,11 @@ internal static class SocialReasonsContract
         Yes("shed-ann", E("see", 4, subject: "shed", predicate: "state", value: "half")); Yes("t2", E("tell", 4, other: "cleo", reference: "shed-ann"));
         Yes("shed-bob", E("see", 5, "bob", subject: "shed", predicate: "state", value: "full")); Yes("t3", E("tell", 5, "bob", "cleo", reference: "shed-bob"));
         Yes("vow", E("promise", 5, other: "bob")); Yes("fight", E("contest", 6, "bob", "ann", "town")); Yes("feud", E("rival", 6, "bob", "ann", "town", reference: "fight"));
-        Yes("old", E("see", 7, subject: "barn", predicate: "state", value: "full")); Yes("not", E("withdraw", 8, reference: "old"));
+        Yes("old", E("see", 7, subject: "barn", predicate: "state", value: "full")); Yes("old-told", E("tell", 7, other: "bob", reference: "old")); Yes("not", E("withdraw", 8, reference: "old"));
         Require(game.RecordContest(new("k1", 9, "battle", "yard", ["ann", "cleo"], ["ann"])) && game.RecordContest(new("k2", 10, "battle", "yard", ["ann", "cleo"], ["ann"])), "Setup: contests.");
 
         No("an event with this ID is already there, with other content.", E("talk", 10, value: "on") with { EventId = "saw" });
+        foreach (string kind in new[] { "courier", "announceDelivery", "reading", "instruction" }) No("only the engine writes events of this kind.", E(kind, other: "bob", reference: "saw"));
         No("tick 7 is before the latest one, 8.", E("talk", 7, value: "on"));
         No("the tick is too large.", E("talk", 1_000_000_000_001, value: "on"));
         No("confidence goes from 1 to 100.", E("see", subject: "a", predicate: "b", value: "c") with { Confidence = 0 });
@@ -94,6 +97,7 @@ internal static class SocialReasonsContract
         No("reference has to be a group that this actor is in.", E("found", subject: "crew", reference: "club"));
         No("there's no such group.", E("join", subject: "nowhere"));
         No("the actor is already in the group.", E("join", subject: "town"));
+        foreach (string kind in new[] { "support", "leave" }) foreach (string? group in new[] { "twon", null }) No("there's no such group.", E(kind, subject: group));
         No("the actor isn't in the group.", E("support", who: "cleo", other: "ann", subject: "town"));
         No("other isn't in the group.", E("support", other: "cleo", subject: "town"));
         No("until only counts in a group with a mandate.", E("support", other: "bob", subject: "town", until: 20));
@@ -106,8 +110,38 @@ internal static class SocialReasonsContract
         No("expose needs other and reference, and takes no predicate, value, until or private.", E("expose", other: "cleo"));
         No("the actor hasn't heard that report.", E("expose", who: "bob", other: "cleo", reference: "lie"));
         No("the report doesn't come from other.", E("expose", other: "bob", reference: "lie"));
+        Yes("not-told", E("tell", 10, other: "bob", reference: "not"));
+        No("an announcement or a withdrawal can't be exposed.", E("expose", who: "bob", other: "ann", reference: "not"));
         Yes("caught", E("expose", 10, other: "cleo", reference: "lie"));
         No("the actor has already exposed that one.", E("expose", other: "cleo", reference: "lie"));
+    }
+
+    // After each refusal, the call that is right still works.
+    private static void RivalsOneByOne(string slot)
+    {
+        using var game = Town(slot);
+        SocialEvent Rival(string id, long tick, string who, string other, string contest) => new(id, tick, who, "rival", other, "town", Reference: contest);
+        SocialEvent Meet(string id, long tick, string who, string other) => new(id, tick, who, "contest", other, "town");
+        void No(string why, SocialEvent e) => Refused(game, () => game.RecordSocial(e), "Invalid social event: " + why);
+        void Yes(SocialEvent e) => Require(game.RecordSocial(e), e.EventId);
+        bool Fight(string id, long tick, params string[] who) => game.RecordContest(new(id, tick, "battle", "yard", who, [who[0]]));
+        Yes(new("town", 0, "ann", "found", Subject: "town")); Yes(new("in-bob", 0, "bob", "join", Subject: "town"));
+        Yes(Meet("c1", 1, "ann", "bob")); Yes(new("not", 1, "ann", "withdraw", Reference: "c1"));
+        No("the contest is withdrawn.", Rival("r", 1, "ann", "bob", "c1"));
+        Yes(Meet("c2", 2, "ann", "bob")); Yes(Rival("r1", 2, "ann", "bob", "c2")); Yes(new("peace", 2, "ann", "standDown", Reference: "r1"));
+        No("this actor has already taken a rival from that contest.", Rival("r", 2, "ann", "bob", "c2"));
+        Yes(Meet("c3", 3, "ann", "bob")); Yes(new("out", 3, "bob", "leave", Subject: "town")); Yes(new("back", 3, "bob", "join", Subject: "town"));
+        No("one of them has left the group since that contest.", Rival("r", 3, "ann", "bob", "c3"));
+        Require(Fight("k1", 4, "ann", "bob", "cleo"), "k1"); Yes(new("in-cleo", 5, "cleo", "join", Subject: "town"));
+        No("one of them has only joined the group since that contest.", Rival("r", 5, "ann", "cleo", "k1"));
+        Yes(Rival("r2", 5, "ann", "bob", "k1")); Yes(new("peace2", 5, "ann", "standDown", Reference: "r2"));
+        No("this actor has already taken a rival from that contest.", Rival("r", 5, "ann", "bob", "k1"));
+        Yes(Rival("r3", 5, "bob", "ann", "k1"));
+        Require(Fight("k2", 6, "ann", "cleo"), "k2"); Yes(Rival("r4", 6, "ann", "cleo", "k2"));
+        // In a group with rules of its own, a vote can end.
+        Yes(new("club", 7, "ann", "found", Subject: "club") { Mandate = new(2, 3) });
+        No("until needs other.", new("v", 7, "ann", "support", Subject: "club", Until: 20));
+        Yes(new("in-club", 7, "bob", "join", Subject: "club")); Yes(new("v", 7, "ann", "support", "bob", "club", Until: 20));
     }
 
     private static void Announcements(string slot)
@@ -122,14 +156,41 @@ internal static class SocialReasonsContract
         No("the tick is too large.", () => game.AnnounceSocial(A("a", 1_000_000_000_001)));
         No("learnUntil has to be later than tick.", () => game.AnnounceSocial(A("a", learn: 5)));
         No("until can't be earlier than learnUntil.", () => game.AnnounceSocial(A("a", until: 19)));
+        No("learnUntil can't be later than 1,000,000,000,000.", () => game.AnnounceSocial(A("a", learn: long.MaxValue, until: null)));
+        No("until can't be later than 1,000,000,000,000. Leave it out for a report without an end.", () => game.AnnounceSocial(A("a", until: long.MaxValue)));
+        No("a retraction needs an ID of its own.", () => game.AnnounceSocial(A("a", value: null, until: null) with { Retracts = "a" }));
         No("there already is an event or an announcement with this ID.", () => game.AnnounceSocial(A("chat")));
         Refused(game, () => game.AnnounceSocial(A("first", 6)), "Conflicting site announcement replay.");
         No("a retraction names the announcement in retracts, and takes no subject, predicate, value, text, occurrence or until.", () => game.AnnounceSocial(A("a") with { Retracts = "first" }));
-        No("retracts has to name an announcement that hasn't been taken back.", () => game.AnnounceSocial(A("a", value: null, until: null) with { Retracts = "nothing" }));
+        No("retracts has to name an announcement that is still there and hasn't been taken back. One that ends without anybody hearing it is gone.", () => game.AnnounceSocial(A("a", value: null, until: null) with { Retracts = "nothing" }));
         No("that announcement was made at another site.", () => game.AnnounceSocial(A("a", site: "barn", value: null, until: null) with { Retracts = "first" }));
+        // Ann has heard it, and tells Bob. He can't expose that. And the engine's own ID for what Ann hears is taken in another world.
+        Require(game.RecordSocial(new("told", 5, "ann", "tell", "bob", Reference: "first")), "Setup: Ann tells Bob.");
+        No("an announcement or a withdrawal can't be exposed.", () => game.RecordSocial(new("a", 5, "bob", "expose", "ann", Reference: "first")));
+        using (var other = Town(slot + "-other.sim"))
+        {
+            Require(other.RecordSocial(new(game.ReadSocial(new("ann")).Reports.Single(r => r.Origin == "first").Receipt, 5, "bob", "talk", Value: "on")), "Setup: the ID.");
+            Refused(other, () => other.AnnounceSocial(A("first")), "Invalid social event: another event has the ID that the engine needs for this.");
+        }
         No("the ID belongs to an announcement.", () => game.RecordSocial(new("first", 5, "ann", "talk", Value: "on")));
         No("tick 4 is before the latest one, 5.", () => game.LearnAnnouncements(new("bob", "yard", 4)));
         Refused(game, () => game.LearnAnnouncements(new("nobody", "yard", 5)), "Unknown actor.");
+    }
+
+    // Teaching and reading go through the treasury, and say as well why they don't work.
+    private static void Lessons(string slot)
+    {
+        using var game = Town(slot, "economy", "institutions");
+        foreach (string who in new[] { "ann", "bob", "cleo" }) { game.OpenAccount(new(who, "coin", 100)); game.RecordSocial(new("in-" + who, 0, who, who == "ann" ? "found" : "join", Subject: "town")); }
+        foreach (string who in new[] { "bob", "cleo" }) game.RecordSocial(new("v-" + who, 0, who, "support", "ann", "town"));
+        game.OpenAccount(new("fund", "coin", 0));
+        Require(game.Govern(new("charter", 0, "town", "ann", "charter", Site: "yard", Account: "fund")), "Setup: a treasury.");
+        void No(string why, CivicAct act) => Refused(game, () => game.Govern(act), "Invalid social event: " + why);
+        game.RecordSocial(new("page", 1, "ann", "see", Subject: "well", Predicate: "state", Value: "dry"));
+        Require(game.Govern(new("shelf", 1, "town", "ann", "archive", Reference: "page")), "Setup: on the shelf.");
+        game.RecordSocial(new("told", 1, "ann", "tell", "bob", Reference: "page"));
+        No("the actor already knows what the page says.", new("read", 1, "town", "bob", "study", Reference: "shelf"));
+        Require(game.Govern(new("read", 1, "town", "cleo", "study", Reference: "shelf")), "Cleo can read it.");
     }
 
     // Time has gone on in another module.
@@ -138,5 +199,7 @@ internal static class SocialReasonsContract
         using var game = Town(slot, "economy", "commerce");
         game.Trade(new("stock", "stock", "ann", 8, Site: "yard", Good: "wood", Units: 1));
         Refused(game, () => game.RecordSocial(new("a", 7, "ann", "talk", Value: "on")), "Social input predates an existing commitment: tick 7 is before 8, the latest one of another module.");
+        Refused(game, () => game.AnnounceSocial(new("a", 7, "yard", "well", "state", "dry", 20, PresentActors: ["ann"])), "Social input predates an existing commitment: tick 7 is before 8, the latest one of another module.");
+        Refused(game, () => game.LearnAnnouncements(new("ann", "yard", 7)), "Social input predates an existing commitment: tick 7 is before 8, the latest one of another module.");
     }
 }

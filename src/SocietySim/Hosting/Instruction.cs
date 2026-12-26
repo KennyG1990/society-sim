@@ -9,10 +9,12 @@ internal sealed partial class Social
     internal SocialReport PrepareInstruction(SocialEvent e)
     {
         string teacher=e.ActorId, pupil=e.Other!, origin=e.Reference!;
-        Check(e.Tick>=Tick && !HasEventOrAnnouncement(e.EventId, e.Tick) && teacher!=pupil &&
-            Member(e.Subject!,teacher) && Member(e.Subject!,pupil) &&
-            !Attending(teacher,e.Tick) && !Attending(pupil,e.Tick) &&
-            (!inbox.TryGetValue(pupil,out var seen) || !seen.ContainsKey(origin)));
+        if (e.Tick<Tick) Check(false, $"tick {e.Tick} is before the latest one, {Tick}.");
+        Check(!HasEventOrAnnouncement(e.EventId, e.Tick), "there already is an event or an announcement with this ID.");
+        Check(teacher!=pupil, "nobody can teach themselves.");
+        Check(Member(e.Subject!,teacher) && Member(e.Subject!,pupil), "both have to be in the group.");
+        Check(!Attending(teacher,e.Tick) && !Attending(pupil,e.Tick), "one of them is in another lesson at this tick.");
+        Check(!inbox.TryGetValue(pupil,out var seen) || !seen.ContainsKey(origin), "the pupil already knows that.");
         var source=Active(teacher,e.Tick).FirstOrDefault(r=>r.Origin==origin);
         if (source==null || source.Private || source.Hops>=4)
             throw new ArgumentException("The instructor needs current, transferable evidence.");
