@@ -17,6 +17,8 @@ internal static class TurnedAwayContract
         NothingElse();
         TheOtherInn();
         NewRules();
+        NoBetterThanBefore();
+        OpenByNow();
         Parallel.For(0, 24, new() { MaxDegreeOfParallelism = 4 }, seed => AnyDoorkeeper(Path.Combine(directory, $"any-{seed}.sim"), seed));
         BrokenSaves(Path.Combine(directory, "broken.sim"));
         Console.WriteLine("PASS: #557 whoever is turned away every time looks for something else");
@@ -36,7 +38,7 @@ internal static class TurnedAwayContract
         internal List<string> Log { get; } = [];
         internal Mind Ann => Game.ReadAutonomy(new(Who)).Actor!;
 
-        internal Town(string roads, string stays, Func<string, long, bool> open, int retention = 100, string? slot = null, string? encoding = null, int decay = 1)
+        internal Town(string roads, string stays, Func<string, long, bool> open, int retention = 100, string? slot = null, string? encoding = null, int decay = 1, string home = "inn")
         {
             (this.open, this.slot, world) = (open, slot, World(encoding));
             Game = EngineSession.Connect(world, slot);
@@ -44,7 +46,7 @@ internal static class TurnedAwayContract
             var ways = roads.Split(' ').Select(r => r.Split('-')).SelectMany(p => new[] { (From: p[0], To: p[1]), (From: p[1], To: p[0]) }).ToArray();
             Game.SetupAutonomy(new([.. ways.Select(w => w.From).Distinct().Order(StringComparer.Ordinal).Select(p => new Site(p, [.. ways.Where(w => w.From == p).Select(w => w.To)], []))], Execution: "host", Retention: retention));
             foreach (string stay in stays.Split(' ')) Define(stay);
-            Game.BindActor(new(Who, Who, "person")); Game.AddNeed(new(Who, "rest", 40)); Game.EnrollActor(new(Who, "inn"));
+            Game.BindActor(new(Who, Who, "person")); Game.AddNeed(new(Who, "rest", 40)); Game.EnrollActor(new(Who, home));
         }
 
         /// <summary>The place has the same name as what they do there.</summary>
@@ -94,7 +96,7 @@ internal static class TurnedAwayContract
     {
         static bool Open(string place, long now) => place != "inn";
         using var town = new Town("inn-road road-spring", "inn spring", Open).To(80);
-        Require(town.Log[..3].All(l => l.EndsWith("inn no")) && town.Count("inn no") is >= 3 and < 12 && town.Count("spring in") > 2, $"Three times, then the spring: {town}");
+        Require(town.Log[..3].All(l => l.EndsWith("inn no")) && town.Log[3].EndsWith(">road") && town.Count("inn no") is >= 3 and < 12 && town.Count("spring in") > 2, $"Three times, then the spring: {town}");
         Require(town.Ann.Stays is [{ ActivityId: "inn", Wins: 0, FailedAt: not null }], "She remembers it.");
         string before = JsonSerializer.Serialize(town.Ann);
         town.Ann.Stays![0] = new("inn", 1, 9, 9);
@@ -142,12 +144,31 @@ internal static class TurnedAwayContract
     private static void NewRules()
     {
         bool open = false;
-        using var town = new Town("inn-road road-barn", "inn", (_, _) => open, retention: 1_000).To(20);
+        using var town = new Town("inn-road road-spring", "inn spring", (place, _) => open || place != "inn", retention: 1_000).To(40);
         int before = town.Count("inn no");
+        Require(town.Count("spring in") > 1, $"Setup: she goes to the spring. {town}");
         open = true;
         town.Define("inn", version: 2);
-        town.To(40);
-        Require(town.Count("inn in") > 0 && town.Ann.Stays is [{ Version: 1, Losses: var losses }] && losses == before, $"She tries it at once: {town}");
+        town.To(120);
+        Require(town.Count("inn in") > 1 && town.Ann.Stays is [{ Version: 1, Losses: var losses }] && losses == before, $"Next time she takes the inn, which is nearer: {town}");
+    }
+
+    // She was turned away once and has got in many times since. That makes the inn as good as any other, but no better. So of two that are as far, it's the first on the list, as for everybody.
+    private static void NoBetterThanBefore()
+    {
+        int tries = 0;
+        using var town = new Town("home-bath home-inn", "inn", (place, _) => place != "inn" || ++tries > 1, retention: 5_000, home: "home").To(300);
+        Require(town.Ann is { Stays: [{ Losses: 1, Wins: > 5 }] } && town.Count(">bath") > 0, $"Setup: she knows both places. {town}");
+        town.Define("bath");
+        town.To(400);
+        Require(town.Count("bath in") > 0 && town.Log.SkipWhile(l => !l.EndsWith("bath in")).All(l => !l.Contains("inn")), $"It's the bath from now on: {string.Join(" ", town.Log.TakeLast(12))}");
+    }
+
+    // She soon forgets what she has seen, so there's always something to look at. But she also forgets that the inn never let her in, and tries it again. By then it's open.
+    private static void OpenByNow()
+    {
+        using var town = new Town("inn-a a-b b-c c-d d-e e-f f-inn", "inn", (_, now) => now >= 200, retention: 6).To(260);
+        Require(town.Count("inn no") > 5 && town.Count("inn in") > 0, $"She gets in: {string.Join(" ", town.Log.TakeLast(30))}");
     }
 
     // A doorkeeper who decides by the dice, compared with a plain list of how it went.
@@ -190,6 +211,7 @@ internal static class TurnedAwayContract
         foreach (int version in new[] { 0, 2 }) Broken(stays => stays[0]!["version"] = version);
         foreach (int wins in new[] { -1, 1, 65 }) Broken(stays => stays[0]!["wins"] = wins);
         foreach (int losses in new[] { -1, 0, 65 }) Broken(stays => stays[0]!["losses"] = losses);
+        Broken(stays => (stays[0]!["wins"], stays[0]!["losses"], stays[0]!["failedAt"]) = (5, -1, null));
         foreach (int failed in new[] { -1, 10 }) Broken(stays => stays[0]!["failedAt"] = failed);
         SaveEdits.Open(World(), slot, save => save["behavior"]!["autonomy"]!["minds"]![0]!.AsObject().Remove("stays"));
     }
