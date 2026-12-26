@@ -163,7 +163,7 @@ var memories = game.Recall("may");
 game.Save();
 ```
 
-Other hosts can launch `dotnet SocietySim.Cli.dll connect memory.json slot-a.sim` once and use UTF-8 JSON lines. The process first emits a readiness object. Then each request receives one reply with its connection-local `id`, `ok`, and a `result` or `error`. If a command takes `data`, an unknown field in it, a missing one that the command needs, or null where a row of a list belongs is an error, and nothing changes. Unknown fields next to `data` are ignored, and so is `data` for a command that takes none. Closing standard input ends the process. A game loop should exchange these messages asynchronously. The following lines can also be entered by hand:
+Other hosts can launch `dotnet SocietySim.Cli.dll connect memory.json slot-a.sim` once and use UTF-8 JSON lines. The process first emits a readiness object. Then each request receives one reply with its connection-local `id`, `ok`, and a `result` or `error`. If a command takes `data`, an unknown field in it, a missing one that the command needs, or null where a row of a list belongs is an error, and nothing changes. If a value is of the wrong kind, the error names the field and what it needs, for example `'leanings' has to be an object.` For null as a row of a list of texts or objects it's `A row is empty.` Unknown fields next to `data` are ignored, and so is `data` for a command that takes none. Closing standard input ends the process. A game loop should exchange these messages asynchronously. The following lines can also be entered by hand:
 
 ```jsonl
 {"id":1,"op":"registerActor","data":{"actorId":"may"}}
