@@ -171,6 +171,10 @@ internal sealed class ChronicleBook
     internal bool HasEntry(string entryId) => byId.ContainsKey(entryId);
     internal bool TryGetEntry(string entryId, out ChronicleEntry entry) => byId.TryGetValue(entryId, out entry!);
 
+    /// <summary>How somebody knows of an entry, or null if they don't.</summary>
+    internal string? BasisOf(ChronicleEntry entry, string actorId, long at, Func<string, string, long, string?>? evidenceBasis) =>
+        ResolveVisibility(entry, actorId, at, evidenceBasis)?.Basis;
+
     public HashSet<string> ReferencedEvidenceIds()
     {
         var ids = new HashSet<string>(StringComparer.Ordinal);

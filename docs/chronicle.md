@@ -19,6 +19,26 @@ The opt-in `chronicle` module (`chronicleVersion: 1`) records a bounded acyclic 
 
 Without `asOfTick`, both answer for now: the latest tick at which anything has happened in the session. A report that ends later still counts then. Taught lessons count. Other knowledge cards don't, because they can say what will only be known later.
 
+## Telling an entry
+
+With `chronicleTellVersion: 1`, whoever knows an entry can tell it. Name the entry as the `reference` of a [`tell`](social.md):
+
+```jsonl
+{"id":1,"op":"recordChronicle","data":{"entryId":"fire","tick":3,"kind":"fire","salience":80,"summary":"The mill burned down.","witnesses":["ann"]}}
+{"id":2,"op":"recordSocial","data":{"eventId":"t1","tick":4,"actorId":"ann","kind":"tell","other":"bob","reference":"fire"}}
+{"id":3,"op":"chronicleStatus","data":{"view":"actor","actorId":"bob"}}
+```
+
+From tick 4 on, Bob sees the entry with `basis: "hearsay"`, and can tell it in the same way.
+
+- **If the speaker has a report about it,** one that's named in `evidenceIds` or that somebody has told them, that report is passed on, with its observer, end and number of relays. If they can't pass on any of them, the call is refused and says why. So a private report keeps the entry from being told, too.
+- **If they have none but were there,** they tell it as their own account. The listener gets a report whose `origin` is the ID of the `tell`, with the entry in `subject` and `entryId`, `chronicle` as `predicate`, the entry's `kind` as `value`, and the `summary` as `text`. A `summary` of several lines is left out. The account has no end and can't be withdrawn. If the listener already knows the entry, nothing changes and `applied` is false.
+- **An entry the speaker doesn't know of** is refused with the same sentence as one that isn't there.
+- **A public entry** that they only know because it's public can't be told. Everybody can see it already.
+- If a report has the same ID as an entry, `tell` means the report.
+
+People who [talk to each other](social.md) by themselves pass on such reports as well. A save with a told entry can't be opened by an engine without `chronicleTellVersion`.
+
 ## Epistemic Isolation Rules (`view: "actor"`)
 
 1. **Zero omniscient oracle:** If `entryId` does not exist OR is not visible to `actorId` at `asOfTick`, `explainChronicle` returns `found: false` with empty `nodes` and `edges` — indistinguishable from an unknown ID. `chronicleStatus` sets `totalEntries` strictly to the count of visible matching entries.

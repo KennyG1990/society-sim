@@ -1109,6 +1109,7 @@ public sealed partial class EngineSession : IDisposable
         var network=Enabled(social,"social");
         if (e.Kind=="assemble" || (e.Kind is "join" or "leave" or "support" && e.Subject != null && network.Managed(e.Subject)))
             throw new ArgumentException("Managed membership comes from cooperation policies.");
+        if (e.Entry != null) throw new ArgumentException("Invalid social event: entry is only set by the engine.");
         if (network.Repeated(e)) return false;
         if (e.Subject!=null && (network.Procedure(e.Subject)!=null || e.Mandate!=null) &&
             (e.Kind is "found" or "support" or "leave" or "join") && e.Tick<SocialNow)
@@ -1152,6 +1153,18 @@ public sealed partial class EngineSession : IDisposable
             institution?.HasFacilityRole(e.ActorId)==true))
             throw new ArgumentException("Settle existing commitments before exit. Enable dormant commerce for this check.");
         var whereabouts = e.Kind == "exit" ? behavior?.WhereaboutsOf([e.ActorId]) : null;
+        if (e is { Kind: "tell", Other: { Length: > 0 } listener, Reference: { Length: > 0 } told } && !network.Holds(e.ActorId, told) && chronicle?.TryGetEntry(told, out var entry) == true)
+        {
+            // What they don't know of is refused below like something that isn't there.
+            string? basis = chronicle.BasisOf(entry, e.ActorId, e.Tick, ChronicleEvidence(e.ActorId));
+            if (basis != null && network.ReportToTell(e.ActorId, entry.EvidenceIds!, entry.EntryId, e.Tick) is { } via) e = e with { Entry = new(via) };
+            else if (basis == "witnessed")
+            {
+                if (listener != e.ActorId && identities!.Known(listener) && chronicle.BasisOf(entry, listener, e.Tick, ChronicleEvidence(listener)) is "witnessed" or "hearsay") return false;
+                e = e with { Entry = new(null, entry.Kind, ModuleCatalog.ValidSingleLineText(entry.Summary, 512) ? entry.Summary : null) };
+            }
+            else if (basis == "public") throw new ArgumentException("Everybody can see this chronicle entry already.");
+        }
         bool applied = network.Apply(e,identities!,behavior);
         if (applied && whereabouts != null) behavior!.NoteChanges(whereabouts, identities!.ActorIds);
         // Those who are at a place have told each other already. This is for people who aren't on the map.
