@@ -54,6 +54,7 @@
     "py:check_funded_civic_ballots",
     "py:check_gossip_contests_packets",
     "py:check_group_goals",
+    "py:check_group_plans",
     "py:check_habitat",
     "py:check_handoff",
     "py:check_help",

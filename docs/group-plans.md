@@ -1,0 +1,110 @@
+# What a group lacks
+
+Two people who share a camp don't work through a fixed list. They see that there's hardly anything left to eat and put off building until there's enough again. With `setGroupPlan`, a group knows what it wants to have enough of, and picks one project at a time from what the game offers. The same works for a village, a nest or a crew.
+
+Check `groupPlanVersion: 1` on `behavior`. A world that doesn't use this keeps its saves unchanged. All numbers are whole numbers. The engine doesn't know what any of the names mean.
+
+For now the group only decides. The game lets its members do the work and reports how it went. That they set off by themselves is planned in [#309](https://github.com/KennyG1990/society-sim/issues/309).
+
+## An example
+
+Ada and Bob belong to the north. Everybody should have three meals and a place to sleep, and one meal each is the least that's safe.
+
+```jsonl
+{"id":1,"op":"defineNeed","data":{"needId":"rest","capacity":100,"decay":0}}
+{"id":2,"op":"setupAutonomy","data":{"sites":[{"siteId":"camp","neighbors":[],"targets":[],"attributes":{"meals":6,"places":1}}]}}
+{"id":3,"op":"bindActor","data":{"hostKey":"ada","actorId":"ada","kind":"person","affiliations":["north"]}}
+{"id":4,"op":"bindActor","data":{"hostKey":"bob","actorId":"bob","kind":"person","affiliations":["north"]}}
+{"id":5,"op":"addNeed","data":{"actorId":"ada","needId":"rest","level":100}}
+{"id":6,"op":"addNeed","data":{"actorId":"bob","needId":"rest","level":100}}
+{"id":7,"op":"enrollActor","data":{"actorId":"ada","home":"camp"}}
+{"id":8,"op":"enrollActor","data":{"actorId":"bob","home":"camp"}}
+{"id":9,"op":"setGroupPlan","data":{"affiliationId":"north","revision":1,"siteId":"camp","lacks":[{"lackId":"food","attribute":"meals","each":3,"safeEach":1,"points":90},{"lackId":"rest","attribute":"places","each":1,"points":60}]}}
+{"id":10,"op":"offerProject","data":{"affiliationId":"north","projectId":"gather","revision":1,"closes":["food"]}}
+{"id":11,"op":"offerProject","data":{"affiliationId":"north","projectId":"more-places","revision":1,"closes":["rest"],"effort":5}}
+{"id":12,"op":"advanceAutonomy","data":{"until":10,"budget":8,"batch":1}}
+{"id":13,"op":"groupPlanStatus","data":{"affiliationId":"north"}}
+{"id":14,"op":"reviseHabitat","data":{"revision":1,"kind":"measure","siteId":"camp","other":"meals","value":1}}
+{"id":15,"op":"groupPlanStatus","data":{"affiliationId":"north"}}
+```
+
+There's enough to eat, so they make another place to sleep:
+
+```json
+{"affiliationId":"north","tick":10,"members":2,"choice":"more-places","reasons":[{"kind":"lack","id":"rest","points":30}],"lacks":[{"lackId":"food","have":6,"enough":6,"points":0},{"lackId":"rest","have":1,"enough":2,"points":30}],"projects":[{"projectId":"gather","revision":1,"state":"open","score":0},{"projectId":"more-places","revision":1,"state":"chosen","score":25}]}
+```
+
+Then there's only one meal left. That's less than what's safe, so building has to wait:
+
+```json
+{"affiliationId":"north","tick":10,"members":2,"choice":"gather","reasons":[{"kind":"lack","id":"food","points":75}],"lacks":[{"lackId":"food","have":1,"enough":6,"points":75,"pressing":true},{"lackId":"rest","have":1,"enough":2,"points":30}],"projects":[{"projectId":"gather","revision":1,"state":"chosen","score":75},{"projectId":"more-places","revision":1,"state":"waiting","score":25,"because":{"kind":"lack","id":"food"}}]}
+```
+
+It goes on once there are six meals again, not already with two.
+
+## The plan
+
+`setGroupPlan` says what counts for a group. A new revision replaces the whole plan. The projects stay.
+
+| Field | Meaning |
+| --- | --- |
+| `affiliationId` | The group. Its members are the actors with this [affiliation](actor-identity.md). Whoever has died, left or been retired doesn't count, and neither does somebody who's away with a [caravan](network.md). |
+| `siteId` | Where the group lives. What there is, is an [attribute](place-choices.md#what-a-place-is-like) of this site. |
+| `lacks` | Up to 16 things that they want to have enough of. |
+| `stay` | How many points better something else must be before they leave a project that they've begun. If there's no `stay`, they finish it first. |
+
+For each lack:
+
+| Field | Meaning |
+| --- | --- |
+| `lackId`, `attribute` | Its name, and the attribute of the site that says how much there is. |
+| `enough`, `each` | How much is enough: `enough` in any case, and `each` more for every member. |
+| `safe`, `safeEach` | With less than this, the lack is pressing. It stays pressing until there's enough. |
+| `points` | What it counts when all of it is missing. If half is missing, half of them count. |
+| `leanings` | Percent that a leaning of 100 adds to the points. The average of the group counts. Leanings come from `setCharacter`. |
+
+**A group knows only what its members have seen.** A member who's at the site sees a new number at once. If nobody is there, the last number that somebody saw counts until a member looks around there again. A number that nobody has seen, or that the game has never measured, is unknown. That isn't a lack.
+
+## The projects
+
+`offerProject` says what the group could do. `closes` names up to 16 lacks of the plan, and `effort` is what it costs in points.
+
+The group picks one project at a time:
+
+1. One for a pressing lack comes before all others.
+2. Then one that they've begun, or with `stay` one that scores that much more.
+3. Then the one with the highest score.
+4. If two score the same, the one that they've begun, and then the lower ID.
+
+The score is the points of all lacks that it closes, minus the effort. How it went so far counts by the same [formula](autonomy-rules.md#plans-and-experience) as for an action: 2 × (wins + 1) / (wins + losses + 2). With a score of 0 or less they don't do it. If nothing is missing, they don't do anything.
+
+They begin with a project when time goes on. So before that, you can offer as many as you like in any order. Give a finished project a new revision to offer it again.
+
+`reportProject` says how it went. Send the revision of the offer and the current tick:
+
+| `outcome` | What it does |
+| --- | --- |
+| `done` | It's over, and counts as a win. |
+| `failed` | It's over, and counts as a loss. |
+| `refused` | It's over, and counts as nothing, because nobody tried. |
+
+Wins and losses belong to the `projectId`, so they stay when you offer it again. `reason` can say why, as an ID of your own. The game has to change the attribute itself: `done` doesn't fill a lack.
+
+## The answer
+
+`groupPlanStatus` is a question and changes nothing. In the [delta feed](host-ergonomics.md), `groupChoice` tells each time that a group chooses something else: `subjectId` is the group and `referenceId` the project, or nothing if there's none.
+
+| Field | Meaning |
+| --- | --- |
+| `choice`, `reasons` | The project, and up to three lacks that speak most for it. |
+| `lacks` | What they `have` as far as they know, what's `enough`, what it counts now, and whether it's `pressing`. |
+| `projects` | All of them with their `score`, `wins` and `losses`. |
+
+The `state` of a project is `chosen`, `open`, `waiting` or how it ended. `waiting` means that they've begun and put it aside. `because` says why:
+
+- `lack`: the lack with this `id` is pressing.
+- `project`: the project with this `id` is better.
+- `enough`: nothing that it's for is missing.
+- `effort`: it isn't worth the effort any more.
+
+The [limits](limits.md) are 1,024 groups with a plan and 64 projects for each group. Projects that are over count as well, because the group remembers how they went.
