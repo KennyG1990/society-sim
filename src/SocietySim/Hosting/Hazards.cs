@@ -327,7 +327,7 @@ internal sealed partial class Behavior
     {
         // Whoever is out in it anyway goes on.
         if (outside is not { Storm: { } storm } || !way.Open || sites[outside.Place].Sheltered != true) return true;
-        long calm = tick - storm.Since, run = -1, now = HazardScore(storm.Severity);
+        long calm = tick - storm.Since, run = 0, now = HazardScore(storm.Severity);
         int last = storm.Wind.Length - 1;
         for (; last >= 0 && HazardScore(storm.Wind[last].Severity) < value; last--) calm += storm.Wind[last].Ticks;
         // No gust that they remember would keep them.
@@ -336,7 +336,7 @@ internal sealed partial class Behavior
         List<int> calms = [];
         for (int i = 0; i <= last; i++)
         {
-            if (HazardScore(storm.Wind[i].Severity) < value) { if (run >= 0) run += storm.Wind[i].Ticks; continue; }
+            if (HazardScore(storm.Wind[i].Severity) < value) { run += storm.Wind[i].Ticks; continue; }
             if (run > 0) calms.Add((int)Math.Min(run, int.MaxValue));
             run = 0;
         }

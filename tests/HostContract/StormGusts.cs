@@ -55,11 +55,101 @@ internal static partial class DangerOnTheWayContract
             }
     }
 
+    // She has had enough and stays under her roof while the wind blows. When it calms down she gets hungry sooner or later. When does she set off?
+    private static void WhenTheyGo(string directory)
+    {
+        const string Three = "cabin-home:2 home-barn:1", Five = "cabin-home:3 home-barn:2";
+        int n = 0;
+        foreach (var (what, roads, wind, hungryAt, food, goes) in new (string, string, (int, int)[], int, int, int?)[]
+        {
+            ("long enough each time", Three, [(50, 2), (10, 5)], 0, 50, 0), ("there's still time", Three, [(50, 2), (10, 5)], 1, 50, 1), ("just enough", Three, [(50, 2), (10, 5)], 2, 20, 2),
+            // It has never been this calm for longer than five ticks. So she waits for a better moment, or until it's longer than ever.
+            ("too late this time", Three, [(50, 2), (10, 5)], 3, 20, 6),
+            ("two strengths, one calm", Three, [(50, 2), (10, 4), (5, 4)], 6, 20, 9), ("two strengths, still early", Three, [(50, 2), (10, 4), (5, 4)], 3, 20, 3),
+            ("a long one comes after a short one", Three, [(50, 1), (10, 6), (50, 1), (10, 2)], 0, 50, 0), ("a short one comes after a long one", Three, [(50, 1), (10, 2), (50, 1), (10, 6)], 0, 50, 3),
+            // It's longer than any that came after such a calm. So she thinks of the others, and one of them was long enough.
+            ("longer than expected", Five, [(50, 1), (10, 2), (50, 1), (10, 9)], 3, 50, 3),
+            ("never long enough so far", Five, [(50, 1), (10, 2)], 0, 20, 0), ("longer than ever", Five, [(50, 1), (10, 2)], 3, 20, 5), ("longer than ever, and long gone", Five, [(50, 1), (10, 2)], 9, 20, 9),
+            // After a calm of four there was a longer one every third time. If that isn't good enough for her, there's still a chance after four ticks: that long one would be just long enough.
+            ("sometimes, and she's a bit hungry", Five, [(50, 1), (10, 4), (50, 1), (10, 4), (50, 1), (10, 4), (50, 1), (10, 9), (50, 1), (10, 4)], 0, 50, 4), ("sometimes, and she's very hungry", Five, [(50, 1), (10, 4), (50, 1), (10, 4), (50, 1), (10, 4), (50, 1), (10, 9), (50, 1), (10, 4)], 0, 5, 0),
+        })
+        {
+            using var land = new Land(Path.Combine(directory, $"when-{n++}.sim"), roads, pantries: "barn");
+            land.Change("shelter", "cabin"); land.Learn("barn"); land.Lose("food", 90);
+            int revision = 0;
+            // One gust drives her back, so she hasn't learned anything from trips yet.
+            Gust(land, 50, ref revision); land.To(land.Now + 10); Gust(land, 10, ref revision);
+            for (int i = 0; i < 60 && land.Mind.Step?.Destination != "barn"; i++) land.To(land.Now + 1);
+            Gust(land, 50, ref revision); land.To(land.Now + 10);
+            Require(land.Mind is { Place: "cabin", Step: null, Storm: { Losses: 0 } }, $"Setup, {what}: driven back. {Learned(land)}. {land}");
+            land.Game.ReportNeedDelta(new("danger", "fed", Me, "food", 100 - land.Level("food"), land.Now, "guild", "fed"));
+            // Until they no longer remember anything else.
+            for (int i = 0; i < 24 || i % wind.Length != 0; i++) { Gust(land, wind[i % wind.Length].Item1, ref revision); land.To(land.Now + wind[i % wind.Length].Item2); }
+            Gust(land, 50, ref revision); land.To(land.Now + 1);
+            foreach (var (severity, ticks) in what.StartsWith("two", StringComparison.Ordinal) ? wind[1..] : [(10, 40)])
+            {
+                if (severity == 5) break;
+                Gust(land, severity, ref revision);
+            }
+            long calm = land.Now;
+            void Until(long tick) { for (; land.Now < tick; land.To(land.Now + 1)) if (what.StartsWith("two", StringComparison.Ordinal) && land.Now == calm + 4) Gust(land, 5, ref revision); }
+            Until(calm + hungryAt);
+            land.Game.ReportNeedDelta(new("danger", "hungry", Me, "food", food - 100, land.Now, "guild", "hungry"));
+            Until(calm + 20);
+            long? left = land.Log.FirstOrDefault(e => e.Tick >= calm && e.Kind == "seek")?.Tick - calm;
+            Require(left == goes && land.Mind.Storm!.Wind.Length == 16, $"{what}: she sets off after {left} ticks instead of {goes}. {JsonSerializer.Serialize(land.Mind.Storm)} {land}");
+        }
+    }
+
     // Somebody with a goal looks several steps ahead. The whole way counts for them as well.
     private static void WithAGoal(string directory)
     {
         using var land = InTheWind(Path.Combine(directory, "goal.sim"), 700, [(50, 4), (10, 4)], "cabin-home:3 home-barn:3", goal: true);
         Require(Meals(land) > 8 && Walks(land) < 160, $"With a goal: {Learned(land)}. {land}");
+    }
+
+    // She has been out so often that the numbers get halved. That can be saved at any time.
+    private static void ManyTrips(string directory)
+    {
+        string slot = Path.Combine(directory, "many.sim");
+        using (var land = InTheWind(slot, 120, [(50, 4), (10, 3)])) land.Game.Save();
+        var manifest = new HostManifest(1, "danger", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"]);
+        SaveEdits.Open(manifest, slot, save => { var storm = save["behavior"]!["autonomy"]!["minds"]![0]!["storm"]!; storm["wins"] = 60; storm["losses"] = 4; }, game =>
+        {
+            int revision = 1_000;
+            for (int i = 0; i < 300; i++)
+            {
+                var now = game.ReadAutonomy(new());
+                if (i % 7 is 0 or 4) game.ReportHazard(new("storm", "global", i % 7 == 0 ? 50 : 10, "rain", now.Tick, now.Tick + 1_000, ++revision, "watch"));
+                game.AdvanceAutonomy(new(now.Tick + 1, 512, now.Batch + 1));
+            }
+            var storm = game.ReadAutonomy(new(Me)).Actor!.Storm!;
+            Require(storm.Wins + storm.Losses is > 32 and < 64 && storm.Wins < 60, $"After more trips: {JsonSerializer.Serialize(storm)}");
+        });
+    }
+
+    // She sleeps under her roof and has promised to work out there. In every calm the job would be worth getting up for, but none is long enough for the way. She tries it a few times, and then she stays in bed.
+    private static void StaysInBed(string directory)
+    {
+        using var land = InTheWind(Path.Combine(directory, "bed.sim"), 60, [(50, 1), (10, 1)]);
+        land.Game.DefineSustainedActivity(new("nap", 1, "cabin", 1, 1, 60, [new("rest", 1)], Importance: 30, SafeToInterruptBeforeMin: true));
+        int revision = 100, reports = 0, naps = 0;
+        Gust(land, 50, ref revision);
+        for (int i = 0; i < 40 && land.Mind is not { Place: "cabin", Step: null }; i++) land.To(land.Now + 1);
+        land.Game.ReportNeedDelta(new("danger", "fed", Me, "food", 100 - land.Level("food"), land.Now, "guild", "fed"));
+        land.Game.AddNeed(new(Me, "rest", 20)); land.Commit("job", 60, "barn");
+        for (int i = 0; i < 300; i++)
+        {
+            Gust(land, i % 6 < 4 ? 50 : 10, ref revision);
+            if (land.Game.SustainedActivityStatus(new(Me)).Active.SingleOrDefault() is { } nap)
+            {
+                string phase = nap.State switch { "entering" => "entered", "releasing" => "released", _ => "occupied" };
+                if (phase == "entered") naps++;
+                land.Game.ReportSustainedActivity(new("danger", $"nap{reports++}", Me, nap.OccurrenceId, nap.ActivityId, phase, land.Now, Elapsed: phase == "entered" ? 0 : (int)(land.Now - nap.StartedAt), SafeInterrupt: true));
+            }
+            land.To(land.Now + 1);
+        }
+        Require(naps is > 0 and < 7 && land.Mind.Place == "cabin", $"{naps} naps, and she's at {land.Mind.Place}. {land}");
     }
 
     // It gets weaker and stays like that. At the latest once that's longer than ever, and as long as the way, they go. Saved and opened in every tick it's the same.
@@ -91,12 +181,16 @@ internal static partial class DangerOnTheWayContract
     {
         foreach (int smoke in new[] { 0, 20 })
         {
-            using var land = new Land(Path.Combine(directory, $"covered-{smoke}.sim"), "cabin-home:2 home-barn:1 cabin-cellar:2", pantries: "barn", more: "altar-cellar", decay: 1);
+            using var land = new Land(Path.Combine(directory, $"covered-{smoke}.sim"), "cabin-home:2 home-barn:1 cabin-cellar:2", pantries: "barn", more: "altar-cellar");
             foreach (string roof in new[] { "cabin", "cellar" }) land.Change("shelter", roof);
             land.Game.AddNeed(new(Me, "faith", 100));
-            land.Learn("cellar", "barn");
+            land.Learn("cellar", "barn"); land.Lose("food", 90);
             int revision = 0;
-            for (int i = 0; i < 200 && land.Mind is not { Place: "cabin", Step: null, Storm: { Severity: 10 } }; i++) { Gust(land, i % 2 == 0 ? 50 : 10, ref revision); land.To(land.Now + 1); }
+            for (int i = 0; i < 200 && land.Mind is not { Place: "cabin", Step: null, Storm: not null }; i++) { Gust(land, i % 2 == 0 ? 50 : 10, ref revision); land.To(land.Now + 1); }
+            land.Game.ReportNeedDelta(new("danger", "fed", Me, "food", 100 - land.Level("food"), land.Now, "guild", "fed"));
+            for (int i = 0; i < 20; i++) { Gust(land, i % 2 == 0 ? 50 : 10, ref revision); land.To(land.Now + (i % 2 == 0 ? 2 : 3)); }
+            Gust(land, 50, ref revision); land.To(land.Now + 1); Gust(land, 10, ref revision); land.To(land.Now + 2);
+            // Out in the open, one more tick wouldn't be enough for anything that's two ticks away.
             Require(land.Mind is { Place: "cabin", Step: null, Storm: { Severity: 10 } }, $"Setup: she has been driven back, and it's weak right now. {land}");
             long doubt = land.Now;
             if (smoke > 0) Require(land.Game.ReportHazard(new("smoke", "site", smoke, "smoke", doubt, null, 1, "watch", ["cellar"])), "Setup: smoke.");
