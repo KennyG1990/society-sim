@@ -181,7 +181,7 @@ internal static class SocialReasonsContract
     // Teaching and reading go through the treasury, and say as well why they don't work.
     private static void Lessons(string slot)
     {
-        using var game = Town(slot, "economy", "institutions");
+        using var game = Town(slot, "economy", "institutions", "chronicle");
         foreach (string who in new[] { "ann", "bob", "cleo" }) { game.OpenAccount(new(who, "coin", 100)); game.RecordSocial(new("in-" + who, 0, who, who == "ann" ? "found" : "join", Subject: "town")); }
         foreach (string who in new[] { "bob", "cleo" }) game.RecordSocial(new("v-" + who, 0, who, "support", "ann", "town"));
         game.OpenAccount(new("fund", "coin", 0));
@@ -200,6 +200,10 @@ internal static class SocialReasonsContract
         CivicAct Teach(string whom, string what) => new("lesson", 1, "town", "ann", "instruct", Site: "yard", Other: "ann", Reference: whom, Amount: 1, Service: "lesson") { Origin = what };
         No("nobody can teach themselves.", Teach("ann", "page"));
         No("the pupil already knows that.", Teach("bob", "page"));
+        // Ann knows of the fire from Cleo.
+        game.RecordChronicle(new("fire", 1, "fire", 80, "The mill burned down.", Witnesses: ["cleo"]));
+        Require(game.RecordSocial(new("tale", 1, "cleo", "tell", "ann", Reference: "fire")), "Setup: Cleo tells Ann.");
+        No("the pupil told that in the first place.", Teach("cleo", "tale"));
         Require(game.Govern(Teach("cleo", "flood")), "She can teach Cleo about the flood.");
         Require(game.Govern(new("read", 1, "town", "cleo", "study", Reference: "shelf")), "Cleo can read it.");
     }

@@ -127,22 +127,18 @@ internal sealed partial class Social
     internal Func<string, long, string?> EvidenceFor(string actor)
     {
         var box = inbox.GetValueOrDefault(actor);
-        Dictionary<string, SocialReport>? receipts = null, entries = null;
+        Dictionary<string, SocialReport>? receipts = null;
         Dictionary<string, long>? exposed = null;
         SocialReport? Known(string id)
         {
             if (box == null) return null;
             if (box.TryGetValue(id, out var origin)) return origin;
-            if (receipts == null || entries == null)
+            if (receipts == null)
             {
-                receipts = new(StringComparer.Ordinal); entries = new(StringComparer.Ordinal);
-                foreach (var r in box.Values)
-                {
-                    receipts.TryAdd(r.Receipt, r);
-                    if (r.EntryId != null) entries.TryAdd(r.EntryId, r);
-                }
+                receipts = new(StringComparer.Ordinal);
+                foreach (var r in box.Values) receipts.TryAdd(r.Receipt, r);
             }
-            return receipts.GetValueOrDefault(id) ?? entries.GetValueOrDefault(id);
+            return receipts.GetValueOrDefault(id);
         }
         bool Exposed(string lie, long at)
         {
@@ -159,14 +155,41 @@ internal sealed partial class Social
 
     internal bool Holds(string actor, string origin) => inbox.TryGetValue(actor, out var box) && box.ContainsKey(origin);
 
-    // Which of these reports they'd pass on: the first one that they can, or else the first one that they have. Then the refusal says why they can't.
-    // Nobody hears of the entry through a lie. Whoever has seen through one tells the story themselves.
-    internal string? ReportToTell(string actor, IEnumerable<string> evidence, string entryId, long at)
+    // Which chronicle entries somebody has been told, since when, and by which report. What they know of it lasts as long as that report does.
+    private readonly Dictionary<(string Who, string Entry), List<(long At, string Origin)>> heard = [];
+    private void Hear(string who, string entry, long at, string origin)
     {
-        if (!inbox.TryGetValue(actor, out var box)) return null;
-        var ids = evidence.ToHashSet(StringComparer.Ordinal);
-        var held = box.Values.Where(r => r.Retracts == null && !IsDeception(r.Origin) && (ids.Contains(r.Origin) || ids.Contains(r.Receipt) || r.EntryId == entryId)).ToArray();
-        return (held.FirstOrDefault(r => !r.Private && r.Hops < 4 && r.Until > at && !Withdrawn(actor, r.Origin)) ?? held.FirstOrDefault())?.Origin;
+        if (!heard.TryGetValue((who, entry), out var told)) heard.Add((who, entry), told = []);
+        told.Add((at, origin));
+    }
+
+    internal Func<string, long, bool> HeardOf(string actor)
+    {
+        var evidence = EvidenceFor(actor);
+        return (entry, at) => heard.TryGetValue((actor, entry), out var told) && told.Any(h => h.At <= at && evidence(h.Origin, at) != null);
+    }
+
+    // The report that a `tell` brings, also if it names a chronicle entry.
+    private static string? ReportToldBy(SocialEvent e) => e.Entry == null ? e.Reference : e.Entry.Via ?? e.EventId;
+
+    // The entry that a report tells about in somebody's own words.
+    private string? EntryToldBy(string origin) => events.TryGetValue(origin, out var e) && e.Entry is { Via: null } ? e.Reference : null;
+
+    // The report that somebody passes on when they tell an entry, or null if they tell it in their own words because they were there.
+    // First what the entry rests on, then what they've been told about it. They take one that they can pass on and the listener can take in. If there's none,
+    // it's the first one, and the refusal says what is wrong with it. Nobody hears of an entry through a lie.
+    internal string? ReportToTell(string actor, string listener, string[] evidence, string entry, long at, bool wasThere)
+    {
+        var box = inbox.GetValueOrDefault(actor);
+        if (box == null) return null;
+        bool Can(SocialReport r) => !r.Private && r.Hops < 4 && r.Until > at && !Withdrawn(actor, r.Origin) &&
+            (r.Occurrence == null || Holds(listener, r.Origin) || !HasActiveOccurrence(listener, r.Occurrence, at));
+        var about = box.Values.Where(r => r.Retracts == null && !IsDeception(r.Origin) &&
+            (evidence.Contains(r.Origin) || evidence.Contains(r.Receipt) || r.Origin == entry || r.Receipt == entry)).ToArray();
+        if (about.FirstOrDefault(Can) is { } known) return known.Origin;
+        if (about.Length == 0 && wasThere) return null;
+        var told = heard.GetValueOrDefault((actor, entry))?.Where(h => h.At <= at).Select(h => box.GetValueOrDefault(h.Origin)).OfType<SocialReport>().ToArray() ?? [];
+        return (told.FirstOrDefault(Can) ?? about.FirstOrDefault() ?? told.FirstOrDefault())?.Origin;
     }
 
     private string? EvidenceBasis(string actor, string evidenceId, long asOfTick, Func<string, SocialReport?> known, Func<string, long, bool> exposed)
@@ -242,7 +265,7 @@ internal sealed partial class Social
             (ev.ActorId == listener || ev.Other == listener))
             return true;
         string? originRef = events.TryGetValue(evidenceId, out var rel) && rel.Kind is "tell" or "reading" or "announceDelivery"
-            ? rel.Reference
+            ? ReportToldBy(rel)
             : null;
         if (inbox.TryGetValue(listener, out var box))
         {
@@ -462,6 +485,7 @@ internal sealed partial class Social
     {
         if (!inbox.TryGetValue(who, out var store)) inbox.Add(who, store = new(StringComparer.Ordinal));
         store.Add(row.Origin, row);
+        if (row.EntryId != null) Hear(who, row.EntryId, row.Received, row.Origin);
         if (row.Retracts == null && row.Occurrence != null)
         {
             if (!occurrenceReports.TryGetValue((who, row.Occurrence), out var occList))
@@ -486,7 +510,7 @@ internal sealed partial class Social
     }
 
     internal bool Repeated(SocialEvent e) => events.TryGetValue(e.EventId,out var prior) && (prior==e || e.Entry==null && prior.Entry!=null && prior with { Entry=null }==e);
-    public bool Apply(SocialEvent e, ActorIdentities ids, Behavior? world, bool restoring = false, bool archive = false, bool courier = false, bool announcementDelivery = false)
+    public bool Apply(SocialEvent e, ActorIdentities ids, Behavior? world, bool restoring = false, bool archive = false, bool courier = false, bool announcementDelivery = false, bool entryKnown = false)
     {
         ArgumentNullException.ThrowIfNull(e);
         ModuleCatalog.CheckId(e.ActorId,"actor");
@@ -568,7 +592,8 @@ internal sealed partial class Social
                 }
                 else
                 {
-                    if ((inbox.TryGetValue(b, out var bBox) && bBox.ContainsKey(msgOrigin)) || retracted.Contains((b, msgOrigin)))
+                    string? entryTold = e.FalseClaim == true ? null : EntryToldBy(msgOrigin);
+                    if ((inbox.TryGetValue(b, out var bBox) && bBox.ContainsKey(msgOrigin)) || retracted.Contains((b, msgOrigin)) || entryTold != null && msgObserver == b)
                         return false;
                     if (e.Occurrence != null && HasActiveOccurrence(b, e.Occurrence, e.Tick))
                         return false;
@@ -579,7 +604,8 @@ internal sealed partial class Social
                     {
                         Text = e.Text,
                         Occurrence = e.Occurrence,
-                        AnnouncementSite = e.AnnouncementSite
+                        AnnouncementSite = e.AnnouncementSite,
+                        EntryId = entryTold
                     });
                     if (e.FalseClaim == true)
                     {
@@ -735,12 +761,18 @@ internal sealed partial class Social
             case "tell":
             {
                 if (b.Length == 0) throw new ArgumentException("Tell requires a recipient in other.");
+                string? entry = e.Entry == null ? null : reference;
+                if (e.Entry != null)
+                {
+                    Check(reference.Length > 0 && (e.Entry.Via == null || e.Entry.Kind == null && e.Entry.Text == null));
+                    Check(e.Subject == null && e.Predicate == null && e.Value == null && e.Until == null && !e.Private, "whoever tells a chronicle entry can't set subject, predicate, value, until or private.");
+                }
                 if (e.Entry is { Via: null } own)
                 {
-                    // Their own account of it, in the words of the chronicle. It can be passed on like any other report.
-                    Check(reference.Length > 0 && e.Subject == null && e.Predicate == null && e.Value == null && e.Until == null && !e.Private);
+                    // In their own words, which are those of the chronicle. It can be passed on like any other report.
                     ModuleCatalog.CheckId(own.Kind!, "kind");
                     if (own.Text != null) ModuleCatalog.CheckSingleLineText(own.Text, "text", 512);
+                    if (entryKnown) return false;
                     Receive(b, new(e.EventId, a, reference, "chronicle", own.Kind!, e.Tick, e.Tick, "reported", e.EventId, null, a, 1, e.Confidence, false, long.MaxValue, null)
                     {
                         Text = own.Text,
@@ -760,12 +792,16 @@ internal sealed partial class Social
                 if (r.Hops >= 4) throw new ArgumentException("Social report has reached the maximum relay depth of 4 hops.");
                 if (r.Retracts != null && (!inbox.TryGetValue(b, out var targetBox) || !targetBox.ContainsKey(r.Retracts)))
                     throw new ArgumentException("Recipient has not heard the report being retracted.");
-                if (inbox.TryGetValue(b, out var known) && known.ContainsKey(reference)) return false;
-                if (r.Retracts == null && r.Occurrence != null && HasActiveOccurrence(b, r.Occurrence, e.Tick))
+                if (entryKnown || r.EntryId != null && r.Observer == b) return false;
+                // Whoever has the report already can still learn that it belongs to this entry.
+                bool has = Holds(b, reference);
+                if (has && entry == null) return false;
+                if (!has && r.Retracts == null && r.Occurrence != null && HasActiveOccurrence(b, r.Occurrence, e.Tick))
                     return false;
-                Receive(b, r with { Parent = r.Receipt, Receipt = e.EventId, Speaker = a, Channel = "reported",
+                if (!has) Receive(b, r with { Parent = r.Receipt, Receipt = e.EventId, Speaker = a, Channel = "reported",
                     Hops = r.Hops + 1, Received = e.Tick, Confidence = Math.Max(1, r.Confidence * 9 / 10),
                     AlreadyObserved = null });
+                if (entry != null && r.EntryId != entry) Hear(b, entry, e.Tick, reference);
                 Change(b, a, 0, 1);
                 recordedHonesty[e.EventId] = PersonalityOf(a).Honesty;
                 break;
@@ -933,7 +969,7 @@ internal sealed partial class Social
                     local.Value!=r.Value && local.Observed>=r.Observed) continue;
                 if ((r.Hops > 0 && r.Received == tick) ||
                     (r.Retracts == null && HasActiveLie(speaker, recipient, r.Subject, r.Predicate, tick)) ||
-                    (inbox.TryGetValue(recipient, out var current) && current.ContainsKey(r.Origin)) ||
+                    (inbox.TryGetValue(recipient, out var current) && current.ContainsKey(r.Origin)) || r.EntryId != null && r.Observer == recipient ||
                     (r.Retracts == null && r.Occurrence != null && HasActiveOccurrence(recipient, r.Occurrence, tick)) ||
                     (r.Retracts != null && (current == null || !current.ContainsKey(r.Retracts)))) continue;
                 string id = Fingerprint(recipient, r.Origin);
@@ -941,7 +977,7 @@ internal sealed partial class Social
                 if (Apply(new(id, tick, speaker, "tell", recipient, Reference:r.Origin), ids, null))
                 {
                     if (captureExchange)
-                        exchange = new(speaker, recipient, r.Retracts != null ? "retract" : "share", r.Subject, false);
+                        exchange = new(speaker, recipient, r.Retracts != null ? "retract" : "share", r.Subject, r.EntryId != null);
                     return true;
                 }
                 return false;
@@ -957,13 +993,13 @@ internal sealed partial class Social
         switch (e.Kind)
         {
             case "tell" when e.Entry is { Via: null }:
-                info = new(e.ActorId, other, "share", e.Reference, e.Private);
+                info = new(e.ActorId, other, "share", e.Reference, true);
                 return true;
             case "tell":
                 if ((e.Entry?.Via ?? e.Reference) is { } told && inbox.TryGetValue(e.ActorId, out var aBox) &&
                     aBox.TryGetValue(told, out var rep))
                 {
-                    info = new(e.ActorId, other, rep.Retracts != null ? "retract" : "share", rep.Subject, e.Private);
+                    info = new(e.ActorId, other, rep.Retracts != null ? "retract" : "share", rep.Subject, e.Private || e.Entry != null || rep.EntryId != null);
                     return true;
                 }
                 return false;

@@ -31,13 +31,19 @@ With `chronicleTellVersion: 1`, whoever knows an entry can tell it. Name the ent
 
 From tick 4 on, Bob sees the entry with `basis: "hearsay"`, and can tell it in the same way.
 
-- **If the speaker has a report about it,** one that's named in `evidenceIds` or that somebody has told them, that report is passed on, with its observer, end and number of relays. If they can't pass on any of them, the call is refused and says why. So a private report keeps the entry from being told, too.
-- **If they have none but were there,** or have [exposed](social.md) a lie that the entry is about, they tell it as their own account. The listener gets a report whose `origin` is the ID of the `tell`, with the entry in `subject` and `entryId`, `chronicle` as `predicate`, the entry's `kind` as `value`, and the `summary` as `text`. A `summary` of several lines is left out. The account has no end and can't be withdrawn. If the listener already knows the entry, nothing changes and `applied` is false.
+- **If the entry rests on a report that the speaker has,** one that's named in `evidenceIds` or has the entry's ID, that report is passed on, with its observer, end and number of relays. If there are several, it's the first one that they can pass on and the listener can take in.
+- **If there's none, but they were there,** they tell it in their own words. That also goes for whoever has [exposed](social.md) a lie that the entry is about, and for whoever told that lie. The listener gets a report whose `origin` is the ID of the `tell`, with the entry in `subject` and `entryId`, `chronicle` as `predicate`, the entry's `kind` as `value`, and the `summary` as `text`. A `summary` of several lines is left out. The account has no end and can't be withdrawn.
+- **If they've only been told it,** they pass on the report that brought it.
+- **If they can't pass on any of these,** the call is refused and says why. So a private report keeps the entry from being told, too.
+- **If the listener already knows the entry,** nothing changes and `applied` is false, just as with a report that they have. Everything else is checked first, for example whether the two are together.
 - **An entry the speaker doesn't know of** is refused with the same sentence as one that isn't there.
 - **A public entry** that they only know because it's public can't be told. Everybody can see it already.
-- If a report has the same ID as an entry, `tell` means the report.
+- **`subject`, `predicate`, `value`, `until` and `private`** can't be set.
+- **If the speaker has a report with the same ID as the entry,** `tell` means that report.
 
-People who [talk to each other](social.md) by themselves pass on such reports as well. A save with a told entry can't be opened by an engine without `chronicleTellVersion`.
+The listener knows the entry for as long as the report lasts that brought it. They learn of that entry only, not of others that rest on it. Someone's own words also bring the entry when they come by letter, in a lesson, or when people [talk to each other](social.md) by themselves. Nobody gets their own words back.
+
+In the [delta feed](host-ergonomics.md), telling an entry is always private. A save with a told entry can't be opened by an engine without `chronicleTellVersion`.
 
 ## Epistemic Isolation Rules (`view: "actor"`)
 

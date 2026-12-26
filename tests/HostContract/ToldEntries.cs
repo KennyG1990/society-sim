@@ -20,6 +20,10 @@ internal static class ToldEntriesContract
         WhatTheyHeard(Path.Combine(directory, "heard.sim"));
         WhatTheyCant(Path.Combine(directory, "cant.sim"));
         ByThemselves(Path.Combine(directory, "talk.sim"));
+        OnlyThatEntry(Path.Combine(directory, "secret"));
+        SameNames(Path.Combine(directory, "names"));
+        InOtherWays(Path.Combine(directory, "ways"));
+        AtOnePlace(Path.Combine(directory, "place"));
         BrokenSaves(Path.Combine(directory, "broken.sim"));
         Console.WriteLine("PASS: #584 whoever knows a chronicle entry can tell it");
     }
@@ -96,7 +100,8 @@ internal static class ToldEntriesContract
         Require(game.RecordSocial(Tell("t2", 3, "ann", "dan", "dry")) && Knows(game, "dan", "dry") == "hearsay:saw", "So does Ann.");
         // Bob only knows the second report about it by its other name, the tale that brought it.
         game.RecordChronicle(new("again", 3, "drought", 50, "Still dry.", EvidenceIds: ["said"]));
-        Require(game.RecordSocial(Tell("t3", 4, "bob", "eve", "again")) && Knows(game, "eve", "dry") == "hearsay:saw", "Bob tells Eve.");
+        Require(game.RecordSocial(Tell("t3", 4, "bob", "eve", "again")) && Knows(game, "eve", "again") == "hearsay:" && Knows(game, "eve", "dry") == "hearsay:saw", "Bob tells Eve, and she knows this one, too.");
+        Require(!game.RecordSocial(Tell("t3b", 4, "bob", "eve", "again")) && game.RecordSocial(Tell("t3c", 4, "eve", "cleo", "again")) && Knows(game, "cleo", "again") == "hearsay:" && Knows(game, "cleo", "again", at: 3) == "" && game.ReadSocial(new("cleo")).Reports.Length == 1, "Eve tells Cleo, who had the report already. Now she knows what it belongs to.");
         // Ann has two reports about each of these. She can't pass on the older one, so she takes the other.
         foreach (string what in new[] { "private", "over", "withdrawn", "far" })
         {
@@ -120,7 +125,7 @@ internal static class ToldEntriesContract
         game.RecordSocial(new("older", 6, "ann", "see", Subject: "gate", Predicate: "state", Value: "shut")); game.RecordSocial(new("newer", 6, "ann", "see", Subject: "gate", Predicate: "color", Value: "red"));
         game.RecordChronicle(new("gate", 6, "news", 50, "The gate.", EvidenceIds: ["older", "newer"]));
         Require(game.RecordSocial(Tell("gate-1", 6, "ann", "fay", "gate")) && game.RecordSocial(new("sorry", 6, "ann", "withdraw", Reference: "older")) && !game.RecordSocial(Tell("gate-1", 6, "ann", "fay", "gate")), "The same call again changes nothing.");
-        Require(game.RecordSocial(Tell("gate-2", 6, "ann", "fay", "gate")) && Knows(game, "fay", "gate") == "hearsay:newer,older", $"And now she tells her about the other. (Fay hasn't heard that the first was wrong.) {Knows(game, "fay", "gate")}");
+        Require(!game.RecordSocial(Tell("gate-2", 6, "ann", "fay", "gate")) && Knows(game, "fay", "gate") == "hearsay:older", "And Fay knows it already. She hasn't heard that it was wrong.");
         // Dan has lied to Bob, and Bob has found out. He tells what happened in his own words, and doesn't pass on the lie.
         game.RecordSocial(new("wild", 6, "dan", "personality") { Personality = new(10, 90, 10, 10) });
         game.RecordSocial(new("lie", 6, "dan", "lie", "bob", "barn", "state", "empty")); game.RecordSocial(new("look", 7, "bob", "see", Subject: "barn", Predicate: "state", Value: "full"));
@@ -157,6 +162,7 @@ internal static class ToldEntriesContract
         // The same names for a report and an entry: the report comes first, as before.
         game.RecordSocial(new("fair", 3, "ann", "see", Subject: "square", Predicate: "state", Value: "full"));
         Require(game.RecordSocial(Tell("t2", 3, "ann", "bob", "fair")) && game.ReadSocial(new("bob")).Reports.Single(r => r.Origin == "fair").Value == "full", "Ann tells her report.");
+        Require(game.RecordSocial(Tell("t2b", 3, "ann", "cleo", "fair") with { Private = true }), "What goes for a report still does.");
         // Without the chronicle there's nothing to tell, but what was told stays.
         game.Configure(World() with { Enable = ["identity", "memory", "social", "retrieval"] });
         Refused(game, Tell("no", 3, "ann", "bob", "fire"), unknown);
@@ -176,11 +182,128 @@ internal static class ToldEntriesContract
         Require(game.ReadTellable(new("bob", "cleo")).Reports.Any(r => r.EntryId == "fire"), "He could pass it on.");
     }
 
+    // Whoever is told one entry learns that one, and not another that rests on something with the same name.
+    private static void OnlyThatEntry(string slot)
+    {
+        using var game = Town(slot);
+        game.RecordSocial(new("fire", 1, "cleo", "see", Subject: "dan", Predicate: "state", Value: "running", Private: true));
+        game.RecordChronicle(new("arson", 1, "crime", 90, "Dan set the mill on fire.", EvidenceIds: ["fire"]));
+        game.RecordChronicle(new("fire", 1, "fire", 80, "The mill burned down.", Witnesses: ["ann"]));
+        Require(game.RecordSocial(Tell("t1", 2, "ann", "bob", "fire")) && Knows(game, "bob") == "hearsay:" && Knows(game, "bob", "arson") == "" && Knows(game, "ann", "arson") == "", "Nobody but Cleo knows who did it.");
+        // The fewest calls that could tell whether somebody knows something: none of these is answered with false.
+        foreach (string who in new[] { "bob", "eve" })
+        {
+            Refused(game, Tell("t2", 1, "ann", who, "fire"), "Invalid social event: tick 1 is before the latest one, 2.");
+            Refused(game, Tell("t2", 2, "ann", who, "fire") with { Confidence = 0 }, "Invalid social event: confidence goes from 1 to 100.");
+            foreach (var e in new[] { Tell("t2", 2, "ann", who, "fire") with { Private = true }, Tell("t2", 2, "ann", who, "fire") with { Until = 9 }, Tell("t2", 2, "ann", who, "fire") with { Subject = "mill" } })
+                Refused(game, e, "Invalid social event: whoever tells a chronicle entry can't set subject, predicate, value, until or private.");
+        }
+    }
+
+    // A report, a lie or a tale has the same ID as the entry. Whoever is told the entry knows it all the same.
+    private static void SameNames(string slot)
+    {
+        foreach (string what in new[] { "over", "withdrawn", "lie" })
+        {
+            using var game = Town($"{slot}-{what}.sim");
+            game.RecordSocial(new("wild", 0, "dan", "personality") { Personality = new(10, 90, 10, 10) });
+            if (what == "lie") game.RecordSocial(new("fire", 1, "dan", "lie", "bob", "mill", "state", "fine"));
+            else game.RecordSocial(new("fire", 1, "bob", "see", Subject: "mill", Predicate: "state", Value: "burning", Until: what == "over" ? 3 : null));
+            if (what == "withdrawn") game.RecordSocial(new("no", 2, "bob", "withdraw", Reference: "fire"));
+            game.RecordChronicle(new("fire", 3, "fire", 80, "The mill burned down.", Witnesses: ["ann"]));
+            Require(Knows(game, "bob") == "" && game.RecordSocial(Tell("t1", 4, "ann", "bob", "fire")) && Knows(game, "bob") == "hearsay:", $"{what}: Ann tells Bob.");
+            Require(!game.RecordSocial(Tell("t2", 4, "ann", "bob", "fire")) && game.ReadSocial(new("bob")).Relationships.Single(r => r.Other == "ann").Affinity == 1, $"{what}: once is enough.");
+            Require(game.RecordSocial(Tell("t3", 4, "bob", "cleo", "t1")) && Knows(game, "cleo") == "hearsay:", $"{what}: Bob passes on what he has heard.");
+        }
+        using var tale = Town(slot + "-tale.sim");
+        tale.RecordSocial(new("saw", 1, "cleo", "see", Subject: "oven", Predicate: "state", Value: "hot")); tale.RecordSocial(Tell("said", 1, "cleo", "dan", "saw"));
+        tale.RecordChronicle(new("said", 1, "talk", 30, "Cleo talked about the oven."));
+        Require(Knows(tale, "dan", "said") == "hearsay:" && tale.RecordSocial(Tell("t1", 2, "dan", "eve", "said")) && Knows(tale, "eve", "said") == "hearsay:", "The entry is about the tale that Dan has heard.");
+        // Bob knows of the same flood already, from a look of his own that he keeps to himself. So Ann takes the other report.
+        tale.RecordSocial(new("r1", 2, "ann", "see", Subject: "river", Predicate: "state", Value: "high") { Occurrence = "flood" }); tale.RecordSocial(new("r2", 2, "ann", "see", Subject: "bridge", Predicate: "state", Value: "gone"));
+        tale.RecordSocial(new("mine", 2, "bob", "see", Subject: "river", Predicate: "state", Value: "high", Private: true) { Occurrence = "flood" });
+        tale.RecordChronicle(new("flood", 2, "flood", 50, "The river took the bridge.", EvidenceIds: ["r1", "r2"], Witnesses: ["ann"]));
+        Require(tale.RecordSocial(Tell("t2", 2, "ann", "bob", "flood")) && Knows(tale, "bob", "flood") == "hearsay:r2", $"The other report: {Knows(tale, "bob", "flood")}");
+    }
+
+    // By letter, all around until it's back where it came from, and what other modules make of it.
+    private static void InOtherWays(string slot)
+    {
+        var world = World();
+        world = world with { Enable = [.. world.Enable, "network", "affect"] };
+        string Lives(EngineSession g) => string.Join("\n", People.Select(who => JsonSerializer.Serialize(g.ReadSocial(new(who))) + Knows(g, who) + Knows(g, who, "dry")));
+        var game = EngineSession.Connect(world, slot + ".sim");
+        foreach (string who in People) game.BindActor(new(who, who, "person", Capabilities: ["witness"]));
+        game.DefineSettlement(new("s1", 0, "inn")); game.DefineSettlement(new("s2", 0, "yard")); game.DefineRoute(new("r1", 0, "road", "yard", "inn", 1, 1));
+        game.RecordChronicle(new("fire", 1, "fire", 80, "The mill burned down.", Witnesses: ["ann"]));
+        game.RecordSocial(new("saw", 1, "ann", "see", Subject: "well", Predicate: "state", Value: "dry")); game.RecordChronicle(new("dry", 1, "drought", 50, "The well ran dry.", EvidenceIds: ["saw"]));
+        game.RecordSocial(Tell("t1", 1, "ann", "bob", "fire")); game.RecordSocial(Tell("t2", 1, "ann", "bob", "dry"));
+        foreach (string what in new[] { "t1", "saw" }) game.SendDelayedMessage(new("letter-" + what, 2, "bob", "cleo", "yard", "inn", "road", SourceEventId: what));
+        Require(game.DeliverDelayedMessages(new("post", 3)).DeliveredCount == 2 && Knows(game, "cleo") == "hearsay:" && Knows(game, "cleo", "dry") == "hearsay:saw", "Two letters.");
+        Require(!game.RecordSocial(Tell("t3", 4, "bob", "cleo", "fire")) && game.RecordSocial(Tell("t4", 4, "cleo", "dan", "fire")) && game.RecordSocial(Tell("t5", 4, "dan", "eve", "fire")), "It goes on from Cleo.");
+        // Dan has it by three hands. Ann doesn't get her own story back, neither by the entry nor by the report, and still tells it as somebody who was there.
+        Require(!game.RecordSocial(Tell("t6", 4, "dan", "ann", "fire")) && !game.RecordSocial(Tell("t7", 4, "dan", "ann", "t1")) && game.RecordSocial(Tell("t8", 4, "ann", "fay", "fire")), "Ann knows best.");
+        Require(game.ReadSocial(new("fay")).Reports.Single() is { Hops: 1, Observer: "ann" } && game.ReadSocial(new("ann")).Reports.All(r => r.EntryId == null), "Fay hears it first-hand.");
+        game.SendDelayedMessage(new("letter-back", 4, "bob", "ann", "yard", "inn", "road", SourceEventId: "t1"));
+        game.DeliverDelayedMessages(new("post-2", 5));
+        Require(game.ReadSocial(new("ann")).Reports.All(r => r.EntryId == null), "Nor by letter.");
+        // Cleo and Ann were both there when it rained. Cleo hears Ann's story from Bob, and still tells her own.
+        game.RecordChronicle(new("rain", 5, "rain", 20, "It rained.", Witnesses: ["ann", "cleo"]));
+        Require(game.RecordSocial(Tell("r1", 5, "ann", "bob", "rain")) && game.RecordSocial(Tell("r2", 5, "bob", "cleo", "r1")) && game.RecordSocial(Tell("r3", 5, "cleo", "dan", "rain")) &&
+            game.ReadSocial(new("dan")).Reports.Single(r => r.EntryId == "rain") is { Hops: 1, Observer: "cleo" }, "Cleo was there as well.");
+        // The chronicle also has an entry about Ann telling it. Whoever has heard her story can tell that one, too.
+        game.RecordChronicle(new("gossip", 5, "talk", 20, "Ann talks a lot about the rain.", EvidenceIds: ["r1"]));
+        Require(Knows(game, "bob", "gossip") == "hearsay:r1" && game.RecordSocial(Tell("r4", 5, "bob", "eve", "gossip")) && Knows(game, "eve", "gossip") == "hearsay:r1" && Knows(game, "eve", "rain") == "hearsay:", "Eve knows both.");
+        // What somebody asks about a tale is about the report that it brought.
+        game.RecordSocial(Tell("t9", 5, "ann", "dan", "saw"));
+        var (own, byEntry, byReport) = (game.ReadVeracity(new("t1")), game.ReadVeracity(new("t2")), game.ReadVeracity(new("t9")));
+        Require(own is { Origin: "t1", Classification: "sincere", ClaimedValue: "fire" } && byEntry is { Origin: "saw", ClaimedValue: "dry" } && byEntry.Classification == byReport.Classification, $"{own} {byEntry} {byReport}");
+        game.RecordSocial(new("sorry", 5, "ann", "withdraw", Reference: "saw"));
+        Require(game.ReadVeracity(new("t2")).Classification == "honestError" && game.ReadVeracity(new("t9")).Classification == "honestError", "It was wrong, however she told it.");
+        // Bob is glad about what Ann told him. Dan knows the same report, so he can see why.
+        game.RecordSocial(new("merit", 5, "ann", "see", Subject: "bob", Predicate: "merit", Value: "steady")); game.RecordChronicle(new("praise", 5, "praise", 50, "Bob did well.", EvidenceIds: ["merit"]));
+        game.RecordSocial(Tell("p1", 5, "ann", "bob", "praise")); game.RecordSocial(Tell("p2", 5, "ann", "dan", "merit"));
+        Require(game.RecordAffect(new("glad", 6, "bob", "recognition", "p1", OtherActorId: "ann", Intensity: 1)) && game.AffectStatus(new("bob", 6, ListenerId: "dan")).Actors.Single().VisibleCauses.Any(c => c.EvidenceId == "p1"), "Dan sees why.");
+        string before = Lives(game);
+        game.Save(); game.Dispose();
+        using var again = EngineSession.Connect(world, slot + ".sim");
+        Require(Lives(again) == before, "The save has all of it.");
+    }
+
+    // People who are somewhere can only tell those who are there. What they tell isn't in the public feed, however they do it.
+    private static void AtOnePlace(string slot)
+    {
+        var world = World();
+        world = world with { Enable = [.. world.Enable, "behavior"] };
+        using var game = EngineSession.Connect(world, slot + ".sim");
+        game.DefineNeed(new("food", 100, 0));
+        game.SetupAutonomy(new([new("hall", [], []), new("yard", [], [])], Execution: "sim"));
+        foreach (string who in People) { game.BindActor(new(who, who, "person", Capabilities: ["witness"])); game.AddNeed(new(who, "food", 100)); game.EnrollActor(new(who, who is "eve" or "fay" ? "yard" : "hall")); }
+        game.BeginDeltaFeed(new(Capacity: 256, IncludePrivate: true));
+        game.RecordChronicle(new("murder", 0, "murder", 80, "Dan killed the mayor.", Witnesses: ["ann", "eve"]));
+        foreach (string who in new[] { "eve", "fay" }) Refused(game, Tell("no", 0, "ann", who, "murder"), "Participants are not together.");
+        game.RecordSocial(new("news-1", 0, "bob", "see", Subject: "gate", Predicate: "state", Value: "open"));
+        Require(game.RecordSocial(Tell("t1", 0, "ann", "bob", "murder")), "Ann tells Bob.");
+        Require(game.RecordSocial(Tell("t2", 0, "bob", "cleo", "t1")), "Bob tells Cleo what he has heard.");
+        game.RecordSocial(new("news-2", 0, "bob", "see", Subject: "door", Predicate: "state", Value: "open"));
+        foreach (string who in new[] { "ann", "bob" }) game.RecordSocial(new("talk-" + who, 0, who, "talk", Value: "on"));
+        for (var now = game.ReadAutonomy(new()); now.Tick < 16; now = game.ReadAutonomy(new())) game.AdvanceAutonomy(new(now.Tick + 1, 64, now.Batch + 1));
+        Require(game.ReadSocial(new("ann")).Reports.Length == 2, $"Bob doesn't waste a turn on telling Ann her own story: {game.ReadSocial(new("ann")).Reports.Length}");
+        foreach (string who in new[] { "cleo", "dan" }) game.RecordSocial(new("talk-" + who, 16, who, "talk", Value: "on"));
+        for (var now = game.ReadAutonomy(new()); now.Tick < 200; now = game.ReadAutonomy(new())) game.AdvanceAutonomy(new(now.Tick + 1, 64, now.Batch + 1));
+        Require(new[] { "cleo", "dan" }.All(who => Knows(game, who, "murder") == "hearsay:") && Knows(game, "fay", "murder") == "", "It gets around by itself, but not to the yard.");
+        Require(game.ReadSocial(new("ann")).Reports.All(r => r.EntryId == null), "Nobody tells Ann her own story.");
+        var feed = game.PollDeltas(new(0, 256)).Entries.Where(e => JsonSerializer.Serialize(e).Contains("murder")).ToArray();
+        Require(feed.All(e => e.Private) && feed.Count(e => e.Kind == "socialExchange") == 3, $"Three times somebody told it, and all of that is private: {string.Join("\n", feed.Select(e => e.ToString()))}");
+    }
+
     private static void BrokenSaves(string slot)
     {
         using (var game = Town(slot))
         {
             game.RecordChronicle(new("fire", 1, "fire", 80, "The mill burned down.", Witnesses: ["ann"]));
+            game.RecordSocial(new("saw", 1, "ann", "see", Subject: "well", Predicate: "state", Value: "dry")); game.RecordChronicle(new("dry", 1, "drought", 50, "The well ran dry.", EvidenceIds: ["saw"]));
+            game.RecordSocial(Tell("t0", 1, "ann", "bob", "dry"));
             game.RecordSocial(Tell("t1", 1, "ann", "bob", "fire"));
             game.Save();
         }
@@ -190,6 +313,8 @@ internal static class ToldEntriesContract
         Broken(e => e["entry"]!["kind"] = " ");
         Broken(e => e["entry"]!["text"] = "Two\nlines.");
         Broken(e => e["entry"]!["via"] = "nothing");
+        Broken(e => e["entry"] = JsonNode.Parse("{\"via\":\"nothing\"}"));
+        SaveEdits.Refuse(World(), slot, "Inconsistent social history.", save => save["social"]!["events"]!.AsArray()[^2]!["entry"]!["kind"] = "news");
         Broken(e => e["reference"] = null);
         Broken(e => e["private"] = true);
         Broken(e => e["until"] = 50);

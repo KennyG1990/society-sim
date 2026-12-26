@@ -18,6 +18,7 @@ internal sealed partial class Social
         var source=Active(teacher,e.Tick).FirstOrDefault(r=>r.Origin==origin);
         if (source==null || source.Private || source.Hops>=4)
             throw new ArgumentException("The instructor needs current, transferable evidence.");
+        Check(source.EntryId==null || source.Observer!=pupil, "the pupil told that in the first place.");
         if (source.Retracts == null && source.Occurrence != null && HasActiveOccurrence(pupil, source.Occurrence, e.Tick))
             throw new ArgumentException("The pupil already has an active report for this occurrence.");
         return source with { Parent=source.Receipt, Receipt=e.EventId, Speaker=teacher, Channel="instruction",

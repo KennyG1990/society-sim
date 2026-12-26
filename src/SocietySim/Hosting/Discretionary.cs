@@ -872,7 +872,7 @@ internal sealed partial class Behavior
                                 NetworkTransit?.Invoke(id) != true && NetworkTransit?.Invoke(peerId) != true &&
                                 !HasSustainedOccupancy(id) && !HasSustainedOccupancy(peerId) &&
                                 SocialExchangeActive?.Invoke() == true)
-                                SocialExchangeDelta?.Invoke(tick, id, peerId, mind.Place, "greet", null);
+                                SocialExchangeDelta?.Invoke(tick, id, peerId, mind.Place, "greet", null, false);
                             return (null, null, null);
                         }
                         long delay = ComputeSleepDelay(mind, actor, wants: false, blockedForShelter: false, depart, identity, directory);
