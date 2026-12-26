@@ -79,7 +79,7 @@ internal sealed record SeenCount(long Tick)
 
 /// <param name="Counts">What members last saw at the site, only of what the plan names.</param>
 /// <param name="Pressing">The lacks that were below what's safe and haven't been filled since.</param>
-/// <param name="Current">The project that they began or went on with last, as long as it isn't over.</param>
+/// <param name="Current">The project that they're working on. Not any more once time goes on without anything to do.</param>
 internal sealed record GroupImage(GroupPlan Plan)
 {
     public Dictionary<string, SeenCount>? Counts { get; init; }
@@ -205,8 +205,8 @@ internal sealed partial class Behavior
         bool here = looks.Any(m => m.Place == plan.SiteId && !OnTheWay(m));
         var last = here ? null : looks.SelectMany(m => m.Sightings).Where(s => s.SiteId == plan.SiteId && tick - s.Tick < World.Retention).MaxBy(s => s.Tick);
         var counts = here ? Counted(plan, tick, sites[plan.SiteId].Attributes) : last == null ? null : Counted(plan, last.Tick, last.Attributes);
-        // The group can know it from somebody who's gone by now, and later than all who are left.
-        foreach (string what in plan.Lacks.Select(l => l.Attribute))
+        // If nobody is there, the group can know it from somebody who's gone by now, and later than all who are left.
+        foreach (string what in here ? [] : plan.Lacks.Select(l => l.Attribute))
             if (before?.Counts?.TryGetValue(what, out var had) == true && !(counts?.TryGetValue(what, out var seen) == true && seen.Tick > had.Tick)) (counts ??= new(StringComparer.Ordinal))[what] = had;
         Settle(next with { Counts = counts?.OrderBy(c => c.Key, StringComparer.Ordinal).ToDictionary(StringComparer.Ordinal) }, members, old);
         return true;
@@ -317,10 +317,12 @@ internal sealed partial class Behavior
             return new ProjectNow(p, own.Length == 0 ? 0 : (long)((Int128)worth * 2 * (wins + 1) / (wins + losses + 2)), own.Length > 0, own.Any(l => l.Pressing));
         }).ToArray();
         bool Began(ProjectNow p) => p.Project.Begun == true;
-        var can = open.Where(p => !p.Project.Over && p.Score > 0).ToArray();
+        // The effort is for beginning. If it also counted while they're at it, they'd stop shortly before there's enough, and begin again with the next bit that's missing.
+        bool Current(ProjectNow p) => Began(p) && p.Project.Offer.ProjectId == g.Current;
+        var can = open.Where(p => !p.Project.Over && (p.Score > 0 || p.Closes && Current(p))).ToArray();
         if (can.Any(p => p.Urgent)) can = [.. can.Where(p => p.Urgent)];
         // They only leave what they're working on for something that's better by so much. If what they've put aside counted just as much as that, they'd go back and forth and never finish anything.
-        var current = can.FirstOrDefault(p => p.Project.Offer.ProjectId == g.Current);
+        var current = can.FirstOrDefault(Current);
         if (current != null) can = can.Where(p => p.Score > current.Score + g.Plan.Stay).ToArray() is { Length: > 0 } better ? better : [current];
         var pick = can.OrderByDescending(p => g.Plan.Stay == null && Began(p)).ThenByDescending(p => p.Score + (Began(p) ? g.Plan.Stay ?? 0 : 0))
             .ThenByDescending(Began).ThenBy(p => p.Project.Offer.ProjectId, StringComparer.Ordinal).FirstOrDefault();
@@ -328,13 +330,13 @@ internal sealed partial class Behavior
             : p.Score <= 0 ? new("effort") : new("project", pick!.Project.Offer.ProjectId);
         open = [.. open.Select(p => p.Project.Over ? p : p == pick ? p with { Project = p.Project with { Begun = begins ? true : p.Project.Begun, Because = null } } : p with { Project = p.Project with { Because = Began(p) ? Why(p) : null } })];
         string[] pressing = [.. lacks.Where(l => l.Pressing).Select(l => l.Lack.LackId)];
-        string? choice = pick?.Project.Offer.ProjectId, now = begins && choice != null ? choice : open.Any(p => Began(p) && p.Project.Offer.ProjectId == g.Current) ? g.Current : null;
+        string? choice = pick?.Project.Offer.ProjectId, now = begins ? choice : open.Any(Current) ? g.Current : null;
         return (g with { Pressing = pressing.Length == 0 ? null : pressing, Choice = choice, Current = now, Projects = open.Length == 0 ? null : [.. open.Select(p => p.Project)] }, lacks, open);
     }
 
     // The lacks that a project closes, the most important one first.
     private static IEnumerable<LackNow> Speaking(ProjectNow p, LackNow[] lacks) =>
-        lacks.Where(l => (l.Points > 0 || l.Pressing) && p.Project.Offer.Closes.Contains(l.Lack.LackId, StringComparer.Ordinal)).OrderByDescending(l => l.Pressing).ThenByDescending(l => l.Points).ThenBy(l => l.Lack.LackId, StringComparer.Ordinal);
+        lacks.Where(l => l.Missing && p.Project.Offer.Closes.Contains(l.Lack.LackId, StringComparer.Ordinal)).OrderByDescending(l => l.Pressing).ThenByDescending(l => l.Points).ThenBy(l => l.Lack.LackId, StringComparer.Ordinal);
 
     internal GroupPlanView GroupPlanStatus(GroupPlanQuery query, ActorIdentities ids)
     {

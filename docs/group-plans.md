@@ -51,21 +51,21 @@ It goes on once there are six meals again, not already with two.
 | `affiliationId` | The group. Its members are the actors with this [affiliation](actor-identity.md). Whoever has died, left or been retired doesn't count, and neither does somebody who's away with a [caravan](network.md). |
 | `siteId` | Where the group lives. What there is, is an [attribute](place-choices.md#what-a-place-is-like) of this site. |
 | `lacks` | Up to 16 things that they want to have enough of. |
-| `stay` | How many points better something else must be before they leave the project that they're working on. If there's no `stay`, they finish it first. |
+| `stay` | They leave the project that they're working on if something else is more than this many points better. If there's no `stay`, they finish it first. |
 
 For each lack:
 
 | Field | Meaning |
 | --- | --- |
 | `lackId`, `attribute` | Its name, and the attribute of the site that says how much there is. |
-| `enough`, `each` | How much is enough: `enough` in any case, and `each` more for every member. |
+| `enough`, `each` | How much is enough: `enough` in any case, and `each` more for every member. If nobody is left, nothing is missing. |
 | `safe`, `safeEach` | With less than this, the lack is pressing. It stays pressing until there's enough, or until a new plan names another site or another attribute for it. |
 | `points` | What it counts when all of it is missing. If half is missing, half of them count. They're rounded down, so if only a little is missing, it can count nothing. |
 | `leanings` | Percent that a leaning of 100 adds to the points. The average of the group counts. Leanings come from `setCharacter`. |
 
 **A group knows only what its members have seen.** A member who's at the site sees a new number at once. If nobody is there, the last number that somebody saw counts until a member looks around there again. Whoever is away with a caravan doesn't see it. A number that nobody has seen, or that the game doesn't measure, is unknown. That isn't a lack.
 
-With a new plan they also ask each other what they remember of the site, as far back as `retention` goes. What was seen last counts. That way they learn what somebody saw before joining them. If two looked in the same tick, the lower ID decides.
+With a new plan they also ask each other what they remember of the site, as far back as `retention` goes. What was seen last counts. That way they learn what somebody saw before joining them. In the same tick, what the group knew already comes first, and then what the member with the lower ID saw.
 
 ## The projects
 
@@ -74,12 +74,12 @@ With a new plan they also ask each other what they remember of the site, as far 
 The group picks one project at a time:
 
 1. One for a pressing lack comes before all others.
-2. Then the one that they're working on, or with `stay` one that scores that much more.
+2. Then the one that they're working on, or with `stay` one that scores more than that much better.
 3. Then one that they've begun and put aside. With `stay`, it gets that many points more for this.
 4. Then the one with the highest score.
 5. If two score the same, the one that they've begun, and then the lower ID.
 
-The score is the points of all lacks that it closes, minus the effort. If nothing that it closes is missing, the score is 0. How it went so far counts by the same [formula](autonomy-rules.md#plans-and-experience) as for an action: 2 × (wins + 1) / (wins + losses + 2). With a score of 0 or less they don't do it.
+The score is the points of all lacks that it closes, minus the effort. If nothing that it closes is missing, the score is 0. How it went so far counts by the same [formula](autonomy-rules.md#plans-and-experience) as for an action: 2 × (wins + 1) / (wins + losses + 2). With a score of 0 or less they don't begin with it, and don't go back to it either. But once they're working on something, they go on until nothing that it closes is missing.
 
 They begin with a project at the next `advanceAutonomy`. Until then, you can offer as many as you like in any order. A new revision changes a project, and they go on with it if they've begun. Give a finished project a new revision to offer it again.
 
@@ -108,6 +108,6 @@ The `state` of a project is `chosen`, `open`, `waiting` or how it ended. `waitin
 - `lack`: the lack with this `id` is pressing.
 - `project`: the project with this `id` comes first.
 - `enough`: nothing that it's for is missing.
-- `effort`: something is missing, but with this score it isn't worth the effort.
+- `effort`: something is missing, but with this score it isn't worth going back to.
 
 The [limits](limits.md) are 1,024 groups with a plan and 64 projects for each group. Projects that are over count as well, because the group remembers how they went. Plans are in the save, so older engines can't open a save with one.

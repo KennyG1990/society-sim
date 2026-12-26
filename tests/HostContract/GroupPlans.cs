@@ -218,10 +218,11 @@ internal static class GroupPlansContract
     // Two looked in the same tick, and the game measured something in between. Which of the two they believe doesn't depend on who was there first, because after opening a save nobody knows that any more.
     private static void BothLooked(string directory)
     {
-        foreach (bool reopen in new[] { false, true })
+        foreach (bool planned in new[] { false, true }) foreach (bool reopen in new[] { false, true })
         {
-            using var camp = new Camp(Path.Combine(directory, $"both-{reopen}.sim"), members: 0, has: new() { ["meals"] = 1 });
+            using var camp = new Camp(Path.Combine(directory, $"both-{planned}-{reopen}.sim"), members: 0, has: new() { ["meals"] = 1 });
             camp.Join("zed"); camp.Join("ada"); camp.To(3);
+            if (planned) Require(camp.Game.SetGroupPlan(FoodAndRest()), "Setup: a plan.");
             foreach (string who in new[] { "zed", "ada" }) Require(camp.Game.SetCommitment(new(who, "visit", "guild", 1, "nap", camp.Now, camp.Now + 60, 90, "bed-hill")), "Setup: a visit.");
             bool Left(string who) => camp.Who(who) is var a && (a.Place == "hill" || a.Step?.Destination == "hill");
             for (int meals = 2; meals < 60 && !(Left("ada") && Left("zed")); meals++)
@@ -232,6 +233,13 @@ internal static class GroupPlansContract
             int adas = Saw("ada").Attributes!["meals"];
             Require(Saw("ada").Tick == Saw("zed").Tick && adas != Saw("zed").Attributes!["meals"], $"Setup: in the same tick. {Text(Saw("ada"))} {Text(Saw("zed"))}");
             if (reopen) camp.Reopen();
+            // With a plan, the group knows what was there last. A new plan doesn't change that.
+            if (planned)
+            {
+                int zeds = Saw("zed").Attributes!["meals"];
+                Require(camp.Plan.Lacks[0].Have == zeds && camp.Game.SetGroupPlan(FoodAndRest(2)) && camp.Plan.Lacks[0].Have == zeds, $"A new plan: {Text(camp.Plan)}, Zed saw {zeds}, and Ada {adas}.");
+                continue;
+            }
             Require(camp.Game.SetGroupPlan(FoodAndRest()) && camp.Plan.Lacks[0].Have == adas, $"Opened again {reopen}: {Text(camp.Plan)}, Ada saw {adas}.");
         }
     }
@@ -265,23 +273,49 @@ internal static class GroupPlansContract
         }
     }
 
-    // Points are rounded down, so a little can count nothing. But it's still missing.
+    // Points are rounded down, so a little can count nothing. It's no reason to begin with something, but it's still missing.
     private static void HardlyAnything(string directory)
     {
-        using var camp = new Camp(Path.Combine(directory, "hardly.sim"), members: 10, has: new() { ["meals"] = 5, ["songs"] = 5 });
+        using var camp = new Camp(Path.Combine(directory, "hardly.sim"), members: 10, has: new() { ["meals"] = 5, ["songs"] = 10 });
         Require(camp.Game.SetGroupPlan(new(North, 1, "camp", [new("food", "meals", 5) { Each = 3, SafeEach = 1 }, new("fun", "songs", 60) { Enough = 10 }])), "Setup: a plan.");
         camp.Offer("gather", 1, "food");
-        Require(camp.To(1).Plan.Choice == "gather" && camp.Plan.Lacks[0] is { Points: 4, Pressing: true }, $"Setup: they gather. {Text(camp.Plan)}");
+        Require(camp.To(1).Chosen == "gather" && camp.Plan.Lacks[0] is { Points: 4, Pressing: true }, $"Setup: they gather. {Text(camp.Plan)}");
         camp.Count("meals", 25);
-        Require(camp.To(2).Plan is { Choice: null, Lacks: [{ Points: 0, Pressing: true }, _] } && camp.Project("gather") is { State: "waiting", Score: 0, Because: { Kind: "effort", Id: null } }, $"Five of thirty are missing: {Text(camp.Plan)}");
-        // It's still pressing. So what helps with it comes first if it's worth it for something else.
-        camp.Offer("dance", 1, "fun"); Require(camp.Game.OfferProject(new(North, "feast", 1, ["food", "fun"]) { Effort = 20 }), "Setup: a feast.");
-        Require(camp.Plan is { Choice: "feast", Reasons: [{ Id: "food", Points: 0 }, { Id: "fun", Points: 30 }] } && camp.Project("dance").Score == 30 && camp.Project("gather").Because is { Kind: "project", Id: "feast" } or { Kind: "effort" }, $"The feast has food as well: {Text(camp.Plan)}");
+        Require(camp.To(2).Chosen == "gather" && camp.Plan is { Reasons: [{ Id: "food", Points: 0 }], Lacks: [{ Points: 0, Pressing: true }, _] } && camp.Project("gather") is { State: "chosen", Score: 0 }, $"Five of thirty are missing, and they go on: {Text(camp.Plan)}");
         camp.Count("meals", 30);
-        Require(camp.To(3).Plan.Choice == "dance" && camp.Project("gather") is { Score: 0, Because.Kind: "enough" }, $"Enough for everybody: {Text(camp.Plan)}");
+        Require(camp.To(3).Chosen == null && camp.Project("gather") is { State: "waiting", Score: 0, Because.Kind: "enough" }, $"Enough for everybody: {Text(camp.Plan)}");
+        // Now they aren't working on it any more, and a little isn't worth going back.
+        camp.Count("meals", 25);
+        Require(camp.To(4).Chosen == null && camp.Project("gather") is { State: "waiting", Score: 0, Because: { Kind: "effort", Id: null } }, $"Five are missing again: {Text(camp.Plan)}");
+        // If it's pressing, what helps with it comes first, even if it's only worth it for something else.
+        camp.Count("meals", 9); camp.Count("songs", 5);
+        Require(camp.Game.SetGroupPlan(new(North, 2, "camp", [new("food", "meals", 1) { Each = 3, SafeEach = 1 }, new("fun", "songs", 60) { Enough = 10 }])), "Setup: food counts even less.");
+        camp.Offer("dance", 1, "fun"); Require(camp.Game.OfferProject(new(North, "feast", 1, ["food", "fun"]) { Effort = 20 }), "Setup: a feast.");
+        Require(camp.To(5).Chosen == "feast" && camp.Plan is { Reasons: [{ Id: "food", Points: 0 }, { Id: "fun", Points: 30 }] } && camp.Project("dance").Score == 30 && camp.Project("gather").Because is { Kind: "lack", Id: "food" } or { Kind: "effort" }, $"The feast has food as well: {Text(camp.Plan)}");
         // Without anything missing the effort doesn't count either.
-        camp.Count("songs", 10);
-        Require(camp.Plan.Choice == null && camp.Project("feast").Score == 0, $"Enough of everything: {Text(camp.Plan)}");
+        camp.Count("meals", 30); camp.Count("songs", 10);
+        Require(camp.To(6).Chosen == null && camp.Project("feast").Score == 0, $"Enough of everything: {Text(camp.Plan)}");
+    }
+
+    // Gathering is a lot of work. They still go on until there's enough, and don't stop for each meal that makes it less important. Two meals come in, and one is eaten.
+    private static void WorthTheEffort(string directory)
+    {
+        foreach (int? stay in new int?[] { null, 30 }) foreach (int? safe in new int?[] { null, 8 })
+        {
+            using var camp = new Camp(Path.Combine(directory, $"effort-{stay}-{safe}.sim"), has: new() { ["meals"] = 5, ["wood"] = 14 });
+            camp.Game.SetGroupPlan(new(North, 1, "camp", [new("food", "meals", 100) { Enough = 20, Safe = safe }, new("fuel", "wood", 100) { Enough = 20 }]) { Stay = stay });
+            Require(camp.Game.OfferProject(new(North, "gather", 1, ["food"]) { Effort = 40 }), "Setup: gathering."); camp.Offer("chop", 1, "fuel");
+            var did = new List<string?>(); int meals = 5;
+            for (int i = 0; i < 40; i++)
+            {
+                did.Add(camp.To(camp.Now + 1).Chosen);
+                camp.Count("meals", meals += did[^1] == "gather" ? 1 : -1);
+            }
+            // With "stay" they may leave it for the wood, but not again and again.
+            int changes = did.Zip(did.Skip(1)).Count(d => d.First != d.Second);
+            Require(did[0] == "gather" && changes is > 0 and <= 5, $"Stay {stay}, safe {safe}: {changes} changes. {string.Join(" ", did)}");
+            if (stay == null) Require(did.TakeWhile(d => d == "gather").Count() == 15, $"They stop when there's enough: {string.Join(" ", did)}");
+        }
     }
 
     // The group moves to the hill, where there's more to eat. What was pressing in the camp isn't here, and what nobody has seen here they don't know.
@@ -402,6 +436,14 @@ internal static class GroupPlansContract
             Require(camp.Game.BindActor(new("bob", "bob", "person", ExpectedRevision: 1)) && camp.Who("eve").Place == "hill", "Setup: Bob leaves them.");
             Require(camp.Plan.Lacks[0].Have == null && camp.Game.SetGroupPlan(FoodAndRest(4)) && camp.Plan.Lacks[0].Have == null, $"Nobody counts them any more: {Text(camp.Plan)}");
         }
+        // Ann sees four meals and dies. There are more in the same tick, and Ben, who's standing right there, joins them. With a new plan they ask him, and not what Ann saw.
+        using var now = new Camp(Path.Combine(directory, "now.sim"), members: 0, has: new() { ["meals"] = 4 });
+        now.Join("ben", "camp", "south"); now.To(2); now.Join("ann");
+        Require(now.Game.SetGroupPlan(FoodAndRest()) && now.Plan.Lacks[0].Have == 4, $"Setup: Ann is there. {Text(now.Plan)}");
+        now.Game.RecordLifecycle(new("seed", now.Now, "ann", "seed", "adult")); now.Game.RecordLifecycle(new("end", now.Now, "ann", "death"));
+        now.Count("meals", 50);
+        Require(now.Plan is { Members: 0, Lacks: [{ Have: 4 }, _] } && now.Game.BindActor(new("ben", "ben", "person", ExpectedRevision: 1, Affiliations: [North])), $"Setup: Ben joins them. {Text(now.Plan)}");
+        Require(now.Game.SetGroupPlan(FoodAndRest(2)) && now.Plan is { Members: 1, Lacks: [{ Have: 50 }, _] }, $"Ben sees it: {Text(now.Plan)}");
         // Without a plan until now, whoever was there last knows best.
         using var two = new Camp(Path.Combine(directory, "two.sim"), members: 0, has: new() { ["meals"] = 1 });
         two.Join("ada", "hill"); two.Join("zed", "hill"); two.To(1);
@@ -435,9 +477,11 @@ internal static class GroupPlansContract
         Require(camp.Plan.Choice == "fence", $"18 points better isn't more than 18: {Text(camp.Plan)}");
         camp.Game.SetGroupPlan(Plan(3, 17));
         Require(camp.Plan is { Choice: "choir", Reasons: [{ Id: "beauty", Points: 68 }] } && camp.Project("fence") is { State: "waiting", Because: { Kind: "project", Id: "choir" } }, $"Now it is: {Text(camp.Plan)}");
-        // Effort that isn't worth it. The fence is too much work, and they'd rather do nothing.
+        // Effort that isn't worth it. A wall is too much work, and they'd rather do nothing.
         camp.Report("choir", 1, "done"); camp.Count("songs", 1);
-        Require(camp.Game.OfferProject(new(North, "fence", 2, ["safety"]) { Effort = 50 }) && camp.Plan is { Choice: null } && camp.Project("fence") is { State: "waiting", Because: { Kind: "effort" }, Score: 0 }, $"Not worth the effort: {Text(camp.Plan)}");
+        Require(camp.Game.OfferProject(new(North, "wall", 1, ["safety"]) { Effort = 50 }) && camp.Game.OfferProject(new(North, "fence", 2, ["safety"]) { Effort = 50 }) && camp.Plan.Choice == "fence", $"They've begun with the fence, so they go on: {Text(camp.Plan)}");
+        camp.Report("fence", 2, "refused");
+        Require(camp.Plan is { Choice: null } && camp.Project("wall") is { State: "open", Score: 0, Because: null }, $"Not worth the effort: {Text(camp.Plan)}");
     }
 
     // One project can close several lacks. Of two that are worth the same, the one with the lower ID wins, whatever comes first.
@@ -573,6 +617,7 @@ internal static class GroupPlansContract
         BothLooked(directory);
         NoBackAndForth(directory);
         HardlyAnything(directory);
+        WorthTheEffort(directory);
         MovesOn(directory);
         TooLongAgo(directory);
         SafeAndProven(directory);
