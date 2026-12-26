@@ -521,6 +521,14 @@ internal sealed partial class Behavior
         internal Dictionary<string,List<(int Distance,long Danger)>>? From;
     }
 
+    // What a promise will be worth to them once its time comes, as in Ahead.
+    private long WorthThen(Mind m,Participant actor,GoalState g,Option o,Route way)
+    {
+        var c=g.Rule;
+        long opens=StillToCome(g)!.Value, start=Math.Max(opens,tick+way.Distance), latest=Math.Min(opens+(c.End-c.Start),GoalHorizonEnd(c))-o.Rule.Duration;
+        return Expected(m,o,Score(actor,o.Rule,start,way.Distance,c.Family)+c.Importance*100L+c.Urgency*100L/(1+Math.Max(0,latest-start))-c.EstimatedCost);
+    }
+
     // They have every need the action changes, and enough left at the end for what it costs.
     private bool HasStrengthFor(Participant actor,ActionRule rule,long finish) => rule.Effects.All(e=>
         actor.Levels.FirstOrDefault(l=>l.NeedId==e.NeedId) is {} level && (e.Delta>=0 || Level(level,finish)+e.Delta>=0));

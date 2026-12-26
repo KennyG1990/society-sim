@@ -308,7 +308,7 @@ internal sealed partial class Behavior
         foreach (var r in routes)
         {
             if (known.ContainsKey(r.Place)) continue;
-            var turn = TurnOf(r, since ?? tick, places, society?.Avoid(id, r.Place, tick) == true);
+            var turn = TurnOf(r, since ?? tick, places, mind.Lookout?.Again == true, society?.Avoid(id, r.Place, tick) == true);
             if (first is { } other && !turn.Before(other) || Open(r) is not { } way) continue;
             best = way;
             first = turn;
@@ -389,10 +389,9 @@ internal sealed partial class Behavior
             if (helped.Length == 0 || NeverWorked(mind, o.Rule, o.Target)) continue;
             var goals = SoonFor(mind, actor, o.Rule, o.Target.TargetId, o.Route.Distance, identity, known, routes, leaving: true).ToArray();
             if (goals.Length == 0) continue;
-            long score = Score(actor, o.Rule, tick + o.Route.Distance, o.Route.Distance, o.FamilyOverride);
             // If they won't go there when the time comes, because of the danger, there's nothing to wait for.
-            long worth = score + goals.Max(g => g.Rule.Importance * 100L - g.Rule.EstimatedCost);
-            if (score > 0 && (!danger || Ways(o.Route, mind.Place, known, identity.ActorId, true).Any(way => HazardAllows(way, worth, hereHazardScore)))) soon.UnionWith(helped);
+            if (Score(actor, o.Rule, tick + o.Route.Distance, o.Route.Distance, o.FamilyOverride) > 0 && (!danger || Ways(o.Route, mind.Place, known, identity.ActorId, true)
+                .Any(way => goals.Any(g => HazardAllows(way, WorthThen(mind, actor, g, o, way), hereHazardScore))))) soon.UnionWith(helped);
         }
         seen.Soon = (hereHazardScore, soon);
         return soon;

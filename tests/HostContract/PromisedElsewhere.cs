@@ -151,13 +151,24 @@ internal static partial class PromisedOnceContract
             Require(dear.To(40).Life(22).Contains("24:snack"), $"Too dear: {dear.Life(22)}");
         }
         // The table is on fire, and lunch isn't worth that. So there's no point in waiting for it, and they look for something else. If it's worth the danger, they wait.
-        foreach (int severity in new[] { 100, 70, 40 })
+        // She has had a good lunch there before, so it's worth more to her than one that she knows nothing about.
+        foreach (var (severity, importance) in new[] { (100, 40), (100, 100), (70, 100), (40, 100) })
         {
             using var fire = new Land(directory, 30, "home= inn=stew shed= barn=bread", "home-inn:1 home-shed:1 shed-barn:1");
-            fire.See("inn", "eat", "stew").To(100).Promise("lunch", "eat", 129, 159, importance: 100).Set("food", 0);
+            fire.See("inn", "eat", "stew").To(100).Promise("lunch", "eat", 129, 159, importance: importance).Set("food", 0);
             fire.Game.ReportHazard(new("fire", "site", severity, "fire", 100, 1_000, 1, "watch", ["inn"]));
             string life = fire.To(135).Life(100);
-            Require(severity == 100 ? life.Contains("102:snack") : life == "129>inn 129:eat", $"The table is on fire ({severity}): {life}");
+            Require(importance == 40 ? life.Contains("102:snack") : life == "129>inn 129:eat", $"The table is on fire ({severity}), and lunch has importance {importance}: {life}");
+        }
+        // It isn't important, but urgent: they can only begin at that one moment. That counts just as it will when they set off.
+        foreach (int urgency in new[] { 0, 100 })
+        {
+            using var urgent = new Land(directory, 30, "home= inn=stew shed= barn=bread", "home-inn:1 home-shed:1 shed-barn:1");
+            urgent.See("inn", "eat", "stew").To(100).Set("food", 0);
+            Require(urgent.Game.SetCommitment(new("ada", "lunch", "guild", 1, "eat", 129, 159, 20, "stew", 0, urgency)), "Setup: lunch.");
+            urgent.Game.ReportHazard(new("fire", "site", 80, "fire", 100, 1_000, 1, "watch", ["inn"]));
+            string life = urgent.To(135).Life(100);
+            Require(urgency == 0 ? life.Contains("102:snack") : life == "129>inn 129:eat", $"Urgency {urgency}: {life}");
         }
         // There's another promise for the same table, and that one would be worth the danger. But it's for much later, so it's no reason to wait either.
         using (var both = new Land(directory, 30, "home= inn=stew shed= barn=bread", "home-inn:1 home-shed:1 shed-barn:1"))
