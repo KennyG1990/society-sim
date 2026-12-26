@@ -385,8 +385,9 @@ internal sealed partial class Behavior
 
     private static ShelterState? CopyShelter(ShelterState? s) => s == null ? null : s with
     {
-        CheckedSites = s.CheckedSites?.ToArray(), Roads = s.Roads?.Select(r => r with { Exits = [.. r.Exits], Costs = r.Costs?.ToArray() }).ToArray()
+        CheckedSites = s.CheckedSites?.ToArray(), Roads = CopyRoads(s.Roads)
     };
+    private static ShelterRoads[]? CopyRoads(ShelterRoads[]? roads) => roads?.Select(r => r with { Exits = [.. r.Exits], Costs = r.Costs?.ToArray() }).ToArray();
 
     public AutonomyView Status(MindQuery query)
     {
@@ -402,6 +403,7 @@ internal sealed partial class Behavior
                 Help=actor.Help is {} h ? h with { Policy=CopyHelp(h.Policy) } : null,
                 HelpConcerns=actor.HelpConcerns?.Select(CopyConcernState).ToArray(),
                 Shelter=CopyShelter(actor.Shelter), Looked=CopyShelter(actor.Looked),
+                WaitsAt=actor.WaitsAt is {} waits ? waits with { Roads=CopyRoads(waits.Roads) } : null,
                 Discretionary=actor.Discretionary is {} disc ? CopyDiscretionaryState(disc) : null,
                 Suppressions=actor.Suppressions?.ToArray(),
                 Delayed=actor.Delayed is {} d ? d with { Pending=[.. d.Pending], Settled=[.. d.Settled] } : null
