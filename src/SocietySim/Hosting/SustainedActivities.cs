@@ -992,7 +992,8 @@ internal sealed partial class Behavior
                     nextOcc = nextOcc with { PendingReleaseReason = pendingRel };
                 }
                 activeSustainedByActor[report.ActorId] = nextOcc;
-                ScheduleSustainedWake(m, nextOcc, rule, identity);
+                RememberStay(report.ActorId, rule, gotIn: true);
+                ScheduleSustainedWake(minds[report.ActorId], nextOcc, rule, identity);
                 break;
             }
             case "entryDenied":
@@ -1009,6 +1010,7 @@ internal sealed partial class Behavior
                     PendingReleaseReason = null
                 };
                 ArchiveSustainedOccurrence(nextOcc);
+                RememberStay(report.ActorId, rule, gotIn: false);
                 sustainedDeniedUntil[(report.ActorId, report.ActivityId)] = Math.Min(MaxTick, tick + 1);
                 WakeMindTick(minds[report.ActorId], tick + 1);
                 break;
@@ -1240,6 +1242,34 @@ internal sealed partial class Behavior
         };
     }
 
+    private const int MaxStays = 32;
+
+    // Whoever is turned away learns from it, as from an action that fails. They only start to remember that when it happens for the first time, so for all others nothing changes. How often they've got in before that counts as well.
+    private void RememberStay(string actorId, SustainedActivityRule rule, bool gotIn)
+    {
+        var mind = minds[actorId];
+        var prior = mind.Stays?.FirstOrDefault(s => s.ActivityId == rule.ActivityId && s.Version == rule.Version);
+        if (prior == null && gotIn) return;
+        int wins = prior?.Wins ?? Math.Min(63, sustainedHistory.Count(o => o.ActorId == actorId && o.ActivityId == rule.ActivityId && o.ActivityVersion == rule.Version && o.State == "released")), losses = prior?.Losses ?? 0;
+        if (wins + losses >= 64) { wins /= 2; losses /= 2; }
+        if (gotIn) wins++; else losses++;
+        minds[actorId] = mind with { Stays = [.. (mind.Stays ?? []).Where(s => s != prior).TakeLast(MaxStays - 1),
+            new(rule.ActivityId, rule.Version, wins, losses) { FailedAt = gotIn ? null : tick }] };
+    }
+
+    private static StayExperience? StayAt(Mind mind, SustainedActivityRule rule) => mind.Stays?.FirstOrDefault(s => s.ActivityId == rule.ActivityId && s.Version == rule.Version);
+
+    private void ValidateStays(Mind mind)
+    {
+        if (mind.Stays is not { } stays) return;
+        Require(stays.Length is > 0 and <= MaxStays && stays.All(s => s != null && s.Wins >= 0 && s.Losses >= 0 && (long)s.Wins + s.Losses <= 64 &&
+                s.ActivityId != null && s.Version > 0 && s.Version <= latestSustainedVersion.GetValueOrDefault(s.ActivityId) && (s.FailedAt == null ? s.Wins > 0 : s.FailedAt >= 0 && s.FailedAt <= tick && s.Losses > 0)) &&
+            stays.DistinctBy(s => (s.ActivityId, s.Version)).Count() == stays.Length, "Invalid saved experience.");
+    }
+
+    // They were turned away the last time, not long ago, and by now they'd give it less than even odds. If they've never got in, that takes three refusals, after one success six, after two nine.
+    private bool HardlyGetsIn(Mind mind, SustainedActivityRule rule) => StayAt(mind, rule) is { FailedAt: long at } s && s.Losses > 3 * s.Wins + 2 && tick - at < World.Retention;
+
     private IEnumerable<SustainedCandidate> ViableSustainedCandidates(
         Mind mind,
         Participant actor,
@@ -1303,6 +1333,8 @@ internal sealed partial class Behavior
             }
             if (!motivates || gain <= 0) return null;
             long score = Math.Max(1L, gain - route.Distance);
+            // What they expect of it. It's never more than if they had never been turned away.
+            if (StayAt(mind, r) is { } stay) score = Math.Max(1L, Math.Min(score, score * 2 * (stay.Wins + 1) / (stay.Wins + stay.Losses + 2)));
             if (r.Family != null)
             {
                 int bps = FamilyPreferenceBps(mind.Profile.ActorId, r.Family, tick);
@@ -1347,6 +1379,8 @@ internal sealed partial class Behavior
     {
         foreach (var cand in ViableSustainedCandidates(mind, actor, identity, known, routes, hazardActive, hereHazardScore))
         {
+            // Where they hardly get in doesn't keep them from looking for something else. It stays in the running, by what they expect of it.
+            if (HardlyGetsIn(mind, cand.Rule)) continue;
             foreach (var e in cand.Rule.EffectsPerInterval)
             {
                 if (e.Delta <= 0) continue;

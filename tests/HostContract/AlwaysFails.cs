@@ -33,6 +33,9 @@ internal static class AlwaysFailsContract
         TwoSteps();
         AnotherPot();
         FetchedOnlyOnce();
+        TooFarWithTheCup();
+        WithACupInHand();
+        CupWearsOff();
         PromisedTea();
         AcrossSaves(directory);
         Console.WriteLine("PASS: #501 somebody whose only source never works looks for another one, with and without a retry delay, and goes on trying when there's nothing else.");
@@ -330,6 +333,54 @@ internal static class AlwaysFailsContract
             });
             Require(tries is [{ Target: "empty" }, { Target: "empty" }, { Target: "empty" }, { Worked: true }, ..] && s.ReadAutonomy(new(Who)).Actor!.Sightings.Length == 1, $"One empty pot drives them away from the other, {full}: {Story(tries)}");
         }
+    }
+
+    private static void TooFarWithTheCup()
+    {
+        // The pot at the camp is always empty, and a cup only lasts for one try. They know a full pot in the barn, but the cup would never last that far. So it's no help, and they look around and find the inn, which has cups as well.
+        using var s = EngineSession.Connect(new(1, "tea", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+        s.DefineNeed(new("warmth", 100, 0, 10)); s.DefineNeed(new("cup", 50, 20));
+        foreach (string goods in new[] { "tea", "shelf" }) s.DefineResource(new(goods, 1_000_000));
+        s.DefineAction(new("drink", 1, "tea", 1, 1, [new("warmth", 20), new("cup", -30)]));
+        s.DefineAction(new("fetch", 1, "shelf", 1, 1, [new("cup", 50)]));
+        foreach (string pot in new[] { "empty", "barrel", "full" }) s.SupplyTarget(new(pot, "tea", 900_000, 1));
+        foreach (string shelf in new[] { "shelf", "rack" }) s.SupplyTarget(new(shelf, "shelf", 900_000, 1));
+        s.SetupAutonomy(new([new("barn", ["camp"], ["barrel"]), new("camp", ["barn", "inn"], ["empty", "shelf"]), new("inn", ["camp"], ["full", "rack"])], Execution: "host", Retention: 100_000));
+        Require(s.ReviseHabitat(new(1, "connect", "barn", "camp", 8)) && s.ReviseHabitat(new(2, "connect", "camp", "barn", 8)), "Setup: a longer road.");
+        s.BindActor(new("host-" + Who, Who, "person"));
+        s.AddNeed(new(Who, "warmth", 20)); s.AddNeed(new(Who, "cup", 0)); s.EnrollActor(new(Who, "barn"));
+        var tries = Live(s, 100, (target, _) => target != "empty");
+        Require(tries.Count(t => t.Target == "empty") is > 2 and < 6 && tries.FirstOrDefault(t => t.Worked)?.Target == "full", $"They find the inn: {Story(tries)}");
+    }
+
+    private static void WithACupInHand()
+    {
+        // The pot is full and the cup would do. Fetching another one first would always look a little better, because a cup is worth something as well. But then they'd never drink (#612).
+        foreach (int lasts in new[] { 40, 50, 90 })
+        {
+            using var s = Inn(lasts, "pot");
+            var tries = Live(s, 40, (_, _) => true);
+            Require(tries.Count >= 4 && tries[3].Tick < 12 && s.ReadBehavior(new(Who)).Levels!.Single(l => l.NeedId == "warmth").Level == 100, $"A cup that gives {lasts}: {Cups(s)} cups for {Story(tries)}");
+        }
+    }
+
+    private static void CupWearsOff()
+    {
+        // The cup in their hand would do right here, but the pot is two ticks away, and by then it has worn off. There are cups there as well. So they leave at once.
+        using var s = EngineSession.Connect(new(1, "tea", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+        s.DefineNeed(new("warmth", 100, 0, 10)); s.DefineNeed(new("cup", 50, 10));
+        foreach (string goods in new[] { "tea", "shelf" }) s.DefineResource(new(goods, 1_000_000));
+        s.DefineAction(new("drink", 1, "tea", 1, 1, [new("warmth", 20), new("cup", -30)])); s.DefineAction(new("fetch", 1, "shelf", 1, 1, [new("cup", 50)]));
+        s.SupplyTarget(new("full", "tea", 900_000, 1)); s.SupplyTarget(new("rack", "shelf", 900_000, 1));
+        s.SetupAutonomy(new([new("camp", ["inn"], []), new("inn", ["camp"], ["full", "rack"])], Execution: "host", Retention: 100_000));
+        Require(s.ReviseHabitat(new(1, "connect", "camp", "inn", 2)), "Setup: a longer road.");
+        s.BindActor(new("host-" + Who, Who, "person"));
+        s.AddNeed(new(Who, "warmth", 20)); s.AddNeed(new(Who, "cup", 0)); s.EnrollActor(new(Who, "camp"));
+        Live(s, 40, (_, _) => true);
+        Require(Place(s) == "camp" && s.ReadBehavior(new(Who)).Levels!.Single(l => l.NeedId == "warmth").Level == 80, "Setup: warm again, and back home.");
+        Require(s.ReportNeedDelta(new("tea", "frost", Who, "warmth", -60, 40, "guild", "a cold night")) && s.ReportNeedDelta(new("tea", "gift", Who, "cup", 50, 40, "guild", "a cup")), "Setup: cold, with a cup.");
+        var tries = Live(s, 60, (_, _) => true);
+        Require(tries[0].Tick == 44, $"Two ticks to the inn, then a new cup, then tea: {Story(tries)}");
     }
 
     private static void PromisedTea()

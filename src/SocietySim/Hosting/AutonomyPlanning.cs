@@ -197,6 +197,7 @@ internal sealed partial class Behavior
             Consider(Alone(option));
         }
         // Consider enabling actions even when the first step alone has negative utility.
+        var alone = new Dictionary<Option, bool>(ReferenceEqualityComparer.Instance);
         foreach (var first in beam)
         {
             Dictionary<string, Route>? onward = null;
@@ -204,6 +205,9 @@ internal sealed partial class Behavior
             {
                 if (!second.Rule.Effects.Any(b => b.Delta < 0 &&
                     first.Rule.Effects.Any(a => a.Delta > 0 && a.NeedId == b.NeedId))) continue;
+                // If the second one is worth it to them right away with what they have, they don't need the first. Otherwise they'd prepare for it again and again (#612).
+                if (!alone.TryGetValue(second, out bool can)) alone.Add(second, can = Alone(second).Any());
+                if (can) continue;
                 onward ??= Routes(first.Route.Place, known,mind.Profile.ActorId).ToDictionary(p => p.Place);
                 if (onward.TryGetValue(second.Route.Place, out var next)) Consider(Both(first, second, next));
             }
@@ -217,9 +221,6 @@ internal sealed partial class Behavior
                 var first = By(one, way);
                 int distance = next.Distance;
                 long due = tick + way.Distance + first.Rule.Duration + distance + second.Rule.Duration;
-                // A viable direct action doesn't need this extra preparation.
-                if (!second.Rule.Effects.Any(b => b.Delta < 0 &&
-                    Level(actor.Levels.First(l => l.NeedId == b.NeedId), due) + b.Delta < 0)) continue;
                 long joint = Project(actor, first, second, distance);
                 if (joint > 0)
                 {
@@ -425,10 +426,11 @@ internal sealed partial class Behavior
         var coveredNeeds = new HashSet<string>(StringComparer.Ordinal);
         // What has never worked for them doesn't keep them from looking for something else (#501). It stays in the running, by what they expect of it.
         bool second = false;
+        Dictionary<string, Route>? onward = null;
         foreach (var opt in Options(mind, identity, known, routes, includeRights: agreements.Count > 0))
         {
             bool failed = NeverWorked(mind, opt.Rule, opt.Target);
-            second |= opt.Rule.ActionId == plan?.FollowUp && !failed;
+            second = second || !failed && opt.Rule.ActionId == plan?.FollowUp && CanFollow(actor, plan.First, opt, known, hazardActive, onward ??= Routes(plan.First.Route.Place, known, id).ToDictionary(r => r.Place, StringComparer.Ordinal));
             if (failed) continue;
             if (!Ways(opt.Route, mind.Place, known, id, hazardActive).Any(way =>
                 Score(actor, opt.Rule, tick + way.Distance, way.Distance, opt.FamilyOverride) is > 0 and var s && (!hazardActive || HazardAllows(way, s, hereHazardScore)))) continue;
@@ -494,6 +496,11 @@ internal sealed partial class Behavior
         exploreNeedId = bestNeed;
         return true;
     }
+
+    // Whether what the first action gives them would still be enough by the time they get to the second.
+    private bool CanFollow(Participant actor, Option first, Option second, Dictionary<string, Sighting> known, bool hazardActive, Dictionary<string, Route> onward) =>
+        onward.TryGetValue(second.Route.Place, out var liked) &&
+        Ways(liked, first.Route.Place, known, actor.ActorId, hazardActive).Any(way => Project(actor, first, second, way.Distance) > 0);
 
     private Mind Think(Mind previous, string? context, ActorIdentities directory, PersonalMemory? memory)
     {
