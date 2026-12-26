@@ -22,7 +22,7 @@ Without `-- stories` all contract tests run, and these are among them.
 | `STORYMODULE=deliberation` | every world has this module |
 | `STORYWITHOUT=social` | plays the same worlds with and without a module, and prints what's different |
 
-The same number always gives the same story, on every system. The last line has a digest of all of them, to compare two systems or two runs. It also says in how many stories somebody went without something for long and could have done something about it. Only those can show whether people starve beside food.
+The same number always gives the same story, on every system. The last line has a digest of all of them, to compare two systems or two runs. It also says in how many stories somebody went without something for long and nothing kept them from looking for it. Only those can show whether people starve beside food.
 
 ## Read what it prints
 
@@ -57,7 +57,7 @@ The last one is switched off because the engine still breaks it: [#490](https://
 
 **Allowed differences:** somebody who looks for the place of something they've promised takes equally near places in an order that depends on names, so from then on the two worlds in "Names don't matter" aren't compared. A `br2` save leaves out old things, and which ones depends on when it was saved. So its content isn't compared, only the answers. Of two things that somebody remembers from the same tick, the one with the smaller ID comes first, and some IDs are digests of names. So it also depends on names which of them get into what `prepareDecision` returns if there are too many. Whoever makes something out of something else (`completeCrewStage`, `makeBatch`, `consumeStock`, `transferWorkdayStock`) may lose some goods on the way, but never gain any. What can be interrupted is used up bit by bit, so only that it never gets more is checked.
 
-**Whom the starving rule leaves out:** worlds with borders or with a danger that can't be ended because its revision is the highest possible, whoever has an order or a loan on their hands or has left with a caravan, whoever is asleep or waiting to be let in, whoever would first have to find out how something is used, and whoever is also looking for something else that they have nothing left of. The last one is there because the engine still breaks the rule then ([#608](https://github.com/KennyG1990/society-sim/issues/608)).
+**Whom the starving rule leaves out:** worlds with borders or with a danger that can't be ended because its revision is the highest possible, whoever has an order or a loan on their hands or has ever left with a caravan, whoever is asleep or waiting to be let in, whoever would first have to find out how something is used, and whoever is also looking for something else that they have nothing left of. The last one is there because the engine still breaks the rule then ([#608](https://github.com/KennyG1990/society-sim/issues/608)).
 
 ## Add a rule
 

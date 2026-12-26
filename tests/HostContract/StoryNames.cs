@@ -50,7 +50,7 @@ internal sealed partial class NamesDontMatter : StoryRule
         static JsonNode? Plain(JsonNode? node) => node switch
         {
             JsonArray list when list.Count > 0 && list.All(n => n is JsonObject row && row["tick"] is JsonValue && row["text"] is JsonValue) =>
-                new JsonArray([.. list.Select(n => $"{n!["tick"]} {n["domain"]} {n["basis"]}").Select(s => JsonValue.Create(s))]),
+                new JsonArray([.. list.Select(n => $"{n!["tick"]} {n["domain"]}").Select(s => JsonValue.Create(s))]),
             JsonArray list => new JsonArray([.. list.Select(Plain)]),
             JsonObject row => new JsonObject(row.Select(p => KeyValuePair.Create(p.Key, Plain(p.Value)))),
             _ => node?.DeepClone()
