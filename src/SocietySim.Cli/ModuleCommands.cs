@@ -31,7 +31,7 @@ internal static class ModuleCommands
         }
         if (args is not (["check-config", _] or ["connect", _] or ["connect", _, _] or ["connect", _, _, _]))
             throw new ArgumentException("Usage: modules | check-config MANIFEST | connect MANIFEST [CHECKPOINT [EXPECTED_PAYLOAD_SHA256]]");
-        var manifest = JsonSerializer.Deserialize<HostManifest>(File.ReadAllText(args[1]), ManifestJson)
+        var manifest = Read(() => JsonSerializer.Deserialize<HostManifest>(File.ReadAllText(args[1]), ManifestJson))
             ?? throw new ArgumentException("Missing host manifest.");
         var plan = ModuleCatalog.Check(manifest);
         if (args[0] == "check-config" || !plan.Ready)
@@ -403,28 +403,34 @@ internal static class ModuleCommands
     private static T Data<T>(JsonElement value) where T : class
     {
         if (value.ValueKind != JsonValueKind.Object) throw new JsonException("Expected an object in data.");
-        try { return value.Deserialize<T>(Json) ?? throw new JsonException("Missing data."); }
-        catch (JsonException e) when (e.Path != null && e.Message.StartsWith("The JSON value could not be converted", StringComparison.Ordinal))
+        return Read(() => value.Deserialize<T>(Json)) ?? throw new JsonException("Missing data.");
+    }
+
+    // If a value is of the wrong kind, or null where that isn't allowed, the message says which field it is and what it needs.
+    private static T Read<T>(Func<T> read)
+    {
+        try { return read(); }
+        catch (JsonException e) when (e.Path != null && (e.Message.StartsWith("The JSON value could not be converted", StringComparison.Ordinal) || e.Message.Contains("doesn't allow", StringComparison.Ordinal)))
         {
             throw new JsonException(WrongValue(typeof(T), e.Path), e);
         }
     }
 
-    // Says which field is wrong and what it needs, always in the same words. A name that the game has chosen, like the one of a leaning, isn't a field, so it isn't in there (#652).
+    // Always in the same words. A name that the game has chosen, like the one of a leaning, isn't a field, so it isn't in there (#652). It isn't even read, because it can be anything and as long as it likes.
     private static string WrongValue(Type type, string path)
     {
         string field = "";
-        foreach (System.Text.RegularExpressions.Match part in System.Text.RegularExpressions.Regex.Matches(path, @"\.(?<name>[^.\[]+)|\['(?<name>.*?)'\]|\[(?<index>\d+)\]"))
+        for (int at = 1; at < path.Length;)
         {
             type = Nullable.GetUnderlyingType(type) ?? type;
             if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Dictionary<,>)) return $"Each value in '{field}' has to be {Needs(type.GetGenericArguments()[1])}.";
-            if (part.Groups["index"].Success) (type, field) = (type.GetElementType() ?? type, $"{field}[{part.Groups["index"].Value}]");
-            else
-            {
-                string name = part.Groups["name"].Value;
-                type = type.GetProperties().FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))?.PropertyType ?? typeof(object);
-                field = field == "" ? name : $"{field}.{name}";
-            }
+            // Either .name or [3]
+            int end = path.IndexOfAny(['.', '['], at + 1);
+            string part = path[at..(end < 0 ? path.Length : end)];
+            type = part[0] == '[' ? type.GetElementType() ?? typeof(object)
+                : type.GetProperties().FirstOrDefault(p => string.Equals(p.Name, part[1..], StringComparison.OrdinalIgnoreCase))?.PropertyType ?? typeof(object);
+            field += field == "" ? part[1..] : part;
+            at += part.Length;
         }
         return $"'{(field == "" ? "data" : field)}' has to be {Needs(type)}.";
     }
@@ -432,7 +438,7 @@ internal static class ModuleCommands
     private static string Needs(Type type)
     {
         type = Nullable.GetUnderlyingType(type) ?? type;
-        return type == typeof(int) ? $"a whole number from {int.MinValue} to {int.MaxValue}" : type == typeof(long) ? "a whole number" : type == typeof(bool) ? "true or false"
+        return type == typeof(int) ? $"a whole number from {int.MinValue} to {int.MaxValue}" : type == typeof(long) ? $"a whole number from {long.MinValue} to {long.MaxValue}" : type == typeof(bool) ? "true or false"
             : type == typeof(string) ? "text" : type.IsArray ? "a list" : "an object";
     }
 
