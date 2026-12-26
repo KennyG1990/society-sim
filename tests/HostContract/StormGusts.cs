@@ -204,6 +204,20 @@ internal static partial class DangerOnTheWayContract
         Require(land.Mind is { RetiredAt: not null, Storm: null }, "It's over.");
     }
 
+    // They've promised to work somewhere and don't know where. The only way on leads through a fire. They look there if the work is worth it to them. In a storm nobody looks around for work.
+    private static void WorkPastTheFire(string directory)
+    {
+        foreach (var (what, severity, goes) in new[] { ("fire", 1, true), ("fire", 40, true), ("fire", 60, false), ("storm", 1, false) })
+        {
+            using var land = new Land(Path.Combine(directory, $"work-{what}-{severity}.sim"), "home-gate:1 gate-yard:2", pantries: "") { Danger = "gate" };
+            land.Change("shelter", "home");
+            land.Report(severity, 200, global: what == "storm");
+            land.Commit("job", 100, "yard", ticks: 150);
+            land.To(land.Now + 100);
+            Require(goes == (land.Done("job") != null) && (goes || !land.Did("arrived", "gate")), $"A {what} of {severity}: {land}");
+        }
+    }
+
     // As long as nobody has left a roof in a storm, they go by what it's like right now. Then there's nothing about it in the save.
     private static void NeverLeft(string directory)
     {
