@@ -40,7 +40,8 @@ internal static partial class DangerOnTheWayContract
             ("two kinds of calms", [(50, 2), (10, 5), (50, 2), (10, 3)], "cabin-home:2 home-barn:1", 12, 130),
             ("three calms", [(50, 2), (10, 4), (50, 2), (10, 4), (50, 2), (10, 1)], "cabin-home:2 home-barn:1", 12, 130),
             ("just long enough", [(50, 4), (10, 3)], "cabin-home:2 home-barn:1", 12, 110),
-            ("too short", [(50, 4), (10, 4)], "cabin-home:3 home-barn:3", 0, 60),
+            // It's never long enough for the whole way. But when a gust has caught her halfway, the next calm is long enough for the rest.
+            ("too short", [(50, 4), (10, 4)], "cabin-home:3 home-barn:3", 10, 110),
             ("a gust right when they get there", [(80, 1), (5, 2)], "cabin-home:1 home-barn:1", 12, 120),
             ("gusts that they hardly notice on the road", [(60, 1), (15, 2), (60, 6), (10, 3), (80, 1), (15, 1)], "cabin-home:3 home-barn:2", 5, 110),
             ("calms that look the same", [(80, 4), (15, 5), (80, 2), (5, 3)], "cabin-home:2 home-barn:2", 5, 150),
@@ -49,9 +50,9 @@ internal static partial class DangerOnTheWayContract
             foreach (string execution in new[] { "sim", "host" })
             {
                 // If the game carries it out, they only get there after the next gust has been reported. So what's just long enough is too short then, and all they can learn is to stay at home.
-                bool tooShort = execution == "host" && what is "just long enough" or "calms that look the same" or "a gust right when they get there" or "gusts that they hardly notice on the road";
+                bool tooShort = execution == "host" && what is "just long enough" or "too short" or "calms that look the same" or "a gust right when they get there" or "gusts that they hardly notice on the road";
                 using var land = InTheWind(Path.Combine(directory, $"{what.GetHashCode(StringComparison.Ordinal):x}-{execution}.sim"), 700, wind, roads, execution);
-                Require((tooShort || Meals(land) >= (execution == "host" ? least * 2 / 3 : least)) && Walks(land) <= most * (execution == "host" ? 4 : 3) / 3, $"{what}, {execution}: {Learned(land)}. {land}");
+                Require((tooShort || Meals(land) >= (execution == "host" ? least * 2 / 3 : least)) && Walks(land) <= (what == "too short" && execution == "host" ? 80 : most * (execution == "host" ? 4 : 3) / 3), $"{what}, {execution}: {Learned(land)}. {land}");
             }
     }
 
@@ -70,8 +71,8 @@ internal static partial class DangerOnTheWayContract
             // It's longer than any that came after such a calm. So she thinks of the others, and one of them was long enough.
             ("longer than expected", Five, [(50, 1), (10, 2), (50, 1), (10, 9)], 3, 50, 3),
             ("never long enough so far", Five, [(50, 1), (10, 2)], 0, 20, 0), ("longer than ever", Five, [(50, 1), (10, 2)], 3, 20, 5), ("longer than ever, and long gone", Five, [(50, 1), (10, 2)], 9, 20, 9),
-            // After a calm of four there was a longer one every third time. If that isn't good enough for her, there's still a chance after four ticks: that long one would be just long enough.
-            ("sometimes, and she's a bit hungry", Five, [(50, 1), (10, 4), (50, 1), (10, 4), (50, 1), (10, 4), (50, 1), (10, 9), (50, 1), (10, 4)], 0, 50, 4), ("sometimes, and she's very hungry", Five, [(50, 1), (10, 4), (50, 1), (10, 4), (50, 1), (10, 4), (50, 1), (10, 9), (50, 1), (10, 4)], 0, 5, 0),
+            // After a calm of four there was a longer one every third time. By that alone it wouldn't be worth it to her, but no trip has failed yet. So she tries it right away.
+            ("sometimes, and she's a bit hungry", Five, [(50, 1), (10, 4), (50, 1), (10, 4), (50, 1), (10, 4), (50, 1), (10, 9), (50, 1), (10, 4)], 0, 50, 0), ("sometimes, and she's very hungry", Five, [(50, 1), (10, 4), (50, 1), (10, 4), (50, 1), (10, 4), (50, 1), (10, 9), (50, 1), (10, 4)], 0, 5, 0),
         })
         {
             using var land = new Land(Path.Combine(directory, $"when-{n++}.sim"), roads, pantries: "barn");
@@ -132,10 +133,12 @@ internal static partial class DangerOnTheWayContract
     private static void WithAGoal(string directory)
     {
         // What she does there doesn't make the way any longer, and the last road isn't all of it.
-        foreach (var (calm, least, most) in new[] { (2, 9, 80), (4, 9, 150), (6, 15, 90), (8, 12, 80) })
+        foreach (var (calm, least, most) in new[] { (2, 9, 80), (4, 9, 150), (6, 15, 90), (7, 12, 90), (8, 12, 80) })
         {
             using var land = InTheWind(Path.Combine(directory, $"goal-{calm}.sim"), 700, [(50, 4), (10, calm)], "cabin-home:3 home-barn:3", goal: true);
             Require(Meals(land) >= least && Walks(land) <= most, $"With a goal, calms of {calm}: {Learned(land)}. {land}");
+            // Seven ticks are longer than the way. So she needn't just try it.
+            Require(calm < 7 || land.Mind.Storm is null or { Wins: <= 2, Losses: 0 }, $"With a goal, calms of {calm}, it's long enough: {Learned(land)}.");
         }
     }
 
