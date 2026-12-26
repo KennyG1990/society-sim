@@ -34,6 +34,10 @@ internal static class SameRoundContract
         ALittleIsNotEnough();
         FoundABit();
         ABowlInEveryVillage();
+        TurnsBackToABowl();
+        ShutStall();
+        StillThere();
+        EnoughNowAndThen();
         WatchesMore();
         Buried();
         BrokenSaves(Path.Combine(directory, "broken.sim"));
@@ -410,6 +414,85 @@ internal static class SameRoundContract
             for (int i = 0; i < 8; i++) if (game.ReadBehavior(new(TargetId: $"bowl{i}")).Stock is { Units: 0 } empty) game.SupplyTarget(new($"bowl{i}", $"bowl{i}", 1, empty.Revision + 1));
         }
         Require(Did(log, "eat") < 600 && log.Count(e => e.Kind == "act") > 8, $"She comes to the bakery: {Walk(log.Take(80))}");
+    }
+
+    // A bowl on the way makes her turn back before she gets to the next one. She still knows that there was one, and whose turn it is. Otherwise she'd only walk from bowl to bowl.
+    private static void TurnsBackToABowl()
+    {
+        foreach (var (roads, villages, retention, opens) in new[] { ("v0-v1:25 v0-v2:25 v2-bakery:8", 3, 40, 1_000), (string.Join(" ", Enumerable.Range(1, 5).Select(i => $"v0-v{i}:15")) + " v5-bakery:8", 6, 100, 1) })
+        {
+            using var game = Town(roads, string.Join(" ", Enumerable.Range(0, villages).Select(i => $"v{i}=bowl{i}")) + " bakery=bread", retention, g =>
+            {
+                g.DefineNeed(new("food", 100, 1)); g.DefineAction(new("eat", 1, "bread", 2, 1, [new("food", 100)]));
+                for (int i = 0; i < villages; i++) g.DefineAction(new($"nibble{i}", 1, $"bowl{i}", 1, 1, [new("food", 5)]));
+            });
+            for (int i = 0; i < villages; i++) game.SupplyTarget(new($"bowl{i}", $"bowl{i}", 1, 2) { RegenUnits = 1, RegenIntervalTicks = 20, RegenCap = 1 });
+            game.AddNeed(new(Who, "food", 40)); game.EnrollActor(new(Who, "v0"));
+            var log = new List<LifeEvent>(To(game, opens));
+            Fill(game, "bread");
+            log.AddRange(To(game, opens + 1_000));
+            Require(Did(log, "eat") < opens + 700 && log.Count(e => e.Kind == "act") > 8, $"{villages} villages: she comes to the bakery at {Did(log, "eat")}. {Walk(log.TakeLast(60))}");
+        }
+    }
+
+    // The stall next door always had a bite. Now they don't let her in any more, and later the bakery opens. She doesn't stay at the closed door for good.
+    private static void ShutStall()
+    {
+        foreach (int retention in new[] { 5, 20, 100 })
+        {
+            using var game = Town("home-stall:1 home-v0:3 home-v1:4 home-v2:5 v2-bakery:6", "stall=bites bakery=bread", retention, g =>
+            {
+                g.DefineNeed(new("food", 100, 1)); g.DefineAction(new("nibble", 1, "bites", 1, 1, [new("food", 5)])); g.DefineAction(new("eat", 1, "bread", 2, 1, [new("food", 100)]));
+            }, "host");
+            game.SupplyTarget(new("bites", "bites", 1, 2) { RegenUnits = 1, RegenIntervalTicks = 10, RegenCap = 1 });
+            game.AddNeed(new(Who, "food", 40)); game.EnrollActor(new(Who, "home"));
+            int bites = 0, refused = 0;
+            long ate = 0;
+            for (var now = game.ReadAutonomy(new()); now.Tick < 1_000 && ate == 0; now = game.ReadAutonomy(new()))
+            {
+                if (now.Tick == 300 && game.ReadBehavior(new(TargetId: "bread")).Stock!.Units == 1) Fill(game, "bread");
+                if (Ann(game) is not { Waiting: true, Step: { } step }) { game.AdvanceAutonomy(new(now.Tick + 1, 512, now.Batch + 1)); continue; }
+                bool shut = step.Destination == "stall" && step.ActionId == null && now.Tick > 200;
+                game.RespondAutonomy(new(Who, step.Token, !shut));
+                if (shut) refused++;
+                if (step.ActionId == "nibble") bites++;
+                if (step.ActionId == "eat") ate = now.Tick;
+            }
+            Require(bites > 1 && refused > 0 && ate is > 300 and < 600, $"She remembers for {retention}: {bites} bites, {refused} times at the closed door, at the bakery at {ate}.");
+        }
+    }
+
+    // She stays where she has found something, because she still remembers what's everywhere else. When she leaves, it still counts as found.
+    private static void StillThere()
+    {
+        using var game = Town("stall-road:1", "stall=bites", 12, g => { g.DefineNeed(new("food", 100, 1)); g.DefineAction(new("nibble", 1, "bites", 1, 1, [new("food", 15)])); });
+        game.SupplyTarget(new("bites", "bites", 1, 2) { RegenUnits = 1, RegenIntervalTicks = 9, RegenCap = 1 });
+        game.AddNeed(new(Who, "food", 20)); game.EnrollActor(new(Who, "stall"));
+        int stays = 0;
+        for (long tick = 1; tick <= 100; tick++)
+        {
+            bool ate = To(game, tick).Any(e => e.Kind == "act");
+            if (Ann(game).Lookout is not { } looks) continue;
+            if (ate) stays = 1;
+            else if (stays > 0 && Ann(game) is { Place: "stall", Step: null }) stays++;
+            else { Require(stays < 3 || looks.Places.Single(p => p.SiteId == "stall").Found == true, $"She has found something there: {JsonSerializer.Serialize(looks)}"); if (stays > 2) return; stays = 0; }
+        }
+        Require(false, "Setup: she eats, stays for a while and leaves.");
+    }
+
+    // Every now and then she has just enough for a few ticks, but not for as long as she can remember things. So she's still looking, and doesn't start with the near places again.
+    private static void EnoughNowAndThen()
+    {
+        using var game = Town(string.Join(" ", Enumerable.Range(0, 30).Select(i => $"home-v{i}:1")) + " home-far:6", "far=water", 8, g => { g.DefineNeed(new("water", 100, 1)); g.DefineAction(new("drink", 1, "water", 2, 1, [new("water", 100)])); });
+        Fill(game, "water");
+        game.AddNeed(new(Who, "water", 30)); game.EnrollActor(new(Who, "home"));
+        var log = new List<LifeEvent>();
+        for (long tick = 1; tick <= 400 && log.All(e => e.Kind != "act"); tick++)
+        {
+            log.AddRange(To(game, tick));
+            if (tick % 20 == 0) game.ReportNeedDelta(new("round", $"cup-{tick}", Who, "water", 78 - game.ReadBehavior(new(Who)).Levels![0].Level, tick, "guild", "a cup"));
+        }
+        Require(log[^1] is { Kind: "act", Tick: < 120 }, $"She looks at each place once, and then comes the far one: {Walk(log)}");
     }
 
     // She wants more than her threshold, because she would share. That's as good a reason to look, and it doesn't end after a while because she has "enough".
