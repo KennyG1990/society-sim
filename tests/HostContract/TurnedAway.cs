@@ -22,6 +22,7 @@ internal static class TurnedAwayContract
         RegularGuest();
         OnlyOnce();
         OnceAround();
+        ManyNights(Path.Combine(directory, "nights.sim"));
         FortyInns(Path.Combine(directory, "forty.sim"));
         NobodySaidNo(Path.Combine(directory, "fire.sim"));
         Parallel.For(0, 24, new() { MaxDegreeOfParallelism = 4 }, seed => AnyDoorkeeper(Path.Combine(directory, $"any-{seed}.sim"), seed));
@@ -187,6 +188,21 @@ internal static class TurnedAwayContract
         }
     }
 
+    // After hundreds of nights the first refusal still fits into her record. And what's new about the inn says nothing about how it was before.
+    private static void ManyNights(string slot)
+    {
+        File.Delete(slot);
+        bool open = true;
+        using var town = new Town("inn-road", "inn", (_, _) => open, slot: slot, decay: 5).To(3_000);
+        Require(town.Count("inn in") > 130, $"Setup: {town.Count("inn in")} nights.");
+        open = false;
+        for (int i = 0; i < 40; i++) town.To(town.Now + 1, reopen: true);
+        Require(town.Ann.Stays is [{ Wins: > 10, Losses: > 0 }], $"She remembers them: {JsonSerializer.Serialize(town.Ann.Stays)}");
+        town.Define("inn", version: 2);
+        town.To(town.Now + 3);
+        Require(town.Ann.Stays!.Single(s => s.Version == 2) is { Wins: 0, Losses: > 0 }, $"The new rules: {JsonSerializer.Serialize(town.Ann.Stays)}");
+    }
+
     // The bath let her in once and never again. The inn is as near. She expects less of the bath each time, so she soon goes to the inn.
     private static void OnlyOnce()
     {
@@ -195,13 +211,13 @@ internal static class TurnedAwayContract
         Require(town.Count("bath in") == 1 && town.Count("bath no") == 6 && town.Count("inn in") > 3, $"Not to the bath for good: {town}");
     }
 
-    // Forty inns, and none lets her in. She remembers the last 32, and that can be saved.
+    // Forty inns, and none lets her in. The more she has looked at in vain, the more often she tries one again before the next new one. She remembers the last 32, and that can be saved.
     private static void FortyInns(string slot)
     {
         string[] inns = [.. Enumerable.Range(10, 40).Select(i => "i" + i)];
         File.Delete(slot);
         using var town = new Town(string.Join(" ", inns.Select(i => "home-" + i)), string.Join(" ", inns), (_, _) => false, retention: 5_000, slot: slot, home: "home");
-        for (int until = 40; until <= 600; until += 40) town.To(until - 1).To(until, reopen: true);
+        for (int until = 100; until <= 1_400; until += 100) town.To(until - 1).To(until, reopen: true);
         Require(town.Log.Where(l => l.EndsWith(" no")).Select(l => l.Split(':', ' ')[1]).Distinct().Count() > 32 && town.Ann.Stays!.Length == 32, $"{town.Ann.Stays!.Length} inns. {town}");
     }
 

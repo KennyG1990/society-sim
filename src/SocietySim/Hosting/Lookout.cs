@@ -82,7 +82,7 @@ internal sealed partial class Behavior
     {
         bool Raises(NeedEffect[] effects) => effects.Any(e => e.NeedId == need && e.Delta > 0);
         bool Stayed(SustainedOccurrenceState o) => o.ActorId == mind.Profile.ActorId && o.CreditedIntervals > 0 && Raises(RuleForOccurrence(o).EffectsPerInterval);
-        if (mind.LastResult is { Kind: "completed" or "interrupted", Step: { } step } last && last.Tick == tick && (step.Work != null || step.ActionId is { } done && actions.TryGetValue(done, out var rule) && Raises(rule.Effects)) ||
+        if (mind.LastResult is { Kind: "completed" or "interrupted", Step: { } step } last && last.Tick == tick && step.ActionId is { } done && actions.TryGetValue(done, out var rule) && Raises(rule.Effects) ||
             activeSustainedByActor.TryGetValue(mind.Profile.ActorId, out var stay) && Stayed(stay)) return true;
         // A long activity that has just ended.
         for (int i = sustainedHistory.Count - 1; i >= 0 && sustainedHistory[i].EndedAt == tick; i--)
