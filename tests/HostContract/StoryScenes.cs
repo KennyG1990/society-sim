@@ -23,6 +23,7 @@ internal sealed partial class StoryWriter
             Add(2, Deals);
             Add(2, WorkOn);
             Add(2, Lends);
+            Add(3, Projects);
             if (execution == "mixed") Add(3, Hands);
             if (Has("deliberation")) Add(5, Dreams);
         }
@@ -54,6 +55,21 @@ internal sealed partial class StoryWriter
     private static T? Peek<T>(Func<T> look) where T : class => StoryGame.Peek(look);
 
     private Mind? MindOf(StoryGame game, string who) => Peek(() => game.Session.ReadAutonomy(new(who)))?.Actor;
+
+    // A group has a plan. The game says how the project went that it has chosen, offers something again or something new, or counts what there is.
+    private Step? Projects(StoryGame game)
+    {
+        string group = One(Words["affiliationId"]);
+        if (Peek(() => game.Session.GroupPlanStatus(new(group))) is not { } plan) return null;
+        if (plan.Projects.FirstOrDefault(p => p.ProjectId == plan.Choice) is { } chosen && Often(80))
+            return At("reportProject", new ProjectReport(group, chosen.ProjectId, chosen.Revision, 0, One(Words["reportProject.outcome"])) { Reason = Often(30) ? "rain" : null }) is var step && (step.Data["revision"] = chosen.Revision) != null ? step : null;
+        if (plan.Lacks.Length > 0 && Often(40))
+        {
+            string id = One(Words["offerProject.projectId"]);
+            return Step.Of("offerProject", new ProjectOffer(group, id, (plan.Projects.FirstOrDefault(p => p.ProjectId == id)?.Revision ?? 0) + 1, [One(plan.Lacks).LackId]) { Effort = Often(30) ? dice.Next(0, 60) : null });
+        }
+        return With("reviseHabitat", new { kind = "measure", siteId = One(places), other = One(Words["attribute"]), value = dice.Next(0, 4) });
+    }
 
     // Somebody has to do something somewhere in a while.
     private Step? Plans(StoryGame game)

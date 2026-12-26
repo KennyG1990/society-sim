@@ -55,6 +55,8 @@ The last sentence only appears when a setting would help and is off. To turn it 
 | `exits` | 64 per site | Disconnect one, or retire the site that it leads to. |
 | `attachedTargets` | 256 per site | Detach one. |
 | `siteTags` | 16 per site | Remove one with `untag`. |
+| `groupPlans` | 1,024 | Nothing. A group keeps its plan, but it can have an empty one. |
+| `groupProjects` | 64 per group | Nothing. Offer something new under the ID of a project that's over. |
 | `siteAttributes` | 32 per site | Remove one with `unmeasure`. |
 | `habitatChanges` | 65,536 | `retainHabitatChanges`. |
 | `procedures` | 256 | Nothing. Each version takes a place. |

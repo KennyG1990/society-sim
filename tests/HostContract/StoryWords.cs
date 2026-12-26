@@ -49,7 +49,10 @@ internal sealed partial class StoryWriter
         ["domain"] = ["lore", "skill", "rules", "faction"],
         ["visibility"] = ["public", "witnessed"],
         ["affiliation"] = ["north", "south"], ["affiliationId"] = ["north", "south"], ["fromAffiliationId"] = ["north", "south"], ["toAffiliationId"] = ["north", "south"], ["otherAffiliationId"] = ["north", "south"],
-        ["version"] = ["1"]
+        ["version"] = ["1"],
+        // What a group lacks, and what it could do about it.
+        ["lackId"] = ["food", "rest"], ["close"] = ["food", "rest"], ["attribute"] = ["meals", "places"],
+        ["offerProject.projectId"] = ["gather", "build"], ["reportProject.projectId"] = ["gather", "build"], ["reportProject.outcome"] = ["done", "failed", "refused"]
     };
 
     // Numbers that have to go together, such as a lowest and a highest price.
@@ -61,6 +64,7 @@ internal sealed partial class StoryWriter
         ["latencyTicks"] = [0, 2], ["travelTicks"] = [1, 4], ["riskBps"] = [0, 500], ["tariffBps"] = [0, 500], ["targetShifts"] = [1, 3], ["minSkillLevel"] = [0], ["minMasterLevel"] = [0],
         ["concurrencySlots"] = [1, 2], ["maxQueueDepth"] = [4, 16], ["baseRateBps"] = [5_000, 10_000], ["rateBps"] = [0, 500, 5_000], ["workRequired"] = [1, 10], ["priority"] = [1, 100],
         ["noticeTicks"] = [0, 5], ["intervalTicks"] = [1, 2], ["minDuration"] = [1, 4], ["maxDuration"] = [8, 20], ["checkInterval"] = [1], ["period"] = [0], ["strength"] = [-20, 20], ["durationTicks"] = [5, 40],
+        ["enough"] = [4, 10], ["each"] = [1, 3], ["safe"] = [0, 4], ["safeEach"] = [0, 1], ["points"] = [30, 60, 90], ["effort"] = [0, 5, 40], ["stay"] = [0, 20],
         ["maxStacks"] = [1, 3], ["delay"] = [0, 3], ["below"] = [30, 60], ["minimumTrust"] = [0, 50], ["cooldown"] = [0, 5], ["linkDepth"] = [0, 1, 2], ["budget"] = [512, 4_096], ["maxEvidence"] = [0, 4, 16]
     };
 

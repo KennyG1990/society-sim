@@ -228,7 +228,10 @@ internal sealed partial class StoryWriter
     {
         var type = Takes(op);
         extras = One([0, 10, 40, 80]);
-        return new(op, type == null ? [] : Row(type, op));
+        var row = type == null ? [] : Row(type, op);
+        // What a place has of something is a count with a name of its own, and not a person.
+        if (op == "reviseHabitat" && (string?)row["kind"] is "measure" or "unmeasure") (row["other"], row["value"]) = (One(Words["attribute"]), (string?)row["kind"] == "measure" ? dice.Next(0, 13) : null);
+        return new(op, row);
     }
 
     // Without behavior there's no clock in the world, so the game has its own.
