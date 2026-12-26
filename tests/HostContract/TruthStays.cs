@@ -108,6 +108,7 @@ internal static class TruthStaysContract
         SaveEdits.Refuse(world, slot, "Invalid social event", save => { foreach (var e in save["social"]!["events"]!.AsArray()) if ((string)e!["kind"]! == "courier") e["announcementSite"] = null; });
 
         SameIdAsALetter(slot + ".same.sim", world);
+        TwoLiesWithOneId(slot + ".two", world);
 
         static string Letter(EngineSession game) => game.ReadSocial(new("bob")).Reports.Single(r => r.Origin == "fair").Receipt;
     }
@@ -142,6 +143,37 @@ internal static class TruthStaysContract
         Require(SaveEdits.Read(slot)["social"]!["events"]!.AsArray().All(e => e!["takenBack"] == null), "Nobody told an announcement.");
     }
 
+    // Ada makes something up in a letter, and Eve tells a lie that has the same ID as what the letter brought. Each of them stays what it was, whichever came first.
+    private static void TwoLiesWithOneId(string slot, HostManifest world)
+    {
+        foreach (bool letterFirst in new[] { true, false })
+        {
+            string at = $"{slot}.{letterFirst}.sim";
+            var expected = new Dictionary<string, string>();
+            using (var game = Town(at, world: world))
+            {
+                foreach (string place in new[] { "north", "south" }) game.DefineSettlement(new("the-" + place, 0, place));
+                game.DefineRoute(new("the-road", 0, "road", "north", "south", 2, 2));
+                foreach (string who in new[] { "ada", "eve" }) game.RecordSocial(new("mood-" + who, 0, who, "personality") { Personality = new(Honesty: 10) });
+                game.SendDelayedMessage(new("l1", 1, "ada", "bob", "north", "south", RouteId: "road", Subject: "fair", Predicate: "state", Value: "on", IsFalseClaim: true));
+                void All(string when)
+                {
+                    foreach (var (id, was) in expected)
+                        Require(JsonSerializer.Serialize(game.ReadVeracity(new(id))) == was, $"Letter first {letterFirst}, {when}: {id} was {was} and is {JsonSerializer.Serialize(game.ReadVeracity(new(id)))}.");
+                }
+                void Letter() { string id = game.DeliverDelayedMessages(new("post", 3)).SocialEventIds.Single(); Told(id); game.RecordSocial(Tell("t1", 3, "bob", "dan", "netmsg/l1")); Told("t1"); }
+                void Lie() { game.RecordSocial(new("netmsg/l1", 3, "eve", "lie", "cleo", Subject: "gate", Predicate: "state", Value: "on")); Told("netmsg/l1"); game.RecordSocial(Tell("t2", 3, "cleo", "ada", "netmsg/l1")); Told("t2"); }
+                void Told(string id) => expected.Add(id, JsonSerializer.Serialize(game.ReadVeracity(new(id))));
+                if (letterFirst) { Letter(); Lie(); } else { Lie(); Letter(); }
+                All("at once");
+                Require(expected["t1"].Contains("honestError"), $"Ada made it up: {expected["t1"]}");
+                game.Save();
+            }
+            using var again = EngineSession.Connect(world, at);
+            foreach (var (id, was) in expected) Require(JsonSerializer.Serialize(again.ReadVeracity(new(id))) == was, $"Letter first {letterFirst}, opened: {id}.");
+        }
+    }
+
     // What somebody sees or withdraws later doesn't change it either.
     private static void SeenAndWithdrawnLater()
     {
@@ -173,6 +205,11 @@ internal static class TruthStaysContract
         Require(game.AnnounceSocial(new("sorry", 2, "square", LearnUntil: 8, PresentActors: ["eve"]) { Retracts = "fair" }).Delivered == 1, "Setup: Eve hears it.");
         game.RecordSocial(Tell("after", 2, "ada", "cleo", "fair"));
         Require(Truth(game, "before") == "sincere" && Truth(game, "after") == "honestError::", $"{Truth(game, "before")} {Truth(game, "after")}");
+        // Somebody else hears it only now. That makes no difference.
+        Require(game.LearnAnnouncements(new("dan", "square", 2)).Delivered == 0 && game.AnnounceSocial(new("feast", 2, "square", "feast", "state", "on", LearnUntil: 20, PresentActors: ["ada", "eve", "dan"])).Applied &&
+            game.AnnounceSocial(new("no", 2, "square", LearnUntil: 8, PresentActors: ["eve"]) { Retracts = "feast" }).Delivered == 1, "Setup: Eve hears that there's no feast.");
+        game.RecordSocial(Tell("feast-told", 2, "ada", "bob", "feast"));
+        Require(Truth(game, "feast-told") == "honestError::" && game.LearnAnnouncements(new("dan", "square", 2)).AnnouncementIds is ["no"] && Truth(game, "feast-told") == "honestError::", "Dan hears it after Ada has told it.");
         // Two people see something else at the same time. The one with the first ID is named, whoever was faster.
         game.RecordSocial(See("door", 3, "ada", "door", "open"));
         game.RecordSocial(See("z", 4, "dan", "door", "shut")); game.RecordSocial(See("a", 4, "eve", "door", "gone"));

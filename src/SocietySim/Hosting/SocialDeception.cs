@@ -158,11 +158,11 @@ internal sealed partial class Social
         });
         Change(b, a, 0, 1);
         recordedHonesty[e.EventId] = p.Honesty;
-        deceptions[e.EventId] = new(e.EventId, a, b, key, e.Predicate!, e.Value!, classification, motive,
+        MakeUp(e.EventId, new(e.EventId, a, b, key, e.Predicate!, e.Value!, classification, motive,
             contradictedOrigin, knownValue, e.Tick, false, until)
         {
             Text = e.Text
-        };
+        });
         if (!liesBySpeaker.TryGetValue(a, out var list)) liesBySpeaker[a] = list = [];
         list.Add(e.EventId);
     }
@@ -249,7 +249,7 @@ internal sealed partial class Social
         int honesty = recordedHonesty.GetValueOrDefault(ev.EventId, PersonalityOf(ev.ActorId).Honesty);
         if (ev.Kind == "lie")
         {
-            var d = deceptions[ev.EventId];
+            var d = MadeUp(ev.EventId, d => d.EventId == ev.EventId)!;
             return new(d.EventId, d.EventId, d.Speaker, d.Recipient, d.Classification, d.Motive,
                 d.ContradictedOrigin, d.KnownValue, d.ClaimedValue, d.Exposed, honesty);
         }
@@ -258,7 +258,7 @@ internal sealed partial class Social
         if (ev.Kind == "courier")
         {
             string origin = ev.Reference ?? ev.EventId;
-            if (ev.FalseClaim == true && deceptions.TryGetValue(origin, out var cd))
+            if (ev.FalseClaim == true && MadeUp(origin, d => d.EventId == ev.EventId) is { } cd)
             {
                 return new(ev.EventId, origin, cd.Speaker, cd.Recipient, cd.Classification, cd.Motive,
                     cd.ContradictedOrigin, cd.KnownValue, cd.ClaimedValue, cd.Exposed, honesty);
@@ -268,8 +268,36 @@ internal sealed partial class Social
         throw new ArgumentException("Veracity inspection requires a tell, lie, or courier event.");
     }
 
-    // Everything that somebody saw, by what it was about, in the order in which it was recorded.
-    private readonly Dictionary<(string Subject, string Predicate), List<SocialEvent>> sightings = [];
+    // Everything that anybody saw, by what it was about and who saw it, in the order in which it was recorded.
+    private readonly Dictionary<(string Subject, string Predicate), Dictionary<string, List<SocialEvent>>> sightings = [];
+    // A lie can have the same ID as what somebody made up in a letter. Then the later one is in deceptions, and the earlier ones are here.
+    private readonly Dictionary<string, List<DeceptionRecord>> sameId = new(StringComparer.Ordinal);
+
+    private void MakeUp(string origin, DeceptionRecord claim)
+    {
+        if (deceptions.TryGetValue(origin, out var earlier))
+        {
+            if (!sameId.TryGetValue(origin, out var list)) sameId.Add(origin, list = []);
+            list.Add(earlier);
+        }
+        deceptions[origin] = claim;
+    }
+
+    private DeceptionRecord? MadeUp(string origin, Func<DeceptionRecord, bool> which) =>
+        deceptions.TryGetValue(origin, out var last) && which(last) ? last : sameId.GetValueOrDefault(origin)?.LastOrDefault(which);
+
+    // What somebody saw last before that event.
+    private SocialEvent? LastBefore(List<SocialEvent> own, int at)
+    {
+        int from = 0, to = own.Count;
+        while (from < to)
+        {
+            int middle = (from + to) / 2;
+            if (eventIndex[own[middle].EventId] < at) from = middle + 1; else to = middle;
+        }
+        return from == 0 ? null : own[from - 1];
+    }
+
     // When somebody heard for the first time that an announcement was taken back, and since when it was.
     private readonly Dictionary<string, (int EventIndex, long Since)> heardTakenBack = new(StringComparer.Ordinal);
 
@@ -287,7 +315,7 @@ internal sealed partial class Social
         string? contradictedOrigin = null;
         string? knownTruth = null;
         bool isFalse = false;
-        if (deceptions.TryGetValue(origin, out var lie) && eventIndex[lie.EventId] <= at)
+        if (MadeUp(origin, d => eventIndex[d.EventId] <= at && (rep == null || d.Speaker == rep.Observer)) is { } lie)
         {
             isFalse = true;
             contradictedOrigin = lie.ContradictedOrigin;
@@ -297,14 +325,8 @@ internal sealed partial class Social
         if (ev.TakenBack == true || Withdrawn(origin) ||
             ToldAnnouncement(ev) != null && heardTakenBack.TryGetValue(origin, out var back) && (back.EventIndex < at || back.Since < ev.Tick)) isFalse = true;
         // What everybody saw of it last, up to then.
-        var seen = new Dictionary<string, SocialEvent>(StringComparer.Ordinal);
-        foreach (var e in sightings.GetValueOrDefault((subject, predicate)) ?? [])
-        {
-            if (eventIndex[e.EventId] > at) break;
-            seen[e.ActorId] = e;
-        }
         long originTick = ev.OriginTick ?? rep?.Observed ?? origEv?.Tick ?? 0;
-        var recent = seen.Values.Where(e => !Withdrawn(e.EventId) && !(e.Until <= ev.Tick)).ToArray();
+        var recent = (sightings.GetValueOrDefault((subject, predicate))?.Values ?? Enumerable.Empty<List<SocialEvent>>()).Select(own => LastBefore(own, at)).OfType<SocialEvent>().Where(e => !Withdrawn(e.EventId) && !(e.Until <= ev.Tick)).ToArray();
         if (recent.Length > 0)
         {
             long maxObserved = recent.Max(e => e.Tick);

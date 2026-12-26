@@ -619,11 +619,11 @@ internal sealed partial class Social
                     });
                     if (e.FalseClaim == true)
                     {
-                        deceptions[msgOrigin] = new(e.EventId, a, b, key, e.Predicate!, e.Value!,
+                        MakeUp(msgOrigin, new(e.EventId, a, b, key, e.Predicate!, e.Value!,
                             "fabrication", "courier", null, null, e.Tick, false, courierUntil)
                         {
                             Text = e.Text
-                        };
+                        });
                         if (!liesBySpeaker.TryGetValue(a, out var cLies)) liesBySpeaker[a] = cLies = [];
                         cLies.Add(msgOrigin);
                     }
@@ -909,8 +909,9 @@ internal sealed partial class Social
         if (e.Kind is "found" or "assemble" or "join") admissions[(key,a)]=e.EventId;
         if (e.Kind == "see")
         {
-            if (!sightings.TryGetValue((key, e.Predicate!), out var seen)) sightings.Add((key, e.Predicate!), seen = []);
-            seen.Add(e);
+            if (!sightings.TryGetValue((key, e.Predicate!), out var all)) sightings.Add((key, e.Predicate!), all = new(StringComparer.Ordinal));
+            if (!all.TryGetValue(a, out var own)) all.Add(a, own = []);
+            own.Add(e);
         }
         else if (e.Kind == "announceDelivery" && e.Retracts != null) heardTakenBack.TryAdd(e.Retracts, (events.Count, e.OriginTick!.Value));
         eventIndex[e.EventId] = events.Count;
