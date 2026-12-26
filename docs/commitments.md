@@ -30,9 +30,10 @@ Late calls:
 
 ## What they've promised, they keep for it
 
-As long as a commitment is still to come, the actor doesn't do its action at its target for a need. Without a `targetId`, that goes for every target. The next window of a recurring commitment counts as still to come. There are two exceptions:
+As long as a commitment is still to come, the actor doesn't do its action at its target for a need. Without a `targetId`, that goes for every target. The next window of a recurring commitment counts as still to come. Three rules go with that:
 
 - **A need at 0 doesn't wait.** If the action helps it, they do it without waiting for the commitment, even if nothing is left for it then. Only if they'd still be busy when the window opens, or only get to the place after that, and would miss it because of that, do they leave the action for the commitment. Until then they do anything else that they can. They don't look around for the need that it helps, and don't go home. If they'd be too late for the commitment everywhere and know of nothing else that helps, they don't wait. Neither do they if the action would never be worth it to them, or not worth the [danger](autonomy-rules.md#transient-hazards-and-shelter-seeking-transienthazardsversion-1) there.
+- **With nothing left, they compare when each thing would help.** If they'd have to wait for something they've promised, but would still be done with it sooner than with anything else, they wait. The other way round, what they've promised stays kept as long as something else that they haven't promised helps as soon as that, or another promised thing even sooner.
 - **A commitment that's over no longer matters:** its window has passed, it has been fulfilled and doesn't come up again, or you have revoked it.
 
 If they should only ever do something because it was agreed on, use [`agreementOnly`](agreements.md).

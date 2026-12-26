@@ -96,7 +96,7 @@ internal sealed partial class Behavior
                         if (p.State!="ready" || p.Version!=rule.Version) continue;
                         rule=Remaining(rule,p.Completed);
                     }
-                    if (!includeGoals && liveRight==null && KeptForPromise(mind,actor,rule,target.TargetId,route.Distance,identity,known,routes)) continue;
+                    if (!includeGoals && liveRight==null && (KeptForPromise(mind,actor,rule,target.TargetId,route.Distance,identity,known,routes) || PromiseHelpsSooner(mind,actor,rule,route.Distance,identity,known,routes))) continue;
                     if (target.Available < rule.Units || (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag))) continue;
                     if (actor.Avoid is { } avoid && avoid.Until > tick && avoid.TargetId == target.TargetId &&
                         avoid.ActionId == rule.ActionId && avoid.Version == rule.Version) continue;
