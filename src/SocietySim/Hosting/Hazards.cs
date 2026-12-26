@@ -290,15 +290,6 @@ internal sealed partial class Behavior
     // The way they prefer can be longer than the fastest one, because of what they remember about roads or because of danger.
     private bool CanHurry(string actor) => Journey(actor) != null || hazards.Count > 0 && AnyActiveHazards();
 
-    private bool SafeToExplore(string dest, Dictionary<string, Sighting> known)
-    {
-        if (IsSiteTargetedBySiteHazard(dest)) return false;
-        foreach (var h in hazards.Values)
-            if (IsHazardEffective(h) && h.Scope == "global")
-                return known.TryGetValue(dest, out var s) && s.Sheltered == true;
-        return true;
-    }
-
     internal bool ReportHazard(HazardReport input)
     {
         _ = World;

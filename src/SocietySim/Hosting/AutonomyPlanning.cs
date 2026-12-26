@@ -96,7 +96,7 @@ internal sealed partial class Behavior
                         if (p.State!="ready" || p.Version!=rule.Version) continue;
                         rule=Remaining(rule,p.Completed);
                     }
-                    if (!includeGoals && liveRight==null && KeptForPromise(mind,actor,rule,target.TargetId,route.Distance,identity,known,routes)) continue;
+                    if (!includeGoals && liveRight==null && (KeptForPromise(mind,actor,rule,target.TargetId,route.Distance,identity,known,routes) || PromiseHelpsSooner(mind,actor,rule,route.Distance,identity,known,routes))) continue;
                     if (target.Available < rule.Units || (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag))) continue;
                     if (actor.Avoid is { } avoid && avoid.Until > tick && avoid.TargetId == target.TargetId &&
                         avoid.ActionId == rule.ActionId && avoid.Version == rule.Version) continue;
@@ -300,8 +300,9 @@ internal sealed partial class Behavior
     private Route? NextExplorableRoute(Mind mind, List<Route> routes, Dictionary<string, Sighting> known, bool hazardActive, Func<Route, bool>? also = null, string? need = null)
     {
         string id = mind.Profile.ActorId;
-        Route? Open(Route r) => hazardActive && !SafeToExplore(r.Place, known) ? null
-            : also == null ? r : Ways(r, routes[0].Place, known, id, hazardActive).FirstOrDefault(also);
+        // In a storm they look for a roof first. Any other danger is weighed like that on a way they know (#618).
+        if (hazardActive && AnyGlobalHazardActive()) return null;
+        Route? Open(Route r) => also == null ? r : Ways(r, routes[0].Place, known, id, hazardActive).FirstOrDefault(also);
         long? since = need == null ? null : mind.Lookout?.Needs.FirstOrDefault(s => s.NeedId == need)?.Since;
         var places = since == null ? null : SeenPlaces(mind.Lookout!);
         Route? best = null;
