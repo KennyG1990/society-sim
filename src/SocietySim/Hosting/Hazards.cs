@@ -332,7 +332,7 @@ internal sealed partial class Behavior
     // calm for longer than the way takes. What's a gust depends on how much it's worth to them: one that they wouldn't go out in. They go by the last calms: the less often one was long enough, the more it has
     // to be worth. If none was ever more than just long enough, they go by how such trips went for them so far. If none of the calms that count now was long enough, but others were, they wait. And once it's been calm for longer than ever, and for
     // as long as the way takes, they go.
-    // If hardly any calm is long enough, it can't be worth that much to them. Then they'd never go, however hungry they are, so they try it and go by how it went (#661).
+    // If hardly any calm is long enough, it can't be worth that much to them. Then many would never go, however hungry they are, so they try it and go by how it went (#661). That costs some of them, who would have waited for the long calm.
     // Whoever flees under a roof judges it the same way from wherever they are. Without a wind to remember they can't tell, and go on to the roof. They only try it for a single way: with several steps they'd
     // do the first one again and again, because the rest alone isn't worth a try any more.
     private bool StaysCalm(Route way, long value, Route setsOff, bool flees = false)
@@ -353,7 +353,7 @@ internal sealed partial class Behavior
         // With more than one place to go to, they'd set off for the first one.
         var first = (setsOff.Place, setsOff.Distance);
         bool likely = longer == 0 ? calm >= way.Distance : (Int128)value * enough > (Int128)now * longer;
-        bool tryIt = !likely && !(flees && setsOff != way) && longer > 0 && (enough > 0 || just || !calms.Exists(c => c >= way.Distance));
+        bool tryIt = !likely && !(flees && first != (way.Place, way.Distance)) && longer > 0 && (enough > 0 || just || !calms.Exists(c => c >= way.Distance));
         bool goes = likely || tryIt && WouldTry(storm, value, now);
         if (goes)
         {

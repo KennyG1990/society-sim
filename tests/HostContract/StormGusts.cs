@@ -52,7 +52,7 @@ internal static partial class DangerOnTheWayContract
                 // If the game carries it out, they only get there after the next gust has been reported. So what's just long enough is too short then, and all they can learn is to stay at home.
                 bool tooShort = execution == "host" && what is "just long enough" or "too short" or "calms that look the same" or "a gust right when they get there" or "gusts that they hardly notice on the road";
                 using var land = InTheWind(Path.Combine(directory, $"{what.GetHashCode(StringComparison.Ordinal):x}-{execution}.sim"), 700, wind, roads, execution);
-                Require((tooShort || Meals(land) >= (execution == "host" ? least * 2 / 3 : least)) && Walks(land) <= most * (execution == "host" ? 4 : 3) / 3, $"{what}, {execution}: {Learned(land)}. {land}");
+                Require((tooShort || Meals(land) >= (execution == "host" ? least * 2 / 3 : least)) && Walks(land) <= (what == "too short" && execution == "host" ? 80 : most * (execution == "host" ? 4 : 3) / 3), $"{what}, {execution}: {Learned(land)}. {land}");
             }
     }
 

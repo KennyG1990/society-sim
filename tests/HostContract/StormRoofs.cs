@@ -296,6 +296,31 @@ internal static partial class DangerOnTheWayContract
         }
     }
 
+    // Each time she flees, the bread catches fire. By the time it's calm again she knows that, and doesn't turn around for it.
+    private static void NotIntoTheFire(string directory)
+    {
+        foreach (string execution in new[] { "sim", "host" }) foreach (int longer in new[] { 9, 11, 13 }) foreach (int shorter in new[] { 3, 4, 5 })
+        {
+            using var land = new Land(Path.Combine(directory, $"into-{execution}-{longer}-{shorter}.sim"), "home-lane:3 lane-barn:3", pantries: "barn", decay: 1, execution: execution);
+            land.Danger = "nowhere"; land.Change("shelter", "home"); land.Learn("barn");
+            int fires = 0, revision = 0;
+            long since = 0, until = 0;
+            for (int i = 0; i < 900; i++)
+            {
+                int at = i % (longer + shorter + 4);
+                if (at == 0 || at == longer + 2) Gust(land, 80, ref revision);
+                if (at == 2 || at == longer + 4) Gust(land, 10, ref revision);
+                if (land.Now >= until && land.Mind.Step?.Purpose == "shelter")
+                    Require(land.Game.ReportHazard(new("fire", "site", 90, "fire", since = land.Now, until = land.Now + 40, ++fires, "watch", ["barn"])), "Setup: a fire.");
+                int seen = land.Log.Count;
+                land.To(land.Now + 1);
+                // Whoever was already on the last road can't turn around any more.
+                Require(!land.Log.Skip(seen).Any(e => e.Kind == "arrived" && e.SiteId == "barn" && e.Tick > since + 3 && e.Tick < until), $"{execution}, calms of {longer} and {shorter}: she goes into the fire. {land}");
+            }
+            Require(fires >= 5 && Meals(land) >= 5, $"Setup, {execution}, calms of {longer} and {shorter}: {fires} fires. {Learned(land)}");
+        }
+    }
+
     // It hardly ever works: the way is longer than any calm, there's no roof on it, and the wind is different each time. After many failures only one thing makes her try again: she has forgotten the wind in which it failed.
     private static void OnlyOnceForgotten(string directory)
     {
