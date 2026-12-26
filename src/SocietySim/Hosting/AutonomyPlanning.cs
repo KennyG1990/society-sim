@@ -429,7 +429,7 @@ internal sealed partial class Behavior
         foreach (var opt in Options(mind, identity, known, routes, includeRights: agreements.Count > 0))
         {
             bool failed = NeverWorked(mind, opt.Rule, opt.Target);
-            second = second || !failed && opt.Rule.ActionId == plan?.FollowUp && CanFollow(actor, plan.First, opt, known, hazardActive);
+            second = second || !failed && opt.Rule.ActionId == plan?.FollowUp;
             if (failed) continue;
             if (!Ways(opt.Route, mind.Place, known, id, hazardActive).Any(way =>
                 Score(actor, opt.Rule, tick + way.Distance, way.Distance, opt.FamilyOverride) is > 0 and var s && (!hazardActive || HazardAllows(way, s, hereHazardScore)))) continue;
@@ -499,11 +499,6 @@ internal sealed partial class Behavior
         exploreNeedId = bestNeed;
         return true;
     }
-
-    // Whether what the first action gives them would still be enough by the time they get to the second.
-    private bool CanFollow(Participant actor, Option first, Option second, Dictionary<string, Sighting> known, bool hazardActive) =>
-        Routes(first.Route.Place, known, actor.ActorId).FirstOrDefault(r => r.Place == second.Route.Place) is { } liked &&
-        Ways(liked, first.Route.Place, known, actor.ActorId, hazardActive).Any(way => Project(actor, first, second, way.Distance) > 0);
 
     private Mind Think(Mind previous, string? context, ActorIdentities directory, PersonalMemory? memory)
     {
