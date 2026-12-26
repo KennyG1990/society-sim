@@ -212,6 +212,7 @@ internal static class TurnedAwayContract
         foreach (int wins in new[] { -1, 1, 65 }) Broken(stays => stays[0]!["wins"] = wins);
         foreach (int losses in new[] { -1, 0, 65 }) Broken(stays => stays[0]!["losses"] = losses);
         Broken(stays => (stays[0]!["wins"], stays[0]!["losses"], stays[0]!["failedAt"]) = (5, -1, null));
+        Broken(stays => (stays[0]!["wins"], stays[0]!["losses"], stays[0]!["failedAt"]) = (-1, 5, null));
         foreach (int failed in new[] { -1, 10 }) Broken(stays => stays[0]!["failedAt"] = failed);
         SaveEdits.Open(World(), slot, save => save["behavior"]!["autonomy"]!["minds"]![0]!.AsObject().Remove("stays"));
     }
