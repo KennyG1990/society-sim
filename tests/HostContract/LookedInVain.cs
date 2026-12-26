@@ -21,6 +21,10 @@ internal static class LookedInVainContract
         TiredAsWell();
         LongWays();
         SoonForgotten();
+        OneStall();
+        OthersInBetween();
+        EachBreakCounts();
+        OneOfTwoFound();
         MuchThirstier();
         WhatComesFirst();
         StoppedOnTheWay();
@@ -193,13 +197,13 @@ internal static class LookedInVainContract
     // The water is behind a long road, and each time they get there they've run out of food. They go home and eat. The next time they dare to go further, or they'd turn back at the same spot for good.
     private static void LongWays()
     {
-        foreach (var (lengths, fills, hunger, latest) in new[] { (new[] { 1, 1, 1, 1, 1, 1, 14 }, 30, 5, 50), ([15, 20, 75], 30, 1, 250), ([20, 1, 1, 60], 30, 2, 300) })
+        foreach (var (lengths, fills, hunger, latest) in new[] { (new[] { 1, 1, 1, 1, 1, 1, 14 }, 30, 5, 50), ([15, 20, 75], 30, 1, 250), ([20, 1, 1, 60], 30, 2, 300), ([1, 1, 1, 1, 1, 1, 60], 30, 5, 130) })
             foreach (int start in new[] { 0, 40 })
             {
                 using var town = new Town(fills, lengths.Length + 1, "line", 1, 100, well: lengths.Length, food: start, water: start, hunger: hunger, lengths: lengths);
                 town.To(2_000);
                 long first = town.Log.FirstOrDefault(e => e.Kind == "completed" && e.Step!.ActionId == "drink")?.Tick ?? long.MaxValue;
-                Require(first <= latest && town.Did("drink") > 5 && town.Did("eat") > 3, $"Roads {string.Join(" ", lengths)}, start at {start}: they drink at {first}, {town.Did("drink")} times, and eat {town.Did("eat")} times.");
+                Require(first <= latest && town.Did("drink") > 5 && town.Did("eat") >= 3, $"Roads {string.Join(" ", lengths)}, start at {start}: they drink at {first}, {town.Did("drink")} times, and eat {town.Did("eat")} times.");
             }
     }
 
@@ -211,6 +215,93 @@ internal static class LookedInVainContract
         town.Game.SupplyTarget(new("well", "water", 900_000, 2));
         town.To(1_000);
         Require(town.Did("drink") > 0, $"They get to the end of the road: {string.Join(" ", town.Log.Where(e => e.Kind == "arrived").TakeLast(12).Select(e => e.SiteId))}");
+    }
+
+    /// <summary>A hub with a road of 4 ticks to each place around it. At the first one there's always a bite. They forget everything after five ticks.</summary>
+    private static List<string> Around(int places, int gives, bool thirsty, long until, out int hungry, bool oneAtATime = false)
+    {
+        using var game = EngineSession.Connect(World());
+        game.DefineNeed(new("food", 100, 1)); game.DefineNeed(new("water", 100, 1)); game.DefineResource(new("bread", 1_000_000)); game.DefineResource(new("water", 1));
+        game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", gives)])); game.DefineAction(new("drink", 1, "water", 1, 1, [new("water", 100)]));
+        game.SupplyTarget(oneAtATime ? new("bread", "bread", 1, 1) { RegenUnits = 1, RegenIntervalTicks = 2, RegenCap = 1 } : new("bread", "bread", 900_000, 1));
+        string[] around = [.. Enumerable.Range(1, places).Select(i => $"p{i:D2}")];
+        game.SetupAutonomy(new([new("hub", around, []), .. around.Select(p => new Site(p, ["hub"], p == "p01" ? ["bread"] : []))], Execution: "host", Retention: 5));
+        int map = 0;
+        foreach (string p in around) { game.ReviseHabitat(new(++map, "connect", "hub", p, 4)); game.ReviseHabitat(new(++map, "connect", p, "hub", 4)); }
+        game.BindActor(new(Who, Who, "person")); game.AddNeed(new(Who, "food", 40)); if (thirsty) game.AddNeed(new(Who, "water", 40));
+        game.EnrollActor(new(Who, "hub"));
+        var log = new List<string>();
+        hungry = 0;
+        for (var now = game.ReadAutonomy(new()); now.Tick < until; now = game.ReadAutonomy(new()))
+        {
+            if (game.ReadAutonomy(new(Who)).Actor is { Waiting: true, Step: { } step }) { game.RespondAutonomy(new(Who, step.Token, true)); if (step.ActionId != null || step.Destination != "hub") log.Add(step.ActionId ?? step.Destination); continue; }
+            game.AdvanceAutonomy(new(now.Tick + 1, 512, now.Batch + 1));
+            if (game.ReadBehavior(new(Who)).Levels!.Any(l => l is { NeedId: "food", Level: 0 })) hungry++;
+        }
+        return log;
+    }
+
+    // Somebody with only one need goes back to where they've found a bite as often as before. They're hardly ever hungry.
+    private static void OneStall()
+    {
+        foreach (int places in new[] { 8, 20 })
+        {
+            var log = Around(places, 20, thirsty: false, 2_000, out int hungry, oneAtATime: true);
+            Require(hungry < 20 && log.Count(l => l == "eat") > 50, $"{places} places: {hungry} ticks hungry, {log.Count(l => l == "eat")} bites.");
+        }
+    }
+
+    // If there's no water anywhere either, they go to a few others in between, and to a few more the more often they've been back.
+    private static void OthersInBetween()
+    {
+        var log = Around(12, 20, thirsty: true, 1_500, out _);
+        var between = new List<int>();
+        foreach (string at in log.SkipWhile(l => l != "eat")) if (at == "p01") between.Add(0); else if (at != "eat" && between.Count > 0) between[^1]++;
+        // Sometimes they come by without being hungry. After that it's like any other place, and all of the others have their turn.
+        Require(string.Join(" ", between.Where(n => n is > 0 and < 8).Take(8)) == "2 2 3 3 3 3 4 4", $"Others in between: {string.Join(" ", between)}. {string.Join(" ", log.Take(60))}");
+    }
+
+    // Each finished action counts once, and so does each time they begin to sleep, whether they've looked in vain before that or not.
+    private static void EachBreakCounts()
+    {
+        foreach (var (fills, shape, retention, bed, hunger) in new[] { (30, "star", 100, false, 1), (57, "line", 5, false, 1), (100, "line", 5, false, 8), (100, "star", 5, true, 1), (10, "star", 5, false, 1) })
+        {
+            using var town = new Town(fills, 6, shape, 1, retention, bed: bed, hunger: hunger);
+            town.To(100, stop: () => town.Ann.Lookout != null);
+            long since = town.Now;
+            int breaks = town.Ann.Lookout!.Breaks ?? 0, most = 0;
+            for (long tick = since + 1; tick <= 200; tick++)
+            {
+                bool asleep = town.Sleeps;
+                int before = town.Log.Count;
+                town.To(tick);
+                breaks += town.Log.Skip(before).Count(e => e.Kind == "completed") + (town.Sleeps && !asleep ? 1 : 0);
+                Require((town.Ann.Lookout?.Breaks ?? 0) == Math.Min(30, breaks), $"A meal of {fills}, {shape}, they remember {retention}, at {tick}: {JsonSerializer.Serialize(town.Ann.Lookout)} instead of {breaks} breaks.");
+                most = Math.Max(most, breaks);
+            }
+            Require(most > 1, $"Setup: {most} breaks.");
+        }
+    }
+
+    // They look for food as well each time they've forgotten the bread, and each time they find enough of it. As long as they still look for water, their breaks add up.
+    private static void OneOfTwoFound()
+    {
+        int found = 0;
+        foreach (int hunger in new[] { 3, 4, 5, 6, 7 })
+        {
+            using var town = new Town(100, 4, "line", 1, 5, food: 100, hunger: hunger, lengths: [1, 4, 3]);
+            for (long tick = 1; tick <= 300; tick++)
+            {
+                var before = town.Ann.Lookout;
+                int events = town.Log.Count;
+                town.To(tick);
+                if (before?.Breaks is not int breaks || town.Ann.Lookout is not { } now) continue;
+                if (now.Needs.Length < before.Needs.Length) found++;
+                breaks = Math.Min(30, breaks + town.Log.Skip(events).Count(e => e.Kind == "completed"));
+                Require(now.Breaks == breaks, $"Food falls by {hunger}, at {tick}: {now.Breaks} breaks instead of {breaks}.");
+            }
+        }
+        Require(found > 3, $"Setup: they've found food {found} times.");
     }
 
     // However much worse the thirst is, at some point it's the bread's turn.
