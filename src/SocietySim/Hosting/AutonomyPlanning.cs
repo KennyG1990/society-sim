@@ -520,17 +520,17 @@ internal sealed partial class Behavior
     private Mind Think(Mind previous, string? context, ActorIdentities directory, PersonalMemory? memory)
     {
         var looks = StillLooking(previous, actors[previous.Profile.ActorId]);
+        // Before they plan anything else: how did the last trip go? It worked out if they've done something there, under a roof or not. If they come home for any other reason than the storm, it says nothing.
+        if (previous.Storm is { Risky: true } felt && previous.LastResult is { } last && last.Tick == tick)
+        {
+            if (last.Kind == "completed") previous = previous with { Storm = After(felt, won: true) };
+            else if (last is { Kind: "arrived", Step.Purpose: "shelter" or "return" } && sites[last.SiteId].Sheltered == true) previous = previous with { Storm = felt with { Risky = null } };
+        }
         outside = previous;
         risky.Clear();
         var next = Decide(previous.Lookout == null ? previous : previous with { Lookout = looks }, context, directory, memory);
         outside = null;
         if (DrivenBack(previous, next)) next = next with { Storm = After(next.Storm ?? new(DangersNow().Open, tick, [], 0, 0), won: false) };
-        else if (next.Storm is { Risky: true } felt && previous.LastResult is { } last && last.Tick == tick)
-        {
-            // It worked out if they've done something there, under a roof or not. If they come home for any other reason than the storm, it says nothing.
-            if (last.Kind == "completed") next = next with { Storm = After(felt, won: true) };
-            else if (last is { Kind: "arrived", Step.Purpose: "shelter" or "return" } && sites[last.SiteId].Sheltered == true) next = next with { Storm = felt with { Risky = null } };
-        }
         // If they do anything else now, they've turned back.
         return looks?.Toward != null && ReferenceEquals(next.Lookout, looks) ? next with { Lookout = TurnBack(looks) } : next;
     }
