@@ -6,7 +6,7 @@ internal static class AlmostThereContract
 {
     private const string Who = "ann";
 
-    public static void Check()
+    public static void Check(string directory)
     {
         FoodAndWater();
         ReallyUrgent();
@@ -16,6 +16,7 @@ internal static class AlmostThereContract
         AlreadyGone();
         AJobLater();
         AtTheWell();
+        Reopened(directory);
         Console.WriteLine("PASS: #617 nobody turns back right in front of a small meal, each time");
     }
 
@@ -26,14 +27,18 @@ internal static class AlmostThereContract
 
     private sealed class Road : IDisposable
     {
-        internal EngineSession Game { get; } = EngineSession.Connect(new(1, "road", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+        private readonly HostManifest world;
+        private readonly string? slot;
+        internal EngineSession Game { get; private set; }
         internal List<LifeEvent> Log { get; } = [];
         internal long Now => Game.ReadAutonomy(new()).Tick;
         internal Mind Ann => Game.ReadAutonomy(new(Who)).Actor!;
 
         /// <summary>A row of places p0, p1 … with water at p0 and a bite at the end.</summary>
-        internal Road(int bite, int away, int thirst, int food = 40, int water = 100)
+        internal Road(int bite, int away, int thirst, int food = 40, int water = 100, string? slot = null, string? encoding = null)
         {
+            (this.slot, world) = (slot, new(1, "road", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { CheckpointEncoding = encoding });
+            Game = EngineSession.Connect(world, slot);
             Game.DefineNeed(new("food", 100, 1)); Game.DefineNeed(new("water", 100, thirst, 3));
             Game.DefineResource(new("snack", 1_000_000)); Game.DefineResource(new("water", 1_000_000));
             Game.DefineAction(new("nibble", 1, "snack", 1, 1, [new("food", bite)])); Game.DefineAction(new("drink", 1, "water", 1, 1, [new("water", 100)]));
@@ -46,7 +51,12 @@ internal static class AlmostThereContract
 
         internal Road To(long until)
         {
-            while (Now < until) Log.AddRange(Game.AdvanceAutonomy(new(Now + 1, 512, Game.ReadAutonomy(new()).Batch + 1)).Events);
+            while (Now < until)
+            {
+                Log.AddRange(Game.AdvanceAutonomy(new(Now + 1, 512, Game.ReadAutonomy(new()).Batch + 1)).Events);
+                if (slot == null) continue;
+                Game.Save(); Game.Dispose(); Game = EngineSession.Connect(world, slot);
+            }
             return this;
         }
         internal int Did(string action, long from = 0) => Log.Count(e => e.Tick >= from && e.Kind == "act" && e.Step!.ActionId == action);
@@ -61,6 +71,17 @@ internal static class AlmostThereContract
         {
             using var road = new Road(bite, away, thirst).To(600);
             Require(road.Did("nibble", 300) > 7 && road.Did("drink", 300) > 10, $"A bite of {bite}, {away} away, thirst {thirst}: {road.Did("nibble", 300)} bites, {road.Did("drink", 300)} drinks. {road}");
+        }
+    }
+
+    // What they're on the way to is in the save already. Opened again in every tick, they live the same life.
+    private static void Reopened(string directory)
+    {
+        using var steady = new Road(8, 6, 4).To(150);
+        foreach (string? encoding in new[] { null, "br1", "br2" })
+        {
+            using var road = new Road(8, 6, 4, slot: Path.Combine(directory, $"road-{encoding}.sim"), encoding: encoding).To(150);
+            Require(road.ToString() == steady.ToString() && road.Did("nibble") > 2, $"{encoding ?? "plain"}: {road} instead of {steady}");
         }
     }
 
