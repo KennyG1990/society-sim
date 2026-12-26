@@ -292,7 +292,9 @@ public sealed partial class EngineSession : IDisposable
             ? workday ?? (image.Workday == null ? null : Workday.Restore(image.Workday, nextEconomy!)) : null;
         var nextIds = selected.Contains("identity")
             ? identities ?? (image.Identities == null ? new ActorIdentities() : ActorIdentities.Restore(image.Identities)) : null;
-        if (nextIds != null) nextWorkday?.CheckRoster(nextIds);
+        if (nextIds != null)
+            try { nextWorkday?.CheckRoster(nextIds); }
+            catch (InvalidOperationException e) { throw new InTheWayException(e.Message); }
         var nextBehavior = selected.Contains("behavior")
             ? behavior ?? (image.Behavior == null ? new Behavior(world) : Behavior.Restore(world, image.Behavior, nextIds!)) : null;
         var nextSocial = selected.Contains("social")

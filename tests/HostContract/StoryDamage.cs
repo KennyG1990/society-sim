@@ -31,7 +31,7 @@ internal sealed class DamagedSavesAreRefused : StoryRule
             }
             catch (InvalidDataException) { }
             // The save is fine, but not with these modules.
-            catch (Exception e) when (e.Message.EndsWith("Align clocks before activation.", StringComparison.Ordinal) || e.Message.StartsWith("Cannot enable sensors while", StringComparison.Ordinal)) { }
+            catch (Exception e) when (e.Message.EndsWith("Align clocks before activation.", StringComparison.Ordinal) || e.Message.StartsWith("Cannot enable sensors while", StringComparison.Ordinal) || e.Message.Contains("is unbound or lacks", StringComparison.Ordinal)) { }
             catch (Exception e)
             {
                 throw new BrokenRule(Name, $"it ends in {e.GetType().Name}", $"{path} {what}. {e.Message} {string.Join(" < ", (e.StackTrace ?? "").Split('\n').Take(3).Select(l => l.Trim()))}");

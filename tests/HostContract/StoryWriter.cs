@@ -32,6 +32,7 @@ internal sealed partial class StoryWriter
         .Where(m => m.GetParameters() is [{ ParameterType: { IsClass: true } type }, ..] && type != typeof(string)).GroupBy(m => Camel.ConvertName(m.Name)).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
 
     /// <summary>What a command takes, or null if it takes nothing.</summary>
+    internal static bool Knows(string op) => Others.ContainsKey(op) || Methods.ContainsKey(op);
     internal static Type? Takes(string op) => Others.TryGetValue(op, out var other) ? other : Methods.TryGetValue(op, out var method) ? method.GetParameters()[0].ParameterType : null;
 
     internal HostManifest Manifest { get; }

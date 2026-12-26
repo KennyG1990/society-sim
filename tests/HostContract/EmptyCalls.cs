@@ -26,7 +26,8 @@ internal static class EmptyCallsContract
         int lists = 0, commands = 0;
         foreach (string op in specs.SelectMany(s => s.Operations).Append("configure").Append("applyHostFrame").Append("beginDeltaFeed").Append("pollDeltas").Distinct())
         {
-            if (StoryWriter.Takes(op) is not { } type) continue;
+            Require(op == "setupWorkday" || StoryWriter.Knows(op), $"Nobody knows what {op} takes.");
+            if ((op == "setupWorkday" ? typeof(WorkdaySetup) : StoryWriter.Takes(op)) is not { } type) continue;
             commands++;
             foreach (string data in Lists(type, []))
             {
