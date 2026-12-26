@@ -50,7 +50,11 @@ internal static partial class PromisedOnceContract
             {
                 log.AddRange(Game.AdvanceAutonomy(new(Now + 1, 512, Game.ReadAutonomy(new()).Batch + 1)).Events);
                 // If a game carries it out, bread never works.
-                if (host && Ada is { Waiting: true, Step: { } step }) Game.RespondAutonomy(new("ada", step.Token, step.ActionId != "snack"));
+                if (host && Ada is { Waiting: true, Step: { } step }) Game.RespondAutonomy(new("ada", step.Token, step.ActionId != "snack")
+                {
+                    Work = step.Work is { } work ? new(work.OrderId, work.SubjectId, work.Quantity, work.Output, Ada.Place, "guild") : null,
+                    Asset = step.Asset != null ? new("kit", "ada", "keeper", Ada.Place, "good", "guild", 1, PossessionConfirmed: true) : null
+                });
                 if (Level("food") == 0) Zero++;
                 if (Level("fun") == 0) Sad++;
             }
