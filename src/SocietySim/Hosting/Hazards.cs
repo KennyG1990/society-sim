@@ -290,8 +290,8 @@ internal sealed partial class Behavior
     // gust that drove them back, unless it stays weak long enough: by what they saw last time, or because by now it's been weaker for longer than that, and for as long as the way takes.
     private long GustOn(Route way)
     {
-        // While it's as strong as that, the danger itself says enough.
-        if (gusts is not { Since: long since } storm || way.Distance == 0 || way.Danger < HazardScore(DangersNow().Open)) return 0;
+        // While it's as strong as that, the danger itself says enough. And whoever stays where they are or goes under a roof all the way isn't out in it.
+        if (gusts is not { Since: long since } storm || way.Danger < HazardScore(DangersNow().Open)) return 0;
         long lull = tick - since;
         return lull + way.Distance < storm.Lull || lull > storm.Lull && lull >= way.Distance ? 0 : HazardScore(storm.Severity);
     }

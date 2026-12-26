@@ -141,7 +141,7 @@ internal static partial class DangerOnTheWayContract
         long doubt = land.Now;
         land.Game.ReportNeedDelta(new("danger", "doubt", Me, "faith", -100, doubt, "guild", "doubt"));
         land.To(doubt + 4);
-        Require(land.Log.FirstOrDefault(e => e.Tick >= doubt && e.Kind == "act" && e.Step!.ActionId == "pray")?.Tick is long prays && prays <= doubt + 3, $"She goes at once, under a roof all the way. Doubt at {doubt}: {land}");
+        Require(land.Log.FirstOrDefault(e => e.Tick >= doubt && e.Kind == "act" && e.Step!.ActionId == "pray")?.Tick is long prays && prays == doubt + 2, $"She goes at once, under a roof all the way. Doubt at {doubt}: {land}");
     }
 
     // It always stays weak for six ticks. This time it goes on for longer. She's at the bread and always hungry, so she just keeps eating. What's right here isn't a way through a storm.
