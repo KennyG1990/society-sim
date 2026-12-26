@@ -1,0 +1,97 @@
+#nullable enable
+using SocietySim.Hosting;
+
+/// <summary>#617: whoever is already on the way only turns around for something that brings more for the time it still takes.</summary>
+internal static class AlmostThereContract
+{
+    private const string Who = "ann";
+
+    public static void Check()
+    {
+        FoodAndWater();
+        ReallyUrgent();
+        InTimeForLunch();
+        AlreadyGone();
+        Console.WriteLine("PASS: #617 nobody turns back right in front of a small meal, each time");
+    }
+
+    private static void Require(bool ok, string why)
+    {
+        if (!ok) throw new Exception(why);
+    }
+
+    private sealed class Road : IDisposable
+    {
+        internal EngineSession Game { get; } = EngineSession.Connect(new(1, "road", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]));
+        internal List<LifeEvent> Log { get; } = [];
+        internal long Now => Game.ReadAutonomy(new()).Tick;
+        internal Mind Ann => Game.ReadAutonomy(new(Who)).Actor!;
+
+        /// <summary>A row of places p0, p1 … with water at p0 and a bite at the end.</summary>
+        internal Road(int bite, int away, int thirst, int food = 40, int water = 100)
+        {
+            Game.DefineNeed(new("food", 100, 1)); Game.DefineNeed(new("water", 100, thirst, 3));
+            Game.DefineResource(new("snack", 1_000_000)); Game.DefineResource(new("water", 1_000_000));
+            Game.DefineAction(new("nibble", 1, "snack", 1, 1, [new("food", bite)])); Game.DefineAction(new("drink", 1, "water", 1, 1, [new("water", 100)]));
+            Game.SupplyTarget(new("snack", "snack", 900_000, 1)); Game.SupplyTarget(new("well", "water", 900_000, 1));
+            Game.SetupAutonomy(new([.. Enumerable.Range(0, away + 1).Select(i => new Site("p" + i, [.. new[] { i - 1, i + 1 }.Where(n => n >= 0 && n <= away).Select(n => "p" + n)], i == 0 ? ["well"] : i == away ? ["snack"] : []))], Retention: 1_000));
+            Game.BindActor(new(Who, Who, "person")); Game.AddNeed(new(Who, "food", food)); Game.AddNeed(new(Who, "water", water)); Game.EnrollActor(new(Who, "p0"));
+        }
+
+        internal Road To(long until)
+        {
+            while (Now < until) Log.AddRange(Game.AdvanceAutonomy(new(Now + 1, 512, Game.ReadAutonomy(new()).Batch + 1)).Events);
+            return this;
+        }
+        internal int Did(string action, long from = 0) => Log.Count(e => e.Tick >= from && e.Kind == "act" && e.Step!.ActionId == action);
+        public override string ToString() => string.Join(" ", Log.Where(e => e.Kind is "arrived" or "act").TakeLast(40).Select(e => e.Kind == "act" ? $"{e.Tick}:{e.Step!.ActionId}" : $"{e.Tick}>{e.SiteId}"));
+        public void Dispose() => Game.Dispose();
+    }
+
+    // The water is at home, and a bite is some way off. By the time they're nearly there they're thirsty again, and a whole drink is worth more than the bite. But it's all the way back.
+    private static void FoodAndWater()
+    {
+        foreach (int bite in new[] { 8, 15, 30 }) foreach (int away in new[] { 3, 6 }) foreach (int thirst in new[] { 2, 4 })
+        {
+            using var road = new Road(bite, away, thirst).To(600);
+            Require(road.Did("nibble", 300) > 7 && road.Did("drink", 300) > 10, $"A bite of {bite}, {away} away, thirst {thirst}: {road.Did("nibble", 300)} bites, {road.Did("drink", 300)} drinks. {road}");
+        }
+    }
+
+    // They've just set off when they're suddenly very thirsty. The bite is still far away, and the well is right behind them. So they turn around.
+    private static void ReallyUrgent()
+    {
+        using var road = new Road(8, 9, 1).To(300);
+        for (int i = 0; i < 200 && road.Ann is not { Place: "p1", Step.Destination: "p2" }; i++) road.To(road.Now + 1);
+        Require(road.Ann is { Place: "p1", Step.Destination: "p2" }, $"Setup: on the way to the bite. {road}");
+        long now = road.Now;
+        road.Game.ReportNeedDelta(new("road", "sun", Who, "water", -road.Game.ReadBehavior(new(Who)).Levels!.Single(l => l.NeedId == "water").Level, now, "guild", "sun"));
+        road.To(now + 6);
+        Require(road.Did("drink", now) > 0, $"Back to the well, since {now}: {road}");
+    }
+
+    // The same with something promised for later. The bite they're on the way to would make them late, so they don't go on just because they've set off.
+    private static void InTimeForLunch()
+    {
+        using var road = new Road(8, 6, 1).To(300);
+        road.Game.DefineResource(new("bell", 1_000)); road.Game.DefineNeed(new("duty", 100, 0)); road.Game.AddNeed(new(Who, "duty", 100));
+        road.Game.DefineAction(new("ring", 1, "bell", 1, 1, [new("duty", 1)])); road.Game.SupplyTarget(new("bell", "bell", 500, 1)); road.Game.ReviseHabitat(new(1, "attach", "p0", "bell"));
+        for (int i = 0; i < 200 && road.Ann is not { Place: "p0", Step.Destination: "p1" }; i++) road.To(road.Now + 1);
+        road.Game.ReportNeedDelta(new("road", "snack", Who, "food", 60 - road.Game.ReadBehavior(new(Who)).Levels!.Single(l => l.NeedId == "food").Level, road.Now, "guild", "a snack"));
+        long now = road.Now;
+        Require(road.Game.SetCommitment(new(Who, "bell", "guild", 1, "ring", now + 8, now + 10, 100, "bell")), "Setup: a promise.");
+        road.To(now + 12);
+        Require(road.Ann.Goals!.Single().Fulfilled != null, $"They ring the bell at {now + 8}: {road}");
+    }
+
+    // Halfway they hear that the stall is gone. Then it's no reason to go on.
+    private static void AlreadyGone()
+    {
+        using var road = new Road(8, 6, 1).To(300);
+        for (int i = 0; i < 200 && road.Ann is not { Place: "p2", Step.Destination: "p3" }; i++) road.To(road.Now + 1);
+        road.Game.ReviseHabitat(new(1, "detach", "p6", "snack"));
+        long now = road.Now;
+        road.To(now + 60);
+        Require(road.Did("nibble", now) == 0 && road.Did("drink", now) > 0, $"There's nothing left, since {now}: {road}");
+    }
+}

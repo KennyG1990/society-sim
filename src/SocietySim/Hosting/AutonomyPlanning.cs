@@ -164,6 +164,8 @@ internal sealed partial class Behavior
         Func<List<Appointment>>? later, bool hazardActive, long hereHazardScore)
     {
         Plan? best = null;
+        Start? chosen = null, going = null;
+        var trip = mind.LastResult is { Kind: "arrived", Step: { Purpose: "seek", NextAction: not null } } last && last.Tick == tick ? last.Step : null;
         var found = later == null ? null : new List<(Start First, IEnumerable<Start> All)>();
         int walk = 0;
         // Of plans worth the same, the one with less to walk wins. A dislike can press several of them down to the lowest value.
@@ -171,8 +173,9 @@ internal sealed partial class Behavior
         {
             if (ways.FirstOrDefault() is not { } first) return;
             found?.Add((first, ways));
+            if (trip != null && first.First.Rule.ActionId == trip.NextAction && first.First.Target.TargetId == trip.TargetId && !(first.Gain <= going?.Gain)) going = first;
             if (first.Gain < best?.Value || first.Gain == best?.Value && first.Walk >= walk) return;
-            (best, walk) = (first.Plan, first.Walk);
+            (best, walk, chosen) = (first.Plan, first.Walk, first);
         }
         // Every way to do it that's of use to them and worth its danger. The one they like best comes first.
         IEnumerable<Start> Alone(Option option)
@@ -240,11 +243,15 @@ internal sealed partial class Behavior
                 yield return new(first, second, due - second.Rule.Duration, gain, way.Distance + distance);
             }
         }
+        // Whoever is already on the way only turns around for something that brings more for the time it still takes. Otherwise they'd turn back right in front of a small meal for a drink that's far away, each time (#617).
+        long Lasts(Start s) => s.Arrival - tick + (s.Second ?? s.First).Rule.Duration;
+        if (going != null && (Int128)going.Gain * Lasts(chosen!) >= (Int128)chosen!.Gain * Lasts(going)) best = going.Plan;
+        else going = null;
         if (best == null || found == null) return (best, best);
         var ahead = later!();
         if (ahead.All(a => a.Value <= best.Value)) return (best, best);
         // The most valuable first, and the one with less to walk of those worth the same. So the first one that may start is the best.
-        foreach (var (first, all) in found.OrderByDescending(f => f.First.Gain).ThenBy(f => f.First.Walk))
+        foreach (var (first, all) in found.OrderByDescending(f => ReferenceEquals(f.First, going)).ThenByDescending(f => f.First.Gain).ThenBy(f => f.First.Walk))
         {
             // The way they like best can take too long for that.
             if (all.FirstOrDefault(s => MayStart(ahead, s.Gain, (s.Second ?? s.First).Route.Place, s.Arrival, (s.Second ?? s.First).Rule.Duration,
