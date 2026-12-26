@@ -14,6 +14,7 @@ internal static class LookedInVainContract
         SmallMeal(Path.Combine(directory, "small.sim"));
         LongRoad();
         WellFarAway();
+        NotYetHungry();
         AfterSleep();
         BrokenSaves(Path.Combine(directory, "broken.sim"));
         Console.WriteLine("PASS: #608 whoever looks in vain takes what's right here first, and goes on looking afterwards");
@@ -36,7 +37,7 @@ internal static class LookedInVainContract
         internal Mind Ann => Game.ReadAutonomy(new(Who)).Actor!;
 
         /// <summary>Bread is at p0, and it fills this much. The well is nowhere, or at this place. Food and water fall by one per tick.</summary>
-        internal Town(int fills, int places, string shape, int way, int retention, int well = -1, string? slot = null, string? encoding = null, bool bed = false)
+        internal Town(int fills, int places, string shape, int way, int retention, int well = -1, string? slot = null, string? encoding = null, bool bed = false, int food = 40)
         {
             (this.slot, world) = (slot, World(encoding));
             Game = EngineSession.Connect(world, slot);
@@ -56,7 +57,7 @@ internal static class LookedInVainContract
                     Game.ReviseHabitat(new(++revision, "connect", "p" + to, "p" + from, way));
                 }
             if (bed) Game.DefineSustainedActivity(new("sleep", 1, "p0", 5, 1, 50, [new("rest", 20)], StopThreshold: 95, SafeToInterruptBeforeMin: true));
-            Game.BindActor(new(Who, Who, "person")); Game.AddNeed(new(Who, "food", 40)); Game.AddNeed(new(Who, "water", 40));
+            Game.BindActor(new(Who, Who, "person")); Game.AddNeed(new(Who, "food", food)); Game.AddNeed(new(Who, "water", 40));
             if (bed) Game.AddNeed(new(Who, "rest", 100));
             Game.EnrollActor(new(Who, "p0"));
         }
@@ -101,7 +102,7 @@ internal static class LookedInVainContract
                 foreach (int retention in new[] { 5, 100 })
                 {
                     using var town = new Town(fills, 6, shape, 1, retention).To(1_000);
-                    Require(town.Hungry < 20 && town.Did("eat", 800) > 1 && town.Seen.Count == 6, $"{shape}, a meal gives {fills}, they remember {retention}: {town.Did("eat")} meals, {town.Hungry} ticks hungry, {town.Seen.Count} places.");
+                    Require(town.Hungry < 100 && town.Did("eat", 800) > 1 && town.Seen.Count == 6, $"{shape}, a meal gives {fills}, they remember {retention}: {town.Did("eat")} meals, {town.Hungry} ticks hungry, {town.Seen.Count} places.");
                 }
         // Opened again in every tick, nothing changes.
         string? before = null;
@@ -131,6 +132,14 @@ internal static class LookedInVainContract
             town.To(1_000, stop: () => town.Did("drink") > 0);
             Require(town.Did("drink") == 1 && town.Now <= latest, $"{shape}, {way} ticks for each road: they drink at {town.Now}.");
         }
+    }
+
+    // As long as they aren't out of food, a small meal is no reason to stop looking for water. Otherwise they'd go back for every bite.
+    private static void NotYetHungry()
+    {
+        using var town = new Town(100, 40, "line", 1, 100, well: 39, food: 100);
+        town.To(1_000, stop: () => town.Did("drink") > 0);
+        Require(town.Did("eat") == 0 && town.Did("drink") == 1 && town.Now < 45, $"They go straight on, and drink at {town.Now} after {town.Did("eat")} meals.");
     }
 
     private static void AfterSleep()
