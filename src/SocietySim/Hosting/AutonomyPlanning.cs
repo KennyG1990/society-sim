@@ -305,8 +305,9 @@ internal sealed partial class Behavior
         Route? Open(Route r) => also == null ? r : Ways(r, routes[0].Place, known, id, hazardActive).FirstOrDefault(also);
         long? since = need == null ? null : mind.Lookout?.Needs.FirstOrDefault(s => s.NeedId == need)?.Since;
         var places = since == null ? null : SeenPlaces(mind.Lookout!);
-        // Each time they've been back, a few more of the others have their turn. If they soon forget what they've seen, they'd never get further than that.
-        bool othersTurn = mind.Lookout is { } looks && (looks.Again == true || looks.Breaks is int breaks && (looks.Vain ?? 0) <= breaks);
+        // Where they've found a bite helps with one need. If they also look for something else, a few more of the others have their turn before that, the more often they've been back: 1, 2 to 3, 4 to 7 … times.
+        // Otherwise they'd never get further than that if they soon forget what they've seen (#608).
+        bool othersTurn = mind.Lookout is { } looks && (looks.Again == true || looks.Breaks is int breaks && looks.Needs.Length > 1 && (looks.Vain ?? 0) <= System.Numerics.BitOperations.Log2((uint)breaks) + 1);
         Route? best = null;
         Turn? first = null;
         foreach (var r in routes)
@@ -494,8 +495,8 @@ internal sealed partial class Behavior
         long worth = bestScore + nearest;
         // The one whose turn it is can be far away. If they'd rather do something else than go that far, there may still be a nearer one.
         long expected = Expected(mind.Lookout, worth);
-        // If they could do something about another need at 0, they compare what each brings for the time it takes. So they eat what's right here first, and far from it they look
-        // around a bit more before they go all the way back (#608).
+        // If they could do something about another need at 0, they compare what each is worth for each tick of the way. So at home they soon eat, and far from it they look around a bit more
+        // before they go all the way back. Each break makes a long way count half as much, or they'd turn back in front of it each time (#608).
         bool WorthIt(Route r)
         {
             if (worth - r.Distance <= rival) return false;
