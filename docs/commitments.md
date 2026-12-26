@@ -45,7 +45,7 @@ Until then they can do other things. These give way to every later commitment th
 
 - **Something for a need**, such as eating: only if the way there, the action and the way from there to the commitment fit in. If two actions belong together, such as resting before a hard one, both count. If the best thing takes too long, they do the best one that fits. If nothing fits, they wait. Until then a work order, a due return or a long activity still has to be worth more than what waits.
 - **A step towards an [ambition](deliberation.md)**, in the same way.
-- **Exploring because of a need:** they only go where they can still be on time for it. If the nearest unseen place is too far for that, they try the next one. If they know of nothing that would help, or the need isn't worth the way, every commitment is worth more.
+- **Exploring because of a need:** they only go where they can still be on time for it. If the place [whose turn it is](autonomy-rules.md#discretionary-off-duty-intents-discretionaryintentsversion-1) is too far for that, they try the next one. If they know of nothing that would help, or the need isn't worth the way, every commitment is worth more.
 - **Going home:** only if they get there before they'd have to leave again. Otherwise they wait where they are and leave early enough.
 - **A smaller commitment** that starts sooner or is already open, or a smaller lead: only if it leaves time for the better one.
 
