@@ -230,7 +230,7 @@ internal static partial class DangerOnTheWayContract
     // Most calms are far too short, and now and then there's a long one. By the last calms alone she'd never go, however hungry she is. So she tries it, and when a gust has caught her and the long calm comes, she turns around instead of walking home in it.
     private static void FewLongCalms(string directory)
     {
-        foreach (var (execution, shorts, least, most) in new[] { ("sim", 2, 25, 40), ("sim", 4, 30, 60), ("sim", 6, 25, 250), ("host", 3, 30, 15), ("host", 4, 30, 30), ("host", 6, 25, 300) })
+        foreach (var (execution, shorts, least, most) in new[] { ("sim", 2, 25, 40), ("sim", 4, 30, 60), ("sim", 5, 28, 90), ("host", 3, 30, 15), ("host", 4, 30, 30), ("host", 6, 25, 300) })
         {
             using var land = new Land(Path.Combine(directory, $"few-{execution}-{shorts}.sim"), "cabin-home:3 home-barn:3", pantries: "barn", decay: 1, retention: 5_000, execution: execution);
             land.Change("shelter", "cabin"); land.Learn("barn"); land.Danger = "nowhere"; land.Log.Clear();
@@ -245,14 +245,14 @@ internal static partial class DangerOnTheWayContract
         }
     }
 
-    // It never works: the way is longer than any calm, there's no roof on it, and the wind is different each time. After many failures only one thing makes her try again: she has forgotten the wind in which it failed.
+    // It hardly ever works: the way is longer than any calm, there's no roof on it, and the wind is different each time. After many failures only one thing makes her try again: she has forgotten the wind in which it failed.
     private static void OnlyOnceForgotten(string directory)
     {
         int tries = 0;
         string said = "";
         foreach (int seed in new[] { 3, 4, 5, 6 })
         {
-            using var land = new Land(Path.Combine(directory, $"forgotten-{seed}.sim"), "cabin-home:1 home-lane:1 lane-yard:1 yard-path:1 path-barn:1", pantries: "barn", decay: 1, retention: 5_000);
+            using var land = new Land(Path.Combine(directory, $"forgotten-{seed}.sim"), "cabin-home:1 home-lane:1 lane-yard:1 yard-path:1 path-field:1 field-wood:1 wood-hill:1 hill-barn:1", pantries: "barn", decay: 1, retention: 5_000);
             land.Change("shelter", "cabin"); land.Learn("barn"); land.Danger = "nowhere";
             var random = new Random(seed);
             int revision = 0;
@@ -264,10 +264,12 @@ internal static partial class DangerOnTheWayContract
                     for (int k = 0; k < ticks; k++)
                     {
                         var before = land.Mind.Storm;
+                        bool home = land.Mind.Place == "cabin";
                         land.To(land.Now + 1);
-                        if (before is not { Wins: 0, Losses: >= 18, Risky: null, FailedAt: { } failed } || land.Mind.Storm?.Risky == null) continue;
+                        // Whoever turns around on the way back hasn't set off again. And a meal is worth 16,000 at most, and going out in the calm has to be worth 2,000. So with this many failures for each success it isn't worth it by how it went.
+                        if (!home || before is not { Losses: >= 18, Risky: null, FailedAt: { } failed } || before.Losses < 15 * before.Wins + 14 || land.Mind.Storm?.Risky == null) continue;
                         tries++;
-                        Require(failed < before.Since - before.Wind.Sum(g => (long)g.Ticks), $"Seed {seed}: it failed at {failed}, she remembers the wind since {before.Since - before.Wind.Sum(g => (long)g.Ticks)}, and she tries again. {Learned(land)}");
+                        Require(failed < before.Since - before.Wind.Sum(g => (long)g.Ticks), $"Seed {seed}: it failed at {failed}, she remembers the wind since {before.Since - before.Wind.Sum(g => (long)g.Ticks)}, and she tries again for {land.Mind.Choice?.Value}. {Learned(land)}");
                     }
                 }
             }

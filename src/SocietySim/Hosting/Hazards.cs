@@ -330,10 +330,11 @@ internal sealed partial class Behavior
 
     // Somebody who gives up a trip because of a storm would set off again as soon as it's weaker, and give up again in the next gust, for good (#565). So from under a roof they only set off if it's likely to stay
     // calm for longer than the way takes. What's a gust depends on how much it's worth to them: one that they wouldn't go out in. They go by the last calms: the less often one was long enough, the more it has
-    // to be worth. If none was ever more than just long enough, they go by how such trips went for them so far. If there will be a better moment, they wait. And once it's been calm for longer than ever, and for
+    // to be worth. If none was ever more than just long enough, they go by how such trips went for them so far. If none of the calms that count now was long enough, but others were, they wait. And once it's been calm for longer than ever, and for
     // as long as the way takes, they go.
     // If hardly any calm is long enough, it can't be worth that much to them. Then they'd never go, however hungry they are, so they try it and go by how it went (#661).
-    // Whoever flees under a roof judges it the same way from wherever they are. Without a wind to remember they can't tell, and go on to the roof.
+    // Whoever flees under a roof judges it the same way from wherever they are. Without a wind to remember they can't tell, and go on to the roof. They only try it for a single way: with several steps they'd
+    // do the first one again and again, because the rest alone isn't worth a try any more.
     private bool StaysCalm(Route way, long value, Route setsOff, bool flees = false)
     {
         // Whoever is out in it anyway goes on.
@@ -352,12 +353,13 @@ internal sealed partial class Behavior
         // With more than one place to go to, they'd set off for the first one.
         var first = (setsOff.Place, setsOff.Distance);
         bool likely = longer == 0 ? calm >= way.Distance : (Int128)value * enough > (Int128)now * longer;
-        bool tryIt = !likely && longer > 0 && (enough > 0 || just || !calms.Exists(c => c >= way.Distance));
+        bool tryIt = !likely && !(flees && setsOff != way) && longer > 0 && (enough > 0 || just || !calms.Exists(c => c >= way.Distance));
         bool goes = likely || tryIt && WouldTry(storm, value, now);
         if (goes)
         {
             // A longer round can come by a place a second time, so it's also about when they'd be there.
-            if (tryIt) (risky.TryGetValue(first, out var goals) ? goals : risky[first] = []).Add((way.Distance, way.Place));
+            // Whoever turns around has just been caught. So it says something each time how that goes.
+            if (tryIt || flees) (risky.TryGetValue(first, out var goals) ? goals : risky[first] = []).Add((way.Distance, way.Place));
             return true;
         }
         // This can only change when this calm gets longer than one of the others, or is just long enough together with the way.
@@ -394,7 +396,7 @@ internal sealed partial class Behavior
         long required = Math.Max(route.Distance == 0 ? Math.Min(hereHazardScore, DangerNow(route.Place)) : hereHazardScore, route.Danger);
         bool allowed = (required <= 0 || candidateValue > required) && StaysCalm(route, candidateValue, setsOff ?? route);
         // Whoever flees under a roof goes on when it's weaker for a moment (DangerScore). But if they know this wind, they can tell whether it stays calm for long enough to turn around. They're out in it either way.
-        if (!allowed && fledFrom > 0 && route.Distance > 0 && candidateValue > Math.Max(hereNow, route.Danger) && StaysCalm(route, candidateValue, route, flees: true)) allowed = true;
+        if (!allowed && fledFrom > 0 && route.Distance > 0 && candidateValue > Math.Max(hereNow, route.Danger) && StaysCalm(route, candidateValue, setsOff ?? route, flees: true)) allowed = true;
         if (!allowed && candidateValue > waitsFor.Worth && OnlyTheStorm(route, candidateValue)) waitsFor = (candidateValue, route.Place);
         return allowed;
     }

@@ -83,7 +83,8 @@ internal static partial class DangerOnTheWayContract
                 {
                     steps++;
                     land.To(land.Now + 1);
-                    Require(land.Mind.Storm!.Wins == felt.Wins + 1, $"She has worked on the order: {Learned(land)}. {land}");
+                    // After 64 trips both numbers are halved, so that the later ones count for more.
+                    Require(land.Mind.Storm!.Wins == (felt.Wins + felt.Losses >= 64 ? felt.Wins / 2 : felt.Wins) + 1, $"She has worked on the order: {Learned(land)}. {land}");
                 }
                 if (lent && !back && land.Mind.LastResult?.Kind == "assetReturned")
                 {
@@ -143,7 +144,7 @@ internal static partial class DangerOnTheWayContract
     private static void OnlyTheLastPlace(string directory)
     {
         // The gusts take four ticks. In a calm of three it never works, and she learns that also if the gust comes just when she has got something hot. In six ticks it does, and she only gets something hot when she can really go on.
-        // With a goal and calms of eight it's no problem at all, so it's hardly ever risky.
+        // With a goal and calms of eight it's no problem at all, so hardly any trip fails.
         foreach (var (calm, execution, goal) in new[] { (3, "sim", false), (3, "host", false), (6, "sim", false), (8, "sim", true), (8, "host", true) })
         {
             using var land = new Land(Path.Combine(directory, $"hot-{calm}-{execution}-{goal}.sim"), "home-shop:2 shop-market:3", pantries: "", decay: 1, more: "leaf-shop counter-market", execution: execution);
@@ -156,7 +157,7 @@ internal static partial class DangerOnTheWayContract
             int revision = 0;
             Blows(land, 1_000, tick => tick % (4 + calm) < 4 ? 80 : 10, ref revision);
             int boils = land.Log.Count(e => e.Kind == "act" && e.Step?.ActionId == "boil"), dines = land.Log.Count(e => e.Kind == "act" && e.Step?.ActionId == "dine");
-            Require(land.Mind.Storm is { } storm && (calm == 3 ? boils > 0 && storm is { Wins: 0, Losses: > 0 } && Walks(land) < 90 : calm == 6 ? dines >= 20 && storm.Wins >= 10 : dines >= 15 && storm.Wins <= 9),
+            Require(land.Mind.Storm is { } storm && (calm == 3 ? boils > 0 && storm is { Wins: 0, Losses: > 0 } && Walks(land) < 90 : calm == 6 ? dines >= 20 && storm.Wins >= 10 : dines >= 15 && boils < 170 && storm.Losses <= 2),
                 $"Calms of {calm}, {execution}, a goal: {goal}. {boils} times something hot, eaten {dines} times. {Learned(land)}. {land}");
         }
         using (var land = new Land(Path.Combine(directory, "shrine.sim"), "cabin-home:2 home-barn:1 home-shrine:4", pantries: "barn", decay: 1, more: "altar-shrine"))
