@@ -95,21 +95,22 @@ internal static partial class PromisedOnceContract
             deep.To(202);
             Require(deep.Game.SustainedActivityStatus(new("ada")).Active.Any(a => a.ActivityId == what) == sleeps, $"A {what} dream before lunch: {JsonSerializer.Serialize(deep.Game.SustainedActivityStatus(new("ada")).Active)}");
         }
-        // An order at home that takes long. Lunch opens in two ticks. Only if the order is worth more than lunch and the bread do they begin with it.
-        foreach (int importance in new[] { 10, 30, 90 })
+        // An order at home that takes long. Lunch opens in two ticks. Only if the order is worth more than lunch and the bread do they begin with it. The same with a ticket.
+        foreach (bool ticket in new[] { false, true }) foreach (int importance in new[] { 10, 30, 90 })
         {
             using var order = new Land(directory, 4, "home=stew barn=bread", "home-barn:28", host: true, stew: 20, bread: 90);
             order.See("barn", "snack", "bread").To(200);
             order.Game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 60)])); order.Game.ReportFacility(new("ada", "home", "guild", 1, 200, true, true, []));
             order.Promise("lunch", "eat", 202, 206, importance: 20).Set("food", 0);
-            Require(order.Game.OpenOrder(new("coat", "ada", "coat", 1, "torn", "mending", 1, "whole", "home", "guild", 900, Importance: importance)), "Setup: an order.");
-            Require(order.To(207).Kept("lunch") == (importance == 90 ? null : 202), $"An order of importance {importance}: {order.Life(200)}");
+            if (ticket) order.Game.PostShortageOrder(new("ticket", "coat", "coat", 1, "torn", "mending", 1, "whole", "home", "guild", 900, Importance: importance));
+            else Require(order.Game.OpenOrder(new("coat", "ada", "coat", 1, "torn", "mending", 1, "whole", "home", "guild", 900, Importance: importance)), "Setup: an order.");
+            Require(order.To(207).Kept("lunch") == (importance == 90 ? null : 202), $"{(ticket ? "A ticket" : "An order")} of importance {importance}: {order.Life(200)}");
         }
         // Lunch opens in 15 ticks. An order that takes three and is due before that leaves time for it, here and next door. So does a loan they have to bring back there.
-        foreach (string what in new[] { "an order at home", "an order next door", "a loan" })
+        foreach (string what in new[] { "an order at home", "an order next door", "a ticket at home", "a ticket next door", "a loan" })
         {
             using var errand = new Land(directory, 20, "home=stew shed=shift barn=bread", "home-shed:1 home-barn:40", host: true, bread: 90);
-            string at = what == "an order at home" ? "home" : "shed";
+            string at = what.EndsWith("at home") ? "home" : "shed";
             errand.See("barn", "snack", "bread").See("shed", "work", "shift").To(300);
             errand.Game.ReportFacility(new("ada", at, "guild", 1, 300, true, true, []));
             errand.Promise("lunch", "eat", 315, 337, importance: 100).Set("food", 0);
@@ -121,11 +122,48 @@ internal static partial class PromisedOnceContract
             else
             {
                 errand.Game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 3)]));
-                Require(errand.Game.OpenOrder(new("coat", "ada", "coat", 1, "torn", "mending", 1, "whole", at, "guild", 312, Importance: 30)), "Setup: an order.");
+                if (what.StartsWith("a ticket")) errand.Game.PostShortageOrder(new("ticket", "coat", "coat", 1, "torn", "mending", 1, "whole", at, "guild", 312, Importance: 30));
+                else Require(errand.Game.OpenOrder(new("coat", "ada", "coat", 1, "torn", "mending", 1, "whole", at, "guild", 312, Importance: 30)), "Setup: an order.");
             }
             errand.To(340);
             bool done = what == "a loan" ? errand.Game.AssetStatus(new("kit")).Assets.Single().HolderId != "ada" : errand.Game.OrderStatus(new("coat")).Status == "delivered";
             Require(done && errand.Kept("lunch") == 315, $"Lunch at 315 and {what}: {done}, lunch {errand.Kept("lunch")}, {JsonSerializer.Serialize(errand.Ada.LastResult)}");
+        }
+        // The order goes to an inn. They'd be done before lunch. But if it's time to leave again by the time they're there, or if they'd be back too late, they bring it there after lunch. The same with a ticket.
+        foreach (bool ticket in new[] { false, true }) foreach (var (opens, spare) in new[] { (213, 20), (220, 20), (221, 0), (221, 2) })
+        {
+            bool goes = opens == 221 && spare == 2;
+            using var far = new Land(directory, 40, "home=stew inn=toy barn=bread", "home-inn:10 home-barn:70", host: true, bread: 90);
+            far.See("barn", "snack", "bread").See("inn", "play", "toy").To(200);
+            far.Game.ReportFacility(new("ada", "inn", "guild", 1, 200, true, true, []));
+            far.Game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 1)]));
+            far.Promise("lunch", "eat", opens, opens + 40 + spare, importance: 100).Set("food", 0);
+            if (ticket) far.Game.PostShortageOrder(new("ticket", "coat", "coat", 1, "torn", "mending", 1, "whole", "inn", "guild", 900, Importance: 30));
+            else Require(far.Game.OpenOrder(new("coat", "ada", "coat", 1, "torn", "mending", 1, "whole", "inn", "guild", 900, Importance: 30)), "Setup: an order.");
+            // Somebody else can still take the ticket.
+            Require(far.To(205).Game.ShortageStatus(new(Status: "claimed")).Tickets.Length == (ticket && goes ? 1 : 0), $"A ticket for the inn, lunch at {opens}, {spare} to spare: {JsonSerializer.Serialize(far.Game.ShortageStatus(new(Status: null)))}");
+            far.To(211);
+            Require(far.Ada.Place == (goes ? "inn" : "home"), $"{(ticket ? "A ticket" : "An order")} for the inn, lunch at {opens}, {spare} to spare: {far.Life(200)}");
+            far.To(400);
+            Require(far.Kept("lunch") >= opens && far.Game.OrderStatus(new("coat")).Status == "delivered", $"{(ticket ? "A ticket" : "An order")} for the inn, lunch at {opens}, {spare} to spare: lunch {far.Kept("lunch")}, {far.Life(200)}");
+        }
+        // The bed is four ticks away, and nobody gets up from it within ten. That counts from when they lie down. And they don't go there if they'd have to leave again at once.
+        foreach (var (opens, least, spare, goes) in new[] { (312, 10, 5, false), (312, 10, 6, true), (308, 1, 7, false), (309, 1, 7, true) })
+        {
+            using var firm = new Land(directory, 20, "home=stew bedroom=shift barn=bread", "home-bedroom:4 home-barn:40", bread: 90);
+            firm.Game.DefineSustainedActivity(new("doze", 1, "bedroom", 1, least, 200, [new("fun", 2)], Importance: 50, SafeToInterruptBeforeMin: least == 1));
+            firm.See("barn", "snack", "bread").See("bedroom", "work", "shift").To(300).Promise("lunch", "eat", opens, opens + 20 + spare).Set("food", 0); firm.Set("fun", 20);
+            Require(firm.To(opens).Life(300).StartsWith(goes ? "304>bedroom" : $"{opens}:eat"), $"The bed is four ticks away, lunch at {opens}, {spare} to spare: {firm.Life(300)}");
+        }
+        // They'd sleep through lunch, so they don't go to bed. Then the bed doesn't keep them from a ticket either.
+        using (var awake = new Land(directory, 20, "home=stew bedroom=shift barn=bread", "home-bedroom:4 home-barn:40", host: true, bread: 90))
+        {
+            awake.Game.DefineSustainedActivity(new("doze", 1, "bedroom", 1, 10, 200, [new("fun", 2)], Importance: 50));
+            awake.See("barn", "snack", "bread").See("bedroom", "work", "shift").To(300);
+            awake.Game.ReportFacility(new("ada", "home", "guild", 1, 300, true, true, [])); awake.Game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 3)]));
+            awake.Promise("lunch", "eat", 312, 337).Set("food", 0); awake.Set("fun", 20);
+            awake.Game.PostShortageOrder(new("ticket", "coat", "coat", 1, "torn", "mending", 1, "whole", "home", "guild", 310, Importance: 10));
+            Require(awake.To(312).Game.OrderStatus(new("coat")).Status == "delivered", $"A ticket instead of the bed: {JsonSerializer.Serialize(awake.Game.ShortageStatus(new(Status: null)))} {awake.Life(300)}");
         }
         // The bed is next door. If they'd be back at the table too late, they don't lie down. Otherwise they do, also if lunch is just as important as the nap.
         foreach (int spare in new[] { 0, 3 })
@@ -156,12 +194,13 @@ internal static partial class PromisedOnceContract
     }
 
     // They're asleep when lunch opens. They could also dance right here, and that's worth more to them than the stew. But lunch is what they've waited for instead of the bread far away, so they get up for it.
-    // An order doesn't wake them just before that. It does if it's worth more, or if they'd sleep through lunch anyway.
+    // An order doesn't wake them just before that. It does if it's worth more, if it leaves time for lunch, or if they'd sleep through lunch anyway. How long they have to sleep counts from when they lay down.
     private static void GetsUpForLunch(string directory)
     {
-        foreach (var (what, importance, order, up) in new[] { ("a dance", 50, 0, "212 obligation"), ("an order", 60, 50, "212 obligation"), ("an order", 60, 100, "210 order"), ("an order", 20, 50, "210 order") })
+        foreach (var (what, importance, order, work, least, up) in new[] { ("a dance", 50, 0, 0, 1, "212 obligation"), ("an order", 60, 50, 60, 1, "212 obligation"), ("an order", 60, 100, 60, 1, "210 order"), ("an order", 20, 50, 60, 1, "210 order"),
+            ("an order", 60, 50, 1, 1, "210 order"), ("an order", 60, 50, 60, 8, "212 obligation") })
         {
-            using var asleep = new Land(directory, 4, "home=stew,toy barn=bread", "home-barn:28", host: what == "an order", stew: 20, bread: 90);
+            using var asleep = new Land(directory, 4, "home=stew,toy barn=bread", "home-barn:28", host: what == "an order", stew: 20, bread: 90, nap: least);
             asleep.See("barn", "snack", "bread").To(200).Set("rest", 5);
             if (what == "a dance") Require(asleep.Game.DefineAction(new("dance", 1, "toy", 1, 1, [new("fun", 70)])).Applied, "Setup: a dance.");
             string nap = "", ended = "";
@@ -173,7 +212,7 @@ internal static partial class PromisedOnceContract
                     if (what == "a dance") asleep.Set("fun", 0);
                     else
                     {
-                        asleep.Game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 60)])); asleep.Game.ReportFacility(new("ada", "home", "guild", 1, 210, true, true, []));
+                        asleep.Game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", work)])); asleep.Game.ReportFacility(new("ada", "home", "guild", 1, 210, true, true, []));
                         Require(asleep.Game.OpenOrder(new("coat", "ada", "coat", 1, "torn", "mending", 1, "whole", "home", "guild", 900, Importance: order)), "Setup: an order.");
                     }
                 }
@@ -183,7 +222,7 @@ internal static partial class PromisedOnceContract
                 var said = asleep.Game.ReportSustainedActivity(new("land", $"nap{reports++}", "ada", nap, "nap", begins ? "entered" : "occupied", asleep.Now, Elapsed: begins ? 0 : now.ObservedElapsed + 1));
                 if (said.Decision == "endEarly") ended = $"{asleep.Now} {said.Reason}";
             }
-            Require(ended == up, $"Asleep, {what}, lunch of importance {importance}: up at {ended}. {asleep.Life(200)}");
+            Require(ended == up, $"Asleep, {what} of {work} ticks, lunch of importance {importance}, at least {least}: up at {ended}. {asleep.Life(200)}");
         }
     }
 

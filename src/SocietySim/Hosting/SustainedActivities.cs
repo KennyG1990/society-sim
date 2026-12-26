@@ -453,8 +453,8 @@ internal sealed partial class Behavior
         if (batch.Order.Importance < ruleImportance) return false;
         long orderScore = OrderValue(m, identity, batch);
         var times = new OrderTimes();
-        return FindWork(m, batch, identity, known, routes, out _, dares: hazardActive ? way => HazardAllows(way, orderScore, hereHazardScore) : null, times: times) != null &&
-            orderScore > waiting() && !KeepsFrom(lunch(), orderScore, times.Done, known);
+        return FindWork(m, batch, identity, known, routes, out _, dares: hazardActive ? way => HazardAllows(way, orderScore, hereHazardScore) : null, times: times) is { } work &&
+            orderScore > waiting() && !KeepsFrom(lunch(), orderScore, work.Path, times.Done, known);
     }
 
     private string? FindDueSustainedObligation(Mind m, int ruleImportance, ActorIdentity? identity)
@@ -567,7 +567,7 @@ internal sealed partial class Behavior
         var offer = PlanDueAssetReturn(m, ids, known, routes, hazardActive, hereHazardScore).Offer;
         return offer != null && offer.Asset.ActiveLoan is { } loan &&
             (loan.Importance >= ruleImportance || loan.DueTick <= tick) && offer.Score > waiting() &&
-            !KeepsFrom(lunch(), offer.Score, (offer.SiteId, tick + offer.Path.Distance + 1), known)
+            !KeepsFrom(lunch(), offer.Score, offer.Path, (offer.SiteId, tick + offer.Path.Distance + 1), known)
             ? offer.AssetId
             : null;
     }

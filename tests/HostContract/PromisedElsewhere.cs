@@ -13,7 +13,7 @@ internal static partial class PromisedOnceContract
         internal long Zero { get; private set; }
         internal long Sad { get; private set; }
 
-        internal Land(string directory, int meal, string places, string roads, int cost = 0, int breadCost = 0, bool host = false, int stew = 50, int bread = 30, int fun = 0)
+        internal Land(string directory, int meal, string places, string roads, int cost = 0, int breadCost = 0, bool host = false, int stew = 50, int bread = 30, int fun = 0, int nap = 1)
         {
             this.host = host;
             Game = EngineSession.Connect(new(1, "land", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior", "deliberation"]), Path.Combine(directory, $"land-{Guid.NewGuid():N}.sim"));
@@ -29,7 +29,7 @@ internal static partial class PromisedOnceContract
             var sites = places.Split(' ').Select(p => p.Split('=')).Select(p => new Site(p[0], Next(p[0]), p[1] == "" ? [] : p[1].Split(','))).ToArray();
             foreach (string target in sites.SelectMany(s => s.Targets)) Game.SupplyTarget(new(target, target.Split('/')[0], 900, 1));
             Game.SetupAutonomy(new(sites, Execution: host ? "host" : "sim", Retention: 5_000));
-            Game.DefineSustainedActivity(new("nap", 1, "home", 1, 1, 200, [new("rest", 1)], Importance: 50));
+            Game.DefineSustainedActivity(new("nap", 1, "home", 1, nap, 200, [new("rest", 1)], Importance: 50));
             int revision = 0;
             foreach (var w in ways) foreach (var (from, to) in new[] { (w[0], w[1]), (w[1], w[0]) }) Game.ReviseHabitat(new(++revision, "connect", from, to, int.Parse(w[2])));
             Game.BindActor(new("ada", "ada", "person"));

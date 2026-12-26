@@ -368,8 +368,11 @@ internal sealed partial class Behavior
     }
 
     // Until then, an order or a loan has to be worth more than that, or they have to be done with it and back in time. Otherwise it keeps them from lunch.
-    private bool KeepsFrom(Appointment? lunch,long worth,(string Site,long At)? done,Dictionary<string,Sighting> known) =>
-        lunch!=null && worth<=lunch.Value && !(done is {} end && LeavesTimeFor(lunch,end.Site,tick,known,worth,end.At-tick));
+    private bool KeepsFrom(Appointment? lunch,long worth,Route? way,(string Site,long At)? done,Dictionary<string,Sighting> known) =>
+        lunch!=null && worth<=lunch.Value && !(way!=null && done is {} end && StillWaits(lunch,way,known) && LeavesTimeFor(lunch,end.Site,tick,known,worth,end.At-tick));
+
+    // If it's already time to leave for lunch when they get there, they'd turn around at once.
+    private bool StillWaits(Appointment lunch,Route way,Dictionary<string,Sighting> known) => Between(way.Place,lunch,known,lunch.Value).Any(back=>tick+way.Distance+back<lunch.Start);
 
     // Whoever lies down there then has to get up for it, and be back in time. Some long activities can only be interrupted at certain moments.
     private bool SleepsThrough(Appointment lunch,SustainedActivityRule rest,long lies,Dictionary<string,Sighting> known)
