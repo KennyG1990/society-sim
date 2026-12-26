@@ -142,15 +142,22 @@ internal static partial class DangerOnTheWayContract
     // Something hot from the shop is needed at the market, and it cools down on the way. The shop is near enough, so it says nothing about the trip that they've been there. It's the same for somebody with a goal who eats at the barn and then goes on to the shrine.
     private static void OnlyTheLastPlace(string directory)
     {
-        using (var land = new Land(Path.Combine(directory, "hot.sim"), "home-shop:2 shop-market:3", pantries: "", decay: 1, more: "leaf-shop counter-market"))
+        // The gusts take four ticks. In a calm of three it never works, and she learns that also if the gust comes just when she has got something hot. In six ticks it does, and she only gets something hot when she can really go on.
+        // With a goal and calms of eight it's no problem at all, so it's hardly ever risky.
+        foreach (var (calm, execution, goal) in new[] { (3, "sim", false), (3, "host", false), (6, "sim", false), (8, "sim", true), (8, "host", true) })
         {
+            using var land = new Land(Path.Combine(directory, $"hot-{calm}-{execution}-{goal}.sim"), "home-shop:2 shop-market:3", pantries: "", decay: 1, more: "leaf-shop counter-market", execution: execution);
+            land.Danger = "nowhere";
             land.Game.DefineNeed(new("heat", 10, 1));
             land.Change("shelter", "home"); land.Learn("shop", "market");
             land.Game.DefineAction(new("boil", 1, "leaf", 1, 1, [new("heat", 10)], Cost: 50)); land.Game.DefineAction(new("dine", 1, "counter", 1, 1, [new("heat", -5), new("food", 60)]));
             land.Game.AddNeed(new(Me, "heat", 0)); land.Log.Clear();
+            if (goal) Require(land.Game.SetAmbition(new(Me, "food", 1, land.Now + 5_000)), "Setup: a goal.");
             int revision = 0;
-            Blows(land, 700, tick => tick % 7 < 4 ? 80 : 10, ref revision);
-            Require(land.Log.Any(e => e.Kind == "act" && e.Step?.ActionId == "boil") && land.Mind.Storm is { Wins: 0, Losses: > 0 } && Walks(land) < 90, $"Nothing hot ever gets there: {Learned(land)}. {land}");
+            Blows(land, 1_000, tick => tick % (4 + calm) < 4 ? 80 : 10, ref revision);
+            int boils = land.Log.Count(e => e.Kind == "act" && e.Step?.ActionId == "boil"), dines = land.Log.Count(e => e.Kind == "act" && e.Step?.ActionId == "dine");
+            Require(land.Mind.Storm is { } storm && (calm == 3 ? boils > 0 && storm is { Wins: 0, Losses: > 0 } && Walks(land) < 90 : calm == 6 ? dines >= 20 && storm.Wins >= 10 : dines >= 15 && storm.Wins <= 9),
+                $"Calms of {calm}, {execution}, a goal: {goal}. {boils} times something hot, eaten {dines} times. {Learned(land)}. {land}");
         }
         using (var land = new Land(Path.Combine(directory, "shrine.sim"), "cabin-home:2 home-barn:1 home-shrine:4", pantries: "barn", decay: 1, more: "altar-shrine"))
         {

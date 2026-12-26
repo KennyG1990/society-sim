@@ -1,0 +1,207 @@
+#nullable enable
+using System.Text.Json;
+using SocietySim.Hosting;
+
+/// <summary>A roof halfway, when they look again, and when what has failed is forgotten (#565).</summary>
+internal static partial class DangerOnTheWayContract
+{
+    // The bread is behind a second roof. Each of the two roads is short enough for most calms, but both together aren't. So she goes as far as the second roof, waits there, and goes on in the next calm.
+    // She doesn't go home in between, and not for a prayer either that's hardly worth anything to her yet.
+    private static void BetweenTwoRoofs(string directory)
+    {
+        foreach (bool prays in new[] { false, true })
+        foreach (string execution in new[] { "sim", "host" })
+        foreach (var (first, last, gust, calm) in new[] { (3, 3, 2, 5), (3, 3, 4, 5), (2, 2, 2, 3) })
+        {
+            using var land = new Land(Path.Combine(directory, $"between-{prays}-{execution}-{first}{last}{gust}{calm}.sim"), $"home-hut:{first} hut-barn:{last}", pantries: "barn", decay: 1, retention: 5_000, execution: execution, more: "altar-home");
+            land.Change("shelter", "home"); land.Change("shelter", "hut"); land.Learn("barn"); land.Danger = "nowhere";
+            if (prays) land.Game.AddNeed(new(Me, "faith", 100));
+            land.Log.Clear();
+            int revision = 0, hungry = 0;
+            for (int i = 0; i < 700; i++)
+            {
+                int at = i % (gust + calm);
+                if (at == 0 || at == gust) Gust(land, at == 0 ? 80 : 10, ref revision);
+                if (prays && i % 2 == 0 && land.Level("faith") > 0) land.Lose("faith", 1);
+                land.To(land.Now + 1);
+                if (land.Level("food") == 0) hungry++;
+            }
+            Require(Meals(land) >= 12 && hungry == 0 && Walks(land) <= Meals(land) * 7, $"A roof halfway, {first} and {last}, gusts of {gust}, calms of {calm}, {execution}, prays: {prays}. {hungry} ticks with nothing left. {Learned(land)}. {land}");
+        }
+    }
+
+    // She waits at the second roof until it's calm for long enough, because she wants to go on. That's no reason to stay if something else is worth more to her, if it isn't only the storm that keeps her, or if it never gets calm enough for what she wants.
+    private static void NotForEverything(string directory)
+    {
+        foreach (string what in new[] { "waits", "something better", "a fire", "always too strong" })
+        {
+            using var land = new Land(Path.Combine(directory, $"stays-{what.Replace(' ', '-')}.sim"), "home-hut:3 hut-barn:3", pantries: "barn", decay: 1, retention: 5_000, more: "altar-home");
+            land.Change("shelter", "home"); land.Change("shelter", "hut"); land.Learn("barn"); land.Danger = "nowhere"; land.Game.AddNeed(new(Me, "faith", 100));
+            int revision = 0, tick = 0;
+            void On(int ticks, int weak = 10) { for (int i = 0; i < ticks; i++, tick++) { if (tick % 7 is 0 or 4) Gust(land, tick % 7 == 0 ? 100 : weak, ref revision); land.To(land.Now + 1); } }
+            // At the hut, in the first tick of a gust, and she knows the storm.
+            for (int i = 0; i < 900 && !(tick % 7 == 1 && land.Mind is { Place: "hut", Step: null, Storm.Wind.Length: > 8 }); i++) On(1);
+            Require(land.Mind is { Place: "hut", Step: null, Storm.Wind.Length: > 8 }, $"Setup, {what}: she waits at the hut. {Learned(land)} {land}");
+            land.Lose("food", land.Level("food") - 40); land.Lose("faith", what == "something better" ? 100 : 5);
+            if (what == "a fire") Require(land.Game.ReportHazard(new("fire", "site", 95, "fire", land.Now, null, 1, "watch", ["barn"])), "Setup: a fire.");
+            long now = land.Now;
+            // In the gust the storm is worse than the fire. She only notices the fire once it's calm.
+            On(what == "always too strong" ? 80 : what == "a fire" ? 6 : 3, what == "always too strong" ? 60 : 10);
+            bool left = land.Log.Any(e => e.Tick >= now && e.Kind is "seek" or "return" && e.SiteId == "hut" && e.Step?.Destination == "home");
+            Require(left == (what != "waits"), $"{what}: she {(left ? "goes home" : "stays")}. {Learned(land)} {land}");
+        }
+        // At home it's different. She can go next door to pray while she waits, because that's no detour from anywhere.
+        using var home = new Land(Path.Combine(directory, "stays-next-door.sim"), "home-chapel:1 home-yard:3 yard-barn:3", pantries: "barn", decay: 1, retention: 5_000, more: "altar-chapel");
+        home.Change("shelter", "home"); home.Change("shelter", "chapel"); home.Learn("barn", "chapel"); home.Danger = "nowhere"; home.Game.AddNeed(new(Me, "faith", 100)); home.Log.Clear();
+        int gusts = 0, least = 100;
+        for (int i = 0; i < 500; i++)
+        {
+            if (i % 7 is 0 or 4) Gust(home, i % 7 == 0 ? 100 : 10, ref gusts);
+            if (i % 2 == 0 && home.Level("faith") > 0) home.Lose("faith", 1);
+            home.To(home.Now + 1);
+            least = Math.Min(least, home.Level("faith"));
+        }
+        int prayers = home.Log.Count(e => e.Kind == "act" && e.Step?.ActionId == "pray");
+        Require(prayers >= 5 && least >= 40, $"{prayers} prayers next door, and never less than {least} faith. {Learned(home)} {home}");
+    }
+
+    // She has something to bring back, and nothing else to do. So she has to notice by herself when it's calm for long enough.
+    private static void WokenInTime(string directory)
+    {
+        // After three ticks of the long calm the rest is just long enough for the way. A tick later it isn't any more.
+        // In the other one no calm was ever long enough, and then the storm gets weaker for good.
+        foreach (var (calms, way, name) in new[] { (new[] { 3, 3, 3, 8 }, 5, "just"), ([1, 1, 1, 1], 3, "weaker") })
+        {
+            using var land = new Land(Path.Combine(directory, $"woken-{name}.sim"), way == 5 ? "cabin-home:1 home-lane:2 lane-attic:2" : "cabin-home:1 home-lane:1 lane-attic:1", execution: "host");
+            land.Change("shelter", "cabin"); land.Learn("attic"); land.Danger = "nowhere";
+            land.Game.BindActor(new("house", "house", "institution")); land.Game.BindActor(new("keeper", "keeper", "person")); land.Game.AddNeed(new("keeper", "pay", 100)); land.Game.EnrollActor(new("keeper", "attic"));
+            land.Game.ReportFacility(new(Me, "attic", "guild", 1, land.Now, true, true, []));
+            int revision = 0;
+            Gust(land, 50, ref revision); land.To(land.Now + 8);
+            void Round() { foreach (int calm in calms) { Blows(land, 2, _ => 50, ref revision); Blows(land, calm, _ => 10, ref revision); } }
+            // Jobs at the beginning of a short calm, until one of them doesn't work out.
+            for (int i = 0; i < 20 && land.Mind.Storm is not { Losses: > 0 }; i++) { Round(); Blows(land, 2, _ => 50, ref revision); land.Commit("job" + i, 50, "attic"); Blows(land, calms[0], _ => 10, ref revision); }
+            foreach (var goal in land.Mind.Goals ?? []) if (goal.Fulfilled == null && goal.Rule.Active != false) land.Game.SetCommitment(goal.Rule with { Revision = goal.Rule.Revision + 1, Active = false });
+            for (int i = 0; i < 20 && (i < 5 || land.Mind is not { Place: "cabin", Step: null }); i++) Round();
+            Require(land.Mind is { Place: "cabin", Step: null, Storm: { Risky: null, Wind.Length: > 7 } }, $"Setup, {name}: she knows the storm. {Learned(land)} {land}");
+            Require(land.Game.BorrowAsset(new("kit", "tool", "house", "house", Me, "guild", "lent", land.Now, "cabin", "good", land.Now + 1, [new AssetReturnSite("attic")], ["keeper"], Importance: name == "just" ? 50 : 22)), "Setup: a loan.");
+            long start = land.Now;
+            if (name == "weaker") { Blows(land, 2, _ => 50, ref revision); start = land.Now; Blows(land, 14, _ => 10, ref revision); } else Round();
+            var back = land.Log.FirstOrDefault(e => e.Tick >= start && e.SiteId == "attic" && e.Kind is "arrived" && e.ActorId == Me);
+            Require(back != null && (name == "just" || back.Tick - start <= 2 * way + 1), $"{name}: there after {back?.Tick - start}. {Learned(land)} {land}");
+        }
+    }
+
+    // It rains the whole time, as in NotTheRain, and that has never kept her from anything. This time it's a job that she has only been told about, somewhere to lie down, or bread that's gone when she gets there.
+    private static void StillNotTheRain(string directory)
+    {
+        foreach (string what in new[] { "called off, a job", "a fire, a job", "a fire, a bed", "closed, a bed", "gone, the bread", "gone, the desk" }) foreach (string road in new[] { "home", "attic" })
+        {
+            using var land = new Land(Path.Combine(directory, $"{what.Replace(", ", "-").Replace(' ', '-')}-{road}.sim"), "cabin-home:2 home-attic:3 home-hall:1", pantries: "attic", execution: "host");
+            bool bed = what.EndsWith("bed"), told = what.EndsWith("job");
+            land.Change("shelter", "cabin"); if (bed) land.Change("shelter", "attic");
+            land.Learn("hall"); land.Danger = "nowhere"; if (!told) land.Learn("attic", "cabin");
+            int revision = 0;
+            Gust(land, 10, ref revision); land.To(land.Now + 14);
+            Require(land.Mind is { Place: "cabin", Step: null, Storm: null }, $"Setup, {what}: under her roof. {land}");
+            if (told) land.Commit("job", 60, "attic", lead: true);
+            else if (bed)
+            {
+                land.Game.ReportFacility(new(Me, "attic", "guild", 1, land.Now, true, true, []));
+                land.Game.DefineSustainedActivity(new("nap", 1, "attic", 1, 1, 60, [new("rest", 1)], Importance: 50)); land.Game.AddNeed(new(Me, "rest", 10));
+            }
+            else if (what.EndsWith("desk")) land.Commit("job", 60, "attic");
+            else land.Lose("food", 60);
+            for (int i = 0; i < 80 && land.Mind.Step?.Destination != road; i++) land.To(land.Now + 1);
+            Require(land.Mind.Step?.Destination == road, $"Setup, {what}: on the road to {road}. {land}");
+            if (what.StartsWith("a fire")) Require(land.Game.ReportHazard(new("fire", "site", 90, "fire", land.Now, null, 1, "watch", ["attic"])), "Setup: a fire.");
+            else if (what.StartsWith("closed")) land.Game.ReportFacility(new(Me, "attic", "guild", 2, land.Now, false, false, []));
+            else if (what.StartsWith("gone")) land.Change("detach", "attic", what.EndsWith("bread") ? "bread-attic" : "desk-attic");
+            else Require(land.Game.SetCommitment(land.Mind.Goals!.Single(g => g.Rule.GoalId == "job").Rule with { Revision = 2, Active = false }), "Setup: called off.");
+            land.To(land.Now + 14);
+            Require(land.Mind.Storm == null, $"{what}, on the road to {road}: {Learned(land)}. {land}");
+        }
+    }
+
+    // Somebody who has never promised anything, so nothing is reported about what they've chosen. It rains weakly the whole time. The bread is gone when she gets there, or there's a fire, even in the middle of a meal. If it's a real storm, that's what she remembers.
+    private static void NeverPromised(string directory)
+    {
+        foreach (string execution in new[] { "sim", "host" }) foreach (string what in new[] { "nothing", "a fire", "a fire at table", "gone", "a storm" })
+        {
+            using var game = EngineSession.Connect(new(1, "rain", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]), Path.Combine(directory, $"promised-{execution}-{what.Replace(' ', '-')}.sim"));
+            game.DefineNeed(new("food", 100, 1)); game.DefineResource(new("bread", 1_000)); game.DefineAction(new("eat", 1, "bread", 1, what == "a fire at table" ? 8 : 1, [new("food", 60)])); game.SupplyTarget(new("bread", "bread", 900, 1));
+            game.SetupAutonomy(new([new("home", ["road"], []), new("road", ["home", "attic"], []), new("attic", ["road"], ["bread"])], Execution: execution, Retention: 5_000));
+            int map = 0;
+            game.ReviseHabitat(new(++map, "shelter", "home"));
+            foreach (var (from, to, ticks) in new[] { ("home", "road", 2), ("road", "home", 2), ("road", "attic", 3), ("attic", "road", 3) }) game.ReviseHabitat(new(++map, "connect", from, to, ticks));
+            game.BindActor(new(Me, Me, "person")); game.AddNeed(new(Me, "food", 60)); game.EnrollActor(new(Me, "home"));
+            Mind Mind() => game.ReadAutonomy(new(Me)).Actor!;
+            long Now() => game.ReadAutonomy(new()).Tick;
+            void To(long until)
+            {
+                while (Now() < until)
+                {
+                    game.AdvanceAutonomy(new(Now() + 1, 512, game.ReadAutonomy(new()).Batch + 1));
+                    if (Mind() is { Waiting: true, Step: { } step }) game.RespondAutonomy(new(Me, step.Token, true));
+                }
+            }
+            bool Until(Func<Mind, bool> there) { for (int i = 0; i < 400 && !there(Mind()); i++) To(Now() + 1); return there(Mind()); }
+            To(100);
+            Require(Until(m => m is { Place: "home", Step: null }), $"Setup, {what}: at home.");
+            game.ReportHazard(new("rain", "global", 10, "rain", Now(), Now() + 5_000, 1, "watch"));
+            Require(Until(m => what == "a fire at table" ? m.Step?.ActionId == "eat" : m.Step?.Destination == "attic") && Mind().Goals == null, $"Setup, {what}: on the way.");
+            if (what.StartsWith("a fire")) game.ReportHazard(new("fire", "site", 95, "fire", Now(), null, 1, "watch", ["attic"]));
+            if (what == "gone") game.ReviseHabitat(new(++map, "detach", "attic", "bread"));
+            if (what == "a storm") game.ReportHazard(new("rain", "global", 100, "rain", Now(), Now() + 5_000, 2, "watch"));
+            To(Now() + 16);
+            Require(what == "a storm" == (Mind().Storm != null), $"{execution}, {what}: {JsonSerializer.Serialize(Mind().Storm)}");
+        }
+    }
+
+    // She cooks under her roof before she goes, for a goal. That takes ten ticks, and they don't belong to the time that it has to be calm for. If they did, nearly every trip would look too long to her.
+    private static void CooksForAGoal(string directory)
+    {
+        var random = new Random(7);
+        using var land = new Land(Path.Combine(directory, "goal.sim"), "cabin-home:2 home-barn:1", pantries: "", decay: 1, more: "sofa-cabin counter-barn");
+        land.Change("shelter", "cabin"); land.Learn("cabin", "barn");
+        land.Game.DefineAction(new("cook", 1, "sofa", 1, 10, [new("tea", 10)], Cost: 50)); land.Game.DefineAction(new("dine", 1, "counter", 1, 1, [new("tea", -10), new("food", 60)]));
+        land.Game.AddNeed(new(Me, "tea", 0));
+        Require(land.Game.SetAmbition(new(Me, "food", 1, land.Now + 5_000)), "Setup: a goal.");
+        land.Log.Clear();
+        int revision = 0;
+        for (long end = land.Now + 1_500; land.Now < end;) { Blows(land, random.Next(1, 4), _ => 80, ref revision); Blows(land, random.Next(4, 8), _ => 10, ref revision); }
+        int dines = land.Log.Count(e => e.Kind == "act" && e.Step?.ActionId == "dine");
+        Require(dines >= 28 && land.Mind.Storm is { Wins: var wins, Losses: var losses } && wins >= losses, $"She eats {dines} times. {Learned(land)}");
+    }
+
+    // It never works: the way is longer than any calm, there's no roof on it, and the wind is different each time. After many failures only one thing makes her try again: she has forgotten the wind in which it failed.
+    private static void OnlyOnceForgotten(string directory)
+    {
+        int tries = 0;
+        string said = "";
+        foreach (int seed in new[] { 3, 4, 5, 6 })
+        {
+            using var land = new Land(Path.Combine(directory, $"forgotten-{seed}.sim"), "cabin-home:1 home-lane:1 lane-yard:1 yard-path:1 path-barn:1", pantries: "barn", decay: 1, retention: 5_000);
+            land.Change("shelter", "cabin"); land.Learn("barn"); land.Danger = "nowhere";
+            var random = new Random(seed);
+            int revision = 0;
+            for (int i = 0; i < 260; i++)
+            {
+                foreach (var (severity, ticks) in new[] { (100, random.Next(1, 4)), (10, random.Next(1, 5)) })
+                {
+                    Gust(land, severity, ref revision);
+                    for (int k = 0; k < ticks; k++)
+                    {
+                        var before = land.Mind.Storm;
+                        land.To(land.Now + 1);
+                        if (before is not { Wins: 0, Losses: >= 18, Risky: null, FailedAt: { } failed } || land.Mind.Storm?.Risky == null) continue;
+                        tries++;
+                        Require(failed < before.Since - before.Wind.Sum(g => (long)g.Ticks), $"Seed {seed}: it failed at {failed}, she remembers the wind since {before.Since - before.Wind.Sum(g => (long)g.Ticks)}, and she tries again. {Learned(land)}");
+                    }
+                }
+            }
+            said += Learned(land)[..70] + $" W{land.Mind.Storm?.Wins} L{land.Mind.Storm?.Losses} failed {land.Mind.Storm?.FailedAt} now {land.Now}; ";
+        }
+        Require(tries >= 4, $"She tries again {tries} times. {said}");
+    }
+}

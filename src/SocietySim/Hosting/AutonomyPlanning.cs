@@ -528,10 +528,11 @@ internal sealed partial class Behavior
         }
         outside = previous;
         lookAgain = null;
+        waitsFor = 0;
         risky.Clear();
         var next = Decide(previous.Lookout == null ? previous : previous with { Lookout = looks }, context, directory, memory);
         outside = null;
-        if (DrivenBack(previous, next, directory)) next = next with { Storm = After(next.Storm ?? new(DangersNow().Open, tick, [], 0, 0), won: false) };
+        if (DrivenBack(previous, next)) next = next with { Storm = After(next.Storm ?? new(DangersNow().Open, tick, [], 0, 0), won: false) };
         // What keeps them can also be over just because it has stayed calm for long enough. Then they look again, whatever they wanted to go for.
         if (next is { Step: null, Waiting: false } && lookAgain is long again && again < next.Due) next = next with { Due = again, Priority = Urgency(next.Profile, again) };
         // If they do anything else now, they've turned back.
@@ -614,6 +615,8 @@ internal sealed partial class Behavior
         List<Appointment>? later = null;
         List<Appointment> Later() => later ??= Ahead(mind, actor, identity, known, routes, hazardActive, hereHazardScore);
         var (bestForNeeds, plan) = wants ? PlanForNeeds(mind, actor, identity, known, routes, Later, hazardActive, hereHazardScore) : default;
+        // Somebody who has got as far as a roof on the way doesn't leave it for something smaller while they wait for calm. Otherwise they'd go home for it and start all over again.
+        if (plan is { First.Route.Distance: > 0 } && waitsFor > plan.Value && mind.Place != mind.Profile.Home) bestForNeeds = plan = null;
         // The best thing for a need can wait for a commitment. Whatever doesn't leave time for that itself still has to be worth more than what waits.
         long waiting = ReferenceEquals(bestForNeeds, plan) ? 0 : bestForNeeds!.Value;
         Plan? forGoal = null;
@@ -1089,7 +1092,8 @@ internal sealed partial class Behavior
         }
         if (route == null && plan == null && !blockedForShelter)
         {
-            if (mind.Place != mind.Profile.Home && !staysPut && !soon && !thinking)
+            // Whoever only waits here until it's calm for long enough isn't any nearer to that at home.
+            if (mind.Place != mind.Profile.Home && !staysPut && !soon && !thinking && waitsFor == 0)
                 route = routes.Where(r => r.Place == mind.Profile.Home).SelectMany(r => Ways(r, mind.Place, known, id, hazardActive)).FirstOrDefault(r => r.Danger == 0);
             // They can be far from home, or close to where they have to be next. Going home first could make them late.
             if (route != null && Later().Any(a => !CanGoHome(a, route, known))) route = null;
@@ -1108,7 +1112,7 @@ internal sealed partial class Behavior
             var walk = new PendingStep("", purpose, route.First, tick + Travel(known[mind.Place],route.First), plan?.First.Target.TargetId,
                 NextAction: plan?.First.Rule.ActionId, ContextId: context) { MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,
                     TravelTicks=Journey(id)==null?null:Travel(known[mind.Place],route.First),
-                    Worth=hazardActive && plan!=null && ReferenceEquals(plan,forGoal) ? plan.Value : null,
+                    Worth=hazardActive && plan!=null && (ReferenceEquals(plan,forGoal) || DangersNow().Open>0) ? plan.Value : null,
                     JourneyProof=Journey(id)?.Proof, Cargo=Cargo(id),
                     Attribution=BuildWalkAttribution(mind,actor,purpose,route,discretionaryWalk,
                         mind.Choice?.Reason=="order" && mind.Choice.Tick==tick ? key : null,

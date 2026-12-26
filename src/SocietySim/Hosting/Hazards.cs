@@ -278,6 +278,8 @@ internal sealed partial class Behavior
     private readonly Dictionary<(string Place, int Distance), HashSet<(int Distance, string Place)>> risky = [];
     // When it could be calm for long enough for something they'd go for.
     private long? lookAgain;
+    // What the best thing is worth that they'd go for if it were calm enough.
+    private long waitsFor;
     private const int MaxGusts = 16;
 
     // Everybody whom this storm has driven back notices at once when it changes, and when it's over. They hear it under their roof as well.
@@ -313,39 +315,15 @@ internal sealed partial class Behavior
         return won ? storm with { Wins = storm.Wins + 1 } : storm with { Losses = storm.Losses + 1, FailedAt = tick };
     }
 
-    // They were on their way to something they still want, or just about to do it, and the storm is why they flee under a roof now.
-    private bool DrivenBack(Mind before, Mind now, ActorIdentities ids)
+    // They were on their way to something, or just about to do it or to go on, and the storm is why they flee under a roof now. If it was worth more to them than the storm, it's something else that has kept them from it.
+    private bool DrivenBack(Mind before, Mind now)
     {
-        if (before.LastResult is not { Kind: "arrived" or "interrupted", Step: { Purpose: not ("shelter" or "return") } trip } last || last.Tick != tick) return false;
-        var (open, at) = DangersNow();
-        if (open == 0 || at.GetValueOrDefault(before.Place) > open) return false;
-        // Whoever waits for an order that they can't go on with goes back there instead, if the storm is too strong for what they've come for.
-        bool waits = now is { WaitsAt: { } place, Step: { Purpose: "seek", NextAction: null, Work: null, Asset: null } } && sites[place.SiteId].Sheltered == true && before.Choice?.Value <= HazardScore(open);
-        if (now.Step?.Purpose != "shelter" && !waits) return false;
-        // Something worse than the storm can burn where they were going, or on the way there. Or there's no way to do it any more.
-        return WayOf(before, trip, ids) is { } way && way.Danger <= HazardScore(open);
-    }
-
-    // The way to where they want to do what they've set off for, if they still want to and still can.
-    private Route? WayOf(Mind m, PendingStep trip, ActorIdentities ids)
-    {
-        string who = m.Profile.ActorId;
-        var known = BuildPlanningKnown(m);
-        var routes = Routes(m.Place, known, who);
-        var identity = ids.Resolve(new(ActorId: who));
-        if (m.Choice?.Reason is "order" or "shortage") return identity != null && carrying.TryGetValue(who, out string? key) ? FindWork(m, batches[key], identity, known, routes, out _)?.Path : null;
-        if (m.Choice?.Reason == "returnAsset") return PlanDueAssetReturn(m, ids, known, routes).Offer?.Path;
-        if (!StillWants(m, trip)) return null;
-        string there = known.Values.FirstOrDefault(s => trip.TargetId != null && s.Targets.Any(t => t.TargetId == trip.TargetId))?.SiteId ?? trip.Destination;
-        return routes.FirstOrDefault(r => r.Place == there);
-    }
-
-    // Whether there's still a reason for the trip: they still lack it, or have still promised it.
-    private bool StillWants(Mind before, PendingStep trip)
-    {
-        if (before.Choice is { Reason: "commitment", GoalId: { } goal }) return before.Goals?.Any(g => g.Rule.GoalId == goal && StillToCome(g) != null) == true;
-        return (trip.NextAction ?? trip.ActionId) is not { } next || !actions.TryGetValue(next, out var rule) ||
-            rule.Effects.Any(e => e.Delta > 0 && actors[before.Profile.ActorId].Levels.Any(l => l.NeedId == e.NeedId && Level(l, tick) * 100L < (long)needs[l.NeedId].Capacity * before.Profile.Threshold));
+        if (before.LastResult is not { Step: { Purpose: not ("shelter" or "return") } trip } last || last.Tick != tick || !(last.Kind is "arrived" or "interrupted" || last.Kind == "completed" && before.Storm?.Risky != null)) return false;
+        int open = DangersNow().Open;
+        // What a trip for a need is worth is written down with it. For everything else it's what they've chosen last.
+        if (open == 0 || (trip.Worth ?? before.Choice?.Value) > HazardScore(open)) return false;
+        // Whoever waits for an order that they can't go on with goes back there instead.
+        return now.Step?.Purpose == "shelter" || now is { WaitsAt: { } place, Step: { Purpose: "seek", NextAction: null, Work: null, Asset: null } } && sites[place.SiteId].Sheltered == true;
     }
 
     // Somebody who gives up a trip because of a storm would set off again as soon as it's weaker, and give up again in the next gust, for good (#565). So from under a roof they only set off if it's likely to stay
@@ -401,8 +379,14 @@ internal sealed partial class Behavior
     private bool HazardAllows(Route route, long candidateValue, long hereHazardScore, Route? setsOff = null)
     {
         long required = Math.Max(route.Distance == 0 ? Math.Min(hereHazardScore, DangerNow(route.Place)) : hereHazardScore, route.Danger);
-        return (required <= 0 || candidateValue > required) && StaysCalm(route, candidateValue, setsOff ?? route);
+        bool allowed = (required <= 0 || candidateValue > required) && StaysCalm(route, candidateValue, setsOff ?? route);
+        if (!allowed && candidateValue > waitsFor && OnlyTheStorm(route, candidateValue)) waitsFor = candidateValue;
+        return allowed;
     }
+
+    // They're under a roof, nothing worse than the storm is in the way, and it isn't always too strong for what they'd go for.
+    private bool OnlyTheStorm(Route route, long value) => outside is { Storm: { } storm } && route.Open && sites[outside.Place].Sheltered == true && route.Danger <= HazardScore(storm.Severity) &&
+        (HazardScore(storm.Severity) < value || storm.Wind.Any(g => HazardScore(g.Severity) < value));
 
     // For a place that may not be on any way they know.
     private bool HazardAllows(string dest, long candidateValue, Dictionary<string, Sighting> known, long hereHazardScore, List<Route> routes, string actor) =>
