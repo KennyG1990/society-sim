@@ -10,6 +10,8 @@ internal static class FoundHereContract
     public static void Check(string directory)
     {
         AShortRest();
+        BothLeave();
+        NoRestAtAll();
         HalfAMeal();
         GiftsLater();
         SomebodyElse();
@@ -86,6 +88,31 @@ internal static class FoundHereContract
         village.Report(Ann, "released");
         village.Next();
         Require(village.Game.ReadBehavior(new(Ann)).Levels!.Single(l => l.NeedId == "rest").Level is > 5 and < 75 && village.Found(Ann, "inn") == true, $"She has slept there: {JsonSerializer.Serialize(village.Of(Ann).Lookout)}");
+    }
+
+    // Bob is there as well, and leaves at the same moment, right after her.
+    private static void BothLeave()
+    {
+        using var village = new Village();
+        village.Set(Bob, "rest", 5); village.Enroll(Bob, "inn");
+        village.Until(Bob, () => village.Stay(Bob) != null);
+        village.Set(Ann, "rest", 5); village.Enroll(Ann, "home");
+        village.Until(Ann, () => village.Stay(Ann) != null);
+        village.Report(Bob, "entered"); village.Report(Ann, "entered"); village.Next();
+        foreach (string who in new[] { Ann, Bob }) { village.Report(who, "occupied"); village.Report(who, "released"); }
+        village.Next();
+        Require(village.Found(Ann, "inn") == true, $"She has slept there: {JsonSerializer.Serialize(village.Of(Ann).Lookout)}");
+    }
+
+    // She's sent away before she has closed her eyes, and somebody gives her a cushion. That's not from the inn either.
+    private static void NoRestAtAll()
+    {
+        using var village = new Village();
+        village.Set(Ann, "rest", 5); village.Enroll(Ann, "home");
+        village.Until(Ann, () => village.Stay(Ann) != null);
+        village.Report(Ann, "entered"); village.Report(Ann, "released"); village.Set(Ann, "rest", 30);
+        village.Next();
+        Require(village.Of(Ann).Lookout != null && village.Found(Ann, "inn") == null, $"She hasn't slept: {JsonSerializer.Serialize(village.Of(Ann).Lookout)}");
     }
 
     // The rain comes before she's done with her stew. What she's had until then counts.

@@ -308,12 +308,15 @@ internal sealed partial class Behavior
             : also == null ? r : Ways(r, routes[0].Place, known, id, hazardActive).FirstOrDefault(also);
         long? since = need == null ? null : mind.Lookout?.Needs.FirstOrDefault(s => s.NeedId == need)?.Since;
         var places = since == null ? null : SeenPlaces(mind.Lookout!);
+        // Where they've found a bite helps with one need. If they also look for something else, a few more of the others have their turn before that, the more often they've been back: 1, 2 to 3, 4 to 7 … times.
+        // Otherwise they'd never get further than that if they soon forget what they've seen (#608).
+        bool othersTurn = mind.Lookout is { } looks && (looks.Again == true || looks.Breaks is int breaks && looks.Needs.Length > 1 && (looks.Vain ?? 0) <= System.Numerics.BitOperations.Log2((uint)breaks) + 1);
         Route? best = null;
         Turn? first = null;
         foreach (var r in routes)
         {
             if (known.ContainsKey(r.Place)) continue;
-            var turn = TurnOf(r, since ?? tick, places, mind.Lookout?.Again == true, society?.Avoid(id, r.Place, tick) == true);
+            var turn = TurnOf(r, since ?? tick, places, othersTurn, society?.Avoid(id, r.Place, tick) == true);
             if (first is { } other && !turn.Before(other) || Open(r) is not { } way) continue;
             best = way;
             first = turn;
@@ -418,7 +421,8 @@ internal sealed partial class Behavior
         out string? exploreNeedId,
         out bool nothingLeft,
         ActionRule? told = null,
-        long rival = 0)
+        long rival = 0,
+        int? rivalWay = null)
     {
         nothingLeft = false;
         exploreScore = 0;
@@ -430,10 +434,11 @@ internal sealed partial class Behavior
         var coveredNeeds = new HashSet<string>(StringComparer.Ordinal);
         // What has never worked for them doesn't keep them from looking for something else (#501). It stays in the running, by what they expect of it.
         bool second = false;
+        Dictionary<string, Route>? onward = null;
         foreach (var opt in Options(mind, identity, known, routes, includeRights: agreements.Count > 0))
         {
             bool failed = NeverWorked(mind, opt.Rule, opt.Target);
-            second = second || !failed && opt.Rule.ActionId == plan?.FollowUp && CanFollow(actor, plan.First, opt, known, hazardActive);
+            second = second || !failed && opt.Rule.ActionId == plan?.FollowUp && CanFollow(actor, plan.First, opt, known, hazardActive, onward ??= Routes(plan.First.Route.Place, known, id).ToDictionary(r => r.Place, StringComparer.Ordinal));
             if (failed) continue;
             if (!Ways(opt.Route, mind.Place, known, id, hazardActive).Any(way =>
                 Score(actor, opt.Rule, tick + way.Distance, way.Distance, opt.FamilyOverride) is > 0 and var s && (!hazardActive || HazardAllows(way, s, hereHazardScore)))) continue;
@@ -490,7 +495,14 @@ internal sealed partial class Behavior
         // A need at 0 doesn't wait. If commitments come up so often that the way never fits in between, it would stay at 0 for good.
         long worth = bestScore + nearest;
         // The one whose turn it is can be far away. If they'd rather do something else than go that far, there may still be a nearer one.
-        bool WorthIt(Route r) => worth - r.Distance > rival;
+        long expected = Expected(mind.Lookout, worth);
+        // If they could do something about another need at 0, they compare what each is worth for each tick of the way. So at home they soon eat, and far from it they look around a bit more
+        // before they go all the way back. Each break makes a long way count half as much, or they'd turn back in front of it each time (#608).
+        bool WorthIt(Route r)
+        {
+            if (worth - r.Distance <= rival) return false;
+            return rivalWay is not int way || (Int128)expected * (way + 1) > (Int128)rival * Math.Max(1, r.Distance >> (mind.Lookout?.Breaks ?? 0));
+        }
         exploreRoute = nothingLeft
             ? NextExplorableRoute(mind, routes, known, hazardActive, r => WorthIt(r) && HazardAllows(r, worth - r.Distance, hereHazardScore), bestNeed)
             : ExploreInTime(mind, known, routes, later(), worth, hazardActive, hereHazardScore, bestNeed, WorthIt);
@@ -501,8 +513,8 @@ internal sealed partial class Behavior
     }
 
     // Whether what the first action gives them would still be enough by the time they get to the second.
-    private bool CanFollow(Participant actor, Option first, Option second, Dictionary<string, Sighting> known, bool hazardActive) =>
-        Routes(first.Route.Place, known, actor.ActorId).FirstOrDefault(r => r.Place == second.Route.Place) is { } liked &&
+    private bool CanFollow(Participant actor, Option first, Option second, Dictionary<string, Sighting> known, bool hazardActive, Dictionary<string, Route> onward) =>
+        onward.TryGetValue(second.Route.Place, out var liked) &&
         Ways(liked, first.Route.Place, known, actor.ActorId, hazardActive).Any(way => Project(actor, first, second, way.Distance) > 0);
 
     private Mind Think(Mind previous, string? context, ActorIdentities directory, PersonalMemory? memory)
@@ -886,7 +898,10 @@ internal sealed partial class Behavior
         if (canConsiderUncoveredExplore && (bestSus != null || plan != null || hereSeverity > 0) &&
             FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
                 hazardActive, hereHazardScore, hereSeverity,
-                out var uncRoute, out _, out string? uncNeed, out _, rival: Math.Max(plan?.Value ?? 0, bestSus?.Score ?? 0)))
+                out var uncRoute, out _, out string? uncNeed, out _, rival: Math.Max(plan?.Value ?? 0, bestSus?.Score ?? 0),
+                rivalWay: plan == null || bestSus?.Score > plan.Value ? bestSus != null && HelpsAtZero(actor, bestSus.Rule.EffectsPerInterval) && !HardlyGetsIn(mind, bestSus.Rule) ? bestSus.Route.Distance : null
+                    // What has never worked for them is no reason to stay, and neither is where they hardly get in.
+                    : HelpsAtZero(actor, plan.First.Rule.Effects) && !NeverWorked(mind, plan.First.Rule, plan.First.Target) ? plan.First.Route.Distance : null))
         {
             bestSus = null;
             plan = null;

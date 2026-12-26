@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using System.Text;
 using SocietySim.Hosting;
 
@@ -7,6 +8,8 @@ namespace SocietySim.Cli;
 internal static class ModuleCommands
 {
     private static readonly JsonSerializerOptions Json = EngineSession.Json;
+    // The plan says itself which list of the manifest has an empty row.
+    private static readonly JsonSerializerOptions ManifestJson = new(Json) { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };
 
     public static int Run(string[] args)
     {
@@ -28,7 +31,7 @@ internal static class ModuleCommands
         }
         if (args is not (["check-config", _] or ["connect", _] or ["connect", _, _] or ["connect", _, _, _]))
             throw new ArgumentException("Usage: modules | check-config MANIFEST | connect MANIFEST [CHECKPOINT [EXPECTED_PAYLOAD_SHA256]]");
-        var manifest = JsonSerializer.Deserialize<HostManifest>(File.ReadAllText(args[1]), Json)
+        var manifest = JsonSerializer.Deserialize<HostManifest>(File.ReadAllText(args[1]), ManifestJson)
             ?? throw new ArgumentException("Missing host manifest.");
         var plan = ModuleCatalog.Check(manifest);
         if (args[0] == "check-config" || !plan.Ready)
