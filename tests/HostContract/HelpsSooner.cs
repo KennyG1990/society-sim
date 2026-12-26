@@ -71,6 +71,33 @@ internal static partial class PromisedOnceContract
             weak.Promise("lunch", "dine", 209, 219).Set("food", 0); weak.Set("strength", strength);
             Require(weak.To(225).Life(200).StartsWith(strength == 28 ? "220>barn 220:snack" : "209:dine"), $"With {strength} strength left: {weak.Life(200)}");
         }
+        // The same if there's nothing else to eat, or if the bread is promised as well, for much later. While they still can, they eat the meal right away. They'd leave it for nothing.
+        foreach (string bread in new[] { "none", "for later", "for later and far" }) foreach (bool strong in new[] { false, true })
+        {
+            int takes = bread == "for later and far" ? 40 : 10, opens = 200 + takes - 1, strength = 2 * takes + (strong ? 20 : 8);
+            using var weak = new Land(directory, 20, bread == "none" ? "home=shift barn=" : "home=shift barn=bread", $"home-barn:{(takes == 40 ? 45 : 20)}", bread: takes == 40 ? 40 : 90);
+            weak.Game.DefineNeed(new("strength", 100, 1)); weak.Game.AddNeed(new("ada", "strength", 100));
+            Require(weak.Game.DefineAction(new("dine", 1, "shift", 1, takes, [new("food", 50), new("strength", -10)])).Applied, "Setup: a meal that takes strength.");
+            if (bread != "none") weak.See("barn", "snack", "bread");
+            weak.To(200).Promise("lunch", "dine", opens, opens + takes);
+            if (bread != "none") weak.Promise("tea", "snack", 2_000, 2_010);
+            weak.Set("food", 0); weak.Set("strength", strength); weak.To(300);
+            Require(weak.Life(200).StartsWith(strong ? takes == 40 ? "245>barn" : "209:dine" : "200:dine"), $"Bread {bread}, {strength} strength: {weak.Life(200)}");
+        }
+        // Dinner takes strength that they won't have any more by then, and there's lunch as well, and an order that takes long. They eat first, whichever it is, and don't begin with the order.
+        foreach (bool ticket in new[] { false, true })
+        {
+            using var two = new Land(directory, 10, "home=stew,shift barn=bread", "home-barn:40", host: true, bread: 90);
+            two.Game.DefineNeed(new("strength", 100, 1)); two.Game.AddNeed(new("ada", "strength", 100));
+            Require(two.Game.DefineAction(new("dine", 1, "shift", 1, 10, [new("food", 50), new("strength", -10)])).Applied, "Setup: a dinner that takes strength.");
+            two.See("barn", "snack", "bread").To(200);
+            two.Game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 60)])); two.Game.ReportFacility(new("ada", "home", "guild", 1, 200, true, true, []));
+            two.Promise("dinner", "dine", 209, 219, importance: 20).Promise("lunch", "eat", 205, 215, importance: 20).Set("food", 0); two.Set("strength", 28);
+            if (ticket) two.Game.PostShortageOrder(new("ticket", "coat", "coat", 1, "torn", "mending", 1, "whole", "home", "guild", 900, Importance: 30));
+            else Require(two.Game.OpenOrder(new("coat", "ada", "coat", 1, "torn", "mending", 1, "whole", "home", "guild", 900, Importance: 30)), "Setup: an order.");
+            two.To(300);
+            Require(two.Zero <= 16, $"{(ticket ? "A ticket" : "An order")} and two meals: {two.Zero} ticks with nothing left, {two.Life(200)}");
+        }
         // They'd be done with both at the same moment. So there's no reason to wait.
         foreach (int opens in new[] { 209, 208 })
         {
