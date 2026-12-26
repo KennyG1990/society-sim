@@ -39,6 +39,7 @@ internal static class SameRoundContract
         ShutStall();
         StillThere();
         EnoughNowAndThen();
+        AtAnEmptyStall();
         WatchesMore();
         Buried();
         BrokenSaves(Path.Combine(directory, "broken.sim"));
@@ -518,6 +519,28 @@ internal static class SameRoundContract
             if (tick % 20 == 0) game.ReportNeedDelta(new("round", $"cup-{tick}", Who, "water", 78 - game.ReadBehavior(new(Who)).Levels![0].Level, tick, "guild", "a cup"));
         }
         Require(log[^1] is { Kind: "act", Tick: < 120 }, $"She looks at each place once, and then comes the far one: {Walk(log)}");
+    }
+
+    // There's a stall in every village, and all of them are empty. On the way to one of them somebody gives her a cup. She hasn't found that there, so she goes on looking where she was.
+    private static void AtAnEmptyStall()
+    {
+        using var game = Town(string.Join(" ", Enumerable.Range(0, 12).Select(i => $"home-v{i}:1")) + " home-far:6", string.Join(" ", Enumerable.Range(0, 12).Select(i => $"v{i}=stall{i}")) + " far=water", 8, g =>
+        {
+            g.DefineNeed(new("water", 100, 1)); g.DefineAction(new("drink", 1, "water", 2, 1, [new("water", 100)]));
+            for (int i = 0; i < 12; i++) g.DefineAction(new($"sip{i}", 1, $"stall{i}", 2, 1, [new("water", 100)]));
+        });
+        Fill(game, "water");
+        game.AddNeed(new(Who, "water", 30)); game.EnrollActor(new(Who, "home"));
+        var log = new List<LifeEvent>();
+        long cup = 0;
+        for (long tick = 1; tick <= 400 && log.All(e => e.Kind != "act"); tick++)
+        {
+            log.AddRange(To(game, tick));
+            if (Ann(game) is not { Place: "home", Step: not null } || tick < cup + 12) continue;
+            cup = tick;
+            game.ReportNeedDelta(new("round", $"cup-{tick}", Who, "water", 78 - game.ReadBehavior(new(Who)).Levels![0].Level, tick, "guild", "a cup"));
+        }
+        Require(log[^1] is { Kind: "act", Step.ActionId: "drink", Tick: < 60 }, $"She looks at each stall once, and then comes the far one: {Walk(log)}");
     }
 
     // She wants more than her threshold, because she would share. That's as good a reason to look, and it doesn't end after a while because she has "enough".

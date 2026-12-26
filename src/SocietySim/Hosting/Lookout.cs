@@ -62,7 +62,7 @@ internal sealed partial class Behavior
         {
             if (Array.Find(actor.Levels, l => l.NeedId == s.NeedId) is not { } need) continue;
             int level = Level(need, tick);
-            bool enough = level * 100L >= (long)needs[s.NeedId].Capacity * mind.Profile.Threshold && level >= WatchBelow(mind, s.NeedId, tick), helped = level > s.Level && Helps(mind.Place, s.NeedId);
+            bool enough = level * 100L >= (long)needs[s.NeedId].Capacity * mind.Profile.Threshold && level >= WatchBelow(mind, s.NeedId, tick), helped = level > s.Level && FoundHere(mind, s.NeedId);
             if (helped && enough || s.Enough is long since && tick - since >= World.Retention) continue;
             found |= helped;
             left.Add(s with { Level = level, Enough = enough ? s.Enough ?? tick : null });
@@ -77,10 +77,13 @@ internal sealed partial class Behavior
         return Put(looks with { Needs = [.. left] }, new(mind.Place, tick) { Found = found || stayed ? true : null });
     }
 
-    // Whether there's something at this place that raises the need.
-    private bool Helps(string place, string need) =>
-        Map.Targets(place).Any(t => targets.TryGetValue(t, out var stock) && byResource.TryGetValue(stock.Last.ResourceId, out var rules) && rules.Any(r => r.Effects.Any(e => e.NeedId == need && e.Delta > 0))) ||
-        OrderedLatestSustainedRules().Any(r => r.SiteId == place && r.EffectsPerInterval.Any(e => e.NeedId == need && e.Delta > 0));
+    // Whether they've just done something here that raises the need. If somebody gives them something while they stand at an empty stall, they haven't found it there.
+    private bool FoundHere(Mind mind, string need)
+    {
+        bool Raises(NeedEffect[] effects) => effects.Any(e => e.NeedId == need && e.Delta > 0);
+        return mind.LastResult is { Kind: "completed" or "interrupted", Step.ActionId: { } done } last && last.Tick == tick && actions.TryGetValue(done, out var rule) && Raises(rule.Effects) ||
+            OrderedLatestSustainedRules().Any(r => r.SiteId == mind.Place && Raises(r.EffectsPerInterval) && StayAt(mind, r) is not { Wins: 0 });
+    }
 
     // What they expect of the next place, if they have something else to do. They learn from looking in vain as they do from an action that failed (#608).
     private static long Expected(Lookout? looks, long worth) => looks?.Vain is int vain ? worth * 2 / (vain + 2) : worth;
