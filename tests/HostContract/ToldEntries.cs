@@ -264,7 +264,10 @@ internal static class ToldEntriesContract
         var (own, byEntry, byReport) = (game.ReadVeracity(new("t1")), game.ReadVeracity(new("t2")), game.ReadVeracity(new("t9")));
         Require(own is { Origin: "t1", Classification: "sincere", ClaimedValue: "fire" } && byEntry is { Origin: "saw", ClaimedValue: "dry" } && byEntry.Classification == byReport.Classification, $"{own} {byEntry} {byReport}");
         game.RecordSocial(new("sorry", 5, "ann", "withdraw", Reference: "saw"));
-        Require(game.ReadVeracity(new("t2")).Classification == "honestError" && game.ReadVeracity(new("t9")).Classification == "honestError", "It was wrong, however she told it.");
+        // Dan hasn't heard that. He tells it further, once as the entry and once as the report.
+        Require(game.RecordSocial(Tell("t10", 5, "dan", "eve", "dry")) && game.RecordSocial(Tell("t11", 5, "dan", "fay", "saw")), "Setup: Dan tells it.");
+        foreach (var (told, truth) in new[] { ("t2", "sincere"), ("t9", "sincere"), ("t10", "honestError"), ("t11", "honestError") })
+            Require(game.ReadVeracity(new(told)).Classification == truth, $"{told}: {game.ReadVeracity(new(told)).Classification}");
         // Bob is glad about what Ann told him. Dan knows the same report, so he can see why.
         game.RecordSocial(new("merit", 5, "ann", "see", Subject: "bob", Predicate: "merit", Value: "steady")); game.RecordChronicle(new("praise", 5, "praise", 50, "Bob did well.", EvidenceIds: ["merit"]));
         game.RecordSocial(Tell("p1", 5, "ann", "bob", "praise")); game.RecordSocial(Tell("p2", 5, "ann", "dan", "merit"));
