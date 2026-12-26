@@ -1,14 +1,19 @@
 #nullable enable
+using System.Text.Json;
 using SocietySim.Hosting;
 
 /// <summary>#617: whoever is already on the way only turns around for something that brings more for the time it still takes.</summary>
-internal static class AlmostThereContract
+internal static partial class AlmostThereContract
 {
     private const string Who = "ann";
 
     public static void Check(string directory)
     {
         FoodAndWater();
+        QuickAndSlow();
+        TwoSteps();
+        NothingLongInBetween();
+        TooLateForTheBite();
         ReallyUrgent();
         BesideIt();
         BestOfThree();
@@ -35,18 +40,29 @@ internal static class AlmostThereContract
         internal Mind Ann => Game.ReadAutonomy(new(Who)).Actor!;
 
         /// <summary>A row of places p0, p1 … with water at p0 and a bite at the end.</summary>
-        internal Road(int bite, int away, int thirst, int food = 40, int water = 100, string? slot = null, string? encoding = null)
+        internal Road(int bite, int away, int thirst, int food = 40, int water = 100, string? slot = null, string? encoding = null, int weight = 3, bool meal = false, int desk = 0, bool shop = false)
         {
             (this.slot, world) = (slot, new(1, "road", ["actorIds", "opportunities", "actionOutcomes"], ["identity", "behavior"]) { CheckpointEncoding = encoding });
             Game = EngineSession.Connect(world, slot);
-            Game.DefineNeed(new("food", 100, 1)); Game.DefineNeed(new("water", 100, thirst, 3));
+            Game.DefineNeed(new("food", 100, 1)); Game.DefineNeed(new("water", 100, thirst, weight));
             Game.DefineResource(new("snack", 1_000_000)); Game.DefineResource(new("water", 1_000_000));
             Game.DefineAction(new("nibble", 1, "snack", 1, 1, [new("food", bite)])); Game.DefineAction(new("drink", 1, "water", 1, 1, [new("water", 100)]));
             // Nobody ever does this if they can have the whole bite.
             Game.DefineAction(new("lick", 1, "snack", 1, 1, [new("food", 1)]));
+            // The same pot can also give them a whole meal, but that takes long.
+            if (meal) Game.DefineAction(new("dine", 1, "snack", 1, 20, [new("food", 60)]));
+            // Farther along the road there's work. It pays, but it makes them hungry, so they need a bite before.
+            int last = away + desk + (shop ? 1 : 0);
+            if (desk > 0) { Game.DefineNeed(new("pay", 100, 1)); Game.DefineResource(new("shift", 1_000_000)); Game.DefineAction(new("work", 1, "shift", 1, 1, [new("pay", 5), new("food", -1)])); Game.SupplyTarget(new("desk", "shift", 900_000, 1)); }
+            // Or there's nothing in the pot, but a stall where they can earn something, and right behind it a counter where they can spend it. Earning by itself isn't worth it to them.
+            if (shop)
+            {
+                Game.DefineNeed(new("coin", 10, 0)); foreach (string what in new[] { "stall", "counter" }) { Game.DefineResource(new(what, 1_000_000)); Game.SupplyTarget(new(what, what, 900_000, 1)); }
+                Game.DefineAction(new("earn", 1, "stall", 1, 1, [new("coin", 5)], Cost: 1_000)); Game.DefineAction(new("buy", 1, "counter", 1, 1, [new("coin", -5), new("food", bite)]));
+            }
             Game.SupplyTarget(new("snack", "snack", 900_000, 1)); Game.SupplyTarget(new("well", "water", 900_000, 1));
-            Game.SetupAutonomy(new([.. Enumerable.Range(0, away + 1).Select(i => new Site("p" + i, [.. new[] { i - 1, i + 1 }.Where(n => n >= 0 && n <= away).Select(n => "p" + n)], i == 0 ? ["well"] : i == away ? ["snack"] : []))], Retention: 1_000));
-            Game.BindActor(new(Who, Who, "person")); Game.AddNeed(new(Who, "food", food)); Game.AddNeed(new(Who, "water", water)); Game.EnrollActor(new(Who, "p0"));
+            Game.SetupAutonomy(new([.. Enumerable.Range(0, last + 1).Select(i => new Site("p" + i, [.. new[] { i - 1, i + 1 }.Where(n => n >= 0 && n <= last).Select(n => "p" + n)], i == 0 ? ["well"] : i == away ? [shop ? "stall" : "snack"] : i == last ? [shop ? "counter" : "desk"] : []))], Retention: 1_000));
+            Game.BindActor(new(Who, Who, "person")); Game.AddNeed(new(Who, "food", food)); Game.AddNeed(new(Who, "water", water)); if (desk > 0) Game.AddNeed(new(Who, "pay", 50)); if (shop) Game.AddNeed(new(Who, "coin", 0)); Game.EnrollActor(new(Who, "p0"));
         }
 
         internal Road To(long until)
@@ -74,6 +90,60 @@ internal static class AlmostThereContract
         }
     }
 
+    // At the end of the road there's also something that takes long: a whole meal in the same pot, or work farther on that they need a bite for. Going back for a drink is better than that, but not better than the bite.
+    private static void QuickAndSlow()
+    {
+        foreach (bool meal in new[] { true, false })
+        {
+            using var road = new Road(8, meal ? 12 : 6, 4, meal: meal, desk: meal ? 0 : 4).To(1_200);
+            Require(road.Did(meal ? "dine" : "nibble") >= (meal ? 10 : 40) && road.Did("drink") > 20, $"{(meal ? "A meal" : "Work")}: {road.Did("nibble")} bites, {road.Did("dine")} meals, {road.Did("drink")} drinks. {road}");
+        }
+        // Here they need both steps to get something to eat. On the way to the first one that counts just the same.
+        using var buys = new Road(10, 6, 2, shop: true).To(1_200);
+        Require(buys.Did("buy") >= 40 && buys.Did("drink") > 20, $"They earn and buy: {buys.Did("buy")} purchases, {buys.Did("drink")} drinks. {buys}");
+    }
+
+    // They're two steps from something to eat: they have to earn it first, and that takes four ticks altogether. A drink is worth a bit more to them, but it takes six. If they're a lot thirstier, it's worth more for the time as well.
+    private static void TwoSteps()
+    {
+        foreach (int water in new[] { 60, 50 })
+        {
+            using var road = new Road(30, 6, 2, shop: true).To(400);
+            for (int i = 0; i < 300 && road.Ann is not { Place: "p4", Step.Destination: "p5" }; i++) road.To(road.Now + 1);
+            Require(road.Ann is { Place: "p4", Step.NextAction: "earn" }, $"Setup: on the way to the stall. {road}");
+            long now = road.Now;
+            foreach (var (need, level) in new[] { ("food", 30), ("water", water) }) road.Game.ReportNeedDelta(new("road", "sun-" + need, Who, need, level - road.Game.ReadBehavior(new(Who)).Levels!.Single(l => l.NeedId == need).Level, now, "guild", "sun"));
+            road.To(now + 12);
+            string first = road.Log.First(e => e.Tick >= now && e.Kind == "act").Step!.ActionId!;
+            Require(first == (water == 60 ? "earn" : "drink"), $"With {water} water left, first they {first}, since {now}: {road}");
+        }
+    }
+
+    // They've nothing left to drink, but the bite is right here, so they take it first. That's no reason to begin something long here that's worth less to them than the drink: a job they've promised, or a nap.
+    private static void NothingLongInBetween()
+    {
+        foreach (string what in new[] { "nothing", "a job", "a job, promised for later", "a nap", "a nap, and a job, promised for later" })
+        {
+            using var road = new Road(15, 9, 1, weight: 1);
+            road.Game.DefineNeed(new("rest", 100, 0)); road.Game.DefineNeed(new("duty", 100, 0)); road.Game.AddNeed(new(Who, "rest", 100)); road.Game.AddNeed(new(Who, "duty", 100));
+            road.Game.DefineResource(new("bell", 1_000)); road.Game.DefineAction(new("ring", 1, "bell", 1, 60, [new("duty", 1)])); road.Game.SupplyTarget(new("bell", "bell", 500, 1)); road.Game.ReviseHabitat(new(1, "attach", "p8", "bell"));
+            road.Game.DefineSustainedActivity(new("nap", 1, "p8", 1, 1, 60, [new("rest", 1)], Importance: 50));
+            road.To(200);
+            for (int i = 0; i < 300 && road.Ann is not { Place: "p7", Step.Destination: "p8" }; i++) road.To(road.Now + 1);
+            Require(road.Ann is { Place: "p7", Step.Destination: "p8" }, $"Setup: on the way to the bite. {road}");
+            long now = road.Now;
+            void Set(string need, int level) => road.Game.ReportNeedDelta(new("road", need + now, Who, need, level - road.Game.ReadBehavior(new(Who)).Levels!.Single(l => l.NeedId == need).Level, now, "guild", "set"));
+            Set("water", 0); Set("food", 5);
+            if (what.StartsWith("a nap")) Set("rest", 20);
+            if (what.Contains("a job")) Require(road.Game.SetCommitment(new(Who, "bell", "guild", 1, "ring", what == "a job" ? now : now + 100, now + 500, 60, "bell")), "Setup: a promise.");
+            road.To(now + 2);
+            Require(road.Game.ReadBehavior(new(Who)).LastDecision?.Intent is { ActionId: "nibble", Score: > 0 and < 8_000 }, $"What the bite is worth is written down, not the drink: {JsonSerializer.Serialize(road.Game.ReadBehavior(new(Who)).LastDecision)}");
+            road.To(now + 80);
+            long? drinks = road.Log.FirstOrDefault(e => e.Tick >= now && e.Kind == "act" && e.Step!.ActionId == "drink")?.Tick - now;
+            Require(road.Did("nibble", now) > 0 && drinks <= 13, $"Nothing left to drink, and {what}: they drink after {drinks}. {road}");
+        }
+    }
+
     // What they're on the way to is in the save already. Opened again in every tick, they live the same life.
     private static void Reopened(string directory)
     {
@@ -98,6 +168,13 @@ internal static class AlmostThereContract
             road.To(now + 2 * at + 4);
             Require(road.Did("drink", now) > 0 && road.Did("nibble", now) == 0, $"Back to the well from p{at}, since {now}: {road}");
         }
+        // The meal is right in front of them and worth nearly as much as the drink, but it takes 20 ticks.
+        using var slow = new Road(1, 3, 1, meal: true).To(100);
+        for (int i = 0; i < 300 && slow.Ann is not { Place: "p1", Step.Destination: "p2" }; i++) slow.To(slow.Now + 1);
+        long then = slow.Now;
+        foreach (var (need, level) in new[] { ("food", 5), ("water", 45) }) slow.Game.ReportNeedDelta(new("road", "sun-" + need, Who, need, level - slow.Game.ReadBehavior(new(Who)).Levels!.Single(l => l.NeedId == need).Level, then, "guild", "sun"));
+        slow.To(then + 5);
+        Require(slow.Did("drink", then) > 0 && slow.Did("dine", then) == 0, $"A drink before the long meal, since {then}: {slow}");
     }
 
     // There's a stall with a bigger bite right beside the small one by now. They were on the way to the small one, but that's no reason not to take the better.
@@ -138,15 +215,33 @@ internal static class AlmostThereContract
     // The same with something promised for later. The bite they're on the way to would make them late, so they don't go on just because they've set off.
     private static void InTimeForLunch()
     {
+        foreach (int water in new[] { 100, 60 })
+        {
+            using var road = new Road(8, 6, 1).To(300);
+            road.Game.DefineResource(new("bell", 1_000)); road.Game.DefineNeed(new("duty", 100, 0)); road.Game.AddNeed(new(Who, "duty", 100));
+            road.Game.DefineAction(new("ring", 1, "bell", 1, 1, [new("duty", 1)])); road.Game.SupplyTarget(new("bell", "bell", 500, 1)); road.Game.ReviseHabitat(new(1, "attach", "p0", "bell"));
+            for (int i = 0; i < 200 && road.Ann is not { Place: "p0", Step.Destination: "p1" }; i++) road.To(road.Now + 1);
+            road.Game.ReportNeedDelta(new("road", "snack", Who, "food", 60 - road.Game.ReadBehavior(new(Who)).Levels!.Single(l => l.NeedId == "food").Level, road.Now, "guild", "a snack"));
+            if (water < 100) road.Game.ReportNeedDelta(new("road", "sun", Who, "water", water - road.Game.ReadBehavior(new(Who)).Levels!.Single(l => l.NeedId == "water").Level, road.Now, "guild", "sun"));
+            long now = road.Now;
+            Require(road.Game.SetCommitment(new(Who, "bell", "guild", 1, "ring", now + 8, now + 10, 100, "bell")), "Setup: a promise.");
+            road.To(now + 12);
+            Require(road.Ann.Goals!.Single().Fulfilled != null, $"They ring the bell at {now + 8}: {road}");
+        }
+    }
+
+    // The bite is nearer and worth more for the time than a drink, but it would make them late for what they've promised. A drink wouldn't, so they turn around for that.
+    private static void TooLateForTheBite()
+    {
         using var road = new Road(8, 6, 1).To(300);
         road.Game.DefineResource(new("bell", 1_000)); road.Game.DefineNeed(new("duty", 100, 0)); road.Game.AddNeed(new(Who, "duty", 100));
         road.Game.DefineAction(new("ring", 1, "bell", 1, 1, [new("duty", 1)])); road.Game.SupplyTarget(new("bell", "bell", 500, 1)); road.Game.ReviseHabitat(new(1, "attach", "p0", "bell"));
-        for (int i = 0; i < 200 && road.Ann is not { Place: "p0", Step.Destination: "p1" }; i++) road.To(road.Now + 1);
-        road.Game.ReportNeedDelta(new("road", "snack", Who, "food", 60 - road.Game.ReadBehavior(new(Who)).Levels!.Single(l => l.NeedId == "food").Level, road.Now, "guild", "a snack"));
+        for (int i = 0; i < 200 && road.Ann is not { Place: "p3", Step.Destination: "p4" }; i++) road.To(road.Now + 1);
         long now = road.Now;
-        Require(road.Game.SetCommitment(new(Who, "bell", "guild", 1, "ring", now + 8, now + 10, 100, "bell")), "Setup: a promise.");
-        road.To(now + 12);
-        Require(road.Ann.Goals!.Single().Fulfilled != null, $"They ring the bell at {now + 8}: {road}");
+        foreach (var (need, level) in new[] { ("food", 10), ("water", 80) }) road.Game.ReportNeedDelta(new("road", "sun-" + need, Who, need, level - road.Game.ReadBehavior(new(Who)).Levels!.Single(l => l.NeedId == need).Level, now, "guild", "sun"));
+        Require(road.Game.SetCommitment(new(Who, "bell", "guild", 1, "ring", now + 7, now + 9, 100, "bell")), "Setup: a promise.");
+        road.To(now + 11);
+        Require(road.Ann.Goals!.Single().Fulfilled != null && road.Log.First(e => e.Tick >= now && e.Kind == "act").Step!.ActionId == "drink", $"A drink and then the bell at {now + 7}: {road}");
     }
 
     // They've promised something for much later, and that's worth more to them than the bite. There's plenty of time for it, so it's no reason to turn around either.
