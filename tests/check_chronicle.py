@@ -148,7 +148,7 @@ def test_pov_isolation_hearsay_and_deception(root: Path, GameConnection) -> None
         assert [n["entryId"] for n in alice_default_tick["nodes"]] == ["c-closure", "c-shortage", "c-bridge"]
         assert {n["entryId"]: n["basis"] for n in alice_default_tick["nodes"]}["c-shortage"] == "hearsay"
 
-        # Expiring social observation & hearsay hides cleanly at until=10 and when asOfTick is omitted.
+        # Expiring social observation & hearsay hides cleanly at until=10. Without asOfTick it is tick 5 now, so it still counts (#581).
         assert g.call("recordSocial", eventId="soc-exp", actorId="carol", tick=5, kind="see",
                       subject="dock", predicate="boat", value="gone", until=10)["applied"]
         assert g.call("recordSocial", eventId="tell-exp", actorId="carol", other="alice",
@@ -158,7 +158,7 @@ def test_pov_isolation_hearsay_and_deception(root: Path, GameConnection) -> None
                       visibility="witnessed")["applied"]
         assert g.call("explainChronicle", entryId="c-exp", view="actor", actorId="alice", asOfTick=9)["nodes"][0]["basis"] == "hearsay"
         assert not g.call("explainChronicle", entryId="c-exp", view="actor", actorId="alice", asOfTick=10)["found"]
-        assert not g.call("explainChronicle", entryId="c-exp", view="actor", actorId="alice")["found"]
+        assert g.call("explainChronicle", entryId="c-exp", view="actor", actorId="alice")["nodes"][0]["basis"] == "hearsay"
 
         # Withdrawing & relaying retraction hides the hearsay link again (both at tick=7 and omitted asOfTick).
         assert g.call("recordSocial", eventId="wd-shortage", actorId="carol", tick=6,
@@ -168,8 +168,10 @@ def test_pov_isolation_hearsay_and_deception(root: Path, GameConnection) -> None
         alice_after_wd = g.call("explainChronicle", entryId="c-closure", view="actor", actorId="alice", asOfTick=7)
         assert [n["entryId"] for n in alice_after_wd["nodes"]] == ["c-closure"]
         alice_wd_status = g.call("chronicleStatus", view="actor", actorId="alice")
-        assert [e["entryId"] for e in alice_wd_status["entries"]] == ["c-bridge", "c-notice", "c-closure"]
-        assert alice_wd_status["totalEntries"] == 3
+        assert {e["entryId"] for e in alice_wd_status["entries"]} == {"c-bridge", "c-notice", "c-closure", "c-exp"}
+        assert alice_wd_status["totalEntries"] == 4
+        alice_later = g.call("chronicleStatus", view="actor", actorId="alice", asOfTick=10)
+        assert [e["entryId"] for e in alice_later["entries"]] == ["c-bridge", "c-notice", "c-closure"]
 
         # Deliberate deception isolation (direct AND relayed Receipt): unexposed lie never grants hearsay visibility.
         assert g.call("recordSocial", eventId="p-liar", actorId="liar", tick=8, kind="personality",
@@ -189,7 +191,7 @@ def test_pov_isolation_hearsay_and_deception(root: Path, GameConnection) -> None
         assert not g.call("explainChronicle", entryId="c-lie-relayed", view="actor", actorId="alice", asOfTick=8)["found"]
         assert not g.call("explainChronicle", entryId="c-lie-relayed", view="actor", actorId="alice")["found"]
         assert not g.call("explainChronicle", entryId="c-lie", view="actor", actorId="bystander", asOfTick=8)["found"]
-        assert g.call("chronicleStatus", view="actor", actorId="alice")["totalEntries"] == 3  # Unexposed deception excluded!
+        assert g.call("chronicleStatus", view="actor", actorId="alice")["totalEntries"] == 4  # Unexposed deception excluded! The dock report still counts until 10.
         liar_view = g.call("explainChronicle", entryId="c-lie", view="actor", actorId="liar", asOfTick=8)
         assert liar_view["found"] and liar_view["nodes"][0]["basis"] == "witnessed"
 
@@ -214,7 +216,8 @@ def test_pov_isolation_hearsay_and_deception(root: Path, GameConnection) -> None
         assert byst_exp_chain["nodes"][0]["causeIds"] == []
         # Historical asOfTick=4 hides later exposed events in chronicleStatus.
         assert g.call("chronicleStatus", view="actor", actorId="alice", asOfTick=4)["totalEntries"] == 3
-        assert g.call("chronicleStatus", view="actor", actorId="alice")["totalEntries"] == 6
+        assert g.call("chronicleStatus", view="actor", actorId="alice")["totalEntries"] == 7
+        assert g.call("chronicleStatus", view="actor", actorId="alice", asOfTick=10)["totalEntries"] == 6
 
         # Depth limits & query filters
         d0 = g.call("explainChronicle", entryId="c-closure", view="world", maxDepth=0)

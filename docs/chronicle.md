@@ -15,7 +15,9 @@ The opt-in `chronicle` module (`chronicleVersion: 1`) records a bounded acyclic 
 | --- | --- | --- |
 | `recordChronicle` | `entryId`, `tick`, `kind`, `salience` (`1`–`100`), `summary` (`<= 512` chars), optional `site`, `actors[]`, `causeIds[]`, `evidenceIds[]`, `witnesses[]`, `visibility` (`"witnessed"` or `"public"`) | Records an immutable chronicle node (`applied: true`). Exact idempotent replay returns `applied: false`; conflicting content raises an error. All `causeIds` must already exist with `parent.Tick <= child.Tick`. |
 | `explainChronicle` | `entryId`, optional `view` (`"world"` or `"actor"`), `actorId`, `asOfTick`, `maxDepth` (`0`–`64`, default `16`) | Traces causal ancestry backward from `entryId`. Returns `{ found, view, rootEntryId, nodes, edges }`. |
-| `chronicleStatus` | optional `view`, `actorId`, `asOfTick`, `site`, `kind`, `involvingActor`, `minSalience`, `sinceTick`, `untilTick`, `limit` (`1`–`256`, default `64`) | Queries matching chronicle entries ordered by `(tick, entryId)` and returns `{ view, totalEntries, entries }`. |
+| `chronicleStatus` | optional `view`, `actorId`, `asOfTick`, `site`, `kind`, `involvingActor`, `minSalience`, `sinceTick`, `untilTick`, `limit` (`1`–`256`, default `64`) | Queries matching chronicle entries ordered by `(tick, entryId)` and returns `{ view, totalEntries, entries }`. `totalEntries` counts all of them; if there are more than `limit`, the latest are shown. |
+
+Without `asOfTick`, both answer for now: the latest tick at which anything has happened in the session. A report that ends later still counts then. Taught lessons count. Other knowledge cards don't, because they can say what will only be known later.
 
 ## Epistemic Isolation Rules (`view: "actor"`)
 

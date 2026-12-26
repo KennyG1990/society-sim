@@ -171,6 +171,10 @@ public sealed partial class EngineSession
             if (activeForDeath && input.Tick >= book.CurrentTick && !HasBlockingCommitments(input.ActorId, input.Tick))
                 ValidateDeathLossSpread(input, grieving, deathHouseholdPeers, input.HomeSite ?? existingHome);
         }
+        // Nobody has died yet. Afterwards it would be too late to refuse (#593).
+        foreach (string related in grieving ?? [])
+            if (!Departed(related) && AffectHookId("auto/death/" + input.EventId + "/" + related) is var hook && affect!.HasEvent(hook))
+                throw new ArgumentException($"Another death already has the ID '{hook}' that the grief for this one needs. Use another eventId.");
         var whereabouts = behavior?.WhereaboutsOf([input.ActorId]);
         var mourners = new List<string>();
         bool applied = book.Record(input, identities!, a => HasBlockingCommitments(a, input.Tick),
@@ -276,7 +280,10 @@ public sealed partial class EngineSession
             string? summary = null;
             if (verified.Witnesses is { Length: > 0 } && memory != null)
             {
-                summary = $"{verified.Kind} at {verified.Site} winners: {string.Join(", ", verified.Winners)}";
+                string Won(Func<string, string> name) => $"{verified.Kind} at {verified.Site} winners: {string.Join(", ", verified.Winners.Select(name))}";
+                summary = Won(w => identities!.DisplayNameOf(w) ?? w);
+                // Names can be longer than IDs. That mustn't be a reason to refuse the contest.
+                if (summary.Length > 4096) summary = Won(w => w);
                 if (obsId.Length > 256 || summary.Length > 4096)
                     throw new ArgumentException("Contest witness observation ID or summary exceeds length limit.");
                 if (memory.HasObservation(obsId))
