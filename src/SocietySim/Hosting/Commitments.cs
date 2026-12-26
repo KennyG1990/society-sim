@@ -359,11 +359,18 @@ internal sealed partial class Behavior
         return rule.Effects.Where(e=>HelpsAtZero(actor,[e]) && done<=helps[e.NeedId].Soon && helps[e.NeedId].ComesFirst(tick)).Select(e=>helps[e.NeedId].Else).DefaultIfEmpty(0).Max();
     }
 
+    // The first moment from then on when they could get up again if they lie down now.
+    private long UpAgain(SustainedActivityRule rest,long then)
+    {
+        long least=Math.Max(then-tick,rest.SafeToInterruptBeforeMin ? 0 : rest.MinDuration), every=rest.SafeInterruptInterval;
+        return tick+(least+every-1)/every*every;
+    }
+
     // As long as they wait for it, whatever else they begin has to be worth more than that. So they don't start on an order just before lunch, or lie down if they wouldn't get up for it.
     private long WaitsForPromise(Mind m,Participant actor,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,SustainedActivityRule? rest=null) =>
         m.Goals==null || !actor.Levels.Any(l=>Level(l,tick)==0) ? 0
             : WhenItHelps(m,actor,identity,known,routes).Values.Where(h=>h.Soon<long.MaxValue && h.Opens>tick && h.ComesFirst(tick) &&
-                (rest==null || h.Importance<rest.Importance || !rest.SafeToInterruptBeforeMin && tick+rest.MinDuration>h.Opens)).Select(h=>Math.Max(h.Then,h.Else)).DefaultIfEmpty(0).Max();
+                (rest==null || h.Importance<rest.Importance || UpAgain(rest,h.Opens)>h.Opens)).Select(h=>Math.Max(h.Then,h.Else)).DefaultIfEmpty(0).Max();
 
     // Everything they know of. What they've promised is compared with it for every place where they could do it, so it's only put together once for each decision.
     private sealed class Overview(GoalState[] goals,Dictionary<string,Sighting> known,List<Route> routes,long at,Option[] all)
