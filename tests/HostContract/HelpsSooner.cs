@@ -105,6 +105,38 @@ internal static partial class PromisedOnceContract
             Require(order.Game.OpenOrder(new("coat", "ada", "coat", 1, "torn", "mending", 1, "whole", "home", "guild", 900, Importance: importance)), "Setup: an order.");
             Require(order.To(207).Kept("lunch") == (importance == 90 ? null : 202), $"An order of importance {importance}: {order.Life(200)}");
         }
+        // Lunch opens in 15 ticks. An order that takes three and is due before that leaves time for it, here and next door. So does a loan they have to bring back there.
+        foreach (string what in new[] { "an order at home", "an order next door", "a loan" })
+        {
+            using var errand = new Land(directory, 20, "home=stew shed=shift barn=bread", "home-shed:1 home-barn:40", host: true, bread: 90);
+            string at = what == "an order at home" ? "home" : "shed";
+            errand.See("barn", "snack", "bread").See("shed", "work", "shift").To(300);
+            errand.Game.ReportFacility(new("ada", at, "guild", 1, 300, true, true, []));
+            errand.Promise("lunch", "eat", 315, 337, importance: 100).Set("food", 0);
+            if (what == "a loan")
+            {
+                errand.Game.BindActor(new("house", "house", "institution")); errand.Game.BindActor(new("keeper", "keeper", "person")); errand.Game.AddNeed(new("keeper", "pay", 100)); errand.Game.EnrollActor(new("keeper", "shed"));
+                errand.Game.BorrowAsset(new("kit", "tool", "house", "house", "ada", "guild", "lent", 300, "home", "good", 304, [new AssetReturnSite("shed")], ["keeper"], Importance: 30));
+            }
+            else
+            {
+                errand.Game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 3)]));
+                Require(errand.Game.OpenOrder(new("coat", "ada", "coat", 1, "torn", "mending", 1, "whole", at, "guild", 312, Importance: 30)), "Setup: an order.");
+            }
+            errand.To(340);
+            bool done = what == "a loan" ? errand.Game.AssetStatus(new("kit")).Assets.Single().HolderId != "ada" : errand.Game.OrderStatus(new("coat")).Status == "delivered";
+            Require(done && errand.Kept("lunch") == 315, $"Lunch at 315 and {what}: {done}, lunch {errand.Kept("lunch")}, {JsonSerializer.Serialize(errand.Ada.LastResult)}");
+        }
+        // The bed is next door. If they'd be back at the table too late, they don't lie down. Otherwise they do, also if lunch is just as important as the nap.
+        foreach (int spare in new[] { 0, 3 })
+        {
+            using var next = new Land(directory, 20, "home=stew bedroom= barn=bread", "home-bedroom:1 home-barn:28", bread: 90);
+            next.Game.DefineSustainedActivity(new("doze", 1, "bedroom", 1, 1, 200, [new("fun", 2)], Importance: 50));
+            next.See("barn", "snack", "bread").To(300).Promise("lunch", "eat", 306, 326 + spare).Set("food", 0); next.Set("fun", 20);
+            bool dozes = false;
+            for (; next.Now < 306; next.To(next.Now + 1)) dozes |= next.Game.SustainedActivityStatus(new("ada")).Active.Any(a => a.ActivityId == "doze");
+            Require(dozes == (spare > 0), $"The bed is next door, {spare} ticks to spare. They lie down: {dozes}. {next.Life(300)}");
+        }
         // The bread is promised as well, for much later. It still counts as what they do without.
         using (var later = new Land(directory, 2, "home=stew,bed barn=bread", "home-barn:28", stew: 20, bread: 90))
         {
@@ -124,10 +156,10 @@ internal static partial class PromisedOnceContract
     }
 
     // They're asleep when lunch opens. They could also dance right here, and that's worth more to them than the stew. But lunch is what they've waited for instead of the bread far away, so they get up for it.
-    // An order doesn't wake them just before that. It does if they'd sleep through lunch anyway.
+    // An order doesn't wake them just before that. It does if it's worth more, or if they'd sleep through lunch anyway.
     private static void GetsUpForLunch(string directory)
     {
-        foreach (var (what, importance, up) in new[] { ("a dance", 50, "212 obligation"), ("an order", 60, "212 obligation"), ("an order", 20, "210 order") })
+        foreach (var (what, importance, order, up) in new[] { ("a dance", 50, 0, "212 obligation"), ("an order", 60, 50, "212 obligation"), ("an order", 60, 100, "210 order"), ("an order", 20, 50, "210 order") })
         {
             using var asleep = new Land(directory, 4, "home=stew,toy barn=bread", "home-barn:28", host: what == "an order", stew: 20, bread: 90);
             asleep.See("barn", "snack", "bread").To(200).Set("rest", 5);
@@ -142,7 +174,7 @@ internal static partial class PromisedOnceContract
                     else
                     {
                         asleep.Game.DefineProcedure(new("mending", 1, [new("sew", "torn", "whole", 60)])); asleep.Game.ReportFacility(new("ada", "home", "guild", 1, 210, true, true, []));
-                        Require(asleep.Game.OpenOrder(new("coat", "ada", "coat", 1, "torn", "mending", 1, "whole", "home", "guild", 900, Importance: 50)), "Setup: an order.");
+                        Require(asleep.Game.OpenOrder(new("coat", "ada", "coat", 1, "torn", "mending", 1, "whole", "home", "guild", 900, Importance: order)), "Setup: an order.");
                     }
                 }
                 if (asleep.Game.SustainedActivityStatus(new("ada")).Active is not [var now]) continue;

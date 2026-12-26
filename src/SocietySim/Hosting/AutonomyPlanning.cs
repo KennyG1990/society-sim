@@ -356,15 +356,13 @@ internal sealed partial class Behavior
     // What the best thing for a need is worth while it waits for a later commitment, otherwise 0. An order or a return worth
     // less waits as well, so it's no reason to get up either.
     private long WaitingNeed(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known,
-        List<Route> routes, bool hazardActive, long hereHazardScore, SustainedActivityRule? asleep = null)
+        List<Route> routes, bool hazardActive, long hereHazardScore)
     {
         if (mind.Goals == null || !(actor.Levels.Any(l => Level(l, tick) * 100 < needs[l.NeedId].Capacity * mind.Profile.Threshold)
             || HasActiveNeedWatchBelow(mind, actor, tick))) return 0;
         var (best, now) = PlanForNeeds(mind, actor, identity, known, routes,
             () => Ahead(mind, actor, identity, known, routes, hazardActive, hereHazardScore), hazardActive, hereHazardScore);
-        // If they'd sleep through what they've promised, it's no reason to stay in bed.
-        long promised = asleep != null && WaitsForPromise(mind, actor, identity, known, routes, asleep) > 0 ? 0 : WaitsForPromise(mind, actor, identity, known, routes);
-        return Math.Max(ReferenceEquals(best, now) ? 0 : best!.Value, promised);
+        return ReferenceEquals(best, now) ? 0 : best!.Value;
     }
 
     // Whether there is an unseen place they'd go to now, for a need or for an open commitment they know no place for.
@@ -608,7 +606,11 @@ internal sealed partial class Behavior
         List<Appointment> Later() => later ??= Ahead(mind, actor, identity, known, routes, hazardActive, hereHazardScore);
         var (bestForNeeds, plan) = wants ? PlanForNeeds(mind, actor, identity, known, routes, Later, hazardActive, hereHazardScore) : default;
         // The best thing for a need can wait for a commitment. Whatever doesn't leave time for that itself still has to be worth more than what waits.
-        long waitingNeed = ReferenceEquals(bestForNeeds, plan) ? 0 : bestForNeeds!.Value, waiting = Math.Max(waitingNeed, WaitsForPromise(mind, actor, identity, known, routes));
+        long waitingNeed = ReferenceEquals(bestForNeeds, plan) ? 0 : bestForNeeds!.Value;
+        var lunch = WaitsFor(mind, actor, identity, known, routes, Later);
+        long waiting = Math.Max(waitingNeed, lunch?.Value ?? 0), all = waiting;
+        // A loan that they can bring back in time doesn't have to wait for lunch.
+        long HoldsBack(AssetReturnOffer? offer) => offer != null && !KeepsFrom(lunch, offer.Score, (offer.SiteId, tick + offer.Path.Distance + 1), known) ? waitingNeed : all;
         Plan? forGoal = null;
         if (Planner!=null)
         {
@@ -633,7 +635,7 @@ internal sealed partial class Behavior
             : default;
         var assetOffer = assetPlan.Offer;
         var rawAssetOffer = assetOffer;
-        if (assetOffer != null && (plan != null || waiting > 0) && assetOffer.Score <= Math.Max(plan?.Value ?? 0, waiting))
+        if (assetOffer != null && (plan != null || HoldsBack(assetOffer) > 0) && assetOffer.Score <= Math.Max(plan?.Value ?? 0, HoldsBack(assetOffer)))
             assetOffer = null;
         long assetValue = assetOffer?.Score ?? 0;
 
@@ -653,7 +655,7 @@ internal sealed partial class Behavior
              WouldExplore(mind, actor, identity, known, routes, Later, hazardActive, hereHazardScore)) ||
             (Planner != null && mind.Goals != null &&
              FindActionableSustainedObligation(mind, actor, identity, known, routes, candidate.Rule.Importance, hazardActive, hereHazardScore) != null) ||
-            (rawAssetOffer != null && rawAssetOffer.Score > waiting && rawAssetOffer.Asset.ActiveLoan is { } susLoan &&
+            (rawAssetOffer != null && rawAssetOffer.Score > HoldsBack(rawAssetOffer) && rawAssetOffer.Asset.ActiveLoan is { } susLoan &&
              (susLoan.Importance >= candidate.Rule.Importance || susLoan.DueTick <= tick));
 
         if (shortages.Count>0)
@@ -718,6 +720,8 @@ internal sealed partial class Behavior
             // They know the way back to where they waited, also if they'd have forgotten it by now.
             var ways=mind.WaitsAt?.Roads is {} old ? With(known,old) : known;
             var choice=FindWork(mind,b,identity,ways,ReferenceEquals(ways,known) ? routes : Routes(mind.Place,ways,id),out string blocker,shortages:required,dares:worthTheWay,times:times);
+            // Neither does an order.
+            if (choice!=null && !KeepsFrom(lunch,value,times.Done,known)) waiting=waitingNeed;
             // Work ends a visit even while it can't start. Otherwise the order interrupts the same visit again and again (#391).
             string workReason=b.ShortageTicketId!=null ? "shortage" : "order";
             if (blocker=="capacityHeld" && b.Deposit==null && assetOffer==null)
@@ -730,7 +734,7 @@ internal sealed partial class Behavior
                 plan=Search(mind,actor,Options(mind,identity,known,routes,includeRights:agreements.Count>0).Where(o=>
                     o.Rule.Effects.Any(e=>e.Delta>0 && required.Contains(e.NeedId))),known,hazardActive,hereHazardScore);
             }
-            if (assetOffer != null && (plan != null || waiting > 0) && assetOffer.Score <= Math.Max(plan?.Value ?? 0, waiting))
+            if (assetOffer != null && (plan != null || HoldsBack(assetOffer) > 0) && assetOffer.Score <= Math.Max(plan?.Value ?? 0, HoldsBack(assetOffer)))
             {
                 assetOffer = null;
                 assetValue = 0;
@@ -866,7 +870,7 @@ internal sealed partial class Behavior
                 bestSus = null;
         }
         long topCompetitor = Math.Max(plan?.Value ?? 0, Math.Max(assetValue, orderActionable ? orderScore : 0));
-        if (bestSus != null && (bestSus.Score <= topCompetitor || bestSus.Score <= Math.Max(waitingNeed, WaitsForPromise(mind, actor, identity, known, routes, bestSus.Rule)) && !HelpsAtZero(actor, bestSus.Rule.EffectsPerInterval)))
+        if (bestSus != null && (bestSus.Score <= topCompetitor || bestSus.Score <= Math.Max(waitingNeed, lunch != null && SleepsThrough(lunch, bestSus.Rule, tick + bestSus.Route.Distance, known) ? lunch.Value : 0) && !HelpsAtZero(actor, bestSus.Rule.EffectsPerInterval)))
             bestSus = null;
         long rival = Math.Max(Math.Max(plan?.Value??0, assetValue), bestSus?.Score ?? 0);
         var search = assigned || thinking ? null
@@ -1034,7 +1038,7 @@ internal sealed partial class Behavior
                     };
             }
         }
-        if (!assigned && carryingRoute==null && !blockedForShelter && Coordinator != null && Coordinator.TryOrganize(mind, plan == null && waiting == 0 && exploreOverrideRoute == null))
+        if (!assigned && carryingRoute==null && !blockedForShelter && Coordinator != null && Coordinator.TryOrganize(mind, plan == null && waitingNeed == 0 && exploreOverrideRoute == null))
             return ClearDiscretionaryForPreemption(mind, "shared") with { Due = tick + 1, Priority = Urgency(mind.Profile, tick + 1) };
         // With an order in hand they wait where they are, or leave for a commitment. They don't go home, and they only look around for a need at 0.
         // The same if what helps a need at 0 is promised for a moment that comes soon. Then they only look around for something else they need.

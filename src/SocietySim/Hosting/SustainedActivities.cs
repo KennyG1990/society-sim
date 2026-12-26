@@ -445,14 +445,16 @@ internal sealed partial class Behavior
         List<Route> routes,
         bool hazardActive,
         long hereHazardScore,
-        Func<long> waiting)
+        Func<long> waiting,
+        Func<Appointment?> lunch)
     {
         if (!carrying.TryGetValue(m.Profile.ActorId, out var oid) || !batches.TryGetValue(oid, out var batch))
             return false;
         if (batch.Order.Importance < ruleImportance) return false;
         long orderScore = OrderValue(m, identity, batch);
-        return FindWork(m, batch, identity, known, routes, out _, dares: hazardActive ? way => HazardAllows(way, orderScore, hereHazardScore) : null) != null &&
-            orderScore > waiting();
+        var times = new OrderTimes();
+        return FindWork(m, batch, identity, known, routes, out _, dares: hazardActive ? way => HazardAllows(way, orderScore, hereHazardScore) : null, times: times) != null &&
+            orderScore > waiting() && !KeepsFrom(lunch(), orderScore, times.Done, known);
     }
 
     private string? FindDueSustainedObligation(Mind m, int ruleImportance, ActorIdentity? identity)
@@ -558,12 +560,14 @@ internal sealed partial class Behavior
         int ruleImportance,
         bool hazardActive,
         long hereHazardScore,
-        Func<long> waiting)
+        Func<long> waiting,
+        Func<Appointment?> lunch)
     {
         if (ids == null || !HasBorrowedAsset(m.Profile.ActorId)) return null;
         var offer = PlanDueAssetReturn(m, ids, known, routes, hazardActive, hereHazardScore).Offer;
         return offer != null && offer.Asset.ActiveLoan is { } loan &&
-            (loan.Importance >= ruleImportance || loan.DueTick <= tick) && offer.Score > waiting()
+            (loan.Importance >= ruleImportance || loan.DueTick <= tick) && offer.Score > waiting() &&
+            !KeepsFrom(lunch(), offer.Score, (offer.SiteId, tick + offer.Path.Distance + 1), known)
             ? offer.AssetId
             : null;
     }
@@ -695,13 +699,16 @@ internal sealed partial class Behavior
             return ("endEarly", hardReason, null);
 
         long? waits = null;
-        long Waiting() => waits ??= WaitingNeed(m, actor, identity, known, routes, hazardActive, hereHazardScore, rule);
+        long Waiting() => waits ??= WaitingNeed(m, actor, identity, known, routes, hazardActive, hereHazardScore);
+        // If they'd sleep through what they've promised, it's no reason to stay in bed.
+        Appointment? Lunch() => WaitsFor(m, actor, identity, known, routes, () => Ahead(m, actor, identity, known, routes, hazardActive, hereHazardScore)) is { } lunch &&
+            !SleepsThrough(lunch, rule, occ.StartedAt, known) ? lunch : null;
         string? softReason = null;
         if (FindActionableSustainedObligation(m, actor, identity, known, routes, rule.Importance, hazardActive, hereHazardScore) != null)
             softReason = "obligation";
-        else if (FindActionableSustainedAsset(m, ids, known, routes, rule.Importance, hazardActive, hereHazardScore, Waiting) != null)
+        else if (FindActionableSustainedAsset(m, ids, known, routes, rule.Importance, hazardActive, hereHazardScore, Waiting, Lunch) != null)
             softReason = "borrowedAsset";
-        else if (HasActionableSustainedOrder(m, rule.Importance, identity, known, routes, hazardActive, hereHazardScore, Waiting))
+        else if (HasActionableSustainedOrder(m, rule.Importance, identity, known, routes, hazardActive, hereHazardScore, Waiting, Lunch))
             softReason = "order";
         else if (elapsed >= rule.MinDuration && IsSustainedRecovered(rule, actor, tick))
             softReason = "recovered";

@@ -306,9 +306,9 @@ internal sealed partial class Behavior
     /// <summary>What helps with a need at 0.</summary>
     private sealed class Help
     {
-        /// <summary>When the first thing helps that they've promised for soon or for now, when it opens, what it's worth then, and how important it is.</summary>
-        internal long Soon=long.MaxValue, Opens, Then;
-        internal int Importance;
+        /// <summary>When the first thing helps that they've promised for soon or for now. For soon, it also says which promise that is.</summary>
+        internal long Soon=long.MaxValue;
+        internal string? Goal;
         /// <summary>When the first thing helps that they haven't promised.</summary>
         internal long Free=long.MaxValue;
         /// <summary>What they've promised for another time, how long that takes and how much it gives.</summary>
@@ -332,17 +332,17 @@ internal sealed partial class Behavior
             var own=m.Goals!.Where(g=>Matches(g.Rule,o.Rule.ActionId,o.Target.TargetId) && StillToCome(g)!=null).ToArray();
             bool right=o.Rule.AgreementOnly!=true || InTimeForRight(identity,o.Rule,o.Target,o.Route,out _);
             bool Allowed(Func<Route,long> value) => !danger || Ways(o.Route,m.Place,known,identity.ActorId,true).Any(way=>HazardAllows(way,value(way),0));
-            (long Done,long Opens,long Then,int Importance) soon=(long.MaxValue,0,0,0);
+            (long Done,string? Goal) soon=(long.MaxValue,null);
             var open=own.Where(g=>Fits(g,there,done,identity)).ToArray();
-            if (open.Length>0) { if (open.Any(g=>Allowed(way=>WorthThen(m,actor,g,o,way)))) soon=(done,tick,worth,0); }
+            if (open.Length>0) { if (open.Any(g=>Allowed(way=>WorthThen(m,actor,g,o,way)))) soon=(done,null); }
             // If they'd only get there after it has opened, and it's too late then, there's nothing to wait for.
             else foreach (var g in SoonFor(m,actor,o.Rule,o.Target.TargetId,o.Route.Distance,identity,known,routes))
-                if (StillToCome(g) is {} opens && opens>=there && opens+o.Rule.Duration<soon.Done && Allowed(way=>WorthThen(m,actor,g,o,way))) soon=(opens+o.Rule.Duration,opens,WorthThen(m,actor,g,o,o.Route),g.Rule.Importance);
+                if (StillToCome(g) is {} opens && opens>=there && opens+o.Rule.Duration<soon.Done && Allowed(way=>WorthThen(m,actor,g,o,way))) soon=(opens+o.Rule.Duration,g.Rule.GoalId);
             if (soon.Done==long.MaxValue && (!right || !Allowed(_=>worth))) continue;
             foreach (var e in o.Rule.Effects.Where(e=>HelpsAtZero(actor,[e])))
             {
                 var help=helps[e.NeedId];
-                if (soon.Done<long.MaxValue) { if (soon.Done<help.Soon) (help.Soon,help.Opens,help.Then,help.Importance)=soon; continue; }
+                if (soon.Done<long.MaxValue) { if (soon.Done<help.Soon) (help.Soon,help.Goal)=soon; continue; }
                 help.Else=Math.Max(help.Else,worth);
                 if (own.Length==0) help.Free=Math.Min(help.Free,done);
                 else help.Promised.Add((done-tick,e.Delta));
@@ -359,18 +359,24 @@ internal sealed partial class Behavior
         return rule.Effects.Where(e=>HelpsAtZero(actor,[e]) && done<=helps[e.NeedId].Soon && helps[e.NeedId].ComesFirst(tick)).Select(e=>helps[e.NeedId].Else).DefaultIfEmpty(0).Max();
     }
 
-    // The first moment from then on when they could get up again if they lie down now.
-    private long UpAgain(SustainedActivityRule rest,long then)
+    // What they wait for with nothing left: a promise that isn't open yet and helps before everything else. Its value includes what they do without for it.
+    private Appointment? WaitsFor(Mind m,Participant actor,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,Func<List<Appointment>> later)
     {
-        long least=Math.Max(then-tick,rest.SafeToInterruptBeforeMin ? 0 : rest.MinDuration), every=rest.SafeInterruptInterval;
-        return tick+(least+every-1)/every*every;
+        if (m.Goals==null || !actor.Levels.Any(l=>Level(l,tick)==0)) return null;
+        var goals=WhenItHelps(m,actor,identity,known,routes).Values.Where(h=>h.Goal!=null && h.ComesFirst(tick)).Select(h=>h.Goal!).ToArray();
+        return goals.Length==0 ? null : later().Where(a=>goals.Contains(a.Rule.GoalId,StringComparer.Ordinal)).MaxBy(a=>a.Value);
     }
 
-    // As long as they wait for it, whatever else they begin has to be worth more than that. So they don't start on an order just before lunch, or lie down if they wouldn't get up for it.
-    private long WaitsForPromise(Mind m,Participant actor,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,SustainedActivityRule? rest=null) =>
-        m.Goals==null || !actor.Levels.Any(l=>Level(l,tick)==0) ? 0
-            : WhenItHelps(m,actor,identity,known,routes).Values.Where(h=>h.Soon<long.MaxValue && h.Opens>tick && h.ComesFirst(tick) &&
-                (rest==null || h.Importance<rest.Importance || UpAgain(rest,h.Opens)>h.Opens)).Select(h=>Math.Max(h.Then,h.Else)).DefaultIfEmpty(0).Max();
+    // Until then, an order or a loan has to be worth more than that, or they have to be done with it and back in time. Otherwise it keeps them from lunch.
+    private bool KeepsFrom(Appointment? lunch,long worth,(string Site,long At)? done,Dictionary<string,Sighting> known) =>
+        lunch!=null && worth<=lunch.Value && !(done is {} end && LeavesTimeFor(lunch,end.Site,tick,known,worth,end.At-tick));
+
+    // Whoever lies down there then has to get up for it, and be back in time. Some long activities can only be interrupted at certain moments.
+    private bool SleepsThrough(Appointment lunch,SustainedActivityRule rest,long lies,Dictionary<string,Sighting> known)
+    {
+        long least=Math.Max(lunch.Start-lies,rest.SafeToInterruptBeforeMin ? 0 : rest.MinDuration), every=rest.SafeInterruptInterval, up=lies+(least+every-1)/every*every;
+        return lunch.Rule.Importance<rest.Importance || !Between(rest.SiteId,lunch,known,lunch.Value).Any(back=>up+back<=lunch.Latest);
+    }
 
     // Everything they know of. What they've promised is compared with it for every place where they could do it, so it's only put together once for each decision.
     private sealed class Overview(GoalState[] goals,Dictionary<string,Sighting> known,List<Route> routes,long at,Option[] all)
