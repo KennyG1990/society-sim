@@ -25,6 +25,7 @@ internal static class SameRoundContract
         Refused();
         NotWorthTheWay();
         AroundTheStorm();
+        ThroughTheFire();
         ShopNextDoor();
         NearOnesMoreOften();
         FromNearer();
@@ -266,6 +267,27 @@ internal static class SameRoundContract
             }
             Require(string.Join(" ", walk).StartsWith(storm ? "c home road z b z home storm sing c" : "c home road z b z home sing z b z home"), $"With a storm: {storm}. {string.Join(" ", walk)}");
         }
+    }
+
+    // The only way to the bakery leads through a fire. She has never been there, but she has nothing left, so finding something is worth 10,000 to her, less the way.
+    private static void ThroughTheFire()
+    {
+        foreach (var (severity, bakery, goes) in new[] { (1, "back", true), (30, "back", true), (49, "back", true), (50, "back", false), (100, "back", false), (30, "gate", true) })
+        {
+            using var game = Town("home-gate:2 home-road:1 gate-back:1", bakery + "=bread", 5, g => { g.DefineNeed(new("food", 100, 1)); g.DefineAction(new("eat", 1, "bread", 2, 1, [new("food", 100)])); });
+            Fill(game, "bread");
+            game.AddNeed(new(Who, "food", 0)); game.EnrollActor(new(Who, "home"));
+            game.ReportHazard(new("fire", "site", severity, "fire", 0, 5_000, 1, "watch", ["gate"]));
+            var log = To(game, 300);
+            Require(goes ? Did(log, "eat") < 12 : log.All(e => e.Kind != "arrived" || e.SiteId is "home" or "road"), $"A fire of {severity}: {Walk(log.Take(30))}");
+        }
+        // In a storm out in the open nobody looks around for food, not even in the weakest.
+        using var storm = Town("home-road:1 road-back:1", "back=bread", 5, g => { g.DefineNeed(new("food", 100, 1)); g.DefineAction(new("eat", 1, "bread", 2, 1, [new("food", 100)])); });
+        Fill(storm, "bread"); storm.ReviseHabitat(new(1, "shelter", "home"));
+        storm.AddNeed(new(Who, "food", 0)); storm.EnrollActor(new(Who, "home"));
+        storm.ReportHazard(new("storm", "global", 1, "rain", 0, 200, 1, "watch"));
+        Require(To(storm, 100).All(e => e.Kind != "arrived"), "She stays under her roof.");
+        Require(Did(To(storm, 220), "eat") < 210, "And goes when it's over.");
     }
 
     // A shop next door, a meal every 100 ticks, and villages far away that have nothing. By the time she's hungry again she has forgotten the shop. It's still where she looks first.

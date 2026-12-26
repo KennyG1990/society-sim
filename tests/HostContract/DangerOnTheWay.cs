@@ -1047,16 +1047,19 @@ internal static partial class DangerOnTheWayContract
             long from = land.Now + 8;
             land.To(land.Now + 200);
             string before = "", at = "";
+            // They may look at a place in danger that they've never seen, and leave again if there's nothing. But only once.
+            string? came = null;
+            var looked = new HashSet<string>();
             foreach (var e in land.Log.Where(e => e.Kind != "idle"))
             {
                 if (e.Kind != "arrived") { if (e.Kind is "act" or "completed") before = ""; continue; }
-                Require(!danger.ContainsKey(at) || e.SiteId != before || e.Tick <= from, $"Seed {seed}: in and out of {at} at {e.Tick}, {string.Join(" ", danger)}, bread at {pantries}, {string.Join(" ", roads)}: {land}");
-                (before, at) = (at, e.SiteId!);
+                Require(!danger.ContainsKey(at) || e.SiteId != before || e.Tick <= from || came == "explore" && looked.Add(at), $"Seed {seed}: in and out of {at} at {e.Tick}, {string.Join(" ", danger)}, bread at {pantries}, {string.Join(" ", roads)}: {land}");
+                (before, at, came) = (at, e.SiteId!, e.Step?.Purpose);
                 if (danger.ContainsKey(at) && e.Tick > from) System.Threading.Interlocked.Increment(ref passed);
             }
             if (land.Mind.Step == null && land.Level("food") == 0) System.Threading.Interlocked.Increment(ref stayed);
         });
-        Require(passed > 300 && stayed > 5, $"Setup: {passed} times in danger, {stayed} stayed out for good.");
+        Require(passed > 300 && stayed > 3, $"Setup: {passed} times in danger, {stayed} stayed out for good.");
     }
 
     private static void Same(string root)
