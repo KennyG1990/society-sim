@@ -283,18 +283,26 @@ internal sealed partial class Behavior
     }
 
     // What somebody has promised to do later, they don't do for a need before. But once it's over it no longer matters, and a need at 0 doesn't wait (#579).
-    private bool KeptForPromise(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity) =>
-        m.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target) && StillToCome(g)!=null)==true &&
-        (!HelpsAtZero(actor,rule.Effects) || MeantForSoon(m,rule,target,distance,identity));
+    private bool KeptForPromise(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes) =>
+        Promised(m,rule,target) && (!HelpsAtZero(actor,rule.Effects) || MeantForSoon(m,actor,rule,target,distance,identity,known,routes));
 
-    // Whoever began it when they get there would still be busy when the window opens in which they've promised it, and there'd be no time for it afterwards.
-    // With nothing left just before each window they'd miss it every time.
-    private bool MeantForSoon(Mind m,ActionRule rule,string target,int distance,ActorIdentity identity)
+    private bool Promised(Mind m,ActionRule rule,string target) => m.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target) && StillToCome(g)!=null)==true;
+
+    // Whoever does it as soon as they get there would miss the window in which they've promised it: they'd be busy when it opens or only arrive then, with no
+    // time for it afterwards. With nothing left just before each window they'd miss it every time.
+    private bool MeantForSoon(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes)
     {
         long there=tick+distance, done=there+rule.Duration;
         var promised=m.Goals!.Where(g=>Matches(g.Rule,rule.ActionId,target)).ToArray();
-        return !promised.Any(g=>Fits(g,there,done,identity)) && promised.Any(g=>StillToCome(g) is {} opens && opens>there && opens<done &&
-            Fits(g,opens,opens+rule.Duration,identity) && !Fits(g,done,done+rule.Duration,identity));
+        if (promised.Any(g=>Fits(g,there,done,identity))) return false;
+        Option[]? all=null;
+        Option[] All() => all??=Options(m,identity,known,routes,true).ToArray();
+        // There's no point in waiting if they'd be too late everywhere, unless something else helps them until then.
+        long First(GoalState g) => All().Any(o=>!Promised(m,o.Rule,o.Target.TargetId) && Score(actor,o.Rule,tick+o.Route.Distance,o.Route.Distance,o.FamilyOverride)>0 &&
+                HelpsAtZero(actor,[..o.Rule.Effects.Where(e=>rule.Effects.Any(x=>x.NeedId==e.NeedId && x.Delta>0))])) ? tick
+            : tick+All().Where(o=>Matches(g.Rule,o.Rule.ActionId,o.Target.TargetId)).Select(o=>o.Route.Distance).DefaultIfEmpty(distance).Min();
+        return promised.Any(g=>StillToCome(g) is {} opens && opens<done && !Fits(g,done,done+rule.Duration,identity) &&
+            Math.Max(opens,First(g)) is var next && Fits(g,next,next+rule.Duration,identity));
     }
 
     private bool Fits(GoalState g,long start,long finish,ActorIdentity? identity=null)

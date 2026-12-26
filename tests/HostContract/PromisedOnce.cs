@@ -17,6 +17,8 @@ internal static partial class PromisedOnceContract
         EveryDay(directory);
         JustBefore(directory);
         MeanwhileTheyLive(directory);
+        SeveralPlaces(directory);
+        WhileTheyWait(directory);
         TheyStay(directory);
         Agreed(directory);
         OtherThingsStay(directory);
