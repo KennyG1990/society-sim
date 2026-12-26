@@ -32,7 +32,9 @@ internal static class SaveEdits
     }
 
     /// <summary>What a save of any encoding says.</summary>
-    internal static JsonObject Read(string slot) => Read(File.ReadAllBytes(slot), out _, out _);
+    internal static JsonObject Read(string slot) => Text(File.ReadAllBytes(slot));
+
+    internal static JsonObject Text(byte[] save) => Read(save, out _, out _);
 
     private static JsonObject Read(byte[] raw, out int body, out bool plain)
     {
@@ -42,6 +44,28 @@ internal static class SaveEdits
         using var source = new MemoryStream(raw, body + 32, raw.Length - body - 32);
         using Stream text = plain ? source : new BrotliStream(source, CompressionMode.Decompress);
         return JsonNode.Parse(text)!.AsObject();
+    }
+
+    /// <summary>The same save with something else in it. If it can't be sealed any more, the engine will find that out itself.</summary>
+    internal static byte[] Edited(byte[] raw, Action<JsonObject> edit)
+    {
+        var save = Read(raw, out int body, out bool plain);
+        edit(save);
+        try { Seal(save); }
+        catch (Exception e) when (e is not OutOfMemoryException) { }
+        return Packed(raw[..body], save, plain);
+    }
+
+    private static byte[] Packed(byte[] header, JsonObject save, bool plain)
+    {
+        byte[] payload = Encoding.UTF8.GetBytes(save.ToJsonString());
+        if (!plain)
+        {
+            using var packed = new MemoryStream();
+            using (var brotli = new BrotliStream(packed, CompressionLevel.Fastest, leaveOpen: true)) brotli.Write(payload);
+            payload = packed.ToArray();
+        }
+        return [.. header, .. SHA256.HashData(payload), .. payload];
     }
 
     private static string? TryOpen(HostManifest manifest, string slot, Action<JsonObject> edit, bool seal, Action<EngineSession>? use = null)
@@ -56,15 +80,8 @@ internal static class SaveEdits
         if (seal) Seal(save);
         if (save.ToJsonString() == before) throw new Exception("Setup: the edit must change the save.");
 
-        byte[] payload = Encoding.UTF8.GetBytes(save.ToJsonString());
-        if (!plain)
-        {
-            using var packed = new MemoryStream();
-            using (var brotli = new BrotliStream(packed, CompressionLevel.Fastest, leaveOpen: true)) brotli.Write(payload);
-            payload = packed.ToArray();
-        }
         string copy = $"{slot}.{Guid.NewGuid():N}.edit.sim";
-        File.WriteAllBytes(copy, [.. raw[..body], .. SHA256.HashData(payload), .. payload]);
+        File.WriteAllBytes(copy, Packed(raw[..body], save, plain));
         try
         {
             EngineSession session;

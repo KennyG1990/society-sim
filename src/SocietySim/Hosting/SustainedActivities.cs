@@ -445,14 +445,16 @@ internal sealed partial class Behavior
         List<Route> routes,
         bool hazardActive,
         long hereHazardScore,
-        Func<long> waiting)
+        Func<long> waiting,
+        Func<Appointment?> lunch)
     {
         if (!carrying.TryGetValue(m.Profile.ActorId, out var oid) || !batches.TryGetValue(oid, out var batch))
             return false;
         if (batch.Order.Importance < ruleImportance) return false;
         long orderScore = OrderValue(m, identity, batch);
-        return FindWork(m, batch, identity, known, routes, out _, dares: hazardActive ? way => HazardAllows(way, orderScore, hereHazardScore) : null) != null &&
-            orderScore > waiting();
+        var times = new OrderTimes();
+        return FindWork(m, batch, identity, known, routes, out _, dares: hazardActive ? way => HazardAllows(way, orderScore, hereHazardScore) : null, times: times) is { } work &&
+            orderScore > waiting() && !KeepsFrom(lunch(), orderScore, m, batch, identity, work, times, known, routes);
     }
 
     private string? FindDueSustainedObligation(Mind m, int ruleImportance, ActorIdentity? identity)
@@ -510,7 +512,7 @@ internal sealed partial class Behavior
                 plan = Extend(ref probe, actor, identity, known, routes, plan, Later, hazardActive, hereHazardScore);
             wants |= active;
         }
-        plan = Arbitrate(ref probe, actor, Options(probe, identity, known, routes, true), plan, known, hazardActive, hereHazardScore, identity, Later);
+        plan = Arbitrate(ref probe, actor, Options(probe, identity, known, routes, true), plan, known, hazardActive, hereHazardScore, identity, Later, routes);
         if (plan != null && probe.Choice?.Reason == "commitment" &&
             probe.Choice.GoalId is string cgId &&
             probe.Goals?.FirstOrDefault(g => g.Rule.GoalId == cgId)?.Rule is { } cgRule &&
@@ -558,12 +560,14 @@ internal sealed partial class Behavior
         int ruleImportance,
         bool hazardActive,
         long hereHazardScore,
-        Func<long> waiting)
+        Func<long> waiting,
+        Func<Appointment?> lunch)
     {
         if (ids == null || !HasBorrowedAsset(m.Profile.ActorId)) return null;
         var offer = PlanDueAssetReturn(m, ids, known, routes, hazardActive, hereHazardScore).Offer;
         return offer != null && offer.Asset.ActiveLoan is { } loan &&
-            (loan.Importance >= ruleImportance || loan.DueTick <= tick) && offer.Score > waiting()
+            (loan.Importance >= ruleImportance || loan.DueTick <= tick) && offer.Score > waiting() &&
+            !KeepsFrom(lunch(), offer.Score, offer.Path, (offer.SiteId, tick + offer.Path.Distance + 1), known)
             ? offer.AssetId
             : null;
     }
@@ -696,12 +700,15 @@ internal sealed partial class Behavior
 
         long? waits = null;
         long Waiting() => waits ??= WaitingNeed(m, actor, identity, known, routes, hazardActive, hereHazardScore);
+        // If they'd sleep through what they've promised, it's no reason to stay in bed.
+        Appointment? Lunch() => WaitsFor(m, actor, identity, known, routes, () => Ahead(m, actor, identity, known, routes, hazardActive, hereHazardScore)) is { } lunch
+            ? AllOf(lunch.All.Where(l => !SleepsThrough(l, rule, occ.StartedAt, known))) : null;
         string? softReason = null;
         if (FindActionableSustainedObligation(m, actor, identity, known, routes, rule.Importance, hazardActive, hereHazardScore) != null)
             softReason = "obligation";
-        else if (FindActionableSustainedAsset(m, ids, known, routes, rule.Importance, hazardActive, hereHazardScore, Waiting) != null)
+        else if (FindActionableSustainedAsset(m, ids, known, routes, rule.Importance, hazardActive, hereHazardScore, Waiting, Lunch) != null)
             softReason = "borrowedAsset";
-        else if (HasActionableSustainedOrder(m, rule.Importance, identity, known, routes, hazardActive, hereHazardScore, Waiting))
+        else if (HasActionableSustainedOrder(m, rule.Importance, identity, known, routes, hazardActive, hereHazardScore, Waiting, Lunch))
             softReason = "order";
         else if (elapsed >= rule.MinDuration && IsSustainedRecovered(rule, actor, tick))
             softReason = "recovered";
@@ -992,7 +999,9 @@ internal sealed partial class Behavior
                     nextOcc = nextOcc with { PendingReleaseReason = pendingRel };
                 }
                 activeSustainedByActor[report.ActorId] = nextOcc;
-                ScheduleSustainedWake(m, nextOcc, rule, identity);
+                RememberStay(report.ActorId, rule, gotIn: true);
+                if (minds[report.ActorId] is { Lookout: not null } looking) minds[report.ActorId] = looking with { Lookout = Afresh(looking.Lookout) };
+                ScheduleSustainedWake(minds[report.ActorId], nextOcc, rule, identity);
                 break;
             }
             case "entryDenied":
@@ -1009,6 +1018,7 @@ internal sealed partial class Behavior
                     PendingReleaseReason = null
                 };
                 ArchiveSustainedOccurrence(nextOcc);
+                RememberStay(report.ActorId, rule, gotIn: false);
                 sustainedDeniedUntil[(report.ActorId, report.ActivityId)] = Math.Min(MaxTick, tick + 1);
                 WakeMindTick(minds[report.ActorId], tick + 1);
                 break;
@@ -1240,6 +1250,34 @@ internal sealed partial class Behavior
         };
     }
 
+    private const int MaxStays = 32;
+
+    // Whoever is turned away learns from it, as from an action that fails. They only start to remember that when it happens for the first time, so for all others nothing changes. How often they've got in before that counts as well.
+    private void RememberStay(string actorId, SustainedActivityRule rule, bool gotIn)
+    {
+        var mind = minds[actorId];
+        var prior = mind.Stays?.FirstOrDefault(s => s.ActivityId == rule.ActivityId && s.Version == rule.Version);
+        if (prior == null && gotIn) return;
+        int wins = prior?.Wins ?? Math.Min(63, sustainedHistory.Count(o => o.ActorId == actorId && o.ActivityId == rule.ActivityId && o.ActivityVersion == rule.Version && o.State == "released")), losses = prior?.Losses ?? 0;
+        if (wins + losses >= 64) { wins /= 2; losses /= 2; }
+        if (gotIn) wins++; else losses++;
+        minds[actorId] = mind with { Stays = [.. (mind.Stays ?? []).Where(s => s != prior).TakeLast(MaxStays - 1),
+            new(rule.ActivityId, rule.Version, wins, losses) { FailedAt = gotIn ? null : tick }] };
+    }
+
+    private static StayExperience? StayAt(Mind mind, SustainedActivityRule rule) => mind.Stays?.FirstOrDefault(s => s.ActivityId == rule.ActivityId && s.Version == rule.Version);
+
+    private void ValidateStays(Mind mind)
+    {
+        if (mind.Stays is not { } stays) return;
+        Require(stays.Length is > 0 and <= MaxStays && stays.All(s => s != null && s.Wins >= 0 && s.Losses >= 0 && (long)s.Wins + s.Losses <= 64 &&
+                s.ActivityId != null && s.Version > 0 && s.Version <= latestSustainedVersion.GetValueOrDefault(s.ActivityId) && (s.FailedAt == null ? s.Wins > 0 : s.FailedAt >= 0 && s.FailedAt <= tick && s.Losses > 0)) &&
+            stays.DistinctBy(s => (s.ActivityId, s.Version)).Count() == stays.Length, "Invalid saved experience.");
+    }
+
+    // They were turned away the last time, not long ago, and by now they'd give it less than even odds. If they've never got in, that takes three refusals, after one success six, after two nine.
+    private bool HardlyGetsIn(Mind mind, SustainedActivityRule rule) => StayAt(mind, rule) is { FailedAt: long at } s && s.Losses > 3 * s.Wins + 2 && tick - at < World.Retention;
+
     private IEnumerable<SustainedCandidate> ViableSustainedCandidates(
         Mind mind,
         Participant actor,
@@ -1303,6 +1341,8 @@ internal sealed partial class Behavior
             }
             if (!motivates || gain <= 0) return null;
             long score = Math.Max(1L, gain - route.Distance);
+            // What they expect of it. It's never more than if they had never been turned away.
+            if (StayAt(mind, r) is { } stay) score = Math.Max(1L, Math.Min(score, score * 2 * (stay.Wins + 1) / (stay.Wins + stay.Losses + 2)));
             if (r.Family != null)
             {
                 int bps = FamilyPreferenceBps(mind.Profile.ActorId, r.Family, tick);
@@ -1347,6 +1387,8 @@ internal sealed partial class Behavior
     {
         foreach (var cand in ViableSustainedCandidates(mind, actor, identity, known, routes, hazardActive, hereHazardScore))
         {
+            // Where they hardly get in doesn't keep them from looking for something else. It stays in the running, by what they expect of it.
+            if (HardlyGetsIn(mind, cand.Rule)) continue;
             foreach (var e in cand.Rule.EffectsPerInterval)
             {
                 if (e.Delta <= 0) continue;

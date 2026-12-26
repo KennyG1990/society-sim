@@ -24,12 +24,11 @@ public sealed partial class EngineSession : IDisposable
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         RespectRequiredConstructorParameters = true,
         RespectNullableAnnotations = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        // JSON can hold null where a row belongs, in a call as well as in a save. No module expects that.
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { RefuseEmptyRows } }
     };
-    // For saves. JSON can hold null where a row belongs. The engine never writes that, and every module counts on it. Writing goes through the
-    // same options, because .NET prepares each of them once, and that takes a while for all the types in a save.
-    private static readonly JsonSerializerOptions SaveJson = new(Json) { TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { RefuseEmptyRows } } };
-    private static readonly JsonSerializerOptions Tolerant = new(SaveJson) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip };
+    private static readonly JsonSerializerOptions Tolerant = new(Json) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip };
     private sealed record Image(string World, MemoryImage? Memory = null, LedgerImage? Economy = null, CivicChange[]? Civic = null,
         WorkdayImage? Workday = null, ActorIdentity[]? Identities = null, BehaviorImage? Behavior = null,
         SocialImage? Social = null,
@@ -141,9 +140,8 @@ public sealed partial class EngineSession : IDisposable
                 lease = Lock(slot + ".lock");
                 ClearUnfinished(UnfinishedOf(slot));
                 if (expectedHash != null || File.Exists(slot)) image = Read(slot, expectedHash);
-                ValidateLoadedImage(image, plan);
             }
-            Apply(plan, manifest.RetrievalDomains);
+            Restore(plan, manifest.RetrievalDomains);
         }
         catch
         {
@@ -162,8 +160,25 @@ public sealed partial class EngineSession : IDisposable
         checkpointEncoding = manifest.CheckpointEncoding ?? "plain";
         compactionPolicy = manifest.Compaction ?? new CompactionPolicy();
         image = ReadFromStream(checkpointStream, expectedHash);
-        ValidateLoadedImage(image, plan);
-        Apply(plan, manifest.RetrievalDomains);
+        Restore(plan, manifest.RetrievalDomains);
+    }
+
+    /// <summary>This save is fine, but what the manifest switches on doesn't go with it yet.</summary>
+    private sealed class NotYetException(string message) : ArgumentException(message);
+    private sealed class InTheWayException(string message) : InvalidOperationException(message);
+
+    // Every module checks its own part, each in its own way. Whatever is wrong with a save ends in InvalidDataException with that reason. The manifest has been checked before.
+    private void Restore(HostPlan plan, string[]? domains)
+    {
+        try
+        {
+            ValidateLoadedImage(image, plan);
+            Apply(plan, domains);
+        }
+        catch (Exception e) when (e is not (InvalidDataException or NotYetException or InTheWayException or OutOfMemoryException) && image != new Image(world))
+        {
+            throw new InvalidDataException($"Something in this save can't be right: {e.Message}", e);
+        }
     }
 
     private void ValidateLoadedImage(Image loaded, HostPlan plan)
@@ -277,13 +292,15 @@ public sealed partial class EngineSession : IDisposable
             ? workday ?? (image.Workday == null ? null : Workday.Restore(image.Workday, nextEconomy!)) : null;
         var nextIds = selected.Contains("identity")
             ? identities ?? (image.Identities == null ? new ActorIdentities() : ActorIdentities.Restore(image.Identities)) : null;
-        if (nextIds != null) nextWorkday?.CheckRoster(nextIds);
+        if (nextIds != null)
+            try { nextWorkday?.CheckRoster(nextIds); }
+            catch (InvalidOperationException e) { throw new InTheWayException(e.Message); }
         var nextBehavior = selected.Contains("behavior")
             ? behavior ?? (image.Behavior == null ? new Behavior(world) : Behavior.Restore(world, image.Behavior, nextIds!)) : null;
         var nextSocial = selected.Contains("social")
             ? social ?? (image.Social == null ? new Social() : Social.Restore(image.Social, nextIds!)) : null;
         if (nextSocial != null && nextBehavior != null && nextSocial.Tick > nextBehavior.Now)
-            throw new ArgumentException("Social history is ahead of behavior. Align clocks before activation.");
+            throw new NotYetException("Social history is ahead of behavior. Align clocks before activation.");
         if (commerce?.Funded == true && (!selected.Contains("commerce") || nextEconomy == null))
             throw new InvalidOperationException("Drain funded orders and agreements first.");
         var parkedBook = selected.Contains("commerce") ? null : commerce ?? (image.Commerce == null ? null :
@@ -334,21 +351,22 @@ public sealed partial class EngineSession : IDisposable
                 RetiredWithoutExit(nextBehavior, image, nextSocial!, nextLifecycle),
                 (obs, off, ev, at, reqSite, breachSite, sc) =>
                     CoalitionEvidenceBasis(obs, off, ev, at, reqSite, breachSite,
-                        nextMemory ?? (image.Memory == null ? null : PersonalMemory.Restore(image.Memory)), nextSocial!, sc))) : null;
+                        nextMemory ?? memory ?? (image.Memory == null ? null : PersonalMemory.Restore(image.Memory)), nextSocial!, sc))) : null;
         if (nextBehavior != null && (nextCoalitions?.Tick ?? CoalitionImageTick(image.Coalitions)) > nextBehavior.Now)
-            throw new ArgumentException("Coalition history is ahead of behavior. Align clocks before activation.");
+            throw new NotYetException("Coalition history is ahead of behavior. Align clocks before activation.");
+        // What goes off in this very call isn't in the image yet, so moods are checked against the live one (#629).
         var affectSocial = selected.Contains("affect") && affect == null && image.Affect != null
-            ? nextSocial ?? (image.Social == null ? null : Social.Restore(image.Social, nextIds!))
+            ? nextSocial ?? social ?? (image.Social == null ? null : Social.Restore(image.Social, nextIds!))
             : nextSocial;
         var affectMem = selected.Contains("affect") && affect == null && image.Affect != null
-            ? nextMemory ?? (image.Memory == null ? null : PersonalMemory.Restore(image.Memory))
+            ? nextMemory ?? memory ?? (image.Memory == null ? null : PersonalMemory.Restore(image.Memory))
             : nextMemory;
         var nextAffect = selected.Contains("affect") ? affect ??
             (image.Affect == null ? new AffectBook() : AffectBook.Restore(
                 image.Affect, nextIds!, affectSocial, nextLifecycle, affectMem,
-                RetiredWithoutExit(nextBehavior, image, affectSocial, nextLifecycle))) : null;
+                RetiredWithoutExit(nextBehavior ?? behavior, image, affectSocial, nextLifecycle))) : null;
         if (nextBehavior != null && (nextAffect?.Tick ?? AffectImageTick(image.Affect)) > nextBehavior.Now)
-            throw new ArgumentException("Affect history is ahead of behavior. Align clocks before activation.");
+            throw new NotYetException("Affect history is ahead of behavior. Align clocks before activation.");
         var skillsSoc = nextSocial ?? social;
         var skillsLife = nextLifecycle ?? lifecycle;
         var skillsEcon = nextEconomy ?? economy;
@@ -366,7 +384,7 @@ public sealed partial class EngineSession : IDisposable
         }
         long activeSkillsTick = nextSkills?.Tick ?? skills?.Tick ?? SkillsImageTick(image.Skills);
         if (nextBehavior != null && activeSkillsTick > nextBehavior.Now)
-            throw new ArgumentException("Skills history is ahead of behavior. Align clocks before activation.");
+            throw new NotYetException("Skills history is ahead of behavior. Align clocks before activation.");
         if (nextBehavior != null)
             nextBehavior.TrackWorkCompletions = nextSkills != null || skills != null || image.Skills != null;
         HashSet<(string ActorId, long Tick)>? nextParkedSkillsBusy = null;
@@ -407,7 +425,7 @@ public sealed partial class EngineSession : IDisposable
         }
         long activeNetworkTick = nextNetwork?.Tick ?? settlementNetwork?.Tick ?? NetworkImageTick(image.Network);
         if (nextBehavior != null && activeNetworkTick > nextBehavior.Now)
-            throw new ArgumentException("Settlement network history is ahead of behavior. Align clocks before activation.");
+            throw new NotYetException("Settlement network history is ahead of behavior. Align clocks before activation.");
         HashSet<string>? nextParkedNetworkTransit = null;
         HashSet<string>? nextParkedNetworkActors = null;
         HashSet<string>? nextParkedNetworkAccounts = null;
@@ -467,7 +485,7 @@ public sealed partial class EngineSession : IDisposable
             var memForSensors = nextMemory?.Capture() ?? memory?.Capture() ?? image.Memory;
             if (memForSensors?.Cards?.Any(c => c.Domain == "intelligence" &&
                 c.RecordId.StartsWith(SensorsBook.TrackEvidencePrefix, StringComparison.Ordinal)) == true)
-                throw new InvalidOperationException("Cannot enable sensors while manual 'sensors/' intelligence cards exist in memory.");
+                throw new InTheWayException("Cannot enable sensors while manual 'sensors/' intelligence cards exist in memory.");
             nextSensors = sensors ?? (image.Sensors == null ? new SensorsBook() : SensorsBook.Restore(image.Sensors, nextIds!));
         }
         SupplyBook? nextSupply = null;
@@ -721,7 +739,7 @@ public sealed partial class EngineSession : IDisposable
         var ledImg = economy != null ? economy.CaptureCompacted(compactionPolicy) : image.Economy;
         var workImg = workday != null ? workday.CaptureCompacted(compactionPolicy) : image.Workday;
         var behImg = behavior != null ? behavior.CaptureCompacted(compactionPolicy.RetainHabitatChanges, compactionPolicy.RetainNeedDeltas, compactionPolicy.RetainSustainedEvents) : image.Behavior;
-        long nextSeq = checked((Volatile.Read(ref publishedEpoch)?.Sequence ?? 0L) + 1);
+        long nextSeq = Math.Min(Volatile.Read(ref publishedEpoch)?.Sequence ?? 0L, long.MaxValue - 1) + 1;
         int foldedObs = memImg?.Compacted?.FoldedCount ?? 0;
         int foldedXfer = ledImg?.Compacted?.FoldedTransfers ?? 0;
         int foldedUses = workImg?.Compacted?.FoldedUses ?? 0;
@@ -786,6 +804,7 @@ public sealed partial class EngineSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(input);
         CheckForkMutation(input.Tick);
+        if (input.Allocations?.Contains(null!) == true) throw new ArgumentException("A row is empty.");
         var council = Enabled(institution,"institutions");
         if (social!.Procedure(input.Group)!=null && input.Tick<SocialNow && !council.Repeated(input))
             throw new ArgumentException("Renew authority at the current tick.");
@@ -1111,6 +1130,7 @@ public sealed partial class EngineSession : IDisposable
         if (e.Kind=="assemble" || (e.Kind is "join" or "leave" or "support" && e.Subject != null && network.Managed(e.Subject)))
             throw new ArgumentException("Managed membership comes from cooperation policies.");
         if (e.Entry != null) throw new ArgumentException("Invalid social event: entry is only set by the engine.");
+        if (e.TakenBack != null) throw new ArgumentException("Invalid social event: takenBack is only set by the engine.");
         if (network.Repeated(e)) return false;
         if (e.Kind is "courier" or "announceDelivery" or "reading" or "instruction") throw new ArgumentException("Invalid social event: only the engine writes events of this kind.");
         if (e.Subject!=null && (network.Procedure(e.Subject)!=null || e.Mandate!=null) &&
@@ -4239,7 +4259,7 @@ public sealed partial class EngineSession : IDisposable
             long unpacked = data.Length;
             var restored = (epochFormat || compactFormat)
                 ? ReadCompact(data, out unpacked)
-                : JsonSerializer.Deserialize<Image>(data, SaveJson) ?? throw new InvalidDataException("Missing checkpoint state.");
+                : JsonSerializer.Deserialize<Image>(data, Json) ?? throw new InvalidDataException("Missing checkpoint state.");
             if (epochFormat)
             {
                 if (restored.Epoch is not { Version: 1, Sequence: >= 1, FoldedObservations: >= 0, FoldedTransfers: >= 0, FoldedUses: >= 0 } ||

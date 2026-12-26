@@ -21,6 +21,13 @@ internal static partial class PromisedOnceContract
         TwoPromises(directory);
         ManyTables(directory);
         WhileTheyWait(directory);
+        HelpsSooner(directory);
+        EatsWhatTheyWaitedFor(directory);
+        AnyKindOfLunch(directory);
+        NothingInBetween(directory);
+        GetsUpForLunch(directory);
+        SmallAndBig(directory);
+        InFrontOfTheBread(directory);
         TheyStay(directory);
         Agreed(directory);
         OtherThingsStay(directory);

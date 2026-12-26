@@ -198,7 +198,7 @@ internal sealed partial class Behavior
             }
             if (!Keeps(lead)) continue;
             // It's time to leave by the way they like best. In danger another one can still leave them time for what they were about to do.
-            if (hazardActive && before!=null && LeavesTimeFor(lead,before.First.Route,known,before.Value,before.First.Rule.Duration)) continue;
+            if (hazardActive && before!=null && LeavesTimeFor(lead,before.First.Route,known,before.Own??before.Value,before.First.Rule.Duration)) continue;
             chosen=route;
             best=value;
             m=m with { Choice=new(tick,"investigate",d.GoalId,end,value) };
