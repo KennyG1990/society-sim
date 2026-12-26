@@ -406,6 +406,22 @@ def test_br2_compaction_standalone_and_tamper(root: Path, dotnet: str, GameConne
         _rejected_open(root, dotnet, empty_cfg, t_slot, sha_hex, f"parked/{label}")
 
 
+def test_guide_example_of_telling_an_entry(root: Path, GameConnection) -> None:
+    page = (Path(__file__).resolve().parent.parent / "docs" / "chronicle.md").read_text(encoding="utf-8")
+    example = page.split("## Telling an entry", 1)[1].split("```jsonl\n", 1)[1].split("\n```", 1)[0]
+    calls = [json.loads(line) for line in example.splitlines()]
+    assert [call["op"] for call in calls] == ["recordChronicle", "recordSocial", "chronicleStatus"], calls
+    cfg, slot = _write_cfg(root, "told", ["identity", "social", "chronicle"], ["actorIds", "witnesses"])
+    with GameConnection(cfg, slot) as game:
+        for who in ("ann", "bob"):
+            game.call("bindActor", actorId=who, hostKey=who, kind="person", capabilities=["witness"])
+        before, written, told, shown = game.call(calls[2]["op"], **calls[2]["data"]), *(game.call(call["op"], **call["data"]) for call in calls)
+        assert before["entries"] == [] and written["applied"] and told["applied"], (before, written, told)
+        assert [(row["entryId"], row["basis"]) for row in shown["entries"]] == [("fire", "hearsay")], shown
+        again = game.call("recordSocial", **{**calls[1]["data"], "eventId": "t2"})
+        assert not again["applied"], again
+
+
 def main(argv: list[str] | None = None) -> None:
     if not __debug__:
         raise RuntimeError("Enable Python assertions")
@@ -421,6 +437,7 @@ def main(argv: list[str] | None = None) -> None:
         from client import GameConnection
         test_pov_isolation_hearsay_and_deception(root, GameConnection)
         test_negative_boundaries(root, GameConnection)
+        test_guide_example_of_telling_an_entry(root, GameConnection)
         test_br2_compaction_standalone_and_tamper(root, args.dotnet, GameConnection)
     print("PASS chronicle: DAG causality, strict actor POV, deception/withdraw isolation, br2 pinning, and checkpoint tamper checks")
 
