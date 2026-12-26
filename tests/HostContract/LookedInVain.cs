@@ -41,27 +41,28 @@ internal static class LookedInVainContract
         internal Mind Ann => Game.ReadAutonomy(new(Who)).Actor!;
 
         /// <summary>Bread is at p0, and it fills this much. The well is nowhere, or at this place. Food and water fall by one per tick.</summary>
-        internal Town(int fills, int places, string shape, int way, int retention, int well = -1, string? slot = null, string? encoding = null, bool bed = false, int food = 40, int rest = 100, bool dry = false)
+        internal Town(int fills, int places, string shape, int way, int retention, int well = -1, string? slot = null, string? encoding = null, bool bed = false, int food = 40, int rest = 100, bool dry = false, int water = 40, int thirst = 1)
         {
             (this.slot, world) = (slot, World(encoding));
             Game = EngineSession.Connect(world, slot);
-            Game.DefineNeed(new("food", 100, 1)); Game.DefineNeed(new("water", 100, 1));
+            Game.DefineNeed(new("food", 100, 1)); Game.DefineNeed(new("water", 100, 1, thirst));
             if (bed) Game.DefineNeed(new("rest", 100, 1));
             Game.DefineResource(new("bread", 1_000_000)); Game.DefineResource(new("water", 1_000_000));
             Game.DefineAction(new("eat", 1, "bread", 1, 1, [new("food", fills)])); Game.DefineAction(new("drink", 1, "water", 2, 1, [new("water", 100)]));
             Game.SupplyTarget(new("bread", "bread", 900_000, 1)); Game.SupplyTarget(new("well", "water", dry ? 1 : 900_000, 1));
-            var roads = Enumerable.Range(1, places - 1).Select(i => (From: shape == "line" ? i - 1 : 0, To: i)).ToArray();
+            var roads = Enumerable.Range(1, places - 1).Select(i => (From: shape == "star" ? 0 : i - 1, To: i)).ToArray();
             Site At(int p) => new("p" + p, [.. roads.Where(r => r.From == p).Select(r => "p" + r.To), .. roads.Where(r => r.To == p).Select(r => "p" + r.From)], p == 0 ? ["bread"] : p == well ? ["well"] : []);
             Game.SetupAutonomy(new([.. Enumerable.Range(0, places).Select(At), new("nowhere", [], well < 0 ? ["well"] : [])], Execution: "host", Retention: retention));
             int revision = 0;
             if (way > 1)
                 foreach (var (from, to) in roads)
                 {
-                    Game.ReviseHabitat(new(++revision, "connect", "p" + from, "p" + to, way));
-                    Game.ReviseHabitat(new(++revision, "connect", "p" + to, "p" + from, way));
+                    int ticks = shape == "far" && to > 1 ? 10 * way : way;
+                    Game.ReviseHabitat(new(++revision, "connect", "p" + from, "p" + to, ticks));
+                    Game.ReviseHabitat(new(++revision, "connect", "p" + to, "p" + from, ticks));
                 }
             if (bed) Game.DefineSustainedActivity(new("sleep", 1, "p0", 5, 1, 50, [new("rest", 20)], StopThreshold: 95, SafeToInterruptBeforeMin: true));
-            Game.BindActor(new(Who, Who, "person")); if (food >= 0) Game.AddNeed(new(Who, "food", food)); Game.AddNeed(new(Who, "water", 40));
+            Game.BindActor(new(Who, Who, "person")); if (food >= 0) Game.AddNeed(new(Who, "food", food)); Game.AddNeed(new(Who, "water", water));
             if (bed) Game.AddNeed(new(Who, "rest", rest));
             Game.EnrollActor(new(Who, "p0"));
         }
@@ -137,11 +138,11 @@ internal static class LookedInVainContract
         Require(town.Did("drink") == 1, $"They find it: {town.Did("eat", 2_000)} meals since then.");
     }
 
-    // The next place is twice as far away as home. They compare the time as well, so they eat first.
+    // They run out of food two ticks from home, and the next place is 20 ticks farther on. They compare the time for both, so they eat first.
     private static void FartherThanHome()
     {
-        using var town = new Town(30, 40, "star", 4, 5).To(1_000);
-        Require(town.Hungry < 200, $"They're hungry for {town.Hungry} of 1,000 ticks.");
+        using var town = new Town(30, 3, "far", 2, 100, food: 2, water: 0).To(60);
+        Require(string.Join(" ", town.Log.Where(e => e.Kind is "arrived" or "completed").Take(4).Select(e => e.Step!.ActionId ?? e.SiteId)) == "p1 p0 eat p1" && town.Seen.Contains("p2"), $"First home, then on: {string.Join(" ", town.Log.Take(8).Select(e => $"{e.Tick}>{e.SiteId}{e.Step!.ActionId}"))}");
     }
 
     private static void WellFarAway()
@@ -175,13 +176,13 @@ internal static class LookedInVainContract
         Require(town.Ann.Lookout is { Vain: null }, $"After some sleep they look with fresh courage: {JsonSerializer.Serialize(town.Ann.Lookout)}");
     }
 
-    // A bed is as good a reason as a meal. They haven't slept for long, and there's no water anywhere.
+    // A bed is as good a reason as a meal. They haven't slept for long, and there's no water anywhere. Thirst is worse than being tired, but it doesn't get better by looking.
     private static void TiredAsWell()
     {
-        using var town = new Town(100, 8, "star", 1, 5, bed: true, rest: 0);
+        using var town = new Town(100, 40, "star", 1, 5, bed: true, rest: 0, thirst: 2);
         int slept = 0;
         for (long tick = 1; tick <= 300; tick++) { town.To(tick); slept += town.Sleeps ? 1 : 0; }
-        Require(slept > 20 && town.Seen.Count == 8, $"They sleep for {slept} of 300 ticks, and see {town.Seen.Count} of 8 places.");
+        Require(slept > 20 && town.Seen.Count == 40, $"They sleep for {slept} of 300 ticks, and see {town.Seen.Count} of 40 places.");
     }
 
     // With nothing else to do they go on for good, and that can be saved at any time.
