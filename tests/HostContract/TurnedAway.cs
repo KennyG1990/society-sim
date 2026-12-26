@@ -211,13 +211,13 @@ internal static class TurnedAwayContract
         Require(town.Count("bath in") == 1 && town.Count("bath no") == 6 && town.Count("inn in") > 3, $"Not to the bath for good: {town}");
     }
 
-    // Forty inns, and none lets her in. She remembers the last 32, and that can be saved.
+    // Forty inns, and none lets her in. The more she has looked at in vain, the more often she tries one again before the next new one. She remembers the last 32, and that can be saved.
     private static void FortyInns(string slot)
     {
         string[] inns = [.. Enumerable.Range(10, 40).Select(i => "i" + i)];
         File.Delete(slot);
         using var town = new Town(string.Join(" ", inns.Select(i => "home-" + i)), string.Join(" ", inns), (_, _) => false, retention: 5_000, slot: slot, home: "home");
-        for (int until = 40; until <= 600; until += 40) town.To(until - 1).To(until, reopen: true);
+        for (int until = 100; until <= 1_400; until += 100) town.To(until - 1).To(until, reopen: true);
         Require(town.Log.Where(l => l.EndsWith(" no")).Select(l => l.Split(':', ' ')[1]).Distinct().Count() > 32 && town.Ann.Stays!.Length == 32, $"{town.Ann.Stays!.Length} inns. {town}");
     }
 
