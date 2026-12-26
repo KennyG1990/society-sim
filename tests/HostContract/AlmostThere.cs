@@ -11,6 +11,7 @@ internal static class AlmostThereContract
         FoodAndWater();
         ReallyUrgent();
         BesideIt();
+        BestOfThree();
         InTimeForLunch();
         AlreadyGone();
         AJobLater();
@@ -88,6 +89,29 @@ internal static class AlmostThereContract
         long now = road.Now;
         road.To(now + 8);
         Require(road.Did("feast", now) > 0 && road.Did("nibble", now) == 0, $"They take the pie, since {now}: {road}");
+    }
+
+    // The same when they're thirsty as well. The drink is worth the most to them, but it's far away. That's no reason to overlook the pie, which is better than the bite and right beside it.
+    private static void BestOfThree()
+    {
+        foreach (bool job in new[] { false, true })
+        {
+            using var road = new Road(8, 6, 1).To(300);
+            if (job)
+            {
+                road.Game.DefineResource(new("bell", 1_000)); road.Game.DefineNeed(new("duty", 100, 0)); road.Game.AddNeed(new(Who, "duty", 100));
+                road.Game.DefineAction(new("ring", 1, "bell", 1, 1, [new("duty", 1)])); road.Game.SupplyTarget(new("bell", "bell", 500, 1)); road.Game.ReviseHabitat(new(1, "attach", "p0", "bell"));
+                Require(road.Game.SetCommitment(new(Who, "bell", "guild", 1, "ring", 900, 920, 100, "bell")), "Setup: a promise.");
+            }
+            road.Game.DefineResource(new("pie", 1_000)); road.Game.DefineAction(new("feast", 1, "pie", 1, 1, [new("food", 20)])); road.Game.SupplyTarget(new("pie", "pie", 500, 1));
+            for (int i = 0; i < 200 && road.Ann is not { Place: "p4", Step.Destination: "p5" }; i++) road.To(road.Now + 1);
+            // She only sees the pie when she gets there. The drink is worth the most to her then, but it takes seven ticks, and the other two take one.
+            long now = road.Now;
+            road.Game.ReviseHabitat(new(job ? 2 : 1, "attach", "p6", "pie"));
+            foreach (var (need, level) in new[] { ("food", 1), ("water", 62) }) road.Game.ReportNeedDelta(new("road", "sun-" + need, Who, need, level - road.Game.ReadBehavior(new(Who)).Levels!.Single(l => l.NeedId == need).Level, now, "guild", "sun"));
+            road.To(now + 3);
+            Require(road.Did("feast", now) > 0 && road.Did("nibble", now) == 0, $"They take the pie, since {now}, a job: {job}. {road}");
+        }
     }
 
     // The same with something promised for later. The bite they're on the way to would make them late, so they don't go on just because they've set off.
