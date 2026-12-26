@@ -197,7 +197,7 @@ The `workday` catalog entry advertises `workdayVersion: 2`. Optional recipe inpu
 
 Pass a dedicated checkpoint path for persistence. A single owner thread drives an in-process session. The sidecar serializes requests and takes an exclusive lease on the slot. Save writes a checksummed temporary file, flushes it, and replaces the slot. An empty `enable` list disables all operations except configuration and saving. Disabling a module preserves earlier data and commitments. Re-enable it in the same world to resume. Supply the intended manifest on each reconnect. The host pairs its own save, world/branch ID and matching simulation checkpoint for rewinds or save-as.
 
-The current checkpoint has a 128 MiB payload limit and replays saved receipts into memory when the owning module opens. It is a local, single-writer API. Production-scale retention, incremental saves, network authentication and multiplayer authority are separate engineering gates.
+The current checkpoint has a 128 MiB payload limit and replays saved receipts into memory when the owning module opens. It is a local, single-writer API: while a session has a save open, the file `<save>.lock` next to it keeps every other session out. Opening the save a second time fails with an `IOException`. The file goes when the session is closed. On Windows that's also so when the program just ends; elsewhere it's left behind then. A file left behind keeps nobody out, and goes with the next session. Don't delete it yourself while a session has the save open. Production-scale retention, incremental saves, network authentication and multiplayer authority are separate engineering gates.
 
 ### Checkpoint while the game continues
 
