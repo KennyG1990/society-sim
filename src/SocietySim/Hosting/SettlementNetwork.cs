@@ -2195,7 +2195,7 @@ internal sealed class NetworkBook
 
                 void ConsumeCourier(SocialEvent expectedCourier)
                 {
-                    if (socCursor >= socEvents.Length || socEvents[socCursor] != expectedCourier)
+                    if (socCursor >= socEvents.Length || socEvents[socCursor] with { TakenBack = null } != expectedCourier)
                         throw new InvalidDataException($"Missing or mismatched courier social event '{expectedCourier.EventId}'.");
                     socCursor++;
                     expectedCouriers++;

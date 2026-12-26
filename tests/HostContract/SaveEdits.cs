@@ -32,7 +32,9 @@ internal static class SaveEdits
     }
 
     /// <summary>What a save of any encoding says.</summary>
-    internal static JsonObject Read(string slot) => Read(File.ReadAllBytes(slot), out _, out _);
+    internal static JsonObject Read(string slot) => Text(File.ReadAllBytes(slot));
+
+    internal static JsonObject Text(byte[] save) => Read(save, out _, out _);
 
     private static JsonObject Read(byte[] raw, out int body, out bool plain)
     {
