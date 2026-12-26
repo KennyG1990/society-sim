@@ -88,8 +88,9 @@ internal sealed partial class Behavior
         return looks.Toward == route.Place ? looks with { } : looks with { Toward = route.Place, Way = route.Distance };
     }
 
-    // Something else is more important, or they can't go on. They'd never look anywhere else if they always tried the same place again.
-    private Lookout TurnBack(Lookout looks) => looks.Toward is not { } place ? looks : Put(looks with { Toward = null, Way = null, Again = null }, new(place, tick) { From = looks.Way });
+    // Something else is more important, or they can't go on. They'd never look anywhere else if they always tried the same place again. They still know where they've found something, and whose turn it is.
+    private Lookout TurnBack(Lookout looks) => looks.Toward is not { } place ? looks
+        : Put(looks with { Toward = null, Way = null }, new(place, tick) { From = looks.Way, Found = Array.Find(looks.Places, p => p.SiteId == place)?.Found });
 
     // Where they were before they started looking no longer matters.
     private static Lookout Put(Lookout looks, SeenPlace place)
