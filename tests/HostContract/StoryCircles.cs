@@ -173,9 +173,7 @@ internal sealed class NobodyStarvesBesideFood : AfterTheStory
             if (mind.RetiredAt != null) continue;
             // Whoever has an order, a loan or a caravan has other rules, and whoever is asleep waits for the game to wake them.
             if (Busy(later, mind)) continue;
-            // Whoever also looks for something else that they have nothing left of walks past a small meal, however long they've looked in vain. That's #608.
-            lacks = [.. lacks.Where(need => mind.Lookout?.Needs.Any(n => n.NeedId != need && n.Level == 0) != true)];
-            if (lacks.Length > 0 && !judged)
+            if (!judged)
             {
                 judged = true;
                 Interlocked.Increment(ref Judged);
