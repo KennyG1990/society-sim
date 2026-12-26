@@ -137,6 +137,9 @@ internal sealed partial class Social
 
     private bool TakenBack(string id, long at) => retractionByTarget.TryGetValue(id, out var by) && !Gone(by, at);
 
+    // If nobody ever hears it, there'll be nothing left of it. So whoever tells it now has to remember.
+    private bool TakenBackUnheard(string? id, long at) => id != null && TakenBack(id, at) && !announcementMeta[retractionByTarget[id]].HasDeliveries;
+
     private static bool SamePresentActors(string[]? saved, string[]? req)
     {
         if (saved == null && req == null) return true;
@@ -565,5 +568,10 @@ internal sealed partial class Social
             Check(ann.LearnUntil > Tick);
             if (ann.Retracts == null) Check(!retractionByTarget.ContainsKey(ann.AnnouncementId));
         }
+        // Saves from before #561 don't have it with what was told yet.
+        var unheard = saved.Where(ann => ann.Retracts != null && TakenBackUnheard(ann.Retracts, Tick)).ToDictionary(ann => ann.Retracts!, ann => ann.Tick, StringComparer.Ordinal);
+        if (unheard.Count == 0) return;
+        foreach (var e in events.Values.Where(e => e.Kind is "tell" or "courier" && e.TakenBack == null).ToArray())
+            if (ReportToldBy(e) is { } told && unheard.TryGetValue(told, out long since) && since < e.Tick) events[e.EventId] = e with { TakenBack = true };
     }
 }

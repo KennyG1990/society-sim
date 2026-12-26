@@ -17,6 +17,8 @@ public sealed record SocialEvent(string EventId, long Tick, string ActorId, stri
     public string? AnnouncementSite { get; init; }
     /// <summary>How somebody told a chronicle entry. Only the engine sets it.</summary>
     public ToldEntry? Entry { get; init; }
+    /// <summary>What they told had been taken back by then, and nobody had heard that yet. Only the engine sets it.</summary>
+    public bool? TakenBack { get; init; }
 }
 /// <param name="Via">The report they passed on, if they had one about it. Otherwise they told it themselves: <paramref name="Kind"/> and <paramref name="Text"/> are from the entry.</param>
 public sealed record ToldEntry(string? Via = null, string? Kind = null, string? Text = null);
@@ -516,13 +518,13 @@ internal sealed partial class Social
         if (row.Retracts != null) retracted.Add((who,row.Retracts));
     }
 
-    internal bool Repeated(SocialEvent e) => events.TryGetValue(e.EventId,out var prior) && (prior==e || e.Entry==null && prior.Entry!=null && prior with { Entry=null }==e);
+    internal bool Repeated(SocialEvent e) => events.TryGetValue(e.EventId,out var prior) && prior with { Entry=e.Entry==null ? null : prior.Entry, TakenBack=e.TakenBack==null ? null : prior.TakenBack }==e;
     public bool Apply(SocialEvent e, ActorIdentities ids, Behavior? world, bool restoring = false, bool archive = false, bool courier = false, bool announcementDelivery = false, bool entryKnown = false)
     {
         ArgumentNullException.ThrowIfNull(e);
         ModuleCatalog.CheckId(e.ActorId,"actor");
         ModuleCatalog.CheckId(e.EventId,"event");
-        if (events.TryGetValue(e.EventId, out var old)) { Check(old == e, "an event with this ID is already there, with other content."); return false; }
+        if (events.ContainsKey(e.EventId)) { Check(Repeated(e), "an event with this ID is already there, with other content."); return false; }
         Check(!HasEventOrAnnouncement(e.EventId, e.Tick), "the ID belongs to an announcement.");
         string a = e.ActorId, b = e.Other ?? "", key = e.Subject ?? "";
         Check(e.Mandate==null || (e.Kind is "found" or "assemble") && e.Mandate.Valid, "a mandate only goes with found, and its rules have to be valid.");
@@ -531,6 +533,7 @@ internal sealed partial class Social
               e.Kind is "courier" or "announceDelivery", "originTick, channel, retracts, observer and falseClaim are only set by the engine.");
         Check(e.FalseClaim == null || e.Kind == "courier");
         Check(e.Entry == null || e.Kind == "tell");
+        Check(e.TakenBack == null || restoring && e.TakenBack == true && (e.Kind == "tell" && e.Entry is not { Via: null } || e.Kind == "courier" && e.AnnouncementSite != null));
         Check(e.Text == null || e.Kind is "see" or "lie" or "courier" or "announceDelivery", "text only goes with see and lie.");
         if (e.Text != null) ModuleCatalog.CheckSingleLineText(e.Text, "text", 512);
         Check(e.AlreadyObserved == null || (e.Kind == "see" && e.AlreadyObserved == true), "alreadyObserved only goes with see, and only as true.");
@@ -792,6 +795,7 @@ internal sealed partial class Social
                 if (e.Entry != null) reference = e.Entry.Via!;
                 if (reference.Length == 0 || !inbox.TryGetValue(a, out var aBox) || !aBox.TryGetValue(reference, out var r))
                     throw new ArgumentException("Speaker does not hold the referenced social report.");
+                Check(e.TakenBack == null || r.AnnouncementSite != null && r.Retracts == null);
                 if (r.Private) throw new ArgumentException("Private social report cannot be told.");
                 if (r.Retracts == null && Withdrawn(a, reference))
                     throw new ArgumentException("Social report has been withdrawn.");
@@ -904,7 +908,7 @@ internal sealed partial class Social
         }
         if (e.Kind is "found" or "assemble" or "join") admissions[(key,a)]=e.EventId;
         eventIndex[e.EventId] = events.Count;
-        events.Add(e.EventId, e);
+        events.Add(e.EventId, !restoring && e.Kind is ("tell" or "courier") && TakenBackUnheard(ReportToldBy(e), e.Tick) ? e with { TakenBack = true } : e);
         Tick = e.Tick;
         if (!restoring) PruneAnnouncements(Tick);
         return true;

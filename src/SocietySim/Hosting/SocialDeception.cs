@@ -268,6 +268,7 @@ internal sealed partial class Social
         throw new ArgumentException("Veracity inspection requires a tell, lie, or courier event.");
     }
 
+    // Whether it was right when they said it. What happens later doesn't change that (#561).
     private VeracityReport CheckForwardedVeracity(SocialEvent ev, string origin, string recipient, int honesty)
     {
         SocialReport? rep = inbox.TryGetValue(recipient, out var rBox) ? rBox.GetValueOrDefault(origin) : null;
@@ -286,21 +287,28 @@ internal sealed partial class Social
             contradictedOrigin = lie.ContradictedOrigin;
             knownTruth = lie.KnownValue;
         }
-        if (resolved.Contains(origin) || retractionByTarget.ContainsKey(origin)) isFalse = true;
+        // What everybody saw of it last, up to then.
+        var seen = new Dictionary<string, SocialEvent>(StringComparer.Ordinal);
+        var withdrawn = new HashSet<string>(StringComparer.Ordinal);
+        bool before = true, takenBack = ev.TakenBack == true;
+        foreach (var e in events.Values)
+        {
+            before &= e.EventId != ev.EventId;
+            if (e.Kind == "announceDelivery") takenBack |= e.Retracts == origin && (before || e.OriginTick < ev.Tick);
+            else if (before && e.Kind == "withdraw") withdrawn.Add(e.Reference!);
+            else if (before && e.Kind == "see" && e.Subject == subject && e.Predicate == predicate) seen[e.ActorId] = e;
+        }
+        if (takenBack || withdrawn.Contains(origin)) isFalse = true;
         long originTick = ev.OriginTick ?? rep?.Observed ?? origEv?.Tick ?? 0;
-        var recent = firsthand.Where(kv => !kv.Key.Contest && kv.Key.Subject == subject && kv.Key.Predicate == predicate)
-            .Select(kv => kv.Value)
-            .Where(r => !Withdrawn(r.Observer, r.Origin) && r.Observed <= ev.Tick && ev.Tick < r.Until)
-            .ToArray();
+        var recent = seen.Values.Where(e => !withdrawn.Contains(e.EventId) && !(e.Until <= ev.Tick)).ToArray();
         if (recent.Length > 0)
         {
-            long maxObserved = recent.Max(r => r.Observed);
-            if (maxObserved >= originTick && !recent.Any(r => r.Observed == maxObserved && r.Value == claimed))
+            long maxObserved = recent.Max(e => e.Tick);
+            if (maxObserved >= originTick && !recent.Any(e => e.Tick == maxObserved && e.Value == claimed))
             {
-                var truth = recent.Where(r => r.Observed == maxObserved && r.Value != claimed)
-                    .OrderBy(r => r.Origin, StringComparer.Ordinal).First();
+                var truth = recent.Where(e => e.Tick == maxObserved).MinBy(e => e.EventId, StringComparer.Ordinal)!;
                 isFalse = true;
-                contradictedOrigin ??= truth.Origin;
+                contradictedOrigin ??= truth.EventId;
                 knownTruth ??= truth.Value;
             }
         }
