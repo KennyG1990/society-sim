@@ -39,9 +39,29 @@ internal sealed partial class Behavior
         var retained = mind.Sightings.Where(s => s.SiteId != mind.Place && tick - s.Tick < World.Retention);
         if (CurrentMapRevision > 0 || passages.Count > 0)
             current=ObserveMap(mind.Profile.ActorId,current,site,mind.Sightings.FirstOrDefault(s=>s.SiteId==mind.Place && tick-s.Tick<World.Retention),retained);
-        var updated = CheckDirections(KeepRoads(mind) with { Sightings = [.. retained, current] },current);
+        var updated = CheckDirections(KeepRoads(mind) with { Sightings = [.. retained, current], Faded = Fade(mind) },current);
         if (discretionaryActors.Count > 0) updated = UpdateSeenPeers(updated);
         return updated;
+    }
+
+    // They forget what a place was like and where it leads, but not when they were there last. Of those they haven't seen for longest, they forget that as well.
+    internal const int MaxFaded = 256;
+    private FadedPlace[]? Fade(Mind mind)
+    {
+        var gone = mind.Sightings.Where(s => s.SiteId != mind.Place && tick - s.Tick >= World.Retention).Select(s => new FadedPlace(s.SiteId, s.Tick)).ToArray();
+        if (gone.Length == 0 && mind.Faded?.Any(p => p.SiteId == mind.Place || retiredSites.Contains(p.SiteId)) != true) return mind.Faded;
+        FadedPlace[] faded = [.. gone.Concat(mind.Faded ?? []).Where(p => p.SiteId != mind.Place && !retiredSites.Contains(p.SiteId)).OrderByDescending(p => p.Tick)
+            .ThenBy(p => p.SiteId, StringComparer.Ordinal).DistinctBy(p => p.SiteId, StringComparer.Ordinal).Take(MaxFaded)];
+        return faded.Length == 0 ? null : faded;
+    }
+
+    // Where they'd look first. Whatever they've never seen or have forgotten counts, and near places come first. But the longer they haven't been somewhere, the
+    // farther they'd go for it: one tick of the way for every 30 ticks. Otherwise they could walk the same round for good on a map that's too large to remember (#559).
+    private IEnumerable<Route> UnseenFirst(Mind mind, List<Route> routes)
+    {
+        if (mind.Faded == null) return routes;
+        var last = mind.Faded.ToDictionary(p => p.SiteId, p => p.Tick, StringComparer.Ordinal);
+        return routes.OrderBy(r => 30L * r.Distance + last.GetValueOrDefault(r.Place));
     }
 
     // A remembered exit is enough to explore. Stock and further exits stay hidden until a visit.
@@ -295,12 +315,13 @@ internal sealed partial class Behavior
         return HasDefinedSustainedReliefForNeed(needId, actor, identity);
     }
 
-    private Route? NextExplorableRoute(string id, List<Route> routes, Dictionary<string, Sighting> known, bool hazardActive, Func<Route, bool>? also = null)
+    private Route? NextExplorableRoute(Mind mind, List<Route> routes, Dictionary<string, Sighting> known, bool hazardActive, Func<Route, bool>? also = null)
     {
+        string id = mind.Profile.ActorId;
         Route? Open(Route r) => known.ContainsKey(r.Place) || hazardActive && !SafeToExplore(r.Place, known) ? null
             : also == null ? r : Ways(r, routes[0].Place, known, id, hazardActive).FirstOrDefault(also);
         Route? avoided = null;
-        foreach (var r in routes)
+        foreach (var r in UnseenFirst(mind, routes))
         {
             if (Open(r) is not { } way) continue;
             if (society?.Avoid(id, r.Place, tick) != true) return way;
@@ -312,12 +333,12 @@ internal sealed partial class Behavior
     // Where someone looks around for the sake of a need. They only go where they can still be on time for every later
     // commitment that is worth more than the need, less the way (#425).
     private Route? ExploreInTime(Mind mind, Dictionary<string, Sighting> known, List<Route> routes, List<Appointment> later, long need, bool hazardActive, long hereHazardScore) =>
-        NextExplorableRoute(mind.Profile.ActorId, routes, known, hazardActive, r => HazardAllows(r, need - r.Distance, hereHazardScore) &&
+        NextExplorableRoute(mind, routes, known, hazardActive, r => HazardAllows(r, need - r.Distance, hereHazardScore) &&
             later.All(a => a.Value <= need - r.Distance || LeavesTimeFor(a, r, known, need - r.Distance)));
 
     // Nothing they know of would help, or not enough to be worth the way. So any commitment is worth more, and no danger is worth it.
     private Route? LookAnywhere(Mind mind, Dictionary<string, Sighting> known, List<Route> routes, Func<List<Appointment>> later, bool nothingLeft, bool hazardActive) =>
-        nothingLeft ? NextExplorableRoute(mind.Profile.ActorId, routes, known, hazardActive, r => r.Danger == 0)
+        nothingLeft ? NextExplorableRoute(mind, routes, known, hazardActive, r => r.Danger == 0)
             : ExploreInTime(mind, known, routes, later(), 0, hazardActive, 0);
 
     // Everything they start leaves time for every later commitment that is worth more (#427). With two steps, that's the end
@@ -352,7 +373,7 @@ internal sealed partial class Behavior
     {
         string id = mind.Profile.ActorId;
         bool assigned = carrying.TryGetValue(id, out var key);
-        if (NextExplorableRoute(id, routes, known, hazardActive) == null) return false;
+        if (NextExplorableRoute(mind, routes, known, hazardActive) == null) return false;
         if (hereHazardScore == 0 && assigned && batches[key!] is { Deposit: null } order)
         {
             long value = OrderValue(mind, identity, order);
@@ -404,7 +425,7 @@ internal sealed partial class Behavior
         exploreScore = 0;
         exploreNeedId = null;
         string id = mind.Profile.ActorId;
-        exploreRoute = NextExplorableRoute(id, routes, known, hazardActive);
+        exploreRoute = NextExplorableRoute(mind, routes, known, hazardActive);
         if (exploreRoute == null) return false;
 
         var coveredNeeds = new HashSet<string>(StringComparer.Ordinal);
@@ -465,7 +486,7 @@ internal sealed partial class Behavior
         // A need at 0 doesn't wait. If commitments come up so often that the way never fits in between, it would stay at 0 for good.
         long worth = bestScore + nearest;
         exploreRoute = nothingLeft
-            ? NextExplorableRoute(id, routes, known, hazardActive, r => HazardAllows(r, worth - r.Distance, hereHazardScore))
+            ? NextExplorableRoute(mind, routes, known, hazardActive, r => HazardAllows(r, worth - r.Distance, hereHazardScore))
             : ExploreInTime(mind, known, routes, later(), worth, hazardActive, hereHazardScore);
         if (exploreRoute == null) return false;
         bestScore = worth - exploreRoute.Distance;
