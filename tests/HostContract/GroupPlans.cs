@@ -297,6 +297,46 @@ internal static class GroupPlansContract
         Require(camp.To(6).Chosen == null && camp.Project("feast").Score == 0, $"Enough of everything: {Text(camp.Plan)}");
     }
 
+    // One more place to sleep is still missing when food runs out. Now it isn't worth the effort any more, but they've begun with it, so they finish it after they've gathered enough. The next time that one is missing, they don't begin again for it.
+    private static void FinishesLater(string directory)
+    {
+        foreach (int? stay in new int?[] { null, 10 }) foreach (bool interrupted in new[] { false, true }) foreach (bool reopen in new[] { false, true })
+        {
+            using var camp = new Camp(Path.Combine(directory, $"later-{stay}-{interrupted}-{reopen}.sim"), members: 4, reopen: reopen, has: new() { ["meals"] = 12, ["places"] = 2 });
+            camp.Game.SetGroupPlan(FoodAndRest(stay: stay)); camp.Offer("gather", 1, "food");
+            Require(camp.Game.OfferProject(new(North, "build", 1, ["rest"]) { Effort = 20 }) && camp.To(1).Chosen == "build", $"Setup: they build. {Text(camp.Plan)}");
+            camp.Count("places", 3);
+            Require(camp.To(2).Chosen == "build" && camp.Project("build").Score == -5, $"They go on: {Text(camp.Plan)}");
+            if (interrupted)
+            {
+                camp.Count("meals", 3);
+                Require(camp.To(3).Chosen == "gather" && camp.Project("build") is { State: "waiting", Because: { Kind: "lack", Id: "food" } }, $"Food comes first: {Text(camp.Plan)}");
+                camp.Count("meals", 11);
+                Require(camp.To(4).Chosen == "gather", $"There isn't enough yet: {Text(camp.Plan)}");
+                camp.Count("meals", 12);
+            }
+            Require(camp.To(5).Chosen == "build" && camp.Plan.Reasons is [{ Id: "rest", Points: 15 }], $"Stay {stay}, interrupted {interrupted}, they finish it: {Text(camp.Plan)}");
+            camp.Count("places", 4);
+            Require(camp.To(6).Chosen == null && camp.Project("build") is { State: "waiting", Because.Kind: "enough" }, $"Everybody has a place: {Text(camp.Plan)}");
+            camp.Count("places", 3);
+            Require(camp.To(7).Chosen == null && camp.Project("build") is { State: "waiting", Because.Kind: "effort" }, $"One is missing again: {Text(camp.Plan)}");
+        }
+        // With "stay" they also leave it for something that's better. They haven't given it up, and when somebody else finishes it, it's over like any other.
+        using var better = new Camp(Path.Combine(directory, "better.sim"), members: 4, has: new() { ["meals"] = 12, ["places"] = 2 });
+        better.Game.SetGroupPlan(FoodAndRest(stay: 10));
+        Require(better.Game.OfferProject(new(North, "build", 1, ["rest"]) { Effort = 20 }) && better.To(1).Chosen == "build", $"Setup: they build. {Text(better.Plan)}");
+        better.Count("places", 3); better.To(2); better.Offer("hall", 1, "rest");
+        Require(better.To(3).Chosen == "hall" && better.Project("build") is { State: "waiting", Score: -5, Because: { Kind: "project", Id: "hall" } }, $"A hall is better: {Text(better.Plan)}");
+        better.Report("build", 1, "done"); better.Reopen();
+        Require(better.Chosen == "hall" && better.Project("build") is { State: "done", Because: null }, $"Somebody else has built it: {Text(better.Plan)}");
+        // Nothing is pressing here, and what's missing counts no points any more. They go on, and the answer still says what for.
+        using var little = new Camp(Path.Combine(directory, "little.sim"), members: 10, has: new() { ["meals"] = 5 });
+        little.Game.SetGroupPlan(new(North, 1, "camp", [new("food", "meals", 5) { Each = 3 }])); little.Offer("gather", 1, "food");
+        Require(little.To(1).Chosen == "gather", $"Setup: they gather. {Text(little.Plan)}");
+        little.Count("meals", 25);
+        Require(little.To(2).Chosen == "gather" && little.Plan is { Reasons: [{ Id: "food", Points: 0 }], Lacks: [{ Pressing: null }] }, $"Five are missing: {Text(little.Plan)}");
+    }
+
     // Gathering is a lot of work. They still go on until there's enough, and don't stop for each meal that makes it less important. Two meals come in, and one is eaten.
     private static void WorthTheEffort(string directory)
     {
@@ -573,6 +613,9 @@ internal static class GroupPlansContract
         Broken("Invalid saved count.", g => g["counts"]!["meals"]!["tick"] = 99);
         Broken("Invalid saved count.", g => g["counts"]!["meals"]!["tick"] = -1);
         Broken("Invalid saved count.", g => { var meals = g["counts"]!["meals"]!.DeepClone(); g["counts"]!.AsObject().Remove("meals"); g["counts"]!["meals"] = meals; });
+        Broken("Invalid saved project.", g => g["projects"]![1]!["unfinished"] = false);
+        Broken("Invalid saved project.", g => g["projects"]![0]!["unfinished"] = true);
+        Broken("Invalid saved project.", g => g["projects"]![2]!["unfinished"] = true);
         Broken("Invalid saved current project.", g => g["current"] = "old");
         Broken("Invalid saved current project.", g => g["current"] = "sail");
         Broken("Invalid saved pressing lacks.", g => g["pressing"] = new JsonArray("wind"));
@@ -621,6 +664,7 @@ internal static class GroupPlansContract
         NoBackAndForth(directory);
         HardlyAnything(directory);
         WorthTheEffort(directory);
+        FinishesLater(directory);
         MovesOn(directory);
         TooLongAgo(directory);
         SafeAndProven(directory);

@@ -65,7 +65,7 @@ For each lack:
 
 **A group knows only what its members have seen.** A member who's at the site sees a new number at once. If nobody is there, the last number that somebody saw counts until a member looks around there again. Whoever is away with a caravan doesn't see it. A number that nobody has seen, or that the game doesn't measure, is unknown. That isn't a lack.
 
-With a new plan they also ask each other what they remember of the site, as far back as `retention` goes. What was seen last counts. That way they learn what somebody saw before joining them. In the same tick, what the group knew already comes first, and then what the member with the lower ID saw.
+With a new plan they also ask each other what they remember of the site, as far back as `retention` goes. What was seen last counts. That way they learn what somebody saw before joining them. A member who's there right now knows best. If nobody is, what the group knew already comes first in the same tick, and then what the member with the lower ID saw.
 
 ## The projects
 
@@ -79,7 +79,7 @@ The group picks one project at a time:
 4. Then the one with the highest score.
 5. If two score the same, the one that they've begun, and then the lower ID.
 
-The score is the points of all lacks that it closes, minus the effort. If nothing that it closes is missing, the score is 0. How it went so far counts by the same [formula](autonomy-rules.md#plans-and-experience) as for an action: 2 × (wins + 1) / (wins + losses + 2). With a score of 0 or less they don't begin with it, and don't go back to it either. But once they're working on something, they go on until nothing that it closes is missing.
+The score is the points of all lacks that it closes, minus the effort. If nothing that it closes is missing, the score is 0. How it went so far counts by the same [formula](autonomy-rules.md#plans-and-experience) as for an action: 2 × (wins + 1) / (wins + losses + 2). With a score of 0 or less they don't begin with it. But once they've begun, they go on until nothing that it closes is missing. If something else comes first in the meantime, they come back to it. Only when there has been enough does it need a score above 0 again.
 
 They begin with a project at the next `advanceAutonomy`. Until then, you can offer as many as you like in any order. A new revision changes a project, and they go on with it if they've begun. Give a finished project a new revision to offer it again.
 
@@ -108,6 +108,6 @@ The `state` of a project is `chosen`, `open`, `waiting` or how it ended. `waitin
 - `lack`: the lack with this `id` is pressing.
 - `project`: the project with this `id` comes first.
 - `enough`: nothing that it's for is missing.
-- `effort`: something is missing, but with this score it isn't worth going back to.
+- `effort`: there has been enough in the meantime. Something is missing again, but with this score it isn't worth going back to.
 
 The [limits](limits.md) are 1,024 groups with a plan and 64 projects for each group. Projects that are over count as well, because the group remembers how they went. Plans are in the save, so older engines can't open a save with one.
