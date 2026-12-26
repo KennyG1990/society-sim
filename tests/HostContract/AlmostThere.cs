@@ -10,6 +10,7 @@ internal static class AlmostThereContract
     {
         FoodAndWater();
         ReallyUrgent();
+        BesideIt();
         InTimeForLunch();
         AlreadyGone();
         Console.WriteLine("PASS: #617 nobody turns back right in front of a small meal, each time");
@@ -58,16 +59,31 @@ internal static class AlmostThereContract
         }
     }
 
-    // They've just set off when they're suddenly very thirsty. The bite is still far away, and the well is right behind them. So they turn around.
+    // They're suddenly very thirsty. If they've just set off, the well is right behind them, and otherwise it's a bit farther than the bite. That's worth it to them either way.
     private static void ReallyUrgent()
     {
-        using var road = new Road(8, 9, 1).To(300);
-        for (int i = 0; i < 200 && road.Ann is not { Place: "p1", Step.Destination: "p2" }; i++) road.To(road.Now + 1);
-        Require(road.Ann is { Place: "p1", Step.Destination: "p2" }, $"Setup: on the way to the bite. {road}");
+        foreach (int at in new[] { 1, 5 })
+        {
+            using var road = new Road(8, 9, 1).To(300);
+            for (int i = 0; i < 200 && !(road.Ann.Place == "p" + at && road.Ann.Step?.Destination == "p" + (at + 1)); i++) road.To(road.Now + 1);
+            Require(road.Ann.Step?.Destination == "p" + (at + 1), $"Setup: on the way to the bite. {road}");
+            long now = road.Now;
+            road.Game.ReportNeedDelta(new("road", "sun", Who, "water", -road.Game.ReadBehavior(new(Who)).Levels!.Single(l => l.NeedId == "water").Level, now, "guild", "sun"));
+            road.To(now + 2 * at + 4);
+            Require(road.Did("drink", now) > 0 && road.Did("nibble", now) == 0, $"Back to the well from p{at}, since {now}: {road}");
+        }
+    }
+
+    // There's a stall with a bigger bite right beside the small one by now. They were on the way to the small one, but that's no reason not to take the better.
+    private static void BesideIt()
+    {
+        using var road = new Road(8, 6, 1).To(300);
+        road.Game.DefineResource(new("pie", 1_000)); road.Game.DefineAction(new("feast", 1, "pie", 1, 1, [new("food", 60)])); road.Game.SupplyTarget(new("pie", "pie", 500, 1));
+        for (int i = 0; i < 200 && road.Ann is not { Place: "p2", Step.Destination: "p3" }; i++) road.To(road.Now + 1);
+        road.Game.ReviseHabitat(new(1, "attach", "p6", "pie"));
         long now = road.Now;
-        road.Game.ReportNeedDelta(new("road", "sun", Who, "water", -road.Game.ReadBehavior(new(Who)).Levels!.Single(l => l.NeedId == "water").Level, now, "guild", "sun"));
-        road.To(now + 6);
-        Require(road.Did("drink", now) > 0, $"Back to the well, since {now}: {road}");
+        road.To(now + 8);
+        Require(road.Did("feast", now) > 0 && road.Did("nibble", now) == 0, $"They take the pie, since {now}: {road}");
     }
 
     // The same with something promised for later. The bite they're on the way to would make them late, so they don't go on just because they've set off.
