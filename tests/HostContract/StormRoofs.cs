@@ -227,6 +227,24 @@ internal static partial class DangerOnTheWayContract
         Require(dines >= 28 && land.Mind.Storm is { Wins: var wins, Losses: var losses } && wins >= losses, $"She eats {dines} times. {Learned(land)}");
     }
 
+    // Most calms are far too short, and now and then there's a long one. By the last calms alone she'd never go, however hungry she is. So she tries it, and when a gust has caught her and the long calm comes, she turns around instead of walking home in it.
+    private static void FewLongCalms(string directory)
+    {
+        foreach (var (execution, shorts, least, most) in new[] { ("sim", 2, 25, 40), ("sim", 4, 30, 60), ("sim", 6, 25, 250), ("host", 3, 30, 15), ("host", 4, 30, 30), ("host", 6, 25, 300) })
+        {
+            using var land = new Land(Path.Combine(directory, $"few-{execution}-{shorts}.sim"), "cabin-home:3 home-barn:3", pantries: "barn", decay: 1, retention: 5_000, execution: execution);
+            land.Change("shelter", "cabin"); land.Learn("barn"); land.Danger = "nowhere"; land.Log.Clear();
+            int revision = 0, hungry = 0;
+            for (int n = 0, i = 0; i < 1_800; n++)
+                foreach (var (severity, ticks) in new[] { (80, 4), (10, n % (shorts + 1) == shorts ? 9 : 3) })
+                {
+                    Gust(land, severity, ref revision);
+                    for (int k = 0; k < ticks && i < 1_800; k++, i++) { land.To(land.Now + 1); if (land.Level("food") == 0) hungry++; }
+                }
+            Require(Meals(land) >= least && hungry <= most, $"{shorts} short calms and a long one, {execution}: {hungry} ticks with nothing left. {Learned(land)}");
+        }
+    }
+
     // It never works: the way is longer than any calm, there's no roof on it, and the wind is different each time. After many failures only one thing makes her try again: she has forgotten the wind in which it failed.
     private static void OnlyOnceForgotten(string directory)
     {
