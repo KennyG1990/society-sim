@@ -198,6 +198,44 @@ internal static class GroupPlansContract
         Require(still.Plan.Choice == "fields", $"Nobody has begun yet: {Text(still.Plan)}");
     }
 
+    // Nobody is left in the group, although it wanted ten meals in any case. Then nobody lacks anything any more.
+    private static void NobodyLeft(string directory)
+    {
+        using var camp = new Camp(Path.Combine(directory, "empty.sim"), members: 1, has: new() { ["meals"] = 2 });
+        Require(camp.Game.SetGroupPlan(new(North, 1, "camp", [new("food", "meals", 90) { Enough = 10, Safe = 5, Leanings = new() { ["art"] = 50 } }])), "Setup: a plan.");
+        camp.Offer("gather", 1, "food");
+        Require(camp.To(2).Plan is { Choice: "gather", Members: 1 }, $"Setup: one is left. {Text(camp.Plan)}");
+        camp.Game.RecordLifecycle(new("seed", camp.Now, "m0", "seed", "adult")); camp.Game.RecordLifecycle(new("end", camp.Now, "m0", "death"));
+        Require(camp.Plan is { Members: 0, Choice: null, Lacks: [{ Have: 2, Enough: 10, Points: 0, Pressing: null }] } && camp.To(5).Project("gather") is { State: "waiting", Because.Kind: "enough" }, $"Nobody is left: {Text(camp.Plan)}");
+        camp.Join("bob");
+        Require(camp.To(6).Plan is { Members: 1, Choice: "gather" }, $"Somebody new: {Text(camp.Plan)}");
+    }
+
+    // A count can be below nothing. That's not worse than having nothing, and if they don't want any of it, it isn't a lack at all.
+    private static void BelowNothing(string directory)
+    {
+        using var camp = new Camp(Path.Combine(directory, "below.sim"), has: new() { ["meals"] = -4, ["noise"] = -1 });
+        Require(camp.Game.SetGroupPlan(new(North, 1, "camp", [new("food", "meals", 90) { Enough = 4 }, new("quiet", "noise", 50)])), "Setup: a plan.");
+        Require(camp.To(2).Plan.Lacks is [{ Have: -4, Enough: 4, Points: 90 }, { Have: -1, Enough: 0, Points: 0, Pressing: null }], $"Below nothing: {Text(camp.Plan)}");
+    }
+
+    // The scout saw the camp when it was empty. Later Ada saw that there's plenty, and then she died. A new plan doesn't bring back what the scout remembers.
+    private static void NewsStaysNews(string directory)
+    {
+        using var camp = new Camp(Path.Combine(directory, "news.sim"), members: 1, has: new() { ["meals"] = 0, ["wood"] = 3 });
+        Require(camp.Game.SetGroupPlan(FoodAndRest()), "Setup: a plan.");
+        camp.To(2);
+        Require(camp.Game.SetCommitment(new("m0", "visit", "guild", 1, "nap", camp.Now, camp.Now + 60, 90, "bed-hill")), "Setup: he goes to the hill.");
+        for (int i = 0; i < 40 && camp.Game.ReadAutonomy(new("m0")).Actor!.Place != "hill"; i++) camp.To(camp.Now + 1);
+        Require(camp.Game.ReadAutonomy(new("m0")).Actor!.Place == "hill" && camp.Plan.Lacks[0].Have == 0, $"Setup: he's on the hill. {Text(camp.Plan)}");
+        camp.Join("ada"); camp.Count("meals", 6);
+        camp.To(camp.Now + 1);
+        Require(camp.Plan.Lacks[0].Have == 6, $"Setup: Ada has seen it. {Text(camp.Plan)}");
+        camp.Game.RecordLifecycle(new("seed", camp.Now, "ada", "seed", "adult")); camp.Game.RecordLifecycle(new("end", camp.Now, "ada", "death"));
+        Require(camp.Game.SetGroupPlan(FoodAndRest(2) with { Lacks = [.. FoodAndRest().Lacks, new("fire", "wood", 10) { Enough = 5 }] }), "Setup: a new plan.");
+        Require(camp.Plan.Lacks is [{ LackId: "fire", Have: 3 }, { LackId: "food", Have: 6 }, ..], $"What Ada saw still counts, and only for the wood they ask the scout: {Text(camp.Plan)}");
+    }
+
     // Exactly what's safe isn't pressing yet. And of two that would help just as much, they take the one that has worked before.
     private static void SafeAndProven(string directory)
     {
@@ -350,6 +388,9 @@ internal static class GroupPlansContract
         OnlyWhatTheySee(directory);
         OnTheRoad(directory);
         InTheMiddleOfAStep(directory);
+        NobodyLeft(directory);
+        BelowNothing(directory);
+        NewsStaysNews(directory);
         SafeAndProven(directory);
         AwayWithACaravan(directory);
         WhoTheyAre(directory);

@@ -185,8 +185,14 @@ internal sealed partial class Behavior
         var members = Members(ids)[plan.AffiliationId];
         // What a member who is there sees now, or else what somebody saw last.
         var looks = members.Select(minds.GetValueOrDefault).OfType<Mind>().ToArray();
-        var seen = looks.Any(m => m.Place == plan.SiteId && !OnTheWay(m)) ? sites[plan.SiteId].Attributes ?? []
-            : looks.SelectMany(m => m.Sightings).Where(s => s.SiteId == plan.SiteId && tick - s.Tick < World.Retention).MaxBy(s => s.Tick) is { } last ? last.Attributes ?? [] : next.Counts ?? [];
+        bool here = looks.Any(m => m.Place == plan.SiteId && !OnTheWay(m));
+        var seen = here ? sites[plan.SiteId].Attributes ?? [] : looks.SelectMany(m => m.Sightings).Where(s => s.SiteId == plan.SiteId && tick - s.Tick < World.Retention).MaxBy(s => s.Tick)?.Attributes ?? [];
+        // What the plan before named for the same place they know as well as anybody can. Somebody can have told them who's gone by now.
+        if (!here && old?.Plan.SiteId == plan.SiteId)
+        {
+            seen = new(seen, StringComparer.Ordinal);
+            foreach (string what in old.Plan.Lacks.Select(l => l.Attribute)) if (old.Counts?.TryGetValue(what, out int had) == true) seen[what] = had; else seen.Remove(what);
+        }
         Settle(next with { Counts = Counted(plan, seen) }, members, old);
         return true;
     }
@@ -273,8 +279,11 @@ internal sealed partial class Behavior
         var lacks = g.Plan.Lacks.Select(l =>
         {
             int? have = g.Counts?.TryGetValue(l.Attribute, out int count) == true ? count : null;
-            long enough = (l.Enough ?? 0) + (long)(l.Each ?? 0) * members.Count, safe = (l.Safe ?? 0) + (long)(l.SafeEach ?? 0) * members.Count, missing = have == null ? 0 : Math.Max(0, enough - have.Value);
-            if (missing == 0) return new LackNow(l, have, enough, 0, false);
+            long enough = (l.Enough ?? 0) + (long)(l.Each ?? 0) * members.Count, safe = (l.Safe ?? 0) + (long)(l.SafeEach ?? 0) * members.Count;
+            // A count can be below nothing. That isn't worse than having nothing.
+            long missing = have == null ? 0 : Math.Max(0, enough - Math.Max(0, have.Value));
+            // If nobody is left, nobody lacks anything.
+            if (missing == 0 || members.Count == 0) return new LackNow(l, have, enough, 0, false);
             long percent = 100_00;
             foreach (var (leaning, effect) in l.Leanings ?? []) percent += (long)effect * (members.Sum(m => (long)(characters.GetValueOrDefault(m)?.Given.Leanings?.GetValueOrDefault(leaning) ?? 0)) / members.Count);
             return new(l, have, enough, (long)((Int128)l.Points * Math.Max(0, percent) * missing / enough / 100_00), have < safe || g.Pressing?.Contains(l.LackId, StringComparer.Ordinal) == true);
