@@ -33,6 +33,8 @@ internal static class SameRoundContract
         TheySayItsEmpty();
         ALittleIsNotEnough();
         FoundABit();
+        ABowlInEveryVillage();
+        WatchesMore();
         Buried();
         BrokenSaves(Path.Combine(directory, "broken.sim"));
         Console.WriteLine("PASS: #559 nobody walks the same round for good while there's a place where they haven't been for longer");
@@ -390,6 +392,39 @@ internal static class SameRoundContract
         Require(Did(log, "nibble") == 1 && Did(log, "eat") < 400 && stops[..4].SequenceEqual(["stall", "v0", "stall", "v1"]), $"She comes to the bakery at {Did(log, "eat")}: {string.Join(" ", stops)}");
     }
 
+    // Eight villages in a ring, each with a small bowl that's full again by the time she comes back. The bakery is a bit farther away. She doesn't stay with the bowls.
+    private static void ABowlInEveryVillage()
+    {
+        string ring = string.Join(" ", Enumerable.Range(0, 8).Select(i => $"v{i}-v{(i + 1) % 8}:15"));
+        using var game = Town(ring + " v0-bakery:25", string.Join(" ", Enumerable.Range(0, 8).Select(i => $"v{i}=bowl{i}")) + " bakery=bread", 100, g =>
+        {
+            g.DefineNeed(new("food", 100, 1)); g.DefineAction(new("eat", 1, "bread", 2, 1, [new("food", 100)]));
+            for (int i = 0; i < 8; i++) g.DefineAction(new($"nibble{i}", 1, $"bowl{i}", 1, 1, [new("food", 10)]));
+        });
+        Fill(game, "bread");
+        game.AddNeed(new(Who, "food", 40)); game.EnrollActor(new(Who, "v0"));
+        var log = new List<LifeEvent>();
+        for (long tick = 60; tick <= 1_200; tick += 60)
+        {
+            log.AddRange(To(game, tick));
+            for (int i = 0; i < 8; i++) if (game.ReadBehavior(new(TargetId: $"bowl{i}")).Stock is { Units: 0 } empty) game.SupplyTarget(new($"bowl{i}", $"bowl{i}", 1, empty.Revision + 1));
+        }
+        Require(Did(log, "eat") < 600 && log.Count(e => e.Kind == "act") > 8, $"She comes to the bakery: {Walk(log.Take(80))}");
+    }
+
+    // She wants more than her threshold, because she would share. That's as good a reason to look, and it doesn't end after a while because she has "enough".
+    private static void WatchesMore()
+    {
+        string roads = string.Join(" ", Enumerable.Range(1, 5).Select(i => $"home-n{i}:1")) + " home-far:9 far-well:1";
+        using var game = Town(roads, "well=water", 4, g => { g.DefineNeed(new("water", 100, 0)); g.DefineAction(new("drink", 1, "water", 2, 1, [new("water", 100)])); });
+        Fill(game, "water");
+        game.AddNeed(new(Who, "water", 60)); game.EnrollActor(new(Who, "home", 50));
+        Require(To(game, 40).Length == 0 || Ann(game).Lookout == null, "Setup: she has enough.");
+        Require(game.SetHelpPolicy(new(Who, 1, 40, 100_000, "water", 90, 5, "shared", [])), "Setup: she watches more.");
+        var log = To(game, 200);
+        Require(Did(log, "drink") < 120, $"She finds the well: {Walk(log.Take(60))}");
+    }
+
     // Who has died isn't looking for anything.
     private static void Buried()
     {
@@ -433,7 +468,10 @@ internal static class SameRoundContract
         Broken((_, _, places) => places[0]!["tick"] = 5);
         Broken((_, _, places) => places[^1]!["tick"] = 6);
         Broken((_, _, places) => places[0]!["from"] = 0);
-        SaveEdits.Open(World, slot, save => save["behavior"]!["autonomy"]!["minds"]![0]!["lookout"]!["places"]![0]!["from"] = 1);
+        Broken((_, _, places) => places[0]!["found"] = false);
+        Broken((looks, _, _) => looks["again"] = false);
+        foreach (var (field, value) in new (string, JsonNode)[] { ("from", 1), ("found", true) })
+            SaveEdits.Open(World, slot, save => save["behavior"]!["autonomy"]!["minds"]![0]!["lookout"]!["places"]![0]![field] = value);
         SaveEdits.Open(World, slot, save => save["behavior"]!["autonomy"]!["minds"]![0]!.AsObject().Remove("lookout"));
     }
 }
