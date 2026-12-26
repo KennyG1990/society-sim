@@ -15,8 +15,10 @@ public sealed partial class EngineSession
     {
         ArgumentNullException.ThrowIfNull(change);
         CheckForkMutation();
-        return RecordApplied(Decisions.Revise(change), CurrentMaxTick(), "behavior", "reviseHabitat",
+        bool applied = RecordApplied(Decisions.Revise(change), CurrentMaxTick(), "behavior", "reviseHabitat",
             siteId: change.SiteId, subjectId: change.Kind, referenceId: change.Other);
+        if (applied && change.Kind is "measure" or "unmeasure") Decisions.SeeCounts(change.SiteId, identities!);
+        return applied;
     }
     public SiteKnowledge KnownSite(SiteQuery query) => Decisions.KnownSite(query);
 }

@@ -462,6 +462,7 @@ internal sealed partial class Behavior
         if (discretionaryActors.Count > 0) RefreshDiscretionaryPreemptions(directory);
         if (shortages.Count > 0) RefreshShortagePool(directory);
         if (assets.Count > 0) WakeDueAssetHolders();
+        if (groups.Count > 0) ReviewGroups(directory);
         var events = new List<LifeEvent>();
         bool awaiting = false;
         bool refreshedAtUntil = false;
@@ -522,6 +523,7 @@ internal sealed partial class Behavior
                 if ((next.Help!=null || next.HelpConcerns!=null) && next.Turns>mind.Turns)
                     next=ConsiderHelp(next, directory);
                 Schedule(next, directory);
+                if (groups.Count > 0) SeeCounts(key.Actor, mind.Place, directory);
                 string kind = next.Step?.Purpose ??
                     (next.Choice?.Tick == tick && next.Choice.Reason is "sustainedStart" or "sustainedRelease"
                         ? next.Choice.Reason
