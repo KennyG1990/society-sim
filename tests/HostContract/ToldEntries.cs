@@ -310,6 +310,14 @@ internal static class ToldEntriesContract
             string known = Knows(game, to, "dry");
             Require(told == (bob != "only heard") && known == (bob == "has another" ? "hearsay:other" : bob == "was there" ? "hearsay:" : "") && !game.RecordSocial(Tell("t2", 6, "bob", to, "dry")), $"{how}, Bob {bob}: {told} {known}");
             Require((game.ReadSocial(new(to)).Relationships.SingleOrDefault(r => r.Other == "bob")?.Affinity ?? 0) == (told ? 1 : 0), $"{how}, Bob {bob}: they like him for what helps.");
+            // Dan was there and has told Bob. Bob's own report about it is over. He can tell Fay, and Dan knows it already.
+            if (how == "over")
+            {
+                game.RecordSocial(new("glimpse", 6, "bob", "see", Subject: "tower", Predicate: "state", Value: "dark", Until: 7)); game.RecordChronicle(new("tower", 6, "storm", 50, "The tower fell.", EvidenceIds: ["glimpse"], Witnesses: ["dan"]));
+                game.RecordSocial(new("later-2", 8, "eve", "see", Subject: "sky", Predicate: "state", Value: "red"));
+                Require(game.RecordSocial(Tell("d1", 8, "dan", "bob", "tower")) && !game.RecordSocial(Tell("d2", 8, "bob", "dan", "tower")) && game.RecordSocial(Tell("d3", 8, "bob", "fay", "tower")), "Dan knows it, Fay doesn't.");
+                continue;
+            }
             // Something of Bob's own that he keeps to himself comes before all that: he can't tell what it's about.
             game.RecordSocial(new("mine", 6, "bob", "see", Subject: "rope", Predicate: "state", Value: "cut", Private: true));
             game.RecordChronicle(new("rope", 6, "crime", 50, "Somebody cut the rope.", EvidenceIds: ["saw", "mine"], Witnesses: ["bob"]));

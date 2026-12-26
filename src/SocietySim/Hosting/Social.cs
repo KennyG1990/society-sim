@@ -180,8 +180,9 @@ internal sealed partial class Social
     internal bool TellsAnEntry(string? origin) => origin != null && EntryToldBy(origin) != null;
 
     // The report that somebody passes on when they tell an entry, or null if they tell it in their own words because they were there.
-    // First what the entry rests on, then what they've been told about it. They take one that they can pass on and the listener can use. If something of
-    // theirs can't be passed on at all, such as a secret, they don't tell it in their own words either, and the refusal says why. Nobody hears of an entry through a lie.
+    // First what the entry rests on, then what they've been told about it. They take one that they can pass on and that helps the listener, or else one that they
+    // could pass on, and nothing happens. Whoever was there but has something about it that can't be passed on at all, such as a secret, doesn't tell it in their own
+    // words either. The refusal says why. Nobody hears of an entry through a lie.
     internal string? ReportToTell(string actor, string listener, string[] evidence, string entry, long at, bool wasThere)
     {
         var box = inbox.GetValueOrDefault(actor);
@@ -195,7 +196,7 @@ internal sealed partial class Social
         if (about.FirstOrDefault(Helps) is { } known) return known.Origin;
         if (wasThere && about.All(Passes)) return null;
         var told = heard.GetValueOrDefault((actor, entry))?.Where(h => h.At <= at).Select(h => box.GetValueOrDefault(h.Origin)).OfType<SocialReport>().ToArray() ?? [];
-        return (told.FirstOrDefault(Helps) ?? about.FirstOrDefault(r => !Passes(r)) ?? about.Concat(told).FirstOrDefault())?.Origin;
+        return (told.FirstOrDefault(Helps) ?? (wasThere ? about.First(r => !Passes(r)) : about.Concat(told).FirstOrDefault(Passes) ?? about.Concat(told).FirstOrDefault()))?.Origin;
     }
 
     private string? EvidenceBasis(string actor, string evidenceId, long asOfTick, Func<string, SocialReport?> known, Func<string, long, bool> exposed)
