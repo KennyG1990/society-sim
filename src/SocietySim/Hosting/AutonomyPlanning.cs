@@ -427,10 +427,11 @@ internal sealed partial class Behavior
         var coveredNeeds = new HashSet<string>(StringComparer.Ordinal);
         // What has never worked for them doesn't keep them from looking for something else (#501). It stays in the running, by what they expect of it.
         bool second = false;
+        Dictionary<string, Route>? onward = null;
         foreach (var opt in Options(mind, identity, known, routes, includeRights: agreements.Count > 0))
         {
             bool failed = NeverWorked(mind, opt.Rule, opt.Target);
-            second = second || !failed && opt.Rule.ActionId == plan?.FollowUp && CanFollow(actor, plan.First, opt, known, hazardActive);
+            second = second || !failed && opt.Rule.ActionId == plan?.FollowUp && CanFollow(actor, plan.First, opt, known, hazardActive, onward ??= Routes(plan.First.Route.Place, known, id).ToDictionary(r => r.Place, StringComparer.Ordinal));
             if (failed) continue;
             if (!Ways(opt.Route, mind.Place, known, id, hazardActive).Any(way =>
                 Score(actor, opt.Rule, tick + way.Distance, way.Distance, opt.FamilyOverride) is > 0 and var s && (!hazardActive || HazardAllows(way, s, hereHazardScore)))) continue;
@@ -502,8 +503,8 @@ internal sealed partial class Behavior
     }
 
     // Whether what the first action gives them would still be enough by the time they get to the second.
-    private bool CanFollow(Participant actor, Option first, Option second, Dictionary<string, Sighting> known, bool hazardActive) =>
-        Routes(first.Route.Place, known, actor.ActorId).FirstOrDefault(r => r.Place == second.Route.Place) is { } liked &&
+    private bool CanFollow(Participant actor, Option first, Option second, Dictionary<string, Sighting> known, bool hazardActive, Dictionary<string, Route> onward) =>
+        onward.TryGetValue(second.Route.Place, out var liked) &&
         Ways(liked, first.Route.Place, known, actor.ActorId, hazardActive).Any(way => Project(actor, first, second, way.Distance) > 0);
 
     private Mind Think(Mind previous, string? context, ActorIdentities directory, PersonalMemory? memory)
