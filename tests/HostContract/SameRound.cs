@@ -150,7 +150,7 @@ internal static class SameRoundContract
             game.SupplyTarget(new(thing, thing, 1, 1));
         }
         needs(game);
-        (string From, string To, int Ticks)[] ways = [.. roads.Split(' ').Select(r => r.Split('-', ':')).SelectMany(p => new[] { (p[0], p[1], int.Parse(p[2])), (p[1], p[0], int.Parse(p[2])) })];
+        (string From, string To, int Ticks)[] ways = [.. roads.Split(' ').Select(r => r.Split('-', '>', ':')).SelectMany(p => new[] { (p[0], p[1], int.Parse(p[2])), (p[1], p[0], int.Parse(p[2])) }).Where(w => !roads.Contains($"{w.Item2}>{w.Item1}:"))];
         game.SetupAutonomy(new([.. ways.Select(w => w.From).Distinct().Order(StringComparer.Ordinal).Select(p => new Site(p, [.. ways.Where(w => w.From == p).Select(w => w.To)], [.. at.Where(t => t[0] == p).Select(t => t[1])]))], Execution: execution, Retention: retention));
         int revision = 0;
         foreach (var w in ways.Where(w => w.Ticks > 1)) game.ReviseHabitat(new(++revision, "connect", w.From, w.To, w.Ticks));
@@ -301,28 +301,28 @@ internal static class SameRoundContract
     private static void ThirstyLater(string slot)
     {
         string fed = slot + ".fed.sim";
-        using (var game = Town("home-m:1 m-a:1 home-b:3", "a=water", 2, g =>
+        using (var game = Town("start>home:1 home-m:1 m-a:1 home-b:3", "a=water", 2, g =>
         {
             g.DefineNeed(new("food", 100, 0)); g.DefineNeed(new("water", 100, 1, 5));
             g.DefineAction(new("eat", 1, "water", 1_000_000, 1, [new("food", 100)])); g.DefineAction(new("drink", 1, "water", 2, 1, [new("water", 100)]));
         }, slot: slot))
         {
             Fill(game, "water");
-            game.AddNeed(new(Who, "food", 10)); game.AddNeed(new(Who, "water", 63)); game.EnrollActor(new(Who, "home", 90));
-            var log = To(game, 5);
-            Require(Ann(game).Lookout is { Needs: [{ NeedId: "food", Since: 0 }, { NeedId: "water", Since: 4 }], Toward: "a" }, $"Setup: she's looking for both. {JsonSerializer.Serialize(Ann(game).Lookout)}");
+            game.AddNeed(new(Who, "food", 10)); game.AddNeed(new(Who, "water", 64)); game.EnrollActor(new(Who, "start", 90));
+            var log = To(game, 6);
+            Require(Ann(game).Lookout is { Needs: [{ NeedId: "food", Since: 0 }, { NeedId: "water", Since: 5 }], Toward: "a" }, $"Setup: she's looking for both. {JsonSerializer.Serialize(Ann(game).Lookout)}");
             game.Save();
             File.Copy(slot, fed);
-            log = [.. log, .. To(game, 6)];
-            Require(Walk(log) == "1>m 2>a 3>m 4>home 5>m 6>a 6:drink", $"Back to where she was: {Walk(log)}");
+            log = [.. log, .. To(game, 7)];
+            Require(Walk(log) == "1>home 2>m 3>a 4>m 5>home 6>m 7>a 7:drink", $"Back to where she was: {Walk(log)}");
         }
-        SaveEdits.Refuse(World, slot, "Invalid search for a need.", save => save["behavior"]!["autonomy"]!["minds"]![0]!["lookout"]!["needs"]![1]!["since"] = 6);
+        SaveEdits.Refuse(World, slot, "Invalid search for a need.", save => save["behavior"]!["autonomy"]!["minds"]![0]!["lookout"]!["needs"]![1]!["since"] = 7);
         // Somebody gives her something to eat. Now it's only about the water, and where she was before that no longer matters.
         using (var game = EngineSession.Connect(World, fed))
         {
-            game.ReportNeedDelta(new("round", "gift", Who, "food", 5, 5, "guild", "gift"));
-            To(game, 6);
-            Require(Ann(game).Lookout is null or { Needs: [{ NeedId: "water" }] }, "Setup: she got some bread.");
+            game.ReportNeedDelta(new("round", "gift", Who, "food", 5, 6, "guild", "gift"));
+            To(game, 7);
+            Require(Ann(game).Lookout is { Needs: [{ NeedId: "water" }] } looks && looks.Places.All(p => p.SiteId != "start"), $"Setup: she got some bread. {JsonSerializer.Serialize(Ann(game).Lookout)}");
             game.Save();
         }
         EngineSession.Connect(World, fed).Dispose();

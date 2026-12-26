@@ -30,12 +30,12 @@ internal sealed partial class Behavior
         internal bool Before(Turn other) => Later != other.Later ? other.Later : Later ? (Int128)Way * other.Age < (Int128)other.Way * Age : Way < other.Way;
     }
 
-    private Turn TurnOf(Route r, long since, Dictionary<string, SeenPlace> places, bool avoided)
+    private Turn TurnOf(Route r, long since, Dictionary<string, SeenPlace>? places, bool avoided)
     {
         // Danger counts like a longer way.
         long way = r.Preference > 0 ? r.Preference : 100L * r.Distance;
         // If they turned back before they got there, they can still try from nearer.
-        if (places.TryGetValue(r.Place, out var seen) && seen.Tick >= since && !(r.Distance < seen.From)) return new(true, way, tick - seen.Tick);
+        if (places != null && places.TryGetValue(r.Place, out var seen) && seen.Tick >= since && !(r.Distance < seen.From)) return new(true, way, tick - seen.Tick);
         // Somebody has told them that there's nothing. That's as if they had been there when they started looking.
         return avoided ? new(true, way, tick - since) : new(false, way, 0);
     }
@@ -51,8 +51,7 @@ internal sealed partial class Behavior
         // If they were stopped on the way, that's as if they had turned back.
         if (looks.Toward == mind.Place) looks = looks with { Toward = null, Way = null };
         else if (mind.LastResult?.Kind != "arrived") looks = TurnBack(looks);
-        long since = left.Min(s => s.Since);
-        return Put(looks with { Needs = [.. left], Places = [.. looks.Places.Where(p => p.Tick >= since)] }, new(mind.Place, tick));
+        return Put(looks with { Needs = [.. left] }, new(mind.Place, tick));
     }
 
     // They look for this need, or go on with it.
@@ -67,10 +66,24 @@ internal sealed partial class Behavior
     // Something else is more important, or they can't go on. They'd never look anywhere else if they always tried the same place again.
     private Lookout TurnBack(Lookout looks) => looks.Toward is not { } place ? looks : Put(looks with { Toward = null, Way = null }, new(place, tick) { From = looks.Way });
 
+    // Where they were before they started looking no longer matters.
     private static Lookout Put(Lookout looks, SeenPlace place)
     {
-        var others = looks.Places.Where(p => p.SiteId != place.SiteId).ToArray();
-        return looks with { Places = [.. others.Length < MaxSeenPlaces ? others : others[1..], place] };
+        long since = looks.Needs.Min(s => s.Since);
+        var places = new List<SeenPlace>(looks.Places.Length + 1);
+        foreach (var p in looks.Places)
+            if (p.Tick >= since && p.SiteId != place.SiteId) places.Add(p);
+        if (places.Count == MaxSeenPlaces) places.RemoveAt(0);
+        places.Add(place);
+        return looks with { Places = [.. places] };
+    }
+
+    // One decision asks for it a few times.
+    private (Lookout Of, Dictionary<string, SeenPlace> Places)? seenPlaces;
+    private Dictionary<string, SeenPlace> SeenPlaces(Lookout looks)
+    {
+        if (seenPlaces is not { } last || !ReferenceEquals(last.Of, looks)) seenPlaces = last = (looks, looks.Places.ToDictionary(p => p.SiteId, StringComparer.Ordinal));
+        return last.Places;
     }
 
     private void ValidateLookout(Mind mind)
