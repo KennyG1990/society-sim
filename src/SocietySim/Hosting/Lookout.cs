@@ -43,8 +43,8 @@ internal sealed partial class Behavior
     {
         // Danger counts like a longer way.
         long way = r.Preference > 0 ? r.Preference : 100L * r.Distance;
-        // If they turned back before they got there, they can still try from nearer.
-        if (places != null && places.TryGetValue(r.Place, out var seen) && seen.Tick >= since && !(r.Distance < seen.From) && (again || seen.Found != true)) return new(true, way, tick - seen.Tick);
+        // If they turned back before they got there, they can still try from nearer. Otherwise it's as if they had been there, whatever they've found there earlier. Perhaps they can't get in any more.
+        if (places != null && places.TryGetValue(r.Place, out var seen) && seen.Tick >= since && !(r.Distance < seen.From) && (again || seen.Found != true || seen.From != null)) return new(true, way, tick - seen.Tick);
         // Somebody has told them that there's nothing. That's as if they had been there when they started looking.
         return avoided ? new(true, way, tick - since) : new(false, way, 0);
     }
@@ -88,8 +88,9 @@ internal sealed partial class Behavior
         return looks.Toward == route.Place ? looks with { } : looks with { Toward = route.Place, Way = route.Distance };
     }
 
-    // Something else is more important, or they can't go on. They'd never look anywhere else if they always tried the same place again.
-    private Lookout TurnBack(Lookout looks) => looks.Toward is not { } place ? looks : Put(looks with { Toward = null, Way = null, Again = null }, new(place, tick) { From = looks.Way });
+    // Something else is more important, or they can't go on. They'd never look anywhere else if they always tried the same place again. They still know where they've found something, and whose turn it is.
+    private Lookout TurnBack(Lookout looks) => looks.Toward is not { } place ? looks
+        : Put(looks with { Toward = null, Way = null }, new(place, tick) { From = looks.Way, Found = Array.Find(looks.Places, p => p.SiteId == place)?.Found });
 
     // Where they were before they started looking no longer matters.
     private static Lookout Put(Lookout looks, SeenPlace place)
