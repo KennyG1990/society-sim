@@ -6,21 +6,22 @@ using SocietySim.Hosting;
 /// <summary>
 /// Random worlds in which rules that always hold are checked after every step (#541). When one breaks, the story is shortened and printed.
 /// Set STORIES to a number for a longer run or to "from-to" for certain ones, and STORY to a file with a printed story to tell it again.
-/// STORYCOUNTS names a file that shows how often each call works out, and why the others are refused. STORYCIRCLES=1 also looks in every story for people who walk to and fro for good or starve beside food.
+/// STORYCOUNTS names a file that shows how often each call works out, and why the others are refused. STORYCIRCLES=1 also looks for people who walk to and fro for good.
 /// STORYMODULE names a module that every world has. STORYWITHOUT names a module, and prints what's different in the same worlds without it.
 /// </summary>
 internal static partial class RandomStoriesContract
 {
-    // Living on after a story takes far longer than the story, so by default only every tenth one does.
-    private static StoryRule[] Rules(int seed) => [new RefusedChangesNothing(), new SavingChangesNothing(), new StepSizeChangesNothing(), new NamesDontMatter(), new NothingFromNowhere(), new NewsComesFromSomewhere(),
-        .. Environment.GetEnvironmentVariable("STORYCIRCLES") == "1" ? new StoryRule[] { new NobodyWalksInCircles(), new NobodyStarvesBesideFood() } : seed % 10 == 0 ? [new NobodyStarvesBesideFood()] : []];
+    private static readonly bool Circles = Environment.GetEnvironmentVariable("STORYCIRCLES") == "1";
+
+    private static StoryRule[] Rules() => [new RefusedChangesNothing(), new SavingChangesNothing(), new StepSizeChangesNothing(), new NamesDontMatter(), new NothingFromNowhere(), new NewsComesFromSomewhere(),
+        new NobodyStarvesBesideFood(), .. Circles ? new StoryRule[] { new NobodyWalksInCircles() } : []];
 
     public static void Check(string directory)
     {
         if (Environment.GetEnvironmentVariable("STORY") is { Length: > 0 } file)
         {
             var told = Story.Parse(File.ReadAllText(file));
-            StoryTeller.Tell(told.Manifest, _ => told.Steps, Rules(0));
+            StoryTeller.Tell(told.Manifest, _ => told.Steps, Rules());
             Console.WriteLine($"PASS: every rule holds in {file}");
             return;
         }
@@ -41,7 +42,7 @@ internal static partial class RandomStoriesContract
             var steps = new List<Step>();
             try
             {
-                StoryTeller.Tell(writer.Manifest, game => writer.Tell(game).Select(s => { steps.Add(s); return s; }), Rules(seed), (step, answer) =>
+                StoryTeller.Tell(writer.Manifest, game => writer.Tell(game).Select(s => { steps.Add(s); return s; }), Rules(), (step, answer) =>
                 {
                     // How many steps of each kind work out. If hardly any does, the writer has to learn how to write them.
                     counts.AddOrUpdate(step.Op, _ => answer.Worked ? (1, 0) : (0, 1), (_, c) => answer.Worked ? (c.Yes + 1, c.No) : (c.Yes, c.No + 1));
@@ -58,13 +59,13 @@ internal static partial class RandomStoriesContract
         var kinds = wrong.GroupBy(w => (w.Rule.Rule, w.Rule.Reason)).OrderBy(g => g.Key.Reason, StringComparer.Ordinal).Select(g => (Count: g.Count(), First: g.MinBy(w => w.Story.Steps.Length))).ToArray();
         foreach (var (count, first) in kinds)
         {
-            var story = StoryTeller.Shorten(first.Story, () => Rules(first.Seed), first.Rule);
-            Console.Error.WriteLine($"Story {first.Seed} (and {count - 1} more): {first.Rule.Message}\nShortened to {story.Steps.Length} steps:\n{story}\n");
+            var story = StoryTeller.Shorten(first.Story, Rules, first.Rule);
+            Console.Error.WriteLine($"Story {first.Seed} (and {count - 1} more): {first.Rule.Message}\nShortened to {story.Steps.Length} steps. To tell it again: {(Circles ? "STORYCIRCLES=1 " : "")}STORY=<file with these lines>\n{story}\n");
         }
         if (kinds.Length > 0) throw new Exception($"{wrong.Count} of {to - from} stories broke a rule: {string.Join("; ", kinds.Select(k => $"{k.First.Rule.Rule}: {k.First.Rule.Reason}"))}");
         // What somebody does next in a story depends on what the engine has answered. So the same digest on another system means that everything went the same way there.
         string digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join("\n", texts.OrderBy(t => t.Key).Select(t => t.Value)))))[..12];
-        Console.WriteLine($"PASS: #541 {to - from} random stories, digest {digest}");
+        Console.WriteLine($"PASS: #541 {to - from} random stories, digest {digest}. In {NobodyStarvesBesideFood.Judged} of them somebody went without for long.");
     }
 
     // What's different in every story.

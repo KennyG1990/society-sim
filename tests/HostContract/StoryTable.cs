@@ -54,7 +54,7 @@ internal static class StoryTable
                     foreach (var level in StoryGame.Peek(() => game.Session.ReadBehavior(new(who)))?.Levels ?? []) Add(level.Level == 0 ? "needs at 0" : level.Level < 30 ? "needs below 30" : "needs of 30 and more", 1);
                 if (manifest.Enable.Contains("social")) Add("news somebody has heard", StoryGame.Peek(() => game.Session.ReadSocial(new(who)))?.Reports.Length ?? 0);
             }
-            if (StoryGame.Peek(() => game.Session.LifecycleStatus(new())) is { } life) Add("people who died", life.Actors.Count(a => a.Status is "dead" or "died"));
+            if (StoryGame.Peek(() => game.Session.LifecycleStatus(new())) is { } life) Add("people who died", life.Actors.Count(a => a.Status == "deceased"));
         })], (step, answer) =>
         {
             Add(answer.Accepted ? "calls that worked" : "calls that were refused", 1);

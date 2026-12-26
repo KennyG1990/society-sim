@@ -117,7 +117,7 @@ internal sealed partial class StoryWriter
             Step? step;
             int kind = dice.Next(100);
             now = game.Lives ? null : clock += dice.Next(0, 3);
-            if (game.Lives && kind < 25) step = Step.Of("advanceAutonomy", new { until = "@now+" + (Often(70) ? 1 : dice.Next(2, 25)), budget = Often(90) ? 512 : dice.Next(1, 5), batch = "@batch" });
+            if (game.Lives && kind < 25) step = Step.Of("advanceAutonomy", new { until = "@now+" + (Often(70) ? 1 : dice.Next(2, 25)), budget = Often(90) ? 512 : dice.Next(1, 5), batch = "@batch", sessionId = execution == "mixed" ? "@session" : null });
             else if (game.Lives && execution != "sim" && kind < 45 && people.FirstOrDefault(p => Waits(game, p)) is { } who) step = execution == "host" ? Step.Of("respondAutonomy", new { actorId = who, token = "@token", success = Often(85), work = Work(MindOf(game, who)) })
                     : Step.Of("respondExecution", new { sessionId = "@session", actorId = who, revision = MindOf(game, who)?.Owner?.Revision ?? 0, token = "@token", success = Often(85), work = Work(MindOf(game, who)) });
             else step = kind < 75 && scenes.Length > 0 ? Scene(game) : null;
