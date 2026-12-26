@@ -82,7 +82,7 @@ internal sealed record SeenCount(long Tick)
 
 /// <param name="Counts">What members last saw at the site, only of what the plan names.</param>
 /// <param name="Pressing">The lacks that were below what's safe and haven't been filled since.</param>
-/// <param name="Current">The project that they're working on. Not any more once time goes on without anything to do.</param>
+/// <param name="Current">The project that they're working on. Not any more once there's enough of what it's for.</param>
 internal sealed record GroupImage(GroupPlan Plan)
 {
     public Dictionary<string, SeenCount>? Counts { get; init; }
@@ -333,11 +333,12 @@ internal sealed partial class Behavior
             .ThenByDescending(Began).ThenBy(p => p.Project.Offer.ProjectId, StringComparer.Ordinal).FirstOrDefault();
         GroupCause? Why(ProjectNow p) => !p.Closes ? new("enough") : pick is { Urgent: true } && !p.Urgent ? new("lack", Speaking(pick, lacks).First(l => l.Pressing).Lack.LackId)
             : !Wants(p) ? new("effort") : new("project", pick!.Project.Offer.ProjectId);
-        bool? Unfinished(ProjectNow p) => !begins ? p.Project.Unfinished : p != pick && p.Closes && (Current(p) || p.Project.Unfinished == true) ? true : null;
+        // Once they see that there's enough, it's over, even if time hasn't gone on since.
+        bool? Unfinished(ProjectNow p) => !p.Closes ? null : !begins ? p.Project.Unfinished : p != pick && (Current(p) || p.Project.Unfinished == true) ? true : null;
         open = [.. open.Select(p => p.Project.Over ? p : p with { Project = p == pick ? p.Project with { Begun = begins ? true : p.Project.Begun, Unfinished = Unfinished(p), Because = null }
             : p.Project with { Unfinished = Unfinished(p), Because = Began(p) ? Why(p) : null } })];
         string[] pressing = [.. lacks.Where(l => l.Pressing).Select(l => l.Lack.LackId)];
-        string? choice = pick?.Project.Offer.ProjectId, now = begins ? choice : open.Any(Current) ? g.Current : null;
+        string? choice = pick?.Project.Offer.ProjectId, now = begins ? choice : open.Any(p => p.Closes && Current(p)) ? g.Current : null;
         return (g with { Pressing = pressing.Length == 0 ? null : pressing, Choice = choice, Current = now, Projects = open.Length == 0 ? null : [.. open.Select(p => p.Project)] }, lacks, open);
     }
 

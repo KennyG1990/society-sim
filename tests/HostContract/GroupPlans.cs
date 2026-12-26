@@ -321,6 +321,17 @@ internal static class GroupPlansContract
             camp.Count("places", 3);
             Require(camp.To(7).Chosen == null && camp.Project("build") is { State: "waiting", Because.Kind: "effort" }, $"One is missing again: {Text(camp.Plan)}");
         }
+        // There's a fourth place, and then only three again, before time goes on. They've seen that there was enough, whether they were building right then or gathering.
+        foreach (bool interrupted in new[] { false, true })
+        {
+            using var seen = new Camp(Path.Combine(directory, $"seen-{interrupted}.sim"), members: 4, has: new() { ["meals"] = 12, ["places"] = 2 });
+            seen.Game.SetGroupPlan(FoodAndRest()); seen.Offer("gather", 1, "food");
+            Require(seen.Game.OfferProject(new(North, "build", 1, ["rest"]) { Effort = 20 }) && seen.To(1).Chosen == "build", $"Setup: they build. {Text(seen.Plan)}");
+            seen.Count("places", 3);
+            if (interrupted) { seen.Count("meals", 3); Require(seen.To(2).Chosen == "gather", $"Setup: food comes first. {Text(seen.Plan)}"); }
+            seen.Count("places", 4); seen.Count("places", 3); seen.Count("meals", 12);
+            Require(seen.To(3).Chosen == null && seen.Project("build") is { State: "waiting", Because.Kind: "effort" }, $"Interrupted {interrupted}, there was enough for a moment: {Text(seen.Plan)}");
+        }
         // With "stay" they also leave it for something that's better. They haven't given it up, and when somebody else finishes it, it's over like any other.
         using var better = new Camp(Path.Combine(directory, "better.sim"), members: 4, has: new() { ["meals"] = 12, ["places"] = 2 });
         better.Game.SetGroupPlan(FoodAndRest(stay: 10));
