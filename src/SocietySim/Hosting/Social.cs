@@ -514,6 +514,9 @@ internal sealed partial class Social
         }
         if (world != null) world.CheckContact(a, e.Kind is "expose" or "courier" or "announceDelivery" ? "" : b, e.Tick);
         string reference = e.Reference ?? "";
+        // A letter can have brought them something under this ID. Later it would be too late to refuse (#593).
+        if (e.Kind is "see" or "contest" or "withdraw" && inbox.TryGetValue(a, out var had) && had.ContainsKey(e.EventId))
+            throw new ArgumentException("The actor already has a report with this ID.");
         switch (e.Kind)
         {
             case "courier":

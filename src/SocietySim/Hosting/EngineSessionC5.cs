@@ -171,6 +171,10 @@ public sealed partial class EngineSession
             if (activeForDeath && input.Tick >= book.CurrentTick && !HasBlockingCommitments(input.ActorId, input.Tick))
                 ValidateDeathLossSpread(input, grieving, deathHouseholdPeers, input.HomeSite ?? existingHome);
         }
+        // Nobody has died yet. Afterwards it would be too late to refuse (#593).
+        foreach (string related in grieving ?? [])
+            if (!Departed(related) && AffectHookId("auto/death/" + input.EventId + "/" + related) is var hook && affect!.HasEvent(hook))
+                throw new ArgumentException($"Another death already has the ID '{hook}' that the grief for this one needs. Use another eventId.");
         var whereabouts = behavior?.WhereaboutsOf([input.ActorId]);
         var mourners = new List<string>();
         bool applied = book.Record(input, identities!, a => HasBlockingCommitments(a, input.Tick),

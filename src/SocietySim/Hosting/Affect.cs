@@ -135,6 +135,7 @@ internal sealed partial class AffectBook
     public long Tick => Math.Max(legacyTick, daily?.Tick ?? 0L);
     internal int EvidenceVersion => ordered.Count + (daily?.Version ?? 0);
     internal bool HasEvent(string eventId) => byEventId.ContainsKey(eventId);
+    internal bool HasCited(string actorId, string kind, string canonicalId) => citedEvidence.Contains((actorId, kind, canonicalId));
     internal bool HasDailyEvent(string eventId) => daily?.HasEvent(eventId) == true;
     internal bool HasDailyPolicy => daily?.HasPolicy == true;
     internal bool HasLossSpread => daily?.HasLossSpread == true;
