@@ -530,7 +530,7 @@ internal sealed partial class Behavior
                 bool captureExchange = SocialExchangeActive?.Invoke() == true;
                 if (society.Converse(id, page.Distinct().Where(x => NetworkTransit?.Invoke(x) != true && !HasSustainedOccupancy(x)), mind.Turns, tick, directory, captureExchange, out var exchange) &&
                     captureExchange)
-                    SocialExchangeDelta?.Invoke(tick, exchange.Speaker, exchange.Listener, mind.Place, exchange.ExchangeKind, exchange.SubjectId);
+                    SocialExchangeDelta?.Invoke(tick, exchange.Speaker, exchange.Listener, mind.Place, exchange.ExchangeKind, exchange.SubjectId, exchange.Private);
                 mind=mind with { ContactCursor=page.LastOrDefault() };
             }
             var here = mind.Sightings[^1];
