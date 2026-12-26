@@ -151,7 +151,6 @@ internal sealed class LifecycleBook
             {
                 Check(!nonSeedSeen && !states.ContainsKey(e.ActorId) && (seedTick == null || e.Tick == seedTick),
                     "Seed initial cohort once at a shared initial tick before lifecycle transitions.");
-                seedTick ??= e.Tick;
                 bool needsCare = e.NeedsCare ?? false;
                 bool canWork = e.CanWork ?? !needsCare;
                 Check(!(needsCare && canWork), "Dependent needing care cannot work simultaneously.");
@@ -162,7 +161,6 @@ internal sealed class LifecycleBook
 
             case "birth":
             {
-                nonSeedSeen = true;
                 Check(!states.ContainsKey(e.ActorId), "Actor already has lifecycle history.");
                 bool needsCare = e.NeedsCare ?? true;
                 bool canWork = e.CanWork ?? false;
@@ -174,7 +172,6 @@ internal sealed class LifecycleBook
 
             case "arrive":
             {
-                nonSeedSeen = true;
                 if (states.TryGetValue(e.ActorId, out var existing))
                 {
                     Check(existing.Status == "migrated", "Only new or previously migrated actors may arrive.");
@@ -207,7 +204,6 @@ internal sealed class LifecycleBook
 
             case "stage":
             {
-                nonSeedSeen = true;
                 Check(states.TryGetValue(e.ActorId, out var s) && s.Status == "active" && e.Stage != null,
                     "Stage transition requires an active actor and host stage name.");
                 bool nextNeedsCare = e.NeedsCare ?? s!.NeedsCare;
@@ -229,7 +225,6 @@ internal sealed class LifecycleBook
 
             case "assignGuardian":
             {
-                nonSeedSeen = true;
                 Check(states.TryGetValue(e.ActorId, out var dep) && dep.Status == "active" && e.GuardianId != null &&
                     (dep.NeedsCare || e.NeedsCare == true), "Guardian assignment requires an active dependent.");
                 Check(e.CanWork != true, "Dependent needing care cannot work simultaneously.");
@@ -248,7 +243,6 @@ internal sealed class LifecycleBook
 
             case "handoffCare":
             {
-                nonSeedSeen = true;
                 Check(states.TryGetValue(e.ActorId, out var dep) && dep.Status == "active" && dep.NeedsCare &&
                     dep.GuardianId != null && e.GuardianId != null && e.GuardianId != dep.GuardianId,
                     "Care handoff requires an existing guardian and a distinct active recipient guardian.");
@@ -261,7 +255,6 @@ internal sealed class LifecycleBook
 
             case "migrate":
             {
-                nonSeedSeen = true;
                 Check(states.TryGetValue(e.ActorId, out var s) && s.Status == "active",
                     "Only active actors can migrate.");
                 if (states.Values.Any(d => d.Status == "active" && d.NeedsCare && d.GuardianId == e.ActorId))
@@ -279,7 +272,6 @@ internal sealed class LifecycleBook
 
             case "death":
             {
-                nonSeedSeen = true;
                 Check(states.TryGetValue(e.ActorId, out var s) && s.Status == "active",
                     "Death must record an active tracked actor.");
                 if (!restore && hasBlockingCommitments?.Invoke(e.ActorId) == true)
@@ -304,6 +296,9 @@ internal sealed class LifecycleBook
                 throw new ArgumentException("Unknown lifecycle event kind.");
         }
 
+        // Only what was accepted counts.
+        if (e.Kind == "seed") seedTick ??= e.Tick;
+        else nonSeedSeen = true;
         history.Add(e.EventId, e);
         ordered.Add(e);
         lastTick = e.Tick;

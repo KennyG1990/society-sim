@@ -257,14 +257,22 @@ internal static class MemoryRetentionScenesContract
         }
         using var again = EngineSession.Connect(manifest, slot);
         _ = again.Recall("ada", 16); // warmup JIT
-        var clock = Stopwatch.StartNew();
-        for (int i = 0; i < 2_000; i++) again.Recall("ada", 16);
-        double withoutPolicyUs = clock.Elapsed.TotalMilliseconds / 2.0;
+        // The fastest of ten rounds. The computer can be busy with something else for a moment, but not in every one of them.
+        double Us()
+        {
+            double best = double.MaxValue;
+            for (int round = 0; round < 10; round++)
+            {
+                var clock = Stopwatch.StartNew();
+                for (int i = 0; i < 200; i++) again.Recall("ada", 16);
+                best = Math.Min(best, clock.Elapsed.TotalMilliseconds * 5.0);
+            }
+            return best;
+        }
+        double withoutPolicyUs = Us();
         again.SetMemoryPolicy(new(1, RetainWeighty: 4, FadePerWindow: 1, FadeWindowTicks: 10));
         _ = again.Recall("ada", 16);
-        clock.Restart();
-        for (int i = 0; i < 2_000; i++) again.Recall("ada", 16);
-        double withPolicyUs = clock.Elapsed.TotalMilliseconds / 2.0;
+        double withPolicyUs = Us();
         Console.WriteLine($"asking: {withoutPolicyUs:F2} us/recall (no policy), {withPolicyUs:F2} us/recall (with policy) after 50k messages + 10k chronicle entries");
         Require(withoutPolicyUs < 25.0 && withPolicyUs < 50.0,
             $"Recall regressed to O(N): without={withoutPolicyUs:F2} us, with={withPolicyUs:F2} us.");

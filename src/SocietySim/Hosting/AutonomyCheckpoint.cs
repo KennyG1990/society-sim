@@ -296,6 +296,7 @@ internal sealed partial class Behavior
         RestoreFences(image.Fences);
         ValidateAssets(image.Assets, directory);
         RestoreSustainedActivities(image.Sustained, directory);
+        foreach (var mind in minds.Values) ValidateStays(mind);
         foreach (var m in minds.Values)
             if (m.Help!=null || m.HelpConcerns!=null) ValidateHelp(m);
         foreach (var m in minds.Values)
@@ -370,6 +371,7 @@ internal sealed partial class Behavior
 
     private void ValidateHistory(Mind mind)
     {
+        ValidateLookout(mind);
         var visited = new HashSet<string>(StringComparer.Ordinal);
         foreach (var sight in mind.Sightings)
         {
