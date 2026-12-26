@@ -22,6 +22,7 @@ internal static class TurnedAwayContract
         RegularGuest();
         OnlyOnce();
         OnceAround();
+        ManyNights(Path.Combine(directory, "nights.sim"));
         FortyInns(Path.Combine(directory, "forty.sim"));
         NobodySaidNo(Path.Combine(directory, "fire.sim"));
         Parallel.For(0, 24, new() { MaxDegreeOfParallelism = 4 }, seed => AnyDoorkeeper(Path.Combine(directory, $"any-{seed}.sim"), seed));
@@ -185,6 +186,21 @@ internal static class TurnedAwayContract
             using var town = new Town("inn-road road-spring", "inn", (_, now) => now < 200 || ++refused > full, retention: 30).To(300);
             Require(town.Count("inn in") > 5 && town.Log.All(l => !l.Contains('>')) && town.Ann.Stays is [{ Wins: > 1, FailedAt: null }], $"Full {full} times: {string.Join(" ", town.Log.TakeLast(30))}");
         }
+    }
+
+    // After hundreds of nights the first refusal still fits into her record. And what's new about the inn says nothing about how it was before.
+    private static void ManyNights(string slot)
+    {
+        File.Delete(slot);
+        bool open = true;
+        using var town = new Town("inn-road", "inn", (_, _) => open, slot: slot, decay: 5).To(3_000);
+        Require(town.Count("inn in") > 130, $"Setup: {town.Count("inn in")} nights.");
+        open = false;
+        for (int i = 0; i < 40; i++) town.To(town.Now + 1, reopen: true);
+        Require(town.Ann.Stays is [{ Wins: > 10, Losses: > 0 }], $"She remembers them: {JsonSerializer.Serialize(town.Ann.Stays)}");
+        town.Define("inn", version: 2);
+        town.To(town.Now + 3);
+        Require(town.Ann.Stays!.Single(s => s.Version == 2) is { Wins: 0, Losses: > 0 }, $"The new rules: {JsonSerializer.Serialize(town.Ann.Stays)}");
     }
 
     // The bath let her in once and never again. The inn is as near. She expects less of the bath each time, so she soon goes to the inn.
