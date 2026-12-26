@@ -24,6 +24,8 @@ internal static partial class PromisedOnceContract
         HelpsSooner(directory);
         EatsWhatTheyWaitedFor(directory);
         AnyKindOfLunch(directory);
+        NothingInBetween(directory);
+        GetsUpForLunch(directory);
         SmallAndBig(directory);
         InFrontOfTheBread(directory);
         TheyStay(directory);
