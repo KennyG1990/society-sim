@@ -60,11 +60,15 @@ public sealed record ChronicleStatusView(string View, int TotalEntries, Chronicl
 
 internal sealed record ChronicleImage(ChronicleEntry[] Entries);
 
+/// <summary>How somebody can know of an entry: by evidence that they hold, or because somebody has told them the entry itself.</summary>
+internal sealed record KnownThrough(Func<string, string, long, string?> Evidence, Func<string, long, bool>? Heard = null);
+
 internal sealed class ChronicleBook
 {
     private const long MaxTick = 1_000_000_000_000;
     private readonly List<ChronicleEntry> ordered = [];
     private readonly Dictionary<string, ChronicleEntry> byId = new(StringComparer.Ordinal);
+    private long lastTick;
 
     private static string[] NormalizeIds(string[]? raw, string field, int max = 64)
     {
@@ -162,12 +166,17 @@ internal sealed class ChronicleBook
 
         byId.Add(normalized.EntryId, normalized);
         ordered.Add(normalized);
+        if (normalized.Tick > lastTick) lastTick = normalized.Tick;
         return true;
     }
 
-    internal long LastTick => ordered.Count == 0 ? 0 : ordered.Max(e => e.Tick);
+    internal long LastTick => lastTick;
     internal bool HasEntry(string entryId) => byId.ContainsKey(entryId);
     internal bool TryGetEntry(string entryId, out ChronicleEntry entry) => byId.TryGetValue(entryId, out entry!);
+
+    /// <summary>How somebody knows of an entry, or null if they don't.</summary>
+    internal string? BasisOf(ChronicleEntry entry, string actorId, long at, KnownThrough? through) =>
+        ResolveVisibility(entry, actorId, at, through)?.Basis;
 
     public HashSet<string> ReferencedEvidenceIds()
     {
@@ -185,7 +194,7 @@ internal sealed class ChronicleBook
         ChronicleEntry entry,
         string actorId,
         long asOfTick,
-        Func<string, string, long, string?>? evidenceBasis)
+        KnownThrough? through)
     {
         if (entry.Tick > asOfTick) return null;
 
@@ -194,7 +203,7 @@ internal sealed class ChronicleBook
         bool anyHearsayEv = false;
         foreach (string evId in entry.EvidenceIds!)
         {
-            string? basis = evidenceBasis?.Invoke(actorId, evId, asOfTick);
+            string? basis = through?.Evidence(actorId, evId, asOfTick);
             if (basis == null) continue;
             visibleEv.Add(evId);
             if (basis == "witnessed") anyWitnessedEv = true;
@@ -204,10 +213,10 @@ internal sealed class ChronicleBook
         if (Array.BinarySearch(entry.Witnesses!, actorId, StringComparer.Ordinal) >= 0)
             return ("witnessed", visibleEv.ToArray());
 
-        string? directEntryBasis = evidenceBasis?.Invoke(actorId, entry.EntryId, asOfTick);
+        string? directEntryBasis = through?.Evidence(actorId, entry.EntryId, asOfTick);
         if (anyWitnessedEv || directEntryBasis == "witnessed")
             return ("witnessed", visibleEv.ToArray());
-        if (anyHearsayEv || directEntryBasis == "hearsay")
+        if (anyHearsayEv || directEntryBasis == "hearsay" || through?.Heard?.Invoke(entry.EntryId, asOfTick) == true)
             return ("hearsay", visibleEv.ToArray());
         if (entry.Visibility == "public")
             return ("public", visibleEv.ToArray());
@@ -237,12 +246,12 @@ internal sealed class ChronicleBook
         string basis,
         string[] visibleEvidence,
         int? depth,
-        Func<string, string, long, string?>? evidenceBasis)
+        KnownThrough? through)
     {
         List<string> visibleCauses = [];
         foreach (string causeId in entry.CauseIds!)
             if (byId.TryGetValue(causeId, out var parent) &&
-                ResolveVisibility(parent, actorId, asOfTick, evidenceBasis) != null)
+                ResolveVisibility(parent, actorId, asOfTick, through) != null)
                 visibleCauses.Add(causeId);
 
         return new(
@@ -261,7 +270,7 @@ internal sealed class ChronicleBook
             null);
     }
 
-    private static long ValidateView(string view, string? actorId, long? asOfTick)
+    private static long ValidateView(string view, string? actorId, long? asOfTick, long now)
     {
         if (view is not ("world" or "actor"))
             throw new ArgumentException("Select view 'world' or 'actor'.");
@@ -276,7 +285,7 @@ internal sealed class ChronicleBook
         {
             ModuleCatalog.CheckId(actorId, "actorId");
         }
-        return asOfTick ?? long.MaxValue;
+        return asOfTick ?? now;
     }
 
     // A speaker's private inspector view can contain hearsay. It cannot authorize redisclosure.
@@ -313,11 +322,12 @@ internal sealed class ChronicleBook
 
     public ChronicleExplanation Explain(
         ChronicleExplainQuery query,
-        Func<string, string, long, string?>? evidenceBasis)
+        long now,
+        KnownThrough? through)
     {
         ArgumentNullException.ThrowIfNull(query);
         ModuleCatalog.CheckId(query.EntryId, "entryId");
-        long asOf = ValidateView(query.View, query.ActorId, query.AsOfTick);
+        long asOf = ValidateView(query.View, query.ActorId, query.AsOfTick, now);
         if (query.MaxDepth is < 0 or > 64)
             throw new ArgumentException("Supply maxDepth between 0 and 64.");
 
@@ -329,7 +339,7 @@ internal sealed class ChronicleBook
         (string Basis, string[] VisibleEvidence)? rootVis = null;
         if (actorMode)
         {
-            rootVis = ResolveVisibility(root, actorId, asOf, evidenceBasis);
+            rootVis = ResolveVisibility(root, actorId, asOf, through);
             if (rootVis == null)
                 return new(false, "actor", query.EntryId, [], []);
         }
@@ -344,7 +354,7 @@ internal sealed class ChronicleBook
         {
             var (cur, depth, vis) = queue.Dequeue();
             var node = actorMode
-                ? ToActorNode(cur, actorId, asOf, vis!.Value.Basis, vis.Value.VisibleEvidence, depth, evidenceBasis)
+                ? ToActorNode(cur, actorId, asOf, vis!.Value.Basis, vis.Value.VisibleEvidence, depth, through)
                 : ToWorldNode(cur, depth);
             foundNodes.Add((depth, node));
 
@@ -356,7 +366,7 @@ internal sealed class ChronicleBook
                 (string Basis, string[] VisibleEvidence)? parentVis = null;
                 if (actorMode)
                 {
-                    parentVis = ResolveVisibility(parent, actorId, asOf, evidenceBasis);
+                    parentVis = ResolveVisibility(parent, actorId, asOf, through);
                     if (parentVis == null) continue;
                 }
                 edges.Add(new(causeId, cur.EntryId));
@@ -381,10 +391,11 @@ internal sealed class ChronicleBook
 
     public ChronicleStatusView Query(
         ChronicleQuery query,
-        Func<string, string, long, string?>? evidenceBasis)
+        long now,
+        KnownThrough? through)
     {
         ArgumentNullException.ThrowIfNull(query);
-        long asOf = ValidateView(query.View, query.ActorId, query.AsOfTick);
+        long asOf = ValidateView(query.View, query.ActorId, query.AsOfTick, now);
         if (query.Limit is < 1 or > 256)
             throw new ArgumentException("Supply limit between 1 and 256.");
         if (query.MinSalience is < 1 or > 100)
@@ -399,9 +410,9 @@ internal sealed class ChronicleBook
 
         bool actorMode = query.View == "actor";
         string actorId = query.ActorId ?? "";
-        List<ChronicleNodeView> matched = [];
+        List<(ChronicleEntry Entry, (string Basis, string[] VisibleEvidence)? Vis)> matched = [];
 
-        foreach (var entry in ordered.OrderBy(e => e.Tick).ThenBy(e => e.EntryId, StringComparer.Ordinal))
+        foreach (var entry in ordered)
         {
             if (entry.Tick > asOf) continue;
             if (query.SinceTick != null && entry.Tick < query.SinceTick) continue;
@@ -412,23 +423,17 @@ internal sealed class ChronicleBook
             if (query.InvolvingActor != null &&
                 Array.BinarySearch(entry.Actors!, query.InvolvingActor, StringComparer.Ordinal) < 0) continue;
 
-            if (actorMode)
-            {
-                var vis = ResolveVisibility(entry, actorId, asOf, evidenceBasis);
-                if (vis == null) continue;
-                matched.Add(ToActorNode(entry, actorId, asOf, vis.Value.Basis, vis.Value.VisibleEvidence, null, evidenceBasis));
-            }
-            else
-            {
-                matched.Add(ToWorldNode(entry, null));
-            }
+            var vis = actorMode ? ResolveVisibility(entry, actorId, asOf, through) : null;
+            if (actorMode && vis == null) continue;
+            matched.Add((entry, vis));
         }
 
-        int total = matched.Count;
-        var sliced = matched.Count <= query.Limit
-            ? matched.ToArray()
-            : matched.GetRange(matched.Count - query.Limit, query.Limit).ToArray();
-        return new(query.View, total, sliced);
+        // Only the latest ones are shown, so only those are worked out in full.
+        var latest = matched.OrderBy(m => m.Entry.Tick).ThenBy(m => m.Entry.EntryId, StringComparer.Ordinal).Skip(matched.Count - query.Limit)
+            .Select(m => m.Vis is { } vis
+                ? ToActorNode(m.Entry, actorId, asOf, vis.Basis, vis.VisibleEvidence, null, through)
+                : ToWorldNode(m.Entry, null)).ToArray();
+        return new(query.View, matched.Count, latest);
     }
 
     public ChronicleImage Capture() => new(ordered.ToArray());
@@ -446,6 +451,7 @@ internal sealed class ChronicleBook
                 if (!book.byId.TryAdd(normalized.EntryId, normalized))
                     throw new InvalidDataException($"Duplicate chronicle entry '{normalized.EntryId}'.");
                 book.ordered.Add(normalized);
+                if (normalized.Tick > book.lastTick) book.lastTick = normalized.Tick;
             }
             foreach (var entry in book.ordered)
             {

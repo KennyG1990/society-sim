@@ -5,6 +5,8 @@ public sealed record Site(string SiteId, string[] Neighbors, string[] Targets)
 {
     public bool? Sheltered { get; init; }
     public string[]? Tags { get; init; }
+    /// <summary>What the place is like, in whole numbers. The host decides what they mean.</summary>
+    public Dictionary<string, int>? Attributes { get; init; }
 }
 public sealed record TrialLaw(string ResourceId, int Resistance, int Leverage);
 public sealed record Habitat(Site[] Sites, TrialLaw[]? Trials = null, string Execution = "sim", int Retention = 100)
@@ -37,11 +39,21 @@ public sealed record Sighting(string SiteId, long Tick, string[] Exits, SeenTarg
     public RouteCost[]? Costs { get; init; }
     public string[]? Closed { get; init; }
     public string[]? Removed { get; init; }
+    /// <summary>
+    /// Ways that a border hid at that moment. The person doesn't know that there's anything, so this is only for judging what the look can say.
+    /// It's null if nothing was written down, and empty if nothing was hidden.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonInclude] internal string[]? Hidden { get; init; }
     public bool? Sheltered { get; init; }
     public string[]? Tags { get; init; }
+    public Dictionary<string, int>? Attributes { get; init; }
 }
 public sealed record SeenTarget(string TargetId, string ResourceId, int Available);
-public sealed record Experience(string ActionId, int Version, string TargetId, int Wins, int Losses);
+public sealed record Experience(string ActionId, int Version, string TargetId, int Wins, int Losses)
+{
+    /// <summary>When they learned of the last result that counted, if that was a failure and the record shows no success. An old success can drop out of it. A test that narrows down how something is done isn't a failure.</summary>
+    public long? FailedAt { get; init; }
+}
 public sealed record Technique(string ResourceId, int Low, int High, int Tests, int? Setting = null,
     string? Source = null, string? Teacher = null, long? LearnedAt = null, long? VerifiedAt = null);
 public sealed record StepCause(
@@ -97,6 +109,8 @@ public sealed record PendingStep(string Token, string Purpose, string Destinatio
     public string? RightProposalId { get; init; }
     public string? RightId { get; init; }
     public StepAttribution? Attribution { get; init; }
+    /// <summary>What it was worth to them to set off, if they did it for a goal of their own.</summary>
+    public long? Worth { get; init; }
 }
 public sealed record LifeEvent(string ActorId, long Tick, string Kind, string SiteId, PendingStep? Step = null);
 public sealed record AdvanceResult(long Batch, long Tick, bool CaughtUp, int Waiting, LifeEvent[] Events);
@@ -118,9 +132,18 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
     public JourneyStop? LastStop { get; init; }
     public TerminalRecord? Terminal { get; init; }
     public ShelterState? Shelter { get; init; }
+    /// <summary>Where they waited to go on with their order, while they're away from there.</summary>
+    public WaitingPlace? WaitsAt { get; init; }
+    /// <summary>Where they had looked for shelter before they did something else. The storm still goes on.</summary>
+    public ShelterState? Looked { get; init; }
     public DiscretionaryState? Discretionary { get; init; }
     public ActionSuppression[]? Suppressions { get; init; }
     public DelayedOutcomes? Delayed { get; init; }
+}
+public sealed record WaitingPlace(string SiteId, string OrderId)
+{
+    /// <summary>The roads at places they've passed since and would have forgotten by now, so that they find the way back.</summary>
+    public ShelterRoads[]? Roads { get; init; }
 }
 public sealed record AutonomyView(long Tick, long Batch, int Population, int Waiting, long? NextTick, Mind? Actor = null);
 
@@ -128,6 +151,7 @@ internal sealed record FoldedEdge(string From, string To);
 internal sealed record FoldedTravelCost(string From, string To, int Ticks);
 internal sealed record FoldedRevisionEntry(string Key, int Revision);
 internal sealed record FoldedEdgeRevision(string From, string To, int Revision);
+internal sealed record FoldedTrip(string ActorId, int Ticks);
 internal sealed record FoldedHabitat(
     int FoldedThroughRevision,
     Site[] Sites,
@@ -137,7 +161,11 @@ internal sealed record FoldedHabitat(
     FoldedEdgeRevision[] BrokenAt,
     string[] Detached,
     FoldedRevisionEntry[] DetachedAt,
-    Dictionary<int, string>? FoldedHashes = null);
+    Dictionary<int, string>? FoldedHashes = null)
+{
+    // The trips under way that are older than this map, with how long their road was when they began.
+    public FoldedTrip[]? Trips { get; init; }
+}
 
 internal sealed record AutonomyImage(Habitat Setup, Mind[] Minds, Passage[] Passages,
     AdvanceRequest? LastRequest = null, AdvanceResult? LastBatch = null, HabitatChange[]? Changes=null,

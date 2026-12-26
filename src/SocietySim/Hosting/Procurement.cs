@@ -62,6 +62,7 @@ internal sealed partial class Commerce
     private sealed class Mandate(Trade policy)
     {
         public Trade Policy { get; }=policy;
+        public static Trade Of(Trade restock)=>restock with { Kind="procure",Reference=null,Waste=0,BidId=null,Study=null,Evidence=null };
         public int Remaining=policy.Units;
         public string State="waiting";
         public string? Order;
@@ -193,12 +194,14 @@ internal sealed partial class Commerce
                 if (hire)
                 {
                     ModuleCatalog.CheckId(t.Destination,"destination");
-                    Check(t.Transit is >=1 and <=10000 && t.Price==0 && bids.Count<256);
+                    Check(t.Transit is >=1 and <=10000 && t.Price==0);
+                    BidLimit.Require(bids.Count);
                     bids.Add(id,t);
                 }
                 else
                 {
-                    Check(t.Price>0 && plans.Values.Count(p=>p.State is not ("fulfilled" or "stopped"))<64);
+                    Check(t.Price>0);
+                    MandateLimit.Require(OpenMandates);
                     plans.Add(id,new(t));
                 }
                 break;

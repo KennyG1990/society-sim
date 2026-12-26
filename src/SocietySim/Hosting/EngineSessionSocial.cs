@@ -2,14 +2,15 @@ namespace SocietySim.Hosting;
 
 public sealed partial class EngineSession
 {
-    private bool CanAutoLearnSocialAt(long tick) =>
-        tick >= (institution?.Tick ?? 0) &&
-        tick >= (commerce?.Tick ?? 0) &&
-        tick >= (markets?.Tick ?? MarketImageTick(image.Markets)) &&
-        tick >= (coalitions?.Tick ?? CoalitionImageTick(image.Coalitions)) &&
-        tick >= AffectTick &&
-        tick >= SkillsTick &&
-        tick >= NetworkTick;
+    // The latest tick of the other modules that go by what happens between people.
+    private long LatestCommitment => new[] { institution?.Tick ?? 0, commerce?.Tick ?? 0, markets?.Tick ?? MarketImageTick(image.Markets),
+        coalitions?.Tick ?? CoalitionImageTick(image.Coalitions), AffectTick, SkillsTick, NetworkTick }.Max();
+    private bool CanAutoLearnSocialAt(long tick) => tick >= LatestCommitment;
+    private void CheckLatestCommitment(long tick)
+    {
+        if (LatestCommitment is var latest && tick < latest)
+            throw new ArgumentException($"Social input predates an existing commitment: tick {tick} is before {latest}, the latest one of another module.");
+    }
 
     public SocialAnnouncementResult AnnounceSocial(SocialAnnouncementRequest request)
     {
@@ -35,12 +36,11 @@ public sealed partial class EngineSession
 
         if (network.IsExactAnnouncementReplay(request))
             return new(false, request.AnnouncementId, 0, []);
-        if (network.HasAnnouncementId(request.AnnouncementId))
+        if (network.CanBeLearned(request.AnnouncementId, request.Tick))
             throw new ArgumentException("Conflicting site announcement replay.");
 
         CheckParkedClock(request.Tick);
-        if (!CanAutoLearnSocialAt(request.Tick))
-            throw new ArgumentException("Social input predates an existing commitment.");
+        CheckLatestCommitment(request.Tick);
 
         if (behavior != null)
         {
@@ -104,8 +104,7 @@ public sealed partial class EngineSession
         if (NetworkInTransit(request.ActorId))
             throw new ArgumentException("In-transit participant cannot learn local site announcements.");
         CheckParkedClock(request.Tick);
-        if (!CanAutoLearnSocialAt(request.Tick))
-            throw new ArgumentException("Social input predates an existing commitment.");
+        CheckLatestCommitment(request.Tick);
 
         if (behavior != null)
         {

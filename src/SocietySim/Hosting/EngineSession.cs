@@ -1,7 +1,9 @@
+using System.Collections;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace SocietySim.Hosting;
 
@@ -24,6 +26,10 @@ public sealed partial class EngineSession : IDisposable
         RespectNullableAnnotations = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
+    // For saves. JSON can hold null where a row belongs. The engine never writes that, and every module counts on it. Writing goes through the
+    // same options, because .NET prepares each of them once, and that takes a while for all the types in a save.
+    private static readonly JsonSerializerOptions SaveJson = new(Json) { TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { RefuseEmptyRows } } };
+    private static readonly JsonSerializerOptions Tolerant = new(SaveJson) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip };
     private sealed record Image(string World, MemoryImage? Memory = null, LedgerImage? Economy = null, CivicChange[]? Civic = null,
         WorkdayImage? Workday = null, ActorIdentity[]? Identities = null, BehaviorImage? Behavior = null,
         SocialImage? Social = null,
@@ -84,6 +90,8 @@ public sealed partial class EngineSession : IDisposable
     private readonly string? slot;
     private FileStream? lease;
     private Image image;
+    private long parkedImageMaxTick;
+    private long parkedCardTick;
     private PersonalMemory? memory;
     private AccountLedger? economy;
     private CivicServices? civic;
@@ -130,7 +138,8 @@ public sealed partial class EngineSession : IDisposable
             if (checkpoint != null)
             {
                 slot = Path.GetFullPath(checkpoint);
-                lease = new FileStream(slot + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                lease = Lock(slot + ".lock");
+                ClearUnfinished(UnfinishedOf(slot));
                 if (expectedHash != null || File.Exists(slot)) image = Read(slot, expectedHash);
                 ValidateLoadedImage(image, plan);
             }
@@ -201,6 +210,7 @@ public sealed partial class EngineSession : IDisposable
                 throw new InvalidDataException("Missing identity state for stored queues history.");
             QueuesBook.Restore(loaded.Queues, ActorIdentities.Restore(loaded.Identities));
         }
+        ValidateLadders(loaded);
         if (loaded.Diplomacy != null)
         {
             if (loaded.Identities == null)
@@ -214,6 +224,7 @@ public sealed partial class EngineSession : IDisposable
             var checkedIds = identities ?? ActorIdentities.Restore(loaded.Identities);
             if (plan.Enabled.Contains("identity")) identities = checkedIds;
             var checkedSocial = Social.Restore(loaded.Social, checkedIds);
+            checkedSocial.CheckRecordedRivals(loaded.Contests, checkedIds);
             if (plan.Enabled.Contains("social")) social = checkedSocial;
         }
         if (loaded.Workday != null)
@@ -224,9 +235,7 @@ public sealed partial class EngineSession : IDisposable
                  loaded.Behavior.Autonomy.Work?.Batches.Any(b => b.Returned == null && b.Last?.Kind != "delivered" &&
                      b.Unclaimed != true && roster.Contains(b.Holder)) == true))
                 throw new InvalidDataException("Duplicate workday and commitment schedule.");
-            if (loaded.Commerce != null && loaded.Commerce.Events.Any(e =>
-                Commerce.Worker(e.Input) is { } w && roster.Contains(w) ||
-                e.Input.Kind is "buy" or "handover" && e.Input.Other is { } wo && roster.Contains(wo)))
+            if (roster.Any(who => Commerce.Worked(loaded.Commerce, who)))
                 throw new InvalidDataException("Duplicate workday and commitment schedule.");
         }
         if (loaded.World != world) throw new InvalidDataException("Checkpoint belongs to a different world or save branch.");
@@ -261,7 +270,7 @@ public sealed partial class EngineSession : IDisposable
         var nextMemory = selected.Contains("memory")
             ? memory ?? (image.Memory == null ? new PersonalMemory() : PersonalMemory.Restore(image.Memory)) : null;
         var nextEconomy = selected.Contains("economy")
-            ? economy ?? (image.Economy == null ? new AccountLedger() : AccountLedger.Restore(image.Economy)) : null;
+            ? economy ?? (image.Economy == null ? new AccountLedger() : AccountLedger.Restore(image.Economy, image.Network)) : null;
         var nextCivic = selected.Contains("law") || selected.Contains("witnessReports") || selected.Any(CivicServices.IsService)
             ? civic ?? (image.Civic == null ? new CivicServices() : CivicServices.Restore(image.Civic)) : null;
         var nextWorkday = selected.Contains("workday")
@@ -278,7 +287,7 @@ public sealed partial class EngineSession : IDisposable
         if (commerce?.Funded == true && (!selected.Contains("commerce") || nextEconomy == null))
             throw new InvalidOperationException("Drain funded orders and agreements first.");
         var parkedBook = selected.Contains("commerce") ? null : commerce ?? (image.Commerce == null ? null :
-            Commerce.Restore(image.Commerce,nextEconomy ?? economy ?? (image.Economy == null ? null : AccountLedger.Restore(image.Economy)),world));
+            Commerce.Restore(image.Commerce,nextEconomy ?? economy ?? (image.Economy == null ? null : AccountLedger.Restore(image.Economy, image.Network)),world));
         if (parkedBook?.Funded == true)
             throw new InvalidDataException("A funded market requires commerce and economy.");
         if (commerce?.UsesAccounts == true && selected.Contains("commerce") && nextEconomy == null)
@@ -529,7 +538,7 @@ public sealed partial class EngineSession : IDisposable
         parkedCommandActors = nextParkedCommandActors;
         parkedOwners = parkedBook?.Commitments();
         parkedShifts = parkedBook?.BatchTicks;
-        parkedExits = image.Social?.Events.Where(e=>e.Kind=="exit").Select(e=>e.ActorId).ToHashSet(StringComparer.Ordinal);
+        parkedExits = image.Social?.Events.Where(e=>e.Kind=="exit").GroupBy(e=>e.ActorId,StringComparer.Ordinal).ToDictionary(g=>g.Key,g=>g.First().Tick,StringComparer.Ordinal);
         if (nextLifecycle == null && image.Lifecycle != null)
         {
             var tmpLife = LifecycleBook.Restore(image.Lifecycle, nextIds ?? identities ?? ActorIdentities.Restore(image.Identities!));
@@ -569,10 +578,12 @@ public sealed partial class EngineSession : IDisposable
         identities = nextIds;
         behavior = nextBehavior;
         social = nextSocial;
+        if (social != null) social.Recorded = contests;
         if (social != null)
         {
             social.NormImpact = coalitions == null ? null : coalitions.NormImpact;
             social.NormTargets = coalitions == null ? null : coalitions.NormTargets;
+            social.GotToKnow = nextBehavior == null ? null : nextBehavior.GotToKnow;
         }
         behavior?.AttachSocial(social);
         if (behavior!=null)
@@ -583,6 +594,7 @@ public sealed partial class EngineSession : IDisposable
             behavior.NetworkTransit=NetworkInTransit;
             behavior.WorkdayOwned=actor=>ScheduledActors(workday?.Capture().Setup??image.Workday?.Setup).Contains(actor);
             behavior.ActorDeparted=Departed;
+            behavior.ActorEnded=EndedAt;
             behavior.ActorCanWork=CanWorkLifecycle;
             behavior.ShortageDelta=(atTick,kind,actorId,siteId,ticketId)=>
                 EmitDelta(atTick,"behavior",kind,actorId:actorId,siteId:siteId,referenceId:ticketId);
@@ -606,8 +618,8 @@ public sealed partial class EngineSession : IDisposable
             behavior.BeforeNeedMutation=affect==null ? null : (actorId, atTick) =>
                 affect.SyncActorBeforeNeedChange(actorId, atTick, behavior, identities, social, EmitDailyMoodDelta);
             behavior.SocialExchangeActive=()=>IsDeltaFeedActive("social","socialExchange");
-            behavior.SocialExchangeDelta=(atTick,speakerId,listenerId,siteId,exchangeKind,subjectId)=>
-                EmitSocialExchange(atTick,speakerId,listenerId,siteId,exchangeKind,subjectId,isPrivate:false);
+            behavior.SocialExchangeDelta=(atTick,speakerId,listenerId,siteId,exchangeKind,subjectId,isPrivate)=>
+                EmitSocialExchange(atTick,speakerId,listenerId,siteId,exchangeKind,subjectId,isPrivate);
             behavior.ResolveIdentity=actorId=>identities?.Resolve(new(ActorId:actorId));
         }
         if (behavior!=null) behavior.ParkedRelationships=social==null && image.Social?.Events.Length>0;
@@ -623,6 +635,8 @@ public sealed partial class EngineSession : IDisposable
                 regions.BlocksActorAtSite(actorId, siteId, "facility", identities!);
             behavior.RegionTransitBlocked = regions == null ? null : (actorId, fromSiteId, toSiteId) =>
                 regions.BlocksActorTransit(actorId, fromSiteId, toSiteId, identities!);
+            behavior.RegionNames = regions == null ? null : regions.Names;
+            behavior.RegionSites = regions == null ? null : () => regions.BoundSites;
             behavior.SensorTargetVisible = sensors == null ? null : (actorId, targetId, siteId, atTick) =>
                 IsSensorTargetVisibleToActor(actorId, targetId, siteId, atTick);
             behavior.SensorSightingDisproven = sensors == null ? null : (actorId, targetId, siteId, sightingTick, atTick) =>
@@ -639,6 +653,7 @@ public sealed partial class EngineSession : IDisposable
             behavior.RuntimeRetainSettledHazards = checkpointEncoding == "br2" ? compactionPolicy.RetainSettledHazards : null;
             behavior.RuntimeRetainSustainedEvents = checkpointEncoding == "br2" ? compactionPolicy.RetainSustainedEvents : null;
         }
+        commerce?.KeepState(checkpointEncoding == "br2" ? compactionPolicy.RetainTrades : null);
         if (markets != null) markets.RetainSignals = checkpointEncoding == "br2" ? compactionPolicy.RetainMarketSignals : null;
         if (memory != null)
         {
@@ -649,8 +664,11 @@ public sealed partial class EngineSession : IDisposable
             memory.Identities = identities;
         }
         affect?.AttachDailyContext(behavior, identities, social, ActiveDepSeq, EmitDailyMoodDelta);
+        if (affect != null) affect.Felt = memory == null ? null : memory.Feel;
         if (memory != null && identities != null)
             foreach (var actor in identities.ActorIds) memory.Register(actor);
+        parkedImageMaxTick = ComputeParkedImageMaxTick(image);
+        parkedCardTick = MaxTickOrZero(image.Memory?.Cards, c => c.Tick);
     }
 
     private Image Capture() => new(world, memory?.Capture() ?? image.Memory, economy?.Capture() ?? image.Economy,
@@ -699,7 +717,7 @@ public sealed partial class EngineSession : IDisposable
             ?? image.Affect?.Events.Select(e => e.Event?.EvidenceId ?? e.Support?.EvidenceId).Where(id => id != null).Select(id => id!)
             ?? [])
             protectedObs.Add(id);
-        var memImg = memory != null ? memory.CaptureCompacted(compactionPolicy, protectedObs) : image.Memory;
+        var memImg = memory != null ? memory.CaptureCompacted(compactionPolicy, protectedObs, LastEventTick()) : image.Memory;
         var ledImg = economy != null ? economy.CaptureCompacted(compactionPolicy) : image.Economy;
         var workImg = workday != null ? workday.CaptureCompacted(compactionPolicy) : image.Workday;
         var behImg = behavior != null ? behavior.CaptureCompacted(compactionPolicy.RetainHabitatChanges, compactionPolicy.RetainNeedDeltas, compactionPolicy.RetainSustainedEvents) : image.Behavior;
@@ -711,13 +729,15 @@ public sealed partial class EngineSession : IDisposable
         int foldedNeed = behImg?.CompactedNeedDeltas?.FoldedCount ?? 0;
         var marketImg = markets?.Capture() ?? image.Markets;
         long foldedSignals = MarketsBook.DroppedSignals(marketImg);
+        var tradeImg = commerce?.Capture() ?? image.Commerce;
+        long foldedTrades = Commerce.DroppedTrades(tradeImg);
         var networkImg = settlementNetwork?.Capture() ?? image.Network;
         if (compactionPolicy.OmitCaravanManifests == true && networkImg != null)
             networkImg = networkImg with { Summary = networkImg.Summary with { CaravanManifests = [] } };
         return new(world, memImg, ledImg,
             civic?.Capture() ?? image.Civic, workImg, identities?.Capture() ?? image.Identities,
             behImg, social?.Capture() ?? image.Social,
-            commerce?.Capture() ?? image.Commerce,
+            tradeImg,
             deliberation?.Capture() ?? image.Deliberation,
             institution?.Capture() ?? image.Institution,
             cooperation?.Capture() ?? image.Cooperation)
@@ -741,7 +761,8 @@ public sealed partial class EngineSession : IDisposable
             {
                 FoldedHabitatChanges = foldedHab > 0 ? foldedHab : null,
                 FoldedNeedDeltas = foldedNeed > 0 ? foldedNeed : null,
-                FoldedMarketSignals = foldedSignals > 0 ? foldedSignals : null
+                FoldedMarketSignals = foldedSignals > 0 ? foldedSignals : null,
+                FoldedTrades = foldedTrades > 0 ? foldedTrades : null
             }
         };
     }
@@ -869,7 +890,7 @@ public sealed partial class EngineSession : IDisposable
         if (img == null) return 0;
         long t = img.Compacted?.FoldedThroughTick ?? 0;
         foreach (var e in img.Events) if (e.Tick > t) t = e.Tick;
-        if (img.Cards != null) foreach (var c in img.Cards) if (c.Tick > t) t = c.Tick;
+        if (img.Cards != null) foreach (var c in img.Cards) if (c.LessonDepth != null && c.Tick > t) t = c.Tick;
         return t;
     }
 
@@ -897,16 +918,30 @@ public sealed partial class EngineSession : IDisposable
         return t;
     }
 
-    internal long CurrentMaxTick()
+    private static long ComputeParkedImageMaxTick(Image img)
     {
-        long t = Math.Max(SocialNow, SocialImageTick(image.Social));
-        t = Math.Max(t, memory?.LastTick ?? MemoryImageTick(image.Memory));
+        long t = SocialImageTick(img.Social);
+        t = Math.Max(t, MemoryImageTick(img.Memory));
+        t = Math.Max(t, MaxTickOrZero(img.Households?.Events, e => e.Tick));
+        t = Math.Max(t, MaxTickOrZero(img.Chronicle?.Entries, e => e.Tick));
+        t = Math.Max(t, MaxTickOrZero(img.Contests?.Outcomes, o => o.Tick));
+        t = Math.Max(t, CivicImageTick(img.Civic));
+        return t;
+    }
+
+    internal long CurrentMaxTick() => Math.Max(LastEventTick(), Math.Max(parkedCardTick, memory?.LastCardTick ?? 0L));
+
+    // Memories fade by what has happened. Knowledge cards don't count: they say from when something is known, and that may lie ahead (#491).
+    private long LastEventTick()
+    {
+        long t = Math.Max(SocialNow, parkedImageMaxTick);
+        t = Math.Max(t, memory?.LastEventTick ?? 0L);
         t = Math.Max(t, LifecycleTick);
-        t = Math.Max(t, households?.LastTick ?? MaxTickOrZero(image.Households?.Events, e => e.Tick));
+        t = Math.Max(t, households?.LastTick ?? 0L);
         t = Math.Max(t, workday?.Tick ?? image.Workday?.View.Tick ?? 0);
-        t = Math.Max(t, chronicle?.LastTick ?? MaxTickOrZero(image.Chronicle?.Entries, e => e.Tick));
-        t = Math.Max(t, contests?.LastTick ?? MaxTickOrZero(image.Contests?.Outcomes, o => o.Tick));
-        t = Math.Max(t, civic?.LastTick ?? CivicImageTick(image.Civic));
+        t = Math.Max(t, chronicle?.LastTick ?? 0L);
+        t = Math.Max(t, contests?.LastTick ?? 0L);
+        t = Math.Max(t, civic?.LastTick ?? 0L);
         t = Math.Max(t, command?.Tick ?? (image.Command?.Tick ?? 0));
         t = Math.Max(t, regions?.Tick ?? (image.Regions?.Tick ?? 0));
         t = Math.Max(t, sensors?.Tick ?? (image.Sensors?.Tick ?? 0));
@@ -942,10 +977,17 @@ public sealed partial class EngineSession : IDisposable
     private bool Departed(string actor) => terminalActors.Contains(actor) ||
         lifecycle?.IsInactive(actor) == true ||
         parkedLifecycleInactive?.Contains(actor) == true ||
-        (social != null ? !social.Present(actor) : parkedExits?.Contains(actor)==true);
+        (social != null ? !social.Present(actor) : parkedExits?.ContainsKey(actor)==true);
+    // The tick at which somebody died or left for good, also while social is switched off.
+    private long? EndedAt(string actor)
+    {
+        long? died = lifecycle?.DiedAt(actor);
+        long? left = social != null ? social.ExitedAt(actor) : parkedExits != null && parkedExits.TryGetValue(actor, out long tick) ? tick : null;
+        return died == null || left < died ? left : died;
+    }
     private bool CanWorkLifecycle(string actor) =>
         lifecycle != null ? lifecycle.CanWork(actor) : parkedLifecycleNonWorkers?.Contains(actor) != true;
-    private HashSet<string>? parkedExits;
+    private Dictionary<string, long>? parkedExits;
     private HashSet<string>? parkedLifecycleInactive;
     private HashSet<string>? parkedLifecycleNonWorkers;
     private HashSet<string>? parkedHouseholdActors;
@@ -1068,7 +1110,9 @@ public sealed partial class EngineSession : IDisposable
         var network=Enabled(social,"social");
         if (e.Kind=="assemble" || (e.Kind is "join" or "leave" or "support" && e.Subject != null && network.Managed(e.Subject)))
             throw new ArgumentException("Managed membership comes from cooperation policies.");
+        if (e.Entry != null) throw new ArgumentException("Invalid social event: entry is only set by the engine.");
         if (network.Repeated(e)) return false;
+        if (e.Kind is "courier" or "announceDelivery" or "reading" or "instruction") throw new ArgumentException("Invalid social event: only the engine writes events of this kind.");
         if (e.Subject!=null && (network.Procedure(e.Subject)!=null || e.Mandate!=null) &&
             (e.Kind is "found" or "support" or "leave" or "join") && e.Tick<SocialNow)
             throw new ArgumentException("Use the current tick for membership and voting.");
@@ -1086,13 +1130,7 @@ public sealed partial class EngineSession : IDisposable
                 throw new ArgumentException("In-transit participant cannot hold local social contact.");
         }
         if (e.Other != null && e.Kind != "expose") CheckPositionProvider(e.ActorId,e.Other);
-        if (e.Tick < (institution?.Tick??0) || e.Tick < (commerce?.Tick??0) ||
-            e.Tick < (markets?.Tick ?? MarketImageTick(image.Markets)) ||
-            e.Tick < (coalitions?.Tick ?? CoalitionImageTick(image.Coalitions)) ||
-            e.Tick < AffectTick ||
-            e.Tick < SkillsTick ||
-            e.Tick < NetworkTick)
-            throw new ArgumentException("Social input predates an existing commitment.");
+        CheckLatestCommitment(e.Tick);
         if (e.Kind == "exit" && e.Tick < CommandTick)
             throw new ArgumentException("Social exit predates existing command history.");
         if (e.Kind == "exit" && e.Tick < SensorsObserverTick(e.ActorId))
@@ -1113,7 +1151,30 @@ public sealed partial class EngineSession : IDisposable
             parkedCommandActors?.Contains(e.ActorId) == true ||
             institution?.HasFacilityRole(e.ActorId)==true))
             throw new ArgumentException("Settle existing commitments before exit. Enable dormant commerce for this check.");
-        bool applied = network.Apply(e,identities!,behavior);
+        // Who catches a lie feels betrayed. If they have felt that already about what they remember under the same ID, nothing may change (#593).
+        if (e.Kind == "expose" && affect != null && !Departed(e.ActorId) &&
+            AffectEvidenceBasis(e.ActorId, "betrayal", e.EventId, e.Other, null, e.Tick, memory, null, null).CanonicalId is string cited && affect.HasCited(e.ActorId, "betrayal", cited))
+            throw new InvalidOperationException("This evidence has already been cited for this actor and affect kind.");
+        var whereabouts = e.Kind == "exit" ? behavior?.WhereaboutsOf([e.ActorId]) : null;
+        bool entryKnown = false;
+        if (e is { Kind: "tell", Other: { Length: > 0 } listener, Reference: { Length: > 0 } told } && !network.Holds(e.ActorId, told) && chronicle?.TryGetEntry(told, out var entry) == true)
+        {
+            // What they don't know of is refused below like something that isn't there.
+            string? basis = chronicle.BasisOf(entry, e.ActorId, e.Tick, ChronicleEvidence(e.ActorId));
+            if (basis == "public") throw new ArgumentException("Everybody can see this chronicle entry already.");
+            if (basis != null)
+            {
+                bool wasThere = basis == "witnessed";
+                string? via = network.ReportToTell(e.ActorId, listener, entry.EvidenceIds!, entry.EntryId, e.Tick, wasThere);
+                if (via != null) e = e with { Entry = new(via) };
+                else if (wasThere) e = e with { Entry = new(null, entry.Kind, ModuleCatalog.ValidSingleLineText(entry.Summary, 512) ? entry.Summary : null) };
+                entryKnown = chronicle.BasisOf(entry, listener, e.Tick, ChronicleEvidence(listener)) is "witnessed" or "hearsay";
+            }
+        }
+        bool applied = network.Apply(e,identities!,behavior,entryKnown:entryKnown);
+        if (applied && whereabouts != null) behavior!.NoteChanges(whereabouts, identities!.ActorIds);
+        // Those who are at a place have told each other already. This is for people who aren't on the map.
+        if (applied && e.Other != null && e.Kind is not ("expose" or "courier")) behavior?.ShareNews([e.ActorId, e.Other]);
         if (applied && e.Kind == "expose" && affect != null && !Departed(e.ActorId))
         {
             bool autoApplied = affect.Record(
@@ -1131,7 +1192,7 @@ public sealed partial class EngineSession : IDisposable
                 EmitDelta(e.Tick, "affect", "betrayal", eventId: AffectHookId("auto/expose/" + e.EventId),
                     actorId: e.ActorId, otherActorId: e.Other, referenceId: e.EventId, isPrivate: true);
         }
-        bool isPrivate = e.Private || e.FalseClaim == true || e.Kind is "lie" or "deception" or "personality" ||
+        bool isPrivate = e.Private || e.Entry != null || e.FalseClaim == true || e.Kind is "lie" or "deception" or "personality" ||
             (e.Kind == "withdraw" && e.Reference != null && network.IsEventPrivate(e.Reference));
         bool recorded = RecordApplied(applied, e.Tick, "social", e.Kind, eventId: e.EventId, actorId: e.ActorId,
             otherActorId: e.Other, subjectId: e.Subject, referenceId: e.Reference, isPrivate: isPrivate);
@@ -1187,6 +1248,7 @@ public sealed partial class EngineSession : IDisposable
             int foldedHab = behavior?.FoldedHabitatChanges ?? image.Behavior?.Autonomy?.FoldedMap?.FoldedThroughRevision ?? 0;
             int foldedNeed = behavior?.FoldedNeedDeltaCount ?? image.Behavior?.CompactedNeedDeltas?.FoldedCount ?? 0;
             long foldedSignals = markets?.DroppedCount ?? MarketsBook.DroppedSignals(image.Markets);
+            long foldedTrades = commerce?.DroppedCount ?? Commerce.DroppedTrades(image.Commerce);
             epoch = Volatile.Read(ref publishedEpoch) ?? new("br2", 0,
                 memory?.FoldedCount ?? image.Memory?.Compacted?.FoldedCount ?? 0,
                 economy?.FoldedTransferCount ?? image.Economy?.Compacted?.FoldedTransfers ?? 0,
@@ -1194,7 +1256,8 @@ public sealed partial class EngineSession : IDisposable
             {
                 FoldedHabitatChanges = foldedHab > 0 ? foldedHab : null,
                 FoldedNeedDeltas = foldedNeed > 0 ? foldedNeed : null,
-                FoldedMarketSignals = foldedSignals > 0 ? foldedSignals : null
+                FoldedMarketSignals = foldedSignals > 0 ? foldedSignals : null,
+                FoldedTrades = foldedTrades > 0 ? foldedTrades : null
             };
         }
         return new(world, active.Order(StringComparer.Ordinal).ToArray(), identities?.Count, memory?.ActorCount,
@@ -1339,11 +1402,13 @@ public sealed partial class EngineSession : IDisposable
             "memory", "registerActor", actorId: actor);
     }
 
-    private string? ChronicleEvidenceBasis(string actorId, string evidenceId, long asOfTick)
+    // For all questions of one query. They are all about the same person.
+    private KnownThrough ChronicleEvidence(string? actorId)
     {
-        if (memory?.WitnessedAtOrBefore(actorId, evidenceId, asOfTick) == true)
-            return "witnessed";
-        return social?.EvidenceBasis(actorId, evidenceId, asOfTick);
+        var told = actorId == null ? null : social?.EvidenceFor(actorId);
+        return new((actor, evidenceId, asOfTick) =>
+            memory?.WitnessedAtOrBefore(actor, evidenceId, asOfTick) == true ? "witnessed" : told?.Invoke(evidenceId, asOfTick),
+            actorId == null ? null : social?.HeardOf(actorId));
     }
 
     public bool RecordChronicle(ChronicleEntry entry)
@@ -1359,10 +1424,10 @@ public sealed partial class EngineSession : IDisposable
     }
 
     public ChronicleExplanation ExplainChronicle(ChronicleExplainQuery query) =>
-        Enabled(chronicle, "chronicle").Explain(query, ChronicleEvidenceBasis);
+        Enabled(chronicle, "chronicle").Explain(query, LastEventTick(), ChronicleEvidence(query?.ActorId));
 
     public ChronicleStatusView ChronicleStatus(ChronicleQuery? query = null) =>
-        Enabled(chronicle, "chronicle").Query(query ?? new(), ChronicleEvidenceBasis);
+        Enabled(chronicle, "chronicle").Query(query ?? new(), LastEventTick(), ChronicleEvidence(query?.ActorId));
 
     private static void ValidateMarkets(Image snapshot, string worldName)
     {
@@ -1378,7 +1443,7 @@ public sealed partial class EngineSession : IDisposable
             snapshot.Social == null || snapshot.Identities == null)
             throw new InvalidDataException("Missing module state for stored markets history.");
         var ids = ActorIdentities.Restore(snapshot.Identities);
-        var bank = AccountLedger.Restore(snapshot.Economy);
+        var bank = AccountLedger.Restore(snapshot.Economy, snapshot.Network);
         var market = Commerce.Restore(snapshot.Commerce, bank, worldName);
         var soc = Social.Restore(snapshot.Social, ids);
         var inst = Institution.Restore(snapshot.Institution, soc, bank, ids);
@@ -1711,6 +1776,7 @@ public sealed partial class EngineSession : IDisposable
             if (request.Tick < NetworkTick)
                 throw new ArgumentException("Action predates an existing settlement network action.");
         }
+        bool stranger = AreStrangers(request.ObserverId, request.OffenderId);
         bool applied = book.ReportBreach(
             request,
             social!,
@@ -1720,10 +1786,13 @@ public sealed partial class EngineSession : IDisposable
             LifecycleTick,
             social!.Count,
             LifecycleEventCount);
+        if (applied && stranger) behavior?.GotToKnow(request.ObserverId, request.OffenderId);
         return RecordApplied(applied, request.Tick, "coalitions", "reportNormBreach", eventId: request.EventId,
             actorId: request.ObserverId, otherActorId: request.OffenderId, siteId: request.Site,
             subjectId: request.NormId, referenceId: request.EvidenceId);
     }
+
+    private bool AreStrangers(string? who, string? other) => who != null && other != null && social?.Acquainted(who, other) == false;
 
     public CoalitionStatusView CoalitionStatus(CoalitionQuery? query = null) =>
         Enabled(coalitions, "coalitions").View(query, ActiveDepSeq);
@@ -1748,6 +1817,9 @@ public sealed partial class EngineSession : IDisposable
             LifecycleTick,
             SocialEventCount,
             LifecycleEventCount);
+        // Whoever mourns knows.
+        if (applied && request.Kind == "bereavement" && (lifecycle?.TryGetDeathBereavement(request.EvidenceId, request.ActorId, request.Tick, request.Site, out string dead) == true ? dead : request.OtherActorId) is { } mourned)
+            behavior?.Mourns(request.ActorId, mourned);
         return RecordApplied(applied, request.Tick, "affect", request.Kind, eventId: request.EventId,
             actorId: request.ActorId, otherActorId: request.OtherActorId, siteId: request.Site,
             referenceId: request.EvidenceId, amount: request.Intensity, isPrivate: request.Private);
@@ -1799,7 +1871,7 @@ public sealed partial class EngineSession : IDisposable
     {
         var effSoc = soc ?? (snapshot.Social == null ? null : Social.Restore(snapshot.Social, ids));
         var effLife = life ?? (snapshot.Lifecycle == null ? null : LifecycleBook.Restore(snapshot.Lifecycle, ids));
-        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy));
+        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy, snapshot.Network));
         var effComm = comm ?? (snapshot.Commerce == null ? null : Commerce.Restore(snapshot.Commerce, effEcon, snapshot.World));
         if (snapshot.Workday != null && effEcon == null)
             throw new InvalidDataException("Missing economy state for stored workday history.");
@@ -1866,6 +1938,8 @@ public sealed partial class EngineSession : IDisposable
             (commerce == null && image.Commerce?.Events.Any(e => e.Input.Tick == atTick &&
                 (Commerce.Worker(e.Input) == actor || (e.Input.Kind == "handover" && e.Input.Other == actor))) == true))
             throw new ArgumentException("Commerce work already occupies this tick.");
+        if (commerce?.ForgotWork(actor, atTick) ?? Commerce.ForgotWork(image.Commerce, actor, atTick))
+            throw new ArgumentException("Commerce no longer keeps what this actor did at that tick.");
         if (social?.Attending(actor, atTick) == true ||
             (social == null && image.Social?.Events.Any(e => e.Kind == "instruction" && e.Tick == atTick &&
                 (e.ActorId == actor || e.Other == actor)) == true))
@@ -1919,7 +1993,7 @@ public sealed partial class EngineSession : IDisposable
     {
         var effSoc = soc ?? (snapshot.Social == null ? null : Social.Restore(snapshot.Social, ids));
         var effLife = life ?? (snapshot.Lifecycle == null ? null : LifecycleBook.Restore(snapshot.Lifecycle, ids));
-        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy));
+        var effEcon = econ ?? (snapshot.Economy == null ? null : AccountLedger.Restore(snapshot.Economy, snapshot.Network));
         var effComm = comm ?? (snapshot.Commerce == null ? null : Commerce.Restore(snapshot.Commerce, effEcon, snapshot.World));
         var effChron = chron ?? (snapshot.Chronicle == null ? null : ChronicleBook.Restore(snapshot.Chronicle));
         var effBeh = beh ?? (snapshot.Behavior == null ? null : Behavior.Restore(snapshot.World, snapshot.Behavior, ids));
@@ -2028,12 +2102,14 @@ public sealed partial class EngineSession : IDisposable
             if (affect?.HasDailyPolicy == true && request.MigrantIds is { Length: > 0 } && request.Tick < AffectTick)
                 throw new ArgumentException("Caravan migration predates existing daily mood history.");
         }
+        var whereabouts = behavior?.WhereaboutsOf(request.MigrantIds?.Distinct(StringComparer.Ordinal) ?? []);
         bool applied = book.DispatchCaravan(request, identities!, ActiveDepSeq, CheckCaravanParticipantFree, CheckMigrantEligible,
             economy, commerce, lifecycle, chronicle, SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
         bool recorded = RecordApplied(
             applied, request.Tick, "network", "dispatchCaravan", eventId: request.EventId, actorId: request.LeaderId,
             siteId: request.FromSiteId, subjectId: request.ToSiteId, referenceId: request.CaravanId,
             amount: request.CoinEscrow == 0 ? null : request.CoinEscrow);
+        if (applied && whereabouts != null) behavior!.NoteChanges(whereabouts, identities!.ActorIds, book.CaravanTravelers(request.CaravanId));
         if (applied && request.MigrantIds is { Length: > 0 })
         {
             foreach (string m in request.MigrantIds.OrderBy(id => id, StringComparer.Ordinal))
@@ -2057,6 +2133,7 @@ public sealed partial class EngineSession : IDisposable
                 book.CaravanMigrants(request.CaravanId).Length > 0 && request.Tick < AffectTick)
                 throw new ArgumentException("Caravan abort return predates existing daily mood history.");
         }
+        var whereabouts = MigrantsNow(book, request.CaravanId);
         bool applied = book.ReportCaravanEvent(request, identities!, ActiveDepSeq, economy, commerce, lifecycle, chronicle,
             SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
         bool recorded = RecordApplied(
@@ -2065,6 +2142,7 @@ public sealed partial class EngineSession : IDisposable
             referenceId: request.CaravanId, amount: request.CoinLost == 0 ? null : request.CoinLost);
         if (applied && request.Kind == "abort")
         {
+            if (whereabouts != null) CaravanIsBack(whereabouts, book.CaravanTravelers(request.CaravanId));
             foreach (string m in book.CaravanMigrants(request.CaravanId))
                 affect?.ReanchorActorAt(m, request.Tick, behavior, identities, social, EmitDailyMoodDelta);
         }
@@ -2082,6 +2160,7 @@ public sealed partial class EngineSession : IDisposable
             if (affect?.HasDailyPolicy == true && book.CaravanMigrants(request.CaravanId).Length > 0 && request.Tick < AffectTick)
                 throw new ArgumentException("Caravan arrival predates existing daily mood history.");
         }
+        var whereabouts = MigrantsNow(book, request.CaravanId);
         bool applied = book.ArriveCaravan(request, identities!, ActiveDepSeq, economy, commerce, lifecycle, chronicle,
             SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
         bool recorded = RecordApplied(
@@ -2090,10 +2169,22 @@ public sealed partial class EngineSession : IDisposable
             referenceId: request.CaravanId);
         if (applied)
         {
+            if (whereabouts != null) CaravanIsBack(whereabouts, book.CaravanTravelers(request.CaravanId));
             foreach (string m in book.CaravanMigrants(request.CaravanId))
                 affect?.ReanchorActorAt(m, request.Tick, behavior, identities, social, EmitDailyMoodDelta);
         }
         return recorded;
+    }
+
+    // The checks come later, so the name can still be missing.
+    private Whereabouts[]? MigrantsNow(NetworkBook book, string? caravan) => caravan == null ? null : behavior?.WhereaboutsOf(book.CaravanMigrants(caravan));
+
+    // They traveled together, and now they tell those around them.
+    private void CaravanIsBack(Whereabouts[] migrants, string[] travelers)
+    {
+        behavior!.NoteChanges(migrants, identities!.ActorIds);
+        behavior.ShareNews(travelers);
+        foreach (string who in travelers) behavior.ShareNewsWith(who);
     }
 
     public bool SendDelayedMessage(DelayedMessageRequest request)
@@ -2106,7 +2197,7 @@ public sealed partial class EngineSession : IDisposable
             SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
         return RecordApplied(applied, request.Tick, "network", "sendDelayedMessage", eventId: request.EventId,
             actorId: request.SenderId, otherActorId: request.RecipientId, siteId: request.FromSiteId,
-            subjectId: request.Subject, referenceId: request.CaravanId ?? request.RouteId, isPrivate: request.IsFalseClaim);
+            subjectId: request.Subject, referenceId: request.CaravanId ?? request.RouteId, isPrivate: request.IsFalseClaim || social?.TellsAnEntry(request.SourceEventId) == true);
     }
 
     public DeliverMessagesResult DeliverDelayedMessages(DeliverMessagesRequest request)
@@ -2617,7 +2708,8 @@ public sealed partial class EngineSession : IDisposable
         HashSet<string> affectedAffiliations,
         HashSet<string> wakeSites,
         long wakeTick,
-        bool wakeAllSites = false)
+        bool wakeAllSites = false,
+        (string Aff, HashSet<string> Sites)? countsAgain = null)
     {
         for (int i = 0; i < transitions.Count; i++)
         {
@@ -2643,6 +2735,9 @@ public sealed partial class EngineSession : IDisposable
             foreach (string aff in affectedAffiliations.Order(StringComparer.Ordinal))
                 behavior.WakeForSensorAffiliation(aff, wakeSites, wakeTick, identities!, wakeAllSites);
         }
+        // This may be another side, and it only cares about these places.
+        if (countsAgain is var (side, sites))
+            behavior?.WakeForSensorAffiliation(side, sites, wakeTick, identities!);
     }
 
     public bool SetSensorPolicy(SensorPolicyRequest request)
@@ -2671,12 +2766,12 @@ public sealed partial class EngineSession : IDisposable
             regions == null ? null : regions.HasRegion,
             regions == null ? null : regions.RegionOfSite,
             regions == null ? null : regions.SitesInRegion,
-            out var transitions, out var affs, out var wakeSites, out bool wakeAll);
+            out var transitions, out var affs, out var wakeSites, out bool wakeAll, out var countsAgain);
         bool recorded = RecordApplied(applied, request.Tick, "sensors", "reportSensorDetection",
             eventId: request.EventId, actorId: request.AffiliationId, otherActorId: request.ObserverActorId,
             siteId: request.SiteId, subjectId: request.TrackId, referenceId: request.SubjectId ?? request.Category ?? request.Signature,
             amount: request.Confidence, isPrivate: true);
-        if (recorded) EmitSensorTransitionsAndWake(transitions, affs, wakeSites, request.Tick, wakeAll);
+        if (recorded) EmitSensorTransitionsAndWake(transitions, affs, wakeSites, request.Tick, wakeAll, countsAgain);
         return recorded;
     }
 
@@ -2691,13 +2786,13 @@ public sealed partial class EngineSession : IDisposable
             regions == null ? null : regions.HasRegion,
             regions == null ? null : regions.RegionOfSite,
             regions == null ? null : regions.SitesInRegion,
-            out var transitions, out var affs, out var wakeSites, out bool wakeAll);
+            out var transitions, out var affs, out var wakeSites, out bool wakeAll, out var countsAgain);
         if (!res.Applied) return res;
         var recorded = RecordMutation(res, res.Tick, "sensors", "reportAreaSweep",
             eventId: request.EventId, actorId: request.AffiliationId, otherActorId: request.ObserverActorId,
             siteId: request.SiteId, subjectId: request.RegionId, referenceId: request.CategoryFilter,
             amount: res.DisprovenTrackIds.Length, isPrivate: true);
-        EmitSensorTransitionsAndWake(transitions, affs, wakeSites, res.Tick, wakeAll);
+        EmitSensorTransitionsAndWake(transitions, affs, wakeSites, res.Tick, wakeAll, countsAgain);
         return recorded;
     }
 
@@ -2710,12 +2805,12 @@ public sealed partial class EngineSession : IDisposable
         bool applied = book.ShareTrack(
             request, identities!, Departed,
             regions == null ? null : regions.SitesInRegion,
-            out var transitions, out var affs, out var wakeSites, out bool wakeAll);
+            out var transitions, out var affs, out var wakeSites, out bool wakeAll, out var countsAgain);
         bool recorded = RecordApplied(applied, request.Tick, "sensors", "shareSensorTrack",
             eventId: request.EventId, actorId: request.FromAffiliationId, otherActorId: request.ToAffiliationId,
             subjectId: request.TargetTrackId, referenceId: request.SourceTrackId,
             amount: request.ConfidencePenalty, isPrivate: true);
-        if (recorded) EmitSensorTransitionsAndWake(transitions, affs, wakeSites, request.Tick, wakeAll);
+        if (recorded) EmitSensorTransitionsAndWake(transitions, affs, wakeSites, request.Tick, wakeAll, countsAgain);
         return recorded;
     }
 
@@ -3468,8 +3563,22 @@ public sealed partial class EngineSession : IDisposable
         return RecordApplied(applied, value.Tick, "memory", "observe", eventId: value.EventId,
             actorId: value.Witnesses?.FirstOrDefault(), siteId: value.Site, subjectId: value.Subject, isPrivate: true);
     }
-    public Recollection[] Recall(string actor, int limit = 16, string? subject = null, string? kind = null) =>
-        Enabled(memory, "memory").Recall(actor, limit, subject, kind);
+    public bool SetMemoryPolicy(MemoryPolicy rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        CheckForkMutation();
+        var store = Enabled(memory, "memory");
+        return RecordApplied(store.SetMemoryPolicy(rule), CurrentMaxTick(), "memory", "memoryPolicy",
+            referenceId: rule.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+    public Recollection[] Recall(string actor, int limit = 16, string? subject = null, string? kind = null, string? orderBy = null, long? asOfTick = null)
+    {
+        var store = Enabled(memory, "memory");
+        long nowTick = store.HasMemoryPolicy && asOfTick == null ? LastEventTick() : 0L;
+        return store.Recall(actor, limit, subject, kind, orderBy, asOfTick, nowTick);
+    }
+    public RoutineMemorySummary[] RecallSummaries(string actor, int limit = 32, string? subject = null, string? kind = null, long? asOfTick = null) =>
+        Enabled(memory, "memory").RecallSummaries(actor, limit, subject, kind, asOfTick);
     public bool OpenAccount(OpeningBalance value)
     {
         ArgumentNullException.ThrowIfNull(value);
@@ -3784,9 +3893,7 @@ public sealed partial class EngineSession : IDisposable
         image.Behavior?.Autonomy?.Work?.ShortagePool?.Any(st => st.Claimant == actor ||
             st.LastClaim?.ActorId == actor || st.LastRelease?.ActorId == actor) == true ||
         image.Social?.Events.Any(e => e.Kind == "instruction" && (e.ActorId == actor || e.Other == actor)) == true ||
-        image.Commerce?.Events.Any(e =>
-            Commerce.Worker(e.Input) == actor ||
-            e.Input.Kind is "buy" or "handover" && e.Input.Other == actor) == true;
+        Commerce.Worked(image.Commerce, actor);
 
     private static void ValidateWorkdayBridges(Image image)
     {
@@ -3799,15 +3906,20 @@ public sealed partial class EngineSession : IDisposable
         }
         var events = image.Commerce?.Events.ToDictionary(e => e.Input.EventId, e => e.Input, StringComparer.Ordinal)
             ?? throw new InvalidDataException("Missing commerce journal for workday bridge transfers.");
+        // An old bridge can outlast its trade. Those of the last tick are always there.
+        long? kept = Commerce.DroppedTrades(image.Commerce) > 0 ? image.Commerce!.Events.LastOrDefault()?.Input.Tick : null;
+        var found = new HashSet<string>(StringComparer.Ordinal);
         foreach (var b in bridges)
         {
             string expectedKind = b.Direction == "toCommerce" ? "stock" : "exportWorkday";
-            if (!events.TryGetValue(b.EventId, out var t) || t.Kind != expectedKind || t.ActorId != b.ActorId ||
+            // Its name can belong to a later trade by now.
+            if (b.Tick < kept && (!events.TryGetValue(b.EventId, out var t) || t.Tick > b.Tick)) continue;
+            if (!events.TryGetValue(b.EventId, out t) || t.Kind != expectedKind || t.ActorId != b.ActorId ||
                 t.Tick != b.Tick || t.Site != b.Place || t.Good != b.Good || t.Units != b.Units || t.Reference != b.LotId)
                 throw new InvalidDataException("Workday bridge disagrees with commerce journal.");
+            found.Add(b.EventId);
         }
-        var bridgeIds = bridges.Select(b => b.EventId).ToHashSet(StringComparer.Ordinal);
-        if (events.Values.Any(t => t.Kind == "exportWorkday" && !bridgeIds.Contains(t.EventId)))
+        if (events.Values.Any(t => t.Kind == "exportWorkday" && !found.Contains(t.EventId)))
             throw new InvalidDataException("Orphaned workday export in commerce log.");
     }
 
@@ -3942,6 +4054,8 @@ public sealed partial class EngineSession : IDisposable
                 throw new ArgumentException("Checkpoint export destination cannot overwrite the active session slot.");
             if (string.Equals(fullDest, slot + ".lock", pathCmp))
                 throw new ArgumentException("Checkpoint export destination cannot overwrite the active session lock.");
+            if (string.Equals(fullDest, UnfinishedOf(slot), pathCmp))
+                throw new ArgumentException("Checkpoint export destination cannot be where the active session writes its saves.");
         }
         return WriteSnapshot(fullDest, CaptureForEncoding());
     }
@@ -3959,11 +4073,7 @@ public sealed partial class EngineSession : IDisposable
         byte[] digest;
         using var payloadBuffer = new MemoryStream();
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        using (var payload = new CheckpointPayloadStream(payloadBuffer, hash, MaxCheckpointBytes))
-        {
-            if (useCompact) WriteCompact(payload, snapshot);
-            else JsonSerializer.Serialize(payload, snapshot, Json);
-        }
+        WritePayload(payloadBuffer, hash, snapshot, useCompact);
         digest = hash.GetHashAndReset();
         destination.Write(headerBytes);
         destination.Write(digest);
@@ -3989,7 +4099,8 @@ public sealed partial class EngineSession : IDisposable
             {
                 FoldedHabitatChanges = ep.FoldedHabitatChanges,
                 FoldedNeedDeltas = ep.FoldedNeedDeltas,
-                FoldedMarketSignals = ep.FoldedMarketSignals
+                FoldedMarketSignals = ep.FoldedMarketSignals,
+                FoldedTrades = ep.FoldedTrades
             });
     }
 
@@ -4021,22 +4132,45 @@ public sealed partial class EngineSession : IDisposable
         return writer.IsCompleted ? writer.GetAwaiter().GetResult() : new(ticket, "writing");
     }
 
+    // A save is written to this file first, and replaces the old one once it's complete. Nobody gives a save of their own such a name.
+    private static string UnfinishedOf(string slot) => slot + "." + Convert.ToHexStringLower(SHA256.HashData(
+        Encoding.UTF8.GetBytes("unfinished " + Path.GetFileName(slot).ToLowerInvariant())).AsSpan(0, 16)) + ".tmp";
+
+    // What a program had written when it ended in the middle of saving goes the next time (#595), even if only the last step was missing. The save itself is
+    // the last one that was reported as done. Only whoever holds the lock of the save writes there. Returns whether the place is free now. If it isn't one of our files, it stays.
+    private static bool ClearUnfinished(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                byte[] start = new byte[16];
+                int read;
+                using (var file = File.OpenRead(path)) read = file.ReadAtLeast(start, start.Length, throwOnEndOfStream: false);
+                if (read == 0 || start.AsSpan().SequenceEqual("SocietySim.Host/"u8)) File.Delete(path);
+            }
+            return !Path.Exists(path);
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return false; }
+    }
+
     private string WriteSnapshot(string path, Image snapshot)
     {
-        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        // Anybody can export to the same place at the same time, so each export needs a name of its own.
+        string temp = path == slot && ClearUnfinished(UnfinishedOf(path)) ? UnfinishedOf(path) : path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         byte[] digest;
+        bool ours = false;
         bool useEpoch = checkpointEncoding == "br2";
         bool useCompact = checkpointEncoding == "br1" || useEpoch;
         try
         {
             using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
+                ours = true;
                 output.Write(useEpoch ? EpochHeader : useCompact ? CompactHeader : Header);
                 output.Write(new byte[SHA256.HashSizeInBytes]);
                 using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                using var payload = new CheckpointPayloadStream(output, hash, MaxCheckpointBytes);
-                if (useCompact) WriteCompact(payload, snapshot);
-                else JsonSerializer.Serialize(payload, snapshot, Json);
+                WritePayload(output, hash, snapshot, useCompact);
                 digest = hash.GetHashAndReset();
                 output.Position = Header.Length;
                 output.Write(digest);
@@ -4046,7 +4180,7 @@ public sealed partial class EngineSession : IDisposable
             PublishEpochIfBr2(useEpoch, snapshot);
             return Convert.ToHexStringLower(digest);
         }
-        finally { if (File.Exists(temp)) File.Delete(temp); }
+        finally { if (ours && File.Exists(temp)) File.Delete(temp); }
     }
 
     private Image Read(string path, string? expectedHash)
@@ -4102,28 +4236,33 @@ public sealed partial class EngineSession : IDisposable
             throw new InvalidDataException("Checkpoint does not match the expected game-save generation.");
         try
         {
+            long unpacked = data.Length;
             var restored = (epochFormat || compactFormat)
-                ? ReadCompact(data)
-                : JsonSerializer.Deserialize<Image>(data, Json) ?? throw new InvalidDataException("Missing checkpoint state.");
+                ? ReadCompact(data, out unpacked)
+                : JsonSerializer.Deserialize<Image>(data, SaveJson) ?? throw new InvalidDataException("Missing checkpoint state.");
             if (epochFormat)
             {
                 if (restored.Epoch is not { Version: 1, Sequence: >= 1, FoldedObservations: >= 0, FoldedTransfers: >= 0, FoldedUses: >= 0 } ||
                     restored.Epoch.FoldedHabitatChanges is not (null or >= 1) ||
                     restored.Epoch.FoldedNeedDeltas is not (null or >= 1) ||
                     restored.Epoch.FoldedMarketSignals is not (null or >= 1) ||
+                    restored.Epoch.FoldedTrades is not (null or >= 1) ||
                     restored.Epoch.FoldedObservations != (restored.Memory?.Compacted?.FoldedCount ?? 0) ||
                     restored.Epoch.FoldedTransfers != (restored.Economy?.Compacted?.FoldedTransfers ?? 0) ||
                     restored.Epoch.FoldedUses != (restored.Workday?.Compacted?.FoldedUses ?? 0) ||
                     (restored.Epoch.FoldedHabitatChanges ?? 0) != (restored.Behavior?.Autonomy?.FoldedMap?.FoldedThroughRevision ?? 0) ||
                     (restored.Epoch.FoldedNeedDeltas ?? 0) != (restored.Behavior?.CompactedNeedDeltas?.FoldedCount ?? 0) ||
-                    (restored.Epoch.FoldedMarketSignals ?? 0) != MarketsBook.DroppedSignals(restored.Markets))
+                    (restored.Epoch.FoldedMarketSignals ?? 0) != MarketsBook.DroppedSignals(restored.Markets) ||
+                    (restored.Epoch.FoldedTrades ?? 0) != Commerce.DroppedTrades(restored.Commerce) ||
+                    restored.Economy?.Compacted?.Current != null && Commerce.DroppedTrades(restored.Commerce) == 0)
                     throw new InvalidDataException("Invalid br2 epoch metadata.");
                 PublishEpochIfBr2(true, restored);
             }
             else if (restored.Epoch != null || restored.Memory?.Compacted != null || restored.Memory?.OwnOutcomes != null ||
+                     restored.Memory?.RoutineSummaries != null || restored.Memory?.KeptFor != null ||
                      restored.Economy?.Compacted != null || restored.Workday?.Compacted != null ||
                      restored.Behavior?.Autonomy?.FoldedMap != null || restored.Markets?.Folded != null ||
-                     restored.Behavior?.CompactedNeedDeltas != null ||
+                     restored.Behavior?.CompactedNeedDeltas != null || restored.Commerce?.State != null ||
                      Behavior.CompletionsWithoutOrder(restored.Behavior?.Autonomy?.Work).Any())
             {
                 throw new InvalidDataException("Unexpected epoch metadata on non-epoch checkpoint.");
@@ -4132,12 +4271,55 @@ public sealed partial class EngineSession : IDisposable
             {
                 throw new InvalidDataException("Only br2 checkpoints can leave out the caravan list.");
             }
+            saveBytes = data.Length;
+            if (checkpointEncoding != "plain") unpackedSaveBytes = unpacked;
             return restored;
         }
         catch (JsonException ex)
         {
-            throw new InvalidDataException("Invalid checkpoint content or encoding.", ex);
+            throw new InvalidDataException(OnlyUnknownFields(data, packed: epochFormat || compactFormat)
+                ? $"This save needs a newer engine (unknown field: {FieldName(ex.Path ?? "")})."
+                : "Invalid checkpoint content or encoding.", ex);
         }
+    }
+
+    private static void RefuseEmptyRows(JsonTypeInfo type)
+    {
+        if (type.Kind is not (JsonTypeInfoKind.Enumerable or JsonTypeInfoKind.Dictionary) || type.ElementType is { IsValueType: true }) return;
+        type.OnDeserialized = static list =>
+        {
+            foreach (object? row in list is IDictionary map ? map.Values : (IEnumerable)list)
+                if (row == null) throw new JsonException("A row is empty.");
+        };
+    }
+
+    // The checksum is right, so some engine wrote this. If the rest can be read, that was a newer one.
+    // The rest may still break a rule of this engine, because a newer one can have other rules. That doesn't make the save a broken one.
+    private static bool OnlyUnknownFields(byte[] data, bool packed)
+    {
+        try { return (packed ? ReadCompact(data, out _, Tolerant) : JsonSerializer.Deserialize<Image>(data, Tolerant)) != null; }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { return false; }
+    }
+
+    // The name comes from the file and may end up in a terminal.
+    private static string FieldName(string path)
+    {
+        path = path[(path.StartsWith("$.", StringComparison.Ordinal) ? 2 : path.StartsWith('$') ? 1 : 0)..];
+        return string.Concat(path.Take(200).Select(c => char.IsControl(c) ? '?' : c)) + (path.Length > 200 ? "..." : "");
+    }
+
+    // As long as a session has a save open, this file keeps every other one out. It goes with the session (#587). That's safe everywhere: whoever opens it like
+    // this while it's being deleted gets either a new file or none. Something else that only has the same name isn't deleted.
+    private static FileStream Lock(string path)
+    {
+        for (int tries = 0; ; tries++)
+            try
+            {
+                bool ours = new FileInfo(path) is not { Exists: true, Length: > 0 };
+                return new(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 4096, ours ? FileOptions.DeleteOnClose : FileOptions.None);
+            }
+            // On Windows, a file that is being deleted can't be opened for a moment.
+            catch (UnauthorizedAccessException) when (tries < 20) { Thread.Sleep(1); }
     }
 
     public void Dispose()

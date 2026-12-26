@@ -153,8 +153,9 @@ internal sealed partial class Behavior
         Require(!c.Active || c.Contacts.All(ct=>ct.IdentityRevision is not long rev || External(ct.ActorId,rev)),
             "External contact needs a bound unscheduled identity.");
         Require(m.RetiredAt==null && c.Tick==tick && c.Revision-1==(existing?.Policy.Revision??0) &&
-            (existing!=null || list.Length<16) && (!c.Active || ConcernSubjectActive(m,c)),
+            (!c.Active || ConcernSubjectActive(m,c)),
             "Expected current time, next concern revision and an active subject.");
+        if (existing==null) ConcernLimit.Require(list.Length,c.ActorId);
         bool same=existing!=null && existing.Policy.Active && tick<existing.Policy.Until && c.Active &&
             SameConcernSubject(existing.Policy,c);
         HelpConcernState next;
@@ -617,7 +618,7 @@ internal sealed partial class Behavior
         if (m.Goals!=null && Arbitrate(ref m,actor,options,null,known,identity:identity)!=null) return true;
         return options.Any(o=>(o.Rule.AgreementOnly!=true || HasLiveLinkedRight(actorId,o.Rule.ActionId,o.Rule.Version,o.Target.TargetId,tick,tick+o.Rule.Duration,m.Place,identity)) &&
             tick+o.Rule.Duration<=MaxTick &&
-            (o.Rule.AgreementOnly==true || m.Goals?.Any(g=>Matches(g.Rule,o.Rule.ActionId,o.Target.TargetId))!=true) &&
+            (o.Rule.AgreementOnly==true || HelpsAtZero(actor,o.Rule.Effects) || !Promised(m,o.Rule,o.Target.TargetId)) &&
             Expected(m,o,Score(actor,o.Rule,tick,0))>0);
     }
 

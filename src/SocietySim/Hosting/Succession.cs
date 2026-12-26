@@ -96,8 +96,16 @@ internal sealed partial class Institution
                 distributed+=payouts[i];
             }
             payouts[0]+=e.Amount-distributed;
+            string Share(int i) => FormattableString.Invariant($"{e.EventId}/{i}");
+            // Nobody has been paid yet. Halfway through it would be too late to refuse (#593).
+            for (int i=0;!replay && i<multiHeirs.Length;i++)
+            {
+                if (payouts[i]>0 && ledger.HasSettlementKey("estate",Share(i)))
+                    throw new ArgumentException($"Another estate has already paid with the ID '{Share(i)}' that this one needs. Use another eventId.");
+                _=checked(ledger.Balance(multiHeirs[i].HeirId).Amount+payouts[i]);
+            }
             for (int i=0;i<multiHeirs.Length;i++)
-                if (payouts[i]>0) ledger.Settle("estate",FormattableString.Invariant($"{e.EventId}/{i}"),owner,multiHeirs[i].HeirId,payouts[i],replay:replay);
+                if (payouts[i]>0) ledger.Settle("estate",Share(i),owner,multiHeirs[i].HeirId,payouts[i],replay:replay);
             foreach (var h in multiHeirs)
                 if (h.CareForDependent is {} dep && body.Dependents.Contains(dep)) body.Guardians[dep]=h.HeirId;
             ledger.Close(owner);
@@ -137,7 +145,7 @@ internal sealed partial class Behavior
         UntrackDiscretionaryActor(actor);
         // Keep past teaching and action receipts addressable without scheduling the predecessor.
         long retiredAt = atTick ?? tick;
-        minds[actor]=m with { RetiredAt=retiredAt,Due=retiredAt,Shelter=null,Discretionary=null,Suppressions=null,Delayed=null };
+        minds[actor]=m with { RetiredAt=retiredAt,Due=retiredAt,Shelter=null,Looked=null,WaitsAt=null,Discretionary=null,Suppressions=null,Delayed=null };
     }
 }
 
@@ -200,7 +208,7 @@ public sealed partial class EngineSession
         ModuleCatalog.CheckId(e.EventId,"event");
         string owner=e.ActorId;
         var roster=workday?.Capture().Setup??image.Workday?.Setup;
-        if (social!.HasEventOrAnnouncement(e.EventId) || council.HasEvent(e.EventId) || social.Outstanding(owner) ||
+        if (social!.HasEventOrAnnouncement(e.EventId, e.Tick) || council.HasEvent(e.EventId) || social.Outstanding(owner) ||
             roster!=null && (ScheduledActors(roster).Contains(owner) || WorkAccounts(roster).Contains(owner)) ||
             image.Cooperation?.People.Any(p=>p.Policy.ActorId==owner)==true || parkedOwners?.Contains(owner)==true ||
             households?.HasActiveMembershipOrShift(owner, e.Tick) == true || parkedHouseholdActors?.Contains(owner) == true ||
@@ -233,11 +241,14 @@ public sealed partial class EngineSession
         if (commerce!=null && e.Tick<commerce.Tick) throw new ArgumentException("Stale estate.");
         if (e.Tick < CommandTick) throw new ArgumentException("Estate settlement predates existing command history.");
         if (e.Tick < SensorsObserverTick(owner)) throw new ArgumentException("Estate settlement predates existing sensor observation history.");
+        var whereabouts = behavior?.WhereaboutsOf([owner]);
         council.Execute(e,social,economy!,civic,identities!,behavior,propertyTransfer:staged!=null);
         if (staged!=null) commerce=staged;
         behavior?.Retire(owner);
         cooperation?.People.Remove(owner);
         social.Apply(new(e.EventId,e.Tick,owner,"exit"),identities!,null);
+        // Whoever inherits hears of it.
+        if (whereabouts != null) behavior!.NoteChanges(whereabouts, identities!.ActorIds, allocations?.Select(h => h.HeirId) ?? (e.Other == null ? null : [e.Other]));
         NotifyCommandActorLost(owner, e.Tick, "exit");
         return true;
     }

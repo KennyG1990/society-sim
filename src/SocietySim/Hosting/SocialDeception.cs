@@ -77,7 +77,7 @@ internal sealed partial class Social
                 return false;
             }
             if (inbox.TryGetValue(recipient, out var rBox) && rBox.Values.Any(r =>
-                r.Retracts == null && r.Speaker == speaker && r.Subject == subject &&
+                r.Retracts == null && ToldBy(speaker, r) && r.Subject == subject &&
                 r.Predicate == predicate && r.Value != value &&
                 r.Received <= tick && tick < r.Until && !retracted.Contains((speaker, r.Origin)) &&
                 !rBox.Values.Any(w => w.Retracts == r.Origin && w.Received <= tick)))
@@ -92,14 +92,15 @@ internal sealed partial class Social
     private void ApplyPersonality(SocialEvent e)
     {
         Check(e.Personality != null && e.Personality.Valid && e.Other == null && e.Subject == null &&
-            e.Predicate == null && e.Value == null && e.Reference == null && e.Until == null && !e.Private);
+            e.Predicate == null && e.Value == null && e.Reference == null && e.Until == null && !e.Private,
+            "personality needs values from 0 to 100, and nothing else.");
         personalities[e.ActorId] = e.Personality!;
     }
 
     private void ApplyLie(SocialEvent e)
     {
         string a = e.ActorId, b = e.Other ?? "", key = e.Subject ?? "";
-        Check(b.Length > 0 && key.Length > 0 && e.Predicate != null && e.Value != null && e.Personality == null);
+        Check(b.Length > 0 && key.Length > 0 && e.Predicate != null && e.Value != null && e.Personality == null, "a lie needs other, subject, predicate and value.");
         if (!CanDeceive(a, b, key, e.Predicate!, e.Value!, e.Tick, out string motive, out string refusal))
             throw new ArgumentException(refusal);
         firsthand.TryGetValue((a, key, e.Predicate!, false), out var fh);
@@ -111,7 +112,8 @@ internal sealed partial class Social
             Check(inbox.TryGetValue(a, out var aBox) && aBox.TryGetValue(e.Reference, out refRow) &&
                 refRow.Retracts == null && !contests.ContainsKey(refRow.Origin) &&
                 refRow.Subject == key && refRow.Predicate == e.Predicate && refRow.Until > e.Tick &&
-                !Withdrawn(a, refRow.Origin) && refRow.Value != e.Value);
+                !Withdrawn(a, refRow.Origin) && refRow.Value != e.Value,
+                "reference has to be a report the actor has about the same subject and predicate, with another value, that still counts.");
         }
         string classification;
         string? contradictedOrigin;
@@ -121,7 +123,7 @@ internal sealed partial class Social
         {
             if (own.Value == e.Value)
                 throw new ArgumentException("Claim matches speaker's current firsthand knowledge; use tell for sincere reports.");
-            if (refRow != null) Check(refRow.Value == own.Value);
+            if (refRow != null) Check(refRow.Value == own.Value, "reference doesn't say what the actor has seen.");
             classification = "deliberateLie";
             contradictedOrigin = e.Reference ?? own.Origin;
             knownValue = own.Value;
@@ -130,7 +132,7 @@ internal sealed partial class Social
         {
             if (bel.Value == e.Value)
                 throw new ArgumentException("Claim matches speaker's current belief; use tell for sincere reports.");
-            if (refRow != null) Check(refRow.Value == bel.Value);
+            if (refRow != null) Check(refRow.Value == bel.Value, "reference doesn't say what the actor believes.");
             var latestMatch = Active(a, e.Tick, key).Where(r => !contests.ContainsKey(r.Origin) &&
                 r.Predicate == e.Predicate && r.Value == bel.Value)
                 .OrderByDescending(r => r.Observed).ThenBy(r => r.Origin, StringComparer.Ordinal).First();
@@ -142,12 +144,12 @@ internal sealed partial class Social
         {
             if (p.Honesty >= 35)
                 throw new ArgumentException("Situational actor cannot fabricate claims without a basis.");
-            Check(e.Reference == null);
+            Check(e.Reference == null, "a made-up claim takes no reference.");
             classification = "fabrication";
             contradictedOrigin = null;
             knownValue = null;
         }
-        Check(!inbox.TryGetValue(b, out var bBox) || !bBox.ContainsKey(e.EventId));
+        Check(!inbox.TryGetValue(b, out var bBox) || !bBox.ContainsKey(e.EventId), "other already has a report with this ID.");
         long until = e.Until ?? long.MaxValue;
         Receive(b, new(e.EventId, a, key, e.Predicate!, e.Value!, e.Tick, e.Tick, "reported",
             e.EventId, null, a, 1, e.Confidence, e.Private, until, null)
@@ -168,12 +170,13 @@ internal sealed partial class Social
     private void ApplyExpose(SocialEvent e)
     {
         string a = e.ActorId, b = e.Other ?? "", reference = e.Reference ?? "";
-        if (b.Length == 0 || reference.Length == 0 || e.Personality != null ||
-            e.Predicate != null || e.Value != null || e.Until != null || e.Private ||
-            !inbox.TryGetValue(a, out var aBox) || !aBox.TryGetValue(reference, out var received) ||
-            received.AnnouncementSite != null || (received.Speaker != b && received.Observer != b) ||
-            received.Retracts != null || exposedLies.Contains((a, reference)))
-            throw new ArgumentException("Invalid social event, provenance, time or audience.");
+        Check(b.Length > 0 && reference.Length > 0 && e.Personality == null && e.Predicate == null && e.Value == null && e.Until == null && !e.Private,
+            "expose needs other and reference, and takes no predicate, value, until or private.");
+        SocialReport? received = null;
+        Check(inbox.TryGetValue(a, out var aBox) && aBox.TryGetValue(reference, out received), "the actor hasn't heard that report.");
+        Check(received!.AnnouncementSite == null && received.Retracts == null, "an announcement or a withdrawal can't be exposed.");
+        Check(received.Speaker == b || received.Observer == b, "the report doesn't come from other.");
+        Check(!exposedLies.Contains((a, reference)), "the actor has already exposed that one.");
         bool ValidProof(SocialReport proof) =>
             !contests.ContainsKey(proof.Origin) &&
             !Withdrawn(a, proof.Origin) && e.Tick < proof.Until && proof.Received <= e.Tick &&
@@ -183,7 +186,7 @@ internal sealed partial class Social
              (proof.Speaker == b && proof.Origin != received.Origin));
         if (e.Subject != null)
         {
-            if (!aBox.TryGetValue(e.Subject, out var proof) || !ValidProof(proof))
+            if (!aBox!.TryGetValue(e.Subject, out var proof) || !ValidProof(proof))
                 throw new ArgumentException("Exposing deception requires contradicting evidence held by the accuser.");
         }
         else if (!Active(a, e.Tick).Any(ValidProof))
@@ -202,6 +205,14 @@ internal sealed partial class Social
         edges[a][b] = Edge(a, b) with { CaughtLies = count };
     }
 
+    // Nobody knows what others have told them (#548). Only somebody who heard it from this speaker, or who was there at the same time, surely knows better.
+    private bool KnowsTheyKnow(string speaker, string recipient, SocialReport own) =>
+        inbox.TryGetValue(recipient, out var box) && box.TryGetValue(own.Origin, out var told) && ToldBy(speaker, told) ||
+        own.Occurrence != null && occurrenceReports.TryGetValue((recipient, own.Occurrence), out var seen) && seen.Any(r => r.Hops == 0 && r.Observed == own.Observed);
+
+    // An archived page also names who wrote it, but the writer doesn't know who reads it.
+    private static bool ToldBy(string speaker, SocialReport report) => report.Speaker == speaker && report.Channel != "archive";
+
     private bool TryAutonomousLie(string speaker, string recipient, long tick, ActorIdentities ids, out string? subject)
     {
         subject = null;
@@ -214,7 +225,7 @@ internal sealed partial class Social
         {
             string lieId = Fingerprint(recipient, "lie/" + local.Origin);
             if (events.ContainsKey(lieId) || HasActiveLie(speaker, recipient, local.Subject, "availability", tick)) continue;
-            if (inbox.TryGetValue(recipient, out var rBox) && (rBox.ContainsKey(local.Origin) || rBox.ContainsKey(lieId)))
+            if (inbox.TryGetValue(recipient, out var rBox) && rBox.ContainsKey(lieId) || KnowsTheyKnow(speaker, recipient, local))
                 continue;
             if (!CanDeceive(speaker, recipient, local.Subject, "availability", "empty", tick, out _, out _))
                 continue;
@@ -243,7 +254,7 @@ internal sealed partial class Social
                 d.ContradictedOrigin, d.KnownValue, d.ClaimedValue, d.Exposed, honesty);
         }
         if (ev.Kind == "tell")
-            return CheckForwardedVeracity(ev, ev.Reference!, ev.Other!, honesty);
+            return CheckForwardedVeracity(ev, ReportToldBy(ev)!, ev.Other!, honesty);
         if (ev.Kind == "courier")
         {
             string origin = ev.Reference ?? ev.EventId;
@@ -347,7 +358,8 @@ internal sealed partial class Social
                     q.ActorId, d.Tick, d.Text ?? $"{d.Subject} {d.Predicate} {d.ClaimedValue}", Subject: d.Subject,
                     Kind: d.Classification, OriginId: d.EventId)
                 {
-                    SourceName = speakerName
+                    SourceName = speakerName,
+                    Report = q.ReportFields ? new(d.Predicate, d.ClaimedValue, events[d.EventId].Confidence, 0, Text: d.Text) : null
                 };
         }
     }

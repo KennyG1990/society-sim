@@ -82,12 +82,12 @@ def test_capabilities_and_zero_overhead_parity(root: Path, dotnet: str, GameConn
     mods = json.loads(_cli(root, dotnet, "modules").stdout)
     beh = {m["id"]: m for m in mods["modules"]}["behavior"]
     assert beh.get("targetReconciliationVersion") == 1, beh
-    assert beh.get("habitatCompactionVersion") == 1, beh
+    assert beh.get("habitatCompactionVersion") == 2, beh
     assert "reconcileTarget" in beh["operations"], beh
 
     caps = mods.get("capabilities", {})
     assert caps.get("targetReconciliation") == {"module": "behavior", "version": 1}, caps
-    assert caps.get("habitatCompaction") == {"module": "behavior", "version": 1}, caps
+    assert caps.get("habitatCompaction") == {"module": "behavior", "version": 2}, caps
 
     ok_cfg, _ = _cfg(
         root, "cap-ok",
@@ -320,7 +320,7 @@ def test_scaled_topology_and_br2_folding(root: Path, dotnet: str, GameConnection
     plain_cfg, _ = _cfg(root, "scale-plain", world="scale-w")
     _rejected_connect(root, dotnet, plain_cfg, br2_slot, br2_sha)
 
-    # 2. The map of a step under way must NEVER be folded away. A finished JourneyStop outlives its map (#332).
+    # 2. Neither a step under way (#482) nor a finished JourneyStop (#332) holds back its map.
     pin_cfg, pin_slot = _cfg(
         root, "pin-br2", world="pin-w", encoding="br2",
         compaction={"retainObservations": 8, "retainTransfers": 8, "retainUses": 8, "retainHabitatChanges": 2},
@@ -354,7 +354,7 @@ def test_scaled_topology_and_br2_folding(root: Path, dotnet: str, GameConnection
         g.call("reviseHabitat", revision=7, kind="connect", siteId="C", other="B", cost=4)
         _durable(g)
         ep = g.call("sessionStats")["epoch"]
-        assert ep["foldedHabitatChanges"] == 3, f"Pin violated! Expected 3 (minPinned=4 -> targetFold<=3), got {ep}"
+        assert ep["foldedHabitatChanges"] == 5, f"A step under way must not hold back folding. Expected 7 - 2, got {ep}"
         stop = dict(world="pin-w", eventId="stop-1", actorId="a1", revision=0, token=trip["token"], origin="A",
                     destination="B", siteId="C", tick=2, mapRevision=7, reason="detour", elapsed=2)
         g.call("stopJourney", **stop)

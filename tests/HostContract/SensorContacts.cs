@@ -91,6 +91,9 @@ internal static class SensorContactsContract
         CheckLongHorizonRolloverAndTamper(root);
         CheckDefaultCleanSweepAndVillagerMeals(root);
         CheckDecisionPacketContactCaps(root);
+        CheckGlobalPolicyWakesAfterSweeps(root);
+        CheckDroppedSweepWakes(root);
+        CheckDroppedTrackWakes(root);
         CheckScopedStatusAndPerformance(root);
         Console.WriteLine("PASS: SensorContacts (#261 V6-S3) fidelity, closed-form aging, sweeps, sharing, zero-leak POV barrier, parity & tamper checks.");
     }
@@ -905,12 +908,13 @@ internal static class SensorContactsContract
         {
             json["sensors"]!["sweepCoverage"]![0]!["ticks"] = new JsonArray();
         });
-        SaveEdits.Refuse(mfBr2, slot, "Invalid sweep result payload in sensor checkpoint.", json =>
-        {
-            var ev = json["sensors"]!["events"]!.AsArray()
-                .First(e => (string?)e!["kind"] == "sweep")!.AsObject();
-            ev["sweepResult"]!["disprovenTrackIds"] = new JsonArray((JsonNode?)null);
-        });
+        foreach (var (track, refusal) in new[] { ((string?)null, "A row is empty."), (" ", "Invalid sweep result payload in sensor checkpoint.") })
+            SaveEdits.Refuse(mfBr2, slot, refusal, json =>
+            {
+                var ev = json["sensors"]!["events"]!.AsArray()
+                    .First(e => (string?)e!["kind"] == "sweep")!.AsObject();
+                ev["sweepResult"]!["disprovenTrackIds"] = new JsonArray((JsonNode?)track);
+            });
     }
 
     private static void CheckRound2RegressionFixes(string root)
@@ -1495,19 +1499,21 @@ internal static class SensorContactsContract
                 // All 8,192 live -> 8,193rd must fail!
                 Reject<ArgumentException>(() =>
                     s.ReportSensorDetection(new("d-over", 1, "trk-over", "aff-a", "contact", 90, SiteId: "s-base", ObserverActorId: "a1")),
-                    "track count reached");
+                    "The limit 'sensorTracks' is reached: 8192.");
                 // Disprove trk-7500..7502 at tick 1 (their transitions stay inside recentTransitions[1024]!). All other 8,189 stay confirmed!
                 s.ReportAreaSweep(new("sw-vic-1", 1, "aff-a", SiteId: "s-vic-1", ObserverActorId: "a1"));
                 s.ReportAreaSweep(new("sw-vic-2", 1, "aff-a", SiteId: "s-vic-2", ObserverActorId: "a1"));
                 s.ReportAreaSweep(new("sw-vic-3", 1, "aff-a", SiteId: "s-vic-3", ObserverActorId: "a1"));
                 // Adding trk-new-a evicts trk-7500; aff-b detects "trk-7500" evicting trk-7501; aff-a shares trk-0000 -> "trk-7501" evicting trk-7502!
                 for (int t = 2; t <= 4; t++) s.AdvanceSensors(new($"adv-d-{t}", t));
+                LimitProbe.Room(s, "sensorTracks", 3);
                 Require(s.ReportSensorDetection(new("d-new-a", 4, "trk-new-a", "aff-a", "contact", 90, SiteId: "s-base", ObserverActorId: "a1")),
                     "Expected eviction of oldest terminal track trk-7500.");
                 Require(s.ReportSensorDetection(new("d-reuse-b", 4, "trk-7500", "aff-b", "contact", 85, SiteId: "s-base", ObserverActorId: "b1")),
                     "Expected aff-b to reuse evicted trackId trk-7500 while evicting trk-7501.");
                 Require(s.ShareSensorTrack(new("sh-reuse-b", 4, "trk-0000", "trk-7501", "aff-a", "aff-b", SenderActorId: "a1", RecipientActorId: "b1")),
                     "Expected ShareSensorTrack to reuse evicted trackId trk-7501 while evicting trk-7502.");
+                LimitProbe.Room(s, "sensorTracks", 0);
                 Require(s.SensorStatus().FoldedTracks == 3 && s.SensorStatus().Tracks.Length == 8192,
                     "Expected FoldedTracks==3 and retained count==8192.");
                 s.Save();
@@ -1705,6 +1711,151 @@ internal static class SensorContactsContract
             Require(after.Any(e => e.ActorId == "villager" && e.Step?.TargetId == "good_bakery"),
                 "Villager failed to eat from untracked good_bakery after routine market sweep!");
         }
+    }
+
+    // What a sweep has ruled out counts or doesn't, depending on the policy. So a new policy for everybody
+    // also concerns planners whose affiliation has nothing but sweeps on record (#485).
+    private static void CheckGlobalPolicyWakesAfterSweeps(string root)
+    {
+        string slot = Path.Combine(root, "sensor-sweep-only.sim");
+        var manifest = Manifest("w-sweep-only", ["behavior"], ["opportunities", "actionOutcomes"]);
+        var s = TwoSleepers(manifest, slot);
+        try
+        {
+            long batch = 0;
+            long Due(string actor) => s.ReadAutonomy(new(actor)).Actor!.Due;
+            void Change(long tick, SensorPolicyRequest policy, bool wakes)
+            {
+                StepTo(s, tick, ref batch);
+                var (a, b) = (Due("aut-a"), Due("aut-b"));
+                Require(a > tick && b > tick, $"Setup: both sleep at tick {tick}, not until {a} and {b}.");
+                Require(s.SetSensorPolicy(policy), "Setup: the policy must apply.");
+                Require(Due("aut-a") == (wakes ? tick : a), $"{policy.EventId} must {(wakes ? "" : "not ")}wake aut-a at tick {tick}, who is due at {Due("aut-a")}.");
+                Require(Due("aut-b") == b, $"{policy.EventId} changes nothing for aut-b, whose side has no sweeps.");
+            }
+            StepTo(s, 1, ref batch);
+            s.ReportAreaSweep(new("sweep", 1, "aff-a", SiteId: "s-out"));
+            Change(2, new("only-ages", 2, StaleAfterTicks: 7, AllowStaleTargetSelection: true, EnforceBehaviorVisibility: true), wakes: false);
+            Change(3, new("on", 3, SweepDisprovesUntrackedSightings: true), wakes: true);
+            s.Save();
+            s.Dispose();
+            s = EngineSession.Connect(manifest, slot);
+            Change(4, new("off", 4, SweepDisprovesUntrackedSightings: false), wakes: true);
+            Change(5, new("off-again", 5, SweepDisprovesUntrackedSightings: false), wakes: false);
+
+            // With a track, the other settings count, too. But not for a side with a policy of its own.
+            StepTo(s, 6, ref batch);
+            s.ReportSensorDetection(new("seen", 6, "track", "aff-a", "contact", 90, SiteId: "elsewhere"));
+            Change(7, new("no-stale", 7, AllowStaleTargetSelection: false), wakes: true);
+            StepTo(s, 8, ref batch);
+            Require(s.SetSensorPolicy(new("own", 8, "aff-a", StaleAfterTicks: 7)), "Setup: aff-a has a policy of its own.");
+            Change(9, new("stale-again", 9, AllowStaleTargetSelection: true), wakes: false);
+            Change(10, new("on-again", 10, SweepDisprovesUntrackedSightings: true), wakes: false);
+        }
+        finally { s.Dispose(); }
+    }
+
+    private static EngineSession TwoSleepers(HostManifest manifest, string slot, bool region = false, int focus = 100)
+    {
+        var s = EngineSession.Connect(manifest, slot);
+        s.DefineNeed(new("focus", 100, 0));
+        s.DefineResource(new("data", 100));
+        s.DefineAction(new("collect", 1, "data", 1, 1, [new("focus", 50)]));
+        s.SupplyTarget(new("tgt", "data", 10, 1));
+        if (region)
+        {
+            s.DefineRegion(new("north-def", 0, "north", SiteIds: ["s-out"]));
+            s.DefineRegion(new("empty-def", 0, "empty"));
+        }
+        s.SetupAutonomy(new([new("s-home", ["s-out"], []), new("s-out", ["s-home"], ["tgt"])], Execution: "sim"));
+        foreach (string side in new[] { "a", "b" })
+        {
+            s.BindActor(new($"hk-{side}", $"aut-{side}", "drone", Affiliations: [$"aff-{side}"]));
+            s.AddNeed(new($"aut-{side}", "focus", focus));
+            s.EnrollActor(new($"aut-{side}", "s-home"));
+        }
+        return s;
+    }
+
+    /// <summary>Both have been to the place once, are home again and sleep. Then something is dropped to make room, and whoever can count on the place again decides right away.</summary>
+    private static void Dropped(string root, string name, string what, bool regions, Action<EngineSession> before, Action<EngineSession> fill, Action<EngineSession> last, bool wakesA, bool wakesB = false)
+    {
+        using var s = TwoSleepers(Manifest(name, regions ? ["behavior", "regions"] : ["behavior"], ["opportunities", "actionOutcomes"]), Path.Combine(root, name + ".sim"), regions, focus: 60);
+        long batch = 0;
+        long Due(string actor) => s.ReadAutonomy(new(actor)).Actor!.Due;
+        long Folded() => (s.SensorStatus().FoldedSweepTicks ?? 0) + (s.SensorStatus().FoldedTracks ?? 0);
+        StepTo(s, 10, ref batch);
+        foreach (string who in new[] { "aut-a", "aut-b" })
+            Require(s.ReadAutonomy(new(who)).Actor is { Place: "s-home" } m && m.Sightings.Any(x => x.SiteId == "s-out"), $"Setup: {who} is home and remembers the place.");
+        before(s);
+        StepTo(s, 11, ref batch);
+        fill(s);
+        StepTo(s, 12, ref batch);
+        var (a, b) = (Due("aut-a"), Due("aut-b"));
+        Require(a > 12 && b > 12 && Folded() == 0, $"Setup, {what}: both sleep, not until {a} and {b}, and nothing is gone.");
+        last(s);
+        Require(Folded() == 1, $"Setup, {what}: one is gone.");
+        Require(Due("aut-a") == (wakesA ? 12 : a), $"{what}: aut-a {(wakesA ? "can count on the place again" : "notices nothing")}, but is due at {Due("aut-a")}.");
+        Require(Due("aut-b") == (wakesB ? 12 : b), $"{what}: aut-b {(wakesB ? "hears of the sweep" : "notices nothing")}, but is due at {Due("aut-b")}.");
+    }
+
+    // Only so many sweeps are kept. When the oldest one goes, what it had ruled out counts again (#489).
+    private static void CheckDroppedSweepWakes(string root)
+    {
+        int id = 0;
+        void Drop(string what, SensorSweepRequest first, SensorSweepRequest last, bool wakesA, bool wakesB = false, bool counts = true, string? only = null, bool regions = true) =>
+            Dropped(root, $"dropped-sweep-{++id}", what, regions,
+                s =>
+                {
+                    s.SetSensorPolicy(new("counts", 10, only, StaleAfterTicks: 9, SweepDisprovesUntrackedSightings: counts));
+                    s.ReportAreaSweep(first);
+                },
+                // Somebody else sweeps everywhere else, until there's no more room.
+                s => { for (int i = 1; i < 4_096; i++) s.ReportAreaSweep(new($"sweep{i}", 11, "aff-c", SiteId: $"elsewhere{i}")); },
+                s => s.ReportAreaSweep(last), wakesA, wakesB);
+        var place = new SensorSweepRequest("first", 10, "aff-a", SiteId: "s-out");
+        var region = new SensorSweepRequest("first", 10, "aff-a", RegionId: "north");
+        var elsewhere = new SensorSweepRequest("one more", 12, "aff-c", SiteId: "elsewhere");
+        foreach (bool counts in new[] { true, false })
+        {
+            Drop($"A place, sweeps count: {counts}", place, elsewhere, wakesA: counts, counts: counts);
+            Drop($"A region, sweeps count: {counts}", region, elsewhere, wakesA: counts, counts: counts);
+        }
+        // What was dropped only matters to its own side, and the new sweep only to the side that swept.
+        Drop("They don't know the dropped place, only the new one of the others", place with { SiteId = "far" }, elsewhere with { AffiliationId = "aff-b", SiteId = "s-out" }, wakesA: false, wakesB: true);
+        Drop("The others know the dropped place, but not their new one", place, elsewhere with { AffiliationId = "aff-b" }, wakesA: true);
+        Drop("A region without places", region with { RegionId = "empty" }, elsewhere, wakesA: false, only: "aff-a");
+        Drop("A region, but nobody knows what's in it", region, elsewhere, wakesA: false, regions: false);
+        Drop("A region, but nobody knows what's in it, and the others sweep", region, elsewhere with { AffiliationId = "aff-b" }, wakesA: false, regions: false);
+    }
+
+    // The same for finished tracks that had ruled out what they followed (#551).
+    private static void CheckDroppedTrackWakes(string root)
+    {
+        int id = 0;
+        void Drop(string what, SensorDetectionRequest first, bool swept, bool wakes, bool shared = false, bool regions = true) =>
+            Dropped(root, $"dropped-track-{++id}", what, regions,
+                s =>
+                {
+                    s.SetSensorPolicy(new("short", first.Tick, "aff-a", StaleAfterTicks: 1, LostAfterTicks: swept ? 100 : 2));
+                    s.ReportSensorDetection(first);
+                    if (swept) s.ReportAreaSweep(new("swept", 10, "aff-a", first.SiteId, first.RegionId));
+                    Require(s.QuerySensorContacts(new(AffiliationId: "aff-a", IncludeDisproven: true)).Contacts.Single().State == (swept ? "disproven" : "confirmed"), $"Setup, {what}: the track.");
+                },
+                s => { for (int i = 1; i < 8_192; i++) s.ReportSensorDetection(new($"seen{i}", 11, $"other{i}", "aff-c", "contact", 90, SiteId: "elsewhere")); },
+                s =>
+                {
+                    if (shared) s.ShareSensorTrack(new("shared", 12, "other1", "theirs", "aff-c", "aff-d"));
+                    else s.ReportSensorDetection(new("one more", 12, "other", "aff-c", "contact", 90, SiteId: "elsewhere"));
+                    Require(!s.QuerySensorContacts(new(AffiliationId: "aff-a", IncludeDisproven: true)).Contacts.Any(), $"Setup, {what}: the oldest track is gone.");
+                }, wakes);
+        var known = new SensorDetectionRequest("found", 10, "first", "aff-a", "identified", 90, SiteId: "s-out", SubjectId: "tgt");
+        Drop("It ruled out the target", known, swept: true, wakes: true);
+        Drop("It ruled out the target, and a shared one takes its place", known, swept: true, wakes: true, shared: true);
+        Drop("It ruled out the target in a region", known with { SiteId = null, RegionId = "north" }, swept: true, wakes: true);
+        Drop("It ruled out the target in a region, but nobody knows what's in it", known with { SiteId = null, RegionId = "north" }, swept: true, wakes: false, regions: false);
+        Drop("They only lost it, a tick before", known with { Tick = 9 }, swept: false, wakes: false);
+        Drop("Nobody knew what it was", known with { Fidelity = "contact", SubjectId = null }, swept: true, wakes: false);
     }
 
     private static void CheckDecisionPacketContactCaps(string root)

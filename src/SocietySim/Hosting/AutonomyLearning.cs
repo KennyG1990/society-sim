@@ -78,7 +78,7 @@ internal sealed partial class Behavior
         return Learn(mind, skill with { Setting = setting, VerifiedAt = tick, Source = skill.Source ?? id });
     }
 
-    private static Mind Remember(Mind mind, string actionId, int version, string targetId, bool useful)
+    private Mind Remember(Mind mind, string actionId, int version, string targetId, bool useful, bool test = false)
     {
         var prior = mind.Experience.FirstOrDefault(e => e.ActionId == actionId && e.Version == version &&
             e.TargetId == targetId) ?? new(actionId, version, targetId, 0, 0);
@@ -87,7 +87,7 @@ internal sealed partial class Behavior
         if (useful) wins++; else losses++;
         // Bounded recent experience, indexed by verb revision and target, private to this actor.
         return mind with { Experience = [.. mind.Experience.Where(e => e != prior).TakeLast(31),
-            prior with { Wins = wins, Losses = losses }] };
+            prior with { Wins = wins, Losses = losses, FailedAt = wins > 0 || test ? null : tick }] };
     }
 
     private LifeEvent Finish(Mind mind, bool success, ActorIdentities directory, PersonalMemory? memory, HostResult? receipt)
@@ -242,7 +242,7 @@ internal sealed partial class Behavior
             if (deferred)
                 mind = Defer(mind, new(step.Token, intent.ActionId, intent.Version, intent.TargetId, tick, matchedGoalFam ?? rule.Family));
             else if (!transientRejection)
-                mind = Remember(mind, intent.ActionId, intent.Version, intent.TargetId, success && result == 0);
+                mind = Remember(mind, intent.ActionId, intent.Version, intent.TargetId, success && result == 0, test: success && result != 0);
             if (!success && receipt?.Disposition != null)
                 mind = RecordActionSuppression(mind, intent.ActionId, intent.Version, intent.TargetId,
                     receipt.Disposition, receipt.RetryAfterTicks, receipt.ReasonCode);

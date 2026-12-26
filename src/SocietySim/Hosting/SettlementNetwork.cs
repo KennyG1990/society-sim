@@ -502,6 +502,7 @@ internal sealed class NetworkBook
         caravans.TryGetValue(caravanId, out var c)
             ? c.MigrantIds.OrderBy(id => id, StringComparer.Ordinal).ToArray()
             : [];
+    internal string[] CaravanTravelers(string caravanId) => caravans.TryGetValue(caravanId, out var c) ? [.. c.AllParticipants.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)] : [];
     internal bool HasActorHistory(string actorId) => actorHistory.Contains(actorId);
     internal HashSet<string> ActiveParticipantsCopy() => new(inTransit.Keys, StringComparer.Ordinal);
     internal HashSet<string> ActorsWithHistoryCopy() => new(actorHistory, StringComparer.Ordinal);
@@ -937,7 +938,7 @@ internal sealed class NetworkBook
             if (input.CoinEscrow > 0)
             {
                 string escrowPayId = DeterministicId($"{input.EventId}/escrow");
-                if (economy!.HasSettlementKey("caravan", escrowPayId) || economy.HeldOrZero("caravan/" + input.CaravanId) != 0)
+                if (economy!.HasSettlementKey("caravan", escrowPayId) || economy.HeldForCaravan(input.CaravanId) != 0)
                     throw new InvalidOperationException("Conflicting or duplicate caravan escrow ledger entry.");
             }
             foreach (var (_, _, cargoKey) in normalizedCargo)
@@ -1143,7 +1144,7 @@ internal sealed class NetworkBook
                             throw new InvalidOperationException("Caravan escrow or coin loss account is protected or closed.");
                         string preLossPayId = DeterministicId($"{input.EventId}/loss");
                         if (economy.HasSettlementKey("caravan", preLossPayId) ||
-                            economy.HeldOrZero("caravan/" + caravan.CaravanId) < input.CoinLost)
+                            economy.HeldForCaravan(caravan.CaravanId) < input.CoinLost)
                             throw new InvalidOperationException("Caravan escrow cannot satisfy coin loss settlement.");
                         _ = checked(economy.Balance(input.CoinLossAccount!).Amount + input.CoinLost);
                     }
@@ -1232,7 +1233,7 @@ internal sealed class NetworkBook
                             throw new InvalidOperationException("Caravan escrow account is protected or closed.");
                         string preRefundId = DeterministicId($"{input.EventId}/refund");
                         if (economy.HasSettlementKey("caravan", preRefundId) ||
-                            economy.HeldOrZero("caravan/" + caravan.CaravanId) < caravan.RemainingCoinEscrow)
+                            economy.HeldForCaravan(caravan.CaravanId) < caravan.RemainingCoinEscrow)
                             throw new InvalidOperationException("Caravan escrow cannot satisfy abort refund.");
                         _ = checked(economy.Balance(caravan.CoinAccount!).Amount + caravan.RemainingCoinEscrow);
                     }
@@ -1413,7 +1414,7 @@ internal sealed class NetworkBook
             {
                 if (economy!.Protected(caravan.CoinAccount!) || economy.IsClosed(caravan.CoinAccount!))
                     throw new InvalidOperationException("Caravan escrow account is protected or closed.");
-                if (economy.HeldOrZero("caravan/" + caravan.CaravanId) < escrow)
+                if (economy.HeldForCaravan(caravan.CaravanId) < escrow)
                     throw new InvalidOperationException("Caravan escrow cannot satisfy arrival payout and tariff.");
                 string coinCurr = economy.Balance(caravan.CoinAccount!).Currency;
                 if (tariff > 0)
@@ -1733,16 +1734,6 @@ internal sealed class NetworkBook
         }
         if (input.MessageId != null) ModuleCatalog.CheckId(input.MessageId, "messageId");
 
-        // Mark any in-flight messages bound to already-aborted caravans as failed.
-        foreach (var m in messages.Values.OrderBy(x => x.ScheduledArrivalTick).ThenBy(x => x.DispatchSeq))
-        {
-            if (m.Status == "inFlight" && m.CaravanId != null && caravans[m.CaravanId].Status == "aborted")
-            {
-                m.Status = "failed";
-                m.SettledTick = caravans[m.CaravanId].CompletedTick ?? input.Tick;
-            }
-        }
-
         var ready = messages.Values
             .Where(m => m.Status == "inFlight" &&
                 (input.ToSiteId == null || m.ToSiteId == input.ToSiteId) &&
@@ -1757,26 +1748,43 @@ internal sealed class NetworkBook
             .Take(input.MaxDeliveries)
             .ToArray();
 
+        // Nothing has changed so far. Halfway through it would be too late to refuse (#593).
+        string Receipt(MessageState m) => DeterministicId($"{input.EventId}/courier/{m.MessageId}");
+        bool Reachable(MessageState m) => depSeq(m.RecipientId) != null && !inTransit.ContainsKey(m.RecipientId);
+        bool Expired(MessageState m) => m.Until is long until && until <= input.Tick;
+        if (!restore && ready.FirstOrDefault(m => Reachable(m) && !Expired(m) && social.HasEventOrAnnouncement(Receipt(m), input.Tick)) is { } taken)
+            throw new ArgumentException($"Another event already has the ID '{Receipt(taken)}' that this delivery needs. Use another eventId.");
+
+        // Mark any in-flight messages bound to already-aborted caravans as failed.
+        foreach (var m in messages.Values.OrderBy(x => x.ScheduledArrivalTick).ThenBy(x => x.DispatchSeq))
+        {
+            if (m.Status == "inFlight" && m.CaravanId != null && caravans[m.CaravanId].Status == "aborted")
+            {
+                m.Status = "failed";
+                m.SettledTick = caravans[m.CaravanId].CompletedTick ?? input.Tick;
+            }
+        }
+
         List<string> deliveredIds = [];
         List<string> socialIds = [];
         int undeliverable = 0;
 
         foreach (var msg in ready)
         {
-            if (depSeq(msg.RecipientId) == null || inTransit.ContainsKey(msg.RecipientId))
+            if (!Reachable(msg))
             {
                 msg.Status = "undeliverable";
                 msg.SettledTick = input.Tick;
                 undeliverable++;
                 continue;
             }
-            if (msg.Until is long u && u <= input.Tick)
+            if (Expired(msg))
             {
                 msg.Status = "expired";
                 msg.SettledTick = input.Tick;
                 continue;
             }
-            string socialEvId = DeterministicId($"{input.EventId}/courier/{msg.MessageId}");
+            string socialEvId = Receipt(msg);
             var courierEv = new SocialEvent(
                 socialEvId,
                 input.Tick,

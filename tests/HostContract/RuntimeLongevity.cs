@@ -725,7 +725,7 @@ internal static class RuntimeLongevityContract
                 Require(s.ReportHazard(new($"hz-oo-{i:D3}", "global", 0, "gust", 0, null, 1, "b", Active: false)),
                     $"Opt-out cleared hazard {i} failed.");
             Reject<ArgumentException>(() => s.ReportHazard(new("hz-oo-256", "global", 0, "gust", 0, null, 1, "b", Active: false)),
-                "Hazard limit reached");
+                "The limit 'hazards' is reached: 256. Set compaction.retainSettledHazards below 256 to go on.");
         }
 
         var hzPruneMf = mf with
@@ -781,7 +781,7 @@ internal static class RuntimeLongevityContract
                 Require(s.ReportHazard(new($"hz-act-{i:D3}", "global", 10, "storm", 0, 500, 1, "b", Active: true)),
                     $"Active hazard {i} failed.");
             Reject<ArgumentException>(() => s.ReportHazard(new("hz-act-256", "global", 10, "storm", 0, 500, 1, "b", Active: true)),
-                "Hazard limit reached");
+                "The limit 'hazards' is reached: 256.");
         }
     }
 
@@ -966,9 +966,9 @@ internal static class RuntimeLongevityContract
                 Require(s.PostShortageOrder(new($"tk-{i:D4}", $"o-{i:D4}", $"sub-{i:D4}", 1, "raw", "p-fast", 1, "done", "s0", "auth", 10000)),
                     $"Active shortage {i} failed.");
             Reject<ArgumentException>(() => s.PostShortageOrder(new("tk-4096", "o-4096", "sub-4096", 1, "raw", "p-fast", 1, "done", "s0", "auth", 10000)),
-                "Order limit reached");
+                "The limit 'orders' is reached: 4096.");
             Reject<ArgumentException>(() => s.OpenOrder(new("o-extra", "w0", "sub-extra", 1, "raw", "p-fast", 1, "done", "s0", "auth", 10000)),
-                "Order limit reached");
+                "The limit 'orders' is reached: 4096.");
         }
 
         // Verify pinning protects settled orders referenced by LastReceipt and AssetLoan.DueOnOrderId

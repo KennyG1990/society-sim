@@ -43,7 +43,8 @@ internal static class WorkBeforeMealContract
                 for (int late = 1; late <= 2 * way + 8; late++)
                 {
                     using var game = Hungry(Path.Combine(root, $"time-{importance}-{bored}-{way}-{late}.sim"), way);
-                    if (bored) game.AddNeed(new("w0", "fun", 0));
+                    // They have all the pay they need, so work helps nothing either.
+                    if (bored) { game.AddNeed(new("w0", "fun", 0)); game.ReportNeedDelta(new("explore", "rich", "w0", "pay", 20, Now(game), "host", "rich")); }
                     long now = Now(game);
                     game.SetCommitment(Job(now + late - 1, importance));
                     var log = To(game, now + late + 5 + 2 * way + 10);
@@ -541,7 +542,10 @@ internal static class WorkBeforeMealContract
                     Require(g.ReviseHabitat(new(3, "add", "attic")), "Setup: an attic.");
                     Road(g, 4, "home", "attic", attic);
                     Road(g, 5, "attic", "home", attic);
-                    if (extra != "poor") g.ReportNeedDelta(new("explore", "rich", "w0", "pay", 20, 0, "host", "rich"));
+                    g.ReportNeedDelta(new("explore", "rich", "w0", "pay", 20, 0, "host", "rich"));
+                    g.DefineNeed(new("luck", 100, 0));
+                    g.AddNeed(new("w0", "luck", 80));
+                    g.DefineAction(new("gamble", 1, "shift", 1, 4, [new("luck", -90), new("joy", 1)]));
                     g.SupplyTarget(new("loom", "shift", 100, 1));
                     g.DefineNeed(new("rest", 100, 0));
                     g.DefineNeed(new("faith", 100, 0));
@@ -553,7 +557,7 @@ internal static class WorkBeforeMealContract
                 game.AddNeed(new("w0", need, asleep ? full : left));
                 void Jobs(long at)
                 {
-                    game.SetCommitment(Job(at, open, "loom", action: extra == "poor" ? "haul" : "work") with { End = at + 30 });
+                    game.SetCommitment(Job(at, open, "loom", action: extra == "poor" ? "gamble" : "work") with { End = at + 30 });
                     game.SetCommitment(Job(at + 3, late, "desk", "later"));
                 }
                 if (!asleep)
@@ -579,11 +583,11 @@ internal static class WorkBeforeMealContract
     }
 
     // A job is open, but they don't know where, and nothing helps their faith. Without an order they get up to look in the attic, or don't
-    // lie down. The same if they can start on their order. An order that can't go on keeps them here, so they lie down. Once they've handed it in, or while it's
-    // dangerous somewhere, they don't stand and wait for it. But nobody with an order looks for a place to work, so then the attic must leave time for the later job.
+    // lie down. The same if they can start on their order. An order that can't go on keeps them here, so they lie down, also while it's
+    // dangerous somewhere else. Once they've handed it in, they don't stand and wait for it. But nobody with an order looks for a place to work, so then the attic must leave time for the later job.
     private static void OrderStuck(string root)
     {
-        foreach (var (order, attic, goes) in new[] { ("", 1, true), ("stuck", 1, false), ("stuck, danger", 1, true), ("can start", 1, true), ("handed in", 1, true), ("", 5, true), ("handed in", 5, false) })
+        foreach (var (order, attic, goes) in new[] { ("", 1, true), ("stuck", 1, false), ("stuck, danger", 1, false), ("can start", 1, true), ("handed in", 1, true), ("", 5, true), ("handed in", 5, false) })
             foreach (bool asleep in new[] { true, false })
             {
                 string all = $"order {order}, attic {attic}, asleep {asleep}";

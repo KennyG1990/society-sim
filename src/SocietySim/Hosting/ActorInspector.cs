@@ -6,7 +6,10 @@ public sealed record InspectActorRequest(
     string? ObserverId = null,
     long? AsOfTick = null,
     int MemoryLimit = 32,
-    int ChronicleLimit = 32);
+    int ChronicleLimit = 32)
+{
+    public string? MemoryOrderBy { get; init; }
+}
 
 public sealed record ActorPublicIdentity(
     string ActorId,
@@ -61,6 +64,7 @@ public sealed record ActorEpistemicSection(
 {
     public ActorInclinationDiagnostics? Inclinations { get; init; }
     public SensorContactView[]? SensorContacts { get; init; }
+    public RoutineMemorySummary[]? RoutineSummaries { get; init; }
 }
 
 public sealed record ActorInspectionView(
@@ -107,8 +111,13 @@ public sealed partial class EngineSession
             throw new ArgumentException($"Supply memoryLimit between 0 and {InspectorMaxMemoryLimit}.");
         if (request.ChronicleLimit is < 0 or > InspectorMaxChronicleLimit)
             throw new ArgumentException($"Supply chronicleLimit between 0 and {InspectorMaxChronicleLimit}.");
+        if (request.MemoryOrderBy is not (null or "recent" or "weight"))
+            throw new ArgumentException("Select memoryOrderBy 'recent' or 'weight'.");
 
-        long asOf = request.AsOfTick ?? CurrentMaxTick();
+        // The latest tick is that of any event, also of a private one. The daily clock moves with those too.
+        if (request.AsOfTick == null && request.ObserverId != null && affect?.HasDailyPolicy == true)
+            throw new ArgumentException("Supply asOfTick for an observer when there's daily mood.");
+        long asOf = request.AsOfTick ?? LastEventTick();
         var identity = identities?.Resolve(new(ActorId: request.ActorId));
         var lc = lifecycle?.View(new(ActorId: request.ActorId)).Actors.FirstOrDefault();
         var hhList = households?.View(new(ActorId: request.ActorId, AsOfTick: asOf)).Households ?? [];
@@ -148,7 +157,7 @@ public sealed partial class EngineSession
             heldLots.Length > 0 ||
             activeOrders.Length > 0 ||
             (chronicle != null && chronicle.Query(new(View: "world", InvolvingActor: request.ActorId, Limit: 1),
-                ChronicleEvidenceBasis).TotalEntries > 0);
+                long.MaxValue, null).TotalEntries > 0);
         if (!knownActor)
             throw new ArgumentException($"Unknown actor '{request.ActorId}'.");
 
@@ -213,7 +222,7 @@ public sealed partial class EngineSession
                 ActorId: chroniclePovActor,
                 AsOfTick: asOf,
                 InvolvingActor: request.ActorId,
-                Limit: request.ChronicleLimit), ChronicleEvidenceBasis);
+                Limit: request.ChronicleLimit), asOf, ChronicleEvidence(chroniclePovActor));
 
         ActorAffectView? affectView = affect?.View(
             new(request.ActorId, asOf, ListenerId: externalObserver ? request.ObserverId : null),
@@ -243,9 +252,15 @@ public sealed partial class EngineSession
             reports = socView?.Reports.Where(r => r.Received <= asOf).ToArray() ?? [];
             relationships = socView?.Relationships ?? [];
             groups = socView?.Groups ?? [];
-            memories = memory?.RecallAsOf(request.ActorId, asOf, request.MemoryLimit) ?? [];
+            memories = memory?.RecallAsOf(request.ActorId, asOf, request.MemoryLimit, request.MemoryOrderBy, request.AsOfTick ?? LastEventTick()) ?? [];
             knownDeceptions = social?.AllDeceptionsForActor(request.ActorId, asOf) ?? [];
         }
+
+        RoutineMemorySummary[]? routineSummaries = !externalObserver && memory is { HasMemoryPolicy: true }
+            ? (!memory.Registered(request.ActorId) || request.MemoryLimit <= 0
+                ? []
+                : memory.RecallSummaries(request.ActorId, Math.Min(256, request.MemoryLimit), asOfTick: asOf))
+            : null;
 
         string? incListener = externalObserver
             ? request.ObserverId
@@ -268,7 +283,8 @@ public sealed partial class EngineSession
             chronicleView)
         {
             Inclinations = epistemicInclinations,
-            SensorContacts = sensorContacts
+            SensorContacts = sensorContacts,
+            RoutineSummaries = routineSummaries
         };
 
         return new(

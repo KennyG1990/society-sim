@@ -51,6 +51,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? TargetReconciliationVersion { get; init; }
     public int? HabitatCompactionVersion { get; init; }
     public int? MemoryFoldingVersion { get; init; }
+    public int? MemoryRetentionVersion { get; init; }
     public int? NeedDeltaVersion { get; init; }
     public int? NeedReconciliationVersion { get; init; }
     public int? RuntimeLongevityVersion { get; init; }
@@ -60,6 +61,8 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? DiscretionaryIntentsVersion { get; init; }
     public int? InclinationVersion { get; init; }
     public int? InclinationRolloverVersion { get; init; }
+    public int? PlaceChoiceVersion { get; init; }
+    public int? CapabilityLadderVersion { get; init; }
     public int? DelayedOutcomeVersion { get; init; }
     public int? DeliveryEndpointsVersion { get; init; }
     public int? ProcedureProgressVersion { get; init; }
@@ -82,6 +85,7 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? SettlementVersion { get; init; }
     public int? SupplierVersion { get; init; }
     public int? ConsumeVersion { get; init; }
+    public int? TradeStateVersion { get; init; }
     public int? LeaseVersion { get; init; }
     public int? MultiHeirEstateVersion { get; init; }
     public int? FundedDispatchVersion { get; init; }
@@ -101,7 +105,10 @@ public sealed record ModuleSpec(string Id, string[] Requires, string[] Owns, str
     public int? GroupAudienceVersion { get; init; }
     public int? RankFusionVersion { get; init; }
     public int? LessonLineageVersion { get; init; }
+    public int? ReportFieldsVersion { get; init; }
     public int? ChronicleVersion { get; init; }
+    /// <summary>1: `tell` takes the ID of a chronicle entry.</summary>
+    public int? ChronicleTellVersion { get; init; }
     public int? MarketDynamicsVersion { get; init; }
     public int? MarketPricingVersion { get; init; }
     public int? MarketHistoryVersion { get; init; }
@@ -151,11 +158,11 @@ public static class ModuleCatalog
     public static ModuleSpec[] Describe() =>
     [
         new("identity", ["actorIds"], ["actorIdentity"], ["bindActor", "resolveActor", "recordLifecycle", "lifecycleStatus", "recordHousehold", "householdStatus"]) { IdentityVersion = 1, DisplayNameVersion = 1, LifecycleVersion = 1, HouseholdVersion = 1 },
-        new("chronicle", [], ["causalChronicle"], ["recordChronicle", "explainChronicle", "chronicleStatus"]) { ChronicleVersion = 1 },
+        new("chronicle", [], ["causalChronicle"], ["recordChronicle", "explainChronicle", "chronicleStatus"]) { ChronicleVersion = 1, ChronicleTellVersion = 1 },
         new("institutions", [], ["collectiveMandates"], ["govern", "institutionStatus"], ["identity", "social", "economy"]) { InstitutionVersion = 1, SuccessionVersion = 1, InstructionVersion = 1, MultiHeirEstateVersion = 1, FundedDispatchVersion = 1, SecretBallotVersion = 1, UtilityVersion = 1, FacilityVersion = 1, MarketZoneVersion = 1 },
         new("cooperation", [], ["mutualAid"], ["setCooperation", "cooperationStatus"], ["institutions", "behavior"]) { CooperationVersion = 1 },
         new("deliberation", [], ["ambitions", "experiments"], ["setAmbition", "suggestAction", "measure", "studyStatus", "prepareDecision", "resolveDecision"], ["identity", "behavior"]) { DeliberationVersion = 1, ComparisonVersion = 1, ProjectVersion = 1, DecisionPacketVersion = 1, DecisionRetrievalVersion = 1 },
-        new("commerce", [], ["tradeLots", "tradeOrders"], ["trade", "tradeStatus", "previewSettlement", "planWorkshop", "planBusiness", "planProcess"]) { CommerceVersion = 1, SupplierVersion = 1, SettlementVersion = 1, ProcurementVersion = 1, WorkshopVersion = 1, BusinessVersion = 1, ProcessVersion = 1, LeaseVersion = 1, ConsumeVersion = 1 },
+        new("commerce", [], ["tradeLots", "tradeOrders"], ["trade", "tradeStatus", "previewSettlement", "planWorkshop", "planBusiness", "planProcess"]) { CommerceVersion = 1, SupplierVersion = 1, SettlementVersion = 1, ProcurementVersion = 1, WorkshopVersion = 1, BusinessVersion = 1, ProcessVersion = 1, LeaseVersion = 1, ConsumeVersion = 1, TradeStateVersion = 2 },
         new("markets", [], ["marketDynamics", "civicTaxation", "covertMarkets"], ["configureMarket", "setTaxPolicy", "marketTrade", "recordMarketSignal", "seizeCovert", "marketStatus"], ["economy", "commerce", "institutions"]) { MarketDynamicsVersion = 1, MarketPricingVersion = 1, MarketHistoryVersion = 1, TaxationVersion = 1, CovertMarketVersion = 1 },
         new("social", [], ["socialBeliefs"], ["recordSocial", "socialStatus", "socialVeracity", "socialTellable", "announceSocial", "learnAnnouncements", "recordContest", "contestStatus"], ["identity"]) { SocialVersion = 1, SocialExchangeVersion = 1, RivalryVersion = 1, MandateVersion = 1, DeceptionVersion = 1, ContestVersion = 1, GossipDialogueVersion = 1, TellableVersion = 1, SocialTextVersion = 1, SiteAnnouncementVersion = 1 },
         new("coalitions", [], ["informalCoalitions", "socialNorms"], ["formCoalition", "pledgeCoalition", "declareAction", "defineNorm", "reportNormBreach", "coalitionStatus"], ["social"]) { CoalitionVersion = 1, NormVersion = 1 },
@@ -209,6 +216,7 @@ public static class ModuleCatalog
              "interruptActivity", "continueActivity", "reviseHabitat", "knownSite", "setRouteLearning", "routeStatus", "stopJourney", "retireActor",
              "reportHazard", "hazardStatus", "setDiscretionaryPolicy", "discretionaryStatus",
              "setInclination", "recordFamilyExperience", "inclinationStatus",
+             "defineRubric", "setCharacter", "reportHome", "characterStatus", "choosePlace", "defineLadder", "planCapabilities",
              "defineProcedure", "reportFacility", "reportCapacity", "releaseCapacity", "capacityStatus",
              "openOrder", "transferOrder", "updateOrderEndpoints", "orderStatus", "orderFact", "returnOrder",
              "postShortageOrder", "claimShortageOrder", "releaseShortageOrder", "cancelShortageOrder", "shortageStatus",
@@ -218,19 +226,19 @@ public static class ModuleCatalog
              "defineSustainedActivity", "reportSustainedActivity", "sustainedActivityStatus",
              "behaviorStatuses", "autonomyStatuses", "tryRespondAutonomy", "tryRespondExecution", "reportActionOutcome", "preemptExecution", "setTargetReplenishment"],
             ["identity"]) { BehaviorVersion = 1, AutonomyVersion = 2, HandoffVersion = 1, CommitmentVersion = 1,
-                DirectionVersion = 1, HelpVersion = 1, ExternalHelpVersion = 1, HelpArbitrationVersion = 1, ProgressVersion = 1, HabitatVersion = 1, JourneyStopVersion = 1, RetirementVersion = 1,
+                DirectionVersion = 1, HelpVersion = 1, ExternalHelpVersion = 1, HelpArbitrationVersion = 1, ProgressVersion = 1, HabitatVersion = 1, JourneyStopVersion = 1, RetirementVersion = 2,
                 RouteLearningVersion = 1, ProcedureVersion = 1, ReusableCapacityVersion = 1, ExternalOfferVersion = 1,
                 OperationEffectsVersion = 1, OperationCancellationVersion = 1, StepAttributionVersion = 1, RejectionDispositionVersion = 1, StepCancellationVersion = 1,
                 BatchStatusVersion = 1, SafeResponseVersion = 1,
                 StationaryCustodyVersion = 1, PassiveChangeVersion = 1, AgreementVersion = 1, LinkedAgreementVersion = 1, WindowReleaseVersion = 1,
                 SustainedActivityVersion = 1, SustainedEventCompactionVersion = 1, ExecutionPreemptionVersion = 1, TargetReplenishmentVersion = 1,
-                TargetReconciliationVersion = 1, HabitatCompactionVersion = 1, NeedDeltaVersion = 1, NeedReconciliationVersion = 1, RuntimeLongevityVersion = 1,
-                MultiInputBomVersion = 1, ShortageDispatchVersion = 1, TransientHazardsVersion = 1, DiscretionaryIntentsVersion = 1, InclinationVersion = 1, InclinationRolloverVersion = 1, DelayedOutcomeVersion = 1, DeliveryEndpointsVersion = 1, ProcedureProgressVersion = 1, BorrowedAssetsVersion = 1, ActionMemoryVersion = 1 },
-        new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "recall"]) { MemoryFoldingVersion = 2 },
+                TargetReconciliationVersion = 1, HabitatCompactionVersion = 2, NeedDeltaVersion = 1, NeedReconciliationVersion = 1, RuntimeLongevityVersion = 1,
+                MultiInputBomVersion = 1, ShortageDispatchVersion = 1, TransientHazardsVersion = 1, DiscretionaryIntentsVersion = 1, InclinationVersion = 1, InclinationRolloverVersion = 1, PlaceChoiceVersion = 1, CapabilityLadderVersion = 1, DelayedOutcomeVersion = 1, DeliveryEndpointsVersion = 1, ProcedureProgressVersion = 1, BorrowedAssetsVersion = 1, ActionMemoryVersion = 1 },
+        new("memory", ["actorIds", "witnesses"], ["personalMemory"], ["registerActor", "observe", "setMemoryPolicy", "recall", "recallSummaries"]) { MemoryFoldingVersion = 2, MemoryRetentionVersion = 2 },
         new("retrieval", [], ["rankedContext"], ["learn", "teach", "readAccount", "searchContext", "compileContext", "beginContext", "contextStatus", "prepareReply", "resolveReply", "confirmReply", "turnContextStatus", "replaceTurnContext"], ["memory"])
         {
             SourcedDialogueVersion = 1, DomainVersion = 1, PreferenceVersion = 1, TurnContextVersion = 1,
-            PracticeScopeVersion = 1, EpisodeRecallVersion = 1, GroupAudienceVersion = 1, RankFusionVersion = 1, LessonLineageVersion = 1,
+            PracticeScopeVersion = 1, EpisodeRecallVersion = 1, GroupAudienceVersion = 1, RankFusionVersion = 1, LessonLineageVersion = 1, ReportFieldsVersion = 1,
             Domains = ["memory", "persona", "faction", "lore", "world", "location", "relationship", "quest",
                 "conversation", "event", "intelligence", "rules", "inventory", "skill"]
         },
@@ -302,6 +310,8 @@ public static class ModuleCatalog
                 problems.Add(new("", "invalidCompaction", "Use retainSustainedEvents in 0..32768."));
             if (compaction.RetainMarketSignals is < 0 or > 100_000)
                 problems.Add(new("", "invalidCompaction", "Use retainMarketSignals in 0..100000."));
+            if (compaction.RetainTrades is < 0 or > 100_000)
+                problems.Add(new("", "invalidCompaction", "Use retainTrades in 0..100000."));
         }
         if (!ValidId(manifest.World)) problems.Add(new("", "invalidWorld", "Supply a stable world or save-branch ID."));
         var provides = Names(manifest.Provides, "provides");

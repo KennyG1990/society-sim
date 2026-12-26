@@ -4,7 +4,7 @@ internal sealed partial class Behavior
 {
     // Rows and their inner arrays are replaced, never mutated. Rebuild the queue and local teaching index.
     private AutonomyImage? CaptureAutonomy(int? retainSustainedEvents = null) => habitat == null ? null :
-        CaptureAutonomy(foldedMap?.Saved(), changes.Count == 0 ? null : changes.ToArray(), retainSustainedEvents);
+        CaptureAutonomy(WithTrips(foldedMap?.Saved()), changes.Count == 0 ? null : changes.ToArray(), retainSustainedEvents);
 
     private AutonomyImage CaptureAutonomy(FoldedHabitat? folded, HabitatChange[]? kept, int? retainSustainedEvents) =>
         new(habitat!, minds.Values.OrderBy(m => m.Profile.ActorId, StringComparer.Ordinal).ToArray(),
@@ -31,33 +31,58 @@ internal sealed partial class Behavior
         var kept = changes.Skip(count).ToArray();
         var next = foldedMap?.Copy() ?? Unchanged();
         next.Fold(changes.Take(count));
-        return CaptureAutonomy(next.Saved(), kept.Length == 0 ? null : kept, retainSustainedEvents);
+        return CaptureAutonomy(WithTrips(next.Saved()), kept.Length == 0 ? null : kept, retainSustainedEvents);
     }
 
-    // Trips and actions in progress still need the map they started with. Stops and interrupted activities are over.
-    private int FoldableThrough(int retain)
-    {
-        long through = Math.Min((long)CurrentMapRevision - retain, int.MaxValue - 1);
-        foreach (var m in minds.Values)
-            if (m.Step?.MapRevision is int mr && mr > 0) through = Math.Min(through, mr - 1);
-        foreach (var a in actors.Values)
-            if (a.Last is { State: "pending", Intent.MapRevision: int imr } && imr > 0) through = Math.Min(through, imr - 1);
-        return (int)Math.Max(through, foldedThrough);
-    }
+    // Nobody holds changes back, however long they're under way. The map keeps when each road last broke and when each target last
+    // went, and that decides how a step ends. Only how long a trip's road was has to be remembered for it.
+    private int FoldableThrough(int retain) =>
+        (int)Math.Max(Math.Min((long)CurrentMapRevision - retain, int.MaxValue - 1), foldedThrough);
 
     private void FoldHabitatChangesInMemory(int retain)
     {
-        int trigger = Math.Min(MaxHabitatChanges, Math.Max(retain * 2, retain + 256));
-        if (changes.Count < trigger || changes.Count < nextHabitatFold && changes.Count < MaxHabitatChanges) return;
-        int count = FoldableThrough(retain) - foldedThrough;
-        if (count > 0)
+        if (changes.Count < Math.Min(MaxHabitatChanges, Math.Max(retain * 2, retain + 256))) return;
+        int through = FoldableThrough(retain), count = through - foldedThrough;
+        if (count <= 0) return;
+        var trips = TripsBefore(through).ToArray();
+        oldTrips.Clear();
+        foreach (var (m, ticks) in trips) oldTrips.Add(m.Profile.ActorId, (m.Step!.Token, ticks));
+        foldedMap ??= Unchanged();
+        foldedMap.Fold(changes.Take(count));
+        changes.RemoveRange(0, count);
+    }
+
+    // Someone's trip that began before the folded changes. A road can take longer or shorter by now, but that's not how long they've been away.
+    private readonly Dictionary<string, (string Token, int Ticks)> oldTrips = new(StringComparer.Ordinal);
+
+    // Only a trip on foot can end on the way. A trip that has its own estimate doesn't need the map for that.
+    private static bool NeedsRoad(PendingStep? step) =>
+        step is { ActionId: null, Work: null, Asset: null, TravelTicks: null, MapRevision: > 0 };
+
+    private int TripTicks(Mind m) => oldTrips.TryGetValue(m.Profile.ActorId, out var old) && old.Token == m.Step!.Token
+        ? old.Ticks : PastMap().Ticks(m.Place, m.Step!.Destination, m.Step.MapRevision ?? 0);
+
+    private IEnumerable<(Mind Mind, int Ticks)> TripsBefore(int through) =>
+        minds.Values.Where(m => NeedsRoad(m.Step) && m.Step!.MapRevision < through).Select(m => (m, TripTicks(m)));
+
+    private FoldedHabitat? WithTrips(FoldedHabitat? map)
+    {
+        if (map == null) return null;
+        var trips = TripsBefore(map.FoldedThroughRevision).Select(t => new FoldedTrip(t.Mind.Profile.ActorId, t.Ticks))
+            .OrderBy(t => t.ActorId, StringComparer.Ordinal).ToArray();
+        return trips.Length == 0 ? map : map with { Trips = trips };
+    }
+
+    private void RestoreTrips(FoldedTrip[]? saved)
+    {
+        const string invalid = "Invalid trip from before the folded changes.";
+        Require(saved is not { Length: 0 }, invalid);
+        foreach (var t in saved ?? [])
         {
-            foldedMap ??= Unchanged();
-            foldedMap.Fold(changes.Take(count));
-            changes.RemoveRange(0, count);
+            Require(t != null && minds.TryGetValue(t.ActorId, out var m) && NeedsRoad(m.Step) && m.Step!.MapRevision < foldedThrough &&
+                t.Ticks is >= 1 and <= 10000 && m.Step.DueTick - t.Ticks is >= 0 and var start && start <= tick && oldTrips.TryAdd(t.ActorId, (m.Step.Token, t.Ticks)), invalid);
         }
-        // Someone still under way holds the rest. Look again after as many changes as a full round adds.
-        nextHabitatFold = changes.Count + trigger - retain;
+        Require(minds.Values.Count(m => NeedsRoad(m.Step) && m.Step!.MapRevision < foldedThrough) == oldTrips.Count, invalid);
     }
 
     private FoldedPast Unchanged() => new(0, World.Sites.ToDictionary(s => s.SiteId, StringComparer.Ordinal), [], [], [], [], [], []);
@@ -101,11 +126,13 @@ internal sealed partial class Behavior
                     "Invalid or missing folded target.");
             }
             var foldedTags = NormalizeSiteTags(raw.Tags, restoring: true);
+            Require(Same(Levels(raw.Attributes, MaxSiteAttributes, MaxPoints, "attributes"), raw.Attributes), "Invalid folded site attributes.");
             sites.Add(raw.SiteId, new(raw.SiteId, raw.Neighbors.Order(StringComparer.Ordinal).ToArray(),
                 raw.Targets.Order(StringComparer.Ordinal).ToArray())
             {
                 Sheltered = raw.Sheltered == true ? true : null,
-                Tags = foldedTags
+                Tags = foldedTags,
+                Attributes = raw.Attributes
             });
             foldedSets.Add(raw.SiteId, (nSet, tSet));
         }
@@ -155,7 +182,7 @@ internal sealed partial class Behavior
                 "Invalid folded detach revision.");
         }
         Require(sites.Count - retiredSites.Count <= MaxSites && sites.Values.All(s =>
-            s.Neighbors.Count(n => !retiredSites.Contains(n)) <= MaxNeighborsPerSite && s.Targets.Count(t => !detached.Contains(t)) <= MaxTargetsPerSite),
+            s.Neighbors.Count(n => !retiredSites.Contains(n) && !disconnected.Contains((s.SiteId, n))) <= MaxNeighborsPerSite && s.Targets.Count(t => !detached.Contains(t)) <= MaxTargetsPerSite),
             "The folded map has more in use than the limits allow.");
         Require(disconnected.All(brokenAt.ContainsKey), "Missing folded break revision for disconnected edge.");
         Require(detached.All(detachedAt.ContainsKey), "Missing folded detach revision for detached target.");
@@ -198,6 +225,12 @@ internal sealed partial class Behavior
             ValidateProgress(mind);
             ValidateOwner(mind, image.LastRequest?.Batch ?? 0);
             ValidateShelter(mind);
+            if (mind.WaitsAt is {} waits)
+            {
+                ModuleCatalog.CheckId(waits.OrderId, "orderId");
+                Require(waits.SiteId != null && sites.ContainsKey(waits.SiteId), "Unknown place to wait for an order.");
+                if (waits.Roads != null) CheckRoads(waits.Roads, _ => true, "Invalid roads on the way back to an order.");
+            }
             ValidateDiscretionary(mind, knownMindIds);
             ValidateSuppressions(mind);
             RestoreTerminal(mind);
@@ -213,8 +246,7 @@ internal sealed partial class Behavior
             var action = actors[id].Last;
             if (mind.Step is { } step)
             {
-                Require((step.MapRevision??0)>=0 && (step.MapRevision??0)<=CurrentMapRevision &&
-                    (step.MapRevision is not > 0 || step.MapRevision.Value >= foldedThrough), "Invalid map revision.");
+                Require((step.MapRevision??0)>=0 && (step.MapRevision??0)<=CurrentMapRevision, "Invalid map revision.");
                 Require(step.Token is { Length: 64 } && step.Token.All(Uri.IsHexDigit) && step.DueTick == mind.Due &&
                     mind.Turns > 0, "Invalid saved step.");
                 ValidateStepAttribution(step);
@@ -257,6 +289,7 @@ internal sealed partial class Behavior
             }
         }
         LoadRoutes(image.Journeys);
+        RestoreTrips(image.FoldedMap?.Trips);
         RestoreStops(image.Stops);
         RestoreWork(image.Work);
         RestoreAgreements(image.Agreements);
@@ -343,14 +376,17 @@ internal sealed partial class Behavior
             ArgumentNullException.ThrowIfNull(sight);
             Require(sight.Sheltered != false, "Invalid saved sighting shelter flag.");
             NormalizeSiteTags(sight.Tags, restoring: true);
+            Require(Same(Levels(sight.Attributes, MaxSiteAttributes, MaxPoints, "attributes"), sight.Attributes), "Invalid saved sighting attributes.");
             var site = sites[sight.SiteId];
-            Require(sight.Exits.Length + (sight.Closed?.Length ?? 0) <= MaxNeighborsPerSite && sight.Targets.Length <= MaxTargetsPerSite,
+            Require(sight.Exits.Length <= MaxNeighborsPerSite && sight.Targets.Length <= MaxTargetsPerSite,
                 "A saved sighting holds more than a site can have in use.");
             var exits=sight.Exits.Concat(sight.Closed??[]).Concat(sight.Removed??[]).ToArray();
             Require(exits.All(x=>Map.HasExit(site.SiteId,x)) && exits.Distinct().Count()==exits.Length &&
                 (sight.Removed??[]).All(retiredSites.Contains) &&
                 (sight.Costs??[]).All(c=>c!=null && sight.Exits.Contains(c.To) && c.Ticks is >1 and <=10000) &&
-                (sight.Costs??[]).Select(c=>c.To).Distinct().Count()==(sight.Costs?.Length??0),"Invalid remembered map.");
+                (sight.Costs??[]).Select(c=>c.To).Distinct().Count()==(sight.Costs?.Length??0) &&
+                (sight.Hidden??[]).All(x=>x!=null && Map.HasExit(site.SiteId,x) && !sight.Exits.Contains(x)) &&
+                (sight.Hidden??[]).Zip((sight.Hidden??[]).Skip(1)).All(p=>string.CompareOrdinal(p.First,p.Second)<0),"Invalid remembered map.");
             Require(visited.Add(site.SiteId) && sight.Tick >= 0 && sight.Tick <= tick,
                 "Invalid saved sighting.");
             var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -367,7 +403,8 @@ internal sealed partial class Behavior
         {
             ArgumentNullException.ThrowIfNull(e);
             Require(e.Wins is >= 0 and <= 64 && e.Losses is >= 0 and <= 64 && e.Wins + e.Losses is > 0 and <= 64 &&
-                e.Version > 0 && e.Version <= actions[e.ActionId].Version && targets.ContainsKey(e.TargetId),
+                e.Version > 0 && e.Version <= actions[e.ActionId].Version && targets.ContainsKey(e.TargetId) &&
+                (e.FailedAt == null || e.FailedAt >= 0 && e.FailedAt <= tick && e.Wins == 0),
                 "Invalid saved experience.");
         }
         var studied = new HashSet<string>(StringComparer.Ordinal);

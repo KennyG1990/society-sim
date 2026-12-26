@@ -41,11 +41,14 @@ internal sealed partial class Behavior
                 Require(placed.Add(id), "A target may occupy only one site.");
             }
             var tags = NormalizeSiteTags(site.Tags, restoring);
+            var attributes = Levels(site.Attributes, MaxSiteAttributes, MaxPoints, "attributes");
+            Require(!restoring || Same(attributes, site.Attributes), "Invalid saved site attributes.");
             map.Add(new(site.SiteId, site.Neighbors.Order(StringComparer.Ordinal).ToArray(),
                 site.Targets.Order(StringComparer.Ordinal).ToArray())
             {
                 Sheltered = site.Sheltered == true ? true : null,
-                Tags = tags
+                Tags = tags,
+                Attributes = attributes
             });
         }
         foreach (var site in map)
@@ -110,7 +113,7 @@ internal sealed partial class Behavior
             Require(prior.Profile == profile, "Conflicting enrollment.");
             return false;
         }
-        Require(minds.Count < 100000, "Population limit reached.");
+        ActorLimit.Require(minds.Count);
         Require(!retiredSites.Contains(profile.Home),"Cannot start at a retired site.");
         var actor = actors[profile.ActorId];
         Require(actor.Last?.State != "pending" && (actor.Last?.Turn ?? 0) < long.MaxValue - MaxTick,
@@ -124,6 +127,7 @@ internal sealed partial class Behavior
         TrackDiscretionaryActor(mind);
         PlaceContact(mind, true);
         queue.Add(Key(mind));
+        ShareNewsWith(profile.ActorId);
         return true;
     }
 
@@ -152,7 +156,10 @@ internal sealed partial class Behavior
         (passages.GetValueOrDefault((from, to))?.Open ?? true);
 
     private bool OpenFor(string actorId, string from, string to) =>
-        Open(from, to) && RegionTransitBlocked?.Invoke(actorId, from, to) != true;
+        Open(from, to) && !HiddenFrom(actorId, from, to);
+
+    // Nobody sees a way that a border closes to them, or whether it's still there.
+    private bool HiddenFrom(string actorId, string from, string to) => RegionTransitBlocked?.Invoke(actorId, from, to) == true;
 
     internal void WakeForRegionSites(HashSet<string> affectedSites, long wakeTick)
     {
@@ -369,6 +376,19 @@ internal sealed partial class Behavior
         }
     }
 
+    // What a host reads is its own. The engine shares these lists between a site and everybody who has seen it.
+    private static Sighting CopySighting(Sighting s) => s with
+    {
+        Hidden = null, Exits = [.. s.Exits], Targets = [.. s.Targets], Costs = s.Costs?.ToArray(), Closed = s.Closed?.ToArray(), Removed = s.Removed?.ToArray(),
+        Tags = s.Tags?.ToArray(), Attributes = s.Attributes == null ? null : new(s.Attributes, StringComparer.Ordinal)
+    };
+
+    private static ShelterState? CopyShelter(ShelterState? s) => s == null ? null : s with
+    {
+        CheckedSites = s.CheckedSites?.ToArray(), Roads = CopyRoads(s.Roads)
+    };
+    private static ShelterRoads[]? CopyRoads(ShelterRoads[]? roads) => roads?.Select(r => r with { Exits = [.. r.Exits], Costs = r.Costs?.ToArray() }).ToArray();
+
     public AutonomyView Status(MindQuery query)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -377,14 +397,13 @@ internal sealed partial class Behavior
         return new(tick, lastRequest?.Batch ?? 0, minds.Count, waiting, queue.Count == 0 ? null : queue.Min.Due,
             actor == null ? null : actor with
             {
-                Sightings = actor.Sightings.Select(s => s with { Exits = [.. s.Exits], Targets = [.. s.Targets],
-                    Costs=s.Costs?.ToArray(),Closed=s.Closed?.ToArray(),Removed=s.Removed?.ToArray(),
-                    Tags=s.Tags?.ToArray() }).ToArray(),
+                Sightings = actor.Sightings.Select(CopySighting).ToArray(),
                 Techniques = [.. actor.Techniques], Experience = [.. actor.Experience],
                 Goals=actor.Goals?.ToArray(), Directions=actor.Directions?.ToArray(),
                 Help=actor.Help is {} h ? h with { Policy=CopyHelp(h.Policy) } : null,
                 HelpConcerns=actor.HelpConcerns?.Select(CopyConcernState).ToArray(),
-                Shelter=actor.Shelter is {} sh ? sh with { CheckedSites=sh.CheckedSites?.ToArray() } : null,
+                Shelter=CopyShelter(actor.Shelter), Looked=CopyShelter(actor.Looked),
+                WaitsAt=actor.WaitsAt is {} waits ? waits with { Roads=CopyRoads(waits.Roads) } : null,
                 Discretionary=actor.Discretionary is {} disc ? CopyDiscretionaryState(disc) : null,
                 Suppressions=actor.Suppressions?.ToArray(),
                 Delayed=actor.Delayed is {} d ? d with { Pending=[.. d.Pending], Settled=[.. d.Settled] } : null
@@ -404,6 +423,7 @@ internal sealed partial class Behavior
         IndexTeacher(mind, true);
         if (mind.Waiting) waiting++;
         else queue.Add(Key(mind));
+        if (mind.Step is not { ActionId: null } && (previous == null || previous.Place != mind.Place || previous.Step is { ActionId: null })) ShareNewsWith(mind.Profile.ActorId);
     }
 
     // Stable total order. Never move time past a deferred event, including midway through a tied group.

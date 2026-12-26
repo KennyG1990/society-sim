@@ -237,6 +237,15 @@ internal sealed class RegionsBook
     internal const int MaxTagsPerEdge = 16;
     internal const int MaxAllowedAffiliations = 64;
     internal const int MaxDistinctAffiliations = 256;
+    private static readonly Limit RegionLimit = new("regions", MaxRegions);
+    private static readonly Limit EdgeLimit = new("regionEdges", MaxEdges);
+    private static readonly Limit RegionSiteLimit = new("regionSites", MaxSitesPerRegion, "region");
+    private static readonly Limit RegionAffiliationLimit = new("regionAffiliations", MaxDistinctAffiliations);
+    internal LimitUse[] Limits() =>
+    [
+        RegionLimit.Use(regions.Count), EdgeLimit.Use(edges.Count),
+        RegionSiteLimit.Fullest(regions.Select(r => (r.Key, r.Value.SiteIds.Count))), RegionAffiliationLimit.Use(CountDistinctActiveAffiliations())
+    ];
     internal const int MaxPresenceWeight = 1_000_000;
     internal const int MaxInfluenceCap = 1_000_000;
     internal const int MaxWeight = 10_000;
@@ -686,7 +695,7 @@ internal sealed class RegionsBook
 
         ValidateClock(req.Tick);
         EnsureEventCapacity(req.Tick);
-        Require(regions.Count < MaxRegions, "Maximum region count reached.");
+        RegionLimit.Require(regions.Count);
         Require(!regions.ContainsKey(req.RegionId), $"Region '{req.RegionId}' already exists.");
         Require(req.Weight is >= 1 and <= MaxWeight, "Region weight must be in 1..10000.");
         ValidateThresholds(req.MaxInfluence, req.CaptureThreshold, req.HoldThreshold, req.ContestThreshold,
@@ -707,8 +716,7 @@ internal sealed class RegionsBook
             int initInf = req.InitialInfluence ?? req.CaptureThreshold;
             Require(initInf >= req.CaptureThreshold && initInf <= req.MaxInfluence,
                 "Initial influence must be between captureThreshold and maxInfluence.");
-            Require(CountDistinctActiveAffiliations(req.InitialControllerId) <= MaxDistinctAffiliations,
-                "Maximum distinct region affiliations exceeded.");
+            RegionAffiliationLimit.Require(CountDistinctActiveAffiliations(req.InitialControllerId) - 1);
             initState = "controlled";
             initCtrl = req.InitialControllerId;
             initInfMap[req.InitialControllerId] = initInf;
@@ -788,7 +796,7 @@ internal sealed class RegionsBook
 
         ValidateClock(req.Tick);
         EnsureEventCapacity(req.Tick);
-        Require(edges.Count < MaxEdges, "Maximum region edge count reached.");
+        EdgeLimit.Require(edges.Count);
         Require(!edges.ContainsKey(req.EdgeId), $"Region edge '{req.EdgeId}' already exists.");
         Require(req.FromRegionId != req.ToRegionId, "Region edge cannot connect a region to itself.");
         Require(regions.ContainsKey(req.FromRegionId) && regions.ContainsKey(req.ToRegionId),
@@ -1013,7 +1021,7 @@ internal sealed class RegionsBook
         if (req.Action == "bind")
         {
             Require(!siteToRegion.ContainsKey(req.SiteId), $"Site '{req.SiteId}' is already bound to a region.");
-            Require(r.SiteIds.Count < MaxSitesPerRegion, "Region site limit exceeded.");
+            RegionSiteLimit.Require(r.SiteIds.Count, req.RegionId);
         }
         else
         {
@@ -1064,8 +1072,7 @@ internal sealed class RegionsBook
         Require(req.Weight is >= 0 and <= MaxPresenceWeight, "Presence weight must be in 0..1000000.");
         if (req.Weight > 0)
         {
-            Require(CountDistinctActiveAffiliations(req.AffiliationId) <= MaxDistinctAffiliations,
-                "Maximum distinct region affiliations exceeded.");
+            RegionAffiliationLimit.Require(CountDistinctActiveAffiliations(req.AffiliationId) - 1);
         }
 
         var affected = new HashSet<string>(StringComparer.Ordinal);
@@ -1205,6 +1212,11 @@ internal sealed class RegionsBook
 
         return EvaluateRegionAccessInternal(target!, query.ActionKind, affs);
     }
+
+    /// <summary>Every affiliation that access to a region can depend on.</summary>
+    internal HashSet<string> Names() => regions.Values.SelectMany(r => r.AllowedAffiliations.Append(r.ControllerId)).OfType<string>().ToHashSet(StringComparer.Ordinal);
+
+    internal IReadOnlyCollection<string> BoundSites => siteToRegion.Keys;
 
     internal bool BlocksActorAtSite(string actorId, string siteId, string actionKind, ActorIdentities ids)
     {

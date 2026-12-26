@@ -278,10 +278,15 @@ def test_scoring_dialogue_packets_br2_and_tamper(root: Path, dotnet: str, GameCo
 
         # Audience isolation across DecisionPacket, affectStatus, readAccount, and SourcedDialogue!
         assert len(pkt_own["affect"]["visibleCauses"]) == 3  # auto/expose + obs-shared + obs-priv
+        assert pkt_own["affect"]["stress"] == 66 and pkt_own["affect"]["resentment"] == 28 and pkt_own["affect"]["morale"] == 0
         pkt_peer = g.call("prepareDecision", actorId="actor", tick=0, listenerId="peer")
         assert [c["evidenceId"] for c in pkt_peer["affect"]["visibleCauses"]] == ["obs-shared"]
+        assert pkt_peer["affect"]["stress"] == 30 and pkt_peer["affect"]["grief"] == 0 and pkt_peer["affect"]["resentment"] == 0
+        assert pkt_peer["affect"]["morale"] == 32 and pkt_peer["affect"]["mood"] == "steady"
         pkt_stranger = g.call("prepareDecision", actorId="actor", tick=0, listenerId="bystander")
         assert pkt_stranger["affect"]["visibleCauses"] == []
+        assert pkt_stranger["affect"]["stress"] == 30 and pkt_stranger["affect"]["grief"] == 0 and pkt_stranger["affect"]["resentment"] == 0
+        assert pkt_stranger["affect"]["morale"] == 32 and pkt_stranger["affect"]["mood"] == "steady"
 
         # readAccount + SourcedDialogue on affect summary ("persona" domain):
         ra_own = g.call("readAccount", actorId="actor", listenerId="actor", asOfTick=0,
@@ -293,8 +298,11 @@ def test_scoring_dialogue_packets_br2_and_tamper(root: Path, dotnet: str, GameCo
         ra_stranger = g.call("readAccount", actorId="actor", listenerId="bystander", asOfTick=0,
                              record={"domain": "persona", "id": "affect/actor/summary"})
         assert "obs-priv" in ra_own["text"] and "exp-1" in ra_own["text"]
+        assert "Affect mood steady (stress 30, grief 0, resentment 0, morale 32)" in ra_none["text"]
         assert "causes: none" in ra_none["text"] and "obs-priv" not in ra_none["text"] and "exp-1" not in ra_none["text"]
+        assert "Affect mood steady (stress 30, grief 0, resentment 0, morale 32)" in ra_peer["text"]
         assert "obs-shared" in ra_peer["text"] and "obs-priv" not in ra_peer["text"] and "exp-1" not in ra_peer["text"]
+        assert "Affect mood steady (stress 30, grief 0, resentment 0, morale 32)" in ra_stranger["text"]
         assert "causes: none" in ra_stranger["text"] and "obs-shared" not in ra_stranger["text"]
         # Large asOfTick caps decay cleanly without long overflow & reserving persona/affect/*/summary blocks duplicate link crash:
         ra_huge = g.call("readAccount", actorId="actor", listenerId="actor", asOfTick=9223372036854775700,
@@ -525,8 +533,8 @@ def test_daily_mood_and_stages(root: Path, GameConnection) -> None:
         g.call("observe", eventId="o-v2", tick=0, text="Bad news for v2.", witnesses=["v2"], kind="hardship")
         assert g.call("recordAffect", eventId="af-v2", tick=0, actorId="v2", kind="hardship", evidenceId="o-v2", intensity=1)["applied"]
         # Immediately at tick 0, legacy recordAffect (-6) adds to v2 own target (14) and public target (44):
-        assert g.call("affectStatus", actorId="v2", listenerId="v2")["actors"][0]["targetMorale"] == 14
-        assert g.call("affectStatus", actorId="v2", listenerId="v1")["actors"][0]["targetMorale"] == 44
+        assert g.call("affectStatus", actorId="v2", asOfTick=0, listenerId="v2")["actors"][0]["targetMorale"] == 14
+        assert g.call("affectStatus", actorId="v2", asOfTick=0, listenerId="v1")["actors"][0]["targetMorale"] == 44
 
         g.call("setupAutonomy", sites=[{"siteId": "camp", "neighbors": [], "targets": []}], execution="host")
         g.call("enrollActor", actorId="v1", home="camp")
@@ -544,13 +552,13 @@ def test_daily_mood_and_stages(root: Path, GameConnection) -> None:
                 st24 = g.call("affectStatus", actorId="v1")["actors"][0]
                 assert st24["morale"] == 40 and st24["targetMorale"] == 15 and st24["stages"][0]["state"] == "warning"
                 # v2 had private -30 cause + public recordAffect(-6 decayed by 24 => 0): listener sees baseline 50 & inactive breakdown!
-                st_v2_own = g.call("affectStatus", actorId="v2", listenerId="v2")["actors"][0]
-                st_v2_peer = g.call("affectStatus", actorId="v2", listenerId="v1")["actors"][0]
+                st_v2_own = g.call("affectStatus", actorId="v2", asOfTick=t, listenerId="v2")["actors"][0]
+                st_v2_peer = g.call("affectStatus", actorId="v2", asOfTick=t, listenerId="v1")["actors"][0]
                 assert st_v2_own["morale"] == 40 and st_v2_own["targetMorale"] == 20
                 assert st_v2_peer["morale"] == 50 and st_v2_peer["targetMorale"] == 50
             if t == 48:
-                st_v2_own = g.call("affectStatus", actorId="v2", listenerId="v2")["actors"][0]
-                st_v2_peer = g.call("affectStatus", actorId="v2", listenerId="v1")["actors"][0]
+                st_v2_own = g.call("affectStatus", actorId="v2", asOfTick=t, listenerId="v2")["actors"][0]
+                st_v2_peer = g.call("affectStatus", actorId="v2", asOfTick=t, listenerId="v1")["actors"][0]
                 assert st_v2_own["morale"] == 30 and st_v2_own["stages"][1]["state"] == "active"
                 assert st_v2_peer["morale"] == 50 and st_v2_peer["stages"][1]["state"] == "inactive"
 

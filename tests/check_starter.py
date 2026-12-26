@@ -14,7 +14,7 @@ def check_selection(dotnet, folder, catalog, run):
     if set(re.findall(r"^\| `(\w+)` \|", table, re.M)) != {m["id"] for m in catalog["modules"]}:
         raise ValueError("The published module table disagrees with the packaged catalog")
     expected_ops = {
-        "configure", "sessionStats",
+        "configure", "sessionStats", "limitStatus",
         "beginDeltaFeed", "pollDeltas", "endDeltaFeed", "deltaFeedStatus",
         "forkSession", "forkCall", "forkStatus", "closeFork",
         "inspectActor", "applyHostFrame",
@@ -59,6 +59,26 @@ def check_limits(guide):
         raise ValueError("Missing or inconsistent starter performance reference")
 
 
+def check_limit_page(dotnet, folder, run):
+    # Every row of the page against a world with all modules, in the same order.
+    page = (Path(folder) / "limits.md").read_text(encoding="utf-8")
+    rows = [(name, int(allowed.replace(",", "")), owner, (re.findall(r"`(retain\w+)`", room) or [""])[0])
+            for name, allowed, owner, room in re.findall(r"^\| `(\w+)` \| ([\d,]+)(?: per (\w+)(?: and skill)?)? \| (.*) \|$", page, re.M)]
+    provides = ["actorIds", "witnesses", "accountIds", "openingBalances", "opportunities", "actionOutcomes"]
+    manifest = {"version": 1, "world": "limits", "provides": provides, "checkpointEncoding": "br1",
+                "enable": ["identity", "memory", "retrieval", "economy", "behavior", "deliberation", "affect", "skills", "social",
+                           "commerce", "command", "diplomacy", "queues", "regions", "sensors", "supply"]}
+    (Path(folder) / "limits.json").write_text(json.dumps(manifest), encoding="utf-8")
+    calls = "\n".join(json.dumps({"id": i, "op": op}) for i, op in enumerate(("limitStatus", "save", "limitStatus"), 1)) + "\n"
+    answers = list(map(json.loads, run(dotnet, "SocietySim.Cli.dll", "connect", "limits.json", "limits.sim", input=calls).splitlines()))
+    if not answers[0].get("ready") or not all(a["ok"] for a in answers[1:]):
+        raise ValueError(f"The world with every module failed: {answers}")
+    limits = answers[3]["result"]["limits"]
+    expected = [(x["limit"], x["allowed"], x.get("owner", ""), x.get("setting", "")) for x in limits]
+    if rows != expected or len(answers[1]["result"]["limits"]) != len(limits) - 2:
+        raise ValueError(f"limits.md disagrees with the engine: {sorted(set(rows) ^ set(expected), key=str)} or another order")
+
+
 def check(dotnet, archive):
     with TemporaryDirectory() as folder:
         with ZipFile(archive) as bundle:
@@ -77,6 +97,7 @@ def check(dotnet, archive):
         if catalog.get("capabilities", {}).get("hostFrameBatch") != {"version": 1} or "applyHostFrame" not in catalog.get("sessionOperations", []):
             raise ValueError("Missing hostFrameBatch capability or applyHostFrame session operation")
         check_selection(dotnet, folder, catalog, run)
+        check_limit_page(dotnet, folder, run)
         base = {"identity", "memory", "economy", "law", "police", "fire", "witnessReports", "retrieval", "workday", "behavior"}
         added = {
             "chronicle": ("chronicleVersion", {"recordChronicle", "explainChronicle", "chronicleStatus"}, set()),
@@ -129,7 +150,7 @@ def check(dotnet, archive):
         for feature in ("externalOffer","externalHelp","retirement","journeyStop","commitment","progress","habitat","routeLearning","procedure","preference","turnContext",
                         "operationEffects","operationCancellation","stepAttribution","rejectionDisposition","stepCancellation","batchStatus","safeResponse","sustainedEventCompaction","executionPreemption","targetReplenishment","stationaryCustody","agreement","direction","help","sustainedActivity"):
             spec=by_id["retrieval" if feature in ("preference","turnContext") else "behavior"]
-            if spec.get(feature+"Version")!=1:
+            if spec.get(feature+"Version")!=(2 if feature=="retirement" else 1):
                 raise ValueError(f"Missing {feature} contract")
         if not {"permitOffer","reportReach","retireActor","stopJourney","setCommitment","reportDirection","setHelpPolicy","helpIntent","respondHelp",
                 "reconcileNeedLevel","interruptActivity","continueActivity","reviseHabitat","knownSite",

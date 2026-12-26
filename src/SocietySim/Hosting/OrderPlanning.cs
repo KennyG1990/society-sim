@@ -17,9 +17,73 @@ internal sealed partial class Behavior
         : null;
 
     // Explore known condition transitions. Only the first physical step may reserve anything.
-    private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,
-        List<Route> routes,out string blocker,bool fastest=false,HashSet<string>? shortages=null)
+    private long OrderValue(Mind m,ActorIdentity actor,BatchState b) =>
+        b.ShortageTicketId is string id && shortages.TryGetValue(id,out var ticket)
+            ? ShortageOrderScore(m,actor,ticket,b.Order.Importance*100L) : b.Order.Importance*100L;
+
+    // In danger they only take ways that are worth it (dares), all the way to the end. If danger is all that keeps them from finishing,
+    // they don't start, and the blocker is "danger".
+    // Where and when they'd be done with all of an order, if they can go on with it.
+    private sealed class OrderTimes
     {
+        internal (string Site,long At)? Done;
+        internal (string Condition,string Place,long At,LevelState[] Levels,Dictionary<string,int> Used)? After;
+    }
+
+    // They look at an order as if they were somewhere else by then, with what they'd have left. If they wait, an operation that opens later is no obstacle.
+    private sealed record Later(string Place,long At,LevelState[] Levels,Dictionary<string,int> Used,bool Waits);
+
+    // How far they'd get with the order: 2 if they'd finish it, 1 if they could only do a part of it, 0 if they couldn't go on.
+    private int GetsTo(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,Func<Route,bool>? dares,Later then,bool follow=true)
+    {
+        var times=new OrderTimes();
+        var offer=FindWork(m,state,actor,known,Routes(then.Place,known,state.Holder),out _,dares:dares,times:times,then:then);
+        if (offer==null) return 0;
+        if (times.Done!=null) return 2;
+        if (follow && !then.Waits && times.After is {} after)
+        {
+            var next=state with { Condition=after.Condition, ConditionExpiresAt=null, OperationProgress=null };
+            var cont=new OrderTimes();
+            if (FindWork(m,next,actor,known,Routes(after.Place,known,state.Holder),out _,dares:dares,times:cont,
+                    then:new(after.Place,after.At,after.Levels,after.Used,true))!=null && cont.Done!=null)
+                return 2;
+        }
+        return 1;
+    }
+
+    private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,
+        List<Route> routes,out string blocker,HashSet<string>? shortages=null,Func<Route,bool>? dares=null,OrderTimes? times=null,Later? then=null)
+    {
+        var offer=FindWork(m,state,actor,known,routes,false,out blocker,out bool finishes,out bool late,shortages,dares,times,then);
+        if (!finishes && late && CanHurry(state.Holder))
+        {
+            var quickTimes=times==null ? null : new OrderTimes();
+            var quick=FindWork(m,state,actor,known,routes,true,out string why,out finishes,out _,shortages,dares,quickTimes,then);
+            // In danger, if they can't finish it either way, there's no reason to hurry with the first step.
+            if (!(dares!=null && offer!=null && !finishes))
+            {
+                blocker=why;
+                offer=quick;
+                if (times!=null && quickTimes!=null)
+                {
+                    times.Done=quickTimes.Done;
+                    times.After=quickTimes.After;
+                }
+            }
+        }
+        // Only handing it in is left.
+        if (times!=null && state.Deposit==null && offer is { Op: null }) times.Done=(offer.Path.Place,(then?.At??tick)+offer.Path.Distance+1);
+        return offer;
+    }
+
+    private Offer? FindWork(Mind m,BatchState state,ActorIdentity actor,Dictionary<string,Sighting> known,List<Route> routes,bool fastest,
+        out string blocker,out bool finishes,out bool late,HashSet<string>? shortages,Func<Route,bool>? dares,OrderTimes? times,Later? then)
+    {
+        long now=then?.At??tick;
+        // For later, the news has to be good until then.
+        bool Fresh(FacilityReport f,long at) => (then==null ? tick : at)-f.Tick<World.Retention;
+        string place=then?.Place??m.Place;
+        finishes=late=false;
         var o=state.Order;
         var rules=procedures[(o.ProcedureId,o.Version)].Operations;
         string who=state.Holder;
@@ -27,16 +91,21 @@ internal sealed partial class Behavior
         long effDeadline=EffectiveDeadline(state);
         long? effEndpointRev=EffectiveEndpointRevision(state);
         blocker="deadline";
-        if (tick>=effDeadline) return null;
-        if (state.Deposit!=null) return FindPickup(m,state,routes,known,out blocker);
+        if (now>=effDeadline) return null;
+        Offer? pickup=null;
+        if (state.Deposit!=null)
+        {
+            pickup=FindPickup(m,state,routes,known,fastest,dares,out blocker);
+            if (pickup==null || dares==null) return pickup;
+        }
         if (state.ConditionTerminal==true) { blocker="unrecoverable"; return null; }
-        if (state.ConditionExpiresAt is long expNow && tick>=expNow) { blocker="expired"; return null; }
+        if (state.ConditionExpiresAt is long expNow && now>=expNow) { blocker="expired"; return null; }
         if (ActiveClaimForOrder(o.OrderId) is { State: "held" }) { blocker="capacityHeld"; return null; }
         if (state.OperationProgress is { View.State: "paused" }) { blocker="paused"; return null; }
         var resumingProg=state.OperationProgress is { View.State: "ready" } rp ? rp : null;
         var resumingOp=resumingProg!=null ? rules.FirstOrDefault(r=>r.Id==resumingProg.View.OperationId) : null;
         var reportsHere=routes.Where(r=>reports.TryGetValue((who,r.Place),out var f) &&
-                f.Source==(o.Source??o.Authority) && tick-f.Tick<World.Retention)
+                f.Source==(o.Source??o.Authority) && Fresh(f,now+r.Distance))
             .Select(r=>known.GetValueOrDefault(r.Place)??new Sighting(r.Place,tick,[],[]))
             .OrderBy(s=>s.SiteId,StringComparer.Ordinal).ToArray();
         // A qualified first worker may hand the batch to a different specialist.
@@ -62,14 +131,30 @@ internal sealed partial class Behavior
         { blocker="unrecoverable"; return null; }
         Offer? prefix=null;
         long estimate=long.MaxValue;
-        var paths=new Dictionary<string,List<Route>>(StringComparer.Ordinal) { [m.Place]=routes };
+        var paths=new Dictionary<string,List<Route>>(StringComparer.Ordinal) { [place]=routes };
         var queue=new PriorityQueue<SearchNode,(long,int)>();
         int serial=0;
-        queue.Enqueue(new(m.Place,state.Condition,tick,null,[state.Condition],new(),actors[who].Levels),(tick,0));
+        long from=pickup==null ? now : now+pickup.Path.Distance+1;
+        queue.Enqueue(new(pickup?.Path.Place??place,state.Condition,from,pickup,[state.Condition],then?.Used??new(),then?.Levels??actors[who].Levels),(from,0));
+        bool nearDanger=false, danger=false;
         int budget=4096;
         string failure=reportsHere.Length==0?"observation":"procedure";
         int deepest=-1;
         bool missedDeadline=false;
+        // The way they like best if nothing is against it, otherwise the first of the others. If there's something against all of them, that's the reason.
+        (Route? Way,string? Reason) Choose(string from,List<Route> exits,string to,Func<Route,string?> against)
+        {
+            if (exits.FirstOrDefault(r=>r.Place==to) is not {} liked) return (null,"route");
+            string? reason=null;
+            foreach (var way in fastest && AllWays(from,known,who).TryGetValue(to,out var all) ? all.OrderBy(w=>w.Distance) : Ways(liked,from,known,who,CanHurry(who)))
+            {
+                string? no=against(way);
+                if (no==null) return (way,null);
+                if (dares==null && no is not ("deadline" or "expired")) return (null,no);
+                if (reason!="danger") reason=no;
+            }
+            return (null,reason);
+        }
         void Missing(string reason,int depth)
         {
             if (reason is "deadline" or "expired") missedDeadline=true;
@@ -86,9 +171,11 @@ internal sealed partial class Behavior
         while (queue.TryDequeue(out var node,out _) && (hasFamilyPref ? best==long.MaxValue || node.At<=best+8 : node.At<best))
         {
             if (!paths.TryGetValue(node.Place,out var exits))
-                paths[node.Place]=exits=fastest ? WeightedRoutes(node.Place,known,null,who) : Routes(node.Place,known,who);
+                paths[node.Place]=exits=Routes(node.Place,known,who);
             int depth=node.Visited.Count;
             bool deliver=node.Condition==o.Final;
+            // The first piece of work, also if they have to pick it up before.
+            bool firstWork=depth==1;
             if (deliver && node.First!=null)
             {
                 // Delivery capacity may change in transit. Do not predict success or spend anything here.
@@ -102,12 +189,16 @@ internal sealed partial class Behavior
                     if (retiredSites.Contains(ep.SiteId)) { depMiss??="route"; continue; }
                     if (ep.Capacity is {} depCap && RequiredCapacitySlots(depCap,o.Quantity)==int.MaxValue)
                     { depMiss??="capacity"; continue; }
-                    var last=exits.FirstOrDefault(r=>r.Place==ep.SiteId);
-                    if (last==null) { depMiss??="route"; continue; }
-                    if (node.At+last.Distance+1>effDeadline && Journey(who)!=null)
-                        last=WeightedRoutes(node.Place,known,null,who).First(r=>r.Place==ep.SiteId);
+                    var (last,against)=Choose(node.Place,exits,ep.SiteId,way=>
+                        node.At+way.Distance+1>effDeadline ? "deadline" : dares?.Invoke(way)==false ? "danger" : null);
+                    if (last==null)
+                    {
+                        if (against=="deadline") depMiss=against; else depMiss??="route";
+                        danger|=against=="danger";
+                        continue;
+                    }
+                    if (then!=null && reports.TryGetValue((who,ep.SiteId),out var news) && !Fresh(news,node.At+last.Distance)) { depMiss??="observation"; continue; }
                     long epEnd=node.At+last.Distance+1;
-                    if (epEnd>effDeadline) { depMiss="deadline"; continue; }
                     if (chosenAny==null || ep.Preference>chosenAny.Preference ||
                         (ep.Preference==chosenAny.Preference &&
                          (epEnd<chosenAnyEnd || (epEnd==chosenAnyEnd && StringComparer.Ordinal.Compare(ep.SiteId,chosenAny.SiteId)<0))))
@@ -119,7 +210,7 @@ internal sealed partial class Behavior
                     {
                         bool regBlocked = RegionFacilityBlocked?.Invoke(who, ep.SiteId) == true;
                         bool repDenied = reports.TryGetValue((who, ep.SiteId), out var rep) &&
-                            rep.Source==(o.Source??o.Authority) && tick-rep.Tick<World.Retention &&
+                            rep.Source==(o.Source??o.Authority) && Fresh(rep,node.At) &&
                             (!rep.Access || !rep.Accepting);
                         if (regBlocked || repDenied)
                         {
@@ -137,6 +228,11 @@ internal sealed partial class Behavior
                 }
                 if (chosenAny==null) { Missing(depMiss??"route",depth); continue; }
                 long end=chosenOpen!=null?chosenOpenEnd:chosenAnyEnd;
+                void Answer()
+                {
+                    answer=node.First;
+                    if (times!=null) times.Done=((chosenOpen??chosenAny).SiteId,end);
+                }
                 if (hasFamilyPref)
                 {
                     if (end<best) best=end;
@@ -145,10 +241,10 @@ internal sealed partial class Behavior
                     {
                         bestRank=rank;
                         answerEnd=end;
-                        answer=node.First;
+                        Answer();
                     }
                 }
-                else if (end<best) { best=end; answer=node.First; }
+                else if (end<best) { best=end; Answer(); }
                 continue;
             }
             if (deliver)
@@ -156,18 +252,18 @@ internal sealed partial class Behavior
                 if (AllEndpointsRetired(activeEndpoints)) Missing("route",depth);
                 else if (o.Endpoints!=null && activeEndpoints.All(ep=>retiredSites.Contains(ep.SiteId) ||
                     (reports.TryGetValue((who,ep.SiteId),out var rf) &&
-                     rf.Source==(o.Source??o.Authority) && tick-rf.Tick<World.Retention &&
+                     rf.Source==(o.Source??o.Authority) && Fresh(rf,now) &&
                      routes.All(r=>r.Place!=ep.SiteId))))
                     Missing("route",depth);
                 else if (!activeEndpoints.Any(ep=>!retiredSites.Contains(ep.SiteId) && reportsHere.Any(s=>s.SiteId==ep.SiteId)))
                     Missing("observation",depth);
             }
             IEnumerable<Operation?> candidates=deliver ? new Operation?[]{null} :
-                (node.First==null && resumingOp!=null ? new Operation?[]{resumingOp} :
+                (firstWork && resumingOp!=null ? new Operation?[]{resumingOp} :
                  rules.Where(r=>r.Input==node.Condition).Cast<Operation?>());
             foreach (var op in candidates)
             {
-                bool isResuming=node.First==null && !deliver && resumingOp!=null && op==resumingOp;
+                bool isResuming=firstWork && !deliver && resumingOp!=null && op==resumingOp;
                 if (op!=null)
                 {
                     if (node.Visited.Contains(op.Output) || !remaining.ContainsKey(op.Output)) continue;
@@ -182,7 +278,7 @@ internal sealed partial class Behavior
                 string? bestDeliverSite=null;
                 foreach (var sight in reportsHere)
                 {
-                    if (--budget<0) { blocker="searchLimit"; return answer; }
+                    if (--budget<0) { blocker="searchLimit"; return answer??pickup; }
                     string site=sight.SiteId;
                     var depEp=deliver ? FindEndpoint(activeEndpoints,site) : null;
                     if (deliver && depEp==null) continue;
@@ -248,81 +344,86 @@ internal sealed partial class Behavior
                         }
                         capOffer=new(site,chosenCap.CapacityId,chosenCap.Kind,chosenCap.Revision,reqSlots,chosenCap.Scope);
                     }
-                    var route=exits.FirstOrDefault(r=>r.Place==site);
-                    if (route==null) { Missing("route",depth); continue; }
                     int duration=isResuming ? resumingProg!.View.RemainingDuration : (op?.Duration??1);
                     long until=Math.Min(effDeadline-(op==null?0:remaining[op.Output]),op?.End??MaxTick);
-                    long maxFinish=node.First==null && state.ConditionExpiresAt is long condExp
+                    long maxFinish=firstWork && state.ConditionExpiresAt is long condExp
                         ? Math.Min(until,condExp-1)
                         : until;
-                    if (node.At+route.Distance+duration>maxFinish && Journey(who)!=null)
-                        route=WeightedRoutes(node.Place,known,null,who).First(r=>r.Place==site);
-                    long start=node.At+route.Distance;
-                    if (start<(op?.Start??0)) { Missing("window",depth); continue; }
-                    long finish=start+duration;
-                    if (finish>maxFinish)
-                    {
-                        Missing(node.First==null && state.ConditionExpiresAt is long ce && finish>=ce && finish<=until
-                            ? "expired" : "deadline",depth);
-                        continue;
-                    }
                     var stepEffects=isResuming ? resumingProg!.View.RemainingEffects : op?.Effects;
-                    var levels=ApplyNeedEffects(node.Levels,stepEffects,finish);
-                    if (levels==null)
+                    long finish=0;
+                    LevelState[]? levels=null;
+                    var (route,no)=Choose(node.Place,exits,site,way=>
                     {
-                        foreach (var e in stepEffects??[])
-                            if (e.Delta<0 && node.Levels.FirstOrDefault(l=>l.NeedId==e.NeedId) is {} l &&
-                                Level(l,finish)+e.Delta<0) shortages?.Add(e.NeedId);
-                        Missing("reserve",depth);
-                        continue;
-                    }
-                    int units=isResuming ? resumingProg!.View.RemainingUnits : (op?.Units??0)*o.Quantity;
-                    string? target=null;
-                    WorkInputReservation[]? inputReservations=null;
-                    Dictionary<string,int>? stepUsed=null;
-                    if (op?.Inputs is { } bomInputs)
-                    {
-                        stepUsed=new Dictionary<string,int>(node.Used,StringComparer.Ordinal);
-                        var resolved=new List<WorkInputReservation>(bomInputs.Length);
-                        bool missingStock=false;
-                        bool needsInspection=false;
-                        for (int idx=0;idx<bomInputs.Length;idx++)
+                        long start=node.At+way.Distance;
+                        if (start<(op?.Start??0))
                         {
-                            var inp=bomInputs[idx];
-                            int reqUnits=isResuming ? resumingProg!.View.RemainingInputs![idx].Units : inp.Units*o.Quantity;
-                            if (reqUnits==0) continue;
-                            var chosen=sight.Targets.FirstOrDefault(t=>t.ResourceId==inp.ResourceId &&
-                                t.Available-stepUsed.GetValueOrDefault(t.TargetId)>=reqUnits &&
-                                (site==m.Place || SensorSightingDisproven?.Invoke(who,t.TargetId,site,sight.Tick,tick)!=true));
-                            if (chosen!=null)
-                            {
-                                stepUsed[chosen.TargetId]=stepUsed.GetValueOrDefault(chosen.TargetId)+reqUnits;
-                                resolved.Add(new(inp.ResourceId,chosen.TargetId,reqUnits));
-                            }
-                            else if (site==m.Place || f.Resources?.Contains(inp.ResourceId)!=true ||
-                                known.ContainsKey(site) && f.Tick<=sight.Tick)
-                            {
-                                missingStock=true;
-                                break;
-                            }
-                            else needsInspection=true;
+                            if (then?.Waits!=true) return "window";
+                            start=op!.Start;
                         }
-                        if (missingStock) { Missing("stock",depth); continue; }
-                        if (!needsInspection && resolved.Count>0) inputReservations=resolved.ToArray();
-                    }
-                    else if (op?.Resource!=null && units>0)
+                        finish=start+duration;
+                        if (finish>maxFinish)
+                            return firstWork && state.ConditionExpiresAt is long ce && finish>=ce && finish<=until ? "expired" : "deadline";
+                        levels=ApplyNeedEffects(node.Levels,stepEffects,finish);
+                        if (levels==null)
+                        {
+                            foreach (var e in stepEffects??[])
+                                if (e.Delta<0 && node.Levels.FirstOrDefault(l=>l.NeedId==e.NeedId) is {} l &&
+                                    Level(l,finish)+e.Delta<0) shortages?.Add(e.NeedId);
+                            return "reserve";
+                        }
+                        return dares?.Invoke(way)==false ? "danger" : null;
+                    });
+                    int units=isResuming ? resumingProg!.View.RemainingUnits : (op?.Units??0)*o.Quantity;
+                    // There would have been enough, but not after what they do before. A report can't make up for that.
+                    bool TheyUsedIt(string resource,int enough) => then!=null &&
+                        sight.Targets.Any(t=>t.ResourceId==resource && t.Available>=enough && then.Used.ContainsKey(t.TargetId));
+                    // What they'd use there, or nothing if they know that it isn't there.
+                    (string? Target,WorkInputReservation[]? Inputs,Dictionary<string,int>? Used)? Stock()
                     {
-                        target=sight.Targets.FirstOrDefault(t=>t.ResourceId==op.Resource &&
+                        if (op?.Inputs is { } bomInputs)
+                        {
+                            var stepUsed=new Dictionary<string,int>(node.Used,StringComparer.Ordinal);
+                            var resolved=new List<WorkInputReservation>(bomInputs.Length);
+                            bool needsInspection=false;
+                            for (int idx=0;idx<bomInputs.Length;idx++)
+                            {
+                                var inp=bomInputs[idx];
+                                int reqUnits=isResuming ? resumingProg!.View.RemainingInputs![idx].Units : inp.Units*o.Quantity;
+                                if (reqUnits==0) continue;
+                                var chosen=sight.Targets.FirstOrDefault(t=>t.ResourceId==inp.ResourceId &&
+                                    t.Available-stepUsed.GetValueOrDefault(t.TargetId)>=reqUnits &&
+                                    (site==m.Place || SensorSightingDisproven?.Invoke(who,t.TargetId,site,sight.Tick,tick)!=true));
+                                if (chosen!=null)
+                                {
+                                    stepUsed[chosen.TargetId]=stepUsed.GetValueOrDefault(chosen.TargetId)+reqUnits;
+                                    resolved.Add(new(inp.ResourceId,chosen.TargetId,reqUnits));
+                                }
+                                else if (site==m.Place || TheyUsedIt(inp.ResourceId,reqUnits) || f.Resources?.Contains(inp.ResourceId)!=true ||
+                                    known.ContainsKey(site) && f.Tick<=sight.Tick) return null;
+                                else needsInspection=true;
+                            }
+                            return (null,!needsInspection && resolved.Count>0 ? resolved.ToArray() : null,stepUsed);
+                        }
+                        if (op?.Resource==null || units<=0) return (null,null,null);
+                        string? target=sight.Targets.FirstOrDefault(t=>t.ResourceId==op.Resource &&
                             t.Available-node.Used.GetValueOrDefault(t.TargetId)>=units &&
                             (site==m.Place || SensorSightingDisproven?.Invoke(who,t.TargetId,site,sight.Tick,tick)!=true))?.TargetId;
                         // A report may justify inspecting a remote supply. Arrival must observe real units.
-                        if (target==null && (site==m.Place || f.Resources?.Contains(op.Resource)!=true ||
-                            known.ContainsKey(site) && f.Tick<=sight.Tick)) { Missing("stock",depth); continue; }
+                        if (target==null && (site==m.Place || TheyUsedIt(op.Resource,units) || f.Resources?.Contains(op.Resource)!=true ||
+                            known.ContainsKey(site) && f.Tick<=sight.Tick)) return null;
+                        return (target,null,null);
                     }
+                    if (route==null || levels==null)
+                    {
+                        if (no=="danger") { nearDanger=true; danger|=!firstWork; }
+                        else Missing(no!,depth);
+                        continue;
+                    }
+                    if (Stock() is not var (target,inputReservations,stepUsed)) { Missing("stock",depth); continue; }
                     Offer first=node.First??new(route,op,f,target,units,inputReservations,capOffer);
                     if (op==null)
                     {
-                        if (o.Endpoints==null) { blocker="";return first; }
+                        if (o.Endpoints==null) { blocker="";finishes=true;return first; }
                         if (bestDeliverEp==null || depEp!.Preference>bestDeliverEp.Preference ||
                             (depEp.Preference==bestDeliverEp.Preference &&
                              (finish<bestDeliverFinish || (finish==bestDeliverFinish && StringComparer.Ordinal.Compare(site,bestDeliverSite)<0))))
@@ -336,26 +437,37 @@ internal sealed partial class Behavior
                     }
                     long opPref=hasFamilyPref && op.Family!=null ? FamilyPreferenceBps(who,op.Family,tick)-10_000L : 0L;
                     long nextPref=node.PrefScore+opPref;
-                    if (node.First==null && (op.Output!=o.Final || !known.ContainsKey(site)) &&
+                    if (firstWork && (op.Output!=o.Final || !known.ContainsKey(site)) &&
                         (isResuming || remaining[op.Output]<remaining[node.Condition]))
                     {
                         long candEst=hasFamilyPref ? (finish+remaining[op.Output])*2_000L-opPref : finish+remaining[op.Output];
-                        if (candEst<estimate) { prefix=first; estimate=candEst; }
+                        if (candEst<estimate)
+                        {
+                            prefix=first;
+                            estimate=candEst;
+                            if (times!=null)
+                            {
+                                var afterUsed=new Dictionary<string,int>(stepUsed??node.Used,StringComparer.Ordinal);
+                                if (target!=null) afterUsed[target]=afterUsed.GetValueOrDefault(target)+units;
+                                times.After=(op.Output,site,finish,levels,afterUsed);
+                            }
+                        }
                     }
                     if (hasFamilyPref ? best!=long.MaxValue && finish>best+8 : finish>=best) continue;
-                    if (serial>=256) { blocker="searchLimit";return answer; }
+                    if (serial>=256) { blocker="searchLimit";return answer??pickup; }
                     var used=stepUsed??new Dictionary<string,int>(node.Used);
                     if (target!=null) used[target]=used.GetValueOrDefault(target)+units;
                     var visited=new HashSet<string>(node.Visited,StringComparer.Ordinal) { op.Output };
                     queue.Enqueue(new(site,op.Output,finish,first,visited,used,levels,nextPref),(finish,++serial));
                 }
-                if (bestDeliverOffer!=null) { blocker=""; return bestDeliverOffer; }
+                if (bestDeliverOffer!=null) { blocker=""; finishes=true; return bestDeliverOffer; }
             }
         }
-        // A preferred first leg can fit its own window but leave no time for the last mile.
-        // Retry the whole chain before selecting partial work for a different specialist.
-        if (answer==null && !fastest && Journey(who)!=null && (prefix!=null || missedDeadline))
-            return FindWork(m,state,actor,known,WeightedRoutes(m.Place,known,null,who),out blocker,true,shortages);
+        bool stopped=answer==null && (danger || prefix==null && nearDanger);
+        finishes=answer!=null;
+        late=missedDeadline || prefix!=null && Journey(who)!=null;
+        if (pickup!=null && !stopped) return pickup;
+        if (stopped) { blocker="danger"; return null; }
         if (failure=="noCapacity") failure="capacity";
         blocker=answer==null && prefix==null?failure:"";
         return answer??prefix;

@@ -15,7 +15,11 @@ public sealed record SocialEvent(string EventId, long Tick, string ActorId, stri
     public bool? AlreadyObserved { get; init; }
     public string? Occurrence { get; init; }
     public string? AnnouncementSite { get; init; }
+    /// <summary>How somebody told a chronicle entry. Only the engine sets it.</summary>
+    public ToldEntry? Entry { get; init; }
 }
+/// <param name="Via">The report they passed on, if they had one about it. Otherwise they told it themselves: <paramref name="Kind"/> and <paramref name="Text"/> are from the entry.</param>
+public sealed record ToldEntry(string? Via = null, string? Kind = null, string? Text = null);
 
 public sealed record MandateRule(int Numerator,int Denominator,int MinSupport=1)
 {
@@ -44,6 +48,8 @@ public sealed record SocialReport(string Origin, string Observer, string Subject
     public bool? AlreadyObserved { get; init; }
     public string? Occurrence { get; init; }
     public string? AnnouncementSite { get; init; }
+    /// <summary>The chronicle entry that somebody told.</summary>
+    public string? EntryId { get; init; }
 }
 public sealed record Rivalry(string EventId,string Group,string Observation);
 public sealed record Relationship(string Other, int Trust, int Affinity, int Promises, int Broken)
@@ -88,6 +94,8 @@ internal sealed partial class Social
     private readonly HashSet<string> managed = new(StringComparer.Ordinal);
     internal Func<string, string, (int TrustPenalty, int AffinityPenalty, bool Ostracized)>? NormImpact { get; set; }
     internal Func<string, IEnumerable<string>>? NormTargets { get; set; }
+    /// <summary>Somebody has an opinion of a person they had none of before.</summary>
+    internal Action<string, string>? GotToKnow { get; set; }
     private readonly Dictionary<string,MandateRule> constitutions=new(StringComparer.Ordinal);
     private readonly Dictionary<(string Group,string Voter),long> terms=[];
     internal MandateRule? Procedure(string group)=>constitutions.GetValueOrDefault(group);
@@ -115,15 +123,86 @@ internal sealed partial class Social
         return false;
     }
 
-    internal string? EvidenceBasis(string actor, string evidenceId, long asOfTick)
+    // Whether somebody knows a report, for many questions about the same person. What takes long to gather is gathered once, and only when it's needed.
+    internal Func<string, long, string?> EvidenceFor(string actor)
+    {
+        var box = inbox.GetValueOrDefault(actor);
+        Dictionary<string, SocialReport>? receipts = null;
+        Dictionary<string, long>? exposed = null;
+        SocialReport? Known(string id)
+        {
+            if (box == null) return null;
+            if (box.TryGetValue(id, out var origin)) return origin;
+            if (receipts == null)
+            {
+                receipts = new(StringComparer.Ordinal);
+                foreach (var r in box.Values) receipts.TryAdd(r.Receipt, r);
+            }
+            return receipts.GetValueOrDefault(id);
+        }
+        bool Exposed(string lie, long at)
+        {
+            if (exposed == null)
+            {
+                exposed = new(StringComparer.Ordinal);
+                foreach (var e in events.Values)
+                    if (e.Kind == "expose" && e.ActorId == actor) exposed.TryAdd(e.Reference!, e.Tick);
+            }
+            return exposed.TryGetValue(lie, out long seen) && seen <= at;
+        }
+        return (id, at) => EvidenceBasis(actor, id, at, Known, Exposed);
+    }
+
+    internal bool Holds(string actor, string origin) => inbox.TryGetValue(actor, out var box) && box.ContainsKey(origin);
+
+    // Which chronicle entries somebody has been told, since when, and by which report. What they know of it lasts as long as that report does.
+    private readonly Dictionary<(string Who, string Entry), List<(long At, string Origin)>> heard = [];
+    private void Hear(string who, string entry, long at, string origin)
+    {
+        if (!heard.TryGetValue((who, entry), out var told)) heard.Add((who, entry), told = []);
+        told.Add((at, origin));
+    }
+
+    internal Func<string, long, bool> HeardOf(string actor)
+    {
+        var evidence = EvidenceFor(actor);
+        return (entry, at) => heard.TryGetValue((actor, entry), out var told) && told.Any(h => h.At <= at && evidence(h.Origin, at) != null);
+    }
+
+    // The report that a `tell` brings, also if it names a chronicle entry.
+    private static string? ReportToldBy(SocialEvent e) => e.Entry == null ? e.Reference : e.Entry.Via ?? e.EventId;
+
+    // The entry that a report tells about in somebody's own words.
+    private string? EntryToldBy(string origin) => events.TryGetValue(origin, out var e) && e.Entry is { Via: null } ? e.Reference : null;
+
+    /// <summary>Whether a report is what this person said themselves about a chronicle entry. Nobody gets that back.</summary>
+    private static bool IsTheirOwnStory(SocialReport r, string who) => r.EntryId != null && r.Observer == who;
+    internal bool TellsAnEntry(string? origin) => origin != null && EntryToldBy(origin) != null;
+
+    // The report that somebody passes on when they tell an entry, or null if they tell it in their own words because they were there.
+    // First what the entry rests on, then what they've been told about it. They take one that they can pass on and that helps the listener, or else one that they
+    // could pass on, and nothing happens. Whoever was there but has something about it that can't be passed on at all, such as a secret, doesn't tell it in their own
+    // words either. The refusal says why. Nobody hears of an entry through a lie.
+    internal string? ReportToTell(string actor, string listener, string[] evidence, string entry, long at, bool wasThere)
+    {
+        var box = inbox.GetValueOrDefault(actor);
+        if (box == null) return null;
+        var theirs = EvidenceFor(listener);
+        bool Passes(SocialReport r) => !r.Private && r.Hops < 4 && r.Until > at && !Withdrawn(actor, r.Origin);
+        bool Helps(SocialReport r) => Passes(r) && !IsTheirOwnStory(r, listener) && (Holds(listener, r.Origin) ? theirs(r.Origin, at) != null
+            : !retracted.Contains((listener, r.Origin)) && (r.Occurrence == null || !HasActiveOccurrence(listener, r.Occurrence, at)));
+        var about = box.Values.Where(r => r.Retracts == null && !IsDeception(r.Origin) &&
+            (evidence.Contains(r.Origin) || evidence.Contains(r.Receipt) || r.Origin == entry || r.Receipt == entry)).ToArray();
+        if (about.FirstOrDefault(Helps) is { } known) return known.Origin;
+        if (wasThere && about.All(Passes)) return null;
+        var told = heard.GetValueOrDefault((actor, entry))?.Where(h => h.At <= at).Select(h => box.GetValueOrDefault(h.Origin)).OfType<SocialReport>().ToArray() ?? [];
+        return (told.FirstOrDefault(Helps) ?? (wasThere ? about.First(r => !Passes(r)) : about.Concat(told).FirstOrDefault(Passes) ?? about.Concat(told).FirstOrDefault()))?.Origin;
+    }
+
+    private string? EvidenceBasis(string actor, string evidenceId, long asOfTick, Func<string, SocialReport?> known, Func<string, long, bool> exposed)
     {
         if (deceptions.TryGetValue(evidenceId, out var directLie))
-        {
-            if (directLie.Speaker == actor && directLie.Tick <= asOfTick) return "witnessed";
-            if (events.Values.Any(ex => ex.Kind == "expose" && ex.ActorId == actor &&
-                ex.Reference == evidenceId && ex.Tick <= asOfTick)) return "witnessed";
-            return null;
-        }
+            return directLie.Speaker == actor && directLie.Tick <= asOfTick || exposed(evidenceId, asOfTick) ? "witnessed" : null;
         if (events.TryGetValue(evidenceId, out var ev) && ev.Tick <= asOfTick)
         {
             if (ev.Kind is "see" or "contest" && ev.ActorId == actor &&
@@ -132,26 +211,11 @@ internal sealed partial class Social
                 return "witnessed";
             if (ev.Kind == "expose" && ev.ActorId == actor) return "witnessed";
         }
-        if (inbox.TryGetValue(actor, out var box))
-        {
-            foreach (var r in box.Values)
-            {
-                if ((r.Origin != evidenceId && r.Receipt != evidenceId) || r.Retracts != null || r.Received > asOfTick)
-                    continue;
-                if (deceptions.TryGetValue(r.Origin, out var originLie))
-                {
-                    if ((originLie.Speaker == actor && originLie.Tick <= asOfTick) ||
-                        events.Values.Any(ex => ex.Kind == "expose" && ex.ActorId == actor &&
-                            ex.Reference == r.Origin && ex.Tick <= asOfTick))
-                        return "witnessed";
-                    continue;
-                }
-                if ((r.Until < long.MaxValue && asOfTick >= r.Until) || IsWithdrawnAt(actor, r.Origin, asOfTick))
-                    continue;
-                return r.Hops == 0 ? "witnessed" : "hearsay";
-            }
-        }
-        return null;
+        if (known(evidenceId) is not { Retracts: null } r || r.Received > asOfTick) return null;
+        if (deceptions.TryGetValue(r.Origin, out var originLie))
+            return originLie.Speaker == actor && originLie.Tick <= asOfTick || exposed(r.Origin, asOfTick) ? "witnessed" : null;
+        if (r.Until < long.MaxValue && asOfTick >= r.Until || IsWithdrawnAt(actor, r.Origin, asOfTick)) return null;
+        return r.Hops == 0 ? "witnessed" : "hearsay";
     }
 
     internal (string? Basis, string? CanonicalId) NormEvidenceBasis(
@@ -208,7 +272,7 @@ internal sealed partial class Social
             (ev.ActorId == listener || ev.Other == listener))
             return true;
         string? originRef = events.TryGetValue(evidenceId, out var rel) && rel.Kind is "tell" or "reading" or "announceDelivery"
-            ? rel.Reference
+            ? ReportToldBy(rel)
             : null;
         if (inbox.TryGetValue(listener, out var box))
         {
@@ -298,6 +362,11 @@ internal sealed partial class Social
     private readonly Dictionary<(string Actor,string Subject,string Predicate,bool Contest),SocialReport> firsthand = [];
     private readonly Dictionary<string,(string? Actor,string? Other)> contests=new(StringComparer.Ordinal);
     private readonly HashSet<string> usedContests=new(StringComparer.Ordinal);
+    // Somebody's latest contest with each of the others.
+    private readonly Dictionary<(string Actor,string Group,string Other),SocialReport> matches = [];
+    // Who has taken a rival from a contest that was recorded with its winners. Those contests are kept in a book of their own.
+    private readonly Dictionary<(string Contest,string Actor),(SocialEvent Choice,long Together)> recordedRivals = [];
+    internal ContestBook? Recorded { get; set; }
     public long Tick { get; private set; }
     internal int Count => events.Count;
     internal IEnumerable<SocialEvent> CourierEvents => events.Values.Where(e => e.Kind == "courier");
@@ -315,9 +384,10 @@ internal sealed partial class Social
         return false;
     }
     internal bool Withdrawn(string who,string origin) => retracted.Contains((who,origin));
-    private static void Check(bool value)
+    // What a host can get wrong is said in one sentence (#583). What only an edited save can get wrong isn't.
+    private static void Check(bool value, string? why = null)
     {
-        if (!value) throw new ArgumentException("Invalid social event, provenance, time or audience.");
+        if (!value) throw new ArgumentException(why == null ? "Invalid social event, provenance, time or audience." : "Invalid social event: " + why);
     }
 
     private IEnumerable<SocialReport> Mail(string who) =>
@@ -344,9 +414,11 @@ internal sealed partial class Social
     private void Change(string who, string other, int trust, int affinity, int obligations = 0, int broken = 0)
     {
         var old = Edge(who, other);
+        bool stranger = GotToKnow != null && !Acquainted(who, other);
         if (!edges.TryGetValue(who, out var map)) edges[who] = map = new(StringComparer.Ordinal);
         map[other] = new(other, Math.Clamp(old.Trust + trust, 0, 100), Math.Clamp(old.Affinity + affinity, -100, 100),
             old.Promises + obligations, old.Broken + broken) { Rivalry=old.Rivalry, CaughtLies=old.CaughtLies };
+        if (stranger) GotToKnow!(who, other);
     }
 
     private Relationship EffectiveEdge(string who, string other)
@@ -402,6 +474,9 @@ internal sealed partial class Social
         return (rel.Trust, rel.Affinity, rel.Rivalry != null, ostracized, rel.CaughtLies ?? 0);
     }
 
+    internal bool Acquainted(string who, string other) =>
+        edges.TryGetValue(who, out var map) && map.ContainsKey(other) || NormTargets?.Invoke(who).Contains(other) == true;
+
     internal IEnumerable<string> KnownPeers(string who)
     {
         IEnumerable<string> peers = edges.TryGetValue(who, out var map) ? map.Keys : [];
@@ -417,6 +492,7 @@ internal sealed partial class Social
     {
         if (!inbox.TryGetValue(who, out var store)) inbox.Add(who, store = new(StringComparer.Ordinal));
         store.Add(row.Origin, row);
+        if (row.EntryId != null) Hear(who, row.EntryId, row.Received, row.Origin);
         if (row.Retracts == null && row.Occurrence != null)
         {
             if (!occurrenceReports.TryGetValue((who, row.Occurrence), out var occList))
@@ -440,38 +516,40 @@ internal sealed partial class Social
         if (row.Retracts != null) retracted.Add((who,row.Retracts));
     }
 
-    internal bool Repeated(SocialEvent e) => events.TryGetValue(e.EventId,out var prior) && prior==e;
-    public bool Apply(SocialEvent e, ActorIdentities ids, Behavior? world, bool restoring = false, bool archive = false, bool courier = false, bool announcementDelivery = false)
+    internal bool Repeated(SocialEvent e) => events.TryGetValue(e.EventId,out var prior) && (prior==e || e.Entry==null && prior.Entry!=null && prior with { Entry=null }==e);
+    public bool Apply(SocialEvent e, ActorIdentities ids, Behavior? world, bool restoring = false, bool archive = false, bool courier = false, bool announcementDelivery = false, bool entryKnown = false)
     {
         ArgumentNullException.ThrowIfNull(e);
         ModuleCatalog.CheckId(e.ActorId,"actor");
         ModuleCatalog.CheckId(e.EventId,"event");
-        if (events.TryGetValue(e.EventId, out var old)) { Check(old == e); return false; }
-        Check(!announcementsById.ContainsKey(e.EventId) &&
-              !announcementMeta.ContainsKey(e.EventId) &&
-              !retractionByTarget.ContainsKey(e.EventId));
+        if (events.TryGetValue(e.EventId, out var old)) { Check(old == e, "an event with this ID is already there, with other content."); return false; }
+        Check(!HasEventOrAnnouncement(e.EventId, e.Tick), "the ID belongs to an announcement.");
         string a = e.ActorId, b = e.Other ?? "", key = e.Subject ?? "";
-        Check(e.Mandate==null || (e.Kind is "found" or "assemble") && e.Mandate.Valid);
-        Check(e.Personality == null || e.Kind == "personality");
+        Check(e.Mandate==null || (e.Kind is "found" or "assemble") && e.Mandate.Valid, "a mandate only goes with found, and its rules have to be valid.");
+        Check(e.Personality == null || e.Kind == "personality", "personality only goes with the kind personality.");
         Check((e.OriginTick == null && e.Channel == null && e.Retracts == null && e.Observer == null && e.FalseClaim == null) ||
-              e.Kind is "courier" or "announceDelivery");
+              e.Kind is "courier" or "announceDelivery", "originTick, channel, retracts, observer and falseClaim are only set by the engine.");
         Check(e.FalseClaim == null || e.Kind == "courier");
-        Check(e.Text == null || e.Kind is "see" or "lie" or "courier" or "announceDelivery");
+        Check(e.Entry == null || e.Kind == "tell");
+        Check(e.Text == null || e.Kind is "see" or "lie" or "courier" or "announceDelivery", "text only goes with see and lie.");
         if (e.Text != null) ModuleCatalog.CheckSingleLineText(e.Text, "text", 512);
-        Check(e.AlreadyObserved == null || (e.Kind == "see" && e.AlreadyObserved == true));
+        Check(e.AlreadyObserved == null || (e.Kind == "see" && e.AlreadyObserved == true), "alreadyObserved only goes with see, and only as true.");
         Check(e.Occurrence == null || e.Kind == "see" || (e.Kind == "announceDelivery" && e.Retracts == null) ||
-              (e.Kind == "courier" && e.Retracts == null && e.FalseClaim == null));
+              (e.Kind == "courier" && e.Retracts == null && e.FalseClaim == null), "occurrence only goes with see.");
         if (e.Occurrence != null) ModuleCatalog.CheckId(e.Occurrence, "occurrence");
         Check(e.AnnouncementSite == null ||
-              (e.Kind == "courier" && e.Retracts == null && e.FalseClaim == null && e.Observer == e.AnnouncementSite));
+              (e.Kind == "courier" && e.Retracts == null && e.FalseClaim == null && e.Observer == e.AnnouncementSite), "announcementSite is only set by the engine.");
         if (e.AnnouncementSite != null) ModuleCatalog.CheckId(e.AnnouncementSite, "announcementSite");
         foreach (var (field, name) in new[] { (e.Other, "other"), (e.Subject, "subject"), (e.Predicate, "predicate"), (e.Reference, "reference"),
             (e.Channel, "channel"), (e.Retracts, "retracts"), (e.Observer, "observer") })
             if (field != null) ModuleCatalog.CheckId(field, name);
         if (e.Value != null && !ModuleCatalog.ValidId(e.Value)) throw new ArgumentException("Supply a nonblank value of up to 256 characters.", "value");
-        Check(e.Tick >= Tick && e.Tick <= 1_000_000_000_000 && e.Confidence is >= 1 and <= 100 &&
-            (e.Until == null || e.Until > e.Tick) && ids.Resolve(new(ActorId:a)) != null);
-        if (b.Length > 0) Check(ids.Resolve(new(ActorId:b)) != null);
+        if (e.Tick < Tick) Check(false, $"tick {e.Tick} is before the latest one, {Tick}.");
+        Check(e.Tick <= 1_000_000_000_000, "the tick is too large.");
+        Check(e.Confidence is >= 1 and <= 100, "confidence goes from 1 to 100.");
+        Check(e.Until == null || e.Until > e.Tick, "until has to be later than tick.");
+        Check(ids.Resolve(new(ActorId:a)) != null, "actorId isn't bound to anybody.");
+        if (b.Length > 0) Check(ids.Resolve(new(ActorId:b)) != null, "other isn't bound to anybody.");
         if (e.Kind == "tell")
         {
             if (b.Length == 0) throw new ArgumentException("Tell requires a recipient in other.");
@@ -481,11 +559,17 @@ internal sealed partial class Social
         }
         else
         {
-            Check(e.Kind == "courier" || !departed.Contains(a));
-            if (b.Length > 0) Check(b != a && (e.Kind == "expose" || !departed.Contains(b)));
+            Check(e.Kind == "courier" || !departed.Contains(a), "the actor has exited.");
+            if (b.Length > 0)
+            {
+                Check(b != a, "other has to be somebody else than the actor.");
+                Check(e.Kind == "expose" || !departed.Contains(b), "other has exited.");
+            }
         }
         if (world != null) world.CheckContact(a, e.Kind is "expose" or "courier" or "announceDelivery" ? "" : b, e.Tick);
         string reference = e.Reference ?? "";
+        // A letter can have brought them something under this ID. Later it would be too late to refuse (#593).
+        Check(!(e.Kind is "see" or "contest" or "withdraw" && inbox.TryGetValue(a, out var had) && had.ContainsKey(e.EventId)), "the actor already has a report with this ID.");
         switch (e.Kind)
         {
             case "courier":
@@ -515,18 +599,20 @@ internal sealed partial class Social
                 }
                 else
                 {
-                    if ((inbox.TryGetValue(b, out var bBox) && bBox.ContainsKey(msgOrigin)) || retracted.Contains((b, msgOrigin)))
+                    string? entryTold = e.FalseClaim == true ? null : EntryToldBy(msgOrigin);
+                    if ((inbox.TryGetValue(b, out var bBox) && bBox.ContainsKey(msgOrigin)) || retracted.Contains((b, msgOrigin)) || entryTold != null && msgObserver == b)
                         return false;
                     if (e.Occurrence != null && HasActiveOccurrence(b, e.Occurrence, e.Tick))
                         return false;
-                    RecordOccurrenceClaim(e.Occurrence, key, e.Predicate!, e.Value!);
+                    RecordOccurrenceClaim(e.Occurrence, key, e.Predicate!, e.Value!, e.Tick);
                     long courierUntil = e.Until ?? long.MaxValue;
                     Receive(b, new(msgOrigin, msgObserver, key, e.Predicate!, e.Value!, origTick, e.Tick,
                         msgChannel, e.EventId, e.Reference, a, 1, e.Confidence, false, courierUntil, null)
                     {
                         Text = e.Text,
                         Occurrence = e.Occurrence,
-                        AnnouncementSite = e.AnnouncementSite
+                        AnnouncementSite = e.AnnouncementSite,
+                        EntryId = entryTold
                     });
                     if (e.FalseClaim == true)
                     {
@@ -592,7 +678,7 @@ internal sealed partial class Social
                     Check(!inbox.TryGetValue(a, out var aBox) || !aBox.ContainsKey(reference));
                     Check(!retracted.Contains((a, reference)));
                     Check(e.Occurrence == null || !HasActiveOccurrence(a, e.Occurrence, e.Tick));
-                    RecordOccurrenceClaim(e.Occurrence, key, e.Predicate!, e.Value!);
+                    RecordOccurrenceClaim(e.Occurrence, key, e.Predicate!, e.Value!, e.Tick);
                     if (announcementMeta.TryGetValue(reference, out var meta))
                     {
                         Check(meta.Retracts == null && meta.SiteId == e.Observer &&
@@ -625,29 +711,33 @@ internal sealed partial class Social
                 return true;
             case "reading":
                 Check((restoring || archive) && events.TryGetValue(reference,out var originalEvent) &&
-                    (originalEvent.Kind is "see" or "contest") && !originalEvent.Private && !resolved.Contains(reference));
+                    (originalEvent.Kind is "see" or "contest") && !originalEvent.Private);
+                Check(!resolved.Contains(reference), "what the page says has been withdrawn.");
                 var author=events[reference].ActorId;
                 var page=inbox[author][reference];
-                Check(page.Until>e.Tick && (!inbox.TryGetValue(a,out var prior) || !prior.ContainsKey(reference)));
-                Check(page.Occurrence == null || !HasActiveOccurrence(a, page.Occurrence, e.Tick));
+                Check(page.Until>e.Tick, "what the page says has run out.");
+                Check(!inbox.TryGetValue(a,out var prior) || !prior.ContainsKey(reference), "the actor already knows what the page says.");
+                Check(page.Occurrence == null || !HasActiveOccurrence(a, page.Occurrence, e.Tick), "the actor already has a report about the same occurrence.");
                 Receive(a,page with { Channel="archive", Receipt=e.EventId, Speaker=author, Received=e.Tick,
                     Parent=page.Receipt, Hops=1, Confidence=page.Confidence*9/10, AlreadyObserved=null });
                 break;
             case "contest":
                 if (!restoring) ids.Require(a,"witness");
-                Check(b.Length>0 && Member(key,a) && Member(key,b) && e.Reference==null &&
-                    e.Predicate==null && e.Value==null);
+                Together(a,b,key);
+                Check(e.Reference==null && e.Predicate==null && e.Value==null, "a contest takes no reference, predicate or value.");
                 contests[e.EventId]=(Admission(key,a),Admission(key,b));
                 Receive(a,new(e.EventId,a,key,"contest",b,e.Tick,e.Tick,"observation",e.EventId,
                     null,null,0,e.Confidence,e.Private,e.Until??long.MaxValue,null));
+                matches[(a,key,b)]=inbox[a][e.EventId];
                 break;
             case "see":
             case "withdraw":
                 if (!restoring) ids.Require(a, "witness");
                 if (e.Kind == "withdraw")
                 {
-                    Check(events.TryGetValue(reference, out var origin) && origin.ActorId == a && (origin.Kind is "see" or "contest") &&
-                        !resolved.Contains(reference));
+                    Check(events.TryGetValue(reference, out var origin) && origin.ActorId == a && (origin.Kind is "see" or "contest"),
+                        "reference has to be a see or a contest of this actor.");
+                    Check(!resolved.Contains(reference), "it's already withdrawn.");
                     var original = inbox[a][reference];
                     if (original.Predicate=="contest" && Edge(a,original.Value).Rivalry?.Observation==reference)
                         EndRivalry(a,original.Value);
@@ -658,8 +748,8 @@ internal sealed partial class Social
                     withdrawnAt[reference] = (e.Tick, events.Count);
                     break;
                 }
-                Check(key.Length > 0 && e.Predicate != null && e.Value != null && e.Reference == null);
-                RecordOccurrenceClaim(e.Occurrence, key, e.Predicate!, e.Value!);
+                Check(key.Length > 0 && e.Predicate != null && e.Value != null && e.Reference == null, "see needs subject, predicate and value, and takes no reference.");
+                RecordOccurrenceClaim(e.Occurrence, key, e.Predicate!, e.Value!, e.Tick);
                 foreach (var report in Active(a, e.Tick, key).Where(r => r.Speaker != null &&
                              r.Predicate == e.Predicate && !contests.ContainsKey(r.Origin)).GroupBy(r => r.Speaker).Select(x => x.Last()))
                     if (corrected.Add((a, report.Origin)))
@@ -678,6 +768,28 @@ internal sealed partial class Social
             case "tell":
             {
                 if (b.Length == 0) throw new ArgumentException("Tell requires a recipient in other.");
+                string? entry = e.Entry == null ? null : reference;
+                if (e.Entry != null)
+                {
+                    Check(reference.Length > 0 && (e.Entry.Via == null || e.Entry.Kind == null && e.Entry.Text == null));
+                    Check(e.Subject == null && e.Predicate == null && e.Value == null && e.Until == null && !e.Private, "whoever tells a chronicle entry can't set subject, predicate, value, until or private.");
+                }
+                if (e.Entry is { Via: null } own)
+                {
+                    // In their own words, which are those of the chronicle. It can be passed on like any other report.
+                    ModuleCatalog.CheckId(own.Kind!, "kind");
+                    if (own.Text != null) ModuleCatalog.CheckSingleLineText(own.Text, "text", 512);
+                    if (entryKnown) return false;
+                    Receive(b, new(e.EventId, a, reference, "chronicle", own.Kind!, e.Tick, e.Tick, "reported", e.EventId, null, a, 1, e.Confidence, false, long.MaxValue, null)
+                    {
+                        Text = own.Text,
+                        EntryId = reference
+                    });
+                    Change(b, a, 0, 1);
+                    recordedHonesty[e.EventId] = PersonalityOf(a).Honesty;
+                    break;
+                }
+                if (e.Entry != null) reference = e.Entry.Via!;
                 if (reference.Length == 0 || !inbox.TryGetValue(a, out var aBox) || !aBox.TryGetValue(reference, out var r))
                     throw new ArgumentException("Speaker does not hold the referenced social report.");
                 if (r.Private) throw new ArgumentException("Private social report cannot be told.");
@@ -687,42 +799,64 @@ internal sealed partial class Social
                 if (r.Hops >= 4) throw new ArgumentException("Social report has reached the maximum relay depth of 4 hops.");
                 if (r.Retracts != null && (!inbox.TryGetValue(b, out var targetBox) || !targetBox.ContainsKey(r.Retracts)))
                     throw new ArgumentException("Recipient has not heard the report being retracted.");
-                if (inbox.TryGetValue(b, out var known) && known.ContainsKey(reference)) return false;
-                if (r.Retracts == null && r.Occurrence != null && HasActiveOccurrence(b, r.Occurrence, e.Tick))
+                if (entryKnown || IsTheirOwnStory(r, b)) return false;
+                // Whoever has the report already can still learn that it belongs to this entry. But not by one that is over for them, or that they know was wrong.
+                bool has = Holds(b, reference);
+                if (has && entry == null) return false;
+                if (entry != null && (has ? EvidenceFor(b)(reference, e.Tick) == null : retracted.Contains((b, reference)))) return false;
+                if (!has && r.Retracts == null && r.Occurrence != null && HasActiveOccurrence(b, r.Occurrence, e.Tick))
                     return false;
-                Receive(b, r with { Parent = r.Receipt, Receipt = e.EventId, Speaker = a, Channel = "reported",
+                if (!has) Receive(b, r with { Parent = r.Receipt, Receipt = e.EventId, Speaker = a, Channel = "reported",
                     Hops = r.Hops + 1, Received = e.Tick, Confidence = Math.Max(1, r.Confidence * 9 / 10),
                     AlreadyObserved = null });
+                if (entry != null && r.EntryId != entry) Hear(b, entry, e.Tick, reference);
                 Change(b, a, 0, 1);
                 recordedHonesty[e.EventId] = PersonalityOf(a).Honesty;
                 break;
             }
             case "rival":
-                Check(b.Length>0 && e.Until==null && Member(key,a) && Member(key,b) &&
-                    contests.TryGetValue(reference,out var joined) && joined==(Admission(key,a),Admission(key,b)) &&
-                    firsthand.TryGetValue((a,key,"contest",true),out var match) && match.Origin==reference && match.Value==b &&
-                    match.Until>e.Tick && !Withdrawn(a,reference) && Edge(a,b).Rivalry==null && usedContests.Add(reference));
+                Together(a,b,key);
+                Check(e.Until==null, "a rival takes no until.");
+                Check(Edge(a,b).Rivalry==null, "they are this actor's rival already.");
+                if (contests.TryGetValue(reference,out var joined))
+                {
+                    Check(matches.TryGetValue((a,key,b),out var match) && match.Origin==reference, "reference isn't the latest contest that this actor reported with them in this group.");
+                    Check(joined==(Admission(key,a),Admission(key,b)), "one of them has left the group since that contest.");
+                    Check(match!.Until>e.Tick, "the contest has run out.");
+                    Check(!Withdrawn(a,reference), "the contest is withdrawn.");
+                    Check(usedContests.Add(reference), "this actor has already taken a rival from that contest.");
+                }
+                else
+                {
+                    // Both have to have been in the group since before that contest, as with one they've reported themselves.
+                    long together=Math.Max(events[Admission(key,a)!].Tick,events[Admission(key,b)!].Tick);
+                    // While a save is opened, CheckRecordedRivals looks at the contest afterwards.
+                    long? met=restoring ? together : Recorded?.LatestBetween(reference,a,b,e.Tick);
+                    Check(met!=null, "reference has to be the latest contest of these two, reported by this actor or recorded, up to this tick.");
+                    Check(met>=together, "one of them has only joined the group since that contest.");
+                    Check(recordedRivals.TryAdd((reference,a),(e,together)), "this actor has already taken a rival from that contest.");
+                }
                 Change(a,b,0,0);
                 edges[a][b]=Edge(a,b) with { Rivalry=new(e.EventId,key,reference) };
                 break;
             case "standDown":
                 Check(b.Length==0 && events.TryGetValue(reference,out var started) && started.Kind=="rival" &&
-                    started.ActorId==a && Edge(a,started.Other!).Rivalry?.EventId==reference);
+                    started.ActorId==a && Edge(a,started.Other!).Rivalry?.EventId==reference, "reference has to be a rivalry of this actor that still goes on, and other stays out.");
                 EndRivalry(a,events[reference].Other!);
                 break;
             case "personality": ApplyPersonality(e); break;
             case "lie": ApplyLie(e); break;
             case "expose": ApplyExpose(e); break;
-            case "talk": Check(e.Value is "on" or "off"); if (e.Value == "on") talking.Add(a); else talking.Remove(a); break;
+            case "talk": Check(e.Value is "on" or "off", "talk takes the value on or off."); if (e.Value == "on") talking.Add(a); else talking.Remove(a); break;
             case "help": case "deception": case "promise":
-                Check(b.Length > 0);
+                Check(b.Length > 0, "other is missing.");
                 if (e.Kind == "promise") Change(b, a, 0, 0, 1);
                 else if (e.Kind == "help") Change(b, a, 10, 12);
                 else Change(b, a, -30, -25);
                 break;
             case "kept": case "broken":
                 Check(events.TryGetValue(reference, out var p) && p.Kind == "promise" && p.ActorId == a &&
-                    p.Other == b && !resolved.Contains(reference));
+                    p.Other == b && !resolved.Contains(reference), "reference has to be a promise of this actor to other that is still open.");
                 resolved.Add(reference);
                 if (e.Kind == "kept") Change(b, a, 14, 6, -1);
                 else Change(b, a, -25, -20, -1, 1);
@@ -732,28 +866,35 @@ internal sealed partial class Social
                 managed.Add(key);
                 goto case "found";
             case "found":
-                Check(key.Length > 0 && !parents.ContainsKey(key) && (e.Reference == null ||
-                    members.TryGetValue(reference, out var parent) && parent.ContainsKey(a)));
+                Check(key.Length > 0, "subject has to name the group.");
+                Check(!parents.ContainsKey(key), "there already is a group with that name.");
+                Check(e.Reference == null || members.TryGetValue(reference, out var parent) && parent.ContainsKey(a), "reference has to be a group that this actor is in.");
                 if (e.Mandate!=null) constitutions.Add(key,e.Mandate);
                 parents.Add(key, e.Reference); members.Add(key, new(StringComparer.Ordinal) { [a] = null }); break;
             case "join":
-                Check(members.TryGetValue(key, out var group) && !group.ContainsKey(a));
+                Check(members.TryGetValue(key, out var group), "there's no such group.");
+                Check(!group!.ContainsKey(a), "the actor is already in the group.");
                 members[key].Add(a, null); break;
             case "support":
-                Check(members.TryGetValue(key, out var circle) && circle.ContainsKey(a) && (b == "" || circle.ContainsKey(b)));
+                Check(members.TryGetValue(key, out var circle), "there's no such group.");
+                Check(circle!.ContainsKey(a), "the actor isn't in the group.");
+                Check(b == "" || circle!.ContainsKey(b), "other isn't in the group.");
                 // Old saves predating configurable rules ignored Until on ordinary votes.
                 if (e.Until is long until && Procedure(key)!=null)
                 {
-                    Check(b.Length>0);
+                    Check(b.Length>0, "until needs other.");
                     terms[(key,a)]=until;
                 }
                 else
                 {
-                    Check(e.Until==null || restoring);
+                    Check(e.Until==null || restoring, "until only counts in a group with a mandate.");
                     terms.Remove((key,a));
                 }
                 members[key][a] = e.Other; break;
-            case "leave": Check(members.ContainsKey(key) && members[key].ContainsKey(a)); Leave(key, a); break;
+            case "leave":
+                Check(members.ContainsKey(key), "there's no such group.");
+                Check(members[key].ContainsKey(a), "the actor isn't in the group.");
+                Leave(key, a); break;
             case "exit":
                 world?.RequireExternal(a);
                 departed.Add(a); talking.Remove(a);
@@ -767,6 +908,22 @@ internal sealed partial class Social
         Tick = e.Tick;
         if (!restoring) PruneAnnouncements(Tick);
         return true;
+    }
+
+    // Contests recorded with their winners are in another part of the save.
+    internal void CheckRecordedRivals(ContestImage? image,ActorIdentities ids)
+    {
+        if (recordedRivals.Count==0) return;
+        var book=image==null ? new ContestBook() : ContestBook.Restore(image,ids);
+        foreach (var ((contest,_),(choice,together)) in recordedRivals)
+            if (!(book.LatestBetween(contest,choice.ActorId,choice.Other!,choice.Tick,reopened:true)>=together))
+                throw new InvalidDataException("Inconsistent social history.");
+    }
+
+    private void Together(string who,string other,string group)
+    {
+        Check(other.Length>0, "other is missing.");
+        Check(Member(group,who) && Member(group,other), "both have to be in the group that subject names.");
     }
 
     private void EndRivalry(string who,string other) => edges[who][other]=Edge(who,other) with { Rivalry=null };
@@ -792,6 +949,7 @@ internal sealed partial class Social
         return MandateRule.Winner(ballots,m.Count,Procedure(name));
     }
     public bool Present(string actor) => !departed.Contains(actor);
+    internal long? ExitedAt(string actor) => Present(actor) ? null : events.Values.First(e => e.Kind == "exit" && e.ActorId == actor).Tick;
     public bool Talks(string actor) => talking.Contains(actor);
 
     // A decision permits one local message, with bounded fan-out and a short candidate window.
@@ -819,7 +977,7 @@ internal sealed partial class Social
                     local.Value!=r.Value && local.Observed>=r.Observed) continue;
                 if ((r.Hops > 0 && r.Received == tick) ||
                     (r.Retracts == null && HasActiveLie(speaker, recipient, r.Subject, r.Predicate, tick)) ||
-                    (inbox.TryGetValue(recipient, out var current) && current.ContainsKey(r.Origin)) ||
+                    (inbox.TryGetValue(recipient, out var current) && current.ContainsKey(r.Origin)) || IsTheirOwnStory(r, recipient) ||
                     (r.Retracts == null && r.Occurrence != null && HasActiveOccurrence(recipient, r.Occurrence, tick)) ||
                     (r.Retracts != null && (current == null || !current.ContainsKey(r.Retracts)))) continue;
                 string id = Fingerprint(recipient, r.Origin);
@@ -827,7 +985,7 @@ internal sealed partial class Social
                 if (Apply(new(id, tick, speaker, "tell", recipient, Reference:r.Origin), ids, null))
                 {
                     if (captureExchange)
-                        exchange = new(speaker, recipient, r.Retracts != null ? "retract" : "share", r.Subject, false);
+                        exchange = new(speaker, recipient, r.Retracts != null ? "retract" : "share", r.Subject, r.EntryId != null);
                     return true;
                 }
                 return false;
@@ -842,11 +1000,14 @@ internal sealed partial class Social
         if (e.Other is not { Length: > 0 } other) return false;
         switch (e.Kind)
         {
+            case "tell" when e.Entry is { Via: null }:
+                info = new(e.ActorId, other, "share", e.Reference, true);
+                return true;
             case "tell":
-                if (e.Reference != null && inbox.TryGetValue(e.ActorId, out var aBox) &&
-                    aBox.TryGetValue(e.Reference, out var rep))
+                if ((e.Entry?.Via ?? e.Reference) is { } told && inbox.TryGetValue(e.ActorId, out var aBox) &&
+                    aBox.TryGetValue(told, out var rep))
                 {
-                    info = new(e.ActorId, other, rep.Retracts != null ? "retract" : "share", rep.Subject, e.Private);
+                    info = new(e.ActorId, other, rep.Retracts != null ? "retract" : "share", rep.Subject, e.Private || e.Entry != null || rep.EntryId != null);
                     return true;
                 }
                 return false;
@@ -911,7 +1072,7 @@ internal sealed partial class Social
             if (w.Retracts != null && w.Received <= atTick)
                 (speakerWithdrawn ??= new(StringComparer.Ordinal)).Add(w.Retracts);
         var eligible = sBox.Values
-            .Where(r => r.Received <= atTick && !r.Private && r.Hops < 4 && atTick < r.Until &&
+            .Where(r => r.Received <= atTick && !r.Private && r.Hops < 4 && atTick < r.Until && !IsTheirOwnStory(r, q.ListenerId) &&
                 (q.Subject == null || r.Subject == q.Subject) &&
                 (q.Predicate == null || r.Predicate == q.Predicate) &&
                 !(lBox != null && lBox.TryGetValue(r.Origin, out var already) && already.Received <= atTick) &&
@@ -934,12 +1095,14 @@ internal sealed partial class Social
             if (r.Private && q.ListenerId != q.ActorId) continue;
             if (exposedLies.Contains((q.ActorId, r.Origin))) continue;
             string body = r.Text ?? $"{r.Subject} {r.Predicate} {r.Value} (confidence {r.Confidence}%)";
+            // Whoever tells it further is named as in the sentence. Who saw it only shows if it isn't who told them.
+            var fields = q.ReportFields ? new ReportFields(r.Predicate!, r.Value!, r.Confidence, r.Hops, r.Speaker, r.Hops >= 2 ? r.Observer : null, r.Text) : null;
             if (r.Hops == 1 && r.Channel == "announcement" && r.Speaker == null)
             {
                 string siteLabel = r.AnnouncementSite ?? r.Observer;
                 yield return new(Fingerprint(q.ActorId, r.Origin), "intelligence",
                     "reported", siteLabel, r.Received,
-                    $"I heard at {siteLabel}: {body}", Site: r.AnnouncementSite, Subject: r.Subject, OriginId: r.Origin);
+                    $"I heard at {siteLabel}: {body}", Site: r.AnnouncementSite, Subject: r.Subject, OriginId: r.Origin) { Report = fields };
                 continue;
             }
             string speaker = r.Speaker ?? r.Observer;
@@ -963,7 +1126,8 @@ internal sealed partial class Social
                 RelayHops = observerName != null ? r.Hops : null,
                 RelayObserver = observerName != null ? r.Observer : null,
                 RelayObserverName = observerName,
-                RelayBody = observerName != null ? body : null
+                RelayBody = observerName != null ? body : null,
+                Report = fields
             };
         }
         foreach (var lie in VisibleDeceptions(q, identities)) yield return lie;

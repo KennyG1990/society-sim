@@ -901,7 +901,7 @@ internal static class DiplomacyContract
             for (int i = 0; i < DiplomacyBook.MaxPostureRules - 1; i++)
                 st.DefinePostureRule(new($"st-z-{i}", 3, $"zz-s-{i:D4}", "affiliation", "aff-s", Active: false));
             st.DefinePostureRule(new("st-r0-upd", 3, "r-0", "affiliation", "aff-s", DefaultPosture: "shelter", Active: false));
-            Reject<InvalidOperationException>(() => st.DefinePostureRule(new("st-fail", 3, "zz-fail", "global", Active: true)), "capacity");
+            Reject<InvalidOperationException>(() => st.DefinePostureRule(new("st-fail", 3, "zz-fail", "global", Active: true)), "The limit 'postureRules' is reached: 2048.");
 
             st.DefinePostureRule(new("st-ok", 4, "zz-ok", "global", Active: true));
             Require(st.DiplomacyStatus().FoldedPostureRules == 1 &&

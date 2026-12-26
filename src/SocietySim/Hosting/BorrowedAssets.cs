@@ -586,7 +586,7 @@ internal sealed partial class Behavior
     {
         if (borrowedByHolder.TryGetValue(holderId, out var existing))
         {
-            Require(existing.Count < MaxBorrowedPerHolder, "Holder borrowed asset limit reached.");
+            HeldAssetLimit.Require(existing.Count, holderId);
             existing.Add(assetId);
             return;
         }
@@ -639,11 +639,13 @@ internal sealed partial class Behavior
     }
 
     // The asset returned longest ago makes room. One on loan or missing is still owed to someone and never goes.
+    private bool AssetCanGo(AssetRecord a) => a.Status == "available" && a.LastReturn!.Tick < tick;
+
     private AssetRecord? OldestReturnedAsset()
     {
         AssetRecord? oldest = null;
         foreach (var a in assets.Values)
-            if (a.Status == "available" && a.LastReturn!.Tick < tick && (oldest == null || a.LastReturn.Tick < oldest.LastReturn!.Tick ||
+            if (AssetCanGo(a) && (oldest == null || a.LastReturn!.Tick < oldest.LastReturn!.Tick ||
                 (a.LastReturn.Tick == oldest.LastReturn.Tick && string.CompareOrdinal(a.AssetId, oldest.AssetId) < 0)))
                 oldest = a;
         return oldest;
@@ -935,7 +937,7 @@ internal sealed partial class Behavior
         else
         {
             if (assets.Count >= MaxTrackedAssets)
-                dropped = OldestReturnedAsset() ?? throw new ArgumentException("Tracked asset limit reached.");
+                dropped = OldestReturnedAsset() ?? throw new ArgumentException(AssetLimit.Reached());
             Require(sites.ContainsKey(r.OriginSiteId) && !retiredSites.Contains(r.OriginSiteId),
                 "Unknown or retired origin site.");
         }
@@ -1289,7 +1291,9 @@ internal sealed partial class Behavior
                 firstBlocker ??= "route";
                 continue;
             }
-            if (hazardActive && !HazardAllows(siteId, score, known, hereHazardScore))
+            var route = !hazardActive ? cand.Route
+                : Ways(cand.Route, m.Place, known, who, true).FirstOrDefault(way => HazardAllows(way, score, hereHazardScore));
+            if (route == null)
             {
                 firstBlocker ??= "hazard";
                 continue;
@@ -1337,8 +1341,8 @@ internal sealed partial class Behavior
             blocker = null;
             recommendation = "return";
             recovery = null;
-            return new(asset.AssetId, asset, cand.Route, siteId, chosenRec, rep,
-                score, cand.Route.Distance == 0);
+            return new(asset.AssetId, asset, route, siteId, chosenRec, rep,
+                score, route.Distance == 0);
         }
 
         blocker = firstBlocker ?? (candidates.Count == 0 ? "siteRetired" : "route");
@@ -1560,7 +1564,7 @@ internal sealed partial class Behavior
                     var current = Look(hm);
                     var seen = current.Sightings.ToDictionary(s => s.SiteId, StringComparer.Ordinal);
                     bool hazardActive = hazards.Count > 0 && AnyActiveHazards();
-                    long hereHazardScore = hazardActive ? HazardScore(PerceivedHazardSeverity(hm.Place, seen, out _)) : 0;
+                    long hereHazardScore = hazardActive ? DangerScore(hm, PerceivedHazardSeverity(hm.Place, seen, out _)) : 0;
                     FindAssetReturn(current, a, ids, seen, Routes(hm.Place, seen, a.HolderId),
                         out string fRec, out string? fBlock, out string? fRecovery, hazardActive, hereHazardScore);
                     if (fBlock != null)

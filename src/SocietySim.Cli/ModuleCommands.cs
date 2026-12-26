@@ -14,7 +14,7 @@ internal static class ModuleCommands
         {
             string[] checkpointOperations = ["save", "beginSave", "saveStatus", "exportCheckpoint"];
             string[] sessionOperations = [
-                "configure", "sessionStats",
+                "configure", "sessionStats", "limitStatus",
                 "beginDeltaFeed", "pollDeltas", "endDeltaFeed", "deltaFeedStatus",
                 "forkSession", "forkCall", "forkStatus", "closeFork",
                 "inspectActor", "applyHostFrame",
@@ -100,6 +100,7 @@ internal static class ModuleCommands
                 "explainChronicle" => session.ExplainChronicle(Data<ChronicleExplainQuery>(value)),
                 "chronicleStatus" => session.ChronicleStatus(OptData<ChronicleQuery>(value)),
                 "observe" => new { applied = session.Observe(Data<Observation>(value)) },
+                "setMemoryPolicy" => new { applied = session.SetMemoryPolicy(Data<MemoryPolicy>(value)) },
                 "recordSocial" => new { applied = session.RecordSocial(Data<SocialEvent>(value)) },
                 "socialStatus" => session.ReadSocial(Data<SocialQuery>(value)),
                 "socialVeracity" => session.ReadVeracity(Data<VeracityQuery>(value)),
@@ -225,6 +226,7 @@ internal static class ModuleCommands
                 "seizeCovert" => new { applied = session.SeizeCovert(Data<CovertSeizureRequest>(value)) },
                 "marketStatus" => session.MarketStatus(OptData<MarketQuery>(value)),
                 "recall" => Recall(session, Data<Query>(value)),
+                "recallSummaries" => RecallSummaries(session, Data<SummaryQuery>(value)),
                 "learn" => new { applied = session.Learn(Data<KnowledgeCard>(value)) },
                 "teach" => new { applied = session.Teach(Data<Teaching>(value)) },
                 "readAccount" => session.ReadAccount(Data<ReadAccountRequest>(value)),
@@ -315,6 +317,13 @@ internal static class ModuleCommands
                 "setPassage" => new { applied = session.SetPassage(Data<Passage>(value)) },
                 "reviseHabitat" => new { applied = session.ReviseHabitat(Data<HabitatChange>(value)) },
                 "knownSite" => session.KnownSite(Data<SiteQuery>(value)),
+                "defineLadder" => new { applied = session.DefineLadder(Data<Ladder>(value)) },
+                "planCapabilities" => session.PlanCapabilities(Data<CapabilityPlanQuery>(value)),
+                "defineRubric" => new { applied = session.DefineRubric(Data<Rubric>(value)) },
+                "setCharacter" => new { applied = session.SetCharacter(Data<Character>(value)) },
+                "reportHome" => new { applied = session.ReportHome(Data<HomeReport>(value)) },
+                "characterStatus" => session.CharacterStatus(Data<CharacterQuery>(value)),
+                "choosePlace" => session.ChoosePlace(Data<PlaceQuery>(value)),
                 "advanceAutonomy" => session.AdvanceAutonomy(Data<AdvanceRequest>(value)),
                 "respondAutonomy" => session.RespondAutonomy(Data<HostResult>(value)),
                 "reportActionOutcome" => new { applied = session.ReportActionOutcome(Data<DelayedOutcomeReport>(value)) },
@@ -359,6 +368,7 @@ internal static class ModuleCommands
                 "resolve" => new { applied = session.Resolve(Data<Resolution>(value)) },
                 "configure" => session.Configure(Data<HostManifest>(value)),
                 "sessionStats" => session.ReadStats(),
+                "limitStatus" => session.ReadLimits(),
                 "beginDeltaFeed" => session.BeginDeltaFeed(OptData<DeltaFeedOptions>(value)),
                 "pollDeltas" => session.PollDeltas(OptData<DeltaQuery>(value)),
                 "endDeltaFeed" => new { ended = session.EndDeltaFeed() },
@@ -389,12 +399,14 @@ internal static class ModuleCommands
     private static T? OptData<T>(JsonElement value) where T : class =>
         value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ? null : Data<T>(value);
     private sealed record Actor(string ActorId);
-    private sealed record Query(string ActorId, int Limit = 16, string? Subject = null, string? Kind = null);
+    private sealed record Query(string ActorId, int Limit = 16, string? Subject = null, string? Kind = null, string? OrderBy = null, long? AsOfTick = null);
+    private sealed record SummaryQuery(string ActorId, int Limit = 32, string? Subject = null, string? Kind = null, long? AsOfTick = null);
     private sealed record Account(string AccountId);
     private sealed record ReportQuery(string ReportId);
     private sealed record CheckpointQuery(string Ticket);
     private sealed record ExportPathRequest(string Path);
-    private static Recollection[] Recall(EngineSession session, Query query) => session.Recall(query.ActorId, query.Limit, query.Subject, query.Kind);
+    private static Recollection[] Recall(EngineSession session, Query query) => session.Recall(query.ActorId, query.Limit, query.Subject, query.Kind, query.OrderBy, query.AsOfTick);
+    private static RoutineMemorySummary[] RecallSummaries(EngineSession session, SummaryQuery query) => session.RecallSummaries(query.ActorId, query.Limit, query.Subject, query.Kind, query.AsOfTick);
     private static object Save(EngineSession session) { session.Save(); return new { saved = true }; }
     private static void Write(object value) => Console.WriteLine(JsonSerializer.Serialize(value, Json));
 }

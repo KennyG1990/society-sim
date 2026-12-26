@@ -2,7 +2,14 @@ namespace SocietySim.Hosting;
 
 // Loss of a host actor has no implied beneficiary, refund, delivery or completed action.
 public sealed record ActorLoss(string World,string EventId,string ActorId,long IdentityRevision,
-    long Revision,long Tick,string Reason,string? SessionId=null);
+    long Revision,long Tick,string Reason,string? SessionId=null)
+{
+    /// <summary>
+    /// What becomes of a step that nobody can answer any more. "unknown" ends it without a result: nothing counts as done or used up.
+    /// A paused activity is given up. Without it, an open step or a paused activity refuses the loss.
+    /// </summary>
+    public string? OpenStep { get; init; }
+}
 public sealed record TerminalRecord(ActorLoss Loss,string Proof);
 
 public sealed partial class EngineSession
@@ -38,8 +45,9 @@ public sealed partial class EngineSession
             (households?.LastTick??0)>input.Tick || CoalitionsTick>input.Tick || AffectTick>input.Tick ||
             SkillsTick>input.Tick || NetworkTick>input.Tick || CommandTick>input.Tick ||
             SensorsObserverTick(id)>input.Tick ||
-            social?.HasEventOrAnnouncement(input.EventId)==true)
+            social?.HasEventOrAnnouncement(input.EventId, input.Tick)==true)
             throw new InvalidOperationException("Restore social context and resolve existing obligations first.");
+        var whereabouts = book.WhereaboutsOf([id]);
         // This is the last fallible step. Preserve exit semantics if a social authority is present.
         social?.Apply(new(input.EventId,input.Tick,id,"exit"),identities!,null);
         if (social == null)
@@ -52,6 +60,7 @@ public sealed partial class EngineSession
         book.CommitRetirement(input with { SessionId=null });
         terminalActors.Add(id);
         cooperation?.People.Remove(id);
+        book.NoteChanges(whereabouts, identities!.ActorIds);
         bool recorded = RecordApplied(true, input.Tick, "behavior", "retire", eventId: input.EventId,
             actorId: input.ActorId, referenceId: input.Reason);
         NotifyCommandActorLost(id, input.Tick, "retire");
@@ -110,16 +119,24 @@ internal sealed partial class Behavior
         }
         Require(input.Tick==tick && !lossEvents.Contains(input.EventId) && m.RetiredAt==null,
             "Stale or repeated loss.");
-        Require(m.Step==null && !m.Waiting && queue.Contains(Key(m)) &&
+        Require(input.OpenStep is null or "unknown","The open step of a lost actor can only end as unknown. If you know the result, answer it first.");
+        // An order's goods and a borrowed asset are still somewhere. Only the host can say where.
+        Require(input.OpenStep==null || m.Step?.Work==null,"Answer the open step for the order first, then resolve its custody.");
+        Require(input.OpenStep==null || m.Step?.Asset==null,"Answer the open return of the borrowed asset first.");
+        bool holds=HasActorCapacityClaim(input.ActorId) || HasActiveExclusiveAgreement(input.ActorId) || HasBorrowedAsset(input.ActorId) || HasSustainedOccupancy(input.ActorId) ||
+            !CanAutoRequeueShortageOnRetire(input.ActorId,stepEnds:input.OpenStep!=null);
+        // Most of what they hold can't be settled while a step is open.
+        Require(input.OpenStep==null || m.Step==null || !holds,"End the open step first: cancelStep, or an answer once it is due. Then resolve what the actor still holds.");
+        Require(input.OpenStep!=null || m.Step==null && !m.Waiting && queue.Contains(Key(m)) &&
             actors[input.ActorId].Last?.State!="pending" && m.Progress?.State is not ("paused" or "ready"),
             "Reconcile the pending operation with confirmed evidence before retiring.");
-        Require(!HasActorCapacityClaim(input.ActorId) && !HasActiveExclusiveAgreement(input.ActorId) && !HasBorrowedAsset(input.ActorId) && !HasSustainedOccupancy(input.ActorId) && CanAutoRequeueShortageOnRetire(input.ActorId),
-            "Resolve partial order custody before retiring.");
+        Require(!holds,"Resolve partial order custody before retiring.");
         return true;
     }
 
     internal void CommitRetirement(ActorLoss loss)
     {
+        if (loss.OpenStep!=null) EndUnknown(loss.ActorId);
         RequeueShortageOnRetire(loss.ActorId);
         var m=minds[loss.ActorId];
         lossEvents.Add(loss.EventId);
@@ -127,12 +144,33 @@ internal sealed partial class Behavior
         minds[loss.ActorId]=minds[loss.ActorId] with { Terminal=new(loss,LossProof(m,loss)) };
     }
 
+    // Nobody will ever know how the step went. What it had reserved is free again, and the record keeps what it was.
+    private void EndUnknown(string id)
+    {
+        var m=minds[id];
+        if (m.Step is {} step)
+        {
+            if (step.ActionId!=null) m=CancelIntent(m);
+            if (m.Waiting) waiting--;
+            else Require(queue.Remove(Key(m)),"Missing scheduler entry.");
+            m=m with { Step=null,Waiting=false,Choice=null,LastReceipt=null,LastResult=new(id,tick,"unknown",m.Place,step) };
+        }
+        if (m.Progress is { State:"paused" or "ready" } rest) m=m with { Progress=Transition(id,rest,"abandoned") };
+        minds[id]=m;
+    }
+
     private void RestoreTerminal(Mind m)
     {
+        // Only whoever is gone for good leaves a step behind that nobody knows the end of.
+        if (m.LastResult is { Kind:"unknown" } end)
+            Require(m.Terminal is { Loss.OpenStep:"unknown" } && end.Step is { Work:null,Asset:null } step && m.LastReceipt==null &&
+                end==new LifeEvent(m.Profile.ActorId,m.RetiredAt??-1,"unknown",m.Place,step) &&
+                (step.ActionId==null || actors[m.Profile.ActorId].Last is { State:"cancelled" } last && last.Intent!.IntentId==step.Token),
+                "Invalid unknown result.");
         if (m.Terminal is not {} saved) return;
         var r=saved.Loss;
         Require(HostExecutes(m) && r.World==world && r.SessionId==null && r.ActorId==m.Profile.ActorId &&
-            r.Tick==m.RetiredAt && r.IdentityRevision>0 && r.Revision==(m.Owner?.Revision??0) &&
+            r.Tick==m.RetiredAt && r.OpenStep is null or "unknown" && r.IdentityRevision>0 && r.Revision==(m.Owner?.Revision??0) &&
             ModuleCatalog.ValidId(r.EventId) && ModuleCatalog.ValidId(r.Reason) &&
             saved.Proof==LossProof(m,r) && lossEvents.Add(r.EventId),"Invalid terminal record.");
     }

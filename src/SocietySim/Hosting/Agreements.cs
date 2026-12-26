@@ -180,6 +180,12 @@ internal sealed partial class Behavior
 
     private long AgreementOver(Agreement a)=>Math.Max(a.Terms.Expires,AgreementEffectiveEnd(a));
 
+    private bool AgreementCanGo(Agreement a,out (bool Last,long End) at)
+    {
+        at=(false,AgreementOver(a));
+        return at.End<tick && !AgreementInUse(a,out at.Last);
+    }
+
     // Once a proposal has expired it can't be submitted again, so forgetting it can't bring it back.
     private void DropOldestAgreement()
     {
@@ -187,14 +193,13 @@ internal sealed partial class Behavior
         (bool Last,long End) best=default;
         foreach (var a in agreements.Values)
         {
-            (bool Last,long End) at=(false,AgreementOver(a));
-            if (at.End>=tick || AgreementInUse(a,out at.Last)) continue;
+            if (!AgreementCanGo(a,out var at)) continue;
             int order=at.CompareTo(best);
             if (drop!=null && (order>0 || order==0 && string.CompareOrdinal(a.Terms.ProposalId,drop.Terms.ProposalId)>0)) continue;
             drop=a;
             best=at;
         }
-        Require(drop!=null,"Agreement limit reached.");
+        Require(drop!=null,AgreementLimit.Reached());
         Forget(drop!);
     }
 
@@ -351,7 +356,8 @@ internal sealed partial class Behavior
             return Decide(p,tick,"defer","unavailable");
         var identity=ids.Resolve(new(ActorId:p.ActorId))!;
         var known=Look(m).Sightings.ToDictionary(s=>s.SiteId);
-        var routes=Routes(m.Place,known,p.ActorId);
+        // A danger today says nothing about the way on the day of the job.
+        var routes=Routes(m.Place,known,p.ActorId,careful:false);
         var neededPairs=new HashSet<(string ActionId,string TargetId)>();
         foreach (var t in p.Terms)
         {

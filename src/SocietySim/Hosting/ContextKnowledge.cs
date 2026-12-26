@@ -31,11 +31,16 @@ public sealed record Evidence(string Id, string Domain, string Basis, string Sou
     public string? CauseOf { get; init; }
     public long? SnapshotRevision { get; init; }
     public string? SourceName { get; init; }
+    /// <summary>Only if the question asked for reportFields.</summary>
+    public ReportFields? Report { get; init; }
     internal int? RelayHops { get; init; }
     internal string? RelayObserver { get; init; }
     internal string? RelayObserverName { get; init; }
     internal string? RelayBody { get; init; }
 }
+
+/// <summary>What a report says, without the sentence around it. The subject, the tick and the place are fields of the evidence itself.</summary>
+public sealed record ReportFields(string Predicate, string Value, int Confidence, int Hops, string? Speaker = null, string? Observer = null, string? Text = null);
 
 internal sealed class ContextKnowledge
 {
@@ -44,6 +49,8 @@ internal sealed class ContextKnowledge
     private readonly List<KnowledgeCard> publicCards = [];
     private readonly Dictionary<string, long> actorVersions = new(StringComparer.Ordinal);
     internal long LastTick { get; private set; }
+    // A lesson takes place at its tick. Any other card only says from when it's known, and that may still lie ahead.
+    internal long LastLessonTick { get; private set; }
     internal long PublicVersion { get; private set; }
     internal long ActorVersion(string actorId) => actorVersions.GetValueOrDefault(actorId);
     internal bool HasRecord(string id) => records.ContainsKey(id);
@@ -94,6 +101,7 @@ internal sealed class ContextKnowledge
         }
         records.Add(saved.RecordId, saved);
         if (saved.Tick > LastTick) LastTick = saved.Tick;
+        if (saved.LessonDepth != null && saved.Tick > LastLessonTick) LastLessonTick = saved.Tick;
         if (saved.Public)
         {
             publicCards.Add(saved);
