@@ -79,7 +79,7 @@ The group picks one project at a time:
 4. Then the one with the highest score.
 5. If two score the same, the one that they've begun, and then the lower ID.
 
-The score is the points of all lacks that it closes, minus the effort. If nothing that it closes is missing, the score is 0. How it went so far counts by the same [formula](autonomy-rules.md#plans-and-experience) as for an action: 2 × (wins + 1) / (wins + losses + 2). With a score of 0 or less they don't begin with it. But once they've begun, they go on until nothing that it closes is missing. If something else comes first in the meantime, they come back to it. Only when there has been enough does it need a score above 0 again.
+The score is the points of all lacks that it closes, minus the effort. If nothing that it closes is missing, the score is 0. How it went so far counts by the same [formula](autonomy-rules.md#plans-and-experience) as for an action: 2 × (wins + 1) / (wins + losses + 2). With a score of 0 or less they don't begin with it. But once they've begun, they go on until nothing that it closes is missing. If something else comes first in the meantime, they come back to it. Only when there has been enough does it need a score above 0 again. That nobody is in the group for a while, or that nobody knows how much there is, isn't enough yet. Whoever is there after that goes on with it, too.
 
 They begin with a project at the next `advanceAutonomy`. Until then, you can offer as many as you like in any order. A new revision changes a project, and they go on with it if they've begun. Give a finished project a new revision to offer it again.
 

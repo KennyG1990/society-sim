@@ -296,7 +296,9 @@ internal sealed partial class Behavior
     }
 
     private sealed record LackNow(GroupLack Lack, int? Have, long Enough, long Points, bool Missing, bool Pressing);
-    private sealed record ProjectNow(ProjectImage Project, long Score, bool Closes, bool Urgent);
+    /// <param name="Closes">Something that it closes is missing.</param>
+    /// <param name="Enough">They know that there's enough of everything that it closes. If nobody is there or something is unknown, nothing is missing, but it isn't enough either.</param>
+    private sealed record ProjectNow(ProjectImage Project, long Score, bool Closes, bool Urgent, bool Enough);
 
     // The same group with the same members always comes to the same result, and thinking twice changes nothing.
     private (GroupImage Group, LackNow[] Lacks, ProjectNow[] Projects) Review(GroupImage g, List<string> members, bool begins = false)
@@ -317,7 +319,8 @@ internal sealed partial class Behavior
         {
             var own = lacks.Where(l => l.Missing && p.Offer.Closes.Contains(l.Lack.LackId, StringComparer.Ordinal)).ToArray();
             long worth = own.Sum(l => l.Points) - (p.Offer.Effort ?? 0), wins = p.Wins ?? 0, losses = p.Losses ?? 0;
-            return new ProjectNow(p, own.Length == 0 ? 0 : (long)((Int128)worth * 2 * (wins + 1) / (wins + losses + 2)), own.Length > 0, own.Any(l => l.Pressing));
+            return new ProjectNow(p, own.Length == 0 ? 0 : (long)((Int128)worth * 2 * (wins + 1) / (wins + losses + 2)), own.Length > 0, own.Any(l => l.Pressing),
+                members.Count > 0 && lacks.All(l => !l.Missing && l.Have != null || !p.Offer.Closes.Contains(l.Lack.LackId, StringComparer.Ordinal)));
         }).ToArray();
         bool Began(ProjectNow p) => p.Project.Begun == true;
         // The effort is for beginning. If it also counted while they're at it, they'd stop shortly before there's enough, and begin again with the next bit that's missing.
@@ -334,11 +337,11 @@ internal sealed partial class Behavior
         GroupCause? Why(ProjectNow p) => !p.Closes ? new("enough") : pick is { Urgent: true } && !p.Urgent ? new("lack", Speaking(pick, lacks).First(l => l.Pressing).Lack.LackId)
             : !Wants(p) ? new("effort") : new("project", pick!.Project.Offer.ProjectId);
         // Once they see that there's enough, it's over, even if time hasn't gone on since.
-        bool? Unfinished(ProjectNow p) => !p.Closes ? null : !begins ? p.Project.Unfinished : p != pick && (Current(p) || p.Project.Unfinished == true) ? true : null;
+        bool? Unfinished(ProjectNow p) => p.Enough ? null : !begins ? p.Project.Unfinished : p != pick && (Current(p) || p.Project.Unfinished == true) ? true : null;
         open = [.. open.Select(p => p.Project.Over ? p : p with { Project = p == pick ? p.Project with { Begun = begins ? true : p.Project.Begun, Unfinished = Unfinished(p), Because = null }
             : p.Project with { Unfinished = Unfinished(p), Because = Began(p) ? Why(p) : null } })];
         string[] pressing = [.. lacks.Where(l => l.Pressing).Select(l => l.Lack.LackId)];
-        string? choice = pick?.Project.Offer.ProjectId, now = begins ? choice : open.Any(p => p.Closes && Current(p)) ? g.Current : null;
+        string? choice = pick?.Project.Offer.ProjectId, now = begins ? choice : open.Any(p => !p.Enough && Current(p)) ? g.Current : null;
         return (g with { Pressing = pressing.Length == 0 ? null : pressing, Choice = choice, Current = now, Projects = open.Length == 0 ? null : [.. open.Select(p => p.Project)] }, lacks, open);
     }
 

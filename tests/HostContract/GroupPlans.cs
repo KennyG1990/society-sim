@@ -332,6 +332,23 @@ internal static class GroupPlansContract
             seen.Count("places", 4); seen.Count("places", 3); seen.Count("meals", 12);
             Require(seen.To(3).Chosen == null && seen.Project("build") is { State: "waiting", Because.Kind: "effort" }, $"Interrupted {interrupted}, there was enough for a moment: {Text(seen.Plan)}");
         }
+        // Nobody measures the places for a while, or everybody leaves the group and others come. There has never been enough, so they go on with it afterwards, whether they were building right then or gathering.
+        foreach (string what in new[] { "nobody measures", "nobody is there" }) foreach (bool interrupted in new[] { false, true })
+        {
+            using var gone = new Camp(Path.Combine(directory, $"gone-{what.Replace(' ', '-')}-{interrupted}.sim"), members: 4, has: new() { ["meals"] = 12, ["places"] = 2 });
+            gone.Game.SetGroupPlan(FoodAndRest()); gone.Offer("gather", 1, "food");
+            Require(gone.Game.OfferProject(new(North, "build", 1, ["rest"]) { Effort = 20 }) && gone.To(1).Chosen == "build", $"Setup: they build. {Text(gone.Plan)}");
+            gone.Count("places", 3);
+            if (interrupted) { gone.Count("meals", 3); Require(gone.To(2).Chosen == "gather", $"Setup: food comes first. {Text(gone.Plan)}"); }
+            if (what == "nobody measures") Require(gone.Forget("places"), "Setup: nobody counts them.");
+            else for (int i = 0; i < 4; i++) Require(gone.Game.BindActor(new("m" + i, "m" + i, "person", ExpectedRevision: 1)), "Setup: they leave.");
+            gone.Count("meals", 12);
+            Require(gone.To(4).Chosen == null && gone.Project("build").State == "waiting", $"{what}, interrupted {interrupted}: {Text(gone.Plan)}");
+            gone.Reopen();
+            if (what == "nobody measures") gone.Count("places", 3);
+            else for (int i = 0; i < 4; i++) gone.Join("new" + i);
+            Require(gone.To(6).Chosen == "build" && gone.Project("build").Score == -5, $"{what}, interrupted {interrupted}, they go on: {Text(gone.Plan)}");
+        }
         // With "stay" they also leave it for something that's better. They haven't given it up, and when somebody else finishes it, it's over like any other.
         using var better = new Camp(Path.Combine(directory, "better.sim"), members: 4, has: new() { ["meals"] = 12, ["places"] = 2 });
         better.Game.SetGroupPlan(FoodAndRest(stay: 10));
