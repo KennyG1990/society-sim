@@ -10,6 +10,8 @@ internal static class MoodsReopenContract
 
     private static string Mood(EngineSession game) => System.Text.Json.JsonSerializer.Serialize(game.AffectStatus(new("ann")), EngineSession.Json);
 
+    private static string Norms(EngineSession game) => System.Text.Json.JsonSerializer.Serialize(game.CoalitionStatus(), EngineSession.Json);
+
     public static void Check(string directory)
     {
         byte[] first;
@@ -43,6 +45,7 @@ internal static class MoodsReopenContract
         }
         Switched();
         Retired();
+        Coalitions();
         Console.WriteLine("PASS: #629 moods open with and without memory");
     }
 
@@ -70,6 +73,25 @@ internal static class MoodsReopenContract
                 if (to.Contains("affect") && Mood(game) != mood) throw new Exception($"From {string.Join(", ", from)} to {string.Join(", ", to)}: {Mood(game)} instead of {mood}");
             }
         }
+    }
+
+    // The same for a coalition, if somebody has reported something that only they have seen, and memory goes off.
+    private static void Coalitions()
+    {
+        static HostManifest Without(params string[] modules) => new(1, "norms", ["actorIds", "witnesses"], modules);
+        using var game = EngineSession.Connect(Without("coalitions", "identity", "memory", "social"));
+        foreach (string who in new[] { "ann", "bob" }) game.BindActor(new(who, who, "person", Capabilities: ["witness"]));
+        game.Observe(new("theft", 1, "Bob took it.", ["ann"], Subject: "bob"));
+        game.DefineNorm(new("norm", 1, "no-theft", "conduct", 10, 8, 2, "Don't steal."));
+        if (!game.ReportNormBreach(new("breach", 1, "no-theft", "ann", "bob", "theft"))) throw new Exception("Setup: she reports it.");
+        byte[] save = game.ExportCheckpointBytes();
+        string view = Norms(game);
+        if (!view.Contains("witnessed")) throw new Exception($"Setup: she saw it herself: {view}");
+        using (var direct = EngineSession.OpenFromBytes(Without("coalitions", "identity", "social"), save))
+            if (Norms(direct) != view) throw new Exception($"Opened without memory: {Norms(direct)} instead of {view}");
+        using var again = EngineSession.OpenFromBytes(Without("identity", "memory", "social"), save);
+        again.Configure(Without("coalitions", "identity", "social"));
+        if (Norms(again) != view) throw new Exception($"Coalitions on, memory off: {Norms(again)} instead of {view}");
     }
 
     // The same for somebody who has retired, if behavior goes off.

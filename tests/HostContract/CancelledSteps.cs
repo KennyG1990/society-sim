@@ -95,10 +95,18 @@ internal static class CancelledStepsContract
         foreach (string? how in new[] { null, "transient", "structural" }) foreach (bool gone in new[] { true, false })
         {
             using var town = new Town(directory, "host", 1, known: gone, $"gone-{how}-{gone}");
-            if (gone) town.Detach("stall1");
+            if (gone)
+            {
+                // At the stall she'd see it.
+                for (int i = 0; i < 200 && town.Ada is not { Place: "home", Step: null }; i++) town.Play(town.Now + 1);
+                Require(town.Ada is { Place: "home", Step: null }, "Setup: she's home again.");
+                town.Detach("stall1");
+            }
             town.Hungry();
             long now = town.Now;
-            int most = town.Play(now + 6, _ => town.TakeBack(how));
+            int tried = 0;
+            int most = town.Play(now + 6, _ => { town.TakeBack(how); tried++; });
+            Require(tried > 0, $"Setup: she sets off, {(gone ? "gone" : "looking")}, {how ?? "nothing"}.");
             Require(most <= 2 && town.Now == now + 6, $"{(gone ? "The goods are gone" : "She's looking around")}, cancelled as {how ?? "nothing"}: {most} steps in one tick, {town.Now - now} ticks later.");
         }
         // After the second one she thinks again in the very next tick.

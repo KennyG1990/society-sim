@@ -348,7 +348,7 @@ public sealed partial class EngineSession : IDisposable
         var nextCoalitions = selected.Contains("coalitions") ? coalitions ??
             (image.Coalitions == null ? new CoalitionsBook() : CoalitionsBook.Restore(
                 image.Coalitions, nextIds!, nextSocial!, nextLifecycle,
-                RetiredWithoutExit(nextBehavior ?? behavior, image, nextSocial!, nextLifecycle),
+                RetiredWithoutExit(nextBehavior, image, nextSocial!, nextLifecycle),
                 (obs, off, ev, at, reqSite, breachSite, sc) =>
                     CoalitionEvidenceBasis(obs, off, ev, at, reqSite, breachSite,
                         nextMemory ?? memory ?? (image.Memory == null ? null : PersonalMemory.Restore(image.Memory)), nextSocial!, sc))) : null;
