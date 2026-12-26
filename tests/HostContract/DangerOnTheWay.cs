@@ -678,7 +678,7 @@ internal static partial class DangerOnTheWayContract
         }
         // Without rivals a goal only counts while they want something, and they never think on where they left off. On the way they get two more
         // things to think about, so they don't get to the toy any more.
-        foreach (int budget in new[] { 7, 8 })
+        foreach (int budget in new[] { 9, 10 })
         {
             using var land = new Land(Path.Combine(root, $"slow-alone-{budget}.sim"), "home-hall:3 hall-attic:4", "", more: "toy-attic altar-hall leaf-hall");
             land.Learn("hall", "attic");
@@ -728,7 +728,7 @@ internal static partial class DangerOnTheWayContract
             land.Report(3, 100);
             land.Game.AddNeed(new(Me, "joy", 80));
             land.Lose("food", 60);
-            Think(land, 6, rivals: false, importance: 5);
+            Think(land, 8, rivals: false, importance: 5);
             for (int i = 0; i < 40 && land.Mind.Step is not { Destination: "hall" }; i++) land.To(land.Now + 1);
             Require(land.Mind.Step is { Destination: "hall" }, $"Setup: on the way to the toy. {land}");
             land.Game.ReconcileTarget(new("danger", "toy-hall", 50, 2, land.Now, "host", "a new one"));
@@ -1212,7 +1212,7 @@ internal static partial class DangerOnTheWayContract
             Then(land, "attic", $"A lot to do in the hall, budget {budget}");
         }
         // By the time they get to the hall they don't want the toy any more. They have time to think that over, but not about everything there is.
-        foreach (int budget in new[] { 4, 12, 13, 14, 15, 28, 60 })
+        foreach (int budget in new[] { 4, 19, 20, 21, 22, 35, 67 })
         {
             using var land = new Land(Path.Combine(root, $"smaller-over-{budget}.sim"), "home-hall:3 hall-attic:6 attic-barn:1 barn-cellar:1 cellar-shed:1", "", more: "toy-attic");
             land.Learn("hall", "attic", "barn", "cellar", "shed");
@@ -1224,7 +1224,7 @@ internal static partial class DangerOnTheWayContract
             Require(land.Game.SetAmbition(new(Me, "joy", 2, land.Now + 4_000, 5, Depth: 3, Budget: budget) { Rivals = [new("pay", land.Now + 4_000)] }), "Setup: slower.");
             Require(land.Game.ReportNeedDelta(new("danger", "cured", Me, "joy", 18, land.Now, "host", "a gift")), "Setup: cured.");
             for (int i = 0; i < 30 && land.Log.Count(e => e.Kind == "arrived") < 2; i++) land.To(land.Now + 1);
-            Require(land.Log.Where(e => e.Kind == "arrived").Select(e => e.SiteId).SequenceEqual(["hall", budget < 13 ? "attic" : "home"]), $"The toy isn't worth it any more, budget {budget}: {land}");
+            Require(land.Log.Where(e => e.Kind == "arrived").Select(e => e.SiteId).SequenceEqual(["hall", budget < 20 ? "attic" : "home"]), $"The toy isn't worth it any more, budget {budget}: {land}");
         }
     }
 

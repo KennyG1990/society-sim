@@ -813,14 +813,26 @@ internal sealed partial class Behavior
     // get to a roof behind a place they have forgotten.
     private Mind KeepRoads(Mind mind)
     {
+        // The same goes for the way back to where they wait for an order (#503).
+        if (mind.WaitsAt is { } waits) mind = mind with { WaitsAt = waits with { Roads = Kept(mind, waits.Roads, _ => true) } };
         if ((mind.Shelter ?? mind.Looked) is not { CheckedSites: { } looked } search || !AnyGlobalHazardActive()) return mind;
-        var forgotten = mind.Sightings.Where(s => tick - s.Tick >= World.Retention && (s.Sheltered == true || looked.Contains(s.SiteId, StringComparer.Ordinal)))
-            .Select(s => new ShelterRoads(s.SiteId, s.Exits, s.Costs) { Sheltered = s.Sheltered }).ToArray();
-        if (forgotten.Length == 0 && search.Roads?.Any(r => r.SiteId == mind.Place) != true) return mind;
-        ShelterRoads[] roads = [.. forgotten.Concat(search.Roads ?? []).Where(r => r.SiteId != mind.Place).DistinctBy(r => r.SiteId, StringComparer.Ordinal)
-            .OrderBy(r => r.SiteId, StringComparer.Ordinal)];
-        search = search with { Roads = roads.Length == 0 ? null : roads };
+        search = search with { Roads = Kept(mind, search.Roads, s => s.Sheltered == true || looked.Contains(s.SiteId, StringComparer.Ordinal)) };
         return mind.Shelter != null ? mind with { Shelter = search } : mind with { Looked = search };
+    }
+
+    private ShelterRoads[]? Kept(Mind mind, ShelterRoads[]? roads, Func<Sighting, bool> which)
+    {
+        var forgotten = mind.Sightings.Where(s => tick - s.Tick >= World.Retention && which(s)).Select(s => new ShelterRoads(s.SiteId, s.Exits, s.Costs) { Sheltered = s.Sheltered }).ToArray();
+        if (forgotten.Length == 0 && roads?.Any(r => r.SiteId == mind.Place) != true) return roads;
+        roads = [.. forgotten.Concat(roads ?? []).Where(r => r.SiteId != mind.Place).DistinctBy(r => r.SiteId, StringComparer.Ordinal).OrderBy(r => r.SiteId, StringComparer.Ordinal)];
+        return roads.Length == 0 ? null : roads;
+    }
+
+    private Dictionary<string, Sighting> With(Dictionary<string, Sighting> known, ShelterRoads[] roads)
+    {
+        known = new(known, StringComparer.Ordinal);
+        foreach (var r in roads) known.TryAdd(r.SiteId, new(r.SiteId, tick, r.Exits, []) { Costs = r.Costs, Sheltered = r.Sheltered });
+        return known;
     }
 
     // Whoever has set off to look for a roof goes on to that place, even if the storm is weaker for a moment. Otherwise they'd turn back and forth
@@ -852,8 +864,7 @@ internal sealed partial class Behavior
         string[] nextChecked = [.. checkedSet.Order(StringComparer.Ordinal)];
         if (roads != null)
         {
-            known = new(known, StringComparer.Ordinal);
-            foreach (var r in roads) known.TryAdd(r.SiteId, new(r.SiteId, tick, r.Exits, []) { Costs = r.Costs, Sheltered = r.Sheltered });
+            known = With(known, roads);
             allRoutes = Routes(mind.Place, known, id);
         }
 
@@ -1056,17 +1067,21 @@ internal sealed partial class Behavior
                 Require(sites.ContainsKey(cs) && seen.Add(cs), "Invalid checked shelter site.");
             }
         }
-        if (sh.Roads == null) return;
+        if (sh.Roads != null) CheckRoads(sh.Roads, r => r.Sheltered == true || sh.CheckedSites?.Contains(r.SiteId, StringComparer.Ordinal) == true, "Invalid roads on the way to shelter.");
+    }
+
+    private void CheckRoads(ShelterRoads[] roads, Func<ShelterRoads, bool> belongs, string message)
+    {
         string? before = null;
-        foreach (var r in sh.Roads)
+        foreach (var r in roads)
         {
-            Require(r is { SiteId: not null, Exits: not null } && (r.Sheltered == true || r.Sheltered == null && sh.CheckedSites?.Contains(r.SiteId, StringComparer.Ordinal) == true) &&
+            Require(r is { SiteId: not null, Exits: not null, Sheltered: not false } && belongs(r) &&
                 (before == null || string.CompareOrdinal(before, r.SiteId) < 0) && r.Exits.Length <= MaxNeighborsPerSite &&
                 r.Exits.All(x => x != null && Map.HasExit(r.SiteId, x)) && r.Exits.Distinct(StringComparer.Ordinal).Count() == r.Exits.Length &&
                 (r.Costs ?? []).All(c => c != null && r.Exits.Contains(c.To) && c.Ticks is > 1 and <= 10_000) &&
-                (r.Costs ?? []).Select(c => c.To).Distinct(StringComparer.Ordinal).Count() == (r.Costs?.Length ?? 0), "Invalid roads on the way to shelter.");
+                (r.Costs ?? []).Select(c => c.To).Distinct(StringComparer.Ordinal).Count() == (r.Costs?.Length ?? 0), message);
             before = r.SiteId;
         }
-        Require(sh.Roads.Length > 0, "Invalid roads on the way to shelter.");
+        Require(roads.Length > 0, message);
     }
 }

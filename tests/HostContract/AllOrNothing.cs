@@ -109,7 +109,7 @@ internal static class AllOrNothingContract
             Require(game.DeliverDelayedMessages(new("post", 2)).DeliveredCount == 1 && game.RecordSocial(new("well", 2, "bo", "see", Subject: "well", Predicate: "state", Value: "dry")), "Setup: a letter.");
             string Bo() => JsonSerializer.Serialize(game.ReadSocial(new("bo")));
             foreach (var e in new SocialEvent[] { new("netmsg/m1", 3, "bo", "see", Subject: "mill", Predicate: "door", Value: "open") { Occurrence = "door" }, new("netmsg/m1", 3, "bo", "contest", "ann", "town"), new("netmsg/m1", 3, "bo", "withdraw", Reference: "well") })
-                Refused(game, () => game.RecordSocial(e), "The actor already has a report with this ID.", Bo);
+                Refused(game, () => game.RecordSocial(e), "Invalid social event: the actor already has a report with this ID.", Bo);
             Require(game.RecordSocial(new("other", 3, "ann", "see", Subject: "mill", Predicate: "door", Value: "ajar") { Occurrence = "door" }), "What happened at the door is still open.");
             Require(game.RecordSocial(new("look", 3, "bo", "see", Subject: "mill", Predicate: "door", Value: "open")), "It works with another ID.");
             game.Save();

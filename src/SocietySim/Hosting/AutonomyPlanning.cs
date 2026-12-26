@@ -39,9 +39,29 @@ internal sealed partial class Behavior
         var retained = mind.Sightings.Where(s => s.SiteId != mind.Place && tick - s.Tick < World.Retention);
         if (CurrentMapRevision > 0 || passages.Count > 0)
             current=ObserveMap(mind.Profile.ActorId,current,site,mind.Sightings.FirstOrDefault(s=>s.SiteId==mind.Place && tick-s.Tick<World.Retention),retained);
-        var updated = CheckDirections(KeepRoads(mind) with { Sightings = [.. retained, current] },current);
+        var updated = CheckDirections(KeepRoads(mind) with { Sightings = [.. retained, current], Faded = Fade(mind) },current);
         if (discretionaryActors.Count > 0) updated = UpdateSeenPeers(updated);
         return updated;
+    }
+
+    // They forget what a place was like and where it leads, but not when they were there last. Of those they haven't seen for longest, they forget that as well.
+    internal const int MaxFaded = 256;
+    private FadedPlace[]? Fade(Mind mind)
+    {
+        var gone = mind.Sightings.Where(s => tick - s.Tick >= World.Retention).Select(s => new FadedPlace(s.SiteId, s.Tick)).ToArray();
+        if (gone.Length == 0 && mind.Faded?.Any(p => p.SiteId == mind.Place) != true) return mind.Faded;
+        FadedPlace[] faded = [.. gone.Concat(mind.Faded ?? []).Where(p => p.SiteId != mind.Place).OrderByDescending(p => p.Tick)
+            .ThenBy(p => p.SiteId, StringComparer.Ordinal).DistinctBy(p => p.SiteId, StringComparer.Ordinal).Take(MaxFaded)];
+        return faded.Length == 0 ? null : faded;
+    }
+
+    // Where they'd look first. Whatever they've never seen or have forgotten counts, and near places come first. But the longer they haven't been somewhere, the
+    // farther they'd go for it: one tick of the way for every 30 ticks. Otherwise they could walk the same round for good on a map that's too large to remember (#559).
+    private IEnumerable<Route> UnseenFirst(Mind mind, List<Route> routes)
+    {
+        if (mind.Faded == null) return routes;
+        var last = mind.Faded.ToDictionary(p => p.SiteId, p => p.Tick, StringComparer.Ordinal);
+        return routes.OrderBy(r => 30L * r.Distance + last.GetValueOrDefault(r.Place));
     }
 
     // A remembered exit is enough to explore. Stock and further exits stay hidden until a visit.
@@ -96,7 +116,7 @@ internal sealed partial class Behavior
                         if (p.State!="ready" || p.Version!=rule.Version) continue;
                         rule=Remaining(rule,p.Completed);
                     }
-                    if (!includeGoals && liveRight==null && mind.Goals?.Any(g=>Matches(g.Rule,rule.ActionId,target.TargetId))==true) continue;
+                    if (!includeGoals && liveRight==null && KeptForPromise(mind,actor,rule,target.TargetId,route.Distance,identity,known,routes)) continue;
                     if (target.Available < rule.Units || (rule.RequiredTag != null && !identity.Tags.Contains(rule.RequiredTag))) continue;
                     if (actor.Avoid is { } avoid && avoid.Until > tick && avoid.TargetId == target.TargetId &&
                         avoid.ActionId == rule.ActionId && avoid.Version == rule.Version) continue;
@@ -295,12 +315,13 @@ internal sealed partial class Behavior
         return HasDefinedSustainedReliefForNeed(needId, actor, identity);
     }
 
-    private Route? NextExplorableRoute(string id, List<Route> routes, Dictionary<string, Sighting> known, bool hazardActive, Func<Route, bool>? also = null)
+    private Route? NextExplorableRoute(Mind mind, List<Route> routes, Dictionary<string, Sighting> known, bool hazardActive, Func<Route, bool>? also = null)
     {
+        string id = mind.Profile.ActorId;
         Route? Open(Route r) => known.ContainsKey(r.Place) || hazardActive && !SafeToExplore(r.Place, known) ? null
             : also == null ? r : Ways(r, routes[0].Place, known, id, hazardActive).FirstOrDefault(also);
         Route? avoided = null;
-        foreach (var r in routes)
+        foreach (var r in UnseenFirst(mind, routes))
         {
             if (Open(r) is not { } way) continue;
             if (society?.Avoid(id, r.Place, tick) != true) return way;
@@ -312,12 +333,12 @@ internal sealed partial class Behavior
     // Where someone looks around for the sake of a need. They only go where they can still be on time for every later
     // commitment that is worth more than the need, less the way (#425).
     private Route? ExploreInTime(Mind mind, Dictionary<string, Sighting> known, List<Route> routes, List<Appointment> later, long need, bool hazardActive, long hereHazardScore) =>
-        NextExplorableRoute(mind.Profile.ActorId, routes, known, hazardActive, r => HazardAllows(r, need - r.Distance, hereHazardScore) &&
+        NextExplorableRoute(mind, routes, known, hazardActive, r => HazardAllows(r, need - r.Distance, hereHazardScore) &&
             later.All(a => a.Value <= need - r.Distance || LeavesTimeFor(a, r, known, need - r.Distance)));
 
     // Nothing they know of would help, or not enough to be worth the way. So any commitment is worth more, and no danger is worth it.
     private Route? LookAnywhere(Mind mind, Dictionary<string, Sighting> known, List<Route> routes, Func<List<Appointment>> later, bool nothingLeft, bool hazardActive) =>
-        nothingLeft ? NextExplorableRoute(mind.Profile.ActorId, routes, known, hazardActive, r => r.Danger == 0)
+        nothingLeft ? NextExplorableRoute(mind, routes, known, hazardActive, r => r.Danger == 0)
             : ExploreInTime(mind, known, routes, later(), 0, hazardActive, 0);
 
     // Everything they start leaves time for every later commitment that is worth more (#427). With two steps, that's the end
@@ -346,23 +367,45 @@ internal sealed partial class Behavior
 
     // Whether there is an unseen place they'd go to now, for a need or for an open commitment they know no place for.
     // A later commitment worth more can rule out all of them. Then it's no reason to get up, or to stay up. Someone with an
-    // order in hand works on that instead, and waits if they can't, unless they've handed it in or it's dangerous where they are.
+    // order in hand works on that instead, and waits if they can't, unless they've handed it in, it's dangerous where they are, or a need is at 0.
     private bool WouldExplore(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known,
         List<Route> routes, Func<List<Appointment>> later, bool hazardActive, long hereHazardScore)
     {
         string id = mind.Profile.ActorId;
         bool assigned = carrying.TryGetValue(id, out var key);
-        if (NextExplorableRoute(id, routes, known, hazardActive) == null) return false;
+        if (NextExplorableRoute(mind, routes, known, hazardActive) == null) return false;
         if (hereHazardScore == 0 && assigned && batches[key!] is { Deposit: null } order)
         {
             long value = OrderValue(mind, identity, order);
-            return FindWork(mind, order, identity, known, routes, out _, dares: hazardActive ? way => HazardAllows(way, value, 0) : null) != null;
+            return FindWork(mind, order, identity, known, routes, out _, dares: hazardActive ? way => HazardAllows(way, value, 0) : null) != null ||
+                FindUncoveredNeedExploration(mind, actor, identity, known, routes, null, later, hazardActive, 0, 0, out _, out _, out _, out bool atZero) && atZero;
         }
         return FindUncoveredNeedExploration(mind, actor, identity, known, routes, null, later, hazardActive, hereHazardScore, 0,
                 out _, out _, out _, out bool nothingLeft) ||
             // In danger they look for shelter before they look around for no particular reason.
-            hereHazardScore == 0 && LookAnywhere(mind, known, routes, later, nothingLeft, hazardActive) != null ||
+            hereHazardScore == 0 && PromisedSoon(mind, actor, identity, known, routes, hereHazardScore).Count == 0 && LookAnywhere(mind, known, routes, later, nothingLeft, hazardActive) != null ||
             !assigned && FindPlaceSearch(mind, actor, identity, known, routes, 0, later, hazardActive, hereHazardScore) != null;
+    }
+
+    // The needs at 0 that something helps which they know of, and have promised for a moment that comes soon. They don't look around for these before that.
+    private HashSet<string> PromisedSoon(Mind mind, Participant actor, ActorIdentity identity, Dictionary<string, Sighting> known, List<Route> routes, long hereHazardScore)
+    {
+        if (mind.Goals == null || !actor.Levels.Any(l => Level(l, tick) == 0)) return [];
+        var seen = Survey(mind, identity, known, routes);
+        if (seen.Soon is { } before && before.Here == hereHazardScore) return before.Needs;
+        var soon = new HashSet<string>(StringComparer.Ordinal);
+        bool danger = hazards.Count > 0 && AnyActiveHazards();
+        foreach (var o in seen.All)
+        {
+            var helped = o.Rule.Effects.Where(e => HelpsAtZero(actor, [e])).Select(e => e.NeedId).ToArray();
+            if (helped.Length == 0 || NeverWorked(mind, o.Rule, o.Target) || !MeantForSoon(mind, actor, o.Rule, o.Target.TargetId, o.Route.Distance, identity, known, routes)) continue;
+            long score = Score(actor, o.Rule, tick + o.Route.Distance, o.Route.Distance, o.FamilyOverride);
+            // If they won't go there when the time comes, because of the danger, there's nothing to wait for.
+            long worth = score + mind.Goals.Where(g => Matches(g.Rule, o.Rule.ActionId, o.Target.TargetId) && StillToCome(g) != null).Max(g => g.Rule.Importance * 100L - g.Rule.EstimatedCost);
+            if (score > 0 && (!danger || Ways(o.Route, mind.Place, known, identity.ActorId, true).Any(way => HazardAllows(way, worth, hereHazardScore)))) soon.UnionWith(helped);
+        }
+        seen.Soon = (hereHazardScore, soon);
+        return soon;
     }
 
     private bool FindUncoveredNeedExploration(
@@ -386,7 +429,7 @@ internal sealed partial class Behavior
         exploreScore = 0;
         exploreNeedId = null;
         string id = mind.Profile.ActorId;
-        exploreRoute = NextExplorableRoute(id, routes, known, hazardActive);
+        exploreRoute = NextExplorableRoute(mind, routes, known, hazardActive);
         if (exploreRoute == null) return false;
 
         var coveredNeeds = new HashSet<string>(StringComparer.Ordinal);
@@ -419,6 +462,7 @@ internal sealed partial class Behavior
             foreach (var e in told.Effects)
                 if (e.Delta > 0)
                     coveredNeeds.Add(e.NeedId);
+        coveredNeeds.UnionWith(PromisedSoon(mind, actor, identity, known, routes, hereHazardScore));
         if (sustainedRulesByVersion.Count > 0)
             AddSustainedCoveredNeeds(mind, actor, identity, known, routes, hazardActive, hereHazardScore, coveredNeeds);
 
@@ -446,7 +490,7 @@ internal sealed partial class Behavior
         // A need at 0 doesn't wait. If commitments come up so often that the way never fits in between, it would stay at 0 for good.
         long worth = bestScore + nearest;
         exploreRoute = nothingLeft
-            ? NextExplorableRoute(id, routes, known, hazardActive, r => HazardAllows(r, worth - r.Distance, hereHazardScore))
+            ? NextExplorableRoute(mind, routes, known, hazardActive, r => HazardAllows(r, worth - r.Distance, hereHazardScore))
             : ExploreInTime(mind, known, routes, later(), worth, hazardActive, hereHazardScore);
         if (exploreRoute == null) return false;
         bestScore = worth - exploreRoute.Distance;
@@ -490,7 +534,7 @@ internal sealed partial class Behavior
                 bool captureExchange = SocialExchangeActive?.Invoke() == true;
                 if (society.Converse(id, page.Distinct().Where(x => NetworkTransit?.Invoke(x) != true && !HasSustainedOccupancy(x)), mind.Turns, tick, directory, captureExchange, out var exchange) &&
                     captureExchange)
-                    SocialExchangeDelta?.Invoke(tick, exchange.Speaker, exchange.Listener, mind.Place, exchange.ExchangeKind, exchange.SubjectId);
+                    SocialExchangeDelta?.Invoke(tick, exchange.Speaker, exchange.Listener, mind.Place, exchange.ExchangeKind, exchange.SubjectId, exchange.Private);
                 mind=mind with { ContactCursor=page.LastOrDefault() };
             }
             var here = mind.Sightings[^1];
@@ -612,15 +656,24 @@ internal sealed partial class Behavior
         // If nothing they know of helps a need, they would explore for it. That can be worth more than a search or a lead.
         // It's 0 if they wouldn't do it now.
         // If they have been told where to do something about a need, that's a better chance than looking around.
-        long Unmet(bool idle, bool kept, ActionRule? told = null) => wants && assetOffer == null && !thinking && !kept && (plan != null || bestSus != null || hereSeverity > 0 || idle) &&
-            FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
-                hazardActive, hereHazardScore, hereSeverity, out _, out long worth, out _, out _, told) ? worth : 0;
+        long Unmet(bool idle, bool kept, ActionRule? told = null) => (plan != null || bestSus != null || hereSeverity > 0 || idle) && Looks(kept, told, out long worth, out _) ? worth : 0;
+        bool Looks(bool kept, ActionRule? told, out long worth, out bool atZero)
+        {
+            worth = 0;
+            atZero = false;
+            return wants && assetOffer == null && !thinking && !kept && FindUncoveredNeedExploration(mind, actor, identity, known, routes, plan, Later,
+                hazardActive, hereHazardScore, hereSeverity, out _, out worth, out _, out atZero, told);
+        }
         bool assigned=carrying.TryGetValue(id,out var key);
         // As long as they have work to do for an order, they stay with it if they can't go on. Nobody stays where it's dangerous.
         bool holds=assigned && batches[key!].Deposit==null && hereSeverity==0;
         bool stuck=false;
+        // While they're stuck with their order, they look for something for a need at 0.
+        bool lacks=false;
+        Route? back=null;
         // What their order is worth, and when they'd be done with it.
         long orderWorth=0;
+        if (mind.WaitsAt!=null && mind.WaitsAt.OrderId!=key) mind=mind with { WaitsAt=null };
         var times=new OrderTimes();
         Func<Route,bool>? worthTheWay=null;
         int? staying=null;
@@ -632,7 +685,9 @@ internal sealed partial class Behavior
             var required=new HashSet<string>(StringComparer.Ordinal);
             long value=orderWorth=OrderValue(mind,identity,b);
             if (hazardActive) worthTheWay=way=>HazardAllows(way,value,hereHazardScore);
-            var choice=FindWork(mind,b,identity,known,routes,out string blocker,shortages:required,dares:worthTheWay,times:times);
+            // They know the way back to where they waited, also if they'd have forgotten it by now.
+            var ways=mind.WaitsAt?.Roads is {} old ? With(known,old) : known;
+            var choice=FindWork(mind,b,identity,ways,ReferenceEquals(ways,known) ? routes : Routes(mind.Place,ways,id),out string blocker,shortages:required,dares:worthTheWay,times:times);
             // Work ends a visit even while it can't start. Otherwise the order interrupts the same visit again and again (#391).
             string workReason=b.ShortageTicketId!=null ? "shortage" : "order";
             if (blocker=="capacityHeld" && b.Deposit==null && assetOffer==null)
@@ -674,9 +729,61 @@ internal sealed partial class Behavior
             // Where it's too dangerous for the order, they don't have to look every tick whether they could go on.
             stuck=choice==null && b.Deposit==null && value>hereHazardScore;
             bool kept=Protected();
+            // Whoever has set off for a meal eats first, unless they'd get less of the order done that way. A workshop that opens and closes would have them
+            // walk back and forth for good.
+            if (works && choice!.Path.Distance>0 && plan is { First: { } meal } && !(mind.Goals!=null && mind.Choice?.Reason=="commitment") &&
+                mind.LastResult?.Step?.NextAction==meal.Rule.ActionId &&
+                tick+meal.Route.Distance+meal.Rule.Duration is var fed && ApplyNeedEffects(actor.Levels,meal.Rule.Effects,fed) is {} after &&
+                Done(meal.Route.Place,fed,after)>=Done(mind.Place,tick,actor.Levels))
+                works=false;
+            Route? WayBack() => (ReferenceEquals(ways,known) ? routes : Routes(mind.Place,ways,id)).FirstOrDefault(r=>r.Place==mind.WaitsAt!.SiteId);
+            int Done(string place,long at,LevelState[] levels) => GetsTo(mind,b,identity,ways,worthTheWay,new(place,at,levels,[],false));
+            // Whoever has come for the order waits for it here. If they left for something they don't know of, or for something that has never worked, they'd
+            // have to turn around once more when the workshop opens. But they only wait half as long as they remember a place, so that they still know others.
+            bool came=choice==null && required.Count==0 && previous.Choice?.GoalId==key && mind.LastResult is { Kind: "arrived", Step.Purpose: "seek" } last &&
+                2*(tick-last.Tick)<World.Retention;
+            if (came && plan!=null && NeverWorked(mind,plan.First.Rule,plan.First.Target)) plan=null;
+            if (came && bestSus?.Score<=value) bestSus=null;
+            if (!works && !came)
+            {
+                bool worthIt=Looks(kept,null,out _,out bool nothingLeft);
+                lacks=nothingLeft && (worthIt || LookAnywhere(mind,known,routes,Later,true,hazardActive)!=null);
+            }
+            if (works && choice!.Path.Distance==0 || mind.Place==mind.WaitsAt?.SiteId) mind=mind with { WaitsAt=null };
+            // Whoever has set off to go on with it waits there, also if it closes again while they're on the way.
+            else if (works && mind.WaitsAt is {} left) mind=mind with { WaitsAt=left with { SiteId=choice!.Path.Place } };
+            // If a road is closed here that they'd need for the order, this is where they'd see it open again, so they wait here. But only if they know how it goes
+            // on behind it, because whoever waits here forgets the roads that they've only kept for the way back.
+            else if (stuck && mind.WaitsAt!=null && known[mind.Place] is { Closed: { } shut } look)
+            {
+                var open=new Dictionary<string,Sighting>(known,StringComparer.Ordinal) { [mind.Place]=look with { Exits=[..look.Exits,..shut] } };
+                if (FindWork(mind,b,identity,open,WeightedRoutes(mind.Place,open,null),out _)!=null) mind=mind with { WaitsAt=mind.WaitsAt with { SiteId=mind.Place } };
+            }
+            if (lacks) holds=false;
+            // Whoever has left meanwhile comes back to where they waited. If they know when the order can go on, that mustn't make it any later.
+            else if (stuck && plan==null && assetOffer==null && mind.WaitsAt!=null)
+            {
+                // Behind a one-way road they may not know any way back. Then they look for one, as long as that leaves time for what they've promised.
+                // If there's nothing left to look at, they wait where a road is closed that they'd need.
+                back=WayBack() is not {} liked ? LookAnywhere(mind,known,routes,Later,false,hazardActive) ?? ToClosedRoad()
+                    : Ways(liked,mind.Place,ways,id,hazardActive).FirstOrDefault(r=>r.Danger==0 && Later().All(a=>CanGoHome(a,r,ways)) &&
+                        (Finished(mind.Place,tick) is not {} soonest || Finished(r.Place,tick+r.Distance)<=soonest));
+                Route? ToClosedRoad()
+                {
+                    var open=ways.ToDictionary(p=>p.Key,p=>p.Value.Closed is {} shut ? p.Value with { Exits=[..p.Value.Exits,..shut] } : p.Value,StringComparer.Ordinal);
+                    return WeightedRoutes(mind.Place,open,null).FirstOrDefault(r=>r.Place==mind.WaitsAt!.SiteId) is {} way && known[mind.Place].Exits.Contains(way.First) &&
+                        way.Danger==0 && Later().All(a=>CanGoHome(a,way,open)) ? way : null;
+                }
+                long? Finished(string place,long at)
+                {
+                    var when=new OrderTimes();
+                    FindWork(mind,b,identity,ways,Routes(place,ways,id),out _,dares:worthTheWay,times:when,then:new(place,at,actor.Levels,[],true));
+                    return when.Done?.At;
+                }
+            }
             if (mind.Directions!=null &&
                 Investigate(ref mind,identity,actor,known,routes,threshold,ref depart,choice?.Path ?? bestSus?.Route,hazardActive,hereHazardScore,Later,
-                    told => works ? 0 : Unmet(waiting==0 && b.Deposit!=null, kept, told),plan) is {} lead)
+                    told => works ? 0 : Unmet(lacks || waiting==0 && b.Deposit!=null, kept, told),plan) is {} lead)
             {
                 carryingRoute=lead;
                 plan=null;
@@ -713,6 +820,11 @@ internal sealed partial class Behavior
             }
             else if (plan!=null && mind.Goals==null && assetOffer==null)
                 mind=mind with { Choice=new(tick,"need",Value:plan.Value) };
+            else if (back!=null)
+            {
+                mind=mind with { Choice=new(tick,blocker,key,bDeadline) };
+                carryingRoute=back;
+            }
             else if (holds && plan==null && waiting==0 && assetOffer==null && bestSus == null && ToLeaveFor()==null)
                 return ClearDiscretionaryForPreemption(mind,workReason) with { Due=tick+1,Priority=Urgency(mind.Profile,tick+1),
                     Choice=new(tick,blocker,key,bDeadline) };
@@ -891,8 +1003,10 @@ internal sealed partial class Behavior
         }
         if (!assigned && carryingRoute==null && !blockedForShelter && Coordinator != null && Coordinator.TryOrganize(mind, plan == null && waiting == 0 && exploreOverrideRoute == null))
             return ClearDiscretionaryForPreemption(mind, "shared") with { Due = tick + 1, Priority = Urgency(mind.Profile, tick + 1) };
-        // With an order in hand they wait where they are, or leave for a commitment. They don't go home or look around instead.
-        bool staysPut = holds || assigned && waiting > 0;
+        // With an order in hand they wait where they are, or leave for a commitment. They don't go home, and they only look around for a need at 0.
+        // The same if what helps a need at 0 is promised for a moment that comes soon. Then they only look around for something else they need.
+        bool soon = wants && PromisedSoon(mind, actor, identity, known, routes, hereHazardScore).Count > 0;
+        bool staysPut = holds || assigned && waiting > 0 && !lacks;
         if (route == null && wants && !thinking && !blockedForShelter && !staysPut)
         {
             if (FindUncoveredNeedExploration(mind, actor, identity, known, routes, null, Later,
@@ -902,7 +1016,7 @@ internal sealed partial class Behavior
                 route = uncFallbackRoute;
                 exploreNeedId = uncFallbackNeed;
             }
-            else if (waiting == 0)
+            else if (waiting == 0 && !soon)
                 route = LookAnywhere(mind, known, routes, Later, nothingLeft, hazardActive);
         }
         bool higherPriorityActive = wants || assigned || plan != null || carryingRoute != null || blockedForShelter ||
@@ -932,7 +1046,7 @@ internal sealed partial class Behavior
         }
         if (route == null && plan == null && !blockedForShelter)
         {
-            if (mind.Place != mind.Profile.Home && !staysPut && !thinking)
+            if (mind.Place != mind.Profile.Home && !staysPut && !soon && !thinking)
                 route = routes.Where(r => r.Place == mind.Profile.Home).SelectMany(r => Ways(r, mind.Place, known, id, hazardActive)).FirstOrDefault(r => r.Danger == 0);
             // They can be far from home, or close to where they have to be next. Going home first could make them late.
             if (route != null && Later().Any(a => !CanGoHome(a, route, known))) route = null;
@@ -947,6 +1061,7 @@ internal sealed partial class Behavior
                 : exploreNeedId != null ? "explore"
                 : route.Place == mind.Profile.Home ? "return"
                 : "explore";
+            if (stuck && (lacks || mind.Choice?.Reason == "need")) mind = mind with { WaitsAt = mind.WaitsAt ?? new(mind.Place, key!) };
             var walk = new PendingStep("", purpose, route.First, tick + Travel(known[mind.Place],route.First), plan?.First.Target.TargetId,
                 NextAction: plan?.First.Rule.ActionId, ContextId: context) { MapRevision=CurrentMapRevision==0?null:CurrentMapRevision,
                     TravelTicks=Journey(id)==null?null:Travel(known[mind.Place],route.First),
