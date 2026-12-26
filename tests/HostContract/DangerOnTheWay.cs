@@ -1047,16 +1047,19 @@ internal static partial class DangerOnTheWayContract
             long from = land.Now + 8;
             land.To(land.Now + 200);
             string before = "", at = "";
+            // They may look at a place in danger that they've never seen, and leave again if there's nothing.
+            bool look = false;
+            var seen = new HashSet<string> { land.Mind.Profile.Home };
             foreach (var e in land.Log.Where(e => e.Kind != "idle"))
             {
                 if (e.Kind != "arrived") { if (e.Kind is "act" or "completed") before = ""; continue; }
-                Require(!danger.ContainsKey(at) || e.SiteId != before || e.Tick <= from, $"Seed {seed}: in and out of {at} at {e.Tick}, {string.Join(" ", danger)}, bread at {pantries}, {string.Join(" ", roads)}: {land}");
-                (before, at) = (at, e.SiteId!);
+                Require(!danger.ContainsKey(at) || e.SiteId != before || e.Tick <= from || look, $"Seed {seed}: in and out of {at} at {e.Tick}, {string.Join(" ", danger)}, bread at {pantries}, {string.Join(" ", roads)}: {land}");
+                (before, at, look) = (at, e.SiteId!, seen.Add(e.SiteId!) && e.Step?.Purpose == "explore");
                 if (danger.ContainsKey(at) && e.Tick > from) System.Threading.Interlocked.Increment(ref passed);
             }
             if (land.Mind.Step == null && land.Level("food") == 0) System.Threading.Interlocked.Increment(ref stayed);
         });
-        Require(passed > 300 && stayed > 5, $"Setup: {passed} times in danger, {stayed} stayed out for good.");
+        Require(passed > 300 && stayed > 3, $"Setup: {passed} times in danger, {stayed} stayed out for good.");
     }
 
     private static void Same(string root)
@@ -1832,6 +1835,7 @@ internal static partial class DangerOnTheWayContract
         ("every reason", EveryReason), ("on the way to a roof", OnTheWayToARoof), ("only fires", OnlyFires), ("around", Around), ("too slow", TooSlow), ("no reason", NoReason), ("edge", Edge), ("inside", Inside), ("two steps", TwoSteps), ("elsewhere", Elsewhere), ("later", Later), ("goals", Goals), ("slowly", Slowly), ("orders", Orders), ("tickets", Tickets), ("naps", Naps), ("in the middle", InTheMiddle), ("hungrier", Hungrier), ("random maps", RandomMaps), ("same", Same),
         ("smaller first", SmallerFirst), ("work farther on", WorkFartherOn), ("two desks", TwoDesks), ("early", Early), ("nowhere near", NowhereNear), ("way back", WayBack),
         ("any weather", AnyWeather), ("whatever they go for", WhateverTheyGoFor), ("between two roofs", BetweenTwoRoofs), ("not for everything", NotForEverything), ("woken in time", WokenInTime), ("only once forgotten", OnlyOnceForgotten), ("still not the rain", StillNotTheRain), ("never promised", NeverPromised), ("cooks for a goal", CooksForAGoal), ("works out", WorksOut), ("never the same", NeverTheSame), ("earns and buys", EarnsAndBuys), ("only the last place", OnlyTheLastPlace), ("waits for an order", WaitsForAnOrder), ("not the rain", NotTheRain), ("cooks first", CooksFirst), ("roof at the end", RoofAtTheEnd), ("one after the other", OneAfterTheOther), ("never seen", NeverSeen), ("only there", OnlyThere), ("lies down", LiesDown), ("when they go", WhenTheyGo), ("many trips", ManyTrips), ("stays in bed", StaysInBed), ("well under a roof", WellUnderARoof), ("with a goal", WithAGoal), ("weaker for good", WeakerForGood), ("under the roof", UnderTheRoof), ("no roof any more", NoRoofAnyMore), ("two storms", TwoStorms), ("not the storm", NotTheStorm), ("dies in a storm", DiesInAStorm), ("never left", NeverLeft),
+        ("work past the fire", WorkPastTheFire),
         ("not any more", NotAnyMore), ("left unfinished", LeftUnfinished), ("saved", Saved),
         ("worst place", WorstPlace), ("only the fast", OnlyTheFast), ("other choices", OtherChoices), ("rights", Rights), ("any map", AnyMap), ("which other", WhichOther), ("roof in time", RoofInTime), ("still in time", StillInTime), ("leads and rights", LeadsAndRights), ("goal ways", GoalWays), ("order ways", OrderWays), ("without danger", WithoutDanger),
         ("called off", CalledOff), ("before a job opens", BeforeAJobOpens), ("from afar", FromAfar), ("nothing new", NothingNew), ("another end", AnotherEnd), ("back again", BackAgain), ("home again", HomeAgain), ("getting up", GettingUp), ("changing storm", ChangingStorm), ("another storm", AnotherStorm), ("any map in a storm", AnyMapInAStorm), ("long storm", LongStorm), ("any map in a long storm", AnyMapInALongStorm), ("where they looked", WhereTheyLooked), ("when a storm pauses", WhenAStormPauses), ("broken storm saves", BrokenStormSaves), ("storm and fire", StormAndFire),

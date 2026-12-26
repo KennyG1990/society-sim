@@ -416,16 +416,43 @@ internal sealed partial class Behavior
         };
     }
 
+    // How long the work takes at least, wherever they do it. If somebody has begun with it, that isn't known here.
+    private long LeastWork(BatchState b)
+    {
+        if (b.OperationProgress != null || b.Condition == b.Order.Final) return 0;
+        var key = (b.Order.ProcedureId, b.Order.Version, b.Order.Final);
+        if (!leastWork.TryGetValue(key, out var from))
+        {
+            // From the finished thing backwards.
+            from = new(StringComparer.Ordinal) { [b.Order.Final] = 0 };
+            var rules = procedures[(b.Order.ProcedureId, b.Order.Version)].Operations;
+            for (bool changed = true; changed;)
+            {
+                changed = false;
+                foreach (var r in rules)
+                    if (from.TryGetValue(r.Output, out long rest) && rest + r.Duration < from.GetValueOrDefault(r.Input, long.MaxValue)) { from[r.Input] = rest + r.Duration; changed = true; }
+            }
+            leastWork.Add(key, from);
+        }
+        return from.GetValueOrDefault(b.Condition);
+    }
+    private readonly Dictionary<(string, int, string), Dictionary<string, long>> leastWork = [];
+
+    // Once they have the ticket, they'll hear that it's ready to be picked up.
+    private BatchState OnceTheirs(ShortageTicketState st, string who)
+    {
+        var b = Claimed(st, who);
+        return b.Deposit is { } d && reports.TryGetValue((who, d.SiteId), out var there)
+            ? b with { Pickup = new(d.OrderId, who, d.SubjectId, d.Quantity, b.Condition, d.SiteId, d.Source, b.Assignment, d.Revision, 1, tick, there.Revision, "ready") } : b;
+    }
+
     // In danger they only take a ticket that they would go through with. If they don't know yet how to do it, the danger counts on the way to
     // where it has to be picked up and from there to where it's delivered.
     private bool DaresShortage(Mind mind, ActorIdentity identity, ShortageTicketState st, Dictionary<string, Sighting> known, List<Route> routes, long hereHazardScore)
     {
         long worth = ShortageOrderScore(mind, identity, st);
         string who = identity.ActorId;
-        var b = Claimed(st, who);
-        // Once they have the ticket, they'll hear that it's ready to be picked up.
-        if (b.Deposit is { } d && reports.TryGetValue((who, d.SiteId), out var there))
-            b = b with { Pickup = new(d.OrderId, who, d.SubjectId, d.Quantity, b.Condition, d.SiteId, d.Source, b.Assignment, d.Revision, 1, tick, there.Revision, "ready") };
+        var b = OnceTheirs(st, who);
         if (FindWork(mind, b, identity, known, routes, out string blocker, dares: way => HazardAllows(way, worth, hereHazardScore)) != null) return true;
         if (blocker == "danger") return false;
         var onward = routes;
@@ -740,7 +767,7 @@ internal sealed partial class Behavior
     }
 
     private void TryClaimAutonomousShortage(Mind mind, ActorIdentity identity, long minScore,
-        Dictionary<string, Sighting>? known = null, bool hazardActive = false, long hereHazardScore = 0, List<Route>? routes = null)
+        Dictionary<string, Sighting>? known = null, bool hazardActive = false, long hereHazardScore = 0, List<Route>? routes = null, Appointment? lunch = null)
     {
         if (shortages.Count == 0 || !HostExecutes(mind)) return;
         string actorId = mind.Profile.ActorId;
@@ -749,6 +776,16 @@ internal sealed partial class Behavior
         if (WorkdayOwned?.Invoke(actorId) == true || ActorDeparted?.Invoke(actorId) == true ||
             NetworkTransit?.Invoke(actorId) == true || HasSustainedOccupancy(actorId))
             return;
+
+        bool KeepsLunch(ShortageTicketState st, long worth)
+        {
+            var times = new OrderTimes();
+            var b = OnceTheirs(st, actorId);
+            // Most tickets can be ruled out without a plan: the work alone takes too long, or together with the way to where it goes.
+            long least = LeastWork(b) + (CanHurry(actorId) ? 0 : ActiveShortageEndpoints(st).Select(ep => routes!.FirstOrDefault(r => r.Place == ep.SiteId)?.Distance ?? 0).DefaultIfEmpty(0).Min());
+            if (lunch!.All.Any(l => worth <= l.Value && tick + least >= l.Latest)) return true;
+            return KeepsFrom(lunch, worth, mind, b, identity, FindWork(mind, b, identity, known!, routes!, out _, times: times), times, known!, routes!);
+        }
 
         bool hasPref = HasAnyFamilyPreference(actorId);
         ShortageTicketState? chosen = null;
@@ -771,6 +808,8 @@ internal sealed partial class Behavior
             if (hazardActive && known != null && routes != null && !DaresShortage(mind, identity, st, known, routes, hereHazardScore)) continue;
             long effectiveScore = ShortageOrderScore(mind, identity, st, ticketScore);
             if (effectiveScore <= minScore) continue;
+            // They only take it before lunch if they'd be done and back in time. Otherwise it waits like an order would.
+            if (lunch != null && known != null && routes != null && effectiveScore <= lunch.Value && KeepsLunch(st, effectiveScore)) continue;
             if (!hasPref)
             {
                 chosen = st;
