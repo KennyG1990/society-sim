@@ -2197,7 +2197,7 @@ public sealed partial class EngineSession : IDisposable
             SocialTick, LifecycleTick, CommerceTick, SocialEventCount, LifecycleEventCount);
         return RecordApplied(applied, request.Tick, "network", "sendDelayedMessage", eventId: request.EventId,
             actorId: request.SenderId, otherActorId: request.RecipientId, siteId: request.FromSiteId,
-            subjectId: request.Subject, referenceId: request.CaravanId ?? request.RouteId, isPrivate: request.IsFalseClaim);
+            subjectId: request.Subject, referenceId: request.CaravanId ?? request.RouteId, isPrivate: request.IsFalseClaim || social?.TellsAnEntry(request.SourceEventId) == true);
     }
 
     public DeliverMessagesResult DeliverDelayedMessages(DeliverMessagesRequest request)

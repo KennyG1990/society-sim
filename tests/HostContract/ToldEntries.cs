@@ -23,6 +23,7 @@ internal static class ToldEntriesContract
         OnlyThatEntry(Path.Combine(directory, "secret"));
         SameNames(Path.Combine(directory, "names"));
         InOtherWays(Path.Combine(directory, "ways"));
+        OldCopies(Path.Combine(directory, "old"));
         AtOnePlace(Path.Combine(directory, "place"));
         BrokenSaves(Path.Combine(directory, "broken.sim"));
         Console.WriteLine("PASS: #584 whoever knows a chronicle entry can tell it");
@@ -251,6 +252,10 @@ internal static class ToldEntriesContract
         game.RecordChronicle(new("rain", 5, "rain", 20, "It rained.", Witnesses: ["ann", "cleo"]));
         Require(game.RecordSocial(Tell("r1", 5, "ann", "bob", "rain")) && game.RecordSocial(Tell("r2", 5, "bob", "cleo", "r1")) && game.RecordSocial(Tell("r3", 5, "cleo", "dan", "rain")) &&
             game.ReadSocial(new("dan")).Reports.Single(r => r.EntryId == "rain") is { Hops: 1, Observer: "cleo" }, "Cleo was there as well.");
+        // It's about a tale of Ann's, so Bob can't tell her that by passing it on. But he was there when she told it.
+        game.RecordChronicle(new("chatter", 5, "talk", 20, "Ann tells everybody.", EvidenceIds: ["r1"], Witnesses: ["bob"]));
+        Require(game.RecordSocial(Tell("r5", 5, "bob", "ann", "chatter")) && Knows(game, "ann", "chatter") == "hearsay:", "He tells her in his own words.");
+        Require(game.ReadTellable(new("bob", "ann")).Reports.All(r => r.Origin != "r1") && game.ReadTellable(new("bob", "fay")).Reports.Any(r => r.Origin == "r1"), "And the list of what he could tell her leaves out her own story.");
         // The chronicle also has an entry about Ann telling it. Whoever has heard her story can tell that one, too.
         game.RecordChronicle(new("gossip", 5, "talk", 20, "Ann talks a lot about the rain.", EvidenceIds: ["r1"]));
         Require(Knows(game, "bob", "gossip") == "hearsay:r1" && game.RecordSocial(Tell("r4", 5, "bob", "eve", "gossip")) && Knows(game, "eve", "gossip") == "hearsay:r1" && Knows(game, "eve", "rain") == "hearsay:", "Eve knows both.");
@@ -270,11 +275,53 @@ internal static class ToldEntriesContract
         Require(Lives(again) == before, "The save has all of it.");
     }
 
+    // The listener has the report already, but their copy is over, or they know that it was wrong. Then telling them the entry by it would be no use.
+    private static void OldCopies(string slot)
+    {
+        var world = World();
+        world = world with { Enable = [.. world.Enable, "network"] };
+        foreach (string how in new[] { "over", "withdrawn", "their own", "warned" }) foreach (string bob in new[] { "only heard", "has another", "was there" })
+        {
+            using var game = EngineSession.Connect(world, $"{slot}-{how}-{bob}.sim");
+            foreach (string who in People) game.BindActor(new(who, who, "person", Capabilities: ["witness"]));
+            game.DefineSettlement(new("s1", 0, "inn")); game.DefineSettlement(new("s2", 0, "yard")); game.DefineRoute(new("r1", 0, "road", "yard", "inn", 1, 1)); game.DefineRoute(new("r2", 0, "track", "yard", "inn", 50, 1));
+            game.RecordSocial(new("saw", 1, "ann", "see", Subject: "well", Predicate: "state", Value: "dry")); game.RecordSocial(Tell("said", 1, "ann", "bob", "saw"));
+            game.RecordSocial(new("other", 1, "bob", "see", Subject: "bucket", Predicate: "state", Value: "empty"));
+            game.RecordChronicle(new("dry", 1, "drought", 50, "The well ran dry.", EvidenceIds: bob == "has another" ? ["other", "saw"] : ["saw"], Witnesses: bob == "was there" ? ["bob"] : []));
+            if (how == "over")
+            {
+                game.SendDelayedMessage(new("m", 1, "ann", "cleo", "yard", "inn", "road", SourceEventId: "saw", Until: 5));
+                Require(game.DeliverDelayedMessages(new("post", 2)).DeliveredCount == 1, "Setup: a letter.");
+            }
+            else if (how == "warned")
+            {
+                // Ann's second letter comes first. It says that the other one is wrong.
+                game.SendDelayedMessage(new("m", 1, "ann", "cleo", "yard", "inn", "track", SourceEventId: "saw")); game.SendDelayedMessage(new("no", 1, "ann", "cleo", "yard", "inn", "road", Retracts: "m"));
+                Require(game.DeliverDelayedMessages(new("post", 3)).DeliveredCount == 1, "Setup: a letter.");
+            }
+            else
+            {
+                game.RecordSocial(Tell("said-2", 1, "ann", "cleo", "saw")); game.RecordSocial(new("no", 2, "ann", "withdraw", Reference: "saw")); game.RecordSocial(Tell("said-3", 2, "ann", "cleo", "no"));
+            }
+            string to = how == "their own" ? "ann" : "cleo";
+            game.RecordSocial(new("later", 6, "fay", "see", Subject: "sky", Predicate: "state", Value: "blue"));
+            Require(Knows(game, to, "dry") == "", $"{how}: setup, they don't know it.");
+            bool told = game.RecordSocial(Tell("t1", 6, "bob", to, "dry"));
+            string known = Knows(game, to, "dry");
+            Require(told == (bob != "only heard") && known == (bob == "has another" ? "hearsay:other" : bob == "was there" ? "hearsay:" : "") && !game.RecordSocial(Tell("t2", 6, "bob", to, "dry")), $"{how}, Bob {bob}: {told} {known}");
+            Require((game.ReadSocial(new(to)).Relationships.SingleOrDefault(r => r.Other == "bob")?.Affinity ?? 0) == (told ? 1 : 0), $"{how}, Bob {bob}: they like him for what helps.");
+            // Something of Bob's own that he keeps to himself comes before all that: he can't tell what it's about.
+            game.RecordSocial(new("mine", 6, "bob", "see", Subject: "rope", Predicate: "state", Value: "cut", Private: true));
+            game.RecordChronicle(new("rope", 6, "crime", 50, "Somebody cut the rope.", EvidenceIds: ["saw", "mine"], Witnesses: ["bob"]));
+            Refused(game, Tell("t3", 6, "bob", to, "rope"), "Private social report cannot be told.");
+        }
+    }
+
     // People who are somewhere can only tell those who are there. What they tell isn't in the public feed, however they do it.
     private static void AtOnePlace(string slot)
     {
         var world = World();
-        world = world with { Enable = [.. world.Enable, "behavior"] };
+        world = world with { Enable = [.. world.Enable, "behavior", "network"] };
         using var game = EngineSession.Connect(world, slot + ".sim");
         game.DefineNeed(new("food", 100, 0));
         game.SetupAutonomy(new([new("hall", [], []), new("yard", [], [])], Execution: "sim"));
@@ -293,6 +340,8 @@ internal static class ToldEntriesContract
         for (var now = game.ReadAutonomy(new()); now.Tick < 200; now = game.ReadAutonomy(new())) game.AdvanceAutonomy(new(now.Tick + 1, 64, now.Batch + 1));
         Require(new[] { "cleo", "dan" }.All(who => Knows(game, who, "murder") == "hearsay:") && Knows(game, "fay", "murder") == "", "It gets around by itself, but not to the yard.");
         Require(game.ReadSocial(new("ann")).Reports.All(r => r.EntryId == null), "Nobody tells Ann her own story.");
+        game.DefineSettlement(new("s1", 200, "hall")); game.DefineSettlement(new("s2", 200, "yard")); game.DefineRoute(new("r1", 200, "road", "hall", "yard", 1, 1));
+        Require(game.SendDelayedMessage(new("letter", 200, "bob", "fay", "hall", "yard", "road", Subject: "murder", SourceEventId: "t1")), "Bob writes to Fay about it.");
         var feed = game.PollDeltas(new(0, 256)).Entries.Where(e => JsonSerializer.Serialize(e).Contains("murder")).ToArray();
         Require(feed.All(e => e.Private) && feed.Count(e => e.Kind == "socialExchange") == 3, $"Three times somebody told it, and all of that is private: {string.Join("\n", feed.Select(e => e.ToString()))}");
     }
