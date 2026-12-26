@@ -6,7 +6,11 @@ internal sealed partial class Behavior
     internal Func<string,long,bool>? SkillsShift { get; set; }
     internal Func<string,bool>? NetworkTransit { get; set; }
     // Danger is what the worst place on the way is worth avoiding, the destination included. It's 0 when nothing is known to be wrong.
-    private sealed record Route(string Place, string First, int Distance, long Preference=0, long Danger=0);
+    private sealed record Route(string Place, string First, int Distance, long Preference=0, long Danger=0)
+    {
+        /// <summary>It leads through the storm, as far as they know where there's a roof.</summary>
+        internal bool Open { get; init; }
+    }
     private sealed record Option(Route Route, SeenTarget Target, ActionRule Rule, string? FamilyOverride = null)
     {
         // A right can be over by the time they get there another way.
@@ -504,7 +508,11 @@ internal sealed partial class Behavior
     private Mind Think(Mind previous, string? context, ActorIdentities directory, PersonalMemory? memory)
     {
         var looks = StillLooking(previous, actors[previous.Profile.ActorId]);
+        outside = previous;
         var next = Decide(previous.Lookout == null ? previous : previous with { Lookout = looks }, context, directory, memory);
+        outside = null;
+        if (DrivenBack(previous, next)) next = next with { Storm = After(next.Storm is { } felt ? felt with { Severity = Math.Min(felt.Severity, DangersNow().Open), Since = null } : new(DangersNow().Open, [], 0, 0), won: false) };
+        else if (next.Storm != null && previous.LastResult is { Kind: "completed" } did && did.Tick == tick && sites[did.SiteId].Sheltered != true) next = next with { Storm = After(next.Storm, won: true) };
         // If they do anything else now, they've turned back.
         return looks?.Toward != null && ReferenceEquals(next.Lookout, looks) ? next with { Lookout = TurnBack(looks) } : next;
     }
@@ -1085,7 +1093,7 @@ internal sealed partial class Behavior
                         plan,RelevantWalkHazard(hereHazard,hereSeverity,route.Place,known),memory,identity,exploreNeedId,searchGoalId) };
             walk = walk with { Token = TripToken(mind, walk) };
             looksFor ??= exploreNeedId;
-            return mind with { Step = walk, Due = walk.DueTick, Priority = 0, Lookout = looksFor == null ? mind.Lookout : LookFor(mind, actor, looksFor, route) };
+            return mind with { Step = walk, Due = walk.DueTick, Priority = 0, Storm = SetsOff(mind, route), Lookout = looksFor == null ? mind.Lookout : LookFor(mind, actor, looksFor, route) };
         }
         if (plan != null)
         {

@@ -313,7 +313,7 @@ internal sealed partial class Behavior
             // more than the full utility of all its unexecuted successors.
             long value=Math.Min(score,Expected(history,head,score));
             var move=new Move(way,next,left,end,expense,value,head,depth==1 ? o.Rule.ActionId : follow,winner,nextPrefBps,worst,o,false);
-            return hazardActive ? move with { Fits=value>0 && HazardAllows(way with { Danger=worst,Distance=stays ? 0 : 1 },value,hereHazardScore) && InTime(move) } : move;
+            return hazardActive ? move with { Fits=value>0 && HazardAllows(way with { Danger=worst,Distance=stays ? 0 : (int)(at+distance-tick),Open=worst>0 && worst>=HazardScore(DangersNow().Open) && DangersNow().Open>0 },value,hereHazardScore) && InTime(move) } : move;
         }
         bool InTime(Move move) => MayStart(ahead,move.Value,move.Way.Place,move.End-move.Option.Rule.Duration,move.Option.Rule.Duration,
             [.. move.Next.Select((l,i)=>new NeedEffect(l.NeedId,Level(l,move.End)-Level(actor.Levels[i],move.End)))],known,actor);

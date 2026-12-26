@@ -46,6 +46,9 @@ internal sealed partial class Behavior
         return HazardScore(worst);
     }
 
+    // Whether they'd be out in the storm at this place, as far as they know.
+    private bool OutInIt(string place, Dictionary<string, Sighting> known) => DangersNow().Open > 0 && !(known.TryGetValue(place, out var seen) && seen.Sheltered == true);
+
     // The ways from the places they have asked about in this decision. Nothing they know changes while they decide.
     private sealed record WaysNow(Dictionary<string, Sighting> Known, string Actor, long Tick, long Changes)
     {
@@ -88,7 +91,7 @@ internal sealed partial class Behavior
                 long danger = DangerAt(to, known), worst = Math.Max(here.Danger, danger);
                 if (found.TryGetValue(to, out var others) && others[^1].Danger <= worst) continue;
                 int distance = here.Distance + Travel(map, to);
-                order.Enqueue((new(to, here.Distance == 0 ? to : here.First, distance, 100L * (distance + sum + danger), worst), sum + danger),
+                order.Enqueue((new(to, here.Distance == 0 ? to : here.First, distance, 100L * (distance + sum + danger), worst) { Open = here.Open || OutInIt(to, known) }, sum + danger),
                     (distance, worst, sum + danger, ++sequence));
             }
         }
