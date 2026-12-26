@@ -4,8 +4,7 @@ using System.Text.RegularExpressions;
 using SocietySim.Hosting;
 
 /// <summary>
-/// With other names in the same order, the same things happen. The other names are full of characters that somebody might use to join names,
-/// so this also finds places where two different things end up with the same key.
+/// With other names in the same order, the same things happen. The other names are full of characters that somebody might use to join or split names.
 /// </summary>
 internal sealed partial class NamesDontMatter : StoryRule
 {
@@ -33,6 +32,8 @@ internal sealed partial class NamesDontMatter : StoryRule
         // Chance in a choice of places comes from a digest of the names.
         chance |= step.Op == "defineRubric" && step.Data["chance"] != null;
         if (chance && step.Op == "choosePlace") return;
+        // Of two things that happened in the same tick, the one with the smaller ID comes first in what somebody remembers. Some IDs are digests of names.
+        if (one != two && step.Op is "prepareDecision" or "prepareReply" && InAnyOrder(one) == InAnyOrder(two)) return;
         if (one != two && step.Op == "advanceAutonomy" && LookedElsewhere(one, two, game))
         {
             twin.Dispose();
@@ -40,6 +41,17 @@ internal sealed partial class NamesDontMatter : StoryRule
             return;
         }
         Require(one == two, $"{step.Op} is answered differently with other names", () => $"{answer.Line}\n  {other.Line}{Difference(one, two)}");
+    }
+
+    private static string InAnyOrder(string text)
+    {
+        return Sorted(JsonNode.Parse(text))!.ToJsonString();
+        static JsonNode? Sorted(JsonNode? node) => node switch
+        {
+            JsonArray list => new JsonArray([.. list.Select(Sorted).OrderBy(n => n?.ToJsonString(), StringComparer.Ordinal)]),
+            JsonObject row => new JsonObject(row.Select(p => KeyValuePair.Create(p.Key, Sorted(p.Value)))),
+            _ => node?.DeepClone()
+        };
     }
 
     // Whoever looks for the place of something they promised takes equally near places in an order that's different each time. It comes from a digest

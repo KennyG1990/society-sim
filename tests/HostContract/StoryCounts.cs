@@ -55,7 +55,10 @@ internal sealed class NothingFromNowhere : StoryRule
             // What can be interrupted is used up bit by bit, and the answers don't say how much. Then all that counts is that there's never more than before.
             foreach (var (shelf, _) in shelves.Where(s => byParts.Contains(s.Value)))
                 if ("units on " + shelf is var some && after.GetValueOrDefault(some) <= before.GetValueOrDefault(some) + (step.Op == "supplyTarget" && (string)data["targetId"]! == shelf ? (int)data["units"]! : 0)) expected[some] = after.GetValueOrDefault(some);
-            less |= step.Op is "completeCrewStage" or "reportCaravanEvent" or "consumeStock" or "transferWorkdayStock";
+            less |= step.Op is "completeCrewStage" or "consumeStock" or "transferWorkdayStock";
+            // What a caravan loses on the way is in the report.
+            if (step.Op == "reportCaravanEvent")
+                foreach (var lost in data["cargoLosses"] as JsonArray ?? []) Add("goods " + loaded[((string)data["caravanId"]!, (string)lost!["lotId"]!)], -(int)lost["lostUnits"]!);
         }
         foreach (string what in expected.Keys.Union(after.Keys).Order(StringComparer.Ordinal))
         {
@@ -68,6 +71,7 @@ internal sealed class NothingFromNowhere : StoryRule
     }
 
     private Lot[] lots = [];
+    private readonly Dictionary<(string Caravan, string Lot), string> loaded = [];
 
     // Everything that somebody finished in this step.
     private IEnumerable<(string Shelf, int Units)> Taken(JsonNode? node)
@@ -104,7 +108,11 @@ internal sealed class NothingFromNowhere : StoryRule
         if (caravans)
             foreach (var caravan in game.Session.NetworkStatus(new()).Caravans)
             {
-                foreach (var load in caravan.Cargo) Add("goods " + load.Good, load.RemainingUnits);
+                foreach (var load in caravan.Cargo)
+                {
+                    Add("goods " + load.Good, load.RemainingUnits);
+                    foreach (string id in new[] { load.CargoKey, load.OriginalLotId }) loaded[(caravan.CaravanId, id)] = load.Good;
+                }
                 if (caravan.CoinAccount is { } account) Coins(account, caravan.RemainingCoinEscrow);
             }
         return sum;
