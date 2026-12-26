@@ -11,7 +11,7 @@ using SocietySim.Hosting;
 /// </summary>
 internal static partial class RandomStoriesContract
 {
-    private static StoryRule[] Rules() => [new RefusedChangesNothing(), new SavingChangesNothing(), new StepSizeChangesNothing(), new NamesDontMatter(), new NothingFromNowhere(), new NewsComesFromSomewhere(),
+    private static StoryRule[] Rules() => [new RefusedChangesNothing(), new SavingChangesNothing(), new StepSizeChangesNothing(), new NamesDontMatter(), new NothingFromNowhere(), new NewsComesFromSomewhere(), new DamagedSavesAreRefused(),
         .. Environment.GetEnvironmentVariable("STORYCIRCLES") == "1" ? new StoryRule[] { new NobodyWalksInCircles(), new NobodyStarvesBesideFood() } : []];
 
     public static void Check(string directory)
