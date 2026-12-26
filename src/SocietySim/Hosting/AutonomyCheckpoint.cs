@@ -370,6 +370,7 @@ internal sealed partial class Behavior
 
     private void ValidateHistory(Mind mind)
     {
+        ValidateLookout(mind);
         var visited = new HashSet<string>(StringComparer.Ordinal);
         foreach (var sight in mind.Sightings)
         {

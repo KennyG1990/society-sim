@@ -145,7 +145,7 @@ internal sealed partial class Behavior
         UntrackDiscretionaryActor(actor);
         // Keep past teaching and action receipts addressable without scheduling the predecessor.
         long retiredAt = atTick ?? tick;
-        minds[actor]=m with { RetiredAt=retiredAt,Due=retiredAt,Shelter=null,Looked=null,WaitsAt=null,Discretionary=null,Suppressions=null,Delayed=null };
+        minds[actor]=m with { RetiredAt=retiredAt,Due=retiredAt,Shelter=null,Looked=null,WaitsAt=null,Discretionary=null,Suppressions=null,Delayed=null,Lookout=null };
     }
 }
 

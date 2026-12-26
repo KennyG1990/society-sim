@@ -293,7 +293,7 @@ internal sealed partial class Behavior
     {
         internal readonly Option[] All=all;
         internal readonly Dictionary<(string,string,int),long> Earliest=[];
-        internal HashSet<string>? Soon;
+        internal (long Here,HashSet<string> Needs)? Soon;
         internal bool IsFor(Mind m,Dictionary<string,Sighting> now,List<Route> ways,long tick) => ReferenceEquals(goals,m.Goals) && ReferenceEquals(known,now) && ReferenceEquals(routes,ways) && at==tick;
     }
     private Overview? overview;
@@ -302,11 +302,17 @@ internal sealed partial class Behavior
 
     // Whoever does it as soon as they get there would miss the window in which they've promised it: they'd be busy when it opens or only arrive then, with no
     // time for it afterwards. With nothing left just before each window they'd miss it every time.
-    private bool MeantForSoon(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes)
+    private bool MeantForSoon(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes) =>
+        SoonFor(m,actor,rule,target,distance,identity,known,routes).Any();
+
+    // The promises that it's meant for. If they'd be there just in time, there's nothing to wait for any more, but it's time to leave.
+    private IEnumerable<GoalState> SoonFor(Mind m,Participant actor,ActionRule rule,string target,int distance,ActorIdentity identity,Dictionary<string,Sighting> known,List<Route> routes,bool leaving=false)
     {
         long there=tick+distance, done=there+rule.Duration;
         var promised=m.Goals!.Where(g=>Matches(g.Rule,rule.ActionId,target)).ToArray();
-        return !promised.Any(g=>Fits(g,there,done,identity)) && promised.Any(g=>StillToCome(g) is {} opens && opens<done && !Fits(g,done,done+rule.Duration,identity) &&
+        if (promised.Any(g=>Fits(g,there,done,identity)))
+            return leaving ? promised.Where(g=>Fits(g,there,done,identity) && StillToCome(g)>tick) : [];
+        return promised.Where(g=>StillToCome(g) is {} opens && opens<done && !Fits(g,done,done+rule.Duration,identity) &&
             Math.Max(opens,Earliest(m,actor,rule,g,identity,known,routes)) is var next && Fits(g,next,next+rule.Duration,identity));
     }
 
@@ -513,6 +519,14 @@ internal sealed partial class Behavior
     private sealed record Appointment(Commitment Rule,Route Route,long Start,long Latest,long Value,bool Lead)
     {
         internal Dictionary<string,List<(int Distance,long Danger)>>? From;
+    }
+
+    // What a promise will be worth to them once its time comes, as in Ahead.
+    private long WorthThen(Mind m,Participant actor,GoalState g,Option o,Route way)
+    {
+        var c=g.Rule;
+        long opens=StillToCome(g)!.Value, start=Math.Max(opens,tick+way.Distance), latest=Math.Min(opens+(c.End-c.Start),GoalHorizonEnd(c))-o.Rule.Duration;
+        return Expected(m,o,Score(actor,o.Rule,start,way.Distance,c.Family)+c.Importance*100L+c.Urgency*100L/(1+Math.Max(0,latest-start))-c.EstimatedCost);
     }
 
     // They have every need the action changes, and enough left at the end for what it costs.

@@ -150,6 +150,33 @@ internal static partial class PromisedOnceContract
             dear.Promise("lunch", "eat", 41, 61, 20).To(22).Set("food", 0);
             Require(dear.To(40).Life(22).Contains("24:snack"), $"Too dear: {dear.Life(22)}");
         }
+        // The table is on fire, and lunch isn't worth that. So there's no point in waiting for it, and they look for something else. If it's worth the danger, they wait.
+        // She has had a good lunch there before, so it's worth more to her than one that she knows nothing about.
+        foreach (var (severity, importance) in new[] { (100, 40), (100, 100), (70, 100), (40, 100) })
+        {
+            using var fire = new Land(directory, 30, "home= inn=stew shed= barn=bread", "home-inn:1 home-shed:1 shed-barn:1");
+            fire.See("inn", "eat", "stew").To(100).Promise("lunch", "eat", 129, 159, importance: importance).Set("food", 0);
+            fire.Game.ReportHazard(new("fire", "site", severity, "fire", 100, 1_000, 1, "watch", ["inn"]));
+            string life = fire.To(135).Life(100);
+            Require(importance == 40 ? life.Contains("102:snack") : life == "129>inn 129:eat", $"The table is on fire ({severity}), and lunch has importance {importance}: {life}");
+        }
+        // It isn't important, but urgent: they can only begin at that one moment. That counts just as it will when they set off.
+        foreach (int urgency in new[] { 0, 100 })
+        {
+            using var urgent = new Land(directory, 30, "home= inn=stew shed= barn=bread", "home-inn:1 home-shed:1 shed-barn:1");
+            urgent.See("inn", "eat", "stew").To(100).Set("food", 0);
+            Require(urgent.Game.SetCommitment(new("ada", "lunch", "guild", 1, "eat", 129, 159, 20, "stew", 0, urgency)), "Setup: lunch.");
+            urgent.Game.ReportHazard(new("fire", "site", 80, "fire", 100, 1_000, 1, "watch", ["inn"]));
+            string life = urgent.To(135).Life(100);
+            Require(urgency == 0 ? life.Contains("102:snack") : life == "129>inn 129:eat", $"Urgency {urgency}: {life}");
+        }
+        // There's another promise for the same table, and that one would be worth the danger. But it's for much later, so it's no reason to wait either.
+        using (var both = new Land(directory, 30, "home= inn=stew shed= barn=bread", "home-inn:1 home-shed:1 shed-barn:1"))
+        {
+            both.See("inn", "eat", "stew").To(100).Promise("lunch", "eat", 129, 159, importance: 10).Promise("feast", "eat", 5_129, 5_159, importance: 100).Set("food", 0);
+            both.Game.ReportHazard(new("fire", "site", 60, "fire", 100, 1_000, 1, "watch", ["inn"]));
+            Require(both.To(135).Life(100).Contains("102:snack"), $"The feast is later: {both.Life(100)}");
+        }
         // There's a short job to do before lunch, and they don't know where. They look for it, do it and are back in time.
         foreach (int importance in new[] { 40, 90 })
         {

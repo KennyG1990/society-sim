@@ -32,7 +32,7 @@ Late calls:
 
 As long as a commitment is still to come, the actor doesn't do its action at its target for a need. Without a `targetId`, that goes for every target. The next window of a recurring commitment counts as still to come. There are two exceptions:
 
-- **A need at 0 doesn't wait.** If the action helps it, they do it without waiting for the commitment, even if nothing is left for it then. Only if they'd still be busy when the window opens, or only get to the place after that, and would miss it because of that, do they leave the action for the commitment. Until then they do anything else that they can. They don't look around for the need that it helps, and don't go home. If they'd be too late for the commitment everywhere and know of nothing else that helps, they don't wait. Neither do they if the action would never be worth it to them.
+- **A need at 0 doesn't wait.** If the action helps it, they do it without waiting for the commitment, even if nothing is left for it then. Only if they'd still be busy when the window opens, or only get to the place after that, and would miss it because of that, do they leave the action for the commitment. Until then they do anything else that they can. They don't look around for the need that it helps, and don't go home. If they'd be too late for the commitment everywhere and know of nothing else that helps, they don't wait. Neither do they if the action would never be worth it to them, or not worth the [danger](autonomy-rules.md#transient-hazards-and-shelter-seeking-transienthazardsversion-1) there.
 - **A commitment that's over no longer matters:** its window has passed, it has been fulfilled and doesn't come up again, or you have revoked it.
 
 If they should only ever do something because it was agreed on, use [`agreementOnly`](agreements.md).
@@ -45,7 +45,7 @@ Until then they can do other things. These give way to every later commitment th
 
 - **Something for a need**, such as eating: only if the way there, the action and the way from there to the commitment fit in. If two actions belong together, such as resting before a hard one, both count. If the best thing takes too long, they do the best one that fits. If nothing fits, they wait. Until then a work order, a due return or a long activity still has to be worth more than what waits.
 - **A step towards an [ambition](deliberation.md)**, in the same way.
-- **Exploring because of a need:** they only go where they can still be on time for it. If the nearest unseen place is too far for that, they try the next one. If they know of nothing that would help, or the need isn't worth the way, every commitment is worth more.
+- **Exploring because of a need:** they only go where they can still be on time for it. If the place [whose turn it is](autonomy-rules.md#discretionary-off-duty-intents-discretionaryintentsversion-1) is too far for that, they try the next one. If they know of nothing that would help, or the need isn't worth the way, every commitment is worth more.
 - **Going home:** only if they get there before they'd have to leave again. Otherwise they wait where they are and leave early enough.
 - **A smaller commitment** that starts sooner or is already open, or a smaller lead: only if it leaves time for the better one.
 

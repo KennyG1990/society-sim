@@ -132,6 +132,8 @@ public sealed record Mind(Enrollment Profile, string Place, long Due, long Turns
     public JourneyStop? LastStop { get; init; }
     public TerminalRecord? Terminal { get; init; }
     public ShelterState? Shelter { get; init; }
+    /// <summary>What they're looking for because they know of nothing that helps, and where they've been since.</summary>
+    public Lookout? Lookout { get; init; }
     /// <summary>Where they waited to go on with their order, while they're away from there.</summary>
     public WaitingPlace? WaitsAt { get; init; }
     /// <summary>Where they had looked for shelter before they did something else. The storm still goes on.</summary>
