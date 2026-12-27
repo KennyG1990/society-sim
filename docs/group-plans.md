@@ -99,7 +99,7 @@ Without an `actionId`, that's up to the game. It lets the members work as it lik
 
 With one, they set off by themselves. The action is one share of the work, for example putting up one wall. Each worker gets a [commitment](commitments.md) for it, one share in every `within` ticks, for as long as the group works on the project. In between they eat and sleep. If they're hungry or in danger, that counts as for any other commitment.
 
-Work for a group can wait. Before somebody begins a share that would make them late for an [agreement](agreements.md), they keep their word first, even if there's no time left for the share after that. For any other commitment they do so if there's still time for the share. If there isn't, they do what's worth more to them, as with any two commitments.
+Work for a group can wait. Before somebody begins a share that would make them late for an [agreement](agreements.md), they keep their word first, even if there's no time left for the share after that. For any other commitment they do so if there's still time for the share. If there isn't, they do what's worth more to them, as with any two commitments. A share that only opens later doesn't keep them from setting off either. If they'd be in time for everything, they begin with what's worth more to them.
 
 These lines go on with the example above. The camp has a plot now, and the game offers the sleeping places in a new version:
 
@@ -148,7 +148,7 @@ There's enough to eat, so Ada and Bob both build:
 
 ### When the work is too much
 
-- **Leave them time.** With an `importance` near 100 and a `within` that a share and the way nearly fill, some people work until they drop. In 97 random households hardly anybody ever ran out of food or sleep without work for the group. With an `importance` of 50 they had none left for 1 % of the time, and with 100 for 15 %. Any other commitment with the same numbers does that, too.
+- **Leave them time.** With an `importance` near 100 and a `within` that a share and the way nearly fill, some people work until they drop. In 97 random households that got by on their own, hardly anybody ever ran out of food or sleep without work for the group. With an `importance` of 50 they had none left for 1 % of the time, and with 100 for 15 %. Any other commitment with the same numbers does that, too.
 - **One share can count twice.** If somebody belongs to two groups whose projects have the same action at the same target, each share counts for both.
 
 The commitment has the `projectId` and shows up in `autonomyStatus.actor.goals`. It belongs to the group: `setCommitment` can't change it.

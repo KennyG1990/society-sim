@@ -28,6 +28,8 @@ internal static class GroupWorkContract
         internal int Built;
         /// <summary>The game only watches, and changes nothing by itself.</summary>
         internal bool Watches;
+        /// <summary>An action that the game never allows.</summary>
+        internal string? Refuses;
 
         internal Camp(string slot, int members, int meals, int places, int step = 1, bool reopen = false, string execution = "sim", string? encoding = null, params string[] more)
         {
@@ -61,6 +63,15 @@ internal static class GroupWorkContract
 
         internal void Count(string what, int amount) => Require(Game.ReviseHabitat(new(++map, "measure", "camp", what) { Value = amount }), "Setup: a count.");
         internal void Attach(string site, string target) => Require(Game.ReviseHabitat(new(++map, "attach", site, target)), "Setup: a target.");
+        internal void Road(string one, string other, int ticks) { foreach (var (from, to) in new[] { (one, other), (other, one) }) Require(Game.ReviseHabitat(new(++map, "connect", from, to, ticks)), "Setup: a road."); }
+        /// <summary>Somebody gives their word to somebody else. Returns the goal it has become.</summary>
+        internal string Agree(string who, string other, OfferTerm term)
+        {
+            Require(Game.SubmitOffer(new("night", 1, who, other, "guild", Now + 2, [term])), "Setup: an offer.");
+            var answer = Game.ConsiderOffer(new("night", 1, who, "guild"));
+            Require(answer.Token != null && Game.AuthorizeOffer(new("night", 1, who, "guild", answer.TermId!, answer.Token, true)), $"Setup: {who} agrees. {answer.Reason}");
+            return Game.ReadAutonomy(new(who)).Actor!.Goals!.Single(g => g.Rule.ProposalId == "night").Rule.GoalId;
+        }
         internal void Eat(int amount) => Count("meals", meals -= amount);
         internal void Reopen() { Game.Save(); Game.Dispose(); Game = EngineSession.Connect(Manifest, slot); }
 
@@ -71,7 +82,7 @@ internal static class GroupWorkContract
             {
                 var batch = Game.AdvanceAutonomy(new(Math.Min(until, Now + step), 512, Game.ReadAutonomy(new()).Batch + 1));
                 Log.AddRange(batch.Events);
-                if (host) foreach (var ask in batch.Events.Where(e => e.Kind == "awaiting")) Log.Add(Game.RespondAutonomy(new(ask.ActorId, ask.Step!.Token, true)));
+                if (host) foreach (var ask in batch.Events.Where(e => e.Kind == "awaiting")) Log.Add(Game.RespondAutonomy(new(ask.ActorId, ask.Step!.Token, Refuses == null || ask.Step.ActionId != Refuses)));
                 foreach (var e in Watches ? [] : Log.Skip(seen).ToArray())
                     if (e.Kind == "completed" && e.Step?.ActionId == "pick") Count("meals", meals += 2);
                     else if (e.Kind == "completed" && e.Step?.ActionId == "raise" && ++Built % 8 == 0) Count("places", ++places);
@@ -405,11 +416,12 @@ internal static class GroupWorkContract
     // What they've promised comes first, but only what they'd really do now.
     private static void WhatComesFirst(string directory)
     {
-        string[] Does(string name, string action, string target, int within, int at, Action<Camp> also)
+        string[] Does(string name, string action, string target, int within, int at, Action<Camp> also, Action<Camp>? before = null)
         {
             using var camp = new Camp(Path.Combine(directory, $"first-{name}.sim"), 2, meals: 6, places: 1) { Watches = true };
             camp.Game.DefineAction(new("watch", 1, "bed", 1, 2, [new("rest", 10)]) { AgreementOnly = true });
             Require(camp.Game.SetGroupPlan(FoodAndRest(importance: 100)), "Setup: a plan.");
+            before?.Invoke(camp);
             if (action != "") camp.Offer("build", 1, "rest", action, target, within: within);
             camp.To(at);
             while (camp.Game.ReadAutonomy(new("m0")).Actor!.Step != null) camp.To(camp.Now + 1);
@@ -429,14 +441,86 @@ internal static class GroupWorkContract
         string[] both = Does("both", "raise", "plot-hill", 40, 30, Tired), without = Does("without", "", "", 0, 30, Tired);
         Require(without[0] == "46 nap" && both[0] == without[0], $"Sleep first: {string.Join(", ", both)} and without work {string.Join(", ", without)}");
         // They'd never do this, so nothing waits for it.
-        string[] never = Does("never", "raise", "plot-hill", 40, 30, camp => Require(camp.Game.SetCommitment(new("m0", "cost", "guild", 1, "pick", 0, 900, 50, "wood-lake", EstimatedCost: 10_000)), "Setup: not worth it."));
+        string[] never = Does("never", "raise", "plot-hill", 40, 30, camp => Require(camp.Game.SetCommitment(new("m0", "cost", "guild", 1, "nap", 40, 45, 50, "bed-camp", EstimatedCost: 10_000)), "Setup: not worth it."));
         Require(never[0] == "45 raise", $"Nothing waits for what isn't worth it: {string.Join(", ", never)}");
         // They can't start this now, because then they'd be late for something more important. The share is shorter, so there's time for it.
         string[] shorter = Does("shorter", "pick", "wood-lake", 41, 30, camp =>
         {
-            Require(camp.Game.SetCommitment(new("m0", "long", "guild", 1, "raise", 41, 90, 50, "plot-hill")) && camp.Game.SetCommitment(new("m0", "supper", "guild", 1, "nap", 47, 51, 100, "bed-camp")), "Setup: something long, and something important.");
+            Require(camp.Game.SetCommitment(new("m0", "long", "guild", 1, "raise", 41, 47, 50, "plot-hill")) && camp.Game.SetCommitment(new("m0", "supper", "guild", 1, "nap", 47, 51, 100, "bed-camp")), "Setup: something long, and something important.");
         });
         Require(shorter[0] == "45 pick" && shorter[1] == "51 nap", $"There's time for the share: {string.Join(", ", shorter)}");
+        // They can sleep in the camp or on the hill. After the share it's too late for the camp, but not for the hill, where they are then.
+        string[] either = Does("either", "raise", "plot-hill", 41, 30, camp => Require(camp.Game.SetCommitment(new("m0", "sleep", "guild", 1, "nap", 41, 51, 50)), "Setup: some sleep."),
+            camp => { camp.Game.SupplyTarget(new("bed-hill", "bed", 900, 1)); camp.Attach("hill", "bed-hill"); });
+        Require(either is ["46 raise", "50 nap", ..], $"The share, and then sleep on the hill: {string.Join(", ", either)}");
+    }
+
+    // What they've promised is five ticks away, and the work is at home. The next share opens while they'd be on the way. There's time for both.
+    private static void WordFarAway(string directory)
+    {
+        foreach (int importance in new[] { 10, 50, 100 }) foreach (bool word in new[] { true, false }) foreach (var (place, start, end, within) in new[] { ("seen", 56, 66, 20), ("seen", 62, 66, 20), ("seen", 56, 66, 7), ("told", 62, 66, 20), ("unseen", 56, 70, 20) })
+        {
+            // Nobody gives their word for a place they don't know.
+            if (word && place != "seen") continue;
+            // With so little time for each share there's none left for the next one. Only their word comes before it even then.
+            if (!word && within == 7) continue;
+            string name = $"{importance}, their word {word}, {place}, from {start} to {end}";
+            using var camp = new Camp(Path.Combine(directory, $"far-{importance}-{word}-{place}-{start}-{within}.sim"), 0, meals: 6, places: 1) { Watches = true };
+            camp.Road("camp", "lake", 5); camp.Game.DefineNeed(new("fun", 100, 0));
+            foreach (string who in new[] { "m0", "m1" }) { camp.Game.BindActor(new(who, who, "person", Affiliations: [North])); camp.Game.AddNeed(new(who, "use", 100)); camp.Game.AddNeed(new(who, "fun", word ? 20 : 100)); camp.Game.EnrollActor(new(who, "camp")); }
+            camp.Game.DefineAction(new("watch", 1, "bed", 1, 3, [new("fun", 10)]) { AgreementOnly = word ? true : null });
+            foreach (var (target, resource, site) in new[] { ("bed-lake", "bed", "lake"), ("plot-camp", "plot", "camp") }) { camp.Game.SupplyTarget(new(target, resource, 900, 1)); camp.Attach(site, target); }
+            if (place == "seen") foreach (var (from, to) in new[] { (0, 25), (30, 33), (40, 44) }) Require(camp.Game.SetCommitment(new("m0", $"look-{from}", "guild", 1, "pick", from, to, 100, "wood-lake")), "Setup: M0 has been there, and waits there now.");
+            else Require(camp.Game.SetCommitment(new("m0", "hill", "guild", 1, "raise", 0, 25, 100, "plot-hill")), "Setup: M0 knows that it isn't on the hill.");
+            Require(camp.Game.SetGroupPlan(FoodAndRest(importance: importance)), "Setup: a plan.");
+            camp.To(37);
+            Require(camp.Game.ReadAutonomy(new("m0")).Actor is { Step: null } m0 && m0.Place == (place == "seen" ? "lake" : "camp"), $"Setup: M0 waits. {name}");
+            string goal = "night";
+            if (word) goal = camp.Agree("m0", "m1", new("t", "watch", 1, "bed-lake", start, end));
+            else Require(camp.Game.SetCommitment(new("m0", goal, "guild", 1, "watch", start, end, 50, "bed-lake")), "Setup: something else to do.");
+            if (place == "told") Require(camp.Game.ReportDirection(new("m0", goal, 1, 1, camp.Now, 100, "lake", "bed-lake", "guild", "observed")), "Setup: M0 knows where.");
+            // Something small to do that would keep them until it's too late to set off.
+            if (place == "told") { camp.Game.DefineAction(new("sweep", 1, "plot", 1, 4, [new("use", 1)])); Require(camp.Game.SetCommitment(new("m0", "small", "guild", 1, "sweep", 55, 60, 5, "plot-camp")), "Setup: something small."); }
+            camp.To(40).Offer("build", 1, "rest", "raise", "plot-camp", within: within);
+            var did = camp.To(82).Log.Where(e => e.ActorId == "m0" && e.Kind == "completed" && e.Tick > 56).Select(e => (e.Tick, Action: e.Step!.ActionId!)).ToArray();
+            Require(did.Any(d => d.Action == "watch" && d.Tick <= end) && (within == 7 || did.Any(d => d.Action == "raise" && d.Tick is > 60 and <= 80)), $"{name}, within {within}: {string.Join(" ", did)}");
+        }
+    }
+
+    // Nobody has been where the work is. M0 looks for it after what else they've promised if there's time for the share then, and before if there isn't.
+    private static void WorkSomewhere(string directory)
+    {
+        foreach (bool told in new[] { false, true }) foreach (var (within, start, end, does) in new[] { (20, 47, 50, "49 watch, 57 raise"), (15, 47, 50, "48 raise"), (20, 40, 90, "48 raise, 55 watch") })
+        {
+            using var camp = new Camp(Path.Combine(directory, $"somewhere-{told}-{within}-{start}.sim"), 0, meals: 6, places: 1) { Watches = true };
+            camp.Road("camp", "lake", 5); camp.Game.SupplyTarget(new("plot-lake", "plot", 900, 1)); camp.Attach("lake", "plot-lake");
+            foreach (string who in new[] { "m0", "m1" }) { camp.Game.BindActor(new(who, who, "person", Affiliations: [North])); camp.Game.AddNeed(new(who, "use", 100)); camp.Game.EnrollActor(new(who, "camp")); }
+            camp.Game.DefineAction(new("watch", 1, "bed", 1, 2, [new("use", 1)]));
+            Require(camp.Game.SetGroupPlan(FoodAndRest(importance: 100)) && camp.Game.SetCommitment(new("m0", "hill", "guild", 1, "raise", 0, 25, 100, "plot-hill")), "Setup: M0 knows that it isn't on the hill.");
+            camp.To(40);
+            Require(camp.Game.SetCommitment(new("m0", "night", "guild", 1, "watch", start, end, 10, "bed-camp")), "Setup: something else to do.");
+            camp.Offer("build", 1, "rest", "raise", "plot-lake", within: within);
+            // The same if they've been told where it is.
+            camp.To(41);
+            if (told) foreach (string who in new[] { "m0", "m1" }) if (camp.Work(who, "build") is { } work) Require(camp.Game.ReportDirection(new(who, work.Rule.GoalId, work.Rule.Revision, 1, camp.Now, 100, "lake", "plot-lake", "guild", "observed")), "Setup: told where.");
+            string did = string.Join(", ", camp.To(60).Log.Where(e => e.ActorId == "m0" && e.Kind == "completed" && e.Tick > 40).Select(e => $"{e.Tick} {e.Step!.ActionId}"));
+            Require(did.StartsWith(does, StringComparison.Ordinal) && did.Contains("watch", StringComparison.Ordinal) == does.Contains("watch", StringComparison.Ordinal), $"Told {told}, within {within}, from {start}: {did}");
+        }
+    }
+
+    // The game never lets M0 do what they've agreed on. It stays open for long, and the group doesn't have to wait for it.
+    private static void NobodyKeepsIt(string directory)
+    {
+        using var camp = new Camp(Path.Combine(directory, "refused.sim"), 2, meals: 6, places: 1, execution: "host") { Watches = true, Refuses = "watch" };
+        camp.Game.DefineAction(new("watch", 1, "bed", 1, 2, [new("rest", 10)]) { AgreementOnly = true });
+        Require(camp.Game.SetGroupPlan(FoodAndRest(importance: 40)), "Setup: a plan.");
+        camp.Offer("build", 1, "rest", "raise", "plot-hill", within: 20);
+        camp.To(40);
+        while (camp.Game.ReadAutonomy(new("m0")).Actor!.Step != null) camp.To(camp.Now + 1);
+        camp.Agree("m0", "m1", new("t", "watch", 1, "bed-camp", camp.Now + 1, 440));
+        var did = camp.To(440).Did("raise", 60);
+        int mine = did.Count(who => who == "m0"), other = did.Count(who => who == "m1"), refused = camp.Log.Count(e => e.ActorId == "m0" && e.Kind == "declined" && e.Step?.ActionId == "watch");
+        Require(refused > 20 && mine >= 18 && mine == other, $"In 380 ticks M0 did {mine} shares and M1 {other}. {string.Join(" ", camp.Log.Where(e => e.ActorId == "m0").GroupBy(e => e.Kind).Select(g => $"{g.Key} {g.Count()}"))}");
     }
 
     // What they gather for the group is also their only meal. They don't save it up for the next share.
@@ -551,6 +635,9 @@ internal static class GroupWorkContract
         NewAction(directory);
         OnTheRoad(directory);
         TheirWordFirst(directory);
+        WordFarAway(directory);
+        WorkSomewhere(directory);
+        NobodyKeepsIt(directory);
         WhatComesFirst(directory);
         WorkIsTheMeal(directory);
         WorkForTwo(directory);

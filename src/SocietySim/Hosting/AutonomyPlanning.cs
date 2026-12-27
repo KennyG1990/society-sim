@@ -920,7 +920,7 @@ internal sealed partial class Behavior
             bestSus = null;
         long rival = Math.Max(Math.Max(plan?.Value??0, assetValue), bestSus?.Score ?? 0);
         var search = assigned || thinking ? null
-            : FindPlaceSearch(mind,actor,identity,known,routes,rival,Later,hazardActive,hereHazardScore);
+            : FindPlaceSearch(mind,actor,identity,known,routes,rival,Later,hazardActive,hereHazardScore,plan);
         bool commitmentProtected = Protected();
         if (search != null && Unmet(true, commitmentProtected) >= search.Value)
             search = null;
@@ -1050,7 +1050,7 @@ internal sealed partial class Behavior
         }
         // The later commitment it's time to leave for. One that starts sooner must not make them miss one worth more.
         Appointment? ToLeaveFor() => Later().OrderByDescending(a => a.Value).FirstOrDefault(a => LeavesAt(a) <= tick && InTimeForOrder(a) &&
-            !Later().Any(b => b.Value > a.Value && b.Rule.GoalId != a.Rule.GoalId && !LeavesTimeFor(b, a.Route, known, a.Value, actions[a.Rule.ActionId].Duration)));
+            !Later().Any(b => b.Rule.GoalId != a.Rule.GoalId && ComesFirst(b, a, known) && !LeavesTimeFor(b, a.Route, known, a.Value, actions[a.Rule.ActionId].Duration)));
         Route? LeaveForLater()
         {
             if (ToLeaveFor() is { } a)
